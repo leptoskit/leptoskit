@@ -11,11 +11,13 @@ use leptoskit::prelude::*;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::projects::ProjectSummary;
 
+use crate::components::GetStarted;
 use crate::components::Kind;
 use crate::components::TurnCard;
+use crate::components::fact;
+use crate::components::fact_code;
 use crate::components::focus_ring;
 use crate::components::link_button;
-use crate::components::sheet;
 use crate::console::Console;
 use crate::console::Load;
 use crate::console::rpc_problem;
@@ -28,6 +30,10 @@ use crate::style;
 
 /// Everything the projects page shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(
+	clippy::large_enum_variant,
+	reason = "read once for each draw and never kept in a list"
+)]
 pub enum ProjectsPage {
 	/// The organisations haven't loaded.
 	Loading,
@@ -44,7 +50,7 @@ pub enum ProjectsPage {
 		organization: OrganizationSummary,
 		/// Its projects.
 		projects: Load<Vec<ProjectSummary>>,
-		/// What its plan includes, once `billing::plans` exists.
+		/// Its plan's terms.
 		plan: PlanTerms,
 	},
 }
@@ -63,7 +69,17 @@ impl ProjectsPage {
 						slug: route.org.clone(),
 					},
 					Some(organization) => Self::Organization {
-						plan: PlanTerms::NotAvailable,
+						plan: crate::data::plan_terms(
+							console.billing.plans.data().as_ref(),
+							&organization.plan,
+							console
+								.billing
+								.subscription
+								.data()
+								.and_then(|subscription| subscription.grant)
+								.as_ref(),
+						)
+						.for_operator(me.operator, &organization.name),
 						organization: organization.clone(),
 						projects: Load::of(&console.projects, rpc_problem),
 					},
@@ -105,24 +121,7 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectsPage) ->
 				}),
 			]
 		}
-		ProjectsPage::NotFound { slug } => {
-			vec![
-				View()
-					.class("flex-col items-start gap-3")
-					.test_id("organization-not-found")
-					.child(Heading(1, "Not here.").class(style::PAGE_TITLE))
-					.child(
-						Text(format!(
-							"There's no organisation at {slug}, or you can't see it."
-						))
-						.class(style::SECONDARY),
-					)
-					.child(crate::components::link(
-						"Your organisations →",
-						"/organizations",
-					)),
-			]
-		}
+		ProjectsPage::NotFound { slug } => vec![super::no_organization(slug)],
 		ProjectsPage::Organization {
 			organization,
 			projects,
@@ -150,16 +149,13 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectsPage) ->
 				vec![
 					header(&console, Some(organization)),
 					View()
-						.class("grid grid-cols-1 lg:grid-cols-2 gap-4")
+						.class("grid grid-cols-1 xl:grid-cols-2 gap-4")
 						.role(Role::List)
 						.accessibility_label("Projects")
 						.children(projects.iter().enumerate().map(|(index, project)| {
-							View().role(Role::ListItem).child(card(
-								&console,
-								organization,
-								project,
-								index,
-							))
+							View()
+								.role(Role::ListItem)
+								.child(card(&console, organization, project, index).class("flex-1"))
 						})),
 				]
 			}
@@ -174,25 +170,47 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectsPage) ->
 
 fn header(console: &Console, organization: Option<&OrganizationSummary>) -> Element {
 	let console = *console;
+	// A phone has no rail: someone in more than one organisation switches
+	// from here.
+	let several = matches!(console.me(), Load::Ready(me) if me.organizations.len() > 1);
+
+	// The action is drawn 4px past the title's line above and below, so
+	// the title sits where a page without one sets it.
 	View()
-		.class("flex-row flex-wrap items-center gap-3")
+		.class("flex-row flex-wrap items-start gap-x-3 gap-y-4")
 		.child(
-			Heading(1, "Projects")
-				.class(style::PAGE_TITLE)
-				.class("flex-1"),
+			View()
+				.class("grow flex-col items-start")
+				.child(Heading(1, "Projects").class(style::PAGE_TITLE))
+				.children(several.then(|| {
+					View()
+						.class("flex md:hidden")
+						.child(crate::components::link(
+							"Your organisations →",
+							"/organizations",
+						))
+				})),
 		)
-		.children(organization.map(|organization| {
-			focus_ring(
-				console.focus,
-				"projects-new",
-				link_button(
-					Kind::Primary,
-					"New project",
-					format!("/{}/new", organization.slug),
-				)
-				.class("self-stretch"),
-			)
-		}))
+		.children(
+			organization
+				.filter(|organization| {
+					organization
+						.role
+						.allows(leptoskit_cloud::access::Permission::CreateProject)
+				})
+				.map(|organization| {
+					focus_ring(
+						console.focus,
+						"projects-new",
+						link_button(
+							Kind::Primary,
+							"New project",
+							format!("/{}/new", organization.slug),
+						),
+					)
+					.class("-my-1")
+				}),
+		)
 }
 
 fn card(
@@ -203,116 +221,190 @@ fn card(
 ) -> Element {
 	let console = *console;
 	let front = vec![
-		Text(format!("{}/{}", organization.slug, project.slug))
-			.class(style::CODE)
-			.class("text-[var(--cloud-ink-2)]"),
-		Text(format!(
-			"Region {} · since {}",
-			project.region,
-			date(&project.created_at)
-		))
-		.class(style::MUTED),
+		// Seen as a path; heard as what it is, as the project page says it.
+		View()
+			.class("flex-row min-w-0 shrink")
+			.child(Text("Address: ").test_id("spoken"))
+			.child(
+				Text(format!("/{}/{}", organization.slug, project.slug))
+					.class(style::SLUG_PATH)
+					.class("min-w-0 shrink")
+					.test_id("address"),
+			),
+		super::project::region_line(&project.region, &project.created_at),
 	];
 	let back = vec![
-		fact("Slug", &project.slug),
-		fact("Region", &project.region),
+		fact_code("Slug", &project.slug),
+		fact_code("Region", &project.region),
 		fact("Created", &date(&project.created_at)),
-		fact("ID", &project.id.to_string()),
+		fact_code("ID", &project.id.to_string()),
 	];
 
 	TurnCard {
 		id: format!("project-{}", project.slug),
 		title: project.name.clone(),
+		about: None,
+		state: None,
+		level: 2,
 		href: Some(format!("/{}/{}", organization.slug, project.slug)),
-		source: "projects::projects".to_owned(),
+		source: crate::commands::Scope {
+			host: &console.host(),
+			organization: Some(&organization.slug),
+			project: Some(&project.slug),
+			environment: None,
+		}
+		.command("lk cloud project show"),
 		index,
 		front,
+		lead: false,
 		back,
 	}
 	.build(console.turned)
 }
 
-/// A label and its value, on the back of a card.
-pub(crate) fn fact(label: &str, value: &str) -> Element {
-	View()
-		.class("flex-row flex-wrap items-center gap-2")
-		.child(Text(label).class(style::UNDERSIDE_LABEL).class("w-16"))
-		.child(
-			Text(value.to_owned())
-				.class(style::UNDERSIDE_TEXT)
-				.class(style::MONO),
-		)
-}
-
-/// No projects yet: a sheet with the three ways in.
+/// No projects yet: a sheet in Welcome's order, so a first run reads the
+/// same wherever it starts: the steps from the terminal, which is where an
+/// app ships from, then what the plan includes, then the other way in, an
+/// empty project made here. On a phone, someone in more than one
+/// organisation switches from here, as from the list.
 fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms) -> Element {
 	let console = *console;
 	let org = &organization.slug;
-	let ways = [
-		(
-			"From your terminal",
-			"For an app you already have.",
-			format!("/{org}/new?path=terminal"),
-		),
-		(
-			"A starter, in one press",
-			"No code yet? Ship one of ours and change it later.",
-			format!("/{org}/new?path=starter"),
-		),
-		(
-			"From GitHub",
-			"Ship a repository you already have on GitHub.",
-			format!("/{org}/new?path=github"),
-		),
-	];
-	let mut lines = vec![
+	let several = matches!(console.me(), Load::Ready(me) if me.organizations.len() > 1);
+	// Someone who can't make projects is told who does, rather than shown
+	// steps the cloud would refuse.
+	if !organization
+		.role
+		.allows(leptoskit_cloud::access::Permission::CreateProject)
+	{
+		return View()
+			.class("flex-col items-start w-full")
+			.test_id("projects-empty")
+			.child(crate::components::wide_sheet(vec![
+				View()
+					.class("flex-col gap-2")
+					.child(Heading(1, "No projects yet").class(style::DISPLAY))
+					.child(
+						Text(format!(
+							"A project is one app here: its environments, its deployments and \
+							 what they cost. Owners, admins and developers make them in {}; once \
+							 they do, they show here.",
+							organization.name
+						))
+						.class(style::SECONDARY),
+					),
+				View()
+					.class("flex-col gap-1")
+					.child(crate::components::link(
+						"See the members and their roles in Organisation settings →",
+						format!("/{org}/settings/organization"),
+					))
+					// A phone has no rail: the way to another organisation,
+					// as the creator's page ends with it.
+					.children(several.then(|| {
+						View()
+							.class("flex md:hidden")
+							.child(crate::components::link(
+								"Your organisations →",
+								"/organizations",
+							))
+					})),
+				crate::components::plan_terms(plan),
+			]));
+	}
+	let lines = vec![
 		View()
 			.class("flex-col gap-2")
-			.child(Heading(1, "Ship your first app").class(style::DISPLAY))
+			.child(Heading(1, "No projects yet").class(style::DISPLAY))
 			.child(
 				Text(
-					"Three ways in. Each ends the same way: a signed release sheet and a live URL.",
+					"A project is one app here: its environments, its deployments and what they \
+					 cost. Ship one from your terminal, or make an empty one now and ship to it \
+					 later.",
 				)
 				.class(style::SECONDARY),
+			)
+			// A phone has no rail with New project, and the steps run a
+			// screen or two: the empty project is a tap from the top there,
+			// and closes the sheet from 768px.
+			.child(
+				View()
+					.class("flex md:hidden")
+					.child(crate::components::link(
+						"Start with an empty project →",
+						format!("/{org}/new"),
+					)),
 			),
-		View()
-			.class("flex-col gap-2")
-			.role(Role::List)
-			.accessibility_label("Ways to ship")
-			.children(
-				ways.into_iter()
-					.enumerate()
-					.map(|(index, (title, detail, href))| {
-						View().role(Role::ListItem).child(
-							focus_ring(
-								console.focus,
-								&format!("projects-way-{index}"),
-								Pressable(title)
-									.href(href)
-									.class(
-										"min-h-11 flex-row items-center gap-3 rounded-lg px-3 \
-										 py-2 hover:bg-[var(--cloud-sunken)] cursor-pointer",
-									)
-									.child(
-										View()
-											.class("flex-1 flex-col gap-1")
-											.child(Text(title).class(style::CARD_TITLE))
-											.child(Text(detail).class(style::SECONDARY)),
-									)
-									.child(Text("→").class(style::SECONDARY).aria_hidden(true)),
-							)
-							.class("w-full"),
-						)
-					}),
-			),
+		crate::components::sheet_rule(),
+		GetStarted {
+			host: console.host(),
+			organization: (!organization.personal).then(|| org.clone()),
+			level: 2,
+			explain_launch: true,
+		}
+		.build(console.copied),
 	];
-
-	if let PlanTerms::Known { name, includes } = plan {
-		lines.push(Text(format!("{name}: {includes}.")).class(style::MUTED));
-	}
+	// A team is for working with other people: a new one says how they
+	// get in, where the person may invite them.
+	let invite = (!organization.personal
+		&& organization
+			.role
+			.allows(leptoskit_cloud::access::Permission::ManageMembers))
+	.then(|| {
+		crate::components::link(
+			// The drop-in opens on General, its Members tab beside it: the
+			// link names the page it opens.
+			"Invite people in Organisation settings →",
+			format!("/{org}/settings/organization"),
+		)
+	});
+	let mut lines = lines;
+	// The plan after the steps, on its own card, as on Welcome; an operator
+	// of a cloud that takes no payment is linked to the grant it names, as
+	// Billing links it.
+	let grant = (plan.sells == Some(false) && plan.operator).then(|| {
+		super::billing::grant_link(
+			&console,
+			organization,
+			(
+				format!("{}'s projects", organization.name),
+				format!("/{org}"),
+			),
+		)
+	});
+	lines.push(crate::components::plan_terms_and(
+		plan,
+		grant.into_iter().collect(),
+	));
+	// Then the other way in, and the ways on: inviting people, and on a
+	// phone, which has no rail, switching to another organisation.
+	let switch = several.then(|| {
+		View()
+			.class("flex md:hidden")
+			.child(crate::components::link(
+				"Your organisations →",
+				"/organizations",
+			))
+	});
+	lines.push(
+		// A little room between links, so one that wraps keeps apart from
+		// its neighbours.
+		View()
+			.class("flex-col gap-1")
+			.child(
+				View()
+					.class("hidden md:flex")
+					.child(crate::components::link(
+						"Or start with an empty project →",
+						format!("/{org}/new"),
+					)),
+			)
+			.children(invite)
+			.children(switch),
+	);
 
 	View()
-		.class("flex-col items-center w-full")
+		.class("flex-col items-start w-full")
 		.test_id("projects-empty")
-		.child(sheet(lines))
+		.child(crate::components::wide_sheet(lines))
 }

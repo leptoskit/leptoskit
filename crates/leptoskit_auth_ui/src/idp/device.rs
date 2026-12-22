@@ -11,6 +11,7 @@ use leptoskit_idp::client::decide_device;
 use leptoskit_idp::client::device_request;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Status;
@@ -268,6 +269,7 @@ impl DeviceState {
 						.autocomplete("one-time-code")
 						.value(typed.get_untracked())
 						.on_change(move |text| typed.set(text.to_owned()))
+						.submit_label(SubmitLabel::Go)
 						.on_key(on_enter(move || this.send()))
 						.class(appearance.class(Part::Input)),
 				))

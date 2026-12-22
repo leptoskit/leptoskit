@@ -14,18 +14,17 @@ pub fn sheet(children: impl IntoIterator<Item = Element>) -> Element {
 	View()
 		.class(style::SHEET_FRAME)
 		.child(View().class(style::SHEET_BLOCK).aria_hidden(true))
-		.child(
-			View()
-				.class(style::SHEET)
-				.child(
-					View()
-						.class(
-							"absolute top-0 bottom-0 left-2 md:left-3 w-px bg-[var(--cloud-ember)]/50",
-						)
-						.aria_hidden(true),
-				)
-				.children(children),
-		)
+		.child(View().class(style::SHEET).children(children))
+}
+
+/// [`sheet`] as wide as the console's one-column pages, for a sheet that
+/// is a page inside the console, such as an organisation with no
+/// projects.
+pub fn wide_sheet(children: impl IntoIterator<Item = Element>) -> Element {
+	View()
+		.class(style::SHEET_FRAME_WIDE)
+		.child(View().class(style::SHEET_BLOCK).aria_hidden(true))
+		.child(View().class(style::SHEET).children(children))
 }
 
 /// A ruled line across a sheet: a 1px view, never a per-edge border.
@@ -47,7 +46,8 @@ pub enum StampSize {
 /// rest.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stamp {
-	/// The words, in capitals: `APPROVED 14:01`.
+	/// The words, in sentence case: the stamp sets them in capitals
+	/// (`style::document_css`), such as `Approved`.
 	pub words: String,
 	/// What a screen reader says, in sentence case: "Approved at 14:01".
 	pub label: String,
@@ -79,7 +79,7 @@ impl Stamp {
 			.role(Role::Img)
 			.accessibility_label(self.label.clone())
 			.motion(
-				Motion::enter(Pose::new().opacity(0.0).scale(1.4).rotate(resting - 6.0))
+				Motion::enter(Pose::new().scale(1.4).rotate(resting - 6.0))
 					.duration(Duration::from_millis(320))
 					.spring(Spring::SNAPPY),
 			)

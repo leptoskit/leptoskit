@@ -2,30 +2,33 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
+"Skip to the page"                           #ffffff on #211a41 16.29
 "Acme"                                       #ffffff on #211a41 16.29
-"Hobby"                                      #cacad3 on #211a41 10.01
-"A"                                          #181232 on #ffffff 17.93
+"Hobby"                                      #ffffff on #342556 13.59
+"Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
 "Acme"                                       #ffffff on #211a41 16.29
-"Switch"                                     #cacad3 on #211a41 10.01
-"Filter projects"                            #cacad3 on #211a41 10.01
-"/"                                          #bcb1d3 on #181232  8.85
+"Your organisations"                         #cacad3 on #211a41 10.01
 "Projects"                                   #cacad3 on #211a41 10.01
-"PROJECTS"                                   #bcb1d3 on #211a41  8.04
-"N"                                          #cacad3 on #181232 11.01
+"N"                                          #cacad3 on #211a41 10.01
 "notes"                                      #cacad3 on #211a41 10.01
 "New project"                                #cacad3 on #211a41 10.01
-"Billing"                                    #ffffff on #342556 13.59
 "Organisation"                               #cacad3 on #211a41 10.01
+"Billing"                                    #ffffff on #342556 13.59
+"Settings"                                   #cacad3 on #211a41 10.01
 "Billing"                                    #ffffff on #181232 17.93
-"Plan"                                       #ffffff on #211a41 16.29
-"Hobby · free"                               #ffffff on #211a41 16.29
-"✓"                                          #ffffff on #211a41 16.29
-"Phantom"                                    #ffffff on #211a41 16.29
+"Plan and usage for Acme."                   #cacad3 on #181232 11.01
+"Plan"                                       #cacad3 on #211a41 10.01
+"Hobby, free"                                #ffffff on #211a41 16.29
+"The organisation can have up to 3 projec"   #cacad3 on #211a41 10.01
+"Phantom"                                    #ffffff on #342556 13.59
 "Solflare"                                   #cacad3 on #211a41 10.01
 "Pay with Phantom (Solana)"                  #181232 on #fadb2c 13.00
 "Or pay on chain with Solana Subscription"   #cacad3 on #211a41 10.01
-"lk cloud billing solana prepare --plan p"   #ffffff on #211a41 16.29
-"Spend cap"                                  #ffffff on #211a41 16.29
-"This cloud has no prices for the plan, s"   #cacad3 on #211a41 10.01
-"November 2026 so far"                       #ffffff on #211a41 16.29
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud billing solana prepare --plan p"   #ffffff on #342556 13.59
+"--org acme --url https://cloud.example.t"   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Usage"                                      #cacad3 on #211a41 10.01
+"November\u{a0}2026 so far"                  #ffffff on #211a41 16.29
 "Usage isn't priced here: no prices"         #cacad3 on #211a41 10.01

@@ -51,26 +51,301 @@ pub struct Rejected {
 	/// The stable machine-readable error code.
 	pub code: String,
 	message: String,
+	/// The `--org` and `--project` the person typed, added to each
+	/// `lk cloud` command the refusal quotes ([`Rejected::scoped`]).
+	scope: String,
+	/// The `--environment` the person typed, added to each command the
+	/// refusal quotes about an environment ([`Rejected::in_environment`]).
+	environment: String,
+	/// The `--url` the person typed, added to every `lk cloud` command the
+	/// refusal quotes ([`Rejected::at_url`]).
+	url: String,
+	/// Whether an operator's command was refused: it works on the whole
+	/// cloud, so the lists of what the person may see aren't where to look
+	/// ([`Rejected::by_operator`]).
+	operator: bool,
 }
 
 impl std::fmt::Display for Rejected {
 	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(&url_commands(
+			&scope_environment_commands(&self.text(), &self.scope, &self.environment),
+			&self.url,
+		))
+	}
+}
+
+/// `text` with `scope` (` --org acme --project shop`) added to each
+/// `lk cloud` command it quotes that names neither, and `environment`
+/// (` --environment staging`) to each one about an environment that
+/// doesn't name it, so a command copied from what's printed reaches what
+/// the person was looking at. `lk cloud env …` names its environment
+/// itself.
+pub(super) fn scope_environment_commands(text: &str, scope: &str, environment: &str) -> String {
+	const ABOUT_AN_ENVIRONMENT: [&str; 15] = [
+		"deploy",
+		"rollback",
+		"cancel",
+		"deployments",
+		"logs",
+		"status",
+		"secret",
+		"var",
+		"domain",
+		"db",
+		"notifications",
+		"open",
+		"publish",
+		"publications",
+		"users",
+	];
+	let text = scope_commands(text, scope);
+	if environment.is_empty() {
+		return text;
+	}
+	let mut out = String::with_capacity(text.len() + environment.len());
+	for (index, part) in text.split('`').enumerate() {
+		if index > 0 {
+			out.push('`');
+		}
+		let quoted = index % 2 == 1;
+		let about = part
+			.strip_prefix("lk cloud ")
+			.and_then(|rest| rest.split(' ').next())
+			.is_some_and(|command| ABOUT_AN_ENVIRONMENT.contains(&command));
+		if quoted && about && !part.contains("--environment") && !part.contains(" -e ") {
+			out.push_str(part);
+			out.push_str(environment);
+		} else {
+			out.push_str(part);
+		}
+	}
+	out
+}
+
+/// `text` with `url` (` --url https://cloud.example.com`) added to every
+/// `lk cloud` command it quotes that doesn't name one, an operator's and
+/// one that names its organisation too: a cloud named by `--url` is named
+/// again, or the command goes to the hosted cloud.
+pub(super) fn url_commands(text: &str, url: &str) -> String {
+	if url.is_empty() {
+		return text.to_owned();
+	}
+	let mut out = String::with_capacity(text.len() + url.len());
+	for (index, part) in text.split('`').enumerate() {
+		if index > 0 {
+			out.push('`');
+		}
+		out.push_str(part);
+		if index % 2 == 1 && part.starts_with("lk cloud ") && !part.contains("--url") {
+			out.push_str(url);
+		}
+	}
+	out
+}
+
+/// `text` with `scope` (` --org acme --project shop`) added to each
+/// `lk cloud` command it quotes that names neither.
+fn scope_commands(text: &str, scope: &str) -> String {
+	if scope.is_empty() {
+		return text.to_owned();
+	}
+	let mut out = String::with_capacity(text.len() + scope.len());
+	for (index, part) in text.split('`').enumerate() {
+		if index > 0 {
+			out.push('`');
+		}
+		out.push_str(part);
+		let quoted = index % 2 == 1;
+		// `lk cloud org members acme` names its organisation itself, an
+		// operator's command (`lk cloud operator plan grant acme`) works on
+		// the whole cloud, never in a project, and signing in, joining the
+		// cloud and listing your organisations are about no organisation.
+		let words: Vec<&str> = part.split(' ').collect();
+		let of_no_organization = matches!(
+			(words.get(2), words.get(3)),
+			(Some(&("login" | "logout" | "waitlist")), _)
+				| (Some(&"invite"), Some(&"redeem"))
+				| (Some(&"org"), Some(&"list"))
+		);
+		let names_its_organization = of_no_organization
+			|| part.starts_with("lk cloud operator ")
+			|| part.strip_prefix("lk cloud org ").is_some_and(|rest| {
+				rest.split(' ')
+					.nth(1)
+					.is_some_and(|word| !word.is_empty() && !word.starts_with('-'))
+			});
+		if quoted
+			&& part.starts_with("lk cloud ")
+			&& !names_its_organization
+			&& !part.contains("--org")
+			&& !part.contains("--project")
+		{
+			out.push_str(scope);
+		} else if quoted && part.starts_with("lk cloud ") && !part.contains("--url") {
+			// A command that names its own organisation or project still
+			// needs the cloud the person named.
+			out.push_str(scope.find(" --url ").map_or("", |at| &scope[at..]));
+		}
+	}
+	out
+}
+
+impl Rejected {
+	/// What the refusal says, before the scope is added to its commands.
+	fn text(&self) -> String {
+		let mut f = String::new();
+		let _ = self.write_text(&mut f);
+		f
+	}
+
+	fn write_text(&self, f: &mut String) -> std::fmt::Result {
+		use std::fmt::Write as _;
 		if self.code == "plan_not_applied" && !self.message.is_empty() {
 			let server = super::printable(&self.message).replace('\n', " ");
 			let server = server.trim_end_matches('.');
 
 			return write!(f, "{server}. Check `lk cloud billing status`.");
 		}
-
+		// The server says the person's role, in which organisation (its
+		// first quoted word) and which roles can; `org members` lists who
+		// has them there, whichever organisation the command named.
+		if self.code == "insufficient_role" && !self.message.is_empty() {
+			let server = sentence(&self.message);
+			let members = self
+				.message
+				.split('`')
+				.nth(1)
+				.filter(|organization| !organization.is_empty())
+				.map_or_else(
+					|| "lk cloud org members".to_owned(),
+					|organization| {
+						format!("lk cloud org members {}", super::printable(organization))
+					},
+				);
+			return write!(f, "{server} Ask one of them: `{members}` lists them.");
+		}
+		// The server says which rule a slug breaks, as the console does,
+		// and here, as there, the nearest slug that keeps the rules follows
+		// (made from the slug it quotes first).
+		if self.code == "invalid_slug" && !self.message.is_empty() {
+			let server = sentence(&self.message);
+			let typed = self.message.split('`').nth(1).unwrap_or_default();
+			return match leptoskit_cloud::slug::Slug::suggest(typed)
+				.ok()
+				.filter(|suggestion| suggestion.as_str() != typed)
+			{
+				Some(suggestion) => write!(f, "{server} Try `{}`.", suggestion.as_str()),
+				None => f.write_str(&server),
+			};
+		}
+		// An app's own auth answers in its own words, so the CLI's are
+		// kept for those.
+		if let Some(message) = users_message(&self.code) {
+			return f.write_str(message);
+		}
+		// The cloud's own sentence, as the console shows it, with where to
+		// look next where it names no command; the CLI's own words only
+		// where the cloud sent none.
+		if !self.message.is_empty() {
+			let server = sentence(&self.message);
+			return match next_step(&self.code).filter(|_| {
+				!(server.contains("`lk cloud")
+					|| self.operator && self.code.ends_with("_not_found"))
+			}) {
+				Some(step) => write!(f, "{server} {step}"),
+				None => f.write_str(&server),
+			};
+		}
 		match message(&self.code) {
 			Some(message) => f.write_str(message),
-			None => f.write_str(&super::printable(&self.message).replace('\n', " ")),
+			None => f.write_str(&sentence(&self.message)),
 		}
+	}
+
+	/// This refusal with `scope` (` --org acme --project shop`) added to
+	/// each `lk cloud` command it quotes that names neither, the server's
+	/// and the CLI's own alike, so the command reaches what the person
+	/// typed.
+	#[must_use]
+	pub fn scoped(mut self, scope: &str) -> Self {
+		scope.clone_into(&mut self.scope);
+		self
+	}
+
+	/// This refusal with `environment` (` --environment staging`) added to
+	/// each `lk cloud` command it quotes about an environment that doesn't
+	/// name one ([`scope_environment_commands`]).
+	#[must_use]
+	pub fn in_environment(mut self, environment: &str) -> Self {
+		environment.clone_into(&mut self.environment);
+		self
+	}
+
+	/// This refusal with `url` (` --url https://cloud.example.com`) added
+	/// to every `lk cloud` command it quotes ([`url_commands`]).
+	#[must_use]
+	pub fn at_url(mut self, url: &str) -> Self {
+		url.clone_into(&mut self.url);
+		self
+	}
+
+	/// This refusal of an operator's command, which works on the whole
+	/// cloud: no list of what the person may see is offered after its
+	/// `*_not_found` refusals (a flag's hint still is).
+	#[must_use]
+	pub fn by_operator(mut self, operator: bool) -> Self {
+		self.operator = operator;
+		self
 	}
 }
 
 impl std::error::Error for Rejected {}
 
+/// The server's words for a refusal, printable and on one line, as a
+/// sentence: a capital first and a full stop last.
+pub(super) fn sentence(server: &str) -> String {
+	let server = super::printable(server).replace('\n', " ");
+	let server = server.trim().trim_end_matches('.');
+	let mut letters = server.chars();
+	let Some(first) = letters.next() else {
+		return String::new();
+	};
+	let mut sentence: String = first.to_uppercase().chain(letters).collect();
+	if !sentence.ends_with(['?', '!']) {
+		sentence.push('.');
+	}
+	sentence
+}
+
+/// Where to look after the cloud's sentence for a refusal `code`, where
+/// that sentence names no command: the list of what can be named.
+fn next_step(code: &str) -> Option<&'static str> {
+	Some(match code {
+		"organization_not_found" => "`lk cloud org list` lists the ones you can.",
+		"project_not_found" => "`lk cloud project list` lists the ones you can.",
+		"environment_not_found" => "`lk cloud env list` lists its environments.",
+		"invitation_not_found" => "`lk cloud org invitations` lists them.",
+		"member_not_found" => "`lk cloud org members` lists them.",
+		"token_not_found" => "`lk cloud token list` lists them.",
+		"variable_not_found" => "`lk cloud var list` lists them.",
+		"secret_not_found" => "`lk cloud secret list` lists them.",
+		"domain_not_found" => "`lk cloud domain list` lists them.",
+		"deployment_not_found" => "`lk cloud deployments` lists them.",
+		"backup_not_found" => "`lk cloud db backups` lists them.",
+		"publication_not_found" => "`lk cloud publications list` lists them.",
+		// Where the cloud's sentence names a setting, the flag that sets it.
+		"invalid_lifetime" => "`--expires` takes one of them.",
+		"invalid_max_uses" => "`--max-uses` sets it.",
+		"invalid_expiry" => "`--expires-in-days` sets it.",
+		"reason_required" => "`--reason` gives it.",
+		"not_shipped" => "`lk cloud deploy`, in the app's folder, ships it.",
+		"confirmation_mismatch" => "`--confirm` takes it.",
+		_ => return None,
+	})
+}
+
+/// The CLI's own words for a refusal `code`, for a cloud that sent none.
 fn message(code: &str) -> Option<&'static str> {
 	Some(match code {
 		"sign_in_required" => "You're not signed in. Run `lk cloud login`.",
@@ -80,8 +355,13 @@ fn message(code: &str) -> Option<&'static str> {
 		"organization_not_found" => "Organization not found. Check `lk cloud org list`.",
 		"project_not_found" => "Project not found. Check `lk cloud project list`.",
 		"environment_not_found" => "Environment not found. Check `lk cloud env list`.",
+		"not_deployed" => {
+			"Nothing has shipped to this environment yet, so there's nothing to wake. Run `lk cloud \
+			 deploy` in the app's folder."
+		}
 		"insufficient_role" => {
-			"Your role doesn't allow this. Ask an organization owner for access."
+			"Your role doesn't allow this. `lk cloud org members` lists each member's role: ask an \
+			 owner or an admin to change yours."
 		}
 		"insufficient_scope" => {
 			"This token doesn't allow this. Use a token with the required scope."
@@ -89,12 +369,15 @@ fn message(code: &str) -> Option<&'static str> {
 		"stale_revision" => {
 			"Someone else changed this environment. Retry to read its current revision."
 		}
-		"confirmation_mismatch" => "Confirmation didn't match. Pass the exact slug with --confirm.",
+		"confirmation_mismatch" => {
+			"That confirmation didn't match. `--confirm` takes what the command names, again."
+		}
 		"production" => "Production cannot be deleted. Delete the project to remove it.",
 		"slug_taken" => "That slug is in use. Choose another slug.",
 		"name_taken" => "That name is in use. Choose another name.",
 		"already_member" => {
-			"That person is already a member. Use `lk cloud org set-role` to change their role."
+			"That person is already a member. `lk cloud org set-role <organisation> <account> \
+			 --role <role>` changes their role."
 		}
 		"last_owner" => "This is the last owner. Make another member an owner first.",
 		"token_too_strong" => {
@@ -106,8 +389,8 @@ fn message(code: &str) -> Option<&'static str> {
 		"invalid_email" => "That email address isn't valid. Check the address and retry.",
 		"invalid_name" => "That name isn't valid. Choose a nonempty name and retry.",
 		"invalid_slug" => {
-			"That slug isn't valid. Use 3 to 40 lowercase letters, digits and hyphens, starting \
-			 with a letter."
+			"That slug isn't valid. A slug is 3 to 40 lower-case letters, digits and hyphens, \
+			 starting with a letter."
 		}
 		"invalid_detected" => {
 			"Detected targets or variable names aren't valid. Send names only and retry."
@@ -134,7 +417,8 @@ fn message(code: &str) -> Option<&'static str> {
 			 grant or active subscription. Check `lk cloud billing status`."
 		}
 		"invitation_invalid" => {
-			"That invitation is no longer valid. Ask an organization owner for a new invitation."
+			"That invitation is no longer valid. Ask an owner or an admin of the organization for a new \
+			 invitation."
 		}
 		"invitation_not_found" => "Invitation not found. Check `lk cloud org invitations`.",
 		"member_not_found" => "Member not found. Check `lk cloud org members`.",
@@ -153,12 +437,12 @@ fn message(code: &str) -> Option<&'static str> {
 		"variable_not_found" => "Variable not found. Check `lk cloud var list`.",
 		"secret_not_found" => "Secret not found. Check `lk cloud secret list`.",
 		"name_is_secret" => {
-			"A secret has that name. Unset it with `lk cloud secret unset` first, or choose \
-			 another name."
+			"A secret has that name. Unset it with `lk cloud secret unset <NAME>` first, or \
+			 choose another name."
 		}
 		"name_is_variable" => {
-			"A variable has that name. Unset it with `lk cloud var unset` first, or choose another \
-			 name."
+			"A variable has that name. Unset it with `lk cloud var unset <NAME>` first, or \
+			 choose another name."
 		}
 		"too_many_variables" => "This environment has too many variables. Unset one and retry.",
 		"too_many_secrets" => "This environment has too many secrets. Unset one and retry.",
@@ -176,6 +460,20 @@ fn message(code: &str) -> Option<&'static str> {
 		"domain_taken" => "Another environment holds that hostname. Detach it there first.",
 		"dns_unavailable" => "The DNS lookup failed. Retry in a minute.",
 		"too_many_domains" => "This environment has too many domains. Remove one and retry.",
+		"invalid_period" => "Use a month such as 2026-11.",
+		_ => {
+			return deployment_message(code)
+				.or_else(|| users_message(code))
+				.or_else(|| users_route_message(code))
+				.or_else(|| billing_message(code));
+		}
+	})
+}
+
+/// The CLI's own words for what stops a deployment, a backup, an upload or
+/// a publish, for a cloud that sent none.
+fn deployment_message(code: &str) -> Option<&'static str> {
+	Some(match code {
 		"deployment_in_flight" => {
 			"A deployment of this environment is under way. Wait for it to finish, then retry."
 		}
@@ -216,33 +514,41 @@ fn message(code: &str) -> Option<&'static str> {
 			 publications list`."
 		}
 		"publication_not_found" => "Publish not found. Check `lk cloud publications list`.",
-		"invalid_period" => "Use a month such as 2026-11.",
-		_ => return users_message(code).or_else(|| billing_message(code)),
+		_ => return None,
 	})
 }
 
-/// What the cloud's routes for an app's users refuse with
-/// ([`leptoskit_cloud::users`]), and what their app's own auth does.
+/// What an app's own auth refuses with, through the cloud's routes for its
+/// users: its sentence is the app's, so the CLI says it in the cloud's
+/// words.
 fn users_message(code: &str) -> Option<&'static str> {
 	Some(match code {
-		"not_shipped" => {
-			"Nothing has shipped to this environment yet, so its app has no users. Run `lk \
-			 deploy` first."
-		}
-		"platform_unavailable" => {
-			"The live release doesn't take the cloud's calls: it needs [auth] and leptoskit's \
-			 `auth-platform` feature. Ship it again with them."
-		}
-		"app_unavailable" => "The app didn't answer. Try again in a moment.",
-		"reason_required" => {
-			"In production, say why with --reason. The app's activity and the cloud's audit log \
-			 keep it."
-		}
-		"invalid_reason" => "A reason is 200 characters at most.",
 		"step_up_required" | "reauthenticate" => {
 			"Changing an app's users needs a sign-in from the last five minutes. Run `lk cloud \
 			 login --fresh`, then try again."
 		}
+		_ => return None,
+	})
+}
+
+/// The CLI's own words for what the cloud's routes for an app's users
+/// ([`leptoskit_cloud::users`]) refuse with, for a cloud that sent none.
+fn users_route_message(code: &str) -> Option<&'static str> {
+	Some(match code {
+		"not_shipped" => {
+			"Nothing has shipped to this environment yet, so its app has no users: `lk cloud \
+			 deploy`, in the app's folder, ships it."
+		}
+		"platform_unavailable" => {
+			"The live release doesn't take the cloud's calls: it needs `[auth]` and the \
+			 `auth-platform` feature of `leptoskit`, so ship it again with them."
+		}
+		"app_unavailable" => "The app didn't answer. Try again in a moment.",
+		"reason_required" => {
+			"Say why you're signing in as them: in production, their activity and the cloud's \
+			 audit log keep the reason. `--reason` gives it."
+		}
+		"invalid_reason" => "A reason is 200 characters at most.",
 		_ => return None,
 	})
 }
@@ -312,6 +618,10 @@ impl Reply {
 			status: self.status,
 			code: code.to_owned(),
 			message,
+			scope: String::new(),
+			environment: String::new(),
+			url: String::new(),
+			operator: false,
 		}
 		.into())
 	}
@@ -351,6 +661,10 @@ impl Reply {
 			status: self.status,
 			code,
 			message,
+			scope: String::new(),
+			environment: String::new(),
+			url: String::new(),
+			operator: false,
 		}
 		.into())
 	}
@@ -443,4 +757,81 @@ pub(super) fn put(
 		 again."
 	);
 	Ok(())
+}
+
+#[cfg(test)]
+mod scope_tests {
+	use super::Rejected;
+
+	#[test]
+	fn a_refusal_s_commands_keep_the_scope_typed() {
+		let rejected = Rejected {
+			status: 409,
+			code: "plan_limit_exceeded".to_owned(),
+			message:
+				"`production` is over: change it with `lk cloud env update production --max 1`, \
+			          or see `lk cloud usage --org acme`"
+					.to_owned(),
+			scope: String::new(),
+			environment: String::new(),
+			url: String::new(),
+			operator: false,
+		};
+		assert_eq!(
+			rejected.scoped(" --org acme --project shop").to_string(),
+			"`production` is over: change it with `lk cloud env update production --max 1 --org \
+			 acme --project shop`, or see `lk cloud usage --org acme`."
+		);
+	}
+
+	#[test]
+	fn a_refusal_s_commands_name_the_cloud_typed_every_time() {
+		let rejected = Rejected {
+			status: 409,
+			code: "spend_cap_reached".to_owned(),
+			message: "see the usage with `lk cloud usage`, and grant `acme` another plan with `lk \
+			          cloud operator plan grant acme --plan <plan>`; `lk cloud org members acme` \
+			          lists who"
+				.to_owned(),
+			scope: String::new(),
+			environment: String::new(),
+			url: String::new(),
+			operator: false,
+		};
+		assert_eq!(
+			rejected
+				.scoped(" --org acme --url https://cloud.example.com")
+				.at_url(" --url https://cloud.example.com")
+				.to_string(),
+			"See the usage with `lk cloud usage --org acme --url https://cloud.example.com`, and \
+			 grant `acme` another plan with `lk cloud operator plan grant acme --plan <plan> --url \
+			 https://cloud.example.com`; `lk cloud org members acme --url \
+			 https://cloud.example.com` lists who."
+		);
+	}
+
+	#[test]
+	fn a_refusal_s_commands_reach_the_environment_typed_and_name_an_organisation_once() {
+		let rejected = Rejected {
+			status: 409,
+			code: "deployment_in_flight".to_owned(),
+			message:
+				"deployment #7 of `staging` is building; wait for it (`lk cloud deployments` lists \
+				 it), or stop it with `lk cloud cancel 7`; `lk cloud org members acme` lists who"
+					.to_owned(),
+			scope: String::new(),
+			environment: String::new(),
+			url: String::new(),
+			operator: false,
+		};
+		assert_eq!(
+			rejected
+				.scoped(" --org acme")
+				.in_environment(" --environment staging")
+				.to_string(),
+			"Deployment #7 of `staging` is building; wait for it (`lk cloud deployments --org acme \
+			 --environment staging` lists it), or stop it with `lk cloud cancel 7 --org acme \
+			 --environment staging`; `lk cloud org members acme` lists who."
+		);
+	}
 }

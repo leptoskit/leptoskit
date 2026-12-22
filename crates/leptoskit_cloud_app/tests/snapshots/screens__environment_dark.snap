@@ -2,49 +2,122 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
+"Skip to the page"                           #ffffff on #211a41 16.29
 "ana"                                        #ffffff on #211a41 16.29
-"/"                                          #bcb1d3 on #211a41  8.04
+"/"                                          #cacad3 on #211a41 10.01
 "notes"                                      #ffffff on #211a41 16.29
-"production"                                 #181232 on #ff8c70  7.89
+"/"                                          #cacad3 on #211a41 10.01
+"production"                                 #ffffff on #211a41 16.29
 "Hobby"                                      #cacad3 on #211a41 10.01
-"A"                                          #181232 on #ffffff 17.93
+"Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
 "ana"                                        #ffffff on #211a41 16.29
-"Filter projects"                            #cacad3 on #211a41 10.01
-"/"                                          #bcb1d3 on #181232  8.85
 "Projects"                                   #cacad3 on #211a41 10.01
-"PROJECTS"                                   #bcb1d3 on #211a41  8.04
-"N"                                          #ffffff on #181232 17.93
+"N"                                          #ffffff on #342556 13.59
 "notes"                                      #ffffff on #342556 13.59
-"B"                                          #cacad3 on #181232 11.01
+"B"                                          #cacad3 on #211a41 10.01
 "Blog"                                       #cacad3 on #211a41 10.01
 "New project"                                #cacad3 on #211a41 10.01
-"Billing"                                    #cacad3 on #211a41 10.01
 "Organisation"                               #cacad3 on #211a41 10.01
-"notes"                                      #ffffff on #181232 17.93
-"ana/notes overview"                         #ffffff on #181232 17.93
-"production"                                 #181232 on #ffffff 17.93
-"staging"                                    #cacad3 on #181232 11.01
-"pr-81"                                      #cacad3 on #181232 11.01
-"pr-80"                                      #cacad3 on #181232 11.01
-"Overview"                                   #ffffff on #342556 13.59
-"Users"                                      #cacad3 on #181232 11.01
-"Organisations"                              #cacad3 on #181232 11.01
+"Billing"                                    #cacad3 on #211a41 10.01
+"Settings"                                   #cacad3 on #211a41 10.01
+"production"                                 #ffffff on #181232 17.93
+"Where people use your app."                 #cacad3 on #181232 11.01
+"production"                                 #ffffff on #342556 13.59
+"staging"                                    #ffffff on #181232 17.93
+"pr-81"                                      #ffffff on #181232 17.93
+"pr-80"                                      #ffffff on #181232 17.93
+"Overview"                                   #ffffff on #181232 17.93
+"App users"                                  #bcb1d3 on #181232  8.85
+"App orgs"                                   #bcb1d3 on #181232  8.85
 "Now running"                                #ffffff on #211a41 16.29
-"Workings"                                   #2feda1 on #152d52  8.99
-"notes-ana.apps.example.test ↗"              #ffffff on #211a41 16.29
-"✓ app: 2 of 2 ready · restarted once"       #4ad496 on #211a41  8.65
-"• search: asleep; the next request wakes"   #bcb1d3 on #211a41  8.04
-"Reported 20 Nov 2026, 14:02 UTC."           #bcb1d3 on #211a41  8.04
+"Workings"                                   #cacad3 on #211a41 10.01
+"notes-ana.apps.example.test"                #ffffff on #211a41 16.29
+"app  ready:"                                #4ad496 on #211a41  8.65
+"2 of 2 instances (restarted once)."         #cacad3 on #211a41 10.01
+"search  asleep:"                            #bcb1d3 on #211a41  8.04
+"the next request wakes it."                 #cacad3 on #211a41 10.01
+"Reported 20\u{a0}November\u{a0}2026, 14:02 UTC." #bcb1d3 on #211a41  8.04
 "Scale"                                      #ffffff on #211a41 16.29
-"Workings"                                   #2feda1 on #152d52  8.99
-"What people use."                           #cacad3 on #211a41 10.01
-"app: s, 256 MiB · 1–3 copies · always on"   #ffffff on #211a41 16.29
-"search: m, 512 MiB · up to 2 copies · sl"   #ffffff on #211a41 16.29
+"Workings"                                   #cacad3 on #211a41 10.01
+"app"                                        #ffffff on #211a41 16.29
+"Size"                                       #cacad3 on #211a41 10.01
+"s, 256 MiB"                                 #ffffff on #211a41 16.29
+"Instances"                                  #cacad3 on #211a41 10.01
+"1–3"                                        #ffffff on #211a41 16.29
+"When idle"                                  #cacad3 on #211a41 10.01
+"Stays on"                                   #ffffff on #211a41 16.29
+"search"                                     #ffffff on #211a41 16.29
+"Size"                                       #cacad3 on #211a41 10.01
+"m, 512 MiB"                                 #ffffff on #211a41 16.29
+"Instances"                                  #cacad3 on #211a41 10.01
+"up to 2"                                    #ffffff on #211a41 16.29
+"When idle"                                  #cacad3 on #211a41 10.01
+"Sleeps"                                     #ffffff on #211a41 16.29
+"Asleep, it uses no compute, and the firs"   #bcb1d3 on #211a41  8.04
 "App users"                                  #ffffff on #211a41 16.29
-"Workings"                                   #2feda1 on #152d52  8.99
+"Workings"                                   #cacad3 on #211a41 10.01
 "1,204"                                      #ffffff on #211a41 16.29
 "users"                                      #cacad3 on #211a41 10.01
 "In the last 30 days, 38 signed up and 41"   #ffffff on #211a41 16.29
 "People sign in with emailed codes, passk"   #ffffff on #211a41 16.29
-"People whose role is admin need a second"   #ffffff on #211a41 16.29
-"The app's [auth] settings in leptoskit.t"   #bcb1d3 on #211a41  8.04
+"How people sign in is set by"               #bcb1d3 on #211a41  8.04
+"[auth]"                                     #ffffff on #342556 13.59
+"in\u{a0}"                                   #bcb1d3 on #211a41  8.04
+"leptoskit.toml"                             #ffffff on #342556 13.59
+"."                                          #bcb1d3 on #211a41  8.04
+"From your terminal"                         #ffffff on #211a41 16.29
+"Deploy runs in the app's folder; the res"   #cacad3 on #211a41 10.01
+"Ship a new version from the app's folder"   #cacad3 on #211a41 10.01
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud deploy"                            #ffffff on #342556 13.59
+"Copy"                                       #ffffff on #181232 17.93
+"Follow its\u{a0}logs"                       #cacad3 on #211a41 10.01
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud logs --follow"                     #ffffff on #342556 13.59
+"--org ana --project notes --url https://"   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Set a\u{a0}variable"                        #cacad3 on #211a41 10.01
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud var set <NAME> <value>"            #ffffff on #342556 13.59
+"--org ana --project notes --url https://"   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Keep a secret, read from a variable in y"   #cacad3 on #211a41 10.01
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud secret set <NAME> --from-env <V"   #ffffff on #342556 13.59
+"--org ana --project notes --url https://"   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Add a domain: it prints the DNS records "   #cacad3 on #211a41 10.01
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud domain add <hostname>"             #ffffff on #342556 13.59
+"--org ana --project notes --url https://"   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud domain verify <hostname>"          #ffffff on #342556 13.59
+"--org ana --project notes --url https://"   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Change the scale of"                        #cacad3 on #211a41 10.01
+"app"                                        #ffffff on #342556 13.59
+","                                          #cacad3 on #211a41 10.01
+"such as to size"                            #cacad3 on #211a41 10.01
+"xs"                                         #ffffff on #342556 13.59
+","                                          #cacad3 on #211a41 10.01
+"smaller than its"                           #cacad3 on #211a41 10.01
+"s"                                          #ffffff on #342556 13.59
+"now; sizes run from"                        #cacad3 on #211a41 10.01
+"xs"                                         #ffffff on #342556 13.59
+"to\u{a0}"                                   #cacad3 on #211a41 10.01
+"xl"                                         #ffffff on #342556 13.59
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud env update production --size xs"   #ffffff on #342556 13.59
+"--org ana --project notes --url https://"   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"It restarts at the new scale now, and th"   #bcb1d3 on #211a41  8.04
+"leptoskit.toml"                             #cacad3 on #342556  8.35
+"sets the scale again, so set"               #bcb1d3 on #211a41  8.04
+"size = \"xs\""                              #cacad3 on #342556  8.35
+"under"                                      #bcb1d3 on #211a41  8.04
+"[cloud.environments.production]"            #cacad3 on #342556  8.35
+"there to keep\u{a0}it."                     #bcb1d3 on #211a41  8.04
+"Day-to-day "                                #ffffff on #211a41 16.29
+"commands"                                   #ffffff on #211a41 16.29

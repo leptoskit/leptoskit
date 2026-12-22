@@ -2,27 +2,25 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
+"LeptosKit Cloud"                            #2a1a40 on #fef0fc 14.45
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
 "ana"                                        #2a1a40 on #fef0fc 14.45
-"Hobby"                                      #4f4264 on #fef0fc  8.31
-"A"                                          #ffffff on #2a1a40 15.91
-"ana"                                        #2a1a40 on #fef0fc 14.45
-"Filter projects"                            #4f4264 on #fef0fc  8.31
-"/"                                          #6c5984 on #ffffff  6.18
 "Projects"                                   #4f4264 on #fef0fc  8.31
 "New project"                                #4f4264 on #fef0fc  8.31
-"Billing"                                    #4f4264 on #fef0fc  8.31
 "Organisation"                               #4f4264 on #fef0fc  8.31
-"Account"                                    #2a1a40 on #fef0fc 14.45
-"Manage your account info."                  #4f4264 on #fef0fc  8.31
-"Security"                                   #2a1a40 on #fef0fc 14.45
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Settings"                                   #4f4264 on #fef0fc  8.31
+"Your account"                               #2a1a40 on #ffffff 15.91
+"Who you are here, and how you sign in."     #4f4264 on #ffffff  9.15
+"Security"                                   #2a1a40 on #ffffff 15.91
 "Passkeys"                                   #2a1a40 on #fef0fc 14.45
 "Sign in with your fingerprint, face, or "   #4f4264 on #fef0fc  8.31
 "iCloud Keychain"                            #2a1a40 on #fef0fc 14.45
-"Created 18 November 2026 · last used 20 "   #4f4264 on #fef0fc  8.31
-"Synced to your other devices"               #4f4264 on #fef0fc  8.31
+"Created\u{a0}18\u{a0}November\u{a0}2026, last\u{a0}used\u{a0}20\u{a0}N" #4f4264 on #fef0fc  8.31
 "YubiKey 5"                                  #2a1a40 on #fef0fc 14.45
-"Created 19 November 2026 · not used yet"    #4f4264 on #fef0fc  8.31
-"On one device"                              #4f4264 on #fef0fc  8.31
+"Created\u{a0}19\u{a0}November\u{a0}2026, not\u{a0}used\u{a0}yet O" #4f4264 on #fef0fc  8.31
 "Two-step verification"                      #2a1a40 on #fef0fc 14.45
 "A second step after your email or passwo"   #4f4264 on #fef0fc  8.31
 "Authenticator app"                          #2a1a40 on #fef0fc 14.45
@@ -36,18 +34,17 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Where you're signed in. Sign out of any "   #4f4264 on #fef0fc  8.31
 "Firefox 133 on macOS"                       #2a1a40 on #fef0fc 14.45
 "This device"                                #4f4264 on #fef0fc  8.31
-"Signed in 18 November 2026 · last used 1"   #4f4264 on #fef0fc  8.31
+"Signed\u{a0}in\u{a0}18\u{a0}November\u{a0}2026, last\u{a0}used\u{a0}18" #4f4264 on #fef0fc  8.31
 "lk cloud 0.9.0 on ana-mbp"                  #2a1a40 on #fef0fc 14.45
-"Signed in 18 November 2026 · last used 2"   #4f4264 on #fef0fc  8.31
+"Signed\u{a0}in\u{a0}18\u{a0}November\u{a0}2026, last\u{a0}used\u{a0}20" #4f4264 on #fef0fc  8.31
 "Connected apps"                             #2a1a40 on #fef0fc 14.45
 "Apps you let use your account. Disconnec"   #4f4264 on #fef0fc  8.31
 "LeptosKit CLI"                              #2a1a40 on #fef0fc 14.45
 "Sign you in with your account. See your "   #4f4264 on #fef0fc  8.31
-"Last used 3 December 2026"                  #4f4264 on #fef0fc  8.31
 "Recent activity"                            #2a1a40 on #fef0fc 14.45
 "Sign-ins and changes to your account, ne"   #4f4264 on #fef0fc  8.31
 "Signed in"                                  #2a1a40 on #fef0fc 14.45
-"18 November 2026, 09:00 UTC · Firefox 13"   #4f4264 on #fef0fc  8.31
+"18\u{a0}November\u{a0}2026,\u{a0}09:00\u{a0}UTC, in\u{a0}Firefox\u{a0}" #4f4264 on #fef0fc  8.31
 "Delete account"                             #2a1a40 on #fef0fc 14.45
 "Deletes your account and everything in i"   #4f4264 on #fef0fc  8.31
-"Sign out"                                   #ba3535 on #fef0fc  5.23
+"Sign out"                                   #2a1a40 on #fef0fc 14.45

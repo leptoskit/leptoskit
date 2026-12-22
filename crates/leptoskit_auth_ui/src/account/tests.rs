@@ -368,7 +368,7 @@ impl Screen {
 			// The tester draws again on `pump`, so drawing tracks nothing.
 			move || drawing.with(|| untrack(|| account().into())),
 			1024.0,
-			2400.0,
+			4800.0,
 		)
 		.expect("the page draws");
 
@@ -392,6 +392,27 @@ impl Screen {
 			.props
 			.enabled
 			.unwrap_or(true)
+	}
+
+	/// Whether the button `name` can't act now: disabled, for want of
+	/// something, or busy, while a change runs. A busy one stays pressable,
+	/// so focus never lands on a control that then goes away.
+	fn waits(&self, name: &str) -> bool {
+		let props = self
+			.tester
+			.find(&Finder::role(NativeKind::Button, name))
+			.unwrap_or_else(|error| panic!("{name}: {error}"))
+			.props;
+		props.enabled == Some(false) || props.aria().busy == Some(true)
+	}
+
+	/// Whether the page says `words`, whichever of their spaces hold them
+	/// together.
+	fn says(&self, words: &str) -> bool {
+		self.tester
+			.semantics()
+			.replace("\\u{a0}", " ")
+			.contains(&format!(" \"{words}\""))
 	}
 
 	fn has(&self, finder: &Finder) -> bool {
@@ -439,7 +460,7 @@ fn the_factor_asked_for_first_is_marked_and_can_be_changed() {
 	assert!(!screen.has(&Finder::role(NativeKind::Button, "Ask for a passkey first")));
 	screen.tap(NativeKind::Button, "Ask for the authenticator app first");
 	assert!(
-		!screen.enabled(NativeKind::Button, "Turn off the authenticator app"),
+		screen.waits("Turn off the authenticator app"),
 		"one change at a time"
 	);
 
@@ -472,17 +493,14 @@ fn a_connected_app_can_be_disconnected() {
 	assert!(screen.has(&Finder::text("notes:read")));
 	screen.tap(NativeKind::Button, "Disconnect Notes CLI");
 
-	assert!(
-		!screen.enabled(NativeKind::Button, "Disconnect Editor"),
-		"one at a time"
-	);
+	assert!(screen.waits("Disconnect Editor"), "one at a time");
 }
 
 #[test]
 fn adding_an_address_waits_for_one() {
 	let mut screen = Screen::open(&World::default(), Account::new);
 	screen.tap(NativeKind::Button, "Add an email address");
-	assert!(!screen.enabled(NativeKind::Button, "Send a code"));
+	assert!(screen.waits("Send a code"));
 
 	screen
 		.tester
@@ -704,17 +722,17 @@ fn another_account_can_be_merged_in() {
 	assert_snapshot!(screen.tester.semantics());
 
 	let bring = Finder::role(NativeKind::Pressable, "Bring its data here");
-	let pressed = |screen: &Screen, finder: &Finder| {
+	let chosen = |screen: &Screen, finder: &Finder| {
 		screen
 			.tester
 			.find(finder)
 			.expect("the choice")
 			.props
 			.aria()
-			.pressed
+			.checked
 	};
 	assert_eq!(
-		pressed(&screen, &bring),
+		chosen(&screen, &bring),
 		Some(leptoskit_native::Tristate::True)
 	);
 
@@ -726,7 +744,7 @@ fn another_account_can_be_merged_in() {
 		))
 		.expect("choosing");
 	assert_eq!(
-		pressed(&screen, &bring),
+		chosen(&screen, &bring),
 		Some(leptoskit_native::Tristate::False)
 	);
 }
@@ -846,10 +864,7 @@ fn replacing_a_secret_or_deleting_an_app_asks_first() {
 		"The secret Notes has now stops working as soon as there's a new one."
 	)));
 	screen.tap(NativeKind::Button, "New secret");
-	assert!(
-		!screen.enabled(NativeKind::Button, "Delete Notes CLI"),
-		"one change at a time"
-	);
+	assert!(screen.waits("Delete Notes CLI"), "one change at a time");
 }
 
 #[cfg(feature = "idp")]
@@ -879,7 +894,7 @@ fn registering_an_app_needs_a_name_and_an_address() {
 		.expect("typing");
 	screen.tap(NativeKind::Button, "Register without a secret");
 	assert!(!screen.has(&Finder::text("Give the app a name.")));
-	assert!(!screen.enabled(NativeKind::Button, "Working…"), "sending");
+	assert!(screen.waits("Working…"), "sending");
 
 	// The new secret shows once, until it's copied.
 	let made: leptoskit_idp::RegisteredApp = from(json!({
@@ -1107,10 +1122,7 @@ fn what_support_did_says_so() {
 	let at = serde_json::from_value(json!("2026-12-03T17:05:00Z")).unwrap();
 
 	assert!(screen.has(&Finder::text("Disabled the account")));
-	assert!(screen.has(&Finder::text(format!(
-		"{} · By support",
-		English.date_time(at)
-	))));
+	assert!(screen.says(&format!("{}, by support", English.date_time(at))));
 }
 
 #[test]

@@ -70,7 +70,7 @@ pub(super) fn publish(
 		.file
 		.as_deref()
 		.and_then(Path::parent)
-		.context("Run `lk cloud publish` in a project with leptoskit.toml.")?;
+		.context("Publish from the app's folder, the one with leptoskit.toml.")?;
 	refuse_root(root)?;
 	super::ship::announce(
 		args,

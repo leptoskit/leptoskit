@@ -2,46 +2,118 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
 "ana"                                        #2a1a40 on #fef0fc 14.45
-"/"                                          #6c5984 on #fef0fc  5.61
+"/"                                          #4f4264 on #fef0fc  8.31
 "notes"                                      #2a1a40 on #fef0fc 14.45
 "Hobby"                                      #4f4264 on #fef0fc  8.31
-"A"                                          #ffffff on #2a1a40 15.91
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
 "ana"                                        #2a1a40 on #fef0fc 14.45
-"Filter projects"                            #4f4264 on #fef0fc  8.31
-"/"                                          #6c5984 on #ffffff  6.18
 "Projects"                                   #4f4264 on #fef0fc  8.31
-"PROJECTS"                                   #6c5984 on #fef0fc  5.61
-"N"                                          #2a1a40 on #ffffff 15.91
+"N"                                          #2a1a40 on #ffddef 12.76
 "notes"                                      #2a1a40 on #ffddef 12.76
-"B"                                          #4f4264 on #ffffff  9.15
+"B"                                          #4f4264 on #fef0fc  8.31
 "Blog"                                       #4f4264 on #fef0fc  8.31
 "New project"                                #4f4264 on #fef0fc  8.31
-"Billing"                                    #4f4264 on #fef0fc  8.31
 "Organisation"                               #4f4264 on #fef0fc  8.31
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Settings"                                   #4f4264 on #fef0fc  8.31
 "notes"                                      #2a1a40 on #ffffff 15.91
-"ana/notes"                                  #4f4264 on #ffffff  9.15
-"Region eu-central · since 2 Nov 2026"       #6c5984 on #ffffff  6.18
-"Environments"                               #2a1a40 on #ffffff 15.91
-"production"                                 #4f4264 on #ffffff  9.15
-"staging"                                    #4f4264 on #ffffff  9.15
-"pr-81"                                      #4f4264 on #ffffff  9.15
-"pr-80"                                      #4f4264 on #ffffff  9.15
+"·"                                          #6c5984 on #ffffff  6.18
+"Address: "                                  #2a1a40 on #ffffff 15.91
+"/ana/notes"                                 #4f4264 on #ffffff  9.15
+"·"                                          #6c5984 on #ffffff  6.18
+"Region"                                     #6c5984 on #ffffff  6.18
+"eu-central"                                 #4f4264 on #ffffff  9.15
+"·"                                          #6c5984 on #ffffff  6.18
+"Created 2\u{a0}November\u{a0}2026"          #6c5984 on #ffffff  6.18
+"Environments"                               #4f4264 on #ffffff  9.15
 "production"                                 #2a1a40 on #fef0fc 14.45
-"Workings"                                   #007048 on #e1fcec  5.67
-"What people use."                           #4f4264 on #fef0fc  8.31
-"app: s, 256 MiB · 1–3 copies · always on"   #2a1a40 on #fef0fc 14.45
-"search: m, 512 MiB · up to 2 copies · sl"   #2a1a40 on #fef0fc 14.45
+"Workings"                                   #4f4264 on #fef0fc  8.31
+"Where people use your app."                 #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"app:"                                       #2a1a40 on #fef0fc 14.45
+"s, 256 MiB"                                 #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"1–3 instances"                              #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"always on"                                  #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"search:"                                    #2a1a40 on #fef0fc 14.45
+"m, 512 MiB"                                 #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"up to 2 instances"                          #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"sleeps when idle"                           #4f4264 on #fef0fc  8.31
 "staging"                                    #2a1a40 on #fef0fc 14.45
-"Workings"                                   #007048 on #e1fcec  5.67
-"For trying things before production."       #4f4264 on #fef0fc  8.31
-"app: s, 256 MiB · 1 copy · always on"       #2a1a40 on #fef0fc 14.45
-"! Changed here since the last release's "   #86520c on #fef0fc  5.92
+"Workings"                                   #4f4264 on #fef0fc  8.31
+"Where you try things before production."    #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"s, 256 MiB"                                 #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"1 instance"                                 #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"always on"                                  #4f4264 on #fef0fc  8.31
+"Scale changed:"                             #6c5984 on #fef0fc  5.61
+"the next deployment keeps it; after that"   #4f4264 on #fef0fc  8.31
+"leptoskit.toml"                             #2a1a40 on #ffddef 12.76
+"sets the scale again, so set it under"      #4f4264 on #fef0fc  8.31
+"[cloud.environments.staging]"               #2a1a40 on #ffddef 12.76
+"there to keep\u{a0}it."                     #4f4264 on #fef0fc  8.31
 "pr-81"                                      #2a1a40 on #fef0fc 14.45
-"Workings"                                   #007048 on #e1fcec  5.67
-"A short-lived copy, such as one for a pu"   #4f4264 on #fef0fc  8.31
-"app: xs, 128 MiB · up to 1 copy · sleeps"   #2a1a40 on #fef0fc 14.45
+"Workings"                                   #4f4264 on #fef0fc  8.31
+"Where you try one change, such as a pull"   #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"xs, 128 MiB"                                #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"up to 1 instance"                           #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"sleeps when idle"                           #4f4264 on #fef0fc  8.31
 "pr-80"                                      #2a1a40 on #fef0fc 14.45
-"Workings"                                   #007048 on #e1fcec  5.67
-"A short-lived copy, such as one for a pu"   #4f4264 on #fef0fc  8.31
-"app: xs, 128 MiB · up to 1 copy · sleeps"   #2a1a40 on #fef0fc 14.45
+"Workings"                                   #4f4264 on #fef0fc  8.31
+"Where you try one change, such as a pull"   #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"xs, 128 MiB"                                #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"up to 1 instance"                           #4f4264 on #fef0fc  8.31
+"·"                                          #6c5984 on #fef0fc  5.61
+"sleeps when idle"                           #4f4264 on #fef0fc  8.31
+"From your terminal"                         #2a1a40 on #fef0fc 14.45
+"Link and deploy run in the app's folder;"   #4f4264 on #fef0fc  8.31
+"Ship to production: sign in and link the"   #4f4264 on #fef0fc  8.31
+"Terminal"                                   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud login"                             #2a1a40 on #ffddef 12.76
+"--url https://cloud.example.test"           #4f4264 on #ffddef  7.34
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud link"                              #2a1a40 on #ffddef 12.76
+"--org ana --project notes --url https://"   #4f4264 on #ffddef  7.34
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud deploy"                            #2a1a40 on #ffddef 12.76
+"Add another environment, its name in pla"   #4f4264 on #fef0fc  8.31
+"<name>"                                     #2a1a40 on #ffddef 12.76
+";"                                          #4f4264 on #fef0fc  8.31
+"for a throwaway one, such as for a pull "   #4f4264 on #fef0fc  8.31
+"--kind preview"                             #2a1a40 on #ffddef 12.76
+"instead"                                    #4f4264 on #fef0fc  8.31
+"of\u{a0}"                                   #4f4264 on #fef0fc  8.31
+"--kind staging"                             #2a1a40 on #ffddef 12.76
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud env create <name> --kind stagin"   #2a1a40 on #ffddef 12.76
+"--org ana --project notes --url https://"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Can't be undone"                            #ba3535 on #fef0fc  5.23
+"Delete the project with its environments"   #4f4264 on #fef0fc  8.31
+"notes"                                      #2a1a40 on #ffddef 12.76
+","                                          #4f4264 on #fef0fc  8.31
+"its slug, in place"                         #4f4264 on #fef0fc  8.31
+"of\u{a0}"                                   #4f4264 on #fef0fc  8.31
+"<project>"                                  #2a1a40 on #ffddef 12.76
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud project delete notes --confirm "   #2a1a40 on #ffddef 12.76
+"--org ana --url https://cloud.example.te"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Day-to-day "                                #2a1a40 on #fef0fc 14.45
+"commands"                                   #2a1a40 on #fef0fc 14.45

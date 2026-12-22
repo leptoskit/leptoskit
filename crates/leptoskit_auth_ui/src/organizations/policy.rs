@@ -16,7 +16,6 @@ use leptoskit_auth::client::organization_sso;
 use leptoskit_auth::client::set_organization_policy;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
-use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 use leptoskit_query::MutateCallbacks;
@@ -35,6 +34,7 @@ use super::menus::OpenMenu;
 use super::menus::choice_menu;
 use crate::Element as Part;
 use crate::parts::field;
+use crate::parts::notice;
 use crate::parts::problem;
 use crate::parts::section;
 use crate::parts::unloaded;
@@ -90,7 +90,7 @@ impl PolicyState {
 				QueryObserverOptions::default().with_enabled(managing),
 			),
 			save: use_mutation(set_organization_policy()),
-			open: RwSignal::new(None),
+			open: OpenMenu::new(),
 			saved: RwSignal::new(false),
 			problem: RwSignal::new(None),
 		}
@@ -111,7 +111,6 @@ impl PolicyState {
 		}
 
 		let messages = use_messages();
-		let appearance = use_appearance();
 		let mut body = Vec::new();
 
 		match (self.policy.data(), self.policy.error()) {
@@ -127,9 +126,7 @@ impl PolicyState {
 			}
 		}
 
-		if self.saved.get() {
-			body.push(Status(messages.policy_saved()).class(appearance.class(Part::Notice)));
-		}
+		body.push(notice(self.saved.get().then(|| messages.policy_saved())));
 
 		body.extend(problem(self.problem.get()));
 
@@ -177,7 +174,8 @@ impl PolicyState {
 			messages.policy_sso(policy.require_sso, &provider),
 			choices,
 			self.open,
-			!self.save.is_pending(),
+			true,
+			self.save.is_pending(),
 			move |required| {
 				this.send(
 					organization,
@@ -198,9 +196,13 @@ impl PolicyState {
 			messages.policy_sso_label(),
 			View()
 				.class(appearance.class(Part::Field))
-				.child(chooser)
+				.child(chooser.aria_described_by(["lk-policy-sso-hint".to_owned()]))
 				.child(menu)
-				.child(Text(hint).class(appearance.class(Part::Hint))),
+				.child(
+					Text(hint)
+						.id("lk-policy-sso-hint")
+						.class(appearance.class(Part::Hint)),
+				),
 		))
 	}
 
@@ -228,7 +230,8 @@ impl PolicyState {
 			messages.policy_second_step(policy.require_second_step),
 			choices,
 			self.open,
-			!self.save.is_pending(),
+			true,
+			self.save.is_pending(),
 			move |required| {
 				this.send(
 					organization,
@@ -244,10 +247,12 @@ impl PolicyState {
 			messages.policy_second_step_label(),
 			View()
 				.class(appearance.class(Part::Field))
-				.child(chooser)
+				.child(chooser.aria_described_by(["lk-policy-second-step-hint".to_owned()]))
 				.child(menu)
 				.child(
-					Text(messages.policy_second_step_hint()).class(appearance.class(Part::Hint)),
+					Text(messages.policy_second_step_hint())
+						.id("lk-policy-second-step-hint")
+						.class(appearance.class(Part::Hint)),
 				),
 		)
 	}
@@ -282,7 +287,8 @@ impl PolicyState {
 			messages.policy_hours(policy.session_hours),
 			choices,
 			self.open,
-			!self.save.is_pending(),
+			true,
+			self.save.is_pending(),
 			move |hours| {
 				this.send(
 					organization,
@@ -298,9 +304,13 @@ impl PolicyState {
 			messages.policy_hours_label(),
 			View()
 				.class(appearance.class(Part::Field))
-				.child(chooser)
+				.child(chooser.aria_described_by(["lk-policy-hours-hint".to_owned()]))
 				.child(menu)
-				.child(Text(messages.policy_hours_hint()).class(appearance.class(Part::Hint))),
+				.child(
+					Text(messages.policy_hours_hint())
+						.id("lk-policy-hours-hint")
+						.class(appearance.class(Part::Hint)),
+				),
 		)
 	}
 

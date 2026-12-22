@@ -27,7 +27,9 @@ use leptoskit_auth::client::use_auth;
 use leptoskit_db::Id;
 use leptoskit_db::Timestamp;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::IntoView;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Pressable;
 use leptoskit_native::components::Status;
@@ -48,6 +50,7 @@ use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::With;
 use leptoskit_reactive::WithUntracked;
+use leptoskit_reactive::untrack;
 
 use super::Open;
 use super::PAGE;
@@ -60,10 +63,13 @@ use crate::account::devices::device_name;
 use crate::account::devices::whereabouts;
 use crate::account::merge::short;
 use crate::parts::field;
+use crate::parts::notice;
 use crate::parts::on_enter;
+use crate::parts::pick_one;
 use crate::parts::problem;
 use crate::parts::row;
 use crate::parts::section;
+use crate::parts::section_focusing;
 use crate::parts::unloaded;
 use crate::proof::Proof;
 use crate::screens;
@@ -272,6 +278,18 @@ pub(crate) struct UserState {
 	/// The account this page deleted.
 	deleted: RwSignal<Option<Id<Account>>>,
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// The last question asked, whose button takes focus back as it
+	/// closes.
+	asked: RwSignal<Option<Asking>>,
+	/// Focus: what answers a question, as it opens; the button that
+	/// asked, as it closes; the account's title once a change is made,
+	/// where the notice says what it did.
+	answer_focus: FocusRequest,
+	/// The checked length, which takes focus as the arrow keys check
+	/// another.
+	days_focus: FocusRequest,
+	back_focus: FocusRequest,
+	title_focus: FocusRequest,
 }
 
 impl UserState {
@@ -323,6 +341,11 @@ impl UserState {
 			notice: RwSignal::new(None),
 			deleted: RwSignal::new(None),
 			problem: RwSignal::new(None),
+			asked: RwSignal::new(None),
+			answer_focus: FocusRequest::new(),
+			days_focus: FocusRequest::new(),
+			back_focus: FocusRequest::new(),
+			title_focus: FocusRequest::new(),
 		}
 	}
 
@@ -375,8 +398,8 @@ impl UserState {
 
 	/// The account: its state, and what support can do.
 	fn state(&self, overview: &AccountOverview, deleted: Option<&Then>) -> Element {
-		let appearance = use_appearance();
 		let messages = use_messages();
+		let appearance = use_appearance();
 		let name = name(overview);
 		let locked = overview.locked_until.is_some();
 		let badges = [
@@ -416,7 +439,12 @@ impl UserState {
 		}
 
 		let asking = self.asking.get();
-		let mut body = vec![row(name.clone(), badges, details, [])];
+		// The notice always there and first, so it keeps its place
+		// whatever follows, and a change is announced as it happens.
+		let mut body = vec![
+			notice(self.notice.get().map(|done| done.notice(messages.as_ref()))),
+			row(name.clone(), badges, details, []),
+		];
 		if !overview.operator && asking.is_none() {
 			body.push(
 				View()
@@ -431,14 +459,11 @@ impl UserState {
 			body.extend(problem(self.problem.get()));
 		}
 
-		body.extend(self.notice.get().map(|done| {
-			Status(done.notice(messages.as_ref())).class(appearance.class(Part::Notice))
-		}));
-
-		section(
+		section_focusing(
 			messages.operator_account_title(),
 			messages.operator_account_description(),
 			body,
+			self.title_focus,
 		)
 	}
 
@@ -448,11 +473,19 @@ impl UserState {
 		let messages = use_messages();
 		let this = *self;
 		let busy = self.is_busy();
+		let asked = self.asked.get();
 		let ask = |label: String, asking: Asking, class: Part| {
-			Button(label)
-				.enabled(!busy)
+			let button = Button(label)
+				.aria_busy(busy)
 				.on_press(move || this.ask(asking))
-				.class(appearance.class(class))
+				.class(appearance.class(class));
+			// The button that asked takes focus back as the question
+			// closes.
+			if asked == Some(asking) {
+				button.focus_on(self.back_focus)
+			} else {
+				button
+			}
 		};
 		let two_step =
 			overview.mfa.totp || overview.mfa.recovery_codes > 0 || !overview.passkeys.is_empty();
@@ -461,9 +494,12 @@ impl UserState {
 		if overview.disabled.is_some() {
 			actions.push(
 				Button(messages.operator_enable())
-					.enabled(!busy)
-					.aria_busy(self.change.is_pending())
-					.on_press(move || this.change(AccountAction::Enable, None))
+					.aria_busy(busy)
+					.on_press(move || {
+						if !untrack(|| this.is_busy()) {
+							this.change(AccountAction::Enable, None);
+						}
+					})
 					.class(appearance.class(Part::SecondaryButton)),
 			);
 		} else {
@@ -477,8 +513,12 @@ impl UserState {
 		if overview.locked_until.is_some() {
 			actions.push(
 				Button(messages.operator_unlock())
-					.enabled(!busy)
-					.on_press(move || this.change(AccountAction::Unlock, None))
+					.aria_busy(busy)
+					.on_press(move || {
+						if !untrack(|| this.is_busy()) {
+							this.change(AccountAction::Unlock, None);
+						}
+					})
 					.class(appearance.class(Part::SecondaryButton)),
 			);
 		}
@@ -527,56 +567,9 @@ impl UserState {
 		let mut form = View().class(appearance.class(Part::Form));
 		let go = match asking {
 			Asking::Disable => {
-				let reason = self.reason;
-				let days = self.days;
-				let label = messages.operator_disable_reason();
-				let chosen = days.get();
-				let given = reason.with(|reason| !reason.trim().is_empty());
-
-				form = form
-					.child(
-						Text(messages.operator_disable_explained())
-							.class(appearance.class(Part::Hint)),
-					)
-					.child(field(
-						label.clone(),
-						TextInput()
-							.aria_label(label)
-							.aria_required(true)
-							.autocomplete("off")
-							.value(reason.get_untracked())
-							.on_change(move |text| reason.set(text.to_owned()))
-							.on_key(on_enter(move || this.disable()))
-							.class(appearance.class(Part::Input)),
-					))
-					.child(field(
-						messages.operator_disable_for(),
-						View().class(appearance.class(Part::RowActions)).children(
-							LENGTHS.into_iter().map(|length| {
-								let on = chosen == length;
-
-								Pressable(messages.operator_disable_days(length))
-									.aria_pressed(on)
-									.enabled(!busy)
-									.on_press(move || days.set(length))
-									.class(appearance.class(if on {
-										Part::ChoiceSelected
-									} else {
-										Part::Choice
-									}))
-									.child(
-										Text(messages.operator_disable_days(length))
-											.class(appearance.class(Part::RowTitle)),
-									)
-							}),
-						),
-					));
-
-				Button(working(messages.operator_disable()))
-					.enabled(!busy && given)
-					.aria_busy(busy)
-					.on_press(move || this.disable())
-					.class(appearance.class(Part::DangerButton))
+				let (asked, go) = self.disabling(busy);
+				form = form.children(asked);
+				go
 			}
 			Asking::SignOut => {
 				form = form.child(
@@ -585,9 +578,13 @@ impl UserState {
 				);
 
 				Button(working(messages.operator_sign_out()))
-					.enabled(!busy)
 					.aria_busy(busy)
-					.on_press(move || this.change(AccountAction::SignOut, None))
+					.on_press(move || {
+						if !untrack(|| this.is_busy()) {
+							this.change(AccountAction::SignOut, None);
+						}
+					})
+					.focus_on(self.answer_focus)
 					.class(appearance.class(Part::DangerButton))
 			}
 			Asking::Reset => {
@@ -596,9 +593,13 @@ impl UserState {
 				);
 
 				Button(working(messages.operator_reset()))
-					.enabled(!busy)
 					.aria_busy(busy)
-					.on_press(move || this.change(AccountAction::ResetTwoStep, None))
+					.on_press(move || {
+						if !untrack(|| this.is_busy()) {
+							this.change(AccountAction::ResetTwoStep, None);
+						}
+					})
+					.focus_on(self.answer_focus)
 					.class(appearance.class(Part::DangerButton))
 			}
 			Asking::Impersonate => {
@@ -630,14 +631,20 @@ impl UserState {
 						.placeholder(name.to_owned())
 						.value(typed.get_untracked())
 						.on_change(move |text| typed.set(text.to_owned()))
+						.submit_label(SubmitLabel::Go)
 						.on_key(on_enter(delete))
+						.focus_on(self.answer_focus)
 						.class(appearance.class(Part::Input)),
 				));
 
 				Button(working(messages.operator_delete()))
-					.enabled(!busy && matches)
+					.enabled(matches)
 					.aria_busy(busy)
-					.on_press(move || this.change(AccountAction::Delete, then.clone()))
+					.on_press(move || {
+						if !untrack(|| this.is_busy()) {
+							this.change(AccountAction::Delete, then.clone());
+						}
+					})
 					.class(appearance.class(Part::DangerButton))
 			}
 		};
@@ -648,10 +655,101 @@ impl UserState {
 				.child(go)
 				.child(
 					Button(messages.cancel())
-						.on_press(move || this.close())
+						.aria_busy(busy)
+						.on_press(move || {
+							if untrack(|| this.is_busy()) {
+								return;
+							}
+							this.close();
+							this.back_focus.request();
+						})
 						.class(appearance.class(Part::LinkButton)),
 				),
 		)
+	}
+
+	/// What disabling the account asks: why, and for how long; and its
+	/// button, which waits for a reason.
+	fn disabling(&self, busy: bool) -> (Vec<Element>, Element) {
+		let appearance = use_appearance();
+		let messages = use_messages();
+		let this = *self;
+		let reason = self.reason;
+		let days = self.days;
+		let label = messages.operator_disable_reason();
+		let chosen = days.get();
+		let given = reason.with(|reason| !reason.trim().is_empty());
+		let asked = vec![
+			Text(messages.operator_disable_explained()).class(appearance.class(Part::Hint)),
+			field(
+				label.clone(),
+				TextInput()
+					.aria_label(label)
+					.aria_required(true)
+					.autocomplete("off")
+					.value(reason.get_untracked())
+					.on_change(move |text| reason.set(text.to_owned()))
+					.submit_label(SubmitLabel::Go)
+					.on_key(on_enter(move || this.disable()))
+					.focus_on(self.answer_focus)
+					.class(appearance.class(Part::Input)),
+			),
+			// The group says its own name: the words over it are
+			// for the eye, so they aren't read twice.
+			View()
+				.class(appearance.class(Part::Field))
+				.child(
+					Text(messages.operator_disable_for())
+						.aria_hidden(true)
+						.class(appearance.class(Part::Label)),
+				)
+				.child(pick_one(
+					messages.operator_disable_for(),
+					appearance.class(Part::RowActions),
+					LENGTHS.len(),
+					LENGTHS
+						.iter()
+						.position(|&length| length == chosen)
+						.unwrap_or(0),
+					self.days_focus,
+					move |index| {
+						if !untrack(|| this.is_busy()) {
+							days.set(LENGTHS[index]);
+						}
+					},
+					|index, on| {
+						let length = LENGTHS[index];
+
+						Pressable(messages.operator_disable_days(length))
+							.aria_busy(busy)
+							.on_press(move || {
+								if !untrack(|| this.is_busy()) {
+									days.set(length);
+								}
+							})
+							.class(appearance.class(if on {
+								Part::ChoiceSelected
+							} else {
+								Part::Choice
+							}))
+							.child(
+								Text(messages.operator_disable_days(length))
+									.class(appearance.class(Part::RowTitle)),
+							)
+					},
+				)),
+		];
+		let go = Button(if busy {
+			messages.working()
+		} else {
+			messages.operator_disable()
+		})
+		.enabled(given)
+		.aria_busy(busy)
+		.on_press(move || this.disable())
+		.class(appearance.class(Part::DangerButton));
+
+		(asked, go)
 	}
 
 	/// What signing in as the account asks: what it does, and why, where
@@ -680,7 +778,9 @@ impl UserState {
 					.autocomplete("off")
 					.value(reason.get_untracked())
 					.on_change(move |text| reason.set(text.to_owned()))
+					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(move || this.sign_in_as()))
+					.focus_on(self.answer_focus)
 					.class(appearance.class(Part::Input)),
 			));
 			asked.push(
@@ -694,10 +794,16 @@ impl UserState {
 		} else {
 			messages.operator_impersonate()
 		})
-		.enabled(!busy && (why != AskWhy::Required || given))
+		.enabled(why != AskWhy::Required || given)
 		.aria_busy(busy)
 		.on_press(move || this.sign_in_as())
 		.class(appearance.class(Part::PrimaryButton));
+		// With no reason to give, the button is what answers.
+		let go = if why == AskWhy::No {
+			go.focus_on(self.answer_focus)
+		} else {
+			go
+		};
 
 		(asked, go)
 	}
@@ -761,14 +867,20 @@ impl UserState {
 		self.change.is_pending() || self.impersonate.is_pending() || self.proof.is_asking()
 	}
 
-	/// Asks before it acts.
+	/// Asks before it acts, with focus on what answers.
 	fn ask(&self, asking: Asking) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
+
 		self.reason.set(String::new());
 		self.days.set(None);
 		self.typed.set(String::new());
 		self.problem.set(None);
 		self.notice.set(None);
+		self.asked.set(Some(asking));
 		self.asking.set(Some(asking));
+		self.answer_focus.request();
 	}
 
 	/// Stops asking, and forgets what was typed.
@@ -784,7 +896,7 @@ impl UserState {
 	fn disable(&self) {
 		let reason = self.reason.get_untracked().trim().to_owned();
 
-		if reason.is_empty() {
+		if reason.is_empty() || untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -825,7 +937,10 @@ impl UserState {
 					this.close();
 
 					if done.is_some() {
+						// The buttons change with the account: focus goes
+						// to its title, where the notice says what changed.
 						this.notice.set(done);
+						this.title_focus.request();
 					} else {
 						this.deleted.set(Some(account));
 
@@ -851,7 +966,7 @@ impl UserState {
 			return;
 		};
 
-		if self.impersonate.is_pending() {
+		if untrack(|| self.is_busy()) {
 			return;
 		}
 

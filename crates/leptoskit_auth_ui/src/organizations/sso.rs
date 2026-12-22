@@ -25,7 +25,9 @@ use leptoskit_auth::client::save_organization_sso;
 use leptoskit_auth::client::test_organization_sso;
 use leptoskit_db::Id;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::Keyboard;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::PasswordInput;
@@ -47,12 +49,14 @@ use leptoskit_reactive::Set;
 use leptoskit_reactive::Signal;
 use leptoskit_reactive::Update;
 use leptoskit_reactive::WithUntracked;
+use leptoskit_reactive::untrack;
 
 use super::menus::Choice;
 use super::menus::OpenMenu;
 use super::menus::choice_menu;
 use crate::Element as Part;
 use crate::parts::field;
+use crate::parts::notice;
 use crate::parts::on_enter;
 use crate::parts::problem;
 use crate::parts::row;
@@ -204,6 +208,14 @@ pub(super) struct SsoState {
 	saved: RwSignal<Option<Done>>,
 	/// Why saving, turning it on or off, or removing failed.
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// Focus: the form's name field as it opens; Set up or Edit as it
+	/// closes; the button that removes as Remove asks; Remove as that
+	/// closes; Turn on or off once it's turned.
+	form_focus: FocusRequest,
+	edit_opener: FocusRequest,
+	remove_focus: FocusRequest,
+	remove_opener: FocusRequest,
+	turn_focus: FocusRequest,
 }
 
 impl SsoState {
@@ -233,10 +245,15 @@ impl SsoState {
 			remove: use_mutation(remove_organization_sso()),
 			test: use_mutation(test_organization_sso()),
 			editing: RwSignal::new(None),
-			open: RwSignal::new(None),
+			open: OpenMenu::new(),
 			removing: RwSignal::new(false),
 			saved: RwSignal::new(None),
 			problem: RwSignal::new(None),
+			form_focus: FocusRequest::new(),
+			edit_opener: FocusRequest::new(),
+			remove_focus: FocusRequest::new(),
+			remove_opener: FocusRequest::new(),
+			turn_focus: FocusRequest::new(),
 		}
 	}
 
@@ -319,15 +336,16 @@ impl SsoState {
 			}
 		}
 
-		body.extend(self.saved.get().map(|done| {
-			Status(match done {
+		// Always there, so what changed is announced as it comes.
+		body.insert(
+			0,
+			notice(self.saved.get().map(|done| match done {
 				Done::Saved => messages.sso_saved(),
 				Done::TurnedOn => messages.sso_turned_on(),
 				Done::TurnedOff => messages.sso_turned_off(),
 				Done::Removed => messages.sso_removed(),
-			})
-			.class(appearance.class(Part::Notice))
-		}));
+			})),
+		);
 		body.extend(problem(self.problem.get()));
 
 		Some(section(
@@ -349,8 +367,9 @@ impl SsoState {
 
 		View().class(appearance.class(Part::RowActions)).child(
 			Button(messages.sso_set_up())
-				.enabled(!self.is_busy())
+				.aria_busy(self.is_busy())
 				.on_press(move || this.edit(None))
+				.focus_on(self.edit_opener)
 				.class(appearance.class(Part::SecondaryButton)),
 		)
 	}
@@ -413,8 +432,7 @@ impl SsoState {
 			messages.sso_test()
 		})
 		.aria_label(messages.sso_test_label())
-		.enabled(!busy)
-		.aria_busy(testing)
+		.aria_busy(busy)
 		.on_press(move || this.test(organization))
 		.class(appearance.class(Part::LinkButton));
 		let turn = Button(if connection.enabled {
@@ -423,13 +441,15 @@ impl SsoState {
 			messages.sso_turn_on()
 		})
 		.aria_label(messages.sso_turn_label(!connection.enabled))
-		.enabled(!busy)
+		.aria_busy(busy)
 		.on_press(move || this.turn(organization, &toggled))
+		.focus_on(self.turn_focus)
 		.class(appearance.class(Part::LinkButton));
 		let edit = Button(messages.sso_edit())
 			.aria_label(messages.sso_edit_label())
-			.enabled(!busy)
+			.aria_busy(busy)
 			.on_press(move || this.edit(Some(&editing)))
+			.focus_on(self.edit_opener)
 			.class(appearance.class(Part::LinkButton));
 		let remove = if self.removing.get() {
 			let removing = self.remove.is_pending();
@@ -446,26 +466,38 @@ impl SsoState {
 							} else {
 								messages.sso_remove_confirm()
 							})
-							.enabled(!busy)
-							.aria_busy(removing)
+							.aria_busy(busy)
 							.on_press(move || this.remove(organization))
+							.focus_on(self.remove_focus)
 							.class(appearance.class(Part::DangerButton)),
 						)
 						.child(
 							Button(messages.cancel())
-								.enabled(!removing)
-								.on_press(move || this.removing.set(false))
+								.aria_busy(removing)
+								.on_press(move || {
+									if untrack(|| this.is_busy()) {
+										return;
+									}
+									this.removing.set(false);
+									this.remove_opener.request();
+								})
 								.class(appearance.class(Part::LinkButton)),
 						),
 				)
 		} else {
 			Button(messages.remove())
 				.aria_label(messages.sso_remove_confirm())
-				.enabled(!busy)
+				.aria_busy(busy)
 				.on_press(move || {
+					if untrack(|| this.is_busy()) {
+						return;
+					}
 					this.problem.set(None);
+					this.saved.set(None);
 					this.removing.set(true);
+					this.remove_focus.request();
 				})
+				.focus_on(self.remove_opener)
 				.class(appearance.class(Part::LinkButton))
 		};
 
@@ -502,13 +534,13 @@ impl SsoState {
 			fields.push(self.protocol_field(draft, connection));
 		}
 
-		fields.push(form.line(
+		fields.push(form.line_focusing(
 			messages.sso_name(),
 			"Okta",
 			Keyboard::Text,
 			&draft.name,
-			true,
 			|draft, text| text.clone_into(&mut draft.name),
+			self.form_focus,
 		));
 
 		match draft.protocol {
@@ -541,17 +573,21 @@ impl SsoState {
 							messages.save()
 						})
 						.aria_label(messages.sso_save_label())
-						.enabled(!busy && draft.is_complete())
-						.aria_busy(saving)
+						.enabled(draft.is_complete())
+						.aria_busy(busy)
 						.on_press(move || form.save())
 						.class(appearance.class(Part::PrimaryButton)),
 					)
 					.child(
 						Button(messages.cancel())
-							.enabled(!saving)
+							.aria_busy(saving)
 							.on_press(move || {
+								if untrack(|| this.is_busy()) {
+									return;
+								}
 								this.editing.set(None);
 								this.save.reset();
+								this.edit_opener.request();
 							})
 							.class(appearance.class(Part::LinkButton)),
 					),
@@ -579,7 +615,8 @@ impl SsoState {
 			messages.sso_protocol(draft.protocol),
 			choices,
 			self.open,
-			!self.is_busy(),
+			true,
+			self.is_busy(),
 			move |protocol| {
 				editing.update(|draft| {
 					if let Some(draft) = draft {
@@ -617,7 +654,8 @@ impl SsoState {
 			messages.sso_second_step(draft.trust_idp_mfa),
 			choices,
 			self.open,
-			!self.is_busy(),
+			true,
+			self.is_busy(),
 			move |trust| {
 				editing.update(|draft| {
 					if let Some(draft) = draft {
@@ -656,7 +694,8 @@ impl SsoState {
 			messages.sso_binding(draft.binding),
 			choices,
 			self.open,
-			!self.is_busy(),
+			true,
+			self.is_busy(),
 			move |binding| {
 				editing.update(|draft| {
 					if let Some(draft) = draft {
@@ -676,13 +715,19 @@ impl SsoState {
 		)
 	}
 
-	/// Opens the form, filled in from `connection`.
+	/// Opens the form, filled in from `connection`, with focus on its
+	/// name.
 	fn edit(&self, connection: Option<&SsoConnectionInfo>) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
+
 		self.saved.set(None);
 		self.problem.set(None);
 		self.removing.set(false);
 		self.save.reset();
 		self.editing.set(Some(Draft::of(connection)));
+		self.form_focus.request();
 	}
 
 	/// Saves the form, leaving it `enabled` or not, once the person proves
@@ -692,7 +737,7 @@ impl SsoState {
 			return;
 		};
 
-		if !draft.is_complete() || self.save.is_pending() {
+		if !draft.is_complete() || untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -701,6 +746,10 @@ impl SsoState {
 
 	/// Turns it on or off, keeping the rest.
 	fn turn(&self, organization: Id<Organization>, connection: &SsoConnectionInfo) {
+		if untrack(|| self.is_busy()) {
+			return;
+		}
+
 		self.removing.set(false);
 		self.send(
 			organization,
@@ -737,6 +786,13 @@ impl SsoState {
 				.on_success(move |_| {
 					this.editing.set(None);
 					this.saved.set(Some(done));
+					// The form goes, back to Edit; a turn keeps its button,
+					// now saying the other way.
+					if done == Done::Saved {
+						this.edit_opener.request();
+					} else {
+						this.turn_focus.request();
+					}
 				})
 				.on_error(move |args| {
 					let again = again.clone();
@@ -756,7 +812,7 @@ impl SsoState {
 	/// Goes to the identity provider for a test sign-in, which comes back
 	/// to this page.
 	fn test(&self, organization: Id<Organization>) {
-		if self.is_busy() {
+		if untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -769,8 +825,9 @@ impl SsoState {
 		);
 	}
 
+	/// Removes it. Its row goes, so focus goes to Set up single sign-on.
 	fn remove(&self, organization: Id<Organization>) {
-		if self.remove.is_pending() {
+		if untrack(|| self.is_busy()) {
 			return;
 		}
 
@@ -782,6 +839,7 @@ impl SsoState {
 				.on_success(move |_| {
 					this.removing.set(false);
 					this.saved.set(Some(Done::Removed));
+					this.edit_opener.request();
 				})
 				.on_error(move |args| this.problem.set(Some(args.error))),
 		);
@@ -811,6 +869,36 @@ impl Form {
 		});
 	}
 
+	/// [`Form::line`], required, whose field takes `focus` when it's asked
+	/// for: the form's first, as it opens.
+	fn line_focusing(
+		self,
+		label: String,
+		placeholder: &str,
+		keyboard: Keyboard,
+		value: &str,
+		set: fn(&mut Draft, &str),
+		focus: FocusRequest,
+	) -> Element {
+		let appearance = use_appearance();
+
+		field(
+			label.clone(),
+			TextInput()
+				.aria_label(label)
+				.aria_required(true)
+				.keyboard(keyboard)
+				.autocomplete("off")
+				.placeholder(placeholder)
+				.value(value.to_owned())
+				.on_change(move |text| self.change(set, text))
+				.submit_label(SubmitLabel::Go)
+				.on_key(on_enter(move || self.save()))
+				.focus_on(focus)
+				.class(appearance.class(Part::Input)),
+		)
+	}
+
 	/// A one-line field, which `set` writes into the draft. Enter saves.
 	fn line(
 		self,
@@ -833,6 +921,7 @@ impl Form {
 				.placeholder(placeholder)
 				.value(value.to_owned())
 				.on_change(move |text| self.change(set, text))
+				.submit_label(SubmitLabel::Go)
 				.on_key(on_enter(move || self.save()))
 				.class(appearance.class(Part::Input)),
 		)
@@ -906,6 +995,7 @@ impl Form {
 							.on_change(move |text| {
 								self.change(|draft, text| text.clone_into(&mut draft.secret), text);
 							})
+							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || self.save()))
 							.class(appearance.class(Part::Input)),
 					)

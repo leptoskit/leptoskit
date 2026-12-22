@@ -928,7 +928,7 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 				let _ = write!(out, "\nEmail: {}", printable(email));
 			}
 			if let Some(expires) = invite["expires_at"].as_str() {
-				let _ = write!(out, "\nExpires: {}", printable(expires));
+				let _ = write!(out, "\nExpires: {}", super::deploy::when(expires));
 			}
 			if let Some(note) = invite["note"].as_str().filter(|n| !n.is_empty()) {
 				let _ = write!(out, "\nNote: {}", printable(note));
@@ -987,12 +987,14 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 	}
 }
 
-/// `plan`, and for how long: `pro for 30 days`, or `pro until revoked`.
+/// `plan` by name, and for how long: `Pro for 30 days`, or `Pro until
+/// it's revoked`.
 fn granted_for(plan: &str, days: &Value) -> String {
+	let plan = printable(&super::plan_word(plan));
 	match days.as_u64() {
-		Some(1) => format!("{} for 1 day", printable(plan)),
-		Some(days) => format!("{} for {days} days", printable(plan)),
-		None => format!("{} until revoked", printable(plan)),
+		Some(1) => format!("{plan} for 1 day"),
+		Some(days) => format!("{plan} for {days} days"),
+		None => format!("{plan} until it's revoked"),
 	}
 }
 
@@ -1007,39 +1009,45 @@ fn grant_line(grant: &Value) -> String {
 	} else {
 		"grant"
 	};
-
-	let ends = grant["expires_at"].as_str().unwrap_or("never");
+	let ends = grant["expires_at"]
+		.as_str()
+		.map_or_else(|| "never".to_owned(), super::deploy::when);
 	let note = grant["note"].as_str().unwrap_or("");
 	format!(
 		"{}\t{}\t{kind}\t{}\t{}",
 		printable(organization),
-		printable(plan),
-		printable(ends),
+		printable(&super::plan_word(plan)),
+		printable(&ends),
 		printable(note)
 	)
 }
 
 fn format_plan(command: &OperatorPlanCommand, value: &Value) -> String {
 	let organization = value["organization"].as_str().unwrap_or("?");
-	let plan = value["plan"].as_str().unwrap_or("?");
+	// A plan by name, as the console and the server's sentences write it:
+	// "the Pro plan".
+	let plan = super::plan_word(value["plan"].as_str().unwrap_or("?"));
+	let plan = plan.as_str();
 
 	match command {
 		OperatorPlanCommand::Grant { .. } => {
+			// In the console's words: how long it lasts, and what the new
+			// plan does to what the old one stopped.
 			let until = value["expires_at"].as_str().map_or_else(
-				|| "until revoked".to_owned(),
-				|end| format!("until {}", printable(end)),
+				|| "until it's revoked".to_owned(),
+				|end| format!("until {}", super::deploy::when(end)),
 			);
 			format!(
-				"Granted `{}` the {} plan {until}.",
+				"Granted `{}` the {} plan {until}. Environments the plan allows start again.",
 				printable(organization),
 				printable(plan)
 			)
 		}
 		OperatorPlanCommand::Revoke { .. } => {
 			format!(
-				"Revoked `{}`'s grant of the {} plan.",
-				printable(organization),
-				printable(plan)
+				"Revoked the {} plan granted to `{}`.",
+				printable(plan),
+				printable(organization)
 			)
 		}
 		OperatorPlanCommand::List => {
@@ -1066,14 +1074,16 @@ fn format_waitlist(command: &OperatorWaitlistCommand, value: &Value) -> String {
 			let mut out = String::from("ID\tEMAIL\tJOINED\tADMITTED");
 
 			for entry in entries {
-				let admitted = entry["admitted_at"].as_str().unwrap_or("waiting");
+				let admitted = entry["admitted_at"]
+					.as_str()
+					.map_or_else(|| "waiting".to_owned(), super::deploy::when);
 				let _ = write!(
 					out,
 					"\n{}\t{}\t{}\t{}",
 					printable(entry["id"].as_str().unwrap_or("?")),
 					printable(entry["email"].as_str().unwrap_or("?")),
-					printable(entry["joined_at"].as_str().unwrap_or("?")),
-					printable(admitted)
+					super::deploy::when(entry["joined_at"].as_str().unwrap_or("?")),
+					printable(&admitted)
 				);
 			}
 

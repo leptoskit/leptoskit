@@ -26,7 +26,7 @@ use leptoskit_cloud::projects::EnvironmentSummary;
 use leptoskit_cloud::users::operator_routes;
 
 use super::environment::EnvironmentFrame;
-use super::environment::deploy_command;
+use super::environment::first_ship_commands;
 use crate::components::CommandBlock;
 use crate::components::notice;
 use crate::console::Console;
@@ -49,13 +49,32 @@ pub enum Section {
 	NotAllowed {
 		/// The organisation's name.
 		organization: String,
+		/// Its slug, for the link to who can.
+		slug: String,
 		/// The person's role in it.
 		role: Role,
+		/// The environment's name, for the way back to its overview.
+		environment: String,
 	},
 	/// What the environment runs hasn't loaded.
 	Loading,
 	/// Nothing has shipped to it, so there are no users to show.
 	NotShipped(EnvironmentSummary),
+	/// Its app can't be asked: the cloud stopped it (its organisation's
+	/// usage, its plan's limits, or hibernation), or, when `failed`, its
+	/// `app` process failed.
+	Stopped {
+		/// The environment.
+		environment: EnvironmentSummary,
+		/// Whether its app failed, rather than the cloud stopping it.
+		failed: bool,
+		/// Whether the cloud hibernated it, unused, rather than stopping
+		/// it for its plan.
+		hibernating: bool,
+		/// Why the cloud stopped it, as the overview's title says it
+		/// (`environment::stop_reason`), when it did.
+		why: Option<String>,
+	},
 	/// The app's users, through the cloud's routes.
 	Ready(Reach),
 }
@@ -84,7 +103,9 @@ impl Section {
 		if !role.allows(Permission::ViewUsers) {
 			return Self::NotAllowed {
 				organization: place.organization.name.clone(),
+				slug: place.organization.slug.clone(),
 				role,
+				environment: place.environment.name.clone(),
 			};
 		}
 
@@ -101,6 +122,23 @@ impl Section {
 			// before it.
 			Load::Ready(status) if status.environment != place.environment.name => Self::Loading,
 			Load::Ready(status) if status.hostname.is_none() => Self::NotShipped(place.environment),
+			Load::Ready(status) if let Some(reason) = status.suspended => Self::Stopped {
+				environment: place.environment,
+				failed: false,
+				hibernating: reason == leptoskit_cloud::workers::SuspendReason::IdleHibernation,
+				why: Some(super::environment::stop_reason(
+					reason,
+					status.past_the_cap,
+					super::environment::nothing_pays(console, &place.organization.plan),
+					&place.organization.plan,
+				)),
+			},
+			Load::Ready(status) if super::environment::app_failed(&status) => Self::Stopped {
+				environment: place.environment,
+				failed: true,
+				hibernating: false,
+				why: None,
+			},
 			// When the status didn't load, the app may still answer: ask it.
 			Load::Ready(_) | Load::Failed(_) => Self::Ready(Reach {
 				routes: operator_routes(
@@ -121,7 +159,7 @@ pub fn users(route: &EnvUsers, _navigation: &Navigation) -> Element {
 	let section = Section::read(&console, &Route::EnvUsers(route.clone()));
 	let route = route.clone();
 
-	view(&console, &section, move |reach| {
+	view(&console, &section, Kind::Users, move |reach| {
 		let navigation = console.navigation();
 		let route = route.clone();
 		operator::Users::new()
@@ -147,7 +185,7 @@ pub fn user(route: &EnvUser, _navigation: &Navigation) -> Element {
 	};
 	let route = route.clone();
 
-	view(&console, &section, move |reach| {
+	view(&console, &section, Kind::Users, move |reach| {
 		let navigation = console.navigation();
 		let to_list = {
 			let navigation = navigation.clone();
@@ -187,7 +225,7 @@ pub fn organizations(route: &EnvOrganizations, _navigation: &Navigation) -> Elem
 	let section = Section::read(&console, &Route::EnvOrganizations(route.clone()));
 	let route = route.clone();
 
-	view(&console, &section, move |reach| {
+	view(&console, &section, Kind::Organisations, move |reach| {
 		let navigation = console.navigation();
 		let route = route.clone();
 		operator::Organizations::new()
@@ -216,7 +254,7 @@ pub fn organization(route: &EnvOrganization, _navigation: &Navigation) -> Elemen
 	};
 	let route = route.clone();
 
-	view(&console, &section, move |reach| {
+	view(&console, &section, Kind::Organisations, move |reach| {
 		let navigation = console.navigation();
 		let to_list = {
 			let navigation = navigation.clone();
@@ -259,44 +297,221 @@ pub fn ask_why(environment: &EnvironmentSummary) -> AskWhy {
 	}
 }
 
+/// Which of the app's own lists a page shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+	/// The people who sign in to the app.
+	Users,
+	/// The organisations they make in it.
+	Organisations,
+}
+
+/// The overview of `environment` in the project the page is in.
+fn overview_of(console: &Console, environment: &str) -> String {
+	let navigation = console.navigation();
+	let route = leptoskit::reactive::untrack(|| navigation.current());
+	crate::console::project_in(&route).map_or_else(String::new, |(organization, project)| {
+		format!("/{organization}/{project}/{environment}")
+	})
+}
+
 /// The page for `section`, with `screen` drawing the app's own once the
 /// console can reach it.
+#[expect(
+	clippy::too_many_lines,
+	reason = "one page, top to bottom, for each of its sections"
+)]
 pub fn view(
 	console: &Console,
 	section: &Section,
+	kind: Kind,
 	screen: impl FnOnce(&Reach) -> Element,
 ) -> Element {
 	let console = *console;
 	let body = match section {
 		Section::Hidden => Vec::new(),
-		Section::NotAllowed { organization, role } => vec![
-			Text(format!(
-				"As {} of {organization}, you don't see the app's users. Owners, admins and \
-				 developers do.",
-				role_words(*role)
-			))
-			.class(style::SECONDARY),
-		],
+		Section::NotAllowed {
+			organization,
+			slug,
+			role,
+			environment,
+		} => {
+			let what = match kind {
+				Kind::Users => "users",
+				Kind::Organisations => "organisations",
+			};
+			// Who does, from the rule the server refuses by.
+			let seers = leptoskit_cloud::access::who_may(Permission::ViewUsers);
+			// A card with a title, as the tab's other states are.
+			vec![
+				View()
+					.class(style::CARD)
+					.child(
+						View()
+							.class(style::CARD_HEAD)
+							.child(
+								Heading(2, format!("{} only", super::capitalised(&seers)))
+									.class(style::CARD_TITLE),
+							)
+							.child(
+								Text(format!(
+									"As {} in {organization}, you don't see the app's {what}.",
+									role.in_a_sentence()
+								))
+								.class(style::SECONDARY),
+							),
+					)
+					// The way back first: a viewer has no section tabs, and a
+					// phone's back arrow goes to the project. Who may see the
+					// users is on the organisation's Members tab, as Billing
+					// says too.
+					.child(
+						View()
+							.class("flex-col")
+							.child(crate::components::link(
+								format!("{environment}'s overview →"),
+								overview_of(&console, environment),
+							))
+							.child(crate::components::link(
+								"See the members and their roles in Organisation settings →",
+								format!("/{slug}/settings/organization"),
+							)),
+					),
+			]
+		}
 		Section::Loading => vec![super::loading(
 			"Loading the app's users",
 			&["h-11 w-full", "h-40 w-full"],
 		)],
-		Section::NotShipped(environment) => vec![
-			Text(format!(
-				"Nothing has shipped to {} yet, so its app has no users or organisations to show.",
-				environment.name
-			))
-			.class(style::BODY),
-			CommandBlock::one(deploy_command(environment)).build(console.copied),
-		],
+		Section::NotShipped(environment) => {
+			let (title, sentence) = match kind {
+				Kind::Users => (
+					"No app users yet",
+					format!(
+						"Once a deployment runs in {}, the people who sign in to its app show here, \
+						 with what you can do for them.",
+						environment.name
+					),
+				),
+				Kind::Organisations => (
+					"No app organisations yet",
+					format!(
+						"Once a deployment runs in {}, and `[auth]` in its `leptoskit.toml` turns \
+						 organisations on, the organisations its users make show here, with their \
+						 members.",
+						environment.name
+					),
+				),
+			};
+
+			vec![
+				// No landmark or named group: an empty state is no section of
+				// the page to jump to, and its heading already names it.
+				View()
+					.class(style::CARD)
+					.child(super::empty_mark(match kind {
+						Kind::Users => crate::components::ICON_ACCOUNT,
+						Kind::Organisations => crate::components::ICON_PEOPLE,
+					}))
+					.child(
+						View()
+							.class(style::CARD_HEAD)
+							.child(Heading(2, title).class(style::CARD_TITLE))
+							.child(crate::components::prose(&sentence, style::SECONDARY)),
+					)
+					.child(
+						Text("In the app's folder, sign in and link it once, then deploy:")
+							.class(style::SECONDARY),
+					)
+					.child(
+						CommandBlock {
+							commands: first_ship_commands(&console, environment),
+						}
+						.build(console.copied),
+					),
+			]
+		}
+		Section::Stopped {
+			environment,
+			failed,
+			hibernating,
+			why,
+		} => {
+			// The console reads an app's users from the app itself: say so,
+			// and what they're called on this page.
+			let what = match kind {
+				Kind::Users => "users",
+				Kind::Organisations => "organisations",
+			};
+			let name = &environment.name;
+			let (title, sentence) = if *failed {
+				(
+					format!("{name} is down: the app failed"),
+					format!(
+						"The console reads {name}'s {what} from the app, and the app's process \
+						 failed. Its {what} show here once it runs again; the overview says why it \
+						 failed."
+					),
+				)
+			} else if *hibernating {
+				(
+					format!("{name} is hibernating"),
+					format!(
+						"The console reads {name}'s {what} from the app, and the cloud hibernated \
+						 it, unused. Its {what} show here once it's woken; the overview says how."
+					),
+				)
+			} else {
+				// The overview's reason after the colon, so the state reads the
+				// same on all three tabs.
+				(
+					why.as_ref().map_or_else(
+						|| format!("{name} is stopped"),
+						|why| format!("{name} is stopped: {why}"),
+					),
+					format!(
+						"The console reads {name}'s {what} from the app, and the cloud has stopped \
+						 {name}. Its {what} show here once it runs again; the overview says what \
+						 starts it."
+					),
+				)
+			};
+			// The state's mark, as the overview's title has it.
+			let tone = if *hibernating {
+				crate::components::Tone::Info
+			} else {
+				crate::components::Tone::Bad
+			};
+			let overview = overview_of(&console, &environment.name);
+			vec![
+				// No landmark or named group: the page's one card, named by
+				// its heading, so its title is said once.
+				View()
+					.class(style::CARD)
+					.child(
+						View()
+							.class(style::CARD_HEAD)
+							.child(crate::components::state_title(
+								tone,
+								crate::components::state_heading(2, &title, style::CARD_TITLE),
+							))
+							.child(Text(sentence).class(style::SECONDARY)),
+					)
+					.child(crate::components::link(
+						format!("{}'s overview →", environment.name),
+						overview,
+					)),
+			]
+		}
 		Section::Ready(reach) => {
 			let mut body = Vec::new();
 
 			if !reach.changes {
+				// Only a developer, in production, sees without changing.
 				body.push(notice(format!(
-					"As a developer, you can see {}'s users. An owner or an admin can change \
-					 them.",
-					reach.environment.name
+					"As a developer, you can see {}'s users; the organisation's {} change them.",
+					reach.environment.name,
+					leptoskit_cloud::access::who_may(Permission::ManageProductionUsers,),
 				)));
 			}
 
@@ -320,15 +535,4 @@ fn missing(section: &Section, sentence: &str) -> Element {
 
 	super::respond_with(404);
 	Text(sentence.to_owned()).class(style::SECONDARY)
-}
-
-/// A role, as a sentence names it: "a viewer", "an admin".
-fn role_words(role: Role) -> &'static str {
-	match role {
-		Role::Owner => "an owner",
-		Role::Admin => "an admin",
-		Role::Developer => "a developer",
-		Role::Billing => "a billing member",
-		Role::Viewer => "a viewer",
-	}
 }

@@ -377,6 +377,27 @@ impl Screen {
 			.unwrap_or_else(|error| panic!("typing in {label}: {error}"));
 	}
 
+	/// Whether the button `name` can't act now: disabled, for want of
+	/// something, or busy, while a change runs. A busy one stays pressable,
+	/// so focus never lands on a control that then goes away.
+	fn waits(&self, name: &str) -> bool {
+		let props = self
+			.tester
+			.find(&Finder::role(NativeKind::Button, name))
+			.unwrap_or_else(|error| panic!("{name}: {error}"))
+			.props;
+		props.enabled == Some(false) || props.aria().busy == Some(true)
+	}
+
+	/// Whether the page says `words`, whichever of their spaces hold them
+	/// together.
+	fn says(&self, words: &str) -> bool {
+		self.tester
+			.semantics()
+			.replace("\\u{a0}", " ")
+			.contains(&format!(" \"{words}\""))
+	}
+
 	fn has(&self, finder: &Finder) -> bool {
 		!self.tester.find_all(finder).is_empty()
 	}
@@ -507,16 +528,17 @@ fn disabling_asks_why_and_for_how_long() {
 		"Ends every session it has, and it can't sign in until you enable it or the time you \
 		 choose runs out. Its owner is told it's disabled, but not why."
 	));
-	assert_eq!(
-		screen.button("Disable").props.enabled,
-		Some(false),
-		"not without a reason"
-	);
+	assert!(screen.waits("Disable"), "not without a reason");
 	assert!(
 		!screen.has_button("Delete account"),
 		"one question at a time"
 	);
 
+	screen.tap(NativeKind::Button, "Cancel");
+
+	assert!(screen.has_button("Delete account"));
+
+	screen.tap(NativeKind::Button, "Disable");
 	screen.type_in("Why, for other operators", "Chargeback");
 	screen.tap(NativeKind::Pressable, "A week");
 
@@ -525,7 +547,7 @@ fn disabling_asks_why_and_for_how_long() {
 		.find(&Finder::role(NativeKind::Pressable, "A week"))
 		.expect("the choice");
 	assert_eq!(
-		week.props.aria().pressed,
+		week.props.aria().checked,
 		Some(leptoskit_native::Tristate::True)
 	);
 	assert_eq!(screen.button("Disable").props.enabled, Some(true));
@@ -536,7 +558,10 @@ fn disabling_asks_why_and_for_how_long() {
 
 	screen.tap(NativeKind::Button, "Cancel");
 
-	assert!(screen.has_button("Delete account"));
+	assert!(
+		screen.has_button("Working…"),
+		"the question stays until it's answered"
+	);
 }
 
 #[test]
@@ -676,12 +701,12 @@ fn activity_says_who_did_it_and_pages_back() {
 		);
 	});
 
-	assert!(screen.has_text("30 November 2026, 10:00 UTC · By LeptosKit Cloud: Ana Lima"));
-	assert!(screen.has_text("30 November 2026, 09:00 UTC · By support"));
+	assert!(screen.says("30 November 2026, 10:00 UTC, by LeptosKit Cloud: Ana Lima"));
+	assert!(screen.says("30 November 2026, 09:00 UTC, by support"));
 
 	screen.tap(NativeKind::Button, "Back to the newest");
 
-	assert!(!screen.has_text("30 November 2026, 09:00 UTC · By support"));
+	assert!(!screen.says("30 November 2026, 09:00 UTC, by support"));
 }
 
 #[test]
@@ -825,9 +850,5 @@ fn a_working_setup_link_can_be_ended() {
 
 	screen.tap(NativeKind::Button, "End the setup link");
 
-	assert_eq!(
-		screen.button("End the setup link").props.enabled,
-		Some(false),
-		"ending"
-	);
+	assert!(screen.waits("End the setup link"), "ending");
 }

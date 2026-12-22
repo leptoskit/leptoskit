@@ -2,39 +2,37 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
+"Skip to the page"                           #ffffff on #211a41 16.29
 "Acme"                                       #ffffff on #211a41 16.29
-"Pro"                                        #cacad3 on #211a41 10.01
-"A"                                          #181232 on #ffffff 17.93
+"Pro"                                        #ffffff on #342556 13.59
+"Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
 "Acme"                                       #ffffff on #211a41 16.29
-"Switch"                                     #cacad3 on #211a41 10.01
-"Filter projects"                            #cacad3 on #211a41 10.01
-"/"                                          #bcb1d3 on #181232  8.85
+"Your organisations"                         #cacad3 on #211a41 10.01
 "Projects"                                   #cacad3 on #211a41 10.01
-"PROJECTS"                                   #bcb1d3 on #211a41  8.04
-"N"                                          #cacad3 on #181232 11.01
+"N"                                          #cacad3 on #211a41 10.01
 "notes"                                      #cacad3 on #211a41 10.01
 "New project"                                #cacad3 on #211a41 10.01
-"Billing"                                    #ffffff on #342556 13.59
 "Organisation"                               #cacad3 on #211a41 10.01
+"Billing"                                    #ffffff on #342556 13.59
+"Settings"                                   #cacad3 on #211a41 10.01
 "Billing"                                    #ffffff on #181232 17.93
-"Plan"                                       #ffffff on #211a41 16.29
-"GRANTED"                                    #bcb1d3 on #342556  6.71
+"Plan and usage for Acme."                   #cacad3 on #181232 11.01
+"Plan"                                       #cacad3 on #211a41 10.01
+"Granted"                                    #cacad3 on #342556  8.35
 "Pro"                                        #ffffff on #342556 13.59
-"TRIAL"                                      #bcb1d3 on #342556  6.71
-"Until 3 Jan 2027"                           #cacad3 on #342556  8.35
-"Usage stops at what Pro includes, and no"   #cacad3 on #342556  8.35
-"$20.00 of usage included"                   #cacad3 on #211a41 10.01
-"When the trial ends on 3 Jan 2027, the o"   #cacad3 on #211a41 10.01
+"Trial"                                      #bcb1d3 on #342556  6.71
+"Until 3\u{a0}January\u{a0}2027 Usage stops at what" #cacad3 on #342556  8.35
+"$20.00"                                     #ffffff on #211a41 16.29
+"of usage included each month."              #cacad3 on #211a41 10.01
+"The organisation can have up to 10 custo"   #cacad3 on #211a41 10.01
+"When the trial ends on 3\u{a0}January\u{a0}2027, t" #cacad3 on #211a41 10.01
 "Subscribe to Pro"                           #181232 on #fadb2c 13.00
 "Move to Scale"                              #ffffff on #211a41 16.29
-"Spend cap"                                  #ffffff on #211a41 16.29
-"$0.00 of usage a month beyond the plan, "   #ffffff on #211a41 16.29
-"New cap, in USD"                            #cacad3 on #211a41 10.01
-"Set cap"                                    #ffffff on #211a41 16.29
-"December 2026 so far"                       #ffffff on #211a41 16.29
-"Usage"                                      #ffffff on #211a41 16.29
-"$0.00"                                      #ffffff on #211a41 16.29
-"Plan"                                       #ffffff on #211a41 16.29
+"Usage"                                      #cacad3 on #211a41 10.01
+"December\u{a0}2026 so far"                  #ffffff on #211a41 16.29
+"Nothing used yet this month."               #cacad3 on #211a41 10.01
+"Counted once an app runs: compute while "   #bcb1d3 on #211a41  8.04
+"Pro\u{a0}plan"                              #ffffff on #211a41 16.29
 "$20.00"                                     #ffffff on #211a41 16.29
-"So far"                                     #ffffff on #211a41 16.29
-"$20.00"                                     #ffffff on #211a41 16.29
+"Total so far $20.00"                        #ffffff on #211a41 16.29

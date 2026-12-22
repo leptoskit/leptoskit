@@ -2,53 +2,61 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: members
 ---
+button "Skip to the page"
 banner
   button "LeptosKit Cloud: your projects"
-  button "ana: projects"
-  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  text "ana"
+  navigation "Where you are"
+    button "ana: projects"
+  status "" live=polite atomic
+  button "Hobby plan" description="Billing shows this month's spend."
+  button "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
   button "Your account"
-navigation "Console"
-  text "ana"
-  textbox "Filter projects"
+navigation "Console: ana"
   button "Projects"
   button "New project"
-  button "Billing"
-  button "Organisation settings" [current=page]
+  group "Organisation"
+    button "Billing"
+    button "Settings for ana" [current=page]
 main
-  heading(1) "Organisation"
+  heading(1) "Organisation settings"
   text "ana"
-  navigation "Organisation"
-    button "General"
-    button "Members" [current=page]
-  region "Members"
+  tablist "Organisation settings"
+    tab "General"
+    tab "Members" [selected=true]
+  tabpanel "Members"
     heading(2) "Members"
     heading(3) "Members"
     text "Who's in the organisation, and what their role lets them do."
+    status "" live=polite atomic
     text "ana@example.com"
     text "You"
+    text "Joined 18\u{a0}November\u{a0}2026"
     text "Owner"
-    text "Joined 18 November 2026"
     text "ben@example.com"
-    text "Developer"
-    text "Joined 20 November 2026"
-    button "Role of ben@example.com" description="Developer"
-    popover "Role of ben@example.com"
+    text "Joined 20\u{a0}November\u{a0}2026"
+    button "Role of ben@example.com: Developer"
+    group "Role of ben@example.com"
     button "Remove ben@example.com"
     heading(3) "Invite members"
     text "They'll get an email with a link to join, which works for a few days."
     text "Email address"
     textbox "Email address" [required=true]
     text "Role"
-    button "Role" description="Viewer"
-    popover "Role"
+    button "Role: Viewer"
+    group "Role"
+    status "" live=polite atomic
     button "Send invitation" [disabled]
     heading(3) "Pending invitations"
     text "Invitations no one has answered yet."
+    status "" live=polite atomic
     text "cara@example.com"
-    text "Viewer · Expires 11 December 2026"
+    text "Viewer, expires\u{a0}11\u{a0}December\u{a0}2026"
     button "Revoke the invitation to cara@example.com"
   dialog "Confirm it's you"
 navigation "Sections"
-  button "Apps" [current=page]
-  button "You"
+  button "Projects"
+  button "Billing"
+  button "Settings for ana" [current=page]
+  button "Account"

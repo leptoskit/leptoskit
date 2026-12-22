@@ -4,43 +4,60 @@ expression: phone.tree()
 ---
 scroll_view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true enabled=true
   view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true enabled=true
-    view text=None label=None value=None frame=(16.0,32.0,368.0,745.1) visible=true enabled=true
-      view text=None label=None value=None frame=(22.0,38.0,362.0,739.1) visible=true enabled=true
-      view text=None label=None value=None frame=(16.0,32.0,362.0,739.1) visible=true enabled=true
-        view text=None label=None value=None frame=(25.0,33.0,1.0,737.1) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,57.0,320.0,20.0) visible=true enabled=true
-          view text=None label=None value=None frame=(37.0,57.0,20.0,20.0) visible=true enabled=true
-            view text=None label=None value=None frame=(37.0,59.9,7.9,17.1) visible=true enabled=true
-            view text=None label=None value=None frame=(47.0,69.1,7.9,7.9) visible=true enabled=true
-            view text=None label=None value=None frame=(47.7,57.0,7.9,7.9) visible=true enabled=true
-          text text=Some("LeptosKit Cloud") label=None value=None frame=(65.0,58.0,154.3,18.0) visible=true enabled=true
-        text text=Some("CONNECT A TERMINAL") label=None value=None frame=(37.0,97.0,320.0,14.9) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,131.9,320.0,46.0) visible=true enabled=true
-          view text=None label=None value=None frame=(49.0,143.9,3.0,22.0) visible=true enabled=true
-          text text=Some("Your account is ready.") label=None value=None frame=(64.0,143.9,281.0,22.0) visible=true enabled=true
-        text text=Some("Does your terminal show this code?") label=None value=None frame=(37.0,197.9,320.0,49.5) visible=true enabled=true
-        text text=Some("WDJB-MJHT") label=Some("W D J B, M J H T") value=None frame=(119.9,267.4,154.3,34.3) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,321.6,320.0,1.0) visible=true enabled=true
-        text text=Some("LeptosKit CLI asks to act as ana@example.com:") label=None value=None frame=(37.0,342.6,320.0,45.0) visible=true enabled=true
-        view text=None label=Some("What it can do") value=None frame=(37.0,407.6,320.0,124.5) visible=true enabled=true
-          view text=None label=None value=None frame=(41.0,407.6,316.0,22.5) visible=true enabled=true
-            text text=Some("•") label=None value=None frame=(41.0,407.6,8.6,22.5) visible=true enabled=true
-            text text=Some("Know who you are.") label=None value=None frame=(57.6,407.6,299.4,22.5) visible=true enabled=true
-          view text=None label=None value=None frame=(41.0,436.1,316.0,22.5) visible=true enabled=true
-            text text=Some("•") label=None value=None frame=(41.0,436.1,8.6,22.5) visible=true enabled=true
-            text text=Some("See your email address.") label=None value=None frame=(57.6,436.1,299.4,22.5) visible=true enabled=true
-          view text=None label=None value=None frame=(41.0,464.6,316.0,67.5) visible=true enabled=true
-            text text=Some("•") label=None value=None frame=(41.0,464.6,8.6,22.5) visible=true enabled=true
-            text text=Some("See your organisations and projects, ship releases and change settings.") label=None value=None frame=(57.6,464.6,299.4,67.5) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,552.1,320.0,1.0) visible=true enabled=true
-        text text=Some("Only approve a code you started yourself, just now.") label=None value=None frame=(37.0,573.1,320.0,45.0) visible=true enabled=true
-        view text=None label=None value=None frame=(37.0,638.1,320.0,108.0) visible=true enabled=true
-          view text=None label=None value=None frame=(37.0,638.1,220.0,48.0) visible=true enabled=true
-            view text=None label=None value=None frame=(39.0,640.1,216.0,44.0) visible=true enabled=true
-              view text=None label=None value=None frame=(39.0,640.1,216.0,44.0) visible=true enabled=true
-              pressable text=None label=Some("Approve this terminal") value=None frame=(39.0,640.1,216.0,44.0) visible=true enabled=true
-                text text=Some("Approve this terminal") label=None value=None frame=(57.0,653.6,180.0,17.1) visible=true enabled=true
-          view text=None label=None value=None frame=(37.0,698.1,129.9,48.0) visible=true enabled=true
-            pressable text=None label=Some("Not me, deny") value=None frame=(39.0,700.1,125.9,44.0) visible=true enabled=true
-              text text=Some("Not me, deny") label=None value=None frame=(50.5,713.6,102.9,17.1) visible=true enabled=true
-        modal text=None label=Some("Confirm it's you") value=None frame=(16.0,32.0,0.0,0.0) visible=false enabled=true
+    view text=None label=None value=None frame=(12.0,32.0,376.0,713.2) visible=true enabled=true
+      view text=None label=None value=None frame=(12.0,32.0,376.0,713.2) visible=true enabled=true
+      view text=None label=None value=None frame=(12.0,32.0,376.0,713.2) visible=true enabled=true
+        view text=None label=None value=None frame=(29.0,57.0,342.0,28.0) visible=true enabled=true
+          pressable text=None label=Some("LeptosKit Cloud: your projects") value=None frame=(29.0,49.0,198.3,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(29.0,56.0,198.3,30.0) visible=true enabled=true
+              image text=None label=None value=None frame=(29.0,56.0,30.0,30.0) visible=true enabled=true
+              text text=Some("LeptosKit Cloud") label=None value=None frame=(73.0,62.0,154.3,18.0) visible=true enabled=true
+          view text=None label=None value=None frame=(235.3,71.0,91.7,0.0) visible=false enabled=true
+          view text=None label=None value=None frame=(335.0,49.0,44.0,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(335.0,49.0,44.0,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(335.0,49.0,44.0,44.0) visible=true enabled=true
+                pressable text=None label=Some("Switch to dark appearance") value=None frame=(335.0,49.0,44.0,44.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(348.0,62.0,18.0,18.0) visible=true enabled=true
+                    vector text=None label=None value=None frame=(348.0,62.0,18.0,18.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(335.0,49.0,0.0,0.0) visible=false enabled=true
+                    vector text=None label=None value=None frame=(335.0,49.0,0.0,0.0) visible=false enabled=true
+        text text=Some("Sign in a terminal") label=None value=None frame=(29.0,105.0,342.0,16.9) visible=true enabled=true
+        view text=None label=None value=None frame=(29.0,141.9,342.0,69.4) visible=true enabled=true
+          view text=None label=None value=None frame=(42.0,154.9,3.0,43.4) visible=true enabled=true
+          view text=None label=None value=None frame=(57.0,154.9,301.0,43.4) visible=true enabled=true
+            view text=None label=None value=None frame=(57.0,154.9,301.0,16.9) visible=true enabled=true
+              vector text=None label=None value=None frame=(57.0,155.4,16.0,16.0) visible=true enabled=true
+              text text=Some("Note") label=None value=None frame=(79.0,154.9,29.7,16.9) visible=true enabled=true
+            text text=Some("Your account is ready.") label=None value=None frame=(57.0,175.8,301.0,22.5) visible=true enabled=true
+        text text=Some("Does your terminal show this code?") label=None value=None frame=(29.0,231.3,342.0,73.6) visible=true enabled=true
+        text text=Some("WDJB-MJHT") label=Some("W D J B, M J H T") value=None frame=(122.9,324.9,154.3,34.3) visible=true enabled=true
+        view text=None label=None value=None frame=(29.0,379.2,342.0,1.0) visible=true enabled=true
+        text text=Some("LeptosKit CLI asks to act as ana@example.com:") label=None value=None frame=(29.0,400.2,342.0,45.0) visible=true enabled=true
+        view text=None label=Some("What it can do") value=None frame=(29.0,465.2,342.0,105.0) visible=true enabled=true
+          view text=None label=None value=None frame=(33.0,465.2,338.0,24.0) visible=true enabled=true
+            view text=None label=None value=None frame=(33.0,465.2,16.0,24.0) visible=true enabled=true
+              vector text=None label=None value=None frame=(33.0,469.2,16.0,16.0) visible=true enabled=true
+            text text=Some("Know who you are.") label=None value=None frame=(57.0,465.2,314.0,22.5) visible=true enabled=true
+          view text=None label=None value=None frame=(33.0,495.2,338.0,24.0) visible=true enabled=true
+            view text=None label=None value=None frame=(33.0,495.2,16.0,24.0) visible=true enabled=true
+              vector text=None label=None value=None frame=(33.0,499.2,16.0,16.0) visible=true enabled=true
+            text text=Some("See your email address.") label=None value=None frame=(57.0,495.2,314.0,22.5) visible=true enabled=true
+          view text=None label=None value=None frame=(33.0,525.2,338.0,45.0) visible=true enabled=true
+            view text=None label=None value=None frame=(33.0,525.2,16.0,24.0) visible=true enabled=true
+              vector text=None label=None value=None frame=(33.0,529.2,16.0,16.0) visible=true enabled=true
+            text text=Some("See your organisations and projects, ship releases and change settings.") label=None value=None frame=(57.0,525.2,314.0,45.0) visible=true enabled=true
+        view text=None label=None value=None frame=(29.0,590.2,342.0,1.0) visible=true enabled=true
+        text text=Some("Only approve a code you started yourself, just now.") label=None value=None frame=(29.0,611.2,342.0,45.0) visible=true enabled=true
+        view text=None label=None value=None frame=(29.0,676.2,342.0,44.0) visible=true enabled=true
+          view text=None label=None value=None frame=(29.0,676.2,220.0,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(29.0,676.2,216.0,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(29.0,676.2,216.0,44.0) visible=true enabled=true
+              pressable text=None label=Some("Approve this terminal") value=None frame=(29.0,676.2,216.0,44.0) visible=true enabled=true
+                text text=Some("Approve this terminal") label=None value=None frame=(47.0,689.6,180.0,17.1) visible=true enabled=true
+          view text=None label=None value=None frame=(261.0,676.2,102.9,44.0) visible=true enabled=true
+            pressable text=None label=Some("Not me, deny") value=None frame=(261.0,676.2,102.9,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(261.0,688.1,102.9,20.1) visible=true enabled=true
+                view text=None label=None value=None frame=(261.0,688.1,102.9,20.1) visible=true enabled=true
+                  text text=Some("Not me, deny") label=None value=None frame=(261.0,688.1,102.9,17.1) visible=true enabled=true
+                  view text=None label=None value=None frame=(261.0,706.3,102.9,2.0) visible=true enabled=true
+        modal text=None label=Some("Confirm it's you") value=None frame=(12.0,32.0,0.0,0.0) visible=false enabled=true

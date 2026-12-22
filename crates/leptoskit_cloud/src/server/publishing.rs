@@ -203,7 +203,7 @@ pub(crate) async fn publish(
 		)));
 	}
 
-	super::billing::refuse_over_cap(tx, shipping, &organization).await?;
+	super::billing::refuse_over_cap(tx, shipping, &access).await?;
 	let mut archive =
 		super::deployments::verified_archive(tx, organization.id, &args.archive).await?;
 

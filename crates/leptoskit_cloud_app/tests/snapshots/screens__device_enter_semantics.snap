@@ -3,8 +3,14 @@ source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: screen.semantics()
 ---
 main
-  text "LeptosKit Cloud"
-  text "CONNECT A TERMINAL"
-  heading(1) "Enter the code your terminal shows."
-  textbox "Code from your terminal"
+  button "LeptosKit Cloud: your projects"
+  button "Switch to dark appearance"
+  heading(1) "Sign in a terminal"
+  text "Enter the code your terminal shows. No code yet? Run lk cloud login in your\u{a0}terminal:"
+  text "lk cloud login --url https://cloud.example.test"
+  button "Copy lk cloud login"
+  status "" live=polite atomic
+  text "Code from your terminal"
+  textbox "Code from your terminal" [required=true] description="Enter the code your terminal shows. No code yet? Run lk cloud login in your\u{a0}terminal: Eight letters, such as WDJB-MJHT ; the dash can be left\u{a0}out."
+  text "Eight letters, such as WDJB-MJHT; the dash can be left\u{a0}out."
   button "Continue"

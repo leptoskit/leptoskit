@@ -32,6 +32,7 @@ use leptoskit_db::Id;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
 use leptoskit_native::Placement;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Alert;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Heading;
@@ -538,6 +539,7 @@ impl OrganizationSwitcher {
 								.autocomplete("organization")
 								.value(state.name.get_untracked())
 								.on_change(move |text| state.name.set(text.to_owned()))
+								.submit_label(SubmitLabel::Go)
 								.on_key(on_enter(send.clone()))
 								.class(appearance.class(Part::Input)),
 						))
@@ -551,6 +553,7 @@ impl OrganizationSwitcher {
 										.autocomplete("off")
 										.value(state.slug.get_untracked())
 										.on_change(move |text| state.slug.set(text.to_owned()))
+										.submit_label(SubmitLabel::Go)
 										.on_key(on_enter(send.clone()))
 										.class(appearance.class(Part::Input)),
 								)

@@ -69,8 +69,8 @@ const DOMAINS_PER_ORGANIZATION: u64 = 10;
 const DNS_CHECKS_PER_HOUR: u32 = 30;
 
 /// What adding a domain anyone can have an address at is told.
-const PUBLIC_DOMAIN: &str =
-	"anyone can have an address at that domain, so it can't belong to an organization";
+const PUBLIC_DOMAIN: &str = "that's a public email domain, which anyone can have an address at: add your organization's \
+	 own instead";
 
 impl Auth {
 	/// `organization`'s email domains, oldest first, for those who may
