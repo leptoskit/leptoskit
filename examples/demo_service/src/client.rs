@@ -52,9 +52,10 @@ const MAX_FILES: usize = 64;
 /// The demo's own stylesheet: only what the class compiler cannot say.
 const STYLE: &str = include_str!("../assets/demo.css");
 
-/// The faces the admin uses, served from this site so no page reaches
-/// another origin for them.
-const FONT_FACES: &str = r#"@font-face{font-family:"Skribble Sketch";src:url(/demo/assets/sketch.woff2) format("woff2");font-display:swap}@font-face{font-family:"Skribble Mono";src:url(/demo/assets/mono.woff2) format("woff2");font-display:swap}"#;
+/// The faces the admin's tokens ask for, served from this site so no page
+/// reaches another origin for them. The text face draws no arrows, so they
+/// come from the mono's.
+const FONT_FACES: &str = r#"@font-face{font-family:"Skribble Noto";src:url(/demo/assets/sketch.woff2) format("woff2");font-display:swap}@font-face{font-family:"Skribble Mono";src:url(/demo/assets/mono.woff2) format("woff2");font-display:swap}@font-face{font-family:"Skribble Arrows";src:url(/demo/assets/mono.woff2) format("woff2");font-display:swap;unicode-range:U+2190-2199,U+25B2,U+25BC}"#;
 
 /// One file of the client, with the copies a release build compressed
 /// ahead of time.
@@ -276,12 +277,30 @@ fn content_type(name: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+	use std::collections::BTreeSet;
+
 	use super::*;
 
 	fn build(dir: &Path, files: &[(&str, &[u8])]) {
 		std::fs::create_dir_all(dir.join(PKG_DIR)).expect("a directory");
 		for (name, bytes) in files {
 			std::fs::write(dir.join(PKG_DIR).join(name), bytes).expect("a file");
+		}
+	}
+
+	#[test]
+	fn every_face_the_tokens_ask_for_is_declared() {
+		let theme = leptoskit_admin::theme_css();
+		let asked: BTreeSet<&str> = theme
+			.split('"')
+			.filter(|name| name.starts_with("Skribble "))
+			.collect();
+		assert!(!asked.is_empty(), "the tokens name their faces: {theme}");
+		for face in asked {
+			assert!(
+				FONT_FACES.contains(&format!("font-family:\"{face}\"")),
+				"{face} is asked for and not declared"
+			);
 		}
 	}
 
