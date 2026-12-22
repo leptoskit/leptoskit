@@ -359,6 +359,9 @@ fn rare_props_bound(rare: &crate::props::RareProps) -> Option<(usize, usize)> {
 		checked,
 		radio_group,
 		select_options,
+		tooltip,
+		tracks_hover,
+		tracks_context_menu,
 		slider,
 		progress,
 		running,
@@ -402,6 +405,9 @@ fn rare_props_bound(rare: &crate::props::RareProps) -> Option<(usize, usize)> {
 		|| checked.is_some()
 		|| radio_group.is_some()
 		|| select_options.is_some()
+		|| tooltip.is_some()
+		|| tracks_hover.is_some()
+		|| tracks_context_menu.is_some()
 		|| slider.is_some()
 		|| progress.is_some()
 		|| running.is_some()

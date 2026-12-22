@@ -74,6 +74,12 @@ struct WidgetProps: Decodable {
     let submitLabel: String?
     /// Whether a `Modal` or `Popover` is showing, and where.
     let overlay: WidgetOverlay?
+    /// The hint a Mac window shows while the pointer rests over the widget. Phones are never sent one.
+    var tooltip: String?
+    /// Why the widget wants to hear the pointer enter and leave, or nil when it does not.
+    var tracksHover: String?
+    /// Whether the widget wants to hear a secondary click.
+    var tracksContextMenu: Bool?
     /// The less common properties the guest keeps by name, such as `focus_ring`.
     let extra: WidgetExtraProps?
 }

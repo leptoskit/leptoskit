@@ -142,6 +142,7 @@ use std::collections::VecDeque;
 use leptoskit_native::Element;
 use leptoskit_native::EventOutcome;
 use leptoskit_native::HeadlessBackend;
+use leptoskit_native::HoverTracking;
 use leptoskit_native::NativeBackend;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
@@ -1678,7 +1679,9 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// [`NativeEvent::PressIn`] and [`NativeEvent::PressOut`] stay on the
 	/// host: they hold and release the control's `active:` styles through
 	/// [`NativeSurface::press_in`] without running the guest, and report
-	/// [`EventOutcome::Unhandled`].
+	/// [`EventOutcome::Unhandled`]. A [`NativeEvent::Hover`] applies `hover:`
+	/// styles the same way through [`NativeSurface::hover`], and reaches the
+	/// guest only where the element handles it.
 	pub fn dispatch(
 		&mut self,
 		target: NodeId,
@@ -1708,6 +1711,17 @@ impl<B: NativeBackend> WasmHost<B> {
 				self.resync_map();
 				self.check_backend()?;
 				return Ok(EventOutcome::Unhandled);
+			}
+			NativeEvent::Hover { entered } => {
+				self.surface.hover(target, *entered);
+				self.resync_map();
+				self.check_backend()?;
+
+				// An element that only restyles has nothing to tell the
+				// guest, so moving the pointer never runs it.
+				if self.surface.props(target).tracks_hover == Some(HoverTracking::Style) {
+					return Ok(EventOutcome::Unhandled);
+				}
 			}
 			_ => {}
 		}

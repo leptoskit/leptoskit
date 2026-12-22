@@ -38,6 +38,8 @@ pub type EventListener = Rc<dyn Fn(NodeId, NativeEvent)>;
 pub(crate) struct EventSink {
 	pub listener: RefCell<Option<EventListener>>,
 	suppressed: Cell<usize>,
+	/// The widgets under the pointer that track it, innermost first.
+	pub pointed: RefCell<Vec<Weak<Widget>>>,
 }
 
 pub(crate) struct Suppression(Rc<EventSink>);
@@ -152,6 +154,10 @@ unsafe extern "system" fn subclass(
 
 	if message == WM_NCHITTEST && widget.decorative() {
 		return LRESULT(HTTRANSPARENT as isize);
+	}
+
+	if let Some(result) = crate::pointer::message(&widget, hwnd, message, lparam) {
+		return result;
 	}
 
 	if message == WM_GETOBJECT

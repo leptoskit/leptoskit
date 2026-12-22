@@ -2,7 +2,7 @@
 //!
 //! A `View` that only arranges its children (no background, border, corner
 //! radius, opacity, transform, animation, clipping, hiding, accessibility,
-//! or id) draws nothing, yet each one costs a native view: creation, layout,
+//! tooltip, hover or right-click tracking, or id) draws nothing, yet each one costs a native view: creation, layout,
 //! and a layer the system compositor draws every frame. React Native's Fabric
 //! flattens such views into their parents, and so does [`Flattener`]: it
 //! translates the surface's mutation stream, which describes every element,
@@ -143,11 +143,17 @@ pub fn is_layout_only(kind: NativeKind, props: &NativeProps) -> bool {
 		// Read from the root by the surface; it draws nothing.
 		appearance: _,
 		select_options,
+		tooltip,
+		tracks_hover,
+		tracks_context_menu,
 		extra,
 	} = rare;
 
 	rive.is_none()
 		&& select_options.is_none()
+		&& tooltip.is_none()
+		&& tracks_hover.is_none()
+		&& tracks_context_menu.is_none()
 		&& scene3d.is_none()
 		&& canvas.is_none()
 		&& video.is_none()

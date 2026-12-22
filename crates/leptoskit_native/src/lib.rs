@@ -169,6 +169,7 @@ pub use props::FontWeight;
 pub use props::FormEnctype;
 pub use props::FormMethod;
 pub use props::GestureCallbackEvent;
+pub use props::HoverTracking;
 pub use props::KeyPress;
 pub use props::Keyboard;
 pub use props::LayoutRect;

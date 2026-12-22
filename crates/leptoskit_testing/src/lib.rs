@@ -33,6 +33,7 @@ use leptoskit_native::Element;
 use leptoskit_native::EventOutcome;
 use leptoskit_native::Frame;
 use leptoskit_native::HeadlessBackend;
+use leptoskit_native::HoverTracking;
 use leptoskit_native::KeyPress;
 use leptoskit_native::NativeBackend;
 use leptoskit_native::NativeEvent;
@@ -443,6 +444,28 @@ impl<B: NativeBackend> WidgetTester<B> {
 		};
 
 		self.surface.press_out(id);
+		Ok(())
+	}
+
+	/// Rests the pointer on an element, so its `hover:` utilities apply
+	/// until [`Self::leave`], and runs its `on_hover` handler if it has one.
+	pub fn hover(&mut self, finder: &Finder) -> Result<(), TestError> {
+		self.point(finder, true)
+	}
+
+	/// Takes the pointer off an element [`Self::hover`] rests it on.
+	pub fn leave(&mut self, finder: &Finder) -> Result<(), TestError> {
+		self.point(finder, false)
+	}
+
+	fn point(&mut self, finder: &Finder, entered: bool) -> Result<(), TestError> {
+		let id = self.action_target(finder)?;
+		self.surface.hover(id, entered);
+
+		if self.surface.props(id).tracks_hover == Some(HoverTracking::Handler) {
+			return self.dispatch(id, &NativeEvent::Hover { entered }, finder);
+		}
+
 		Ok(())
 	}
 

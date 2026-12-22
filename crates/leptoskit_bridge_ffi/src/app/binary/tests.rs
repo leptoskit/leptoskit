@@ -882,6 +882,30 @@ fn binary_encoding_eliminates_rest_json_and_shrinks_wire_bytes() {
 	assert_eq!(decode(&bin), json_transaction(Some(0), &mutations));
 }
 
+/// A Mac window reads its tooltips and what to track from the JSON form.
+#[test]
+fn pointer_hints_reach_a_window_that_has_a_pointer() {
+	let id = Yoga::new().create_node();
+	let mut props = NativeProps::default();
+	props.tooltip = Some("Rename".into());
+	props.tracks_hover = Some(leptoskit_native::HoverTracking::Style);
+	props.tracks_context_menu = Some(true);
+	let mutations = [Mutation::UpdateProps {
+		id,
+		props: Box::new(props),
+	}];
+	let sent = decode(&encode(None, &mutations, usize::MAX).unwrap());
+	assert_eq!(sent, json_transaction(None, &mutations));
+	assert_eq!(
+		sent["mutations"][0]["UpdateProps"]["props"],
+		json!({
+			"tooltip": "Rename",
+			"tracks_hover": "style",
+			"tracks_context_menu": true,
+		})
+	);
+}
+
 #[test]
 fn partial_animations_carry_only_their_parts() {
 	let mut yoga = Yoga::new();

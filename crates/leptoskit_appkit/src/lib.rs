@@ -104,6 +104,8 @@ mod measure;
 mod overlay;
 
 #[cfg(all(target_os = "macos", feature = "backend"))]
+mod pointer;
+#[cfg(all(target_os = "macos", feature = "backend"))]
 mod pressable;
 #[cfg(all(target_os = "macos", feature = "backend"))]
 mod rive;

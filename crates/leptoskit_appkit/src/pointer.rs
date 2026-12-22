@@ -1,0 +1,185 @@
+//! Tooltips, hovering, and secondary clicks on the views that ask for them.
+
+use std::rc::Rc;
+
+use leptoskit_native::NativeEvent;
+use leptoskit_native::NativeProps;
+use leptoskit_yoga::NodeId;
+use objc2::AnyThread;
+use objc2::DefinedClass;
+use objc2::MainThreadMarker;
+use objc2::MainThreadOnly;
+use objc2::Message;
+use objc2::define_class;
+use objc2::msg_send;
+use objc2::rc::Retained;
+use objc2::runtime::NSObject;
+use objc2::runtime::NSObjectProtocol;
+use objc2::sel;
+use objc2_app_kit::NSClickGestureRecognizer;
+use objc2_app_kit::NSEvent;
+use objc2_app_kit::NSTrackingArea;
+use objc2_app_kit::NSTrackingAreaOptions;
+use objc2_app_kit::NSView;
+use objc2_foundation::NSRect;
+use objc2_foundation::NSString;
+
+use crate::views::EventSink;
+
+/// The bit of `buttonMask` that stands for the secondary button.
+const SECONDARY_BUTTON: usize = 1 << 1;
+
+/// The node a [`PointerTarget`] speaks for and where its events go.
+struct PointerTargetIvars {
+	node: NodeId,
+	sink: Rc<EventSink>,
+}
+
+define_class!(
+	// SAFETY:
+	// - `NSObject` has no subclassing requirements.
+	// - The class does not implement `Drop`; its ivars are dropped by objc2.
+	#[unsafe(super(NSObject))]
+	#[thread_kind = MainThreadOnly]
+	#[ivars = PointerTargetIvars]
+	/// Owns a view's tracking area and answers its secondary clicks.
+	struct PointerTarget;
+
+	impl PointerTarget {
+		#[unsafe(method(mouseEntered:))]
+		fn mouse_entered(&self, _event: &NSEvent) {
+			self.emit(&NativeEvent::Hover { entered: true });
+		}
+
+		#[unsafe(method(mouseExited:))]
+		fn mouse_exited(&self, _event: &NSEvent) {
+			self.emit(&NativeEvent::Hover { entered: false });
+		}
+
+		#[unsafe(method(secondaryClick:))]
+		fn secondary_click(&self, click: &NSClickGestureRecognizer) {
+			// The surface counts from the top left corner of the window's
+			// content, which is flipped as every view here is.
+			let content = click
+				.view()
+				.and_then(|view| view.window())
+				.and_then(|window| window.contentView());
+			let Some(content) = content else {
+				return;
+			};
+			let point = click.locationInView(Some(&content));
+			let y = if content.isFlipped() {
+				point.y
+			} else {
+				content.bounds().size.height - point.y
+			};
+			self.emit(&NativeEvent::ContextMenu {
+				x: point.x as f32,
+				y: y as f32,
+			});
+		}
+	}
+
+	unsafe impl NSObjectProtocol for PointerTarget {}
+);
+
+impl PointerTarget {
+	fn new(mtm: MainThreadMarker, node: NodeId, sink: Rc<EventSink>) -> Retained<Self> {
+		let this = Self::alloc(mtm).set_ivars(PointerTargetIvars { node, sink });
+		// SAFETY: `init` is `NSObject`'s designated initializer.
+		unsafe { msg_send![super(this), init] }
+	}
+
+	fn emit(&self, event: &NativeEvent) {
+		// A listener may replace the view that owns this target.
+		let _keep_alive = self.retain();
+		self.ivars().sink.emit(self.ivars().node, event);
+	}
+}
+
+/// What one view has in place for the pointer now.
+#[derive(Default)]
+pub(crate) struct Pointer {
+	tooltip: Option<String>,
+	hover: Option<(Retained<NSTrackingArea>, Retained<PointerTarget>)>,
+	menu: Option<(Retained<NSClickGestureRecognizer>, Retained<PointerTarget>)>,
+}
+
+impl Pointer {
+	/// Matches the tooltip, tracking area, and recognizer of `view` to
+	/// `props`.
+	pub(crate) fn sync(
+		&mut self,
+		mtm: MainThreadMarker,
+		view: &NSView,
+		node: NodeId,
+		sink: &Rc<EventSink>,
+		props: &NativeProps,
+	) {
+		if self.tooltip != props.tooltip {
+			view.setToolTip(props.tooltip.as_deref().map(NSString::from_str).as_deref());
+			self.tooltip.clone_from(&props.tooltip);
+		}
+
+		if props.tracks_hover.is_none() {
+			self.stop_hovering(view);
+		} else if self.hover.is_none() {
+			let target = PointerTarget::new(mtm, node, Rc::clone(sink));
+			// `InVisibleRect` follows the view's size and scrolling, so the
+			// rectangle given here is never used.
+			let options = NSTrackingAreaOptions::MouseEnteredAndExited
+				| NSTrackingAreaOptions::ActiveInActiveApp
+				| NSTrackingAreaOptions::InVisibleRect;
+			// SAFETY: The owner implements both mouse methods, and `hover`
+			// keeps it for as long as the view has the area.
+			let area = unsafe {
+				NSTrackingArea::initWithRect_options_owner_userInfo(
+					NSTrackingArea::alloc(),
+					NSRect::ZERO,
+					options,
+					Some(&target),
+					None,
+				)
+			};
+			view.addTrackingArea(&area);
+			self.hover = Some((area, target));
+		}
+
+		if props.tracks_context_menu != Some(true) {
+			self.stop_menu(view);
+		} else if self.menu.is_none() {
+			let target = PointerTarget::new(mtm, node, Rc::clone(sink));
+			// SAFETY: `secondaryClick:` takes the recognizer that sends it,
+			// and `menu` keeps the target for as long as the view has it.
+			let click = unsafe {
+				NSClickGestureRecognizer::initWithTarget_action(
+					NSClickGestureRecognizer::alloc(mtm),
+					Some(&target),
+					Some(sel!(secondaryClick:)),
+				)
+			};
+			click.setButtonMask(SECONDARY_BUTTON);
+			view.addGestureRecognizer(&click);
+			self.menu = Some((click, target));
+		}
+	}
+
+	/// Takes everything off a view whose node is gone, so a view someone
+	/// still retains reports nothing.
+	pub(crate) fn stop(&mut self, view: &NSView) {
+		self.stop_hovering(view);
+		self.stop_menu(view);
+	}
+
+	fn stop_hovering(&mut self, view: &NSView) {
+		if let Some((area, _)) = self.hover.take() {
+			view.removeTrackingArea(&area);
+		}
+	}
+
+	fn stop_menu(&mut self, view: &NSView) {
+		if let Some((click, _)) = self.menu.take() {
+			view.removeGestureRecognizer(&click);
+		}
+	}
+}

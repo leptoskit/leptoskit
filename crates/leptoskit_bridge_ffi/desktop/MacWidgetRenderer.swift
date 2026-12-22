@@ -182,6 +182,12 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     private var scrollViewIds: Set<Int> = []
     private let scrolls = ScrollTracker()
     private let motion = LayerMotion()
+    private lazy var pointer: MacPointer = {
+        let pointer = MacPointer(node: { [weak self] in self?.node($0) })
+        pointer.onEvent = { [weak self] id, kind, payload in self?.event(id, kind, payload) }
+
+        return pointer
+    }()
     /// Removed widgets still on screen while they animate out, after the children the renderer places.
     private let exits = ExitingViews<NSView>(
         superview: { $0.superview }, layer: { $0.layer }, remove: { $0.removeFromSuperview() })
@@ -227,6 +233,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         scrollViewIds.removeAll()
         scrolls.removeAll()
         motion.removeAll()
+        pointer.removeAll()
         exits.removeAll()
         root = nil
     }
@@ -458,6 +465,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         if item.props.focusRequest != nil { focusTarget = item.id }
         properties[item.id] = item.props
         try style(item.props, on: widget)
+        pointer.apply(item.props, to: widget, item.id)
         scrolls.receive(item.props.scrollOffset, for: item.id)
 
         motion.created(item.id, item.props)
@@ -480,6 +488,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             if item.props.focusRequest != nil { focusTarget = item.id }
             properties[item.id] = item.props
             try style(item.props, on: widget)
+            pointer.apply(item.props, to: widget, item.id)
             scrolls.receive(item.props.scrollOffset, for: item.id)
             (widget as? NativeScene3dView)?.show(scene: item.props.scene3d)
             (widget as? NativeVideoView)?.show(player: item.props.video)
@@ -514,6 +523,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
 
         if let item = change.delete {
             scrolls.forget(item.id)
+            pointer.forget(item.id, widgets[item.id])
             properties[item.id] = nil
             overlayIds.remove(item.id)
             scrollViewIds.remove(item.id)

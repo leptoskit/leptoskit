@@ -42,6 +42,8 @@ use crate::events::EventListener;
 use crate::events::EventSink;
 use crate::events::install_subclass;
 use crate::overlay::Shell;
+use crate::pointer::Tooltip;
+use crate::pointer::sync_tooltip;
 
 const FRAME_CLASS: PCWSTR = w!("Leptoskit.NativeFrame");
 pub(crate) const SLIDER_TICKS: i32 = 1_000_000;
@@ -120,6 +122,8 @@ pub(crate) struct Widget {
 	/// Set for a `Modal` or `Popover`: its windows show in a popup window
 	/// of their own, not in its parent's.
 	pub shell: Option<Shell>,
+	/// The hint shown while the pointer rests over the widget.
+	pub tooltip: RefCell<Option<Tooltip>>,
 	/// This widget, for the callbacks of the windows it owns.
 	this: Weak<Self>,
 }
@@ -1123,6 +1127,7 @@ impl Widget {
 		}
 
 		*self.props.borrow_mut() = props.clone();
+		sync_tooltip(self);
 		let font = Font::new(props.text_style(), self.scale());
 		*self.brush.borrow_mut() = Brush::new(self.fill());
 
@@ -1561,6 +1566,7 @@ impl Widget {
 
 		let _suppressed = self.sink.suppress();
 		self.animating.set(false);
+		self.tooltip.take();
 
 		for child in self.children.borrow().iter() {
 			child.destroy();
@@ -1795,6 +1801,7 @@ impl NativeBackend for WindowsBackend {
 			repaint_group: Cell::new(false),
 			accessibility: self.accessibility.clone(),
 			shell: matches!(kind, NativeKind::Modal | NativeKind::Popover).then(Shell::new),
+			tooltip: RefCell::default(),
 			this: this.clone(),
 		});
 		install_subclass(&widget, frame, false);

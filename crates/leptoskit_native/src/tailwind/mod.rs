@@ -28,8 +28,9 @@
 //! styles an enabled control while it is held down: CSS `:active` on the web,
 //! and [`StyleContext::active`] on native, which the surface sets for the
 //! control the user is pressing. `hover` styles an element while a mouse
-//! pointer rests over it, on the web only (CSS `:hover` behind
-//! `@media (hover:hover)`, so touch screens never keep it); native hosts
+//! pointer rests over it: CSS `:hover` behind `@media (hover:hover)` on the
+//! web, and [`StyleContext::hover`] in a macOS, Windows, or Linux window,
+//! which the surface sets for the elements under the pointer. Touch screens
 //! accept the class and never apply it, so hover may only change colors,
 //! opacity, and the cursor: polish, never layout or meaning.
 //!
@@ -132,6 +133,12 @@ pub struct StyleContext {
 	/// [`NativeSurface`](crate::NativeSurface) sets it only for the control
 	/// the user holds.
 	pub active: bool,
+	/// Whether a pointer rests over the element being styled, so `hover:`
+	/// utilities apply, as CSS `:hover` does. Resolving a whole tree with it
+	/// set shows every element hovered;
+	/// [`NativeSurface`](crate::NativeSurface) sets it only for the elements
+	/// under the pointer.
+	pub hover: bool,
 }
 
 /// The most distinct class strings [`Tailwind::parse`] keeps parsed.
@@ -521,6 +528,7 @@ const FLAG_ARRANGES: u16 = 1 << 6;
 ))]
 const FLAG_RAW: u16 = 1 << 7;
 const FLAG_ARRANGES_CHILDREN: u16 = 1 << 8;
+const FLAG_HOVER: u16 = 1 << 9;
 
 #[derive(PartialEq)]
 struct TailwindInner {
@@ -630,8 +638,7 @@ struct Conditions {
 	max_width: Option<u16>,
 	dark: bool,
 	active: bool,
-	/// `hover:`, while a mouse pointer rests over the element. The web
-	/// only: native hosts never apply it.
+	/// `hover:`, while a mouse pointer rests over the element.
 	hover: bool,
 	/// `focus-visible:`, while the element has visible keyboard focus. The web
 	/// only: native hosts draw their own focus rings.
@@ -698,6 +705,10 @@ impl Tailwind {
 
 			if rule.conditions.starting {
 				flags |= FLAG_STARTING;
+			}
+
+			if rule.conditions.hover {
+				flags |= FLAG_HOVER;
 			}
 
 			if rule.conditions.dark || rule.declarations.iter().any(Declaration::uses_var_color) {
@@ -807,6 +818,9 @@ impl Tailwind {
 		}
 		if find_active_token(classes).is_some() {
 			flags |= FLAG_ACTIVE;
+		}
+		if classes.contains("hover:") {
+			flags |= FLAG_HOVER;
 		}
 
 		#[cfg(any(
@@ -997,6 +1011,15 @@ impl Tailwind {
 		self.0
 			.as_deref()
 			.is_some_and(|inner| inner.flags & FLAG_ARRANGES != 0)
+	}
+
+	/// Whether any rule styles the element while the pointer rests over it.
+	#[doc(hidden)]
+	#[inline]
+	pub fn uses_hover(&self) -> bool {
+		self.0
+			.as_deref()
+			.is_some_and(|inner| inner.flags & FLAG_HOVER != 0)
 	}
 
 	/// Whether any rule depends on `StyleContext::dark`.
@@ -1395,7 +1418,7 @@ impl Rule {
 			}
 		};
 
-		// Native hosts never hover, so a hover may change how an element
+		// A touch screen never hovers, so a hover may change how an element
 		// looks but never its layout or anything a reader would miss.
 		if conditions.hover
 			&& !declarations.iter().all(|declaration| {
@@ -1467,8 +1490,8 @@ impl Conditions {
 	/// Whether the rule applies when a widget is entering: the rule's other
 	/// conditions hold, whether or not it is a `starting:` rule.
 	fn active_when_starting(self, context: &StyleContext) -> bool {
-		!self.hover
-			&& !self.focus_visible
+		!self.focus_visible
+			&& (!self.hover || context.hover)
 			&& (!self.dark || context.dark)
 			&& (!self.active || context.active)
 			&& self
@@ -1608,7 +1631,10 @@ fn variant(conditions: &Conditions) -> Option<String> {
 		parts.push("active".to_owned());
 	}
 
-	// `hover:` rules never reach here either: no native host applies them.
+	if conditions.hover {
+		parts.push("hover".to_owned());
+	}
+
 	// `starting:` rules never reach here: they apply only while a widget
 	// enters, so `explain` leaves them out.
 	(!parts.is_empty()).then(|| parts.join(", "))

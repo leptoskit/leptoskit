@@ -26,6 +26,8 @@ mod host;
 #[cfg(target_os = "windows")]
 mod overlay;
 #[cfg(target_os = "windows")]
+mod pointer;
+#[cfg(target_os = "windows")]
 mod rive;
 #[cfg(target_os = "windows")]
 mod vector;

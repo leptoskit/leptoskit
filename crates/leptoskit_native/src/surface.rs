@@ -427,6 +427,11 @@ pub struct NativeSurface<B: NativeBackend> {
 	/// The control the user is holding down, resolved with its `active:`
 	/// utilities until it is released or leaves the tree.
 	pressed: Option<NodeId>,
+	/// The elements the pointer rests over, resolved with
+	/// their `hover:` utilities until it leaves or they do. Only elements
+	/// that ask through [`RareProps::tracks_hover`](crate::RareProps::tracks_hover)
+	/// are reported.
+	hovered: Vec<NodeId>,
 	/// Recognizers for pointers currently down. Interior mutability lets a
 	/// gesture callback rebuild the tree without borrowing the session.
 	gestures: RefCell<crate::gesture::Session>,
@@ -489,6 +494,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			appearance: crate::Appearance::System,
 			safe_area: Rect::default(),
 			pressed: None,
+			hovered: Vec::new(),
 			gestures: RefCell::default(),
 			focus_answered: 0,
 			reveal_answered: 0,
@@ -675,6 +681,40 @@ impl<B: NativeBackend> NativeSurface<B> {
 		self.pressed
 	}
 
+	/// Follows the pointer onto or off an element, as a backend's
+	/// [`NativeEvent::Hover`](crate::NativeEvent::Hover) reports, and
+	/// re-renders it with or without its `hover:` utilities.
+	///
+	/// An element inside another is reported as well as the one around it,
+	/// so both can be hovered, as with CSS `:hover`. Detached, disabled, and
+	/// hidden elements are ignored.
+	pub fn hover(&mut self, target: NodeId, entered: bool) {
+		if entered {
+			if self.hovered.contains(&target)
+				|| !self.is_committed(target)
+				|| !self.event_path_is_active(target)
+			{
+				return;
+			}
+
+			self.hovered.push(target);
+		} else {
+			let before = self.hovered.len();
+			self.hovered.retain(|&id| id != target);
+
+			if self.hovered.len() == before || !self.is_committed(target) {
+				return;
+			}
+		}
+
+		self.restyle_pointed(target);
+	}
+
+	/// The elements the pointer rests over, in the order it reached them.
+	pub fn hovered(&self) -> &[NodeId] {
+		&self.hovered
+	}
+
 	/// Whether `id` still refers to a live node (matching both its dense slot
 	/// index and its generation).
 	#[inline]
@@ -832,7 +872,8 @@ impl<B: NativeBackend> NativeSurface<B> {
 	}
 
 	/// What the surface resolves classes against: its viewport, appearance,
-	/// and safe area. `active` is unset; only [`Self::pressed`] has it.
+	/// and safe area. `active` and `hover` are unset; only [`Self::pressed`]
+	/// and [`Self::hovered`] have them.
 	#[cfg(feature = "devtools")]
 	pub fn style_context(&self) -> crate::tailwind::StyleContext {
 		crate::tailwind::StyleContext {
@@ -840,6 +881,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			dark: self.dark,
 			safe_area: self.safe_area,
 			active: false,
+			hover: false,
 		}
 	}
 

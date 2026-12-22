@@ -15,6 +15,7 @@ use crate::backend::NativeBackend;
 use crate::controls::ControlTreeError;
 use crate::element::Element;
 use crate::element::InheritedProps;
+use crate::element::Pointed;
 use crate::props::NativeKind;
 use crate::tailwind::StyleContext;
 
@@ -219,6 +220,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			dark: self.dark,
 			safe_area: self.safe_area,
 			active: false,
+			hover: false,
 		};
 		let mut mutations = MutationList::new();
 		let mut resolved_subtrees: Vec<&Vec<usize>> = Vec::new();
@@ -262,6 +264,86 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 		self.source = Some(root_source);
 		self.apply_and_lay_out(mutations);
+		self.restyle_hovered();
+	}
+
+	/// Resolves one element again with what the pointer does to it now.
+	/// Hovering changes only colors, opacity, and the cursor, so its subtree
+	/// is all that can look different.
+	pub(super) fn restyle_pointed(&mut self, id: NodeId) {
+		let mut mutations = MutationList::new();
+		self.resolve_pointed(id, &mut mutations);
+
+		// Elements inside it resolved as if nothing pointed at them, because
+		// a color they inherit may have changed.
+		for inner in self.hovered.clone() {
+			if inner != id && self.path_to(inner).starts_with(&self.path_to(id)) {
+				self.resolve_pointed(inner, &mut mutations);
+			}
+		}
+
+		if !mutations.is_empty() {
+			self.apply_and_lay_out(mutations);
+		}
+	}
+
+	/// Puts `hover:` utilities back after a commit, which resolves every
+	/// element it touches as if no pointer were over it. Elements that left
+	/// the tree, or were disabled or hidden, stop being hovered: a backend
+	/// reports no leave for a widget that is gone.
+	pub(super) fn restyle_hovered(&mut self) {
+		if self.hovered.is_empty() {
+			return;
+		}
+
+		let mut hovered = std::mem::take(&mut self.hovered);
+		hovered.retain(|&id| self.is_committed(id) && self.event_path_is_active(id));
+		hovered.sort_by_key(|&id| self.path_to(id).len());
+		self.hovered = hovered;
+		let mut mutations = MutationList::new();
+
+		for id in self.hovered.clone() {
+			self.resolve_pointed(id, &mut mutations);
+		}
+
+		if !mutations.is_empty() {
+			self.apply_and_lay_out(mutations);
+		}
+	}
+
+	/// Resolves `id` as [`Self::hovered`] and [`Self::pressed`] say, and its
+	/// subtree too when that changes something its children inherit.
+	fn resolve_pointed(&mut self, id: NodeId, out: &mut MutationList) {
+		let path = self.path_to(id);
+		let Some(root_source) = self.source.take() else {
+			return;
+		};
+		let source = source_at(&root_source, &path);
+		let context = StyleContext {
+			viewport: self.viewport,
+			dark: self.dark,
+			safe_area: self.safe_area,
+			active: false,
+			hover: false,
+		};
+		let parent = self.shadows[id.index()]
+			.parent
+			.map(|parent| InheritedProps::from_props(&self.shadows[parent.index()].props))
+			.unwrap_or_default();
+		let pointed = Some(Pointed {
+			path: &[],
+			pressed: self.pressed == Some(id),
+			hovered: self.hovered.contains(&id),
+		});
+		let own = source.resolve_own_into(&context, parent, pointed);
+
+		if Element::inherited_differs(&self.shadows[id.index()].props, &own.props) {
+			self.update_source_node(id, source, &context, parent, pointed, out);
+		} else {
+			self.update_own_resolved(id, own, source, out);
+		}
+
+		self.source = Some(root_source);
 	}
 
 	/// The committed node at a child-index path from the root.

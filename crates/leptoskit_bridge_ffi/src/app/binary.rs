@@ -934,6 +934,15 @@ impl Writer {
 	}
 }
 
+/// Whether this host's window has a pointer to rest or right-click with. A
+/// phone or watch is never sent tooltips, nor asked to track the pointer.
+const POINTER_HOST: bool = !cfg!(any(
+	target_os = "ios",
+	target_os = "watchos",
+	target_os = "android",
+	target_env = "ohos"
+));
+
 /// Encodes any property outside the typed `LKB1` bitset as JSON, returning
 /// `None` with zero cloning and zero JSON allocation when only typed fields
 /// are present.
@@ -1011,9 +1020,14 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		box_shadow,
 		z_index,
 		theme_vars,
+		tooltip,
+		tracks_hover,
+		tracks_context_menu,
 		extra,
 	} = rare;
 
+	let pointer_hints = POINTER_HOST
+		&& (tooltip.is_some() || tracks_hover.is_some() || tracks_context_menu.is_some());
 	let spans_in_binary = spans_use_binary(spans.as_deref());
 	let max_length_in_binary = max_length_uses_binary(*max_length);
 	let aria_in_binary = aria_uses_binary(aria.as_deref());
@@ -1035,6 +1049,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		|| box_shadow.is_some()
 		|| z_index.is_some()
 		|| theme_vars.is_some()
+		|| pointer_hints
 		|| (spans.is_some() && !spans_in_binary)
 		|| (max_length.is_some() && !max_length_in_binary)
 		|| (aria.is_some() && !aria_in_binary)
@@ -1084,6 +1099,13 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 	rest.keyboard = None;
 	rest.capitalize = None;
 	rest.submit_label = None;
+
+	if !POINTER_HOST {
+		rest.tooltip = None;
+		rest.tracks_hover = None;
+		rest.tracks_context_menu = None;
+	}
+
 	if spans_in_binary {
 		rest.spans = None;
 	}

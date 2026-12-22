@@ -69,6 +69,7 @@ use objc2_quartz_core::kCACornerCurveContinuous;
 use crate::measure::AppKitTextMeasurer;
 use crate::overlay::Hanging;
 use crate::overlay::Sheet;
+use crate::pointer::Pointer;
 use crate::pressable::content_button;
 use crate::text::attributed_string;
 use crate::text::font;
@@ -173,6 +174,8 @@ struct Widget {
 	/// The corner radius the props ask for, kept to the view's size again
 	/// on each layout.
 	corner_radius: Option<f32>,
+	/// The tooltip, hover tracking, and secondary clicks of `view`.
+	pointer: Pointer,
 }
 
 impl Widget {
@@ -538,6 +541,7 @@ impl AppKitBackend {
 			scroll_offset: None,
 			backdrop: None,
 			corner_radius: None,
+			pointer: Pointer::default(),
 		}
 	}
 
@@ -1582,6 +1586,9 @@ impl NativeBackend for AppKitBackend {
 		let mut widget = self.build(id, kind);
 		apply_common(&widget.view, props, widget.kind);
 		widget.sync_backdrop(props);
+		widget
+			.pointer
+			.sync(self.mtm, &widget.view, id, &self.sink, props);
 		apply_control(&mut widget.control, props);
 		widget.remember(props);
 
@@ -1604,9 +1611,12 @@ impl NativeBackend for AppKitBackend {
 	}
 
 	fn update_props(&mut self, id: NodeId, props: &NativeProps) {
+		let mtm = self.mtm;
+		let sink = Rc::clone(&self.sink);
 		let widget = self.expect_widget_mut(id);
 		apply_common(&widget.view, props, widget.kind);
 		widget.sync_backdrop(props);
+		widget.pointer.sync(mtm, &widget.view, id, &sink, props);
 		apply_control(&mut widget.control, props);
 		widget.remember(props);
 		let live = props.aria().effective_live(widget.kind);
@@ -1712,12 +1722,13 @@ impl NativeBackend for AppKitBackend {
 	}
 
 	fn delete(&mut self, id: NodeId) {
-		let Some(widget) = self.widgets.get_mut(id.index()).and_then(Option::take) else {
+		let Some(mut widget) = self.widgets.get_mut(id.index()).and_then(Option::take) else {
 			panic!("mutation deletes {id:?}, which the AppKit backend does not hold");
 		};
 		// The renderer detaches before deleting; this only guards against a
 		// view outliving its node inside a still-live parent.
 		deactivate_control(&widget.control);
+		widget.pointer.stop(&widget.view);
 
 		if widget.is_overlay() {
 			self.overlays.retain(|&existing| existing != id);

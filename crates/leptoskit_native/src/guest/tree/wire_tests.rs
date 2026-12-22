@@ -202,6 +202,9 @@ fn every_prop() -> NativeProps {
 			)),
 			running: Some(true),
 			drawing: Some(drawing),
+			tooltip: Some("Take the oath".into()),
+			tracks_hover: Some(crate::HoverTracking::Handler),
+			tracks_context_menu: Some(true),
 			border_widths: Some(BorderWidths {
 				top: 1.0,
 				right: 2.5,

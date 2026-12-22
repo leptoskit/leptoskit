@@ -38,6 +38,8 @@ use leptoskit_yoga::NodeId;
 use crate::frame::Frame;
 use crate::measure::GtkTextMeasurer;
 use crate::overlay::Overlay;
+use crate::pointer;
+use crate::pointer::Pointer;
 
 /// Runs on the GTK thread, outside backend borrows. It may update the surface.
 pub type EventListener = Rc<dyn Fn(NodeId, NativeEvent)>;
@@ -67,6 +69,9 @@ struct Widget {
 	/// Set for a `Modal` or `Popover`: GTK shows its frame in a window of
 	/// its own, so the frame is never a child of its parent's.
 	overlay: Option<Overlay>,
+	pointer: Pointer,
+	/// Delivers what `pointer` hears.
+	emit: pointer::Emit,
 }
 
 impl Widget {
@@ -76,6 +81,12 @@ impl Widget {
 
 	fn css(&self) -> &gtk::CssProvider {
 		self.css.get_or_init(gtk::CssProvider::new)
+	}
+
+	/// Matches the widget's tooltip and pointer controllers to its props.
+	fn sync_pointer(&mut self) {
+		self.pointer
+			.sync(self.frame.upcast_ref(), &self.props, &self.emit);
 	}
 }
 
@@ -261,7 +272,11 @@ impl Pool {
 			_ => false,
 		};
 
-		plain && widget.overlay.is_none() && !widget.styled.get() && widget.props.aria().is_empty()
+		plain
+			&& widget.overlay.is_none()
+			&& !widget.styled.get()
+			&& widget.props.aria().is_empty()
+			&& !pointer::tracks(&widget.props)
 	}
 
 	/// Takes the batch's deleted frames out of the frames that still hold
@@ -1136,6 +1151,7 @@ impl NativeBackend for GtkBackend {
 			frame.put(&control, graphene::Rect::new(0.0, 0.0, 0.0, 0.0), 0, true);
 		}
 
+		let emit = emitter(&self.state, id);
 		let mut widget = Widget {
 			kind,
 			frame,
@@ -1151,12 +1167,13 @@ impl NativeBackend for GtkBackend {
 			animation: None,
 			radio_anchor,
 			overlay: None,
+			pointer: Pointer::default(),
+			emit: Rc::clone(&emit),
 		};
-		let weak = Rc::downgrade(&self.state);
-		let flag = self.state.borrow().suppressed.clone();
+		widget.sync_pointer();
 		widget.overlay = matches!(kind, NativeKind::Modal | NativeKind::Popover).then(|| {
 			Overlay::new(kind == NativeKind::Popover, &widget.frame, move || {
-				emit(&weak, &flag, id, NativeEvent::Dismiss);
+				emit(NativeEvent::Dismiss);
 			})
 		});
 		connect(&self.state, id, &widget);
@@ -1184,6 +1201,7 @@ impl NativeBackend for GtkBackend {
 				&& props.scroll_offset.is_some()
 				&& props.scroll_offset != widget.props.scroll_offset;
 			widget.props = props.clone();
+			widget.sync_pointer();
 
 			if widget.kind == NativeKind::Vector {
 				update_vector_role(widget);
@@ -2370,6 +2388,14 @@ fn interactive(state: &State, mut id: NodeId) -> bool {
 	}
 }
 
+/// Delivers one widget's events to the listener.
+fn emitter(state: &Rc<RefCell<State>>, id: NodeId) -> pointer::Emit {
+	let weak = Rc::downgrade(state);
+	let flag = state.borrow().suppressed.clone();
+
+	Rc::new(move |event| emit(&weak, &flag, id, event))
+}
+
 fn emit(weak: &Weak<RefCell<State>>, flag: &Cell<bool>, id: NodeId, event: NativeEvent) {
 	if flag.get() {
 		return;
@@ -2832,6 +2858,7 @@ mod gtk_tests {
 	use leptoskit_native::Mutation;
 	use leptoskit_native::MutationList;
 	use leptoskit_native::NativeBackend;
+	use leptoskit_native::NativeEvent;
 	use leptoskit_native::NativeKind;
 	use leptoskit_native::NativeProps;
 	use leptoskit_yoga::NodeId;
@@ -2877,8 +2904,110 @@ mod gtk_tests {
 		}
 
 		a_reused_frame_keeps_nothing_of_its_last_node();
+		a_widget_hears_the_pointer_while_its_props_ask();
 		a_scrolled_list_draws_the_rows_it_shows();
 		an_animated_scroll_moves_over_several_frames();
+	}
+
+	/// A widget has a tooltip, a motion controller, and a secondary-click
+	/// gesture while its props ask for them, and reports through each.
+	fn a_widget_hears_the_pointer_while_its_props_ask() {
+		let mut yoga = Yoga::new();
+		let [root, row] = std::array::from_fn(|_| yoga.create_node());
+		let mut backend = GtkBackend::new();
+		let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+		let log = std::rc::Rc::clone(&heard);
+		backend.set_event_listener(move |id, event| log.borrow_mut().push((id, event)));
+		let mut asks = NativeProps {
+			background: Some(Color(0x00ff_00ff)),
+			..NativeProps::default()
+		};
+		let quiet = asks.clone();
+		asks.tooltip = Some("Rename".into());
+		asks.tracks_hover = Some(leptoskit_native::HoverTracking::Style);
+		asks.tracks_context_menu = Some(true);
+		batch(
+			&mut backend,
+			[
+				create(root, NativeKind::View, NativeProps::default()),
+				create(row, NativeKind::View, asks.clone()),
+				Mutation::InsertChild {
+					parent: root,
+					child: row,
+					index: 0,
+				},
+				layout(root, 0.0, 200.0),
+				layout(row, 20.0, 40.0),
+			],
+		);
+		let window = backend
+			.open_window(root, "Pointer", 200, 200)
+			.expect("the root has a frame");
+		let frame = backend.view(row).expect("the row has a frame");
+		let controllers = |frame: &gtk::Widget| {
+			let all = frame.observe_controllers();
+			let all: Vec<_> = (0..all.n_items()).filter_map(|i| all.item(i)).collect();
+			(
+				all.iter()
+					.find_map(|item| item.downcast_ref::<gtk::EventControllerMotion>())
+					.cloned(),
+				all.iter()
+					.find_map(|item| item.downcast_ref::<gtk::GestureClick>())
+					.cloned(),
+			)
+		};
+		let (motion, click) = controllers(&frame);
+		let motion = motion.expect("hovering is tracked");
+		assert_eq!(frame.tooltip_text().as_deref(), Some("Rename"));
+		assert_eq!(
+			click.expect("secondary clicks are tracked").button(),
+			gtk::gdk::BUTTON_SECONDARY
+		);
+
+		motion.emit_by_name::<()>("enter", &[&1.0f64, &1.0f64]);
+		motion.emit_by_name::<()>("leave", &[]);
+		assert_eq!(
+			*heard.borrow(),
+			[
+				(row, NativeEvent::Hover { entered: true }),
+				(row, NativeEvent::Hover { entered: false }),
+			]
+		);
+
+		// Props that stop asking take everything down again.
+		batch(
+			&mut backend,
+			[Mutation::UpdateProps {
+				id: row,
+				props: Box::new(quiet),
+			}],
+		);
+		assert_eq!(frame.tooltip_text(), None);
+		assert!(matches!(controllers(&frame), (None, None)));
+
+		// A frame that still listens is never handed to another node.
+		batch(
+			&mut backend,
+			[Mutation::UpdateProps {
+				id: row,
+				props: Box::new(asks),
+			}],
+		);
+		batch(&mut backend, remove(root, row));
+		let next = yoga.create_node();
+		batch(
+			&mut backend,
+			[create(
+				next,
+				NativeKind::View,
+				NativeProps {
+					background: Some(Color(0x00ff_00ff)),
+					..NativeProps::default()
+				},
+			)],
+		);
+		assert_ne!(backend.view(next), Some(frame));
+		window.close();
 	}
 
 	/// The frame a deleted node left behind serves the next node of its
