@@ -288,6 +288,36 @@ mod tests {
 		}
 	}
 
+	/// The pages borrow the admin's tokens by name, and a browser says
+	/// nothing about a name that no longer exists: it draws without it.
+	#[test]
+	fn every_admin_token_the_pages_use_exists() {
+		let theme = leptoskit_admin::theme_css();
+		let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+		let sources = std::fs::read_dir(root.join("pages/src"))
+			.expect("the pages' sources")
+			.map(|entry| entry.expect("a source file").path())
+			.chain([
+				root.join("assets/demo.css"),
+				root.join("src/pages/opening.rs"),
+			]);
+		let mut missing = Vec::new();
+
+		for path in sources {
+			let source = std::fs::read_to_string(&path).expect("a readable source file");
+
+			for used in source.split("var(--admin-").skip(1) {
+				let name = used.split([')', ',']).next().unwrap_or_default();
+
+				if !theme.contains(&format!("--admin-{name}:")) {
+					missing.push(format!("{}: --admin-{name}", path.display()));
+				}
+			}
+		}
+
+		assert!(missing.is_empty(), "unknown tokens: {missing:#?}");
+	}
+
 	#[test]
 	fn every_face_the_tokens_ask_for_is_declared() {
 		let theme = leptoskit_admin::theme_css();

@@ -284,7 +284,7 @@ fn persona_card(shell: &Shell, front: Front, door: &Door, persona: Persona) -> E
 	};
 
 	let avatar = if ada {
-		"bg-[var(--admin-ember)] text-[#fffdf8]"
+		"bg-[var(--admin-ember-fill)] text-[var(--admin-on-ember)]"
 	} else {
 		"bg-[var(--admin-sunken)] border border-[var(--admin-line-strong)] text-[var(--admin-ink)]"
 	};
@@ -501,7 +501,7 @@ fn route(door: &Door, front: Front) -> Element {
 				.test_id("route-workings")
 				.class(workings_class)
 				.child(chrome::rich(
-					"text-[13.5px] leading-relaxed text-[#c9c0d0]",
+					"text-[13.5px] leading-relaxed text-[var(--admin-on-underside-2)]",
 					&[
 						(
 							"The admin has no accounts of its own. It sends you to Notes; Notes \

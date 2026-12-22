@@ -10,21 +10,20 @@ use crate::Shell;
 use crate::model::countdown_text;
 
 /// The page behind everything: paper, with ink text.
-pub(crate) const PAGE: &str =
-	"min-h-screen w-full flex-col bg-[var(--admin-paper)] text-[var(--admin-ink)]";
+pub(crate) const PAGE: &str = "min-h-screen w-full flex-col bg-[var(--admin-paper)] font-[var(--admin-font-text)] text-[var(--admin-ink)]";
 
 /// The content column every page's body sits in.
 pub(crate) const COLUMN: &str = "w-full max-w-[1120px] self-center px-4 md:px-6";
 
-/// The primary button: ink fill, paper text. Sits on [`raised`]'s block.
-pub(crate) const BUTTON_PRIMARY: &str = "relative min-h-[44px] flex-row items-center justify-center gap-2 rounded-lg border \
-	 border-[var(--admin-button)] bg-[var(--admin-button)] px-4 py-2.5 text-[15px] font-semibold \
+/// The primary button: sun in an ink frame. Sits on [`raised`]'s block.
+pub(crate) const BUTTON_PRIMARY: &str = "relative min-h-[44px] flex-row items-center justify-center gap-2 rounded-lg border-2 \
+	 border-[var(--admin-ink)] bg-[var(--admin-button)] px-4 py-2.5 text-[15px] font-semibold \
 	 text-[var(--admin-button-text)] cursor-pointer transition-transform duration-75 \
 	 active:translate-x-1 active:translate-y-1";
 
-/// A secondary button: surface with a strong hairline.
-pub(crate) const BUTTON_SECONDARY: &str = "min-h-[44px] flex-row items-center justify-center gap-2 rounded-lg border \
-	 border-[var(--admin-line-strong)] bg-[var(--admin-surface)] px-4 py-2.5 text-[15px] \
+/// A secondary button: surface in the action pen.
+pub(crate) const BUTTON_SECONDARY: &str = "min-h-[44px] flex-row items-center justify-center gap-2 rounded-lg border-[1.5px] \
+	 border-[var(--admin-action-line)] bg-[var(--admin-surface)] px-4 py-2.5 text-[15px] \
 	 font-semibold text-[var(--admin-ink)] cursor-pointer hover:bg-[var(--admin-sunken)]";
 
 /// A quiet button: text only.
@@ -50,13 +49,13 @@ pub(crate) fn mark(size: f32) -> Element {
 		))
 		.aria_hidden(true)
 		.child(View().class(format!(
-			"absolute rounded-[3px] bg-[var(--admin-ember)] left-0 top-[{}] h-[{}] w-[{}]",
+			"absolute rounded-[3px] bg-[var(--admin-mark-ember)] left-0 top-[{}] h-[{}] w-[{}]",
 			px(4.0),
 			px(24.0),
 			px(11.0)
 		)))
 		.child(View().class(format!(
-			"absolute rounded-[3px] bg-[var(--admin-ember-warm)] left-[{}] top-[{}] h-[{}] \
+			"absolute rounded-[3px] bg-[var(--admin-mark-warm)] left-[{}] top-[{}] h-[{}] \
 			 w-[{}]",
 			px(14.0),
 			px(17.0),
@@ -64,7 +63,7 @@ pub(crate) fn mark(size: f32) -> Element {
 			px(11.0)
 		)))
 		.child(View().class(format!(
-			"absolute rounded-[3px] bg-[var(--admin-mint)] -rotate-12 left-[{}] top-0 h-[{}] \
+			"absolute rounded-[3px] bg-[var(--admin-mark-mint)] -rotate-12 left-[{}] top-0 h-[{}] \
 			 w-[{}]",
 			px(15.0),
 			px(11.0),
@@ -90,11 +89,11 @@ pub(crate) fn rich(class: &str, parts: &[(&str, bool)]) -> Element {
 /// The tilted mint piece: the machinery's mark.
 pub(crate) fn piece() -> Element {
 	View()
-		.class("h-3 w-3 shrink-0 rounded-[3px] bg-[#5ef2c2] -rotate-12")
+		.class("h-3 w-3 shrink-0 rounded-[3px] bg-[var(--admin-mint)] -rotate-12")
 		.aria_hidden(true)
 }
 
-/// A button on its hard ember-warm offset block.
+/// A button on its hard offset block of ink.
 pub(crate) fn raised(button: Element, full: bool) -> Element {
 	let width = if full {
 		"relative w-full"
@@ -107,7 +106,7 @@ pub(crate) fn raised(button: Element, full: bool) -> Element {
 			View()
 				.class(
 					"absolute inset-0 translate-x-1 translate-y-1 rounded-lg \
-					       bg-[var(--admin-ember-warm)]",
+					       bg-[var(--admin-block)]",
 				)
 				.aria_hidden(true),
 		)
@@ -208,9 +207,9 @@ pub(crate) fn band(shell: &Shell) -> Element {
 	let open = shell.band_open.get();
 	let band_open = shell.band_open;
 	let countdown_class = if late {
-		"font-semibold text-[#e3b341]"
+		"font-semibold text-[var(--admin-underside-warn)]"
 	} else {
-		"text-[#f4efe8]"
+		"text-[var(--admin-on-underside)]"
 	};
 	let seconds = shell.seconds_to_reset();
 	let countdown = move || {
@@ -237,7 +236,7 @@ pub(crate) fn band(shell: &Shell) -> Element {
 	View()
 		.class(
 			"w-full flex-col border-b border-[var(--admin-underside-line)] \
-			       bg-[var(--admin-underside)] text-[#f4efe8]",
+			       bg-[var(--admin-underside)] text-[var(--admin-on-underside)]",
 		)
 		.role(Role::Region)
 		.aria_label("About this demo")
@@ -249,10 +248,10 @@ pub(crate) fn band(shell: &Shell) -> Element {
 						       gap-y-1 px-4 py-2 text-[13px] md:px-6",
 				)
 				.child(piece())
-				.child(Text("Public demo").class("font-semibold text-[#f4efe8]"))
+				.child(Text("Public demo").class("font-semibold text-[var(--admin-on-underside)]"))
 				.child(
 					Text("·")
-						.class("max-md:hidden text-[#9d93a8]")
+						.class("max-md:hidden text-[var(--admin-on-underside-3)]")
 						.aria_hidden(true),
 				)
 				.child(Text(countdown).class(countdown_class).test_id("band-reset"))
@@ -262,17 +261,23 @@ pub(crate) fn band(shell: &Shell) -> Element {
 					} else {
 						""
 					})
-					.class("text-[#c9c0d0]")
+					.class("text-[var(--admin-on-underside-2)]")
 					.test_id("band-late"),
 				)
-				.child(Text("· Shared with everyone today").class("max-md:hidden text-[#c9c0d0]"))
-				.child(Text("· Infrastructure is simulated").class("max-md:hidden text-[#c9c0d0]"))
+				.child(
+					Text("· Shared with everyone today")
+						.class("max-md:hidden text-[var(--admin-on-underside-2)]"),
+				)
+				.child(
+					Text("· Infrastructure is simulated")
+						.class("max-md:hidden text-[var(--admin-on-underside-2)]"),
+				)
 				.child(
 					Button("What's real?")
 						.class(
 							"ml-auto min-h-[36px] flex-row items-center rounded-full border \
-							       border-[#5ef2c2]/50 px-3 py-0.5 text-[13px] font-semibold \
-							       text-[#5ef2c2] cursor-pointer hover:bg-[#251e30]",
+							       border-[var(--admin-mint)] px-3 py-0.5 text-[13px] font-semibold \
+							       text-[var(--admin-mint)] cursor-pointer hover:bg-[var(--admin-underside-well)]",
 						)
 						.test_id("band-toggle")
 						.aria_expanded(open)
@@ -327,9 +332,9 @@ pub(crate) fn band(shell: &Shell) -> Element {
 
 fn band_section(title: &str, kind: &str, items: &[(&str, &str)]) -> Element {
 	let dot = match kind {
-		"real" => "bg-[#5fd08a]",
-		"pretend" => "bg-[#5ef2c2] -rotate-12",
-		_ => "bg-[#e3b341]",
+		"real" => "bg-[var(--admin-underside-good)]",
+		"pretend" => "bg-[var(--admin-mint)] -rotate-12",
+		_ => "bg-[var(--admin-underside-warn)]",
 	};
 	let rows = items
 		.iter()
@@ -342,7 +347,7 @@ fn band_section(title: &str, kind: &str, items: &[(&str, &str)]) -> Element {
 						.aria_hidden(true),
 				)
 				.child(rich(
-					"flex-1 text-[13.5px] leading-normal text-[#c9c0d0]",
+					"flex-1 text-[13.5px] leading-normal text-[var(--admin-on-underside-2)]",
 					&[(strong, true), (rest, false)],
 				))
 		})
@@ -354,7 +359,7 @@ fn band_section(title: &str, kind: &str, items: &[(&str, &str)]) -> Element {
 		.aria_label(title.to_owned())
 		.child(
 			Text(title.to_uppercase())
-				.class("text-xs font-semibold tracking-wider text-[#9d93a8]")
+				.class("text-xs font-semibold tracking-wider text-[var(--admin-on-underside-3)]")
 				.aria_hidden(true),
 		)
 		.children(Fragment::new().with(rows))
@@ -377,10 +382,10 @@ pub(crate) fn app_bar(right: Vec<Element>) -> Element {
 						)
 						.child(
 							View()
-								.class("h-6 w-6 shrink-0 flex-col justify-center gap-1 rounded-md bg-[var(--admin-ember)] px-1.5")
+								.class("h-6 w-6 shrink-0 flex-col justify-center gap-1 rounded-md bg-[var(--admin-ember-fill)] px-1.5")
 								.aria_hidden(true)
-								.child(View().class("h-0.5 w-full rounded-full bg-[#fffdf8]"))
-								.child(View().class("h-0.5 w-2 rounded-full bg-[#fffdf8]")),
+								.child(View().class("h-0.5 w-full rounded-full bg-[var(--admin-on-ember)]"))
+								.child(View().class("h-0.5 w-2 rounded-full bg-[var(--admin-on-ember)]")),
 						)
 						.child(Text("Notes")),
 				)
@@ -421,7 +426,7 @@ pub(crate) fn reset_dialog(shell: &Shell) -> Element {
 		.aria_labelled_by(["reset-title"])
 		.aria_described_by(["reset-text"])
 		.initial_focus("reset-title")
-		.class("items-center justify-center bg-[#0f0b16]/60 px-4 py-16")
+		.class("items-center justify-center bg-[#181232]/60 px-4 py-16")
 		.on_dismiss(move || reset_open.set(false))
 		.child(
 			View()

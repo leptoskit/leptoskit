@@ -384,7 +384,7 @@ pub(crate) fn open(shell: &Shell, welcome: &Arc<Welcome>, state: &State) {
 
 fn avatar_class(ada: bool) -> &'static str {
 	if ada {
-		"bg-[var(--admin-ember)] text-[#fffdf8] border border-[var(--admin-ember)]"
+		"bg-[var(--admin-ember-fill)] text-[var(--admin-on-ember)] border border-[var(--admin-ember-fill)]"
 	} else {
 		"bg-[var(--admin-sunken)] text-[var(--admin-ink)] border border-[var(--admin-line-strong)]"
 	}
@@ -575,7 +575,7 @@ fn admin_card(welcome: &Welcome) -> Element {
 		.children(Fragment::new().with(body))
 }
 
-/// A short aside in the margin's hand.
+/// A short aside in the margin.
 fn margin_note(text: &str) -> Element {
 	View()
 		.class(
@@ -583,7 +583,7 @@ fn margin_note(text: &str) -> Element {
 				       bg-[var(--admin-mint-wash)] px-3 py-2",
 		)
 		.child(Text(text.to_owned()).class(
-			"flex-1 font-[var(--admin-font-note)] text-[16px] leading-snug \
+			"flex-1 text-[16px] leading-snug \
 				       text-[var(--admin-ink-2)]",
 		))
 }
@@ -934,8 +934,11 @@ fn how_you_got_here(ada: bool) -> Element {
 		.map(|step| {
 			View()
 				.role(Role::ListItem)
-				.class("rounded-full border border-[#5ef2c2]/60 px-2.5 py-px")
-				.child(Text(format!("✓ {step}")).class("text-xs font-semibold text-[#5ef2c2]"))
+				.class("rounded-full border border-[var(--admin-mint)] px-2.5 py-px")
+				.child(
+					Text(format!("✓ {step}"))
+						.class("text-xs font-semibold text-[var(--admin-mint)]"),
+				)
 		})
 		.to_vec();
 
@@ -949,9 +952,12 @@ fn how_you_got_here(ada: bool) -> Element {
 			View()
 				.class("flex-row items-center gap-2.5")
 				.child(chrome::piece())
-				.child(Text("How you got here").class("text-[15px] font-semibold text-[#f4efe8]")),
+				.child(
+					Text("How you got here")
+						.class("text-[15px] font-semibold text-[var(--admin-on-underside)]"),
+				),
 		)
-		.child(Text(how).class("text-[13.5px] leading-relaxed text-[#c9c0d0]"))
+		.child(Text(how).class("text-[13.5px] leading-relaxed text-[var(--admin-on-underside-2)]"))
 		.child(
 			View()
 				.class("flex-row flex-wrap gap-1.5 pt-1")
