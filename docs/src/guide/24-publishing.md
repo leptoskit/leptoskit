@@ -279,6 +279,27 @@ An upload:
 
 The store takes an APK (not an App Bundle) of at most 2 GB that supports `arm64-v8a`, signed with a key that must differ from your Google Play upload key — an APK signed with the Play key is rejected. Each update needs a changed `versionName` (`app.version`) and a `versionCode` one higher than the store's, which the portal checks: pass `--build-number <n>` to set it. After `--submit`, updates are reviewed in 1 to 2 business days (a new app takes 3 to 4), and the result arrives by email. If a review is rejected, the email names the cause — most often a publisher site that doesn't load or Terms of Use and privacy policy addresses that aren't public — and fixing it is a step the run prints.
 
+### Check a signed Solana APK
+
+If another job already signed your Android app, check that exact file before approving review. Run this in the app directory with Android SDK `apksigner`, `aapt` and Java on a trusted `PATH`. Supply the approved SHA-256 values as 64 hex digits from your release records.
+
+```bash
+lk publish solana-artifact --preflight \
+  --artifact release.apk --package com.example.app \
+  --version-name 1.2.3 --version-code 42 --sha256 "$APK_SHA256" \
+  --certificate-sha256 "$SOLANA_CERT_SHA256" \
+  --play-upload-sha256 "$PLAY_UPLOAD_SHA256" \
+  --play-app-signing-sha256 "$PLAY_APP_SIGNING_SHA256" \
+  --app-mint "$APP_MINT" --publisher "$PUBLISHER_ADDRESS" \
+  --whats-new "Improved offline search"
+```
+
+Preflight works offline without credentials. It checks the signed APK against the project and the approved build, requires `arm64-v8a`, and rejects either Google Play certificate. The native publisher accepts APKs up to 64 MiB. Disable CodePush in the project and in the APK's `assets/codepush.json`. The archive must contain exactly one copy of that file, at most 1 MiB after decompression.
+
+**Submission is disabled until a compatible native publisher revision is approved.** The `--submit` path requires a Unix runner with a protected lock for the publisher revision, version and binary digest. Use MonoSecret to provide `LEPTOSKIT_PUBLISH_SOLANA_API_KEY` and `LEPTOSKIT_PUBLISH_SOLANA_KEYPAIR` (the 64-byte wallet JSON array) only for submission. Confirm the first listing, KYB, wallet funding, spending, App NFT, exact release and immediate public availability on approval. See `lk publish solana-artifact --help` for the individual flags.
+
+Keep one persistent, runner-owned directory with mode `0700` for `--state-dir` across all runs. Each package and version code can start only once. Use `--submit --resume` with identical inputs only when the command explicitly reports an acknowledged interruption. Both `checkpoint.json` and `strict.json` must be intact and match the same release and session. If the response is lost, a transaction is pending or the state is unavailable, check the portal and wallet history before taking further action. Never clear the state or switch directories to retry.
+
 ## The Meta Horizon Store
 
 Quest apps upload to a Meta Horizon Store release channel (`alpha`, `beta`, `rc`, `store`, or a subchannel like `alpha:quest3only`) through Meta's `ovr-platform-util` command. Add a `[publish.quest]` table with your Meta Horizon App ID:
