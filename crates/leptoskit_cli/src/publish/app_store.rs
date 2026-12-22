@@ -5,6 +5,8 @@
 //! is installed by hand. The API then waits for the build to process, adds
 //! it to TestFlight groups, and, with `--submit`, sends a version to review.
 
+pub mod delivery;
+
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -47,6 +49,14 @@ pub struct Key {
 }
 
 impl Key {
+	pub(super) fn from_credentials(credentials: &super::Credentials) -> Result<Self> {
+		Self::new(
+			credentials.require(ISSUER, HOW)?,
+			credentials.require(KEY_ID, HOW)?,
+			&credentials.require(KEY, HOW)?,
+		)
+	}
+
 	/// The key from its three credentials. `key` is the `.p8` file's path or
 	/// its contents.
 	///
@@ -913,6 +923,11 @@ impl<'a> AppStore<'a> {
 		else {
 			return Ok(false);
 		};
+		self.set_privacy_policy(id, url)?;
+		Ok(true)
+	}
+
+	fn set_privacy_policy(&self, id: &str, url: &str) -> Result<()> {
 		self.send(
 			"PATCH",
 			&format!("/v1/appInfoLocalizations/{id}"),
@@ -922,7 +937,7 @@ impl<'a> AppStore<'a> {
 			}})),
 		)?
 		.ok("setting the privacy policy's address")?;
-		Ok(true)
+		Ok(())
 	}
 
 	/// Attaches the build to the version.

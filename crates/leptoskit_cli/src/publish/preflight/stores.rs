@@ -1,4 +1,4 @@
-//! Preflight-only store checks for stores LeptosKit cannot upload to yet.
+//! Local checks for store names accepted only by `lk publish --preflight`.
 
 use std::fs;
 use std::io::ErrorKind;

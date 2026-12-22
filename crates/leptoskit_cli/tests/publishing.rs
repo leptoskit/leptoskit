@@ -464,7 +464,7 @@ fn publish_refuses_preflight_only_targets_and_reports_only_them() {
 			assert!(
 				stderr.contains(&format!("`{target}` is a preflight-only target"))
 					&& stderr.contains(&format!("lk publish --preflight {target}"))
-					&& stderr.contains("does not upload"),
+					&& stderr.contains(&format!("`lk publish {target}` does not upload packages")),
 				"{stderr}"
 			);
 			assert!(!dir.join(".leptoskit/publish").exists());

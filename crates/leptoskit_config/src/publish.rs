@@ -37,8 +37,8 @@ pub struct PublishConfig {
 	/// The Meta Horizon Store, for the release-signed Meta Quest APK.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub quest: Option<QuestStore>,
-	/// The Mac App Store, checked by `lk publish --preflight`. LeptosKit
-	/// does not upload to it.
+	/// Local inputs for `lk publish --preflight mac_app_store`. Submit a
+	/// signed package separately with `lk publish apple --platform macos`.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub mac_app_store: Option<MacAppStore>,
 	/// The Microsoft Store, checked by `lk publish --preflight`. LeptosKit
@@ -372,9 +372,9 @@ fn is_clean_relative_path(path: &str) -> bool {
 	})
 }
 
-/// An app in App Store Connect for the Mac App Store. Preflight-only:
-/// `lk publish --preflight` checks it locally, and LeptosKit does not upload
-/// to the Mac App Store.
+/// A Mac App Store record in App Store Connect. The `mac_app_store` store
+/// name requires `--preflight`. To submit a signed installer for a sandboxed
+/// app, use `lk publish apple --platform macos`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]

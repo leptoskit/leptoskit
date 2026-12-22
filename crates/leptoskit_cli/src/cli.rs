@@ -285,7 +285,16 @@ pub enum Command {
 	/// Uploads the app to the stores `[publish]` in leptoskit.toml names,
 	/// and lists what is left to do in each store's dashboard. Nothing
 	/// reaches users without `--submit`.
-	Publish(crate::publish::PublishArgs),
+	#[command(
+		args_conflicts_with_subcommands = true,
+		subcommand_precedence_over_arg = true
+	)]
+	Publish {
+		#[command(flatten)]
+		args: crate::publish::PublishArgs,
+		#[command(subcommand)]
+		command: Option<crate::publish::PublishCommand>,
+	},
 	/// Reads or installs the offline-embedded leptoskit agent skill (`list`,
 	/// `show <topic>`, `install`, or full dump with no subcommand).
 	Skill(crate::skill::SkillArgs),
@@ -987,7 +996,12 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		Command::Mcp { command } => crate::mcp::run(command),
 		Command::Cli { command } => crate::app_cli::run(command),
 		Command::Rpc { command } => rpc::run(command),
-		Command::Publish(args) => crate::publish::run(&args),
+
+		Command::Publish { args, command } => match command {
+			Some(crate::publish::PublishCommand::Apple(delivery)) => delivery.run(),
+			None => crate::publish::run(&args),
+		},
+
 		Command::Skill(args) => crate::skill::run(&args),
 		Command::Generate { kind } => generate_command(kind),
 		Command::New {

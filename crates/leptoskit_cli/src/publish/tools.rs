@@ -21,6 +21,8 @@ pub struct Tool {
 	/// Environment variables it gets, such as signing passwords, which
 	/// never print.
 	pub env: Vec<(&'static str, super::secrets::Secret)>,
+	/// Some tools, including codesign, print their report to stderr on success.
+	pub read_stderr: bool,
 }
 
 impl Tool {
@@ -31,6 +33,7 @@ impl Tool {
 			dir: None,
 			unset: Vec::new(),
 			env: Vec::new(),
+			read_stderr: false,
 		}
 	}
 
@@ -143,7 +146,13 @@ impl Runner for System {
 			tool.name(),
 			String::from_utf8_lossy(&output.stderr).trim()
 		);
-		Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+		let report = if tool.read_stderr {
+			&output.stderr
+		} else {
+			&output.stdout
+		};
+
+		Ok(String::from_utf8_lossy(report).into_owned())
 	}
 }
 

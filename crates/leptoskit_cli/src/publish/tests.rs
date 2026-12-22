@@ -367,7 +367,7 @@ fn firefox_reports_failed_validation_and_a_missing_add_on() {
 	);
 }
 
-fn apple_key() -> Option<Key> {
+pub(super) fn apple_key() -> Option<Key> {
 	let pem = super::secrets::tests::ec_key()?;
 	Some(
 		Key::new(

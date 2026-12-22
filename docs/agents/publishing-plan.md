@@ -129,7 +129,7 @@ leptoskit publish credentials            # which credentials each configured sto
 - **Signing:** the assembled bundle and its Safari extension are signed with the Developer ID identity, with the hardened runtime and a secure timestamp. This replaces the ad hoc signature.
 - **Notarization:** `xcrun notarytool submit --wait` with the API key, then `xcrun stapler staple`.
 - **Output:** a notarized `.dmg` and `.zip` in `.leptoskit/publish/macos/`. "Upload" here means producing them. With `--submit`, they are attached to a GitHub release when `[publish.macos].github_release` is set.
-- **The Mac App Store** needs the app sandboxed, which the macOS host is not today. That is a separate decision, listed under later work.
+- **The Mac App Store** has a separate path. Check local inputs with `lk publish --preflight mac_app_store`, sign the sandboxed app and installer with `lk native package-mac-app-store`, then use `lk publish apple --platform macos` for the signed package.
 
 ### Google Play
 
@@ -306,7 +306,7 @@ The skill's first pull request can land early, because it does not depend on pub
 
 ## Later
 
-- The Mac App Store, Microsoft Store, and AppGallery Connect have preflight-only checks (`lk publish --preflight`); uploads remain later work. The Mac App Store still needs a sandboxed macOS host, the Microsoft Store an MSIX upload through the Partner Center submission API, and AppGallery Connect a HarmonyOS host out of its experimental status.
+- Microsoft Store and AppGallery Connect have local checks through `lk publish --preflight`. Uploads remain later work. The Microsoft Store needs an MSIX upload through the Partner Center submission API, and AppGallery Connect needs a HarmonyOS host out of its experimental status.
 - Snapcraft.
 - App Store Connect's Safari Web Extension Packager, for extension-only apps, once it works for every account.
 - [ ] TODO: Samsung Galaxy Store — preflight and upload for the Android build (Seller Portal).
