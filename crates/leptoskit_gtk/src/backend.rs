@@ -1044,9 +1044,13 @@ impl NativeBackend for GtkBackend {
 			NativeKind::TextArea => {
 				// A text view grows with its text; the scrolled window
 				// keeps it inside the frame Yoga gives the field.
+				// Its first line keeps clear of the frame's top edge, as a
+				// `UITextView` insets its text.
 				let view = gtk::TextView::builder()
 					.wrap_mode(gtk::WrapMode::WordChar)
 					.accepts_tab(false)
+					.top_margin(8)
+					.bottom_margin(8)
 					.build();
 				let scroll = gtk::ScrolledWindow::new();
 				scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
