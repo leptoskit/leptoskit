@@ -1,4 +1,4 @@
-//! The top bar's chips (shipping, cost, offline) and the environment pills.
+//! The top bar's chips (shipping, cost, offline) and the environment switcher.
 
 use std::time::Duration;
 
@@ -13,14 +13,14 @@ use crate::data::Spend;
 use crate::data::plan_name;
 use crate::style;
 
-/// An environment, as its pill shows it.
+/// An environment, as the switcher names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Environment {
-	/// `production`: ember fill.
+	/// `production`.
 	Production,
-	/// `staging`: ember outline.
+	/// `staging`.
 	Staging,
-	/// A preview, by name: sunken fill.
+	/// A preview, by name.
 	Preview(String),
 }
 
@@ -44,24 +44,11 @@ impl Environment {
 			Self::Preview(name) => name,
 		}
 	}
-
-	fn pill(&self) -> &'static str {
-		match self {
-			Self::Production => style::PILL_PRODUCTION,
-			Self::Staging => style::PILL_STAGING,
-			Self::Preview(_) => style::PILL_PREVIEW,
-		}
-	}
 }
 
-/// An environment's pill: production filled, staging outlined, previews
-/// sunken, each with its name, so colour is never the only difference.
-pub fn env_pill(environment: &Environment) -> Element {
-	Text(environment.name().to_owned()).class(environment.pill())
-}
-
-/// Environment links use an ink fill for the current page. Standalone
-/// status pills keep their environment colours.
+/// `EnvRow`: a wrapping row of environment pills, each a link. They're
+/// alike whatever their kind, but for the one being looked at, which has
+/// an ink frame and a check.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EnvRow {
 	/// The environments, production first, then staging, then previews by
@@ -79,18 +66,25 @@ impl EnvRow {
 	pub fn build(&self) -> Element {
 		let pills = self.environments.iter().map(|environment| {
 			let selected = self.selected.as_deref() == Some(environment.name());
-			let mut pill = Pressable(format!("Environment {}", environment.name()))
+			// Named by its words alone: the list is "Environments".
+			let mut pill = Pressable(environment.name().to_owned())
 				.href(self.href.replace("{env}", environment.name()))
-				.class(
-					"min-h-11 min-w-11 items-center justify-center rounded-lg px-2 cursor-pointer",
-				)
-				.class(if selected {
-					"bg-[var(--cloud-ink)] text-[var(--cloud-paper)]"
+				// Round, so its focus ring follows the pill.
+				.class("min-h-11 flex-col items-center justify-center cursor-pointer")
+				.class(style::ROUND)
+				.class(style::PRESS)
+				.child(if selected {
+					View()
+						.class(style::SWITCH_CURRENT)
+						.child(super::glyph(super::ICON_CHECK))
+						.child(Text(environment.name().to_owned()).class(style::SWITCH_WORDS))
 				} else {
-					"text-[var(--cloud-ink-2)] hover:bg-[var(--cloud-sunken)]"
-				})
-				.child(Text(environment.name().to_owned()).class("text-[14px]"));
+					Text(environment.name().to_owned()).class(style::SWITCH)
+				});
 
+			// The environment you're in: its pill links to this very page
+			// (the switch keeps the section), so it's said as the rail and
+			// the section tabs say theirs.
 			if selected {
 				pill = pill.aria_current(Current::Page);
 			}
@@ -122,24 +116,34 @@ impl ShippingChip {
 			return None;
 		};
 		let first = releases.first()?;
-		let words = match releases.len() {
-			1 => format!("{} v{} · {}", first.project, first.number, first.stage),
-			count => format!("{count} shipping"),
+		let (words, short) = match releases.len() {
+			1 => (
+				format!("{} v{} · {}", first.project, first.number, first.stage),
+				format!("v{} · {}", first.number, first.stage),
+			),
+			count => (format!("{count} shipping"), format!("{count} shipping")),
 		};
 
 		Some(
 			Pressable(format!("Shipping: {words}"))
 				.href(first.href.clone())
 				.class(style::CHIP)
+				.class(style::PRESS)
 				.child(
 					View()
 						.class(style::CHIP_FACE)
+						// Still, and named in words: nothing on a working
+						// screen moves on its own.
 						.child(
 							View()
-								.class("h-2 w-2 rounded-full bg-[var(--cloud-ember)] animate-pulse")
-								.aria_hidden(true),
+								.class(style::ICON_INK)
+								.aria_hidden(true)
+								.child(super::glyph(super::ICON_DOT)),
 						)
-						.child(Text(words)),
+						// A phone's bar has room for the release and its
+						// stage; the project's name is the page's.
+						.child(Text(short).class("sm:hidden"))
+						.child(Text(words).class("hidden sm:flex")),
 				),
 		)
 	}
@@ -157,6 +161,9 @@ pub struct CostMeter {
 	/// Where the chip goes: the organisation's billing page, once there is
 	/// one.
 	pub href: Option<String>,
+	/// Whether that's the page you're on: the chip then has the one
+	/// "current" look, a 2px ink edge on sunken, and says so.
+	pub current: bool,
 }
 
 impl CostMeter {
@@ -172,9 +179,9 @@ impl CostMeter {
 				let words = format!("{} of {}", dollars(*spent_cents), dollars(*cap_cents));
 
 				if spent_cents >= cap_cents {
-					(format!("{} {words}", Tone::Bad.icon()), Some(Tone::Bad))
+					(words, Some(Tone::Bad))
 				} else if forecast_cents > cap_cents {
-					(format!("{} {words}", Tone::Warn.icon()), Some(Tone::Warn))
+					(words, Some(Tone::Warn))
 				} else {
 					(words, None)
 				}
@@ -192,8 +199,10 @@ impl CostMeter {
 				cap_cents,
 				forecast_cents,
 			} => {
+				// Its name starts with the words on the chip, so a person
+				// who says them reaches it.
 				let spent = format!(
-					"Spend this month: {} of a {} cap",
+					"{} of {} spent this month, against the cap",
 					dollars(*spent_cents),
 					dollars(*cap_cents)
 				);
@@ -206,34 +215,49 @@ impl CostMeter {
 					format!("{spent}.")
 				}
 			}
-			Spend::NotAvailable => {
-				format!(
-					"Plan: {}. Spend isn't available yet.",
-					plan_name(&self.plan)
-				)
-			}
+			// The name starts with the words on the chip, so a person who
+			// says them reaches it; the rest is its description.
+			Spend::NotAvailable => format!("{} plan", plan_name(&self.plan)),
 		}
+	}
+
+	/// What a screen reader hears after its name.
+	fn description(&self) -> Option<&'static str> {
+		matches!(self.spend, Spend::NotAvailable).then_some("Billing shows this month's spend.")
 	}
 
 	/// The chip.
 	#[must_use]
 	pub fn build(&self) -> Element {
 		let (words, tone) = self.words();
-		let mut text = Text(words);
-		if matches!(self.spend, Spend::Known { .. }) {
-			text = text.class(style::MONO);
-		}
+		let mut face = View().class(if self.current {
+			style::CHIP_FACE_CURRENT
+		} else {
+			style::CHIP_FACE
+		});
 
+		// Over the cap, or on course to pass it: the state's drawn icon
+		// and colour, never colour alone.
 		if let Some(tone) = tone {
-			text = text.class(tone.text());
+			face = face
+				.class(tone.text())
+				.child(crate::components::glyph(tone.icon()));
 		}
 
-		let face = View().class(style::CHIP_FACE).child(text.aria_hidden(true));
+		let face = face.child(Text(words).aria_hidden(true));
 
-		match &self.href {
+		let chip = match &self.href {
+			Some(href) if self.current => Pressable(self.label())
+				.href(href.clone())
+				.class(style::CHIP)
+				.class(style::PRESS)
+				.aria_current(Current::Page)
+				.test_id("cost-chip")
+				.child(face),
 			Some(href) => Pressable(self.label())
 				.href(href.clone())
 				.class(style::CHIP)
+				.class(style::PRESS)
 				.test_id("cost-chip")
 				.child(face),
 			None => View()
@@ -242,12 +266,17 @@ impl CostMeter {
 				.accessibility_label(self.label())
 				.test_id("cost-chip")
 				.child(face),
+		};
+		match self.description() {
+			Some(description) => chip.aria_description(description),
+			None => chip,
 		}
 	}
 }
 
 fn dollars(cents: u64) -> String {
-	format!("${}.{:02}", cents / 100, cents % 100)
+	// As every sum is written: `$1,200.00` (`billing::money`).
+	leptoskit_cloud::billing::money("usd", cents)
 }
 
 /// Where the console's live connection is, as the offline chip reads it.
@@ -273,27 +302,45 @@ pub struct OfflineChip {
 }
 
 impl OfflineChip {
-	/// The chip, or nothing.
+	/// A polite status that's always there, holding the chip while the
+	/// connection isn't fine. A screen reader hears the state and what it
+	/// means when it changes ("Offline. Showing what was last loaded."),
+	/// not each second of the countdown, which is for the eye.
 	#[must_use]
-	pub fn build(&self) -> Option<Element> {
-		let words = match self.connection {
-			Connection::Fine => return None,
-			Connection::Reconnecting { next_in } => {
+	pub fn build(&self) -> Element {
+		let face = match self.connection {
+			Connection::Fine => None,
+			Connection::Reconnecting { next_in } => Some((
 				format!(
 					"Reconnecting · trying again in {}s",
 					next_in.as_secs().max(1)
-				)
-			}
-			Connection::Offline => "Offline · showing what was last loaded".to_owned(),
+				),
+				"Reconnecting",
+				"Reconnecting. What's shown may be out of date.",
+			)),
+			Connection::Offline => Some((
+				"Offline · showing what was last loaded".to_owned(),
+				"Offline",
+				"Offline. Showing what was last loaded.",
+			)),
 		};
 
-		Some(
-			Status(words.clone())
-				.aria_live(Live::Polite)
-				.class(style::CHIP_FACE)
-				.class("text-[13px]")
-				.class(Tone::Warn.text())
-				.test_id("offline-chip"),
-		)
+		View()
+			.role(Role::Status)
+			.aria_live(Live::Polite)
+			.class("flex-row items-center")
+			.test_id("offline-status")
+			.children(face.map(|(words, short, said)| {
+				// The whole sentence from a tablet up; a phone's bar has room
+				// for the state alone.
+				View()
+					.class(style::CHIP_FACE)
+					.class(style::CHIP_WORDS)
+					.class(Tone::Warn.text())
+					.test_id("offline-chip")
+					.child(Text(said).test_id("said"))
+					.child(Text(short).class("sm:hidden").aria_hidden(true))
+					.child(Text(words).class("hidden sm:flex").aria_hidden(true))
+			}))
 	}
 }

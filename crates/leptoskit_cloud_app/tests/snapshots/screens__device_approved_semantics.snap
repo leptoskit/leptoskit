@@ -2,12 +2,25 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: approved.semantics()
 ---
-text "LeptosKit Cloud"
-text "CONNECT A TERMINAL"
+button "LeptosKit Cloud: your projects"
+button "Switch to dark appearance"
+text "Sign in a terminal"
 img "Approved"
-heading(1) "Your terminal is signed in."
-text "Next, in the same terminal:"
+heading(1) "Your terminal is signed in"
+text "Back in your terminal, carry on with the next command. Ran only lk cloud login? In the app's\u{a0}folder:"
+text "For an app not on this cloud yet, launch it"
+text "lk cloud launch --url https://cloud.example.test"
 button "Copy lk cloud launch"
-text "lk cloud launch"
-text "or “lk deploy” in a project you've launched before."
-button "Continue"
+status "" live=polite atomic
+text "Launch makes the project in your personal\u{a0}organisation."
+text "For a project made here, link the folder to it, then deploy: its slug goes in place of\u{a0}<project>"
+group "Terminal"
+  button "Copy lk cloud link and lk cloud deploy"
+  text "lk cloud link --org ana --project <project> --url https://cloud.example.test"
+  text "lk cloud deploy"
+  status "" live=polite atomic
+text "For a folder already linked, deploy"
+text "lk cloud deploy"
+button "Copy lk cloud deploy"
+status "" live=polite atomic
+button "Projects"

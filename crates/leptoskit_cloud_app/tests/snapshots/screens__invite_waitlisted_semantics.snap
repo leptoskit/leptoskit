@@ -2,12 +2,15 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
-text "LeptosKit Cloud"
-heading(1) "You're on the waitlist."
-text "You joined on 1 Dec 2026. We'll write to ana@example.com when you're in."
-img "Waiting since 1 Dec 2026"
+button "LeptosKit Cloud: your projects"
+button "Switch to dark appearance"
+heading(1) "You're on the waitlist"
+text "You joined on 1\u{a0}December\u{a0}2026. An email goes to ana@example.com when you're let in."
+img "Waiting since 1\u{a0}December\u{a0}2026"
 text "Have an invite code? It lets you in now."
 text "Invite code"
-textbox "Invite code"
+textbox "Invite code" [required=true] description="Your invite has it, starting lki_ ."
+text "Your invite has it, starting\u{a0}lki_."
+status "" live=polite atomic
 button "Redeem invite"
 button "Sign out"

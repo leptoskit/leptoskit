@@ -481,12 +481,12 @@ async fn signed_out_visits_are_sent_to_sign_in_and_back() {
 	}
 
 	let sign_in = app.get("/sign-in?next=%2Forganizations", None).await;
-	sign_in.expect(200).shows("Sign here.");
+	sign_in.expect(200).shows("One account for your apps");
 	only_the_framework_loader("/sign-in", &sign_in.text);
 	app.get("/sign-in/email?to=ana%40example.com", None)
 		.await
 		.expect(200)
-		.shows("Check your email.")
+		.shows("Check your email")
 		.shows("ana@example.com");
 	app.get("/sign-in/email", None)
 		.await
@@ -501,14 +501,13 @@ async fn signed_in_pages_render_with_their_status() {
 	let cookie = Some(ana.as_str());
 
 	let welcome = app.get("/welcome", cookie).await;
-	welcome.expect(200).shows("Hello, ana.");
+	welcome.expect(200).shows("Ship your first app");
 	only_the_framework_loader("/welcome", &welcome.text);
 	let personal = welcome
 		.text
-		.split("Your projects live at ")
+		.split("Projects in ")
 		.nth(1)
-		.and_then(|rest| rest.split('/').nth(1))
-		.and_then(|rest| rest.split(['.', '<']).next())
+		.and_then(|rest| rest.split(['<', '"']).next())
 		.expect("the welcome names the organisation")
 		.to_owned();
 
@@ -518,10 +517,10 @@ async fn signed_in_pages_render_with_their_status() {
 	app.get("/sign-in", cookie).await.redirects_to("/welcome");
 
 	for (path, heading) in [
-		("/organizations", "Organisations"),
+		("/organizations", "Your organisations"),
 		("/account", "Account"),
-		(&format!("/{personal}"), "Ship your first app"),
-		("/device", "Enter the code your terminal shows."),
+		(&format!("/{personal}"), "No projects yet"),
+		("/device", "Sign in a terminal"),
 		(&format!("/{personal}/settings/billing"), "Billing"),
 	] {
 		let page = app.get(path, cookie).await;
@@ -553,13 +552,11 @@ async fn signed_in_pages_render_with_their_status() {
 		),
 		(
 			format!("/{personal}/notes/production/users"),
-			"Nothing has shipped to production yet, so its app has no users or organisations to \
-			 show.",
+			"No app users yet",
 		),
 		(
 			format!("/{personal}/notes/production/organizations"),
-			"Nothing has shipped to production yet, so its app has no users or organisations to \
-			 show.",
+			"No app organisations yet",
 		),
 	] {
 		let page = app.get(&path, cookie).await;
@@ -572,16 +569,19 @@ async fn signed_in_pages_render_with_their_status() {
 		format!("/{personal}/notes/nope"),
 		format!("/{personal}/notes/nope/users"),
 	] {
-		app.get(&path, cookie).await.expect(404).shows("Not here.");
+		app.get(&path, cookie)
+			.await
+			.expect(404)
+			.shows("Page not found");
 	}
 
 	let missing = app.get("/someone-else", cookie).await;
-	missing.expect(404).shows("Not here.");
+	missing.expect(404).shows("Page not found");
 	only_the_framework_loader("/someone-else", &missing.text);
 	app.get("/acme/notes/production/42", cookie)
 		.await
 		.expect(404)
-		.shows("Not here.");
+		.shows("Page not found");
 }
 
 /// The console's queries in the order `Console::new` makes them, by the
@@ -1086,9 +1086,9 @@ async fn invite_only_cloud_gates_unadmitted_accounts_to_invitations_until_redeem
 	let invite_page = app.get("/invitations", cookie).await;
 	invite_page
 		.expect(200)
-		.shows("Enter your invite code.")
+		.shows("Enter your invite code")
 		.shows("guest@example.com")
-		.shows("lk cloud invite redeem &lt;code&gt;")
+		.shows("lk cloud invite redeem")
 		.shows("Sign out")
 		.shows("<label")
 		.shows("for=\"invite-code\"")
@@ -1115,5 +1115,5 @@ async fn invite_only_cloud_gates_unadmitted_accounts_to_invitations_until_redeem
 	app.get("/organizations", cookie)
 		.await
 		.expect(200)
-		.shows("Organisations");
+		.shows("Your organisations");
 }

@@ -1,5 +1,5 @@
 ---
 source: crates/leptoskit_cli/src/cloud/tests.rs
-expression: "format_human(&args.command, &result)"
+expression: "format_human(&args, &result)"
 ---
-2026-11-30 08:15  signed in: Chrome on macOS
+2026-11-30 08:15 UTC  signed in: Chrome on macOS

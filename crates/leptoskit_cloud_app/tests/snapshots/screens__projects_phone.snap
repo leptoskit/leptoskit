@@ -3,120 +3,157 @@ source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: phone.tree()
 ---
 view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true enabled=true
-  view text=None label=None value=None frame=(0.0,0.0,400.0,48.0) visible=true enabled=true
-    pressable text=None label=Some("LeptosKit Cloud: your projects") value=None frame=(8.0,2.0,44.0,44.0) visible=true enabled=true
-      view text=None label=None value=None frame=(16.0,10.0,28.0,28.0) visible=true enabled=true
-        view text=None label=None value=None frame=(16.0,14.0,11.0,24.0) visible=true enabled=true
-        view text=None label=None value=None frame=(30.0,27.0,11.0,11.0) visible=true enabled=true
-        view text=None label=None value=None frame=(31.0,10.0,11.0,11.0) visible=true enabled=true
-    pressable text=None label=Some("ana: projects") value=None frame=(56.0,2.0,44.0,44.0) visible=true enabled=true
-      text text=Some("ana") label=None value=None frame=(60.0,11.6,30.9,24.8) visible=true enabled=true
-    view text=None label=None value=None frame=(104.0,24.0,188.0,0.0) visible=false enabled=true
-    view text=None label=None value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true
-      view text=None label=Some("Plan: Hobby. Spend isn't available yet.") value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true
-        view text=None label=None value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true
-          text text=Some("Hobby") label=None value=None frame=(0.0,0.0,0.0,0.0) visible=false enabled=true
-    view text=None label=None value=None frame=(296.0,0.0,48.0,48.0) visible=true enabled=true
-      pressable text=None label=Some("Switch to dark appearance") value=None frame=(298.0,2.0,44.0,44.0) visible=true enabled=true
-        view text=None label=None value=None frame=(311.0,15.0,18.0,18.0) visible=true enabled=true
-          vector text=None label=None value=None frame=(311.0,15.0,18.0,18.0) visible=true enabled=true
-        view text=None label=None value=None frame=(298.0,2.0,0.0,0.0) visible=false enabled=true
-          vector text=None label=None value=None frame=(298.0,2.0,0.0,0.0) visible=false enabled=true
-    pressable text=None label=Some("Your account") value=None frame=(348.0,2.0,44.0,44.0) visible=true enabled=true
-      view text=None label=None value=None frame=(354.0,8.0,32.0,32.0) visible=true enabled=true
-        text text=Some("A") label=None value=None frame=(365.4,16.0,9.1,16.0) visible=true enabled=true
-  view text=None label=None value=None frame=(0.0,48.0,400.0,1.0) visible=true enabled=true
-  view text=None label=None value=None frame=(0.0,49.0,400.0,1486.0) visible=true enabled=true
-    scroll_view text=None label=Some("Console") value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-        text text=Some("ana") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-        view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          vector text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-        view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          text text=Some("Filter projects") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          text_input text=None label=Some("Filter projects") value=Some("") frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-        view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          text text=Some("/") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-        pressable text=None label=Some("Projects") value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          vector text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          text text=Some("Projects") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-        text text=Some("PROJECTS") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-      view text=None label=Some("Projects") value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-        view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-            pressable text=None label=Some("notes") value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-              view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-                text text=Some("N") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-              text text=Some("notes") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-        view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-            pressable text=None label=Some("Blog") value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-              view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-                text text=Some("B") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-              text text=Some("Blog") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-        pressable text=None label=Some("New project") value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          vector text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          text text=Some("New project") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-        pressable text=None label=Some("Billing") value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          vector text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          text text=Some("Billing") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-      view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-        pressable text=None label=Some("Organisation settings") value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          vector text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-          text text=Some("Organisation") label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-    view text=None label=None value=None frame=(0.0,49.0,0.0,0.0) visible=false enabled=true
-    scroll_view text=None label=None value=None frame=(0.0,49.0,400.0,1486.0) visible=true enabled=true
-      view text=None label=None value=None frame=(0.0,49.0,400.0,437.5) visible=true enabled=true
-        view text=None label=None value=None frame=(16.0,73.0,368.0,389.5) visible=true enabled=true
-          view text=None label=None value=None frame=(16.0,73.0,368.0,58.3) visible=true enabled=true
-            text text=Some("Projects") label=None value=None frame=(16.0,83.4,221.7,37.5) visible=true enabled=true
-            view text=None label=None value=None frame=(249.7,73.0,134.3,58.3) visible=true enabled=true
-              view text=None label=None value=None frame=(251.7,75.0,130.3,54.3) visible=true enabled=true
-                view text=None label=None value=None frame=(251.7,75.0,130.3,54.3) visible=true enabled=true
-                pressable text=None label=Some("New project") value=None frame=(251.7,75.0,130.3,54.3) visible=true enabled=true
-                  text text=Some("New project") label=None value=None frame=(286.9,85.0,60.0,34.3) visible=true enabled=true
-          view text=None label=Some("Projects") value=None frame=(16.0,155.3,368.0,307.2) visible=true enabled=true
-            view text=None label=None value=None frame=(16.0,155.3,368.0,145.6) visible=true enabled=true
-              view text=None label=None value=None frame=(16.0,155.3,368.0,145.6) visible=true enabled=true
-                view text=None label=None value=None frame=(16.0,155.3,368.0,145.6) visible=true enabled=true
-                  view text=None label=None value=None frame=(33.0,172.3,334.0,44.0) visible=true enabled=true
-                    pressable text=None label=Some("notes") value=None frame=(33.0,172.3,51.4,44.0) visible=true enabled=true
-                      text text=Some("notes") label=None value=None frame=(33.0,179.2,51.4,24.8) visible=true enabled=true
-                      view text=None label=None value=None frame=(33.0,207.9,51.4,1.5) visible=true enabled=true
-                    view text=None label=None value=None frame=(92.4,194.3,169.1,0.0) visible=false enabled=true
-                    pressable text=None label=Some("Show workings for notes: projects::projects") value=None frame=(269.6,172.3,97.4,44.0) visible=true enabled=true
-                      view text=None label=None value=None frame=(269.6,181.9,97.4,24.9) visible=true enabled=true
-                        view text=None label=None value=None frame=(278.6,188.3,12.0,12.0) visible=true enabled=true
-                        text text=Some("Workings") label=None value=None frame=(296.6,186.9,59.4,14.9) visible=true enabled=true
-                  text text=Some("ana/notes") label=None value=None frame=(33.0,228.3,334.0,21.1) visible=true enabled=true
-                  text text=Some("Region eu-central · since 2 Nov 2026") label=None value=None frame=(33.0,261.4,334.0,22.5) visible=true enabled=true
-            view text=None label=None value=None frame=(16.0,316.9,368.0,145.6) visible=true enabled=true
-              view text=None label=None value=None frame=(16.0,316.9,368.0,145.6) visible=true enabled=true
-                view text=None label=None value=None frame=(16.0,316.9,368.0,145.6) visible=true enabled=true
-                  view text=None label=None value=None frame=(33.0,333.9,334.0,44.0) visible=true enabled=true
-                    pressable text=None label=Some("Blog") value=None frame=(33.0,333.9,44.0,44.0) visible=true enabled=true
-                      text text=Some("Blog") label=None value=None frame=(33.0,340.8,44.0,24.8) visible=true enabled=true
-                      view text=None label=None value=None frame=(33.0,369.5,44.0,1.5) visible=true enabled=true
-                    view text=None label=None value=None frame=(85.0,355.9,176.6,0.0) visible=false enabled=true
-                    pressable text=None label=Some("Show workings for Blog: projects::projects") value=None frame=(269.6,333.9,97.4,44.0) visible=true enabled=true
-                      view text=None label=None value=None frame=(269.6,343.5,97.4,24.9) visible=true enabled=true
-                        view text=None label=None value=None frame=(278.6,349.9,12.0,12.0) visible=true enabled=true
-                        text text=Some("Workings") label=None value=None frame=(296.6,348.5,59.4,14.9) visible=true enabled=true
-                  text text=Some("ana/blog") label=None value=None frame=(33.0,389.9,334.0,21.1) visible=true enabled=true
-                  text text=Some("Region eu-central · since 2 Nov 2026") label=None value=None frame=(33.0,423.0,334.0,22.5) visible=true enabled=true
-  view text=None label=None value=None frame=(0.0,1535.0,400.0,1.0) visible=true enabled=true
-  view text=None label=Some("Sections") value=None frame=(0.0,1536.0,400.0,64.0) visible=true enabled=true
-    pressable text=None label=Some("Apps") value=None frame=(0.0,1536.0,200.0,64.0) visible=true enabled=true
-      view text=None label=None value=None frame=(84.0,1546.6,32.0,2.0) visible=true enabled=true
-      vector text=None label=None value=None frame=(91.0,1552.6,18.0,18.0) visible=true enabled=true
-      text text=Some("Apps") label=None value=None frame=(85.1,1574.6,29.7,14.9) visible=true enabled=true
-    pressable text=None label=Some("You") value=None frame=(200.0,1536.0,200.0,64.0) visible=true enabled=true
-      view text=None label=None value=None frame=(284.0,1546.6,32.0,2.0) visible=true enabled=true
-      vector text=None label=None value=None frame=(291.0,1552.6,18.0,18.0) visible=true enabled=true
-      text text=Some("You") label=None value=None frame=(288.9,1574.6,22.3,14.9) visible=true enabled=true
+  pressable text=None label=Some("Skip to the page") value=None frame=(0.0,0.0,400.0,44.0) visible=true enabled=true
+    text text=Some("Skip to the page") label=None value=None frame=(131.4,13.4,137.1,17.1) visible=true enabled=true
+  view text=None label=None value=None frame=(0.0,44.0,400.0,48.0) visible=true enabled=true
+    pressable text=None label=Some("LeptosKit Cloud: your projects") value=None frame=(6.0,46.0,44.0,44.0) visible=true enabled=true
+      image text=None label=None value=None frame=(13.0,53.0,30.0,30.0) visible=true enabled=true
+    view text=None label=Some("Where you are") value=None frame=(56.0,46.0,260.0,44.0) visible=true enabled=true
+      pressable text=None label=Some("ana: projects") value=None frame=(50.0,46.0,42.9,44.0) visible=true enabled=true
+        view text=None label=None value=None frame=(56.0,56.3,30.9,23.4) visible=true enabled=true
+          text text=Some("ana") label=None value=None frame=(56.0,56.3,30.9,23.4) visible=true enabled=true
+    view text=None label=None value=None frame=(328.0,68.0,0.0,0.0) visible=false enabled=true
+    view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+      pressable text=None label=Some("Hobby plan") value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+          text text=Some("Hobby") label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+    view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+      pressable text=None label=Some("Docs") value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+          view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+            view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+              text text=Some("Docs") label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+              view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+            vector text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+    view text=None label=None value=None frame=(340.0,46.0,44.0,44.0) visible=true enabled=true
+      view text=None label=None value=None frame=(340.0,46.0,44.0,44.0) visible=true enabled=true
+        pressable text=None label=Some("Switch to dark appearance") value=None frame=(340.0,46.0,44.0,44.0) visible=true enabled=true
+          view text=None label=None value=None frame=(353.0,59.0,18.0,18.0) visible=true enabled=true
+            vector text=None label=None value=None frame=(353.0,59.0,18.0,18.0) visible=true enabled=true
+          view text=None label=None value=None frame=(340.0,46.0,0.0,0.0) visible=false enabled=true
+            vector text=None label=None value=None frame=(340.0,46.0,0.0,0.0) visible=false enabled=true
+    view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+      pressable text=None label=Some("Your account") value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+          text text=Some("A") label=None value=None frame=(0.0,44.0,0.0,0.0) visible=false enabled=true
+  view text=None label=None value=None frame=(0.0,92.0,400.0,1.0) visible=true enabled=true
+  view text=None label=None value=None frame=(0.0,93.0,400.0,1450.0) visible=true enabled=true
+    view text=None label=Some("Console: ana") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+      view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+        text text=Some("ana") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+      view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+        pressable text=None label=Some("Projects") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+          vector text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+          text text=Some("Projects") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+      view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+        view text=None label=Some("Projects") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+          view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+            view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+              pressable text=None label=Some("notes") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+                view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+                  text text=Some("N") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+                text text=Some("notes") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+          view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+            view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+              pressable text=None label=Some("Blog") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+                view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+                  text text=Some("B") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+                text text=Some("Blog") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+          text text=Some("") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=true enabled=true
+      view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+        pressable text=None label=Some("New project") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+          vector text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+          text text=Some("New project") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+      view text=None label=Some("Organisation") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+          view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+          view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+            text text=Some("Organisation") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+          pressable text=None label=Some("Billing") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+            vector text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+            text text=Some("Billing") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+          pressable text=None label=Some("Settings for ana") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+            vector text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+            text text=Some("Settings") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+    view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+    scroll_view text=None label=None value=None frame=(0.0,93.0,400.0,1450.0) visible=true enabled=true
+      view text=None label=None value=None frame=(0.0,93.0,400.0,1450.0) visible=true enabled=true
+        view text=None label=None value=None frame=(16.0,117.0,368.0,397.3) visible=true enabled=true
+          view text=None label=None value=None frame=(16.0,117.0,368.0,46.3) visible=true enabled=true
+            view text=None label=None value=None frame=(16.0,117.0,221.7,37.5) visible=true enabled=true
+              text text=Some("Projects") label=None value=None frame=(16.0,117.0,137.1,37.5) visible=true enabled=true
+            view text=None label=None value=None frame=(249.7,113.0,134.3,54.3) visible=true enabled=true
+              view text=None label=None value=None frame=(249.7,113.0,130.3,54.3) visible=true enabled=true
+                view text=None label=None value=None frame=(249.7,113.0,130.3,54.3) visible=true enabled=true
+                pressable text=None label=Some("New project") value=None frame=(249.7,113.0,130.3,44.0) visible=true enabled=true
+                  text text=Some("New project") label=None value=None frame=(284.9,123.0,60.0,34.3) visible=true enabled=true
+          view text=None label=Some("Projects") value=None frame=(16.0,187.3,368.0,327.0) visible=true enabled=true
+            view text=None label=None value=None frame=(16.0,187.3,368.0,155.5) visible=true enabled=true
+              view text=None label=None value=None frame=(16.0,187.3,368.0,155.5) visible=true enabled=true
+                view text=None label=None value=None frame=(16.0,187.3,368.0,155.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,204.3,334.0,28.0) visible=true enabled=true
+                    pressable text=None label=Some("notes") value=None frame=(33.0,196.3,51.4,44.0) visible=true enabled=true
+                      text text=Some("notes") label=None value=None frame=(33.0,205.1,51.4,23.4) visible=true enabled=true
+                      view text=None label=None value=None frame=(33.0,229.5,51.4,2.0) visible=true enabled=true
+                    pressable text=None label=Some("Workings: notes") value=None frame=(270.6,194.3,96.4,44.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(270.6,205.4,96.4,21.9) visible=true enabled=true
+                        view text=None label=None value=None frame=(278.1,210.3,12.0,12.0) visible=true enabled=true
+                        text text=Some("Workings") label=None value=None frame=(296.1,208.9,59.4,14.9) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,244.3,334.0,22.5) visible=true enabled=true
+                    text text=Some("Address: /ana/notes") label=None value=None frame=(33.0,244.3,157.7,22.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,278.8,334.0,47.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(13.0,278.8,163.1,22.5) visible=true enabled=true
+                      view text=None label=None value=None frame=(13.0,278.8,20.0,22.5) visible=false enabled=true
+                        text text=Some("·") label=None value=None frame=(18.7,278.8,8.6,22.5) visible=false enabled=true
+                      view text=None label=None value=None frame=(33.0,278.8,143.1,22.5) visible=true enabled=true
+                        text text=Some("Region") label=None value=None frame=(33.0,278.8,51.4,22.5) visible=true enabled=true
+                        text text=Some("eu-central") label=None value=None frame=(90.4,278.8,85.7,22.5) visible=true enabled=true
+                    view text=None label=None value=None frame=(13.0,303.3,217.1,22.5) visible=true enabled=true
+                      view text=None label=None value=None frame=(13.0,303.3,20.0,22.5) visible=false enabled=true
+                        text text=Some("·") label=None value=None frame=(18.7,303.3,8.6,22.5) visible=false enabled=true
+                      text text=Some("Created 2\u{a0}November\u{a0}2026") label=None value=None frame=(33.0,303.3,197.1,22.5) visible=true enabled=true
+            view text=None label=None value=None frame=(16.0,358.8,368.0,155.5) visible=true enabled=true
+              view text=None label=None value=None frame=(16.0,358.8,368.0,155.5) visible=true enabled=true
+                view text=None label=None value=None frame=(16.0,358.8,368.0,155.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,375.8,334.0,28.0) visible=true enabled=true
+                    pressable text=None label=Some("Blog") value=None frame=(33.0,367.8,41.1,44.0) visible=true enabled=true
+                      text text=Some("Blog") label=None value=None frame=(33.0,376.6,41.1,23.4) visible=true enabled=true
+                      view text=None label=None value=None frame=(33.0,401.0,41.1,2.0) visible=true enabled=true
+                    pressable text=None label=Some("Workings: Blog") value=None frame=(270.6,365.8,96.4,44.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(270.6,376.9,96.4,21.9) visible=true enabled=true
+                        view text=None label=None value=None frame=(278.1,381.8,12.0,12.0) visible=true enabled=true
+                        text text=Some("Workings") label=None value=None frame=(296.1,380.4,59.4,14.9) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,415.8,334.0,22.5) visible=true enabled=true
+                    text text=Some("Address: /ana/blog") label=None value=None frame=(33.0,415.8,149.1,22.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,450.3,334.0,47.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(13.0,450.3,163.1,22.5) visible=true enabled=true
+                      view text=None label=None value=None frame=(13.0,450.3,20.0,22.5) visible=false enabled=true
+                        text text=Some("·") label=None value=None frame=(18.7,450.3,8.6,22.5) visible=false enabled=true
+                      view text=None label=None value=None frame=(33.0,450.3,143.1,22.5) visible=true enabled=true
+                        text text=Some("Region") label=None value=None frame=(33.0,450.3,51.4,22.5) visible=true enabled=true
+                        text text=Some("eu-central") label=None value=None frame=(90.4,450.3,85.7,22.5) visible=true enabled=true
+                    view text=None label=None value=None frame=(13.0,474.8,217.1,22.5) visible=true enabled=true
+                      view text=None label=None value=None frame=(13.0,474.8,20.0,22.5) visible=false enabled=true
+                        text text=Some("·") label=None value=None frame=(18.7,474.8,8.6,22.5) visible=false enabled=true
+                      text text=Some("Created 2\u{a0}November\u{a0}2026") label=None value=None frame=(33.0,474.8,197.1,22.5) visible=true enabled=true
+  view text=None label=None value=None frame=(0.0,1543.0,400.0,1.0) visible=true enabled=true
+  view text=None label=Some("Sections") value=None frame=(0.0,1544.0,400.0,56.0) visible=true enabled=true
+    pressable text=None label=Some("Projects") value=None frame=(0.0,1544.0,100.0,56.0) visible=true enabled=true
+      view text=None label=None value=None frame=(38.0,1551.4,24.0,3.0) visible=true enabled=true
+      vector text=None label=None value=None frame=(41.0,1556.4,18.0,18.0) visible=true enabled=true
+      text text=Some("Projects") label=None value=None frame=(20.3,1576.4,59.4,16.2) visible=true enabled=true
+    pressable text=None label=Some("Billing") value=None frame=(100.0,1544.0,100.0,56.0) visible=true enabled=true
+      view text=None label=None value=None frame=(138.0,1551.4,24.0,3.0) visible=true enabled=true
+      vector text=None label=None value=None frame=(141.0,1556.4,18.0,18.0) visible=true enabled=true
+      text text=Some("Billing") label=None value=None frame=(124.0,1576.4,52.0,16.2) visible=true enabled=true
+    pressable text=None label=Some("Settings for ana") value=None frame=(200.0,1544.0,100.0,56.0) visible=true enabled=true
+      view text=None label=None value=None frame=(238.0,1551.4,24.0,3.0) visible=true enabled=true
+      vector text=None label=None value=None frame=(241.0,1556.4,18.0,18.0) visible=true enabled=true
+      text text=Some("Settings") label=None value=None frame=(220.3,1576.4,59.4,16.2) visible=true enabled=true
+    pressable text=None label=Some("Account") value=None frame=(300.0,1544.0,100.0,56.0) visible=true enabled=true
+      view text=None label=None value=None frame=(338.0,1551.4,24.0,3.0) visible=true enabled=true
+      vector text=None label=None value=None frame=(341.0,1556.4,18.0,18.0) visible=true enabled=true
+      text text=Some("Account") label=None value=None frame=(324.0,1576.4,52.0,16.2) visible=true enabled=true

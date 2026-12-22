@@ -2,50 +2,51 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
 "ana"                                        #2a1a40 on #fef0fc 14.45
 "Hobby"                                      #4f4264 on #fef0fc  8.31
-"A"                                          #ffffff on #2a1a40 15.91
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
 "ana"                                        #2a1a40 on #fef0fc 14.45
-"Filter projects"                            #4f4264 on #fef0fc  8.31
-"/"                                          #6c5984 on #ffffff  6.18
 "Projects"                                   #4f4264 on #fef0fc  8.31
 "New project"                                #4f4264 on #fef0fc  8.31
+"Organisation"                               #4f4264 on #fef0fc  8.31
 "Billing"                                    #4f4264 on #fef0fc  8.31
-"Organisation"                               #2a1a40 on #ffddef 12.76
-"Organisation"                               #2a1a40 on #fef0fc 14.45
-"A"                                          #2a1a40 on #fadb2c 11.54
-"ana"                                        #4f4264 on #fef0fc  8.31
-"General"                                    #2a1a40 on #fef0fc 14.45
+"Settings"                                   #2a1a40 on #ffddef 12.76
+"Organisation settings"                      #2a1a40 on #ffffff 15.91
+"A"                                          #2a1a40 on #ffddef 12.76
+"ana"                                        #4f4264 on #ffffff  9.15
+"General"                                    #2a1a40 on #ffffff 15.91
 "Organisation profile"                       #2a1a40 on #fef0fc 14.45
-"Its name, short name and logo, which eve"   #4f4264 on #fef0fc  8.31
+"Its name, slug and logo, which everyone "   #4f4264 on #fef0fc  8.31
 "Name"                                       #2a1a40 on #fef0fc 14.45
-"Short name"                                 #2a1a40 on #fef0fc 14.45
-"Lowercase letters, digits and dashes, us"   #4f4264 on #fef0fc  8.31
+"Slug"                                       #2a1a40 on #fef0fc 14.45
+"Its address in the console and on the co"   #6c5984 on #fef0fc  5.61
 "Logo"                                       #2a1a40 on #fef0fc 14.45
-"The https address of a square picture. L"   #4f4264 on #fef0fc  8.31
+"The https address of a square picture. L"   #6c5984 on #fef0fc  5.61
 "Verified domains"                           #2a1a40 on #fef0fc 14.45
 "People with a confirmed address at these"   #4f4264 on #fef0fc  8.31
 "No domains yet."                            #4f4264 on #fef0fc  8.31
 "Single sign-on"                             #2a1a40 on #fef0fc 14.45
 "People at your verified domains sign in "   #4f4264 on #fef0fc  8.31
-"It signs in only people at domains verif"   #4f4264 on #fef0fc  8.31
+"It signs in only people at domains verif"   #6c5984 on #fef0fc  5.61
 "Redirect URI"                               #2a1a40 on #fef0fc 14.45
-"https://cloud.example.test/auth/callback"   #2a1a40 on #fef0fc 14.45
-"Register this as the sign-in redirect UR"   #4f4264 on #fef0fc  8.31
+"https://cloud.example.test/auth/callback"   #2a1a40 on #ffddef 12.76
+"Register this as the sign-in redirect UR"   #6c5984 on #fef0fc  5.61
 "Sign-in policy"                             #2a1a40 on #fef0fc 14.45
 "How members must have signed in to work "   #4f4264 on #fef0fc  8.31
 "Members' two-step verification"             #2a1a40 on #fef0fc 14.45
 "Optional"                                   #2a1a40 on #fef0fc 14.45
-"The identity provider's counts when sing"   #4f4264 on #fef0fc  8.31
-"Sign in again"                              #2a1a40 on #fef0fc 14.45
+"A second step at the identity provider c"   #6c5984 on #fef0fc  5.61
+"How often members sign in again"            #2a1a40 on #fef0fc 14.45
 "Not asked"                                  #2a1a40 on #fef0fc 14.45
-"Counted from when they last signed in."     #4f4264 on #fef0fc  8.31
+"Counted from when they last signed in."     #6c5984 on #fef0fc  5.61
 "Directory sync"                             #2a1a40 on #fef0fc 14.45
 "Your identity provider, such as Okta or "   #4f4264 on #fef0fc  8.31
-"It adds only people at domains verified "   #4f4264 on #fef0fc  8.31
+"It adds only people at domains verified "   #6c5984 on #fef0fc  5.61
 "SCIM base URL"                              #2a1a40 on #fef0fc 14.45
-"https://cloud.example.test/auth/scim/000"   #2a1a40 on #fef0fc 14.45
-"Enter this at your identity provider, wh"   #4f4264 on #fef0fc  8.31
+"https://cloud.example.test/auth/scim/000"   #2a1a40 on #ffddef 12.76
+"Enter this at your identity provider, wh"   #6c5984 on #fef0fc  5.61
 "IT admin setup"                             #2a1a40 on #fef0fc 14.45
 "Send your IT admin a link to set up what"   #4f4264 on #fef0fc  8.31
 "Domains"                                    #2a1a40 on #ffddef 12.76
@@ -55,8 +56,8 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "Directory sync"                             #2a1a40 on #ffddef 12.76
 "Connect your identity provider's directo"   #4f4264 on #ffddef  7.34
 "IT admin's email (optional)"                #2a1a40 on #fef0fc 14.45
-"We'll email them the link, and only some"   #4f4264 on #fef0fc  8.31
+"An email takes them the link, and only s"   #6c5984 on #fef0fc  5.61
 "Leave organisation"                         #2a1a40 on #fef0fc 14.45
-"You'll lose access to ana until someone "   #4f4264 on #fef0fc  8.31
+"It's your own organisation, named for yo"   #4f4264 on #fef0fc  8.31
 "Delete organisation"                        #2a1a40 on #fef0fc 14.45
 "A personal organisation goes when the ac"   #4f4264 on #fef0fc  8.31

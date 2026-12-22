@@ -23,15 +23,28 @@
 
 #[cfg(feature = "web")]
 pub mod app;
+pub mod commands;
 pub mod components;
 pub mod console;
 pub mod data;
+pub mod focus;
 pub mod routes;
 pub mod screens;
 #[cfg(feature = "server")]
 pub mod server;
 pub mod shell;
 pub mod style;
+
+/// The guide's chapter on the cloud, which the top bar's Docs opens.
+pub const DOCS_URL: &str = "https://leptoskit.dev/docs/guide/41-leptoskit-cloud.html";
+
+/// The guide's day-to-day commands, which a list of commands links to.
+pub const CLI_DOCS_URL: &str =
+	"https://leptoskit.dev/docs/guide/41-leptoskit-cloud.html#day-to-day-commands";
+
+/// How to install `lk`, the leptoskit command line the console's commands
+/// use.
+pub const INSTALL_URL: &str = "https://leptoskit.dev/docs/guide/01-installation.html";
 
 /// Hydrates the server's page when the document's loader calls it.
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
@@ -62,4 +75,6 @@ pub fn hydrate() {
 	if let Some((owner, _, console)) = state.get() {
 		owner.with(|| app::start_live(console));
 	}
+
+	focus::prepare_announcer();
 }

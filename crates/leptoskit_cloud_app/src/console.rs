@@ -33,7 +33,9 @@ use leptoskit::query::use_mutation;
 use leptoskit::query::use_query_with;
 use leptoskit::reactive::GetValue as _;
 use leptoskit::reactive::Owner;
+use leptoskit::reactive::SetValue as _;
 use leptoskit::reactive::StoredValue;
+use leptoskit::reactive::WithValue as _;
 use leptoskit::reactive::provide_context;
 use leptoskit::reactive::use_context;
 use leptoskit::rpc::FnError;
@@ -117,17 +119,195 @@ impl<T: Clone + Send + Sync + 'static> Load<T> {
 	}
 }
 
-/// An operation's error as the console says it: the server's own message,
-/// which the control plane writes in sentence case.
+/// An operation's error as the server wrote it, `code: sentence`, for the
+/// screens that turn a code they know into their own words. Never shown as
+/// it is: [`rpc_problem`] is what a person reads.
 #[must_use]
-pub fn rpc_problem(error: &FnError) -> String {
+pub fn rpc_message(error: &FnError) -> String {
 	match error {
-		FnError::Network(_) => "rpc: unavailable".to_owned(),
+		FnError::Network(_) => "network: unavailable".to_owned(),
 		FnError::Invalid(message)
 		| FnError::Server(message)
 		| FnError::Decode(message)
 		| FnError::Other(message)
 		| FnError::Refused { message, .. } => message.clone(),
+	}
+}
+
+/// The code an operation's error starts with, such as `slug_taken`, for a
+/// screen that answers one code in its own words.
+#[must_use]
+pub fn rpc_code(error: &FnError) -> Option<String> {
+	let message = rpc_message(error);
+	let (code, _) = message.split_once(": ")?;
+	(!code.is_empty()
+		&& code
+			.chars()
+			.all(|letter| letter.is_ascii_lowercase() || letter == '_'))
+	.then(|| code.to_owned())
+}
+
+/// What's wrong with a slug, as every slug field says it. The words stay
+/// the same while the slug changes, so a field that says its problem as
+/// it's typed doesn't repeat itself at every key.
+#[must_use]
+pub fn slug_problem(error: &leptoskit_cloud::slug::SlugError) -> String {
+	use leptoskit_cloud::slug::Slug;
+	use leptoskit_cloud::slug::SlugError;
+
+	// What's wrong, and with what was typed.
+	let (wrong, typed) = match error {
+		SlugError::Length { slug, length } => (
+			format!("A slug has 3 to 40 characters, and this has {length}"),
+			slug,
+		),
+		SlugError::Start(slug) => ("A slug starts with a lower-case letter".to_owned(), slug),
+		SlugError::End(slug) => (
+			"A slug ends with a lower-case letter or a digit".to_owned(),
+			slug,
+		),
+		// Every kind at once, as the command line names them, so one fix
+		// isn't followed by another refusal: "capitals and a space".
+		SlugError::Character { slug, .. } => (
+			format!(
+				"A slug is lower-case letters, digits and hyphens, and this has {}",
+				error.characters().unwrap_or_default()
+			),
+			slug,
+		),
+		SlugError::DoubleHyphen(slug) => (
+			"A slug has one hyphen between words, not two".to_owned(),
+			slug,
+		),
+		SlugError::Reserved(slug) => (
+			"That slug is one of the console's own addresses".to_owned(),
+			slug,
+		),
+		SlugError::NoLetters(_) => {
+			return "Choose a slug: 3 to 40 lower-case letters, digits and hyphens.".to_owned();
+		}
+	};
+	// The nearest slug that keeps the rules, where there is one.
+	match Slug::suggest(typed)
+		.ok()
+		.filter(|suggestion| suggestion.as_str() != typed)
+	{
+		Some(suggestion) => format!("{wrong}: try `{}`.", suggestion.as_str()),
+		None => format!("{wrong}; choose another."),
+	}
+}
+
+/// Says a slug someone chose is taken, as every form with a slug says it,
+/// the slug on a chip as a field's problem sets code
+/// (`components::problem_words`).
+#[must_use]
+pub fn slug_taken(slug: &str) -> String {
+	format!("`{slug}` is taken; choose another.")
+}
+
+/// What can't be reached, in the words every screen uses.
+pub const UNREACHABLE: &str =
+	"LeptosKit Cloud can't be reached. Check your connection, then try again.";
+
+/// An operation's error as the console says it: one plain sentence, with no
+/// error code, no backticks, a capital and a full stop. A network failure
+/// and an ended session get the console's own words.
+#[must_use]
+pub fn rpc_problem(error: &FnError) -> String {
+	rpc_problem_as(error, plain_sentence)
+}
+
+/// [`rpc_problem`] for a form's refusal, drawn by
+/// `components::problem_words`: the server's code stays on chips
+/// (`` `acme` is taken``), as every field's problem sets it.
+#[must_use]
+pub fn rpc_refusal(error: &FnError) -> String {
+	rpc_problem_as(error, chipped_sentence)
+}
+
+fn rpc_problem_as(error: &FnError, said: fn(&str) -> String) -> String {
+	if let FnError::Network(_) = error {
+		return UNREACHABLE.to_owned();
+	}
+
+	let message = rpc_message(error);
+	let (code, sentence) = match message.split_once(": ") {
+		Some((code, sentence))
+			if !code.is_empty()
+				&& code
+					.chars()
+					.all(|letter| letter.is_ascii_lowercase() || letter == '_') =>
+		{
+			(Some(code), sentence)
+		}
+		_ => (None, message.as_str()),
+	};
+
+	match code {
+		Some("sign_in_required" | "session_expired") => {
+			"Your session has ended. Sign in again to carry on.".to_owned()
+		}
+		_ => said(sentence),
+	}
+}
+
+/// `sentence` with each plan the server names by its id ("the `hobby`
+/// plan") named as Billing names it ("the Hobby plan").
+fn plans_named(sentence: &str) -> String {
+	// The server names a plan by its id ("the `hobby` plan"); the console
+	// says its name, as Billing and the plan chip do.
+	let mut named = String::with_capacity(sentence.len());
+	let mut rest = sentence;
+	while let Some(start) = rest.find("the `") {
+		let after = &rest[start + 5..];
+		match after.find("` plan") {
+			Some(end) if !after[..end].contains([' ', '`']) => {
+				let mut id = after[..end].chars();
+				named.push_str(&rest[..start]);
+				named.push_str("the ");
+				named.extend(id.next().into_iter().flat_map(char::to_uppercase));
+				named.extend(id);
+				rest = &after[end + 1..];
+			}
+			_ => {
+				named.push_str(&rest[..start + 5]);
+				rest = after;
+			}
+		}
+	}
+	named.push_str(rest);
+	named
+}
+
+/// The server's sentence as the console says it: plans by name, no
+/// backticks, a capital and a full stop.
+#[must_use]
+pub fn plain_sentence(sentence: &str) -> String {
+	finished(&plans_named(sentence).replace('`', ""))
+}
+
+/// [`plain_sentence`] with its code kept in backticks, for words a
+/// problem sets on chips: a capital only where the sentence starts with a
+/// word, not a chip.
+#[must_use]
+pub fn chipped_sentence(sentence: &str) -> String {
+	finished(&plans_named(sentence))
+}
+
+/// `sentence` with a capital first (a chip first stays as it is) and one
+/// full stop last.
+fn finished(sentence: &str) -> String {
+	let sentence = sentence.trim().trim_end_matches('.');
+	let mut letters = sentence.chars();
+	let first = letters
+		.next()
+		.map(|first| first.to_uppercase().chain(letters).collect::<String>())
+		.unwrap_or_default();
+
+	if first.ends_with(['?', '!']) {
+		first
+	} else {
+		format!("{first}.")
 	}
 }
 
@@ -168,8 +348,16 @@ pub struct SignInFlow {
 	pub second_step: RwSignal<bool>,
 	/// What's wrong with what was typed, found before anything is sent.
 	pub problem: RwSignal<Option<String>>,
+	/// The same, for the emailed code.
+	pub code_problem: RwSignal<Option<String>>,
 	/// Seconds until another code can be sent.
 	pub resend_in: RwSignal<u32>,
+	/// What a press of "Send a new code" during the wait says, for a
+	/// moment: how long is left, then that the wait is over.
+	pub wait_note: RwSignal<Option<String>>,
+	/// Whether "Send a new code" was pressed during this wait, so its end
+	/// is said.
+	pub wait_pressed: RwSignal<bool>,
 	/// The provider being opened, by ID.
 	pub opening: RwSignal<Option<String>>,
 	/// Emailing a code.
@@ -196,6 +384,8 @@ pub struct SignInFlow {
 pub struct DeviceFlow {
 	/// The code, as typed when the link didn't carry one.
 	pub typed: RwSignal<String>,
+	/// Whether Continue was pressed with no code typed.
+	pub empty: RwSignal<bool>,
 	/// The terminal waiting for the code in the address.
 	pub request: QueryHandle<DeviceRequest, ErrorResponse>,
 	/// The answer.
@@ -233,6 +423,81 @@ pub struct NewOrganization {
 	pub slug: RwSignal<Option<String>>,
 	/// Making it.
 	pub create: MutationHandle<CreateOrganization, OrganizationSummary, FnError>,
+	/// Whether Create was pressed with something missing, so the form says
+	/// what.
+	pub tried: RwSignal<bool>,
+	/// The sentence saying the limit is reached, which a refused press's
+	/// "How to make room ↑" takes focus to.
+	pub full_focus: FocusRequest,
+	/// Brings the buttons back into view once a refusal over them has
+	/// pushed them down, on a phone past the bottom of the screen.
+	pub refused: Reveal,
+	/// Create, which a refusal moves focus to from a field, so a phone's
+	/// keyboard goes and the refusal can be seen.
+	pub create_focus: FocusRequest,
+	/// Whether focus was sent to the warning at the limit, so it shows the
+	/// ring where it lands (a tap shows no `:focus-visible`), and only
+	/// then.
+	pub landed: RwSignal<bool>,
+}
+
+/// The new project page's form.
+#[derive(Clone, Copy)]
+pub struct NewProject {
+	/// The name, as typed.
+	pub name: RwSignal<String>,
+	/// The slug, as typed, or `None` while it follows the name.
+	pub slug: RwSignal<Option<String>>,
+	/// Making it.
+	pub create: MutationHandle<projects::CreateProject, projects::CreatedProject, FnError>,
+	/// Whether Create was pressed with something missing, so the form says
+	/// what.
+	pub tried: RwSignal<bool>,
+	/// The sentence saying the plan's limit is reached, which a refused
+	/// press's "How to make room ↑" takes focus to.
+	pub full_focus: FocusRequest,
+	/// Brings Create back into view once a refusal over it has pushed it
+	/// down, on a phone past the bottom of the screen.
+	pub refused: Reveal,
+	/// Create, which a refusal moves focus to from a field, so a phone's
+	/// keyboard goes and the refusal can be seen.
+	pub create_focus: FocusRequest,
+	/// Whether focus was sent to the warning at the limit, so it shows the
+	/// ring where it lands (a tap shows no `:focus-visible`), and only
+	/// then.
+	pub landed: RwSignal<bool>,
+	/// The empty project's form, which "Start with an empty project ↓"
+	/// takes focus to at the limit, rather than into a field whose Create
+	/// would be refused.
+	pub form_focus: FocusRequest,
+	/// Whether that jump sent focus to the form, so it shows the ring
+	/// where it lands, as the warning does, and only then.
+	pub form_landed: RwSignal<bool>,
+}
+
+impl NewProject {
+	fn new() -> Self {
+		Self {
+			name: RwSignal::new(String::new()),
+			slug: RwSignal::new(None),
+			tried: RwSignal::new(false),
+			form_focus: FocusRequest::new(),
+			form_landed: RwSignal::new(false),
+			full_focus: FocusRequest::new(),
+			refused: Reveal::new(),
+			create_focus: FocusRequest::new(),
+			landed: RwSignal::new(false),
+			create: use_mutation(
+				mutation_scope::<projects::CreateProject>().with_on_success_async(
+					|args| async move {
+						args.client
+							.invalidate_scope(&query_scope::<Projects>())
+							.await;
+					},
+				),
+			),
+		}
+	}
 }
 
 /// The account page's username field.
@@ -244,6 +509,18 @@ pub struct UsernameState {
 	pub typed: RwSignal<String>,
 	/// The server's refusal of the last save, as the field says it.
 	pub problem: RwSignal<Option<String>>,
+	/// A refusal of the last save that isn't about the name (a deployment
+	/// under way, a server that couldn't be reached), as the form says it
+	/// after its buttons.
+	pub refused: RwSignal<Option<String>>,
+	/// Brings that refusal into view as it comes, since on a short phone
+	/// it can arrive below the screen's edge.
+	pub reveal: Reveal,
+	/// Save, where such a refusal puts focus: after Enter in the field a
+	/// phone's keyboard would hide the refusal, and Save tries again.
+	pub save_focus: FocusRequest,
+	/// Whether the last save went through, which a status says once.
+	pub saved: RwSignal<bool>,
 	/// Renaming the person's own organisation.
 	pub rename: MutationHandle<RenameOrganization, OrganizationSummary, FnError>,
 }
@@ -303,6 +580,9 @@ pub struct BillingState {
 	pub owner: RwSignal<Option<String>>,
 	/// The spend cap, as typed, in the currency's major unit.
 	pub cap: RwSignal<String>,
+	/// Whether "Set cap" was pressed with nothing typed, so the field
+	/// says what it needs.
+	pub cap_tried: RwSignal<bool>,
 	/// Setting the spend cap.
 	pub set_cap: MutationHandle<SetSpendCap, SpendCap, FnError>,
 	/// Asking the payment provider for a checkout page.
@@ -311,6 +591,8 @@ pub struct BillingState {
 	pub portal: MutationHandle<Portal, BillingLink, FnError>,
 	/// The chosen browser wallet name when multiple Solana wallets exist.
 	pub solana_wallet: RwSignal<Option<String>>,
+	/// Moves keyboard focus to the wallet the arrow keys chose.
+	pub solana_wallet_focus: FocusRequest,
 	/// Whether a 1-click browser-wallet Solana billing action is running.
 	pub solana_busy: RwSignal<bool>,
 	/// Live step status while a Solana wallet transaction runs.
@@ -323,8 +605,13 @@ pub struct BillingState {
 
 impl BillingState {
 	/// The billing page's reads, asked on `/<org>/settings/billing` only,
-	/// in this order.
-	fn new(navigation: &Navigation) -> Self {
+	/// in this order. Welcome and an organisation's page ask for the
+	/// subscription too, once the page is live, to say when a trial ends.
+	fn new(
+		navigation: &Navigation,
+		mounted: RwSignal<bool>,
+		whoami: QueryHandle<WhoAmI, FnError>,
+	) -> Self {
 		let organization = {
 			let navigation = navigation.clone();
 			move || match navigation.current() {
@@ -338,17 +625,54 @@ impl BillingState {
 				query_scope::<Subscription>(),
 				{
 					let organization = organization.clone();
+					let navigation = navigation.clone();
 					move || {
-						organization().map(|organization| Args::new(Subscription { organization }))
+						// The first-run pages say when a trial ends: Welcome for
+						// the person's own organisation, and an organisation's
+						// page for someone who may see its bill.
+						let organization = match navigation.current() {
+							Route::Welcome if mounted.get() => whoami.with_data(|me| {
+								first_organization(me).map(|organization| organization.slug.clone())
+							})?,
+							Route::Org(route) if mounted.get() => whoami.with_data(|me| {
+								me.organizations
+									.iter()
+									.find(|organization| {
+										organization.slug == route.org
+											&& organization.role.allows(Permission::ViewBilling)
+									})
+									.map(|organization| organization.slug.clone())
+							})?,
+							_ => organization(),
+						};
+						organization.map(|organization| Args::new(Subscription { organization }))
 					}
 				},
 				QueryObserverOptions::default(),
 			),
+			// The plans are asked for on a project's pages too, where the
+			// scale example keeps within the organisation's plan.
 			plans: use_query_with(
 				query_scope::<Plans>(),
 				{
-					let organization = organization.clone();
-					move || organization().map(|_| Args::new(Plans {}))
+					let navigation = navigation.clone();
+					// And on the first-run pages, which say what the plan
+					// includes, New project, which says when the plan has no
+					// room for one, and an environment's App users and App orgs,
+					// which name why the cloud stopped it as its overview does.
+					move || match navigation.current() {
+						Route::OrgBilling(_)
+						| Route::OrgProject(_)
+						| Route::OrgProjectEnv(_)
+						| Route::EnvUsers(_)
+						| Route::EnvUser(_)
+						| Route::EnvOrganizations(_)
+						| Route::EnvOrganization(_)
+						| Route::Org(_)
+						| Route::OrgNew(_)
+						| Route::Welcome => Some(Args::new(Plans {})),
+						_ => None,
+					}
 				},
 				QueryObserverOptions::default(),
 			),
@@ -366,6 +690,7 @@ impl BillingState {
 			),
 			owner: RwSignal::new(None),
 			cap: RwSignal::new(String::new()),
+			cap_tried: RwSignal::new(false),
 			set_cap: use_mutation(mutation_scope::<SetSpendCap>().with_on_success_async(
 				|args| async move {
 					args.client.invalidate_scope(&query_scope::<Usage>()).await;
@@ -374,12 +699,26 @@ impl BillingState {
 			checkout: use_mutation(action_scope::<Checkout>()),
 			portal: use_mutation(action_scope::<Portal>()),
 			solana_wallet: RwSignal::new(None),
+			solana_wallet_focus: FocusRequest::new(),
 			solana_busy: RwSignal::new(false),
 			solana_status: RwSignal::new(None),
 			solana_done: RwSignal::new(None),
 			solana_problem: RwSignal::new(None),
 		}
 	}
+}
+
+/// Where the operator page's Refresh is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refresh {
+	/// Not pressed lately.
+	Idle,
+	/// Fetching the lists again.
+	Fetching,
+	/// Done: the lists are fresh.
+	Done,
+	/// Done, but a list didn't load; its card says why.
+	Failed,
 }
 
 /// The operator screen's reads, forms and actions (`/operator`).
@@ -430,6 +769,12 @@ pub struct OperatorState {
 	pub revoke_grant: MutationHandle<RevokePlanGrant, PlanGrantSummary, FnError>,
 	/// What the grants card last did.
 	pub grant_notice: RwSignal<Option<String>>,
+	/// After a grant from a page that sent someone here, the way back to
+	/// it: its words and its address.
+	pub grant_back: RwSignal<Option<(String, String)>>,
+	/// Where Refresh is: not pressed, fetching, or done, which a screen
+	/// reader hears.
+	pub refresh: RwSignal<Refresh>,
 	/// What a row is in the middle of: a question, or letting someone in.
 	pub edit: RwSignal<OperatorEdit>,
 	/// Why the last action in a row failed, said in that row.
@@ -440,6 +785,49 @@ pub struct OperatorState {
 	/// Moves keyboard focus into a row when it opens, and back to `back`
 	/// when it closes.
 	pub row_focus: FocusRequest,
+	/// The card whose heading takes focus once an action has removed the
+	/// control that had it (an invite revoked, someone let in, a grant
+	/// taken away), by its test id.
+	pub landing: RwSignal<Option<&'static str>>,
+	/// Moves keyboard focus, once, to that card's heading.
+	pub card_focus: FocusRequest,
+	/// Moves keyboard focus to the plan the arrow keys opened in the
+	/// catalogue's editor.
+	pub plan_focus: FocusRequest,
+	/// Moves keyboard focus, once, back to "Issue invite" when the code
+	/// shown once is put away.
+	pub issue_focus: FocusRequest,
+	/// Moves keyboard focus back to "Grant plan" when the grant is refused
+	/// as a whole.
+	pub grant_focus: FocusRequest,
+	/// Where Next on each of the forms' fields goes: the field after it,
+	/// in order, so Enter fills the form in rather than sending it early.
+	pub fields: OperatorFields,
+}
+
+/// The operator forms' fields that Next moves focus to.
+#[derive(Clone, Copy)]
+pub struct OperatorFields {
+	/// What the invite is for.
+	pub invite_note: FocusRequest,
+	/// The invite's email.
+	pub invite_email: FocusRequest,
+	/// The invite's uses.
+	pub invite_uses: FocusRequest,
+	/// The invite's days until it expires.
+	pub invite_expires: FocusRequest,
+	/// The invite's plan choice.
+	pub invite_plan: FocusRequest,
+	/// The days the invite's plan lasts.
+	pub invite_days: FocusRequest,
+	/// The organisation a plan is granted to.
+	pub grant_organization: FocusRequest,
+	/// The plan grant's plan choice.
+	pub grant_plan: FocusRequest,
+	/// The days the plan grant lasts.
+	pub grant_days: FocusRequest,
+	/// The plan grant's note.
+	pub grant_note: FocusRequest,
 }
 
 /// Preserve the exact organisation and previous values being edited across refetches.
@@ -495,6 +883,22 @@ pub struct GrantForm {
 	pub days: String,
 	/// What it's for.
 	pub note: String,
+	/// The page that sent someone here to grant it, when one did.
+	pub from: Option<GrantFrom>,
+}
+
+/// A page that sends an operator to Operator's grant form for one
+/// organisation: a stopped environment, or its Billing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GrantFrom {
+	/// The organisation's slug, as the form was filled with it.
+	pub slug: String,
+	/// Its name, which the link said.
+	pub name: String,
+	/// The plan it's on, which granting again changes nothing.
+	pub plan: String,
+	/// The way back: its words and its address.
+	pub back: (String, String),
 }
 
 /// What's wrong with a form: the field it's about, when it's about one,
@@ -544,6 +948,10 @@ impl OperatorState {
 	/// is live and `whoami` says the person runs the cloud, so nobody else's
 	/// browser ever calls them. They wait on `whoami`, so they're made after
 	/// every query keyed by the route alone (see [`Console::new`]).
+	#[expect(
+		clippy::too_many_lines,
+		reason = "every signal of the screen, in the order its type lists them"
+	)]
 	fn new(
 		navigation: &Navigation,
 		mounted: RwSignal<bool>,
@@ -654,6 +1062,7 @@ impl OperatorState {
 				}),
 			),
 			invite_notice: RwSignal::new(None),
+			refresh: RwSignal::new(Refresh::Idle),
 			admit: use_mutation(mutation_scope::<AdmitFromWaitlist>().with_on_success_async(
 				|args| {
 					let waitlist = args.client.invalidate_scope(&query_scope::<Waitlist>());
@@ -676,10 +1085,28 @@ impl OperatorState {
 					.with_on_success_async(|args| plans_changed(&args.client)),
 			),
 			grant_notice: RwSignal::new(None),
+			grant_back: RwSignal::new(None),
 			edit: RwSignal::new(OperatorEdit::Idle),
 			row_problem: RwSignal::new(None),
 			back: RwSignal::new(None),
 			row_focus: FocusRequest::new(),
+			landing: RwSignal::new(None),
+			card_focus: FocusRequest::new(),
+			plan_focus: FocusRequest::new(),
+			issue_focus: FocusRequest::new(),
+			grant_focus: FocusRequest::new(),
+			fields: OperatorFields {
+				invite_note: FocusRequest::new(),
+				invite_email: FocusRequest::new(),
+				invite_uses: FocusRequest::new(),
+				invite_expires: FocusRequest::new(),
+				invite_plan: FocusRequest::new(),
+				invite_days: FocusRequest::new(),
+				grant_organization: FocusRequest::new(),
+				grant_plan: FocusRequest::new(),
+				grant_days: FocusRequest::new(),
+				grant_note: FocusRequest::new(),
+			},
 		}
 	}
 }
@@ -770,8 +1197,9 @@ fn app_summary(
 						&& organization.role.allows(Permission::ViewUsers)
 				})
 			});
-			let shipped = environment
-				.with_data(|status| status.environment == route.env && status.hostname.is_some());
+			let shipped = environment.with_data(|status| {
+				status.environment == route.env && crate::screens::environment::answers(status)
+			});
 
 			(mounted.get() && sees_users == Some(true) && shipped == Some(true)).then(|| {
 				leptoskit_cloud::users::operator_routes(&route.org, &route.project, &route.env)
@@ -791,7 +1219,10 @@ impl SignInFlow {
 			resent: RwSignal::new(false),
 			second_step: RwSignal::new(false),
 			problem: RwSignal::new(None),
+			code_problem: RwSignal::new(None),
 			resend_in: RwSignal::new(0),
+			wait_note: RwSignal::new(None),
+			wait_pressed: RwSignal::new(false),
 			opening: RwSignal::new(None),
 			send: use_mutation(leptoskit::auth::client::send_code()),
 			verify: use_mutation(leptoskit::auth::client::verify_code()),
@@ -823,6 +1254,7 @@ impl DeviceFlow {
 
 		Self {
 			typed: RwSignal::new(String::new()),
+			empty: RwSignal::new(false),
 			request: use_query_with(
 				leptoskit::idp::client::device_request()
 					.with_ssr()
@@ -867,6 +1299,11 @@ impl NewOrganization {
 			open: RwSignal::new(false),
 			name: RwSignal::new(String::new()),
 			slug: RwSignal::new(None),
+			tried: RwSignal::new(false),
+			full_focus: FocusRequest::new(),
+			refused: Reveal::new(),
+			create_focus: FocusRequest::new(),
+			landed: RwSignal::new(false),
 			create: use_mutation(
 				mutation_scope::<CreateOrganization>().with_on_success_async(|args| async move {
 					args.client.invalidate_scope(&query_scope::<Whoami>()).await;
@@ -887,6 +1324,10 @@ impl UsernameState {
 			editing: RwSignal::new(false),
 			typed: RwSignal::new(String::new()),
 			problem: RwSignal::new(None),
+			refused: RwSignal::new(None),
+			reveal: Reveal::new(),
+			save_focus: FocusRequest::new(),
+			saved: RwSignal::new(false),
 			rename: use_mutation(mutation_scope::<RenameOrganization>().with_on_success(
 				move |args| {
 					organization_renamed(
@@ -1027,6 +1468,8 @@ pub struct Console {
 	pub invite: InviteFlow,
 	/// The organisations page's form.
 	pub new_organization: NewOrganization,
+	/// The new project page's form.
+	pub new_project: NewProject,
 	/// The account page.
 	pub account: AccountState,
 	/// The account page's username field.
@@ -1043,10 +1486,19 @@ pub struct Console {
 	pub focus: RwSignal<Option<String>>,
 	/// The rail's project filter.
 	pub filter: RwSignal<String>,
-	/// Whether `/` asked for the filter.
-	pub find: RwSignal<bool>,
 	/// Whether a text field has focus, so the console's keys leave it alone.
 	pub typing: RwSignal<bool>,
+	/// Moves keyboard focus, once, to the field a step leads to: the code
+	/// field on arriving at "Check your email", the username field after
+	/// "Edit username". Once there, focus stays where the person puts it.
+	pub field_focus: FocusRequest,
+	/// Moves keyboard focus, once, back to the control that opened what
+	/// just closed: "New organisation" after Cancel, "Edit" after the
+	/// username is saved or left.
+	pub back_focus: FocusRequest,
+	/// Moves keyboard focus, once, to a form's next field, as Enter does
+	/// on a field that isn't the form's last.
+	pub next_field: FocusRequest,
 	/// Whether the page is live: what only the browser knows, such as its
 	/// wallets, waits for it, so the server's page and the browser's first
 	/// render agree. It starts false where there's a page to agree with (the
@@ -1057,8 +1509,14 @@ pub struct Console {
 	pub connection: RwSignal<Connection>,
 	/// What a copy button copied last, while that's recent.
 	pub copied: RwSignal<Option<String>>,
+	/// Whether a phone shows the "From your terminal" commands, which it
+	/// folds away so the page's own content comes first.
+	pub commands_shown: RwSignal<bool>,
 	host: StoredValue<String>,
 	navigation: StoredValue<Navigation>,
+	/// The organisation the person last had on screen, which pages that
+	/// belong to none (the account, the organisations list) keep showing.
+	last_organization: StoredValue<Option<String>>,
 }
 
 impl Console {
@@ -1137,16 +1595,19 @@ impl Console {
 		let (project, environment) = place(navigation);
 		let device = DeviceFlow::new(navigation);
 		let account = AccountState::new();
-		let billing = BillingState::new(navigation);
+		let billing = BillingState::new(navigation, mounted, whoami);
 		let settings = OrganizationSettings::new(navigation, mounted);
 		let username = UsernameState::new(billing.owner);
 		let sign_in = SignInFlow::new();
 		let invite = InviteFlow::new();
 		let new_organization = NewOrganization::new();
-		// The organisation on screen: the one in the address, or the
-		// person's own everywhere else, for the rail and the first-run pages.
-		// Away from an organisation's pages this waits on `whoami`, so it's
-		// the last query made, and only the live page asks (see above).
+		let new_project = NewProject::new();
+		// The organisation on screen: the one in the address, or the one
+		// last on screen (else the person's own) everywhere else, for the
+		// rail and the first-run pages. Away from an organisation's pages
+		// this waits on `whoami`, so it's the last query made, and only the
+		// live page asks (see above).
+		let last_organization = StoredValue::new(None::<String>);
 		let projects = use_query_with(
 			query_scope::<Projects>(),
 			{
@@ -1154,6 +1615,7 @@ impl Console {
 				move || {
 					let organization = match navigation.current() {
 						Route::Org(route) => route.org,
+						Route::OrgNew(route) => route.org,
 						Route::OrgBilling(route) => route.org,
 						Route::OrgSettings(route) => route.org,
 						Route::OrgProject(route) => route.org,
@@ -1181,7 +1643,8 @@ impl Console {
 							}
 
 							whoami.with_data(|me| {
-								first_organization(me).map(|org| org.slug.clone())
+								remembered(me, last_organization.get_value())
+									.map(|org| org.slug.clone())
 							})??
 						}
 					};
@@ -1214,6 +1677,7 @@ impl Console {
 			device,
 			invite,
 			new_organization,
+			new_project,
 			account,
 			username,
 			billing,
@@ -1222,13 +1686,17 @@ impl Console {
 			turned: Turned::new(),
 			focus: RwSignal::new(None),
 			filter: RwSignal::new(String::new()),
-			find: RwSignal::new(false),
 			typing: RwSignal::new(false),
+			field_focus: FocusRequest::new(),
+			back_focus: FocusRequest::new(),
+			next_field: FocusRequest::new(),
 			mounted,
 			connection: RwSignal::new(Connection::Fine),
 			copied: RwSignal::new(None),
+			commands_shown: RwSignal::new(false),
 			host: StoredValue::new(host),
 			navigation: StoredValue::new(navigation.clone()),
+			last_organization,
 		}
 	}
 
@@ -1276,6 +1744,22 @@ impl Console {
 		self.host.get_value()
 	}
 
+	/// The organisation last on screen, by slug.
+	#[must_use]
+	pub fn last_organization(&self) -> Option<String> {
+		self.last_organization.get_value()
+	}
+
+	/// Notes the organisation on screen, for pages that belong to none.
+	pub fn remember_organization(&self, slug: &str) {
+		if self
+			.last_organization
+			.with_value(|last| last.as_deref() != Some(slug))
+		{
+			self.last_organization.set_value(Some(slug.to_owned()));
+		}
+	}
+
 	/// The router, to go to another page.
 	#[must_use]
 	pub fn navigation(&self) -> Navigation {
@@ -1321,6 +1805,18 @@ pub fn environment_in(route: &Route) -> Option<(&str, &str, &str)> {
 #[must_use]
 pub const fn shows_an_account(route: &Route) -> bool {
 	!matches!(route, Route::SignIn(_) | Route::SignInEmail(_))
+}
+
+/// The organisation named `last`, if the person is still in it, or else
+/// their first.
+#[must_use]
+pub fn remembered(me: &WhoAmI, last: Option<String>) -> Option<&OrganizationSummary> {
+	last.and_then(|slug| {
+		me.organizations
+			.iter()
+			.find(|organization| organization.slug == slug)
+	})
+	.or_else(|| first_organization(me))
 }
 
 /// The organisation `/` and the first-run pages use: the personal one, or
@@ -1392,6 +1888,15 @@ pub fn route_of(path: &str) -> Option<Route> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_plan_is_named_as_the_console_names_it() {
+		assert_eq!(
+			plain_sentence("the `hobby` plan allows 3 projects, and the organisation has 3"),
+			"The Hobby plan allows 3 projects, and the organisation has 3."
+		);
+		assert_eq!(plain_sentence("the `lk` command"), "The lk command.");
+	}
 
 	#[test]
 	fn codes_are_read_in_any_case_with_or_without_the_dash() {

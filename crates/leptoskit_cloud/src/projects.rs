@@ -70,6 +70,76 @@ impl ProcessScale {
 		}
 	}
 
+	/// The scale nearest this one that a plan allows, given its largest
+	/// size, its most instances and whether it asks every process to sleep
+	/// when idle: the same range where it fits, the size brought down to
+	/// the largest, the most to the plan's, and the fewest to none where
+	/// the plan asks for sleep. The console's over-the-limits card and the
+	/// server's refusal offer it alike.
+	#[must_use]
+	pub fn within(&self, largest: Size, most: u32, sleeps: bool) -> Self {
+		let max = self.max.clamp(1, most.max(1));
+		let min = if sleeps { 0 } else { self.min.min(max) };
+		Self {
+			size: self.size.min(largest),
+			min,
+			max,
+			sleep: Sleep::for_min(min),
+		}
+	}
+
+	/// [`within`](Self::within) a plan's limits as the catalogue states
+	/// them: a plan without a largest size allows `xl`, and one without a
+	/// most allows the cloud's own ([`MAX_REPLICAS`](crate::size::MAX_REPLICAS)).
+	/// The one way back within a plan that the server's refusal, the
+	/// console's over-the-limits card and its scale row all offer.
+	#[must_use]
+	pub fn within_plan(
+		&self,
+		max_size: Option<Size>,
+		max_replicas: Option<u32>,
+		require_sleep: bool,
+	) -> Self {
+		self.within(
+			max_size.unwrap_or(Size::Xl),
+			max_replicas.unwrap_or(crate::size::MAX_REPLICAS),
+			require_sleep,
+		)
+	}
+
+	/// The flags of `lk cloud env update` that set this scale:
+	/// `--size s --min 0 --max 1 --sleep when-idle`.
+	#[must_use]
+	pub fn flags(&self) -> String {
+		format!(
+			"--size {} --min {} --max {} --sleep {}",
+			self.size, self.min, self.max, self.sleep
+		)
+	}
+
+	/// The `leptoskit.toml` keys that change this scale into `to`, as
+	/// they're written there and quoted as code: `` `size = "xs"` ``,
+	/// `` `min = 0` ``. A service has no `sleep` key (`app` is false): it
+	/// sleeps as the app does. The server's refusals and the console's
+	/// scale row both name them, from here.
+	#[must_use]
+	pub fn keys_to(&self, to: &Self, app: bool) -> Vec<String> {
+		let mut keys = Vec::new();
+		if self.size != to.size {
+			keys.push(format!("`size = \"{}\"`", to.size));
+		}
+		if self.min != to.min {
+			keys.push(format!("`min = {}`", to.min));
+		}
+		if self.max != to.max {
+			keys.push(format!("`max = {}`", to.max));
+		}
+		if app && self.sleep != to.sleep {
+			keys.push(format!("`sleep = \"{}\"`", to.sleep));
+		}
+		keys
+	}
+
 	/// Checks the `[cloud]` rules: `min <= max`, `1 <= max <= 20`, and
 	/// sleeping exactly when `min = 0`.
 	///
@@ -238,8 +308,27 @@ pub struct EnvironmentSummary {
 	/// Whether the scale was changed here since the last deployment's
 	/// `leptoskit.toml`.
 	pub scale_differs: bool,
+	/// Set by [`update_environment`] when it queued a release at the new
+	/// scale, which restarts the environment at it now; otherwise the scale
+	/// takes effect at the next deployment.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub restarts: bool,
+	/// Set by [`update_environment`] on an environment the cloud stopped
+	/// over its plan's limits: each process still over them after the
+	/// change, with a scale the plan allows.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub still_over: Vec<ProcessOver>,
 	pub created_at: Timestamp,
 	pub updated_at: Timestamp,
+}
+
+/// A process over its plan's limits, and the scale nearest its own that
+/// the plan allows ([`ProcessScale::within_plan`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProcessOver {
+	/// `app`, or a service's name.
+	pub process: String,
+	pub fits: ProcessScale,
 }
 
 /// A project with its environments, and what `lk cloud launch` found.
@@ -440,6 +529,25 @@ pub async fn environment_status(
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_scale_within_a_plan_keeps_what_fits() {
+		let big = ProcessScale {
+			size: Size::L,
+			min: 2,
+			max: 5,
+			sleep: Sleep::Never,
+		};
+		// A sleep-only plan of one `xs` instance.
+		let hobby = big.within_plan(Some(Size::Xs), Some(1), true);
+		assert_eq!(hobby.flags(), "--size xs --min 0 --max 1 --sleep when-idle");
+		assert!(hobby.check().is_ok());
+		// No instance limit: the instances are kept, the size brought down.
+		let roomy = big.within_plan(Some(Size::M), None, false);
+		assert_eq!(roomy.flags(), "--size m --min 2 --max 5 --sleep never");
+		// No limits at all: nothing changes.
+		assert_eq!(big.within_plan(None, None, false), big);
+	}
 
 	#[test]
 	fn detected_names_are_names_never_values() {

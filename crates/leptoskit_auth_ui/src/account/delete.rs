@@ -4,6 +4,8 @@
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::client::delete_account;
 use leptoskit_native::Element;
+use leptoskit_native::FocusRequest;
+use leptoskit_native::SubmitLabel;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
@@ -36,6 +38,10 @@ pub(crate) struct DeleteState {
 	open: RwSignal<bool>,
 	typed: RwSignal<String>,
 	problem: RwSignal<Option<ErrorResponse>>,
+	/// Focus for the phrase as the form opens, and for Delete account as
+	/// it closes.
+	field_focus: FocusRequest,
+	opener_focus: FocusRequest,
 }
 
 impl DeleteState {
@@ -46,6 +52,8 @@ impl DeleteState {
 			open: RwSignal::new(false),
 			typed: RwSignal::new(String::new()),
 			problem: RwSignal::new(None),
+			field_focus: FocusRequest::new(),
+			opener_focus: FocusRequest::new(),
 		}
 	}
 
@@ -73,6 +81,7 @@ impl DeleteState {
 						.placeholder(phrase)
 						.value(typed.get_untracked())
 						.on_change(move |text| typed.set(text.to_owned()))
+						.submit_label(SubmitLabel::Go)
 						.on_key(on_enter({
 							let messages = messages.clone();
 							let then = then.clone();
@@ -83,9 +92,9 @@ impl DeleteState {
 								}
 							}
 						}))
+						.focus_on(self.field_focus)
 						.class(appearance.class(Part::Input)),
 				))
-				.children(problem(self.problem.get()))
 				.child(
 					View()
 						.class(appearance.class(Part::RowActions))
@@ -95,7 +104,9 @@ impl DeleteState {
 							} else {
 								messages.delete_account_confirm()
 							})
-							.enabled(matches && !deleting)
+							// Pressable while it runs, so focus stays on it;
+							// a second press does nothing.
+							.enabled(matches)
 							.aria_busy(deleting)
 							.on_press(move || this.delete(then.clone()))
 							.class(appearance.class(Part::DangerButton)),
@@ -106,9 +117,12 @@ impl DeleteState {
 								.class(appearance.class(Part::LinkButton)),
 						),
 				)
+				// After the buttons it answers.
+				.children(problem(self.problem.get()))
 		} else {
 			View().class(appearance.class(Part::RowActions)).child(
 				Button(messages.delete_account())
+					.focus_on(self.opener_focus)
 					.on_press(move || this.open())
 					.class(appearance.class(Part::DangerButton)),
 			)
@@ -121,16 +135,20 @@ impl DeleteState {
 		)
 	}
 
+	/// Opens the form, focus going to the phrase.
 	fn open(&self) {
 		self.typed.set(String::new());
 		self.problem.set(None);
 		self.open.set(true);
+		self.field_focus.request();
 	}
 
+	/// Closes the form, focus going back to Delete account.
 	fn close(&self) {
 		self.typed.set(String::new());
 		self.problem.set(None);
 		self.open.set(false);
+		self.opener_focus.request();
 	}
 
 	/// Deletes the account; the button only offers it once the phrase is

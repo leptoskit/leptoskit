@@ -10,6 +10,7 @@ use leptoskit::auth_ui::ConfirmItsYou;
 use leptoskit::idp::DeviceDecision;
 use leptoskit::idp::DeviceRequest;
 use leptoskit::native::Role;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::ErrorArgs;
 use leptoskit::query::MutateCallbacks;
@@ -17,13 +18,12 @@ use leptoskit_router::Routable as _;
 
 use super::masthead;
 use super::redirect;
-use crate::components::CommandBlock;
+use crate::components::CommandLine;
 use crate::components::Kind;
 use crate::components::Stamp;
 use crate::components::StampSize;
 use crate::components::Tone;
 use crate::components::block_button;
-use crate::components::field;
 use crate::components::focus_ring;
 use crate::components::link;
 use crate::components::margin_note;
@@ -73,7 +73,8 @@ pub enum DeviceSheet {
 	Approved {
 		/// The organisation to go on to.
 		organization: Option<String>,
-		/// Whether the person has shipped before.
+		/// Whether the person has projects, in an organisation where their
+		/// role may deploy.
 		has_projects: bool,
 	},
 	/// Denied.
@@ -99,14 +100,20 @@ pub struct Ask {
 #[must_use]
 pub fn device_problem(error: &ErrorResponse) -> String {
 	match error.error.as_str() {
-		"rate_limited" => "Too many tries. Wait a minute, then try again.".to_owned(),
-		"not_found" => {
-			"This code has expired or was already used. Run “lk cloud login” again for a new one."
-				.to_owned()
-		}
-		_ => error.message.clone(),
+		// The one rate-limit sentence, as sign-in and the account say it.
+		"rate_limited" => format!(
+			"Too many tries from this network. {}",
+			super::sign_in::retry_sentence(error.retry_after)
+		),
+		"not_found" => EXPIRED.to_owned(),
+		_ => super::sign_in::sentence(&error.message),
 	}
 }
+
+/// A code that's gone. The command itself is shown beside it, in the mono
+/// face, never quoted inside the sentence.
+const EXPIRED: &str =
+	"This code has expired or was already used. Running the login command again makes a new one.";
 
 impl DeviceSheet {
 	/// The sheet the console's state calls for on `route`.
@@ -119,7 +126,12 @@ impl DeviceSheet {
 			.map(normalize_code)
 			.filter(|code| !code.is_empty());
 		let Some(code) = code else {
-			return Self::Enter { problem: None };
+			return Self::Enter {
+				problem: flow
+					.empty
+					.get()
+					.then(|| "Enter the code your terminal shows.".to_owned()),
+			};
 		};
 
 		if let Some(decision) = flow.decide.variables()
@@ -130,13 +142,26 @@ impl DeviceSheet {
 				return Self::Denied;
 			}
 
+			// The organisation goes in the commands only when there's one
+			// to name: with several, the page can't know which the app's
+			// project is in, so the commands say `<organisation>`. Deploying
+			// is offered only where there are projects and the person's role
+			// may deploy, as a project's page offers it: both read in the
+			// organisation whose projects were read (the one last on screen,
+			// else the person's own).
 			let (organization, has_projects) = match console.me() {
 				Load::Ready(me) => (
-					first_organization(&me).map(|org| org.slug.clone()),
+					(me.organizations.len() == 1)
+						.then(|| first_organization(&me).map(|org| org.slug.clone()))
+						.flatten(),
 					console
 						.projects
 						.data()
-						.is_some_and(|projects| !projects.is_empty()),
+						.is_some_and(|projects| !projects.is_empty())
+						&& crate::console::remembered(&me, console.last_organization())
+							.is_some_and(|org| {
+								org.role.allows(leptoskit_cloud::access::Permission::Deploy)
+							}),
 				),
 				_ => (None, false),
 			};
@@ -223,19 +248,25 @@ pub fn view(console: &Console, navigation: &Navigation, state: &DeviceSheet) -> 
 		}
 		DeviceSheet::Expired { code } => {
 			vec![
-				Heading(1, "This code can't be used.").class(style::CARD_TITLE),
+				Heading(1, "This code can't be used").class(style::DISPLAY),
 				code_text(code),
-				problem(
-					"This code has expired or was already used. Run “lk cloud login” again for a \
-					 new one.",
-				),
+				problem(EXPIRED),
+				View()
+					.class("flex-col gap-2 w-full")
+					.child(Text("In your terminal:").class(style::SECONDARY))
+					.child(
+						CommandLine {
+							command: crate::commands::login(&console.host()),
+						}
+						.build(console.copied),
+					),
 				link("Enter a different code →", "/device"),
 			]
 		}
 		DeviceSheet::Failed { code, error } => {
 			let request = console.device.request;
 			vec![
-				Heading(1, "Does your terminal show this code?").class(style::CARD_TITLE),
+				Heading(1, "Does your terminal show this code?").class(style::DISPLAY),
 				code_text(code),
 				super::load_failed("this code", error, move || {
 					drop(request.refetch());
@@ -251,25 +282,22 @@ pub fn view(console: &Console, navigation: &Navigation, state: &DeviceSheet) -> 
 			organization,
 			has_projects,
 		} => approved(console, organization.as_deref(), *has_projects),
-		DeviceSheet::Denied => denied(),
+		DeviceSheet::Denied => denied(console),
 	};
 
-	sheet(
-		[
-			masthead(),
-			Text("CONNECT A TERMINAL").class(style::GROUP_LABEL),
-		]
-		.into_iter()
-		.chain(body),
-	)
-	.test_id("device")
+	// On the first step the heading says it; after that, a label keeps the
+	// errand in view.
+	let label = (!matches!(state, DeviceSheet::Enter { .. }))
+		.then(|| Text("Sign in a terminal").class(style::GROUP_LABEL));
+
+	sheet(std::iter::once(masthead()).chain(label).chain(body)).test_id("device")
 }
 
 /// The code, large, spelled out for a screen reader.
 fn code_text(code: &str) -> Element {
 	Text(code.to_owned())
-		.class(style::MONO)
-		.class("text-3xl tracking-wider self-center")
+		.class(style::DEVICE_CODE)
+		.class("self-center")
 		.accessibility_label(spell_code(code))
 		.test_id("device-code")
 }
@@ -277,12 +305,17 @@ fn code_text(code: &str) -> Element {
 fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>) -> Vec<Element> {
 	let flow = console.device;
 	let typing = console.typing;
+	let code_field = console.field_focus;
 	let go = {
 		let navigation = navigation.clone();
+		// An empty press says what's missing on the field, and puts focus
+		// there so it's read.
 		move || {
 			let code = normalize_code(&flow.typed.get_untracked());
 
 			if code.is_empty() {
+				flow.empty.set(true);
+				crate::focus::again(code_field);
 				return;
 			}
 
@@ -292,12 +325,17 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 		}
 	};
 	let input = TextInput()
+		.submit_label(SubmitLabel::Go)
 		.value(flow.typed.get())
-		.placeholder("WDJB-MJHT")
 		.class(style::MONO)
-		.autocomplete("one-time-code")
-		.focused(true)
-		.on_change(move |text: &str| flow.typed.set(text.to_owned()))
+		.autocomplete("off")
+		.capitalize(leptoskit::native::Capitalize::Characters)
+		.autocorrect(false)
+		.focus_on(console.field_focus)
+		.on_change(move |text: &str| {
+			flow.empty.set(false);
+			flow.typed.set(text.to_owned());
+		})
 		.on(NativeEventSlot::Focus, move |_| {
 			typing.set(true);
 			EventOutcome::Unhandled
@@ -319,12 +357,38 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 		});
 
 	vec![
-		Heading(1, "Enter the code your terminal shows.").class(style::CARD_TITLE),
-		field(
+		// The heading and what to do go together, as on the other sheets.
+		View()
+			.class("flex-col gap-2")
+			.child(Heading(1, "Sign in a terminal").class(style::DISPLAY))
+			// The field is described by this too, so focus landing in it
+			// still says how to get a code.
+			.child(
+				crate::components::prose(
+					"Enter the code your terminal shows. No code yet? Run `lk cloud login` in \
+					 your terminal:",
+					style::SECONDARY,
+				)
+				.id("device-intro"),
+			)
+			.child(
+				CommandLine {
+					command: crate::commands::login(&console.host()),
+				}
+				.build(console.copied),
+			),
+		crate::components::field_focused_led(
 			"device-code-input",
 			"Code from your terminal",
 			input,
 			problem_text,
+			// What a code looks like stays said as it's typed in, rather
+			// than a placeholder's example that goes.
+			crate::components::prose(
+				"Eight letters, such as `WDJB-MJHT`; the dash can be left out.",
+				style::MUTED,
+			),
+			"device-intro",
 		),
 		focus_ring(
 			console.focus,
@@ -337,13 +401,14 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 
 fn ask(console: &Console, ask: &Ask) -> Vec<Element> {
 	let flow = console.device;
+	let land = console.field_focus;
 	let code = ask.request.user_code.clone();
 	let decide = move |approve: bool| {
 		let decision = DeviceDecision {
 			user_code: code.clone(),
 			approve,
 		};
-		move || answer(flow, decision.clone())
+		move || answer(flow, land, decision.clone())
 	};
 	let mut lines = Vec::new();
 
@@ -351,7 +416,7 @@ fn ask(console: &Console, ask: &Ask) -> Vec<Element> {
 		lines.push(margin_note("Your account is ready."));
 	}
 
-	lines.push(Heading(1, "Does your terminal show this code?").class(style::CARD_TITLE));
+	lines.push(Heading(1, "Does your terminal show this code?").class(style::DISPLAY));
 	lines.push(code_text(&ask.request.user_code));
 	lines.push(sheet_rule());
 	lines.push(
@@ -370,7 +435,11 @@ fn ask(console: &Console, ask: &Ask) -> Vec<Element> {
 				View()
 					.class("flex-row items-start gap-2")
 					.role(Role::ListItem)
-					.child(Text("•").class(style::SECONDARY).aria_hidden(true))
+					.child(
+						View()
+							.class(style::LIST_MARK)
+							.child(crate::components::glyph(crate::components::ICON_DOT)),
+					)
 					// Takes the row's width and wraps, rather than running
 					// past the sheet's edge.
 					.child(
@@ -423,13 +492,15 @@ fn ask(console: &Console, ask: &Ask) -> Vec<Element> {
 
 /// Sends `decision`. A terminal that asked for a recent sign-in, as
 /// `lk cloud login --fresh` does, waits for the person to confirm it's
-/// them, or sign in again, and is approved once they have.
-fn answer(flow: DeviceFlow, decision: DeviceDecision) {
+/// them, or sign in again, and is approved once they have. Once answered,
+/// focus moves to what comes next (`land`), once.
+fn answer(flow: DeviceFlow, land: FocusRequest, decision: DeviceDecision) {
 	let again = decision.clone();
 	flow.decide.mutate_with(
 		decision,
-		MutateCallbacks::new().on_error(
-			move |args: ErrorArgs<ErrorResponse, DeviceDecision, ()>| {
+		MutateCallbacks::new()
+			.on_success(move |_| land.request())
+			.on_error(move |args: ErrorArgs<ErrorResponse, DeviceDecision, ()>| {
 				let why = match args.error.error.as_str() {
 					"step_up_required" => {
 						"This terminal asks for a recent sign-in. Confirm it's you to approve it."
@@ -442,67 +513,141 @@ fn answer(flow: DeviceFlow, decision: DeviceDecision) {
 				let retry = again.clone();
 				flow.confirm
 					.refused(&args.error, Some(why.to_owned()), move || {
-						answer(flow, retry.clone());
+						answer(flow, land, retry.clone());
 					});
-			},
-		),
+			}),
 	);
 }
 
 fn approved(console: &Console, organization: Option<&str>, has_projects: bool) -> Vec<Element> {
+	let host = console.host();
 	let mut lines = vec![
 		Stamp {
-			words: "APPROVED".to_owned(),
+			words: "Approved".to_owned(),
 			label: "Approved".to_owned(),
 			tone: Tone::Good,
 			seed: "device".to_owned(),
 			size: StampSize::Sheet,
 		}
 		.build(),
-		Heading(1, "Your terminal is signed in.").class(style::CARD_TITLE),
-		Text("Next, in the same terminal:").class(style::BODY),
-		CommandBlock::one("lk cloud launch").build(console.copied),
+		// Focus lands on what happened, so a screen reader says it. Most
+		// people came from a list of commands, so the next is there; for
+		// someone starting here, what to run depends on the folder.
+		View()
+			.class("flex-col gap-2")
+			.child(
+				Heading(1, "Your terminal is signed in")
+					.class(style::DISPLAY)
+					.focus_on(console.field_focus),
+			)
+			.child(crate::components::prose(
+				"Back in your terminal, carry on with the next command. Ran only `lk cloud \
+				 login`? In the app's folder:",
+				style::BODY,
+			)),
+		View()
+			.class("flex-col gap-2")
+			.child(Text("For an app not on this cloud yet, launch it").class(style::LABEL))
+			.child(
+				CommandLine {
+					command: crate::commands::launch(&host, None),
+				}
+				.build(console.copied),
+			)
+			// Where it lands, as lk decides it in a folder not yet linked.
+			// With one organisation there's no other to name.
+			.child(crate::components::prose(
+				if organization.is_some() {
+					"Launch makes the project in your personal organisation."
+				} else {
+					"Launch makes the project in your personal organisation. For another, add \
+					 `--org <organisation>`."
+				},
+				style::MUTED,
+			)),
 	];
 
 	if has_projects {
+		// A project made in the console has no folder yet: launching would
+		// make a second one.
 		lines.push(
-			Text("or “lk deploy” in a project you've launched before.").class(style::SECONDARY),
+			View()
+				.class("flex-col gap-2")
+				.child(crate::components::prose(
+					if organization.is_some() {
+						"For a project made here, link the folder to it, then deploy: its \
+							 slug goes in place of `<project>`"
+					} else {
+						"For a project made here, link the folder to it, then deploy: its \
+							 slug goes in place of `<project>`, and its organisation's in place \
+							 of `<organisation>`"
+					},
+					style::LABEL,
+				))
+				.child(
+					crate::components::CommandBlock {
+						commands: crate::commands::deploy(
+							&host,
+							organization.unwrap_or("<organisation>"),
+							"<project>",
+							None,
+						),
+					}
+					.build(console.copied),
+				),
+		);
+		lines.push(
+			View()
+				.class("flex-col gap-2")
+				.child(Text("For a folder already linked, deploy").class(style::LABEL))
+				.child(
+					CommandLine {
+						command: "lk cloud deploy".to_owned(),
+					}
+					.build(console.copied),
+				),
 		);
 	}
 
-	let next = organization.map_or_else(|| "/organizations".to_owned(), |org| format!("/{org}"));
-	// Focused, so Enter is enough.
+	// Named for the page it opens: without an organisation, the list of
+	// them.
+	let (next, label) = organization.map_or_else(
+		|| ("/organizations".to_owned(), "Your organisations"),
+		|org| (format!("/{org}"), "Projects"),
+	);
 	lines.push(focus_ring(
 		console.focus,
 		"device-next",
 		raised(
-			Pressable("Continue")
+			Pressable(label)
 				.href(next)
 				.class(Kind::Primary.class_name())
-				.focused(true)
-				.child(Text("Continue")),
+				.child(Text(label)),
 		),
 	));
 
 	lines
 }
 
-fn denied() -> Vec<Element> {
+fn denied(console: &Console) -> Vec<Element> {
 	vec![
 		Stamp {
-			words: "DENIED".to_owned(),
+			words: "Denied".to_owned(),
 			label: "Denied".to_owned(),
 			tone: Tone::Bad,
 			seed: "device".to_owned(),
 			size: StampSize::Sheet,
 		}
 		.build(),
-		Heading(1, "Denied.").class(style::CARD_TITLE),
+		Heading(1, "Terminal denied")
+			.class(style::DISPLAY)
+			.focus_on(console.field_focus),
 		Text(
 			"Your terminal will say so. If you didn't start this, someone may have sent you the \
 			 link; you don't need to do anything else.",
 		)
 		.class(style::BODY),
+		link("Projects →", "/"),
 	]
 }
 
@@ -517,9 +662,6 @@ mod tests {
 			message: "no such code".to_owned(),
 			retry_after: None,
 		};
-		assert_eq!(
-			device_problem(&error),
-			"This code has expired or was already used. Run “lk cloud login” again for a new one."
-		);
+		assert_eq!(device_problem(&error), EXPIRED);
 	}
 }

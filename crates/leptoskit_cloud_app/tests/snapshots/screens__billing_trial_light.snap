@@ -2,39 +2,37 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
 "Acme"                                       #2a1a40 on #fef0fc 14.45
-"Pro"                                        #4f4264 on #fef0fc  8.31
-"A"                                          #ffffff on #2a1a40 15.91
+"Pro"                                        #2a1a40 on #ffddef 12.76
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
 "Acme"                                       #2a1a40 on #fef0fc 14.45
-"Switch"                                     #4f4264 on #fef0fc  8.31
-"Filter projects"                            #4f4264 on #fef0fc  8.31
-"/"                                          #6c5984 on #ffffff  6.18
+"Your organisations"                         #4f4264 on #fef0fc  8.31
 "Projects"                                   #4f4264 on #fef0fc  8.31
-"PROJECTS"                                   #6c5984 on #fef0fc  5.61
-"N"                                          #4f4264 on #ffffff  9.15
+"N"                                          #4f4264 on #fef0fc  8.31
 "notes"                                      #4f4264 on #fef0fc  8.31
 "New project"                                #4f4264 on #fef0fc  8.31
-"Billing"                                    #2a1a40 on #ffddef 12.76
 "Organisation"                               #4f4264 on #fef0fc  8.31
+"Billing"                                    #2a1a40 on #ffddef 12.76
+"Settings"                                   #4f4264 on #fef0fc  8.31
 "Billing"                                    #2a1a40 on #ffffff 15.91
-"Plan"                                       #2a1a40 on #fef0fc 14.45
-"GRANTED"                                    #6c5984 on #ffddef  4.95
+"Plan and usage for Acme."                   #4f4264 on #ffffff  9.15
+"Plan"                                       #4f4264 on #fef0fc  8.31
+"Granted"                                    #4f4264 on #ffddef  7.34
 "Pro"                                        #2a1a40 on #ffddef 12.76
-"TRIAL"                                      #6c5984 on #ffddef  4.95
-"Until 3 Jan 2027"                           #4f4264 on #ffddef  7.34
-"Usage stops at what Pro includes, and no"   #4f4264 on #ffddef  7.34
-"$20.00 of usage included"                   #4f4264 on #fef0fc  8.31
-"When the trial ends on 3 Jan 2027, the o"   #4f4264 on #fef0fc  8.31
+"Trial"                                      #6c5984 on #ffddef  4.95
+"Until 3\u{a0}January\u{a0}2027 Usage stops at what" #4f4264 on #ffddef  7.34
+"$20.00"                                     #2a1a40 on #fef0fc 14.45
+"of usage included each month."              #4f4264 on #fef0fc  8.31
+"The organisation can have up to 10 custo"   #4f4264 on #fef0fc  8.31
+"When the trial ends on 3\u{a0}January\u{a0}2027, t" #4f4264 on #fef0fc  8.31
 "Subscribe to Pro"                           #2a1a40 on #fadb2c 11.54
 "Move to Scale"                              #2a1a40 on #fef0fc 14.45
-"Spend cap"                                  #2a1a40 on #fef0fc 14.45
-"$0.00 of usage a month beyond the plan, "   #2a1a40 on #fef0fc 14.45
-"New cap, in USD"                            #4f4264 on #fef0fc  8.31
-"Set cap"                                    #2a1a40 on #fef0fc 14.45
-"December 2026 so far"                       #2a1a40 on #fef0fc 14.45
-"Usage"                                      #2a1a40 on #fef0fc 14.45
-"$0.00"                                      #2a1a40 on #fef0fc 14.45
-"Plan"                                       #2a1a40 on #fef0fc 14.45
+"Usage"                                      #4f4264 on #fef0fc  8.31
+"December\u{a0}2026 so far"                  #2a1a40 on #fef0fc 14.45
+"Nothing used yet this month."               #4f4264 on #fef0fc  8.31
+"Counted once an app runs: compute while "   #6c5984 on #fef0fc  5.61
+"Pro\u{a0}plan"                              #2a1a40 on #fef0fc 14.45
 "$20.00"                                     #2a1a40 on #fef0fc 14.45
-"So far"                                     #2a1a40 on #fef0fc 14.45
-"$20.00"                                     #2a1a40 on #fef0fc 14.45
+"Total so far $20.00"                        #2a1a40 on #fef0fc 14.45

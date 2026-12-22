@@ -2,23 +2,26 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
+"Skip to the page"                           #ffffff on #211a41 16.29
+"LeptosKit Cloud"                            #ffffff on #211a41 16.29
+"Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
 "ana"                                        #ffffff on #211a41 16.29
-"Hobby"                                      #cacad3 on #211a41 10.01
-"A"                                          #181232 on #ffffff 17.93
-"ana"                                        #ffffff on #211a41 16.29
-"Filter projects"                            #cacad3 on #211a41 10.01
-"/"                                          #bcb1d3 on #181232  8.85
 "Projects"                                   #cacad3 on #211a41 10.01
 "New project"                                #cacad3 on #211a41 10.01
-"Billing"                                    #cacad3 on #211a41 10.01
 "Organisation"                               #cacad3 on #211a41 10.01
-"Account"                                    #ffffff on #211a41 16.29
-"Manage your account info."                  #cacad3 on #211a41 10.01
-"Profile"                                    #ffffff on #211a41 16.29
+"Billing"                                    #cacad3 on #211a41 10.01
+"Settings"                                   #cacad3 on #211a41 10.01
+"Your account"                               #ffffff on #181232 17.93
+"Who you are here, and how you sign in."     #cacad3 on #181232 11.01
+"Profile"                                    #ffffff on #181232 17.93
 "Username"                                   #ffffff on #211a41 16.29
-"Your console's address, and the organisa"   #cacad3 on #211a41 10.01
+"Your console address,"                      #cacad3 on #211a41 10.01
+"cloud.example.test/ana"                     #ffffff on #342556 13.59
+","                                          #cacad3 on #211a41 10.01
+"and the organisation the command line us"   #cacad3 on #211a41 10.01
 "ana"                                        #ffffff on #211a41 16.29
-"Edit"                                       #a9b4ff on #211a41  8.27
+"Edit"                                       #ffffff on #211a41 16.29
 "Email addresses"                            #ffffff on #211a41 16.29
 "Codes and notices about your account go "   #cacad3 on #211a41 10.01
 "ana@example.com"                            #ffffff on #211a41 16.29
@@ -26,4 +29,4 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Connected accounts"                         #ffffff on #211a41 16.29
 "Sign in with these as well as your email"   #cacad3 on #211a41 10.01
 "No accounts connected yet."                 #cacad3 on #211a41 10.01
-"Sign out"                                   #f7857d on #211a41  6.68
+"Sign out"                                   #ffffff on #211a41 16.29

@@ -48,7 +48,7 @@ lk cloud logs --follow
 | `lk cloud launch` | Create, link, preview cost, and ship the first deployment in one step |
 | `lk cloud project ...` / `lk cloud link <slug>` | Manage projects or bind `leptoskit.toml` to an existing cloud project |
 | `lk deploy` / `lk cloud deploy` / `status` / `logs --follow` | Ship a release, inspect readiness/URL/metrics, and stream runtime logs |
-| `lk cloud deployments` / `lk cloud rollback` | List recent deployments and roll back to an earlier live image |
+| `lk cloud deployments` / `rollback` / `cancel` | List recent deployments, roll back to an earlier one, or stop one that is still queued or building |
 | `lk cloud env ...` | Manage production and preview environments (`create`, `update`, `wake`, `list`, `delete`) |
 | `lk cloud var ...` / `lk cloud secret ...` | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`) |
 | `lk cloud domain ...` | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS |

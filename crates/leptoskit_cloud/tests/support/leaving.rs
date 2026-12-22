@@ -234,9 +234,9 @@ pub async fn an_account_that_must_hand_things_over_first_says_what(app: &App) {
 	assert_eq!(
 		refused.json()["message"],
 		format!(
-			"before your account can go, delete the projects shop and web in {own}, cancel \
-			 {own}'s subscription on its Billing page, make someone else an owner of acme and \
-			 make someone else an operator of this cloud"
+			"before your account can go, delete the projects shop and web in {own}, cancel the \
+			 subscription of {own} in the console's Billing, make someone else an owner of acme \
+			 and make someone else an operator of this cloud"
 		)
 	);
 	// Nothing went.

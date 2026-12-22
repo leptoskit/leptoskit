@@ -2,16 +2,21 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: screen.semantics()
 ---
-text "LeptosKit Cloud"
-heading(1) "Enter your invite code."
-text "This cloud is invite-only. Signed in as ana@example.com — enter your invite code to create your workspace."
+button "LeptosKit Cloud: your projects"
+button "Switch to dark appearance"
+heading(1) "Enter your invite code"
+text "This cloud is invite-only. You're signed in as ana@example.com: enter your invite code to start using it."
 text "Invite code"
-textbox "Invite code"
+textbox "Invite code" [required=true] description="Your invite has it, starting lki_ ."
+text "Your invite has it, starting\u{a0}lki_."
 status "Your organisation is already on the Pro plan, so this invite's Staff plan wasn't applied. The code wasn't used up." live=polite atomic
 button "Redeem invite"
-text "Or redeem from your terminal:"
-button "Copy lk cloud invite redeem <code>"
-text "lk cloud invite redeem <code>"
-text "No code? Join the waitlist, and we'll write to ana@example.com when you're in."
+text "Or redeem it from your terminal, signed in as the same account:"
+group "Terminal"
+  button "Copy lk cloud login and lk cloud invite redeem"
+  text "lk cloud login --url https://cloud.example.test"
+  text "lk cloud invite redeem <code> --url https://cloud.example.test"
+  status "" live=polite atomic
+text "No code? Join the waitlist, and an email goes to ana@example.com when you're let in."
 button "Join the waitlist"
 button "Sign out"

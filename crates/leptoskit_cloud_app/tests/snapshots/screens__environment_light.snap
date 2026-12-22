@@ -2,49 +2,122 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
 "ana"                                        #2a1a40 on #fef0fc 14.45
-"/"                                          #6c5984 on #fef0fc  5.61
+"/"                                          #4f4264 on #fef0fc  8.31
 "notes"                                      #2a1a40 on #fef0fc 14.45
-"production"                                 #ffffff on #c0321b  5.66
+"/"                                          #4f4264 on #fef0fc  8.31
+"production"                                 #2a1a40 on #fef0fc 14.45
 "Hobby"                                      #4f4264 on #fef0fc  8.31
-"A"                                          #ffffff on #2a1a40 15.91
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
 "ana"                                        #2a1a40 on #fef0fc 14.45
-"Filter projects"                            #4f4264 on #fef0fc  8.31
-"/"                                          #6c5984 on #ffffff  6.18
 "Projects"                                   #4f4264 on #fef0fc  8.31
-"PROJECTS"                                   #6c5984 on #fef0fc  5.61
-"N"                                          #2a1a40 on #ffffff 15.91
+"N"                                          #2a1a40 on #ffddef 12.76
 "notes"                                      #2a1a40 on #ffddef 12.76
-"B"                                          #4f4264 on #ffffff  9.15
+"B"                                          #4f4264 on #fef0fc  8.31
 "Blog"                                       #4f4264 on #fef0fc  8.31
 "New project"                                #4f4264 on #fef0fc  8.31
-"Billing"                                    #4f4264 on #fef0fc  8.31
 "Organisation"                               #4f4264 on #fef0fc  8.31
-"notes"                                      #2a1a40 on #ffffff 15.91
-"ana/notes overview"                         #2a1a40 on #ffffff 15.91
-"production"                                 #ffffff on #2a1a40 15.91
-"staging"                                    #4f4264 on #ffffff  9.15
-"pr-81"                                      #4f4264 on #ffffff  9.15
-"pr-80"                                      #4f4264 on #ffffff  9.15
-"Overview"                                   #2a1a40 on #ffddef 12.76
-"Users"                                      #4f4264 on #ffffff  9.15
-"Organisations"                              #4f4264 on #ffffff  9.15
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Settings"                                   #4f4264 on #fef0fc  8.31
+"production"                                 #2a1a40 on #ffffff 15.91
+"Where people use your app."                 #4f4264 on #ffffff  9.15
+"production"                                 #2a1a40 on #ffddef 12.76
+"staging"                                    #2a1a40 on #ffffff 15.91
+"pr-81"                                      #2a1a40 on #ffffff 15.91
+"pr-80"                                      #2a1a40 on #ffffff 15.91
+"Overview"                                   #2a1a40 on #ffffff 15.91
+"App users"                                  #6c5984 on #ffffff  6.18
+"App orgs"                                   #6c5984 on #ffffff  6.18
 "Now running"                                #2a1a40 on #fef0fc 14.45
-"Workings"                                   #007048 on #e1fcec  5.67
-"notes-ana.apps.example.test ↗"              #2a1a40 on #fef0fc 14.45
-"✓ app: 2 of 2 ready · restarted once"       #007048 on #fef0fc  5.59
-"• search: asleep; the next request wakes"   #6c5984 on #fef0fc  5.61
-"Reported 20 Nov 2026, 14:02 UTC."           #6c5984 on #fef0fc  5.61
+"Workings"                                   #4f4264 on #fef0fc  8.31
+"notes-ana.apps.example.test"                #2a1a40 on #fef0fc 14.45
+"app  ready:"                                #007048 on #fef0fc  5.59
+"2 of 2 instances (restarted once)."         #4f4264 on #fef0fc  8.31
+"search  asleep:"                            #6c5984 on #fef0fc  5.61
+"the next request wakes it."                 #4f4264 on #fef0fc  8.31
+"Reported 20\u{a0}November\u{a0}2026, 14:02 UTC." #6c5984 on #fef0fc  5.61
 "Scale"                                      #2a1a40 on #fef0fc 14.45
-"Workings"                                   #007048 on #e1fcec  5.67
-"What people use."                           #4f4264 on #fef0fc  8.31
-"app: s, 256 MiB · 1–3 copies · always on"   #2a1a40 on #fef0fc 14.45
-"search: m, 512 MiB · up to 2 copies · sl"   #2a1a40 on #fef0fc 14.45
+"Workings"                                   #4f4264 on #fef0fc  8.31
+"app"                                        #2a1a40 on #fef0fc 14.45
+"Size"                                       #4f4264 on #fef0fc  8.31
+"s, 256 MiB"                                 #2a1a40 on #fef0fc 14.45
+"Instances"                                  #4f4264 on #fef0fc  8.31
+"1–3"                                        #2a1a40 on #fef0fc 14.45
+"When idle"                                  #4f4264 on #fef0fc  8.31
+"Stays on"                                   #2a1a40 on #fef0fc 14.45
+"search"                                     #2a1a40 on #fef0fc 14.45
+"Size"                                       #4f4264 on #fef0fc  8.31
+"m, 512 MiB"                                 #2a1a40 on #fef0fc 14.45
+"Instances"                                  #4f4264 on #fef0fc  8.31
+"up to 2"                                    #2a1a40 on #fef0fc 14.45
+"When idle"                                  #4f4264 on #fef0fc  8.31
+"Sleeps"                                     #2a1a40 on #fef0fc 14.45
+"Asleep, it uses no compute, and the firs"   #6c5984 on #fef0fc  5.61
 "App users"                                  #2a1a40 on #fef0fc 14.45
-"Workings"                                   #007048 on #e1fcec  5.67
+"Workings"                                   #4f4264 on #fef0fc  8.31
 "1,204"                                      #2a1a40 on #fef0fc 14.45
 "users"                                      #4f4264 on #fef0fc  8.31
 "In the last 30 days, 38 signed up and 41"   #2a1a40 on #fef0fc 14.45
 "People sign in with emailed codes, passk"   #2a1a40 on #fef0fc 14.45
-"People whose role is admin need a second"   #2a1a40 on #fef0fc 14.45
-"The app's [auth] settings in leptoskit.t"   #6c5984 on #fef0fc  5.61
+"How people sign in is set by"               #6c5984 on #fef0fc  5.61
+"[auth]"                                     #2a1a40 on #ffddef 12.76
+"in\u{a0}"                                   #6c5984 on #fef0fc  5.61
+"leptoskit.toml"                             #2a1a40 on #ffddef 12.76
+"."                                          #6c5984 on #fef0fc  5.61
+"From your terminal"                         #2a1a40 on #fef0fc 14.45
+"Deploy runs in the app's folder; the res"   #4f4264 on #fef0fc  8.31
+"Ship a new version from the app's folder"   #4f4264 on #fef0fc  8.31
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud deploy"                            #2a1a40 on #ffddef 12.76
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Follow its\u{a0}logs"                       #4f4264 on #fef0fc  8.31
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud logs --follow"                     #2a1a40 on #ffddef 12.76
+"--org ana --project notes --url https://"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Set a\u{a0}variable"                        #4f4264 on #fef0fc  8.31
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud var set <NAME> <value>"            #2a1a40 on #ffddef 12.76
+"--org ana --project notes --url https://"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Keep a secret, read from a variable in y"   #4f4264 on #fef0fc  8.31
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud secret set <NAME> --from-env <V"   #2a1a40 on #ffddef 12.76
+"--org ana --project notes --url https://"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Add a domain: it prints the DNS records "   #4f4264 on #fef0fc  8.31
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud domain add <hostname>"             #2a1a40 on #ffddef 12.76
+"--org ana --project notes --url https://"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud domain verify <hostname>"          #2a1a40 on #ffddef 12.76
+"--org ana --project notes --url https://"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Change the scale of"                        #4f4264 on #fef0fc  8.31
+"app"                                        #2a1a40 on #ffddef 12.76
+","                                          #4f4264 on #fef0fc  8.31
+"such as to size"                            #4f4264 on #fef0fc  8.31
+"xs"                                         #2a1a40 on #ffddef 12.76
+","                                          #4f4264 on #fef0fc  8.31
+"smaller than its"                           #4f4264 on #fef0fc  8.31
+"s"                                          #2a1a40 on #ffddef 12.76
+"now; sizes run from"                        #4f4264 on #fef0fc  8.31
+"xs"                                         #2a1a40 on #ffddef 12.76
+"to\u{a0}"                                   #4f4264 on #fef0fc  8.31
+"xl"                                         #2a1a40 on #ffddef 12.76
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud env update production --size xs"   #2a1a40 on #ffddef 12.76
+"--org ana --project notes --url https://"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"It restarts at the new scale now, and th"   #6c5984 on #fef0fc  5.61
+"leptoskit.toml"                             #4f4264 on #ffddef  7.34
+"sets the scale again, so set"               #6c5984 on #fef0fc  5.61
+"size = \"xs\""                              #4f4264 on #ffddef  7.34
+"under"                                      #6c5984 on #fef0fc  5.61
+"[cloud.environments.production]"            #4f4264 on #ffddef  7.34
+"there to keep\u{a0}it."                     #6c5984 on #fef0fc  5.61
+"Day-to-day "                                #2a1a40 on #fef0fc 14.45
+"commands"                                   #2a1a40 on #fef0fc 14.45

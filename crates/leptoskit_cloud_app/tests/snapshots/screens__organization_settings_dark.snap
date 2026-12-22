@@ -2,50 +2,51 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
+"Skip to the page"                           #ffffff on #211a41 16.29
 "ana"                                        #ffffff on #211a41 16.29
 "Hobby"                                      #cacad3 on #211a41 10.01
-"A"                                          #181232 on #ffffff 17.93
+"Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
 "ana"                                        #ffffff on #211a41 16.29
-"Filter projects"                            #cacad3 on #211a41 10.01
-"/"                                          #bcb1d3 on #181232  8.85
 "Projects"                                   #cacad3 on #211a41 10.01
 "New project"                                #cacad3 on #211a41 10.01
+"Organisation"                               #cacad3 on #211a41 10.01
 "Billing"                                    #cacad3 on #211a41 10.01
-"Organisation"                               #ffffff on #342556 13.59
-"Organisation"                               #ffffff on #211a41 16.29
-"A"                                          #181232 on #fadb2c 13.00
-"ana"                                        #cacad3 on #211a41 10.01
-"General"                                    #ffffff on #211a41 16.29
+"Settings"                                   #ffffff on #342556 13.59
+"Organisation settings"                      #ffffff on #181232 17.93
+"A"                                          #ffffff on #342556 13.59
+"ana"                                        #cacad3 on #181232 11.01
+"General"                                    #ffffff on #181232 17.93
 "Organisation profile"                       #ffffff on #211a41 16.29
-"Its name, short name and logo, which eve"   #cacad3 on #211a41 10.01
+"Its name, slug and logo, which everyone "   #cacad3 on #211a41 10.01
 "Name"                                       #ffffff on #211a41 16.29
-"Short name"                                 #ffffff on #211a41 16.29
-"Lowercase letters, digits and dashes, us"   #cacad3 on #211a41 10.01
+"Slug"                                       #ffffff on #211a41 16.29
+"Its address in the console and on the co"   #bcb1d3 on #211a41  8.04
 "Logo"                                       #ffffff on #211a41 16.29
-"The https address of a square picture. L"   #cacad3 on #211a41 10.01
+"The https address of a square picture. L"   #bcb1d3 on #211a41  8.04
 "Verified domains"                           #ffffff on #211a41 16.29
 "People with a confirmed address at these"   #cacad3 on #211a41 10.01
 "No domains yet."                            #cacad3 on #211a41 10.01
 "Single sign-on"                             #ffffff on #211a41 16.29
 "People at your verified domains sign in "   #cacad3 on #211a41 10.01
-"It signs in only people at domains verif"   #cacad3 on #211a41 10.01
+"It signs in only people at domains verif"   #bcb1d3 on #211a41  8.04
 "Redirect URI"                               #ffffff on #211a41 16.29
-"https://cloud.example.test/auth/callback"   #ffffff on #211a41 16.29
-"Register this as the sign-in redirect UR"   #cacad3 on #211a41 10.01
+"https://cloud.example.test/auth/callback"   #ffffff on #342556 13.59
+"Register this as the sign-in redirect UR"   #bcb1d3 on #211a41  8.04
 "Sign-in policy"                             #ffffff on #211a41 16.29
 "How members must have signed in to work "   #cacad3 on #211a41 10.01
 "Members' two-step verification"             #ffffff on #211a41 16.29
 "Optional"                                   #ffffff on #211a41 16.29
-"The identity provider's counts when sing"   #cacad3 on #211a41 10.01
-"Sign in again"                              #ffffff on #211a41 16.29
+"A second step at the identity provider c"   #bcb1d3 on #211a41  8.04
+"How often members sign in again"            #ffffff on #211a41 16.29
 "Not asked"                                  #ffffff on #211a41 16.29
-"Counted from when they last signed in."     #cacad3 on #211a41 10.01
+"Counted from when they last signed in."     #bcb1d3 on #211a41  8.04
 "Directory sync"                             #ffffff on #211a41 16.29
 "Your identity provider, such as Okta or "   #cacad3 on #211a41 10.01
-"It adds only people at domains verified "   #cacad3 on #211a41 10.01
+"It adds only people at domains verified "   #bcb1d3 on #211a41  8.04
 "SCIM base URL"                              #ffffff on #211a41 16.29
-"https://cloud.example.test/auth/scim/000"   #ffffff on #211a41 16.29
-"Enter this at your identity provider, wh"   #cacad3 on #211a41 10.01
+"https://cloud.example.test/auth/scim/000"   #ffffff on #342556 13.59
+"Enter this at your identity provider, wh"   #bcb1d3 on #211a41  8.04
 "IT admin setup"                             #ffffff on #211a41 16.29
 "Send your IT admin a link to set up what"   #cacad3 on #211a41 10.01
 "Domains"                                    #ffffff on #342556 13.59
@@ -55,8 +56,8 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "Directory sync"                             #ffffff on #342556 13.59
 "Connect your identity provider's directo"   #cacad3 on #342556  8.35
 "IT admin's email (optional)"                #ffffff on #211a41 16.29
-"We'll email them the link, and only some"   #cacad3 on #211a41 10.01
+"An email takes them the link, and only s"   #bcb1d3 on #211a41  8.04
 "Leave organisation"                         #ffffff on #211a41 16.29
-"You'll lose access to ana until someone "   #cacad3 on #211a41 10.01
+"It's your own organisation, named for yo"   #cacad3 on #211a41 10.01
 "Delete organisation"                        #ffffff on #211a41 16.29
 "A personal organisation goes when the ac"   #cacad3 on #211a41 10.01

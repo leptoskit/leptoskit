@@ -10,11 +10,9 @@ use leptoskit_auth::SetupParts;
 use leptoskit_auth::client::active_organization;
 use leptoskit_auth::client::mfa;
 use leptoskit_auth::client::use_auth;
-use leptoskit_native::Current;
 use leptoskit_native::Element;
 use leptoskit_native::IntoView;
 use leptoskit_native::Role;
-use leptoskit_native::components::Button;
 use leptoskit_native::components::Heading;
 use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
@@ -80,6 +78,7 @@ pub struct OrganizationProfile {
 	pages: Vec<AppPage>,
 	pub(super) left: Option<Then>,
 	kept: Option<String>,
+	stays: Option<String>,
 }
 
 /// A page the app adds after General and Members.
@@ -130,6 +129,16 @@ impl OrganizationProfile {
 		self
 	}
 
+	/// Keeps the person from leaving the organization on this page: they
+	/// read `why` where the button would be, such as "You're its only
+	/// owner: make someone else an owner first." when the server would
+	/// refuse them.
+	#[must_use]
+	pub fn unleavable(mut self, why: impl Into<String>) -> Self {
+		self.stays = Some(why.into());
+		self
+	}
+
 	fn render(&self) -> Element {
 		let appearance = use_appearance();
 		let messages = use_messages();
@@ -174,6 +183,15 @@ impl OrganizationProfile {
 				state.setup(&organization),
 				self.left.as_ref(),
 				self.kept.as_deref(),
+				self.stays
+					.clone()
+					.or_else(|| {
+						state
+							.members
+							.only_owner(&organization)
+							.then(|| messages.leave_organization_only_owner())
+					})
+					.as_deref(),
 			),
 			MEMBERS => state.members.view(&organization),
 			other => vec![(self.pages[other - 2].render)(&organization)],
@@ -186,7 +204,8 @@ impl OrganizationProfile {
 				.child(
 					View()
 						.class(appearance.class(Part::PageBody))
-						.role(Role::Region)
+						.role(Role::TabPanel)
+						.id("organization-section")
 						.aria_label(labels[showing].clone())
 						.child(
 							Heading(2, labels[showing].clone())
@@ -231,6 +250,9 @@ pub(crate) struct ProfileState {
 	setup_link: SetupLinkState,
 	members: MembersState,
 	showing: RwSignal<usize>,
+	/// The chosen section's tab, which takes focus when the arrow keys
+	/// choose another.
+	tab_focus: leptoskit_native::FocusRequest,
 }
 
 impl ProfileState {
@@ -260,7 +282,16 @@ impl ProfileState {
 		let policy = PolicyState::new(proof, working_in, on_general);
 		let directory = DirectoryState::new(proof, working_in, on_general);
 		let setup_link = SetupLinkState::new(proof, working_in, on_general);
-		let members = MembersState::new(active, move || signed_in() && showing.get() == MEMBERS);
+		// An owner's General page needs the members too, to tell whether
+		// they're the only owner, who can't leave.
+		let members = MembersState::new(active, move || {
+			signed_in()
+				&& (showing.get() == MEMBERS
+					|| (showing.get() == GENERAL
+						&& active.data().flatten().is_some_and(|organization| {
+							organization.role == leptoskit_auth::OWNER_ROLE
+						})))
+		});
 		// Another organization: nothing typed for the last one stays.
 		let shown = RwSignal::new(None);
 		Effect::new_isomorphic(move |_| {
@@ -290,6 +321,7 @@ impl ProfileState {
 			setup_link,
 			members,
 			showing,
+			tab_focus: leptoskit_native::FocusRequest::new(),
 		}
 	}
 
@@ -338,27 +370,16 @@ impl ProfileState {
 		let appearance = use_appearance();
 		let messages = use_messages();
 		let title = messages.organization_title();
-		let navigation = View()
-			.class(appearance.class(Part::Navigation))
-			.role(Role::Navigation)
-			.aria_label(title.clone())
-			.children(labels.iter().enumerate().map(|(index, label)| {
-				let pages = self.showing;
-				let current = index == showing;
-
-				Button(label.clone())
-					.aria_current(if current {
-						Current::Page
-					} else {
-						Current::False
-					})
-					.on_press(move || pages.set(index))
-					.class(appearance.class(if current {
-						Part::NavigationItemActive
-					} else {
-						Part::NavigationItem
-					}))
-			}));
+		// Tabs, not a navigation landmark: they choose which section the
+		// page shows, and the page's heading already names it.
+		let navigation = crate::parts::section_tabs(
+			title.clone(),
+			labels,
+			showing,
+			self.showing,
+			self.tab_focus,
+			"organization-section",
+		);
 
 		View()
 			.class(appearance.class(Part::Sidebar))

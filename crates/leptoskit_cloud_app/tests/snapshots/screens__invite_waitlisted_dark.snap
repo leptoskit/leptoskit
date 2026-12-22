@@ -3,10 +3,14 @@ source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Dark))"
 ---
 "LeptosKit Cloud"                            #ffffff on #211a41 16.29
-"You're on the waitlist."                    #ffffff on #211a41 16.29
-"You joined on 1 Dec 2026. We'll write to"   #cacad3 on #211a41 10.01
-"WAITING"                                    #bcb1d3 on #211a41  8.04
+"You're on the waitlist"                     #ffffff on #211a41 16.29
+"You joined on 1\u{a0}December\u{a0}2026. An email " #cacad3 on #211a41 10.01
+"Waiting"                                    #bcb1d3 on #211a41  8.04
 "Have an invite code? It lets you in now."   #cacad3 on #211a41 10.01
-"Invite code"                                #cacad3 on #211a41 10.01
+"Invite code"                                #ffffff on #211a41 16.29
+"Your invite has it,"                        #bcb1d3 on #211a41  8.04
+"starting\u{a0}"                             #bcb1d3 on #211a41  8.04
+"lki_"                                       #ffffff on #342556 13.59
+"."                                          #bcb1d3 on #211a41  8.04
 "Redeem invite"                              #181232 on #fadb2c 13.00
-"Sign out"                                   #a9b4ff on #211a41  8.27
+"Sign out"                                   #ffffff on #211a41 16.29

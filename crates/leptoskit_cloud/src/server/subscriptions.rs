@@ -317,8 +317,8 @@ async fn start_checkout(cx: &rpc::MutationCx, args: StartCheckout) -> rpc::Resul
 		.filter(|_| !plan.is_free())
 		.ok_or_else(|| {
 			rpc::Error::conflict(format!(
-				"plan_not_sold: the `{}` plan can't be subscribed to here",
-				plan.id
+				"plan_not_sold: the {} plan can't be subscribed to here",
+				plan.name
 			))
 		})?
 		.clone();
@@ -337,7 +337,8 @@ async fn start_checkout(cx: &rpc::MutationCx, args: StartCheckout) -> rpc::Resul
 			)));
 		}
 		return Err(rpc::Error::conflict(format!(
-			"already_subscribed: `{}` has a subscription; change or cancel it with `portal`",
+			"already_subscribed: `{}` has a subscription; change or cancel it in the console's \
+			 Billing",
 			access.organization.slug
 		)));
 	}
@@ -2031,8 +2032,8 @@ fn solana_plan_spec<'a>(
 		.filter(|_| !entry.is_free())
 		.ok_or_else(|| {
 			rpc::Error::conflict(format!(
-				"plan_not_sold: the `{}` plan can't be subscribed to with Solana",
-				entry.id
+				"plan_not_sold: the {} plan can't be subscribed to with Solana",
+				entry.name
 			))
 		})?;
 	Ok((entry.id.as_str().to_owned(), spec))

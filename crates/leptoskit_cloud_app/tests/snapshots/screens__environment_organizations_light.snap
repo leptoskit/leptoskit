@@ -2,37 +2,36 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
 "ana"                                        #2a1a40 on #fef0fc 14.45
-"/"                                          #6c5984 on #fef0fc  5.61
+"/"                                          #4f4264 on #fef0fc  8.31
 "notes"                                      #2a1a40 on #fef0fc 14.45
-"production"                                 #ffffff on #c0321b  5.66
+"/"                                          #4f4264 on #fef0fc  8.31
+"production"                                 #2a1a40 on #fef0fc 14.45
 "Hobby"                                      #4f4264 on #fef0fc  8.31
-"A"                                          #ffffff on #2a1a40 15.91
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
 "ana"                                        #2a1a40 on #fef0fc 14.45
-"Filter projects"                            #4f4264 on #fef0fc  8.31
-"/"                                          #6c5984 on #ffffff  6.18
 "Projects"                                   #4f4264 on #fef0fc  8.31
-"PROJECTS"                                   #6c5984 on #fef0fc  5.61
-"N"                                          #2a1a40 on #ffffff 15.91
+"N"                                          #2a1a40 on #ffddef 12.76
 "notes"                                      #2a1a40 on #ffddef 12.76
-"B"                                          #4f4264 on #ffffff  9.15
+"B"                                          #4f4264 on #fef0fc  8.31
 "Blog"                                       #4f4264 on #fef0fc  8.31
 "New project"                                #4f4264 on #fef0fc  8.31
-"Billing"                                    #4f4264 on #fef0fc  8.31
 "Organisation"                               #4f4264 on #fef0fc  8.31
-"notes"                                      #2a1a40 on #ffffff 15.91
-"ana/notes overview"                         #2a1a40 on #ffffff 15.91
-"production"                                 #ffffff on #2a1a40 15.91
-"staging"                                    #4f4264 on #ffffff  9.15
-"pr-81"                                      #4f4264 on #ffffff  9.15
-"pr-80"                                      #4f4264 on #ffffff  9.15
-"Overview"                                   #4f4264 on #ffffff  9.15
-"Users"                                      #4f4264 on #ffffff  9.15
-"Organisations"                              #2a1a40 on #ffddef 12.76
-"Organisations"                              #2a1a40 on #fef0fc 14.45
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Settings"                                   #4f4264 on #fef0fc  8.31
+"production"                                 #2a1a40 on #ffffff 15.91
+"Where people use your app."                 #4f4264 on #ffffff  9.15
+"production"                                 #2a1a40 on #ffddef 12.76
+"staging"                                    #2a1a40 on #ffffff 15.91
+"pr-81"                                      #2a1a40 on #ffffff 15.91
+"pr-80"                                      #2a1a40 on #ffffff 15.91
+"Overview"                                   #6c5984 on #ffffff  6.18
+"App users"                                  #6c5984 on #ffffff  6.18
+"App orgs"                                   #2a1a40 on #ffffff 15.91
+"Organisations"                              #2a1a40 on #ffffff 15.91
 "All organisations"                          #2a1a40 on #fef0fc 14.45
 "The newest organisations first, 50 at a "   #4f4264 on #fef0fc  8.31
 "Bo's Bakery"                                #2a1a40 on #fef0fc 14.45
-"bakery"                                     #4f4264 on #fef0fc  8.31
-"3 members"                                  #4f4264 on #fef0fc  8.31
-"Made 22 November 2026"                      #4f4264 on #fef0fc  8.31
+"bakery 3 members Made 22\u{a0}November\u{a0}2026" #4f4264 on #fef0fc  8.31

@@ -162,6 +162,30 @@ pub trait Messages: Send + Sync + 'static {
 	fn code_sent(&self, email: &str) -> String {
 		format!("We sent a code to {email}. Enter it to add the address.")
 	}
+	/// Said for a press of "Send a new code" before another may go:
+	/// "You can send a new one in 0:24."
+	fn resend_wait(&self, seconds: u32) -> String {
+		format!(
+			"You can send a new one in {}:{:02}.",
+			seconds / 60,
+			seconds % 60
+		)
+	}
+	/// [`resend_wait`](Self::resend_wait) as a press says it aloud: the
+	/// time in words ("24 seconds"), since a reader says "0:24" as a ratio
+	/// or a clock time.
+	fn resend_wait_said(&self, seconds: u32) -> String {
+		format!("You can send a new one in {}.", seconds_in_words(seconds))
+	}
+	/// Said once the wait between codes is over, to whoever pressed
+	/// during it.
+	fn resend_ready(&self) -> String {
+		"You can send a new one now.".to_owned()
+	}
+	/// Said once another code goes to an address being added.
+	fn new_code_sent(&self, email: &str) -> String {
+		format!("We sent a new code to {email}. Enter the newest one.")
+	}
 	fn code_label(&self) -> String {
 		"Code".to_owned()
 	}
@@ -170,6 +194,12 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn email_added(&self, email: &str) -> String {
 		format!("{email} is added.")
+	}
+	fn email_made_primary(&self, email: &str) -> String {
+		format!("{email} is your primary address now.")
+	}
+	fn email_removed(&self, email: &str) -> String {
+		format!("{email} is removed.")
 	}
 	fn email_on_another_account(&self) -> String {
 		"That address is on another account of yours, which you can merge into this one.".to_owned()
@@ -198,15 +228,19 @@ pub trait Messages: Send + Sync + 'static {
 		format!("Connect {provider}")
 	}
 	/// Who the person is there, and when it was connected, such as
-	/// "ada@example.com · connected 4 December 2026".
+	/// "ada@example.com, connected 4 December 2026": each part kept whole
+	/// ([`whole`]), so a line breaks only between them.
 	fn identity_detail(&self, who: Option<&str>, connected: &str) -> String {
 		match who {
-			Some(who) => format!("{who} · connected {connected}"),
+			Some(who) => format!("{who}, {}", whole(&format!("connected {connected}"))),
 			None => format!("Connected {connected}"),
 		}
 	}
 	fn disconnect(&self) -> String {
 		"Disconnect".to_owned()
+	}
+	fn app_disconnected(&self, name: &str) -> String {
+		format!("{name} can't use your account any more.")
 	}
 	fn disconnect_label(&self, provider: &str) -> String {
 		format!("Disconnect {provider}")
@@ -217,6 +251,9 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn provider_linked(&self) -> String {
 		"It's connected.".to_owned()
+	}
+	fn provider_disconnected(&self, name: &str) -> String {
+		format!("{name} is disconnected: it no longer signs you in.")
 	}
 	fn provider_already_linked(&self) -> String {
 		"That account was already connected.".to_owned()
@@ -258,6 +295,10 @@ pub trait Messages: Send + Sync + 'static {
 			count => format!("{count} passkeys"),
 		}
 	}
+	/// What names the choice between the ways to merge.
+	fn merge_choice(&self) -> String {
+		"How to merge".to_owned()
+	}
 	fn merge_bring_data(&self) -> String {
 		"Bring its data here".to_owned()
 	}
@@ -296,6 +337,9 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn merge_needs_factor(&self) -> String {
 		"Enter a code from the other account's authenticator app, or use its passkey.".to_owned()
+	}
+	fn merge_declined(&self) -> String {
+		"The accounts stay apart.".to_owned()
 	}
 	fn merged(&self) -> String {
 		"The accounts are merged.".to_owned()
@@ -347,6 +391,9 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn unlink(&self) -> String {
 		"Unlink".to_owned()
+	}
+	fn wallet_unlinked(&self, name: &str) -> String {
+		format!("{name} is unlinked.")
 	}
 	fn unlink_label(&self, wallet: &str) -> String {
 		format!("Unlink {wallet}")
@@ -447,11 +494,12 @@ pub trait Messages: Send + Sync + 'static {
 		"Waiting for your passkey…".to_owned()
 	}
 	/// When a passkey was added, and last used, such as "Created 4
-	/// December 2026 · last used 5 December 2026".
+	/// December 2026, last used 5 December 2026", each part kept whole.
 	fn passkey_times(&self, created: &str, last_used: Option<&str>) -> String {
+		let created = whole(&format!("Created {created}"));
 		match last_used {
-			Some(last_used) => format!("Created {created} · last used {last_used}"),
-			None => format!("Created {created} · not used yet"),
+			Some(last_used) => format!("{created}, {}", whole(&format!("last used {last_used}"))),
+			None => format!("{created}, {}", whole("not used yet")),
 		}
 	}
 	/// Whether a passkey is synced, such as through a password manager.
@@ -477,6 +525,12 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn rename_passkey_label(&self, name: &str) -> String {
 		format!("Rename {name}")
+	}
+	fn passkey_renamed(&self, name: &str) -> String {
+		format!("It's called {name} now.")
+	}
+	fn passkey_removed(&self, name: &str) -> String {
+		format!("{name} is removed.")
 	}
 	fn remove_passkey_label(&self, name: &str) -> String {
 		format!("Remove {name}")
@@ -512,11 +566,29 @@ pub trait Messages: Send + Sync + 'static {
 	fn app_code_label(&self) -> String {
 		"Code from the app".to_owned()
 	}
+	/// Said under the app's code field when the code it was given doesn't
+	/// match: the app shows a new one every 30 seconds.
+	fn app_code_wrong(&self) -> String {
+		"That code didn't match. Enter the one the app shows now; if it keeps failing, check \
+		 that your device's clock is right."
+			.to_owned()
+	}
 	fn turn_on(&self) -> String {
 		"Turn on".to_owned()
 	}
 	fn turn_off(&self) -> String {
 		"Turn off".to_owned()
+	}
+	fn turn_off_authenticator_question(&self) -> String {
+		"Turn it off? Signing in won't ask for a code from the app any more.".to_owned()
+	}
+	/// That the authenticator app went on (`true`) or off.
+	fn authenticator_turned(&self, on: bool) -> String {
+		if on {
+			"The authenticator app is on.".to_owned()
+		} else {
+			"The authenticator app is off.".to_owned()
+		}
 	}
 	fn turn_off_authenticator_label(&self) -> String {
 		"Turn off the authenticator app".to_owned()
@@ -563,7 +635,7 @@ pub trait Messages: Send + Sync + 'static {
 		"Make new codes".to_owned()
 	}
 	fn make_new_codes_hint(&self) -> String {
-		"The old ones stop working.".to_owned()
+		"Making new ones stops the old ones working.".to_owned()
 	}
 	fn save_codes(&self) -> String {
 		"Save these backup codes somewhere safe, such as a password manager. Each one works once \
@@ -603,13 +675,23 @@ pub trait Messages: Send + Sync + 'static {
 	}
 
 	fn device_times(&self, signed_in: &str, last_used: &str) -> String {
-		format!("Signed in {signed_in} · last used {last_used}")
+		format!(
+			"{}, {}",
+			whole(&format!("Signed in {signed_in}")),
+			whole(&format!("last used {last_used}"))
+		)
 	}
 	fn sign_out_device(&self) -> String {
 		"Sign out".to_owned()
 	}
 	fn sign_out_device_label(&self, device: &str) -> String {
 		format!("Sign out {device}")
+	}
+	fn device_signed_out(&self, name: &str) -> String {
+		format!("{name} is signed out.")
+	}
+	fn other_devices_signed_out(&self) -> String {
+		"Every other device is signed out.".to_owned()
 	}
 	fn sign_out_others(&self) -> String {
 		"Sign out of every other device".to_owned()
@@ -638,12 +720,35 @@ pub trait Messages: Send + Sync + 'static {
 	/// Beside something the app's support staff did, rather than the
 	/// account's owner.
 	fn by_operator(&self) -> String {
-		"By support".to_owned()
+		"by support".to_owned()
 	}
 	/// Who did it, to an operator: one of them, or someone acting for the
 	/// platform hosting the app, such as "LeptosKit Cloud: Ana Lima".
 	fn by_named(&self, name: &str) -> String {
-		format!("By {name}")
+		format!("by {name}")
+	}
+	/// An activity entry's line under what happened: when, who did it if
+	/// it wasn't the person, in which browser, and from where, such as
+	/// "4 December 2026, 09:12 UTC, in Firefox 133 on macOS, from Lagos, NG
+	/// (203.0.113.9)". Each part is kept whole, so a line breaks only
+	/// between them.
+	fn activity_detail(
+		&self,
+		when: &str,
+		by: Option<&str>,
+		browser: Option<&str>,
+		from: Option<&str>,
+	) -> String {
+		[
+			Some(whole(when)),
+			by.map(whole),
+			browser.map(|browser| whole(&format!("in {browser}"))),
+			from.map(|from| whole(&format!("from {from}"))),
+		]
+		.into_iter()
+		.flatten()
+		.collect::<Vec<_>>()
+		.join(", ")
 	}
 
 	// Delete account.
@@ -686,6 +791,13 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn step_up_code_label(&self) -> String {
 		"Code from your authenticator app, or a backup code".to_owned()
+	}
+	/// Said under confirm-it's-you's code field when the code doesn't
+	/// match: a backup code works once.
+	fn step_up_code_wrong(&self) -> String {
+		"That code didn't match. Enter the one your authenticator app shows now, or a backup \
+		 code you haven't used."
+			.to_owned()
 	}
 	fn sign_in_again(&self) -> String {
 		"For your security, sign in again before you change this.".to_owned()
@@ -965,6 +1077,23 @@ pub trait Messages: Send + Sync + 'static {
 	fn organization_slug_label(&self) -> String {
 		"Short name".to_owned()
 	}
+	/// What's wrong with `slug`, typed as an organization's new short name,
+	/// said under its field before it's sent; `None` when it's one. An app
+	/// whose own rule is narrower than auth's says its rule here.
+	fn organization_slug_problem(&self, slug: &str) -> Option<String> {
+		let shaped = (2..=48).contains(&slug.len())
+			&& slug
+				.chars()
+				.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+			&& !slug.starts_with('-')
+			&& !slug.ends_with('-')
+			&& !slug.contains("--");
+		(!shaped).then(|| {
+			"Use 2 to 48 lowercase letters, digits and single dashes, starting and ending with a \
+			 letter or digit, such as acme-labs."
+				.to_owned()
+		})
+	}
 	fn organization_slug_hint(&self) -> String {
 		"Lowercase letters, digits and dashes, used in links. Leave it empty to make one from \
 		 the name."
@@ -1090,6 +1219,11 @@ pub trait Messages: Send + Sync + 'static {
 	fn leave_organization_description(&self, organization: &str) -> String {
 		format!("You'll lose access to {organization} until someone invites you again.")
 	}
+	/// In place of Leave, for its only owner, whom the server won't let go.
+	fn leave_organization_only_owner(&self) -> String {
+		"You're its only owner: make someone else an owner in Members first, or delete it."
+			.to_owned()
+	}
 	fn leave_organization(&self) -> String {
 		"Leave organization".to_owned()
 	}
@@ -1152,6 +1286,23 @@ pub trait Messages: Send + Sync + 'static {
 	fn invitation_sent(&self, email: &str) -> String {
 		format!("Invitation sent to {email}.")
 	}
+	/// Said once a member's role changes; `role` is worded by
+	/// [`Messages::organization_role`].
+	fn member_role_changed(&self, who: &str, role: &str) -> String {
+		format!("{who}'s role is {role} now.")
+	}
+	fn member_removed(&self, who: &str) -> String {
+		format!("{who} is no longer a member.")
+	}
+	fn request_accepted(&self, who: &str) -> String {
+		format!("{who} is a member now.")
+	}
+	fn request_declined(&self, who: &str) -> String {
+		format!("You declined {who}'s request to join.")
+	}
+	fn invitation_revoked(&self, email: &str) -> String {
+		format!("The invitation to {email} is revoked: its link no longer works.")
+	}
 	fn pending_invitations_title(&self) -> String {
 		"Pending invitations".to_owned()
 	}
@@ -1163,7 +1314,11 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	/// An invitation's role and when its link stops working.
 	fn invitation_detail(&self, role: &str, expires: &str) -> String {
-		format!("{} · Expires {expires}", self.organization_role(role))
+		format!(
+			"{}, {}",
+			whole(&self.organization_role(role)),
+			whole(&format!("expires {expires}"))
+		)
 	}
 	fn revoke(&self) -> String {
 		"Revoke".to_owned()
@@ -1300,6 +1455,14 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn domain_verified(&self, domain: &str) -> String {
 		format!("{domain} is verified.")
+	}
+	fn domain_removed(&self, domain: &str) -> String {
+		format!("{domain} is removed: people there join only by invitation now.")
+	}
+	/// Said once a domain's enrollment changes; `how` is worded by
+	/// [`Messages::enrollment`].
+	fn enrollment_changed(&self, domain: &str, how: &str) -> String {
+		format!("People at {domain}: {}.", how.to_lowercase())
 	}
 
 	// An organization's single sign-on.
@@ -1596,7 +1759,7 @@ pub trait Messages: Send + Sync + 'static {
 		}
 	}
 	fn policy_second_step_hint(&self) -> String {
-		"The identity provider's counts when single sign-on trusts it.".to_owned()
+		"A second step at the identity provider counts when single sign-on trusts it.".to_owned()
 	}
 	fn policy_hours_label(&self) -> String {
 		"Sign in again".to_owned()
@@ -1660,7 +1823,11 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	/// The token's last characters, and the date it was made.
 	fn directory_token(&self, hint: &str, made: &str) -> String {
-		format!("Ends in {hint} · made {made}")
+		format!(
+			"{}, {}",
+			whole(&format!("Ends in {hint}")),
+			whole(&format!("made {made}"))
+		)
 	}
 	/// When the identity provider last called, or that it hasn't yet.
 	fn directory_last_synced(&self, at: Option<&str>) -> String {
@@ -1802,7 +1969,10 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	/// What a link sets up, and until when.
 	fn setup_link_covers(&self, parts: &str, until: &str) -> String {
-		format!("Sets up {parts} · works until {until}")
+		format!(
+			"Sets up {parts}; {}",
+			whole(&format!("works until {until}"))
+		)
 	}
 	fn setup_link_end(&self) -> String {
 		"End".to_owned()
@@ -2069,6 +2239,9 @@ pub trait Messages: Send + Sync + 'static {
 	}
 	fn delete_app(&self) -> String {
 		"Delete".to_owned()
+	}
+	fn developer_app_deleted(&self, name: &str) -> String {
+		format!("{name} is deleted.")
 	}
 	fn delete_app_label(&self, app: &str) -> String {
 		format!("Delete {app}")
@@ -2350,8 +2523,16 @@ pub trait Messages: Send + Sync + 'static {
 	/// When something was added, and last used.
 	fn added_and_used(&self, added: &str, used: Option<&str>) -> String {
 		match used {
-			Some(used) => format!("Added {added} · last used {used}"),
-			None => format!("Added {added} · never used"),
+			Some(used) => format!(
+				"{}, {}",
+				whole(&format!("Added {added}")),
+				whole(&format!("last used {used}"))
+			),
+			None => format!(
+				"{}, {}",
+				whole(&format!("Added {added}")),
+				whole("never used")
+			),
 		}
 	}
 	fn operator_devices_description(&self) -> String {
@@ -2546,6 +2727,13 @@ pub fn sentence(message: &str) -> String {
 }
 
 /// "a member", or "an admin".
+/// `text` held together: its spaces are no-break spaces, so a line that
+/// joins it to others with commas breaks only between them, never inside
+/// a date or a name.
+pub(crate) fn whole(text: &str) -> String {
+	text.replace(' ', "\u{a0}")
+}
+
 fn article_with(role: &str) -> String {
 	let lower = role.to_lowercase();
 	let vowel = lower.starts_with(['a', 'e', 'i', 'o', 'u']);
@@ -2713,5 +2901,24 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 				format!("Changed how members of {name} sign in")
 			})
 		}
+	}
+}
+
+/// `seconds` in words, as a reader says a wait: "24 seconds", "1 minute",
+/// "1 minute 5 seconds".
+#[must_use]
+pub fn seconds_in_words(seconds: u32) -> String {
+	let (minutes, seconds) = (seconds / 60, seconds % 60);
+	let unit = |count: u32, one: &str| {
+		if count == 1 {
+			format!("1 {one}")
+		} else {
+			format!("{count} {one}s")
+		}
+	};
+	match (minutes, seconds) {
+		(0, seconds) => unit(seconds, "second"),
+		(minutes, 0) => unit(minutes, "minute"),
+		(minutes, seconds) => format!("{} {}", unit(minutes, "minute"), unit(seconds, "second")),
 	}
 }

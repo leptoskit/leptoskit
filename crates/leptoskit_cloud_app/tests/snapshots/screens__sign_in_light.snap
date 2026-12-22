@@ -3,16 +3,13 @@ source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
 "LeptosKit Cloud"                            #2a1a40 on #ffffff 15.91
-"Sign here."                                 #2a1a40 on #ffffff 15.91
+"Sign in"                                    #2a1a40 on #ffffff 15.91
 "One account for your apps' servers, data"   #4f4264 on #ffffff  9.15
-"✓"                                          #007048 on #ffffff  6.16
-"A server and database for one app, free"    #2a1a40 on #ffffff 15.91
-"✓"                                          #007048 on #ffffff  6.16
-"Every release can be rolled back"           #2a1a40 on #ffffff 15.91
-"✓"                                          #007048 on #ffffff  6.16
-"A spend cap from the first minute"          #2a1a40 on #ffffff 15.91
+"Ship an app from its folder"                #2a1a40 on #ffffff 15.91
+"Go back to an earlier deployment that ra"   #2a1a40 on #ffffff 15.91
+"Start free, with no card asked for"         #2a1a40 on #ffffff 15.91
 "Continue with GitHub"                       #2a1a40 on #fadb2c 11.54
-"Email"                                      #4f4264 on #ffffff  9.15
+"Email"                                      #2a1a40 on #ffffff 15.91
 "Email me a code"                            #2a1a40 on #fef0fc 14.45
-"Google"                                     #27348b on #ffffff 10.77
+"Use Google"                                 #2a1a40 on #ffffff 15.91
 "By continuing you accept the Terms and t"   #4f4264 on #ffffff  9.15

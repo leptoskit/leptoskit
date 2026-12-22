@@ -287,6 +287,20 @@ async fn a_grant_wakes_and_sleeps_an_oversized_environment() {
 }
 
 #[tokio::test]
+async fn a_deploy_that_fits_starts_an_oversized_environment() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	grants::a_deploy_that_fits_starts_an_oversized_environment(&app).await;
+}
+
+#[tokio::test]
+async fn each_process_is_brought_within_the_plan_in_turn() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	grants::each_process_is_brought_within_the_plan_in_turn(&app).await;
+}
+
+#[tokio::test]
 async fn concurrent_grant_and_invite_mutations_retry_unique_races() {
 	let till = support::subscriptions::Till::default();
 	let app = support::app_with(sqlite().await, grants::trialling_by_invite(&till)).await;
@@ -536,6 +550,22 @@ async fn concurrent_acceptances_of_an_invitation_answer_alike() {
 	waitlist::concurrent_acceptances_of_an_invitation_answer_alike(&app).await;
 }
 
+/// The words of an email's HTML without its tags: a long name has places to
+/// break inside it, each a tag of its own.
+fn words_of(html: &str) -> String {
+	let mut words = String::with_capacity(html.len());
+	let mut in_tag = false;
+	for character in html.chars() {
+		match character {
+			'<' => in_tag = true,
+			'>' => in_tag = false,
+			other if !in_tag => words.push(other),
+			_ => {}
+		}
+	}
+	words
+}
+
 #[tokio::test]
 async fn environment_variable_changes_email_all_active_admins_with_warning() {
 	use leptoskit_auth::Keys;
@@ -631,13 +661,13 @@ async fn environment_variable_changes_email_all_active_admins_with_warning() {
 			mail.subject,
 			"LeptosKit Cloud: 3 environment variables changed"
 		);
-		assert!(mail.text.contains("[ADDED] LEPTOSKIT_CLOUD_INVITE_ONLY"));
-		assert!(mail.text.contains("[CHANGED] LEPTOSKIT_CLOUD_MAIL_FROM"));
+		assert!(mail.text.contains("Added: LEPTOSKIT_CLOUD_INVITE_ONLY"));
+		assert!(mail.text.contains("Changed: LEPTOSKIT_CLOUD_MAIL_FROM"));
 		assert!(
 			mail.text
-				.contains("[REMOVED] LEPTOSKIT_CLOUD_STRIPE_TEST_MODE")
+				.contains("Removed: LEPTOSKIT_CLOUD_STRIPE_TEST_MODE")
 		);
-		assert!(mail.text.contains("WARNING"));
+		assert!(mail.text.contains("Didn't recognise this?"));
 		assert!(!mail.text.contains("SUPER-SECRET-SMTP-PASS"));
 		assert!(!mail.text.contains("new@example.test"));
 		assert!(!mail.text.contains("old@example.test"));
@@ -645,13 +675,16 @@ async fn environment_variable_changes_email_all_active_admins_with_warning() {
 
 		let html = mail.html.as_deref().expect("branded HTML version");
 		assert!(html.starts_with("<!DOCTYPE html"));
-		assert!(html.contains("CONFIG ALERT"));
-		assert!(html.contains("LEPTOSKIT_CLOUD_INVITE_ONLY"));
-		assert!(html.contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
-		assert!(html.contains("LEPTOSKIT_CLOUD_STRIPE_TEST_MODE"));
+		assert!(html.contains("Configuration alert"));
+		let shown = words_of(html);
+		assert!(shown.contains("LEPTOSKIT_CLOUD_INVITE_ONLY"), "{shown}");
+		assert!(shown.contains("LEPTOSKIT_CLOUD_MAIL_FROM"), "{shown}");
 		assert!(
-			html.contains("WASN&#x27;T EXPECTING THIS CHANGE?")
-				|| html.contains("WASN'T EXPECTING THIS CHANGE?")
+			shown.contains("LEPTOSKIT_CLOUD_STRIPE_TEST_MODE"),
+			"{shown}"
+		);
+		assert!(
+			html.contains("Didn&#x27;t recognise this?") || html.contains("Didn't recognise this?")
 		);
 		assert!(!html.contains("SUPER-SECRET-SMTP-PASS"));
 		assert!(!html.contains("new@example.test"));
@@ -750,7 +783,7 @@ async fn vault_key_rotation_and_retirement_env_change_alerts() {
 			.html
 			.as_deref()
 			.unwrap()
-			.contains("VAULT KEY RETIRED")
+			.contains("Vault key retired")
 	);
 }
 

@@ -2,30 +2,33 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
 "Acme"                                       #2a1a40 on #fef0fc 14.45
-"Hobby"                                      #4f4264 on #fef0fc  8.31
-"A"                                          #ffffff on #2a1a40 15.91
+"Hobby"                                      #2a1a40 on #ffddef 12.76
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
 "Acme"                                       #2a1a40 on #fef0fc 14.45
-"Switch"                                     #4f4264 on #fef0fc  8.31
-"Filter projects"                            #4f4264 on #fef0fc  8.31
-"/"                                          #6c5984 on #ffffff  6.18
+"Your organisations"                         #4f4264 on #fef0fc  8.31
 "Projects"                                   #4f4264 on #fef0fc  8.31
-"PROJECTS"                                   #6c5984 on #fef0fc  5.61
-"N"                                          #4f4264 on #ffffff  9.15
+"N"                                          #4f4264 on #fef0fc  8.31
 "notes"                                      #4f4264 on #fef0fc  8.31
 "New project"                                #4f4264 on #fef0fc  8.31
-"Billing"                                    #2a1a40 on #ffddef 12.76
 "Organisation"                               #4f4264 on #fef0fc  8.31
+"Billing"                                    #2a1a40 on #ffddef 12.76
+"Settings"                                   #4f4264 on #fef0fc  8.31
 "Billing"                                    #2a1a40 on #ffffff 15.91
-"Plan"                                       #2a1a40 on #fef0fc 14.45
-"Hobby · free"                               #2a1a40 on #fef0fc 14.45
-"✓"                                          #2a1a40 on #fef0fc 14.45
-"Phantom"                                    #2a1a40 on #fef0fc 14.45
+"Plan and usage for Acme."                   #4f4264 on #ffffff  9.15
+"Plan"                                       #4f4264 on #fef0fc  8.31
+"Hobby, free"                                #2a1a40 on #fef0fc 14.45
+"The organisation can have up to 3 projec"   #4f4264 on #fef0fc  8.31
+"Phantom"                                    #2a1a40 on #ffddef 12.76
 "Solflare"                                   #4f4264 on #fef0fc  8.31
 "Pay with Phantom (Solana)"                  #2a1a40 on #fadb2c 11.54
 "Or pay on chain with Solana Subscription"   #4f4264 on #fef0fc  8.31
-"lk cloud billing solana prepare --plan p"   #2a1a40 on #fef0fc 14.45
-"Spend cap"                                  #2a1a40 on #fef0fc 14.45
-"This cloud has no prices for the plan, s"   #4f4264 on #fef0fc  8.31
-"November 2026 so far"                       #2a1a40 on #fef0fc 14.45
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud billing solana prepare --plan p"   #2a1a40 on #ffddef 12.76
+"--org acme --url https://cloud.example.t"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Usage"                                      #4f4264 on #fef0fc  8.31
+"November\u{a0}2026 so far"                  #2a1a40 on #fef0fc 14.45
 "Usage isn't priced here: no prices"         #4f4264 on #fef0fc  8.31

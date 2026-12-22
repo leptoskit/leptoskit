@@ -92,10 +92,54 @@ pub fn start(console: &Console) {
 				leptoskit::appearance::set(chosen);
 			}
 		});
+
+		// A phone's browser bar takes the top bar's surface in the appearance
+		// on screen, the switch's choice included, not only the device's.
+		Effect::new(move |_| {
+			let dark = shows_dark(
+				leptoskit::appearance::get(),
+				mounted.get() && preferred.get(),
+			);
+			let surface = style::surface(if dark {
+				style::Appearance::Dark
+			} else {
+				style::Appearance::Light
+			});
+			if let Some(document) = web_sys::window().and_then(|window| window.document()) {
+				for scheme in ["light", "dark"] {
+					let selector = format!("meta[name=theme-color][media*={scheme}]");
+					if let Ok(Some(meta)) = document.query_selector(&selector) {
+						let _ = meta.set_attribute("content", surface);
+					}
+				}
+			}
+		});
+
+		touch_feedback();
 	}
 
 	#[cfg(not(all(target_arch = "wasm32", feature = "hydrate")))]
 	let _ = console;
+}
+
+/// Safari on iOS draws `:active` (a press's feedback) only on a page that
+/// listens for touches: a passive listener that does nothing turns it on.
+#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
+fn touch_feedback() {
+	use wasm_bindgen::JsCast as _;
+
+	let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+		return;
+	};
+	let nothing = wasm_bindgen::closure::Closure::<dyn Fn()>::new(|| {});
+	let options = web_sys::AddEventListenerOptions::new();
+	options.set_passive(true);
+	let _ = document.add_event_listener_with_callback_and_add_event_listener_options(
+		"touchstart",
+		nothing.as_ref().unchecked_ref(),
+		&options,
+	);
+	nothing.forget();
 }
 
 #[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
@@ -137,7 +181,8 @@ pub fn theme_toggle(console: &Console) -> Element {
 	let button = Pressable(label(showing_dark))
 		.role(Role::Button)
 		.class(style::TARGET)
-		.class("rounded-lg text-[var(--cloud-ink-2)] cursor-pointer hover:bg-[var(--cloud-sunken)]")
+		.class(style::ICON_BUTTON)
+		.class(style::ICON_INK)
 		.on_press(move || {
 			let chosen = next(showing_dark);
 			leptoskit::appearance::set(chosen);
@@ -146,7 +191,32 @@ pub fn theme_toggle(console: &Console) -> Element {
 		.child(View().class("flex dark:hidden").child(icon(ICON_SUN)))
 		.child(View().class("hidden dark:flex").child(icon(ICON_MOON)));
 
-	focus_ring(console.focus, "theme-toggle", button)
+	// Centred in the top bar, like the chips and the avatar beside it.
+	View()
+		.class("self-center")
+		.child(focus_ring(console.focus, "theme-toggle", button))
+}
+
+/// The switch with its words, for a page's own list: what it does, beside
+/// the sun or moon.
+pub fn theme_switch(console: &Console) -> Element {
+	let device_dark = use_context::<DeviceDark>().is_some_and(|DeviceDark(dark)| dark.get());
+	let showing_dark = shows_dark(leptoskit::appearance::get(), device_dark);
+
+	let button = Pressable(label(showing_dark))
+		.role(Role::Button)
+		.class(style::BUTTON_SECONDARY)
+		.class("self-start")
+		.on_press(move || {
+			let chosen = next(showing_dark);
+			leptoskit::appearance::set(chosen);
+			remember(chosen);
+		})
+		.child(View().class("flex dark:hidden").child(icon(ICON_SUN)))
+		.child(View().class("hidden dark:flex").child(icon(ICON_MOON)))
+		.child(Text(label(showing_dark)));
+
+	focus_ring(console.focus, "theme-switch", button)
 }
 
 #[cfg(test)]

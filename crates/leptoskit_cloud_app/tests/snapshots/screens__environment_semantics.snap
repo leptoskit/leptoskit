@@ -2,64 +2,133 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
+button "Skip to the page"
 banner
   button "LeptosKit Cloud: your projects"
-  button "ana: projects"
-  button "notes: overview"
-  button "production: overview"
-  status "Plan: Hobby. Spend isn't available yet." live=polite atomic
+  navigation "Where you are"
+    button "ana: projects"
+    button "notes: overview"
+    button "production: overview" [current=page]
+  status "" live=polite atomic
+  button "Hobby plan" description="Billing shows this month's spend."
+  button "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
   button "Your account"
-navigation "Console"
-  text "ana"
-  textbox "Filter projects"
+navigation "Console: ana"
   button "Projects"
   list "Projects"
     listitem
       button "notes" [current=location]
     listitem
       button "Blog"
+  status "" live=polite atomic
   button "New project"
-  button "Billing"
-  button "Organisation settings"
+  group "Organisation"
+    button "Billing"
+    button "Settings for ana"
 main
-  heading(1) "notes"
-  button "ana/notes overview"
+  heading(1) "production"
+  text "Where people use your app."
   list "Environments"
     listitem
-      button "Environment production" [current=page]
+      button "production" [current=page]
     listitem
-      button "Environment staging"
+      button "staging"
     listitem
-      button "Environment pr-81"
+      button "pr-81"
     listitem
-      button "Environment pr-80"
+      button "pr-80"
   navigation "In production"
     button "Overview" [current=page]
-    button "Users"
-    button "Organisations"
+    button "App users"
+    button "App orgs"
   heading(2) "Now running"
-  button "Show workings for Now running: projects::environment_status"
-  button "notes-ana.apps.example.test ↗"
+  button "Workings: production" description="How this card is made, and the command that shows it"
+  button "notes-ana.apps.example.test"
   list "Processes"
     listitem
-      text "✓ app: 2 of 2 ready · restarted once"
+      text "app"
+      text " ready: 2 of 2 instances (restarted\u{a0}once)."
     listitem
-      text "• search: asleep; the next request wakes it"
-  text "Reported 20 Nov 2026, 14:02 UTC."
+      text "search"
+      text " asleep: the next request wakes\u{a0}it."
+  text "Reported 20\u{a0}November\u{a0}2026, 14:02\u{a0}UTC."
   heading(2) "Scale"
-  button "Show workings for Scale: projects::project"
-  text "What people use."
-  text "app: s, 256 MiB · 1–3 copies · always on"
-  text "search: m, 512 MiB · up to 2 copies · sleeps when idle"
+  button "Workings: Scale" description="How this card is made, and the command that shows it"
+  text "app"
+  list
+    listitem
+      text "Size"
+      text "s, 256 MiB"
+    listitem
+      text "Instances"
+      text "1–3"
+    listitem
+      text "When idle"
+      text "Stays on"
+  text "search"
+  list
+    listitem
+      text "Size"
+      text "m, 512 MiB"
+    listitem
+      text "Instances"
+      text "up to\u{a0}2"
+    listitem
+      text "When idle"
+      text "Sleeps"
+  text "Asleep, it uses no compute, and the first visit after waits a moment while it wakes."
   button "App users"
-  button "Show workings for App users: auth operator summary"
+  button "Workings: App users" description="How this card is made, and the command that shows it"
   text "1,204"
   text "users"
-  text "In the last 30 days, 38 signed up and 410 were active."
+  text "In the last 30 days, 38 signed up and 410 were\u{a0}active."
   text "People sign in with emailed codes, passkeys and Google."
   text "People whose role is admin need a second step; for everyone else it's up to them."
-  text "The app's [auth] settings in leptoskit.toml decide how people sign in."
+  text "How people sign in is set by [auth] in\u{a0}leptoskit.toml."
+  region "From your terminal"
+    heading(2) "From your terminal"
+    text "Deploy runs in the app's folder; the rest work from any folder. Variables, secrets and domains take effect at the next\u{a0}deployment."
+    list "Start here"
+      listitem
+        text "Ship a new version from the app's folder, once it's\u{a0}linked"
+        text "lk cloud deploy"
+        button "Copy lk cloud deploy"
+        status "" live=polite atomic
+    button "The other 6 commands"
+    list "Commands"
+      listitem
+        text "Follow its\u{a0}logs"
+        text "lk cloud logs --follow --org ana --project notes --url https://cloud.example.test"
+        button "Copy lk cloud logs"
+        status "" live=polite atomic
+      listitem
+        text "Set a\u{a0}variable"
+        text "lk cloud var set <NAME> <value> --org ana --project notes --url https://cloud.example.test"
+        button "Copy lk cloud var set"
+        status "" live=polite atomic
+      listitem
+        text "Keep a secret, read from a variable in your\u{a0}shell"
+        text "lk cloud secret set <NAME> --from-env <VARIABLE> --org ana --project notes --url https://cloud.example.test"
+        button "Copy lk cloud secret set"
+        status "" live=polite atomic
+      listitem
+        text "Add a domain: it prints the DNS records to set; once they're up, verify\u{a0}it"
+        text "lk cloud domain add <hostname> --org ana --project notes --url https://cloud.example.test"
+        button "Copy lk cloud domain add"
+        status "" live=polite atomic
+        text "lk cloud domain verify <hostname> --org ana --project notes --url https://cloud.example.test"
+        button "Copy lk cloud domain verify"
+        status "" live=polite atomic
+      listitem
+        text "Change the scale of app, such as to size xs, smaller than its s now; sizes run from xs to\u{a0}xl"
+        text "lk cloud env update production --size xs --org ana --project notes --url https://cloud.example.test"
+        button "Copy lk cloud env update production"
+        status "" live=polite atomic
+        text "It restarts at the new scale now, and the next deployment keeps it; after that leptoskit.toml sets the scale again, so set size = \"xs\" under [cloud.environments.production] there to keep\u{a0}it."
+    button "Day-to-day commands" description="On leptoskit.dev"
 navigation "Sections"
-  button "Apps" [current=page]
-  button "You"
+  button "Projects" [current=location]
+  button "Billing"
+  button "Settings for ana"
+  button "Account"

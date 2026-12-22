@@ -2,8 +2,29 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: screen.semantics()
 ---
+button "Skip to the page"
+banner
+  button "LeptosKit Cloud: your projects"
+  navigation "Where you are"
+    button "ana: projects"
+  status "" live=polite atomic
+  button "Hobby plan" description="Billing shows this month's spend."
+  button "Docs" description="On leptoskit.dev"
+  button "Switch to dark appearance"
+  button "Your account"
+navigation "Console: ana"
+  button "Projects"
+  button "New project"
+  group "Organisation"
+    button "Billing"
+    button "Settings for ana"
 main
-  text "LeptosKit Cloud"
-  heading(1) "Not here."
-  text "There's no page at this address, or you can't see it."
-  button "Your organisations →"
+  heading(1) "Page not found"
+  text "There's no page at this address, or you can't see it as ana@example.com. Another account may see it."
+  button "Projects in ana"
+  button "Your organisations"
+navigation "Sections"
+  button "Projects"
+  button "Billing"
+  button "Settings for ana"
+  button "Account"
