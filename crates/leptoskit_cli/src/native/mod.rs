@@ -404,6 +404,20 @@ pub fn run(command: NativeCommand) -> Result<()> {
 	run_native(target, release, build, &options)
 }
 
+/// Prepare the unsigned host with the same counter as its store build.
+pub(crate) fn prepare_release(target: Target, build_number: Option<u64>) -> Result<()> {
+	run_native(
+		target,
+		true,
+		false,
+		&signing::ReleaseOptions {
+			build_number,
+			unsigned: true,
+			..Default::default()
+		},
+	)
+}
+
 fn run_native(
 	target: Target,
 	release: bool,

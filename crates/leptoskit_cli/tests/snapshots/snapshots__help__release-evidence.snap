@@ -1,0 +1,15 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Prepares an unsigned iOS or Android release and prints its evidence pin
+
+Usage: leptoskit release evidence [OPTIONS] --input <INPUT> --data <DATA> --out <OUT>
+
+Options:
+      --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --input <INPUT>      Trusted plan request naming the checked-out candidate
+      --data <DATA>        Explicit, nonempty JSON data contract
+      --out <OUT>          New directory name beside the request, outside the checkout
+  -h, --help               Print help
+  -V, --version            Print version

@@ -18908,6 +18908,182 @@
     },
     {
       "path": [
+        "release"
+      ],
+      "hidden": false,
+      "max_bump": "major",
+      "summary": "Plans native store and over-the-air releases offline",
+      "parser": {
+        "flags_are_posix_noncompliant": false,
+        "options_must_precede_arguments": false,
+        "option_arg_separators": [
+          " ",
+          "="
+        ]
+      },
+      "commands": [
+        {
+          "path": [
+            "release",
+            "prepare-evidence"
+          ],
+          "hidden": true,
+          "max_bump": "major",
+          "summary": "Internal child process for target selection and build log isolation",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--build-number"
+              ],
+              "canonical_name": "--build-number",
+              "hidden": false,
+              "global": false,
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "target",
+              "hidden": false,
+              "value": {
+                "kind": "enum",
+                "required": true,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "macos",
+                  "ios-simulator",
+                  "ios",
+                  "android",
+                  "android-x86_64",
+                  "harmonyos",
+                  "harmonyos-x86_64",
+                  "wearos",
+                  "watchos",
+                  "quest",
+                  "windows",
+                  "linux",
+                  "tui"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "release",
+            "evidence"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Prepares an unsigned iOS or Android release and prints its evidence pin",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--input"
+              ],
+              "canonical_name": "--input",
+              "hidden": false,
+              "global": false,
+              "summary": "Trusted plan request naming the checked-out candidate",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--data"
+              ],
+              "canonical_name": "--data",
+              "hidden": false,
+              "global": false,
+              "summary": "Explicit, nonempty JSON data contract",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--out"
+              ],
+              "canonical_name": "--out",
+              "hidden": false,
+              "global": false,
+              "summary": "New directory name beside the request, outside the checkout",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "release",
+            "plan"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Prints a JSON routing decision from immutable Git history and build evidence",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--input"
+              ],
+              "canonical_name": "--input",
+              "hidden": false,
+              "global": false,
+              "summary": "Trusted release request in JSON, run from the app's Git root",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "path": [
         "codepush"
       ],
       "hidden": false,

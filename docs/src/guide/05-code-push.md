@@ -10,6 +10,82 @@ The generated iOS and Android hosts support over-the-air code push updates; gene
 
 To see a release's whole life in one process — signing, serving, staging on a device, a delta, refusing a release that crashes, and mirroring a channel to a bucket — run the `release_lifecycle` example in [`leptoskit_codepush`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_codepush/examples/release_lifecycle.rs): `cargo run -p leptoskit_codepush --example release_lifecycle`.
 
+## Choose a release route
+
+Before publishing an update, check whether the native app people have installed can run it and whether its distribution allows code push. For example, to plan the first iOS App Store build, save this as `release.json` with your target, package ID, full Git commit ID, version and build number.
+
+```json
+{
+	"app_id": "com.example.notes",
+	"target": "ios",
+	"platform": "ios",
+	"distribution": "app-store",
+	"intent": "bootstrap",
+	"candidate": {
+		"commit": "0123456789abcdef0123456789abcdef01234567",
+		"version": "1.0.0",
+		"build": 1
+	},
+	"shipped": null
+}
+```
+
+Run `lk release plan --input release.json` from the app's repository root. It works offline and prints the request with a stable `release_id`, a `route` and a list of `reasons`. This example returns `store`. Save the decision by ID so a retry of the same build can resume. The planner never signs, uploads or publishes anything.
+
+- **`store`** requires a reviewed native release. The first build, disabled code push, unknown changes and missing compatibility evidence take this route. So do the App Store (`app-store`), Mac App Store (`mac-app-store`) and Google Play (`google-play`), even for a Wasm-only change.
+- **`ota`** requires a verified guest change on an existing native line. Only use `internal` on iOS or Android, or `direct` on Android, for a distribution you have explicitly cleared for downloaded code. Internal store testing still uses the store's distribution name.
+- **`reject`** stops the release with a nonzero exit status. Fix the version, build number or intent. Invalid inputs, unverifiable Git history and tampered files also exit nonzero and produce no usable plan.
+
+### Compare with an installed build
+
+For later releases set `shipped` to the same kind of record as `candidate`, naming the native build that actually shipped to that audience. Keep one record per app, platform, distribution and native line. While 2.0.0 awaits review, compare a 1.0.1 fix with the shipped 1.0.0 build. Never select a baseline by the newest tag. Keep both commits and their connecting history locally.
+
+If you have already delivered a guest update, add the trusted `previous` revision alongside `shipped` and `candidate`. For example, after shipping native 1.0.0 and delivering guest 1.1.0, use these fields for a patch.
+
+```json
+{
+	"intent": "patch",
+	"shipped": { "commit": "<native commit>", "version": "1.0.0", "build": 1 },
+	"previous": {
+		"commit": "<previous guest commit>",
+		"version": "1.1.0",
+		"build": 2
+	},
+	"candidate": {
+		"commit": "<new guest commit>",
+		"version": "1.1.1",
+		"build": 3
+	}
+}
+```
+
+Use full commit IDs in ancestry order. The planner checks each commit's `leptoskit.toml` for the target platform, native package ID and app version, and `build.json` for the positive integer `build`. Both the stable version and build counter must increase. The previous guest must belong to the shipped major. Set `intent` relative to `previous` when present, otherwise to `shipped`. Use `patch` for the same minor line, `minor` for a later minor on that major, or `major` or `breaking` for a new major.
+
+The native comparison always starts at `shipped`. Native modules, dependencies, permissions, entitlements, host, ABI and data contract changes require a new major. To enable code push on an existing disabled host, ship an enabled native build first.
+
+The planner compares both committed trees, including deleted files, both paths of a move and lockfiles. It recognizes version-only changes to the root Cargo package, workspace and local lockfile entries. Only Rust sources under the selected frontend's `<package>/src/` or `crates/<package>/src/` qualify as guest changes. Keep native code separate. The planner cannot infer breaking behavior from source code alone.
+
+For MonoChange releases, keep the first-parent history and the original `.monochange/releases/<id>/release.json` files. The planner supports schema 0.12 with a single primary package or a group containing one package. It checks each new record at the commit that introduced it, including its target, filename, version and build counter. It recognizes the listed changeset deletions, `CHANGELOG.md`, `WHATS_NEW.md` and versioned JSON release notes. Editing an earlier record, adding unrelated files or supplying inconsistent metadata blocks code push.
+
+### Supply build evidence
+
+Keep the evidence for each native build so you can check future guests against the host you shipped. On an iOS or Android build machine, start in a clean Git root at the candidate's full commit ID. Put the trusted request outside the checkout. Supply a nonempty JSON object describing your persistent data, such as `{"database_schema":3,"preferences":1}`. Keep secrets out of it. The planner compares the exact bytes.
+
+```bash
+lk release evidence --input "$RELEASE_DIR/release.json" \
+  --data "$RELEASE_DIR/data.json" --out candidate
+```
+
+The command runs native release preparation for the named target with the explicit `candidate.build` counter. It executes project build code and needs the platform toolchain. Use an isolated trusted build job with a pinned CLI, dependencies and stable checkout paths. Start without a generated `.leptoskit/ios` or `.leptoskit/android` directory for that platform. Set `app.name` explicitly. On Android the app's `build.gradle.kts` must declare a single literal `applicationId = "com.example.notes"` matching your package ID. The command refuses stale inputs and existing output directories. It does not sign or publish the app.
+
+Save stdout, shaped like `{"path":"candidate/receipt.json","sha256":"…"}`, as `candidate.evidence` in the trusted request. Keep the whole new directory beside the request. It contains the receipt, data contract, guest requirements, host runtime, exact `app.wasm` and `codepush.json`, and hashes of generated inputs including permissions, entitlements and plugin sources. Generated paths can affect the hashes.
+
+For automatic updates, enable [native tracks](#keep-updates-on-the-native-build-they-target) on the shipped and candidate builds. Supply the pinned `shipped.evidence` and any `previous.evidence` before capturing the candidate. The receipt binds the request, including those pins. Changing the request requires fresh evidence. Legacy receipts cannot authorize automatic updates.
+
+An `ota` plan includes the shipped app and signed channel in `ota.app` and `ota.channel`. Use the verified files named by `ota.codepush` from the shipped build and `ota.wasm` and `ota.runtime` from the candidate. Each includes a relative path and SHA-256 digest. Check the bytes again before packaging. The candidate's own channel belongs to its future native build.
+
+Pin the digest independently of the app code. Only promote the receipt to `shipped.evidence` once you have verified those prepared inputs went into the distributed build. A receipt covers preparation and cannot attest to later packaging or signing changes. Without that assurance, omit evidence and use the store route.
+
 ## The release flow
 
 ```bash
