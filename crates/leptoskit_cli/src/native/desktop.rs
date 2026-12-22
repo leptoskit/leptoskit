@@ -1,6 +1,7 @@
 //! Local macOS development bundles; `leptoskit publish macos` signs them
 //! for distribution.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
@@ -58,16 +59,8 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, registry: &Registry) -> R
 	)?;
 	let app_source = super::host_dir(root, Target::Macos).join("App.swift");
 	let app = std::fs::read_to_string(&app_source)?;
-	// App-owned custom hosts keep their lifecycle. The stock host gains a
-	// status item with a lazy window; it starts no guest interpreter at launch.
-	let app = if config.native.mode == leptoskit_config::application::NativeMode::MenuBar
-		&& app == include_str!("templates/MacApp.swift")
-	{
-		include_str!("templates/MacMenuBarApp.swift")
-	} else {
-		&app
-	};
-	write(&directory.join("Sources/App.swift"), app)?;
+	let app = resident_host(&config.native, &app).map_or(app, Cow::into_owned);
+	write(&directory.join("Sources/App.swift"), &app)?;
 	write_macos_entitlements(root, config)?;
 	let mut sources = vec!["App.swift".to_owned(), "GeneratedPlugins.swift".to_owned()];
 
@@ -103,6 +96,32 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, registry: &Registry) -> R
 	)?;
 
 	Ok(())
+}
+
+/// The host a menu-bar app gets in place of the stock one: its interface in a
+/// panel under the status item with `[native.panel]`, or else in a window that
+/// opens from the item's menu. Neither starts the guest at launch. An app's
+/// own host keeps its lifecycle, so there is nothing to replace.
+fn resident_host(native: &leptoskit_config::NativeConfig, host: &str) -> Option<Cow<'static, str>> {
+	if native.mode != leptoskit_config::application::NativeMode::MenuBar
+		|| host != include_str!("templates/MacApp.swift")
+	{
+		return None;
+	}
+	let Some(panel) = &native.panel else {
+		return Some(include_str!("templates/MacMenuBarApp.swift").into());
+	};
+	Some(
+		include_str!("templates/MacPanelApp.swift")
+			.replace("__PANEL_WIDTH__", &panel.width.to_string())
+			.replace("__PANEL_HEIGHT__", &panel.height.to_string())
+			// Validated to be letters, digits and dots.
+			.replace(
+				"__PANEL_SYMBOL__",
+				panel.symbol.as_deref().unwrap_or_default(),
+			)
+			.into(),
+	)
 }
 
 pub fn build(

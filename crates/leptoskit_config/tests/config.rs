@@ -1550,6 +1550,51 @@ fn auth_settings_are_checked() {
 }
 
 #[test]
+fn a_menu_bar_panel_is_checked() {
+	let config = |native: &str| {
+		LeptoskitConfig::from_toml(
+			&format!("[app]\nname = \"counter\"\n\n[native]\n{native}"),
+			std::path::Path::new("counter"),
+		)
+	};
+	let loaded = config("mode = \"menu-bar\"\n[native.panel]\nsymbol = \"circle.fill\"").unwrap();
+	let panel = loaded.native.panel.expect("the table turns the panel on");
+	assert_eq!((panel.width, panel.height), (360, 480));
+	assert_eq!(panel.symbol.as_deref(), Some("circle.fill"));
+	assert!(
+		config("mode = \"menu-bar\"")
+			.unwrap()
+			.native
+			.panel
+			.is_none()
+	);
+
+	for (native, reason) in [
+		("[native.panel]", "menu-bar"),
+		(
+			"mode = \"menu-bar\"\n[native.panel]\nwidth = 40",
+			"120 to 2000",
+		),
+		(
+			"mode = \"menu-bar\"\n[native.panel]\nheight = 4000",
+			"120 to 2000",
+		),
+		(
+			"mode = \"menu-bar\"\n[native.panel]\nsymbol = \"\\\"; exit(0)\"",
+			"SF Symbol",
+		),
+		(
+			"mode = \"menu-bar\"\n[native.panel]\nsymbol = \"\"",
+			"SF Symbol",
+		),
+	] {
+		let error = config(native).unwrap_err();
+		assert!(matches!(error, ConfigError::InvalidPanel(_)), "{error}");
+		assert!(error.to_string().contains(reason), "{native}: {error}");
+	}
+}
+
+#[test]
 fn native_app_associations_are_checked() {
 	let config = |native: &str| {
 		LeptoskitConfig::from_toml(

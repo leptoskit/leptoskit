@@ -97,6 +97,15 @@ impl NativeTray {
 		clippy::unnecessary_wraps,
 		reason = "Matches the fallible Linux service backend."
 	)]
+	pub(super) fn set_menu_on_left_click(&self, enabled: bool) -> Result<(), Error> {
+		self.0.set_show_menu_on_left_click(enabled);
+		Ok(())
+	}
+
+	#[allow(
+		clippy::unnecessary_wraps,
+		reason = "Matches the fallible Linux service backend."
+	)]
 	pub(super) fn bounds(&self) -> Result<Option<Rect>, Error> {
 		Ok(self.0.rect().and_then(|rect| {
 			(rect.position.x.is_finite() && rect.position.y.is_finite()).then_some(Rect {

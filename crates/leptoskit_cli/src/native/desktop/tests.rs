@@ -329,6 +329,35 @@ fn menu_bar_mode_replaces_only_the_stock_host() {
 	);
 }
 
+/// `[native.panel]` turns the menu-bar host into one that drops a panel down,
+/// with the configured size and symbol written into it.
+#[test]
+fn a_menu_bar_panel_is_written_into_the_stock_host() {
+	let temporary = tempfile::tempdir().unwrap();
+	let root = std::fs::canonicalize(temporary.path()).unwrap();
+	let registry = clipboard_registry(&root);
+	write(
+		&root.join("hosts/macos/App.swift"),
+		include_str!("../templates/MacApp.swift"),
+	)
+	.unwrap();
+	let mut config = LeptoskitConfig::default();
+	config.native.mode = leptoskit_config::application::NativeMode::MenuBar;
+	config.native.panel = Some(leptoskit_config::PanelConfig {
+		width: 400,
+		height: 520,
+		symbol: Some("waveform.circle".into()),
+	});
+	generate(&root, &config, &registry).unwrap();
+	let sources = root.join(".leptoskit/macos/Sources");
+	let app = std::fs::read_to_string(sources.join("App.swift")).unwrap();
+
+	assert!(app.contains("NSSize(width: 400, height: 520)"), "{app}");
+	assert!(app.contains(r#"symbol = "waveform.circle""#), "{app}");
+	assert!(!app.contains("__PANEL"), "{app}");
+	assert!(sources.join("MacStatusPanel.swift").is_file());
+}
+
 /// `[native.macos] aps-environment` is the push opt-in: it alone writes
 /// `.leptoskit/macos/App.entitlements` with Apple's macOS key and exact
 /// string, and dropping it removes the file again while every other
