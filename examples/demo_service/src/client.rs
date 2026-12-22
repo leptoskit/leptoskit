@@ -52,9 +52,10 @@ const MAX_FILES: usize = 64;
 /// The demo's own stylesheet: only what the class compiler cannot say.
 const STYLE: &str = include_str!("../assets/demo.css");
 
-/// The faces the admin uses, served from this site so no page reaches
-/// another origin for them.
-const FONT_FACES: &str = r#"@font-face{font-family:"Skribble Noto";src:url(/demo/assets/skribble-noto.woff2) format("woff2");font-display:swap}@font-face{font-family:"Skribble Mono";src:url(/demo/assets/skribble-mono-playful.woff2) format("woff2");font-display:swap}@font-face{font-family:"Skribble Arrows";src:url(/demo/assets/skribble-mono-playful.woff2) format("woff2");font-display:swap;unicode-range:U+2190-2199,U+25B2,U+25BC}"#;
+/// The faces the admin's tokens ask for, served from this site so no page
+/// reaches another origin for them. The text face draws no arrows, so they
+/// come from the mono's.
+const FONT_FACES: &str = r#"@font-face{font-family:"Skribble Noto";src:url(/demo/assets/sketch.woff2) format("woff2");font-display:swap}@font-face{font-family:"Skribble Mono";src:url(/demo/assets/mono.woff2) format("woff2");font-display:swap}@font-face{font-family:"Skribble Arrows";src:url(/demo/assets/mono.woff2) format("woff2");font-display:swap;unicode-range:U+2190-2199,U+25B2,U+25BC}"#;
 
 /// One file of the client, with the copies a release build compressed
 /// ahead of time.
@@ -276,12 +277,60 @@ fn content_type(name: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+	use std::collections::BTreeSet;
+
 	use super::*;
 
 	fn build(dir: &Path, files: &[(&str, &[u8])]) {
 		std::fs::create_dir_all(dir.join(PKG_DIR)).expect("a directory");
 		for (name, bytes) in files {
 			std::fs::write(dir.join(PKG_DIR).join(name), bytes).expect("a file");
+		}
+	}
+
+	/// The pages borrow the admin's tokens by name, and a browser says
+	/// nothing about a name that no longer exists: it draws without it.
+	#[test]
+	fn every_admin_token_the_pages_use_exists() {
+		let theme = leptoskit_admin::theme_css();
+		let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+		let sources = std::fs::read_dir(root.join("pages/src"))
+			.expect("the pages' sources")
+			.map(|entry| entry.expect("a source file").path())
+			.chain([
+				root.join("assets/demo.css"),
+				root.join("src/pages/opening.rs"),
+			]);
+		let mut missing = Vec::new();
+
+		for path in sources {
+			let source = std::fs::read_to_string(&path).expect("a readable source file");
+
+			for used in source.split("var(--admin-").skip(1) {
+				let name = used.split([')', ',']).next().unwrap_or_default();
+
+				if !theme.contains(&format!("--admin-{name}:")) {
+					missing.push(format!("{}: --admin-{name}", path.display()));
+				}
+			}
+		}
+
+		assert!(missing.is_empty(), "unknown tokens: {missing:#?}");
+	}
+
+	#[test]
+	fn every_face_the_tokens_ask_for_is_declared() {
+		let theme = leptoskit_admin::theme_css();
+		let asked: BTreeSet<&str> = theme
+			.split('"')
+			.filter(|name| name.starts_with("Skribble "))
+			.collect();
+		assert!(!asked.is_empty(), "the tokens name their faces: {theme}");
+		for face in asked {
+			assert!(
+				FONT_FACES.contains(&format!("font-family:\"{face}\"")),
+				"{face} is asked for and not declared"
+			);
 		}
 	}
 

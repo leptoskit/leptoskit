@@ -940,6 +940,7 @@ fn tick(flow: SignInFlow, left: u32) {
 /// newest call speaks: two presses close together say one thing.
 fn say_wait(flow: SignInFlow, words: impl FnOnce(u32) -> String + 'static) {
 	thread_local! {
+		#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
 		static NEWEST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 	}
 	let call = NEWEST.with(|newest| {

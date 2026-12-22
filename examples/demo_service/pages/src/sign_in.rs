@@ -690,7 +690,7 @@ fn choice(persona: Persona, checked: bool) -> Element {
 	let (blurb, avatar) = match persona {
 		Persona::Ada => (
 			"Has the admin role. The admin lets her in.",
-			"bg-[var(--admin-ember)] text-[#fffdf8]",
+			"bg-[var(--admin-ember-fill)] text-[var(--admin-on-ember)]",
 		),
 		Persona::Grace => (
 			"No admin role. The admin turns her away.",
@@ -811,7 +811,7 @@ fn identity_pane(page: &Page, me: &Person) -> Element {
 	let state = page.state;
 	let ada = me.is_ada();
 	let avatar = if ada {
-		"bg-[var(--admin-ember)] text-[#fffdf8]"
+		"bg-[var(--admin-ember-fill)] text-[var(--admin-on-ember)]"
 	} else {
 		"bg-[var(--admin-sunken)] border border-[var(--admin-line-strong)] text-[var(--admin-ink)]"
 	};
@@ -1232,9 +1232,11 @@ fn rail(lit: Lit) -> Element {
 			let done = lit.done.is_some_and(|done| index <= done);
 			let now = lit.now == Some(index);
 			let dot = match (done, now) {
-				(true, _) => "border-[#5ef2c2] bg-[#5ef2c2]",
-				(false, true) => "border-[#5ef2c2] bg-[#16111f]",
-				(false, false) => "border-[#4a3f58] bg-[#16111f]",
+				(true, _) => "border-[var(--admin-mint)] bg-[var(--admin-mint)]",
+				(false, true) => "border-[var(--admin-mint)] bg-[var(--admin-underside-well)]",
+				(false, false) => {
+					"border-[var(--admin-on-underside-line)] bg-[var(--admin-underside-well)]"
+				}
 			};
 			View().class("flex-1 min-w-0 items-center").child(
 				View()
@@ -1250,9 +1252,11 @@ fn rail(lit: Lit) -> Element {
 		.class("relative flex-row")
 		.aria_hidden(true)
 		.test_id("station-rail")
-		.child(View().class("absolute left-[10%] right-[10%] top-[7px] h-[2px] bg-[#30283c]"))
+		.child(View().class(
+			"absolute left-[10%] right-[10%] top-[7px] h-[2px] bg-[var(--admin-underside-line)]",
+		))
 		.child(View().class(format!(
-			"absolute left-[10%] top-[7px] h-[2px] bg-[#5ef2c2] transition-all duration-500 \
+			"absolute left-[10%] top-[7px] h-[2px] bg-[var(--admin-mint)] transition-all duration-500 \
 			 {fill}"
 		)))
 		.children(Fragment::new().with(dots))
@@ -1271,18 +1275,18 @@ fn stations(state: &State) -> Vec<Element> {
 		.test_id("stations")
 		.children(STATIONS.iter().enumerate().map(|(index, (name, ..))| {
 			let colour = if index == selected {
-				"text-[#5ef2c2]"
+				"text-[var(--admin-mint)]"
 			} else if progress.done.is_some_and(|done| index <= done) {
-				"text-[#f4efe8]"
+				"text-[var(--admin-on-underside)]"
 			} else {
-				"text-[#9d93a8]"
+				"text-[var(--admin-on-underside-3)]"
 			};
 			tabs.tab(index, capitalize(name))
 				.test_id(format!("station:{name}"))
 				.aria_label(format!("{}, step {} of 5", capitalize(name), index + 1))
 				.class(format!(
 					"min-h-[44px] flex-1 min-w-0 items-center justify-center rounded-md text-xs \
-					 font-semibold cursor-pointer hover:bg-[#251e30] {colour}"
+					 font-semibold cursor-pointer hover:bg-[var(--admin-underside-well)] {colour}"
 				))
 		}));
 	let panels = STATIONS.iter().enumerate().map(|(index, (_, sig, text))| {
@@ -1299,7 +1303,7 @@ fn stations(state: &State) -> Vec<Element> {
 		};
 		tabs.panel(index)
 			.aria_live(Live::Polite)
-			.class("flex-col gap-1 rounded-[10px] border border-[#30283c] bg-[#0b0811] px-3 py-2.5")
+			.class("flex-col gap-1 rounded-[10px] border border-[var(--admin-underside-line)] bg-[var(--admin-underside-well)] px-3 py-2.5")
 			.test_id(if shown {
 				"station-panel".to_owned()
 			} else {
@@ -1307,12 +1311,12 @@ fn stations(state: &State) -> Vec<Element> {
 			})
 			.child(
 				Text((*sig).to_owned())
-					.class("font-[var(--admin-font-mono)] text-xs text-[#5ef2c2]")
+					.class("font-[var(--admin-font-mono)] text-xs text-[var(--admin-mint)]")
 					.test_id(sig_id),
 			)
 			.child(
 				Text((*text).to_owned())
-					.class("text-[13px] leading-normal text-[#c9c0d0]")
+					.class("text-[13px] leading-normal text-[var(--admin-on-underside-2)]")
 					.test_id(text_id),
 			)
 	});
@@ -1327,22 +1331,25 @@ fn stations(state: &State) -> Vec<Element> {
 fn listening(text: &str) -> Element {
 	View()
 		.class(
-			"flex-row items-center gap-2.5 rounded-[10px] border border-[#4a3f58] \
+			"flex-row items-center gap-2.5 rounded-[10px] border border-[var(--admin-on-underside-line)] \
 			       px-3.5 py-4",
 		)
 		.test_id("listening")
 		.child(
 			View()
-				.class("h-[9px] w-[9px] shrink-0 rounded-full bg-[#5ef2c2]")
+				.class("h-[9px] w-[9px] shrink-0 rounded-full bg-[var(--admin-mint)]")
 				.test_id("pulse")
 				.aria_hidden(true),
 		)
-		.child(Text(text.to_owned()).class("flex-1 text-[13.5px] leading-normal text-[#c9c0d0]"))
+		.child(
+			Text(text.to_owned())
+				.class("flex-1 text-[13.5px] leading-normal text-[var(--admin-on-underside-2)]"),
+		)
 }
 
 /// The paper button the inbox's own actions use.
-const BUTTON_PAPER: &str = "min-h-[44px] rounded-lg border border-[#f4efe8] bg-[#f4efe8] px-4 \
-                            py-2 text-sm font-semibold text-[#16111f] cursor-pointer hover:bg-[#5ef2c2]";
+const BUTTON_PAPER: &str = "min-h-[44px] rounded-lg border border-[var(--admin-on-underside)] bg-[var(--admin-on-underside)] px-4 \
+                            py-2 text-sm font-semibold text-[var(--admin-underside)] cursor-pointer hover:bg-[var(--admin-mint)]";
 
 /// One line of a message's header.
 fn meta(term: &str, value: &str, mono: bool) -> Element {
@@ -1354,8 +1361,13 @@ fn meta(term: &str, value: &str, mono: bool) -> Element {
 
 	View()
 		.class("flex-row gap-2.5")
-		.child(Text(term.to_owned()).class("w-9 shrink-0 text-[12.5px] text-[#9d93a8]"))
-		.child(Text(value.to_owned()).class(format!("min-w-0 flex-1 text-[#c9c0d0] {face}")))
+		.child(
+			Text(term.to_owned())
+				.class("w-9 shrink-0 text-[12.5px] text-[var(--admin-on-underside-3)]"),
+		)
+		.child(Text(value.to_owned()).class(format!(
+			"min-w-0 flex-1 text-[var(--admin-on-underside-2)] {face}"
+		)))
 }
 
 /// One message. The newest shows its text and offers its code; an older one
@@ -1372,17 +1384,17 @@ fn letter(page: &Page, letter: &Letter, current: bool) -> Element {
 				.on_press(move || page.fill(&filled))
 		} else {
 			Text("Replaced: a newer code stops this one working.")
-				.class("text-[12.5px] text-[#9d93a8]")
+				.class("text-[12.5px] text-[var(--admin-on-underside-3)]")
 		};
 		let face = if current {
-			"text-[26px] text-[#f4efe8]"
+			"text-[26px] text-[var(--admin-on-underside)]"
 		} else {
-			"text-lg text-[#f4efe8]"
+			"text-lg text-[var(--admin-on-underside)]"
 		};
 
 		View()
 			.class(
-				"flex-row flex-wrap items-center justify-between gap-3 border-t border-[#30283c] pt-2.5",
+				"flex-row flex-wrap items-center justify-between gap-3 border-t border-[var(--admin-underside-line)] pt-2.5",
 			)
 			.child(
 				Text(code.to_owned())
@@ -1400,8 +1412,8 @@ fn letter(page: &Page, letter: &Letter, current: bool) -> Element {
 
 	View()
 		.class(format!(
-			"flex-col gap-2.5 rounded-xl border border-[#30283c] bg-[#0b0811] p-3.5 \
-			 text-[#c9c0d0] {}",
+			"flex-col gap-2.5 rounded-xl border border-[var(--admin-underside-line)] bg-[var(--admin-underside-well)] p-3.5 \
+			 text-[var(--admin-on-underside-2)] {}",
 			if current { "" } else { "opacity-60" }
 		))
 		.role(Role::Article)
@@ -1423,7 +1435,7 @@ fn letter(page: &Page, letter: &Letter, current: bool) -> Element {
 				)),
 		)
 		.child(
-			Text(letter.subject.clone()).class("text-sm font-semibold leading-snug text-[#f4efe8]"),
+			Text(letter.subject.clone()).class("text-sm font-semibold leading-snug text-[var(--admin-on-underside)]"),
 		)
 		.children(current.then(|| {
 			Text(letter.text.clone())
@@ -1457,8 +1469,8 @@ fn mailbox(page: &Page) -> Vec<Element> {
 		rows.push(
 			View()
 				.class(
-					"flex-col gap-2.5 rounded-xl border border-[#30283c] p-3.5 \
-					       text-[#c9c0d0]",
+					"flex-col gap-2.5 rounded-xl border border-[var(--admin-underside-line)] p-3.5 \
+					       text-[var(--admin-on-underside-2)]",
 				)
 				.role(Role::Article)
 				.aria_label("A code this server no longer has")
@@ -1467,7 +1479,7 @@ fn mailbox(page: &Page) -> Vec<Element> {
 					Text(format!(
 						"A code was sent at {at} UTC, but this server no longer has it."
 					))
-					.class("text-sm font-semibold leading-snug text-[#f4efe8]"),
+					.class("text-sm font-semibold leading-snug text-[var(--admin-on-underside)]"),
 				)
 				.child(
 					Text(
@@ -1526,7 +1538,7 @@ fn inbox(page: &Page) -> Element {
 	View()
 		.class(
 			"min-w-0 flex-col gap-4 rounded-2xl border border-[var(--admin-underside-line)] \
-			       bg-[var(--admin-underside)] p-4 text-[#f4efe8] md:p-5",
+			       bg-[var(--admin-underside)] p-4 text-[var(--admin-on-underside)] md:p-5",
 		)
 		.role(Role::Complementary)
 		.aria_labelled_by(["inbox-title"])
@@ -1539,13 +1551,13 @@ fn inbox(page: &Page) -> Element {
 				.child(
 					Heading(2, "Demo inbox")
 						.id("inbox-title")
-						.class("text-base font-semibold text-[#f4efe8]"),
+						.class("text-base font-semibold text-[var(--admin-on-underside)]"),
 				)
 				.child(
 					View()
-						.class("rounded-full border border-[#4a3f58] px-2.5 py-px")
+						.class("rounded-full border border-[var(--admin-on-underside-line)] px-2.5 py-px")
 						.child(
-							Text("only this browser").class("text-xs font-medium text-[#c9c0d0]"),
+							Text("only this browser").class("text-xs font-medium text-[var(--admin-on-underside-2)]"),
 						),
 				),
 		)
@@ -1554,7 +1566,7 @@ fn inbox(page: &Page) -> Element {
 				"Sign-in really sends an email. The demo's Mailer keeps it here instead, so nothing \
 								 leaves the server.",
 			)
-			.class("text-[13.5px] leading-normal text-[#c9c0d0]"),
+			.class("text-[13.5px] leading-normal text-[var(--admin-on-underside-2)]"),
 		)
 		.children(stations(&state))
 		.child(
@@ -1569,22 +1581,22 @@ fn inbox(page: &Page) -> Element {
 		.child(
 			View()
 				.class(
-					"flex-col items-start gap-3 border-t border-[#30283c] pt-3 sm:flex-row sm:items-center",
+					"flex-col items-start gap-3 border-t border-[var(--admin-underside-line)] pt-3 sm:flex-row sm:items-center",
 				)
 				.child(
 					Text(format!(
 						"Keeps your last 3 messages for 10 minutes, in this server's memory. Tied \
 						 to this browser by a cookie only {host} can read."
 					))
-					.class("min-w-0 sm:flex-1 text-[13px] leading-normal text-[#c9c0d0]"),
+					.class("min-w-0 sm:flex-1 text-[13px] leading-normal text-[var(--admin-on-underside-2)]"),
 				)
 				.child(
 					Button("Check for mail")
 						.test_id("inbox-refresh")
 						.class(
-							"min-h-[44px] flex-row items-center rounded-lg border border-[#4a3f58] px-3 \
-							       py-2 text-[13px] font-semibold text-[#f4efe8] cursor-pointer \
-							       hover:bg-[#251e30]",
+							"min-h-[44px] flex-row items-center rounded-lg border border-[var(--admin-on-underside-line)] px-3 \
+							       py-2 text-[13px] font-semibold text-[var(--admin-on-underside)] cursor-pointer \
+							       hover:bg-[var(--admin-underside-well)]",
 						)
 						.focus_on(state.to_refresh)
 						.on_press(refresh),

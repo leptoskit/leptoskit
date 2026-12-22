@@ -18,9 +18,29 @@ body {
 
 body {
 	font-family: var(--admin-font-text);
+	/* The face ships one weight, so no browser may fake a bold. */
+	font-synthesis: none;
 	-webkit-font-smoothing: antialiased;
 	/* No page may scroll sideways, at 400px or anywhere. */
 	overflow-x: clip;
+}
+
+/* Bold words in a sentence are thickened by a hair of stroke instead. */
+span[style*="font-weight"] {
+	-webkit-text-stroke: 0.035em;
+	paint-order: stroke fill;
+}
+
+/* Someone who asks for more contrast gets their device's own faces. */
+@media (prefers-contrast: more), (forced-colors: active) {
+	:root {
+		--admin-font-text: var(--admin-sans);
+		--admin-font-mono: var(--admin-mono);
+	}
+
+	span[style*="font-weight"] {
+		-webkit-text-stroke: 0;
+	}
 }
 
 :focus-visible {
@@ -30,7 +50,7 @@ body {
 
 [data-testid="band"] :focus-visible,
 [data-testid="inbox"] :focus-visible {
-	outline-color: #5ef2c2;
+	outline-color: var(--admin-mint);
 }
 
 [tabindex="-1"]:focus {
@@ -151,11 +171,11 @@ input::placeholder {
 [data-testid="route-toggle"][aria-expanded="true"] {
 	background: var(--admin-mint) !important;
 	border-color: var(--admin-mint) !important;
-	color: #0f0b16 !important;
+	color: var(--admin-on-mint) !important;
 }
 
 [data-testid="route-toggle"][aria-expanded="true"] > div {
-	background: #0f0b16 !important;
+	background: var(--admin-on-mint) !important;
 	transform: none !important;
 }
 
@@ -215,7 +235,7 @@ input::placeholder {
 
 [data-testid="mail-code-old"] {
 	text-decoration: line-through;
-	text-decoration-color: #9d93a8;
+	text-decoration-color: var(--admin-on-underside-3);
 }
 
 [data-testid="code"] {
@@ -255,7 +275,7 @@ button[disabled][data-testid="resend"] {
 /* ---------- The inbox: the page's underside ---------- */
 
 [data-testid^="station:"][aria-selected="true"] {
-	color: #5ef2c2 !important;
+	color: var(--admin-mint) !important;
 	text-decoration: underline;
 	text-decoration-thickness: 2px;
 	text-underline-offset: 5px;
@@ -339,7 +359,6 @@ textarea[data-testid="note-text"]:disabled {
 
 [data-testid="menu-panel"] {
 	width: min(300px, calc(100vw - 32px)) !important;
-	box-shadow: 0 12px 32px -12px rgba(15, 11, 22, 0.28);
 }
 
 /* A message the page could put nowhere else, over the bottom of the page. */

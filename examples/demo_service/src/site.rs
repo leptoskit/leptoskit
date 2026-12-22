@@ -78,7 +78,7 @@ use crate::visitors::seconds_until_next_midnight;
 
 /// The faces the admin draws with, served from this site so a page never
 /// reaches another origin for them.
-const TEXT_FONT: &[u8] =
+const SKETCH_FONT: &[u8] =
 	include_bytes!("../../../crates/leptoskit_admin/assets/fonts/SkribbleNoto-Latin.woff2");
 const MONO_FONT: &[u8] =
 	include_bytes!("../../../crates/leptoskit_admin/assets/fonts/SkribbleMonoPlayful-Latin.woff2");
@@ -1353,8 +1353,8 @@ async fn create_note(
 /// The admin's two faces, served from this site: `GET /demo/assets/…`.
 async fn font(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
 	let bytes = match file.as_str() {
-		"skribble-noto.woff2" => TEXT_FONT,
-		"skribble-mono-playful.woff2" => MONO_FONT,
+		"sketch.woff2" => SKETCH_FONT,
+		"mono.woff2" => MONO_FONT,
 		_ => return StatusCode::NOT_FOUND.into_response(),
 	};
 

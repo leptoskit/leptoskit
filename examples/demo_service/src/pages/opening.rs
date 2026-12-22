@@ -26,7 +26,7 @@ pub(crate) fn opening() -> &'static str {
 fn render() -> String {
 	let tree = View()
 		.class(
-			"min-h-screen w-full items-center justify-center bg-[var(--admin-paper)] px-4 py-12 \
+			"min-h-screen w-full items-center justify-center bg-[var(--admin-paper)] font-[var(--admin-font-text)] px-4 py-12 \
 				       text-[var(--admin-ink)]",
 		)
 		.child(
@@ -41,7 +41,7 @@ fn render() -> String {
 						.test_id("assemble")
 						.child(
 							View()
-								.class("absolute left-0 top-3 h-[72px] w-[33px] rounded-[9px] bg-[var(--admin-ember)]")
+								.class("absolute left-0 top-3 h-[72px] w-[33px] rounded-[9px] bg-[var(--admin-mark-ember)]")
 								.test_id("assemble-1"),
 						)
 						.child(
@@ -51,7 +51,7 @@ fn render() -> String {
 						)
 						.child(
 							View()
-								.class("absolute left-[45px] top-0 h-[33px] w-[33px] rounded-[9px] bg-[var(--admin-mint)] -rotate-12")
+								.class("absolute left-[45px] top-0 h-[33px] w-[33px] rounded-[9px] bg-[var(--admin-mark-mint)] -rotate-12")
 								.test_id("assemble-3"),
 						),
 				)
