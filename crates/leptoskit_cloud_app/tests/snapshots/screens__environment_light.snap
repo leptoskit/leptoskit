@@ -2,49 +2,49 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: "readable(desktop.palette(Appearance::Light))"
 ---
-"ana"                                        #34283f on #fdf3e4 12.57
-"/"                                          #655869 on #fdf3e4  6.06
-"notes"                                      #34283f on #fdf3e4 12.57
-"production"                                 #fffaf0 on #b2412a  5.48
-"Hobby"                                      #584d60 on #fdf3e4  7.23
-"A"                                          #fffaf0 on #34283f 13.27
-"ana"                                        #34283f on #fdf3e4 12.57
-"Filter projects"                            #584d60 on #fdf3e4  7.23
-"/"                                          #655869 on #fffaf0  6.40
-"Projects"                                   #584d60 on #fdf3e4  7.23
-"PROJECTS"                                   #655869 on #fdf3e4  6.06
-"N"                                          #34283f on #fffaf0 13.27
-"notes"                                      #34283f on #f6e6d8 11.33
-"B"                                          #584d60 on #fffaf0  7.63
-"Blog"                                       #584d60 on #fdf3e4  7.23
-"New project"                                #584d60 on #fdf3e4  7.23
-"Billing"                                    #584d60 on #fdf3e4  7.23
-"Organisation"                               #584d60 on #fdf3e4  7.23
-"notes"                                      #34283f on #fffaf0 13.27
-"ana/notes overview"                         #34283f on #fffaf0 13.27
-"production"                                 #fffaf0 on #34283f 13.27
-"staging"                                    #584d60 on #fffaf0  7.63
-"pr-81"                                      #584d60 on #fffaf0  7.63
-"pr-80"                                      #584d60 on #fffaf0  7.63
-"Overview"                                   #34283f on #f6e6d8 11.33
-"Users"                                      #584d60 on #fffaf0  7.63
-"Organisations"                              #584d60 on #fffaf0  7.63
-"Now running"                                #34283f on #fdf3e4 12.57
-"Workings"                                   #1d7468 on #e7f0e5  4.80
-"notes-ana.apps.example.test ↗"              #34283f on #fdf3e4 12.57
-"✓ app: 2 of 2 ready · restarted once"       #1e7643 on #fdf3e4  5.13
-"• search: asleep; the next request wakes"   #655869 on #fdf3e4  6.06
-"Reported 20 Nov 2026, 14:02 UTC."           #655869 on #fdf3e4  6.06
-"Scale"                                      #34283f on #fdf3e4 12.57
-"Workings"                                   #1d7468 on #e7f0e5  4.80
-"What people use."                           #584d60 on #fdf3e4  7.23
-"app: s, 256 MiB · 1–3 copies · always on"   #34283f on #fdf3e4 12.57
-"search: m, 512 MiB · up to 2 copies · sl"   #34283f on #fdf3e4 12.57
-"App users"                                  #34283f on #fdf3e4 12.57
-"Workings"                                   #1d7468 on #e7f0e5  4.80
-"1,204"                                      #34283f on #fdf3e4 12.57
-"users"                                      #584d60 on #fdf3e4  7.23
-"In the last 30 days, 38 signed up and 41"   #34283f on #fdf3e4 12.57
-"People sign in with emailed codes, passk"   #34283f on #fdf3e4 12.57
-"People whose role is admin need a second"   #34283f on #fdf3e4 12.57
-"The app's [auth] settings in leptoskit.t"   #655869 on #fdf3e4  6.06
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"/"                                          #6c5984 on #fef0fc  5.61
+"notes"                                      #2a1a40 on #fef0fc 14.45
+"production"                                 #ffffff on #c0321b  5.66
+"Hobby"                                      #4f4264 on #fef0fc  8.31
+"A"                                          #ffffff on #2a1a40 15.91
+"ana"                                        #2a1a40 on #fef0fc 14.45
+"Filter projects"                            #4f4264 on #fef0fc  8.31
+"/"                                          #6c5984 on #ffffff  6.18
+"Projects"                                   #4f4264 on #fef0fc  8.31
+"PROJECTS"                                   #6c5984 on #fef0fc  5.61
+"N"                                          #2a1a40 on #ffffff 15.91
+"notes"                                      #2a1a40 on #ffddef 12.76
+"B"                                          #4f4264 on #ffffff  9.15
+"Blog"                                       #4f4264 on #fef0fc  8.31
+"New project"                                #4f4264 on #fef0fc  8.31
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Organisation"                               #4f4264 on #fef0fc  8.31
+"notes"                                      #2a1a40 on #ffffff 15.91
+"ana/notes overview"                         #2a1a40 on #ffffff 15.91
+"production"                                 #ffffff on #2a1a40 15.91
+"staging"                                    #4f4264 on #ffffff  9.15
+"pr-81"                                      #4f4264 on #ffffff  9.15
+"pr-80"                                      #4f4264 on #ffffff  9.15
+"Overview"                                   #2a1a40 on #ffddef 12.76
+"Users"                                      #4f4264 on #ffffff  9.15
+"Organisations"                              #4f4264 on #ffffff  9.15
+"Now running"                                #2a1a40 on #fef0fc 14.45
+"Workings"                                   #007048 on #e1fcec  5.67
+"notes-ana.apps.example.test ↗"              #2a1a40 on #fef0fc 14.45
+"✓ app: 2 of 2 ready · restarted once"       #007048 on #fef0fc  5.59
+"• search: asleep; the next request wakes"   #6c5984 on #fef0fc  5.61
+"Reported 20 Nov 2026, 14:02 UTC."           #6c5984 on #fef0fc  5.61
+"Scale"                                      #2a1a40 on #fef0fc 14.45
+"Workings"                                   #007048 on #e1fcec  5.67
+"What people use."                           #4f4264 on #fef0fc  8.31
+"app: s, 256 MiB · 1–3 copies · always on"   #2a1a40 on #fef0fc 14.45
+"search: m, 512 MiB · up to 2 copies · sl"   #2a1a40 on #fef0fc 14.45
+"App users"                                  #2a1a40 on #fef0fc 14.45
+"Workings"                                   #007048 on #e1fcec  5.67
+"1,204"                                      #2a1a40 on #fef0fc 14.45
+"users"                                      #4f4264 on #fef0fc  8.31
+"In the last 30 days, 38 signed up and 41"   #2a1a40 on #fef0fc 14.45
+"People sign in with emailed codes, passk"   #2a1a40 on #fef0fc 14.45
+"People whose role is admin need a second"   #2a1a40 on #fef0fc 14.45
+"The app's [auth] settings in leptoskit.t"   #6c5984 on #fef0fc  5.61

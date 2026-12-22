@@ -12,7 +12,6 @@ use std::time::Duration;
 
 use leptoskit::prelude::*;
 
-use super::Kind;
 use crate::style;
 
 /// How long the arriving face takes to open.
@@ -257,8 +256,7 @@ impl TurnCard {
 		let id = self.id.clone();
 		let focus_id = self.id.clone();
 		let back = Pressable(format!("Turn back: {}", self.title))
-			.class(Kind::Quiet.class_name())
-			.class("text-[#f3ebdf] hover:bg-[var(--cloud-underside-line)]")
+			.class(style::UNDERSIDE_BUTTON)
 			.aria_expanded(true)
 			.focused(take_focus)
 			.test_id(format!("turn-back:{}", self.id))
@@ -282,11 +280,9 @@ impl TurnCard {
 					.child(View().class("grow"))
 					.child(back),
 			)
-			.child(
-				Text(format!("From {}", self.source)).class(
-					"font-[var(--cloud-font-mono)] text-[13px] leading-relaxed text-[#5cc8b8]",
-				),
-			)
+			.child(Text(format!("From {}", self.source)).class(
+				"font-[var(--cloud-font-mono)] text-[13px] leading-relaxed text-[var(--cloud-mint)]",
+			))
 			.children(self.back.iter().cloned())
 	}
 }

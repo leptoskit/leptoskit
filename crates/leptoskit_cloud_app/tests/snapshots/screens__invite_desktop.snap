@@ -30,8 +30,8 @@ scroll_view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visibl
           view text=None label=None value=None frame=(449.0,503.0,376.0,108.1) visible=true enabled=true
             view text=None label=None value=None frame=(462.0,516.0,350.0,44.0) visible=true enabled=true
               text text=Some("TERMINAL") label=None value=None frame=(462.0,531.2,54.9,13.7) visible=true enabled=true
-              pressable text=None label=Some("Copy lk cloud invite redeem <code>") value=None frame=(743.7,516.0,68.3,44.0) visible=true enabled=true
-                text text=Some("Copy") label=None value=None frame=(760.7,529.5,34.3,17.1) visible=true enabled=true
+              pressable text=None label=Some("Copy lk cloud invite redeem <code>") value=None frame=(742.7,516.0,69.3,44.0) visible=true enabled=true
+                text text=Some("Copy") label=None value=None frame=(760.2,529.5,34.3,17.1) visible=true enabled=true
             view text=None label=None value=None frame=(462.0,568.0,350.0,1.0) visible=true enabled=true
             view text=None label=None value=None frame=(462.0,577.0,350.0,21.1) visible=true enabled=true
               view text=None label=None value=None frame=(462.0,577.0,350.0,21.1) visible=true enabled=true
@@ -40,9 +40,9 @@ scroll_view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visibl
         view text=None label=None value=None frame=(449.0,631.2,376.0,1.0) visible=true enabled=true
         view text=None label=None value=None frame=(449.0,652.2,376.0,105.0) visible=true enabled=true
           text text=Some("No code? Join the waitlist, and we'll write to ana@example.com when you're in.") label=None value=None frame=(449.0,652.2,376.0,45.0) visible=true enabled=true
-          view text=None label=None value=None frame=(449.0,709.2,183.7,48.0) visible=true enabled=true
-            pressable text=None label=Some("Join the waitlist") value=None frame=(451.0,711.2,179.7,44.0) visible=true enabled=true
-              text text=Some("Join the waitlist") label=None value=None frame=(468.0,724.6,145.7,17.1) visible=true enabled=true
-        view text=None label=None value=None frame=(449.0,777.2,94.6,48.0) visible=true enabled=true
-          pressable text=None label=Some("Sign out") value=None frame=(451.0,779.2,90.6,44.0) visible=true enabled=true
-            text text=Some("Sign out") label=None value=None frame=(462.0,792.6,68.6,17.1) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,709.2,184.7,48.0) visible=true enabled=true
+            pressable text=None label=Some("Join the waitlist") value=None frame=(451.0,711.2,180.7,44.0) visible=true enabled=true
+              text text=Some("Join the waitlist") label=None value=None frame=(468.5,724.6,145.7,17.1) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,777.2,95.6,48.0) visible=true enabled=true
+          pressable text=None label=Some("Sign out") value=None frame=(451.0,779.2,91.6,44.0) visible=true enabled=true
+            text text=Some("Sign out") label=None value=None frame=(462.5,792.6,68.6,17.1) visible=true enabled=true

@@ -40,7 +40,7 @@ scroll_view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible
               view text=None label=None value=None frame=(39.0,640.1,216.0,44.0) visible=true enabled=true
               pressable text=None label=Some("Approve this terminal") value=None frame=(39.0,640.1,216.0,44.0) visible=true enabled=true
                 text text=Some("Approve this terminal") label=None value=None frame=(57.0,653.6,180.0,17.1) visible=true enabled=true
-          view text=None label=None value=None frame=(37.0,698.1,128.9,48.0) visible=true enabled=true
-            pressable text=None label=Some("Not me, deny") value=None frame=(39.0,700.1,124.9,44.0) visible=true enabled=true
-              text text=Some("Not me, deny") label=None value=None frame=(50.0,713.6,102.9,17.1) visible=true enabled=true
+          view text=None label=None value=None frame=(37.0,698.1,129.9,48.0) visible=true enabled=true
+            pressable text=None label=Some("Not me, deny") value=None frame=(39.0,700.1,125.9,44.0) visible=true enabled=true
+              text text=Some("Not me, deny") label=None value=None frame=(50.5,713.6,102.9,17.1) visible=true enabled=true
         modal text=None label=Some("Confirm it's you") value=None frame=(16.0,32.0,0.0,0.0) visible=false enabled=true

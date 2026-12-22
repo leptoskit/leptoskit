@@ -35,16 +35,16 @@ scroll_view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visibl
             pressable text=None label=Some("Continue with GitHub") value=None frame=(451.0,421.4,372.0,44.0) visible=true enabled=true
               text text=Some("Continue with GitHub") label=None value=None frame=(551.3,434.8,171.4,17.1) visible=true enabled=true
         view text=None label=None value=None frame=(449.0,487.4,376.0,69.2) visible=true enabled=true
-          view text=None label=None value=None frame=(449.0,487.4,201.4,69.2) visible=true enabled=true
-            view text=None label=None value=None frame=(449.0,487.4,201.4,69.2) visible=true enabled=true
-              text text=Some("Email") label=None value=None frame=(449.0,487.4,201.4,19.2) visible=true enabled=true
-              text_input text=None label=Some("Email") value=Some("") frame=(449.0,512.7,201.4,44.0) visible=true enabled=true
-          view text=None label=None value=None frame=(658.4,508.6,166.6,48.0) visible=true enabled=true
-            view text=None label=None value=None frame=(658.4,508.6,166.6,48.0) visible=true enabled=true
-              pressable text=None label=Some("Email me a code") value=None frame=(660.4,510.6,162.6,44.0) visible=true enabled=true
-                text text=Some("Email me a code") label=None value=None frame=(677.4,524.1,128.6,17.1) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,487.4,200.4,69.2) visible=true enabled=true
+            view text=None label=None value=None frame=(449.0,487.4,200.4,69.2) visible=true enabled=true
+              text text=Some("Email") label=None value=None frame=(449.0,487.4,200.4,19.2) visible=true enabled=true
+              text_input text=None label=Some("Email") value=Some("") frame=(449.0,512.7,200.4,44.0) visible=true enabled=true
+          view text=None label=None value=None frame=(657.4,508.6,167.6,48.0) visible=true enabled=true
+            view text=None label=None value=None frame=(657.4,508.6,167.6,48.0) visible=true enabled=true
+              pressable text=None label=Some("Email me a code") value=None frame=(659.4,510.6,163.6,44.0) visible=true enabled=true
+                text text=Some("Email me a code") label=None value=None frame=(676.9,524.1,128.6,17.1) visible=true enabled=true
         view text=None label=Some("Other ways to sign in") value=None frame=(449.0,576.7,376.0,44.0) visible=true enabled=true
-          pressable text=None label=Some("Google") value=None frame=(449.0,576.7,73.4,44.0) visible=true enabled=true
-            text text=Some("Google") label=None value=None frame=(460.0,590.1,51.4,17.1) visible=true enabled=true
+          pressable text=None label=Some("Google") value=None frame=(449.0,576.7,74.4,44.0) visible=true enabled=true
+            text text=Some("Google") label=None value=None frame=(460.5,590.1,51.4,17.1) visible=true enabled=true
         view text=None label=None value=None frame=(449.0,640.7,376.0,1.0) visible=true enabled=true
         text text=Some("By continuing you accept the Terms and the Privacy notice.") label=None value=None frame=(449.0,661.7,376.0,38.5) visible=true enabled=true

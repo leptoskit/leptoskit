@@ -33,40 +33,53 @@ const fn token(name: &'static str, light: &'static str, dark: &'static str) -> T
 	Token { name, light, dark }
 }
 
-/// Cloud roles in the shared paper and ink palette (see `docs/agents/design-language.md`).
+/// Cloud roles in the shared paper and ink palette, Skribble's Notebook look
+/// (see `docs/agents/design-language.md`, Colour).
 pub const TOKENS: &[Token] = &[
-	// Precomputed for native too. Secondary ink is 80% ink on paper,
-	// and the Workings wash is 14% mint on paper, both in OKLab.
-	token("paper", "#fffaf0", "#1b1720"),
-	token("surface", "#fdf3e4", "#241e2b"),
-	token("sunken", "#f6e6d8", "#32283a"),
-	token("line", "#d9cdc1", "#463c4d"),
-	token("line-strong", "#8a7f96", "#827591"),
-	token("control-line", "#8a7f96", "#827591"),
-	token("ink", "#34283f", "#f3ebdf"),
-	token("ink-2", "#584d60", "#c3bbb5"),
-	token("ink-3", "#655869", "#b9adbd"),
-	token("ember", "#e2674d", "#f08e76"),
-	token("ember-text", "#b2412a", "#f08e76"),
-	token("ember-fill", "#b2412a", "#f08e76"),
-	token("on-ember", "#fffaf0", "#1d1722"),
-	token("ember-warm", "#ffcc4d", "#f2c14e"),
-	token("mint", "#3fb3a4", "#5cc8b8"),
-	token("mint-text", "#1d7468", "#5cc8b8"),
-	token("mint-wash", "#e7f0e5", "#262c33"),
+	// Mixes are worked out ahead, for native too. Secondary ink is 80% ink on
+	// paper, and the Workings wash is the shared mint tint: 20% mint on paper
+	// in light, Skribble's own night tint in dark.
+	token("paper", "#ffffff", "#181232"),
+	token("surface", "#fef0fc", "#211a41"),
+	token("sunken", "#ffddef", "#342556"),
+	// The three pens' lines, after the decorative hairline: a surface's edge
+	// (46% ink, 1px), a control's (70%, 1.5px), and a secondary button's (85%,
+	// 1.5px). A primary action and a selection are 2px, in full ink.
+	token("line", "#dfcde3", "#474266"),
+	token("line-strong", "#958ea3", "#77768b"),
+	token("control-line", "#635876", "#b1b0bd"),
+	token("action-line", "#45385b", "#d7d7de"),
+	token("ink", "#2a1a40", "#ffffff"),
+	token("ink-2", "#4f4264", "#cacad3"),
+	token("ink-3", "#6c5984", "#bcb1d3"),
+	token("ember", "#fb6a50", "#ff8c70"),
+	token("ember-text", "#c0321b", "#ff8c70"),
+	token("ember-fill", "#c0321b", "#ff8c70"),
+	token("on-ember", "#ffffff", "#181232"),
+	token("mint", "#2feda1", "#2feda1"),
+	token("mint-text", "#007048", "#2feda1"),
+	token("mint-wash", "#e1fcec", "#152d52"),
+	// The mark keeps the brand's own colours, as on the website and in the
+	// browser's tab (`assets/favicon.svg`).
+	token("mark-ember", "#e5304f", "#ff5a73"),
+	token("mark-warm", "#ff7a45", "#ff8a5c"),
+	token("mark-mint", "#14bf9b", "#5ef2c2"),
 	// The back of a card always uses the dark face, even in daylight.
-	token("underside", "#34283f", "#34283f"),
-	token("underside-line", "#463c4d", "#463c4d"),
-	token("button", "#ffcc4d", "#f2c14e"),
-	token("button-text", "#2a2033", "#1d1722"),
-	token("sheet", "#fffaf0", "#241e2b"),
-	token("rule", "#d9cdc1", "#463c4d"),
-	token("block", "#34283f", "#f3ebdf"),
+	token("underside", "#2a1a40", "#2a1a40"),
+	token("underside-line", "#474266", "#474266"),
+	token("underside-well", "#181232", "#181232"),
+	token("on-underside", "#ffffff", "#ffffff"),
+	token("on-underside-2", "#bcb1d3", "#bcb1d3"),
+	token("button", "#fadb2c", "#fadb2c"),
+	token("button-text", "#2a1a40", "#181232"),
+	token("sheet", "#ffffff", "#211a41"),
+	token("rule", "#dfcde3", "#474266"),
+	token("block", "#2a1a40", "#ffffff"),
 	token("pen", "#27348b", "#a9b4ff"),
-	token("good", "#1e7643", "#5fd08a"),
-	token("warn", "#955800", "#e3b341"),
-	token("bad", "#b8233f", "#ff8a9e"),
-	token("info", "#655869", "#b9adbd"),
+	token("good", "#007048", "#4ad496"),
+	token("warn", "#86520c", "#fadb2c"),
+	token("bad", "#ba3535", "#f7857d"),
+	token("info", "#6c5984", "#bcb1d3"),
 ];
 
 /// The sign-in screens' colours (`leptoskit::auth_ui`'s roles, read from
@@ -87,29 +100,31 @@ pub const AUTH_ROLES: &[(&str, &str)] = &[
 	("destructive", "bad"),
 	("destructive-foreground", "surface"),
 	("success", "good"),
-	("border", "line"),
+	("border", "line-strong"),
 	("input", "control-line"),
 ];
 
-/// The faces: Skribble Noto Sketch for everything you read, and Skribble
-/// Mono for code, identifiers, figures, capitals labels and stamps. Each
-/// falls back to the system's face for the characters its subset leaves
-/// out, and while it loads.
+/// The faces: Skribble Noto for everything you read, and Skribble Mono for
+/// code, identifiers, figures, capitals labels and stamps. The text face
+/// draws no arrows, so its stack borrows the mono's. Each falls back to the
+/// system's face for the characters its subset leaves out, and while it
+/// loads.
 const FONTS: &str = r#"
 --cloud-sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans","Helvetica Neue",Arial,system-ui,sans-serif;
 --cloud-mono:ui-monospace,"SFMono-Regular",Menlo,"DejaVu Sans Mono",Consolas,monospace;
---cloud-font-sketch:"Skribble Sketch",var(--cloud-sans);
+--cloud-font-text:"Skribble Noto","Skribble Arrows",var(--cloud-sans);
 --cloud-font-mono:"Skribble Mono",var(--cloud-mono);
 "#;
 
 /// Where the server serves the two faces, which [`fonts_css`] names.
 pub const FONT_PATH: &str = "/_leptoskit/fonts";
 
-/// The mono face's file name under [`FONT_PATH`].
-pub const MONO_FONT: &str = "skribble-mono.woff2";
+/// The mono face's file name under [`FONT_PATH`]. Browsers keep a face for a
+/// year, so a new cut of either takes a new name.
+pub const MONO_FONT: &str = "skribble-mono-playful.woff2";
 
-/// The sketch face's file name under [`FONT_PATH`].
-pub const SKETCH_FONT: &str = "skribble-sketch.woff2";
+/// The text face's file name under [`FONT_PATH`].
+pub const TEXT_FONT: &str = "skribble-noto.woff2";
 
 /// Where the server serves the console's mark, the browser's tab icon.
 pub const FAVICON_PATH: &str = "/_leptoskit/favicon.svg";
@@ -168,7 +183,10 @@ pub fn fonts_css() -> String {
 	format!(
 		"@font-face{{font-family:\"Skribble Mono\";src:url({FONT_PATH}/{MONO_FONT}) \
 		 format(\"woff2\");font-display:swap}}@font-face{{font-family:\"Skribble \
-		 Sketch\";src:url({FONT_PATH}/{SKETCH_FONT}) format(\"woff2\");font-display:swap}}"
+		 Noto\";src:url({FONT_PATH}/{TEXT_FONT}) \
+		 format(\"woff2\");font-display:swap}}@font-face{{font-family:\"Skribble \
+		 Arrows\";src:url({FONT_PATH}/{MONO_FONT}) \
+		 format(\"woff2\");font-display:swap;unicode-range:U+2190-2199}}"
 	)
 }
 
@@ -176,14 +194,18 @@ pub fn fonts_css() -> String {
 /// page itself on paper, so nothing flashes white before the console draws.
 /// The faces ship one weight each, and the browser never fakes a bolder one:
 /// hierarchy is size, ink and face (`docs/agents/cloud-design.md` §4, Type).
+///
+/// A rounded control is clipped to its corners, which would cut its focus
+/// ring away, so a focused one and what holds it aren't. The ring takes the place of
+/// [`FOCUS_RING`]'s, which other platforms draw.
 #[must_use]
 pub fn document_css() -> String {
-	const PAGE_CSS: &str = r"
+	const PAGE_CSS: &str = r#"
 html,body {
 	margin:0;
 	background:var(--cloud-paper);
 	color:var(--cloud-ink);
-	font-family:var(--cloud-font-sketch);
+	font-family:var(--cloud-font-text);
 	font-synthesis:none;
 }
 :is(#cloud-paper,#cloud-desk) {
@@ -194,23 +216,27 @@ html,body {
 	#cloud-paper,#cloud-viewport { height:100dvh }
 	#cloud-desk { min-height:100dvh }
 }
+::placeholder { color:var(--cloud-ink-3); opacity:1 }
 [data-lk-style]:focus-visible {
-	outline:2.5px dashed var(--cloud-ember-text);
+	outline:3px dashed var(--cloud-ember-text);
 	outline-offset:4px;
+	clip-path:none!important;
 }
+[data-lk-style]:has(>:focus-visible) { clip-path:none!important }
+[class~="rounded-[10px]"][class~="border-[var(--cloud-ember-text)]"] { border-color:transparent!important }
 :root[data-lettering=plain] {
-	--cloud-font-sketch:var(--cloud-sans);
+	--cloud-font-text:var(--cloud-sans);
 	--cloud-font-mono:var(--cloud-mono);
 }
 :root[data-lettering=plain] :is(#cloud-paper,#cloud-desk) { background-image:none }
 @media (prefers-contrast:more),(forced-colors:active) {
 	:root {
-		--cloud-font-sketch:var(--cloud-sans);
+		--cloud-font-text:var(--cloud-sans);
 		--cloud-font-mono:var(--cloud-mono);
 	}
 	:is(#cloud-paper,#cloud-desk) { background-image:none }
 }
-";
+"#;
 
 	format!("{}{}{PAGE_CSS}", tokens_css(), fonts_css())
 }
@@ -240,20 +266,20 @@ pub fn install(appearance: Appearance) {
 
 /// The page behind everything.
 pub const PAGE: &str = "bg-[var(--cloud-paper)] text-[var(--cloud-ink)]";
-/// A card: surface, hairline border, rounded, padded.
-pub const CARD: &str = "flex-col gap-3 rounded-xl border border-[var(--cloud-line)] \
+/// A card: surface, the surface pen's edge, rounded, padded.
+pub const CARD: &str = "flex-col gap-3 rounded-xl border border-[var(--cloud-line-strong)] \
                         bg-[var(--cloud-surface)] p-4 md:p-5";
 /// A card's header row, which wraps so a long Workings label drops a line.
 pub const CARD_HEADER: &str = "flex-row flex-wrap items-center gap-2";
 /// The face everything that isn't code is set in, on each frame's root.
-pub const SKETCH: &str = "font-[var(--cloud-font-sketch)]";
+pub const TEXT_FACE: &str = "font-[var(--cloud-font-text)]";
 /// The face for code and identifiers, such as a field that takes a code.
 pub const MONO: &str = "font-[var(--cloud-font-mono)]";
 /// A card's title: a step up in size, in ink.
 pub const CARD_TITLE: &str = "text-lg leading-snug text-[var(--cloud-ink)]";
 /// A page title.
 pub const PAGE_TITLE: &str = "text-3xl leading-tight text-[var(--cloud-ink)]";
-/// Body text. The sketch face's strokes need 15px to stay crisp.
+/// Body text. The drawn face's strokes need 15px to stay crisp.
 pub const BODY: &str = "text-[15px] leading-normal text-[var(--cloud-ink)]";
 /// Secondary text.
 pub const SECONDARY: &str = "text-[15px] leading-normal text-[var(--cloud-ink-2)]";
@@ -280,18 +306,18 @@ pub const BUTTON_PRIMARY: &str = "relative min-h-11 flex-row items-center justif
 /// The hard offset block behind a primary button.
 pub const BUTTON_PRIMARY_BLOCK: &str =
 	"absolute inset-0 translate-x-1 translate-y-1 rounded-lg bg-[var(--cloud-block)]";
-/// A secondary button: surface with a control-contrast hairline.
-pub const BUTTON_SECONDARY: &str = "min-h-11 flex-row items-center justify-center gap-2 rounded-lg border \
-	 border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] px-4 py-2 text-[15px] \
+/// A secondary button: surface in the action pen.
+pub const BUTTON_SECONDARY: &str = "min-h-11 flex-row items-center justify-center gap-2 rounded-lg border-[1.5px] \
+	 border-[var(--cloud-action-line)] bg-[var(--cloud-surface)] px-4 py-2 text-[15px] \
 	 text-[var(--cloud-ink)] cursor-pointer hover:bg-[var(--cloud-sunken)]";
 /// A compact outlined action for inline controls and alternative sign-in methods.
 pub const BUTTON_QUIET: &str = "min-h-11 min-w-11 flex-row items-center justify-center gap-2 \
-                                rounded-lg border border-[var(--cloud-control-line)] px-2.5 py-2 \
+                                rounded-lg border-[1.5px] border-[var(--cloud-control-line)] px-2.5 py-2 \
                                 text-[15px] text-[var(--cloud-pen)] cursor-pointer \
                                 hover:bg-[var(--cloud-sunken)]";
 /// A danger button: bad text and border.
 pub const BUTTON_DANGER: &str = "min-h-11 flex-row items-center justify-center gap-2 rounded-lg \
-                                 border border-[var(--cloud-bad)] bg-[var(--cloud-surface)] px-4 \
+                                 border-[1.5px] border-[var(--cloud-bad)] bg-[var(--cloud-surface)] px-4 \
                                  py-2 text-[15px] text-[var(--cloud-bad)] cursor-pointer";
 /// A quiet danger button: bad text only, such as "Not me, deny".
 pub const BUTTON_DANGER_QUIET: &str = "min-h-11 flex-row items-center gap-2 rounded-lg px-3 py-2 \
@@ -311,29 +337,29 @@ pub const MINT_PIECE: &str = "h-3 w-3 shrink-0 rounded-[3px] bg-[var(--cloud-min
 /// The back of a card: always ink.
 pub const UNDERSIDE: &str = "flex-col gap-3 rounded-xl bg-[var(--cloud-underside)] p-4 md:p-5";
 /// Text on the back of a card.
-pub const UNDERSIDE_TEXT: &str = "text-[15px] leading-normal text-[#f3ebdf]";
+pub const UNDERSIDE_TEXT: &str = "text-[15px] leading-normal text-[var(--cloud-on-underside)]";
 /// A label on the back of a card.
-pub const UNDERSIDE_LABEL: &str = "text-[13px] leading-snug text-[#b9adbd]";
+pub const UNDERSIDE_LABEL: &str = "text-[13px] leading-snug text-[var(--cloud-on-underside-2)]";
 /// A title on the back of a card.
-pub const UNDERSIDE_TITLE: &str = "text-lg leading-snug text-[#f3ebdf]";
+pub const UNDERSIDE_TITLE: &str = "text-lg leading-snug text-[var(--cloud-on-underside)]";
 /// A button on the back of a card: light text on ink, with a boundary
 /// that reads against it.
 pub const UNDERSIDE_BUTTON: &str = "min-h-11 flex-row items-center justify-center gap-2 \
-                                    rounded-lg border border-[#b9adbd] px-4 py-2 text-[15px] \
-                                    text-[#f3ebdf] cursor-pointer hover:bg-[#463c4d]";
+                                    rounded-lg border-[1.5px] border-[var(--cloud-on-underside-2)] px-4 py-2 text-[15px] \
+                                    text-[var(--cloud-on-underside)] cursor-pointer hover:bg-[var(--cloud-underside-line)]";
 /// A row in a list after the first: a hairline above it.
 pub const ROW_RULE: &str = "border-t border-[var(--cloud-line)] pt-3";
 /// A value in the mono face on the back of a card, such as a code shown
 /// once.
 pub const UNDERSIDE_CODE: &str =
-	"font-[var(--cloud-font-mono)] text-[15px] leading-relaxed text-[#f3ebdf]";
+	"font-[var(--cloud-font-mono)] text-[15px] leading-relaxed text-[var(--cloud-on-underside)]";
 /// A code block on the back of a card.
 pub const CODE_BLOCK: &str = "relative flex-col rounded-[10px] border \
-                              border-[var(--cloud-underside-line)] bg-[#1b1720] py-2.5 \
+                              border-[var(--cloud-underside-line)] bg-[var(--cloud-underside-well)] py-2.5 \
                               overflow-hidden";
 /// A code block on paper.
 pub const CODE_BLOCK_PAPER: &str = "relative flex-col gap-2 rounded-[10px] border \
-                                    border-[var(--cloud-line)] bg-[var(--cloud-sunken)] p-3";
+                                    border-[var(--cloud-line-strong)] bg-[var(--cloud-sunken)] p-3";
 
 /// A pill-shaped chip.
 pub const CHIP: &str = "min-h-11 flex-row items-center gap-1.5 rounded-full px-1 text-[13px] \
@@ -347,7 +373,7 @@ pub const CHIP_FACE: &str = "flex-row items-center gap-1.5 rounded-full border \
 
 /// The whole console: the top bar, the rail and content, the tab bar.
 pub const SHELL: &str = "h-screen flex-col bg-[var(--cloud-paper)] text-[var(--cloud-ink)] \
-                         font-[var(--cloud-font-sketch)]";
+                         font-[var(--cloud-font-text)]";
 /// The top bar.
 pub const TOP_BAR: &str = "h-12 sm:h-14 shrink-0 flex-row items-center gap-1 sm:gap-2 \
                            px-2 sm:px-4 bg-[var(--cloud-surface)]";
@@ -363,12 +389,12 @@ pub const RAIL: &str =
 	"hidden sm:flex w-16 lg:w-60 shrink-0 flex-col gap-1 px-2 py-3 bg-[var(--cloud-surface)]";
 /// A rail entry. Its border is there but clear, so the current one's
 /// outline shifts nothing.
-pub const RAIL_ITEM: &str = "min-h-11 shrink-0 flex-row items-center gap-3 rounded-lg border cursor-pointer \
+pub const RAIL_ITEM: &str = "min-h-11 shrink-0 flex-row items-center gap-3 rounded-lg border-2 cursor-pointer \
                              border-transparent px-3 text-[15px] text-[var(--cloud-ink-2)] \
                              hover:bg-[var(--cloud-sunken)]";
 /// The rail entry for the page you're on: outlined and filled, in ink, not
 /// colour alone.
-pub const RAIL_ITEM_CURRENT: &str = "min-h-11 shrink-0 flex-row items-center gap-3 rounded-lg border cursor-pointer \
+pub const RAIL_ITEM_CURRENT: &str = "min-h-11 shrink-0 flex-row items-center gap-3 rounded-lg border-2 cursor-pointer \
                                      border-[var(--cloud-ink)] bg-[var(--cloud-sunken)] \
                                      px-3 text-[15px] text-[var(--cloud-ink)]";
 /// A rail entry's words, hidden on tablets where the rail is icons.
@@ -390,7 +416,7 @@ pub const TAB_BAR_SPACE: &str = "h-0.5 w-8";
 pub const CONTENT: &str =
 	"self-center px-4 md:px-6 xl:px-8 py-6 lg:py-8 gap-8 max-w-[1200px] w-full";
 /// A text field.
-pub const INPUT: &str = "min-h-11 rounded-lg border border-[var(--cloud-control-line)] \
+pub const INPUT: &str = "min-h-11 rounded-lg border-[1.5px] border-[var(--cloud-control-line)] \
                          bg-[var(--cloud-sunken)] px-3 text-base sm:text-[15px] text-[var(--cloud-ink)]";
 /// A text field whose value is wrong.
 pub const INPUT_ERROR: &str = "min-h-11 rounded-lg border-2 border-[var(--cloud-bad)] \
@@ -419,7 +445,7 @@ pub const FOCUS_RING: &str = "rounded-[10px] border-2 border-[var(--cloud-ember-
 pub const FOCUS_RING_OFF: &str = "rounded-[10px] border-2 border-transparent";
 /// The smallest a pressable gets.
 pub const TARGET: &str = "min-h-11 min-w-11 shrink-0 items-center justify-center";
-/// First-run display: the sketch face, large.
+/// First-run display: the text face, large.
 pub const DISPLAY: &str = "text-[28px] sm:text-[36px] leading-[1.15] text-[var(--cloud-ink)]";
 /// A plain text link, drawn with [`LINK_LINE`] under it.
 pub const LINK: &str = "text-[15px] text-[var(--cloud-ink)] hover:text-[var(--cloud-ember-text)]";
@@ -428,7 +454,7 @@ pub const LINK_LINE: &str = "h-[1.5px] w-full rounded-full bg-[var(--cloud-ink-2
 /// What went wrong with a field, under it.
 pub const FIELD_ERROR: &str = "text-[15px] leading-normal text-[var(--cloud-bad)]";
 /// A choice in a radio group, at rest.
-pub const CHOICE: &str = "min-h-11 flex-row items-center gap-2 rounded-lg border \
+pub const CHOICE: &str = "min-h-11 flex-row items-center gap-2 rounded-lg border-[1.5px] \
                           border-[var(--cloud-control-line)] bg-[var(--cloud-surface)] px-4 \
                           text-[15px] text-[var(--cloud-ink-2)]";
 /// The chosen one: a heavier ink outline and a ✓, not colour alone.
@@ -436,7 +462,7 @@ pub const CHOICE_SELECTED: &str = "min-h-11 flex-row items-center gap-2 rounded-
                                    border-[var(--cloud-ink)] bg-[var(--cloud-surface)] px-4 \
                                    text-[15px] text-[var(--cloud-ink)]";
 /// A keyboard key, such as the `/` beside the rail's filter.
-pub const KEY: &str = "rounded-[4px] border border-[var(--cloud-control-line)] bg-[var(--cloud-paper)] px-1.5 py-0.5 \
+pub const KEY: &str = "rounded-[4px] border border-[var(--cloud-line-strong)] bg-[var(--cloud-paper)] px-1.5 py-0.5 \
                        font-[var(--cloud-font-mono)] text-[13px] text-[var(--cloud-ink-3)]";
 /// The product's name beside the mark.
 pub const WORDMARK: &str = "text-lg leading-none text-[var(--cloud-ink)]";

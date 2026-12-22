@@ -60,8 +60,8 @@ const COUNT_AFTER: std::time::Duration = std::time::Duration::from_millis(500);
 const FETCH_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// The class of every field the composer writes in.
-const INPUT: &str = "w-full rounded-lg border border-[var(--admin-line-strong)] \
-                     bg-[var(--admin-surface)] px-3 py-2 text-sm text-[var(--admin-ink)]";
+const INPUT: &str = "w-full rounded-lg border-[1.5px] border-[var(--admin-control-line)] \
+                     bg-[var(--admin-surface)] px-3 py-2 text-[15px] text-[var(--admin-ink)]";
 
 /// Where the page's saving stands, as the status region says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -708,7 +708,7 @@ pub(crate) fn page(composer: &Composer, writing: Option<Writing>) -> Element {
 
 	let mut saved = View().class("flex-row flex-wrap items-center gap-3").child(
 		Status(status.words())
-			.class("text-sm font-semibold")
+			.class("text-[15px] font-semibold")
 			.class(status.tone().text())
 			.test_id("save-status"),
 	);
@@ -776,10 +776,12 @@ fn margin_rail(cards: Vec<Element>) -> Element {
 
 	for (index, card) in cards.into_iter().enumerate() {
 		let line = match index {
-			0 => "absolute left-[6px] top-6 bottom-0 w-0.5 bg-[#14bf9b]",
+			0 => "absolute left-[6px] top-6 bottom-0 w-0.5 bg-[var(--admin-mint)]",
 
-			last if last + 1 == count => "absolute left-[6px] top-0 h-6 w-0.5 bg-[#5ef2c2]",
-			_ => "absolute left-[6px] top-0 bottom-0 w-0.5 bg-[#14bf9b]",
+			last if last + 1 == count => {
+				"absolute left-[6px] top-0 h-6 w-0.5 bg-[var(--admin-mint)]"
+			}
+			_ => "absolute left-[6px] top-0 bottom-0 w-0.5 bg-[var(--admin-mint)]",
 		};
 
 		column = column.child(
@@ -792,7 +794,7 @@ fn margin_rail(cards: Vec<Element>) -> Element {
 						.child(View().class(line))
 						.child(View().class(
 							"absolute left-0 top-[18px] h-3.5 w-3.5 rounded-full border-[3px] \
-							 border-[#5ef2c2] bg-[var(--admin-surface)]",
+							 border-[var(--admin-mint)] bg-[var(--admin-surface)]",
 						)),
 				)
 				.child(
@@ -839,7 +841,7 @@ impl Labelled<'_> {
 			.child(
 				field
 					.label_element()
-					.class("text-sm font-semibold text-[var(--admin-ink-2)]"),
+					.class("text-[15px] font-semibold text-[var(--admin-ink-2)]"),
 			);
 
 		if let Some((used, most)) = self.counter {
@@ -849,7 +851,7 @@ impl Labelled<'_> {
 					thousands(used as u64),
 					thousands(most as u64)
 				))
-				.class("text-xs font-medium tabular-nums")
+				.class("text-[13px] font-medium tabular-nums")
 				.class(if over {
 					Tone::Bad.text()
 				} else {
@@ -866,12 +868,16 @@ impl Labelled<'_> {
 			.child(field.wire(input));
 
 		if let Some(help) = field.help_element() {
-			column = column.child(help.class("text-xs text-[var(--admin-ink-3)]"));
+			column = column.child(help.class("text-[13px] text-[var(--admin-ink-3)]"));
 		}
 
 		match (&self.note, field.error_element()) {
 			(Some((Tone::Bad, _)), Some(error)) => {
-				column = column.child(error.class("text-xs font-semibold").class(Tone::Bad.text()));
+				column = column.child(
+					error
+						.class("text-[13px] font-semibold")
+						.class(Tone::Bad.text()),
+				);
 			}
 			(Some((tone, note)), _) => {
 				column = column.child(
@@ -888,7 +894,7 @@ impl Labelled<'_> {
 					"Over the service's {} bytes: it won't launch like this.",
 					thousands(most as u64)
 				))
-				.class("text-xs font-semibold")
+				.class("text-[13px] font-semibold")
 				.class(Tone::Bad.text()),
 			);
 		}
@@ -944,14 +950,13 @@ fn choice(
 				.child(
 					View()
 						.class(if index == selected {
-							"h-4 w-4 shrink-0 rounded-full border-[5px] border-[var(--admin-ink)]"
+							style::RADIO_CHOSEN
 						} else {
-							"h-4 w-4 shrink-0 rounded-full border-2 \
-							 border-[var(--admin-line-strong)]"
+							style::RADIO
 						})
 						.aria_hidden(true),
 				)
-				.child(Text((*option).to_owned()).class("text-sm text-[var(--admin-ink)]")),
+				.child(Text((*option).to_owned()).class("text-[15px] text-[var(--admin-ink)]")),
 		);
 	}
 
@@ -962,7 +967,7 @@ fn choice(
 	View()
 		.class("flex-col gap-1")
 		.test_id(format!("field:{id}"))
-		.child(Text(label.to_owned()).class("text-sm font-semibold text-[var(--admin-ink-2)]"))
+		.child(Text(label.to_owned()).class("text-[15px] font-semibold text-[var(--admin-ink-2)]"))
 		.child(
 			Element::from(group)
 				.aria_label(label.to_owned())
@@ -1348,7 +1353,7 @@ fn proof(label: &str, id: &str, drawing: Element, meter: Element) -> Element {
 	View()
 		.class("flex-col gap-2")
 		.test_id(id)
-		.child(Text(label.to_owned()).class("text-sm font-semibold text-[var(--admin-ink-2)]"))
+		.child(Text(label.to_owned()).class("text-[15px] font-semibold text-[var(--admin-ink-2)]"))
 		.child(drawing)
 		.child(meter)
 }
@@ -1392,7 +1397,7 @@ fn icon(app: &str, size: &str) -> Element {
 	)
 	.class(size)
 	.class(
-		"shrink-0 rounded-lg bg-[var(--admin-ink)] text-center text-xs font-semibold \
+		"shrink-0 rounded-lg bg-[var(--admin-ink)] text-center text-[13px] font-semibold \
 		 text-[var(--admin-paper)]",
 	)
 	.aria_hidden(true)
@@ -1402,22 +1407,22 @@ fn icon(app: &str, size: &str) -> Element {
 fn picture(size: &str) -> Element {
 	Text("image").class(size).class(
 		"shrink-0 rounded-md border border-[var(--admin-line-strong)] bg-[var(--admin-sunken)] \
-		 text-center text-[11px] text-[var(--admin-ink-3)]",
+		 text-center text-[13px] text-[var(--admin-ink-3)]",
 	)
 }
 
 fn title_or_placeholder(message: &MessageFields, most: usize) -> Element {
 	if message.title.trim().is_empty() {
-		Text("No title yet").class("text-sm font-semibold text-[var(--admin-ink-3)]")
+		Text("No title yet").class("text-[15px] font-semibold text-[var(--admin-ink-3)]")
 	} else {
-		Text(clip(&message.title, most)).class("text-sm font-semibold text-[var(--admin-ink)]")
+		Text(clip(&message.title, most)).class("text-[15px] font-semibold text-[var(--admin-ink)]")
 	}
 }
 
 fn ios(draft: &Draft, message: &MessageFields) -> Element {
 	let mut bubble = View()
 		.class(
-			"flex-row items-start gap-2.5 rounded-xl border border-[var(--admin-line)] \
+			"flex-row items-start gap-2.5 rounded-xl border border-[var(--admin-line-strong)] \
 			 bg-[var(--admin-surface)] p-2.5",
 		)
 		.child(icon(&draft.app, "h-8 w-8 leading-8"))
@@ -1431,7 +1436,9 @@ fn ios(draft: &Draft, message: &MessageFields) -> Element {
 						.child(Text("now").class(style::LABEL)),
 				)
 				.child(title_or_placeholder(message, 60))
-				.child(Text(clip(&message.body, 178)).class("text-sm text-[var(--admin-ink-2)]")),
+				.child(
+					Text(clip(&message.body, 178)).class("text-[15px] text-[var(--admin-ink-2)]"),
+				),
 		);
 
 	if !message.image.trim().is_empty() {
@@ -1456,7 +1463,7 @@ fn android(draft: &Draft, message: &MessageFields) -> Element {
 		View()
 			.class("min-w-0 flex-1 flex-col gap-0.5")
 			.child(title_or_placeholder(message, 45))
-			.child(Text(clip(&message.body, 50)).class("text-sm text-[var(--admin-ink-2)]")),
+			.child(Text(clip(&message.body, 50)).class("text-[15px] text-[var(--admin-ink-2)]")),
 	);
 
 	if !message.image.trim().is_empty() {
@@ -1473,7 +1480,7 @@ fn android(draft: &Draft, message: &MessageFields) -> Element {
 				.class("flex-row items-center gap-1.5")
 				.child(icon(
 					&draft.app,
-					"h-4 w-4 leading-4 rounded-full text-[9px]",
+					"h-4 w-4 leading-4 rounded-full text-[12px]",
 				))
 				.child(Text(format!("{} · now", clip(&draft.app, 24))).class(style::LABEL)),
 		)
@@ -1493,7 +1500,9 @@ fn banner(draft: &Draft, message: &MessageFields) -> Element {
 			View()
 				.class("min-w-0 flex-1 flex-col gap-0.5")
 				.child(title_or_placeholder(message, 50))
-				.child(Text(clip(&message.body, 120)).class("text-sm text-[var(--admin-ink-2)]"))
+				.child(
+					Text(clip(&message.body, 120)).class("text-[15px] text-[var(--admin-ink-2)]"),
+				)
 				.child(Text(site).class(style::LABEL)),
 		)
 }
@@ -1507,7 +1516,7 @@ fn inbox(message: &MessageFields) -> Element {
 
 	View()
 		.class(
-			"flex-row items-start gap-3 rounded-lg border border-[var(--admin-line)] \
+			"flex-row items-start gap-3 rounded-lg border border-[var(--admin-line-strong)] \
 			 bg-[var(--admin-surface)] px-3 py-2.5",
 		)
 		.child(
@@ -1519,7 +1528,9 @@ fn inbox(message: &MessageFields) -> Element {
 			View()
 				.class("min-w-0 flex-1 flex-col gap-0.5")
 				.child(title_or_placeholder(message, 80))
-				.child(Text(clip(&message.body, 140)).class("text-sm text-[var(--admin-ink-2)]"))
+				.child(
+					Text(clip(&message.body, 140)).class("text-[15px] text-[var(--admin-ink-2)]"),
+				)
 				.child(Text(format!("{category} · just now")).class(style::LABEL)),
 		)
 }
@@ -1559,7 +1570,7 @@ fn meter(proofs: &Proofs, provider: Provider) -> Element {
 						thousands(u64::from(meter.bytes)),
 						thousands(u64::from(meter.limit))
 					))
-					.class("text-xs font-medium tabular-nums text-[var(--admin-ink-2)]"),
+					.class("text-[13px] font-medium tabular-nums text-[var(--admin-ink-2)]"),
 				),
 		)
 		.child(components::bar(fraction.min(1.0), None));

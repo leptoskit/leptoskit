@@ -26,9 +26,9 @@ scroll_view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visibl
             pressable text=None label=Some("Continue") value=None frame=(451.0,320.1,372.0,44.0) visible=true enabled=true
               text text=Some("Continue") label=None value=None frame=(602.7,333.6,68.6,17.1) visible=true enabled=true
         view text=None label=None value=None frame=(449.0,386.1,376.0,104.0) visible=true enabled=true
-          view text=None label=None value=None frame=(449.0,386.1,206.0,48.0) visible=true enabled=true
-            pressable text=None label=Some("Use a different email") value=None frame=(451.0,388.1,202.0,44.0) visible=true enabled=true
-              text text=Some("Use a different email") label=None value=None frame=(462.0,401.6,180.0,17.1) visible=true enabled=true
-          view text=None label=None value=None frame=(449.0,442.1,171.7,48.0) visible=true enabled=true
-            pressable text=None label=Some("Send another code") value=None frame=(451.0,444.1,167.7,44.0) visible=true enabled=true
-              text text=Some("Send another code") label=None value=None frame=(462.0,457.6,145.7,17.1) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,386.1,207.0,48.0) visible=true enabled=true
+            pressable text=None label=Some("Use a different email") value=None frame=(451.0,388.1,203.0,44.0) visible=true enabled=true
+              text text=Some("Use a different email") label=None value=None frame=(462.5,401.6,180.0,17.1) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,442.1,172.7,48.0) visible=true enabled=true
+            pressable text=None label=Some("Send another code") value=None frame=(451.0,444.1,168.7,44.0) visible=true enabled=true
+              text text=Some("Send another code") label=None value=None frame=(462.5,457.6,145.7,17.1) visible=true enabled=true
