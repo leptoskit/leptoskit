@@ -9,8 +9,8 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use super::cli_auth::{Request, request};
 
 use leptoskit_rpc_codegen::{
-	AgentEffect, AgentOperation, ApiKind, CliUpdates, GenerateOptions, Generated, HttpInput,
-	Scaffold, TargetLanguage,
+	AgentEffect, AgentOperation, ApiKind, AppCliParts, CliCommands, CliUpdates, GenerateOptions,
+	Generated, HttpInput, Scaffold, TargetLanguage,
 };
 use serde_json::{Value, json};
 
@@ -169,13 +169,16 @@ fn builtins_and_flags_clear_published_names() {
 fn signed_downloads_reserve_update_only_when_enabled() {
 	let options = GenerateOptions::new(TargetLanguage::Cli, "todos-cli");
 	let pinned = |spec: &super::ApiSpec| {
-		spec.generate_app_cli_with_updates(
+		spec.generate_app_cli_with(
 			&options,
-			Some(CliUpdates {
-				app: "notes",
-				public_key: &"01".repeat(32),
-				default_manifest: None,
-			}),
+			AppCliParts {
+				updates: Some(CliUpdates {
+					app: "notes",
+					public_key: &"01".repeat(32),
+					default_manifest: None,
+				}),
+				..AppCliParts::default()
+			},
 		)
 	};
 	let mut spec = app_spec();
@@ -207,6 +210,65 @@ fn signed_downloads_reserve_update_only_when_enabled() {
 		verb.clone_into(&mut agent.verb);
 		spec.generate_app_cli(&options).unwrap();
 		assert_eq!(pinned(&spec).is_err(), conflict);
+	}
+}
+
+#[test]
+fn an_apps_own_commands_join_only_when_it_has_some() {
+	let options = GenerateOptions::new(TargetLanguage::Cli, "todos-cli");
+	let spec = app_spec();
+	let own = spec
+		.generate_app_cli_with(
+			&options,
+			AppCliParts {
+				commands: Some(CliCommands {
+					package: "todos-commands",
+					path: "../commands",
+				}),
+				..AppCliParts::default()
+			},
+		)
+		.unwrap();
+	let source = |generated: &Generated, path: &str| {
+		generated
+			.files
+			.iter()
+			.find(|file| file.path == Path::new(path))
+			.unwrap()
+			.contents
+			.clone()
+	};
+	let main = source(&own, "src/main.rs");
+	syn::parse_file(&main).unwrap();
+	syn::parse_file(&source(&own, "src/ux.rs")).unwrap();
+	assert!(main.contains("#[command(flatten)]\n\tApp(app_commands::Commands),"));
+	// They run before the runtime and the client that server calls need.
+	assert!(main.find("command.run()").unwrap() < main.find("tokio::runtime").unwrap());
+
+	let manifest: toml::Table = source(&own, "Cargo.toml").parse().unwrap();
+	assert_eq!(
+		manifest["dependencies"]["app_commands"],
+		toml::Value::Table(toml::toml! { package = "todos-commands" path = "../commands" })
+	);
+	assert_eq!(
+		manifest["profile"]["release"]["package"]["clap_builder"]["debug-assertions"].as_bool(),
+		Some(true)
+	);
+	assert!(source(&own, "SKILL.md").contains("todos-cli --help"));
+
+	for file in &spec.generate_app_cli(&options).unwrap().files {
+		for own in [
+			"app_commands",
+			"command_failed",
+			"debug-assertions",
+			"of its own",
+		] {
+			assert!(
+				!file.contents.contains(own),
+				"{own}: {}",
+				file.path.display()
+			);
+		}
 	}
 }
 

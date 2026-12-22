@@ -77,6 +77,10 @@ pub use diagnostics::Diagnostic;
 #[cfg(feature = "generators")]
 pub use diagnostics::DiagnosticKind;
 #[cfg(feature = "generators")]
+pub use generate::AppCliParts;
+#[cfg(feature = "generators")]
+pub use generate::CliCommands;
+#[cfg(feature = "generators")]
 pub use generate::CliUpdates;
 #[cfg(feature = "generators")]
 pub use generate::FileKind;

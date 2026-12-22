@@ -309,6 +309,29 @@ impl GenerateOptions {
 	}
 }
 
+/// What a standalone app CLI has besides its RPC commands.
+#[derive(Default)]
+pub struct AppCliParts<'a> {
+	/// Signed archive downloads through `update`.
+	pub updates: Option<CliUpdates<'a>>,
+	/// The app's hand-written commands.
+	pub commands: Option<CliCommands<'a>>,
+}
+
+/// A crate of hand-written commands that joins a standalone app CLI.
+///
+/// The crate exports `Commands`, a [clap `Subcommand`] that implements `Debug`, with a method
+/// `run(self) -> Result<String, E>` where `E: Display`. The program prints the text, or nothing
+/// when it's empty, and calls `run` without opening a client or needing a server.
+///
+/// [clap `Subcommand`]: https://docs.rs/clap/latest/clap/trait.Subcommand.html
+pub struct CliCommands<'a> {
+	/// The crate's package name.
+	pub package: &'a str,
+	/// The crate's directory, relative to the generated crate, with `/` between its parts.
+	pub path: &'a str,
+}
+
 /// Trust settings embedded only in a standalone app CLI.
 pub struct CliUpdates<'a> {
 	/// App identity in the signed release, independent of the binary name.
@@ -340,21 +363,21 @@ impl ApiSpec {
 	///
 	/// Returns the shared operation validation error for unsafe or ambiguous commands.
 	pub fn generate_app_cli(&self, options: &GenerateOptions) -> Result<Generated, CodegenError> {
-		self.generate_app_cli_with_updates(options, None)
+		self.generate_app_cli_with(options, AppCliParts::default())
 	}
 
-	/// Generate an app CLI with optional signed archive downloads.
+	/// Generate an app CLI with optional signed downloads and commands of the app's own.
 	///
 	/// # Errors
 	///
 	/// Rejects invalid app operations and collisions with the enabled update command.
-	pub fn generate_app_cli_with_updates(
+	pub fn generate_app_cli_with(
 		&self,
 		options: &GenerateOptions,
-		updates: Option<CliUpdates<'_>>,
+		parts: AppCliParts<'_>,
 	) -> Result<Generated, CodegenError> {
 		let selected = self.app_cli_operations()?;
-		if updates.is_some()
+		if parts.updates.is_some()
 			&& let Some(op) = selected
 				.iter()
 				.find(|op| op.agent.group.as_deref().unwrap_or(&op.agent.verb) == "update")
@@ -373,7 +396,8 @@ impl ApiSpec {
 		options.language = TargetLanguage::Cli;
 		let mut context = Context::new(&spec, &options);
 		context.app_cli = true;
-		context.updates = updates;
+		context.updates = parts.updates;
+		context.commands = parts.commands;
 		// Never bind app credentials to the SDK's example origin. Without a
 		// configured origin, authenticated commands require --server-url.
 		context.server_url.get_or_insert_default();
@@ -444,6 +468,7 @@ pub(crate) struct Context<'a> {
 	/// The standalone app CLI uses the configured binary name and command groups.
 	pub app_cli: bool,
 	pub updates: Option<CliUpdates<'a>>,
+	pub commands: Option<CliCommands<'a>>,
 	/// The default server origin, when one is configured.
 	pub server_url: Option<String>,
 	/// Functions whose encodings generated clients can speak.
@@ -480,6 +505,7 @@ impl<'a> Context<'a> {
 			version,
 			app_cli: false,
 			updates: None,
+			commands: None,
 			server_url,
 			functions,
 			skipped,

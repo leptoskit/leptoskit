@@ -335,3 +335,153 @@ fn app_cli_host_release() {
 	denied(&build(), "refusing to overwrite");
 	assert_eq!(fs::read(&bin).unwrap(), b"user file");
 }
+
+/// A notes app's own commands: they read files on this computer, which its server can't.
+const COMMANDS: &str = r#"
+use std::path::PathBuf;
+
+/// Commands that work on files here.
+#[derive(Debug, clap::Subcommand)]
+pub enum Commands {
+    /// Count the words in a file.
+    Words {
+        /// The file to read.
+        file: PathBuf,
+    },
+    /// Work with drafts.
+    #[command(subcommand)]
+    Draft(Draft),
+}
+
+#[derive(Debug, clap::Subcommand)]
+pub enum Draft {
+    /// Start a draft.
+    New,
+}
+
+impl Commands {
+    pub fn run(self) -> Result<String, String> {
+        match self {
+            Self::Words { file } => std::fs::read_to_string(&file)
+                .map(|text| text.split_whitespace().count().to_string())
+                .map_err(|error| format!("{}: {error}", file.display())),
+            Self::Draft(Draft::New) => {
+                println!("started");
+                Ok(String::new())
+            }
+        }
+    }
+}
+"#;
+
+#[test]
+#[ignore = "builds an optimized generated Cargo project and needs the crates.io dependencies"]
+fn app_cli_own_commands() {
+	let root = tempfile::tempdir().unwrap();
+	let dir = root.path();
+	fs::write(
+		dir.join("leptoskit.toml"),
+		CONFIG.replace("[cli]", "[cli]\nenabled = true\ncommands = 'commands'"),
+	)
+	.unwrap();
+	fs::write(dir.join("spec.json"), SPEC).unwrap();
+	// A member of the app's workspace that inherits from it, as a real one would.
+	fs::write(
+		dir.join("Cargo.toml"),
+		"[workspace]\nmembers = ['commands']\n[workspace.dependencies]\nclap = { version = '4', \
+		 features = ['derive'] }\n",
+	)
+	.unwrap();
+	fs::create_dir_all(dir.join("commands/src")).unwrap();
+	fs::write(
+		dir.join("commands/Cargo.toml"),
+		"[package]\nname = 'notes-commands'\nedition = '2024'\n[dependencies]\nclap.workspace = true\n",
+	)
+	.unwrap();
+	let source = dir.join("commands/src/lib.rs");
+	fs::write(&source, COMMANDS).unwrap();
+	let generate = || {
+		lk(dir)
+			.args(["cli", "generate", "--from", "spec.json"])
+			.output()
+			.unwrap()
+	};
+	let built = generate();
+	assert!(
+		built.status.success(),
+		"{}",
+		String::from_utf8_lossy(&built.stderr)
+	);
+	let bin = String::from_utf8(built.stdout).unwrap();
+	let bin = Path::new(bin.trim().strip_prefix("Built ").unwrap());
+
+	// An address nothing answers shows that these commands never call the server.
+	let run = |args: &[&str]| {
+		Command::new(bin)
+			.current_dir(dir)
+			.args(["--server-url", "http://127.0.0.1:9"])
+			.args(args)
+			.output()
+			.unwrap()
+	};
+	let text = |args: &[&str]| {
+		let output = run(args);
+		assert!(output.status.success(), "{args:?}: {output:?}");
+		String::from_utf8(output.stdout).unwrap()
+	};
+	fs::write(dir.join("note.txt"), "three short words").unwrap();
+	assert_eq!(text(&["words", "note.txt"]), "3\n");
+	assert_eq!(text(&["draft", "new"]), "started\n");
+	assert_eq!(
+		serde_json::from_str::<Value>(&text(&["--json", "words", "note.txt"])).unwrap(),
+		json!({"ok": true, "result": 3})
+	);
+	let missing = run(&["--json", "words", "absent.txt"]);
+	assert_eq!(missing.status.code(), Some(1));
+	let error: Value = serde_json::from_slice(&missing.stderr).unwrap();
+	assert_eq!(error["error"]["code"], "command_failed");
+	assert!(
+		error["error"]["message"]
+			.as_str()
+			.unwrap()
+			.starts_with("absent.txt")
+	);
+
+	// They are listed beside the server's commands, everywhere commands are listed.
+	let help = text(&["--help"]);
+	assert!(
+		help.contains("Count the words in a file") && help.contains("notes"),
+		"{help}"
+	);
+	assert!(text(&["completions", "bash"]).contains("words"));
+	assert!(text(&["snapshot", "--view", "index"]).contains("draft"));
+	assert!(!text(&["discover"]).contains("words"));
+	let find = run(&["--non-interactive", "notes", "find", "--title", "x"]);
+	assert_eq!(find.status.code(), Some(3), "it still needs a sign-in");
+
+	// A clash stops the build and leaves the last good program alone.
+	let good = fs::read(bin).unwrap();
+
+	for (commands, clash) in [
+		(
+			COMMANDS
+				.replace("Draft(Draft)", "Notes(Draft)")
+				.replace("Self::Draft(", "Self::Notes("),
+			"notes",
+		),
+		(
+			COMMANDS.replace(
+				"file: PathBuf,",
+				"#[arg(long = \"json\")]\n        file: PathBuf,",
+			),
+			"json",
+		),
+	] {
+		fs::write(&source, commands).unwrap();
+		let output = generate();
+		denied(&output, "don't fit with the generated ones");
+		denied(&output, clash);
+		let unchanged = fs::read(bin).unwrap() == good;
+		assert!(unchanged, "{clash}");
+	}
+}

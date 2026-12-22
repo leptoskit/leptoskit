@@ -9,6 +9,11 @@ use super::*;
 
 mod updates;
 
+/// Most tests are about the commands that come from the server.
+fn generate(config: &LeptoskitConfig, spec: &ApiSpec, url: Option<String>) -> Result<Generated> {
+	super::generate(config, spec, url, None)
+}
+
 fn config() -> LeptoskitConfig {
 	LeptoskitConfig::from_toml(
 		r#"
@@ -338,6 +343,51 @@ fn refuses_changed_files_and_invalid_ci_builds() {
 		.is_err()
 	);
 	assert!(!out.join("releases").exists());
+}
+
+#[test]
+fn own_commands_are_found_by_a_path_that_every_machine_shares() {
+	let mut config = config();
+	let sources = |config: &LeptoskitConfig| {
+		let root = tempfile::tempdir().unwrap();
+		let dir = root.path().join("commands");
+		fs::create_dir(&dir).unwrap();
+		fs::write(
+			dir.join("Cargo.toml"),
+			"[package]\nname = 'notes-commands'\n",
+		)
+		.unwrap();
+		let own = commands::Crate::load(root.path(), &config.cli).unwrap();
+		super::generate(config, &spec(), None, own.as_ref())
+			.unwrap()
+			.files
+			.into_iter()
+			.map(|file| file.contents)
+			.collect::<String>()
+	};
+	assert!(!sources(&config).contains("app_commands"));
+	config.cli.commands = Some("./commands/".into());
+	let first = sources(&config);
+	assert!(first.contains(
+		"app_commands = { package = \"notes-commands\", path = \"../../../../commands\" }"
+	));
+	assert_eq!(first, sources(&config));
+}
+
+#[test]
+fn own_commands_need_a_crate() {
+	let root = tempfile::tempdir().unwrap();
+	let mut config = config();
+	config.cli.commands = Some("commands".into());
+	let error = || {
+		commands::Crate::load(root.path(), &config.cli)
+			.unwrap_err()
+			.to_string()
+	};
+	assert!(error().contains("can't be read"), "{}", error());
+	fs::create_dir(root.path().join("commands")).unwrap();
+	fs::write(root.path().join("commands/Cargo.toml"), "[workspace]\n").unwrap();
+	assert!(error().contains("no package name"), "{}", error());
 }
 
 #[cfg(unix)]
