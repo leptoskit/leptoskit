@@ -54,7 +54,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 		} else {
 			MutationList::new()
 		};
-		let pointed = held.as_deref().map(Pointed::pressing);
+		let pointed = held.as_deref().map(|path| Pointed {
+			path,
+			pressed: true,
+			hovered: false,
+		});
 		let new_root = if source.tree_declares_relationships() {
 			self.record_tree_context_flags(&source);
 

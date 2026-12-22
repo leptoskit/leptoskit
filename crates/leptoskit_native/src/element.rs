@@ -371,16 +371,7 @@ pub(crate) struct Pointed<'a> {
 	pub hovered: bool,
 }
 
-impl<'a> Pointed<'a> {
-	/// A held control at `path`.
-	pub(crate) const fn pressing(path: &'a [usize]) -> Self {
-		Self {
-			path,
-			pressed: true,
-			hovered: false,
-		}
-	}
-
+impl Pointed<'_> {
 	/// What the child at `index` sees: nothing, unless the path runs
 	/// through it.
 	pub(crate) fn child(self, index: usize) -> Option<Self> {
