@@ -848,7 +848,11 @@ macro_rules! function {
 
 /// Every function a formula can call.
 pub(crate) const FUNCTIONS: &[Function] = &[
-	function!("sum", "sum(list)", "The total of a list of numbers. Like the next three, it leaves out `null`."),
+	function!(
+		"sum",
+		"sum(list)",
+		"The total of a list of numbers. Like the next three, it leaves out `null`."
+	),
 	function!("avg", "avg(list)", "The mean of a list of numbers."),
 	function!("min", "min(list) or min(a, b, …)", "The smallest number."),
 	function!("max", "max(list) or max(a, b, …)", "The largest number."),
