@@ -158,7 +158,9 @@ public final class WearablePlugin: NSObject, NativePlugin {
         passive = run
         for (bit, identifier) in ids where mask & bit != 0 {
             guard let sampleType = HKObjectType.quantityType(forIdentifier: identifier) else { continue }
-            let query = HKObserverQuery(sampleType: sampleType, predicate: nil) { @Sendable [weak self] _, completion, _ in
+            let query = HKObserverQuery(
+                sampleType: sampleType, predicate: nil
+            ) { @Sendable [weak self] _, completion, _ in
                 let delivery = Delivery(answer: completion)
                 Task { @MainActor in
                     await self?.readNew(sampleType, run)
@@ -432,7 +434,9 @@ public final class WearablePlugin: NSObject, NativePlugin {
         return out
     }
 
-    private nonisolated static func encodeIntervalDouble(kind: UInt32, startMs: Int64, endMs: Int64, value: Double) -> Data {
+    private nonisolated static func encodeIntervalDouble(
+        kind: UInt32, startMs: Int64, endMs: Int64, value: Double
+    ) -> Data {
         var out = Data()
         appendU32(&out, kind)
         appendI64(&out, startMs)
