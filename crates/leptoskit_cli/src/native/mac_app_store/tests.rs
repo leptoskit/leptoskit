@@ -292,14 +292,10 @@ fn rejects_incompatible_config_and_identity_names_before_running_tools() {
 	f.change_info("LeptosKitUnsignedReleaseWithoutCodePush", false.into());
 	f.config.codepush.enabled = false;
 	f.rejected("CodePush");
-	f.config.native.widgets = vec![leptoskit_config::widgets::WidgetConfig {
-		kind: "status".into(),
-		name: "Status".into(),
-		description: String::new(),
-		sizes: vec![leptoskit_config::widgets::WidgetSize::Small],
-	}];
-	f.rejected("native.widgets");
-	f.config.native.widgets.clear();
+	let widgets = f.opts.app.join("Contents/PlugIns/Widgets.appex");
+	fs::create_dir_all(&widgets).unwrap();
+	f.rejected("--without-widgets");
+	fs::remove_dir_all(widgets.parent().unwrap()).unwrap();
 	f.config.native.apple_team_id = Some("AAAAA11111".into());
 	f.rejected("--team-id");
 	f.config.native.apple_team_id = None;

@@ -112,7 +112,7 @@ Unwired Android frameworks (`Capability::has_builtin_plugin() == false`): Play B
 
 - **Windowing & background modes:** `leptoskit::platform::window_state::desktop` (`WindowOptions`, `WindowLevel`, `WindowChrome`, `VibrancyMaterial`, `CloseBehavior`, `ActivationPolicy`, `TaskbarProgress`, `DockAttention`, `WindowController`), `[native] mode = "window" | "menu-bar" | "background"`, `[native.window]`.
 - **Menus & context menus:** `leptoskit::platform::menu` (`MenuBar`, `Submenu`, `Command`, `Check`, `Radio`, `Role`, `MenuRole`, `ContextMenu`).
-- **Desktop widgets (macOS 14+):** `[[native.widgets]]` + `leptoskit::platform::home_widgets::layout`; presses arrive from `HomeWidgets::next_press` while the app runs. Developer ID only, not the Mac App Store.
+- **Desktop widgets (macOS 14+):** `[[native.widgets]]` + `leptoskit::platform::home_widgets::layout`; presses arrive from `HomeWidgets::next_press` while the app runs. Developer ID only; build with `--without-widgets` for the Mac App Store.
 - **Auto-updates & lifecycle:** `leptoskit::platform::updater`, `tray`, `single_instance`, `power_monitor`, `deep_link`, `shell`, `dialog`, `clipboard`, `notifications`.
 - **Rust plugin auto-registration:** Linux, Windows, and terminal all auto-register Rust `Sync`, `Worker`, and `Async` plugins that declare support for that target (`os`, `crypto`, `store`, `sqlite`, `filesystem`, `http`, `websocket`, `shell`, `clipboard`, `audio`, `logging`, `blob`, `diagnostics`, `image_manipulator`). Linux also auto-registers `web-auth` and `secure-store` (on Windows register those manually in a custom host).
 - **Terminal (`--platform tui`):** Renders every built-in control except `Rive`; `Image`/`Vector`/`Scene3d` draw placeholders; supports `on_key` and controlled focus.

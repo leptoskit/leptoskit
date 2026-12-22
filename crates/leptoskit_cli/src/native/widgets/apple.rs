@@ -285,7 +285,8 @@ fn macos_dir(root: &Path) -> PathBuf {
 	root.join(".leptoskit/macos").join(NAME)
 }
 
-fn appex(application: &Path) -> PathBuf {
+/// Where a macOS app carries its widgets.
+pub fn path(application: &Path) -> PathBuf {
 	application
 		.join("Contents/PlugIns")
 		.join(format!("{NAME}.appex"))
@@ -302,11 +303,18 @@ pub fn generate_macos(root: &Path, config: &LeptoskitConfig, registry: &Registry
 
 	if !configured(config, true) {
 		// The assembled app outlives a build too.
-		for stale in [dir, appex(&root.join(".leptoskit/macos/App.app"))] {
+		let appex = path(&root.join(".leptoskit/macos/App.app"));
+
+		for stale in [&dir, &appex] {
 			if stale.is_dir() {
-				std::fs::remove_dir_all(&stale)
+				std::fs::remove_dir_all(stale)
 					.with_context(|| format!("could not clear {}", stale.display()))?;
 			}
+		}
+
+		// Gone too, unless another extension is in it.
+		if let Some(extensions) = appex.parent() {
+			let _ = std::fs::remove_dir(extensions);
 		}
 
 		return Ok(());
@@ -342,7 +350,7 @@ pub fn assemble_macos(root: &Path, application: &Path) -> Result<()> {
 		 build them. Install it from the App Store, then run `sudo xcode-select --switch \
 		 /Applications/Xcode.app`",
 	)?;
-	let appex = appex(application);
+	let appex = path(application);
 
 	if appex.exists() {
 		std::fs::remove_dir_all(&appex)

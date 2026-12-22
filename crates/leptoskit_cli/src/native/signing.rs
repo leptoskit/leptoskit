@@ -105,6 +105,10 @@ pub struct ReleaseOptions {
 	/// macOS `CFBundleVersion`). Each store upload needs a higher one.
 	#[arg(long, requires = "release")]
 	pub build_number: Option<u64>,
+	/// Leave the widgets under `[[native.widgets]]` out of this build, as
+	/// the Mac App Store and manual iOS signing need.
+	#[arg(long, requires = "release")]
+	pub without_widgets: bool,
 }
 
 /// Reads one environment variable. Tests pass their own.
@@ -695,7 +699,8 @@ impl IosSigning {
 				anyhow::ensure!(
 					!super::widgets::apple::configured(config, false),
 					"manual iOS signing names one provisioning profile, and this app also embeds \
-					 its widgets, which need their own; use automatic signing"
+					 its widgets, which need their own; use automatic signing, or \
+					 --without-widgets"
 				);
 				// The profile applies to every target Xcode builds, and the
 				// pods' own targets refuse one.

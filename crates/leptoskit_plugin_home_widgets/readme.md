@@ -42,7 +42,7 @@ Put an app's status and its main buttons on the home screen, the Lock Screen, or
 | Browser         | Unavailable                     | No home-screen widget backend                                                   |
 | Windows / Linux | Unavailable                     | No widget backend yet                                                           |
 
-iOS needs an App Group, set as `app-group` under `[native.ios]`, for the storage the app shares with its extension. On macOS the two share a folder instead, which the Mac App Store doesn't accept.
+iOS needs an App Group, set as `app-group` under `[native.ios]`, for the storage the app shares with its extension. On macOS the two share a folder instead, which only works outside the Mac App Store.
 
 An app can also draw its own widgets: `set` and `set_timeline` store text for an app-owned WidgetKit extension, `AppWidgetProvider`, or Jetpack Glance receiver to read. Configuration intents, Control Center controls, and Quick Settings tiles still need that native code.
 

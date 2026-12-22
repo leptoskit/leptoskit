@@ -242,10 +242,14 @@ public final class LeptosKitWidgetHost {
     /// can't end a later one.
     private var call = 0
 
-    /// Nil when the app and its widgets have no folder to share: on iOS, that
-    /// is without an App Group.
+    /// Nil when this build carries no widgets, or when the app and its widgets
+    /// have no folder to share: on iOS, that is without an App Group.
     public init?(appGroup: String? = nil) {
-        guard let store = WidgetStore.current(appGroup: appGroup) else { return nil }
+        let extensions = Bundle.main.builtInPlugInsURL
+        guard let widgets = extensions?.appendingPathComponent("Widgets.appex"),
+              FileManager.default.fileExists(atPath: widgets.path),
+              let store = WidgetStore.current(appGroup: appGroup)
+        else { return nil }
         self.store = store
         signal = WidgetPressSignal(store) { [weak self] in
             MainActor.assumeIsolated { self?.wake() }

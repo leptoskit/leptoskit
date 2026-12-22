@@ -82,10 +82,9 @@ impl Options {
 			"Safari extensions and push require separate entitlement review"
 		);
 		ensure!(
-			!super::widgets::apple::configured(config, true),
-			"native.widgets shares a folder with the app through a sandbox exception the Mac App \
-			 Store doesn't accept; leave the widgets out of this build, or publish it with your \
-			 Developer ID"
+			!super::widgets::apple::path(&self.app).exists(),
+			"the app's widgets read its data through a sandbox exception made for apps outside \
+			 the Mac App Store; build it again with --without-widgets"
 		);
 		ensure!(
 			!config.native.package_id.is_empty(),

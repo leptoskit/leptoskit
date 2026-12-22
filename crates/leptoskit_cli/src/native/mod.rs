@@ -425,9 +425,13 @@ fn run_native(
 	build: bool,
 	options: &signing::ReleaseOptions,
 ) -> Result<()> {
-	let (config, root) = LeptoskitConfig::load()?;
+	let (mut config, root) = LeptoskitConfig::load()?;
 	config.ensure_application_root()?;
 	check_track_build(&config, target, release, options)?;
+
+	if options.without_widgets {
+		config.native.widgets.clear();
+	}
 
 	if matches!(target, Target::Wearos | Target::Watchos)
 		&& !host_dir(&root, target).join("Cargo.toml").is_file()

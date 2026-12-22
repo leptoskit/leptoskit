@@ -122,8 +122,8 @@ On iOS, pass the App Group: `LeptosKitWidgetHost(appGroup: "group.com.example.tr
 
 ## Ship it
 
-- **macOS:** building an app with widgets needs Xcode. The widget appears in the gallery after the app has been opened once. A Developer ID release signs the widgets along with the app. The app and its widgets share a folder through a sandbox exception that the Mac App Store doesn't accept, so `lk` refuses to prepare a Mac App Store build of an app with widgets.
-- **iOS:** turn on the App Group for your app's identifier in your Apple developer account. Use automatic signing: a manual profile covers only the app, and the widgets need their own.
+- **macOS:** building an app with widgets needs Xcode. The widget appears in the gallery after the app has been opened once. A Developer ID release signs the widgets along with the app. The app and its widgets share a folder through a sandbox exception meant for apps outside the Mac App Store. For the store, build with `--without-widgets`; `LeptosKitWidgetHost()` is then nil, and `publish` returns `Unavailable`.
+- **iOS:** turn on the App Group for your app's identifier in your Apple developer account. Use automatic signing: a manual profile covers only the app, and the widgets need their own. `--without-widgets` leaves them out there too.
 - **Android:** the widgets are part of the app, with nothing more to set up.
 
 ## Draw your own

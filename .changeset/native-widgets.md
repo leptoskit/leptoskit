@@ -17,4 +17,4 @@ sizes = ["small", "medium"]
 
 The build generates the WidgetKit extension or App Widget that draws it, and releases sign it along with the app. `HomeWidgets::next_press` tells a running app which button someone pressed. A Swift host that keeps running without a window can use `LeptosKitWidgetHost` instead.
 
-iOS needs an App Group, set as `app-group` under `[native.ios]`. An app with widgets can't go to the Mac App Store. The new [widgets guide](https://leptoskit.dev/docs/guide/44-widgets.html) covers the rest.
+iOS needs an App Group, set as `app-group` under `[native.ios]`. Build with `--without-widgets` for the Mac App Store, or for iOS with a manual provisioning profile. The new [widgets guide](https://leptoskit.dev/docs/guide/44-widgets.html) covers the rest.
