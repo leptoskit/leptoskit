@@ -3513,21 +3513,7 @@ pub(crate) async fn release_finished(
 
 				placement.schema_uncertain = false;
 
-				// Once a forward deployment goes live, sync the environment's
-				// stored scale and clear `scale_differs` so future
-				// `leptoskit.toml` edits take effect again without losing a
-				// console override if a deploy fails before going live.
-				let deployed_scale = scale_of_plan(&changing.row.plan.0);
-
-				if let Some(mut env_row) = Environment::query()
-					.filter(|row| row.id.eq(environment_id))
-					.first(tx)
-					.await? && (env_row.scale_differs || env_row.scale.0 != deployed_scale)
-				{
-					env_row.scale = Json(deployed_scale);
-					env_row.scale_differs = false;
-					env_row.save(tx).await?;
-				}
+				sync_scale(tx, environment_id, scale_of_plan(&changing.row.plan.0)).await?;
 			}
 		}
 		ReleaseOutcome::NotReady { process, reason } => {
@@ -3562,6 +3548,29 @@ pub(crate) async fn release_finished(
 
 	if !matches!(outcome, ReleaseOutcome::Applied) {
 		restore_live(tx, &placement).await?;
+	}
+
+	Ok(())
+}
+
+/// Once a forward deployment goes live, the environment's stored scale
+/// becomes the `deployed` one and `scale_differs` is cleared, so future
+/// `leptoskit.toml` edits take effect again without losing a console
+/// override if a deploy fails before going live.
+async fn sync_scale(
+	tx: &Tx,
+	environment_id: Id<Environment>,
+	deployed: crate::projects::EnvironmentScale,
+) -> rpc::Result<()> {
+	if let Some(mut row) = Environment::query()
+		.filter(|row| row.id.eq(environment_id))
+		.first(tx)
+		.await?
+		&& (row.scale_differs || row.scale.0 != deployed)
+	{
+		row.scale = Json(deployed);
+		row.scale_differs = false;
+		row.save(tx).await?;
 	}
 
 	Ok(())
