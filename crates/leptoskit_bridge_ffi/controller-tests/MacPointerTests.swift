@@ -41,6 +41,8 @@ struct MacPointerTests {
             // AppKit gives primary clicks only to a window on screen.
             window.alphaValue = 0
             window.orderFront(nil)
+            // With Keyboard Navigation on, opening the window focuses the first button.
+            events = []
         }
 
         deinit {
