@@ -51,6 +51,8 @@ thread_local! {
 	static QUEUED: Cell<bool> = const { Cell::new(false) };
 	/// The view, or a list in it, is being built. Tasks wait for it.
 	static BUILDING: Cell<bool> = const { Cell::new(false) };
+	/// What was being built asked for a [`render`], which waits for it too.
+	static AGAIN: Cell<bool> = const { Cell::new(false) };
 	/// What the turn the guest is running has asked of the view.
 	static TURN: Cell<Turn> = const { Cell::new(Turn::CLOSED) };
 	/// The event being handled said it changed nothing the view shows.
@@ -105,15 +107,15 @@ impl Turn {
 
 	/// Closes the turn: runs the tasks it queued or woke, then settles what
 	/// they and the turn wrote, rendering once if anything asked. A view built
-	/// then can queue tasks of its own, such as the first run of an effect, and
-	/// they run before this returns.
+	/// then can queue tasks of its own, such as the first run of an effect, or
+	/// ask to be built again. Both happen before this returns.
 	fn close() {
 		for _ in 0..TASK_ROUNDS {
 			let ran = run_tasks();
 			let turn = TURN.replace(Self::CLOSED);
-			sync(turn.event, turn.render);
+			sync(turn.event, turn.render || AGAIN.take());
 
-			if !ran || !QUEUED.get() || !Self::open() {
+			if !(AGAIN.get() || ran && QUEUED.get()) || !Self::open() {
 				return;
 			}
 		}
@@ -225,9 +227,13 @@ fn ensure_owner() {
 /// rewrite the nodes whose value differs. The view is built again only when
 /// it read the signal that changed.
 pub fn flush() {
+	if BUILDING.get() {
+		return;
+	}
+
 	// An event or a poll has already run its tasks, and the host flushes after
 	// every one, so only a task queued since then is worth another run.
-	if QUEUED.get() && Turn::open() {
+	if (QUEUED.get() || AGAIN.get()) && Turn::open() {
 		Turn::close();
 	} else {
 		sync(false, false);
@@ -242,8 +248,15 @@ pub fn flush() {
 /// once when the turn ends instead, however many times this is called, so a
 /// handler that writes several values and renders after each still costs one
 /// build. Layout, responsive styles, and native text measurement stay on the
-/// host. Calling it before [`mount`] has no effect.
+/// host. A component or a list's row that calls this while it is built is
+/// shown first, and built again before the turn ends. Calling it before
+/// [`mount`] has no effect.
 pub fn render() {
+	if BUILDING.get() {
+		AGAIN.set(true);
+		return;
+	}
+
 	if TURN.get().open {
 		Turn::update(|turn| turn.render = true);
 		return;
@@ -320,8 +333,13 @@ pub fn unchanged() {
 /// calls that export after a plugin reply, so an application does not keep an
 /// executor of its own. Tasks queued while the application starts, handles an
 /// event, or builds its view run without a call to this, before that turn
-/// ends.
+/// ends. A call while the view is built waits for it.
 pub fn poll() {
+	if BUILDING.get() {
+		QUEUED.set(true);
+		return;
+	}
+
 	if Turn::open() {
 		Turn::close();
 	} else {

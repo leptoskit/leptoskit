@@ -26,7 +26,10 @@ fn remembered_state_survives_a_rebuild_and_leaves_with_its_screen() {
 	assert_eq!(texts(&host), ["Tap", "Remembered: 2", "Fresh: 0", "Leave"]);
 
 	press(&mut host, 3);
-	assert_eq!(texts(&host), ["Back"]);
+	assert_eq!(
+		texts(&host),
+		["Back", "Ask", "Asked 0, answered 0", "Built: 1", ""]
+	);
 
 	press(&mut host, 0);
 	assert_eq!(
@@ -69,6 +72,23 @@ fn work_a_screen_starts_runs_before_the_turn_ends() {
 			""
 		]
 	);
+}
+
+/// A list builds its rows while the runtime changes the tree, so a row that
+/// asked for a render then used to stop the application.
+#[test]
+fn a_row_can_ask_for_a_render_while_it_is_built() {
+	let Some(mut host) = open(320.0) else {
+		return;
+	};
+	press(&mut host, 3);
+
+	for question in 1..=2 {
+		press(&mut host, 1);
+		let answered = format!("Asked {question}, answered {question}");
+		let built = format!("Built: {}", question + 1);
+		assert_eq!(texts(&host), ["Back", "Ask", &answered, &built, ""]);
+	}
 }
 
 #[test]
