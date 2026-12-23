@@ -33,6 +33,8 @@ use windows::Win32::UI::Accessibility::*;
 /// How long the client may take to answer before the test fails.
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// UI Automation leaves out a window without a size, so what only has a name
+/// gets a height.
 fn app(open: &Arc<AtomicBool>) -> Element {
 	let expanded = open.load(Ordering::SeqCst);
 	let pressed = Arc::clone(open);
@@ -47,13 +49,20 @@ fn app(open: &Arc<AtomicBool>) -> Element {
 			})
 			.child(Text("Details, drawn")),
 		View().role(Role::TabList).aria_label("Sections").children([
-			Pressable("General").role(Role::Tab).aria_selected(true),
-			Pressable("Privacy").role(Role::Tab).aria_selected(false),
+			Pressable("General")
+				.role(Role::Tab)
+				.aria_selected(true)
+				.class("h-8"),
+			Pressable("Privacy")
+				.role(Role::Tab)
+				.aria_selected(false)
+				.class("h-8"),
 		]),
 		Button("Bold").aria_pressed(true),
 		Pressable("Home")
 			.role(Role::Link)
-			.aria_current(Current::Page),
+			.aria_current(Current::Page)
+			.class("h-8"),
 		View()
 			.role(Role::Dialog)
 			.aria_label("Delete it?")
@@ -186,6 +195,8 @@ impl Client {
 /// after it asked to expand and after the app redrew.
 struct Answers {
 	before: Vec<Heard>,
+	/// The name of what "This cannot be undone" is in.
+	around: String,
 	after: Option<ExpandCollapseState>,
 }
 
@@ -193,6 +204,12 @@ fn ask(window: isize) -> windows::core::Result<Answers> {
 	let client = Client::new(window)?;
 	let before = client.listen()?;
 	let details = client.named("Details")?;
+	// SAFETY: As in `Client::elements`.
+	let around = unsafe {
+		let warning = client.named("This cannot be undone")?;
+		let walker = client.automation.ControlViewWalker()?;
+		walker.GetParentElement(&warning)?.CurrentName()?
+	};
 
 	// SAFETY: As in `Client::elements`.
 	let after = unsafe {
@@ -212,7 +229,11 @@ fn ask(window: isize) -> windows::core::Result<Answers> {
 		}
 	};
 
-	Ok(Answers { before, after })
+	Ok(Answers {
+		before,
+		around: around.to_string(),
+		after,
+	})
 }
 
 /// Shows the app in a real window and lets the client listen to it.
@@ -309,18 +330,33 @@ fn a_screen_reader_hears_names_roles_and_states() {
 	heard("Read more");
 	heard("In a plain view");
 
-	for silent in [
-		"Details, drawn",
-		"Drawn inside the link",
-		"Only for show",
-		"",
-	] {
-		assert!(
-			answers.before.iter().all(|heard| heard.name != silent),
-			"{silent:?} is silent in {:#?}",
-			answers.before
-		);
-	}
+	assert_eq!(answers.around, "Delete it?");
+
+	// Everything in the app, from its first element to its last; after it
+	// come the window's own title bar and buttons.
+	let read = answers
+		.before
+		.iter()
+		.map(|heard| heard.name.as_str())
+		.take_while(|name| !name.is_empty())
+		.collect::<Vec<_>>();
+	assert_eq!(
+		read,
+		[
+			"Settings",
+			"Details",
+			"Sections",
+			"General",
+			"Privacy",
+			"Bold",
+			"Home",
+			"Delete it?",
+			"This cannot be undone",
+			"Read more",
+			"In a plain view",
+			"Email",
+		]
+	);
 
 	let email = heard("Email");
 	assert_eq!(email.control, UIA_EditControlTypeId);

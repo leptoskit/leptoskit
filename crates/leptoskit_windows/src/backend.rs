@@ -426,11 +426,58 @@ impl Widget {
 			child.place_tree();
 		}
 
+		self.stack_children();
 		self.update_composition_region();
 		self.refresh_scroll();
 		self.present_overlay();
 
 		self.repaint_layer();
+	}
+
+	/// Orders the children's windows. Windows reads them out, and moves
+	/// between them with Tab, from the front one to the back one, so the
+	/// first child goes in front.
+	fn stack_children(&self) {
+		let children = self.children.borrow();
+		// An overlay's windows are in a popup of their own.
+		let groups = children
+			.iter()
+			.filter(|child| child.shell.is_none() && child.composition_alive.get())
+			.collect::<Vec<_>>();
+		let bounds = groups
+			.iter()
+			.map(|child| {
+				let [x, y, _, _] = child.layout.get();
+				let [left, top, right, bottom] = child.composition_bounds.get();
+				[x + left, y + top, x + right, y + bottom]
+			})
+			.collect::<Vec<_>>();
+		let mut in_front = None;
+
+		for index in crate::stacking::front_to_back(&bounds) {
+			let group = groups[index].composition;
+			// SAFETY: Every group is a live window that this backend owns.
+			unsafe {
+				let placed = match in_front {
+					None => GetWindow(group, GW_HWNDPREV).is_err(),
+					Some(window) => GetWindow(window, GW_HWNDNEXT).is_ok_and(|next| next == group),
+				};
+
+				if !placed {
+					SetWindowPos(
+						group,
+						Some(in_front.unwrap_or(HWND_TOP)),
+						0,
+						0,
+						0,
+						0,
+						SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+					)
+					.expect("owned group can be stacked");
+				}
+			}
+			in_front = Some(group);
+		}
 	}
 
 	/// Shows this overlay's window if it is open and takes it down
@@ -727,12 +774,12 @@ impl Widget {
 
 			SetWindowPos(
 				self.composition,
-				Some(HWND_TOP),
+				None,
 				(x * scale).round() as i32,
 				(y * scale).round() as i32,
 				((right - left) * scale).round().max(0.0) as i32,
 				((bottom - top) * scale).round().max(0.0) as i32,
-				SWP_NOACTIVATE,
+				SWP_NOZORDER | SWP_NOACTIVATE,
 			)
 			.expect("owned group accepts overflow bounds");
 			SetWindowPos(
@@ -961,10 +1008,11 @@ impl Widget {
 			.is_some_and(|parent| parent.kind == NativeKind::Pressable || parent.decorative())
 	}
 
-	/// The window that stands for this widget: its standard control, or its
-	/// frame when it has none. The others only hold it.
-	pub fn is_element_window(&self, hwnd: HWND) -> bool {
-		hwnd == self.control.unwrap_or(self.frame)
+	/// The window that stands for this widget: its standard control, or the
+	/// group around it and its children when it has none. The others only hold
+	/// it.
+	pub fn element_window(&self) -> HWND {
+		self.control.unwrap_or(self.composition)
 	}
 
 	/// Whether something around this widget already reads as one named whole,
@@ -1177,7 +1225,7 @@ impl Widget {
 				);
 			}
 		} else {
-			self.annotate_frame(props);
+			self.annotate_group(props);
 		}
 
 		// SAFETY: The frame is a live window owned by this widget.
@@ -1347,7 +1395,7 @@ impl Widget {
 
 	/// Gives a frame without a standard control its MSAA name, role,
 	/// description, and value.
-	fn annotate_frame(&self, props: &NativeProps) {
+	fn annotate_group(&self, props: &NativeProps) {
 		let label = if self.presentational() {
 			""
 		} else {
@@ -1360,21 +1408,21 @@ impl Widget {
 
 		let aria = props.aria();
 		self.accessibility
-			.annotate_text(self.frame, PROPID_ACC_NAME, label);
+			.annotate_text(self.composition, PROPID_ACC_NAME, label);
 		self.accessibility.annotate(
-			self.frame,
+			self.composition,
 			PROPID_ACC_ROLE,
 			&msaa_i4(msaa_role(aria.role, self.kind)),
 		);
 		self.accessibility.annotate_text(
-			self.frame,
+			self.composition,
 			PROPID_ACC_DESCRIPTION,
 			aria.description.as_deref().unwrap_or(""),
 		);
 
 		if let Some(value) = aria.value_text.as_deref() {
 			self.accessibility
-				.annotate_text(self.frame, PROPID_ACC_VALUE, value);
+				.annotate_text(self.composition, PROPID_ACC_VALUE, value);
 		}
 	}
 

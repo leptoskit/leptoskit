@@ -29,6 +29,8 @@ mod overlay;
 mod pointer;
 #[cfg(target_os = "windows")]
 mod rive;
+#[cfg(any(target_os = "windows", test))]
+mod stacking;
 #[cfg(target_os = "windows")]
 mod vector;
 
