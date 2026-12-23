@@ -104,6 +104,8 @@ mod measure;
 mod overlay;
 
 #[cfg(all(target_os = "macos", feature = "backend"))]
+mod pointer;
+#[cfg(all(target_os = "macos", feature = "backend"))]
 mod pressable;
 #[cfg(all(target_os = "macos", feature = "backend"))]
 mod rive;
@@ -111,6 +113,8 @@ mod rive;
 mod snapshot;
 #[cfg(target_os = "macos")]
 mod text;
+#[cfg(all(target_os = "macos", feature = "backend"))]
+mod text_box;
 
 #[cfg(all(target_os = "macos", feature = "backend"))]
 mod vector;

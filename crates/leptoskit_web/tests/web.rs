@@ -113,6 +113,18 @@ fn rive_server_markup_names_the_canvas_without_serializing_its_asset() {
 }
 
 #[test]
+fn a_tooltip_is_the_title_beside_the_accessible_name() {
+	let html = render(Pressable("Rename the clip").tooltip("Rename \"clip\"")).to_html();
+	assert!(html.contains("aria-label=\"Rename the clip\""), "{html}");
+	assert!(html.contains("title=\"Rename &quot;clip&quot;\""), "{html}");
+	assert!(
+		!render(Pressable("Rename the clip"))
+			.to_html()
+			.contains("title=")
+	);
+}
+
+#[test]
 fn rich_pressables_render_semantic_buttons_with_an_explicit_action_name() {
 	let html = render(
 		Pressable("Open <profile>")

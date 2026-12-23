@@ -18,6 +18,7 @@ use crate::Capitalize;
 use crate::Color;
 use crate::FontFamily;
 use crate::FontWeight;
+use crate::HoverTracking;
 use crate::Keyboard;
 use crate::LineHeight;
 use crate::NativeKind;
@@ -282,6 +283,9 @@ struct FlatWireNode {
 	checked: Option<bool>,
 	radio_group: Option<RadioGroup>,
 	select_options: Option<Vec<SelectOption>>,
+	tooltip: Option<String>,
+	tracks_hover: Option<HoverTracking>,
+	tracks_context_menu: Option<bool>,
 	slider: Option<SliderState>,
 	progress: Option<Progress>,
 	running: Option<bool>,
@@ -377,11 +381,15 @@ impl From<FlatWireNode> for WireNode {
 					checked: flat.checked,
 					radio_group: flat.radio_group,
 					select_options: flat.select_options,
+					tooltip: flat.tooltip,
+					tracks_hover: flat.tracks_hover,
+					tracks_context_menu: flat.tracks_context_menu,
 					slider: flat.slider,
 					progress: flat.progress,
 					running: flat.running,
 					drawing: flat.drawing,
 					border_widths: flat.border_widths,
+					content_insets: None,
 					corner_radii: flat.corner_radii,
 					box_shadow: flat.box_shadow,
 					z_index: flat.z_index,
@@ -452,6 +460,12 @@ struct RestWireNode<'a> {
 	#[serde(skip_serializing_if = "Option::is_none")]
 	select_options: Option<&'a [SelectOption]>,
 	#[serde(skip_serializing_if = "Option::is_none")]
+	tooltip: Option<&'a str>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	tracks_hover: Option<HoverTracking>,
+	#[serde(skip_serializing_if = "Option::is_none")]
+	tracks_context_menu: Option<bool>,
+	#[serde(skip_serializing_if = "Option::is_none")]
 	slider: Option<SliderState>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	progress: Option<Progress>,
@@ -514,6 +528,9 @@ struct RestWireNodeOwned {
 	submit_label: Option<SubmitLabel>,
 	radio_group: Option<RadioGroup>,
 	select_options: Option<Vec<SelectOption>>,
+	tooltip: Option<String>,
+	tracks_hover: Option<HoverTracking>,
+	tracks_context_menu: Option<bool>,
 	slider: Option<SliderState>,
 	progress: Option<Progress>,
 	drawing: Option<Drawing>,
@@ -652,11 +669,16 @@ fn has_rest_fields(
 		checked: _,
 		radio_group,
 		select_options,
+		tooltip,
+		tracks_hover,
+		tracks_context_menu,
 		slider,
 		progress,
 		running: _,
 		drawing,
 		border_widths,
+		// The host's surface works it out from the style.
+		content_insets: _,
 		corner_radii,
 		box_shadow,
 		z_index,
@@ -694,6 +716,9 @@ fn has_rest_fields(
 		|| submit_label.is_some()
 		|| radio_group.is_some()
 		|| select_options.is_some()
+		|| tooltip.is_some()
+		|| tracks_hover.is_some()
+		|| tracks_context_menu.is_some()
 		|| slider.is_some()
 		|| progress.is_some()
 		|| drawing.is_some()
@@ -1043,6 +1068,9 @@ fn write_rest(
 		submit_label: props.submit_label,
 		radio_group: props.radio_group.as_ref(),
 		select_options: props.select_options.as_deref(),
+		tooltip: props.tooltip.as_deref(),
+		tracks_hover: props.tracks_hover,
+		tracks_context_menu: props.tracks_context_menu,
 		slider: props.slider,
 		progress: props.progress,
 		drawing: props.drawing.as_ref(),
@@ -1427,6 +1455,9 @@ impl WireNode {
 				submit_label,
 				radio_group,
 				select_options,
+				tooltip,
+				tracks_hover,
+				tracks_context_menu,
 				slider,
 				progress,
 				drawing,

@@ -68,6 +68,11 @@ final class PressButton: NSButton {
 final class MacTextField: NSTextField {
     var onFocus: (() -> Void)?
 
+    override static var cellClass: AnyClass? {
+        get { MacTextFieldCell.self }
+        set { super.cellClass = newValue }
+    }
+
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
 
@@ -81,6 +86,11 @@ final class MacTextField: NSTextField {
 final class MacSecureTextField: NSSecureTextField {
     var onFocus: (() -> Void)?
 
+    override static var cellClass: AnyClass? {
+        get { MacSecureTextFieldCell.self }
+        set { super.cellClass = newValue }
+    }
+
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
 
@@ -90,12 +100,16 @@ final class MacSecureTextField: NSSecureTextField {
     }
 }
 
+/// A pressable reports when the mouse goes down and up as well as its click.
+///
+/// Assistive technology finds one control named by the app's label. The shared tree refuses anything
+/// interactive inside a pressable, so its content only decorates it.
 final class PressView: NSView {
     /// Whether the Tab key visits buttons, which is Keyboard Navigation in System Settings.
     static var keyboardNavigation: () -> Bool = { NSApplication.shared.isFullKeyboardAccessEnabled }
 
     var onHold: ((Bool) -> Void)?
-    /// Runs when the keyboard presses the control.
+    /// Runs when the keyboard or assistive technology presses the control.
     var onActivate: (() -> Void)?
     var onFocus: ((Bool) -> Void)?
     var isEnabled = true {
@@ -149,6 +163,13 @@ final class PressView: NSView {
         NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
     }
 
+    override func accessibilityPerformPress() -> Bool {
+        guard isAccessibilityEnabled(), let onActivate else { return false }
+        onActivate()
+
+        return true
+    }
+
     override func mouseDown(with event: NSEvent) {
         onHold?(true)
         super.mouseDown(with: event)
@@ -182,6 +203,12 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     private var scrollViewIds: Set<Int> = []
     private let scrolls = ScrollTracker()
     private let motion = LayerMotion()
+    private lazy var pointer: MacPointer = {
+        let pointer = MacPointer(node: { [weak self] in self?.node($0) })
+        pointer.onEvent = { [weak self] id, kind, payload in self?.event(id, kind, payload) }
+
+        return pointer
+    }()
     /// Removed widgets still on screen while they animate out, after the children the renderer places.
     private let exits = ExitingViews<NSView>(
         superview: { $0.superview }, layer: { $0.layer }, remove: { $0.removeFromSuperview() })
@@ -227,6 +254,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         scrollViewIds.removeAll()
         scrolls.removeAll()
         motion.removeAll()
+        pointer.removeAll()
         exits.removeAll()
         root = nil
     }
@@ -398,9 +426,9 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             press.onHold = { [weak self] held in self?.event(item.id, held ? Self.pressIn : Self.pressOut) }
             press.onActivate = { [weak self] in self?.event(item.id, 0) }
             press.onFocus = { [weak self] focused in self?.event(item.id, focused ? Self.focus : Self.blur) }
-            press.addGestureRecognizer(
-                NSClickGestureRecognizer(
-                    target: self, action: #selector(clicked(_:))))
+            let click = NSClickGestureRecognizer(target: self, action: #selector(clicked(_:)))
+            click.delegate = pointer
+            press.addGestureRecognizer(click)
             widget = press
         case "text_input", "TextInput", "password_input", "PasswordInput", "number_input", "NumberInput":
             let secure = ["password_input", "PasswordInput"].contains(item.kind)
@@ -458,6 +486,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         if item.props.focusRequest != nil { focusTarget = item.id }
         properties[item.id] = item.props
         try style(item.props, on: widget)
+        pointer.apply(item.props, to: widget, item.id)
         scrolls.receive(item.props.scrollOffset, for: item.id)
 
         motion.created(item.id, item.props)
@@ -480,6 +509,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             if item.props.focusRequest != nil { focusTarget = item.id }
             properties[item.id] = item.props
             try style(item.props, on: widget)
+            pointer.apply(item.props, to: widget, item.id)
             scrolls.receive(item.props.scrollOffset, for: item.id)
             (widget as? NativeScene3dView)?.show(scene: item.props.scene3d)
             (widget as? NativeVideoView)?.show(player: item.props.video)
@@ -502,6 +532,8 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
                 )
                 if let layer = widget.layer { MacWidgetStyle.relayoutEdgeBorders(on: layer) }
             }
+            MacWidgetStyle.fitCorners(
+                of: (widget as? MacOverlayView)?.content ?? widget, to: properties[item.id]?.cornerRadius)
         }
 
         applyTree(change)
@@ -514,6 +546,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
 
         if let item = change.delete {
             scrolls.forget(item.id)
+            pointer.forget(item.id, widgets[item.id])
             properties[item.id] = nil
             overlayIds.remove(item.id)
             scrollViewIds.remove(item.id)
@@ -734,7 +767,10 @@ enum MacWidgetStyle {
         applyText(props, to: widget)
         MacControlStyle.apply(props, to: widget)
 
-        if let press = widget as? PressView { applyPress(props, to: press) }
+        if let press = widget as? PressView {
+            applyPress(props, to: press)
+            resetAccessibility(of: press, props)
+        }
         applyAria(props, to: widget)
 
         if let image = widget as? NativeRiveImageView {
@@ -743,6 +779,20 @@ enum MacWidgetStyle {
         } else if let image = widget as? NSImageView { try applyImage(props.source, to: image) }
 
         if let vector = widget as? MacVectorView { vector.apply(props) }
+    }
+
+    /// Makes a pressable the button it is without ARIA properties, which `applyAria` then refines, so no
+    /// role or state outlives the properties that set it.
+    private static func resetAccessibility(of press: PressView, _ props: WidgetProps) {
+        press.setAccessibilityElement(true)
+        press.setAccessibilityRole(.button)
+        press.setAccessibilitySubrole(nil)
+        press.setAccessibilityRoleDescription(nil)
+        press.setAccessibilityHelp(nil)
+        press.setAccessibilityValue(nil)
+        press.setAccessibilitySelected(false)
+        press.setAccessibilityEnabled(props.enabled ?? true)
+        press.setAccessibilityChildren([])
     }
 
     private static func applyAria(_ props: WidgetProps, to widget: NSView) {
@@ -758,7 +808,14 @@ enum MacWidgetStyle {
 
         if let roleDesc = aria.ariaRoleDescription { widget.setAccessibilityRoleDescription(roleDesc) }
 
-        if aria.ariaSelected == true || aria.ariaChecked == "true" || aria.ariaPressed == "true" {
+        if aria.role == "switch" {
+            // As `NSSwitch` reports itself: a button of the switch kind, whose value says on or off.
+            widget.setAccessibilitySubrole(.switch)
+
+            if aria.resolvedValueText == nil {
+                widget.setAccessibilityValue(NSNumber(value: aria.ariaChecked == "true" ? 1 : 0))
+            }
+        } else if aria.ariaSelected == true || aria.ariaChecked == "true" || aria.ariaPressed == "true" {
             widget.setAccessibilitySelected(true)
         } else if aria.ariaSelected == false {
             widget.setAccessibilitySelected(false)
@@ -776,7 +833,7 @@ enum MacWidgetStyle {
 
     private static func ariaRole(_ name: String?) -> NSAccessibility.Role? {
         switch name {
-        case "button": .button
+        case "button", "switch": .button
         case "link": .link
         case "img": .image
         case "checkbox": .checkBox
@@ -802,9 +859,16 @@ enum MacWidgetStyle {
     private static func applyLayer(_ props: WidgetProps, to widget: NSView) {
         let layer = widget.layer
         layer?.backgroundColor = props.background.map(color)?.cgColor
-        layer?.cornerRadius = props.cornerRadius ?? 0
+        fitCorners(of: widget, to: props.cornerRadius)
         applyBorder(props, to: widget)
         layer?.masksToBounds = (props.clip ?? false) || (props.cornerRadius ?? 0) > 0
+    }
+
+    /// Rounds the widget's corners, scaled down to fit it as CSS does: `rounded-full` asks for 9999
+    /// points, and a layer whose radius exceeds half its size draws nothing once it clips.
+    static func fitCorners(of widget: NSView, to requested: CGFloat?) {
+        let size = widget.bounds.size
+        widget.layer?.cornerRadius = max(0, min(requested ?? 0, size.width / 2, size.height / 2))
     }
 
     private static func applyBorder(_ props: WidgetProps, to widget: NSView) {
@@ -973,7 +1037,7 @@ enum MacWidgetStyle {
         if let area = widget as? MacTextArea {
             area.apply(
                 props, font: font(props), color: props.color.map(color) ?? .labelColor,
-                alignment: alignment(props))
+                placeholder: placeholderColor(props), alignment: alignment(props))
         }
 
         if let label = widget as? TextLabel {
@@ -984,6 +1048,7 @@ enum MacWidgetStyle {
                 text: props.text ?? "", font: font,
                 color: props.color.map(color) ?? .labelColor, alignment: alignment(props),
                 lineHeight: props.lineHeight?.points(fontSize: font.pointSize),
+                insets: props.contentInsets ?? .zero,
                 spans: props.spans,
                 spanFont: { span in
                     resolveFont(
@@ -1018,11 +1083,12 @@ enum MacWidgetStyle {
         let value = props.value ?? props.text ?? ""
 
         if field.stringValue != value { field.stringValue = value }
-        field.placeholderString = props.placeholder
         field.contentType = contentType(props.textContent)
         field.font = font(props)
+        (field.cell as? MacFieldCell)?.insets = props.contentInsets
         field.textColor = props.color.map(color) ?? .labelColor
         field.alignment = alignment(props)
+        applyPlaceholder(props, to: field)
         field.isEnabled = props.enabled ?? true
         // A field the app paints draws none of its own chrome: no bezel, no
         // fill and no border inside the app's frame, as `MacTextArea` does.
@@ -1036,6 +1102,32 @@ enum MacWidgetStyle {
         // A read-only field refuses edits but stays selectable and copyable.
         field.isEditable = props.readOnly != true
         field.isSelectable = true
+    }
+
+    /// How strongly a placeholder shows its field's text color, as in `leptoskit_appkit`.
+    private static let placeholderOpacity: CGFloat = 0.45
+
+    /// The field's own text color, faded, so it reads on any background the app paints. Without a text
+    /// color it is the system's secondary label color, which adapts to the appearance as the text does.
+    private static func placeholderColor(_ props: WidgetProps) -> NSColor {
+        guard let text = props.color.map(color) else { return .secondaryLabelColor }
+
+        return text.withAlphaComponent(placeholderOpacity * text.alphaComponent)
+    }
+
+    private static func applyPlaceholder(_ props: WidgetProps, to field: NSTextField) {
+        guard let placeholder = props.placeholder else {
+            field.placeholderAttributedString = nil
+
+            return
+        }
+
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = alignment(props)
+        paragraph.lineBreakMode = .byTruncatingTail
+        field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
+            .font: font(props), .foregroundColor: placeholderColor(props), .paragraphStyle: paragraph
+        ])
     }
 
     private static func contentType(_ content: TextContent?) -> NSTextContentType? {

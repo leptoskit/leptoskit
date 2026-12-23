@@ -358,6 +358,38 @@ fn has_own_rules(kind: NativeKind) -> bool {
 	)
 }
 
+/// The element under the pointer while a tree resolves, and what the pointer
+/// does to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pointed<'a> {
+	/// The child indices from the element being resolved to the one pointed
+	/// at. Empty names the element itself.
+	pub path: &'a [usize],
+	/// Whether the user holds it down, so `active:` utilities apply.
+	pub pressed: bool,
+	/// Whether the pointer rests over it, so `hover:` utilities apply.
+	pub hovered: bool,
+}
+
+impl Pointed<'_> {
+	/// What the child at `index` sees: nothing, unless the path runs
+	/// through it.
+	pub(crate) fn child(self, index: usize) -> Option<Self> {
+		match self.path {
+			[first, rest @ ..] if *first == index => Some(Self { path: rest, ..self }),
+			_ => None,
+		}
+	}
+
+	const fn presses_here(self) -> bool {
+		self.pressed && self.path.is_empty()
+	}
+
+	const fn hovers_here(self) -> bool {
+		self.hovered && self.path.is_empty()
+	}
+}
+
 /// Whether a kind has a pressed state for `active:` utilities to style.
 #[doc(hidden)]
 #[must_use]
@@ -399,6 +431,44 @@ impl InheritedProps {
 			hidden: props.hidden == Some(true),
 		}
 	}
+}
+
+/// The padding and borders around the text of a label or a text field, or
+/// `None` for one without any and for every other kind.
+///
+/// Containers have no use for it: layout already places their children inside
+/// their padding. A button centers its title in its whole box.
+fn content_insets(kind: NativeKind, style: &Style) -> Option<leptoskit_yoga::Rect<f32>> {
+	if !matches!(
+		kind,
+		NativeKind::Text
+			| NativeKind::TextRun
+			| NativeKind::RichText
+			| NativeKind::TextInput
+			| NativeKind::PasswordInput
+			| NativeKind::NumberInput
+			| NativeKind::TextArea
+	) {
+		return None;
+	}
+
+	let edge = |padding: leptoskit_yoga::Dimension, border: f32| {
+		let padding = match padding {
+			leptoskit_yoga::Dimension::Points(points) => points.max(0.0),
+			leptoskit_yoga::Dimension::Auto | leptoskit_yoga::Dimension::Percent(_) => 0.0,
+		};
+
+		padding + border.max(0.0)
+	};
+	let insets = leptoskit_yoga::Rect {
+		top: edge(style.padding.top, style.border.top),
+		right: edge(style.padding.right, style.border.right),
+		bottom: edge(style.padding.bottom, style.border.bottom),
+		left: edge(style.padding.left, style.border.left),
+	};
+
+	(insets.top > 0.0 || insets.right > 0.0 || insets.bottom > 0.0 || insets.left > 0.0)
+		.then_some(insets)
 }
 
 /// The resolved fields of a single element without cloning its children,
@@ -1495,24 +1565,23 @@ impl Element {
 	/// chrome keeps the platform's own pressed highlight.
 	#[must_use]
 	pub fn resolved(&self, context: &StyleContext) -> Self {
-		self.resolved_holding(context, None)
+		self.resolved_at(context, None)
 	}
 
-	/// Resolves with the control at child-index path `held` pressed, the
-	/// empty path naming this element.
-	pub(crate) fn resolved_holding(&self, context: &StyleContext, held: Option<&[usize]>) -> Self {
-		self.resolved_tracking(context, held).0
+	/// Resolves with the element `pointed` names under the pointer.
+	pub(crate) fn resolved_at(&self, context: &StyleContext, pointed: Option<Pointed<'_>>) -> Self {
+		self.resolved_tracking(context, pointed).0
 	}
 
-	/// [`Self::resolved_holding`], also reporting whether the tree declares
+	/// [`Self::resolved_at`], also reporting whether the tree declares
 	/// accessibility relationships that resolve across nodes.
 	pub(crate) fn resolved_tracking(
 		&self,
 		context: &StyleContext,
-		held: Option<&[usize]>,
+		pointed: Option<Pointed<'_>>,
 	) -> (Self, bool) {
 		let (mut element, uses_aria) =
-			self.resolve_inherited(context, InheritedProps::default(), held);
+			self.resolve_inherited(context, InheritedProps::default(), pointed);
 		// Nothing resolves relationships, set positions, or live text in a
 		// tree that declares none, and the walk would dominate commits.
 		if uses_aria {
@@ -1529,7 +1598,7 @@ impl Element {
 		&self,
 		context: &StyleContext,
 		parent: InheritedProps,
-		held: Option<&[usize]>,
+		pointed: Option<Pointed<'_>>,
 	) -> (Self, bool) {
 		if let Some(vars) = self
 			.props
@@ -1538,10 +1607,10 @@ impl Element {
 			.and_then(|rare| rare.theme_vars.as_ref())
 		{
 			crate::Theme::with_css_vars(vars, || {
-				self.resolve_inherited_inner(context, parent, held)
+				self.resolve_inherited_inner(context, parent, pointed)
 			})
 		} else {
-			self.resolve_inherited_inner(context, parent, held)
+			self.resolve_inherited_inner(context, parent, pointed)
 		}
 	}
 
@@ -1549,9 +1618,9 @@ impl Element {
 		&self,
 		context: &StyleContext,
 		parent: InheritedProps,
-		held: Option<&[usize]>,
+		pointed: Option<Pointed<'_>>,
 	) -> (Self, bool) {
-		let mut element = self.resolve_own(context, parent, held);
+		let mut element = self.resolve_own(context, parent, pointed);
 		let uses_aria = element.declares_relationships();
 		let child_parent = InheritedProps::from_props(&element.props);
 		let mut children_uses_aria = false;
@@ -1560,12 +1629,9 @@ impl Element {
 			.iter()
 			.enumerate()
 			.map(|(index, child)| {
-				let held = match held {
-					Some([first, rest @ ..]) if *first == index => Some(rest),
-					_ => None,
-				};
+				let pointed = pointed.and_then(|pointed| pointed.child(index));
 
-				let (child, uses) = child.resolve_inherited(context, child_parent, held);
+				let (child, uses) = child.resolve_inherited(context, child_parent, pointed);
 				children_uses_aria |= uses;
 				child
 			})
@@ -1605,7 +1671,7 @@ impl Element {
 		&self,
 		context: &StyleContext,
 		parent: InheritedProps,
-		held: Option<&[usize]>,
+		pointed: Option<Pointed<'_>>,
 	) -> ResolvedOwn {
 		let mut kind = self.kind;
 		let mut style = self.style.to_style();
@@ -1635,15 +1701,25 @@ impl Element {
 		// the application disabled them.
 		let pressed = is_pressable(self.kind)
 			&& props.enabled != Some(false)
-			&& (context.active || held.is_some_and(<[usize]>::is_empty));
+			&& (context.active || pointed.is_some_and(Pointed::presses_here));
+		let hovered = props.enabled != Some(false)
+			&& (context.hover || pointed.is_some_and(Pointed::hovers_here));
 		self.classes.apply(
 			&mut style,
 			&mut props,
 			&StyleContext {
 				active: pressed,
+				hover: hovered,
 				..*context
 			},
 		);
+
+		// A backend that reports hovering does it only for the elements that
+		// ask, so moving the pointer costs nothing anywhere else.
+		if self.classes.uses_hover() && props.tracks_hover.is_none() {
+			props.rare.get_mut().tracks_hover = Some(crate::HoverTracking::Style);
+		}
+
 		props.direction = Some(style.direction);
 
 		// Native backends paint fixed colors; `currentColor` becomes the text
@@ -1706,6 +1782,12 @@ impl Element {
 			props.rare.get_mut().opacity = Some(next);
 		}
 
+		let insets = content_insets(kind, &style);
+
+		if props.content_insets != insets {
+			props.rare.get_mut().content_insets = insets;
+		}
+
 		ResolvedOwn { kind, style, props }
 	}
 
@@ -1715,9 +1797,9 @@ impl Element {
 		&self,
 		context: &StyleContext,
 		parent: InheritedProps,
-		held: Option<&[usize]>,
+		pointed: Option<Pointed<'_>>,
 	) -> Self {
-		let resolved = self.resolve_own_into(context, parent, held);
+		let resolved = self.resolve_own_into(context, parent, pointed);
 		Self {
 			kind: resolved.kind,
 			style: crate::LayoutStyle::from(resolved.style),
@@ -2075,6 +2157,29 @@ impl Element {
 	#[must_use]
 	pub fn accessibility_label(self, label: impl Into<String>) -> Self {
 		self.aria_label(label)
+	}
+
+	/// Shows a short hint while the pointer rests over the element, in the
+	/// platform's own tooltip: `title` in a browser, and the system tooltip
+	/// in a macOS, Windows, or Linux window. Phones and watches show nothing.
+	///
+	/// Use it to name an icon-only button for people who see it, beside the
+	/// [`accessibility_label`](Self::accessibility_label) that names it for
+	/// people who don't. Never put anything there that a reader would miss:
+	/// a keyboard or a finger cannot open it.
+	///
+	/// ```
+	/// use leptoskit_native::components::Pressable;
+	///
+	/// let rename = Pressable("Rename the clip").tooltip("Rename");
+	/// assert_eq!(rename.props.tooltip.as_deref(), Some("Rename"));
+	/// ```
+	#[inline]
+	#[must_use]
+	pub fn tooltip(mut self, text: impl Into<String>) -> Self {
+		let text = text.into();
+		self.props.tooltip = (!text.is_empty()).then_some(text);
+		self
 	}
 
 	/// Sets a stable identifier, unique within the tree, that ARIA
@@ -4000,6 +4105,7 @@ impl Element {
 	#[inline]
 	#[must_use]
 	pub fn on_hover(mut self, handler: impl Fn(bool) + Send + Sync + 'static) -> Self {
+		self.props.tracks_hover = Some(crate::HoverTracking::Handler);
 		self.push_handler(
 			NativeEventSlot::Hover,
 			Arc::new(move |event| {
@@ -4039,6 +4145,7 @@ impl Element {
 		mut self,
 		handler: impl Fn(f32, f32) -> crate::EventOutcome + Send + Sync + 'static,
 	) -> Self {
+		self.props.tracks_context_menu = Some(true);
 		self.push_handler(
 			NativeEventSlot::ContextMenu,
 			Arc::new(move |event| match event {

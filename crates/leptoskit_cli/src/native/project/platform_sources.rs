@@ -11,6 +11,7 @@ pub(crate) const MACOS: &[&str] = &[
 	"desktop/MacWidgetRenderer.swift",
 	"desktop/MacWidgetControls.swift",
 	"desktop/MacTextLabel.swift",
+	"desktop/MacPointer.swift",
 	"desktop/MacScrollView.swift",
 	"desktop/MacOverlayView.swift",
 	"desktop/MacStatusPanel.swift",

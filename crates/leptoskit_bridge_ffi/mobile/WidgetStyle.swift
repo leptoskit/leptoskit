@@ -22,12 +22,15 @@ enum WidgetStyle {
     /// for an unchanged value, which added up across a screen of views.
     @MainActor
     static func apply(_ props: WidgetProps, to widget: UIView) throws {
-        if widget.accessibilityLabel != props.accessibilityLabel {
-            widget.accessibilityLabel = props.accessibilityLabel
+        // A scaled switch is what assistive technology reads, not the box that holds it.
+        let element = (widget as? MobileSwitch)?.control ?? widget
+
+        if element.accessibilityLabel != props.accessibilityLabel {
+            element.accessibilityLabel = props.accessibilityLabel
         }
 
-        if widget.accessibilityIdentifier != props.accessibilityLabel {
-            widget.accessibilityIdentifier = props.accessibilityLabel
+        if element.accessibilityIdentifier != props.accessibilityLabel {
+            element.accessibilityIdentifier = props.accessibilityLabel
         }
 
         if let direction = props.direction {
@@ -56,10 +59,12 @@ enum WidgetStyle {
         applyBorder(props, to: widget)
 
         applyClipping(props, to: widget)
-        applyFocusEffect(props, to: widget)
+        applyFocusEffect(props, to: element)
         WidgetTextStyle.apply(props, to: widget)
         applyControl(props, to: widget)
-        applyAria(props, to: widget)
+
+        if let press = widget as? PressView { resetAccessibility(of: press, props) }
+        applyAria(props, to: element)
         try WidgetImageStyle.apply(props, to: widget)
         (widget as? VectorView)?.apply(props)
     }
@@ -135,6 +140,18 @@ enum WidgetStyle {
         }
     }
 
+    /// Makes a pressable the button it is without ARIA properties, which `applyAria` then refines, so no
+    /// role or state outlives the properties that set it.
+    private static func resetAccessibility(of press: PressView, _ props: WidgetProps) {
+        press.isAccessibilityElement = true
+        press.accessibilityElementsHidden = false
+        press.accessibilityHint = nil
+        press.accessibilityValue = nil
+        press.accessibilityTraits = props.aria?.role == "link" ? .link : .button
+
+        if props.enabled == false { press.accessibilityTraits.insert(.notEnabled) }
+    }
+
     /// Maps WAI-ARIA roles, states, hints, and live regions to UIAccessibility.
     private static func applyAria(_ props: WidgetProps, to widget: UIView) {
         guard let aria = props.aria else { return }
@@ -161,13 +178,17 @@ enum WidgetStyle {
         case "img": traits.insert(.image)
         case "searchbox": traits.insert(.searchField)
         case "slider": traits.insert(.adjustable)
+        case "switch": traits.formUnion([.button, .toggleButton])
         case "tablist": traits.insert(.tabBar)
         case "progressbar", "timer", "status", "marquee": traits.insert(.updatesFrequently)
         case "none", "presentation": widget.isAccessibilityElement = false
         default: break
         }
 
-        if aria.ariaSelected == true || aria.ariaChecked == "true" || aria.ariaPressed == "true" {
+        if aria.role == "switch" {
+            // As `UISwitch` reports it: VoiceOver reads the value of a toggle as on or off.
+            if aria.resolvedValueText == nil { widget.accessibilityValue = aria.ariaChecked == "true" ? "1" : "0" }
+        } else if aria.ariaSelected == true || aria.ariaChecked == "true" || aria.ariaPressed == "true" {
             traits.insert(.selected)
         }
 
@@ -194,7 +215,8 @@ enum WidgetStyle {
         let tint = props.color.map(color) ?? .systemBlue
         (widget as? UIControl)?.isEnabled = props.enabled ?? true
 
-        if let control = widget as? UISwitch {
+        if let control = (widget as? MobileSwitch)?.control {
+            control.isEnabled = props.enabled ?? true
             control.isOn = props.checked ?? false
             control.onTintColor = tint
         }
@@ -239,7 +261,7 @@ enum WidgetStyle {
             well.selectedColor = parsed
         }
 
-        if widget is UISwitch || widget is ChoiceButton || widget is UISlider
+        if widget is MobileSwitch || widget is ChoiceButton || widget is UISlider
             || widget is LinearProgressView || widget is UIActivityIndicatorView {
             widget.accessibilityElementsHidden = props.aria?.ariaHidden ?? false
         }
@@ -447,11 +469,11 @@ struct RecycledViews {
     /// Enough for a screen of a few thousand views; beyond it, views go.
     private static let limit = 4096
     var views: [UIView] = []
-    var labels: [UILabel] = []
+    var labels: [MobileLabel] = []
 
     @MainActor
     mutating func keep(_ widget: UIView) {
-        if type(of: widget) == UILabel.self, labels.count < Self.limit, let label = widget as? UILabel {
+        if labels.count < Self.limit, let label = widget as? MobileLabel {
             label.frame = .zero
             labels.append(label)
         } else if type(of: widget) == UIView.self, views.count < Self.limit {

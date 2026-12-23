@@ -343,3 +343,27 @@ fn observes_layout_notifies_guest_and_bounds_feedback_recursion() {
 	// Initial commit + at most 2 bounded layout-feedback commits (never an infinite loop).
 	assert_eq!(host.commits(), 3);
 }
+
+/// An element that only restyles under the pointer keeps the guest out of
+/// it, so a mouse crossing a long list runs no app code.
+#[test]
+fn hovering_reaches_the_guest_only_where_it_is_handled() {
+	for (tracks, outcome, commits) in [
+		("style", EventOutcome::Unhandled, 1),
+		("handler", EventOutcome::Handled, 2),
+	] {
+		let props = format!(r#"{{"placeholder":"Name","tracks_hover":"{tracks}"}}"#);
+		let guest = control_guest(TEXT_INPUT, &props, EventKind::Hover, r#"{"entered":true}"#);
+		let mut host = WasmHost::headless(guest.as_bytes()).unwrap();
+		host.start(WIDTH, HEIGHT).unwrap();
+		let root = host.surface().root().unwrap();
+		let target = host.surface().children(root)[0];
+		assert_eq!(
+			host.dispatch(target, &NativeEvent::Hover { entered: true })
+				.unwrap(),
+			outcome
+		);
+		assert_eq!(host.commits(), commits, "{tracks}");
+		assert_eq!(host.surface().hovered(), [target], "{tracks}");
+	}
+}

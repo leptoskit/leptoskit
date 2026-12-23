@@ -57,7 +57,7 @@ extension UIKitControls {
 
         let root = host.subviews[0]
 
-        guard let toggle = root.subviews[0] as? UISwitch,
+        guard let toggle = (root.subviews[0] as? MobileSwitch)?.control,
               let checkbox = root.subviews[1] as? UIButton,
               let radio = root.subviews[2] as? UIButton,
               let slider = root.subviews[3] as? UISlider,
@@ -76,6 +76,7 @@ extension UIKitControls {
         try valueControls(renderer, controls, render: render)
         try keyboardControls(renderer, host: host, controls: controls, render: render)
         try keyboardViewportControls()
+        try lateAnswerControls()
     }
 
     private func keyboardViewportControls() throws {
@@ -113,6 +114,63 @@ extension UIKitControls {
         scroll.contentOffset = .zero
         try render("")
         record(scroll.contentOffset == .zero, "an unrelated render preserves manual scroll while editing")
+    }
+
+    /// A guest on its own thread answers after the person has typed on.
+    private func lateAnswerControls() throws {
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+        window?.rootViewController?.view.addSubview(host)
+        let renderer = MobileWidgetRenderer(view: host, devtools: nil)
+        defer { renderer.close(); host.removeFromSuperview() }
+        renderer.answersLater = true
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func render(_ mutations: String) throws {
+            let json = "{\"version\":1,\"root\":1,\"mutations\":[\(mutations)]}"
+            try renderer.render(decoder.decode(Transaction.self, from: Data(json.utf8)))
+        }
+        func answer(_ props: String) throws { try render("{\"UpdateProps\":{\"id\":1,\"props\":\(props)}}") }
+        try render("""
+        {"Create":{"id":1,"kind":"text_input","props":{"value":""}}},
+        {"UpdateLayout":{"id":1,"x":0,"y":0,"width":320,"height":44}}
+        """)
+        guard let field = host.subviews.first as? UITextField, field.becomeFirstResponder() else {
+            record(false, "the late answer fixture creates a focused text field")
+
+            return
+        }
+        func cursor() -> Int? {
+            field.selectedTextRange.map { field.offset(from: field.beginningOfDocument, to: $0.end) }
+        }
+        func shows(_ text: String, _ offset: Int) -> Bool { field.text == text && cursor() == offset }
+
+        field.insertText("h")
+        field.insertText("e")
+        // The answer to the first letter arrives after the second was typed.
+        try answer("{\"value\":\"h\"}")
+        record(shows("he", 2), "a letter typed before the answer stays")
+        try answer("{\"value\":\"he\"}")
+        renderer.settleEdits()
+        record(shows("he", 2), "an accepted edit leaves the text and the cursor alone")
+
+        field.insertText("y")
+        try answer("{\"value\":\"H E Y\"}")
+        renderer.settleEdits()
+        record(shows("H E Y", 5), "a rewritten edit shows the guest's text with the cursor at its end")
+
+        if let middle = field.position(from: field.beginningOfDocument, offset: 3) {
+            field.selectedTextRange = field.textRange(from: middle, to: middle)
+        }
+        field.insertText("x")
+        record(shows("H Ex Y", 4), "a letter lands where the cursor is")
+        renderer.settleEdits()
+        record(shows("H E Y", 3), "a refused letter goes, and the cursor goes back")
+
+        try answer("{\"value\":\"\"}")
+        try answer("{}")
+        field.insertText("mine")
+        renderer.settleEdits()
+        record(shows("mine", 4), "a field without a value keeps what was typed")
     }
 
     private func selectionControls(
@@ -239,7 +297,7 @@ extension UIKitControls {
     }
 }
 
-private struct InteractionEvent {
+struct InteractionEvent {
     let node: Int
     let kind: UInt32
     let text: String

@@ -290,6 +290,8 @@ final class UIKitControls: UIResponder, UIApplicationDelegate {
             try interactionControls()
             try vectorPaintReentryControls()
             try overlayControls()
+            try boxControls()
+            try pressControls()
             try await nativeRiveImage()
             try await coldCandidate()
             try await replacement()
@@ -316,7 +318,7 @@ private extension UIKitControls {
     }
 
     func labelledTextAccessibility() throws {
-        let widget = UILabel()
+        let widget = MobileLabel()
         let cases: [(json: String, value: String?)] = [
             (#"{"text":"First","accessibilityLabel":"Public value"}"#, "First"),
             (#"{"text":"Updated","accessibilityLabel":"Public value"}"#, "Updated"),

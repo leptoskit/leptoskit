@@ -164,7 +164,13 @@ final class MacOverlayView: NSView, NSPopoverDelegate {
             self.host = nil
         }
 
-        if let popover, popover.isShown { popover.close() }
+        if let popover, popover.isShown {
+            // AppKit calls a popover shown until it has faded out, and one opened again in that time would
+            // stay away. Closing at once keeps its answer true to what the app asked for.
+            popover.animates = false
+            popover.close()
+            popover.animates = true
+        }
     }
 
     /// Asks to close as Escape does. The overlay stays until the app closes it.

@@ -55,12 +55,17 @@ internal class NativeRiveImage(
 internal class NativeWidgetRenderer(
     private val root: FrameLayout,
     private val event: (Long, Int, String) -> Unit,
+    /** Whether the guest answers events later, on its own thread, and [settleEdits] follows. */
+    private val answersLater: Boolean = false,
     private val canvasChanged: (Int?) -> Unit = {},
 ) {
     private val context get() = root.context
     private val density get() = root.resources.displayMetrics.density
     private val widgets = mutableMapOf<Long, View>()
     private val controlProps = mutableMapOf<Long, WidgetProps>()
+
+    /** Fields holding text the guest has not answered yet, which is newer than the value it last rendered. */
+    private val edited = LinkedHashSet<Long>()
 
     /** The `id` the app gave each widget that has one, which overlays name as what takes focus. */
     private val names = mutableMapOf<Long, String>()
@@ -143,6 +148,7 @@ internal class NativeWidgetRenderer(
 
         widgets.clear()
         controlProps.clear()
+        edited.clear()
         names.clear()
 
         recycledViews.clear()
@@ -272,7 +278,7 @@ internal class NativeWidgetRenderer(
         if (item.name == null) names.remove(id) else names[id] = item.name
 
         if (view !is NativeOverlayView) {
-            props.apply(view, item)
+            props.apply(view, item, keepsText = id in edited)
 
             return
         }
@@ -366,6 +372,7 @@ internal class NativeWidgetRenderer(
             is RenderMutation.Delete -> {
                 riveBitmaps.remove(change.id)
                 controlProps.remove(change.id)
+                edited.remove(change.id)
                 names.remove(change.id)
                 overlayIds.remove(change.id)
                 editorIds.remove(change.id)
@@ -612,6 +619,34 @@ internal class NativeWidgetRenderer(
         }
     }
 
+    /**
+     * Sends what a person typed. The guest may refuse or rewrite it, so once it has answered, the
+     * field shows the guest's value. Until then the field keeps the typed text: putting the last
+     * value back at once would undo each letter and move the cursor.
+     */
+    private fun edit(
+        id: Long,
+        text: String,
+    ) {
+        if (answersLater) edited.add(id)
+        event(id, CHANGE, text)
+        if (!answersLater) restoreText(id)
+    }
+
+    /** Gives every edited field the guest's value, once the guest has answered every event it was sent. */
+    fun settleEdits() {
+        if (edited.isEmpty()) return
+        val fields = edited.toList()
+        edited.clear()
+        fields.forEach(::restoreText)
+    }
+
+    /** A field without a value belongs to the person typing in it. */
+    private fun restoreText(id: Long) {
+        val field = widgets[id] as? EditText ?: return
+        if (controlProps[id]?.value != null) restoreControl(id, field)
+    }
+
     private fun configureEditors() {
         if (editorIds.isEmpty()) return
         val editors = mutableListOf<EditText>()
@@ -684,7 +719,7 @@ internal class NativeWidgetRenderer(
                 InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         }
 
-        input.addTextChangedListener(InputWatcher(id, { applying }, event) { restoreControl(id, input) })
+        input.addTextChangedListener(InputWatcher({ applying }) { text -> edit(id, text) })
         input.imeOptions = EditorInfo.IME_ACTION_DONE
         input.setOnEditorActionListener { _, action, key ->
             val enter = action == EditorInfo.IME_NULL && key?.keyCode == android.view.KeyEvent.KEYCODE_ENTER
@@ -722,7 +757,7 @@ internal class NativeWidgetRenderer(
         input.imeOptions = EditorInfo.IME_FLAG_NO_ENTER_ACTION
         input.setHorizontallyScrolling(false)
         input.isVerticalScrollBarEnabled = true
-        input.addTextChangedListener(InputWatcher(id, { applying }, event) { restoreControl(id, input) })
+        input.addTextChangedListener(InputWatcher({ applying }) { text -> edit(id, text) })
         input.setOnFocusChangeListener { _, focused -> event(id, if (focused) FOCUS else BLUR, "") }
 
         return input
@@ -833,6 +868,7 @@ internal class NativeWidgetRenderer(
         /** Enough for a screen of a few thousand views; beyond it, views go. */
         const val RECYCLE_LIMIT = 4096
         const val OPAQUE = 255
+        const val CHANGE = 1
         const val SUBMIT = 2
         const val FOCUS = 3
         const val BLUR = 4
@@ -1024,10 +1060,8 @@ internal class PressFrame(
 }
 
 private class InputWatcher(
-    private val id: Long,
     private val isApplying: () -> Boolean,
-    private val event: (Long, Int, String) -> Unit,
-    private val restore: () -> Unit,
+    private val edited: (String) -> Unit,
 ) : TextWatcher {
     override fun beforeTextChanged(
         text: CharSequence?,
@@ -1044,9 +1078,7 @@ private class InputWatcher(
         before: Int,
         count: Int,
     ) {
-        if (isApplying()) return
-        event(id, 1, text?.toString() ?: "")
-        restore()
+        if (!isApplying()) edited(text?.toString() ?: "")
     }
 }
 

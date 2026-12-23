@@ -32,12 +32,14 @@ mod probe {
 	use leptoskit_native::Progress;
 	use leptoskit_native::ProgressValue;
 	use leptoskit_native::RadioGroup;
+	use leptoskit_native::Role;
 	use leptoskit_native::SliderState;
 	use leptoskit_native::Stroke;
 	use leptoskit_native::StrokeScaling;
 	use leptoskit_native::TextAlign;
 	use leptoskit_native::TextMeasurer;
 	use leptoskit_native::TextStyle;
+	use leptoskit_native::Tristate;
 	use leptoskit_native::VectorPath;
 	use leptoskit_native::VectorScaling;
 	use leptoskit_native::ViewBox;
@@ -75,7 +77,9 @@ mod probe {
 	use objc2_quartz_core::kCALineCapRound;
 	use objc2_ui_kit::NSObjectUIAccessibility;
 	use objc2_ui_kit::NSObjectUIAccessibilityAction;
+	use objc2_ui_kit::UIAccessibilityTraitButton;
 	use objc2_ui_kit::UIAccessibilityTraitImage;
+	use objc2_ui_kit::UIAccessibilityTraitNotEnabled;
 	use objc2_ui_kit::UIActivityIndicatorView;
 	use objc2_ui_kit::UIApplication;
 	use objc2_ui_kit::UIButton;
@@ -503,6 +507,7 @@ mod probe {
 		passed.push(checks.disabled_and_hidden().into());
 		passed.push(checks.button_press_phases().into());
 		passed.push(checks.scrolling_and_hit_testing().into());
+		passed.push(checks.pressable_semantics().into());
 
 		passed.push(checks.animations().into());
 		passed.push(checks.appearance().into());
@@ -1156,6 +1161,66 @@ mod probe {
 			"PASS\tnative scrolling accessibility activation, composed hit testing, and modal reset"
 		}
 
+		/// `VoiceOver` finds a pressable as one control, and one with the switch
+		/// role exactly as it finds `UISwitch`.
+		fn pressable_semantics(&self) -> &'static str {
+			let mtm = self.mtm;
+			let pressable = &*self.pressable;
+			let value = |view: &UIView| view.accessibilityValue(mtm).map(|value| value.to_string());
+			// SAFETY: UIKit exports these immutable trait bit flags.
+			let (button, not_enabled) =
+				unsafe { (UIAccessibilityTraitButton, UIAccessibilityTraitNotEnabled) };
+
+			assert!(pressable.isAccessibilityElement(mtm));
+			assert_eq!(pressable.accessibilityTraits(mtm), button);
+			assert_eq!(
+				pressable
+					.accessibilityLabel(mtm)
+					.map(|label| label.to_string()),
+				Some("pressable".to_owned())
+			);
+
+			let native = UISwitch::new(mtm);
+
+			for (checked, on) in [
+				(Some(Tristate::True), true),
+				(Some(Tristate::False), false),
+				(None, false),
+			] {
+				modify(self.surface, "pressable", |props| {
+					props.aria_mut().role = Some(Role::Switch);
+					props.aria_mut().checked = checked;
+				});
+				native.setOn(on);
+				assert_eq!(
+					pressable.accessibilityTraits(mtm),
+					native.accessibilityTraits(mtm)
+				);
+				assert_eq!(value(pressable), value(&native));
+				assert!(pressable.accessibilityActivate(mtm));
+			}
+
+			modify(self.surface, "pressable", |props| {
+				props.aria_mut().role = None;
+				props.aria_mut().checked = None;
+				props.enabled = Some(false);
+			});
+			assert_eq!(pressable.accessibilityTraits(mtm), button | not_enabled);
+			assert_eq!(value(pressable), None);
+
+			modify(self.surface, "pressable", |props| {
+				props.enabled = None;
+				props.aria_mut().hidden = Some(true);
+			});
+			assert!(!pressable.isAccessibilityElement(mtm));
+			modify(self.surface, "pressable", |props| {
+				props.aria_mut().hidden = None;
+			});
+			assert!(pressable.isAccessibilityElement(mtm));
+			assert_eq!(pressable.accessibilityTraits(mtm), button);
+			"PASS\tpressables are one named button, and switches match UISwitch"
+		}
+
 		fn animations(&self) -> &'static str {
 			let surface = self.surface;
 			let mtm = self.mtm;
@@ -1628,9 +1693,12 @@ mod probe {
 			.child(Button("Menu").id("menu").class("w-20 h-10"))
 			.child(
 				Modal(confirming).class("bg-black").child(
-					View()
-						.class("w-64 h-32")
-						.child(TextInput().id("reason").class("w-48 h-8")),
+					View().class("w-64 h-32").child(
+						TextInput()
+							.id("reason")
+							.aria_label("Reason")
+							.class("w-48 h-8"),
+					),
 				),
 			)
 			.child(

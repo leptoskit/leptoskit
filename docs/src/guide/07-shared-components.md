@@ -240,6 +240,43 @@ Controls without `active:` utilities still respond. Every `Pressable`, and every
 
 `active:` is only valid on `Button` and `Pressable`, the controls whose presses every platform reports. On any other element, `.class` panics and `.try_class` returns an error. Inside a `Pressable`, put the pressed styles on the `Pressable` itself. Text color is inherited, so `active:text-white` on the `Pressable` also recolors any child text that sets no color of its own. To check pressed styles in a test, `WidgetTester::hold` holds a control down and `release` lets it go; see [Testing](08-testing.md).
 
+## Respond to the pointer
+
+On a computer, people look for what a control does by resting the pointer on it, and right-click things to act on them. Three calls cover that, and phones and watches ignore them:
+
+```rust
+#[component]
+pub fn ClipRow(title: String) -> Element {
+	let menu_open = remember(|| false);
+
+	View()
+		.class("flex-row items-center gap-3 rounded-lg px-4 py-3 hover:bg-slate-100")
+		.on_context_menu(move |_x, _y| {
+			menu_open.set(true);
+			EventOutcome::Handled
+		})
+		.child(Text(title.clone()).class("flex-1"))
+		.child(
+			Pressable(format!("Delete {title}"))
+				.tooltip("Delete")
+				.class("rounded-md p-2 opacity-60 hover:opacity-100")
+				.child(Text("×")),
+		)
+}
+```
+
+- **`hover:` classes** change colours, opacity, and the cursor while the pointer rests on the element. A row stays lit while the pointer is on a button inside it.
+- **`.tooltip(…)`** shows a short hint after the pointer rests a moment. It suits icon-only buttons. A keyboard or a finger cannot open it, so give the button its full name too, as `Pressable` takes above.
+- **`.on_context_menu(…)`** reports a right-click, with the point in the window. Open a [`Menu`](https://docs.rs/leptoskit_aria/latest/leptoskit_aria/struct.Menu.html) there, and keep every action reachable another way.
+
+What each platform does:
+
+- **Web:** CSS `:hover` behind `@media (hover:hover)`, so touch screens never keep it, the `title` attribute, and the browser's `contextmenu` event.
+- **macOS, Windows, and Linux:** the window restyles the element without running your app, and shows the system's own tooltip. On Windows, the menu key opens the menu as well, and on a Mac so does a Control-click.
+- **iOS, Android, HarmonyOS, watches, and the terminal:** nothing. The element looks as it does at rest.
+
+To run code when the pointer arrives or leaves, use `.on_hover(|entered| …)`.
+
 ## Float controls on glass
 
 Toolbars, sidebars, and floating buttons read best when the content scrolls under them and shows through, frosted. Give the element a translucent background and a backdrop:

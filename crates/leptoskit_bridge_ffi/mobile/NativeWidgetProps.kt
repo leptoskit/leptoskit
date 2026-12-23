@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.Drawable
@@ -49,16 +50,23 @@ internal class NativeWidgetProps(
     private val textStyles = WeakHashMap<TextView, TextStyle>()
     private val keyListeners = WeakHashMap<EditText, android.text.method.KeyListener?>()
 
+    /** The padding each field's theme gave it, kept while the app sets its own. */
+    private val themePadding = WeakHashMap<TextView, Rect>()
+
     /**
      * Apply shared visual state before control-specific text and image state.
      *
      * Each property is set only when it changes: a new or reused view
      * already holds most values, and every Android setter invalidates or
      * re-lays out the view, which added up across a screen of views.
+     *
+     * [keepsText] leaves a text field's words alone, while the guest has yet
+     * to answer newer ones than its value.
      */
     fun apply(
         widget: View,
         props: WidgetProps,
+        keepsText: Boolean = false,
     ) {
         val description = props.accessibilityLabel
 
@@ -101,7 +109,7 @@ internal class NativeWidgetProps(
             widget.foreground = if (painted) null else widget.ripple
         }
 
-        if (widget is TextView) applyText(widget, props)
+        if (widget is TextView) applyText(widget, props, keepsText)
         applyControl(widget, props)
         applyAria(widget, props)
 
@@ -402,11 +410,42 @@ internal class NativeWidgetProps(
             if (rest == null || rest.isNull("drawing")) null else NativeVectorDrawing.decode(rest.getJSONObject("drawing"))
     }
 
+    /**
+     * Keeps a label's or a field's text inside the app's padding: layout gives
+     * the view its border box, so the view leaves the space itself. A field
+     * without any keeps its theme's.
+     */
+    private fun applyInsets(
+        widget: TextView,
+        insets: ContentInsets?,
+    ) {
+        val current = Rect(widget.paddingLeft, widget.paddingTop, widget.paddingRight, widget.paddingBottom)
+        val padding =
+            if (insets != null) {
+                if (widget is EditText && widget !in themePadding) themePadding[widget] = current
+                val scale = density()
+                // Rounded down, so the text keeps every pixel it was measured for.
+                Rect(
+                    (insets.left * scale).toInt(),
+                    (insets.top * scale).toInt(),
+                    (insets.right * scale).toInt(),
+                    (insets.bottom * scale).toInt(),
+                )
+            } else if (widget is NativeLabel) {
+                Rect()
+            } else {
+                themePadding.remove(widget) ?: return
+            }
+
+        if (current != padding) widget.setPadding(padding.left, padding.top, padding.right, padding.bottom)
+    }
+
     private fun applyText(
         widget: TextView,
         props: WidgetProps,
+        keepsText: Boolean,
     ) {
-        val value = textValue(widget, props)
+        val value = if (keepsText) widget.text.toString() else textValue(widget, props)
         val fontSize = (props.fontSize ?: DEFAULT_FONT_SIZE).toFloat()
         // Text fields keep their own single-line height.
         val lineHeight =
@@ -422,14 +461,17 @@ internal class NativeWidgetProps(
                 textStyles[widget]?.spans != spans
 
         if (retext) {
+            val cursor = if (widget is EditText && widget.isFocused) TextCursor.of(widget) else null
             widget.text =
                 if (spans != null) {
                     buildSpans(spans, lineHeight)
                 } else {
                     ExactLineHeightSpan.lined(value, lineHeight)
                 }
+            cursor?.restore(widget as EditText)
         }
         NativeTextLayout.apply(widget)
+        applyInsets(widget, props.contentInsets)
         val hint = props.placeholder
 
         if (widget.hint?.toString() != hint) widget.hint = hint
@@ -635,6 +677,29 @@ internal class NativeWidgetProps(
 
     private companion object {
         const val DEFAULT_FONT_SIZE = 14.0
+    }
+}
+
+/**
+ * Where a person was typing when the app replaced the text. Android moves the
+ * cursor to the start of new text, so the next letter would go in front.
+ */
+internal class TextCursor private constructor(
+    private val offset: Int,
+    private val after: String,
+) {
+    /** Before the same text as it was, or as far along as the new text reaches. */
+    fun restore(field: EditText) {
+        val text = field.text
+        field.setSelection(if (text.endsWith(after)) text.length - after.length else minOf(offset, text.length))
+    }
+
+    companion object {
+        /** Null for a field without a cursor. */
+        fun of(field: EditText): TextCursor? {
+            val offset = field.selectionEnd
+            return if (offset < 0) null else TextCursor(offset, field.text.substring(offset))
+        }
     }
 }
 

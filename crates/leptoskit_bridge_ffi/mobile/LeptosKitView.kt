@@ -195,7 +195,7 @@ class LeptosKitView(
 
     /** The guest's frame clock: a display frame, posted only while the guest waits for one. */
     private val frameCallback = Choreographer.FrameCallback { frameTimeNanos -> deliverFrame(frameTimeNanos) }
-    private val renderer = NativeWidgetRenderer(this, ::event) { onCanvasChanged?.invoke(this) }
+    private val renderer = NativeWidgetRenderer(this, ::event, answersLater = true) { onCanvasChanged?.invoke(this) }
 
     /** The root's opaque background, for the host to paint behind system bars. */
     val canvas: Int? get() = renderer.canvas
@@ -399,15 +399,18 @@ class LeptosKitView(
         width: Int,
         height: Int,
     ) {
+        val dark =
+            resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+                Configuration.UI_MODE_NIGHT_YES
+
         if (!started) {
             started = true
             checkGuest(NativeApp.guestStart(guest, width / density, height / density))
-        } else {
-            val dark =
-                resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
-                    Configuration.UI_MODE_NIGHT_YES
-            checkGuest(NativeApp.guestResize(guest, width / density, height / density, dark))
+            // The guest starts light; tell it at once when the phone is dark.
+            if (!dark) return
         }
+
+        checkGuest(NativeApp.guestResize(guest, width / density, height / density, dark))
     }
 
     private fun checkStatus(status: Int) {
@@ -445,6 +448,8 @@ class LeptosKitView(
         if (guest == 0L) return
         NativeApp.guestAck(guest)
         check(!NativeApp.guestFailed(guest)) { NativeApp.guestError(guest).toString(Charsets.UTF_8) }
+        // Before the transactions, so they hold the answer to every event this counts.
+        val settled = NativeApp.guestEventsSettled(guest)
 
         while (true) {
             val cancelled = NativeApp.guestNextCancelled(guest)
@@ -463,6 +468,7 @@ class LeptosKitView(
             renderer.render(RenderBatch.fromBinary(transaction))
         }
 
+        if (settled) renderer.settleEdits()
         presentRiveFrames()
         riveAnimator?.requestFrame()
         scheduleFrame()

@@ -10,7 +10,7 @@ struct WidgetProps: Decodable {
     let placeholder: String?
     /// What the field holds, as HTML's `autocomplete`; read it through `textContent`.
     let autocomplete: String?
-    let value: String?
+    var value: String?
     let checked: Bool?
     let slider: WidgetSlider?
     let progress: WidgetProgress?
@@ -28,6 +28,8 @@ struct WidgetProps: Decodable {
     let cornerRadius: CGFloat?
     let borderWidth: CGFloat?
     let borderWidths: WidgetBorderWidths?
+    /// The padding and borders around a label's or a field's text: its frame is the border box.
+    let contentInsets: WidgetInsets?
     let borderColor: UInt32?
     let opacity: CGFloat?
     let fontSize: CGFloat?
@@ -74,6 +76,12 @@ struct WidgetProps: Decodable {
     let submitLabel: String?
     /// Whether a `Modal` or `Popover` is showing, and where.
     let overlay: WidgetOverlay?
+    /// The hint a Mac window shows while the pointer rests over the widget. Phones are never sent one.
+    var tooltip: String?
+    /// Why the widget wants to hear the pointer enter and leave, or nil when it does not.
+    var tracksHover: String?
+    /// Whether the widget wants to hear a secondary click.
+    var tracksContextMenu: Bool?
     /// The less common properties the guest keeps by name, such as `focus_ring`.
     let extra: WidgetExtraProps?
 }
@@ -87,6 +95,23 @@ struct WidgetBorderWidths: Decodable, Equatable {
 
     var isUniform: Bool { top == right && right == bottom && bottom == left }
     var any: Bool { top > 0 || right > 0 || bottom > 0 || left > 0 }
+}
+
+/// The space between a text widget's edges and its text, matching `NativeProps::content_insets`.
+struct WidgetInsets: Decodable, Equatable {
+    static let zero = Self(top: 0, right: 0, bottom: 0, left: 0)
+
+    let top: CGFloat
+    let right: CGFloat
+    let bottom: CGFloat
+    let left: CGFloat
+
+    /// The part of `rect` inside the insets, never smaller than nothing. Top is the smaller `y`.
+    func inset(_ rect: CGRect) -> CGRect {
+        CGRect(
+            x: rect.minX + left, y: rect.minY + top,
+            width: max(0, rect.width - left - right), height: max(0, rect.height - top - bottom))
+    }
 }
 
 /// One inline styled run of text, matching `TextSpan`.

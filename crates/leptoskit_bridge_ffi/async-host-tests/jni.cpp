@@ -20,6 +20,7 @@ extern "C" void lk_guest_ack(const lk_guest*) { std::abort(); }
 extern "C" int32_t lk_guest_start(const lk_guest*, float, float) { std::abort(); }
 extern "C" int32_t lk_guest_resize(const lk_guest*, float, float, bool) { std::abort(); }
 extern "C" int32_t lk_guest_event(const lk_guest*, size_t, uint32_t, const uint8_t*, size_t) { std::abort(); }
+extern "C" int32_t lk_guest_events_settled(const lk_guest*) { std::abort(); }
 extern "C" int32_t lk_guest_frame(const lk_guest*, uint64_t, uint64_t) { std::abort(); }
 extern "C" int32_t lk_guest_frame_requested(const lk_guest*) { std::abort(); }
 extern "C" int32_t lk_guest_set_lifecycle(const lk_guest*, int32_t) { std::abort(); }

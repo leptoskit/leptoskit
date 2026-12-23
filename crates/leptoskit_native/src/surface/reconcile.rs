@@ -13,6 +13,7 @@ use crate::backend::MutationList;
 use crate::backend::NativeBackend;
 use crate::element::Element;
 use crate::element::InheritedProps;
+use crate::element::Pointed;
 use crate::element::ResolvedOwn;
 use crate::props::NativeKind;
 use crate::props::NativeProps;
@@ -37,6 +38,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			dark: self.dark,
 			safe_area: self.safe_area,
 			active: false,
+			hover: false,
 		};
 		if self.kept.is_empty() {
 			self.uses_viewport = false;
@@ -52,10 +54,15 @@ impl<B: NativeBackend> NativeSurface<B> {
 		} else {
 			MutationList::new()
 		};
+		let pointed = held.as_deref().map(|path| Pointed {
+			path,
+			pressed: true,
+			hovered: false,
+		});
 		let new_root = if source.tree_declares_relationships() {
 			self.record_tree_context_flags(&source);
 
-			let (element, relationships) = source.resolved_tracking(&context, held.as_deref());
+			let (element, relationships) = source.resolved_tracking(&context, pointed);
 			self.relationships = relationships;
 
 			match self.root {
@@ -71,7 +78,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 					&source,
 					&context,
 					InheritedProps::default(),
-					held.as_deref(),
+					pointed,
 					&mut mutations,
 				),
 				Some(root) => self.update_source_node(
@@ -79,7 +86,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 					&source,
 					&context,
 					InheritedProps::default(),
-					held.as_deref(),
+					pointed,
 					&mut mutations,
 				),
 			}
@@ -97,7 +104,10 @@ impl<B: NativeBackend> NativeSurface<B> {
 		{
 			self.pressed = None;
 			self.commit_source();
+			return;
 		}
+
+		self.restyle_hovered();
 	}
 
 	/// Records whether `element` depends on viewport, safe area, dark mode, or
@@ -222,7 +232,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		source: &Element,
 		context: &StyleContext,
 		parent_inherited: InheritedProps,
-		held: Option<&[usize]>,
+		pointed: Option<Pointed<'_>>,
 		out: &mut MutationList,
 	) -> NodeId {
 		if let Some(vars) = source
@@ -232,10 +242,17 @@ impl<B: NativeBackend> NativeSurface<B> {
 			.and_then(|rare| rare.theme_vars.as_ref())
 		{
 			crate::Theme::with_css_vars(vars, || {
-				self.build_source_subtree_inner(slot, source, context, parent_inherited, held, out)
+				self.build_source_subtree_inner(
+					slot,
+					source,
+					context,
+					parent_inherited,
+					pointed,
+					out,
+				)
 			})
 		} else {
-			self.build_source_subtree_inner(slot, source, context, parent_inherited, held, out)
+			self.build_source_subtree_inner(slot, source, context, parent_inherited, pointed, out)
 		}
 	}
 
@@ -245,26 +262,23 @@ impl<B: NativeBackend> NativeSurface<B> {
 		source: &Element,
 		context: &StyleContext,
 		parent_inherited: InheritedProps,
-		held: Option<&[usize]>,
+		pointed: Option<Pointed<'_>>,
 		out: &mut MutationList,
 	) -> NodeId {
 		self.record_element_context_flags(source);
-		let resolved = source.resolve_own_into(context, parent_inherited, held);
+		let resolved = source.resolve_own_into(context, parent_inherited, pointed);
 		let child_inherited = InheritedProps::from_props(&resolved.props);
 		let id = self.create_resolved_node(slot, resolved, source, out);
 
 		for (index, child) in source.children.iter().enumerate() {
-			let child_held = match held {
-				Some([first, rest @ ..]) if *first == index => Some(rest),
-				_ => None,
-			};
+			let child_pointed = pointed.and_then(|pointed| pointed.child(index));
 
 			self.build_source_subtree(
 				Some((id, index)),
 				child,
 				context,
 				child_inherited,
-				child_held,
+				child_pointed,
 				out,
 			);
 		}
@@ -280,7 +294,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		source: &Element,
 		context: &StyleContext,
 		parent_inherited: InheritedProps,
-		held: Option<&[usize]>,
+		pointed: Option<Pointed<'_>>,
 		out: &mut MutationList,
 	) -> NodeId {
 		if let Some(vars) = source
@@ -290,10 +304,10 @@ impl<B: NativeBackend> NativeSurface<B> {
 			.and_then(|rare| rare.theme_vars.as_ref())
 		{
 			crate::Theme::with_css_vars(vars, || {
-				self.update_source_node_inner(id, source, context, parent_inherited, held, out)
+				self.update_source_node_inner(id, source, context, parent_inherited, pointed, out)
 			})
 		} else {
-			self.update_source_node_inner(id, source, context, parent_inherited, held, out)
+			self.update_source_node_inner(id, source, context, parent_inherited, pointed, out)
 		}
 	}
 
@@ -303,11 +317,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 		source: &Element,
 		context: &StyleContext,
 		parent_inherited: InheritedProps,
-		held: Option<&[usize]>,
+		pointed: Option<Pointed<'_>>,
 		out: &mut MutationList,
 	) -> NodeId {
 		self.record_element_context_flags(source);
-		let resolved = source.resolve_own_into(context, parent_inherited, held);
+		let resolved = source.resolve_own_into(context, parent_inherited, pointed);
 
 		if !self.keeps_identity_parts(id, resolved.kind, &resolved.props) {
 			let slot = self.node_slot(id);
@@ -316,17 +330,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 			let new_id = self.create_resolved_node(slot, resolved, source, out);
 
 			for (index, child) in source.children.iter().enumerate() {
-				let child_held = match held {
-					Some([first, rest @ ..]) if *first == index => Some(rest),
-					_ => None,
-				};
+				let child_pointed = pointed.and_then(|pointed| pointed.child(index));
 
 				self.build_source_subtree(
 					Some((new_id, index)),
 					child,
 					context,
 					child_inherited,
-					child_held,
+					child_pointed,
 					out,
 				);
 			}
@@ -348,17 +359,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 				match reused[index] {
 					Some((child_id, _)) if keeps && self.kept.contains(&child_id) => {}
 					Some((child_id, previous)) => {
-						let child_held = match held {
-							Some([first, rest @ ..]) if *first == previous => Some(rest),
-							_ => None,
-						};
+						let child_pointed = pointed.and_then(|pointed| pointed.child(previous));
 
 						self.update_source_node(
 							child_id,
 							child,
 							context,
 							child_inherited,
-							child_held,
+							child_pointed,
 							out,
 						);
 					}
@@ -389,17 +397,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 				continue;
 			}
 
-			let child_held = match held {
-				Some([first, rest @ ..]) if *first == index => Some(rest),
-				_ => None,
-			};
+			let child_pointed = pointed.and_then(|pointed| pointed.child(index));
 
 			self.update_source_node(
 				child_id,
 				&source.children[index],
 				context,
 				child_inherited,
-				child_held,
+				child_pointed,
 				out,
 			);
 		}
@@ -407,17 +412,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 		for (offset, child) in source.children[common..new_len].iter().enumerate() {
 			let index = common + offset;
 
-			let child_held = match held {
-				Some([first, rest @ ..]) if *first == index => Some(rest),
-				_ => None,
-			};
+			let child_pointed = pointed.and_then(|pointed| pointed.child(index));
 
 			self.build_source_subtree(
 				Some((id, index)),
 				child,
 				context,
 				child_inherited,
-				child_held,
+				child_pointed,
 				out,
 			);
 		}

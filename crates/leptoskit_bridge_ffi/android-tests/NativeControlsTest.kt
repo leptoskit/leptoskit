@@ -185,6 +185,69 @@ class NativeControlsTest {
         }
 
     @Test
+    fun typedTextStaysUntilTheGuestAnswers() =
+        onMain {
+            val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
+            val events = mutableListOf<Pair<Int, String>>()
+            val renderer = NativeWidgetRenderer(root, { _, kind, text -> events.add(kind to text) }, answersLater = true)
+            renderer.render(RenderBatch(1, listOf(RenderMutation.Create(1, "text_input", WidgetProps(value = "")))))
+            val field = root.getChildAt(0) as EditText
+            field.isFocusableInTouchMode = true
+            assertTrue(field.requestFocus())
+            events.clear()
+
+            fun type(text: String) = field.text.insert(field.selectionEnd, text)
+
+            fun answer(value: String?) =
+                renderer.render(RenderBatch(null, listOf(RenderMutation.UpdateProps(1, WidgetProps(value = value)))))
+
+            fun shows(
+                text: String,
+                cursor: Int,
+            ) {
+                assertEquals(text, field.text.toString())
+                assertEquals(cursor, field.selectionEnd)
+            }
+
+            type("h")
+            shows("h", 1)
+            type("e")
+            shows("he", 2)
+            assertEquals(listOf(1 to "h", 1 to "he"), events)
+            // The answer to the first letter arrives after the second was typed.
+            answer("h")
+            shows("he", 2)
+            answer("he")
+            renderer.settleEdits()
+            shows("he", 2)
+
+            // The guest writes capitals, and spaces its text.
+            type("y")
+            answer("H E Y")
+            renderer.settleEdits()
+            shows("H E Y", 5)
+
+            // It refuses a letter typed in the middle: no new value, and the cursor goes back.
+            field.setSelection(3)
+            type("x")
+            shows("H Ex Y", 4)
+            renderer.settleEdits()
+            shows("H E Y", 3)
+
+            // It empties the field, as sending a message does.
+            type("!")
+            answer("")
+            renderer.settleEdits()
+            shows("", 0)
+
+            // A field without a value keeps what was typed.
+            answer(null)
+            type("mine")
+            renderer.settleEdits()
+            shows("mine", 4)
+        }
+
+    @Test
     fun aTextAreaKeepsEnterForANewLine() =
         onMain {
             val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)

@@ -18,6 +18,7 @@ use leptoskit_native::Role;
 use leptoskit_native::SharedTextMeasurer;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::TextContent;
+use leptoskit_native::TextStyle;
 use leptoskit_yoga::NodeId;
 use objc2::MainThreadMarker;
 use objc2::MainThreadOnly;
@@ -94,6 +95,9 @@ use crate::overlay::Presented;
 use crate::overlay::controller_of;
 use crate::text::alignment;
 use crate::text::attributed;
+use crate::text_box::PaddedField;
+use crate::text_box::PaddedLabel;
+use crate::text_box::pad_area;
 use crate::vector::VectorLayers;
 
 /// Renders an existing shared mutation stream as UIKit views and controls.
@@ -146,7 +150,7 @@ enum Control {
 	/// A `Modal` or `Popover`, which UIKit presents in a controller of its
 	/// own.
 	Overlay(Presented),
-	Label(Retained<UILabel>),
+	Label(Retained<PaddedLabel>),
 	Button {
 		button: Retained<UIButton>,
 		target: Retained<ActionTarget>,
@@ -160,7 +164,7 @@ enum Control {
 		target: Retained<ActionTarget>,
 	},
 	Input {
-		field: Retained<UITextField>,
+		field: Retained<PaddedField>,
 		target: Retained<ActionTarget>,
 	},
 	/// A multi-line text view, and the placeholder label drawn over it
@@ -340,10 +344,13 @@ impl UIKitBackend {
 
 		let (view, control) = match kind {
 			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => {
-				let label = UILabel::initWithFrame(UILabel::alloc(self.mtm), frame);
+				let label = PaddedLabel::new(self.mtm);
 				label.setNumberOfLines(0);
 				label.setLineBreakMode(objc2_ui_kit::NSLineBreakMode::ByWordWrapping);
-				(label.clone().into_super(), Control::Label(label))
+				(
+					label.clone().into_super().into_super(),
+					Control::Label(label),
+				)
 			}
 			NativeKind::Button
 			| NativeKind::Checkbox
@@ -386,7 +393,7 @@ impl UIKitBackend {
 				)
 			}
 			NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
-				build_input(self.mtm, kind, frame, target())
+				build_input(self.mtm, kind, target())
 			}
 			NativeKind::TextArea => build_area(self.mtm, frame, target()),
 			NativeKind::Image | NativeKind::Rive => {
@@ -874,6 +881,7 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 				&foreground,
 			)));
 			label.setTextAlignment(alignment(props.text_style()));
+			label.set_insets(props.content_insets);
 		}
 		Control::Button { button, .. } => {
 			apply_button_props(button, widget.kind, props, &foreground, &font, mtm);
@@ -1033,10 +1041,6 @@ fn apply_button_props(
 			mtm,
 		);
 	}
-
-	if kind == NativeKind::Pressable {
-		button.setIsAccessibilityElement(true, mtm);
-	}
 }
 
 /// Masks passwords and prevents keyboard correction or capitalization.
@@ -1130,10 +1134,9 @@ fn return_key(submit_label: Option<SubmitLabel>) -> UIReturnKeyType {
 fn build_input(
 	mtm: MainThreadMarker,
 	kind: NativeKind,
-	frame: CGRect,
 	target: Retained<ActionTarget>,
 ) -> (Retained<UIView>, Control) {
-	let field = UITextField::initWithFrame(UITextField::alloc(mtm), frame);
+	let field = PaddedField::new(mtm);
 
 	if kind == NativeKind::PasswordInput {
 		apply_password_traits(&field);
@@ -1147,7 +1150,7 @@ fn build_input(
 		UIControlEvents::EditingChanged,
 	);
 	(
-		field.clone().into_super().into_super(),
+		field.clone().into_super().into_super().into_super(),
 		Control::Input { field, target },
 	)
 }
@@ -1242,25 +1245,40 @@ fn apply_area_props(
 	// SAFETY: both setters receive a live, non-null object.
 	unsafe {
 		placeholder.setFont(Some(font));
-		placeholder.setTextColor(Some(&UIColor::placeholderTextColor()));
+		placeholder.setTextColor(Some(&placeholder_color(props)));
 	}
 	placeholder.sizeToFit();
-	let inset = text.textContainerInset();
 	let mut frame = placeholder.frame();
-	frame.origin.x = inset.left + 5.0;
-	frame.origin.y = inset.top;
+	frame.origin = pad_area(text, props.content_insets);
 	placeholder.setFrame(frame);
 
 	placeholder.setHidden(!value.is_empty() || props.placeholder.is_none());
 }
 
+/// How strongly a placeholder shows its field's text color, as in
+/// `leptoskit_appkit`.
+const PLACEHOLDER_OPACITY: f64 = 0.45;
+
+/// The text color, faded, so the placeholder reads on any background the app
+/// paints. Without a text color it is the system's placeholder color, which
+/// adapts to the appearance as the text does.
+fn placeholder_color(props: &NativeProps) -> Retained<UIColor> {
+	props
+		.color
+		.map_or_else(UIColor::placeholderTextColor, |text| {
+			color(text)
+				.colorWithAlphaComponent(PLACEHOLDER_OPACITY * f64::from(text.alpha()) / 255.0)
+		})
+}
+
 fn apply_input_props(
-	field: &UITextField,
+	field: &PaddedField,
 	props: &NativeProps,
 	kind: NativeKind,
 	foreground: &UIColor,
 	font: &UIFont,
 ) {
+	field.set_insets(props.content_insets);
 	let value = input_value(props);
 
 	if field
@@ -1271,13 +1289,15 @@ fn apply_input_props(
 	{
 		field.setText(Some(&NSString::from_str(value)));
 	}
-	field.setPlaceholder(
-		props
-			.placeholder
-			.as_ref()
-			.map(|text| NSString::from_str(text))
-			.as_deref(),
-	);
+	let style = TextStyle {
+		line_height: None,
+		..props.text_style()
+	};
+	let placeholder = props
+		.placeholder
+		.as_deref()
+		.map(|text| attributed(text, style, &placeholder_color(props)));
+	field.setAttributedPlaceholder(placeholder.as_deref());
 	let selector = sel!(setTextContentType:);
 	assert!(
 		field.respondsToSelector(selector),

@@ -6,6 +6,10 @@
 //! and hidden semantics. Live regions announce their resolved text through
 //! the announcement notification when it changes.
 
+use std::ffi::c_char;
+use std::ffi::c_void;
+use std::sync::OnceLock;
+
 use leptoskit_native::NativeKind;
 use leptoskit_native::NativeProps;
 use leptoskit_native::Role;
@@ -23,6 +27,7 @@ use objc2_ui_kit::UIAccessibilityTraitButton;
 use objc2_ui_kit::UIAccessibilityTraitHeader;
 use objc2_ui_kit::UIAccessibilityTraitImage;
 use objc2_ui_kit::UIAccessibilityTraitLink;
+use objc2_ui_kit::UIAccessibilityTraitNotEnabled;
 use objc2_ui_kit::UIAccessibilityTraitSearchField;
 use objc2_ui_kit::UIAccessibilityTraitSelected;
 use objc2_ui_kit::UIAccessibilityTraitStaticText;
@@ -30,7 +35,7 @@ use objc2_ui_kit::UIAccessibilityTraitUpdatesFrequently;
 use objc2_ui_kit::UIAccessibilityTraits;
 use objc2_ui_kit::UIView;
 
-/// The traits a declared role adds to a plain view.
+/// The traits a declared role adds to a plain view or a pressable.
 pub(crate) fn traits(role: Role) -> UIAccessibilityTraits {
 	// SAFETY: UIKit exports these immutable trait bit flags.
 	unsafe {
@@ -42,6 +47,9 @@ pub(crate) fn traits(role: Role) -> UIAccessibilityTraits {
 			| Role::Option
 			| Role::Tab
 			| Role::TreeItem => UIAccessibilityTraitButton,
+			// As `UISwitch` reports itself: `VoiceOver` reads the value as on or
+			// off.
+			Role::Switch => UIAccessibilityTraitButton | toggle_button(),
 			Role::Link => UIAccessibilityTraitLink,
 			Role::Heading => UIAccessibilityTraitHeader,
 			Role::Img => UIAccessibilityTraitImage,
@@ -67,6 +75,29 @@ pub(crate) fn traits(role: Role) -> UIAccessibilityTraits {
 	}
 }
 
+/// `UIAccessibilityTraitToggleButton`, or no trait before iOS 17, which added
+/// it. Linking the constant would stop apps launching on the older systems this
+/// crate supports, so it is looked up by name.
+fn toggle_button() -> UIAccessibilityTraits {
+	/// Searches every library the app has loaded.
+	const RTLD_DEFAULT: *mut c_void = std::ptr::without_provenance_mut(-2_isize as usize);
+	static TRAIT: OnceLock<UIAccessibilityTraits> = OnceLock::new();
+
+	unsafe extern "C" {
+		fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+	}
+
+	// SAFETY: the name is a C string, and UIKit exports it as an immutable
+	// trait bit flag that lives as long as the app.
+	*TRAIT.get_or_init(|| unsafe {
+		dlsym(RTLD_DEFAULT, c"UIAccessibilityTraitToggleButton".as_ptr())
+			.cast::<UIAccessibilityTraits>()
+			.as_ref()
+			.copied()
+			.unwrap_or_default()
+	})
+}
+
 /// Applies the accessibility properties of one widget beyond its label.
 pub(crate) fn apply(view: &UIView, props: &NativeProps, kind: NativeKind, mtm: MainThreadMarker) {
 	let aria = props.aria();
@@ -83,8 +114,10 @@ pub(crate) fn apply(view: &UIView, props: &NativeProps, kind: NativeKind, mtm: M
 				aria.role,
 				Some(Role::Checkbox | Role::MenuItemCheckbox | Role::Switch)
 			);
+			// A switch is always on or off, and off until the app says otherwise.
+			let off = (aria.role == Some(Role::Switch)).then_some(Tristate::False);
 			custom
-				.then_some(aria.checked)
+				.then_some(aria.checked.or(off))
 				.flatten()
 				.map(|checked| match checked {
 					Tristate::True => "1",
@@ -100,7 +133,13 @@ pub(crate) fn apply(view: &UIView, props: &NativeProps, kind: NativeKind, mtm: M
 	// VoiceOver, not keep hiding its siblings.
 	view.setAccessibilityViewIsModal(aria.modal == Some(true), mtm);
 
-	// Controls report their own traits; declared roles restyle plain views.
+	if kind == NativeKind::Pressable {
+		view.setIsAccessibilityElement(!aria.is_hidden(), mtm);
+		view.setAccessibilityTraits(pressable_traits(props), mtm);
+	}
+
+	// Other controls report their own traits; declared roles restyle plain
+	// views.
 	if matches!(
 		kind,
 		NativeKind::View | NativeKind::ScrollView | NativeKind::Text | NativeKind::TextRun
@@ -114,6 +153,31 @@ pub(crate) fn apply(view: &UIView, props: &NativeProps, kind: NativeKind, mtm: M
 		}
 
 		view.setAccessibilityTraits(role_traits, mtm);
+	}
+}
+
+/// The traits of a pressable: a button, unless its role is another control.
+fn pressable_traits(props: &NativeProps) -> UIAccessibilityTraits {
+	let aria = props.aria();
+	let role = aria.role.map_or(0, traits);
+
+	// SAFETY: UIKit exports these immutable trait bit flags.
+	unsafe {
+		let mut all = if role == 0 {
+			UIAccessibilityTraitButton
+		} else {
+			role
+		};
+
+		if aria.selected == Some(true) {
+			all |= UIAccessibilityTraitSelected;
+		}
+
+		if props.enabled == Some(false) {
+			all |= UIAccessibilityTraitNotEnabled;
+		}
+
+		all
 	}
 }
 

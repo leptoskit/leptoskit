@@ -1203,6 +1203,11 @@ fn compile_element_node(
 		None
 	}
 	.or_else(|| (kind == NativeKind::ActivityIndicator).then(|| "Loading".to_owned()));
+	let tooltip = if has_rare {
+		props.tooltip.clone()
+	} else {
+		None
+	};
 	let custom_control = has_rare && semantics::custom_control(kind, props.aria());
 	let focused = has_rare && props.focused == Some(true);
 	let scroll = if has_rare {
@@ -1412,6 +1417,7 @@ fn compile_element_node(
 	// attribute.
 	out.set_attr("class", class);
 	out.set_attr_opt("aria-label", label);
+	out.set_attr_opt("title", tooltip);
 
 	if !enabled {
 		out.set_attr("aria-disabled", "true");

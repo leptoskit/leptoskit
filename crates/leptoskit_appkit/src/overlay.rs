@@ -300,7 +300,12 @@ impl Hanging {
 	/// Closes the popover without asking its delegate.
 	pub(crate) fn hide(&self) {
 		if self.popover.isShown() {
+			// AppKit calls a popover shown until it has faded out, and one
+			// opened again in that time would stay away. Closing at once keeps
+			// its answer true to what the app asked for.
+			self.popover.setAnimates(false);
 			self.popover.close();
+			self.popover.setAnimates(true);
 		}
 	}
 

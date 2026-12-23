@@ -39,6 +39,7 @@ use crate::ControlTreeError;
 use crate::Element;
 use crate::EventOutcome;
 use crate::HeadlessBackend;
+use crate::HoverTracking;
 use crate::Mutation;
 use crate::NativeBackend;
 use crate::NativeEvent;
@@ -381,11 +382,19 @@ impl<B: NativeBackend> DirectHost<B> {
 	/// Dispatches a native event directly to committed handlers on `target`,
 	/// then re-renders if reactive state, appearance, or plain view state
 	/// changed.
+	///
+	/// Holding a control and resting the pointer on an element restyle them
+	/// with their `active:` and `hover:` utilities without building the tree
+	/// again.
 	pub fn dispatch(
 		&mut self,
 		target: NodeId,
 		event: &NativeEvent,
 	) -> Result<EventOutcome, ControlTreeError> {
+		if self.restyle(target, event) {
+			return Ok(EventOutcome::Unhandled);
+		}
+
 		let viewport = self.current_viewport();
 		let _viewport = ViewportGuard::enter(viewport);
 		let unchanged = UnchangedGuard::enter();
@@ -409,6 +418,24 @@ impl<B: NativeBackend> DirectHost<B> {
 		}
 
 		Ok(outcome)
+	}
+
+	/// Restyles `target` for what the pointer does to it. Returns whether
+	/// that is all the event is for, with no handler to run.
+	fn restyle(&mut self, target: NodeId, event: &NativeEvent) -> bool {
+		match *event {
+			NativeEvent::PressIn => self.surface.press_in(target),
+			NativeEvent::PressOut => self.surface.press_out(target),
+			NativeEvent::Hover { entered } => {
+				self.surface.hover(target, entered);
+
+				return self.surface.is_alive(target)
+					&& self.surface.props(target).tracks_hover == Some(HoverTracking::Style);
+			}
+			_ => return false,
+		}
+
+		true
 	}
 
 	fn current_viewport(&self) -> Option<(f32, f32)> {
@@ -555,6 +582,42 @@ mod tests {
 	use crate::reactive::Show;
 	use crate::reactive::Update;
 	use crate::remember::remember;
+
+	#[test]
+	fn the_pointer_restyles_without_building_the_tree_again() {
+		let builds = Arc::new(AtomicUsize::new(0));
+		let heard = Arc::new(AtomicUsize::new(0));
+		let (building, hearing) = (Arc::clone(&builds), Arc::clone(&heard));
+		let mut host = DirectHost::headless(move || {
+			building.fetch_add(1, Ordering::Relaxed);
+			let hearing = Arc::clone(&hearing);
+			View()
+				.child(Button("Quiet").class("opacity-50 hover:opacity-75 active:opacity-100"))
+				.child(View().class("hover:opacity-75").on_hover(move |_| {
+					hearing.fetch_add(1, Ordering::Relaxed);
+				}))
+		});
+		host.start(390.0, 844.0).unwrap();
+		let children = host.surface().children(host.root().unwrap()).to_vec();
+		let mut opacity_after = |id, event| {
+			host.dispatch(id, &event).unwrap();
+			host.surface().props(id).opacity
+		};
+		let [quiet, loud] = children[..] else {
+			panic!("two children");
+		};
+		let enter = NativeEvent::Hover { entered: true };
+		let leave = NativeEvent::Hover { entered: false };
+		assert_eq!(opacity_after(quiet, enter.clone()), Some(0.75));
+		assert_eq!(opacity_after(quiet, NativeEvent::PressIn), Some(1.0));
+		assert_eq!(opacity_after(quiet, NativeEvent::PressOut), Some(0.75));
+		assert_eq!(opacity_after(quiet, leave), Some(0.5));
+		assert_eq!(builds.load(Ordering::Relaxed), 1);
+
+		assert_eq!(heard.load(Ordering::Relaxed), 0);
+		assert_eq!(opacity_after(loud, enter), Some(0.75));
+		assert_eq!(heard.load(Ordering::Relaxed), 1);
+	}
 
 	#[test]
 	fn renders_reactively_on_press_and_flush() {

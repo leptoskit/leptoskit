@@ -71,6 +71,7 @@
 //!                     16 aria_set_size:u32, 17 aria_description:str,
 //!                     18 aria_role_description:str, 19 aria_value_text:str,
 //!                     20 tab_index:i32)
+//!                  12 content_insets (top:f32 right:f32 bottom:f32 left:f32)
 //!               31 rest str: every other set property, as the JSON object
 //!                  the JSON transaction sends for props
 //! str8        = length:u8 utf8
@@ -188,6 +189,7 @@ const EXT_KEYBOARD: u32 = 1 << 8;
 const EXT_CAPITALIZE: u32 = 1 << 9;
 const EXT_SUBMIT_LABEL: u32 = 1 << 10;
 const EXT_ARIA: u32 = 1 << 11;
+const EXT_CONTENT_INSETS: u32 = 1 << 12;
 
 const ARIA_ROLE: u32 = 1 << 0;
 const ARIA_LEVEL: u32 = 1 << 1;
@@ -598,6 +600,12 @@ impl Writer {
 			self.aria(aria)?;
 		}
 
+		if ext & EXT_CONTENT_INSETS != 0
+			&& let Some(insets) = props.content_insets
+		{
+			self.f32s(&[insets.top, insets.right, insets.bottom, insets.left])?;
+		}
+
 		Ok(())
 	}
 
@@ -934,9 +942,22 @@ impl Writer {
 	}
 }
 
+/// Whether this host's window has a pointer to rest or right-click with. A
+/// phone or watch is never sent tooltips, nor asked to track the pointer.
+const POINTER_HOST: bool = !cfg!(any(
+	target_os = "ios",
+	target_os = "watchos",
+	target_os = "android",
+	target_env = "ohos"
+));
+
 /// Encodes any property outside the typed `LKB1` bitset as JSON, returning
 /// `None` with zero cloning and zero JSON allocation when only typed fields
 /// are present.
+#[expect(
+	clippy::too_many_lines,
+	reason = "an exhaustive list of properties, so a new one cannot be left out unnoticed"
+)]
 fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 	let NativeProps {
 		// Typed fields sent directly in the binary record.
@@ -986,6 +1007,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		keyboard: _,
 		capitalize: _,
 		submit_label: _,
+		content_insets: _,
 		// Conditionally typed fields.
 		aria,
 		spans,
@@ -1011,9 +1033,14 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		box_shadow,
 		z_index,
 		theme_vars,
+		tooltip,
+		tracks_hover,
+		tracks_context_menu,
 		extra,
 	} = rare;
 
+	let pointer_hints = POINTER_HOST
+		&& (tooltip.is_some() || tracks_hover.is_some() || tracks_context_menu.is_some());
 	let spans_in_binary = spans_use_binary(spans.as_deref());
 	let max_length_in_binary = max_length_uses_binary(*max_length);
 	let aria_in_binary = aria_uses_binary(aria.as_deref());
@@ -1035,6 +1062,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 		|| box_shadow.is_some()
 		|| z_index.is_some()
 		|| theme_vars.is_some()
+		|| pointer_hints
 		|| (spans.is_some() && !spans_in_binary)
 		|| (max_length.is_some() && !max_length_in_binary)
 		|| (aria.is_some() && !aria_in_binary)
@@ -1084,6 +1112,14 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 	rest.keyboard = None;
 	rest.capitalize = None;
 	rest.submit_label = None;
+	rest.content_insets = None;
+
+	if !POINTER_HOST {
+		rest.tooltip = None;
+		rest.tracks_hover = None;
+		rest.tracks_context_menu = None;
+	}
+
 	if spans_in_binary {
 		rest.spans = None;
 	}
@@ -1113,6 +1149,7 @@ fn ext_mask(props: &NativeProps) -> u32 {
 		(EXT_CAPITALIZE, props.capitalize.is_some()),
 		(EXT_SUBMIT_LABEL, props.submit_label.is_some()),
 		(EXT_ARIA, aria_uses_binary(props.aria.as_deref())),
+		(EXT_CONTENT_INSETS, props.content_insets.is_some()),
 	] {
 		if set {
 			ext |= bit;

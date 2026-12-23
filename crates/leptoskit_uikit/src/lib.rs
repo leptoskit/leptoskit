@@ -32,6 +32,8 @@ mod rive;
 #[cfg(all(target_os = "ios", feature = "backend"))]
 mod text;
 #[cfg(all(target_os = "ios", feature = "backend"))]
+mod text_box;
+#[cfg(all(target_os = "ios", feature = "backend"))]
 mod vector;
 
 #[cfg(all(target_os = "ios", feature = "backend"))]

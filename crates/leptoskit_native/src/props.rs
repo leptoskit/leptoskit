@@ -588,6 +588,15 @@ pub struct RareProps {
 	/// rather than boxing the whole widget.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub border_widths: Option<BorderWidths>,
+	/// The space between a text widget's edges and its text: the padding and
+	/// borders of the element's own layout style, in layout units.
+	///
+	/// [`NativeSurface`](crate::NativeSurface) sets it on labels and text
+	/// fields as it resolves them, since a backend is given only the border
+	/// box. Setting it on an element has no effect. Percentage padding still
+	/// takes its space in layout but is left out here.
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub content_insets: Option<leptoskit_yoga::Rect<f32>>,
 	/// Per-corner border radii (`rounded-t-*`, `rounded-tl-*`, …). Unset means
 	/// every corner uses [`corner_radius`](NativeProps::corner_radius).
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
@@ -673,9 +682,41 @@ pub struct RareProps {
 	/// The choices offered by a `Select` control, in display order.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
 	pub select_options: Option<Vec<SelectOption>>,
+	/// A short hint a desktop window shows while the pointer rests over the
+	/// widget, set by [`Element::tooltip`](crate::Element::tooltip).
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub tooltip: Option<String>,
+	/// Why the backend reports the pointer entering and leaving this widget.
+	/// Unset, it reports nothing: see [`HoverTracking`].
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub tracks_hover: Option<HoverTracking>,
+	/// Whether the backend reports a secondary click on this widget as
+	/// [`NativeEvent::ContextMenu`], set by
+	/// [`Element::on_context_menu`](crate::Element::on_context_menu).
+	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "Option::is_none"))]
+	pub tracks_context_menu: Option<bool>,
 	/// Platform-specific properties, keyed by name.
 	#[cfg_attr(feature = "serde", serde(skip_serializing_if = "BTreeMap::is_empty"))]
 	pub extra: BTreeMap<String, PropValue>,
+}
+
+/// Why a widget wants to know that the pointer rests over it.
+///
+/// Reports cost a crossing each, so a backend sends them only for widgets
+/// that carry this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(
+	feature = "serde",
+	derive(serde::Serialize, serde::Deserialize),
+	serde(rename_all = "snake_case")
+)]
+pub enum HoverTracking {
+	/// Its classes use `hover:`. The surface restyles it, and the app is not
+	/// told.
+	Style,
+	/// The app handles [`Element::on_hover`](crate::Element::on_hover), and
+	/// the surface restyles it too when its classes use `hover:`.
+	Handler,
 }
 
 /// One choice in a [`Select`](crate::components::Select) control.
@@ -771,6 +812,7 @@ impl RareProps {
 		running: None,
 		drawing: None,
 		border_widths: None,
+		content_insets: None,
 		corner_radii: None,
 		box_shadow: None,
 		z_index: None,
@@ -786,6 +828,9 @@ impl RareProps {
 		motion: None,
 		appearance: None,
 		select_options: None,
+		tooltip: None,
+		tracks_hover: None,
+		tracks_context_menu: None,
 		extra: BTreeMap::new(),
 	};
 }
@@ -921,6 +966,7 @@ impl fmt::Debug for Rare {
 			.field("running", &rare.running)
 			.field("drawing", &rare.drawing)
 			.field("border_widths", &rare.border_widths)
+			.field("content_insets", &rare.content_insets)
 			.field("corner_radii", &rare.corner_radii)
 			.field("box_shadow", &rare.box_shadow)
 			.field("z_index", &rare.z_index)
@@ -936,6 +982,9 @@ impl fmt::Debug for Rare {
 			.field("motion", &rare.motion)
 			.field("appearance", &rare.appearance)
 			.field("select_options", &rare.select_options)
+			.field("tooltip", &rare.tooltip)
+			.field("tracks_hover", &rare.tracks_hover)
+			.field("tracks_context_menu", &rare.tracks_context_menu)
 			.field("extra", &rare.extra)
 			.finish()
 	}

@@ -48,7 +48,8 @@ A mutex-guarded state with a condition variable carries two queues. The UI side 
   - answers to system Back, in the order it was offered: went back, or leave. The UI thread keeps the callbacks waiting for them and drops them if the guest fails or stops first;
   - the first failure.
 - **Flags:** whether the guest waits for a frame, and whether it owns Rive scenes. The UI side reads these without the mutex.
-- **Notification:** when the outbox gains something, the guest calls the platform's notify callback, at most once until the UI thread drains. iOS posts a main-queue block; Android posts to the main looper.
+- **Settled events:** whether the guest has finished every event it was sent. A text field shows each letter before the guest answers, so its text is newer than the value the guest last rendered. The UI side reads this before it takes the transactions. When the guest is settled, they hold every answer, and only then does an edited field go back to the guest's value. That shows an edit the guest refused or rewrote. Putting the old value back at once undid each letter on Android and dropped fast typing on iOS.
+- **Notification:** when the outbox gains something, or a text edit is settled, the guest calls the platform's notify callback, at most once until the UI thread drains. iOS posts a main-queue block; Android posts to the main looper.
 
 Native requests keep their backpressure. The guest moves at most 64 into the outbox, and refills it when the UI thread takes one. The platform's job budget still bounds work in flight.
 
@@ -103,6 +104,7 @@ The generated iOS and Android apps run their guest on this thread. The rest keep
   - start, events, and display frames;
   - Rust plugin replies inline, and native requests with their backpressure;
   - coalesced frames and scrolls;
+  - text edits, settled only once their answers can be taken, and announced even when they changed nothing;
   - a failure stopping the guest;
   - stop returning the app with its Rive players released.
 - **Swift and Kotlin tests** apply what the guest posts.

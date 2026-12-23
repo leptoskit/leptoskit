@@ -34,6 +34,110 @@ final class MacValueSlider: NSSlider {
     override func accessibilityPerformDecrement() -> Bool { step(false) }
 }
 
+/// A cell that keeps a field's one line of text inside the app's padding, centered from top to bottom.
+/// AppKit's own cells draw it against the top edge, however tall the field is.
+@MainActor
+protocol MacFieldCell: NSTextFieldCell {
+    /// The app's padding and borders, or nil for the cell's own insets.
+    var insets: WidgetInsets? { get set }
+}
+
+extension MacFieldCell {
+    /// Where the text goes in a field of `bounds`; AppKit would put it in `natural`.
+    fileprivate func textRect(_ bounds: NSRect, natural: NSRect) -> NSRect {
+        var rect = insets?.inset(bounds) ?? natural
+
+        guard let font else { return rect }
+
+        let line = (font.ascender - font.descender + font.leading).rounded(.up)
+        let top = ((rect.height - line) / 2).rounded(.down)
+        rect.origin.y += top
+        rect.size.height = max(line, rect.height - top)
+
+        return rect
+    }
+}
+
+final class MacTextFieldCell: NSTextFieldCell, MacFieldCell {
+    var insets: WidgetInsets?
+    /// Whether AppKit is placing the field editor in a rectangle that is already the text's.
+    private var isPlaced = false
+
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        isPlaced ? rect : textRect(rect, natural: super.drawingRect(forBounds: rect))
+    }
+
+    override func edit(
+        withFrame rect: NSRect, in controlView: NSView, editor: NSText, delegate: Any?, event: NSEvent?
+    ) {
+        let text = drawingRect(forBounds: rect)
+        isPlaced = true
+        defer { isPlaced = false }
+        super.edit(withFrame: text, in: controlView, editor: editor, delegate: delegate, event: event)
+    }
+
+    override func select(
+        withFrame rect: NSRect, in controlView: NSView, editor: NSText, delegate: Any?,
+        start: Int, length: Int
+    ) {
+        let text = drawingRect(forBounds: rect)
+        isPlaced = true
+        defer { isPlaced = false }
+        super.select(
+            withFrame: text, in: controlView, editor: editor, delegate: delegate, start: start, length: length)
+    }
+}
+
+/// The masked twin of `MacTextFieldCell`.
+final class MacSecureTextFieldCell: NSSecureTextFieldCell, MacFieldCell {
+    var insets: WidgetInsets?
+    private var isPlaced = false
+
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        isPlaced ? rect : textRect(rect, natural: super.drawingRect(forBounds: rect))
+    }
+
+    override func edit(
+        withFrame rect: NSRect, in controlView: NSView, editor: NSText, delegate: Any?, event: NSEvent?
+    ) {
+        let text = drawingRect(forBounds: rect)
+        isPlaced = true
+        defer { isPlaced = false }
+        super.edit(withFrame: text, in: controlView, editor: editor, delegate: delegate, event: event)
+    }
+
+    override func select(
+        withFrame rect: NSRect, in controlView: NSView, editor: NSText, delegate: Any?,
+        start: Int, length: Int
+    ) {
+        let text = drawingRect(forBounds: rect)
+        isPlaced = true
+        defer { isPlaced = false }
+        super.select(
+            withFrame: text, in: controlView, editor: editor, delegate: delegate, start: start, length: length)
+    }
+}
+
+/// The text view inside a `MacTextArea`, whose padding can differ on every edge.
+final class MacAreaTextView: NSTextView {
+    /// The app's padding and borders, or nil for AppKit's own insets.
+    var insets: WidgetInsets? {
+        didSet {
+            guard insets != oldValue else { return }
+            let inset = insets ?? .zero
+            textContainerInset = NSSize(
+                width: (inset.left + inset.right) / 2, height: (inset.top + inset.bottom) / 2)
+            // Inside the app's padding, text starts where a label's or a field's does.
+            textContainer?.lineFragmentPadding = insets == nil ? 5 : 2
+            invalidateTextContainerOrigin()
+        }
+    }
+
+    override var textContainerOrigin: NSPoint {
+        insets.map { NSPoint(x: $0.left, y: $0.top) } ?? super.textContainerOrigin
+    }
+}
+
 /// Several lines of editable text: a text view inside a scroll view. Return
 /// adds a line, the text wraps at the view's width, and the view scrolls its
 /// own content. AppKit's text view has no placeholder, so a label over the
@@ -44,7 +148,7 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }
 
-    let text = NSTextView()
+    let text = MacAreaTextView()
     private let hint = Hint(labelWithString: "")
     private var maxLength: Int?
     var onChange: ((String) -> Void)?
@@ -65,7 +169,6 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
         text.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         text.delegate = self
         documentView = text
-        hint.textColor = .placeholderTextColor
         hint.isHidden = true
         text.addSubview(hint)
     }
@@ -76,25 +179,31 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
     override func layout() {
         super.layout()
         let inset = text.textContainerInset
-        let padding = text.textContainer?.lineFragmentPadding ?? 0
+        let origin = text.textContainerOrigin
+        // The hint is itself a label, whose cell insets its text by the same 2 points as `TextLabel`.
+        let padding = (text.textContainer?.lineFragmentPadding ?? 0) - 2
         hint.frame = NSRect(
-            x: inset.width + padding, y: inset.height,
+            x: origin.x + padding, y: origin.y,
             width: max(0, text.bounds.width - 2 * (inset.width + padding)),
             height: hint.intrinsicContentSize.height)
     }
 
-    func apply(_ props: WidgetProps, font: NSFont, color: NSColor, alignment: NSTextAlignment) {
+    func apply(
+        _ props: WidgetProps, font: NSFont, color: NSColor, placeholder: NSColor, alignment: NSTextAlignment
+    ) {
         let value = props.value ?? props.text ?? ""
 
         if text.string != value { text.string = value }
         maxLength = props.maxLength
         hint.stringValue = props.placeholder ?? ""
         hint.font = font
+        hint.textColor = placeholder
         hint.alignment = alignment
         hint.isHidden = !value.isEmpty
         text.font = font
         text.textColor = color
         text.alignment = alignment
+        text.insets = props.contentInsets
         // A read-only area refuses edits but stays selectable and copyable.
         text.isEditable = props.enabled != false && props.readOnly != true
         text.isSelectable = props.enabled != false
