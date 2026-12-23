@@ -152,6 +152,39 @@ class AccessibilityTest {
         }
 
     @Test
+    fun aTableCountsItsRowsAndColumns() =
+        scene {
+            create(1, "view", """{"aria":{"role":"table"}}""")
+            create(2, "view", """{"aria":{"role":"row"}}""", 1)
+            create(3, "view", """{"accessibility_label":"Name","aria":{"role":"columnheader"}}""", 2)
+            create(4, "text", """{"text":"Moons","aria":{"role":"columnheader"}}""", 2)
+            // The rows of a long table are in a group, each in a box that places it.
+            create(5, "view", """{"aria":{"role":"rowgroup"}}""", 1)
+            create(6, "view", """{"aria":{"role":"presentation"}}""", 5)
+            create(7, "view", """{"aria":{"role":"row"}}""", 6)
+            create(8, "view", """{"aria":{"role":"cell"}}""", 7)
+            create(9, "view", """{"aria":{"role":"cell"}}""", 7)
+            val table = root.getChildAt(0) as ViewGroup
+            assertEquals(2, info(table).collectionInfo.rowCount)
+            assertEquals(2, info(table).collectionInfo.columnCount)
+            val header = info((table.getChildAt(0) as ViewGroup).getChildAt(1)).collectionItemInfo
+            assertEquals(listOf(0, 1), listOf(header.rowIndex, header.columnIndex))
+            @Suppress("DEPRECATION")
+            assertTrue(header.isHeading)
+            val placed = (table.getChildAt(1) as ViewGroup).getChildAt(0) as ViewGroup
+            val cell = (placed.getChildAt(0) as ViewGroup).getChildAt(1)
+            val item = info(cell).collectionItemInfo
+            assertEquals(listOf(1, 1), listOf(item.rowIndex, item.columnIndex))
+            @Suppress("DEPRECATION")
+            assertFalse(item.isHeading)
+
+            update(1, """{"aria":{"role":"table","aria_extra":{"aria-rowcount":"50001"}}}""")
+            update(7, """{"aria":{"role":"row","aria_extra":{"aria-rowindex":"1002"}}}""")
+            assertEquals("a table that shows some of its rows knows the rest", 50001, info(table).collectionInfo.rowCount)
+            assertEquals(1001, info(cell).collectionItemInfo.rowIndex)
+        }
+
+    @Test
     fun aLabelledImageIsOneStopAndADialogIsAPane() =
         scene {
             if (Build.VERSION.SDK_INT < 28) return@scene
