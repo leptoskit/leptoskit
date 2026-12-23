@@ -419,7 +419,9 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         guard let widget = focusTarget.flatMap({ widgets[$0] }) else { return }
         let target: NSView = (widget as? MacTextArea)?.text ?? widget
 
-        if target.acceptsFirstResponder { target.window?.makeFirstResponder(target) }
+        // Focusing a field again would select its text, which the next key would replace.
+        guard target.acceptsFirstResponder, (widget as? NSTextField)?.currentEditor() == nil else { return }
+        target.window?.makeFirstResponder(target)
     }
 
     /// Scrolls each view whose target changed, once its document is sized.

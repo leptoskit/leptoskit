@@ -209,8 +209,8 @@ Opening moves focus to the first action. Up and Down move between actions and wr
 The list is a [`Popover`](shared/overlays.md#show-a-dialog-or-a-menu-above-the-screen) with the `menu` role, and each action is a pressable with the `menuitem` role.
 
 - **Web and terminal:** as described.
-- **macOS:** the list opens in an `NSPopover` at the button. The keys work as described, and a press outside closes the menu.
-- **iOS:** the list opens in a popover at the button. A press on an action runs it, and a press outside closes the menu. With a keyboard connected, the keys work as described.
+- **macOS:** the list opens in an `NSPopover` at the button. The keys work as described, and a press outside closes the menu. Focus goes back to the button only while Keyboard Navigation is on in System Settings, because macOS buttons don't take it otherwise.
+- **iOS:** the list opens in a popover at the button. A press on an action runs it, and a press outside closes the menu. With a keyboard connected, the keys work as described, and focus goes back to the button if it is a `Pressable`. A `Button` cannot hold it there.
 - **Android:** the list opens in a popup window at the button. A press on an action runs it, and a touch outside or the Back gesture closes the menu. With a keyboard connected, the keys work as described.
 - **Linux (GTK):** the list opens in a popover at the button, and the keys work as described.
 - **Windows:** the list opens in a popup window at the button, and the keys work as described.
@@ -273,7 +273,7 @@ The field has the `combobox` role and says whether the list is open (`aria-expan
 - **Web:** as described. The list is a `popover` element in the browser's top layer, and the field keeps focus while it shows. A press anywhere outside the list, including in the field, closes it.
 - **Terminal:** the keys work as described.
 - **macOS:** the list opens in an `NSPopover` at the field, and focus stays in the field, so the keys work as described. VoiceOver is not told which option is active.
-- **iOS:** the list opens in a popover at the field, and a press on an option picks it. The keys of a connected keyboard work as described. VoiceOver is not told which option is active. Typing with the list open has not been tried.
+- **iOS:** the list opens in a popover at the field, above it when the on-screen keyboard leaves no room below, and focus stays in the field, so typing goes on. A press on an option picks it, and a press outside closes the list. The keys of a connected keyboard work as described. VoiceOver is not told which option is active.
 - **Android:** the list opens in a popup window at the field, and focus stays in the field, so typing goes on. A press on an option picks it. A touch outside or the Back gesture closes the list. The keys of a connected keyboard work as described. TalkBack is not told which option is active.
 - **Linux (GTK):** the list opens in a popover at the field, and focus stays in the field. Typing, the keys and a press on an option all work as described. Screen readers are not told which option is active.
 - **Windows:** the list opens in a popup window at the field, and focus stays in the field. Typing, the keys and a press on an option work as described. A press elsewhere or going to another app closes the list. Screen readers are not told which option is active.

@@ -48,7 +48,33 @@ extension UIKitControls {
         }
         try await focusKeys(keys, field, press)
         try await overlayKeys(keys, popover)
+        try await returnKeys(keys, field, press, popover)
         try await listKeys(keys, field, popover)
+    }
+
+    private func returnKeys(
+        _ keys: KeyScene, _ field: UITextField, _ press: PressView, _ popover: MobileOverlayView
+    ) async throws {
+        let menu = """
+        {"UpdateProps":{"id":4,"props":{"overlay":{"open":true,"anchor":"menu","initial_focus":"first"}}}}
+        """
+        let closed = #"{"UpdateProps":{"id":4,"props":{"overlay":{"open":false}}}}"#
+
+        for (opener, name) in [(press, "pressable"), (field, "field")] as [(UIView, String)] {
+            _ = await until { popover.controller.presentingViewController == nil }
+            _ = opener.becomeFirstResponder()
+            try keys.render(menu)
+            _ = await until { popover.content.subviews.first?.isFirstResponder == true }
+            record(!opener.isFirstResponder, "a menu takes the keyboard from the \(name)")
+            try keys.render(closed)
+            _ = await until { popover.controller.presentingViewController == nil }
+            record(opener.isFirstResponder, "and gives it back to the \(name) when it closes")
+        }
+        _ = field.resignFirstResponder()
+        try keys.render(menu)
+        _ = await until { popover.content.subviews.first?.isFirstResponder == true }
+        try keys.render(closed)
+        record(press.isFirstResponder, "a menu opened by touch gives the keyboard to its button")
     }
 
     private func focusKeys(_ keys: KeyScene, _ field: UITextField, _ press: PressView) async throws {

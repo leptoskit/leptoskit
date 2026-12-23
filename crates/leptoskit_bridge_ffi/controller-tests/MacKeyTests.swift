@@ -158,6 +158,48 @@ struct MacKeyTests {
         try scene.render(#"{"UpdateProps":{"id":4,"props":{"overlay":{"open":false}}}}"#)
     }
 
+    @Test func aClosedMenuGivesTheKeyboardBack() throws {
+        let scene = try Scene()
+        scene.window.makeKeyAndOrderFront(nil)
+        defer { scene.window.close() }
+        PressView.keyboardNavigation = { true }
+        let menu = """
+        {"UpdateProps":{"id":4,"props":{"overlay":{"open":true,"anchor":"button","initial_focus":"first"}}}}
+        """
+        let closed = #"{"UpdateProps":{"id":4,"props":{"overlay":{"open":false}}}}"#
+        #expect(try scene.window.makeFirstResponder(scene.widget(3)))
+        try scene.render(menu)
+        #expect(try (scene.widget(4) as? MacOverlayView)?.presentedWindow?.firstResponder === scene.widget(5))
+        try scene.render(closed)
+        #expect(try scene.window.firstResponder === scene.widget(3))
+
+        // A click opens it without moving focus to its button, which gets the keyboard all the same.
+        #expect(scene.window.makeFirstResponder(nil))
+        try scene.render(menu)
+        try scene.render(closed)
+        #expect(try scene.window.firstResponder === scene.widget(3))
+
+        // A field gets its caret back too.
+        #expect(try scene.window.makeFirstResponder(scene.widget(2)))
+        let editor = try #require(scene.window.firstResponder as? NSTextView)
+        editor.insertText("Ber", replacementRange: NSRange(location: 0, length: 0))
+        editor.setSelectedRange(NSRange(location: 1, length: 0))
+        try scene.render(menu)
+        try scene.render(closed)
+        let field = try #require(scene.widget(2) as? NSTextField)
+        #expect(field.currentEditor()?.selectedRange == NSRange(location: 1, length: 0))
+    }
+
+    @Test func focusingAFieldAgainKeepsItsCaret() throws {
+        let scene = try Scene()
+        #expect(try scene.window.makeFirstResponder(scene.widget(2)))
+        let editor = try #require(scene.window.firstResponder as? NSTextView)
+        editor.insertText("Berlin", replacementRange: NSRange(location: 0, length: 0))
+        try scene.render(#"{"UpdateProps":{"id":2,"props":{"id":"field","focus_request":7}}}"#)
+        #expect(scene.window.firstResponder === editor)
+        #expect(editor.selectedRange() == NSRange(location: 6, length: 0))
+    }
+
     /// A list of suggestions opens under a field that goes on being typed in.
     @Test func aListLeavesTheKeyboardInItsField() throws {
         let scene = try Scene()

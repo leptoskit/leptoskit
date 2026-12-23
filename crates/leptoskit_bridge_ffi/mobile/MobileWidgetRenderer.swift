@@ -156,6 +156,9 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         tap.delegate = self
         view.addGestureRecognizer(tap)
         dismissTap = tap
+        // The first answer is always no: asking is what makes the system look for keyboards. Ask now, so the
+        // first menu a person opens has the answer.
+        _ = PressView.hasKeyboard()
 
         guard let link else { return }
         let overlay = DevtoolsOverlay(
@@ -266,12 +269,31 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             guard let overlay = widgets[id] as? MobileOverlayView, let state = properties[id]?.overlay
             else { continue }
             let anchor = state.open ? state.anchor.flatMap(named) : nil
+            let first = state.open && !overlay.isShown ? firstResponder : nil
 
             if overlay.present(open: state.open, anchor: anchor, placement: state.placement),
                let target = state.initialFocus.flatMap(named) {
                 focus(target)
+
+                if target.isDescendant(of: overlay.content) { overlay.opener = first ?? anchor }
             }
+
+            if !state.open { returnKeyboard(from: overlay) }
         }
+    }
+
+    /// Gives the keyboard back to what had it before an overlay took it, or to the control the overlay
+    /// hangs from, unless something else has it by now.
+    private func returnKeyboard(from overlay: MobileOverlayView) {
+        guard let opener = overlay.opener else { return }
+        overlay.opener = nil
+
+        if firstResponder?.isDescendant(of: overlay.content) ?? true { opener.becomeFirstResponder() }
+    }
+
+    /// The widget with the keyboard.
+    private var firstResponder: UIView? {
+        widgets.values.first { $0.isFirstResponder }
     }
 
     /// The widget the app gave this `id`.
