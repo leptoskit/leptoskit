@@ -148,6 +148,17 @@ fn progress_meters_fill_and_overflow() {
 	tester.get_by_label("Progress: 120 of 100").unwrap();
 	tester.get_by_label("Progress: 50 of 100").unwrap();
 
+	// A share of a whole is one figure, not "42% of 100%".
+	let source = "<Progress label=\"Saved\" value={0.42} max={1} format=\"percent\" \
+	              />\n\n<Progress label=\"Goal\" value={1.5} max={5} format=\"percent\" \
+	              />\n\n<Gauge label=\"Used\" value={0.25} max={1} format=\"percent\" />\n";
+	assert_clean(&ui, source);
+	let tester = mount(&ui, source);
+	tester.get_by_label("Saved: 42%").unwrap();
+	tester.get_by_text("42%").unwrap();
+	tester.get_by_label("Goal: 30%").unwrap();
+	tester.get_by_label("Used: 25%").unwrap();
+
 	let messages = diagnostics(&ui, "<Progress value={1} max={0} />\n");
 	assert!(
 		messages[0].contains("`max` must be more than 0"),
@@ -800,4 +811,92 @@ fn an_amount_field_starts_with_all_its_decimals() {
 		"<Var name=\"price\" value={4.5} />\n\n<NumberField bind=\"price\" label=\"Price\" />";
 	assert_eq!(field(money).as_deref(), Some("4.50"));
 	assert_eq!(field(plain).as_deref(), Some("4.5"));
+}
+
+/// Tags with only words in them, one to a line, are parsed as one paragraph.
+/// They are the row's items all the same, so a heading stands above its
+/// column.
+#[test]
+fn headings_of_a_row_stand_above_their_columns() {
+	let ui = AgentUi::new();
+	let source = "<Row wrap={false}>\n<Text class=\"flex-1\">Where</Text>\n<Text \
+	              class=\"flex-1\">Envelope</Text>\n<Text \
+	              class=\"shrink-0 w-20\">Amount</Text>\n</Row>\n\n<Each items={[{shop: \"Aldi\", \
+	              from: \"Food\"}]} as=\"row\">\n<Row wrap={false}>\n<Text \
+	              class=\"flex-1\">{row.shop}</Text>\n<Text \
+	              class=\"flex-1\">{row.from}</Text>\n<Text \
+	              class=\"shrink-0 w-20\">None</Text>\n</Row>\n</Each>";
+	assert_clean(&ui, source);
+	let tester = mount(&ui, source);
+	let left = |text: &str| tester.get_by_text(text).unwrap().frame.x;
+	for (heading, below) in [("Where", "Aldi"), ("Envelope", "Food"), ("Amount", "None")] {
+		assert!(
+			(left(heading) - left(below)).abs() < 0.5,
+			"{heading}: {} and {}",
+			left(heading),
+			left(below)
+		);
+	}
+}
+
+/// What sits side by side does so whether or not its text follows a variable.
+#[test]
+fn a_component_that_follows_a_variable_takes_the_room_it_asks_for() {
+	let ui = AgentUi::new();
+	let source = "<Var name=\"n\" value={1} />\n\n<Row wrap={false}>\n<Text \
+	              class=\"flex-1\">Left</Text>\n<Progress label=\"Middle\" value={n} max={10} \
+	              class=\"flex-1\" />\n<Text class=\"flex-1\">Right</Text>\n</Row>";
+	assert_clean(&ui, source);
+	let tester = mount(&ui, source);
+	let right = tester.get_by_text("Right").unwrap().frame;
+	assert!(
+		(right.x - (390.0 + 12.0) * 2.0 / 3.0).abs() < 2.0,
+		"{right:?}"
+	);
+}
+
+/// Lines written one below the other stay so, and buttons side by side.
+#[test]
+fn tags_on_their_own_lines_are_their_own_items() {
+	let ui = AgentUi::new();
+	let source = "<Card>\n<Text>First</Text>\n<Text>Second</Text>\n</Card>\n\n<Var name=\"n\" \
+	              value={0} />\n\n<Card>\n<Button set=\"n\" to={1}>One</Button>\n<Button \
+	              set=\"n\" to={2}>Two</Button>\n</Card>\n\nSaved <Badge text=\"today\" /> by you";
+	assert_clean(&ui, source);
+	let tester = mount(&ui, source);
+	let frame = |text: &str| tester.get_by_text(text).unwrap().frame;
+	assert!(frame("Second").y >= frame("First").y + frame("First").height);
+	assert!((frame("One").y - frame("Two").y).abs() < 0.5);
+	assert!(frame("Two").x > frame("One").x);
+	assert!((frame("Saved ").y - frame("today").y).abs() < 6.0);
+}
+
+#[test]
+fn a_long_word_in_a_table_stays_in_its_column() {
+	let row = |place: &str, envelope: &str, amount: f64| {
+		BTreeMap::from([
+			("place".to_owned(), Value::from(place)),
+			("envelope".to_owned(), Value::from(envelope)),
+			("spent".to_owned(), Value::from(amount)),
+			("day".to_owned(), Value::from("12 Dec")),
+		])
+	};
+	let ui = AgentUi::new().data(
+		"rows",
+		vec![
+			row("Supermarket", "Groceries", 52.3),
+			row("Landlord", "Rent", 850.0),
+		],
+	);
+	let source = "<DataTable rows={rows} columns={[\"day\", \"place\", \"envelope\", \"spent\"]} \
+	              headers={[\"Day\", \"Where\", \"Envelope\", \"Spent\"]} money={[\"spent\"]} />";
+	assert_clean(&ui, source);
+	let tester = WidgetTester::new(move || ui.render(source).element, 320.0, 600.0).unwrap();
+	let frame = |text: &str| tester.get_by_text(text).unwrap().frame;
+	let (place, envelope) = (frame("Supermarket"), frame("Groceries"));
+	assert!(
+		place.x + place.width <= envelope.x,
+		"{place:?} {envelope:?}"
+	);
+	assert!((frame("Where").x - place.x).abs() < 0.5);
 }

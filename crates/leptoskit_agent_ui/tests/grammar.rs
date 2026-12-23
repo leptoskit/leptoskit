@@ -456,9 +456,9 @@ fn typed_words_keep_clear_of_the_sides_of_their_box() {
 
 	// A native host draws a field's words against the field's own edges, so
 	// space inside the field would show in a browser and nowhere else. The
-	// box takes 12 points at each side instead.
-	assert_eq!(width("Name"), 390.0 - 24.0);
-	assert_eq!(width("Food"), 112.0 - 24.0);
+	// box takes 12 points at each side instead, and its line one more.
+	assert_eq!(width("Name"), 390.0 - 26.0);
+	assert_eq!(width("Food"), 112.0 - 26.0);
 }
 
 #[test]
