@@ -19,6 +19,8 @@ use gtk::graphene;
 use gtk::prelude::*;
 use leptoskit_native::Aria;
 use leptoskit_native::Capitalize;
+use leptoskit_native::EventOutcome;
+use leptoskit_native::KeyPress;
 use leptoskit_native::Keyboard;
 use leptoskit_native::Mutation;
 use leptoskit_native::MutationList;
@@ -35,6 +37,7 @@ use leptoskit_native::Progress;
 use leptoskit_native::SharedTextMeasurer;
 use leptoskit_native::TextAlign;
 use leptoskit_yoga::NodeId;
+use leptoskit_yoga::Rect;
 
 use crate::frame::Frame;
 use crate::measure::GtkTextMeasurer;
@@ -44,6 +47,10 @@ use crate::pointer::Pointer;
 
 /// Runs on the GTK thread, outside backend borrows. It may update the surface.
 pub type EventListener = Rc<dyn Fn(NodeId, NativeEvent)>;
+
+/// Runs on the GTK thread, outside backend borrows, and says whether the
+/// application took the key. It may update the surface.
+pub type KeyListener = Rc<dyn Fn(NodeId, &KeyPress) -> EventOutcome>;
 
 struct Widget {
 	kind: NativeKind,
@@ -98,6 +105,9 @@ impl Widget {
 struct State {
 	widgets: HashMap<NodeId, Widget, Ids>,
 	listener: Option<EventListener>,
+	key_listener: Option<KeyListener>,
+	/// Whether an input method is putting a character together in a field.
+	composing: Rc<Cell<bool>>,
 	suppressed: Rc<Cell<bool>>,
 	dark: Option<bool>,
 	hosts: Vec<Host>,
@@ -107,7 +117,9 @@ struct State {
 	gesture_timer: Option<glib::SourceId>,
 	/// The overlays on screen, in the order they opened.
 	overlays: Vec<NodeId>,
-	/// The windows already listening for Escape and for a press outside a
+	/// Whether popovers wait to open on the main loop's next idle turn.
+	opening: bool,
+	/// The windows already listening for keys and for a press outside a
 	/// popover.
 	watched: Vec<glib::WeakRef<gtk::Window>>,
 	/// The scroll views given a new offset, scrolled once the batch's
@@ -361,6 +373,16 @@ impl GtkBackend {
 		self.state.borrow_mut().listener = None;
 	}
 
+	/// Receives each key pressed in a window of this backend, at the element
+	/// with focus or at the root, before a control acts on it. The control
+	/// never sees a key the listener answers [`EventOutcome::Handled`] for.
+	///
+	/// Deliver it to the surface as a [`NativeEvent::Key`], which runs the
+	/// `on_key` handlers around the element and then the app's shortcuts.
+	pub fn set_key_listener(&self, listener: impl Fn(NodeId, &KeyPress) -> EventOutcome + 'static) {
+		self.state.borrow_mut().key_listener = Some(Rc::new(listener));
+	}
+
 	/// Receives pointer samples in the window's layout coordinates.
 	///
 	/// The window's capture controller and
@@ -517,6 +539,7 @@ impl GtkBackend {
 			.build();
 
 		self.track_pointers(&host);
+		watch(&self.state, &window);
 		// Present while notifications are suppressed. The first focus would
 		// otherwise be reported as a mount event while the caller still
 		// holds its surface borrow. Refresh after the window is mapped so a
@@ -626,7 +649,7 @@ impl GtkBackend {
 
 	fn refresh(&self) {
 		Self::refresh_state(&self.state);
-		refresh_overlays(&self.state);
+		refresh_overlays(&self.state, false);
 	}
 
 	/// Refreshes after a mutation applied on its own; a batch refreshes once
@@ -901,11 +924,23 @@ impl GtkBackend {
 					.map(|widget| widget.control.clone())
 			});
 
-			if let Some(control) = control {
+			if let Some(control) = control
+				&& !holds_focus(&control)
+			{
 				control.grab_focus();
 			}
 		});
 	}
+}
+
+/// Whether focus is on a control or inside it. Moving it there again is not
+/// harmless: a text field that takes focus selects its text, so the next
+/// letter typed would replace it.
+fn holds_focus(control: &gtk::Widget) -> bool {
+	control
+		.root()
+		.and_then(|root| root.focus())
+		.is_some_and(|focus| focus == *control || focus.is_ancestor(control))
 }
 
 /// A text view grows with its text; the scrolled window keeps it inside the
@@ -915,8 +950,6 @@ fn text_area() -> gtk::ScrolledWindow {
 	let view = gtk::TextView::builder()
 		.wrap_mode(gtk::WrapMode::WordChar)
 		.accepts_tab(false)
-		.top_margin(8)
-		.bottom_margin(8)
 		.build();
 	let scroll = gtk::ScrolledWindow::new();
 	scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -1066,7 +1099,9 @@ impl NativeBackend for GtkBackend {
 				button.upcast()
 			}
 			NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
+				crate::theme::load();
 				let entry = gtk::Entry::new();
+				entry.add_css_class(crate::theme::FIELD);
 				entry.set_visibility(kind != NativeKind::PasswordInput);
 				entry.set_input_purpose(match kind {
 					NativeKind::PasswordInput => gtk::InputPurpose::Password,
@@ -1122,9 +1157,12 @@ impl NativeBackend for GtkBackend {
 		}
 
 		// GTK fixes the accessible role of native controls itself; an
-		// explicit role restyles plain containers at creation.
+		// explicit role restyles plain containers at creation. A spinner has
+		// none of its own, and GTK keeps the name of such a widget to itself.
 		if let Some(role) = props.aria().role {
 			control.set_accessible_role(crate::accessibility::role(role));
+		} else if kind == NativeKind::ActivityIndicator {
+			control.set_accessible_role(gtk::AccessibleRole::ProgressBar);
 		}
 
 		if kind == NativeKind::Switch {
@@ -1206,11 +1244,22 @@ impl NativeBackend for GtkBackend {
 				props,
 				widget.kind,
 			);
+			let emptied = props.field_text().is_none() && widget.props.field_text().is_some();
 			widget.props = props.clone();
 			widget.sync_pointer();
 
 			if widget.kind == NativeKind::Vector {
 				update_vector_role(widget);
+			}
+
+			// The refresh writes only a text the app gives, so a field that
+			// loses its own is emptied here.
+			if emptied {
+				if let Some(entry) = widget.control.downcast_ref::<gtk::Entry>() {
+					entry.set_text("");
+				} else if let Some(view) = text_view(widget) {
+					view.buffer().set_text("");
+				}
 			}
 
 			state.restyle.borrow_mut().insert(id);
@@ -1532,7 +1581,12 @@ fn plan(state: &State, id: NodeId) -> Plan {
 /// Shows each open `Modal` and `Popover` and takes down each closed one,
 /// once the frames they hold are in place. An overlay needs a window: until
 /// the tree it belongs to is in one, it stays down.
-fn refresh_overlays(shared: &Rc<RefCell<State>>) {
+///
+/// A popover opens on the main loop's next idle turn, once its place is
+/// `settled`: the batch that opens it comes before the one that moves it to
+/// its anchor. GTK takes a popover down again when the first place it is
+/// given has no room for it.
+fn refresh_overlays(shared: &Rc<RefCell<State>>, settled: bool) {
 	let guard = Suppression::new(shared);
 	let mut overlays = {
 		let state = shared.borrow();
@@ -1568,6 +1622,10 @@ fn refresh_overlays(shared: &Rc<RefCell<State>>) {
 				held,
 				viewport,
 			} => overlay.show_dialog(&parent, &frame, held, viewport),
+			Plan::Hanging { .. } if !settled && !overlay.is_shown() => {
+				open_settled(shared);
+				false
+			}
 			Plan::Hanging { below, rect } => overlay.show_popover(&below, &frame, rect),
 		};
 
@@ -1586,10 +1644,46 @@ fn refresh_overlays(shared: &Rc<RefCell<State>>) {
 			watch(shared, &root);
 		}
 
+		if let Some(popover) = overlay.popover() {
+			// Keys stay with a field above its list, also when an item is
+			// clicked.
+			let outside = initial_focus(&shared.borrow(), id)
+				.is_some_and(|control| !control.is_ancestor(&popover));
+			popover.set_can_focus(!outside);
+		}
+
 		focus_overlay(shared, id, &overlay);
 	}
 
 	drop(guard);
+}
+
+/// Opens the popovers that wait to open, on the main loop's next idle turn.
+fn open_settled(shared: &Rc<RefCell<State>>) {
+	if std::mem::replace(&mut shared.borrow_mut().opening, true) {
+		return;
+	}
+
+	let weak = Rc::downgrade(shared);
+	glib::idle_add_local_once(move || {
+		if let Some(shared) = weak.upgrade() {
+			shared.borrow_mut().opening = false;
+			refresh_overlays(&shared, true);
+		}
+	});
+}
+
+/// The control an overlay's `initial_focus` names. It may be outside the
+/// overlay: a field above its list of suggestions.
+fn initial_focus(state: &State, id: NodeId) -> Option<gtk::Widget> {
+	let overlay = state.widgets.get(&id)?.props.overlay.as_ref()?;
+	let name = overlay.initial_focus.as_deref()?;
+
+	state
+		.widgets
+		.values()
+		.find(|widget| widget.props.id.as_deref() == Some(name))
+		.map(|widget| widget.control.clone())
 }
 
 /// Moves focus into an overlay that has just opened: to the element its
@@ -1604,21 +1698,7 @@ fn focus_overlay(shared: &Rc<RefCell<State>>, id: NodeId, overlay: &Overlay) {
 		let Some(state) = state.upgrade() else {
 			return;
 		};
-		let target = {
-			let state = state.borrow();
-			let name = state
-				.widgets
-				.get(&id)
-				.and_then(|widget| widget.props.overlay.as_ref())
-				.and_then(|overlay| overlay.initial_focus.clone());
-			name.and_then(|name| {
-				state
-					.widgets
-					.values()
-					.find(|widget| widget.props.id.as_deref() == Some(name.as_str()))
-					.map(|widget| widget.control.clone())
-			})
-		};
+		let target = initial_focus(&state.borrow(), id);
 
 		if !overlay.is_shown() {
 			return;
@@ -1626,11 +1706,83 @@ fn focus_overlay(shared: &Rc<RefCell<State>>, id: NodeId, overlay: &Overlay) {
 
 		match target {
 			Some(control) => {
-				control.grab_focus();
+				if !holds_focus(&control) {
+					control.grab_focus();
+				}
 			}
 			None => overlay.focus_first(),
 		}
 	});
+}
+
+/// Offers a key to the application at the element with focus, and says
+/// whether it took it.
+fn offer_key(
+	shared: &Rc<RefCell<State>>,
+	window: &gtk::Window,
+	key: gdk::Key,
+	held: gdk::ModifierType,
+) -> bool {
+	let (listener, target) = {
+		let state = shared.borrow();
+		let Some(listener) = state.key_listener.clone() else {
+			return false;
+		};
+
+		// Keys that write a character with an input method are the input
+		// method's until it is done.
+		if state.suppressed.get() || state.composing.get() {
+			return false;
+		}
+
+		let Some(target) = focused(&state, window).filter(|id| interactive(&state, *id)) else {
+			return false;
+		};
+		(listener, target)
+	};
+	let Some(press) = crate::keys::key_press(key, held) else {
+		return false;
+	};
+	let taken = listener(target, &press) == EventOutcome::Handled;
+	GtkBackend::refresh_state(shared);
+
+	taken
+}
+
+/// The element with focus in a window. With none, the keys go to the
+/// overlay on top, or else to the root.
+fn focused(state: &State, window: &gtk::Window) -> Option<NodeId> {
+	let mut around = Vec::new();
+	let mut widget = GtkWindowExt::focus(window);
+
+	while let Some(current) = widget {
+		widget = current.parent();
+		around.push(current);
+	}
+
+	state
+		.widgets
+		.iter()
+		.filter_map(|(id, widget)| {
+			let depth = around
+				.iter()
+				.position(|current| current == widget.frame.upcast_ref::<gtk::Widget>())?;
+			Some((depth, *id))
+		})
+		.min_by_key(|(depth, _)| *depth)
+		.map(|(_, id)| id)
+		.or_else(|| top_overlay(state, window))
+		.or_else(|| {
+			state
+				.hosts
+				.iter()
+				.find(|host| {
+					host.frame.upgrade().is_some_and(|frame| {
+						frame.root().as_ref() == Some(window.upcast_ref::<gtk::Root>())
+					})
+				})
+				.and_then(|host| host.root)
+		})
 }
 
 /// The overlay on top in a window: the last one opened whose keys and
@@ -1646,9 +1798,10 @@ fn top_overlay(state: &State, window: &gtk::Window) -> Option<NodeId> {
 	})
 }
 
-/// Listens on a window for what asks its top overlay to close: Escape, and
-/// a press outside a popover. Neither closes anything. The application
-/// hears `Dismiss` and closes the overlay with its next tree.
+/// Listens on a window for the application's keys, and for what asks its top
+/// overlay to close: Escape, and a press outside a popover. Neither closes
+/// anything. The application hears `Dismiss` and closes the overlay with its
+/// next tree.
 fn watch(shared: &Rc<RefCell<State>>, window: &gtk::Window) {
 	{
 		let mut state = shared.borrow_mut();
@@ -1667,10 +1820,19 @@ fn watch(shared: &Rc<RefCell<State>>, window: &gtk::Window) {
 	let flag = shared.borrow().suppressed.clone();
 	let key = gtk::EventControllerKey::new();
 	key.set_propagation_phase(gtk::PropagationPhase::Capture);
+	// A popover has a surface of its own, and a controller only hears keys
+	// from its own surface unless told otherwise.
+	key.set_propagation_limit(gtk::PropagationLimit::None);
 	let weak = Rc::downgrade(shared);
 	let key_flag = flag.clone();
 	let key_window = window.downgrade();
-	key.connect_key_pressed(move |_, key, _, _| {
+	key.connect_key_pressed(move |_, key, _, held| {
+		if let (Some(state), Some(window)) = (weak.upgrade(), key_window.upgrade())
+			&& offer_key(&state, &window, key, held)
+		{
+			return glib::Propagation::Stop;
+		}
+
 		if key != gdk::Key::Escape {
 			return glib::Propagation::Proceed;
 		}
@@ -1737,6 +1899,40 @@ fn watch(shared: &Rc<RefCell<State>>, window: &gtk::Window) {
 		}
 	});
 	window.add_controller(press);
+	let weak = Rc::downgrade(shared);
+	window.connect_realize(move |window| settle_pointer(&weak, window));
+
+	if window.is_realized() {
+		settle_pointer(&Rc::downgrade(shared), window);
+	}
+}
+
+/// Keeps a popover's presses its own after the window below it is laid out.
+///
+/// GTK makes up a pointer movement after a layout, for controls that moved
+/// under a resting pointer, and hands it out with the window's next events.
+/// On X11 without a compositing window manager those events can come much
+/// later, once the pointer is over a popover. GTK then takes the pointer for
+/// being over the window, and the next press in the popover goes to what is
+/// behind it. Asking for the window's events right after the layout hands
+/// the movement out while it still holds.
+fn settle_pointer(shared: &Weak<RefCell<State>>, window: &gtk::Window) {
+	let Some(clock) = window.frame_clock() else {
+		return;
+	};
+	let laid_out = Rc::new(Cell::new(true));
+	let layout = Rc::clone(&laid_out);
+	clock.connect_layout(move |_| layout.set(true));
+	let weak = Weak::clone(shared);
+	clock.connect_after_paint(move |clock| {
+		let open = weak
+			.upgrade()
+			.is_some_and(|state| !state.borrow().overlays.is_empty());
+
+		if open && laid_out.take() {
+			clock.request_phase(gdk::FrameClockPhase::FLUSH_EVENTS);
+		}
+	});
 }
 
 fn sync_hosts(state: &mut State) {
@@ -1919,6 +2115,16 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 
 	if let Some(view) = text_view(widget) {
 		configure_text_view(&view, props);
+		widget.frame.set_direction(widget.control.direction());
+		widget.frame.paint_text(|painter| {
+			let hint = crate::text::TextContent {
+				text: props.placeholder.clone().unwrap_or_default(),
+				insets: area_insets(props),
+				hint: true,
+				..text_content(props)
+			};
+			painter.set_hint(hint, &view.buffer());
+		});
 	}
 
 	if let Ok(toggle) = widget.control.clone().downcast::<gtk::Switch>() {
@@ -2060,9 +2266,20 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 		.expect("formatting a String cannot fail");
 	}
 
-	if kind == NativeKind::Pressable || (kind == NativeKind::Button && props.background.is_some()) {
+	// The theme fills a control to suit its own text. An application's text
+	// color goes with the page behind the control, so the page shows through.
+	let own_text = props.color.is_some();
+
+	if kind == NativeKind::Pressable || (kind == NativeKind::Button && props.is_custom_drawn()) {
 		css.push_str(
 			"button { background: transparent; border: 0; box-shadow: none; padding: 0; }",
+		);
+	} else if kind == NativeKind::Button && own_text {
+		css.push_str(
+			"button { background: alpha(currentColor, 0.08); border-color: alpha(currentColor, \
+			 0.3); box-shadow: none; text-shadow: none; } button:hover { background: \
+			 alpha(currentColor, 0.14); } button:active { background: alpha(currentColor, 0.22); \
+			 } button:disabled { opacity: 0.5; }",
 		);
 	}
 
@@ -2070,6 +2287,11 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 		css.push_str(
 			"scrolledwindow, textview, textview text { background: transparent; border: 0; \
 			 box-shadow: none; }",
+		);
+	} else if kind == NativeKind::TextArea && own_text {
+		css.push_str(
+			"textview, textview text { background: transparent; } scrolledwindow { outline: 1px \
+			 solid alpha(currentColor, 0.3); outline-offset: -1px; }",
 		);
 	}
 
@@ -2086,6 +2308,20 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 			css.push_str(
 				"entry { background: transparent; border: 0; box-shadow: none; padding: 0; }",
 			);
+		} else if own_text {
+			css.push_str(
+				"entry { background: transparent; border-color: alpha(currentColor, 0.3); \
+				 box-shadow: none; }",
+			);
+		}
+
+		if let Some(insets) = props.content_insets {
+			write!(
+				css,
+				"entry {{ padding: {}px {}px {}px {}px; }}",
+				insets.top, insets.right, insets.bottom, insets.left
+			)
+			.expect("formatting a String cannot fail");
 		}
 	}
 
@@ -2103,14 +2339,31 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 }
 
 fn configure_text(text: &crate::text::Text, props: &NativeProps) {
+	text.set_content(text_content(props));
+}
+
+fn text_content(props: &NativeProps) -> crate::text::TextContent {
 	let style = props.text_style();
-	text.set_content(crate::text::TextContent {
+	crate::text::TextContent {
 		text: props.text.clone().unwrap_or_default(),
 		font: crate::measure::font_with_italic(style, props.italic.unwrap_or(false)),
 		line_height: style.line_height,
 		align: props.text_align.unwrap_or_default(),
 		color: props.color.map(crate::frame::rgba),
-	});
+		insets: props.content_insets.unwrap_or_default(),
+		hint: false,
+	}
+}
+
+/// The space around the text of a `TextArea`: the app's own, or some above
+/// and below it.
+fn area_insets(props: &NativeProps) -> Rect<f32> {
+	props.content_insets.unwrap_or(Rect {
+		top: 8.0,
+		right: 0.0,
+		bottom: 8.0,
+		left: 0.0,
+	})
 }
 
 fn configure_button(button: &gtk::Button, props: &NativeProps) {
@@ -2149,22 +2402,19 @@ fn text_view(widget: &Widget) -> Option<gtk::TextView> {
 
 /// Applies a `TextArea`'s committed value and hints to its text view.
 ///
-/// A text view has no placeholder of its own, so the placeholder only names
-/// the field for assistive technology here.
+/// A text view has no placeholder of its own, so its frame draws it.
 fn configure_text_view(view: &gtk::TextView, props: &NativeProps) {
-	let value = props
-		.value
-		.as_deref()
-		.or(props.text.as_deref())
-		.unwrap_or("");
 	let buffer = view.buffer();
 	let current = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
 
+	let value = props
+		.field_text()
+		.map_or_else(|| limited(&current, props.max_length), str::to_owned);
+
 	if current != value {
-		let position = buffer.cursor_position();
-		buffer.set_text(value);
-		let cursor = buffer.iter_at_offset(position.min(value.chars().count() as i32));
-		buffer.place_cursor(&cursor);
+		let position = caret_in(&current, buffer.cursor_position(), &value, view.is_focus());
+		buffer.set_text(&value);
+		buffer.place_cursor(&buffer.iter_at_offset(position));
 	}
 
 	view.set_justification(match props.text_align.unwrap_or_default() {
@@ -2172,6 +2422,12 @@ fn configure_text_view(view: &gtk::TextView, props: &NativeProps) {
 		TextAlign::Center => gtk::Justification::Center,
 		TextAlign::End => gtk::Justification::Right,
 	});
+
+	let insets = area_insets(props);
+	view.set_top_margin(insets.top.round() as i32);
+	view.set_right_margin(insets.right.round() as i32);
+	view.set_bottom_margin(insets.bottom.round() as i32);
+	view.set_left_margin(insets.left.round() as i32);
 
 	// A read-only field refuses edits but stays selectable and copyable.
 	view.set_editable(props.read_only != Some(true));
@@ -2192,6 +2448,21 @@ fn configure_text_view(view: &gtk::TextView, props: &NativeProps) {
 	view.set_input_hints(hints);
 }
 
+/// Where a field's caret goes when the app writes `new` in place of `old`,
+/// in characters. A field nobody is `typing` in keeps it where it was, so a
+/// long text still shows its start.
+fn caret_in(old: &str, caret: i32, new: &str, typing: bool) -> i32 {
+	let new = new.chars().collect::<Vec<_>>();
+	let caret = usize::try_from(caret).unwrap_or_default();
+	let caret = if typing {
+		leptoskit_native::caret_in_new_text(&old.chars().collect::<Vec<_>>(), caret, &new)
+	} else {
+		caret.min(new.len())
+	};
+
+	i32::try_from(caret).unwrap_or(i32::MAX)
+}
+
 /// A text view cannot refuse an insertion, so a `max_length` field reports
 /// its text cut to the limit; the commit that follows writes it back.
 fn limited(text: &str, max_length: Option<usize>) -> String {
@@ -2202,11 +2473,8 @@ fn limited(text: &str, max_length: Option<usize>) -> String {
 }
 
 fn configure_entry(entry: &gtk::Entry, kind: NativeKind, props: &NativeProps, rtl: bool) {
-	let value = props
-		.value
-		.as_deref()
-		.or(props.text.as_deref())
-		.unwrap_or("");
+	let typed = entry.text();
+	let value = props.field_text().unwrap_or(&typed);
 
 	let physical = match props.text_align.unwrap_or_default() {
 		TextAlign::Start => {
@@ -2260,10 +2528,11 @@ fn configure_entry(entry: &gtk::Entry, kind: NativeKind, props: &NativeProps, rt
 		},
 	);
 
-	if entry.text() != value {
-		let position = entry.position();
+	if typed != value {
+		let typing = entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN);
+		let position = caret_in(&typed, entry.position(), value, typing);
 		entry.set_text(value);
-		entry.set_position(position.min(value.chars().count() as i32));
+		entry.set_position(position);
 	}
 
 	entry.set_placeholder_text(props.placeholder.as_deref());
@@ -2481,10 +2750,10 @@ fn connect(state: &Rc<RefCell<State>>, id: NodeId, widget: &Widget) {
 		let focus = gtk::EventControllerFocus::new();
 		let weak_focus = weak.clone();
 		let flag_focus = flag.clone();
-		focus.connect_enter(move |_| emit(&weak_focus, &flag_focus, id, NativeEvent::Focus));
+		focus.connect_enter(move |focus| emit_focus(&weak_focus, &flag_focus, id, focus, true));
 		let weak_focus = weak.clone();
 		let flag_focus = flag.clone();
-		focus.connect_leave(move |_| emit(&weak_focus, &flag_focus, id, NativeEvent::Blur));
+		focus.connect_leave(move |focus| emit_focus(&weak_focus, &flag_focus, id, focus, false));
 
 		widget.control.add_controller(focus);
 	}
@@ -2508,6 +2777,38 @@ fn connect(state: &Rc<RefCell<State>>, id: NodeId, widget: &Widget) {
 		});
 		widget.control.add_controller(key);
 	}
+}
+
+/// Tells the app that an element took or lost focus.
+///
+/// A batch moves focus itself when it closes a popover, and no listener runs
+/// inside a batch. The app then hears of it on the main loop's next idle
+/// turn, if it still holds.
+fn emit_focus(
+	weak: &Weak<RefCell<State>>,
+	flag: &Rc<Cell<bool>>,
+	id: NodeId,
+	controller: &gtk::EventControllerFocus,
+	focused: bool,
+) {
+	let event = if focused {
+		NativeEvent::Focus
+	} else {
+		NativeEvent::Blur
+	};
+
+	if !flag.get() {
+		emit(weak, flag, id, event);
+		return;
+	}
+
+	let (weak, flag) = (weak.clone(), flag.clone());
+	let controller = controller.clone();
+	glib::idle_add_local_once(move || {
+		if controller.contains_focus() == focused {
+			emit(&weak, &flag, id, event);
+		}
+	});
 }
 
 /// Turns each native control's own value signals into shared event
@@ -2543,6 +2844,11 @@ fn connect_proposals(
 	}
 
 	if let Ok(entry) = widget.control.clone().downcast::<gtk::Entry>() {
+		if let Some(text) = entry.delegate().and_downcast::<gtk::Text>() {
+			let composing = Rc::clone(&state.borrow().composing);
+			text.connect_preedit_changed(move |_, preedit| composing.set(!preedit.is_empty()));
+		}
+
 		let weak = weak.clone();
 		let flag = flag.clone();
 		entry.connect_changed(move |entry| {
@@ -2570,6 +2876,8 @@ fn connect_proposals(
 	}
 
 	if let Some(view) = text_view(widget) {
+		let composing = Rc::clone(&state.borrow().composing);
+		view.connect_preedit_changed(move |_, preedit| composing.set(!preedit.is_empty()));
 		let weak = weak.clone();
 		let flag = flag.clone();
 		let state = Rc::downgrade(state);
@@ -2876,15 +3184,33 @@ mod phase_tests {
 
 #[cfg(test)]
 mod gtk_tests {
+	use std::cell::RefCell;
+	use std::rc::Rc;
+	use std::time::Duration;
+	use std::time::Instant;
+
 	use gtk::prelude::*;
 	use leptoskit_native::Color;
+	use leptoskit_native::EventOutcome;
+	use leptoskit_native::KeyPress;
 	use leptoskit_native::Mutation;
 	use leptoskit_native::MutationList;
 	use leptoskit_native::NativeBackend;
 	use leptoskit_native::NativeEvent;
 	use leptoskit_native::NativeKind;
 	use leptoskit_native::NativeProps;
+	use leptoskit_native::NativeSurface;
+	use leptoskit_native::Role;
+	use leptoskit_native::components::ActivityIndicator;
+	use leptoskit_native::components::Button;
+	use leptoskit_native::components::Popover;
+	use leptoskit_native::components::TextArea;
+	use leptoskit_native::components::TextInput;
+	use leptoskit_native::components::View;
+	use leptoskit_native::shortcut::Shortcut;
+	use leptoskit_native::shortcut::use_shortcut;
 	use leptoskit_yoga::NodeId;
+	use leptoskit_yoga::Rect;
 	use leptoskit_yoga::Yoga;
 
 	use super::GtkBackend;
@@ -2930,6 +3256,616 @@ mod gtk_tests {
 		a_widget_hears_the_pointer_while_its_props_ask();
 		a_scrolled_list_draws_the_rows_it_shows();
 		an_animated_scroll_moves_over_several_frames();
+		the_text_size_follows_the_font_resolution();
+		a_field_without_a_text_keeps_what_the_person_typed();
+		a_field_keeps_its_caret_when_the_app_rewrites_the_text();
+		a_spinner_reads_as_progress_unless_it_has_a_role();
+		text_keeps_the_space_around_it();
+		an_empty_text_area_shows_its_placeholder();
+		plain_controls_can_be_read_on_the_apps_page();
+		keys_reach_the_app_before_the_control();
+		a_popover_opens_beside_its_anchor_every_time();
+		a_list_leaves_the_field_it_hangs_from_alone();
+		the_app_hears_of_focus_a_closed_popover_gives_back();
+	}
+
+	fn keys_reach_the_app_before_the_control() {
+		let owner = leptoskit_native::reactive::Owner::new();
+		let heard = Rc::new(RefCell::new(Vec::new()));
+		let mut surface = NativeSurface::new(GtkBackend::new());
+		surface.set_viewport(200.0, 200.0);
+		surface.set_root(
+			&View()
+				.child(Button("Tab").on_key(|key| {
+					if key.key == "ArrowRight" {
+						EventOutcome::Handled
+					} else {
+						EventOutcome::Unhandled
+					}
+				}))
+				.child(TextInput().aria_label("Name")),
+		);
+		let root = surface.root().expect("the tree has a root");
+		let [button, field] = surface.children(root).to_vec()[..] else {
+			panic!("the root has two children");
+		};
+		let surface = Rc::new(surface);
+		let window = surface
+			.backend()
+			.open_window(root, "Keys", 200, 200)
+			.expect("the root has a frame");
+		let (log, weak) = (Rc::clone(&heard), Rc::downgrade(&surface));
+		surface.backend().set_key_listener(move |id, key| {
+			log.borrow_mut().push((id, key.clone()));
+			weak.upgrade().map_or(EventOutcome::Unhandled, |surface| {
+				surface.dispatch_event(id, &NativeEvent::Key(key.clone()))
+			})
+		});
+		let controllers = window.observe_controllers();
+		let keys = (0..controllers.n_items())
+			.find_map(|index| {
+				controllers
+					.item(index)
+					.and_downcast::<gtk::EventControllerKey>()
+					.filter(|keys| keys.propagation_phase() == gtk::PropagationPhase::Capture)
+			})
+			.expect("the window listens for keys");
+		assert_eq!(
+			keys.propagation_limit(),
+			gtk::PropagationLimit::None,
+			"keys pressed in a popover reach the app too"
+		);
+		let press = |key: gtk::gdk::Key, held: gtk::gdk::ModifierType| {
+			keys.emit_by_name::<bool>("key-pressed", &[&key, &0_u32, &held])
+		};
+		let none = gtk::gdk::ModifierType::empty();
+
+		control::<gtk::Button>(surface.backend(), button).grab_focus();
+		assert!(press(gtk::gdk::Key::Right, none));
+		assert!(!press(gtk::gdk::Key::Left, none));
+
+		control::<gtk::Entry>(surface.backend(), field).grab_focus();
+		assert!(!press(gtk::gdk::Key::a, none));
+		owner.with(|| {
+			use_shortcut(Shortcut::primary("k"), || ());
+		});
+		assert!(press(
+			gtk::gdk::Key::k,
+			gtk::gdk::ModifierType::CONTROL_MASK
+		));
+
+		// Text an input method is still writing is not the app's yet.
+		let text = control::<gtk::Entry>(surface.backend(), field)
+			.delegate()
+			.and_downcast::<gtk::Text>()
+			.expect("an entry writes in a text");
+		text.emit_by_name::<()>("preedit-changed", &[&"か"]);
+		assert!(!press(
+			gtk::gdk::Key::k,
+			gtk::gdk::ModifierType::CONTROL_MASK
+		));
+		text.emit_by_name::<()>("preedit-changed", &[&""]);
+
+		GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+		assert!(!press(gtk::gdk::Key::Shift_L, none));
+		assert!(!press(gtk::gdk::Key::Escape, none));
+
+		assert_eq!(
+			*heard.borrow(),
+			[
+				(button, KeyPress::new("ArrowRight")),
+				(button, KeyPress::new("ArrowLeft")),
+				(field, KeyPress::new("a")),
+				(field, KeyPress::new("k").ctrl()),
+				(root, KeyPress::new("Escape")),
+			]
+		);
+
+		window.destroy();
+		owner.cleanup();
+	}
+
+	/// A popover that opens again has been laid out in its parent's corner
+	/// while it was closed. GTK must hear only of its place by the anchor.
+	fn a_popover_opens_beside_its_anchor_every_time() {
+		let tree = |open: bool| {
+			View()
+				.class("p-6")
+				.child(Button("Account").id("account"))
+				.child(View().child(
+					Popover("account", open).child(Button("Sign out").class("h-[30px] w-[80px]")),
+				))
+		};
+		let mut surface = NativeSurface::new(GtkBackend::new());
+		surface.set_viewport(300.0, 300.0);
+		surface.set_root(&tree(false));
+		let root = surface.root().expect("the tree has a root");
+		let popover = surface.children(surface.children(root)[1])[0];
+		let window = surface
+			.backend()
+			.open_window(root, "Menu", 300, 300)
+			.expect("the root has a frame");
+		let shown = surface
+			.backend()
+			.overlay_popover(popover)
+			.expect("a popover shows in one");
+		let places = Rc::new(RefCell::new(Vec::new()));
+		let seen = Rc::clone(&places);
+		shown.connect_visible_notify(move |popover| {
+			if popover.is_visible() {
+				seen.borrow_mut().push(popover.pointing_to().1);
+			}
+		});
+		let main = gtk::glib::MainContext::default();
+
+		for _ in 0..2 {
+			for open in [true, false] {
+				surface.set_root(&tree(open));
+				let end = Instant::now() + Duration::from_secs(5);
+
+				while surface.backend().overlay_shown(popover) != Some(open) {
+					assert!(Instant::now() < end, "the popover is open: {open}");
+					main.iteration(false);
+				}
+			}
+		}
+
+		let places = places.borrow();
+		assert_eq!(places.len(), 2);
+		assert_eq!(places[0], places[1]);
+		assert!(places[0].y() > 24, "below the button: {:?}", places[0]);
+
+		window.destroy();
+	}
+
+	/// A list of suggestions opens under the field being typed in. The field
+	/// keeps its caret, and the list hears its own presses.
+	fn a_list_leaves_the_field_it_hangs_from_alone() {
+		let tree = |open: bool| {
+			View()
+				.class("p-6")
+				.child(TextInput().id("city").aria_label("City").value("b"))
+				.child(
+					Popover("city", open)
+						.initial_focus("city")
+						.child(Button("Bergen").class("h-[30px] w-[80px]")),
+				)
+		};
+		let mut surface = NativeSurface::new(GtkBackend::new());
+		surface.set_viewport(300.0, 300.0);
+		surface.set_root(&tree(false));
+		let root = surface.root().expect("the tree has a root");
+		let &[field, popover] = surface.children(root) else {
+			panic!("the root has two children");
+		};
+		let window = surface
+			.backend()
+			.open_window(root, "Cities", 300, 300)
+			.expect("the root has a frame");
+		let entry = control::<gtk::Entry>(surface.backend(), field);
+		entry.grab_focus();
+		entry.set_position(1);
+		let steps = Rc::new(RefCell::new(Vec::new()));
+		let clock = window.frame_clock().expect("the window is on screen");
+		let log = Rc::clone(&steps);
+		clock.connect_layout(move |_| log.borrow_mut().push("layout"));
+		let log = Rc::clone(&steps);
+		clock.connect_flush_events(move |_| log.borrow_mut().push("events"));
+		surface.set_root(&tree(true));
+		let main = gtk::glib::MainContext::default();
+		let wait = |until: &dyn Fn() -> bool, what: &str| {
+			let end = Instant::now() + Duration::from_secs(5);
+
+			while !until() {
+				assert!(Instant::now() < end, "{what}");
+				main.iteration(false);
+			}
+		};
+		wait(
+			&|| surface.backend().overlay_shown(popover) == Some(true),
+			"the list opens",
+		);
+		wait(&|| !main.pending(), "the window comes to rest");
+		assert_eq!(entry.selection_bounds(), None);
+		assert_eq!(entry.position(), 1);
+		assert!(super::holds_focus(entry.upcast_ref()));
+		let option = surface.children(popover)[0];
+		assert!(!control::<gtk::Button>(surface.backend(), option).grab_focus());
+		assert!(super::holds_focus(entry.upcast_ref()));
+
+		steps.borrow_mut().clear();
+		window
+			.child()
+			.expect("the window shows the root")
+			.queue_resize();
+		wait(
+			&|| steps.borrow().ends_with(&["layout", "events"]),
+			"the window's events follow its layout",
+		);
+
+		window.destroy();
+	}
+
+	/// Closing a popover gives focus back to what had it, and the app hears of
+	/// that as it does of focus the person moves.
+	fn the_app_hears_of_focus_a_closed_popover_gives_back() {
+		let tree = |open: bool| {
+			View()
+				.class("p-6")
+				.child(Button("Account").id("account"))
+				.child(
+					Popover("account", open).child(Button("Sign out").class("h-[30px] w-[80px]")),
+				)
+		};
+		let mut surface = NativeSurface::new(GtkBackend::new());
+		surface.set_viewport(300.0, 300.0);
+		surface.set_root(&tree(false));
+		let root = surface.root().expect("the tree has a root");
+		let &[account, popover] = surface.children(root) else {
+			panic!("the root has two children");
+		};
+		let window = surface
+			.backend()
+			.open_window(root, "Menu", 300, 300)
+			.expect("the root has a frame");
+		let item = surface.children(popover)[0];
+		let heard = Rc::new(RefCell::new(Vec::new()));
+		let log = Rc::clone(&heard);
+		surface.backend().set_event_listener(move |id, event| {
+			log.borrow_mut().push((id, event));
+		});
+		let until_focus_is_on = |id: NodeId| {
+			let end = Instant::now() + Duration::from_secs(5);
+
+			while heard.borrow().last() != Some(&(id, NativeEvent::Focus)) {
+				assert!(Instant::now() < end, "{:?}", heard.borrow());
+				gtk::glib::MainContext::default().iteration(false);
+			}
+		};
+
+		control::<gtk::Button>(surface.backend(), account).grab_focus();
+		until_focus_is_on(account);
+		surface.set_root(&tree(true));
+		until_focus_is_on(item);
+		surface.set_root(&tree(false));
+		until_focus_is_on(account);
+
+		window.destroy();
+	}
+
+	fn an_empty_text_area_shows_its_placeholder() {
+		let mut yoga = Yoga::new();
+		let [root, area] = std::array::from_fn(|_| yoga.create_node());
+		let mut backend = GtkBackend::new();
+		let props = TextArea()
+			.placeholder("Notes")
+			.color(Color(0xff00_00ff))
+			.props;
+		batch(
+			&mut backend,
+			[
+				create(root, NativeKind::View, NativeProps::default()),
+				create(area, NativeKind::TextArea, props),
+				Mutation::InsertChild {
+					parent: root,
+					child: area,
+					index: 0,
+				},
+				layout(root, 0.0, 200.0),
+				layout(area, 0.0, 80.0),
+			],
+		);
+		let window = backend
+			.open_window(root, "Hint", 200, 200)
+			.expect("the root has a frame");
+		let frame = backend.view(area).expect("the field has a frame");
+		let buffer = control::<gtk::TextView>(&backend, area).buffer();
+		// Only the placeholder is in this faded color.
+		let shows = |hint: bool| {
+			let main = gtk::glib::MainContext::default();
+			let end = Instant::now() + Duration::from_secs(5);
+
+			while drawn(&frame).is_none_or(|node| {
+				String::from_utf8_lossy(&node.serialize()).contains("rgba(255,0,0,0.6") != hint
+			}) {
+				assert!(Instant::now() < end, "the placeholder shows: {hint}");
+				main.iteration(false);
+			}
+		};
+
+		shows(true);
+		buffer.set_text("Milk");
+		shows(false);
+		buffer.set_text("");
+		shows(true);
+
+		window.destroy();
+	}
+
+	/// A widget fills its element's box, padding included, so it is what
+	/// keeps its text away from the edges.
+	fn text_keeps_the_space_around_it() {
+		let mut yoga = Yoga::new();
+		let [root, label, line, area] = std::array::from_fn(|_| yoga.create_node());
+		let mut backend = GtkBackend::new();
+		let padded = |text: &str| {
+			let mut props = NativeProps {
+				text: Some(text.into()),
+				background: Some(Color(0xffff_ffff)),
+				..NativeProps::default()
+			};
+			props.content_insets = Some(Rect {
+				top: 12.0,
+				right: 40.0,
+				bottom: 4.0,
+				left: 24.0,
+			});
+			props
+		};
+		let insert = |child, index| Mutation::InsertChild {
+			parent: root,
+			child,
+			index,
+		};
+		batch(
+			&mut backend,
+			[
+				create(root, NativeKind::View, NativeProps::default()),
+				create(
+					label,
+					NativeKind::Text,
+					NativeProps {
+						background: None,
+						..padded("Name")
+					},
+				),
+				create(line, NativeKind::TextInput, padded("")),
+				create(area, NativeKind::TextArea, padded("")),
+				insert(label, 0),
+				insert(line, 1),
+				insert(area, 2),
+				layout(root, 0.0, 200.0),
+				layout(label, 0.0, 40.0),
+				layout(line, 40.0, 40.0),
+				layout(area, 80.0, 80.0),
+			],
+		);
+		let window = backend
+			.open_window(root, "Padding", 200, 200)
+			.expect("the root has a frame");
+		let entry = control::<gtk::Text>(&backend, line);
+		let view = control::<gtk::TextView>(&backend, area);
+		let main = gtk::glib::MainContext::default();
+
+		while entry.width() == 0 {
+			main.iteration(true);
+		}
+
+		let entry = entry
+			.compute_bounds(&backend.view(line).expect("the field has a frame"))
+			.expect("the text is inside the field");
+		assert_eq!((entry.x(), entry.width()), (24.0, 200.0 - 24.0 - 40.0));
+		assert_eq!(
+			[
+				view.top_margin(),
+				view.right_margin(),
+				view.bottom_margin(),
+				view.left_margin(),
+			],
+			[12, 40, 4, 24]
+		);
+		let drawn = drawn(&backend.view(label).expect("the label has a frame"))
+			.expect("the label draws")
+			.bounds();
+		assert!(
+			(24.0..26.0).contains(&drawn.x()) && (12.0..18.0).contains(&drawn.y()),
+			"{drawn:?}"
+		);
+
+		window.destroy();
+	}
+
+	/// What a widget drew last.
+	fn drawn(widget: &gtk::Widget) -> Option<gtk::gsk::RenderNode> {
+		let paintable = gtk::WidgetPaintable::new(Some(widget));
+		let snapshot = gtk::Snapshot::new();
+		paintable.snapshot(
+			&snapshot,
+			f64::from(widget.width()),
+			f64::from(widget.height()),
+		);
+		snapshot.to_node()
+	}
+
+	fn a_spinner_reads_as_progress_unless_it_has_a_role() {
+		let mut yoga = Yoga::new();
+		let [root, plain, status] = std::array::from_fn(|_| yoga.create_node());
+		let mut backend = GtkBackend::new();
+		let indicator = ActivityIndicator(true).aria_label("Loading");
+		batch(
+			&mut backend,
+			[
+				create(root, NativeKind::View, NativeProps::default()),
+				create(
+					plain,
+					NativeKind::ActivityIndicator,
+					indicator.clone().props,
+				),
+				create(
+					status,
+					NativeKind::ActivityIndicator,
+					indicator.role(Role::Status).props,
+				),
+			],
+		);
+		let role = |id| control::<gtk::Spinner>(&backend, id).accessible_role();
+
+		assert_eq!(role(plain), gtk::AccessibleRole::ProgressBar);
+		assert_eq!(role(status), gtk::AccessibleRole::Status);
+	}
+
+	/// 96 dots an inch is the standard size, and "Large Text" is 1.25 of it.
+	fn the_text_size_follows_the_font_resolution() {
+		let settings = gtk::Settings::default().unwrap();
+		let shown = [96.0, 120.0, -1.0_f32 / 1024.0].map(|dots| {
+			settings.set_gtk_xft_dpi((dots * 1024.0) as i32);
+			crate::text_scale(&settings).factor()
+		});
+		settings.reset_property("gtk-xft-dpi");
+		assert_eq!(shown, [1.0, 1.25, 1.0]);
+	}
+
+	/// The app hears each letter without giving the field a text, so the
+	/// letters stay when something else about it changes, and go when the app
+	/// takes its own text away.
+	fn a_field_without_a_text_keeps_what_the_person_typed() {
+		let mut yoga = Yoga::new();
+		let [root, line, area] = std::array::from_fn(|_| yoga.create_node());
+		let mut backend = GtkBackend::new();
+		let insert = |child, index| Mutation::InsertChild {
+			parent: root,
+			child,
+			index,
+		};
+		batch(
+			&mut backend,
+			[
+				create(root, NativeKind::View, NativeProps::default()),
+				create(line, NativeKind::TextInput, NativeProps::default()),
+				create(area, NativeKind::TextArea, NativeProps::default()),
+				insert(line, 0),
+				insert(area, 1),
+				layout(root, 0.0, 200.0),
+				layout(line, 0.0, 40.0),
+				layout(area, 60.0, 80.0),
+			],
+		);
+		let window = backend
+			.open_window(root, "Fields", 200, 200)
+			.expect("the root has a frame");
+		let entry = control::<gtk::Entry>(&backend, line);
+		let buffer = control::<gtk::TextView>(&backend, area).buffer();
+		let shown = || {
+			let (start, end) = buffer.bounds();
+			(
+				entry.text().to_string(),
+				buffer.text(&start, &end, false).to_string(),
+			)
+		};
+		let update = |backend: &mut GtkBackend, props: &NativeProps| {
+			for id in [line, area] {
+				batch(
+					backend,
+					[Mutation::UpdateProps {
+						id,
+						props: Box::new(props.clone()),
+					}],
+				);
+			}
+		};
+
+		entry.set_text("hi");
+		buffer.set_text("hi");
+		assert_eq!(shown(), ("hi".to_owned(), "hi".to_owned()));
+
+		let mut props = TextInput().placeholder("Name").props;
+		update(&mut backend, &props);
+		assert_eq!(shown(), ("hi".to_owned(), "hi".to_owned()));
+
+		props.value = Some("Ada".into());
+		update(&mut backend, &props);
+		assert_eq!(shown(), ("Ada".to_owned(), "Ada".to_owned()));
+
+		props.value = None;
+		update(&mut backend, &props);
+		assert_eq!(shown(), (String::new(), String::new()));
+
+		window.destroy();
+	}
+
+	/// An app that groups the digits of a number writes a new text while the
+	/// person is in the middle of the old one.
+	fn a_field_keeps_its_caret_when_the_app_rewrites_the_text() {
+		let mut yoga = Yoga::new();
+		let [root, line, area] = std::array::from_fn(|_| yoga.create_node());
+		let mut backend = GtkBackend::new();
+		let insert = |child, index| Mutation::InsertChild {
+			parent: root,
+			child,
+			index,
+		};
+		let field = |value: &str| TextInput().value(value).props;
+		batch(
+			&mut backend,
+			[
+				create(root, NativeKind::View, NativeProps::default()),
+				create(line, NativeKind::TextInput, field("1234")),
+				create(area, NativeKind::TextArea, field("1234")),
+				insert(line, 0),
+				insert(area, 1),
+				layout(root, 0.0, 200.0),
+				layout(line, 0.0, 40.0),
+				layout(area, 60.0, 80.0),
+			],
+		);
+		let window = backend
+			.open_window(root, "Fields", 200, 200)
+			.expect("the root has a frame");
+		let entry = control::<gtk::Entry>(&backend, line);
+		let view = control::<gtk::TextView>(&backend, area);
+		let buffer = view.buffer();
+		let write = |backend: &mut GtkBackend, value: &str| {
+			for id in [line, area] {
+				batch(
+					backend,
+					[Mutation::UpdateProps {
+						id,
+						props: Box::new(field(value)),
+					}],
+				);
+			}
+
+			(entry.position(), buffer.cursor_position())
+		};
+		let place = |offset: i32| {
+			entry.set_position(offset);
+			buffer.place_cursor(&buffer.iter_at_offset(offset));
+		};
+
+		entry.grab_focus();
+		place(2);
+		assert_eq!(write(&mut backend, "1,234").0, 3);
+		place(5);
+		assert_eq!(write(&mut backend, "Bookings"), (8, 5));
+
+		view.grab_focus();
+		place(3);
+		assert_eq!(write(&mut backend, "1kings"), (3, 1));
+
+		window.destroy();
+	}
+
+	/// The control of type `W` somewhere in the node's frame.
+	fn control<W: IsA<gtk::Widget>>(backend: &GtkBackend, id: NodeId) -> W {
+		fn find<W: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<W> {
+			if let Some(found) = widget.downcast_ref::<W>() {
+				return Some(found.clone());
+			}
+
+			let mut child = widget.first_child();
+
+			while let Some(next) = child {
+				if let Some(found) = find(&next) {
+					return Some(found);
+				}
+
+				child = next.next_sibling();
+			}
+
+			None
+		}
+
+		find(&backend.view(id).expect("the node has a frame")).expect("the frame holds the control")
 	}
 
 	/// A widget has a tooltip, a motion controller, and a secondary-click
@@ -2938,8 +3874,8 @@ mod gtk_tests {
 		let mut yoga = Yoga::new();
 		let [root, row] = std::array::from_fn(|_| yoga.create_node());
 		let mut backend = GtkBackend::new();
-		let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-		let log = std::rc::Rc::clone(&heard);
+		let heard = Rc::new(RefCell::new(Vec::new()));
+		let log = Rc::clone(&heard);
 		backend.set_event_listener(move |id, event| log.borrow_mut().push((id, event)));
 		let mut asks = NativeProps {
 			background: Some(Color(0x00ff_00ff)),
@@ -3175,18 +4111,18 @@ mod gtk_tests {
 		let clock = window
 			.frame_clock()
 			.expect("a shown window has a frame clock");
-		let painted = std::rc::Rc::new(std::cell::Cell::new(false));
+		let painted = Rc::new(std::cell::Cell::new(false));
 		let handler = clock.connect_after_paint({
 			let painted = painted.clone();
 			move |_| painted.set(true)
 		});
 		clock.request_phase(gtk::gdk::FrameClockPhase::AFTER_PAINT);
 		let context = gtk::glib::MainContext::default();
-		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+		let deadline = Instant::now() + Duration::from_secs(10);
 
 		while !painted.get() {
 			assert!(
-				std::time::Instant::now() < deadline,
+				Instant::now() < deadline,
 				"the window paints within ten seconds"
 			);
 			context.iteration(false);
@@ -3205,6 +4141,112 @@ mod gtk_tests {
 		// Downloaded as premultiplied BGRA in native byte order.
 		let at = (y * width + x) * 4;
 		u32::from_be_bytes([data[at + 2], data[at + 1], data[at], data[at + 3]])
+	}
+
+	/// The app's text color goes with the app's page. Drawn on a fill the
+	/// theme picked for its own text, white text on a dark page was white on
+	/// white, and selected text was dark on dark.
+	fn plain_controls_can_be_read_on_the_apps_page() {
+		let kinds = [
+			NativeKind::TextInput,
+			NativeKind::TextArea,
+			NativeKind::Button,
+		];
+		let settings = gtk::Settings::default().expect("a display has settings");
+		let themed_dark = settings.is_gtk_application_prefer_dark_theme();
+
+		// Each page is the opposite of the theme.
+		for dark_theme in [false, true] {
+			settings.set_gtk_application_prefer_dark_theme(dark_theme);
+			let (page, ink) = if dark_theme {
+				(Color(0xffff_ffff), Color(0x0000_00ff))
+			} else {
+				(Color(0x0000_00ff), Color(0xffff_ffff))
+			};
+			let mut yoga = Yoga::new();
+			let root = yoga.create_node();
+			let controls = kinds.map(|_| yoga.create_node());
+			let mut backend = GtkBackend::new();
+			let mut mutations = vec![create(
+				root,
+				NativeKind::View,
+				NativeProps {
+					background: Some(page),
+					..NativeProps::default()
+				},
+			)];
+
+			for (index, (control, kind)) in controls.into_iter().zip(kinds).enumerate() {
+				mutations.push(create(
+					control,
+					kind,
+					NativeProps {
+						text: Some("MMMMMM".into()),
+						color: Some(ink),
+						..NativeProps::default()
+					},
+				));
+				mutations.push(Mutation::InsertChild {
+					parent: root,
+					child: control,
+					index,
+				});
+				mutations.push(layout(control, 40.0 * index as f32, 40.0));
+			}
+
+			mutations.push(layout(root, 0.0, 120.0));
+			batch(&mut backend, mutations);
+			let window = backend
+				.open_window(root, "readable", 200, 120)
+				.expect("the page opens");
+			window.present();
+			let entry = backend
+				.control(controls[0])
+				.and_downcast::<gtk::Entry>()
+				.expect("a text field is an entry");
+			entry.grab_focus();
+			entry.select_region(0, -1);
+			let page = backend.view(root).expect("the page has a frame");
+			let main = gtk::glib::MainContext::default();
+			let end = Instant::now() + Duration::from_secs(5);
+
+			while drawn(&page).is_none() {
+				assert!(Instant::now() < end, "the page draws");
+				main.iteration(false);
+			}
+
+			let texture = painted(&backend, &window, root);
+			// How bright a pixel is, from 0 to 255.
+			let light = |x: usize, y: usize| {
+				let [red, green, blue, _] = pixel(&texture, x, y).to_be_bytes();
+				(u32::from(red) + u32::from(green) + u32::from(blue)) / 3
+			};
+
+			for (index, kind) in kinds.into_iter().enumerate() {
+				let top = 40 * index;
+				// Inside the border, right of the text and above its line.
+				let fill = light(190, top + 6);
+				let text = (0..40)
+					.flat_map(|y| (0..200).map(move |x| (x, y)))
+					.filter(|(x, y)| (6..194).contains(x) && (6..34).contains(y))
+					.map(|(x, y)| light(x, top + y).abs_diff(fill))
+					.max()
+					.expect("the control has pixels");
+
+				assert!(
+					fill.abs_diff(light(199, 119)) < 60,
+					"the page shows through {kind:?}, dark theme: {dark_theme}"
+				);
+				assert!(
+					text > 170,
+					"the text of {kind:?} stands out by {text}, dark theme: {dark_theme}"
+				);
+			}
+
+			window.close();
+		}
+
+		settings.set_gtk_application_prefer_dark_theme(themed_dark);
 	}
 
 	/// A scroll view's content draws only the rows near what it shows, and
@@ -3310,14 +4352,11 @@ mod gtk_tests {
 		let adjustment = scrolled.vadjustment();
 
 		let context = gtk::glib::MainContext::default();
-		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+		let deadline = Instant::now() + Duration::from_secs(10);
 
 		// A scroll view off screen has no frames to animate over.
 		while !scrolled.is_mapped() {
-			assert!(
-				std::time::Instant::now() < deadline,
-				"the scroll view shows"
-			);
+			assert!(Instant::now() < deadline, "the scroll view shows");
 			context.iteration(false);
 		}
 
@@ -3339,13 +4378,13 @@ mod gtk_tests {
 
 		while (adjustment.value() - 1_000.0).abs() > 0.5 {
 			assert!(
-				std::time::Instant::now() < deadline,
+				Instant::now() < deadline,
 				"the scroll stopped at {}",
 				adjustment.value()
 			);
 			context.iteration(false);
 			between |= adjustment.value() > 1.0 && adjustment.value() < 999.0;
-			std::thread::sleep(std::time::Duration::from_millis(1));
+			std::thread::sleep(Duration::from_millis(1));
 		}
 
 		assert!(between, "the scroll showed no offset between its ends");

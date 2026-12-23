@@ -10,10 +10,15 @@ final class MobileOverlayContent: UIView {
 /// and turns Escape and the VoiceOver escape gesture into a request to close.
 final class MobileOverlayController: UIViewController {
     var onDismiss: (() -> Void)?
+    /// Offers the keys pressed over the overlay to the app, and returns those it left.
+    var onPresses: ((Set<UIPress>) -> Set<UIPress>)?
     /// Sized to what the overlay shows.
     let holder = UIView()
     /// A popover's arrow takes part of the view, which the safe area leaves out.
     var hangs = false
+    /// Whether the app last asked for the overlay open. It can still be on screen when it is not wanted:
+    /// UIKit takes nothing down until it has finished showing it.
+    var wanted = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -39,8 +44,29 @@ final class MobileOverlayController: UIViewController {
         [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(dismissRequested))]
     }
 
+    /// UIKit runs a key command after `pressesBegan`, and only when that passed the press on. So the app
+    /// has already been offered this Escape, and left it.
     @objc private func dismissRequested() {
         onDismiss?()
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let left = onPresses?(presses) ?? presses
+
+        if !left.isEmpty { super.pressesBegan(left, with: event) }
+    }
+}
+
+/// Notes a finger put down outside a popover. It recognizes nothing, so it delays and cancels no touch.
+final class OutsideTouch: UIGestureRecognizer {
+    /// What the popover shows.
+    weak var inside: UIView?
+    /// Whether a finger has come down outside since UIKit last asked to close the popover.
+    var happened = false
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if let inside, touches.contains(where: { $0.view?.isDescendant(of: inside) != true }) { happened = true }
+        state = .failed
     }
 }
 
@@ -58,12 +84,17 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     let content = MobileOverlayContent()
     /// A swipe on a sheet, a press outside a popover, Escape: a request the app answers by closing it.
     var onDismiss: (() -> Void)?
-    /// The view joined or left a window, so an open overlay may now have somewhere to show.
-    var onWindowChange: (() -> Void)?
-    /// Whether the app last asked for the overlay open, so a take-down UIKit had to put off knows
-    /// whether it still stands.
-    private var wantsOpen = false
+    /// Offers the keys pressed over the overlay to the app, and returns those it left.
+    var onPresses: ((Set<UIPress>) -> Set<UIPress>)?
+    /// An open overlay may now have somewhere to show: the view joined or left a window, or UIKit finished
+    /// taking this overlay down.
+    var onReady: (() -> Void)?
+    /// What UIKit adds to a popover's height: its arrow, and the gap it keeps to the edge of the screen.
+    private static let arrowAndMargin: CGFloat = 24
+    /// What gets the keyboard back when the overlay closes, once opening it has moved the keyboard inside.
+    weak var opener: UIView?
     let controller = MobileOverlayController()
+    let outside = OutsideTouch()
 
     init(_ presentation: Presentation) {
         self.presentation = presentation
@@ -73,7 +104,9 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
         controller.hangs = presentation == .popover
         controller.modalPresentationStyle = presentation == .popover ? .popover : .formSheet
         controller.holder.addSubview(content)
+        outside.inside = controller.view
         controller.onDismiss = { [weak self] in self?.onDismiss?() }
+        controller.onPresses = { [weak self] in self?.onPresses?($0) ?? $0 }
 
         if presentation == .sheet { controller.view.backgroundColor = .systemBackground }
     }
@@ -83,7 +116,7 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        onWindowChange?()
+        onReady?()
     }
 
     /// Whether UIKit is presenting the overlay.
@@ -101,15 +134,10 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
         if presentation == .sheet { content.backgroundColor = .clear }
     }
 
-    /// Shows the overlay if it is open and has somewhere to show, and takes it down otherwise.
+    /// Shows the overlay, unless it has nowhere to show or has to wait for another to leave the screen.
     /// Returns whether this call showed it.
-    func present(open: Bool, anchor: UIView?, placement: String?) -> Bool {
-        guard open else {
-            hide()
-
-            return false
-        }
-        wantsOpen = true
+    func present(anchor: UIView?, placement: String?) -> Bool {
+        controller.wanted = true
 
         switch presentation {
         case .sheet: return showSheet()
@@ -138,7 +166,7 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
         content.frame.origin = CGPoint(x: -held.minX, y: -held.minY)
         fit(held.size)
 
-        guard !isShown, !controller.isBeingDismissed else { return false }
+        guard !isShown, !controller.isBeingDismissed, !isLeaving(below) else { return false }
         // UIKit makes a new presentation controller for each presentation.
         controller.presentationController?.delegate = self
         below.present(controller, animated: UIView.areAnimationsEnabled)
@@ -147,26 +175,42 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     }
 
     /// UIKit centres a popover on its anchor's edge and points an arrow at it, so a placement picks the
-    /// side and nothing more.
+    /// side and nothing more. The popover takes the other side when only that one has room for it, as
+    /// above a field that the on-screen keyboard has come up to.
     private func showPopover(_ anchor: UIView?, _ placement: String?) -> Bool {
         guard let anchor, let below = presenter(from: anchor) else {
             hide()
 
             return false
         }
-        guard !isShown, !controller.isBeingDismissed else { return false }
+        guard !isShown, !controller.isBeingDismissed, !isLeaving(below) else { return false }
         let above = placement?.hasPrefix("above") ?? false
 
         if let popover = controller.popoverPresentationController {
             popover.sourceView = anchor
             popover.sourceRect = anchor.bounds
             // The arrow points at the anchor, from the side the popover is on.
-            popover.permittedArrowDirections = above ? .down : .up
+            popover.permittedArrowDirections = opensAbove(anchor, above, in: below.view) ? .down : .up
             popover.delegate = self
         }
+        outside.happened = false
+        anchor.window?.addGestureRecognizer(outside)
         below.present(controller, animated: UIView.areAnimationsEnabled)
 
         return isShown
+    }
+
+    private func opensAbove(_ anchor: UIView, _ wanted: Bool, in page: UIView) -> Bool {
+        guard let window = anchor.window else { return wanted }
+        // A guide has no place until the view it belongs to has been laid out with it.
+        let keyboard = page.keyboardLayoutGuide
+        page.layoutIfNeeded()
+        let place = anchor.convert(anchor.bounds, to: window)
+        let above = place.minY - window.safeAreaInsets.top
+        let below = page.convert(keyboard.layoutFrame, to: window).minY - place.maxY
+        let needed = content.frame.height + Self.arrowAndMargin
+
+        return wanted ? above >= needed || above >= below : below < needed && above > below
     }
 
     /// The controller to present over: the one holding `view`, once it is in a window, or whatever that
@@ -184,30 +228,45 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
         return found
     }
 
+    /// Whether `top`, or something under it, is on its way off screen. UIKit would take down what is shown
+    /// over it now as well, so an overlay waits until it is gone.
+    private func isLeaving(_ top: UIViewController) -> Bool {
+        var current: UIViewController? = top
+
+        while let shown = current {
+            if shown.isBeingDismissed || (shown as? MobileOverlayController)?.wanted == false { return true }
+            current = shown.presentingViewController
+        }
+
+        return false
+    }
+
     /// Takes the overlay off screen without asking anyone, along with anything presented over it.
     func hide() {
-        wantsOpen = false
+        controller.wanted = false
+        outside.view?.removeGestureRecognizer(outside)
 
         guard !controller.isBeingDismissed else { return }
         // UIKit ignores a dismissal while the presentation is still finishing, which can last until a
         // later turn of the run loop even without animation. Take it down once that is done, unless
-        // the app opened it again meanwhile.
+        // the app opened it again meanwhile. This holds on to the overlay, which may have left the tree.
         guard !controller.isBeingPresented else {
             if let coordinator = controller.transitionCoordinator {
-                coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.hideIfClosed() }
+                coordinator.animate(alongsideTransition: nil) { _ in self.hideIfClosed() }
             } else {
-                DispatchQueue.main.async { [weak self] in self?.hideIfClosed() }
+                DispatchQueue.main.async { self.hideIfClosed() }
             }
 
             return
         }
         // Asking the presenter, not the controller itself, takes this one down even when it has
         // presented something of its own.
-        controller.presentingViewController?.dismiss(animated: UIView.areAnimationsEnabled)
+        let ready = onReady
+        controller.presentingViewController?.dismiss(animated: UIView.areAnimationsEnabled) { ready?() }
     }
 
     private func hideIfClosed() {
-        if !wantsOpen { hide() }
+        if !controller.wanted { hide() }
     }
 
     /// Asks to close as Escape does. The overlay stays until the app closes it.
@@ -217,8 +276,12 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
 
     func presentationControllerShouldDismiss(_ presentationController: UIPresentationController) -> Bool {
         // A press outside a popover ends here. A sheet's swipe goes on to
-        // `presentationControllerDidAttemptToDismiss`.
-        if presentation == .popover { onDismiss?() }
+        // `presentationControllerDidAttemptToDismiss`. UIKit also asks whenever assistive technology
+        // reads the screen, to know whether to offer a way out, and that is no wish to close.
+        if presentation == .popover, outside.happened {
+            outside.happened = false
+            onDismiss?()
+        }
 
         // The app closes it by sending the next tree without it open.
         return false

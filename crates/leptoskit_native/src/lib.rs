@@ -90,6 +90,8 @@ pub mod surface;
 )]
 pub mod tailwind;
 pub mod target;
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
+mod text_scale;
 pub mod vector;
 
 pub mod view;
@@ -192,6 +194,7 @@ pub use props::TextMeasurer;
 pub use props::TextSpan;
 pub use props::TextStyle;
 pub use props::WheelEvent;
+pub use props::caret_in_new_text;
 pub use reactive::ErrorBoundary;
 pub use reactive::Suspense;
 pub use reactive::ThemeScope;
@@ -214,6 +217,8 @@ pub use tailwind::Tailwind;
 pub use tailwind::Theme;
 pub use tailwind::ThemeLength;
 pub use tailwind::ThemeOverrides;
+#[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
+pub use text_scale::TextScale;
 pub use vector::Affine;
 pub use vector::Drawing;
 pub use vector::FillRule;

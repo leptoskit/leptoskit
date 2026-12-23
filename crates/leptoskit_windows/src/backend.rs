@@ -16,6 +16,7 @@ use leptoskit_native::Progress;
 use leptoskit_native::Role;
 use leptoskit_native::SharedTextMeasurer;
 use leptoskit_yoga::NodeId;
+use leptoskit_yoga::Rect;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
@@ -24,13 +25,16 @@ use windows::Win32::System::SystemServices::SS_CENTER;
 use windows::Win32::System::SystemServices::SS_LEFT;
 use windows::Win32::System::SystemServices::SS_NOPREFIX;
 use windows::Win32::System::SystemServices::SS_RIGHT;
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::GUID;
 use windows::core::PCWSTR;
 use windows::core::w;
 
@@ -40,6 +44,7 @@ use crate::drawing::WindowsTextMeasurer;
 use crate::events::EventListener;
 use crate::events::EventSink;
 use crate::events::install_subclass;
+use crate::keys::KeyListener;
 use crate::overlay::Shell;
 use crate::pointer::Tooltip;
 use crate::pointer::sync_tooltip;
@@ -111,9 +116,6 @@ pub(crate) struct Widget {
 	pub dpi: Rc<Cell<u32>>,
 	pub parking: HWND,
 	decorative_annotation: Cell<bool>,
-	/// Whether decorative annotations ever reached the frame and group. MSAA
-	/// rejects clearing a window that was never annotated.
-	group_annotated: Cell<bool>,
 	/// Whether the group is layered and must repaint its placed subtree into
 	/// its own redirection surface.
 	repaint_group: Cell<bool>,
@@ -123,15 +125,66 @@ pub(crate) struct Widget {
 	pub shell: Option<Shell>,
 	/// The hint shown while the pointer rests over the widget.
 	pub tooltip: RefCell<Option<Tooltip>>,
+	/// Whether an empty text area last drew its placeholder.
+	pub hinted: Cell<bool>,
 	/// This widget, for the callbacks of the windows it owns.
 	this: Weak<Self>,
 }
 
-struct Accessibility(Option<IAccPropServices>);
+/// What screen readers are told about standard windows, on top of what the
+/// windows say themselves.
+///
+/// Windows may refuse any of it, and Wine refuses all of it. That costs a
+/// screen reader a detail, and must never cost the user the app.
+pub(crate) struct Accessibility(Option<IAccPropServices>);
+
+/// The facts a widget's frame and group may have been given.
+const FRAME_FACTS: [GUID; 5] = [
+	PROPID_ACC_NAME,
+	PROPID_ACC_ROLE,
+	PROPID_ACC_STATE,
+	PROPID_ACC_DESCRIPTION,
+	PROPID_ACC_VALUE,
+];
 
 impl Accessibility {
 	fn services(&self) -> &IAccPropServices {
 		self.0.as_ref().expect("COM apartment is live")
+	}
+
+	/// States one fact about a window, replacing what was said before.
+	pub(crate) fn annotate(&self, hwnd: HWND, fact: GUID, value: &VARIANT) {
+		// SAFETY: The call is synchronous, on the thread that owns the
+		// window, and only reads the value.
+		let _ = unsafe {
+			self.services()
+				.SetHwndProp(hwnd, OBJID_CLIENT.0 as u32, CHILDID_SELF, fact, value)
+		};
+	}
+
+	/// States one fact about a window that is words.
+	pub(crate) fn annotate_text(&self, hwnd: HWND, fact: GUID, value: &str) {
+		let value = wide(value);
+		// SAFETY: As in `annotate`; the string outlives the call.
+		let _ = unsafe {
+			self.services().SetHwndPropStr(
+				hwnd,
+				OBJID_CLIENT.0 as u32,
+				CHILDID_SELF,
+				fact,
+				PCWSTR(value.as_ptr()),
+			)
+		};
+	}
+
+	/// Takes facts back. Windows refuses this for a window nothing was said
+	/// about, which is what it asks for.
+	pub(crate) fn retract(&self, hwnd: HWND, facts: &[GUID]) {
+		// SAFETY: As in `annotate`.
+		let _ = unsafe {
+			self.services()
+				.ClearHwndProps(hwnd, OBJID_CLIENT.0 as u32, CHILDID_SELF, facts)
+		};
 	}
 }
 
@@ -236,6 +289,20 @@ impl WindowsBackend {
 	/// actions.
 	pub fn set_event_listener(&mut self, listener: EventListener) {
 		*self.sink.listener.borrow_mut() = Some(listener);
+	}
+
+	/// Receives each key [`WindowsWindow`](crate::WindowsWindow)'s message
+	/// loop takes for this backend's windows, at the element with focus or at
+	/// the root, before a control acts on it. The control never sees a key the
+	/// listener answers [`EventOutcome::Handled`] for.
+	///
+	/// Deliver it to the surface as a [`NativeEvent::Key`], which runs the
+	/// `on_key` handlers around the element and then the app's shortcuts.
+	///
+	/// [`EventOutcome::Handled`]: leptoskit_native::EventOutcome::Handled
+	/// [`NativeEvent::Key`]: leptoskit_native::NativeEvent::Key
+	pub fn set_key_listener(&mut self, listener: KeyListener) {
+		*self.sink.keys.borrow_mut() = Some(listener);
 	}
 
 	/// The outer window whose frame is controlled by Yoga.
@@ -378,11 +445,58 @@ impl Widget {
 			child.place_tree();
 		}
 
+		self.stack_children();
 		self.update_composition_region();
 		self.refresh_scroll();
 		self.present_overlay();
 
 		self.repaint_layer();
+	}
+
+	/// Orders the children's windows. Windows reads them out, and moves
+	/// between them with Tab, from the front one to the back one, so the
+	/// first child goes in front.
+	fn stack_children(&self) {
+		let children = self.children.borrow();
+		// An overlay's windows are in a popup of their own.
+		let groups = children
+			.iter()
+			.filter(|child| child.shell.is_none() && child.composition_alive.get())
+			.collect::<Vec<_>>();
+		let bounds = groups
+			.iter()
+			.map(|child| {
+				let [x, y, _, _] = child.layout.get();
+				let [left, top, right, bottom] = child.composition_bounds.get();
+				[x + left, y + top, x + right, y + bottom]
+			})
+			.collect::<Vec<_>>();
+		let mut in_front = None;
+
+		for index in crate::stacking::front_to_back(&bounds) {
+			let group = groups[index].composition;
+			// SAFETY: Every group is a live window that this backend owns.
+			unsafe {
+				let placed = match in_front {
+					None => GetWindow(group, GW_HWNDPREV).is_err(),
+					Some(window) => GetWindow(window, GW_HWNDNEXT).is_ok_and(|next| next == group),
+				};
+
+				if !placed {
+					SetWindowPos(
+						group,
+						Some(in_front.unwrap_or(HWND_TOP)),
+						0,
+						0,
+						0,
+						0,
+						SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+					)
+					.expect("owned group can be stacked");
+				}
+			}
+			in_front = Some(group);
+		}
 	}
 
 	/// Shows this overlay's window if it is open and takes it down
@@ -393,19 +507,23 @@ impl Widget {
 			return;
 		};
 
-		if !shell.present(self) {
-			return;
-		}
-
 		let named = self
 			.props
 			.borrow()
 			.overlay
 			.as_ref()
 			.and_then(|overlay| overlay.initial_focus.clone())
-			.and_then(|name| self.named(&name))
-			.and_then(|target| target.control.filter(|_| target.control_alive.get()));
-		shell.focus(named);
+			.and_then(|name| self.named(&name));
+		// A list of suggestions names the field it hangs from, which is
+		// typed in while the list is open.
+		let outside = self.kind == NativeKind::Popover
+			&& named.as_ref().is_some_and(|target| !target.is_inside(self));
+
+		if shell.present(self, outside) {
+			shell.focus(
+				named.and_then(|target| target.control.filter(|_| target.control_alive.get())),
+			);
+		}
 	}
 
 	/// The widget in this tree whose `id` is `name`.
@@ -421,6 +539,21 @@ impl Widget {
 		}
 
 		root.find(name)
+	}
+
+	/// Whether this is `ancestor` or somewhere inside it.
+	fn is_inside(self: &Rc<Self>, ancestor: &Self) -> bool {
+		let mut current = Some(Rc::clone(self));
+
+		while let Some(widget) = current {
+			if std::ptr::eq(&raw const *widget, ancestor) {
+				return true;
+			}
+
+			current = widget.parent.borrow().upgrade();
+		}
+
+		false
 	}
 
 	fn find(self: &Rc<Self>, name: &str) -> Option<Rc<Self>> {
@@ -679,12 +812,12 @@ impl Widget {
 
 			SetWindowPos(
 				self.composition,
-				Some(HWND_TOP),
+				None,
 				(x * scale).round() as i32,
 				(y * scale).round() as i32,
 				((right - left) * scale).round().max(0.0) as i32,
 				((bottom - top) * scale).round().max(0.0) as i32,
-				SWP_NOACTIVATE,
+				SWP_NOZORDER | SWP_NOACTIVATE,
 			)
 			.expect("owned group accepts overflow bounds");
 			SetWindowPos(
@@ -874,6 +1007,15 @@ impl Widget {
 		)
 	}
 
+	/// The color of the widget's text: the app's, or one that suits the window.
+	pub fn foreground(&self) -> Color {
+		self.props.borrow().color.unwrap_or(if self.dark.get() {
+			Color::rgba(245, 245, 245, 255)
+		} else {
+			Color::rgba(20, 20, 20, 255)
+		})
+	}
+
 	pub fn content(&self) -> HWND {
 		self.document.unwrap_or(self.frame)
 	}
@@ -913,11 +1055,32 @@ impl Widget {
 			.is_some_and(|parent| parent.kind == NativeKind::Pressable || parent.decorative())
 	}
 
-	/// Whether assistive technology skips this widget: content inside a
-	/// pressable, which names it, or a drawing with neither a name nor a role,
-	/// which is decoration as an image without alternative text is.
+	/// The window that stands for this widget: its standard control, or the
+	/// group around it and its children when it has none. The others only hold
+	/// it.
+	pub fn element_window(&self) -> HWND {
+		self.control.unwrap_or(self.composition)
+	}
+
+	/// Whether something around this widget already reads as one named whole,
+	/// the way a labelled link or picture does.
+	fn told_by_ancestor(&self) -> bool {
+		self.parent.borrow().upgrade().is_some_and(|parent| {
+			let props = parent.props.borrow();
+			let whole = props.names_itself() && props.aria().role.is_some_and(Role::reads_as_one);
+			drop(props);
+			whole || parent.told_by_ancestor()
+		})
+	}
+
+	/// Whether assistive technology skips this widget: hidden from it by the
+	/// app, content that an ancestor already names, or a drawing with neither a
+	/// name nor a role, which is decoration as an image without alternative
+	/// text is.
 	pub fn presentational(&self) -> bool {
 		self.decorative()
+			|| self.props.borrow().aria().is_hidden()
+			|| self.told_by_ancestor()
 			|| self.kind == NativeKind::Vector && {
 				let props = self.props.borrow();
 				!props.names_itself() && props.aria().role.is_none()
@@ -936,55 +1099,21 @@ impl Widget {
 		let decorative = self.presentational();
 
 		if decorative != self.decorative_annotation.replace(decorative) {
-			if decorative {
-				self.group_annotated.set(true);
-			}
-
-			// SAFETY: Native MSAA names/states remain separate from edit
-			// values. UI Automation additionally receives a
-			// non-control provider in the subclass; flattened
-			// decorative HWNDs remain visually present only.
-			unsafe {
-				for hwnd in [Some(self.frame), Some(self.composition), self.control]
-					.into_iter()
-					.flatten()
-				{
-					if decorative {
-						self.accessibility
-							.services()
-							.SetHwndProp(
-								hwnd,
-								OBJID_CLIENT.0 as u32,
-								CHILDID_SELF,
-								PROPID_ACC_STATE,
-								&msaa_i4(STATE_SYSTEM_INVISIBLE.0 | STATE_SYSTEM_OFFSCREEN.0),
-							)
-							.expect(
-								"decorative native content accepts invisible accessibility state",
-							);
-						self.accessibility
-							.services()
-							.SetHwndPropStr(
-								hwnd,
-								OBJID_CLIENT.0 as u32,
-								CHILDID_SELF,
-								PROPID_ACC_NAME,
-								w!(""),
-							)
-							.expect(
-								"decorative native content accepts an empty accessibility name",
-							);
-					} else {
-						self.accessibility
-							.services()
-							.ClearHwndProps(
-								hwnd,
-								OBJID_CLIENT.0 as u32,
-								CHILDID_SELF,
-								&[PROPID_ACC_STATE],
-							)
-							.expect("native accessibility state can be restored");
-					}
+			// UI Automation also gets a provider that takes these windows out of
+			// its tree; what they draw stays visible.
+			for hwnd in [Some(self.frame), Some(self.composition), self.control]
+				.into_iter()
+				.flatten()
+			{
+				if decorative {
+					self.accessibility.annotate(
+						hwnd,
+						PROPID_ACC_STATE,
+						&msaa_i4(STATE_SYSTEM_INVISIBLE.0 | STATE_SYSTEM_OFFSCREEN.0),
+					);
+					self.accessibility.annotate_text(hwnd, PROPID_ACC_NAME, "");
+				} else {
+					self.accessibility.retract(hwnd, &[PROPID_ACC_STATE]);
 				}
 			}
 		}
@@ -1048,15 +1177,17 @@ impl Widget {
 		// SAFETY: Message payloads match the standard native control class.
 		unsafe {
 			match self.kind {
-				NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput => {
+				kind if kind.is_text_field() => {
+					// A field without a text belongs to the person typing in it.
 					let value = props
-						.value
-						.as_deref()
-						.or(props.text.as_deref())
-						.unwrap_or("");
-					let value = &*native_lines(self.kind, value);
+						.field_text()
+						.map(|value| native_lines(self.kind, value));
 
-					if window_text(control) != value {
+					let typed = window_text(control);
+
+					if let Some(value) = value.as_deref()
+						&& typed != value
+					{
 						let mut start = 0_u32;
 						let mut end = 0_u32;
 						SendMessageW(
@@ -1067,6 +1198,18 @@ impl Widget {
 						);
 						SetWindowTextW(control, PCWSTR(wide(value).as_ptr()))
 							.expect("owned edit window accepts text");
+
+						// Windows counts a caret in UTF-16 units. A field
+						// nobody is typing in keeps its selection.
+						if GetFocus() == control {
+							let [old, new] = [typed.as_str(), value]
+								.map(|text| text.encode_utf16().collect::<Vec<_>>());
+							let caret =
+								leptoskit_native::caret_in_new_text(&old, end as usize, &new);
+							start = u32::try_from(caret).unwrap_or(end);
+							end = start;
+						}
+
 						SendMessageW(
 							control,
 							EM_SETSEL,
@@ -1110,6 +1253,7 @@ impl Widget {
 		}
 
 		let old_source = self.props.borrow().source.clone();
+		let emptied = props.field_text().is_none() && self.props.borrow().field_text().is_some();
 
 		// A scroll view scrolls when its offset changes, and not again while
 		// it holds the same one. The refresh that ends the batch keeps the
@@ -1125,15 +1269,25 @@ impl Widget {
 			]);
 		}
 
-		*self.props.borrow_mut() = props.clone();
+		let before = self.props.replace(props.clone());
 		sync_tooltip(self);
 		let font = Font::new(props.text_style(), self.scale());
 		*self.brush.borrow_mut() = Brush::new(self.fill());
 
 		if let Some(control) = self.control {
 			self.update_control(control, props, &font);
+
+			if !crate::accessibility::speaks_for(self, control) && self.kind != NativeKind::Slider {
+				crate::accessibility::annotate_control(
+					&self.accessibility,
+					control,
+					self.kind,
+					before.aria(),
+					props.aria(),
+				);
+			}
 		} else {
-			self.annotate_frame(props);
+			self.annotate_group(props);
 		}
 
 		// SAFETY: The frame is a live window owned by this widget.
@@ -1142,6 +1296,16 @@ impl Widget {
 		}
 		*self.font.borrow_mut() = font;
 		self.restore_control();
+
+		// The app took a field's text away, so the field starts empty.
+		if let Some(control) = self.control
+			&& emptied
+			&& self.kind.is_text_field()
+		{
+			let _suppressed = self.sink.suppress();
+			// SAFETY: The live edit window belongs to this widget.
+			unsafe { SetWindowTextW(control, w!("")) }.expect("owned edit window accepts text");
+		}
 
 		if self.kind == NativeKind::Image && old_source != props.source {
 			let image = props.source.as_deref().map(load_image).transpose();
@@ -1211,15 +1375,7 @@ impl Widget {
 			};
 
 			self.accessibility
-				.services()
-				.SetHwndPropStr(
-					control,
-					OBJID_CLIENT.0 as u32,
-					CHILDID_SELF,
-					PROPID_ACC_NAME,
-					PCWSTR(wide(label).as_ptr()),
-				)
-				.expect("owned control accepts accessibility name");
+				.annotate_text(control, PROPID_ACC_NAME, label);
 
 			if matches!(
 				self.kind,
@@ -1257,25 +1413,21 @@ impl Widget {
 			}
 
 			if self.kind == NativeKind::Slider {
-				let value = props.slider.unwrap_or_default().value().to_string();
-				self.accessibility
-					.services()
-					.SetHwndPropStr(
-						control,
-						OBJID_CLIENT.0 as u32,
-						CHILDID_SELF,
-						PROPID_ACC_VALUE,
-						PCWSTR(wide(&value).as_ptr()),
-					)
-					.expect("native slider exposes its shared value to MSAA");
+				self.accessibility.annotate_text(
+					control,
+					PROPID_ACC_VALUE,
+					&props.slider.unwrap_or_default().value().to_string(),
+				);
 			}
 		}
 
-		if matches!(
-			self.kind,
-			NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput
-		) {
+		if self.kind.is_text_field() {
 			update_input(control, props, rtl);
+			// A text area's placeholder is drawn here, not by Windows.
+			// SAFETY: The edit control is live.
+			unsafe {
+				let _ = InvalidateRect(Some(control), None, true);
+			}
 		}
 
 		if self.kind == NativeKind::LinearProgressIndicator {
@@ -1317,7 +1469,7 @@ impl Widget {
 
 	/// Gives a frame without a standard control its MSAA name, role,
 	/// description, and value.
-	fn annotate_frame(&self, props: &NativeProps) {
+	fn annotate_group(&self, props: &NativeProps) {
 		let label = if self.presentational() {
 			""
 		} else {
@@ -1328,87 +1480,139 @@ impl Widget {
 				.unwrap_or("")
 		};
 
-		let role = msaa_role(props.aria().role, self.kind);
-		// SAFETY: The frame is a live window owned by this widget, and every
-		// string outlives its synchronous call.
-		unsafe {
-			self.accessibility
-				.services()
-				.SetHwndPropStr(
-					self.frame,
-					OBJID_CLIENT.0 as u32,
-					CHILDID_SELF,
-					PROPID_ACC_NAME,
-					PCWSTR(wide(label).as_ptr()),
-				)
-				.expect("owned frame accepts accessibility name");
-			self.accessibility
-				.services()
-				.SetHwndProp(
-					self.frame,
-					OBJID_CLIENT.0 as u32,
-					CHILDID_SELF,
-					PROPID_ACC_ROLE,
-					&msaa_i4(role),
-				)
-				.expect("owned frame accepts accessibility role");
-			let description = props.aria().description.as_deref().unwrap_or("");
-			self.accessibility
-				.services()
-				.SetHwndPropStr(
-					self.frame,
-					OBJID_CLIENT.0 as u32,
-					CHILDID_SELF,
-					PROPID_ACC_DESCRIPTION,
-					PCWSTR(wide(description).as_ptr()),
-				)
-				.expect("owned frame accepts accessibility description");
+		let aria = props.aria();
+		self.accessibility
+			.annotate_text(self.composition, PROPID_ACC_NAME, label);
+		self.accessibility.annotate(
+			self.composition,
+			PROPID_ACC_ROLE,
+			&msaa_i4(msaa_role(aria.role, self.kind)),
+		);
+		self.accessibility.annotate_text(
+			self.composition,
+			PROPID_ACC_DESCRIPTION,
+			aria.description.as_deref().unwrap_or(""),
+		);
 
-			if let Some(value) = props.aria().value_text.as_deref() {
-				self.accessibility
-					.services()
-					.SetHwndPropStr(
-						self.frame,
-						OBJID_CLIENT.0 as u32,
-						CHILDID_SELF,
-						PROPID_ACC_VALUE,
-						PCWSTR(wide(value).as_ptr()),
-					)
-					.expect("owned frame accepts accessibility value");
-			}
+		if let Some(value) = aria.value_text.as_deref() {
+			self.accessibility
+				.annotate_text(self.composition, PROPID_ACC_VALUE, value);
+		}
+	}
+
+	/// Where the standard control goes in its frame, in pixels: inside the
+	/// border, and for text inside the padding too, since layout gives a frame
+	/// its element's whole box.
+	fn control_box(&self) -> RECT {
+		let [_, _, width, height] = self.layout.get();
+		let scale = self.scale();
+		let props = self.props.borrow();
+		// A text area's scroll bar belongs at its edge, so the control keeps
+		// the padding inside itself.
+		let insets = props
+			.content_insets
+			.filter(|_| self.kind != NativeKind::TextArea)
+			.unwrap_or_else(|| {
+				let border = props
+					.border_width
+					.unwrap_or(0.0)
+					.max(0.0)
+					.min(width.min(height) / 2.0);
+				Rect {
+					top: border,
+					right: border,
+					bottom: border,
+					left: border,
+				}
+			});
+		let pixels = |length: f32| (length * scale).round() as i32;
+		let mut space = RECT {
+			left: pixels(insets.left),
+			top: pixels(insets.top),
+			right: pixels(width - insets.right).max(pixels(insets.left)),
+			bottom: pixels(height - insets.bottom).max(pixels(insets.top)),
+		};
+
+		// An edit control draws its one line at its top, and a field is
+		// taller than its line.
+		if self.kind.is_text_field() && self.kind != NativeKind::TextArea {
+			let line = self.font.borrow().line_height();
+			let extra = (space.bottom - space.top - line).max(0);
+			space.top += extra / 2;
+			space.bottom -= extra - extra / 2;
+		}
+
+		space
+	}
+
+	/// Keeps an edit control's text away from its edges: by the app's padding,
+	/// or by the little space Windows leaves.
+	fn pad_field(&self, control: HWND, space: RECT) {
+		let insets = self.props.borrow().content_insets;
+		let margin = if insets.is_some() { 0 } else { EC_USEFONTINFO };
+		// SAFETY: The edit control is live.
+		unsafe {
+			SendMessageW(
+				control,
+				EM_SETMARGINS,
+				Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)),
+				Some(LPARAM((margin | (margin << 16)) as isize)),
+			);
+		}
+
+		if self.kind != NativeKind::TextArea {
+			return;
+		}
+
+		let scale = self.scale();
+		let pixels = |length: f32| (length * scale).round() as i32;
+		let mut client = RECT::default();
+		// SAFETY: The edit control is live, and the rectangle outlives each
+		// synchronous call. Without one, Windows goes back to its own.
+		unsafe {
+			GetClientRect(control, &raw mut client).expect("owned edit has a client rectangle");
+			let text = insets.map(|insets| {
+				let left = pixels(insets.left) - space.left;
+				let top = pixels(insets.top) - space.top;
+				RECT {
+					left,
+					top,
+					right: (client.right + space.left - pixels(insets.right)).max(left + 1),
+					bottom: (client.bottom + space.top - pixels(insets.bottom)).max(top + 1),
+				}
+			});
+			SendMessageW(
+				control,
+				EM_SETRECT,
+				None,
+				Some(LPARAM(
+					text.as_ref()
+						.map_or(0, |text| std::ptr::from_ref(text) as isize),
+				)),
+			);
 		}
 	}
 
 	fn layout_control(&self) {
 		let Some(control) = self.control else { return };
-		let [_, _, width, height] = self.layout.get();
-		let scale = self.scale();
-		let border = (self
-			.props
-			.borrow()
-			.border_width
-			.unwrap_or(0.0)
-			.max(0.0)
-			.min(width.min(height) / 2.0)
-			* scale)
-			.round() as i32;
-		let [width, height] = [
-			(width * scale).round() as i32,
-			(height * scale).round() as i32,
-		];
+		let space = self.control_box();
 		// SAFETY: The control's client frame stays inside its Yoga-owned outer
 		// box.
 		unsafe {
 			SetWindowPos(
 				control,
 				Some(HWND_BOTTOM),
-				border,
-				border,
-				width - 2 * border,
-				height - 2 * border,
+				space.left,
+				space.top,
+				space.right - space.left,
+				space.bottom - space.top,
 				SWP_NOACTIVATE,
 			)
 			.expect("owned control accepts layout");
+		}
+
+		if self.kind.is_text_field() {
+			self.pad_field(control, space);
 		}
 	}
 
@@ -1596,42 +1800,15 @@ impl Widget {
 
 			if let Some(control) = self.control.filter(|_| self.control_alive.get()) {
 				self.accessibility
-					.services()
-					.ClearHwndProps(
-						control,
-						OBJID_CLIENT.0 as u32,
-						CHILDID_SELF,
-						&[PROPID_ACC_NAME, PROPID_ACC_STATE, PROPID_ACC_VALUE],
-					)
-					.expect("owned control annotations can be cleared");
+					.retract(control, &crate::accessibility::CONTROL_FACTS);
 			}
 
-			// Frames without a control always carry a name and role.
-			if self.frame_alive.get() && (self.control.is_none() || self.group_annotated.get()) {
-				self.accessibility
-					.services()
-					.ClearHwndProps(
-						self.frame,
-						OBJID_CLIENT.0 as u32,
-						CHILDID_SELF,
-						&[PROPID_ACC_NAME, PROPID_ACC_ROLE, PROPID_ACC_STATE],
-					)
-					.expect("owned frame annotations can be cleared");
+			if self.frame_alive.get() {
+				self.accessibility.retract(self.frame, &FRAME_FACTS);
 			}
 
 			if self.composition_alive.get() {
-				if self.group_annotated.get() {
-					self.accessibility
-						.services()
-						.ClearHwndProps(
-							self.composition,
-							OBJID_CLIENT.0 as u32,
-							CHILDID_SELF,
-							&[PROPID_ACC_NAME, PROPID_ACC_STATE],
-						)
-						.expect("owned group annotations can be cleared");
-				}
-
+				self.accessibility.retract(self.composition, &FRAME_FACTS);
 				DestroyWindow(self.composition).expect("owned widget group can be destroyed");
 			}
 		}
@@ -1811,11 +1988,11 @@ impl NativeBackend for WindowsBackend {
 			dpi: Rc::clone(&self.dpi),
 			parking: self.parking,
 			decorative_annotation: Cell::new(false),
-			group_annotated: Cell::new(false),
 			repaint_group: Cell::new(false),
 			accessibility: self.accessibility.clone(),
 			shell: matches!(kind, NativeKind::Modal | NativeKind::Popover).then(Shell::new),
 			tooltip: RefCell::default(),
+			hinted: Cell::new(false),
 			this: this.clone(),
 		});
 		install_subclass(&widget, frame, false);
@@ -1843,8 +2020,16 @@ impl NativeBackend for WindowsBackend {
 		let _suppressed = self.sink.suppress();
 
 		if let Some(widget) = self.widget(id) {
+			let before = {
+				let current = widget.props.borrow();
+				(current.aria() != props.aria()).then(|| current.aria().clone())
+			};
 			crate::accessibility::announce_live(widget, props);
 			widget.update_props(props);
+
+			if let Some(before) = before {
+				crate::accessibility::report_changes(widget, &before);
+			}
 		}
 
 		self.refresh_tree();
@@ -2114,6 +2299,22 @@ fn update_input(control: HWND, props: &NativeProps, rtl: bool) {
 	}
 }
 
+/// Whether the kind draws a picture rather than holding other widgets.
+pub(crate) fn is_picture(kind: NativeKind) -> bool {
+	matches!(
+		kind,
+		NativeKind::Image
+			| NativeKind::Vector
+			| NativeKind::Rive
+			| NativeKind::Scene3d
+			| NativeKind::Canvas
+			| NativeKind::Video
+			| NativeKind::Camera
+			| NativeKind::Map
+			| NativeKind::LivePhoto
+	)
+}
+
 /// The MSAA role a frame without a standard control announces: its explicit
 /// ARIA role, or a default for its kind.
 fn msaa_role(role: Option<Role>, kind: NativeKind) -> u32 {
@@ -2144,15 +2345,7 @@ fn msaa_role(role: Option<Role>, kind: NativeKind) -> u32 {
 		}
 		Some(Role::Img) => ROLE_SYSTEM_GRAPHIC,
 		_ => match kind {
-			NativeKind::Image
-			| NativeKind::Vector
-			| NativeKind::Rive
-			| NativeKind::Scene3d
-			| NativeKind::Canvas
-			| NativeKind::Video
-			| NativeKind::Camera
-			| NativeKind::Map
-			| NativeKind::LivePhoto => ROLE_SYSTEM_GRAPHIC,
+			kind if is_picture(kind) => ROLE_SYSTEM_GRAPHIC,
 			NativeKind::ActivityIndicator => ROLE_SYSTEM_ANIMATION,
 			_ => ROLE_SYSTEM_GROUPING,
 		},
@@ -2162,10 +2355,8 @@ fn msaa_role(role: Option<Role>, kind: NativeKind) -> u32 {
 /// MSAA role and state annotations must be `VT_I4`. The `windows` crate
 /// declares those constants as `u32`, whose `VARIANT` is `VT_UI4`, which
 /// `IAccPropServices` rejects with `E_INVALIDARG`.
-fn msaa_i4(value: u32) -> windows::Win32::System::Variant::VARIANT {
-	windows::Win32::System::Variant::VARIANT::from(
-		i32::try_from(value).expect("MSAA roles and states fit in VT_I4"),
-	)
+fn msaa_i4(value: u32) -> VARIANT {
+	VARIANT::from(i32::try_from(value).expect("MSAA roles and states fit in VT_I4"))
 }
 
 pub(crate) fn wide(text: &str) -> Vec<u16> {

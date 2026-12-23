@@ -224,6 +224,10 @@ fn execute_step(
 			host.set_dark_mode(dark);
 			Ok(())
 		}
+		Input::TextScale { factor } => {
+			host.set_text_scale(leptoskit_native::TextScale::new(factor));
+			Ok(())
+		}
 		Input::Event {
 			wire_id,
 			event_kind,

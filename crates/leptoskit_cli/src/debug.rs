@@ -439,6 +439,7 @@ fn describe_input(
 				"set dark mode off".to_owned()
 			}
 		}
+		Input::TextScale { factor } => format!("set text size to {:.0}%", factor * 100.0),
 		Input::Clock { unix_ms } => format!("read wall clock ({unix_ms} ms)"),
 		Input::Event {
 			wire_id,

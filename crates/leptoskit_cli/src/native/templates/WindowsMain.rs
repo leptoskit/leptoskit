@@ -21,6 +21,8 @@ mod application {
 	use std::time::Duration;
 	use std::time::Instant;
 
+	use leptoskit::native::EventOutcome;
+	use leptoskit::native::NativeEvent;
 	#[cfg(feature = "rive")]
 	use leptoskit::native::RiveEnvironment;
 	use leptoskit::wasm::WasmHost;
@@ -71,6 +73,7 @@ mod application {
 		super::generated::plugins(&mut plugins, &mut app)?;
 		plugins.enable_frames(&mut app)?;
 		app.set_dark_mode(WindowsWindow::is_dark_mode());
+		app.set_text_scale(WindowsWindow::text_scale());
 		let (width, height) = window.client_size()?;
 		app.start(width, height)?;
 		plugins.pump(&mut app)?;
@@ -148,6 +151,12 @@ mod application {
 
 			if !window.is_open() {
 				break;
+			}
+
+			if window.take_settings_change() {
+				let mut host = host.borrow_mut();
+				host.set_dark_mode(WindowsWindow::is_dark_mode());
+				host.set_text_scale(WindowsWindow::text_scale());
 			}
 
 			if let Err(error) = host.borrow_mut().pump_timers() {
@@ -269,32 +278,49 @@ mod application {
 		);
 		let event_mounted = Rc::clone(mounted);
 		let event_failure = Rc::clone(failure);
-		let listener = Rc::new(move |node, event| {
+		let deliver = Rc::new(move |node, event: &NativeEvent| {
 			let (Some(host), Some(plugins), Some(window)) = (
 				weak.upgrade(),
 				weak_plugins.upgrade(),
 				weak_window.upgrade(),
 			) else {
-				return;
+				return EventOutcome::Unhandled;
 			};
 
 			if !window.is_open() {
-				return;
+				return EventOutcome::Unhandled;
 			}
 
-			let dispatch = host.borrow_mut().dispatch(node, &event);
+			let dispatch = host.borrow_mut().dispatch(node, event);
 			let result = dispatch
-				.and_then(|_| plugins.borrow_mut().pump(&mut host.borrow_mut()))
-				.map_err(|error| -> Box<dyn std::error::Error> { error.into() })
-				.and_then(|()| remount(&window, &host.borrow(), &event_mounted));
+				.and_then(|outcome| {
+					plugins.borrow_mut().pump(&mut host.borrow_mut())?;
 
-			if let Err(error) = result {
+					Ok(outcome)
+				})
+				.map_err(|error| -> Box<dyn std::error::Error> { error.into() })
+				.and_then(|outcome| {
+					remount(&window, &host.borrow(), &event_mounted)?;
+
+					Ok(outcome)
+				});
+
+			result.unwrap_or_else(|error| {
 				event_failure.replace(Some(error));
 				close_failed(&window);
-			}
+
+				EventOutcome::Unhandled
+			})
 		});
-		host.borrow_mut()
-			.update_backend(|backend| backend.set_event_listener(listener));
+		let events = Rc::clone(&deliver);
+		host.borrow_mut().update_backend(|backend| {
+			backend.set_event_listener(Rc::new(move |node, event| {
+				events(node, &event);
+			}));
+			backend.set_key_listener(Rc::new(move |node, key| {
+				deliver(node, &NativeEvent::Key(key.clone()))
+			}));
+		});
 	}
 
 	fn install_viewport(

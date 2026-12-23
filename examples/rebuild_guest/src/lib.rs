@@ -10,6 +10,8 @@
 //! A third screen starts work while it is built: an effect, a task, and a
 //! task for each row of a list. The runtime has to run them without waiting
 //! for a plugin to answer or for the next event.
+//!
+//! A fourth screen remembers a count inside a part that updates on its own.
 #![cfg(target_arch = "wasm32")]
 #![allow(unsafe_code)] // Exported C names form the interpreter's entry points.
 
@@ -20,6 +22,8 @@ use leptoskit::prelude::*;
 const WORK_WIDTH: f32 = 100.0;
 /// The viewport width at which the app opens on [`Restless`].
 const RESTLESS_WIDTH: f32 = 200.0;
+/// The viewport width at which the app opens on [`Part`].
+const PART_WIDTH: f32 = 400.0;
 
 /// Mounts the counter, with a signal that says which screen is showing, or
 /// the screen the test asked for by the width it opened the app at.
@@ -31,6 +35,7 @@ pub extern "C" fn leptoskit_main() {
 			let builds = RwSignal::new(0_u32);
 			return leptoskit::guest::mount(move || Restless(builds));
 		}
+		Some((PART_WIDTH, _)) => return leptoskit::guest::mount(Part),
 		_ => {}
 	}
 
@@ -113,6 +118,32 @@ fn Restless(builds: RwSignal<u32>) -> Element {
 	View()
 		.child(Button("Press"))
 		.child(Text(format!("Builds: {count}")))
+}
+
+/// A button inside a [`Show`], which reads its own count and asks for focus on
+/// each press, and one outside that rebuilds the screen around it.
+#[component]
+fn Part() -> Element {
+	let rebuilds = remember(|| 0_u32);
+	View()
+		.child(
+			Button(format!("Rebuilds: {}", rebuilds.get())).on_press(move || {
+				rebuilds.update(|count| *count += 1);
+			}),
+		)
+		.child(Show(
+			|| true,
+			|| {
+				let presses = remember(|| 0_u32);
+				let focus = FocusRequest::new();
+				Button(format!("Presses: {}", presses.get()))
+					.focus_on(focus)
+					.on_press(move || {
+						presses.update(|count| *count += 1);
+						focus.request();
+					})
+			},
+		))
 }
 
 /// Forwards platform-neutral events to the shared tree's handlers.

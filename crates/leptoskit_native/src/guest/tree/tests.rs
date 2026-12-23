@@ -487,6 +487,8 @@ fn a_press_finds_the_link_around_it() {
 	assert_eq!(tree.pressed_link(children[1]), None);
 	assert_eq!(tree.pressed_link(children[2]), None);
 	assert_eq!(tree.pressed_link(999), None);
+	assert!(!tree.is_text_field(children[1]));
+	assert!(!tree.modal_open());
 }
 
 #[test]
@@ -590,6 +592,19 @@ fn event_payloads_decode_unicode_controls_and_reject_malformed_values() {
 	}
 
 	assert_eq!(decode_event(9, b""), Some(NativeEvent::Dismiss));
+	// The host says whether its shortcuts use ⌘.
+	for (command, primary) in [("", true), (r#""command":true,"#, false)] {
+		let payload =
+			format!(r#"{{{command}"key":"k","ctrl":true,"alt":false,"shift":false,"meta":false}}"#);
+		let Some(NativeEvent::Key(press)) = decode_event(8, payload.as_bytes()) else {
+			panic!("{payload} is a key");
+		};
+		assert_eq!(press, crate::KeyPress::new("k").ctrl());
+
+		if !cfg!(target_vendor = "apple") {
+			assert_eq!(press.is_primary(), primary);
+		}
+	}
 	assert_eq!(
 		decode_event(
 			10,

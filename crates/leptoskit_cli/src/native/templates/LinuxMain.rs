@@ -23,6 +23,8 @@ mod application {
 	use leptoskit::gtk::GtkBackend;
 	use leptoskit::gtk::gtk;
 	use leptoskit::gtk::gtk::prelude::*;
+	use leptoskit::native::EventOutcome;
+	use leptoskit::native::NativeEvent;
 	#[cfg(feature = "rive")]
 	use leptoskit::native::RiveEnvironment;
 	use leptoskit::wasm::WasmHost;
@@ -53,6 +55,11 @@ mod application {
 		let mut plugins = PluginHost::new(wake_from_plugin);
 		super::generated::plugins(&mut plugins, &mut host)?;
 		plugins.enable_frames(&mut host)?;
+
+		if let Some(settings) = gtk::Settings::default() {
+			host.set_text_scale(leptoskit::gtk::text_scale(&settings));
+		}
+
 		host.start(INITIAL_WIDTH as f32, INITIAL_HEIGHT as f32)?;
 
 		let host = Rc::new(RefCell::new(host));
@@ -91,6 +98,7 @@ mod application {
 		install_viewport(&host, &window, &frames, &wake);
 		let (settings, motion_listener, dark_listener) =
 			install_rive_environment(&host, &window, &frames);
+		let text_listener = install_text_scale(&host, &settings, &frames, &wake);
 		install_development(&host, &plugins, &wasm, &frames, &wake);
 
 		wake.arm();
@@ -100,6 +108,7 @@ mod application {
 		wake.stop();
 		settings.disconnect(motion_listener);
 		settings.disconnect(dark_listener);
+		settings.disconnect(text_listener);
 
 		if let Some(error) = failure.take() {
 			return Err(error);
@@ -120,28 +129,34 @@ mod application {
 		let event_failure = Rc::clone(failure);
 		let frames = Rc::clone(frames);
 		let wake = Rc::clone(wake);
-		host.borrow()
-			.surface()
-			.backend()
-			.set_event_listener(move |node, event| {
-				if event_failure.borrow().is_some() {
-					return;
-				}
+		let deliver = Rc::new(move |node, event: &NativeEvent| {
+			let Some(host) = weak.upgrade().filter(|_| event_failure.borrow().is_none()) else {
+				return EventOutcome::Unhandled;
+			};
+			let result = host.borrow_mut().dispatch(node, event);
 
-				let Some(host) = weak.upgrade() else {
-					return;
-				};
-				let result = host.borrow_mut().dispatch(node, &event);
-
-				if let Err(error) = result {
-					event_failure.replace(Some(error.into()));
-
-					close_window(&weak_window);
-				} else {
+			match result {
+				Ok(outcome) => {
 					frames.request();
 					wake.arm();
+
+					outcome
 				}
-			});
+				Err(error) => {
+					event_failure.replace(Some(error.into()));
+					close_window(&weak_window);
+
+					EventOutcome::Unhandled
+				}
+			}
+		});
+		let events = Rc::clone(&deliver);
+		let host = host.borrow();
+		let backend = host.surface().backend();
+		backend.set_event_listener(move |node, event| {
+			events(node, &event);
+		});
+		backend.set_key_listener(move |node, key| deliver(node, &NativeEvent::Key(key.clone())));
 	}
 
 	fn close_window(window: &gtk::glib::WeakRef<gtk::Window>) {
@@ -519,6 +534,26 @@ mod application {
 			|| settings
 				.gtk_theme_name()
 				.is_some_and(|name| name.to_ascii_lowercase().ends_with("-dark"))
+	}
+
+	/// Follows the text size in the desktop's settings while the app runs.
+	fn install_text_scale(
+		host: &Host,
+		settings: &gtk::Settings,
+		frames: &Rc<RiveFrames>,
+		wake: &Rc<GuestWake>,
+	) -> gtk::glib::SignalHandlerId {
+		let weak = Rc::downgrade(host);
+		let frames = Rc::clone(frames);
+		let wake = Rc::clone(wake);
+		settings.connect_gtk_xft_dpi_notify(move |settings| {
+			if let Some(host) = weak.upgrade() {
+				host.borrow_mut()
+					.set_text_scale(leptoskit::gtk::text_scale(settings));
+				frames.request();
+				wake.arm();
+			}
+		})
 	}
 
 	fn install_rive_environment(

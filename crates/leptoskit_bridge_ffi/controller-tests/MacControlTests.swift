@@ -13,6 +13,39 @@ struct MacControlTests {
         return try decoder.decode(Transaction.self, from: Data(json.utf8))
     }
 
+    /// The app may show something else after each letter, without ever giving the field a value.
+    @Test func aFieldWithoutAValueKeepsWhatThePersonTyped() throws {
+        let host = NSView()
+        let renderer = MacWidgetRenderer(view: host, devtools: nil)
+        try renderer.render(transaction("""
+        {"Create":{"id":1,"kind":"view","props":{}}},
+        {"Create":{"id":2,"kind":"text_input","props":{}}},
+        {"Create":{"id":3,"kind":"password_input","props":{}}},
+        {"Create":{"id":4,"kind":"text_area","props":{}}},
+        {"InsertChild":{"parent":1,"child":2}},
+        {"InsertChild":{"parent":1,"child":3}},
+        {"InsertChild":{"parent":1,"child":4}}
+        """))
+        let field = try #require(renderer.widgets[2] as? NSTextField)
+        let password = try #require(renderer.widgets[3] as? NSTextField)
+        let area = try #require(renderer.widgets[4] as? MacTextArea)
+        func shown(with props: String) throws -> [String] {
+            let updates = [2, 3, 4].map { "{\"UpdateProps\":{\"id\":\($0),\"props\":\(props)}}" }
+            try renderer.render(transaction(updates.joined(separator: ",")))
+
+            return [field.stringValue, password.stringValue, area.text.string]
+        }
+
+        field.stringValue = "hi"
+        password.stringValue = "hi"
+        area.text.string = "hi"
+        #expect(try shown(with: "{\"placeholder\":\"Name\"}") == ["hi", "hi", "hi"])
+        #expect(try shown(with: "{\"value\":\"Ada\"}") == ["Ada", "Ada", "Ada"])
+        // The app takes its value away, so the fields start empty.
+        #expect(try shown(with: "{}") == ["", "", ""])
+        renderer.close()
+    }
+
     @Test func selectionProposalsRestoreAndAcceptSynchronousGuestState() throws {
         let host = NSView()
         let renderer = MacWidgetRenderer(view: host, devtools: nil)

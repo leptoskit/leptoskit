@@ -4,7 +4,7 @@ import UIKit
 /// A swipe on a sheet and a press outside a popover still need simulator touch journeys; these call
 /// the delegate methods UIKit calls for them.
 extension UIKitControls {
-    func overlayControls() throws {
+    func overlayControls() async throws {
         guard let page = window?.rootViewController else {
             record(false, "overlay controls need the window's controller")
 
@@ -58,15 +58,21 @@ extension UIKitControls {
         record(sheet.isHidden && sheet.subviews.isEmpty, "an overlay's place in the tree shows nothing")
         record(!sheet.isShown && !hanging.isShown, "closed overlays are not presented")
         record(page.presentedViewController == nil, "nothing is presented while every overlay is closed")
-        try sheetControls(page, sheet, render: render) { dismissed }
+        try await sheetControls(page, sheet, render: render) { dismissed }
+
+        for animated in [false, true] {
+            UIView.setAnimationsEnabled(animated)
+            try await turnControls(page, sheet, hanging, render: render)
+        }
+        UIView.setAnimationsEnabled(false)
         dismissed.removeAll()
-        try popoverControls(page, hanging, anchor: root.subviews[0], render: render) { dismissed }
+        try await popoverControls(page, hanging, anchor: root.subviews[0], render: render) { dismissed }
     }
 
     private func sheetControls(
         _ page: UIViewController, _ sheet: MobileOverlayView, render: (String) throws -> Void,
         dismissed: () -> [Int]
-    ) throws {
+    ) async throws {
         try render(#"{"UpdateProps":{"id":3,"props":{"background":255,"overlay":{"open":true}}}}"#)
         record(sheet.isShown, "an open modal is presented")
         record(page.presentedViewController === sheet.controller, "the modal's sheet is over the page")
@@ -91,15 +97,56 @@ extension UIKitControls {
         record(dismissed() == [3, 3] && sheet.isShown, "escape asks too, and the app decides")
 
         try render(#"{"UpdateProps":{"id":3,"props":{"background":255,"overlay":{"open":false}}}}"#)
-        settle { page.presentedViewController == nil }
+        await settle { page.presentedViewController == nil }
         record(!sheet.isShown, "closing the modal takes the sheet down")
         record(page.presentedViewController == nil, "the page presents nothing after the modal closes")
+    }
+
+    /// UIKit shows nothing over a presentation that is leaving the screen, so what opens meanwhile waits.
+    private func turnControls(
+        _ page: UIViewController, _ sheet: MobileOverlayView, _ hanging: MobileOverlayView,
+        render: (String) throws -> Void
+    ) async throws {
+        func modal(_ open: Bool) -> String {
+            "{\"UpdateProps\":{\"id\":3,\"props\":{\"overlay\":{\"open\":\(open)}}}}"
+        }
+        func menu(_ open: Bool) -> String {
+            "{\"UpdateProps\":{\"id\":5,\"props\":{\"overlay\":{\"open\":\(open),\"anchor\":\"menu\"}}}}"
+        }
+        func shows(_ overlay: MobileOverlayView) -> Bool {
+            page.presentedViewController === overlay.controller && overlay.isShown
+                && !overlay.controller.isBeingPresented
+        }
+        let how = UIView.areAnimationsEnabled ? "with animation" : "without animation"
+        try render(menu(true))
+        await settle { shows(hanging) }
+        try render(menu(false) + "," + modal(true))
+        await settle { shows(sheet) }
+        record(shows(sheet), "a modal opens as the menu that asked for it closes, \(how)")
+        try render(modal(false) + "," + menu(true))
+        await settle { shows(hanging) }
+        record(shows(hanging), "a popover opens as a modal closes, \(how)")
+        try render(menu(false))
+        try render(menu(true))
+        await settle { shows(hanging) }
+        record(shows(hanging), "a popover opened again while it closes comes back, \(how)")
+        try render(modal(true))
+        await settle { sheet.isShown && !sheet.controller.isBeingPresented }
+        try render(menu(false))
+        await settle { shows(sheet) }
+        record(shows(sheet), "a modal stays open when the popover under it closes, \(how)")
+        try render(modal(false))
+        await settle { page.presentedViewController == nil }
+        try render(menu(true))
+        try render(menu(false))
+        await settle { page.presentedViewController == nil }
+        record(page.presentedViewController == nil, "a popover closed while it opens goes away, \(how)")
     }
 
     private func popoverControls(
         _ page: UIViewController, _ hanging: MobileOverlayView, anchor: UIView,
         render: (String) throws -> Void, dismissed: () -> [Int]
-    ) throws {
+    ) async throws {
         try render("""
         {"UpdateProps":{"id":5,"props":{"overlay":{"open":true,"anchor":"menu","placement":"above"}}}}
         """)
@@ -113,28 +160,31 @@ extension UIKitControls {
 
         if let presentation {
             record(
+                !hanging.presentationControllerShouldDismiss(presentation) && dismissed().isEmpty,
+                "assistive technology reading the screen does not ask to close a popover")
+            hanging.outside.happened = true
+            record(
                 !hanging.presentationControllerShouldDismiss(presentation),
                 "a press outside does not take the popover down by itself")
+            _ = hanging.presentationControllerShouldDismiss(presentation)
             record(
                 hanging.adaptivePresentationStyle(for: presentation, traitCollection: page.traitCollection)
                     == .none,
                 "a popover stays a popover on a phone")
         }
-        record(dismissed() == [5], "a press outside asks the app to close the popover")
+        record(dismissed() == [5], "a press outside asks the app to close the popover, once")
 
         try render(#"{"RemoveChild":{"parent":1,"child":5}},{"Delete":{"id":5}}"#)
-        settle { page.presentedViewController == nil }
+        await settle { page.presentedViewController == nil }
         record(page.presentedViewController == nil, "removing an open popover takes it down")
     }
 
-    /// UIKit can finish taking a presentation down on a later turn of the run loop, even without
-    /// animation, so a check after a close lets the run loop turn until `done` holds, for two seconds
-    /// at most.
-    private func settle(until done: () -> Bool) {
-        let deadline = Date().addingTimeInterval(2)
+    /// UIKit can finish showing an overlay and taking it down later, on the main queue, even without animation.
+    /// These checks run on that queue, so they give way until `done` holds, for four seconds at most. A run
+    /// loop turned inside a check does not let the queue go on.
+    private func settle(until done: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(4)
 
-        while !done(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-        }
+        while !done(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(10)) }
     }
 }

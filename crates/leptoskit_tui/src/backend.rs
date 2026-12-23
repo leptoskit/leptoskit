@@ -5,6 +5,7 @@ use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
 use leptoskit_native::NativeProps;
 use leptoskit_native::SharedTextMeasurer;
+use leptoskit_native::caret_in_new_text;
 use leptoskit_yoga::NodeId;
 
 use crate::buffer::Buffer;
@@ -594,7 +595,6 @@ impl TuiBackend {
 	/// Replaces a field's draft, keeping the caret when the application echoed
 	/// the backend's proposal and clamping it otherwise.
 	pub(crate) fn commit_draft(&mut self, id: NodeId, value: &str) {
-		let chars = value.chars().count();
 		let draft = self.drafts[id.index()].get_or_insert_with(|| Draft {
 			value: String::new(),
 			caret: 0,
@@ -602,7 +602,9 @@ impl TuiBackend {
 		});
 
 		if draft.value != value && draft.emitted.as_deref() != Some(value) {
-			draft.caret = draft.caret.min(chars);
+			let [old, new] =
+				[draft.value.as_str(), value].map(|text| text.chars().collect::<Vec<_>>());
+			draft.caret = caret_in_new_text(&old, draft.caret, &new);
 		}
 
 		value.clone_into(&mut draft.value);
@@ -682,15 +684,8 @@ impl NativeBackend for TuiBackend {
 			frame: Frame::default(),
 		});
 
-		if matches!(
-			kind,
-			NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput
-		) {
-			let value = props
-				.value
-				.as_deref()
-				.or(props.text.as_deref())
-				.unwrap_or_default();
+		if kind.is_text_field() {
+			let value = props.field_text().unwrap_or_default();
 
 			self.drafts[id.index()] = Some(Draft {
 				value: value.to_owned(),
@@ -719,17 +714,12 @@ impl NativeBackend for TuiBackend {
 			self.scroll_requests.push(id);
 		}
 
+		let written = props.field_text_after(&node.props);
 		node.props = props.clone();
 
-		if matches!(
-			node.kind,
-			NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput
-		) {
-			let value = props
-				.value
-				.as_deref()
-				.or(props.text.as_deref())
-				.unwrap_or_default();
+		if let Some(value) = written
+			&& node.kind.is_text_field()
+		{
 			self.commit_draft(id, value);
 		}
 	}

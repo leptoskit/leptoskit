@@ -1283,6 +1283,28 @@ impl Tree {
 		None
 	}
 
+	/// Whether `id` is a field text is typed into.
+	#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+	pub(super) fn is_text_field(&self, id: i64) -> bool {
+		self.nodes
+			.get(&id)
+			.is_some_and(|node| node.element.kind.is_text_field())
+	}
+
+	/// Whether the screen has an open `Modal`.
+	#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+	pub(super) fn modal_open(&self) -> bool {
+		self.nodes.values().any(|node| {
+			node.element.kind == NativeKind::Modal
+				&& node
+					.element
+					.props
+					.overlay
+					.as_ref()
+					.is_some_and(|overlay| overlay.open)
+		})
+	}
+
 	/// Snapshots callbacks so application handlers may request another render.
 	pub(super) fn handlers(
 		&self,
@@ -1497,7 +1519,7 @@ fn decode_json_event(kind: i32, payload: &[u8]) -> Option<NativeEvent> {
 				.is_finite()
 				.then_some(NativeEvent::ValueChange { value })
 		}
-		8 => serde_json::from_slice(payload).ok().map(NativeEvent::Key),
+		8 => crate::props::key_from_host(payload).map(NativeEvent::Key),
 		10 => {
 			let ev: crate::PointerEvent = serde_json::from_slice(payload).ok()?;
 			(ev.x.is_finite()

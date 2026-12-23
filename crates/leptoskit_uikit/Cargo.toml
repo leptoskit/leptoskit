@@ -41,10 +41,15 @@ backend = [
 	"objc2-ui-kit/UIColor",
 	"objc2-ui-kit/UIControl",
 	"objc2-ui-kit/UIEvent",
+	"objc2-ui-kit/UIFontMetrics",
+	"objc2-ui-kit/UIGestureRecognizer",
+	"objc2-ui-kit/UIGestureRecognizerSubclass",
 	"objc2-ui-kit/UIGlassEffect",
 	"objc2-ui-kit/UIImage",
 	"objc2-ui-kit/UIImageView",
+	"objc2-ui-kit/UIKeyboardLayoutGuide",
 	"objc2-ui-kit/UILabel",
+	"objc2-ui-kit/UILayoutGuide",
 	"objc2-ui-kit/UIPopoverPresentationController",
 	"objc2-ui-kit/UIPopoverSupport",
 	"objc2-ui-kit/UIPresentationController",
@@ -57,6 +62,8 @@ backend = [
 	"objc2-ui-kit/UITextInput",
 	"objc2-ui-kit/UITextInputTraits",
 	"objc2-ui-kit/UITextView",
+	"objc2-ui-kit/UITouch",
+	"objc2-ui-kit/UITrackingLayoutGuide",
 	"objc2-ui-kit/UITraitCollection",
 	"objc2-ui-kit/UIView",
 	"objc2-ui-kit/UIViewController",
@@ -91,7 +98,7 @@ objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "
 objc2-core-foundation = { workspace = true, features = ["std", "CFArray", "CFAttributedString", "CFDictionary", "CFNumber", "CFString", "CFCGTypes", "CFURL"] }
 objc2-core-graphics = { workspace = true, features = ["std", "CGGeometry", "CGPath"] }
 objc2-core-text = { version = "0.3", default-features = false, features = ["std", "objc2-core-graphics", "CTFont", "CTStringAttributes", "CTFramesetter", "CTFrame", "CTLine", "CTFontDescriptor", "CTFontManager", "CTParagraphStyle"] }
-objc2-foundation = { workspace = true, optional = true, features = ["std", "objc2-core-foundation", "NSArray", "NSAttributedString", "NSData", "NSDictionary", "NSEnumerator", "NSGeometry", "NSValue", "NSRunLoop", "NSPathUtilities", "NSDate", "NSURL", "NSKeyValueCoding", "NSBundle", "NSObject", "NSString"] }
+objc2-foundation = { workspace = true, optional = true, features = ["std", "objc2-core-foundation", "NSArray", "NSAttributedString", "NSData", "NSDictionary", "NSEnumerator", "NSGeometry", "NSSet", "NSValue", "NSRunLoop", "NSPathUtilities", "NSDate", "NSURL", "NSKeyValueCoding", "NSBundle", "NSObject", "NSString"] }
 objc2-quartz-core = { workspace = true, optional = true, features = ["std", "objc2-core-foundation", "objc2-core-graphics", "CALayer", "CAShapeLayer", "CAAnimation", "CATransaction", "CAMediaTiming", "CATransform3D"] }
 
 [[example]]

@@ -35,7 +35,7 @@ Waiting in `lk_guest_stop` is bounded by one guest step. A guest stuck in an end
 
 ## The boundary
 
-A mutex-guarded state with a condition variable carries two queues. The UI side never waits on the guest while holding the mutex.
+A mutex-guarded state with a condition variable carries two queues. The UI side never waits on the guest while holding the mutex, and waits at all only for a key press and for the thread to stop.
 
 - **The inbox**, UI to guest:
   - start, resize, events, display frames, lifecycle changes (each one, in order; Rust plugins read them from a shared atomic the UI thread writes first), plugin replies, worker replies, wakes, Rive ticks, system Back, and stop;
@@ -49,6 +49,7 @@ A mutex-guarded state with a condition variable carries two queues. The UI side 
   - the first failure.
 - **Flags:** whether the guest waits for a frame, and whether it owns Rive scenes. The UI side reads these without the mutex.
 - **Settled events:** whether the guest has finished every event it was sent. A text field shows each letter before the guest answers, so its text is newer than the value the guest last rendered. The UI side reads this before it takes the transactions. When the guest is settled, they hold every answer, and only then does an edited field go back to the guest's value. That shows an edit the guest refused or rewrote. Putting the old value back at once undid each letter on Android and dropped fast typing on iOS.
+- **Keys:** a control may act on a key only when the app leaves it, so `lk_guest_key` waits for the answer on a second condition variable. It waits 100 ms at most, or 8 ms for a key that types into a text field, and then lets the control have the key. While an earlier key is unanswered it doesn't wait at all, so a slow guest costs one wait, not one per key. The guest still handles a key it answers late.
 - **Notification:** when the outbox gains something, or a text edit is settled, the guest calls the platform's notify callback, at most once until the UI thread drains. iOS posts a main-queue block; Android posts to the main looper.
 
 Native requests keep their backpressure. The guest moves at most 64 into the outbox, and refills it when the UI thread takes one. The platform's job budget still bounds work in flight.

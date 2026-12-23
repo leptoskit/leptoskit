@@ -133,7 +133,7 @@ Supported `#[prop(...)]` attributes: `into`, `optional`, `optional_no_strip`, `d
 ## Key `Element` methods
 
 - **Layout & style:** `.class("...")`, `.background(...)`, `.opacity(...)`, `.backdrop(...)`, `.transition(...)`, `.entering(...)`, `.exiting(...)`, `.layout_transition(...)`, `.motion(...)`, `.stagger(...)`, `.gesture(...)`.
-- **Events:** `.on_press(...)`, `.on_change(...)`, `.on_toggle(...)`, `.on_value_change(...)`, `.on_submit(...)`, `.on_focus(...)`, `.on_blur(...)`, `.on_key(...)` (web & terminal), `.on_scroll(...)`.
+- **Events:** `.on_press(...)`, `.on_change(...)`, `.on_toggle(...)`, `.on_value_change(...)`, `.on_submit(...)`, `.on_focus(...)`, `.on_blur(...)`, `.on_key(...)`, `.on_scroll(...)`.
 - **Identity & a11y:** `.id("...")`, `.test_id("...")`, `.aria_label("...")` / `.accessibility_label("...")`, `.aria_labelled_by(["id"])`, `.role(Role::...)`, `.aria_live(Live::Polite|Assertive)`, `.focused(...)`, `.focus_on(&req)`, `.reveal_on(&req, ScrollAlign::Nearest)`, `.aria_hidden(true)`.
 
 ## First-party UI crates

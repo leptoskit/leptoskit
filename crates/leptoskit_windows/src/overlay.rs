@@ -1,6 +1,7 @@
 //! The owned popup windows a `Modal` and a `Popover` show in.
 
 use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::rc::Weak;
 use std::sync::atomic::AtomicU16;
@@ -30,6 +31,11 @@ const SHELL_CLASS: PCWSTR = w!("Leptoskit.NativeOverlay");
 /// The shell class's atom, which tells a shell from any other top-level
 /// window without asking for its class name.
 static SHELL_ATOM: AtomicU16 = AtomicU16::new(0);
+
+thread_local! {
+	/// The open popovers that leave focus outside.
+	static PASSIVE: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
+}
 
 /// Registers the window class every overlay's shell uses.
 pub(crate) fn register() -> windows::core::Result<()> {
@@ -81,10 +87,32 @@ pub(crate) fn dialog_for(target: HWND, host: HWND) -> HWND {
 	}
 }
 
+/// The overlay a top-level window shows, if it is a shell.
+pub(crate) fn shown_in(window: HWND) -> Option<Rc<Widget>> {
+	let atom = SHELL_ATOM.load(Ordering::Relaxed);
+
+	if atom == 0 || window.is_invalid() {
+		return None;
+	}
+
+	// SAFETY: The class names the windows `shell_proc` runs, whose user data
+	// is a context until their last message clears it.
+	unsafe {
+		if GetClassLongPtrW(window, GCW_ATOM) as u16 != atom {
+			return None;
+		}
+
+		let context = GetWindowLongPtrW(window, GWLP_USERDATA) as *const Context;
+
+		context.as_ref()?.widget.upgrade()
+	}
+}
+
 /// What a shell's window procedure knows of its overlay.
 struct Context {
 	widget: Weak<Widget>,
 	alive: Rc<Cell<bool>>,
+	passive: Rc<Cell<bool>>,
 }
 
 /// Where an open overlay goes.
@@ -106,6 +134,8 @@ pub(crate) struct Shell {
 	owner: Cell<HWND>,
 	/// What had focus when the overlay opened, which gets it back.
 	before: Cell<HWND>,
+	/// Whether focus stays outside the popover while it is open.
+	passive: Rc<Cell<bool>>,
 }
 
 impl Shell {
@@ -117,6 +147,7 @@ impl Shell {
 			shown: Cell::new(false),
 			owner: Cell::new(HWND::default()),
 			before: Cell::new(HWND::default()),
+			passive: Rc::new(Cell::new(false)),
 		}
 	}
 
@@ -242,6 +273,7 @@ impl Shell {
 		let context = Rc::into_raw(Rc::new(Context {
 			widget: Rc::downgrade(widget),
 			alive: Rc::clone(&self.alive),
+			passive: Rc::clone(&self.passive),
 		}));
 		// SAFETY: The shell is created and owned on this UI thread. Its
 		// procedure takes the context from the creation parameters and
@@ -279,7 +311,11 @@ impl Shell {
 	/// Shows the shell of an open overlay and hides that of a closed one,
 	/// once the windows inside are in place. Returns whether this call
 	/// showed it.
-	pub(crate) fn present(&self, widget: &Widget) -> bool {
+	///
+	/// A `passive` popover leaves the window behind it active, so focus can
+	/// stay there. It hears of a press outside from [`press`], since it has
+	/// no activation to lose.
+	pub(crate) fn present(&self, widget: &Widget, passive: bool) -> bool {
 		if !self.alive.get() {
 			return false;
 		}
@@ -305,13 +341,19 @@ impl Shell {
 				let _ = EnableWindow(owner, false);
 			}
 
-			let _ = ShowWindow(hwnd, SW_SHOW);
+			self.passive.set(passive);
+			let _ = ShowWindow(hwnd, if passive { SW_SHOWNA } else { SW_SHOW });
 		}
+
+		if passive {
+			PASSIVE.with_borrow_mut(|shells| shells.push(hwnd));
+		}
+
 		true
 	}
 
 	/// Moves focus to `control`, or else to the first control in the shell's
-	/// Tab order.
+	/// Tab order. Focus that is already there stays as it is.
 	pub(crate) fn focus(&self, control: Option<HWND>) {
 		if !self.is_shown() {
 			return;
@@ -336,6 +378,8 @@ impl Shell {
 		if !self.alive.get() || !self.shown.replace(false) {
 			return;
 		}
+
+		PASSIVE.with_borrow_mut(|shells| shells.retain(|shell| *shell != self.hwnd.get()));
 
 		// SAFETY: Every handle is checked before use, and belongs to this
 		// thread.
@@ -389,20 +433,54 @@ fn owned_by(mut window: HWND, owner: HWND) -> bool {
 	false
 }
 
+/// Asks each open popover that leaves focus outside to close when `message`
+/// presses the mouse outside it and the control it hangs from. The press
+/// still goes to what is under it.
+pub(crate) fn press(message: &MSG) {
+	if !matches!(
+		message.message,
+		WM_LBUTTONDOWN
+			| WM_RBUTTONDOWN
+			| WM_MBUTTONDOWN
+			| WM_NCLBUTTONDOWN
+			| WM_NCRBUTTONDOWN
+			| WM_NCMBUTTONDOWN
+	) {
+		return;
+	}
+
+	// The application may close a popover before it answers.
+	for shell in PASSIVE.with_borrow(Clone::clone) {
+		// SAFETY: The query accepts any window handle, live or not.
+		let pressed = unsafe { GetAncestor(message.hwnd, GA_ROOT) };
+		let Some(widget) = shown_in(shell).filter(|_| !owned_by(pressed, shell)) else {
+			continue;
+		};
+		let on_anchor = anchor(&widget).is_some_and(|anchor| {
+			// SAFETY: The query accepts any window handles.
+			anchor.frame == message.hwnd || unsafe { IsChild(anchor.frame, message.hwnd) }.as_bool()
+		});
+
+		if !on_anchor {
+			widget.sink.emit(&widget, NativeEvent::Dismiss);
+		}
+	}
+}
+
+/// The control a popover hangs from.
+fn anchor(widget: &Widget) -> Option<Rc<Widget>> {
+	let name = widget.props.borrow().overlay.as_ref()?.anchor.clone()?;
+
+	widget
+		.named(&name)
+		.filter(|anchor| anchor.frame_alive.get())
+}
+
 /// Whether the primary button is down over the control a popover hangs
 /// from. That press is the control's to answer: it decides whether its
 /// popover stays.
 fn pressing_anchor(widget: &Widget) -> bool {
-	let Some(name) = widget
-		.props
-		.borrow()
-		.overlay
-		.as_ref()
-		.and_then(|overlay| overlay.anchor.clone())
-	else {
-		return false;
-	};
-	let Some(anchor) = widget.named(&name) else {
+	let Some(anchor) = anchor(widget) else {
 		return false;
 	};
 	let mut cursor = POINT::default();
@@ -412,7 +490,6 @@ fn pressing_anchor(widget: &Widget) -> bool {
 	// live.
 	unsafe {
 		GetKeyState(i32::from(VK_LBUTTON.0)) < 0
-			&& anchor.frame_alive.get()
 			&& GetCursorPos(&raw mut cursor).is_ok()
 			&& GetWindowRect(anchor.frame, &raw mut bounds).is_ok()
 			&& PtInRect(&raw const bounds, cursor).as_bool()
@@ -456,7 +533,7 @@ unsafe extern "system" fn shell_proc(
 
 	// SAFETY: The context is live until WM_NCDESTROY. The widget is kept
 	// across a listener that may delete it and destroy this window.
-	let widget = unsafe { (*pointer).widget.upgrade() };
+	let (widget, passive) = unsafe { ((*pointer).widget.upgrade(), (*pointer).passive.get()) };
 	let ask = |widget: &Rc<Widget>| widget.sink.emit(widget, NativeEvent::Dismiss);
 	let low = (wparam.0 & 0xffff) as u32;
 
@@ -469,6 +546,18 @@ unsafe extern "system" fn shell_proc(
 		// The dialog manager turns Escape into the cancel command.
 		(WM_COMMAND, Some(widget)) if low == IDCANCEL.0 as u32 => {
 			ask(&widget);
+			LRESULT(0)
+		}
+		// A press on an option leaves the field's window active.
+		(WM_MOUSEACTIVATE, _) if passive => LRESULT(MA_NOACTIVATE as isize),
+		// Every window of the application hears that the person has gone to
+		// another one.
+		(WM_ACTIVATEAPP, Some(widget)) if passive && wparam.0 == 0 => {
+			// SAFETY: The query accepts any window handle.
+			if unsafe { IsWindowVisible(hwnd) }.as_bool() {
+				ask(&widget);
+			}
+
 			LRESULT(0)
 		}
 		(WM_ACTIVATE, Some(widget)) if low == WA_INACTIVE && widget.kind == NativeKind::Popover => {

@@ -633,6 +633,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// knows where the widget is, by scrolling the scroll view that holds it.
 	fn props_to_send(&mut self, id: NodeId, props: &NativeProps) -> NativeProps {
 		let mut props = props.clone();
+		self.text_scale.apply(&mut props);
 		let Some(rare) = props.rare.get_mut_if_set() else {
 			return props;
 		};

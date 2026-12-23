@@ -8,6 +8,9 @@ import LeptosKitBridge
 final class FlippedView: NSView {
     /// Whether assistive technology finds nothing inside, because the view's name says it all.
     var readsAsOne = false
+    /// Whether this holds a list that opens under a field, which keeps the keyboard. AppKit would give it
+    /// to the first item that takes it.
+    var leavesKeyboard = false
     override var isFlipped: Bool { true }
 
     override func accessibilityChildren() -> [Any]? { readsAsOne ? [] : super.accessibilityChildren() }
@@ -123,10 +126,20 @@ final class PressView: NSView {
     }
     override var isFlipped: Bool { true }
 
+    /// Whether this is an item of a menu, which the arrow keys walk through with Keyboard Navigation off
+    /// too, as they do in the system's menus.
+    var isMenuItem = false
+
     /// As a push button: the keyboard reaches it with Keyboard Navigation on, and a click leaves focus
     /// where it was.
     override var acceptsFirstResponder: Bool {
-        isEnabled && Self.keyboardNavigation() && NSApplication.shared.currentEvent?.type != .leftMouseDown
+        isEnabled && (isMenuItem || Self.keyboardNavigation())
+            && NSApplication.shared.currentEvent?.type != .leftMouseDown
+            && !isInList
+    }
+
+    private var isInList: Bool {
+        sequence(first: self as NSView, next: \.superview).contains { ($0 as? FlippedView)?.leavesKeyboard == true }
     }
 
     override var canBecomeKeyView: Bool { acceptsFirstResponder && super.canBecomeKeyView }
@@ -192,7 +205,6 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     private static let pressIn: UInt32 = 8
     private static let pressOut: UInt32 = 9
     private static let dismiss: UInt32 = 10
-    static let key: UInt32 = 11
     private let view: NSView
     var widgets: [Int: NSView] = [:]
     var properties: [Int: WidgetProps] = [:]
@@ -226,6 +238,8 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     /// The DevTools highlight and picking, in apps `leptoskit dev` reports to a hub.
     private(set) var devtools: DevtoolsOverlay?
     var onEvent: ((Int, UInt32, String) -> Void)?
+    /// Offers a key press to the app, which says whether it took it.
+    var onKey: ((Int, String) -> Bool)?
     init(view: NSView, devtools link: DevtoolsLink? = DevtoolsLink.live()) {
         self.view = view
         super.init()
@@ -331,11 +345,20 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         for id in overlayIds.sorted() {
             guard let overlay = widgets[id] as? MacOverlayView, let state = properties[id]?.overlay else { continue }
             let anchor = state.open ? state.anchor.flatMap(named) : nil
+            let target = state.open ? state.initialFocus.flatMap(named) : nil
+            // The field above a list of suggestions, which is typed in while the list is open.
+            let field = target.flatMap { $0.isDescendant(of: overlay.content) ? nil : $0 }
+            overlay.content.leavesKeyboard = field != nil
+            let selection = (field as? NSTextField)?.currentEditor()?.selectedRange
 
             overlay.look = root.flatMap { widgets[$0]?.appearance }
 
-            if overlay.present(open: state.open, anchor: anchor, placement: state.placement) {
-                focusInside(overlay, state.initialFocus)
+            guard overlay.present(open: state.open, anchor: anchor, placement: state.placement) else { continue }
+
+            if let field {
+                focusOutside(overlay, field, selection)
+            } else if let target {
+                focusInside(overlay, target)
             }
         }
     }
@@ -345,13 +368,29 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         properties.first { $0.value.id == name }.flatMap { widgets[$0.key] }
     }
 
-    /// Moves keyboard focus to the widget named by `initial_focus` inside an overlay that has just been
-    /// shown. Without a name, AppKit picks what its window focuses first.
-    private func focusInside(_ overlay: MacOverlayView, _ name: String?) {
-        guard let widget = name.flatMap(named) else { return }
+    /// Keeps the keyboard with a widget outside an overlay that has just been shown, or gives it to that
+    /// widget, with the text in it selected as it was.
+    private func focusOutside(_ overlay: MacOverlayView, _ widget: NSView, _ selection: NSRange?) {
+        guard let window = widget.window else { return }
+        overlay.leaveKeyboard(to: window)
+        let field = widget as? NSTextField
         let target: NSView = (widget as? MacTextArea)?.text ?? widget
 
-        if target.acceptsFirstResponder { overlay.presentedWindow?.makeFirstResponder(target) }
+        guard field?.currentEditor() == nil, window.firstResponder !== target,
+              window.makeFirstResponder(target) else { return }
+
+        if let selection { field?.currentEditor()?.selectedRange = selection }
+    }
+
+    /// Moves keyboard focus to the widget named by `initial_focus` inside an overlay that has just been
+    /// shown. Without a name, AppKit picks what its window focuses first.
+    private func focusInside(_ overlay: MacOverlayView, _ widget: NSView) {
+        let target: NSView = (widget as? MacTextArea)?.text ?? widget
+
+        guard target.acceptsFirstResponder, let window = overlay.presentedWindow else { return }
+        // A popover's window takes keys only when asked: until then they go to the window behind it.
+        window.makeKey()
+        window.makeFirstResponder(target)
     }
 
     /// A hidden place holder in the tree whose content AppKit shows as a sheet or a popover.
@@ -366,6 +405,10 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         }
 
         return overlay
+    }
+
+    private func typedText(in widget: NSView) -> String? {
+        (widget as? NSTextField)?.stringValue ?? (widget as? MacTextArea)?.text.string
     }
 
     /// The view a widget's style goes on: an overlay's is what it shows, not its place in the tree.
@@ -388,7 +431,9 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         guard let widget = focusTarget.flatMap({ widgets[$0] }) else { return }
         let target: NSView = (widget as? MacTextArea)?.text ?? widget
 
-        if target.acceptsFirstResponder { target.window?.makeFirstResponder(target) }
+        // Focusing a field again would select its text, which the next key would replace.
+        guard target.acceptsFirstResponder, (widget as? NSTextField)?.currentEditor() == nil else { return }
+        target.window?.makeFirstResponder(target)
     }
 
     /// Scrolls each view whose target changed, once its document is sized.
@@ -441,7 +486,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             let press = PressView()
             press.onHold = { [weak self] held in self?.event(item.id, held ? Self.pressIn : Self.pressOut) }
             press.onActivate = { [weak self] in self?.event(item.id, 0) }
-            press.onFocus = { [weak self] focused in self?.event(item.id, focused ? Self.focus : Self.blur) }
+            press.onFocus = { [weak self] focused in self?.focusChanged(item.id, focused) }
             let click = NSClickGestureRecognizer(target: self, action: #selector(clicked(_:)))
             click.delegate = pointer
             press.addGestureRecognizer(click)
@@ -463,11 +508,9 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             area.onChange = { [weak self, weak area] value in
                 guard let self, let area else { return }
                 self.event(item.id, 1, value)
-                if let expected = self.properties[item.id]?.value, area.text.string != expected {
-                    area.text.string = expected
-                }
+                if let expected = self.properties[item.id]?.value { area.text.replaceText(with: expected) }
             }
-            area.onFocus = { [weak self] focused in self?.event(item.id, focused ? 3 : 4) }
+            area.onFocus = { [weak self] focused in self?.focusChanged(item.id, focused) }
             widget = area
         case "scroll_view", "ScrollView":
             let scroll = MacScrollView()
@@ -523,8 +566,12 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         if let item = change.updateProps, let widget = widgets[item.id] {
             if let layer = widget.layer { motion.willChange(item.id, layer, from: properties[item.id], to: item.props) }
             if item.props.focusRequest != nil { focusTarget = item.id }
+            // A field without a value keeps what the person typed, whatever else changes.
+            let keepsText = item.props.value == nil && properties[item.id]?.value == nil
             properties[item.id] = item.props
-            try style(item.props, on: widget)
+            var shown = item.props
+            if keepsText { shown.value = typedText(in: widget) }
+            try style(shown, on: widget)
             pointer.apply(item.props, to: widget, item.id)
             scrolls.receive(item.props.scrollOffset, for: item.id)
             (widget as? NativeScene3dView)?.show(scene: item.props.scene3d)
@@ -665,14 +712,12 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             // truncate to `maxLength` before the proposal leaves.
             if let max = properties[id]?.maxLength, value.count > max {
                 value = String(value.prefix(max))
-                field.stringValue = value
+                field.replaceText(with: value)
             }
 
             event(id, 1, value)
 
-            if let expected = properties[id]?.value, field.stringValue != expected {
-                field.stringValue = expected
-            }
+            if let expected = properties[id]?.value { field.replaceText(with: expected) }
         }
     }
 
@@ -693,7 +738,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     func controlTextDidEndEditing(_ notification: Notification) {
         if let field = notification.object as? NSTextField, let id = node(field) {
             if editing == id { editing = nil }
-            event(id, 4)
+            focusChanged(id, false)
         }
     }
 
@@ -702,7 +747,15 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     private func focused(_ id: Int) {
         guard editing != id else { return }
         editing = id
-        event(id, 3)
+        focusChanged(id, true)
+    }
+
+    /// Reports that a widget gained or lost focus. The app moves focus while a transaction is applied, and
+    /// hears of that on the next turn, so the guest is never re-entered.
+    private func focusChanged(_ id: Int, _ focused: Bool) {
+        let kind = focused ? Self.focus : Self.blur
+
+        if applying { Task { [weak self] in self?.event(id, kind) } } else { event(id, kind) }
     }
 
     func event(_ node: Int, _ kind: UInt32, _ text: String = "") {
@@ -710,10 +763,15 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         onEvent?(node, kind, text)
     }
 
-    /// Delivers a keyboard press to the focused widget, or the root widget when none is focused.
-    func handleKeyDown(_ keyEvent: NSEvent) {
-        guard !applying, let name = Self.keyName(for: keyEvent) else { return }
-        guard let target = focusedNode() ?? root else { return }
+    /// Offers a key press to the app before the view with focus acts on it. Returns whether the app took it.
+    ///
+    /// Keys reach the window this app is in, and its sheets and popovers. While a text field composes a
+    /// character, as for an accent or in Chinese, the keys belong to the input method.
+    func handleKeyDown(_ keyEvent: NSEvent) -> Bool {
+        guard !applying, let window = keyEvent.window,
+              (window.firstResponder as? NSTextView)?.hasMarkedText() != true,
+              let target = keyTarget(in: window), let name = Self.keyName(for: keyEvent),
+              properties[target]?.enabled != false, widgets[target] != nil else { return false }
         let flags = keyEvent.modifierFlags
         let payload: [String: Any] = [
             "key": name,
@@ -722,24 +780,34 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             "shift": flags.contains(.shift),
             "meta": flags.contains(.command)
         ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let press = String(data: data, encoding: .utf8) else { return false }
 
-        if let data = try? JSONSerialization.data(withJSONObject: payload),
-           let json = String(data: data, encoding: .utf8) {
-            event(target, Self.key, json)
-        }
+        return onKey?(target, press) ?? false
     }
 
-    private func focusedNode() -> Int? {
-        var cursor = view.window?.firstResponder as? NSView
+    /// The widget a key in `window` goes to: the one with focus, or else the last overlay open there, or
+    /// the app's root. None when the window is not one of the app's.
+    private func keyTarget(in window: NSWindow) -> Int? {
+        let shown = overlayIds.filter { id in
+            guard let overlay = widgets[id] as? MacOverlayView, overlay.isShown else { return false }
+
+            return overlay.presentedWindow === window || window === view.window
+        }.max()
+
+        guard window === view.window || shown != nil else { return nil }
+        var cursor = window.firstResponder as? NSView
 
         while let current = cursor {
-            if let nodeId = node(current) { return nodeId }
+            if let id = node(current) { return id }
             cursor = current.superview
         }
 
-        return editing
+        return shown ?? root
     }
 
+    /// The name of the key as a browser gives it, or nil for one without a name, such as an accent that
+    /// waits for its letter.
     private static func keyName(for keyEvent: NSEvent) -> String? {
         switch keyEvent.keyCode {
         case 36, 76: return "Enter"
@@ -756,13 +824,22 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         case 116: return "PageUp"
         case 121: return "PageDown"
         case 49: return " "
-        default:
-            guard let chars = keyEvent.charactersIgnoringModifiers, !chars.isEmpty else { return nil }
-            if let scalar = chars.unicodeScalars.first, scalar.value >= 0xF700 && scalar.value <= 0xF8FF {
-                return nil
-            }
-            return chars
+        default: return characterName(for: keyEvent)
         }
+    }
+
+    /// The character the key types, or the one on it when it is held with Command or Control. AppKit gives
+    /// keys without a character one from a private range, where F1 is the first function key.
+    private static func characterName(for keyEvent: NSEvent) -> String? {
+        let isChord = !keyEvent.modifierFlags.isDisjoint(with: [.command, .control])
+
+        guard let typed = isChord ? keyEvent.charactersIgnoringModifiers : keyEvent.characters,
+              let scalar = typed.unicodeScalars.first else { return nil }
+        let functionKeys = UInt32(NSF1FunctionKey)...UInt32(NSF12FunctionKey)
+
+        if functionKeys.contains(scalar.value) { return "F\(scalar.value - functionKeys.lowerBound + 1)" }
+
+        return (0xF700...0xF8FF).contains(scalar.value) ? nil : typed
     }
 }
 
@@ -1006,6 +1083,7 @@ enum MacWidgetStyle {
     }
 
     private static func applyPress(_ props: WidgetProps, to press: PressView) {
+        press.isMenuItem = props.aria?.role?.hasPrefix("menuitem") == true
         press.isEnabled = props.enabled ?? true
         press.focusRingType = props.drawsOwnFocus ? .none : .default
         press.noteFocusRingMaskChanged()
@@ -1026,7 +1104,7 @@ enum MacWidgetStyle {
         // is turned off below for a read-only one.
         let value = props.value ?? props.text ?? ""
 
-        if field.stringValue != value { field.stringValue = value }
+        field.replaceText(with: value)
         field.contentType = contentType(props.textContent)
         field.font = font(props)
         (field.cell as? MacFieldCell)?.insets = props.contentInsets

@@ -22,6 +22,8 @@ mod application {
 	use leptoskit::gtk::GtkBackend;
 	use leptoskit::gtk::gtk;
 	use leptoskit::gtk::gtk::prelude::*;
+	use leptoskit::native::EventOutcome;
+	use leptoskit::native::NativeEvent;
 	use leptoskit::native::RiveEnvironment;
 	use leptoskit::wasm::WasmHost;
 	use leptoskit_bridge_ffi::app::PluginHost;
@@ -48,6 +50,11 @@ mod application {
 		super::generated::configure(&mut host);
 		let mut plugins = PluginHost::new(wake_from_plugin);
 		super::generated::plugins(&mut plugins, &mut host)?;
+
+		if let Some(settings) = gtk::Settings::default() {
+			host.set_text_scale(leptoskit::gtk::text_scale(&settings));
+		}
+
 		host.start(INITIAL_WIDTH as f32, INITIAL_HEIGHT as f32)?;
 
 		let host = Rc::new(RefCell::new(host));
@@ -106,28 +113,34 @@ mod application {
 		let event_failure = Rc::clone(failure);
 		let frames = Rc::clone(frames);
 		let wake = Rc::clone(wake);
-		host.borrow()
-			.surface()
-			.backend()
-			.set_event_listener(move |node, event| {
-				if event_failure.borrow().is_some() {
-					return;
-				}
+		let deliver = Rc::new(move |node, event: &NativeEvent| {
+			let Some(host) = weak.upgrade().filter(|_| event_failure.borrow().is_none()) else {
+				return EventOutcome::Unhandled;
+			};
+			let result = host.borrow_mut().dispatch(node, event);
 
-				let Some(host) = weak.upgrade() else {
-					return;
-				};
-				let result = host.borrow_mut().dispatch(node, &event);
-
-				if let Err(error) = result {
-					event_failure.replace(Some(error.into()));
-
-					close_window(&weak_window);
-				} else {
+			match result {
+				Ok(outcome) => {
 					frames.request();
 					wake.arm();
+
+					outcome
 				}
-			});
+				Err(error) => {
+					event_failure.replace(Some(error.into()));
+					close_window(&weak_window);
+
+					EventOutcome::Unhandled
+				}
+			}
+		});
+		let events = Rc::clone(&deliver);
+		let host = host.borrow();
+		let backend = host.surface().backend();
+		backend.set_event_listener(move |node, event| {
+			events(node, &event);
+		});
+		backend.set_key_listener(move |node, key| deliver(node, &NativeEvent::Key(key.clone())));
 	}
 
 	fn close_window(window: &gtk::glib::WeakRef<gtk::Window>) {

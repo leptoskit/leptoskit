@@ -36,6 +36,39 @@ fn remembered_state_survives_a_rebuild_and_leaves_with_its_screen() {
 	);
 }
 
+/// A press inside a `Show` updates that part alone, and one outside builds the
+/// screen again with the part in it. Either way the part keeps its count, and
+/// its request for focus reaches the button.
+#[test]
+fn a_part_that_updates_on_its_own_keeps_what_it_remembers() {
+	let Some(mut host) = open(400.0) else {
+		return;
+	};
+	let shown = |host: &WasmHost<HeadlessBackend>| {
+		let surface = host.surface();
+		let parts = surface.children(surface.root().expect("a root node"));
+		let inside = surface.children(parts[1])[0];
+		let props = surface.props(inside);
+
+		(inside, props.text.clone(), props.focus_request)
+	};
+	let (button, text, focus) = shown(&host);
+	assert_eq!((text.as_deref(), focus), (Some("Presses: 0"), None));
+
+	for _ in 0..2 {
+		host.dispatch(button, &NativeEvent::Press)
+			.expect("the press reaches the guest");
+	}
+
+	let (_, text, focus) = shown(&host);
+	assert_eq!(text.as_deref(), Some("Presses: 2"));
+	assert!(focus.is_some(), "the button asked for focus");
+
+	press(&mut host, 0);
+	assert_eq!(texts(&host)[0], "Rebuilds: 1");
+	assert_eq!(shown(&host).1.as_deref(), Some("Presses: 2"));
+}
+
 /// Nothing answers a plugin call here, so what a screen starts while it is
 /// built has to run because the runtime runs it. The list's rows are in a box
 /// of their own, so the last text is empty.

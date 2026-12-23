@@ -65,10 +65,12 @@ let labels = TableLabels::default();
 move || DataTable(&columns, &planets, &state.get(), &labels, move |next| state.set(next))
 ```
 
-`TableLabels` holds the words the table shows and announces — the filter field's name, the page buttons, and the page status — so a translated screen passes its own; `Default` is English.
+`TableLabels` holds the words the table shows and announces — the filter field's name, the page buttons, the page status, and which way a column sorts — so a translated screen passes its own; `Default` is English.
 
 The grid is `table`, `row`, `columnheader`, and `cell` roles over the shared element tree. A sortable header holds a real button, so a screen reader announces both the column and the control. Build a custom grid from `rows` and the same roles when this composition is not the one — everything the pipeline produces is public.
 
 ## On each platform
 
-The table renders on the web and every native backend. Screen readers navigate it as a table on the web, macOS, Windows, and Linux. iOS and Android have no table roles, so their screen readers read the headers and cells as text in order. `aria-sort` reaches the web only: on native platforms the sorted header shows its ▲ or ▼, and the direction is not announced.
+The table renders on the web and every native backend. On the web, screen readers move through it by row and by column. In a generated Android app, TalkBack is told how many rows and columns there are and where each cell is. On macOS, Windows, and Linux, the table, its rows, and its cells have their roles, without their row and column numbers. iOS has no table roles, so VoiceOver reads the headers and cells in order.
+
+The button of the sorted column says which way it sorts, in the words of `TableLabels`, on every platform. `aria-sort` says it too on the web.

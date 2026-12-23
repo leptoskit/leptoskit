@@ -21,6 +21,8 @@ final class NativeGuestRuntime {
     private var started = false
     private var lastSize = CGSize.zero
     private var lastDark = false
+    private var lastTextScale: CGFloat = 1
+    private var lastBoldText: Bool?
     private lazy var frames = NativeFrameLink { [weak self] timestamp, period in
         self?.frame(timestamp: timestamp, period: period)
     }
@@ -86,9 +88,18 @@ final class NativeGuestRuntime {
     }
 
     /// The first positive layout starts the guest; later size or appearance
-    /// changes resize it.
-    func layout(size: CGSize, dark: Bool) throws {
+    /// changes resize it. `textScale` is how much larger than usual the person wants body text,
+    /// and `boldText` whether iOS draws every system font heavier for them.
+    func layout(size: CGSize, dark: Bool, textScale: CGFloat, boldText: Bool) throws {
         guard let guest, size.width > 0, size.height > 0 else { return }
+
+        if lastTextScale != textScale {
+            try check(lk_guest_set_text_scale(guest, Float(textScale)))
+            lastTextScale = textScale
+        }
+
+        if let lastBoldText, lastBoldText != boldText { try check(lk_guest_fonts_changed(guest)) }
+        lastBoldText = boldText
 
         if !started {
             started = true
@@ -134,6 +145,20 @@ final class NativeGuestRuntime {
         let status = bytes.withUnsafeBufferPointer { lk_guest_event(guest, node, kind, $0.baseAddress, $0.count) }
 
         if status < 0 { fail() }
+    }
+
+    /// Offers a key press to the guest before a control acts on it, and waits a moment for the answer:
+    /// less when the key is `typing` in a text field. Returns whether the guest took it.
+    func key(_ node: Int, _ press: String, typing: Bool) -> Bool {
+        guard let guest else { return false }
+        let bytes = Array(press.utf8)
+        let answer = bytes.withUnsafeBufferPointer {
+            lk_guest_key(guest, node, $0.baseAddress, $0.count, typing)
+        }
+
+        if answer < 0 { fail() }
+
+        return answer == 1
     }
 
     /// Asks the guest to advance its Rive scenes; the frames come back through ``onRiveFrame``. Returns

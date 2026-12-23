@@ -39,7 +39,9 @@ use objc2_app_kit::NSView;
 use objc2_foundation::NSNotification;
 use objc2_foundation::NSPoint;
 use objc2_foundation::NSRect;
-use objc2_foundation::NSString;
+
+use crate::text_box::write_area;
+use crate::text_box::write_field;
 
 define_class!(
 	// SAFETY:
@@ -100,6 +102,17 @@ impl PlaceholderLabel {
 		label.setEditable(false);
 		label.setSelectable(false);
 		label
+	}
+}
+
+/// Shows the placeholder over a `TextArea`'s text view while it is empty.
+pub(crate) fn show_placeholder(text: &NSText) {
+	let hidden = text.string().length() > 0;
+
+	for view in text.subviews() {
+		if let Some(placeholder) = view.downcast_ref::<PlaceholderLabel>() {
+			placeholder.setHidden(hidden);
+		}
 	}
 }
 
@@ -382,7 +395,9 @@ pub(crate) struct ActionTargetIvars {
 	checked: Cell<bool>,
 	radio_group: RefCell<Option<RadioGroup>>,
 	slider: Cell<SliderState>,
-	value: RefCell<String>,
+	/// The text the app gives the field, which it goes back to after each
+	/// change. A field without one belongs to the person typing in it.
+	value: RefCell<Option<String>>,
 	/// The longest value the field accepts, set by `max_length`; the field's
 	/// edits are truncated to it.
 	max_length: Cell<Option<usize>>,
@@ -499,7 +514,7 @@ define_class!(
 
 				if truncated != value {
 					value = truncated;
-					field.setStringValue(&NSString::from_str(&value));
+					write_field(&field, &value);
 				}
 			}
 
@@ -508,9 +523,9 @@ define_class!(
 			}
 
 			if self.ivars().active.get()
-				&& field.stringValue().to_string() != *self.ivars().value.borrow()
+				&& let Some(value) = self.ivars().value.borrow().as_deref()
 			{
-				field.setStringValue(&NSString::from_str(&self.ivars().value.borrow()));
+				write_field(&field, value);
 			}
 		}
 
@@ -562,7 +577,7 @@ define_class!(
 
 				if truncated != value {
 					value = truncated;
-					text.setString(&NSString::from_str(&value));
+					write_area(&text, &value);
 				}
 			}
 
@@ -570,10 +585,13 @@ define_class!(
 				self.emit(&NativeEvent::Change { value });
 			}
 
-			if self.ivars().active.get() && text.string().to_string() != *self.ivars().value.borrow()
+			if self.ivars().active.get()
+				&& let Some(value) = self.ivars().value.borrow().as_deref()
 			{
-				text.setString(&NSString::from_str(&self.ivars().value.borrow()));
+				write_area(&text, value);
 			}
+
+			show_placeholder(&text);
 		}
 
 		#[unsafe(method(textDidBeginEditing:))]
@@ -599,7 +617,7 @@ impl ActionTarget {
 			checked: Cell::new(false),
 			radio_group: RefCell::new(None),
 			slider: Cell::new(SliderState::default()),
-			value: RefCell::new(String::new()),
+			value: RefCell::new(None),
 			max_length: Cell::new(None),
 			autocorrect: Cell::new(true),
 		});
@@ -616,22 +634,21 @@ impl ActionTarget {
 		}
 	}
 
-	pub(crate) fn sync_props(&self, props: &NativeProps) {
+	/// Remembers what the control's events need, and returns the text to
+	/// write into a field, if any: nothing leaves what the person typed.
+	pub(crate) fn sync_props(&self, props: &NativeProps) -> Option<String> {
 		self.ivars().checked.set(props.checked.unwrap_or(false));
 		self.ivars().radio_group.replace(props.radio_group.clone());
 		self.ivars().slider.set(props.slider.unwrap_or_default());
-		self.ivars().value.replace(
-			props
-				.value
-				.as_ref()
-				.or(props.text.as_ref())
-				.cloned()
-				.unwrap_or_default(),
-		);
+		let value = props.field_text().map(str::to_owned);
+		let before = self.ivars().value.replace(value.clone());
 		self.ivars().max_length.set(props.max_length);
 		self.ivars()
 			.autocorrect
 			.set(props.autocorrect.unwrap_or(true));
+
+		// The app took its text away, so the field starts empty.
+		value.or_else(|| before.map(|_| String::new()))
 	}
 
 	pub(crate) fn invalidate(&self) {

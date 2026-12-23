@@ -55,6 +55,8 @@ internal class NativeRiveImage(
 internal class NativeWidgetRenderer(
     private val root: FrameLayout,
     private val event: (Long, Int, String) -> Unit,
+    /** Offers a key press to the app: the node, the press as JSON, and whether it types in a field. */
+    private val key: (Long, String, Boolean) -> Boolean = { _, _, _ -> false },
     /** Whether the guest answers events later, on its own thread, and [settleEdits] follows. */
     private val answersLater: Boolean = false,
     private val canvasChanged: (Int?) -> Unit = {},
@@ -66,6 +68,9 @@ internal class NativeWidgetRenderer(
 
     /** Fields holding text the guest has not answered yet, which is newer than the value it last rendered. */
     private val edited = LinkedHashSet<Long>()
+
+    /** Keys held down whose press the app took. */
+    private val takenKeys = mutableSetOf<Int>()
 
     /** The `id` the app gave each widget that has one, which overlays name as what takes focus. */
     private val names = mutableMapOf<Long, String>()
@@ -232,6 +237,9 @@ internal class NativeWidgetRenderer(
      * Shows each open `Modal` and `Popover` and takes down each closed one,
      * once the views they hold are in place. An overlay needs a window: until
      * its place in the tree is attached to one, it stays down.
+     *
+     * A popover can name a widget outside itself to have focus: the field above
+     * a list of suggestions, which is typed in while the list is open.
      */
     private fun presentOverlays() {
         if (overlayIds.isEmpty()) return
@@ -240,12 +248,26 @@ internal class NativeWidgetRenderer(
         for (id in overlayIds.sorted()) {
             val overlay = widgets[id] as? NativeOverlayView ?: continue
 
-            if (!overlay.present(root)) continue
-            val name = overlay.state?.initialFocus ?: continue
-            val target = names.entries.firstOrNull { it.value == name }?.let { widgets[it.key] } ?: continue
+            val name = overlay.state?.takeIf { it.open }?.initialFocus
+            val target = names.entries.firstOrNull { it.value == name }?.let { widgets[it.key] }
+            val outside = target != null && !overlay.holds(target)
+
+            if (!overlay.present(root, leaveFocus = outside) || target == null || (outside && target.hasFocus())) continue
             target.requestFocus()
             target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
         }
+    }
+
+    /**
+     * Asks the app to close the popover opened last that leaves focus in the
+     * app's window, where Back goes. Returns whether there was one.
+     */
+    fun dismissPopover(): Boolean {
+        val overlays = overlayIds.sorted().map { widgets[it] as? NativeOverlayView }
+        val open = overlays.lastOrNull { it?.leavesFocus == true }
+        open?.dismiss()
+
+        return open != null
     }
 
     /** A place holder in the tree whose content Android shows in a dialog or a popup window. */
@@ -254,6 +276,7 @@ internal class NativeWidgetRenderer(
         hangs: Boolean,
     ): NativeOverlayView =
         NativeOverlayView(context, hangs) { event(id, DISMISS, "") }.apply {
+            onKey = ::handleKeyEvent
             onWindowChange = {
                 if (!applying && widgets[id] === this) {
                     applying = true
@@ -274,11 +297,12 @@ internal class NativeWidgetRenderer(
         id: Long,
         view: View,
         item: WidgetProps,
+        keepsText: Boolean = false,
     ) {
         if (item.name == null) names.remove(id) else names[id] = item.name
 
         if (view !is NativeOverlayView) {
-            props.apply(view, item, keepsText = id in edited)
+            props.apply(view, item, keepsText = keepsText || id in edited)
 
             return
         }
@@ -340,10 +364,12 @@ internal class NativeWidgetRenderer(
 
             is RenderMutation.UpdateProps -> {
                 val view = widget(change.id)
+                // A field without a value keeps what the person typed, whatever else changes.
+                val keepsText = change.props.value == null && controlProps[change.id]?.value == null
                 rememberControl(change.id, view, change.props)
                 if (change.props.focusRequest != null) focusTarget = change.id
                 motion.touch(change.id, view, change.props)
-                style(change.id, view, change.props)
+                style(change.id, view, change.props, keepsText = view is EditText && keepsText)
                 retarget(view, change.props.scrollOffset)
                 (view as? NativeScene3dView)?.show(change.props.scene3d)
                 (view as? NativeVideoView)?.show(change.props.video)
@@ -449,6 +475,7 @@ internal class NativeWidgetRenderer(
                         // tree's text is shown as written on every platform.
                         isAllCaps = false
                         setOnClickListener { event(id, 0, "") }
+                        setOnFocusChangeListener { _, focused -> focusChanged(id, focused) }
                     }
                 }
 
@@ -457,6 +484,7 @@ internal class NativeWidgetRenderer(
                         isClickable = true
                         clipChildren = false
                         setOnClickListener { event(id, 0, "") }
+                        setOnFocusChangeListener { _, focused -> focusChanged(id, focused) }
                     }
                 }
 
@@ -743,7 +771,7 @@ internal class NativeWidgetRenderer(
             }
         }
 
-        input.setOnFocusChangeListener { _, focused -> event(id, if (focused) FOCUS else BLUR, "") }
+        input.setOnFocusChangeListener { _, focused -> focusChanged(id, focused) }
 
         return input
     }
@@ -758,7 +786,7 @@ internal class NativeWidgetRenderer(
         input.setHorizontallyScrolling(false)
         input.isVerticalScrollBarEnabled = true
         input.addTextChangedListener(InputWatcher({ applying }) { text -> edit(id, text) })
-        input.setOnFocusChangeListener { _, focused -> event(id, if (focused) FOCUS else BLUR, "") }
+        input.setOnFocusChangeListener { _, focused -> focusChanged(id, focused) }
 
         return input
     }
@@ -838,23 +866,54 @@ internal class NativeWidgetRenderer(
         root.addView(child, devtools?.let(root::indexOfChild) ?: -1)
     }
 
-    /** Delivers a key-down press to the focused widget, or the root widget when none is focused. */
-    fun handleKeyEvent(keyEvent: KeyEvent) {
-        if (applying || keyEvent.action != KeyEvent.ACTION_DOWN) return
-        val name = keyName(keyEvent) ?: return
-        val target = focusedNode() ?: rootId ?: return
-        val payload =
+    /**
+     * Reports that a widget gained or lost focus. The app moves focus while a
+     * batch is applied, and hears of that once it has been.
+     */
+    private fun focusChanged(
+        id: Long,
+        focused: Boolean,
+    ) {
+        val kind = if (focused) FOCUS else BLUR
+
+        if (applying) root.post { if (id in widgets) event(id, kind, "") } else event(id, kind, "")
+    }
+
+    /**
+     * Offers a key press to the app before the view with focus acts on it, and
+     * returns whether the app took it. The press goes to the widget with focus
+     * in [container], the app's view or what an overlay shows in a window of
+     * its own, and otherwise to the overlay or the root.
+     */
+    fun handleKeyEvent(
+        container: ViewGroup,
+        keyEvent: KeyEvent,
+    ): Boolean {
+        // The app has the whole press: the view does not see its release either.
+        if (keyEvent.action == KeyEvent.ACTION_UP) return takenKeys.remove(keyEvent.keyCode)
+        takenKeys.remove(keyEvent.keyCode)
+
+        if (applying || keyEvent.action != KeyEvent.ACTION_DOWN) return false
+        val name = keyName(keyEvent) ?: return false
+        val focused = container.findFocus()
+        val target = focusedNode(focused) ?: (container as? NativeOverlayContent)?.let { nodeOf(it.owner) } ?: rootId ?: return false
+        val typing = focused is EditText && name.length == 1 && !keyEvent.isCtrlPressed && !keyEvent.isMetaPressed
+        val press =
             JSONObject()
                 .put("key", name)
                 .put("ctrl", keyEvent.isCtrlPressed)
                 .put("alt", keyEvent.isAltPressed)
                 .put("shift", keyEvent.isShiftPressed)
                 .put("meta", keyEvent.isMetaPressed)
-        event(target, KEY, payload.toString())
+        val taken = key(target, press.toString(), typing)
+
+        if (taken) takenKeys.add(keyEvent.keyCode)
+
+        return taken
     }
 
-    private fun focusedNode(): Long? {
-        var current: View? = root.findFocus()
+    private fun focusedNode(focused: View?): Long? {
+        var current = focused
 
         while (current != null) {
             nodeOf(current)?.let { return it }
@@ -876,7 +935,6 @@ internal class NativeWidgetRenderer(
         const val PRESS_IN = 8
         const val PRESS_OUT = 9
         const val DISMISS = 10
-        const val KEY = 11
 
         fun keyName(keyEvent: KeyEvent): String? =
             when (keyEvent.keyCode) {
@@ -934,6 +992,10 @@ internal class NativeWidgetRenderer(
 
                 KeyEvent.KEYCODE_SPACE -> {
                     " "
+                }
+
+                in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> {
+                    "F${keyEvent.keyCode - KeyEvent.KEYCODE_F1 + 1}"
                 }
 
                 else -> {

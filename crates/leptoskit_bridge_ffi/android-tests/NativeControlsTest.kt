@@ -1,6 +1,7 @@
 package dev.leptoskit.mobile
 
 import android.text.InputType
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -12,6 +13,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -178,8 +180,8 @@ class NativeControlsTest {
             assertFalse(events.contains(2))
             assertTrue(email.requestFocus())
             events.clear()
-            email.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER))
-            email.dispatchKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER))
+            email.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+            email.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
             assertTrue(password.hasFocus())
             assertFalse(events.contains(2))
         }
@@ -245,6 +247,32 @@ class NativeControlsTest {
             type("mine")
             renderer.settleEdits()
             shows("mine", 4)
+        }
+
+    /** The app may show something else after each letter, without ever giving the field a value. */
+    @Test
+    fun aFieldWithoutAValueKeepsWhatThePersonTyped() =
+        onMain {
+            for (kind in listOf("text_input", "password_input", "text_area")) {
+                val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
+                val renderer = NativeWidgetRenderer(root, { _, _, _ -> })
+                renderer.render(RenderBatch(1, listOf(RenderMutation.Create(1, kind, WidgetProps()))))
+                val field = root.getChildAt(0) as EditText
+
+                fun shows(
+                    text: String,
+                    props: WidgetProps,
+                ) {
+                    renderer.render(RenderBatch(null, listOf(RenderMutation.UpdateProps(1, props))))
+                    assertEquals(kind, text, field.text.toString())
+                }
+
+                field.text.insert(0, "hi")
+                shows("hi", WidgetProps(placeholder = "Your name"))
+                shows("Ada", WidgetProps(value = "Ada"))
+                // The app takes its value away, so the field starts empty.
+                shows("", WidgetProps())
+            }
         }
 
     @Test
@@ -331,6 +359,66 @@ class NativeControlsTest {
             assertFalse(code.isFocused)
         }
 
+    /** A key goes to the app first, at the field with focus, and one the app takes ends there. */
+    @Test
+    fun aKeyTheAppTakesNeverReachesTheField() =
+        onMain {
+            val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
+            val presses = mutableListOf<Triple<Long, String, Boolean>>()
+            var taken = ""
+            val renderer =
+                NativeWidgetRenderer(root, { _, _, _ -> }, key = { node, press, typing ->
+                    val name = JSONObject(press).getString("key")
+                    presses.add(Triple(node, name, typing))
+                    name == taken
+                })
+            renderer.render(
+                RenderBatch(
+                    1,
+                    listOf(
+                        RenderMutation.Create(1, "view", WidgetProps()),
+                        RenderMutation.Create(2, "text_input", WidgetProps()),
+                        RenderMutation.Create(3, "popover", props("""{"overlay":{"open":true,"anchor":"menu"}}""")),
+                        RenderMutation.InsertChild(1, 2, 0),
+                        RenderMutation.InsertChild(1, 3, 1),
+                    ),
+                ),
+            )
+            val content = root.getChildAt(0) as FrameLayout
+            val field = content.getChildAt(0) as EditText
+            val overlay = content.getChildAt(1) as NativeOverlayView
+
+            fun press(
+                code: Int,
+                state: Int = 0,
+            ): List<Boolean> =
+                listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { action ->
+                    renderer.handleKeyEvent(root, KeyEvent(0, 0, action, code, 0, state))
+                }
+
+            // Nothing has focus, so the key goes to the root.
+            assertEquals(listOf(false, false), press(KeyEvent.KEYCODE_ESCAPE))
+            assertEquals(listOf(Triple(1L, "Escape", false)), presses)
+
+            presses.clear()
+            assertTrue(field.requestFocus())
+            assertEquals(listOf(false, false), press(KeyEvent.KEYCODE_A))
+            assertEquals(listOf(false, false), press(KeyEvent.KEYCODE_K, KeyEvent.META_CTRL_ON))
+            taken = "ArrowDown"
+            assertEquals("The field sees neither the press nor its release", listOf(true, true), press(KeyEvent.KEYCODE_DPAD_DOWN))
+            assertEquals(listOf(false, false), press(KeyEvent.KEYCODE_F5))
+            assertEquals(
+                listOf(Triple(2L, "a", true), Triple(2L, "k", false), Triple(2L, "ArrowDown", false), Triple(2L, "F5", false)),
+                presses,
+            )
+
+            // An overlay has a window of its own, and its keys come from there.
+            presses.clear()
+            assertTrue(overlay.content.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)))
+            assertFalse(overlay.content.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE)))
+            assertEquals(listOf(Triple(3L, "ArrowDown", false), Triple(3L, "Escape", false)), presses)
+        }
+
     @Test
     fun anOverlayKeepsItsPlaceAndWaitsForAWindow() =
         onMain {
@@ -364,6 +452,9 @@ class NativeControlsTest {
             assertEquals(0, popover.content.childCount)
             assertTrue(checkNotNull(modal.state).open)
             assertFalse(checkNotNull(popover.state).open)
+            // A popup window takes what the popover holds, which must have no parent by then.
+            assertNull(popover.content.parent)
+            assertFalse("No popover leaves focus in this window", renderer.dismissPopover())
 
             // The root is in no window, so an open overlay has nowhere to show and nothing asks to close.
             assertFalse(modal.showing)

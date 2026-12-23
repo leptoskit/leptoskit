@@ -94,7 +94,24 @@ impl<B: NativeBackend> NativeSurface<B> {
 			);
 		}
 
+		// A key no element took may be one of the app's shortcuts.
+		if let NativeEvent::Key(press) = &*event
+			&& crate::shortcut::dispatch_unless(
+				press,
+				self.shadows[target.index()].kind.is_text_field(),
+				|| self.modal_open(),
+			) {
+			return EventOutcome::Handled;
+		}
+
 		EventOutcome::Unhandled
+	}
+
+	/// Whether a `Modal` covers the screen, so the keys are its own.
+	fn modal_open(&self) -> bool {
+		self.overlays
+			.iter()
+			.any(|overlay| self.shadows[overlay.index()].kind == NativeKind::Modal)
 	}
 
 	/// Whether `target` (or its nearest `Button` ancestor) is a submit button.

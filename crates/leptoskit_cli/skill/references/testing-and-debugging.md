@@ -13,6 +13,8 @@ tester.get_by_text("Count: 1")?;
 assert!(tester.query_by_text("Count: 0")?.is_none());
 ```
 
+`tester.set_text_scale(2.0)` lays the screen out for someone who doubled the text size on their device; give boxes that hold text `min-h-*`, not `h-*`.
+
 Run tests with the CLI:
 
 ```bash

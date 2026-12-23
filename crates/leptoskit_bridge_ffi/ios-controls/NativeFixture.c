@@ -168,6 +168,7 @@ int32_t lk_app_enable_lifecycle(lk_app *app, int32_t state) { return 0; }
 int32_t lk_app_frame_requested(lk_app *app) { return 0; }
 int32_t lk_app_frame(lk_app *app, uint64_t timestamp_ns, uint64_t period_ns) { return 0; }
 int32_t lk_app_event(lk_app *app, size_t node, uint32_t kind, const uint8_t *text, size_t len) { return 0; }
+int32_t lk_app_key(lk_app *app, size_t node, const uint8_t *text, size_t len) { return 0; }
 int64_t lk_app_next_cancelled(lk_app *app) { return 0; }
 int32_t lk_app_next_request(lk_app *app, lk_request *request) {
     if (scenario != 3 || app->requested++) return 0;
@@ -501,7 +502,12 @@ void lk_guest_ack(const lk_guest *guest) {}
 
 int32_t lk_guest_start(const lk_guest *guest, float width, float height) { return guest_step(guest); }
 int32_t lk_guest_resize(const lk_guest *guest, float width, float height, bool dark) { return guest_step(guest); }
+int32_t lk_guest_set_text_scale(const lk_guest *guest, float factor) { return guest_step(guest); }
+int32_t lk_guest_fonts_changed(const lk_guest *guest) { return guest_step(guest); }
 int32_t lk_guest_event(const lk_guest *guest, size_t node, uint32_t kind, const uint8_t *text, size_t len) {
+    return 0;
+}
+int32_t lk_guest_key(const lk_guest *guest, size_t node, const uint8_t *text, size_t len, bool typing) {
     return 0;
 }
 int32_t lk_guest_events_settled(const lk_guest *guest) { return 1; }
