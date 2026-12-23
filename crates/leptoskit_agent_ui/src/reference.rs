@@ -65,6 +65,48 @@ fn describe_value(value: &Value) -> String {
 	}
 }
 
+/// What buttons can send: the application's own actions when it declares
+/// them.
+fn write_actions(out: &mut String, ui: &Inner) {
+	out.push_str(
+		"## Actions\n\nA `<Button action=\"…\">` sends the application an action: its name, its \
+		 `value` evaluated when pressed, its label, and every variable's value. The application \
+		 decides what happens next, such as sending you the user's choice as their next message \
+		 or asking them to confirm. Nothing happens on its own, so say what a button does in its \
+		 label.\n\n",
+	);
+
+	if ui.actions.is_empty() {
+		return;
+	}
+
+	out.push_str(
+		"These are the only actions this application takes. Write a record in double braces, \
+		 `value={{name: value}}`. A button waits, disabled, until its value fits, so it can read \
+		 inputs the user has not filled in yet.\n\n",
+	);
+
+	for action in ui.actions.values() {
+		let _ = writeln!(out, "### `{}`\n\n{}\n", action.name(), action.summary());
+
+		if let Some(value) = action.single() {
+			let _ = writeln!(out, "- Its value: {}", value.describe());
+		} else if action.fields().is_empty() {
+			out.push_str("- Takes no value.\n");
+		}
+
+		for field in action.fields() {
+			let _ = writeln!(out, "- {}", field.describe());
+		}
+
+		if let Some(example) = action.shown_example() {
+			let _ = writeln!(out, "\n```mdx\n{example}\n```");
+		}
+
+		out.push('\n');
+	}
+}
+
 /// Writes the reference for every component `ui` knows.
 pub(crate) fn write(ui: &Inner) -> String {
 	let mut out = String::new();
@@ -99,9 +141,9 @@ pub(crate) fn write(ui: &Inner) -> String {
 
 	out.push_str(
 		"## Variables\n\n- `<Var name=\"rent\" value={1800} />` declares an input: a value the \
-		 user changes with a `<Slider>`, `<Stepper>`, `<NumberField>`, `<TextField>`, `<Choice>`, \
-		 `<Toggle>`, or a `<Button set=\"…\">`. Sending the document again keeps what the user \
-		 set, unless you change the starting value.\n- `<Let name=\"left\" value={income - rent} \
+		 user changes with an input such as a `<Slider>`, `<NumberField>`, or `<Select>`, or with \
+		 a `<Button set=\"…\">`. Sending the document again keeps what the user set, unless you \
+		 change the starting value.\n- `<Let name=\"left\" value={income - rent} \
 		 />` declares a formula, recomputed whenever what it reads changes.\n- Text, figures, \
 		 charts, and `<Show>` that read a variable update as soon as it changes, without a new \
 		 message from you.\n- Variables are declared before anything shows, so declare them \
@@ -124,29 +166,27 @@ pub(crate) fn write(ui: &Inner) -> String {
 
 	out.push_str(
 		"## Formulas\n\nFormulas are small expressions, not code. They have numbers (`1800`, \
-		 `0.05`), text (`\"May\"`), `true`, `false`, `null`, lists (`[1, 2, 3]`), arithmetic (`+ \
-		 - * / %`), comparisons (`== != < <= > >=`), `&&`, `||`, `!`, and `condition ? a : b`. \
-		 Read a record's field with `budget.rent`, and a list's item with `months[0]`. Arithmetic \
+		 `0.05`), text (`\"May\"`), `true`, `false`, `null`, lists (`[1, 2, 3]`), records \
+		 (`{from: account, amount: 20}`), arithmetic (`+ - * / %`), comparisons (`== != < <= > >=`), `&&`, `||`, `!`, and `condition ? a : b`. \
+		 Read a record's field with `budget.rent`, and a list's item with `months[0]`; \
+		 either gives `null` where there is nothing. Arithmetic \
 		 on lists works item by item: `[100, 200] * 12` is `[1200, 2400]`, and \
 		 `cumsum(repeat(saving, 12)) + balance` is a year of balances. `+` joins text. Dividing \
 		 by zero gives `null`, which shows as nothing.\n\n| Function | What it does |\n| --- | \
 		 --- |\n",
 	);
 
-	for function in FUNCTIONS {
+	for function in FUNCTIONS.iter().filter(|function| {
+		ui.functions
+			.as_ref()
+			.is_none_or(|functions| functions.contains(function.name))
+	}) {
 		let _ = writeln!(out, "| `{}` | {} |", function.signature, function.summary);
 	}
 
 	out.push('\n');
 
-	out.push_str(
-		"## Actions\n\nA `<Button action=\"…\">` sends the application an action: its name, its \
-		 `value` evaluated when pressed, its label, and every variable's value. The application \
-		 decides what happens next, such as sending you the user's choice as their next message \
-		 or asking them to confirm. Nothing happens on its own, so say what a button does in its \
-		 label.\n\n",
-	);
-
+	write_actions(&mut out, ui);
 	out.push_str("## Components\n\n");
 
 	for component in ui.components.values() {
@@ -193,6 +233,12 @@ pub(crate) fn write(ui: &Inner) -> String {
 
 	out.push('\n');
 
+	let currency = ui.currency.as_ref().map_or_else(String::new, |currency| {
+		format!(
+			"; this application shows them in {}, whatever `symbol` you write",
+			currency.describe()
+		)
+	});
 	let _ = write!(
 		out,
 		"## Rules\n\n- Keep it small: one or two ideas per answer. A document is limited to {} \
@@ -200,9 +246,11 @@ pub(crate) fn write(ui: &Inner) -> String {
 		 chart's title or the sentence before it says what it shows, and every number says what \
 		 it is.\n- Choose the chart by its job: `bar` to compare categories, `line` or `area` for \
 		 change over time, `pie` or `donut` for parts of a whole with at most 8 slices.\n- Use \
-		 `format=\"money\"` or `money()` for amounts.\n- Pick inputs by their job: `<Slider>` to \
+		 `format=\"money\"` or `money()` for amounts{currency}.\n- Pick inputs by their job: `<Slider>` to \
 		 explore a range, `<Stepper>` for small counts or exact steps, `<Choice>` for one of a \
-		 few options, `<Toggle>` for on and off, and fields for typed values.\n- When something \
+		 few options, `<Toggle>` for on and off, and fields for typed values.\n- Build lists from \
+		 the data with `<Each>`, so they stay right when it changes, rather than writing each \
+		 line out.\n- When something \
 		 is wrong in a document, the application may send you the problems, each with its line \
 		 and column. Fix them and send the whole document again.\n\n",
 		limits.max_source_bytes, limits.max_nodes, limits.max_variables, limits.max_chart_points,

@@ -1,6 +1,6 @@
 # Localization
 
-An app that speaks several languages needs more than a dictionary. "1 item" and "2 items" differ in English; Polish has four forms, Arabic six, and Japanese one. A message with a name in it is a method with a parameter, not a string with a hole. And when the user switches language, every piece of text on screen has to follow.
+An app that speaks several languages needs more than a dictionary. "1 item" and "2 items" differ in English; Polish has four forms, Arabic six, and Japanese one. A price and a date are written differently in every country. A message with a name in it is a method with a parameter, not a string with a hole. And when the user switches language, every piece of text on screen has to follow.
 
 leptoskit handles this the way Flutter's `gen_l10n` does. Your messages live in one ARB file per locale, and `leptoskit l10n` writes `src/l10n.rs` from them: a `Messages` trait with one method per message, typed by the message's placeholders, implemented once per locale. A component reads its text through a reactive handle, so this is all a translated, pluralised, re-rendering label takes:
 
@@ -35,7 +35,7 @@ The generated module calls into `leptoskit_l10n`, so the app depends on it direc
 
 ```toml
 [dependencies]
-leptoskit_l10n = "0.4"
+leptoskit_l10n = "0.5"
 
 [features]
 web = ["leptoskit/web", "leptoskit_l10n/web"]
@@ -157,19 +157,29 @@ let preferred = use_context::<http::request::Parts>()
 </Tab>
 <Tab label="Native">
 
-The `localization` runtime plugin reports the device's languages in preference order on iOS, Android, and macOS. Grant it in `leptoskit.toml` as described in [runtime plugins](../platforms/plugins.md), then parse the tags it returns. The generated Linux app registers it too, and reports no time zone when the system has none configured. The generated Windows, terminal, and HarmonyOS apps don't register it yet, so there `Localization::new()` returns `Unavailable`: fall back to your default locale.
+Turn on `leptoskit_l10n`'s `native` feature, which `leptoskit`'s `guest` feature does for you, and select the `localization` plugin as described in [runtime plugins](../platforms/plugins.md). Every generated app registers it: iOS, Android, macOS, Windows, Linux, the terminal, and HarmonyOS.
+
+`native_locales` then asks the device, best first. The answer comes just after the app starts, so start on the template locale and switch when it arrives:
 
 ```rust
-use leptoskit_l10n::Locale;
-use leptoskit_plugin_localization::guest::Localization;
+use leptoskit_l10n::native_locales;
 
-let snapshot = Localization::new()?.snapshot().await?;
-let preferred: Vec<Locale> = snapshot
-	.locales
-	.iter()
-	.filter_map(|locale| Locale::new(&locale.tag).ok())
-	.collect();
+use crate::l10n::L10n;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn leptoskit_main() {
+	let l10n = L10n::new(&[]);
+	leptoskit::guest::mount(move || {
+		l10n.provide();
+		Home::builder().build()
+	});
+	leptoskit::guest::spawn(async move {
+		l10n.set_preferred_locales(&native_locales().await);
+	});
+}
 ```
+
+The list is empty in a host you wrote yourself that doesn't register the plugin, and an empty list changes nothing. For the time zone, 24-hour clock, and first day of the week, read `leptoskit_plugin_localization::guest::Localization` yourself.
 
 </Tab>
 </Tabs>
@@ -200,11 +210,11 @@ pub fn Cart(count: RwSignal<i64>) -> Element {
 
 Read every message inside a closure, even one without placeholders: `Text(l10n.app_title())` reads the title once when the view is built and keeps showing the old language after a switch.
 
-A message without placeholders returns `&'static str`; one with placeholders returns a `String`. Rust infers `3` as the `i64` that `cart_items` takes, so counts read as plainly as `l10n.cart_items(3)`.
+A message without placeholders returns `&'static str`; one with placeholders returns a `String`. `Text` takes a closure that returns either. Rust infers `3` as the `i64` that `cart_items` takes, so counts read as plainly as `l10n.cart_items(3)`.
 
 ### Let the user switch
 
-`set_locale` switches to the supported locale that best serves the one given, and `supported_locales` lists every locale with a file, the template first: everything a language menu needs.
+`set_locale` switches to the supported locale that best serves the one given, `set_preferred_locales` does the same for a whole list, and `supported_locales` lists every locale with a file, the template first: everything a language menu needs.
 
 ```rust
 use leptoskit::prelude::*;
@@ -280,17 +290,97 @@ A message is text with placeholders, plurals, and selects, in the subset of ICU 
 
 `{name}` in a message becomes a parameter. Its type comes from the template's `@key` entry, or from how the message uses it:
 
-| In `@key` → `placeholders` | Parameter | When it is the default                        |
-| -------------------------- | --------- | --------------------------------------------- |
-| `"type": "String"`         | `&str`    | a placeholder that is shown or matched        |
-| `"type": "int"`            | `i64`     | a placeholder that is counted by a plural     |
-| `"type": "num"`, `double`  | `f64`     | never; declare it for amounts with a fraction |
+| In `@key` → `placeholders` | Parameter  | When it is the default                                         |
+| -------------------------- | ---------- | -------------------------------------------------------------- |
+| `"type": "String"`         | `&str`     | a placeholder that is shown or matched                         |
+| `"type": "int"`            | `i64`      | a placeholder that is counted by a plural, or `{n, number}`    |
+| `"type": "num"`, `double`  | `f64`      | a price, a percentage, or a number with digits after the point |
+| `"type": "DateTime"`       | `DateTime` | `{when, date}` and `{when, time}`                              |
 
 The `description` of an `@key` entry becomes the method's documentation, above the message's text. Other keys there, such as `example`, are for translators and translation tools; leptoskit leaves them alone. Parameters follow the order in which the template first uses them.
 
+### Numbers, money, and dates
+
+`1,234.5` in English is `1.234,5` in German, `1 234,5` in French, and `١٬٢٣٤٫٥` in Egypt. Say what a placeholder is, and each language writes it its own way:
+
+```json
+"total": "Total: {amount, number, ::currency/EUR}",
+"renews": "Renews on {when, date, long}"
+```
+
+```rust
+l10n.total(1234.5); // "Total: €1,234.50", or "Summe: 1.234,50 €" in German
+l10n.renews(DateTime::new(2026, 12, 23).unwrap()); // "Renews on December 23, 2026"
+```
+
+These are the number formats:
+
+| In the message                                    | English        | German         |
+| ------------------------------------------------- | -------------- | -------------- |
+| `{n, number}`                                     | `1,234.5`      | `1.234,5`      |
+| `{n, number, integer}`                            | `1,235`        | `1.235`        |
+| `{n, number, ::.00}`                              | `1,234.50`     | `1.234,50`     |
+| `{n, number, percent}`, for `0.25`                | `25%`          | `25 %`         |
+| `{n, number, ::currency/USD}`                     | `$1,234.50`    | `1.234,50 $`   |
+| `{n, number, ::currency/USD unit-width-iso-code}` | `USD 1,234.50` | `1.234,50 USD` |
+| `{n, number, ::compact-short}`                    | `1.2K`         | `1235`         |
+| `{n, number, ::compact-long}`                     | `1.2 thousand` | `1,2 Tausend`  |
+
+The part after `::` is a [number skeleton](https://unicode-org.github.io/icu/userguide/format_parse/numbers/skeletons.html), and its words combine: `::currency/JPY compact-short`, or `::.0# group-off`. leptoskit reads `currency/…`, `percent`, `scale/100`, `compact-short`, `compact-long`, `group-off`, `unit-width-narrow`, `unit-width-iso-code`, and digits such as `.00` or `.0#`; anything else is an error that says so. A currency has as many digits as it is counted in, so yen have none.
+
+A plain `{n}` stays the number as Rust writes it, which is what a year, an order number, or a code needs.
+
+And these are the dates and times, for 23 December 2026 at five past three in the afternoon:
+
+| In the message                           | English                        | German                        |
+| ---------------------------------------- | ------------------------------ | ----------------------------- |
+| `{when, date, short}`                    | `12/23/26`                     | `23.12.26`                    |
+| `{when, date}` or `{when, date, medium}` | `Dec 23, 2026`                 | `23.12.2026`                  |
+| `{when, date, long}`                     | `December 23, 2026`            | `23. Dezember 2026`           |
+| `{when, date, full}`                     | `Wednesday, December 23, 2026` | `Mittwoch, 23. Dezember 2026` |
+| `{when, time, short}`                    | `3:05 PM`                      | `15:05`                       |
+| `{when, date, ::MMMMd}`                  | `December 23`                  | `23. Dezember`                |
+| `{when, date, ::yMMMMdjm}`               | `December 23, 2026 at 3:05 PM` | `23. Dezember 2026 um 15:05`  |
+
+After `::` come the fields to show: `y` year, `M` month, `E` weekday, `d` day, `j` hour, `m` minute, `s` second, and `Q` quarter. `M` and `d` are numbers, `MMM` is a short month, and `MMMM` a whole one, and `E` and `EEEE` do the same for the weekday. Their order does not matter, since each language has its own. `j` is the clock people there read; `h` and `H` ask for 12 or 24 hours.
+
+A `DateTime` is a date and a time on somebody's clock, without a time zone:
+
+```rust
+use leptoskit_l10n::DateTime;
+
+let day = DateTime::new(2026, 12, 23).unwrap();
+let meeting = day.at(15, 5, 0).unwrap();
+// From a timestamp, on a clock one hour ahead of UTC.
+let sent = DateTime::from_unix_seconds(1_798_000_000, 3_600);
+```
+
+With the crate's `chrono` feature, `NaiveDate`, `NaiveDateTime`, and `DateTime<Tz>` convert with `.into()`. Dates use the common (Gregorian) calendar in every language.
+
+Files written for Flutter work as they are. Flutter puts the format beside the type, and leptoskit reads that too: every one of its number formats, and its date skeletons, joined with `+` when there are two.
+
+```json
+"total": "Total: {amount}",
+"@total": {
+	"placeholders": {
+		"amount": {
+			"type": "double",
+			"format": "currency",
+			"optionalParameters": { "name": "EUR", "decimalDigits": 2 }
+		}
+	}
+},
+"renews": "Renews on {when}",
+"@renews": {
+	"placeholders": { "when": { "type": "DateTime", "format": "yMMMMd" } }
+}
+```
+
+A translation can choose a format of its own by writing one in its message, such as `{when, date, short}`. The names and patterns are Unicode's, for more than 600 locales, and only the ones your messages use are written into the module.
+
 ### Plurals
 
-`{count, plural, ...}` picks a form by the number's CLDR plural category in the message's language. Name the forms the language has, `zero`, `one`, `two`, `few`, `many`, and always `other`; a number whose category has no form takes `other`. `=0`, `=1`, and so on match an exact number first, and `#` is the number itself. An exact number must fit the placeholder's type: up to 9223372036854775807 for an `int`, and up to 9007199254740992 (2^53) for a `num`, past which a float can no longer tell neighbouring whole numbers apart.
+`{count, plural, ...}` picks a form by the number's CLDR plural category in the message's language. Name the forms the language has, `zero`, `one`, `two`, `few`, `many`, and always `other`; a number whose category has no form takes `other`. `=0`, `=1`, and so on match an exact number first, and `#` is the number, grouped the way the language groups it: `1,500 items`. An exact number must fit the placeholder's type: up to 9223372036854775807 for an `int`, and up to 9007199254740992 (2^53) for a `num`, past which a float can no longer tell neighbouring whole numbers apart.
 
 ```json
 "cartItems": "{count, plural, =0 {Your cart is empty} one {# item in your cart} other {# items in your cart}}"
@@ -302,7 +392,19 @@ The template's `one` and `other` are English's two forms. A Polish translation w
 "cartItems": "{count, plural, =0 {Koszyk jest pusty} one {# przedmiot w koszyku} few {# przedmioty w koszyku} many {# przedmiotów w koszyku} other {# przedmiotu w koszyku}}"
 ```
 
-The rules are CLDR's, for every language it covers; `pt-BR` uses the `pt` rules while `pt-PT` has its own. Floats count by their shortest decimal form, so `1.0` is `one` in English and `1.5` is `other`.
+The rules are CLDR's, for every language it covers; `pt-BR` uses the `pt` rules while `pt-PT` has its own. Floats count by their shortest decimal form, so `1.0` is `one` in English and `1.5` is `other`. French, Italian, Spanish, Catalan, and Portuguese also have `many`, for whole millions: `1 000 000 de messages`.
+
+`{place, selectordinal, ...}` is for places in an order, which languages form differently from counts:
+
+```json
+"place": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} place"
+```
+
+`offset:` takes a number away before `#` and the categories look at it, for people the message already names. `=N` forms still see the whole number:
+
+```json
+"guests": "{count, plural, offset:1 =0 {Nobody is coming} =1 {{host} is coming} one {{host} and # other are coming} other {{host} and # others are coming}}"
+```
 
 ### Selects
 
@@ -328,7 +430,7 @@ A key is an error, reported with its file and line, when its method would be:
 
 - a Rust keyword, such as `type` or `gen`, or not a Rust name at all, such as `x²`;
 - the same method as another key's, such as `helloWorld` and `hello_world`;
-- a method the handle has itself: `locale`, `set_locale`, `supported_locales`, `messages`, and `provide`, and the `clone`, `clone_from`, `clone_into`, `to_owned`, `into`, and `try_into` every type has. `l10n.locale()` calls the handle's method, so a message named `locale` could never be read.
+- a method the handle has itself: `locale`, `set_locale`, `set_preferred_locales`, `supported_locales`, `messages`, and `provide`, and the `clone`, `clone_from`, `clone_into`, `to_owned`, `into`, and `try_into` every type has. `l10n.locale()` calls the handle's method, so a message named `locale` could never be read.
 
 ## Adding a language
 
@@ -372,9 +474,17 @@ pub trait Messages: Send + Sync {
 /// fall back to `En`: `pronoun`.
 pub struct PtBr;
 
-/// The plural rules of `pt-BR`.
-static PT_BR_PLURALS: LazyLock<PluralRules> =
-	LazyLock::new(|| PluralRules::for_locale(&Locale::new("pt-BR").unwrap()));
+/// How this locale writes `{…, number}`.
+static PT_BR_NUMBER: NumberPattern = NumberPattern {
+	zero: '0',
+	decimal: ",",
+	group: ".",
+	grouping: [3, 3, 1],
+	fraction: [0, 3],
+	scale: 0,
+	positive: ["", ""],
+	negative: ["-", ""],
+};
 
 impl Messages for PtBr {
 	fn app_title(&self) -> &'static str {
@@ -384,10 +494,12 @@ impl Messages for PtBr {
 	fn cart_items(&self, count: i64) -> String {
 		if count == 0 {
 			"Seu carrinho está vazio".to_owned()
-		} else if PT_BR_PLURALS.category(count) == PluralCategory::One {
-			format!("{count} item no carrinho")
+		} else if count.unsigned_abs() <= 1 {
+			let count_text = PT_BR_NUMBER.format(count);
+			format!("{count_text} item no carrinho")
 		} else {
-			format!("{count} itens no carrinho")
+			let count_text = PT_BR_NUMBER.format(count);
+			format!("{count_text} itens no carrinho")
 		}
 	}
 
@@ -401,7 +513,7 @@ impl Messages for PtBr {
 }
 ```
 
-Alongside these, the module declares `L10n`, the handle for this app's messages; `use_l10n`, which returns the one an ancestor provided; and `AppTranslations`, which tells the runtime which locale has which messages. Every locale has its own struct and messages, so `ca-ES-valencia.arb` and `ca-ES.arb` can sit side by side. leptoskit never overwrites an `l10n.rs` it did not write.
+A language with simple rules, such as Portuguese, has them written into the message. One such as Polish asks `PluralRules`, which know every language. Alongside these, the module declares `L10n`, the handle for this app's messages; `use_l10n`, which returns the one an ancestor provided; and `AppTranslations`, which tells the runtime which locale has which messages. Every locale has its own struct and messages, so `ca-ES-valencia.arb` and `ca-ES.arb` can sit side by side. leptoskit never overwrites an `l10n.rs` it did not write.
 
 ## ARB format notes
 
@@ -409,10 +521,10 @@ Standard ICU `.arb` files work directly. Keep three details in mind when authori
 
 - **Apostrophes.** leptoskit follows ICU quoting rules: a lone apostrophe (`don't`) stays literal, while a quote before `{` starts an escaped literal. To show curly-brace placeholders inside apostrophes, double the apostrophes (`"Delete ''{name}''?"`).
 - **Choosing a locale.** Resolution follows the matching rules [above](#how-a-locale-is-chosen).
-- **Placeholder types.** Dates, times, and custom number formats are formatted in Rust and passed as string placeholders (see below).
+- **Formats.** Both ICU's formats in the message and Flutter's in the `@key` entry work, as [above](#numbers-money-and-dates). ICU's `spellout`, `ordinal`, and `duration`, and its older number patterns such as `{n, number, #,##0}`, do not.
 
 ## What is not here yet
 
-- Placeholders are strings and numbers. Dates, times, currencies, and formatted numbers are not typed or formatted; format them in Rust and pass the text as a `String` placeholder. `#` writes the number plainly, without grouping separators.
-- Plurals are cardinal. Ordinal forms (`1st`, `2nd`) and `offset:` are rejected with an error that says so.
+- Times have no time zone names, and relative times ("3 minutes ago"), lists ("a, b, and c"), and units ("5 km") have no format. Write them as messages with plurals.
+- Dates use the Gregorian calendar, also where another one is common.
 - The locale is not saved or carried from server to client for you. Pass the same preferences on both sides, as the server and browser tabs above do, and store a user's own choice with the storage of your choice.

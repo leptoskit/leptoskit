@@ -7,10 +7,12 @@
 //! write `leptoskit-fonts.css`, which declares each face with `@font-face`
 //! and names each family as the custom property `font-[var(--name)]` reads.
 //!
-//! A page must not jump when a font file arrives, so the stylesheet also
-//! declares a fallback for each face: a font the device already has, scaled
-//! to the size of the app's (see [`metrics`]). The page preloads the face its
-//! body text uses, so the fallback shows as briefly as it can.
+//! A page must look finished in its first frame, before any font file can
+//! arrive, so the stylesheet carries the Latin letters of the faces most text
+//! is drawn in (see [`letters`]). For the rest, and for text in another
+//! script, it declares a fallback for each face: a font the device already
+//! has, scaled to the size of the app's (see [`metrics`]), so the page doesn't
+//! jump when the file does arrive.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -18,6 +20,8 @@ use std::path::PathBuf;
 
 use anyhow::Context;
 use anyhow::Result;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use leptoskit_config::FontConfig;
 use leptoskit_config::FontFaceConfig;
 use leptoskit_config::FontStyleConfig;
@@ -25,6 +29,7 @@ use leptoskit_config::LeptoskitConfig;
 use leptoskit_config::ThemeConfig;
 use serde::Serialize;
 
+mod letters;
 mod metrics;
 
 /// The manifest native hosts read, beside the app bundle.
@@ -35,6 +40,14 @@ pub(crate) const STYLESHEET: &str = "leptoskit-fonts.css";
 
 /// The weight plain text is drawn at.
 const REGULAR: u16 = 400;
+
+/// The weight bold text is drawn at.
+const BOLD: u16 = 700;
+
+/// The most letters a page carries, in bytes of WOFF2: about four faces of one
+/// weight, or two variable fonts. They are part of the page, so more of them
+/// would hold up its first frame on a slow connection.
+const LETTERS_LIMIT: usize = 96 * 1024;
 
 /// What a family falls back to when neither its file nor its sized fallback
 /// can draw the text.
@@ -155,27 +168,38 @@ pub(crate) fn write_manifest(
 	Ok(path)
 }
 
-/// Loads the sized fallbacks in Firefox, before it draws any text.
+/// Loads the fonts a page has in it before the browser draws any text.
 ///
-/// While the first family in a `font-family` list is on its way, Firefox
-/// doesn't start loading the next one, even one that is already on the
-/// device: it skips to the system font, at the wrong size. A fallback that
-/// has loaded by then is used. Other browsers load it by themselves.
-const LOAD_FALLBACKS: &str = "<script>if(CSS.supports(\"-moz-appearance\",\"none\"))\
-                              document.fonts.forEach(f=>/ Fallback\"?$/.test(f.family)&&f.\
-                              load())</script>";
+/// A browser starts reading a font when it first lays out text in it, and
+/// Chromium does so on another thread, so it can draw a frame before letters
+/// that came with the page are ready. Reading them as the `<head>` is parsed
+/// has them ready by then. They are the faces whose characters start with
+/// ASCII's (see [`letters::unicode_range`]).
+///
+/// Firefox needs its sized fallbacks early too. While the first family in a
+/// `font-family` list is on its way, it doesn't start loading the next one,
+/// even one that is already on the device: it skips to the system font, at
+/// the wrong size. Other browsers load a fallback by themselves.
+///
+/// A font the device lacks, or that a content policy forbids, is skipped as
+/// the stylesheet would skip it.
+const LOAD_FONTS: &str = "<script>document.fonts.forEach(f=>{if(/^U\\+20-7E,/i.test(f.unicodeRange)\
+                          ||CSS.supports(\"-moz-appearance\",\"none\")&&/ Fallback\"?$/.test(f.\
+                          family))f.load().catch(()=>{})})</script>";
 
 /// What web pages need to draw the declared fonts.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct WebFonts {
-	/// An `@font-face` rule per declared face and per fallback face, and a
-	/// `:root` rule naming each family as its custom property. Files are
-	/// under `assets/`, relative to the stylesheet.
+	/// An `@font-face` rule per declared face, per fallback face, and per face
+	/// whose letters the page carries, and a `:root` rule naming each family
+	/// as its custom property. Files are under `assets/`, relative to the
+	/// stylesheet.
 	pub(crate) css: String,
 	/// The files to preload, relative to the stylesheet as above.
 	pub(crate) preload: Vec<String>,
-	/// Whether any face has a fallback of its own size.
-	fallbacks: bool,
+	/// Whether any face has a fallback of its own size, or its letters in the
+	/// stylesheet, for [`LOAD_FONTS`] to load.
+	ready: bool,
 }
 
 impl WebFonts {
@@ -199,10 +223,10 @@ impl WebFonts {
 		})
 	}
 
-	/// The script that goes after the stylesheet, or nothing when there are
-	/// no fallbacks to load.
+	/// The script that goes after the stylesheet, or nothing when it has
+	/// nothing to load.
 	pub(crate) const fn script(&self) -> &'static str {
-		if self.fallbacks { LOAD_FALLBACKS } else { "" }
+		if self.ready { LOAD_FONTS } else { "" }
 	}
 }
 
@@ -212,11 +236,14 @@ impl WebFonts {
 /// Each family is named with its fallback after it, so text keeps its place
 /// when the family's file arrives. A file whose size can't be read gets no
 /// fallback of its own and falls back to the system font.
+///
+/// The letters of each family's body and bold faces follow, as far as
+/// [`LETTERS_LIMIT`] allows. A body face whose letters the page can't carry
+/// is preloaded instead.
 pub(crate) fn web(assets: &Path, config: &LeptoskitConfig) -> Result<Option<WebFonts>> {
 	let mut css = String::new();
 	let mut variables = String::new();
-	let mut preload = Vec::new();
-	let mut fallbacks = false;
+	let mut ready = false;
 
 	for (name, family, font) in families(config) {
 		let mut fallback_rules = String::new();
@@ -250,7 +277,7 @@ pub(crate) fn web(assets: &Path, config: &LeptoskitConfig) -> Result<Option<WebF
 		let _ = write!(variables, "--{name}:\"{family}\",");
 
 		if !fallback_rules.is_empty() {
-			fallbacks = true;
+			ready = true;
 			let _ = write!(variables, "\"{family} Fallback\",");
 		}
 
@@ -261,40 +288,95 @@ pub(crate) fn web(assets: &Path, config: &LeptoskitConfig) -> Result<Option<WebF
 		});
 		variables.push(';');
 		css.push_str(&fallback_rules);
-
-		if font.preload
-			&& let Some(face) = body_face(font)
-		{
-			let file = format!("assets/{}", url_path(&face.file));
-
-			if !preload.contains(&file) {
-				preload.push(file);
-			}
-		}
 	}
 
 	if variables.is_empty() {
 		return Ok(None);
 	}
 
+	let (letters, preload) = first_paint(assets, config)?;
+	ready |= !letters.is_empty();
+	css.push_str(&letters);
 	let _ = write!(css, ":root{{{variables}}}");
 
 	Ok(Some(WebFonts {
 		css,
 		preload,
-		fallbacks,
+		ready,
 	}))
 }
 
-/// The face plain body text is drawn in: the upright one that draws weight
-/// 400, or the nearest thing the family has.
-fn body_face(font: &FontConfig) -> Option<&FontFaceConfig> {
+/// The rules with the letters pages carry, and the files they preload.
+///
+/// Every family's body face comes before any bold face, so a second typeface
+/// has its letters before the first one has two weights.
+fn first_paint(assets: &Path, config: &LeptoskitConfig) -> Result<(String, Vec<String>)> {
+	let mut rules = String::new();
+	let mut preload = Vec::new();
+	let mut room = LETTERS_LIMIT;
+
+	for weight in [REGULAR, BOLD] {
+		for (_, family, font) in families(config).filter(|(.., font)| font.preload != Some(false)) {
+			let Some(face) = face_nearest(font, weight) else {
+				continue;
+			};
+			let body = weight == REGULAR;
+
+			// One face draws both, unless the family has a bold one.
+			if !body && face_nearest(font, REGULAR) == Some(face) {
+				continue;
+			}
+
+			let path = face_path(assets, &face.file);
+			let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+			let letters = letters::latin(&bytes).filter(|letters| letters.len() <= room);
+
+			if body && (letters.is_none() || font.preload == Some(true)) {
+				let file = format!("assets/{}", url_path(&face.file));
+
+				if !preload.contains(&file) {
+					preload.push(file);
+				}
+			}
+
+			if let Some(letters) = letters {
+				room -= letters.len();
+				rules.push_str(&letters_rule(family, face, &letters));
+			}
+		}
+	}
+
+	Ok((rules, preload))
+}
+
+/// An `@font-face` rule that draws `face`'s Latin letters from the `letters`
+/// in it.
+///
+/// The rule has the weight and style of the face's own rule and comes after
+/// it, which makes the two one face: these letters first, and the file for
+/// any other character, or when a content policy forbids `data:` fonts. The
+/// letters have nothing to wait for on the network, so `font-display` holds
+/// text back until they are read, rather than draw it in the fallback.
+fn letters_rule(family: &str, face: &FontFaceConfig, letters: &[u8]) -> String {
+	format!(
+		"@font-face{{font-family:\"{family}\";src:url(data:font/woff2;base64,{}) \
+		 format(\"woff2\");font-weight:{};font-style:{};font-display:block;unicode-range:{};}}",
+		STANDARD.encode(letters),
+		css_weight(face.weight.range()),
+		css_style(face.style),
+		letters::unicode_range(),
+	)
+}
+
+/// The face text of `weight` is drawn in: the upright one that has that
+/// weight, or the nearest thing the family has.
+fn face_nearest(font: &FontConfig, weight: u16) -> Option<&FontFaceConfig> {
 	font.faces.iter().min_by_key(|face| {
 		let [min, max] = face.weight.range();
 
 		(
 			face.style == FontStyleConfig::Italic,
-			REGULAR.clamp(min, max).abs_diff(REGULAR),
+			weight.clamp(min, max).abs_diff(weight),
 		)
 	})
 }
@@ -412,7 +494,7 @@ fn link_stylesheet(html: &str, fonts: &WebFonts) -> String {
 		return format!("{}{links}{}", &html[..head_end], &html[head_end..]);
 	};
 
-	let after = after.strip_prefix(LOAD_FALLBACKS).unwrap_or(after);
+	let after = after.strip_prefix(LOAD_FONTS).unwrap_or(after);
 
 	format!("{}{links}{after}", without_preloads(before))
 }

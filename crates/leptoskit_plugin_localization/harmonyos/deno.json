@@ -1,0 +1,6 @@
+{
+	"imports": {
+		"../plugins": "../../leptoskit_platform_harmonyos/templates/plugins.ts",
+		"@kit.LocalizationKit": "./testing/localizationkit.ts"
+	}
+}

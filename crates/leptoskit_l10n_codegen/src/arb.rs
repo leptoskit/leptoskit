@@ -11,6 +11,7 @@ use unic_langid::LanguageIdentifier;
 
 use crate::Diagnostic;
 use crate::catalog::PlaceholderType;
+use crate::format::Format;
 
 /// One locale's file, read and checked on its own.
 #[derive(Debug)]
@@ -30,8 +31,16 @@ pub(crate) struct Message {
 	pub text: String,
 	pub line: usize,
 	pub description: Option<String>,
-	/// The placeholders `@key` declares, with their types where given.
-	pub declared: BTreeMap<String, Option<PlaceholderType>>,
+	/// The placeholders `@key` declares.
+	pub declared: BTreeMap<String, Declared>,
+}
+
+/// What `@key` says about one placeholder.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Declared {
+	pub ty: Option<PlaceholderType>,
+	/// How it is written wherever a message names it without a format.
+	pub format: Option<Format>,
 }
 
 /// Reads every `.arb` file in `dir`, sorted by name. Files that cannot be
@@ -353,7 +362,7 @@ fn read_metadata(
 						line,
 						format!(
 							"the placeholder `{name}` of `{key}` has type `{kind}`, which is not \
-							 supported: use String, int, num, or double"
+							 supported: use String, int, num, double, or DateTime"
 						),
 					));
 					continue;
@@ -370,7 +379,26 @@ fn read_metadata(
 			}
 		};
 
-		message.declared.insert(name.clone(), kind);
+		let format = match kind {
+			// Text has no format, and an unknown type is a number only if it
+			// has one.
+			Some(PlaceholderType::Str) if spec.contains_key("format") => {
+				Err("only a number or a DateTime can have a `format`".to_owned())
+			}
+			_ => Format::from_arb(spec, kind == Some(PlaceholderType::Date)),
+		};
+		match format {
+			Ok(format) => {
+				message
+					.declared
+					.insert(name.clone(), Declared { ty: kind, format });
+			}
+			Err(problem) => diagnostics.push(Diagnostic::new(
+				path,
+				line,
+				format!("the placeholder `{name}` of `{key}`: {problem}"),
+			)),
+		}
 	}
 }
 

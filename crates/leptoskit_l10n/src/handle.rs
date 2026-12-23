@@ -74,7 +74,19 @@ impl<T: Translations> L10n<T> {
 	/// template locale when none does. Nothing happens when that is the
 	/// locale already in use.
 	pub fn set_locale(&self, locale: &Locale) {
-		let next = Self::resolve(std::slice::from_ref(locale));
+		self.set_preferred_locales(std::slice::from_ref(locale));
+	}
+
+	/// Switches to the supported locale that best serves `preferred`, as
+	/// [`new`](Self::new) picks one, for an app that learns the user's
+	/// languages after it starts. Nothing happens when that is the locale
+	/// already in use, or when the list is empty.
+	pub fn set_preferred_locales(&self, preferred: &[Locale]) {
+		if preferred.is_empty() {
+			return;
+		}
+
+		let next = Self::resolve(preferred);
 
 		if self.locale.with_untracked(|current| *current != next) {
 			self.locale.set(next);
@@ -225,6 +237,21 @@ mod tests {
 			assert_eq!(tag.get(), "en");
 			l10n.set_locale(&locale("en-GB"));
 			assert_eq!(tag.get(), "en");
+		});
+	}
+
+	#[test]
+	fn languages_learned_later_are_negotiated_together() {
+		Owner::new().with(|| {
+			let l10n = L10n::<App>::new(&[]);
+			l10n.set_preferred_locales(&[locale("de"), locale("pt-PT"), locale("en")]);
+			assert_eq!(l10n.locale(), "pt-BR");
+
+			// Nobody answered, so there is nothing to change.
+			l10n.set_preferred_locales(&[]);
+			assert_eq!(l10n.locale(), "pt-BR");
+			l10n.set_preferred_locales(&[locale("de")]);
+			assert_eq!(l10n.locale(), "en");
 		});
 	}
 
