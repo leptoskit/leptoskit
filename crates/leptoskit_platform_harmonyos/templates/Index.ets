@@ -75,6 +75,11 @@ struct NativeWidget {
     return this.node.props.text_align === 'end' ? TextAlign.End : TextAlign.Start;
   }
 
+  /** The text's direction. Frames arrive mirrored already, so the boxes that hold them never mirror. */
+  writing(): Direction {
+    return this.node.props.direction === 'Rtl' ? Direction.Rtl : Direction.Ltr;
+  }
+
   // The password vault fills and saves fields by these types.
   inputType(): InputType {
     const content = textContent(this.node.props.autocomplete);
@@ -123,7 +128,7 @@ struct NativeWidget {
           .width('100%').height('100%')
           .fontSize(this.node.props.font_size ?? 14)
           .fontWeight(this.fontWeight()).fontStyle(this.fontStyle()).textAlign(this.textAlign())
-          .lineHeight(this.lineHeight())
+          .lineHeight(this.lineHeight()).direction(this.writing())
           .fontColor(color(this.node.props.color, 0xff111827))
       } else if (this.node.kind === 'button') {
         Button(this.node.props.text ?? '', { type: ButtonType.Normal })
@@ -131,6 +136,7 @@ struct NativeWidget {
           .backgroundColor(color(this.node.props.background, 0x00000000))
           .fontColor(color(this.node.props.color, 0xff007dff))
           .fontSize(this.node.props.font_size ?? 14).fontWeight(this.fontWeight()).fontStyle(this.fontStyle())
+          .direction(this.writing())
           .onClick(() => this.onEvent(this.node.id, 0, ''))
       } else if (this.node.kind === 'text_input' || this.node.kind === 'password_input') {
         TextInput({ text: this.node.props.value ?? this.node.props.text ?? '', placeholder: this.node.props.placeholder ?? '' })
@@ -139,6 +145,7 @@ struct NativeWidget {
           .backgroundColor(Color.Transparent)
           .fontSize(this.node.props.font_size ?? 14).fontWeight(this.fontWeight()).fontStyle(this.fontStyle())
           .fontColor(color(this.node.props.color, 0xff111827)).textAlign(this.textAlign())
+          .direction(this.writing())
           .onChange((text: string) => this.onEvent(this.node.id, 1, text))
           .onSubmit(() => this.onEvent(this.node.id, 2, this.node.props.value ?? this.node.props.text ?? ''))
           .onFocus(() => this.onEvent(this.node.id, 3, ''))
@@ -157,6 +164,7 @@ struct NativeWidget {
         this.children()
       }
     }
+    .direction(Direction.Ltr)
     .width(this.node.frame.width).height(this.node.frame.height)
     .position({ x: this.node.frame.x, y: this.node.frame.y })
     .backgroundColor(color(this.node.props.background, 0x00000000))

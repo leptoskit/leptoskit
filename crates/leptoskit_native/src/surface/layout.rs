@@ -9,6 +9,7 @@ use super::Frame;
 use super::HitArea;
 use super::HitBounds;
 use super::NativeSurface;
+use super::SidewaysScroll;
 use super::TEXT_FIELD_CHROME_HEIGHT;
 use super::measured_content;
 use super::text_sizes::Request;
@@ -103,9 +104,10 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 		self.overlays.clear();
 		self.layout_changes.clear();
-		self.collect_frames(root, 0.0, 0.0, pass, &mut frames);
+		self.collect_frames(root, 0.0, 0.0, 0.0, pass, &mut frames);
 
 		self.place_popovers(pass, &mut frames);
+		self.keep_rtl_scrolls(&mut frames);
 		self.scroll_to_reveals(&mut frames);
 		#[cfg(feature = "devtools")]
 		let frames_len = frames.len();
@@ -168,8 +170,12 @@ impl<B: NativeBackend> NativeSurface<B> {
 			});
 			// Across the way the view scrolls, the least movement is right
 			// whatever was asked for along it.
+			let rtl_start = self
+				.rtl_scrolls
+				.get(&view)
+				.map_or(0.0, |scroll| scroll.most());
 			let x = crate::ScrollAlign::Nearest.offset(
-				target.left - frame.left,
+				target.left - frame.left + rtl_start,
 				target.width,
 				frame.width,
 				current_x,
@@ -185,31 +191,94 @@ impl<B: NativeBackend> NativeSurface<B> {
 				continue;
 			}
 
-			let mut props = self.shadows[view.index()].props.clone();
-
-			if let Some(rare) = props.rare.get_mut_if_set() {
-				rare.focus_request = None;
-				rare.reveal = None;
-				rare.scroll_offset = None;
-			}
-
-			out.push(Mutation::UpdateProps {
-				id: view,
-				props: Box::new(props.clone()),
-			});
-			props.scroll_offset = Some(crate::ScrollOffset::new(x, y).animated());
-			out.push(Mutation::UpdateProps {
-				id: view,
-				props: Box::new(props),
-			});
-
+			self.scroll_view_to(view, crate::ScrollOffset::new(x, y).animated(), out);
 			self.scrolled.borrow_mut().insert(view, (x, y));
 		}
 	}
 
+	/// Tells the backend to scroll a view, also when it was given the same
+	/// offset before: it forgets that one first.
+	fn scroll_view_to(&self, view: NodeId, offset: crate::ScrollOffset, out: &mut MutationList) {
+		let mut props = self.shadows[view.index()].props.clone();
+
+		if let Some(rare) = props.rare.get_mut_if_set() {
+			rare.focus_request = None;
+			rare.reveal = None;
+			rare.scroll_offset = None;
+		}
+
+		out.push(Mutation::UpdateProps {
+			id: view,
+			props: Box::new(props.clone()),
+		});
+		props.scroll_offset = Some(offset);
+		out.push(Mutation::UpdateProps {
+			id: view,
+			props: Box::new(props),
+		});
+	}
+
+	/// Keeps each right-to-left scroll view as far from its right end as it
+	/// was, now that its content or the view has another width. A new one
+	/// starts at that end.
+	fn keep_rtl_scrolls(&mut self, out: &mut MutationList) {
+		for (id, scroll) in std::mem::take(&mut self.rtl_scroll_changes) {
+			let before = self.rtl_scrolls.insert(id, scroll);
+
+			if before.map_or(0.0_f32, SidewaysScroll::most).to_bits() == scroll.most().to_bits() {
+				continue;
+			}
+
+			let known = self.scrolled.borrow().get(&id).copied();
+			let mut offset = match (before, known) {
+				(Some(before), Some((x, y))) => crate::ScrollOffset::new(before.most() - x, y),
+				_ => self.shadows[id.index()]
+					.props
+					.scroll_offset
+					.unwrap_or_default(),
+			};
+			let left = (scroll.most() - offset.x).max(0.0);
+			offset.x = scroll.left_offset(offset.x);
+			offset.animated = false;
+
+			self.scroll_view_to(id, offset, out);
+			self.scrolled.borrow_mut().insert(id, (left, offset.y));
+		}
+	}
+
+	/// How far a right-to-left scroll view's children move to the right, so
+	/// that all of them have a place to scroll to: what overflows the view
+	/// overflows to its left, and backends scroll from zero up.
+	fn rtl_scroll_shift(&mut self, id: NodeId) -> f32 {
+		let view = self.yoga.layout(id).width;
+		let (mut least, mut most) = (0.0_f32, 0.0_f32);
+
+		for &child in &self.shadows[id.index()].children {
+			if !self.shadows[child.index()].is_open_overlay() {
+				let child = self.yoga.layout(child);
+				least = least.min(child.x);
+				most = most.max(child.x + child.width);
+			}
+		}
+
+		let scroll = SidewaysScroll {
+			content: (most - least).max(view),
+			view,
+		};
+
+		if self.rtl_scrolls.get(&id) != Some(&scroll) {
+			self.rtl_scroll_changes.push((id, scroll));
+		}
+
+		-least
+	}
+
 	/// Pushes changed frames for a subtree and rebuilds its hit areas.
-	/// `origin_x` and `origin_y` are the parent's viewport position, and the
-	/// returned tuple is `(subtree_bounds, subtree_has_open_overlay)`.
+	/// `origin_x` and `origin_y` are the parent's viewport position, `shift`
+	/// is how far to the right the backend is told its children are (see
+	/// [`Self::rtl_scroll_shift`]), and the returned tuple is
+	/// `(subtree_bounds, subtree_has_open_overlay)`. Bounds are those of a
+	/// screen nobody has scrolled yet, so the shift is not in them.
 	///
 	/// An open overlay is not part of its parent's subtree here: it is
 	/// placed in the viewport (see [`Self::overlay_frame`] for the frame
@@ -222,6 +291,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		id: NodeId,
 		origin_x: f32,
 		origin_y: f32,
+		shift: f32,
 		pass: u64,
 		out: &mut MutationList,
 	) -> (HitBounds, bool) {
@@ -240,7 +310,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 		self.place(
 			id,
-			(layout.x, layout.y),
+			(layout.x + shift, layout.y),
 			(origin_x + layout.x, origin_y + layout.y),
 			pass,
 			out,
@@ -305,12 +375,22 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let mut mono_y = child_count >= 8;
 		let mut mono_x = child_count >= 8;
 
+		let shift = if shadow.kind != NativeKind::ScrollView {
+			0.0
+		} else if shadow.props.is_rtl() {
+			self.rtl_scroll_shift(id)
+		} else {
+			self.rtl_scrolls.remove(&id);
+			0.0
+		};
+
 		let mut prev_bottom = f32::NEG_INFINITY;
 		let mut prev_right = f32::NEG_INFINITY;
 
 		for index in 0..child_count {
 			let child = self.shadows[idx].children[index];
-			let (child_bounds, child_overlay) = self.collect_frames(child, left, top, pass, out);
+			let (child_bounds, child_overlay) =
+				self.collect_frames(child, left, top, shift, pass, out);
 			has_overlay |= child_overlay;
 
 			if overflows {

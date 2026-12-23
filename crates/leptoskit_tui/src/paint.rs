@@ -5,6 +5,7 @@ use std::ops::Range;
 use leptoskit_native::BorderWidths;
 use leptoskit_native::FontWeight;
 use leptoskit_native::NativeKind;
+use leptoskit_native::NativeProps;
 use leptoskit_native::Progress;
 use leptoskit_native::TextAlign;
 use leptoskit_native::TextSpan;
@@ -480,7 +481,7 @@ impl Painter<'_> {
 		let content = node.props.text.as_deref().unwrap_or_default();
 		let max_cols = usize::from(rect.width);
 		let lines = wrap_ranges(content, max_cols);
-		let rtl = node.props.direction == Some(leptoskit_yoga::Direction::Rtl);
+		let rtl = node.props.is_rtl();
 		// Runs paint only while they still spell the text that was measured.
 		let spans = node.props.spans.as_deref().filter(|spans| {
 			spans
@@ -898,7 +899,12 @@ impl Painter<'_> {
 			0.5
 		};
 
-		let knob = ((f64::from(rect.width) - 1.0) * ratio).round() as i16;
+		let from_start = ((f64::from(rect.width) - 1.0) * ratio).round() as i16;
+		let knob = if self.is_rtl(id) {
+			rect.width as i16 - 1 - from_start
+		} else {
+			from_start
+		};
 		let attrs = if focused {
 			attrs.union(Attributes::REVERSE)
 		} else {
@@ -926,15 +932,17 @@ impl Painter<'_> {
 			.props(id)
 			.map(|props| props.progress.unwrap_or_default());
 
+		let rtl = self.is_rtl(id);
+
 		let Some(Progress::Determinate(value)) = value else {
-			self.sweeping(rect, fg, bg, attrs);
+			self.sweeping(rect, fg, bg, attrs, rtl);
 
 			return;
 		};
 		let filled = (value.get() * f64::from(rect.width)).round() as i16;
 
 		for col in rect.left..rect.right() {
-			let symbol = if col - rect.left < filled {
+			let symbol = if from_start(rect, col, rtl) < filled {
 				'█'
 			} else {
 				'░'
@@ -945,18 +953,23 @@ impl Painter<'_> {
 	}
 
 	/// A bar with no value: a head sweeping across the track.
-	fn sweeping(&mut self, rect: Rect, fg: TuiColor, bg: TuiColor, attrs: Attributes) {
+	fn sweeping(&mut self, rect: Rect, fg: TuiColor, bg: TuiColor, attrs: Attributes, rtl: bool) {
 		let width = rect.width as i16;
 		let span = width + SWEEP as i16;
 		let head = (self.backend.tick() as i16) % span;
 
 		for col in rect.left..rect.right() {
-			let offset = col - rect.left;
+			let offset = from_start(rect, col, rtl);
 			let in_sweep = (head - offset).rem_euclid(span) < SWEEP as i16;
 			let symbol = if in_sweep { '█' } else { '░' };
 
 			self.progress_cell(col, rect.top, symbol, fg, bg, attrs);
 		}
+	}
+
+	/// Whether a node lays out from right to left.
+	fn is_rtl(&self, id: NodeId) -> bool {
+		self.backend.props(id).is_some_and(NativeProps::is_rtl)
 	}
 
 	/// Draws one progress cell, when the clip keeps it.
@@ -1027,6 +1040,15 @@ pub(crate) fn cell_rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
 		(right - left).max(0) as u16,
 		(bottom - top).max(0) as u16,
 	)
+}
+
+/// How many cells `col` is from where a bar in `rect` starts to fill.
+const fn from_start(rect: Rect, col: i16, rtl: bool) -> i16 {
+	if rtl {
+		rect.left + rect.width as i16 - 1 - col
+	} else {
+		col - rect.left
+	}
 }
 
 /// The cells one glyph advances.
