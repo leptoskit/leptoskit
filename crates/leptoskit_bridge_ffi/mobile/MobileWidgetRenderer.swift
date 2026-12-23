@@ -302,7 +302,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         switch item.kind {
         case "view", "View", "form", "Form", "hidden_input", "HiddenInput",
             "file_input", "FileInput":
-            widget = recycled.views.popLast() ?? UIView()
+            widget = recycled.views.popLast() ?? ContainerView()
         case "text", "text_run", "Text", "TextRun", "rich_text", "RichText": widget = makeLabel()
         case "button", "Button": widget = makeButton(item.id)
         case "pressable", "Pressable": widget = makePressable(item.id)

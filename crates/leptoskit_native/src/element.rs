@@ -1924,12 +1924,15 @@ impl Element {
 			aria.set_size = aria.set_size.or(set_size);
 		}
 
-		if self.props.aria().effective_live(self.kind) != Live::Off
-			&& !self.props.aria().is_hidden()
-			&& self.props.hidden != Some(true)
-		{
+		let live = self.props.aria().effective_live(self.kind);
+
+		if live != Live::Off && !self.props.aria().is_hidden() && self.props.hidden != Some(true) {
 			let content = self.text_content();
-			self.props.aria_mut().live_text = Some(content);
+			let aria = self.props.aria_mut();
+			aria.live_text = Some(content);
+			// A generated app's host sees the properties, not what a role
+			// implies.
+			aria.live = Some(live);
 		}
 
 		for child in &mut self.children {

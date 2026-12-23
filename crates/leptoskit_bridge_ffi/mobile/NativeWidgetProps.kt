@@ -21,7 +21,6 @@ import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
-import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.CompoundButton
@@ -49,6 +48,7 @@ internal class NativeWidgetProps(
     /** The text style each label last received. */
     private val textStyles = WeakHashMap<TextView, TextStyle>()
     private val keyListeners = WeakHashMap<EditText, android.text.method.KeyListener?>()
+    private val accessibility = NativeAccessibility()
 
     /** The padding each field's theme gave it, kept while the app sets its own. */
     private val themePadding = WeakHashMap<TextView, Rect>()
@@ -111,7 +111,7 @@ internal class NativeWidgetProps(
 
         if (widget is TextView) applyText(widget, props, keepsText)
         applyControl(widget, props)
-        applyAria(widget, props)
+        accessibility.apply(widget, props)
 
         if (widget is NativeRiveImage) {
             widget.scaleType = ImageView.ScaleType.FIT_CENTER
@@ -126,74 +126,6 @@ internal class NativeWidgetProps(
         }
 
         if (widget is NativeVectorView) applyVector(widget, props)
-    }
-
-    /** Maps WAI-ARIA roles, states, live regions, and hints to Android accessibility APIs. */
-    private fun applyAria(
-        widget: View,
-        props: WidgetProps,
-    ) {
-        val aria = props.aria ?: return
-        if (aria.hidden != null) {
-            widget.importantForAccessibility =
-                if (aria.hidden) {
-                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                } else {
-                    View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                }
-        }
-        when (aria.live) {
-            "polite" -> widget.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            "assertive" -> widget.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE
-            "off" -> widget.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
-        }
-        val valueText = aria.valueText
-        if (valueText != null && android.os.Build.VERSION.SDK_INT >= 30) {
-            widget.stateDescription = valueText
-        }
-        val role = aria.role
-        val hasSelected = aria.selected != null
-        val selected = aria.selected == true
-        val checked = aria.checked
-        val invalid = aria.invalid
-        val desc = aria.description
-        val roleDesc = aria.roleDescription
-        val posInSet = aria.posInSet
-        val setSize = aria.setSize
-
-        if (role != null || hasSelected || checked != null || invalid != null || desc != null || roleDesc != null || posInSet != null) {
-            widget.accessibilityDelegate =
-                object : View.AccessibilityDelegate() {
-                    override fun onInitializeAccessibilityNodeInfo(
-                        host: View,
-                        info: AccessibilityNodeInfo,
-                    ) {
-                        super.onInitializeAccessibilityNodeInfo(host, info)
-                        if (role == "heading" && android.os.Build.VERSION.SDK_INT >= 28) info.isHeading = true
-                        when (role) {
-                            "button" -> info.className = Button::class.java.name
-                            "checkbox" -> info.className = android.widget.CheckBox::class.java.name
-                            "radio" -> info.className = android.widget.RadioButton::class.java.name
-                            "switch" -> info.className = Switch::class.java.name
-                            "slider" -> info.className = android.widget.SeekBar::class.java.name
-                            "progressbar" -> info.className = ProgressBar::class.java.name
-                            "textbox", "searchbox" -> info.className = EditText::class.java.name
-                        }
-                        if (hasSelected) info.isSelected = selected
-                        if (checked != null) {
-                            info.isCheckable = true
-                            info.isChecked = checked == "true"
-                        }
-                        if (invalid != null && invalid != "false") info.isContentInvalid = true
-                        if (desc != null && android.os.Build.VERSION.SDK_INT >= 26) info.hintText = desc
-                        if (roleDesc != null) info.extras.putCharSequence("AccessibilityNodeInfo.roleDescription", roleDesc)
-                        if (posInSet != null && setSize != null) {
-                            info.collectionItemInfo =
-                                AccessibilityNodeInfo.CollectionItemInfo.obtain(posInSet - 1, 1, 0, 1, false, selected)
-                        }
-                    }
-                }
-        }
     }
 
     private fun applyControl(
