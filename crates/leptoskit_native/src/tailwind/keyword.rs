@@ -115,13 +115,18 @@ pub fn font_weight(value: FontWeight) -> &'static str {
 	}
 }
 
+/// How many layout units a `rem` is in a browser whose font size nobody
+/// changed. Text in `rem` grows with the size people set there; `px` does not.
+pub const REM: f32 = 16.0;
+
 /// A `line-height` value: unitless for a multiple of the font size, as
-/// inherited multiples rescale with each descendant's font. Only the web
-/// renderer's inline styles write a typed line height.
+/// inherited multiples rescale with each descendant's font, and in `rem` for a
+/// height, which so grows with the text. Only the web renderer's inline styles
+/// write a typed line height.
 pub fn line_height(value: crate::LineHeight) -> String {
 	match value {
 		crate::LineHeight::Relative(multiple) => multiple.to_string(),
-		crate::LineHeight::Fixed(points) => format!("{points}px"),
+		crate::LineHeight::Fixed(points) => format!("{}rem", points / REM),
 	}
 }
 

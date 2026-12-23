@@ -259,7 +259,7 @@ People choose a larger text size for their whole device, and native apps follow 
 | Windows   | Text size under Accessibility. A change shows at once.                                      |
 | Linux     | Large Text and the text scaling factor in GNOME, and the font DPI elsewhere, shown at once. |
 | macOS     | It has no such setting for apps.                                                            |
-| Web       | The browser's zoom.                                                                         |
+| Web       | The font size in the browser's settings, and its zoom. Both show at once.                   |
 | Terminal  | The terminal's own font size.                                                               |
 | HarmonyOS | Not followed yet.                                                                           |
 

@@ -23,7 +23,7 @@ Built-in components use React Native-style layout defaults on both renderers:
 
 A root `View` or `ScrollView` fills the window's width, less its margins and within its maximum width, and grows with its content, as a `div` fills a web page: add `min-h-screen` to fill the height too. `Text` or a control at the root, such as a `Button`, keeps its own size, as inline content and form controls do on the web.
 
-The 14-pixel text default does not change `rem` resolution on native. `text-base` sets a 16-pixel font. Named text size utilities set font size only. They do not add Tailwind's usual line height: add a `leading-*` utility, or write the size and line height together as `text-sm/6`.
+The 14-pixel text default does not change `rem` resolution on native. In a browser, the default and the sizes you set in code are written in `rem` too, so all text grows with the font size people set there. `text-base` sets a 16-pixel font. Named text size utilities set font size only. They do not add Tailwind's usual line height: add a `leading-*` utility, or write the size and line height together as `text-sm/6`.
 
 | Variant | Minimum width       | CSS width |
 | ------- | ------------------- | --------- |
