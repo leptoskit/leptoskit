@@ -303,8 +303,18 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         exits.start(motion)
         updateScrollSizes()
         scrollToTargets()
+        applyAppearance()
         presentOverlays()
         moveFocus()
+    }
+
+    /// Gives native controls the light or dark look the app chose for itself, whatever the Mac shows. It goes
+    /// on the root widget and not on the window's view, which goes on telling the guest what the Mac shows.
+    private func applyAppearance() {
+        guard let root, let choice = properties[root]?.appearance, let widget = widgets[root] else { return }
+        let name: NSAppearance.Name? = ["light": .aqua, "dark": .darkAqua][choice]
+
+        if widget.appearance?.name != name { widget.appearance = name.flatMap(NSAppearance.init(named:)) }
     }
 
     /// Shows each open `Modal` and `Popover` and takes down each closed one, once the views they hold
@@ -317,6 +327,8 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         for id in overlayIds.sorted() {
             guard let overlay = widgets[id] as? MacOverlayView, let state = properties[id]?.overlay else { continue }
             let anchor = state.open ? state.anchor.flatMap(named) : nil
+
+            overlay.look = root.flatMap { widgets[$0]?.appearance }
 
             if overlay.present(open: state.open, anchor: anchor, placement: state.placement) {
                 focusInside(overlay, state.initialFocus)

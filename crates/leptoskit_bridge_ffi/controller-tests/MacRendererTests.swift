@@ -107,6 +107,32 @@ struct MacRendererTests {
         #expect(area.text.isSelectable)
     }
 
+    /// A long hint goes on to the next line, as it does in a browser, and is not cut off at the right.
+    @Test func aLongHintWrapsInATextArea() throws {
+        let view = NSView()
+        let renderer = MacWidgetRenderer(view: view)
+        try renderer.render(decode("""
+        {"version":1,"root":1,"mutations":[
+          {"Create":{"id":1,"kind":"text_area","props":{"placeholder":"Notes"}}},
+          {"UpdateLayout":{"id":1,"x":0,"y":0,"width":160,"height":120}}
+        ]}
+        """))
+        let area = try #require(view.subviews.first as? MacTextArea)
+        let hint = try #require(area.text.subviews.compactMap { $0 as? NSTextField }.first)
+        area.layoutSubtreeIfNeeded()
+        let line = hint.frame.height
+
+        try renderer.render(decode("""
+        {"version":1,"root":1,"mutations":[
+          {"UpdateProps":{"id":1,"props":{"placeholder":"Make the chart weekly and add a button to change it"}}}
+        ]}
+        """))
+        area.layoutSubtreeIfNeeded()
+        #expect(line > 0)
+        #expect(hint.frame.height >= 2 * line - 2)
+        #expect(hint.frame.width <= 160)
+    }
+
     /// A password field is a secure AppKit field whose `autocomplete` hint becomes its content type.
     @Test func passwordFieldsAreSecureAndNameTheirContent() throws {
         let view = NSView()

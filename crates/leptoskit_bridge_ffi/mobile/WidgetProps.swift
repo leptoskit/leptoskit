@@ -76,6 +76,8 @@ struct WidgetProps: Decodable {
     let submitLabel: String?
     /// Whether a `Modal` or `Popover` is showing, and where.
     let overlay: WidgetOverlay?
+    /// The app's own choice of `light` or `dark`, or `system` to follow the device. Only the root's counts.
+    let appearance: String?
     /// The hint a Mac window shows while the pointer rests over the widget. Phones are never sent one.
     var tooltip: String?
     /// Why the widget wants to hear the pointer enter and leave, or nil when it does not.

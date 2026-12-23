@@ -205,6 +205,10 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
         text.delegate = self
         documentView = text
         hint.isHidden = true
+        hint.usesSingleLineMode = false
+        hint.lineBreakMode = .byWordWrapping
+        hint.cell?.wraps = true
+        hint.cell?.isScrollable = false
         text.addSubview(hint)
     }
 
@@ -217,10 +221,10 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
         let origin = text.textContainerOrigin
         // The hint is itself a label, whose cell insets its text by the same 2 points as `TextLabel`.
         let padding = (text.textContainer?.lineFragmentPadding ?? 0) - 2
-        hint.frame = NSRect(
-            x: origin.x + padding, y: origin.y,
-            width: max(0, text.bounds.width - 2 * (inset.width + padding)),
-            height: hint.intrinsicContentSize.height)
+        let width = max(0, text.bounds.width - 2 * (inset.width + padding))
+        let height = hint.cell?.cellSize(
+            forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height ?? 0
+        hint.frame = NSRect(x: origin.x + padding, y: origin.y, width: width, height: height)
     }
 
     func apply(
