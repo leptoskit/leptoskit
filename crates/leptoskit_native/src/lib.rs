@@ -194,6 +194,7 @@ pub use props::TextMeasurer;
 pub use props::TextSpan;
 pub use props::TextStyle;
 pub use props::WheelEvent;
+pub use props::caret_in_new_text;
 pub use reactive::ErrorBoundary;
 pub use reactive::Suspense;
 pub use reactive::ThemeScope;

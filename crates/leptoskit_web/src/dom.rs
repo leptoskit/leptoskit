@@ -1975,6 +1975,7 @@ mod browser {
 	use leptoskit_native::NativeEventSlot;
 	use leptoskit_native::NativeKind;
 	use leptoskit_native::SliderState;
+	use leptoskit_native::caret_in_new_text;
 	use leptoskit_native::memo;
 	use leptoskit_native::reactive::Bindings;
 	use leptoskit_native::remember::ScreenState;
@@ -2720,18 +2721,42 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		}
 	}
 
+	/// Writes a text into an input or a text area. A browser moves the caret
+	/// to the end of a new text; the one of a field someone is typing in goes
+	/// back to the text it was at.
+	fn write_text(field: &web_sys::Element, text: &str) {
+		// A text area has each property used here under the same name.
+		let field = field.unchecked_ref::<web_sys::HtmlInputElement>();
+		let old = field.value();
+
+		if old == text {
+			return;
+		}
+
+		// A number or an email field has no caret to ask for.
+		let caret = if field.matches(":focus").unwrap_or(false) {
+			field.selection_end().ok().flatten()
+		} else {
+			None
+		};
+		field.set_value(text);
+
+		if let Some(caret) = caret {
+			let [old, new] =
+				[old.as_str(), text].map(|text| text.encode_utf16().collect::<Vec<_>>());
+			let caret = caret_in_new_text(&old, caret as usize, &new) as u32;
+			let _ = field.set_selection_range(caret, caret);
+		}
+	}
+
 	fn sync_element_props(el: &web_sys::Element, props: &[(Cow<'static, str>, String)]) {
 		for (name, val) in props {
 			match name.as_ref() {
 				"value" => {
-					if let Some(input) = el.dyn_ref::<web_sys::HtmlInputElement>()
-						&& input.value() != *val
+					if el.is_instance_of::<web_sys::HtmlInputElement>()
+						|| el.is_instance_of::<web_sys::HtmlTextAreaElement>()
 					{
-						input.set_value(val);
-					} else if let Some(area) = el.dyn_ref::<web_sys::HtmlTextAreaElement>()
-						&& area.value() != *val
-					{
-						area.set_value(val);
+						write_text(el, val);
 					} else if let Some(select) = el.dyn_ref::<web_sys::HtmlSelectElement>()
 						&& select.value() != *val
 					{
@@ -3536,9 +3561,8 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 			if handled
 				&& !is_composing
 				&& let Some(committed) = area.get_attribute("data-lk-value")
-				&& area.value() != committed
 			{
-				area.set_value(&committed);
+				write_text(&area, &committed);
 			}
 		} else if let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() {
 			let native = NativeEvent::Change {
@@ -3548,9 +3572,8 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 			if handled
 				&& !is_composing
 				&& let Some(committed) = input.get_attribute("data-lk-value")
-				&& input.value() != committed
 			{
-				input.set_value(&committed);
+				write_text(&input, &committed);
 			}
 		} else {
 			return;
