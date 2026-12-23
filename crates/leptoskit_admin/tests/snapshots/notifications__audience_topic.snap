@@ -28,7 +28,7 @@ div [composer-audience]
     "Topic"
     input role=combobox label="Topic" placeholder="topic"
     div role=listbox
-      div role=option label="news.product"
+      button role=option label="news.product"
         "news.product"
         "4 subscribers"
     "Only topics someone is subscribed to are listed: a topic nobody holds doesn't exist yet."

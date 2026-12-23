@@ -924,11 +924,23 @@ impl GtkBackend {
 					.map(|widget| widget.control.clone())
 			});
 
-			if let Some(control) = control {
+			if let Some(control) = control
+				&& !holds_focus(&control)
+			{
 				control.grab_focus();
 			}
 		});
 	}
+}
+
+/// Whether focus is on a control or inside it. Moving it there again is not
+/// harmless: a text field that takes focus selects its text, so the next
+/// letter typed would replace it.
+fn holds_focus(control: &gtk::Widget) -> bool {
+	control
+		.root()
+		.and_then(|root| root.focus())
+		.is_some_and(|focus| focus == *control || focus.is_ancestor(control))
 }
 
 /// A text view grows with its text; the scrolled window keeps it inside the
@@ -1630,6 +1642,14 @@ fn refresh_overlays(shared: &Rc<RefCell<State>>, settled: bool) {
 			watch(shared, &root);
 		}
 
+		if let Some(popover) = overlay.popover() {
+			// Keys stay with a field above its list, also when an item is
+			// clicked.
+			let outside = initial_focus(&shared.borrow(), id)
+				.is_some_and(|control| !control.is_ancestor(&popover));
+			popover.set_can_focus(!outside);
+		}
+
 		focus_overlay(shared, id, &overlay);
 	}
 
@@ -1651,6 +1671,19 @@ fn open_settled(shared: &Rc<RefCell<State>>) {
 	});
 }
 
+/// The control an overlay's `initial_focus` names. It may be outside the
+/// overlay: a field above its list of suggestions.
+fn initial_focus(state: &State, id: NodeId) -> Option<gtk::Widget> {
+	let overlay = state.widgets.get(&id)?.props.overlay.as_ref()?;
+	let name = overlay.initial_focus.as_deref()?;
+
+	state
+		.widgets
+		.values()
+		.find(|widget| widget.props.id.as_deref() == Some(name))
+		.map(|widget| widget.control.clone())
+}
+
 /// Moves focus into an overlay that has just opened: to the element its
 /// `initial_focus` names, or else to the first control inside.
 ///
@@ -1663,21 +1696,7 @@ fn focus_overlay(shared: &Rc<RefCell<State>>, id: NodeId, overlay: &Overlay) {
 		let Some(state) = state.upgrade() else {
 			return;
 		};
-		let target = {
-			let state = state.borrow();
-			let name = state
-				.widgets
-				.get(&id)
-				.and_then(|widget| widget.props.overlay.as_ref())
-				.and_then(|overlay| overlay.initial_focus.clone());
-			name.and_then(|name| {
-				state
-					.widgets
-					.values()
-					.find(|widget| widget.props.id.as_deref() == Some(name.as_str()))
-					.map(|widget| widget.control.clone())
-			})
-		};
+		let target = initial_focus(&state.borrow(), id);
 
 		if !overlay.is_shown() {
 			return;
@@ -1685,7 +1704,9 @@ fn focus_overlay(shared: &Rc<RefCell<State>>, id: NodeId, overlay: &Overlay) {
 
 		match target {
 			Some(control) => {
-				control.grab_focus();
+				if !holds_focus(&control) {
+					control.grab_focus();
+				}
 			}
 			None => overlay.focus_first(),
 		}
@@ -1876,6 +1897,40 @@ fn watch(shared: &Rc<RefCell<State>>, window: &gtk::Window) {
 		}
 	});
 	window.add_controller(press);
+	let weak = Rc::downgrade(shared);
+	window.connect_realize(move |window| settle_pointer(&weak, window));
+
+	if window.is_realized() {
+		settle_pointer(&Rc::downgrade(shared), window);
+	}
+}
+
+/// Keeps a popover's presses its own after the window below it is laid out.
+///
+/// GTK makes up a pointer movement after a layout, for controls that moved
+/// under a resting pointer, and hands it out with the window's next events.
+/// On X11 without a compositing window manager those events can come much
+/// later, once the pointer is over a popover. GTK then takes the pointer for
+/// being over the window, and the next press in the popover goes to what is
+/// behind it. Asking for the window's events right after the layout hands
+/// the movement out while it still holds.
+fn settle_pointer(shared: &Weak<RefCell<State>>, window: &gtk::Window) {
+	let Some(clock) = window.frame_clock() else {
+		return;
+	};
+	let laid_out = Rc::new(Cell::new(true));
+	let layout = Rc::clone(&laid_out);
+	clock.connect_layout(move |_| layout.set(true));
+	let weak = Weak::clone(shared);
+	clock.connect_after_paint(move |clock| {
+		let open = weak
+			.upgrade()
+			.is_some_and(|state| !state.borrow().overlays.is_empty());
+
+		if open && laid_out.take() {
+			clock.request_phase(gdk::FrameClockPhase::FLUSH_EVENTS);
+		}
+	});
 }
 
 fn sync_hosts(state: &mut State) {
@@ -3138,6 +3193,7 @@ mod gtk_tests {
 		an_empty_text_area_shows_its_placeholder();
 		keys_reach_the_app_before_the_control();
 		a_popover_opens_beside_its_anchor_every_time();
+		a_list_leaves_the_field_it_hangs_from_alone();
 	}
 
 	fn keys_reach_the_app_before_the_control() {
@@ -3285,6 +3341,74 @@ mod gtk_tests {
 		assert_eq!(places.len(), 2);
 		assert_eq!(places[0], places[1]);
 		assert!(places[0].y() > 24, "below the button: {:?}", places[0]);
+
+		window.destroy();
+	}
+
+	/// A list of suggestions opens under the field being typed in. The field
+	/// keeps its caret, and the list hears its own presses.
+	fn a_list_leaves_the_field_it_hangs_from_alone() {
+		let tree = |open: bool| {
+			View()
+				.class("p-6")
+				.child(TextInput().id("city").aria_label("City").value("b"))
+				.child(
+					Popover("city", open)
+						.initial_focus("city")
+						.child(Button("Bergen").class("h-[30px] w-[80px]")),
+				)
+		};
+		let mut surface = NativeSurface::new(GtkBackend::new());
+		surface.set_viewport(300.0, 300.0);
+		surface.set_root(&tree(false));
+		let root = surface.root().expect("the tree has a root");
+		let &[field, popover] = surface.children(root) else {
+			panic!("the root has two children");
+		};
+		let window = surface
+			.backend()
+			.open_window(root, "Cities", 300, 300)
+			.expect("the root has a frame");
+		let entry = control::<gtk::Entry>(surface.backend(), field);
+		entry.grab_focus();
+		entry.set_position(1);
+		let steps = Rc::new(RefCell::new(Vec::new()));
+		let clock = window.frame_clock().expect("the window is on screen");
+		let log = Rc::clone(&steps);
+		clock.connect_layout(move |_| log.borrow_mut().push("layout"));
+		let log = Rc::clone(&steps);
+		clock.connect_flush_events(move |_| log.borrow_mut().push("events"));
+		surface.set_root(&tree(true));
+		let main = gtk::glib::MainContext::default();
+		let wait = |until: &dyn Fn() -> bool, what: &str| {
+			let end = Instant::now() + Duration::from_secs(5);
+
+			while !until() {
+				assert!(Instant::now() < end, "{what}");
+				main.iteration(false);
+			}
+		};
+		wait(
+			&|| surface.backend().overlay_shown(popover) == Some(true),
+			"the list opens",
+		);
+		wait(&|| !main.pending(), "the window comes to rest");
+		assert_eq!(entry.selection_bounds(), None);
+		assert_eq!(entry.position(), 1);
+		assert!(super::holds_focus(entry.upcast_ref()));
+		let option = surface.children(popover)[0];
+		assert!(!control::<gtk::Button>(surface.backend(), option).grab_focus());
+		assert!(super::holds_focus(entry.upcast_ref()));
+
+		steps.borrow_mut().clear();
+		window
+			.child()
+			.expect("the window shows the root")
+			.queue_resize();
+		wait(
+			&|| steps.borrow().ends_with(&["layout", "events"]),
+			"the window's events follow its layout",
+		);
 
 		window.destroy();
 	}
