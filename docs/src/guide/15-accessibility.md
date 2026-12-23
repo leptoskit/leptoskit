@@ -14,34 +14,34 @@ The apps that `leptoskit new` generates pass names, descriptions, roles, states,
 
 Every element carries the same builder methods:
 
-| Builder                                   | Web attribute                    | What it does                                                                       |
-| ----------------------------------------- | -------------------------------- | ---------------------------------------------------------------------------------- |
-| `aria_label`                              | `aria-label`                     | The accessible name, announced first. Overrides visible text.                      |
-| `aria_labelled_by(["id"])`                | `aria-labelledby`                | Names the element after other elements, by `id`.                                   |
-| `aria_description`                        | `aria-description`               | A description beyond the name.                                                     |
-| `aria_described_by(["id"])`               | `aria-describedby`               | Describes the element with other elements; the usual home of help text and errors. |
-| `role(Role::Heading)`                     | `role`                           | Overrides the widget kind's implicit role.                                         |
-| `aria_level(n)`                           | `aria-level`                     | Heading, list, or tree depth, from one.                                            |
-| `aria_hidden(true)`                       | `aria-hidden`                    | Hides the subtree from assistive technology while it stays visible.                |
-| `aria_checked(Tristate::Mixed)`           | `aria-checked`                   | Check state of a custom checkbox, option, or switch.                               |
-| `aria_pressed(true)`                      | `aria-pressed`                   | Toggle-button state.                                                               |
-| `aria_selected` / `aria_expanded`         | same                             | Selection and expansion state.                                                     |
-| `aria_current(Current::Page)`             | `aria-current`                   | Marks the current page, step, or item.                                             |
-| `aria_value_now/min/max`                  | `aria-valuenow` and friends      | Range values for custom range widgets.                                             |
-| `aria_value_text("50 percent")`           | `aria-valuetext`                 | A human-readable range value.                                                      |
-| `aria_live(Live::Polite)`                 | `aria-live`                      | Makes the element a live region whose text changes are announced.                  |
-| `aria_atomic` / `aria_busy`               | same                             | Whether the whole region is announced; whether it is mid-change.                   |
-| `aria_modal`                              | `aria-modal`                     | A dialog that blocks the rest of the page.                                         |
-| `aria_required` / `aria_invalid`          | same                             | Field requirements and validity.                                                   |
-| `aria_read_only` / `aria_multiline`       | same                             | Field editing traits.                                                              |
-| `aria_has_popup(HasPopup::Menu)`          | `aria-haspopup`                  | What a control opens.                                                              |
-| `aria_controls(["id"])`                   | `aria-controls`                  | Links a control to what it controls.                                               |
-| `aria_pos_in_set(n)` / `aria_set_size(n)` | `aria-posinset` / `aria-setsize` | Position in a set; radios fill these automatically.                                |
-| `aria_orientation`                        | `aria-orientation`               | A widget's axis.                                                                   |
-| `aria_role_description("slide")`          | `aria-roledescription`           | A human-readable role label.                                                       |
-| `tab_index(0)`                            | `tabindex`                       | Joins or leaves sequential keyboard focus.                                         |
-| `id("name")`                              | `id`                             | A stable identifier, for relationships and the DOM.                                |
-| `aria_attr("aria-rowindex", "3")`         | verbatim                         | Any other `aria-*` attribute, emitted on the web, ignored natively.                |
+| Builder                                   | Web attribute                    | What it does                                                                                           |
+| ----------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `aria_label`                              | `aria-label`                     | The accessible name, announced first. Overrides visible text.                                          |
+| `aria_labelled_by(["id"])`                | `aria-labelledby`                | Names the element after other elements, by `id`.                                                       |
+| `aria_description`                        | `aria-description`               | A description beyond the name.                                                                         |
+| `aria_described_by(["id"])`               | `aria-describedby`               | Describes the element with other elements; the usual home of help text and errors.                     |
+| `role(Role::Heading)`                     | `role`                           | Overrides the widget kind's implicit role.                                                             |
+| `aria_level(n)`                           | `aria-level`                     | Heading, list, or tree depth, from one.                                                                |
+| `aria_hidden(true)`                       | `aria-hidden`                    | Hides the subtree from assistive technology while it stays visible.                                    |
+| `aria_checked(Tristate::Mixed)`           | `aria-checked`                   | Check state of a custom checkbox, option, or switch.                                                   |
+| `aria_pressed(true)`                      | `aria-pressed`                   | Toggle-button state.                                                                                   |
+| `aria_selected` / `aria_expanded`         | same                             | Selection and expansion state.                                                                         |
+| `aria_current(Current::Page)`             | `aria-current`                   | Marks the current page, step, or item. It reads as the selected one on iOS, macOS, Android, and Linux. |
+| `aria_value_now/min/max`                  | `aria-valuenow` and friends      | Range values for custom range widgets.                                                                 |
+| `aria_value_text("50 percent")`           | `aria-valuetext`                 | A human-readable range value.                                                                          |
+| `aria_live(Live::Polite)`                 | `aria-live`                      | Makes the element a live region whose text changes are announced.                                      |
+| `aria_atomic` / `aria_busy`               | same                             | Whether the whole region is announced; whether it is mid-change.                                       |
+| `aria_modal`                              | `aria-modal`                     | A dialog that blocks the rest of the page.                                                             |
+| `aria_required` / `aria_invalid`          | same                             | Field requirements and validity.                                                                       |
+| `aria_read_only` / `aria_multiline`       | same                             | Field editing traits.                                                                                  |
+| `aria_has_popup(HasPopup::Menu)`          | `aria-haspopup`                  | What a control opens.                                                                                  |
+| `aria_controls(["id"])`                   | `aria-controls`                  | Links a control to what it controls.                                                                   |
+| `aria_pos_in_set(n)` / `aria_set_size(n)` | `aria-posinset` / `aria-setsize` | Position in a set; radios fill these automatically.                                                    |
+| `aria_orientation`                        | `aria-orientation`               | A widget's axis.                                                                                       |
+| `aria_role_description("slide")`          | `aria-roledescription`           | A human-readable role label.                                                                           |
+| `tab_index(0)`                            | `tabindex`                       | Joins or leaves sequential keyboard focus.                                                             |
+| `id("name")`                              | `id`                             | A stable identifier, for relationships and the DOM.                                                    |
+| `aria_attr("aria-rowindex", "3")`         | verbatim                         | Any other `aria-*` attribute, emitted on the web, ignored natively.                                    |
 
 `accessibility_label` remains as an alias of `aria_label`.
 
@@ -263,6 +263,8 @@ People choose a larger text size for their whole device, and native apps follow 
 | HarmonyOS | Not followed yet.                                                                           |
 
 Body text, up to 17 units, grows by the whole factor. A larger title grows by as many units as body text does, so it doesn't fill the screen. A generated Android app uses Android's own curve, which does much the same.
+
+Bold Text on iOS and Android makes every label heavier and a little wider, and layout makes room for it.
 
 Leave room for it. At the largest sizes text is two or three times as tall:
 

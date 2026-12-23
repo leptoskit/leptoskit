@@ -5,6 +5,7 @@ expression: contents
 //! Unmatched URLs.
 
 use leptoskit::prelude::Element;
+use leptoskit::prelude::Heading;
 use leptoskit::prelude::Text;
 use leptoskit::prelude::View;
 use leptoskit::prelude::component;
@@ -13,7 +14,7 @@ use leptoskit::prelude::component;
 #[component]
 pub fn Page() -> Element {
 	View()
-		.class("flex-1 items-center justify-center gap-2 bg-slate-950 p-6")
-		.child(Text("Not found").class("text-2xl font-semibold text-white"))
+		.class("min-h-full items-center justify-center gap-2 p-6")
+		.child(Heading(1, "Not found").class("text-2xl font-semibold text-white"))
 		.child(Text("That screen is not in this app.").class("text-base text-slate-300"))
 }
