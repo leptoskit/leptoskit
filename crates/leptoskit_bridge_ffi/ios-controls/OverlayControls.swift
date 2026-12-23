@@ -113,14 +113,19 @@ extension UIKitControls {
 
         if let presentation {
             record(
+                !hanging.presentationControllerShouldDismiss(presentation) && dismissed().isEmpty,
+                "assistive technology reading the screen does not ask to close a popover")
+            hanging.outside.happened = true
+            record(
                 !hanging.presentationControllerShouldDismiss(presentation),
                 "a press outside does not take the popover down by itself")
+            _ = hanging.presentationControllerShouldDismiss(presentation)
             record(
                 hanging.adaptivePresentationStyle(for: presentation, traitCollection: page.traitCollection)
                     == .none,
                 "a popover stays a popover on a phone")
         }
-        record(dismissed() == [5], "a press outside asks the app to close the popover")
+        record(dismissed() == [5], "a press outside asks the app to close the popover, once")
 
         try render(#"{"RemoveChild":{"parent":1,"child":5}},{"Delete":{"id":5}}"#)
         settle { page.presentedViewController == nil }

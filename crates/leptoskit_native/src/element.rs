@@ -4079,6 +4079,9 @@ impl Element {
 	/// when it opens, by `id`. Without one, the first focusable element
 	/// inside does. Pick the safe choice in a confirmation: "Keep it", not
 	/// "Delete".
+	///
+	/// A `Popover` can name an element outside it, which then has focus while
+	/// the popover is open: the field above a list of suggestions.
 	#[inline]
 	#[must_use]
 	pub fn initial_focus(mut self, id: impl Into<String>) -> Self {

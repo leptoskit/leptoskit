@@ -369,6 +369,8 @@ impl WindowsWindow {
 	/// Gives one message to the application's keys, to the keys that move
 	/// focus, or to its window.
 	fn route(&self, message: &MSG) {
+		crate::overlay::press(message);
+
 		if crate::keys::offer(message, self.hwnd, || self.state.root.borrow().upgrade()) {
 			return;
 		}

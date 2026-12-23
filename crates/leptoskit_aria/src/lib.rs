@@ -65,9 +65,8 @@
 //!
 //! [`ComboBox`] is a text field with a list of options to pick from,
 //! filtered as the person types, for lists too long to scroll. It is built
-//! for the web, where the whole WAI-ARIA pattern works, and its keys work
-//! in the terminal, on Linux and on macOS too. On Android and Windows the
-//! list's own window takes focus from the field.
+//! for the web, where the whole WAI-ARIA pattern works, and works on every
+//! native platform and in the terminal too.
 //! `aria-activedescendant` reaches no native screen reader.
 //! Its documentation lists what each one does.
 

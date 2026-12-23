@@ -507,19 +507,23 @@ impl Widget {
 			return;
 		};
 
-		if !shell.present(self) {
-			return;
-		}
-
 		let named = self
 			.props
 			.borrow()
 			.overlay
 			.as_ref()
 			.and_then(|overlay| overlay.initial_focus.clone())
-			.and_then(|name| self.named(&name))
-			.and_then(|target| target.control.filter(|_| target.control_alive.get()));
-		shell.focus(named);
+			.and_then(|name| self.named(&name));
+		// A list of suggestions names the field it hangs from, which is
+		// typed in while the list is open.
+		let outside = self.kind == NativeKind::Popover
+			&& named.as_ref().is_some_and(|target| !target.is_inside(self));
+
+		if shell.present(self, outside) {
+			shell.focus(
+				named.and_then(|target| target.control.filter(|_| target.control_alive.get())),
+			);
+		}
 	}
 
 	/// The widget in this tree whose `id` is `name`.
@@ -535,6 +539,21 @@ impl Widget {
 		}
 
 		root.find(name)
+	}
+
+	/// Whether this is `ancestor` or somewhere inside it.
+	fn is_inside(self: &Rc<Self>, ancestor: &Self) -> bool {
+		let mut current = Some(Rc::clone(self));
+
+		while let Some(widget) = current {
+			if std::ptr::eq(&raw const *widget, ancestor) {
+				return true;
+			}
+
+			current = widget.parent.borrow().upgrade();
+		}
+
+		false
 	}
 
 	fn find(self: &Rc<Self>, name: &str) -> Option<Rc<Self>> {

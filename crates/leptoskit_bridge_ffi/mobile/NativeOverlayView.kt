@@ -106,6 +106,15 @@ internal class NativeOverlayView(
 
     val showing: Boolean get() = dialog?.isShowing == true || popup?.isShowing == true
 
+    /** An open popover that leaves input focus where it is, so Back does not reach it. */
+    val leavesFocus: Boolean get() = popup?.let { it.isShowing && !it.isFocusable } == true
+
+    /** Whether [view] is somewhere in what the overlay holds. */
+    fun holds(view: View): Boolean = generateSequence(view.parent) { it.parent }.any { it === content }
+
+    /** Asks the app to close the overlay. */
+    fun dismiss() = dismissed()
+
     /** Sets where layout put the overlay. A dialog shows only what the modal holds; a popup is this large. */
     fun place(
         left: Int,
@@ -130,16 +139,21 @@ internal class NativeOverlayView(
     /**
      * Shows the overlay if it is open and has somewhere to show, and takes it
      * down otherwise. Returns whether this call showed it. [viewport] is the
-     * view whose corner layout measures from.
+     * view whose corner layout measures from. With [leaveFocus] a popover
+     * opens without taking input focus, as a list of suggestions does, and the
+     * on-screen keyboard keeps writing in the field.
      */
-    fun present(viewport: View): Boolean {
+    fun present(
+        viewport: View,
+        leaveFocus: Boolean = false,
+    ): Boolean {
         if (state?.open != true || !isAttachedToWindow) {
             hide()
 
             return false
         }
 
-        return if (hangs) showPopup(viewport) else showDialog()
+        return if (hangs) showPopup(viewport, leaveFocus) else showDialog()
     }
 
     /** A modal covers the viewport. The dialog is as large as what it holds, and Android centres it. */
@@ -184,7 +198,10 @@ internal class NativeOverlayView(
     }
 
     /** Layout has already placed the popover beside its anchor, so the popup window goes exactly there. */
-    private fun showPopup(viewport: View): Boolean {
+    private fun showPopup(
+        viewport: View,
+        leaveFocus: Boolean,
+    ): Boolean {
         if (frame.isEmpty) {
             hide()
 
@@ -224,6 +241,9 @@ internal class NativeOverlayView(
 
             return false
         }
+        popup.isFocusable = !leaveFocus
+        // Below the on-screen keyboard, whose touches would else count as outside the popup.
+        popup.inputMethodMode = if (leaveFocus) PopupWindow.INPUT_METHOD_NEEDED else PopupWindow.INPUT_METHOD_FROM_FOCUSABLE
         popup.showAtLocation(below, Gravity.NO_GRAVITY, left, top)
 
         return true

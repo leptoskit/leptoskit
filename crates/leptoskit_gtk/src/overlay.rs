@@ -228,7 +228,14 @@ impl Overlay {
 				popover.popdown();
 				let before = self.before.take().and_then(|before| before.upgrade());
 
-				if inside && let Some(before) = before {
+				let Some(before) = before.filter(|_| inside) else {
+					return;
+				};
+
+				// A field gets its caret back, not all its text selected.
+				if let Some(text) = before.downcast_ref::<gtk::Text>() {
+					text.grab_focus_without_selecting();
+				} else {
 					before.grab_focus();
 				}
 			}
