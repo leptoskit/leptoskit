@@ -6,7 +6,7 @@ The props are the WAI-ARIA names, the web renderer emits them as real attributes
 
 <Callout kind="note" title="Generated apps">
 
-The full mapping below is what the web and the platform backend crates do. The macOS, iOS, and Android apps that `leptoskit new` generates currently pass on only each element's accessible name (`aria_label`) to VoiceOver and TalkBack, not its role or state. See [platforms](../platforms/readme.md#generated-apps-and-backend-crates).
+The apps that `leptoskit new` generates pass names, descriptions, roles, states, and live regions on to each platform's screen reader. A platform that has no word for a role or state says the nearest thing it has, or leaves it out: the [platform table](../platforms/readme.md#what-each-platform-doesnt-do-yet) lists the differences.
 
 </Callout>
 

@@ -1057,6 +1057,9 @@ internal class PressFrame(
 
         if (changed) pressedChanged(pressed)
     }
+
+    /** TalkBack reads it as the button it is, unless its ARIA role says otherwise. */
+    override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
 }
 
 private class InputWatcher(

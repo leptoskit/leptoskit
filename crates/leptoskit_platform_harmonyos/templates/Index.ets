@@ -1,7 +1,7 @@
 import { NativeRequest, Runtime, RenderBatch, RiveFrame } from 'libleptoskit.so';
 import { NativePlugin, NativePlugins } from '../leptoskit/plugins';
 import { nativePlugins } from '../leptoskit/registrant';
-import { Widget, Scene, BorderEdges, assetRawfile, borderEdges, color, isItalic, lineHeightPoints, textContent } from '../scene';
+import { Widget, Scene, BorderEdges, assetRawfile, borderEdges, color, isItalic, lineHeightPoints, readsAsOne, spokenDescription, textContent } from '../scene';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { image } from '@kit.ImageKit';
 
@@ -176,6 +176,8 @@ struct NativeWidget {
     .visibility(this.node.props.hidden ? Visibility.Hidden : Visibility.Visible)
     .clip((this.node.props.clip ?? false) || (this.node.props.corner_radius ?? 0) > 0)
     .accessibilityText(this.node.props.accessibility_label ?? this.node.props.text ?? '')
+    .accessibilityDescription(spokenDescription(this.node.props))
+    .accessibilityGroup(readsAsOne(this.node.props))
     .accessibilityLevel(this.node.props.aria?.aria_hidden ? 'no-hide-descendants' : 'auto')
   }
 }
