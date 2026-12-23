@@ -20,6 +20,7 @@ use crate::props::NativeKind;
 use crate::props::NativeProps;
 use crate::props::SharedTextMeasurer;
 use crate::props::TextStyle;
+use crate::text_scale::TextScale;
 
 #[cfg(feature = "devtools")]
 mod devtools;
@@ -448,6 +449,9 @@ pub struct NativeSurface<B: NativeBackend> {
 	/// The app's choice, from [`Self::set_appearance`] or the root's
 	/// [`RareProps::appearance`](crate::RareProps::appearance).
 	appearance: crate::Appearance,
+	/// The device's text size, as the host last reported it. Shadow props
+	/// keep the app's own sizes; what a backend draws and measures is scaled.
+	text_scale: TextScale,
 	safe_area: Rect<f32>,
 	/// The control the user is holding down, resolved with its `active:`
 	/// utilities until it is released or leaves the tree.
@@ -523,6 +527,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			dark: false,
 			system_dark: false,
 			appearance: crate::Appearance::System,
+			text_scale: TextScale::default(),
 			safe_area: Rect::default(),
 			pressed: None,
 			hovered: Vec::new(),
@@ -631,6 +636,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// the device's setting.
 	pub fn is_dark(&self) -> bool {
 		self.dark
+	}
+
+	/// The text size the surface shows; see [`Self::set_text_scale`].
+	pub fn text_scale(&self) -> TextScale {
+		self.text_scale
 	}
 
 	/// Tells the backend the resolved appearance and resolves `dark:` again

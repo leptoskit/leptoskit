@@ -40,6 +40,7 @@ backend = [
 	"objc2-ui-kit/UIColor",
 	"objc2-ui-kit/UIControl",
 	"objc2-ui-kit/UIEvent",
+	"objc2-ui-kit/UIFontMetrics",
 	"objc2-ui-kit/UIGlassEffect",
 	"objc2-ui-kit/UIImage",
 	"objc2-ui-kit/UIImageView",

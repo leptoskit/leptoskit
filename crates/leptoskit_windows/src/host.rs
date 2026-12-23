@@ -7,10 +7,14 @@ use std::marker::PhantomData;
 use std::rc::Rc;
 use std::rc::Weak;
 
+use leptoskit_native::TextScale;
 use leptoskit_yoga::NodeId;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::HKEY_CURRENT_USER;
+use windows::Win32::System::Registry::RRF_RT_REG_DWORD;
+use windows::Win32::System::Registry::RegGetValueW;
 use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -32,6 +36,8 @@ struct HostState {
 	backend_host: RefCell<Option<Rc<Cell<HWND>>>>,
 	parking: Cell<HWND>,
 	closed: Cell<bool>,
+	/// Whether Windows announced a changed setting nobody has asked about.
+	settings_changed: Cell<bool>,
 }
 
 /// An owned Win32 top-level window and message loop on the current UI thread.
@@ -131,6 +137,45 @@ impl WindowsWindow {
 		let g = f32::from(((rgb >> 8) & 0xff) as u8);
 		let b = f32::from(((rgb >> 16) & 0xff) as u8);
 		(0.299 * r + 0.587 * g + 0.114 * b) < 128.0
+	}
+
+	/// The size the person chose for text under Settings > Accessibility >
+	/// Text size, which is separate from the display's scale. Give it to
+	/// `set_text_scale` before the first render, and again when
+	/// [`Self::take_settings_change`] says that a setting changed.
+	///
+	/// Windows keeps it as a percentage from 100 to 225 that is only there
+	/// once someone moved the slider.
+	pub fn text_scale() -> TextScale {
+		let mut percent = 0_u32;
+		let mut size = size_of::<u32>() as u32;
+		// SAFETY: Both names are NUL-terminated, and the call writes at most
+		// `size` bytes to `percent`.
+		let status = unsafe {
+			RegGetValueW(
+				HKEY_CURRENT_USER,
+				w!(r"Software\Microsoft\Accessibility"),
+				w!("TextScaleFactor"),
+				RRF_RT_REG_DWORD,
+				None,
+				Some(std::ptr::from_mut(&mut percent).cast()),
+				Some(&raw mut size),
+			)
+		};
+
+		if status != ERROR_SUCCESS {
+			return TextScale::default();
+		}
+
+		TextScale::new(percent.clamp(100, 225) as f32 / 100.0)
+	}
+
+	/// Whether the person changed a Windows setting since the last call. A
+	/// message loop that asks after [`Self::pump_messages`] can read
+	/// [`Self::text_scale`] and [`Self::is_dark_mode`] again. A change also
+	/// ends [`Self::wait_for_messages`].
+	pub fn take_settings_change(&self) -> bool {
+		self.state.settings_changed.take()
 	}
 
 	/// Whether this owned host is still open. A destroyed HWND cannot become
@@ -511,6 +556,20 @@ unsafe extern "system" fn window_proc(
 		}
 
 		return LRESULT(0);
+	}
+
+	if message == WM_SETTINGCHANGE && !pointer.is_null() {
+		// The setting is read later, by the message loop: this message can
+		// arrive while a dialog the app opened runs a loop of its own.
+		// SAFETY: The context remains installed until WM_NCDESTROY below.
+		unsafe { &*pointer }.settings_changed.set(true);
+
+		// This message was sent, not queued, so waiting for messages would
+		// go on past it. An empty one ends the wait.
+		// SAFETY: The handle is this callback's own window.
+		unsafe {
+			let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+		}
 	}
 
 	if message == WM_SIZE && !pointer.is_null() {

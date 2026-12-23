@@ -72,6 +72,18 @@ class WidgetHost(
     private val context: Context,
 ) : Closeable {
     val density: Float = context.resources.displayMetrics.density
+
+    /**
+     * How much larger than usual the user wants body text, from Android's font size setting. Android 14
+     * scales large text less than small text, so this asks about body text rather than reading `fontScale`.
+     */
+    val textScale: Float
+        get() {
+            val metrics = context.resources.displayMetrics
+
+            return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BODY_TEXT, metrics) /
+                metrics.density / BODY_TEXT
+        }
     private val nodes = linkedMapOf<Long, Node>()
     private var handle = 0L
     private var applying = 0
@@ -2254,6 +2266,9 @@ class WidgetHost(
 
         /** A `Modal` or `Popover` asks to be closed. */
         private const val DISMISS = 12
+
+        /** The size of body text at the standard setting, to which `TextScale` applies the whole factor. */
+        private const val BODY_TEXT = 17f
 
         private val RADIO_KEYS =
             setOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)

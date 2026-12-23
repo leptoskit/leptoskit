@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 
+use leptoskit_native::TextScale;
 use leptoskit_yoga::NodeId;
 use leptoskit_yoga::Rect;
 use objc2::ClassType;
@@ -16,11 +17,15 @@ use objc2::runtime::NSObjectProtocol;
 use objc2_foundation::NSString;
 use objc2_ui_kit::UIApplication;
 use objc2_ui_kit::UIApplicationDelegate;
+use objc2_ui_kit::UIFontMetrics;
+use objc2_ui_kit::UIFontTextStyleBody;
 use objc2_ui_kit::UIScene;
 use objc2_ui_kit::UISceneConfiguration;
 use objc2_ui_kit::UISceneConnectionOptions;
 use objc2_ui_kit::UISceneDelegate;
 use objc2_ui_kit::UISceneSession;
+use objc2_ui_kit::UITraitCollection;
+use objc2_ui_kit::UITraitEnvironment;
 use objc2_ui_kit::UIViewController;
 use objc2_ui_kit::UIWindow;
 use objc2_ui_kit::UIWindowScene;
@@ -103,6 +108,22 @@ define_class!(
 		fn set_window(&self, window: Option<&UIWindow>) { self.ivars().window.replace(window.map(Message::retain)); }
 	}
 );
+
+/// The size the person chose for text, under Text Size and Larger Text in
+/// Settings, as `traits` has it.
+///
+/// [`UIKitHost`] follows it by itself. Another host gives this to
+/// [`NativeSurface::set_text_scale`] before the first render, and again when
+/// its view controller's traits change.
+pub fn text_scale(traits: &UITraitCollection) -> TextScale {
+	/// The size of iOS's body text at the standard setting.
+	const BODY: f64 = 17.0;
+	// SAFETY: UIKit exports this immutable text style name.
+	let metrics = UIFontMetrics::metricsForTextStyle(unsafe { UIFontTextStyleBody });
+	let shown = metrics.scaledValueForValue_compatibleWithTraitCollection(BODY, Some(traits));
+
+	TextScale::new((shown / BODY) as f32)
+}
 
 impl UIKitBackend {
 	/// Installs a live node as the content view of an existing controller.
@@ -204,6 +225,7 @@ impl SurfaceState {
 		self.layout.set((size, insets));
 		let tree = (self.render)();
 		let mut surface = self.surface.borrow_mut();
+		surface.set_text_scale(text_scale(&controller.traitCollection()));
 		surface.set_viewport(size.width as f32, size.height as f32);
 		surface.set_safe_area(Rect::all_edges(
 			insets.top as f32,
@@ -261,6 +283,17 @@ define_class!(
 			let view = self.view().expect("UIKit controller loads its root view");
 			let size = view.bounds().size;
 			if (size, view.safeAreaInsets()) != self.ivars().host.layout.get() { self.ivars().host.render(self, size); }
+		}
+
+		#[unsafe(method(traitCollectionDidChange:))]
+		fn traits_changed(&self, previous: Option<&UITraitCollection>) {
+			// SAFETY: UIViewController implements this lifecycle selector.
+			unsafe { let _: () = msg_send![super(self), traitCollectionDidChange: previous]; }
+			let host = &self.ivars().host;
+			let scale = text_scale(&self.traitCollection());
+			// UIKit may tell while this host renders, which reads the scale itself.
+			let changed = host.surface.try_borrow().is_ok_and(|surface| surface.text_scale() != scale);
+			if changed { host.refresh(); }
 		}
 
 		#[unsafe(method(viewDidAppear:))]

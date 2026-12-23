@@ -71,6 +71,7 @@ mod application {
 		super::generated::plugins(&mut plugins, &mut app)?;
 		plugins.enable_frames(&mut app)?;
 		app.set_dark_mode(WindowsWindow::is_dark_mode());
+		app.set_text_scale(WindowsWindow::text_scale());
 		let (width, height) = window.client_size()?;
 		app.start(width, height)?;
 		plugins.pump(&mut app)?;
@@ -148,6 +149,12 @@ mod application {
 
 			if !window.is_open() {
 				break;
+			}
+
+			if window.take_settings_change() {
+				let mut host = host.borrow_mut();
+				host.set_dark_mode(WindowsWindow::is_dark_mode());
+				host.set_text_scale(WindowsWindow::text_scale());
 			}
 
 			if let Err(error) = host.borrow_mut().pump_timers() {
