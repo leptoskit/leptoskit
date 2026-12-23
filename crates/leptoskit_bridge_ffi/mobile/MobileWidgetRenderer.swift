@@ -639,8 +639,8 @@ extension MobileWidgetRenderer {
         for id in scrollViewIds {
             guard let scroll = widgets[id] as? UIScrollView, !(scroll is UITextView) else { continue }
             let size = scroll.subviews.reduce(CGSize.zero) { size, child in
-
-                guard !exits.contains(child) else { return size }
+                // UIKit's scroll indicators are in there too, at the end of what is in sight.
+                guard widgets[child.tag] === child, !exits.contains(child) else { return size }
 
                 return CGSize(
                     width: max(size.width, child.frame.maxX),
