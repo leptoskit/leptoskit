@@ -88,8 +88,10 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        // A light or dark switch, or another text size, lays the guest out again, which passes it on.
-        let traits: [UITrait] = [UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]
+        // A light or dark switch, or another text size or weight, lays the guest out again, which passes it on.
+        let traits: [UITrait] = [
+            UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self
+        ]
         registerForTraitChanges(traits) { (controller: Self, _) in
             controller.view.setNeedsLayout()
         }
@@ -106,7 +108,8 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
         super.viewDidLayoutSubviews()
         do {
             try runtime?.layout(
-                size: view.bounds.size, dark: traitCollection.userInterfaceStyle == .dark, textScale: textScale)
+                size: view.bounds.size, dark: traitCollection.userInterfaceStyle == .dark, textScale: textScale,
+                boldText: traitCollection.legibilityWeight == .bold)
         } catch { fail(error) }
     }
 

@@ -162,6 +162,7 @@ enum Command {
 		dark: bool,
 	},
 	TextScale(f32),
+	FontsChanged,
 	Event {
 		node: usize,
 		event: NativeEvent,
@@ -533,6 +534,18 @@ pub unsafe extern "C" fn lk_guest_resize(
 pub unsafe extern "C" fn lk_guest_set_text_scale(guest: *const Guest, factor: f32) -> i32 {
 	// SAFETY: The caller keeps the guest live for this call.
 	unsafe { post(guest, Command::TextScale(factor)) }
+}
+
+/// Measures all text again, once the person turned bold text on or off, which
+/// changes the system's fonts. A guest that hasn't started measures with the
+/// new fonts anyway.
+///
+/// # Safety
+/// `guest` is null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_guest_fonts_changed(guest: *const Guest) -> i32 {
+	// SAFETY: The caller keeps the guest live for this call.
+	unsafe { post(guest, Command::FontsChanged) }
 }
 
 /// Sends an event, as [`super::lk_app_event`] describes it, for the guest to
@@ -1086,6 +1099,7 @@ fn step(
 				dark,
 			} => app.resize(width, height, dark),
 			Command::TextScale(factor) => app.set_text_scale(factor),
+			Command::FontsChanged => app.fonts_changed(),
 			Command::Event { node, event } => app.dispatch_event(node, &event),
 			Command::Complete { id, reply } => complete(app, id, reply),
 			Command::CompleteWorker { id, reply } => complete_worker(app, id, *reply),

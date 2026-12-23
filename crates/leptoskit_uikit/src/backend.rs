@@ -97,7 +97,7 @@ use crate::text::alignment;
 use crate::text::attributed;
 use crate::text_box::PaddedField;
 use crate::text_box::PaddedLabel;
-use crate::text_box::pad_area;
+use crate::text_box::fit_placeholder;
 use crate::vector::VectorLayers;
 
 /// Renders an existing shared mutation stream as UIKit views and controls.
@@ -306,6 +306,23 @@ impl UIKitBackend {
 
 	pub(crate) fn resume_animations(&self) {
 		self.animations_active.set(true);
+	}
+
+	/// Fits every `TextArea`'s placeholder to the system's new fonts. Layout
+	/// measures all other text again, but knows nothing of a placeholder.
+	pub(crate) fn refit_placeholders(&self) {
+		for widget in self.widgets.iter().flatten() {
+			if let Control::Area {
+				text, placeholder, ..
+			} = &widget.control
+			{
+				// SAFETY: the setter receives a live, non-null object.
+				unsafe {
+					placeholder.setFont(Some(&font(widget.props.text_style())));
+				}
+				fit_placeholder(text, placeholder, widget.props.content_insets);
+			}
+		}
 	}
 
 	/// Replaces the listener. Callbacks may synchronously rebuild the surface.
@@ -1184,6 +1201,7 @@ fn build_area(
 	}
 	// A label ignores touches, so they reach the text view.
 	let placeholder = UILabel::initWithFrame(UILabel::alloc(mtm), frame);
+	placeholder.setNumberOfLines(0);
 	text.addSubview(&placeholder);
 	(
 		text.clone().into_super().into_super(),
@@ -1249,8 +1267,6 @@ fn apply_area_props(
 		);
 	}
 
-	// The placeholder sits where the first line of text would: inside the
-	// container's inset and its line fragment padding.
 	placeholder.setText(
 		props
 			.placeholder
@@ -1258,15 +1274,13 @@ fn apply_area_props(
 			.map(|text| NSString::from_str(text))
 			.as_deref(),
 	);
+	placeholder.setTextAlignment(alignment(props.text_style()));
 	// SAFETY: both setters receive a live, non-null object.
 	unsafe {
 		placeholder.setFont(Some(font));
 		placeholder.setTextColor(Some(&placeholder_color(props)));
 	}
-	placeholder.sizeToFit();
-	let mut frame = placeholder.frame();
-	frame.origin = pad_area(text, props.content_insets);
-	placeholder.setFrame(frame);
+	fit_placeholder(text, placeholder, props.content_insets);
 
 	show_placeholder(text);
 }
@@ -1809,6 +1823,14 @@ impl NativeBackend for UIKitBackend {
 		// carries its layers along.
 		if resized && let Control::Vector(layers) = &mut widget.control {
 			layers.draw(&widget.view, widget.props.drawing.as_ref());
+		}
+
+		if resized
+			&& let Control::Area {
+				text, placeholder, ..
+			} = &widget.control
+		{
+			fit_placeholder(text, placeholder, widget.props.content_insets);
 		}
 
 		if let Control::Switch { switch, .. } = &widget.control {

@@ -409,6 +409,9 @@ int32_t lk_guest_resize(const lk_guest *guest, float width, float height, bool d
  * when the setting changes. A host that scales text itself, as Android does with
  * scaled pixels, must not call it. */
 int32_t lk_guest_set_text_scale(const lk_guest *guest, float factor);
+/* Measures all text again. Call it when the person turns bold text on or off,
+ * which changes the system's fonts. */
+int32_t lk_guest_fonts_changed(const lk_guest *guest);
 /* lk_app_event's kinds. A scroll replaces a queued scroll of the same node; a
  * malformed event fails the guest. */
 int32_t lk_guest_event(const lk_guest *guest, size_t node, uint32_t kind,

@@ -1,5 +1,9 @@
 package dev.leptoskit.mobile
 
+import android.content.Context
+import android.content.res.Configuration
+import android.os.Build
+import android.text.Layout
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.TextView
@@ -79,9 +83,30 @@ class NativeTextMeasurerTest {
             }
         }
 
+    /** Android draws every text view heavier for someone who turned on bold text, so that is what layout must measure. */
+    @Test
+    fun boldTextIsMeasuredAsItIsDrawn() =
+        onMain {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val setting = Configuration(context().resources.configuration).apply { fontWeightAdjustment = BOLD - REGULAR }
+                val bold = context().createConfigurationContext(setting)
+
+                fun width(context: Context) =
+                    NativeTextMeasurer(context.resources)
+                        .measure(SENTENCE.toByteArray(), SIZE, REGULAR, SYSTEM_FACE, UNBOUNDED, false, FONT_LINE)[0]
+
+                val drawn = Layout.getDesiredWidth(SENTENCE, text("regular", bold).paint)
+                assertEquals(drawn / bold.resources.displayMetrics.density, width(bold), 1f)
+                assertTrue("bold text is wider: ${width(bold)} <= ${width(context())}", width(bold) > width(context()))
+            }
+        }
+
     /** The text view the renderer makes for a text node. */
-    private fun text(weight: String): TextView {
-        val root = FrameLayout(context())
+    private fun text(
+        weight: String,
+        context: Context = context(),
+    ): TextView {
+        val root = FrameLayout(context)
         val renderer = NativeWidgetRenderer(root, { _, _, _ -> })
         val props = JSONObject().put("text", SENTENCE).put("font_size", SIZE.toDouble()).put("font_weight", weight)
         renderer.render(RenderBatch(1, listOf(RenderMutation.Create(1, "text", WidgetProps.fromJson(props)))))

@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
@@ -16,6 +17,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.fonts.FontStyle
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -84,6 +86,11 @@ class WidgetHost(
     private var foreground = true
     private var closed = false
     private var suspendedFocus: Long? = null
+
+    init {
+        TextLayout.follow(context.resources.configuration)
+    }
+
     private var mountedRoot: RootMount? = null
 
     private class RootMount(
@@ -2305,7 +2312,7 @@ class WidgetHost(
             val paint =
                 TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     textSize = fontSize * density
-                    typeface = Typeface.create(Typeface.DEFAULT, weight, false)
+                    typeface = TextLayout.typeface(weight)
                 }
             val desired = Layout.getDesiredWidth(text, paint)
             val limit =
@@ -2383,6 +2390,22 @@ internal object TextLayout {
      */
     fun scale(metrics: DisplayMetrics): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BODY_TEXT, metrics) / metrics.density / BODY_TEXT
+
+    /** How much heavier than the app asks for every text view draws, for someone who turned on bold text. */
+    @Volatile private var heavier = 0
+
+    fun follow(configuration: Configuration) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val adjustment = configuration.fontWeightAdjustment
+        heavier = if (adjustment == Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED) 0 else adjustment
+    }
+
+    /** The typeface a text view given the system font at CSS [weight] draws in. */
+    fun typeface(weight: Int): Typeface {
+        val drawn = (weight + heavier).coerceIn(FontStyle.FONT_WEIGHT_MIN, FontStyle.FONT_WEIGHT_MAX)
+
+        return Typeface.create(Typeface.DEFAULT, drawn, false)
+    }
 
     /** Lays [text] out in [width] pixels as a text view given [apply] would. */
     fun layout(

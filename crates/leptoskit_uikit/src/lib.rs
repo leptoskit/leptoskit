@@ -49,4 +49,6 @@ pub use host::text_scale;
 #[cfg(target_os = "ios")]
 pub use measure::UIKitTextMeasurer;
 #[cfg(target_os = "ios")]
+pub use measure::fonts_changed;
+#[cfg(target_os = "ios")]
 pub use objc2::MainThreadMarker;
