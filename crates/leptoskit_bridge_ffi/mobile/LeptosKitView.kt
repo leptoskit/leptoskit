@@ -313,6 +313,10 @@ class LeptosKitView(
      * nothing to go back to or the guest does not export `leptoskit_system_back`.
      * Without a running guest, [answer] runs at once with false.
      *
+     * An open list of suggestions leaves input focus in its field, so Back comes
+     * here instead of to its window. Back then asks the app to close the list,
+     * and nothing else happens.
+     *
      * Offers are answered in order, so a second Back while the guest is still
      * answering the first waits its turn, as a second press would. An offer
      * still unanswered when this view closes is never answered: the guest that
@@ -320,6 +324,12 @@ class LeptosKitView(
      */
     fun offerSystemBack(answer: (Boolean) -> Unit) {
         check(Looper.myLooper() == Looper.getMainLooper()) { "System Back requires the main thread" }
+
+        if (renderer.dismissPopover()) {
+            answer(true)
+
+            return
+        }
 
         if (guest == 0L || NativeApp.guestSystemBack(guest) < 0) {
             answer(false)

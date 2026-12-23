@@ -519,12 +519,18 @@ class WidgetHost(
             val presented = node.presented ?: continue
             val overlay = node.props.optJSONObject("overlay")
             val open = overlay?.optBoolean("open") == true && node.parent != null && nodes.containsKey(node.id)
-            val shown = if (node.kind == "modal") refreshDialog(node, presented, open) else refreshPopup(node, presented, open)
+            val name = overlay?.string("initial_focus")
+            val target = nodes.values.firstOrNull { open && name != null && it.props.string("id") == name }
+            // The field above a list of suggestions, which is typed in while the list is open.
+            val outside = target != null && generateSequence(target) { inner -> inner.parent?.let(nodes::get) }.none { it === node }
+            val shown =
+                if (node.kind == "modal") {
+                    refreshDialog(node, presented, open)
+                } else {
+                    refreshPopup(node, presented, open, leaveFocus = outside)
+                }
 
-            if (shown) {
-                val name = overlay?.string("initial_focus")
-                nodes.values.firstOrNull { name != null && it.props.string("id") == name }?.let(::moveFocus)
-            }
+            if (shown && target != null && !(outside && target.outer.hasFocus())) moveFocus(target)
         }
     }
 
@@ -608,12 +614,14 @@ class WidgetHost(
     /**
      * Shows or takes down a popover's popup window. Returns whether this call
      * showed it. Layout has already placed the popover beside its anchor, in
-     * viewport coordinates, so the window goes exactly there.
+     * viewport coordinates, so the window goes exactly there. With [leaveFocus]
+     * it opens without taking input focus.
      */
     private fun refreshPopup(
         node: Node,
         presented: Presented,
         open: Boolean,
+        leaveFocus: Boolean,
     ): Boolean {
         val frame = node.outer.frame
         val width = frame.width().roundToInt()
@@ -664,6 +672,9 @@ class WidgetHost(
 
             return false
         }
+        popup.isFocusable = !leaveFocus
+        // Below the on-screen keyboard, whose touches would else count as outside the popup.
+        popup.inputMethodMode = if (leaveFocus) PopupWindow.INPUT_METHOD_NEEDED else PopupWindow.INPUT_METHOD_FROM_FOCUSABLE
         popup.showAtLocation(below.outer, Gravity.NO_GRAVITY, left, top)
 
         return true

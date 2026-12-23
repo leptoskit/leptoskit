@@ -237,6 +237,9 @@ internal class NativeWidgetRenderer(
      * Shows each open `Modal` and `Popover` and takes down each closed one,
      * once the views they hold are in place. An overlay needs a window: until
      * its place in the tree is attached to one, it stays down.
+     *
+     * A popover can name a widget outside itself to have focus: the field above
+     * a list of suggestions, which is typed in while the list is open.
      */
     private fun presentOverlays() {
         if (overlayIds.isEmpty()) return
@@ -245,12 +248,25 @@ internal class NativeWidgetRenderer(
         for (id in overlayIds.sorted()) {
             val overlay = widgets[id] as? NativeOverlayView ?: continue
 
-            if (!overlay.present(root)) continue
-            val name = overlay.state?.initialFocus ?: continue
-            val target = names.entries.firstOrNull { it.value == name }?.let { widgets[it.key] } ?: continue
+            val name = overlay.state?.takeIf { it.open }?.initialFocus
+            val target = names.entries.firstOrNull { it.value == name }?.let { widgets[it.key] }
+            val outside = target != null && !overlay.holds(target)
+
+            if (!overlay.present(root, leaveFocus = outside) || target == null || (outside && target.hasFocus())) continue
             target.requestFocus()
             target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
         }
+    }
+
+    /**
+     * Asks the app to close the popover opened last that leaves focus in the
+     * app's window, where Back goes. Returns whether there was one.
+     */
+    fun dismissPopover(): Boolean {
+        val overlay = overlayIds.sortedDescending().firstNotNullOfOrNull { id -> (widgets[id] as? NativeOverlayView)?.takeIf { it.leavesFocus } }
+        overlay?.dismiss()
+
+        return overlay != null
     }
 
     /** A place holder in the tree whose content Android shows in a dialog or a popup window. */
