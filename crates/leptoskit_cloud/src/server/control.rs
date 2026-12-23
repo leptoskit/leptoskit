@@ -876,7 +876,7 @@ fn check_registry(registry: &str) -> Result<(), ControlError> {
 /// since they keep each one's plan, and [`Changes`] holds the cloud's rules
 /// for every change auth makes. A viewer is auth's built-in `member`; a
 /// developer and a billing member see who's in an organisation, as a
-/// viewer does.
+/// viewer does, and a contributor doesn't.
 ///
 /// [`Changes`]: super::organization_changes::Changes
 fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlError> {
@@ -895,6 +895,7 @@ fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlEr
 			roles: [
 				(Role::Developer.auth_name().to_owned(), read_members.clone()),
 				(Role::Billing.auth_name().to_owned(), read_members),
+				(Role::Contributor.auth_name().to_owned(), Vec::new()),
 			]
 			.into(),
 			invitation_page: super::account::INVITATION_PAGE.to_owned(),

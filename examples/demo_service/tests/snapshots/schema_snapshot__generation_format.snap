@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "873834713390d36ca8f934adec8d776326c1904cd66e3d20656340ee1751eb9a",
+  "admin_schema_json": "4505e4341284e72853ea2879e070a0059a3318cebf2e403748ac52681dab3c83",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -120,6 +120,8 @@ expression: snapshot
       "idp_signing_keys_kid_key",
       "ingestion_warnings_at_idx",
       "insights_created_at_idx",
+      "invitation_projects_invitation_id_project_id_key",
+      "invitation_projects_project_id_idx",
       "jobs_deployment_id_idx",
       "jobs_state_created_at_idx",
       "live_changes_txid_idx",
@@ -156,6 +158,8 @@ expression: snapshot
       "plan_grants_expires_at_idx",
       "plan_grants_organization_id_key",
       "price_catalogues_slot_key",
+      "project_access_membership_id_project_id_key",
+      "project_access_project_id_idx",
       "projects_organization_id_slug_key",
       "push_acceptances_accepted_at_idx",
       "push_acceptances_delivery_key",
@@ -268,6 +272,7 @@ expression: snapshot
       "ingest_ticks",
       "ingestion_warnings",
       "insights",
+      "invitation_projects",
       "jobs",
       "live_changes",
       "live_commits",
@@ -289,6 +294,7 @@ expression: snapshot
       "persons",
       "plan_grants",
       "price_catalogues",
+      "project_access",
       "projects",
       "push_acceptances",
       "push_deliveries",
@@ -356,8 +362,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 349,
-    "sql_sha256": "59732e8705871c98bb785b44e053b18ea144904f7e2ca14e195e0931d8aaa601"
+    "objects": 355,
+    "sql_sha256": "6441b21e624c82ac71de261e753c6b855b731927d3fefd7b37818c96159331bb"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -438,8 +444,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "fec088c0c3a84925ea71afeb8df6f1697bda261b14f8ac346b07e9051ce9b582",
-  "format": 28,
+  "fingerprint": "6a95efb3e59f6aa1b7639b1644e93db4e63252da379986556c71ab4268d1671c",
+  "format": 29,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -556,6 +562,8 @@ expression: snapshot
       "idp_signing_keys_kid_key",
       "ingestion_warnings_at_idx",
       "insights_created_at_idx",
+      "invitation_projects_invitation_id_project_id_key",
+      "invitation_projects_project_id_idx",
       "jobs_deployment_id_idx",
       "jobs_state_created_at_idx",
       "live_changes_txid_idx",
@@ -592,6 +600,8 @@ expression: snapshot
       "plan_grants_expires_at_idx",
       "plan_grants_organization_id_key",
       "price_catalogues_slot_key",
+      "project_access_membership_id_project_id_key",
+      "project_access_project_id_idx",
       "projects_organization_id_slug_key",
       "push_acceptances_accepted_at_idx",
       "push_acceptances_delivery_key",
@@ -704,6 +714,7 @@ expression: snapshot
       "ingest_ticks",
       "ingestion_warnings",
       "insights",
+      "invitation_projects",
       "jobs",
       "live_changes",
       "live_commits",
@@ -725,6 +736,7 @@ expression: snapshot
       "persons",
       "plan_grants",
       "price_catalogues",
+      "project_access",
       "projects",
       "push_acceptances",
       "push_deliveries",
@@ -792,7 +804,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 349,
-    "sql_sha256": "59732e8705871c98bb785b44e053b18ea144904f7e2ca14e195e0931d8aaa601"
+    "objects": 355,
+    "sql_sha256": "6441b21e624c82ac71de261e753c6b855b731927d3fefd7b37818c96159331bb"
   }
 }

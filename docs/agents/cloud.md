@@ -65,14 +65,18 @@ lk cloud org list
 lk cloud org create <name> [--slug <slug>]
 lk cloud org rename <org> [--slug <slug>] [--name <name>]
 lk cloud org members <org>
-lk cloud org invite <org> <email> --role <role>
+lk cloud org invite <org> <email> --role <role> [--on <project>:<role>]...
 lk cloud org invitations <org>
+lk cloud org access <org>
 lk cloud org revoke-invitation <org> <invitation-id> --confirm <invitation-id>
 lk cloud org set-role <org> <account-id> --role <role>
 lk cloud org remove-member <org> <account-id> --confirm <account-id>
 lk cloud project list
 lk cloud project create <name> [--region <region>]
 lk cloud project show
+lk cloud project access
+lk cloud project grant <email|account-id> --role admin|developer|viewer
+lk cloud project revoke <email|account-id>
 lk cloud project delete <project> --confirm <project>
 lk cloud env list
 lk cloud env create <name> [--kind staging|preview]
@@ -92,28 +96,31 @@ Login reads `/.well-known/leptoskit-cloud` for the first-party client ID, scopes
 
 Sessions are stored per normalized origin in `$XDG_CONFIG_HOME/leptoskit/cloud/<sha256-origin>.json`, falling back to `~/.config/leptoskit/cloud/`. On Unix the directory is mode 0700 and the files mode 0600. Broader permissions and symbolic links are refused with a repair command. Writes use a private temporary file, file synchronization, atomic replacement and directory synchronization. A separate `<sha256-origin>.lock` file is locked throughout refresh and storage. The session is read again after acquiring the lock, preventing two processes from reusing a rotating refresh token. Login replacement and logout use the same lock. Access tokens are refreshed 30 seconds before expiry and once after an HTTP 401. Logout removes local credentials even when revocation cannot reach the server, and reports that the remote session may remain live.
 
-`LEPTOSKIT_CLOUD_TOKEN` supplies a CI API token instead of the stored session for that invocation and is never stored. It goes only to the hosted cloud, or to an origin named by `--url` or `LEPTOSKIT_CLOUD_URL`, never to one only `[cloud].url` names. Listing members accepts API tokens. Membership changes, invitations and token management use `Permission::requires_person` and reject this override before making a request, explaining that they need a person signed in through `lk cloud login`.
+`LEPTOSKIT_CLOUD_TOKEN` supplies a CI API token instead of the stored session for that invocation and is never stored. It goes only to the hosted cloud, or to an origin named by `--url` or `LEPTOSKIT_CLOUD_URL`, never to one only `[cloud].url` names. Listing members accepts API tokens. Membership changes, invitations, access to projects and token management use `Permission::requires_person` and reject this override before making a request, explaining that they need a person signed in through `lk cloud login`.
 
 JSON output is the bare operation result, without a wrapper or terminal styling. UUIDs are strings, timestamps are RFC 3339 strings, roles and scopes use their lower-case API spellings, and optional fields are `null`. These shapes come from the client-safe types in `leptoskit_cloud`:
 
-| Command                                                     | JSON result                                                                                                                    |
-| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `login`                                                     | `{ "signed_in": true }`                                                                                                        |
-| `logout`                                                    | `{ "local_credentials_removed": true, "revoked": boolean }`                                                                    |
-| `whoami`                                                    | `WhoAmI`: `account`, `email`, `via`, `operator`, `organizations`, `token`                                                      |
-| `org list`                                                  | Array of `OrganizationSummary`: `id`, `slug`, `name`, `plan`, `personal`, `role`                                               |
-| `org create`                                                | One `OrganizationSummary`                                                                                                      |
-| `org members`                                               | Array of `Member`: `account`, `email`, `role`, `joined_at`                                                                     |
-| `org invite`, `org invitations`                             | One or an array of `PendingInvitation`: `id`, `email`, `role`, `invited_by`, `expires_at`, `created_at`                        |
-| `project list`                                              | Array of `ProjectSummary`: `id`, `slug`, `name`, `region`, `created_at`                                                        |
-| `project create`                                            | `CreatedProject`: `project`, `environment`, `detected`                                                                         |
-| `project show`                                              | `ProjectDetail`: `project`, `environments`, `detected`                                                                         |
-| `env list`                                                  | Array of `EnvironmentSummary`                                                                                                  |
-| `env create`, `env update`                                  | `EnvironmentSummary`: `id`, `name`, `kind`, `scale`, `revision`, `scale_differs`, `created_at`, `updated_at`                   |
-| `token list`                                                | Array of `TokenSummary`: `id`, `name`, `prefix`, `scopes`, `project`, `expires_at`, `last_used_at`, `created_by`, `created_at` |
-| `token create`                                              | `{ "token": TokenSummary, "value": string }`; this is the only output containing a token value                                 |
-| `link`                                                      | `{ "organization": string, "project": string, "url": string }`                                                                 |
-| All deletions, revocations, member removal and role changes | `null`                                                                                                                         |
+| Command                                                     | JSON result                                                                                                                                                        |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `login`                                                     | `{ "signed_in": true }`                                                                                                                                            |
+| `logout`                                                    | `{ "local_credentials_removed": true, "revoked": boolean }`                                                                                                        |
+| `whoami`                                                    | `WhoAmI`: `account`, `email`, `via`, `operator`, `organizations`, `token`                                                                                          |
+| `org list`                                                  | Array of `OrganizationSummary`: `id`, `slug`, `name`, `plan`, `personal`, `role`                                                                                   |
+| `org create`                                                | One `OrganizationSummary`                                                                                                                                          |
+| `org members`                                               | Array of `Member`: `account`, `email`, `role`, `joined_at`                                                                                                         |
+| `org invite`, `org invitations`                             | One or an array of `PendingInvitation`: `id`, `email`, `role`, `projects` (when it comes with any), `invited_by`, `expires_at`, `created_at`                       |
+| `org access`                                                | Array of `GivenAccess`: `account`, `project`, `role`, `given_at`                                                                                                   |
+| `project list`                                              | Array of `ProjectSummary`: `id`, `slug`, `name`, `region`, `role` (the caller's on it), `created_at`                                                               |
+| `project create`                                            | `CreatedProject`: `project`, `environment`, `detected`                                                                                                             |
+| `project show`                                              | `ProjectDetail`: `project`, `environments`, `detected`                                                                                                             |
+| `project access`                                            | `ProjectPeople`: `people` (`account`, `email`, `organization_role`, `given`, `role`), `invited` (`invitation`, `email`, `organization_role`, `role`, `expires_at`) |
+| `project grant`                                             | One `ProjectPerson`, as in `people`                                                                                                                                |
+| `env list`                                                  | Array of `EnvironmentSummary`                                                                                                                                      |
+| `env create`, `env update`                                  | `EnvironmentSummary`: `id`, `name`, `kind`, `scale`, `revision`, `scale_differs`, `created_at`, `updated_at`                                                       |
+| `token list`                                                | Array of `TokenSummary`: `id`, `name`, `prefix`, `scopes`, `project`, `expires_at`, `last_used_at`, `created_by`, `created_at`                                     |
+| `token create`                                              | `{ "token": TokenSummary, "value": string }`; this is the only output containing a token value                                                                     |
+| `link`                                                      | `{ "organization": string, "project": string, "url": string }`                                                                                                     |
+| All deletions, revocations, member removal and role changes | `null`                                                                                                                                                             |
 
 `scale` contains `app` and a map of `services`; each process has `size`, `min`, `max` and `sleep`. `detected` contains arrays `targets` and `variables`. `whoami.token` contains public caller-token metadata, never its secret. Token creation warns on stderr that the value is shown once, including in JSON mode. A lost response is not retried: `token_name_taken` preserves the server's explanation naming the token to revoke. Environment updates first read their revision, preserve service scale, and report `stale_revision` as a request to retry after another writer's change.
 
@@ -242,7 +249,7 @@ The launch substrate is self-managed k3s on one [Hetzner AX41](https://www.hetzn
 ## 4. Vocabulary
 
 - **Organisation**: the billing and membership boundary. Signing up creates a personal one.
-- **Member**: a person in an organisation, with a role: `owner`, `admin`, `developer`, `billing` or `viewer`.
+- **Member**: a person in an organisation, with a role: `owner`, `admin`, `developer`, `billing`, `viewer` or `contributor`. A member can also have a role on one project: `admin`, `developer` or `viewer`.
 - **Project**: one leptoskit app, one `leptoskit.toml`. Its slug is unique within the organisation.
 - **Environment**: a running copy of a project, such as `production`, `staging` or a preview. It owns its database, secrets, domains and scale.
 - **Deployment**: one attempt to put one build of the server into one environment. Immutable once created, and numbered per environment.
@@ -338,6 +345,7 @@ Operations are declared in `leptoskit_cloud` with `#[rpc::query]`, `#[rpc::mutat
 | Module                       | Operations                                                                                                                                                                                                                                                                      |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `account`                    | `whoami`, `organizations`, `create_organization`, `members`, `invite_member`, `accept_invitation`, `invitations`, `revoke_invitation`, `set_member_role`, `remove_member`                                                                                                       |
+| `project_access`             | `project_access`, `organization_access`, `set_project_access`, `remove_project_access`                                                                                                                                                                                          |
 | `tokens`                     | `tokens`, `create_token` (the value is shown once), `revoke_token`                                                                                                                                                                                                              |
 | `projects`                   | `projects`, `project`, `create_project`, `delete_project` (type to confirm), `environments`, `create_environment`, `update_environment`, `delete_environment`                                                                                                                   |
 | `deployments`                | `begin_upload` (a presigned PUT for an archive digest), `complete_upload`, `deploy`, `preview_release`, `deployment`, `deployments` (live), `deployment_events` (live), `in_flight` (live), `cancel_deployment`, `rollback`, `runtime_logs`, `build_logs`, `environment_status` |
@@ -367,27 +375,43 @@ The `account`, `tokens` and `projects` operations are declared at the top of `le
 
 Anything else, including an unknown, malformed, expired or revoked credential, is anonymous, and every operation answers an anonymous caller `401 sign_in_required`. A malformed bearer that looks like a JWT is refused by `leptoskit_idp` first with `401 invalid_token`. The audit log records how a person called (web or CLI) or which token, never its value. A live socket keeps a token's identity for at most a minute before checking it again, so revocation reaches a socket that late.
 
-**Permissions.** `access.rs` holds the one table; `server/authorize.rs` is the only code that applies it, reading the organisation, the caller's membership and the role from the database on every call. A "person" is someone signed in with a session or through the CLI's device-flow delegation; an API token is never one.
+**Permissions.** `access.rs` holds the one table; `server/authorize.rs` is the only code that applies it, reading the organisation, the project, the caller's membership and their role on both from the database on every call, in one statement (`server/seen.rs`). A "person" is someone signed in with a session or through the CLI's device-flow delegation; an API token is never one.
 
-| Permission            | Level        | owner | admin | developer | billing | viewer | Token scope         |
-| --------------------- | ------------ | :---: | :---: | :-------: | :-----: | :----: | ------------------- |
-| `view_organization`   | organisation |   ✓   |   ✓   |     ✓     |    ✓    |   ✓    | any                 |
-| `view_projects`       | project      |   ✓   |   ✓   |     ✓     |    ✓    |   ✓    | any                 |
-| `manage_members`      | organisation |   ✓   |   ✓   |           |         |        | none: a person only |
-| `manage_owners`       | organisation |   ✓   |       |           |         |        | none: a person only |
-| `manage_tokens`       | organisation |   ✓   |   ✓   |           |         |        | none: a person only |
-| `create_project`      | organisation |   ✓   |   ✓   |     ✓     |         |        | `manage`            |
-| `manage_environments` | project      |   ✓   |   ✓   |     ✓     |         |        | `manage`            |
-| `delete_project`      | project      |   ✓   |   ✓   |           |         |        | `admin`             |
-| `delete_environment`  | project      |   ✓   |   ✓   |           |         |        | `admin`             |
+| Permission                | Level        | owner | admin | developer | billing | viewer | contributor | API token       |
+| ------------------------- | ------------ | :---: | :---: | :-------: | :-----: | :----: | :---------: | --------------- |
+| `view_organization`       | organisation |   ✓   |   ✓   |     ✓     |    ✓    |   ✓    |      ✓      | any scope       |
+| `view_members`            | organisation |   ✓   |   ✓   |     ✓     |    ✓    |   ✓    |             | any scope       |
+| `view_projects`           | project      |   ✓   |   ✓   |     ✓     |    ✓    |   ✓    |             | any scope       |
+| `manage_members`          | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
+| `manage_owners`           | organisation |   ✓   |       |           |         |        |             | never: a person |
+| `manage_tokens`           | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
+| `create_project`          | organisation |   ✓   |   ✓   |     ✓     |         |        |             | `manage`        |
+| `transfer_project`        | organisation |   ✓   |   ✓   |           |         |        |             | never: a person |
+| `manage_project_access`   | project      |   ✓   |   ✓   |           |         |        |             | never: a person |
+| `manage_environments`     | project      |   ✓   |   ✓   |     ✓     |         |        |             | `manage`        |
+| `delete_project`          | project      |   ✓   |   ✓   |           |         |        |             | `admin`         |
+| `delete_environment`      | project      |   ✓   |   ✓   |           |         |        |             | `admin`         |
+| `deploy`                  | project      |   ✓   |   ✓   |     ✓     |         |        |             | `deploy`        |
+| `publish`                 | project      |   ✓   |   ✓   |     ✓     |         |        |             | `publish`       |
+| `manage_config`           | project      |   ✓   |   ✓   |     ✓     |         |        |             | `manage`        |
+| `view_billing`            | organisation |   ✓   |   ✓   |           |    ✓    |        |             | `billing`       |
+| `manage_billing`          | organisation |   ✓   |       |           |    ✓    |        |             | never: a person |
+| `manage_crypto_billing`   | organisation |   ✓   |       |           |    ✓    |        |             | `billing`       |
+| `view_users`              | project      |   ✓   |   ✓   |     ✓     |         |        |             | `users`         |
+| `manage_users`            | project      |   ✓   |   ✓   |     ✓     |         |        |             | never: a person |
+| `manage_production_users` | project      |   ✓   |   ✓   |           |         |        |             | never: a person |
+| `delete_users`            | project      |   ✓   |   ✓   |           |         |        |             | never: a person |
 
-`Permission::requires_person` marks the three person-only permissions, and `Access::require` refuses a token for them with `403 person_required` before it looks at the role or the scopes. Who is in an organisation, with what role, and which tokens act in it are the authority to act there: a token that could invite someone, change a role or make a token could turn itself into a membership or a credential that outlives its own scopes, expiry and revocation. So a token can't make or revoke tokens either, whatever its scopes; the `admin` scope means deleting projects and environments, and nothing else.
+`Permission::requires_person` marks the person-only permissions, and `Access::require` refuses a token for them with `403 person_required` before it looks at the role or the scopes. Who is in an organisation, with what role, and which tokens act in it are the authority to act there: a token that could invite someone, change a role or make a token could turn itself into a membership or a credential that outlives its own scopes, expiry and revocation. So a token can't make or revoke tokens either, whatever its scopes; the `admin` scope means deleting projects and environments, and nothing else.
 
 | Operations                                                                                                 | Needs                                                                                                                                                                            |
 | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `whoami`, `organizations`                                                                                  | signed in (a person or a token)                                                                                                                                                  |
 | `create_organization`, `accept_invitation`                                                                 | a person, never a token                                                                                                                                                          |
-| `members`, `projects`                                                                                      | `view_organization`                                                                                                                                                              |
+| `members`                                                                                                  | `view_members`                                                                                                                                                                   |
+| `projects`                                                                                                 | `view_organization`; the answer has only the projects the caller can see, each with their role on it                                                                             |
+| `project_access`, `set_project_access`, `remove_project_access`                                            | `manage_project_access`; a person only                                                                                                                                           |
+| `organization_access`                                                                                      | `manage_members`; a person only                                                                                                                                                  |
 | `invite_member`, `invitations`, `revoke_invitation`, `set_member_role`, `remove_member`                    | `manage_members`, and `manage_owners` for any change that gives or takes the owner role; a person only                                                                           |
 | `tokens`, `create_token` (an action), `revoke_token`                                                       | `manage_tokens`; a person only                                                                                                                                                   |
 | `project`, `environments`                                                                                  | `view_projects`                                                                                                                                                                  |
@@ -398,11 +422,27 @@ Anything else, including an unknown, malformed, expired or revoked credential, i
 | `rpc.inbox`, `rpc.mark_read`, `rpc.mark_all_read`, `rpc.job_status`, `rpc.cancel_job`, `rpc.service_token` | `leptoskit_rpc`'s own, served by every leptoskit server; they reach no organisation, and find nothing because the cloud writes no notices or jobs and forwards nobody's identity |
 
 - A token has a permission when one of its scopes grants it _and_ its maker's current role does, so a demotion or removal takes effect on their tokens at once; removing a member also revokes their tokens. A token bound to a project has no organisation-level permission except `view_organization`, and every other project is "not found" to it.
-- `access::OPERATIONS` lists every served operation with its requirement. `tests/authorization.rs` checks that list against everything the server's router serves (`leptoskit_rpc::server::registrations_in(None)`, nothing filtered, the `rpc.*` operations included) and that the OpenAPI document publishes nothing else. It then runs every operation as a person with each role, as that person through the CLI, as a token for each role × each scope × bound to a project or not (70 tokens; a token whose maker isn't an owner or admin is made by an owner who is then demoted, which is how one comes to exist), and as nobody, and checks each answer's status and code against the table, so an operation without a decided permission fails the build.
+- `access::OPERATIONS` lists every served operation with its requirement. `tests/authorization.rs` checks that list against everything the server's router serves (`leptoskit_rpc::server::registrations_in(None)`, nothing filtered, the `rpc.*` operations included) and that the OpenAPI document publishes nothing else. It then runs every operation as a person with each role, as that person through the CLI, as people with a role on one project beside it, as a token for each role × each scope × bound to a project or not (84 tokens; a token whose maker isn't an owner or admin is made by an owner who is then demoted, which is how one comes to exist), and as nobody, and checks each answer's status and code against the table, so an operation without a decided permission fails the build.
 - Seeing comes before being allowed: an organisation or project the caller can't see is `404 organization_not_found` / `project_not_found`, worded the same whether or not it exists. Then a token asking for a person-only permission is `403 person_required`, and a missing permission is `403 insufficient_role`, `insufficient_scope` or `project_token`, in that order. Organisations, projects and environments are named by slug; the IDs that name a member, an invitation or a token are looked up only inside the organisation already authorised, so another tenant's ID is the same `404` as a made-up one.
 - Deleting a project takes `confirm` equal to its slug, and an environment its name (`409 confirmation_mismatch` otherwise), plus the `admin` scope by name for a token. Production can't be deleted (`403 production`).
 
 **Organisations and members.** The first call from a person makes their personal organisation. Its slug is tried in this order: their primary verified address's local part made a slug (`ana`), or `personal` without a usable one; then `ana-2` and `ana-3`; then `ana-` and ten random hex characters (40 bits), up to eight times. A reserved or taken slug moves on to the next. The friendly slugs stay derivable from an address, because the console shows the slug and a recognisable one is friendlier, so anyone who knows an address can take them first; that only moves its person to a random slug nobody can take in advance, so nobody can stop another person's first sign-in. Running out of random slugs means the server's randomness is broken, and is a `500`. A unique `tenants.personal_owner` column makes the organisation once however many first requests race: a request that loses looks again and finds the winner's. Slugs refuse the console's route words: `sign-in`, `device`, `welcome`, `invitations`, `todo`, `account`, `organizations` and `operator` for organisations; `new` and `settings` for projects; `releases`, `stores`, `publish`, `sign`, `settings`, `ship` and `logs` for environments. Only owners make or unmake owners, and the last owner can't be demoted or removed (`409 last_owner`). A person may remove themselves (leave) without `manage_members`, subject to that; a token removing its own maker is managing members, and refused. Concurrent changes keep an owner: the changes run serializable, so when two owners demote or remove each other at once, the one that runs second finds its caller no longer an owner.
+
+**One project at a time.** A role in the organisation reaches every project in it, except a contributor's, which reaches none. `project_access` holds a `ProjectRole` (`admin`, `developer` or `viewer`) for one membership on one project. The stronger of the two decides on that project (`ProjectRole::stronger`), and nothing takes away, so there is no deny rule and no order to reason about:
+
+| On a project | The same as an organisation's | May there                      |
+| ------------ | ----------------------------- | ------------------------------ |
+| `admin`      | `owner` or `admin`            | every project-level permission |
+| `developer`  | `developer`                   | what a developer may           |
+| `viewer`     | `viewer` or `billing`         | `view_projects`                |
+
+- A project a contributor has no role on is `404 project_not_found`, worded as for one that doesn't exist; `projects` and `in_flight` leave it out. They see the organisation, never who is in it (`view_members`).
+- A project role gives nothing at the organisation's level: a project's admin says who in the organisation works on it (`manage_project_access`), and only the organisation's owners and admins invite anyone new.
+- `set_project_access` names a member by account ID or verified address. An address nobody in the organisation has is `404 member_not_found`, whether or not it has an account elsewhere. A role that theirs in the organisation covers already is `409 already_reaches`, so the list never holds one that does nothing when it is given. One that stops mattering later (a contributor made a developer) is kept, for when it matters again.
+- The row hangs off the membership with `ON DELETE CASCADE`, so it goes however someone leaves: removed, leaving, a directory sync, an account deleted. Coming back starts without it. Merging two accounts keeps the stronger role on each project (`server/merging.rs`).
+- An invitation can come with up to 50 project roles (`invitation_projects`). They're given in the transaction that accepts it, by `accept_invitation` or by auth's own join page (`OrganizationChange::Accept`). Someone already in the organisation keeps any stronger role they had.
+- A token follows its maker's roles as they are now, on projects too.
+- **What it costs.** Every operation starts by asking who the caller is on what it names, so that is one statement joining the organisation, its tenant, the membership, the project and the project role, each through a unique index. It used to be up to four round trips. `whoami`, `members` and `in_flight` no longer read a row per organisation, member or environment.
 
 **Renaming.** `rename_organization` (`lk cloud org rename`, and the username on the console's account page for a personal organisation) changes an organisation's slug, its name, or both. Only an owner may, and only as a person: it reuses `manage_owners`, which no token scope grants. The new slug keeps `create_organization`'s rules and refuses the console's route words; a slug in use is `409 slug_taken`, and giving what it has already changes nothing and writes no audit entry. A slug change is refused with `409 deployment_in_flight` while any of the organisation's deployments is queued, building, or rolling out, because the build and release were queued naming the old slug; the name alone may change at any time. The old slug is free for anyone at once and nothing redirects from it. The audit entry `organization.rename` names the old and new slug and name. What follows from a new slug:
 

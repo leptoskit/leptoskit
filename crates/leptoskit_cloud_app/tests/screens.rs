@@ -160,6 +160,7 @@ fn project(slug: &str, name: &str) -> ProjectSummary {
 		"slug": slug,
 		"name": name,
 		"region": "eu-central",
+		"role": "admin",
 		"created_at": "2026-11-02T10:00:00Z",
 	}))
 	.expect("a project")

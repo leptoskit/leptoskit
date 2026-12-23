@@ -10,6 +10,9 @@ Commands:
   list    Lists the selected organization's projects
   create  Creates a project with a production environment
   show    Shows the selected project and its environments
+  access  Lists who can see the selected project and what they are on it, with anyone invited to it
+  grant   Gives someone in the organization a role on the selected project, or changes the one they have. It adds to their role in the organization, and the stronger of the two counts
+  revoke  Takes back the role someone was given on the selected project. Their role in the organization stays
   delete  Deletes a project and everything in it
   help    Print this message or the help of the given subcommand(s)
 

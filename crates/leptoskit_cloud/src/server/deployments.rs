@@ -2590,45 +2590,52 @@ pub(crate) async fn in_flight(
 	.await?;
 	let organization_id = access.organization.id;
 	let bound = access.caller.token().and_then(|token| token.project);
-	let rows = Deployment::query()
+	let mut rows = Deployment::query()
 		.filter(|row| {
 			row.organization_id.eq(organization_id) & row.in_flight_environment.is_not_null()
 		})
 		.order_by(|row| row.created_at.asc())
 		.all(cx.db())
 		.await?;
-	let projects: BTreeMap<Id<Project>, String> = Project::query()
-		.filter(|row| row.organization_id.eq(organization_id))
+	rows.retain(|row| bound.is_none_or(|bound| bound == row.project_id));
+
+	if rows.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	// Someone sees what ships in the projects they see.
+	let projects: BTreeMap<Id<Project>, String> =
+		super::seen::projects(cx.db(), organization_id, access.membership, access.role)
+			.await?
+			.into_iter()
+			.map(|(project, _)| (project.id, project.slug))
+			.collect();
+	let environments: Vec<Id<Environment>> = rows.iter().map(|row| row.environment_id).collect();
+	let environments: BTreeMap<Id<Environment>, String> = Environment::query()
+		.filter(|row| row.id.in_list(environments))
 		.all(cx.db())
 		.await?
 		.into_iter()
-		.map(|row| (row.id, row.slug))
+		.map(|row| (row.id, row.name))
 		.collect();
-	let mut out = Vec::new();
 
-	for row in rows
+	Ok(rows
 		.iter()
-		.filter(|row| bound.is_none_or(|bound| bound == row.project_id))
-	{
-		let environment_id = row.environment_id;
-		let environment = Environment::query()
-			.filter(|environment| environment.id.eq(environment_id))
-			.first(cx.db())
-			.await?
-			.map(|environment| environment.name)
-			.unwrap_or_default();
-		out.push(InFlightDeployment {
-			id: row.id.uuid(),
-			project: projects.get(&row.project_id).cloned().unwrap_or_default(),
-			environment,
-			number: number(row.number),
-			state: row.state.0,
-			unknown: row.unknown,
-			created_at: row.created_at,
-		});
-	}
-
-	Ok(out)
+		.filter_map(|row| {
+			Some(InFlightDeployment {
+				id: row.id.uuid(),
+				project: projects.get(&row.project_id)?.clone(),
+				environment: environments
+					.get(&row.environment_id)
+					.cloned()
+					.unwrap_or_default(),
+				number: number(row.number),
+				state: row.state.0,
+				unknown: row.unknown,
+				created_at: row.created_at,
+			})
+		})
+		.collect())
 }
 
 /// Gives up on `environment`'s resume releases and suspends that no worker

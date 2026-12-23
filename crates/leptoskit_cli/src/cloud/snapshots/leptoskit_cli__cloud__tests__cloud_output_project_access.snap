@@ -1,0 +1,8 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args, &output)"
+---
+admin      person@example.com                    owner in the organization
+developer  cy@example.com                        given on this project; contributor in the organization
+viewer     00000000-0000-0000-0000-000000000001  viewer in the organization
+viewer     dee@example.com                       invited, until 2026-11-18 00:00 UTC

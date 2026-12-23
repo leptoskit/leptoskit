@@ -6,6 +6,7 @@ use std::sync::Arc;
 use leptoskit_auth::ActiveOrganization;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::PublicSession;
+use leptoskit_auth::READ_MEMBERS;
 use leptoskit_auth::SetupParts;
 use leptoskit_auth::client::active_organization;
 use leptoskit_auth::client::mfa;
@@ -53,9 +54,10 @@ type Render = Arc<dyn Fn(&ActiveOrganization) -> Element + Send + Sync>;
 /// it, and a Members page with who's in it and their roles, the requests
 /// to join from people at its domains, inviting more people by email, and
 /// the invitations no one has answered yet. Each person sees and changes
-/// what their role lets them; deleting, setting up single sign-on, making
-/// a directory token, and making a setup link ask them to prove it's them
-/// ("Confirm it's you") first.
+/// what their role lets them, and one whose role doesn't show them who's
+/// in it (`members:read`) has no Members page; deleting, setting up single
+/// sign-on, making a directory token, and making a setup link ask them to
+/// prove it's them ("Confirm it's you") first.
 ///
 /// It shows the organization chosen with
 /// [`OrganizationSwitcher`](crate::OrganizationSwitcher), and asks for one
@@ -172,8 +174,13 @@ impl OrganizationProfile {
 			}
 		};
 
-		let labels: Vec<String> = [messages.general_page(), messages.members_page()]
+		// Someone whose role doesn't show them who's in it has no Members
+		// page, and the app's pages come after General.
+		let sees_members = organization.can(READ_MEMBERS);
+		let before = 1 + usize::from(sees_members);
+		let labels: Vec<String> = [messages.general_page()]
 			.into_iter()
+			.chain(sees_members.then(|| messages.members_page()))
 			.chain(self.pages.iter().map(|page| page.label.clone()))
 			.collect();
 		let showing = state.showing.get().min(labels.len() - 1);
@@ -193,8 +200,8 @@ impl OrganizationProfile {
 					})
 					.as_deref(),
 			),
-			MEMBERS => state.members.view(&organization),
-			other => vec![(self.pages[other - 2].render)(&organization)],
+			MEMBERS if sees_members => state.members.view(&organization),
+			other => vec![(self.pages[other - before].render)(&organization)],
 		};
 
 		root.child(
@@ -232,7 +239,7 @@ impl IntoView for OrganizationProfile {
 
 /// The General page's place in the navigation.
 const GENERAL: usize = 0;
-/// The Members page's place in the navigation.
+/// The Members page's place in the navigation, for those who see it.
 const MEMBERS: usize = 1;
 
 /// The organization page's state, made once under the app's root owner
@@ -286,11 +293,12 @@ impl ProfileState {
 		// they're the only owner, who can't leave.
 		let members = MembersState::new(active, move || {
 			signed_in()
-				&& (showing.get() == MEMBERS
-					|| (showing.get() == GENERAL
-						&& active.data().flatten().is_some_and(|organization| {
-							organization.role == leptoskit_auth::OWNER_ROLE
-						})))
+				&& active.data().flatten().is_some_and(|organization| {
+					organization.can(READ_MEMBERS)
+						&& (showing.get() == MEMBERS
+							|| (showing.get() == GENERAL
+								&& organization.role == leptoskit_auth::OWNER_ROLE))
+				})
 		});
 		// Another organization: nothing typed for the last one stays.
 		let shown = RwSignal::new(None);

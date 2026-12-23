@@ -38,6 +38,7 @@ pub const fn role_name(role: OrganizationRole) -> &'static str {
 		OrganizationRole::Developer => "Developer",
 		OrganizationRole::Billing => "Billing",
 		OrganizationRole::Viewer => "Viewer",
+		OrganizationRole::Contributor => "Contributor",
 	}
 }
 

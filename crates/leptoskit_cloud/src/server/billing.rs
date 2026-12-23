@@ -600,7 +600,7 @@ pub(crate) async fn estimate(
 		cx.db(),
 		cx.context(),
 		organization,
-		Permission::ViewProjects,
+		Permission::ViewOrganization,
 	)
 	.await?;
 	let services = &services(cx.context())?.with_pricing(cx.db()).await?;
@@ -1001,6 +1001,7 @@ async fn at_the_cap_for(
 
 	let (organization, role) = (&access.organization, access.role);
 	let slug = &organization.slug;
+	let listed = access.where_members_are();
 	let past = past_the_cap(db, shipping, organization).await?;
 	// One of this cloud's operators grants the plan themselves, as the
 	// console's plan card offers them.
@@ -1038,13 +1039,11 @@ async fn at_the_cap_for(
 		(_, true, None) if operates => format!(" You can see the usage in {usage}, and {grant}."),
 		(_, true, None) => format!(" You can see the usage in {usage}."),
 		(false, true, Some(step)) => format!(
-			" You can see the usage in {usage}; the {} of `{slug}` {step} there (`lk cloud org \
-			 members {slug}` lists them).",
+			" You can see the usage in {usage}; the {} of `{slug}` {step} there{listed}.",
 			crate::access::who_may(Permission::ManageBilling)
 		),
 		(false, false, Some(step)) => format!(
-			" The {} of `{slug}` {step} in the console's Billing (`lk cloud org members {slug}` \
-			 lists them).",
+			" The {} of `{slug}` {step} in the console's Billing{listed}.",
 			crate::access::who_may(Permission::ManageBilling)
 		),
 		(_, false, None) if operates => format!(" You can {grant}."),
@@ -1170,20 +1169,21 @@ pub(crate) fn stopped_over_limits(
 	))
 }
 
-/// [`stopped_over_limits`] as `role` reads it on the environment's
-/// status: someone who may change the scale and wake it gets the refusal's
-/// commands; anyone else is told who does, as the console tells them,
-/// with no command they couldn't run.
+/// [`stopped_over_limits`] as `access`'s caller reads it on the
+/// environment's status: someone who may change the scale and wake it gets
+/// the refusal's commands; anyone else is told who does, as the console
+/// tells them, with no command they couldn't run.
 pub(crate) fn stopped_over_limits_for(
 	shipping: &Shipping,
-	organization: &Org,
+	access: &authorize::Access,
 	environment: &Environment,
-	role: crate::access::Role,
 ) -> rpc::Error {
-	use crate::access::Permission;
 	use crate::access::who_may;
 
-	if role.allows(Permission::ManageEnvironments) && role.allows(Permission::Deploy) {
+	let organization = &access.organization;
+
+	if access.role_allows(Permission::ManageEnvironments) && access.role_allows(Permission::Deploy)
+	{
 		return stopped_over_limits(shipping, organization, environment);
 	}
 	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
@@ -1191,12 +1191,12 @@ pub(crate) fn stopped_over_limits_for(
 	let slug = &organization.slug;
 	let plan = plan_called(shipping, organization);
 	let either = |permission| who_may(permission).replace(" and ", " or ");
+	let listed = access.where_members_are();
 	if over_limits(shipping, organization, &environment.scale.0).is_empty() {
 		return rpc::Error::conflict(format!(
 			"plan_limit_exceeded: `{name}` stopped for asking more than the {plan} plan of \
 			 `{slug}` allowed, and every process fits now: it starts again once one of the {} of \
-			 `{slug}` wakes it (`lk cloud org members {slug}` lists them). Its data, domains and \
-			 secrets are kept",
+			 `{slug}` wakes it{listed}. Its data, domains and secrets are kept",
 			either(Permission::Deploy)
 		));
 	}
@@ -1204,7 +1204,7 @@ pub(crate) fn stopped_over_limits_for(
 	// where, as the console's card links them to Billing.
 	let move_it = if !sells {
 		format!("or once this cloud's operators grant `{slug}` a plan that allows this one")
-	} else if role.allows(Permission::ManageBilling) {
+	} else if access.role.allows(Permission::ManageBilling) {
 		format!("or once you move `{slug}` to a plan that allows this one in the console's Billing")
 	} else {
 		format!("or once `{slug}` moves to a plan that allows this one")
@@ -1212,8 +1212,7 @@ pub(crate) fn stopped_over_limits_for(
 	rpc::Error::conflict(format!(
 		"plan_limit_exceeded: `{name}` asks for more than the {plan} plan of `{slug}` allows. It \
 		 starts again once one of the {} of `{slug}` changes its scale to one the {plan} plan \
-		 allows (`lk cloud org members {slug}` lists them), {move_it}. Its data, domains and \
-		 secrets are kept",
+		 allows{listed}, {move_it}. Its data, domains and secrets are kept",
 		either(Permission::ManageEnvironments),
 	))
 }
