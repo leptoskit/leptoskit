@@ -713,6 +713,20 @@ pub(crate) fn prepare_event_payload(
 		return Some(crate::serialize_value(&masked).into_bytes());
 	}
 
+	// A key typed into a field is a letter of its text. The others, such as
+	// Enter, and shortcuts say nothing about it.
+	if redaction == Redaction::Text
+		&& kind == EventKind::Key
+		&& let Ok(mut press) = serde_json::from_str::<leptoskit_native::KeyPress>(payload)
+		&& press.key.chars().count() == 1
+		&& !press.ctrl
+		&& !press.meta
+	{
+		press.key = leptoskit_trace::redact(&press.key, secure);
+
+		return serde_json::to_vec(&press).ok();
+	}
+
 	Some(payload.as_bytes().to_vec())
 }
 

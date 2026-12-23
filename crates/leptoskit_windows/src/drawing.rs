@@ -136,6 +136,22 @@ pub(crate) fn text_flags(style: TextStyle) -> DRAW_TEXT_FORMAT {
 	}
 }
 
+impl Font {
+	/// The height of a line of text, in pixels.
+	pub fn line_height(&self) -> i32 {
+		let mut metrics = TEXTMETRICW::default();
+		// SAFETY: The local memory DC and font are used only on this thread.
+		unsafe {
+			let dc = CreateCompatibleDC(None);
+			let previous = SelectObject(dc, self.0.into());
+			let _ = GetTextMetricsW(dc, &raw mut metrics);
+			SelectObject(dc, previous);
+			let _ = DeleteDC(dc);
+		}
+		metrics.tmHeight
+	}
+}
+
 impl TextMeasurer for WindowsTextMeasurer {
 	fn measure(&self, text: &str, style: TextStyle, available: Size<AvailableSpace>) -> Size<f32> {
 		if text.is_empty() {

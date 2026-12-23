@@ -20,6 +20,8 @@ mod application {
 	use std::time::Duration;
 	use std::time::Instant;
 
+	use leptoskit::native::EventOutcome;
+	use leptoskit::native::NativeEvent;
 	use leptoskit::native::RiveEnvironment;
 	use leptoskit::wasm::WasmHost;
 	use leptoskit::windows::WindowsBackend;
@@ -124,28 +126,40 @@ mod application {
 		let (weak, weak_window) = (Rc::downgrade(host), Rc::downgrade(window));
 		let event_mounted = Rc::clone(mounted);
 		let event_failure = Rc::clone(failure);
-		let listener = Rc::new(move |node, event| {
+		let deliver = Rc::new(move |node, event: &NativeEvent| {
 			let (Some(host), Some(window)) = (weak.upgrade(), weak_window.upgrade()) else {
-				return;
+				return EventOutcome::Unhandled;
 			};
 
 			if !window.is_open() {
-				return;
+				return EventOutcome::Unhandled;
 			}
 
-			let dispatch = host.borrow_mut().dispatch(node, &event);
+			let dispatch = host.borrow_mut().dispatch(node, event);
 			let result = dispatch
-				.map(|_| ())
 				.map_err(|error| -> Box<dyn std::error::Error> { error.into() })
-				.and_then(|()| remount(&window, &host.borrow(), &event_mounted));
+				.and_then(|outcome| {
+					remount(&window, &host.borrow(), &event_mounted)?;
 
-			if let Err(error) = result {
+					Ok(outcome)
+				});
+
+			result.unwrap_or_else(|error| {
 				event_failure.replace(Some(error));
 				close_failed(&window);
-			}
+
+				EventOutcome::Unhandled
+			})
 		});
-		host.borrow_mut()
-			.update_backend(|backend| backend.set_event_listener(listener));
+		let events = Rc::clone(&deliver);
+		host.borrow_mut().update_backend(|backend| {
+			backend.set_event_listener(Rc::new(move |node, event| {
+				events(node, &event);
+			}));
+			backend.set_key_listener(Rc::new(move |node, key| {
+				deliver(node, &NativeEvent::Key(key.clone()))
+			}));
+		});
 	}
 
 	fn install_viewport(

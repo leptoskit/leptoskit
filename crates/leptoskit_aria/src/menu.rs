@@ -44,9 +44,9 @@ struct Item {
 /// change.
 ///
 /// Where each part works follows [`Popover`] and key delivery: all of it on
-/// the web and in the terminal. On the other backends the menu shows and
-/// its items run, but the arrow keys, Escape and a press outside do nothing
-/// yet, so the button and the items are how it closes.
+/// the web, in the terminal, on Windows and on Linux. On macOS, iOS and
+/// Android the menu shows, its items run and a press outside closes it, but
+/// the arrow keys do nothing yet.
 ///
 /// ```
 /// use leptoskit_aria::Menu;

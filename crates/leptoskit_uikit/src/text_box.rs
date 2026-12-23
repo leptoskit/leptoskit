@@ -132,7 +132,7 @@ impl PaddedField {
 
 /// Places a text view's text inside `insets`, or inside UIKit's own when
 /// unset. Returns where its first line starts.
-pub(crate) fn pad_area(text: &UITextView, insets: Option<Rect<f32>>) -> CGPoint {
+fn pad_area(text: &UITextView, insets: Option<Rect<f32>>) -> CGPoint {
 	let inset = insets.map_or(AREA_INSETS, |insets| UIEdgeInsets {
 		top: f64::from(insets.top),
 		left: f64::from(insets.left),
@@ -155,4 +155,17 @@ pub(crate) fn pad_area(text: &UITextView, insets: Option<Rect<f32>>) -> CGPoint 
 	}
 
 	CGPoint::new(inset.left + padding, inset.top)
+}
+
+/// Places a placeholder where the text would be: inside the container's inset
+/// and its line fragment padding, on as many lines as it needs.
+pub(crate) fn fit_placeholder(text: &UITextView, placeholder: &UILabel, insets: Option<Rect<f32>>) {
+	let origin = pad_area(text, insets);
+	let right = text.textContainerInset().right + text.textContainer().lineFragmentPadding();
+	let width = (text.bounds().size.width - origin.x - right).max(0.0);
+	let height = placeholder
+		.sizeThatFits(CGSize::new(width, f64::MAX))
+		.height;
+
+	placeholder.setFrame(CGRect::new(origin, CGSize::new(width, height)));
 }

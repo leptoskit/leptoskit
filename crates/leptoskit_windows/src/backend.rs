@@ -16,6 +16,7 @@ use leptoskit_native::Progress;
 use leptoskit_native::Role;
 use leptoskit_native::SharedTextMeasurer;
 use leptoskit_yoga::NodeId;
+use leptoskit_yoga::Rect;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::*;
@@ -42,6 +43,7 @@ use crate::drawing::WindowsTextMeasurer;
 use crate::events::EventListener;
 use crate::events::EventSink;
 use crate::events::install_subclass;
+use crate::keys::KeyListener;
 use crate::overlay::Shell;
 use crate::pointer::Tooltip;
 use crate::pointer::sync_tooltip;
@@ -122,6 +124,8 @@ pub(crate) struct Widget {
 	pub shell: Option<Shell>,
 	/// The hint shown while the pointer rests over the widget.
 	pub tooltip: RefCell<Option<Tooltip>>,
+	/// Whether an empty text area last drew its placeholder.
+	pub hinted: Cell<bool>,
 	/// This widget, for the callbacks of the windows it owns.
 	this: Weak<Self>,
 }
@@ -284,6 +288,20 @@ impl WindowsBackend {
 	/// actions.
 	pub fn set_event_listener(&mut self, listener: EventListener) {
 		*self.sink.listener.borrow_mut() = Some(listener);
+	}
+
+	/// Receives each key [`WindowsWindow`](crate::WindowsWindow)'s message
+	/// loop takes for this backend's windows, at the element with focus or at
+	/// the root, before a control acts on it. The control never sees a key the
+	/// listener answers [`EventOutcome::Handled`] for.
+	///
+	/// Deliver it to the surface as a [`NativeEvent::Key`], which runs the
+	/// `on_key` handlers around the element and then the app's shortcuts.
+	///
+	/// [`EventOutcome::Handled`]: leptoskit_native::EventOutcome::Handled
+	/// [`NativeEvent::Key`]: leptoskit_native::NativeEvent::Key
+	pub fn set_key_listener(&mut self, listener: KeyListener) {
+		*self.sink.keys.borrow_mut() = Some(listener);
 	}
 
 	/// The outer window whose frame is controlled by Yoga.
@@ -969,6 +987,15 @@ impl Widget {
 		)
 	}
 
+	/// The color of the widget's text: the app's, or one that suits the window.
+	pub fn foreground(&self) -> Color {
+		self.props.borrow().color.unwrap_or(if self.dark.get() {
+			Color::rgba(245, 245, 245, 255)
+		} else {
+			Color::rgba(20, 20, 20, 255)
+		})
+	}
+
 	pub fn content(&self) -> HWND {
 		self.document.unwrap_or(self.frame)
 	}
@@ -1362,6 +1389,11 @@ impl Widget {
 
 		if self.kind.is_text_field() {
 			update_input(control, props, rtl);
+			// A text area's placeholder is drawn here, not by Windows.
+			// SAFETY: The edit control is live.
+			unsafe {
+				let _ = InvalidateRect(Some(control), None, true);
+			}
 		}
 
 		if self.kind == NativeKind::LinearProgressIndicator {
@@ -1434,36 +1466,119 @@ impl Widget {
 		}
 	}
 
-	fn layout_control(&self) {
-		let Some(control) = self.control else { return };
+	/// Where the standard control goes in its frame, in pixels: inside the
+	/// border, and for text inside the padding too, since layout gives a frame
+	/// its element's whole box.
+	fn control_box(&self) -> RECT {
 		let [_, _, width, height] = self.layout.get();
 		let scale = self.scale();
-		let border = (self
-			.props
-			.borrow()
-			.border_width
-			.unwrap_or(0.0)
-			.max(0.0)
-			.min(width.min(height) / 2.0)
-			* scale)
-			.round() as i32;
-		let [width, height] = [
-			(width * scale).round() as i32,
-			(height * scale).round() as i32,
-		];
+		let props = self.props.borrow();
+		// A text area's scroll bar belongs at its edge, so the control keeps
+		// the padding inside itself.
+		let insets = props
+			.content_insets
+			.filter(|_| self.kind != NativeKind::TextArea)
+			.unwrap_or_else(|| {
+				let border = props
+					.border_width
+					.unwrap_or(0.0)
+					.max(0.0)
+					.min(width.min(height) / 2.0);
+				Rect {
+					top: border,
+					right: border,
+					bottom: border,
+					left: border,
+				}
+			});
+		let pixels = |length: f32| (length * scale).round() as i32;
+		let mut space = RECT {
+			left: pixels(insets.left),
+			top: pixels(insets.top),
+			right: pixels(width - insets.right).max(pixels(insets.left)),
+			bottom: pixels(height - insets.bottom).max(pixels(insets.top)),
+		};
+
+		// An edit control draws its one line at its top, and a field is
+		// taller than its line.
+		if self.kind.is_text_field() && self.kind != NativeKind::TextArea {
+			let line = self.font.borrow().line_height();
+			let extra = (space.bottom - space.top - line).max(0);
+			space.top += extra / 2;
+			space.bottom -= extra - extra / 2;
+		}
+
+		space
+	}
+
+	/// Keeps an edit control's text away from its edges: by the app's padding,
+	/// or by the little space Windows leaves.
+	fn pad_field(&self, control: HWND, space: RECT) {
+		let insets = self.props.borrow().content_insets;
+		let margin = if insets.is_some() { 0 } else { EC_USEFONTINFO };
+		// SAFETY: The edit control is live.
+		unsafe {
+			SendMessageW(
+				control,
+				EM_SETMARGINS,
+				Some(WPARAM((EC_LEFTMARGIN | EC_RIGHTMARGIN) as usize)),
+				Some(LPARAM((margin | (margin << 16)) as isize)),
+			);
+		}
+
+		if self.kind != NativeKind::TextArea {
+			return;
+		}
+
+		let scale = self.scale();
+		let pixels = |length: f32| (length * scale).round() as i32;
+		let mut client = RECT::default();
+		// SAFETY: The edit control is live, and the rectangle outlives each
+		// synchronous call. Without one, Windows goes back to its own.
+		unsafe {
+			GetClientRect(control, &raw mut client).expect("owned edit has a client rectangle");
+			let text = insets.map(|insets| {
+				let left = pixels(insets.left) - space.left;
+				let top = pixels(insets.top) - space.top;
+				RECT {
+					left,
+					top,
+					right: (client.right + space.left - pixels(insets.right)).max(left + 1),
+					bottom: (client.bottom + space.top - pixels(insets.bottom)).max(top + 1),
+				}
+			});
+			SendMessageW(
+				control,
+				EM_SETRECT,
+				None,
+				Some(LPARAM(
+					text.as_ref()
+						.map_or(0, |text| std::ptr::from_ref(text) as isize),
+				)),
+			);
+		}
+	}
+
+	fn layout_control(&self) {
+		let Some(control) = self.control else { return };
+		let space = self.control_box();
 		// SAFETY: The control's client frame stays inside its Yoga-owned outer
 		// box.
 		unsafe {
 			SetWindowPos(
 				control,
 				Some(HWND_BOTTOM),
-				border,
-				border,
-				width - 2 * border,
-				height - 2 * border,
+				space.left,
+				space.top,
+				space.right - space.left,
+				space.bottom - space.top,
 				SWP_NOACTIVATE,
 			)
 			.expect("owned control accepts layout");
+		}
+
+		if self.kind.is_text_field() {
+			self.pad_field(control, space);
 		}
 	}
 
@@ -1843,6 +1958,7 @@ impl NativeBackend for WindowsBackend {
 			accessibility: self.accessibility.clone(),
 			shell: matches!(kind, NativeKind::Modal | NativeKind::Popover).then(Shell::new),
 			tooltip: RefCell::default(),
+			hinted: Cell::new(false),
 			this: this.clone(),
 		});
 		install_subclass(&widget, frame, false);

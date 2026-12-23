@@ -18,6 +18,8 @@ mod backend;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod frame;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+mod keys;
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod measure;
 
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
@@ -35,6 +37,8 @@ mod vector;
 pub use backend::EventListener;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub use backend::GtkBackend;
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub use backend::KeyListener;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub use gtk;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]

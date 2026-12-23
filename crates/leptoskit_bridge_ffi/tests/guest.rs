@@ -157,12 +157,16 @@ unsafe fn requests(guest: *const Guest) -> Vec<u64> {
 }
 
 fn app() -> *mut App {
+	app_running(GUEST)
+}
+
+fn app_running(guest: &str) -> *mut App {
 	let mut diagnostic = MaybeUninit::uninit();
 	// SAFETY: The input outlives the call and the output is writable.
 	let app = unsafe {
 		create(
-			GUEST.as_ptr(),
-			GUEST.len(),
+			guest.as_ptr(),
+			guest.len(),
 			diagnostic.as_mut_ptr(),
 			|app| {
 				app.with_host(|host| {
@@ -291,6 +295,70 @@ fn a_text_size_that_is_no_size_fails_the_guest() {
 		});
 		let reason = String::from_utf8(take(lk_guest_error(guest))).unwrap();
 		assert!(reason.contains("text scale"), "{reason}");
+		assert_eq!(lk_guest_stop(guest), 0);
+		lk_app_destroy(app);
+	}
+}
+
+#[test]
+fn the_guest_measures_its_text_again_in_new_fonts() {
+	/// Shows one label.
+	const LABEL: &str = r#"(module
+ (import "leptoskit" "node_create" (func $create (param i64 i32)))
+ (import "leptoskit" "node_set_props" (func $props (param i64 i32 i32)))
+ (import "leptoskit" "commit" (func $commit))
+ (memory (export "memory") 1)
+ (data (i32.const 16) "{\"text\":\"Hello\"}")
+ (func (export "leptoskit_main")
+   (call $create (i64.const 1) (i32.const 1))
+   (call $props (i64.const 1) (i32.const 16) (i32.const 16))
+   (call $commit))
+ (func (export "leptoskit_event") (param i64 i32 i32 i32) (result i32) (i32.const 0)))"#;
+	static MEASURED: AtomicUsize = AtomicUsize::new(0);
+
+	unsafe extern "C" fn measure(
+		_: *mut c_void,
+		_: *const u8,
+		_: usize,
+		size: f32,
+		_: u32,
+		_: i32,
+		_: f32,
+		_: bool,
+		_: f32,
+		out: *mut f32,
+	) -> bool {
+		MEASURED.fetch_add(1, Ordering::SeqCst);
+		// SAFETY: The bridge lends two writable floats.
+		unsafe {
+			out.write(size);
+			out.add(1).write(size);
+		}
+		true
+	}
+
+	unsafe extern "C" fn unused(_: *mut c_void) {}
+
+	let app = app_running(LABEL);
+	let measurer = NativeTextMeasurer {
+		context: ptr::null_mut(),
+		measure: Some(measure),
+		release: Some(unused),
+	};
+	// SAFETY: The app is live and not lent yet, and nothing needs releasing.
+	assert_eq!(unsafe { lk_app_set_text_measurer(app, measurer) }, 0);
+	let (guest, _) = spawn(app);
+
+	// SAFETY: As above.
+	unsafe {
+		assert_eq!(lk_guest_start(guest, 390.0, 844.0), 0);
+		wait("the label", || transaction(guest));
+		let before = MEASURED.load(Ordering::SeqCst);
+		assert_eq!(lk_guest_fonts_changed(guest), 0);
+		wait("another measurement", || {
+			(MEASURED.load(Ordering::SeqCst) > before).then_some(())
+		});
+		assert_eq!(lk_guest_failed(guest), 0);
 		assert_eq!(lk_guest_stop(guest), 0);
 		lk_app_destroy(app);
 	}

@@ -223,7 +223,7 @@ class LeptosKitView(
                     context,
                 )
             check(app != 0L) { "Cannot create application" }
-            checkStatus(NativeApp.setTextMeasurer(app, NativeTextMeasurer(resources.displayMetrics)))
+            checkStatus(NativeApp.setTextMeasurer(app, NativeTextMeasurer(resources)))
             checkStatus(NativeApp.activateService(app, services))
             register(NativeApp.plugins(app), dispatcher)
             // This view drives the guest's frame clock from the Choreographer.

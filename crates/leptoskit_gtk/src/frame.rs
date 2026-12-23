@@ -277,13 +277,6 @@ mod imp {
 				snapshot.append_color(&rgba(color), &bounds);
 			}
 
-			// Text stays in its frame, as a native control does.
-			if let Some(text) = self.text.borrow_mut().as_mut() {
-				snapshot.push_clip(&bounds);
-				text.snapshot(obj.upcast_ref(), snapshot);
-				snapshot.pop();
-			}
-
 			let shown = self.shown();
 
 			for child in self.children.borrow().iter() {
@@ -314,6 +307,14 @@ mod imp {
 						snapshot.pop();
 					}
 				}
+			}
+
+			// Text stays in its frame, as a native control does. A field's hint
+			// goes over the field, which may have a background of its own.
+			if let Some(text) = self.text.borrow_mut().as_mut() {
+				snapshot.push_clip(&bounds);
+				text.snapshot(obj.upcast_ref(), snapshot);
+				snapshot.pop();
 			}
 
 			// Paint each edge independently so `border-t` / `border-l-2` match

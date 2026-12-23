@@ -8,6 +8,7 @@ extension UIKitControls {
         try paddedText()
         try placeholderColors()
         try fittedSwitch()
+        try readableSwitch()
     }
 
     /// The first and last point row and the first point column that a view draws in, inside its own box.
@@ -200,6 +201,28 @@ extension UIKitControls {
             record(
                 widget.control.accessibilityLabel == "Wi-Fi" && !widget.isAccessibilityElement,
                 "the switch itself carries the accessible name")
+        }
+    }
+
+    /// A switch takes the text color, which is white on a dark screen, as its knob is.
+    private func readableSwitch() throws {
+        try rendering { host, render in
+            try render(Self.page)
+            try render(place(2, "switch", #"{"checked":true}"#, width: 40, height: 24))
+            try render(place(3, "switch", #"{"checked":false,"color":4294967295}"#, width: 40, height: 24))
+            // Each goes in front of the ones before it.
+            try render(place(4, "switch", #"{"checked":true,"color":4294967295}"#, width: 40, height: 24))
+            let switches = (host.subviews.first?.subviews ?? []).compactMap { ($0 as? MobileSwitch)?.control }
+
+            guard switches.count == 3 else {
+                record(false, "three switches are created")
+
+                return
+            }
+            record(switches[0].thumbTintColor == .black, "a knob stands out from a white track")
+            record(
+                switches[1].thumbTintColor == nil && switches[2].thumbTintColor == nil,
+                "a knob stays as UIKit draws it while the switch is off or its track is not white")
         }
     }
 }

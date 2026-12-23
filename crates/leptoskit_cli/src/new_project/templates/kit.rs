@@ -4,6 +4,7 @@ use leptoskit::prelude::ActivityIndicator;
 use leptoskit::prelude::Checkbox;
 use leptoskit::prelude::Element;
 use leptoskit::prelude::Get;
+use leptoskit::prelude::Heading;
 use leptoskit::prelude::LinearProgressIndicator;
 use leptoskit::prelude::Progress;
 use leptoskit::prelude::ProgressValue;
@@ -32,8 +33,8 @@ pub fn Page() -> Element {
 	let volume = RwSignal::new(40.0_f64);
 
 	View()
-		.class("flex-1 gap-6 bg-slate-950 p-6")
-		.child(Text("The kit").class("text-3xl font-bold text-white"))
+		.class("gap-6 p-6")
+		.child(Heading(1, "The kit").class("text-3xl font-bold text-white"))
 		.child(
 			Text("These controls are the same component on the web, phones, and desktop.")
 				.class("text-base text-slate-300"),
@@ -45,7 +46,11 @@ pub fn Page() -> Element {
 					let _ = reminders.get();
 					true
 				},
-				move || Switch(reminders.get()).on_toggle(move |checked| reminders.set(checked)),
+				move || {
+					Switch(reminders.get())
+						.aria_label("Reminders")
+						.on_toggle(move |checked| reminders.set(checked))
+				},
 			),
 		))
 		.child(row(
@@ -55,12 +60,17 @@ pub fn Page() -> Element {
 					let _ = choice.get();
 					true
 				},
-				move || Checkbox(choice.get()).on_toggle(move |checked| choice.set(checked)),
+				move || {
+					Checkbox(choice.get())
+						.aria_label("Done")
+						.on_toggle(move |checked| choice.set(checked))
+				},
 			),
 		))
 		.child(
 			TextInput()
 				.class("rounded-xl bg-slate-900 px-4 py-3 text-white")
+				.aria_label("Note")
 				.placeholder("Write something")
 				.on_change(move |text| note.set(text.to_owned())),
 		)
@@ -88,6 +98,7 @@ pub fn Page() -> Element {
 						SliderState::new(0.0, 100.0, volume.get(), None)
 							.expect("the starter slider stays inside its range"),
 					)
+					.aria_label("Level")
 					.on_value_change(move |next| volume.set(next))
 				},
 			),
@@ -96,9 +107,10 @@ pub fn Page() -> Element {
 			LinearProgressIndicator(Progress::Determinate(
 				ProgressValue::new(0.6).expect("0.6 is a completion fraction"),
 			))
+			.aria_label("Download")
 			.class("w-full"),
 		)
-		.child(ActivityIndicator(true))
+		.child(ActivityIndicator(true).aria_label("Loading"))
 }
 
 fn row(label: &str, control: impl Into<Element>) -> Element {
