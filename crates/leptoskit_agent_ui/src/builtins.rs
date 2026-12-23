@@ -225,7 +225,10 @@ fn stack() -> Component {
 fn row() -> Component {
 	Component::new(
 		"Row",
-		crate::doc_str!("Content side by side, wrapping onto more lines on narrow screens."),
+		crate::doc_str!(
+			"Content side by side, wrapping onto more lines on narrow screens. For columns under \
+			 headings use `DataTable`."
+		),
 		|props, cx| {
 			let wrap = props.bool_or("wrap", true);
 			let equal = props.bool_or("equal", false);
@@ -691,6 +694,16 @@ fn spinner() -> Component {
 	.inert()
 }
 
+/// Gives an item `parts` of its row, next to what the others have. A class
+/// such as `flex-1` would say one part in a browser, whatever the style says.
+pub(crate) fn parts_of_row(item: Element, parts: f32) -> Element {
+	item.class("min-w-0").with_style(|style| {
+		style.flex_grow = parts;
+		style.flex_shrink = 1.0;
+		style.flex_basis = Dimension::Percent(0.0);
+	})
+}
+
 /// How many letters the longest word of a cell has, within what a column can
 /// ask for.
 fn longest_word(text: &str) -> usize {
@@ -774,10 +787,8 @@ fn data_table() -> Component {
 					} else {
 						""
 					};
-					let grow = widths[index] as f32;
-					View()
-						.class("flex-1 min-w-0 px-1 py-1.5 overflow-hidden")
-						.with_style(move |style| style.flex_grow = grow)
+					parts_of_row(View(), widths[index] as f32)
+						.class("px-1 py-1.5 overflow-hidden")
 						.child(Text(text).class("text-sm").class(class).class(end))
 				});
 				View().class("flex-row min-w-0").children(cells)
