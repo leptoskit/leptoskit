@@ -737,6 +737,10 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		Requirement::Project(Permission::DeleteProject),
 	),
 	(
+		"transfer_project",
+		Requirement::Project(Permission::TransferProject),
+	),
+	(
 		"project_access",
 		Requirement::Project(Permission::ManageProjectAccess),
 	),

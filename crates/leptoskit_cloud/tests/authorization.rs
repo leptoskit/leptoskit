@@ -12,6 +12,7 @@ mod support;
 use std::collections::BTreeSet;
 
 use leptoskit_cloud::access::OPERATIONS;
+use leptoskit_cloud::access::Permission;
 use leptoskit_cloud::access::ProjectRole;
 use leptoskit_cloud::access::Requirement;
 use leptoskit_cloud::access::Role;
@@ -228,7 +229,9 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 	}
 
 	let allowed = match requirement {
-		Requirement::Project(_) => caller.on_web().is_some_and(|role| role.allows(permission)),
+		Requirement::Project(_) if permission.is_project_level() => {
+			caller.on_web().is_some_and(|role| role.allows(permission))
+		}
 		_ => caller.role().allows(permission),
 	};
 
@@ -742,6 +745,20 @@ impl Fixture {
 			}
 			"delete_project" => {
 				json!({ "organization": organization, "project": doomed, "confirm": doomed })
+			}
+			// Whoever may transfer a project just made `fresh`, and the
+			// organisation it goes to. Everyone else is refused before
+			// anything is asked of either.
+			"transfer_project" => {
+				let theirs = matches!(self.caller, Caller::Person(_) | Caller::Cli(_))
+					&& self.caller.role().allows(Permission::TransferProject);
+				let project = if theirs { "fresh" } else { "web" };
+				json!({
+					"organization": organization,
+					"project": project,
+					"to": "new-team",
+					"confirm": project,
+				})
 			}
 			"create_environment" => {
 				json!({

@@ -1,0 +1,8 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args, &output)"
+---
+`notes` is now `notebook` in `acme`. What it runs keeps running, at the same addresses.
+The 2 API tokens bound to it were revoked. `lk cloud token create <name> --scope deploy --org acme --project notebook` makes one for it there.
+The role one person had been given on it was taken back.
+Where a leptoskit.toml links to it, run `lk cloud link --org acme --project notebook --force` in its folder.

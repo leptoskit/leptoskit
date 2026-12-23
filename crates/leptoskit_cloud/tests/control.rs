@@ -17,6 +17,7 @@ use support::leaving;
 use support::merging;
 use support::organizations;
 use support::scenarios;
+use support::transfers;
 use support::waitlist;
 
 #[tokio::test]
@@ -118,6 +119,28 @@ async fn an_invitation_brings_its_projects() {
 #[tokio::test]
 async fn a_token_reaches_the_projects_its_maker_does() {
 	access::a_token_reaches_the_projects_its_maker_does(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_transferred_project_keeps_running() {
+	transfers::a_transferred_project_keeps_running(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn only_who_runs_both_ends_transfers_a_project() {
+	transfers::only_who_runs_both_ends_transfers_a_project(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_transfer_waits_for_what_is_under_way() {
+	transfers::a_transfer_waits_for_what_is_under_way(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_transfer_fits_the_plan_it_goes_to() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	transfers::a_transfer_fits_the_plan_it_goes_to(&app).await;
 }
 
 #[tokio::test]

@@ -202,7 +202,7 @@ fn summary(row: &Deployment, project: &str, environment: &str) -> DeploymentSumm
 /// `Conflict` (`deployment_in_flight`) while the cloud still carries out an
 /// earlier change to `environment` (a release, a stop or a wake, a backup or
 /// a restore) that isn't a deployment [`refuse_in_flight`] can name.
-fn still_busy(environment: &Environment) -> rpc::Error {
+pub(crate) fn still_busy(environment: &Environment) -> rpc::Error {
 	rpc::Error::conflict(format!(
 		"deployment_in_flight: the cloud is still applying an earlier change to `{}` (a release, \
 		 a backup or a restore), which takes a minute or two; try again then",
@@ -727,6 +727,11 @@ fn rollback_lines(target: &Deployment) -> Vec<Line> {
 }
 
 /// The organisation, project, and environment, by slug and ID.
+///
+/// The organisation is named by its slug now and by the ID of the one the
+/// project was made in ([`Project::made_in`]): the cluster's namespace is made
+/// from the IDs, and a project keeps its own when it moves to another
+/// organisation.
 pub(crate) fn environment_ref(
 	organization: &Org,
 	project: &Project,
@@ -735,7 +740,7 @@ pub(crate) fn environment_ref(
 	EnvironmentRef {
 		organization: NamedRef {
 			slug: organization.slug.clone(),
-			id: organization.id.uuid(),
+			id: project.made_in().uuid(),
 		},
 		project: NamedRef {
 			slug: project.slug.clone(),

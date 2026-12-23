@@ -1633,6 +1633,86 @@ pub(crate) async fn refuse_another_domain(
 	shipping: &Shipping,
 	organization: &Org,
 ) -> rpc::Result<()> {
+	let Some((limit, count)) = domains_allowed(db, shipping, organization).await? else {
+		return Ok(());
+	};
+
+	if count < limit {
+		return Ok(());
+	}
+
+	let slug = &organization.slug;
+	Err(rpc::Error::forbidden(if limit == 0 {
+		format!(
+			"quota_exceeded: custom domains aren't part of the {} plan of `{slug}`: to add one, {}",
+			plan_called(shipping, organization),
+			way_to_more(shipping, slug),
+		)
+	} else {
+		format!(
+			"quota_exceeded: the {} plan of `{slug}` allows {limit} custom domain{}, and it has \
+			 that many over all its projects: remove one it no longer needs (`lk cloud domain \
+			 list` lists an environment's), or {}",
+			plan_called(shipping, organization),
+			if limit == 1 { "" } else { "s" },
+			way_to_more(shipping, slug),
+		)
+	}))
+}
+
+/// `Forbidden` (`quota_exceeded`) when `project`, with its `moving` custom
+/// domains, would take `organization` past what its plan allows.
+///
+/// # Errors
+///
+/// That, or when the database fails.
+pub(crate) async fn refuse_domains_moving_in(
+	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
+	organization: &Org,
+	project: &str,
+	moving: u64,
+) -> rpc::Result<()> {
+	if moving == 0 {
+		return Ok(());
+	}
+
+	let Some((limit, count)) = domains_allowed(db, shipping, organization).await? else {
+		return Ok(());
+	};
+
+	if count.saturating_add(moving) <= limit {
+		return Ok(());
+	}
+
+	let slug = &organization.slug;
+	let domains =
+		|count: u64| format!("{count} custom domain{}", if count == 1 { "" } else { "s" });
+	let allows = match (limit, count) {
+		(0, _) => "allows none".to_owned(),
+		(_, 0) => format!("allows {limit}"),
+		_ => format!("allows {limit}, of which it uses {count}"),
+	};
+	Err(rpc::Error::forbidden(format!(
+		"quota_exceeded: `{project}` has {}, and the {} plan of `{slug}` {allows}: remove those it \
+		 can do without first (`lk cloud domain remove <hostname> --confirm <hostname>`), or {}",
+		domains(moving),
+		plan_called(shipping, organization),
+		way_to_more(shipping, slug),
+	)))
+}
+
+/// How many custom domains `organization`'s plan allows, and how many it
+/// has over every environment. `None` when its plan sets no limit.
+///
+/// # Errors
+///
+/// `Forbidden` when its plan has no price, or when the database fails.
+async fn domains_allowed(
+	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
+	organization: &Org,
+) -> rpc::Result<Option<(u64, u64)>> {
 	if let Some(error) = unpriced_error(shipping, organization) {
 		return Err(error);
 	}
@@ -1642,7 +1722,7 @@ pub(crate) async fn refuse_another_domain(
 		..
 	}) = limits(shipping, organization)
 	else {
-		return Ok(());
+		return Ok(None);
 	};
 	let organization_id = organization.id;
 	let projects: Vec<Id<Project>> = Project::query()
@@ -1672,27 +1752,7 @@ pub(crate) async fn refuse_another_domain(
 			.await?
 	};
 
-	if count >= limit {
-		let slug = &organization.slug;
-		return Err(rpc::Error::forbidden(if limit == 0 {
-			format!(
-				"quota_exceeded: custom domains aren't part of the {} plan of `{slug}`: to add one, {}",
-				plan_called(shipping, organization),
-				way_to_more(shipping, slug),
-			)
-		} else {
-			format!(
-				"quota_exceeded: the {} plan of `{slug}` allows {limit} custom domain{}, and it has \
-				 that many over all its projects: remove one it no longer needs (`lk cloud domain \
-				 list` lists an environment's), or {}",
-				plan_called(shipping, organization),
-				if limit == 1 { "" } else { "s" },
-				way_to_more(shipping, slug),
-			)
-		}));
-	}
-
-	Ok(())
+	Ok(Some((limit, count)))
 }
 
 /// Chunk size for batched `IN (...)` queries in limit enforcement.

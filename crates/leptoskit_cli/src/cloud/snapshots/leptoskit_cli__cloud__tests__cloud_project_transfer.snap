@@ -1,0 +1,41 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Moves a project to another organization with everything in it. What it runs keeps running, at the same addresses.
+
+The API tokens bound to it are revoked, and the roles people were given on it are taken back: the other organization's roles decide from then on. A leptoskit.toml that links to it is changed to match.
+
+Usage: transfer [OPTIONS] --to <TO> --confirm <CONFIRM> <SLUG>
+
+Arguments:
+  <SLUG>
+          The project's slug
+
+Options:
+      --to <TO>
+          The slug of the organization to move it to, where you may make projects
+
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
+
+      --json
+          Prints the documented JSON result
+
+      --slug <SLUG>
+          Another slug for it there, when its own is taken
+
+      --confirm <CONFIRM>
+          The project's slug, again
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+  -h, --help
+          Print help (see a summary with '-h')

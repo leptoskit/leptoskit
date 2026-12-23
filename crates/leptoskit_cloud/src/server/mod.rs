@@ -57,6 +57,7 @@ mod storage;
 pub(crate) mod subscriptions;
 mod throttle;
 pub mod tokens;
+pub(crate) mod transfers;
 pub(crate) mod uploads;
 mod users;
 mod vault;

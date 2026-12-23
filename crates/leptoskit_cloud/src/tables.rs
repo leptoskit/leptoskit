@@ -138,8 +138,21 @@ pub struct Project {
 	/// The variable names `lk cloud launch` noticed in `.env`, never their
 	/// values.
 	pub detected_variables: Json<Vec<String>>,
+	/// The organisation it was made in, once it has moved to another
+	/// ([`made_in`](Self::made_in)). It may be gone since.
+	#[db(no_foreign_key)]
+	pub home_id: Option<Id<Organization>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
+}
+
+impl Project {
+	/// The organisation it was made in, wherever it is now. A cluster finds
+	/// each environment by an ID made from this one, so what runs stays
+	/// where it is when the project moves to another organisation.
+	pub(crate) fn made_in(&self) -> Id<Organization> {
+		self.home_id.unwrap_or(self.organization_id)
+	}
 }
 
 /// Someone's role on one project, beside their role in its organisation:

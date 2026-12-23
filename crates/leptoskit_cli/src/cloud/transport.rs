@@ -384,6 +384,7 @@ fn message(code: &str) -> Option<&'static str> {
 		}
 		"production" => "Production cannot be deleted. Delete the project to remove it.",
 		"slug_taken" => "That slug is in use. Choose another slug.",
+		"same_organization" => "The project is in that organization already.",
 		"name_taken" => "That name is in use. Choose another name.",
 		"already_member" => {
 			"That person is already a member. `lk cloud org set-role <organisation> <account> \

@@ -21,6 +21,7 @@ use support::leaving;
 use support::merging;
 use support::organizations;
 use support::scenarios;
+use support::transfers;
 
 /// A control plane over a fresh, migrated database on its own Postgres,
 /// which stops when the returned guard drops, or `None` when there is no
@@ -129,6 +130,27 @@ async fn a_projects_admin_says_who_works_on_it() {
 async fn an_invitation_brings_its_projects() {
 	if let Some((_postgres, app)) = app().await {
 		access::an_invitation_brings_its_projects(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn a_transferred_project_keeps_running() {
+	if let Some((_postgres, app)) = app().await {
+		transfers::a_transferred_project_keeps_running(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn only_who_runs_both_ends_transfers_a_project() {
+	if let Some((_postgres, app)) = app().await {
+		transfers::only_who_runs_both_ends_transfers_a_project(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn a_transfer_waits_for_what_is_under_way() {
+	if let Some((_postgres, app)) = app().await {
+		transfers::a_transfer_waits_for_what_is_under_way(&app).await;
 	}
 }
 
@@ -1584,6 +1606,15 @@ mod grants {
 			let till = Till::default();
 			let app = support::app_with(db, grants::granting(&till)).await;
 			grants::a_grant_outlasts_the_subscriptions_events(&app, &till).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_transfer_fits_the_plan_it_goes_to() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::granting_with_scale_limits(&till)).await;
+			super::transfers::a_transfer_fits_the_plan_it_goes_to(&app).await;
 		}
 	}
 
