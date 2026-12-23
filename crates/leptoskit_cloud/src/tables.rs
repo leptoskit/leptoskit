@@ -302,6 +302,37 @@ pub struct SourceArchive {
 	pub created_at: Timestamp,
 }
 
+/// One piece of an app's image that the cloud stores itself: a layer, a
+/// configuration, or a manifest, kept under `images/<organization>/<row
+/// id>/<hex>` in the sources bucket, a key of its own so a deleted row's
+/// object is never a later row's. Unique by project and digest: a project's
+/// images share the layers they have in common, and no two projects do.
+/// Until `stored_at` is set it is an upload in progress.
+#[table(name = "image_objects", unique(project_id, digest), index(expires_at))]
+pub struct ImageObject {
+	pub id: Id<Self>,
+	/// Not a foreign key, and nor is `project_id`: the row outlives them
+	/// until the sweeper has deleted its object.
+	#[db(no_foreign_key)]
+	pub organization_id: Id<Organization>,
+	#[db(no_foreign_key)]
+	pub project_id: Id<Project>,
+	/// `sha256:<hex>`.
+	#[db(min_len = 71, max_len = 71)]
+	pub digest: String,
+	/// Its size in bytes, as it was promised and then checked.
+	pub size: i64,
+	/// What a manifest is served as. `None` for a layer or a configuration.
+	#[db(min_len = 1, max_len = 255)]
+	pub media_type: Option<String>,
+	pub stored_at: Option<Timestamp>,
+	/// When it is deleted: an upload nobody finished, or an image whose
+	/// project is gone. `None` while its project may still run it.
+	pub expires_at: Option<Timestamp>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
 /// A Kubernetes cluster environments run on, registered by an operator.
 #[table(name = "clusters")]
 pub struct Cluster {

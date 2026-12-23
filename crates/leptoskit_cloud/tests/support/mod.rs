@@ -16,6 +16,7 @@ pub mod databases;
 pub mod disabling;
 pub mod domains;
 pub mod grants;
+pub mod images;
 pub mod invites;
 pub mod leaving;
 pub mod limits;
@@ -315,7 +316,7 @@ pub fn config(storage: &std::path::Path) -> ControlConfig {
 			directory: storage.to_owned(),
 		},
 		apps_domain: APPS_DOMAIN.to_owned(),
-		registry: REGISTRY.to_owned(),
+		registry: Some(REGISTRY.to_owned()),
 		catalogue: None,
 		// Most tests are about none of the billing: they opt in to running
 		// unpriced, as an operator of a dev control plane writes. The ones

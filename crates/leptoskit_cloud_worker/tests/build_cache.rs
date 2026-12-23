@@ -228,6 +228,7 @@ fn input(organization: &str, project: &str, tenant: Option<Tenant>) -> BuildServ
 		toolchain: "stable".to_owned(),
 		targets: vec!["x86_64-unknown-linux-gnu".to_owned()],
 		image_repository: format!("registry.example.test/leptoskit/{organization}/{project}"),
+		image_upload: false,
 		app: AppFacts::default(),
 	}
 }

@@ -75,8 +75,17 @@ pub const SITE: &str = "LEPTOSKIT_CLOUD_SITE";
 pub const DEFAULT_REGION_VAR: &str = "LEPTOSKIT_CLOUD_DEFAULT_REGION";
 /// The domain environments are served under, such as `apps.example.com`.
 pub const APPS_DOMAIN: &str = "LEPTOSKIT_CLOUD_APPS_DOMAIN";
-/// Where built images are pushed, such as `registry.example.com/leptoskit`.
+/// A registry of the operator's own to push built images to, such as
+/// `registry.example.com/leptoskit`. Without it the control plane stores
+/// them itself; see [`IMAGES`].
 pub const REGISTRY: &str = "LEPTOSKIT_CLOUD_REGISTRY";
+/// Where the images of new builds go: `cloud`, stored by the control plane in
+/// its object store and pulled from its own address, or `registry`, pushed
+/// to [`REGISTRY`]. Without it, `registry` when [`REGISTRY`] names one
+/// outside the cluster, and `cloud` otherwise: the registry the platform used
+/// to run inside the cluster (`….svc.cluster.local`) keeps the images it has,
+/// and gets no new ones.
+pub const IMAGES: &str = "LEPTOSKIT_CLOUD_IMAGES";
 /// A JSON price catalogue's path. Without it, previews say there is no price
 /// catalogue, and `serve` refuses to start.
 pub const PRICE_CATALOGUE: &str = "LEPTOSKIT_CLOUD_PRICE_CATALOGUE";
@@ -255,6 +264,7 @@ pub const TRACKED_CLOUD_ENV_VARS: &[&str] = &[
 	DEFAULT_REGION_VAR,
 	APPS_DOMAIN,
 	REGISTRY,
+	IMAGES,
 	PRICE_CATALOGUE,
 	ALLOW_UNPRICED,
 	CLIENT_IP_HEADER,
@@ -327,8 +337,6 @@ pub const TRACKED_RUNTIME_ENV_VARS: &[&str] = &[
 
 /// `--dev`'s apps domain, unless [`APPS_DOMAIN`] says otherwise.
 pub const DEV_APPS_DOMAIN: &str = "apps.localhost";
-/// `--dev`'s registry, unless [`REGISTRY`] says otherwise.
-pub const DEV_REGISTRY: &str = "registry.localhost/leptoskit";
 
 /// Where the server listens unless [`BIND`] says otherwise: this machine
 /// only.
@@ -560,9 +568,7 @@ impl ServeConfig {
 		let apps_domain = read(vars, APPS_DOMAIN)
 			.or_else(|| dev.then(|| DEV_APPS_DOMAIN.to_owned()))
 			.ok_or(ConfigError::Missing(APPS_DOMAIN))?;
-		let registry = read(vars, REGISTRY)
-			.or_else(|| dev.then(|| DEV_REGISTRY.to_owned()))
-			.ok_or(ConfigError::Missing(REGISTRY))?;
+		let registry = registry(vars)?;
 		let catalogue = catalogue(vars)?;
 		let allow_unpriced = bool_var(vars, ALLOW_UNPRICED, false)?;
 		if allow_unpriced && !dev {
@@ -630,6 +636,30 @@ impl ServeConfig {
 			origin_from_bind,
 		})
 	}
+}
+
+/// The registry [`REGISTRY`] and [`IMAGES`] have builds push to, or `None`
+/// when the control plane stores their images itself.
+fn registry(vars: Vars<'_>) -> Result<Option<String>, ConfigError> {
+	let registry = read(vars, REGISTRY);
+
+	match read(vars, IMAGES).as_deref() {
+		None => Ok(registry.filter(|registry| !inside_cluster(registry))),
+		Some("cloud") => Ok(None),
+		Some("registry") => registry.map(Some).ok_or(ConfigError::Missing(REGISTRY)),
+		Some(_) => Err(invalid(IMAGES, "must be `cloud` or `registry`")),
+	}
+}
+
+/// Whether `registry` is a service of the cluster the control plane runs in,
+/// such as `zot.registry.svc.cluster.local:5000/leptoskit`.
+fn inside_cluster(registry: &str) -> bool {
+	let host = registry.split('/').next().unwrap_or_default();
+	let host = host.split(':').next().unwrap_or_default();
+	host.strip_suffix(".cluster.local")
+		.unwrap_or(host)
+		.rsplit_once('.')
+		.is_some_and(|(_, last)| last == "svc")
 }
 
 /// The trial from [`TRIAL_PLAN`] and [`TRIAL_DAYS`], both or neither. The
@@ -1455,7 +1485,6 @@ mod tests {
 			ORIGIN,
 			DATABASE_URL,
 			APPS_DOMAIN,
-			REGISTRY,
 			S3_ENDPOINT,
 			S3_SOURCES_BUCKET,
 			S3_LOGS_BUCKET,
@@ -1534,6 +1563,37 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn images_go_to_the_cloud_unless_an_outside_registry_is_named() {
+		let zot = "zot.registry.svc.cluster.local:5000/leptoskit";
+		let outside = "registry.example.com/leptoskit";
+
+		for (registry, images, expected) in [
+			(None, None, None),
+			(Some(outside), None, Some(outside)),
+			(Some(zot), None, None),
+			(Some(zot), Some("registry"), Some(zot)),
+			(Some(outside), Some("cloud"), None),
+			(None, Some("cloud"), None),
+		] {
+			let mut pairs = without(REGISTRY);
+			pairs.extend(registry.map(|value| (REGISTRY, value)));
+			pairs.extend(images.map(|value| (IMAGES, value)));
+			let config = ServeConfig::from_vars(&vars(&pairs), false).expect("valid");
+			assert_eq!(
+				config.control.registry.as_deref(),
+				expected,
+				"{registry:?} and {images:?}"
+			);
+		}
+
+		let mut pairs = without(REGISTRY);
+		pairs.push((IMAGES, "registry"));
+		assert_eq!(error(&pairs, false), format!("set {REGISTRY}"));
+		pairs.push((IMAGES, "elsewhere"));
+		assert!(error(&pairs, false).contains(IMAGES));
+	}
+
+	#[tokio::test]
 	async fn an_oauth_app_needs_both_halves() {
 		let mut pairs = production();
 		pairs.push((GITHUB_CLIENT_ID, "abc"));
@@ -1552,7 +1612,7 @@ mod tests {
 		assert_eq!(config.control.origin, "http://127.0.0.1:8080");
 		assert!(config.control.dev.is_some());
 		assert_eq!(config.control.apps_domain, DEV_APPS_DOMAIN);
-		assert_eq!(config.control.registry, DEV_REGISTRY);
+		assert_eq!(config.control.registry, None);
 		assert!(matches!(
 			config.control.storage,
 			StorageConfig::Local { .. }

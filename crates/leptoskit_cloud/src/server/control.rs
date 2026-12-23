@@ -31,6 +31,7 @@ use super::Shipping;
 use super::ShippingSettings;
 use super::disabling::Disabling;
 use super::identity::CloudIdentify;
+use super::images::Images;
 use super::jobs;
 use super::jobs::Swept;
 use super::leaving::Leaving;
@@ -143,9 +144,12 @@ pub struct ControlConfig {
 	/// `apps.leptoskit.dev`: a production environment at
 	/// `<project>-<organization>.<domain>`.
 	pub apps_domain: String,
-	/// Where built images are pushed, such as `registry.example.com/leptoskit`:
-	/// each project's under `<registry>/<organization id>/<project id>`.
-	pub registry: String,
+	/// A registry of the operator's to push built images to, such as
+	/// `registry.example.com/leptoskit`: each project's under
+	/// `<registry>/<organization id>/<project id>`. `None`, and the control
+	/// plane stores them itself, in `storage`, and clusters pull them from
+	/// `origin`.
+	pub registry: Option<String>,
 	/// The prices `preview_release` estimates with, when there are any.
 	pub catalogue: Option<Catalogue>,
 	/// `true` only to run without a price catalogue on purpose, for local
@@ -276,7 +280,7 @@ impl Control {
 			.build()?;
 		let cli_client_id = cli_client(&idp).await?;
 		check_apps_domain(&config.apps_domain)?;
-		check_registry(&config.registry)?;
+		config.registry.as_deref().map(check_registry).transpose()?;
 		check_catalogue(config.catalogue.as_ref(), config.allow_unpriced)?;
 		check_trial(config.trial.as_ref(), config.catalogue.as_ref())?;
 
@@ -329,7 +333,7 @@ impl Control {
 				resolver: config.resolver.clone(),
 				store: store.clone(),
 				apps_domain: config.apps_domain.clone(),
-				registry: config.registry.trim_end_matches('/').to_owned(),
+				images: Images::new(&origin, config.registry.as_deref(), &config.vault),
 				catalogue: config.catalogue.clone(),
 				trial: config.trial.clone(),
 				settings: config.shipping,
@@ -393,7 +397,8 @@ impl Control {
 		// The session layer, then the OAuth provider's outside it: the
 		// provider turns the CLI's access token into a delegation the
 		// session layer then carries.
-		let router = router.layer(auth.layer()).layer(idp.layer());
+		// Pulling an image has its own login, which neither layer knows.
+		let router = super::images::serve(router.layer(auth.layer()).layer(idp.layer()), &services);
 
 		// Asks the payment provider about every running subscription once,
 		// in the background: the first metered export waits for it, and the

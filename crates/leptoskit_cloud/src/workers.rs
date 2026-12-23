@@ -12,6 +12,8 @@
 //!           claim { wait_seconds }                 → a job and its lease, or nothing
 //!           renew { job }                          → a later expiry, and whether to stop
 //!           append_log { job, attempt, seq, lines }
+//!           begin_image_upload { job, attempt, blobs }        → where each layer goes
+//!           complete_image_upload { job, attempt, manifest }  → the image is stored
 //!           finish { job, attempt, outcome }       → accepted; the same outcome again is too
 //!           report_status { environment, observed, logs }   (cluster workers)
 //! ```
@@ -59,6 +61,7 @@ use uuid::Uuid;
 use crate::archive::Digest;
 use crate::deployments::AppFacts;
 use crate::deployments::BuildStep;
+use crate::deployments::UploadTicket;
 
 /// What every worker key starts with.
 pub const WORKER_KEY_PREFIX: &str = "lkw_";
@@ -408,8 +411,14 @@ pub struct BuildServerInput {
 	pub toolchain: String,
 	/// What `lk cloud launch` found to build, such as `server` and `web`.
 	pub targets: Vec<String>,
-	/// Where to push the image: the worker returns its digest, never a tag.
+	/// What the image is named, and unless `image_upload` is set, where to
+	/// push it: the worker returns its digest, never a tag.
 	pub image_repository: String,
+	/// The cloud stores the image itself: instead of pushing it, hand it
+	/// over with [`begin_image_upload`] and [`complete_image_upload`] before
+	/// finishing. Only a worker that says it can is given such a build.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub image_upload: bool,
 	/// What the CLI said about the app: its services and database.
 	pub app: AppFacts,
 }
@@ -495,11 +504,74 @@ pub struct BuildServerOutput {
 	pub steps: Vec<BuildStep>,
 }
 
+impl BuildServerOutput {
+	/// Every image the output names: the app's, then each process's own.
+	pub fn images(&self) -> impl Iterator<Item = &BuiltImage> {
+		std::iter::once(&self.image).chain(
+			self.processes
+				.iter()
+				.filter_map(|process| process.image.as_ref()),
+		)
+	}
+}
+
+/// The most pieces one image may have: its layers and its configuration.
+pub const MAX_IMAGE_BLOBS: usize = 300;
+
+/// The most bytes one layer of an image may have.
+pub const MAX_IMAGE_BLOB_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// The most bytes one image may have, compressed.
+pub const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+
+/// The most bytes an image's manifest may have.
+pub const MAX_IMAGE_MANIFEST_BYTES: usize = 256 * 1024;
+
+/// One piece of an image: a layer, or its configuration.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ImageBlob {
+	pub digest: Digest,
+	/// Its size in bytes, as it is stored.
+	pub size: u64,
+}
+
+/// What `begin_image_upload` says about one piece of an image.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ImageUpload {
+	/// The project has it already.
+	Stored,
+	/// Put the bytes where the ticket says.
+	Upload { ticket: UploadTicket },
+}
+
+/// How a cluster signs in to pull a release's image from this cloud. It
+/// opens one project's images and nothing else; its `Debug` never shows the
+/// password.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ImagePull {
+	/// The host the image's name starts with.
+	pub registry: String,
+	pub username: String,
+	pub password: String,
+}
+
+impl std::fmt::Debug for ImagePull {
+	fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		formatter
+			.debug_struct("ImagePull")
+			.field("registry", &self.registry)
+			.field("username", &self.username)
+			.field("password", &"[redacted]")
+			.finish()
+	}
+}
+
 /// How a build ended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum BuildOutcome {
-	/// The image is pushed.
+	/// The image is pushed, or handed over.
 	Succeeded(BuildServerOutput),
 	/// The build failed: `reason` is its first error, with file and line.
 	Failed {
@@ -1308,6 +1380,10 @@ pub struct Assignment {
 	/// recorded as leased to this job before it is sent.
 	#[serde(default, skip_serializing_if = "LeasedSecrets::is_empty")]
 	pub secrets: LeasedSecrets,
+	/// For a release of an image this cloud stores: how its cluster pulls
+	/// it.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub image_pull: Option<ImagePull>,
 }
 
 /// What `renew` says.
@@ -1376,6 +1452,10 @@ pub async fn pair(
 /// `max_cluster_worker_concurrency`, while keeping per-environment
 /// serialization).
 ///
+/// A build worker that can hand over an image for the cloud to store, with
+/// `begin_image_upload`, says so with `image_uploads`. One that doesn't is
+/// given only builds that push to a registry.
+///
 /// # Errors
 ///
 /// `Conflict` (`job_held`) while the worker already holds its allowed limit of
@@ -1386,11 +1466,72 @@ pub async fn claim(
 	cx: &rpc::ActionCx,
 	#[serde(default)] wait_seconds: Option<u32>,
 	#[serde(default)] max_in_flight: Option<u32>,
+	#[serde(default)] image_uploads: bool,
 ) -> rpc::Result<Option<Assignment>> {
 	Box::pin(crate::server::workers::claim(
 		cx,
 		wait_seconds,
 		max_in_flight,
+		image_uploads,
+	))
+	.await
+}
+
+/// Says where to put the layers and the configuration of the image a build
+/// made, for a build whose input says `image_upload`: for each, in order,
+/// that its project has it already, or a presigned `PUT` bound to its size
+/// and SHA-256. Asking again for one that hasn't arrived answers a new
+/// address.
+///
+/// # Arguments
+///
+/// - `blobs`: at most 300, of 4 GiB each and 8 GiB together.
+///
+/// # Errors
+///
+/// `NotFound` (`job_not_held`) for a job it doesn't hold; `Invalid`
+/// (`image_unexpected`) for a job that doesn't hand over an image, and
+/// (`image_too_large`) past the most the cloud takes; `Conflict`
+/// (`image_size_conflict`) for a digest named before with another size.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "workers")]
+#[rpc::action]
+pub async fn begin_image_upload(
+	cx: &rpc::ActionCx,
+	job: Uuid,
+	attempt: u32,
+	blobs: Vec<ImageBlob>,
+) -> rpc::Result<Vec<ImageUpload>> {
+	Box::pin(crate::server::images::begin_image_upload(
+		cx, job, attempt, blobs,
+	))
+	.await
+}
+
+/// Stores the image whose pieces `begin_image_upload` asked for, once all of
+/// them have arrived, and answers its name. Then `finish` may name it. The
+/// same manifest again is accepted.
+///
+/// # Arguments
+///
+/// - `manifest`: the image's manifest, byte for byte as the build wrote it: its
+///   SHA-256 is the image's digest.
+///
+/// # Errors
+///
+/// `NotFound` (`job_not_held`) for a job it doesn't hold, and
+/// (`image_upload_missing`) for a piece that didn't arrive; `Invalid`
+/// (`image_invalid`) for a manifest that isn't one image's; `Conflict`
+/// (`image_upload_mismatch`) for a piece that arrived as something else.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "workers")]
+#[rpc::action]
+pub async fn complete_image_upload(
+	cx: &rpc::ActionCx,
+	job: Uuid,
+	attempt: u32,
+	manifest: String,
+) -> rpc::Result<BuiltImage> {
+	Box::pin(crate::server::images::complete_image_upload(
+		cx, job, attempt, manifest,
 	))
 	.await
 }

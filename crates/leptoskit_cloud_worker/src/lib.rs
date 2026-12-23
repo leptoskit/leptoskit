@@ -60,6 +60,7 @@ mod client;
 pub mod cluster;
 mod command;
 mod daemon;
+mod images;
 mod leftovers;
 mod logs;
 pub mod postgres;

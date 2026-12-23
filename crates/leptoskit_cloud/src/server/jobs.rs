@@ -24,8 +24,9 @@
 //!   with `builder_unavailable`. A release waits for its cluster's worker as
 //!   long as it takes: the cluster may be down, and the deployment stays
 //!   `rolling_out`;
-//! - deletes archives past their expiry that no deployment in flight uses, log
-//!   chunks past their retention, and the rows of backups past their expiry.
+//! - deletes archives past their expiry that no deployment in flight uses,
+//!   images nobody finished handing over or whose project is gone, log chunks
+//!   past their retention, and the rows of backups past their expiry.
 
 use std::time::Duration;
 
@@ -69,6 +70,7 @@ use crate::workers::DeploymentRef;
 use crate::workers::DestroyEnvironmentInput;
 use crate::workers::DestroyOutcome;
 use crate::workers::Download;
+use crate::workers::ImagePull;
 use crate::workers::JobInput;
 use crate::workers::JobKind;
 use crate::workers::JobOutcome;
@@ -101,6 +103,10 @@ pub enum StoredInput {
 		toolchain: String,
 		targets: Vec<String>,
 		image_repository: String,
+		/// Whether the cloud stores the image itself, so the worker hands it
+		/// over instead of pushing it.
+		#[serde(default)]
+		image_upload: bool,
 		app: AppFacts,
 	},
 	/// A release, as the worker gets it.
@@ -206,11 +212,15 @@ pub(crate) struct Taker<'a> {
 	pub(crate) organization: Option<Id<Organization>>,
 	pub(crate) cluster: Option<Id<Cluster>>,
 	pub(crate) capabilities: &'a [String],
+	/// Whether it can hand over an image for the cloud to store. A worker
+	/// older than that can only push to a registry.
+	pub(crate) image_uploads: bool,
 }
 
 /// Whether `taker` may take `job`: its role, its pool (a worker bound to an
 /// organisation takes only its jobs; the shared pool takes any), its
-/// cluster for a cluster job, and every capability the job requires.
+/// cluster for a cluster job, how it hands over a build's image, and every
+/// capability the job requires.
 pub(crate) fn takes(taker: &Taker<'_>, job: &Job) -> bool {
 	if job.kind.role() != taker.role {
 		return false;
@@ -233,6 +243,17 @@ pub(crate) fn takes(taker: &Taker<'_>, job: &Job) -> bool {
 	// isolates one job from the next on a worker: only a worker bound to
 	// the organisation takes one, never the shared pool.
 	if job.kind == JobKind::Publish && taker.organization.is_none() {
+		return false;
+	}
+
+	if !taker.image_uploads
+		&& matches!(
+			&job.input.0,
+			StoredInput::BuildServer {
+				image_upload: true,
+				..
+			}
+		) {
 		return false;
 	}
 
@@ -267,6 +288,23 @@ pub(crate) async fn tenant(db: &impl leptoskit_db::Read, job: &Job) -> rpc::Resu
 	}))
 }
 
+/// The login a cluster pulls `stored`'s images with, for a release of one
+/// this cloud stores.
+pub(crate) fn image_pull(services: &Services, stored: &StoredInput) -> Option<ImagePull> {
+	let StoredInput::Release(input) = stored else {
+		return None;
+	};
+	let spec = &input.spec.0;
+	let images = &services.shipping().images;
+	spec.processes.iter().find_map(|process| {
+		images.login(
+			&process.image.repository,
+			spec.environment.organization.id,
+			spec.environment.project.id,
+		)
+	})
+}
+
 /// The input a worker gets for `job`: a build's download address is made
 /// now, for `ttl`. A build and a publish carry `tenant`, from [`tenant`].
 ///
@@ -288,6 +326,7 @@ pub(crate) fn assignment_input(
 			toolchain,
 			targets,
 			image_repository,
+			image_upload,
 			app,
 		} => {
 			let presigned =
@@ -307,6 +346,7 @@ pub(crate) fn assignment_input(
 				toolchain: toolchain.clone(),
 				targets: targets.clone(),
 				image_repository: image_repository.clone(),
+				image_upload: *image_upload,
 				app: app.clone(),
 			})
 		}
@@ -527,6 +567,8 @@ pub struct Swept {
 	pub unknown: u32,
 	/// Archives deleted.
 	pub archives: u32,
+	/// Pieces of images deleted.
+	pub images: u32,
 	/// Log chunks deleted.
 	pub log_chunks: u32,
 	/// Expired backups forgotten.
@@ -676,6 +718,7 @@ pub(crate) async fn sweep(services: &Services) -> rpc::Result<Swept> {
 	}
 
 	swept.archives = sweep_archives(services, batch).await?;
+	swept.images = super::images::sweep(services, batch).await?;
 	swept.log_chunks = sweep_logs(services, batch).await?;
 	swept.abandoned += backups::sweep_unclaimed(db, batch).await?;
 	swept.backups = backups::sweep(db, batch).await?;
@@ -943,6 +986,7 @@ mod tests {
 			organization: None,
 			cluster: None,
 			capabilities: &capabilities,
+			image_uploads: true,
 		};
 		let dedicated = Taker {
 			organization: Some(acme),
@@ -968,6 +1012,7 @@ mod tests {
 			organization: None,
 			cluster: Some(cluster),
 			capabilities: &[],
+			image_uploads: false,
 		};
 		let mut release = job(JobKind::Release, acme, &[]);
 		assert!(!takes(&cluster_worker, &release));

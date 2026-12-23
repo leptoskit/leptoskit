@@ -88,8 +88,7 @@ cluster = "growth"
 custom_domains = "cloudflare-saas"
 
 [registry]
-kind = "zot"
-auth_secret = "registry-auth"
+kind = "cloud"
 
 [addons]
 cloudnative_pg = "0.29.2"

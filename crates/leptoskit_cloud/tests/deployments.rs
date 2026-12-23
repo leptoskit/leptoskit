@@ -22,6 +22,7 @@ use support::billing;
 use support::config;
 use support::databases;
 use support::domains;
+use support::images;
 use support::limits;
 use support::notifications;
 use support::publishing;
@@ -1840,4 +1841,43 @@ async fn a_zero_byte_sweep_keeps_the_meter_moving() {
 	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
 	let app = support::app_with(db, |config| config.catalogue = Some(billing::catalogue())).await;
 	billing::a_zero_byte_sweep_keeps_the_meter_moving(&app).await;
+}
+
+/// A control plane that stores the images builds make itself.
+async fn storing_images() -> support::App {
+	support::app_with(
+		leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await,
+		images::stored_here,
+	)
+	.await
+}
+
+#[tokio::test]
+async fn an_image_is_stored_and_only_its_project_can_pull_it() {
+	images::an_image_is_stored_and_only_its_project_can_pull_it(&storing_images().await).await;
+}
+
+#[tokio::test]
+async fn layers_are_shared_within_a_project_and_go_with_it() {
+	images::layers_are_shared_within_a_project_and_go_with_it(&storing_images().await).await;
+}
+
+#[tokio::test]
+async fn a_transferred_project_keeps_its_images() {
+	images::a_transferred_project_keeps_its_images(&storing_images().await).await;
+}
+
+#[tokio::test]
+async fn an_image_that_never_arrived_fails_its_deployment() {
+	images::an_image_that_never_arrived_fails_its_deployment(&storing_images().await).await;
+}
+
+#[tokio::test]
+async fn only_the_builds_worker_hands_over_one_image() {
+	images::only_the_builds_worker_hands_over_one_image(&storing_images().await).await;
+}
+
+#[tokio::test]
+async fn a_registry_of_the_operators_is_pushed_to() {
+	images::a_registry_of_the_operators_is_pushed_to(&support::app().await).await;
 }

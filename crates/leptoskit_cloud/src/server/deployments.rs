@@ -1276,12 +1276,8 @@ pub(crate) async fn deploy(
 					.clone()
 					.unwrap_or_else(|| TOOLCHAIN.to_owned()),
 				targets: project.detected_targets.0.clone(),
-				image_repository: format!(
-					"{}/{}/{}",
-					shipping.registry,
-					organization.id.uuid(),
-					project.id.uuid()
-				),
+				image_repository: shipping.images.repository(&project),
+				image_upload: shipping.images.stored_here(),
 				app: config.app,
 			},
 		},
@@ -2967,6 +2963,20 @@ pub(crate) async fn build_finished(
 				return Ok(());
 			}
 
+			if let Some(missing) = super::images::unstored(tx, job, output).await? {
+				changing.stamp(
+					&LineKind::Server,
+					Stamp::Failed,
+					Some(detail(&format!(
+						"the build finished without handing over its image {}",
+						short_image(missing)
+					))),
+				);
+				fail(&mut changing, Stage::Building, Blocker::BuildFailed)?;
+				changing.save(tx).await?;
+				return Ok(());
+			}
+
 			// The deployment fails where it stands, with the blocker `deploy`
 			// refuses with, instead of queueing a release past the
 			// suspension.
@@ -3019,13 +3029,8 @@ fn stray_image<'o>(job: &Job, output: &'o BuildServerOutput) -> Option<&'o str> 
 		return Some(output.image.repository.as_str());
 	};
 
-	std::iter::once(&output.image)
-		.chain(
-			output
-				.processes
-				.iter()
-				.filter_map(|process| process.image.as_ref()),
-		)
+	output
+		.images()
 		.map(|image| image.repository.as_str())
 		.find(|repository| *repository != image_repository)
 }

@@ -899,6 +899,25 @@ impl Fixture {
 			"pair" => json!({ "code": self.pairing_code, "name": "matrix-worker" }),
 			"renew" => json!({ "job": nothing }),
 			"append_log" => json!({ "job": nothing, "attempt": 1, "seq": 0, "lines": ["hi"] }),
+			"begin_image_upload" => {
+				json!({
+					"job": nothing,
+					"attempt": 1,
+					"blobs": [{ "digest": format!("sha256:{}", "0".repeat(64)), "size": 1 }],
+				})
+			}
+			"complete_image_upload" => {
+				json!({
+					"job": nothing,
+					"attempt": 1,
+					"manifest": json!({
+						"schemaVersion": 2,
+						"config": { "digest": format!("sha256:{}", "0".repeat(64)), "size": 1 },
+						"layers": [],
+					})
+					.to_string(),
+				})
+			}
 			"finish" => {
 				json!({
 					"job": nothing,

@@ -66,11 +66,6 @@ pub(super) fn control_plane_documents(
 	let uses_cold = config.object_storage.cold.is_some();
 	let (db_secret, db_access, db_key) = credential_keys(backups_cred_ref, uses_cold);
 
-	let registry_url = match &config.registry {
-		Registry::Zot { .. } => "zot.registry.svc.cluster.local:5000/leptoskit".to_owned(),
-		Registry::External { host, .. } => format!("{host}/leptoskit"),
-	};
-
 	let control_host = url::Url::parse(&config.control_origin)
 		.ok()
 		.and_then(|u| u.host_str().map(str::to_owned))
@@ -118,7 +113,6 @@ pub(super) fn control_plane_documents(
 		json!({"name": "LEPTOSKIT_CLOUD_ORIGIN", "value": config.control_origin}),
 		json!({"name": "LEPTOSKIT_CLOUD_APPS_DOMAIN", "value": config.apps_domain}),
 		json!({"name": "LEPTOSKIT_CLOUD_DEFAULT_REGION", "value": config.default_region}),
-		json!({"name": "LEPTOSKIT_CLOUD_REGISTRY", "value": registry_url}),
 		json!({"name": "LEPTOSKIT_CLOUD_BIND", "value": "0.0.0.0:8080"}),
 		json!({"name": "LEPTOSKIT_CLOUD_SITE", "value": "/srv/site"}),
 		json!({"name": "LEPTOSKIT_CLOUD_CLIENT_IP_HEADER", "value": cp.client_ip_header}),
@@ -133,6 +127,16 @@ pub(super) fn control_plane_documents(
 		json!({"name": "LEPTOSKIT_CLOUD_AUTH_KEYS", "valueFrom": {"secretKeyRef": {"name": cp.secret_name, "key": "auth-keys"}}}),
 		json!({"name": "LEPTOSKIT_CLOUD_VAULT_KEYS", "valueFrom": {"secretKeyRef": {"name": cp.secret_name, "key": "vault-keys"}}}),
 	];
+
+	match &config.registry {
+		Registry::Cloud {} | Registry::Zot { .. } => {
+			env.push(json!({"name": "LEPTOSKIT_CLOUD_IMAGES", "value": "cloud"}));
+		}
+		Registry::External { host, .. } => env.extend([
+			json!({"name": "LEPTOSKIT_CLOUD_IMAGES", "value": "registry"}),
+			json!({"name": "LEPTOSKIT_CLOUD_REGISTRY", "value": format!("{host}/leptoskit")}),
+		]),
+	}
 
 	if let Some(email) = &cp.bootstrap_operator_email {
 		env.push(json!({"name": "LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL", "value": email}));
@@ -708,7 +712,10 @@ pub(super) fn worker_documents(
 			"seccompProfile": {"type": "RuntimeDefault"}
 		});
 
-		let mut volumes = Vec::new();
+		// Each build's source and image, until the image is handed over: apart
+		// from the worker's state, so that a build can't fill the disk it is on.
+		let mut volumes =
+			vec![json!({"name": "workspace", "emptyDir": {"sizeLimit": BUILD_WORKSPACE_LIMIT}})];
 
 		if build_replicas == 1 {
 			volumes.extend([
@@ -721,6 +728,8 @@ pub(super) fn worker_documents(
 			"run".to_owned(),
 			"--state".to_owned(),
 			"/var/lib/leptoskit-worker".to_owned(),
+			"--workspace".to_owned(),
+			BUILD_WORKSPACE.to_owned(),
 		];
 
 		if apart {
@@ -751,6 +760,7 @@ pub(super) fn worker_documents(
 			},
 			"volumeMounts": [
 				{"name": "state", "mountPath": "/var/lib/leptoskit-worker"},
+				{"name": "workspace", "mountPath": BUILD_WORKSPACE},
 				shared
 			],
 			"resources": build_resources()
@@ -768,9 +778,7 @@ pub(super) fn worker_documents(
 			});
 		}
 
-		if !volumes.is_empty() {
-			build_pod["volumes"] = Value::Array(volumes);
-		}
+		build_pod["volumes"] = Value::Array(volumes);
 
 		let mut build_env: Vec<Value> = Vec::new();
 		// A profile must configure a real mechanism, never just a label:
@@ -914,6 +922,14 @@ const BUILD_SOCKETS: &str = "/run/leptoskit-build";
 
 /// Where the daemon takes builds.
 const BUILD_SOCKET: &str = "/run/leptoskit-build/builds.sock";
+
+/// Where the worker unpacks a build's source and keeps its image until it is
+/// handed over.
+const BUILD_WORKSPACE: &str = "/var/lib/leptoskit-build";
+
+/// The most of the node's disk that takes: the largest image the cloud
+/// stores, 8 GiB, beside its source.
+const BUILD_WORKSPACE_LIMIT: &str = "12Gi";
 
 /// Where the projects' build caches are mounted.
 const BUILD_CACHE: &str = "/var/cache/leptoskit-build";

@@ -19,15 +19,16 @@ fn four_commands_and_ownership() {
 	assert!(command(&config, "check", None).status.success());
 	let summary = command(&config, "plan-summary", None);
 	assert!(summary.status.success());
-	assert!(String::from_utf8_lossy(&summary.stdout).contains("single point of failure"));
+	let summary = String::from_utf8_lossy(&summary.stdout).into_owned();
+	assert!(summary.contains("single point of failure"));
 	for pin in [
 		"cloudnative-pg: 0.29.2",
 		"keda: 2.21.1",
 		"cert-manager: v1.21.3",
-		"zot (edge cluster): 0.1.134",
 	] {
-		assert!(String::from_utf8_lossy(&summary.stdout).contains(pin));
+		assert!(summary.contains(pin));
 	}
+	assert!(!summary.contains("zot"), "the cloud stores its own images");
 	assert!(command(&config, "generate", Some(&out)).status.success());
 	assert!(
 		std::fs::read_dir(out.join("eu/launch/addons"))
