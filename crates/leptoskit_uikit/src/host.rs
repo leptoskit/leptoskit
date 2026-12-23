@@ -242,6 +242,7 @@ impl SurfaceState {
 		if self.bold.replace(bold) != bold {
 			crate::fonts_changed();
 			surface.refresh_text_measurer();
+			surface.backend().refit_placeholders();
 		}
 
 		surface.set_text_scale(text_scale(&traits));
