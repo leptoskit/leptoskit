@@ -153,6 +153,10 @@ int32_t lk_app_resize(lk_app *app, float width, float height, bool dark);
  * button's native pressed state; scroll and context menu carry {"x", "y"};
  * key carries KeyPress JSON; pointer/wheel/layout carry their struct JSON. */
 int32_t lk_app_event(lk_app *app, size_t node, uint32_t kind, const uint8_t *text, size_t len);
+/* Offers a key press (KeyPress JSON) to the guest before a control acts on it,
+ * at the focused node or the root. 1 when the guest handled it: the control
+ * should not see it. 0 when the control may have it, -1 on failure. */
+int32_t lk_app_key(lk_app *app, size_t node, const uint8_t *text, size_t len);
 int32_t lk_app_wake(lk_app *app);
 /* The display frame clock, for hosts with a display link: enable it before
  * starting the guest. Then 1 while the guest waits for a frame (run the display
@@ -416,6 +420,12 @@ int32_t lk_guest_fonts_changed(const lk_guest *guest);
  * malformed event fails the guest. */
 int32_t lk_guest_event(const lk_guest *guest, size_t node, uint32_t kind,
                        const uint8_t *text, size_t len);
+/* lk_app_key for the guest thread, which it waits a moment for: the one call
+ * here that does. typing says that the key writes a character in a text field,
+ * and waits less. 0 when a busy guest gave no answer in time; it still hears
+ * the key. */
+int32_t lk_guest_key(const lk_guest *guest, size_t node, const uint8_t *text, size_t len,
+                     bool typing);
 /* 1 once the guest has finished every event it was sent, else 0. Read it after
  * lk_guest_ack and before taking transactions, which then hold every answer: a
  * text field keeps what was typed until this is 1. A notification follows a

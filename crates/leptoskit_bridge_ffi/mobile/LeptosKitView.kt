@@ -195,7 +195,7 @@ class LeptosKitView(
 
     /** The guest's frame clock: a display frame, posted only while the guest waits for one. */
     private val frameCallback = Choreographer.FrameCallback { frameTimeNanos -> deliverFrame(frameTimeNanos) }
-    private val renderer = NativeWidgetRenderer(this, ::event, answersLater = true) { onCanvasChanged?.invoke(this) }
+    private val renderer = NativeWidgetRenderer(this, ::event, ::key, answersLater = true) { onCanvasChanged?.invoke(this) }
 
     /** The root's opaque background, for the host to paint behind system bars. */
     val canvas: Int? get() = renderer.canvas
@@ -336,11 +336,8 @@ class LeptosKitView(
         return super.dispatchTouchEvent(event)
     }
 
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        renderer.handleKeyEvent(event)
-
-        return super.dispatchKeyEvent(event)
-    }
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
+        renderer.handleKeyEvent(this, event) || super.dispatchKeyEvent(event)
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -530,6 +527,23 @@ class LeptosKitView(
     ) {
         if (guest == 0L || renderer.applying) return
         runUi { checkGuest(NativeApp.guestEvent(guest, node, kind, value.toByteArray(Charsets.UTF_8))) }
+    }
+
+    /** Offers a key press to the app before a view acts on it. Returns whether the app took it. */
+    private fun key(
+        node: Long,
+        press: String,
+        typing: Boolean,
+    ): Boolean {
+        if (guest == 0L) return false
+        var taken = false
+        runUi {
+            val answer = NativeApp.guestKey(guest, node, press.toByteArray(Charsets.UTF_8), typing)
+            checkGuest(answer)
+            taken = answer == 1
+        }
+
+        return taken
     }
 
     private fun enableLifecycle() {

@@ -147,6 +147,20 @@ final class NativeGuestRuntime {
         if status < 0 { fail() }
     }
 
+    /// Offers a key press to the guest before a control acts on it, and waits a moment for the answer:
+    /// less when the key is `typing` in a text field. Returns whether the guest took it.
+    func key(_ node: Int, _ press: String, typing: Bool) -> Bool {
+        guard let guest else { return false }
+        let bytes = Array(press.utf8)
+        let answer = bytes.withUnsafeBufferPointer {
+            lk_guest_key(guest, node, $0.baseAddress, $0.count, typing)
+        }
+
+        if answer < 0 { fail() }
+
+        return answer == 1
+    }
+
     /// Asks the guest to advance its Rive scenes; the frames come back through ``onRiveFrame``. Returns
     /// whether the last tick the guest ran wanted another.
     func riveTick(_ elapsed: Double, scale: Float, flags: UInt32, visible: [Int]) throws -> Bool {

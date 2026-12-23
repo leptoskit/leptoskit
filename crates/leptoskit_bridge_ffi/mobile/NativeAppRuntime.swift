@@ -246,6 +246,24 @@ final class NativeAppRuntime {
             try pump()
         } catch { onFailure?(error) }
     }
+
+    /// Offers a key press to the guest before a control acts on it. Returns whether the guest took it.
+    func key(_ node: Int, _ press: String) -> Bool {
+        guard let app else { return false }
+
+        do {
+            let bytes = Array(press.utf8)
+            let answer = bytes.withUnsafeBufferPointer { lk_app_key(app.raw, node, $0.baseAddress, $0.count) }
+            try check(answer)
+            try pump()
+
+            return answer == 1
+        } catch {
+            onFailure?(error)
+
+            return false
+        }
+    }
 }
 
 /// The guest's frame clock: a display link that runs only while the guest

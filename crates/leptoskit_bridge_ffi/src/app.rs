@@ -911,6 +911,12 @@ impl App {
 	/// While the `DevTools` hub waits to pick a node, the next press picks
 	/// the node instead of reaching the guest.
 	fn dispatch_event(&mut self, node: usize, event: &NativeEvent) -> i32 {
+		self.offer_event(node, event).min(0)
+	}
+
+	/// Sends an event as [`Self::dispatch_event`] does, and says whether the
+	/// guest handled it: 1, 0 when it did not, or -1 when it failed.
+	fn offer_event(&mut self, node: usize, event: &NativeEvent) -> i32 {
 		let Some(node) = self.nodes.get(&node).copied() else {
 			return 0;
 		};
@@ -925,8 +931,13 @@ impl App {
 			return 0;
 		}
 
-		let result = self.host_mut().dispatch(node, event).map(|_| ());
-		self.record(result)
+		let result = self.host_mut().dispatch(node, event);
+		let handled = matches!(result, Ok(EventOutcome::Handled));
+
+		match self.record(result.map(|_| ())) {
+			0 => i32::from(handled),
+			failed => failed,
+		}
 	}
 
 	/// Offers the platform's Back to the guest's `leptoskit_system_back`
@@ -1466,6 +1477,38 @@ pub unsafe extern "C" fn lk_app_event(
 	}
 }
 
+/// Offers a key press to the guest before a control acts on it, at the focused
+/// node or the root: 1 when the guest handled it and the control should not
+/// see it, 0 when the control may have it, -1 on failure. Text is a `KeyPress`
+/// as JSON.
+///
+/// # Safety
+/// `app` is exclusive; `text` addresses `len` bytes (null only when empty).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_app_key(
+	app: *mut App,
+	node: usize,
+	text: *const u8,
+	len: usize,
+) -> i32 {
+	// SAFETY: All inputs are borrows for this call.
+	let Some(app) = (unsafe { app.as_mut() }) else {
+		return -1;
+	};
+
+	// SAFETY: The caller supplies `len` readable bytes, or none.
+	match unsafe { decode_event(KEY, text, len) } {
+		Ok(event) => app.offer_event(node, &event),
+		Err(error) => {
+			app.fail(error);
+			-1
+		}
+	}
+}
+
+/// The kind of a key press among [`lk_app_event`]'s.
+const KEY: u32 = 11;
+
 /// Decodes an event the platform reported for [`lk_app_event`] and the guest
 /// thread's [`guest::lk_guest_event`].
 ///
@@ -1535,7 +1578,7 @@ unsafe fn decode_event(
 /// Decodes extended platform event kinds (`11..=16`).
 fn decode_extended_event(kind: u32, value: &str) -> Result<NativeEvent, &'static str> {
 	Ok(match kind {
-		11 => {
+		KEY => {
 			let key: leptoskit_native::KeyPress = serde_json::from_str(value)
 				.map_err(|_| "a key event requires a valid KeyPress JSON object")?;
 			NativeEvent::Key(key)

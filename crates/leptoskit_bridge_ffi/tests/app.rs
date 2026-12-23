@@ -529,6 +529,15 @@ fn control_events(app: &mut App) {
 				"invalid kind={kind} payload={payload}"
 			);
 		}
+
+		// A key says whether the guest handled it, which this one does not.
+		let key = r#"{"key":"Escape","ctrl":false,"alt":false,"shift":false}"#;
+		assert_eq!(lk_app_key(app, usize::MAX, key.as_ptr(), key.len()), 0);
+		assert_eq!(lk_app_key(app, usize::MAX, key.as_ptr(), 4), -1);
+		assert_eq!(
+			lk_app_key(ptr::null_mut(), usize::MAX, key.as_ptr(), key.len()),
+			-1
+		);
 	}
 }
 

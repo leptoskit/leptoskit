@@ -59,6 +59,9 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
         let renderer = MobileWidgetRenderer(view: view)
         renderer.answersLater = true
         renderer.onEvent = { [weak self] node, kind, text in self?.runtime?.event(node, kind, text) }
+        renderer.onKey = { [weak self] node, press, typing in
+            self?.runtime?.key(node, press, typing: typing) ?? false
+        }
         renderer.onReady = { [weak self] in self?.onReady?() }
         renderer.onCanvasChange = { [weak self] in self?.onCanvasColorChange?() }
         self.renderer = renderer
@@ -139,9 +142,11 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
         renderer?.textFieldDidEndEditing(textField)
     }
 
+    /// A press the app takes ends here, before UIKit types it or moves a cursor with it.
     public override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-        renderer?.handlePresses(presses)
-        super.pressesBegan(presses, with: event)
+        let left = renderer?.handlePresses(presses) ?? presses
+
+        if !left.isEmpty { super.pressesBegan(left, with: event) }
     }
 
     private func fail(_ error: Error) {

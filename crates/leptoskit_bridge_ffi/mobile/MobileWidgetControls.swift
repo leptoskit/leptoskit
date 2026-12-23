@@ -152,6 +152,7 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         let press = PressView()
         press.onHold = { [weak self] held in self?.event(id, held ? Self.pressIn : Self.pressOut) }
         press.onActivate = { [weak self] in self?.event(id, 0) }
+        press.onFocus = { [weak self] focused in self?.focusChanged(id, focused) }
         press.isUserInteractionEnabled = true
         press.addGestureRecognizer(
             UITapGestureRecognizer(
@@ -204,8 +205,8 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         (textView as? MobileTextArea)?.hint.isHidden = !textView.text.isEmpty
     }
 
-    func textViewDidBeginEditing(_ textView: UITextView) { event(textView.tag, 3) }
-    func textViewDidEndEditing(_ textView: UITextView) { event(textView.tag, 4) }
+    func textViewDidBeginEditing(_ textView: UITextView) { focusChanged(textView.tag, true) }
+    func textViewDidEndEditing(_ textView: UITextView) { focusChanged(textView.tag, false) }
 
     func textView(
         _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
@@ -313,8 +314,8 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         return false
     }
 
-    func textFieldDidBeginEditing(_ textField: UITextField) { event(textField.tag, 3) }
-    func textFieldDidEndEditing(_ textField: UITextField) { event(textField.tag, 4) }
+    func textFieldDidBeginEditing(_ textField: UITextField) { focusChanged(textField.tag, true) }
+    func textFieldDidEndEditing(_ textField: UITextField) { focusChanged(textField.tag, false) }
 
     func textField(
         _ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String

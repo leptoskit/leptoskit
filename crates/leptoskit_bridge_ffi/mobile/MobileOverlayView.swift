@@ -10,6 +10,10 @@ final class MobileOverlayContent: UIView {
 /// and turns Escape and the VoiceOver escape gesture into a request to close.
 final class MobileOverlayController: UIViewController {
     var onDismiss: (() -> Void)?
+    /// Offers the keys pressed over the overlay to the app, and returns those it left.
+    var onPresses: ((Set<UIPress>) -> Set<UIPress>)?
+    /// Offers Escape to the app, which says whether it took it.
+    var onEscape: (() -> Bool)?
     /// Sized to what the overlay shows.
     let holder = UIView()
     /// A popover's arrow takes part of the view, which the safe area leaves out.
@@ -39,8 +43,15 @@ final class MobileOverlayController: UIViewController {
         [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(dismissRequested))]
     }
 
+    /// Escape is a key command here, so it does not arrive as a press.
     @objc private func dismissRequested() {
-        onDismiss?()
+        if onEscape?() != true { onDismiss?() }
+    }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        let left = onPresses?(presses) ?? presses
+
+        if !left.isEmpty { super.pressesBegan(left, with: event) }
     }
 }
 
@@ -58,6 +69,10 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     let content = MobileOverlayContent()
     /// A swipe on a sheet, a press outside a popover, Escape: a request the app answers by closing it.
     var onDismiss: (() -> Void)?
+    /// Offers the keys pressed over the overlay to the app, and returns those it left.
+    var onPresses: ((Set<UIPress>) -> Set<UIPress>)?
+    /// Offers Escape to the app, which says whether it took it.
+    var onEscape: (() -> Bool)?
     /// The view joined or left a window, so an open overlay may now have somewhere to show.
     var onWindowChange: (() -> Void)?
     /// Whether the app last asked for the overlay open, so a take-down UIKit had to put off knows
@@ -74,6 +89,8 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
         controller.modalPresentationStyle = presentation == .popover ? .popover : .formSheet
         controller.holder.addSubview(content)
         controller.onDismiss = { [weak self] in self?.onDismiss?() }
+        controller.onPresses = { [weak self] in self?.onPresses?($0) ?? $0 }
+        controller.onEscape = { [weak self] in self?.onEscape?() ?? false }
 
         if presentation == .sheet { controller.view.backgroundColor = .systemBackground }
     }

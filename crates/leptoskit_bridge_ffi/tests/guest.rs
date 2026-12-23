@@ -12,8 +12,10 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
+use leptoskit_bridge::Bytes;
 use leptoskit_bridge::Error;
 use leptoskit_bridge::MethodId;
+use leptoskit_bridge::Plugin;
 use leptoskit_bridge::lifecycle::AppState;
 use leptoskit_bridge_ffi::Buffer;
 use leptoskit_bridge_ffi::NativeRequest;
@@ -439,6 +441,150 @@ fn an_edit_that_changes_nothing_still_notifies() {
 			assert!(transaction(guest).is_none());
 		}
 
+		assert_eq!(lk_guest_stop(guest), 0);
+		lk_app_destroy(app);
+	}
+}
+
+/// Offers the guest a key press at the root, as the UI thread does before a
+/// control acts on it.
+unsafe fn press_key(guest: *const Guest, key: &str, typing: bool) -> i32 {
+	let press = format!(r#"{{"key":"{key}","ctrl":false,"alt":false,"shift":false,"meta":false}}"#);
+	// SAFETY: The test lends its live guest, and the text outlives the call.
+	unsafe { lk_guest_key(guest, 0, press.as_ptr(), press.len(), typing) }
+}
+
+#[test]
+fn a_key_press_is_answered_before_the_control_acts_on_it() {
+	// The first guest handles every event, and the second none.
+	for (app, handled) in [(app(), 1), (routed_app(), 0)] {
+		let (guest, _) = spawn(app);
+
+		// SAFETY: The guest is live until stopped.
+		unsafe {
+			assert_eq!(lk_guest_start(guest, 390.0, 844.0), 0);
+			wait("the first transaction", || transaction(guest));
+
+			for key in ["ArrowDown", "Escape", "Enter"] {
+				assert_eq!(press_key(guest, key, false), handled, "{key}");
+			}
+
+			wait("the settled keys", || {
+				lk_guest_ack(guest);
+				while transaction(guest).is_some() {}
+				(lk_guest_events_settled(guest) == 1).then_some(())
+			});
+			assert_eq!(lk_guest_failed(guest), 0);
+			assert_eq!(lk_guest_stop(guest), 0);
+			lk_app_destroy(app);
+			assert_eq!(press_key(ptr::null(), "Escape", false), -1);
+		}
+	}
+}
+
+/// Asks the slow plugin for something on each event, which it handles.
+const SLOW_GUEST: &str = r#"(module
+ (import "leptoskit" "node_create" (func $create (param i64 i32)))
+ (import "leptoskit" "commit" (func $commit))
+ (import "leptoskit_plugins_v1" "resolve" (func $resolve (param i32 i32) (result i64)))
+ (import "leptoskit_plugins_v1" "submit" (func $submit (param i32 i32 i32 i32) (result i64)))
+ (memory (export "memory") 1)
+ (data (i32.const 16) "slow")
+ (func (export "leptoskit_main")
+   (call $create (i64.const 1) (i32.const 0))
+   (call $commit))
+ (func (export "leptoskit_alloc") (param i32) (result i32) (i32.const 32768))
+ (func (export "leptoskit_event") (param i64 i32 i32 i32) (result i32)
+   (drop (call $submit (i32.wrap_i64 (call $resolve (i32.const 16) (i32.const 4))) (i32.const 1) (i32.const 0) (i32.const 0)))
+   (i32.const 1))
+ (func (export "leptoskit_plugins_ready"))
+ (func (export "leptoskit_poll"))
+)"#;
+
+/// Keeps the guest's thread busy for a while each time it is asked.
+struct Slow(&'static AtomicUsize);
+
+impl Plugin for Slow {
+	fn name(&self) -> &'static str {
+		"slow"
+	}
+
+	fn methods(&self) -> &'static [MethodId] {
+		&[MethodId(1)]
+	}
+
+	fn invoke(&mut self, _: MethodId, payload: Bytes) -> Result<Bytes, Error> {
+		self.0.fetch_add(1, Ordering::SeqCst);
+		std::thread::sleep(Duration::from_millis(300));
+
+		Ok(payload)
+	}
+}
+
+#[test]
+fn a_busy_guest_does_not_hold_up_typing_and_still_hears_every_key() {
+	static ASKED: AtomicUsize = AtomicUsize::new(0);
+
+	let mut diagnostic = MaybeUninit::uninit();
+	// SAFETY: The input outlives the call and the output is writable.
+	let app = unsafe {
+		create(
+			SLOW_GUEST.as_ptr(),
+			SLOW_GUEST.len(),
+			diagnostic.as_mut_ptr(),
+			|app| app.install(Box::new(Slow(&ASKED))).map(|_| ()),
+		)
+	};
+	assert!(!app.is_null());
+	let (guest, _) = spawn(app);
+
+	// SAFETY: The guest is live until stopped.
+	unsafe {
+		assert_eq!(lk_guest_start(guest, 390.0, 844.0), 0);
+		wait("the first transaction", || transaction(guest));
+		press_key(guest, "a", true);
+		wait("the slow plugin", || {
+			(ASKED.load(Ordering::SeqCst) == 1).then_some(())
+		});
+
+		// The guest is busy now, so the field has every letter without it.
+		let started = Instant::now();
+
+		for key in ["b", "c", "d", "e"] {
+			assert_eq!(press_key(guest, key, true), 0, "{key}");
+		}
+
+		assert!(started.elapsed() < Duration::from_millis(200));
+		assert_eq!(lk_guest_events_settled(guest), 0);
+
+		// It hears them all once it is free.
+		wait("every key", || {
+			(ASKED.load(Ordering::SeqCst) == 5).then_some(())
+		});
+		wait("the settled keys", || {
+			(lk_guest_events_settled(guest) == 1).then_some(())
+		});
+		assert_eq!(press_key(guest, "f", false), 1, "a free guest answers");
+		assert_eq!(lk_guest_failed(guest), 0);
+		assert_eq!(lk_guest_stop(guest), 0);
+		lk_app_destroy(app);
+	}
+}
+
+#[test]
+fn a_malformed_key_fails_the_guest_and_the_next_is_not_waited_for() {
+	let app = app();
+	let (guest, _) = spawn(app);
+
+	// SAFETY: The guest is live until stopped.
+	unsafe {
+		assert_eq!(lk_guest_start(guest, 390.0, 844.0), 0);
+		wait("the first transaction", || transaction(guest));
+		assert_eq!(lk_guest_key(guest, 0, b"{".as_ptr(), 1, false), -1);
+		assert_eq!(lk_guest_failed(guest), 1);
+		let started = Instant::now();
+		assert_eq!(press_key(guest, "Escape", false), 0);
+		assert!(started.elapsed() < Duration::from_millis(80));
 		assert_eq!(lk_guest_stop(guest), 0);
 		lk_app_destroy(app);
 	}

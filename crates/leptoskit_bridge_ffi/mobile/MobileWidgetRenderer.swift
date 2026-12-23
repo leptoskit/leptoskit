@@ -1,3 +1,4 @@
+import GameController
 import LeptosKitBridge
 import UIKit
 
@@ -8,8 +9,59 @@ import UIKit
 /// interactive inside a pressable, so its content only decorates it.
 final class PressView: UIView {
     var onHold: ((Bool) -> Void)?
-    /// Runs when assistive technology activates the control.
+    /// Whether a hardware keyboard is connected.
+    static var hasKeyboard: () -> Bool = { GCKeyboard.coalesced != nil }
+
+    /// Runs when assistive technology or a hardware keyboard activates the control.
     var onActivate: (() -> Void)?
+    var onFocus: ((Bool) -> Void)?
+    /// Whether the app shows where the keyboard is by itself.
+    var drawsOwnFocus = false
+    private var ring: CALayer?
+
+    /// Keys go to the first responder, so a menu's item or a tab is one while the arrow keys walk through
+    /// them. Touch alone needs none, and taking it would put the software keyboard away.
+    override var canBecomeFirstResponder: Bool { isUserInteractionEnabled && Self.hasKeyboard() }
+
+    override func becomeFirstResponder() -> Bool {
+        let wasFirst = isFirstResponder
+        let became = super.becomeFirstResponder()
+
+        if became, !wasFirst { focused(true) }
+
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let wasFirst = isFirstResponder
+        let resigned = super.resignFirstResponder()
+
+        if resigned, wasFirst { focused(false) }
+
+        return resigned
+    }
+
+    /// UIKit draws a ring only around what Full Keyboard Access reaches, not around a first responder.
+    private func focused(_ isFocused: Bool) {
+        ring?.removeFromSuperlayer()
+        ring = nil
+
+        if isFocused, !drawsOwnFocus {
+            let ring = CALayer()
+            ring.frame = bounds
+            ring.borderWidth = 2
+            ring.borderColor = tintColor.resolvedColor(with: traitCollection).cgColor
+            ring.cornerRadius = layer.cornerRadius
+            layer.addSublayer(ring)
+            self.ring = ring
+        }
+        onFocus?(isFocused)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        ring?.frame = bounds
+    }
 
     override func accessibilityActivate() -> Bool {
         guard isUserInteractionEnabled, let onActivate else { return false }
@@ -40,7 +92,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     static let pressIn: UInt32 = 8
     static let pressOut: UInt32 = 9
     static let dismiss: UInt32 = 10
-    static let key: UInt32 = 11
+    private static let focus: UInt32 = 3
+    private static let blur: UInt32 = 4
     let view: UIView
     private var widgets: [Int: UIView] = [:]
     var properties: [Int: WidgetProps] = [:]
@@ -81,6 +134,9 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var open = true
     var onReady: (() -> Void)?
     var onEvent: ((Int, UInt32, String) -> Void)?
+    /// Offers a key press to the app, which says whether it took it: the node, the press as JSON, and
+    /// whether it types in a field.
+    var onKey: ((Int, String, Bool) -> Bool)?
     var onRiveViewportChange: (() -> Void)?
     /// The root widget's opaque background. Like a browser painting the whole
     /// canvas with the root element's background, the host paints it behind
@@ -212,8 +268,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             let anchor = state.open ? state.anchor.flatMap(named) : nil
 
             if overlay.present(open: state.open, anchor: anchor, placement: state.placement),
-               let target = state.initialFocus.flatMap(named), !target.becomeFirstResponder() {
-                UIAccessibility.post(notification: .layoutChanged, argument: target)
+               let target = state.initialFocus.flatMap(named) {
+                focus(target)
             }
         }
     }
@@ -232,6 +288,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             guard let self, self.open, !self.applying, self.widgets[id] != nil else { return }
             self.onEvent?(id, Self.dismiss, "")
         }
+        overlay.onPresses = { [weak self, weak overlay] in self?.handlePresses($0, in: overlay) ?? $0 }
+        overlay.onEscape = { [weak self, weak overlay] in self?.handleKey("Escape", in: overlay) ?? false }
         overlay.onWindowChange = { [weak self] in
             guard let self, self.open, !self.applying else { return }
             self.applying = true
@@ -255,17 +313,19 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         overlay.styled()
     }
 
-    /// Carries out a one-shot focus request. A text field or text area takes
-    /// the keyboard; anything else takes the VoiceOver cursor, since iOS has
-    /// no keyboard focus for it without a hardware keyboard.
+    /// Carries out a one-shot focus request.
     private func moveFocus() {
         defer { focusTarget = nil }
         guard let widget = focusTarget.flatMap({ widgets[$0] }) else { return }
+        focus(widget)
+    }
 
-        if !widget.becomeFirstResponder() {
-            let focus = (widget as? MobileSwitch)?.control ?? widget
-            UIAccessibility.post(notification: .layoutChanged, argument: focus)
-        }
+    /// Moves focus to a widget. A text field or text area takes the keyboard. Anything else takes the
+    /// VoiceOver cursor, and a pressable also takes the keys of a hardware keyboard, when there is one.
+    private func focus(_ widget: UIView) {
+        if widget.becomeFirstResponder(), !(widget is PressView) { return }
+        let spoken = (widget as? MobileSwitch)?.control ?? widget
+        UIAccessibility.post(notification: .layoutChanged, argument: spoken)
     }
 
     private func updateCanvas(_ named: Int?) {
@@ -526,38 +586,73 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         if let view = sender.view { event(view.tag, 0) }
     }
 
-    /// Delivers a hardware keyboard press to the focused widget, or the root widget when none is focused.
-    func handlePresses(_ presses: Set<UIPress>) {
-        guard open, !applying else { return }
-        let target = focusedNode() ?? root
-        guard let target else { return }
+    /// Reports that a widget gained or lost focus. The app moves focus while a transaction is applied, and
+    /// hears of that on the next turn.
+    func focusChanged(_ id: Int, _ focused: Bool) {
+        let kind = focused ? Self.focus : Self.blur
 
-        for press in presses {
-            guard let uiKey = press.key, let name = Self.keyName(for: uiKey) else { continue }
-            let flags = uiKey.modifierFlags
-            let payload: [String: Any] = [
-                "key": name,
-                "ctrl": flags.contains(.control),
-                "alt": flags.contains(.alternate),
-                "shift": flags.contains(.shift),
-                "meta": flags.contains(.command)
-            ]
+        if applying { Task { [weak self] in self?.event(id, kind) } } else { event(id, kind) }
+    }
+}
 
-            if let data = try? JSONSerialization.data(withJSONObject: payload),
-               let json = String(data: data, encoding: .utf8) {
-                event(target, Self.key, json)
-            }
+/// Presses on a hardware keyboard.
+extension MobileWidgetRenderer {
+    /// Offers key presses to the app before the view with focus acts on them, and returns those it left.
+    /// `overlay` is the one whose sheet or popover has the keyboard, when one is up.
+    ///
+    /// While a text field composes a character, as in Chinese, the keys belong to the input method.
+    func handlePresses(_ presses: Set<UIPress>, in overlay: MobileOverlayView? = nil) -> Set<UIPress> {
+        let editor = widgets.values.first { $0.isFirstResponder } as? UITextInput
+
+        guard open, !applying, editor?.markedTextRange == nil else { return presses }
+
+        return presses.filter { press in
+            guard let uiKey = press.key, let name = Self.keyName(for: uiKey) else { return true }
+
+            return !handleKey(name, uiKey.modifierFlags, in: overlay)
         }
     }
 
+    /// Offers one key press to the app. Space and Return press the control with focus when the app has no
+    /// other use for them. Returns whether the key has done something.
+    func handleKey(
+        _ name: String, _ modifiers: UIKeyModifierFlags = [], in overlay: MobileOverlayView? = nil
+    ) -> Bool {
+        guard let target = focusedNode() ?? overlay?.tag ?? root else { return false }
+        let payload: [String: Any] = [
+            "key": name,
+            "ctrl": modifiers.contains(.control),
+            "alt": modifiers.contains(.alternate),
+            "shift": modifiers.contains(.shift),
+            "meta": modifiers.contains(.command)
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let press = String(data: data, encoding: .utf8) else { return false }
+        let isChord = !modifiers.isDisjoint(with: [.control, .command])
+        let isTyping = widgets[target] is UITextInput && name.count == 1 && !isChord
+
+        if onKey?(target, press, isTyping) == true { return true }
+
+        guard let control = widgets[target] as? PressView, control.isFirstResponder, [" ", "Enter"].contains(name),
+              !isChord, !modifiers.contains(.alternate) else { return false }
+
+        return control.accessibilityActivate()
+    }
+
+    /// The widget with the keyboard: the first responder, or what Full Keyboard Access has reached.
     private func focusedNode() -> Int? {
-        for (nodeId, widget) in widgets where widget.isFirstResponder {
-            return nodeId
+        if let first = widgets.first(where: { $0.value.isFirstResponder }) { return first.key }
+        var cursor = UIFocusSystem.focusSystem(for: view)?.focusedItem as? UIView
+
+        while let current = cursor {
+            if widgets[current.tag] === current { return current.tag }
+            cursor = current.superview
         }
 
         return nil
     }
 
+    /// The name of the key as a browser gives it, or nil for one without a name, such as Shift alone.
     private static func keyName(for uiKey: UIKey) -> String? {
         switch uiKey.keyCode {
         case .keyboardReturnOrEnter, .keypadEnter: return "Enter"
@@ -574,10 +669,22 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         case .keyboardPageUp: return "PageUp"
         case .keyboardPageDown: return "PageDown"
         case .keyboardSpacebar: return " "
-        default:
-            let chars = uiKey.charactersIgnoringModifiers
-            return chars.isEmpty ? nil : chars
+        default: return characterName(for: uiKey)
         }
+    }
+
+    /// The character the key types, or the one on it when it is held with Command or Control. UIKit gives
+    /// the other keys without a character a name of its own.
+    private static func characterName(for uiKey: UIKey) -> String? {
+        let functionKeys = UIKeyboardHIDUsage.keyboardF1.rawValue...UIKeyboardHIDUsage.keyboardF12.rawValue
+
+        if functionKeys.contains(uiKey.keyCode.rawValue) {
+            return "F\(uiKey.keyCode.rawValue - functionKeys.lowerBound + 1)"
+        }
+        let isChord = !uiKey.modifierFlags.isDisjoint(with: [.control, .command])
+        let typed = isChord ? uiKey.charactersIgnoringModifiers : uiKey.characters
+
+        return typed.isEmpty || typed.hasPrefix("UIKeyInput") ? nil : typed
     }
 }
 

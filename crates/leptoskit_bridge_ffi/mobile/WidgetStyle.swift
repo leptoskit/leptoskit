@@ -146,6 +146,8 @@ enum WidgetStyle {
         let drawn = props.drawsOwnFocus
 
         if drawn != (widget.focusEffect != nil) { widget.focusEffect = drawn ? UIFocusEffect() : nil }
+
+        (widget as? PressView)?.drawsOwnFocus = drawn
     }
 
     private static func isNearlyWhite(_ color: UIColor) -> Bool {
