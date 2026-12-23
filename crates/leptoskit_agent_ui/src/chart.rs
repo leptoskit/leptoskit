@@ -424,8 +424,16 @@ fn bars_per_label(labels: &[String], count: usize) -> usize {
 
 /// The labels under a plot. One that stands for several bars starts under the
 /// first of them and has the room of them all.
+///
+/// The last one may stand for fewer bars than the others. Where those are too
+/// narrow for it on a phone, it is left out rather than cut to a letter.
 fn axis_labels(theme: &Theme, labels: &[String], count: usize) -> Element {
 	let every = bars_per_label(labels, count);
+	let fits = |index: usize| {
+		let bars = count - index;
+		let length = labels.get(index).map_or(0, |label| label.chars().count());
+		bars >= every || bars * CHARACTERS_ACROSS >= length * count
+	};
 	View()
 		.class("flex-row gap-1 min-w-0")
 		.aria_hidden(true)
@@ -433,17 +441,23 @@ fn axis_labels(theme: &Theme, labels: &[String], count: usize) -> Element {
 			let bars = every.min(count - index);
 
 			parts_of_row(View(), bars as f32).child(
-				Text(labels.get(index).cloned().unwrap_or_default())
-					// A long name is cut to its bar's width rather than
-					// running into the next one. The chart's description
-					// says each in full.
-					.class("text-xs w-full truncate")
-					.class(theme.class("text", "muted"))
-					.class(if every == 1 {
-						"text-center"
-					} else {
-						"text-start"
-					}),
+				Text(
+					labels
+						.get(index)
+						.filter(|_| fits(index))
+						.cloned()
+						.unwrap_or_default(),
+				)
+				// A long name is cut to its bar's width rather than
+				// running into the next one. The chart's description
+				// says each in full.
+				.class("text-xs w-full truncate")
+				.class(theme.class("text", "muted"))
+				.class(if every == 1 {
+					"text-center"
+				} else {
+					"text-start"
+				}),
 			)
 		}))
 }

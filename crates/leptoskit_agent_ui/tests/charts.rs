@@ -84,6 +84,21 @@ fn many_bars_thin_their_labels() {
 	assert_eq!(tester.get_all_by_text("0").unwrap().len(), 2);
 }
 
+/// Every sixth of thirty-one days is named, which leaves one bar to the last
+/// name: too narrow for a date, which would be drawn a letter to a line.
+#[test]
+fn a_last_label_without_room_is_left_out() {
+	let ui = AgentUi::new();
+	let labels: Vec<String> = (1..=31).map(|day| format!("{day} Dec")).collect();
+	let days: &'static str =
+		Box::leak(format!("<Chart labels={{{labels:?}}} values={{range(31)}} />").into_boxed_str());
+	let tester = mount(&ui, days);
+	for day in ["1 Dec", "7 Dec", "25 Dec"] {
+		tester.get_by_text(day).unwrap();
+	}
+	assert!(tester.query_all_by_text("31 Dec").is_empty());
+}
+
 #[test]
 fn a_tall_chart_is_capped_and_a_short_one_raised() {
 	let ui = AgentUi::new();

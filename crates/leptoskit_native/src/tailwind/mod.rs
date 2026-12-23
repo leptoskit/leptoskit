@@ -1172,29 +1172,19 @@ impl Rule {
 		})
 	}
 
-	fn precedence(
-		&self,
-	) -> (
-		bool,
-		bool,
-		bool,
-		bool,
-		bool,
-		bool,
-		bool,
-		u16,
-		Reverse<u16>,
-		u16,
-		&str,
-	) {
+	/// Compared from left to right, so the first condition that differs
+	/// decides.
+	fn precedence(&self) -> ([bool; 7], u16, Reverse<u16>, u16, &str) {
 		(
-			self.important,
-			self.conditions.starting,
-			self.conditions.disabled,
-			self.conditions.active,
-			self.conditions.focus_visible,
-			self.conditions.hover,
-			self.conditions.dark,
+			[
+				self.important,
+				self.conditions.starting,
+				self.conditions.disabled,
+				self.conditions.active,
+				self.conditions.focus_visible,
+				self.conditions.hover,
+				self.conditions.dark,
+			],
 			self.conditions.min_width.unwrap_or(0),
 			Reverse(self.conditions.max_width.unwrap_or(u16::MAX)),
 			self.order,
