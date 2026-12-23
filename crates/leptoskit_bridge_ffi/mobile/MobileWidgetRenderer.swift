@@ -616,8 +616,8 @@ extension MobileWidgetRenderer {
         // A text area is a scroll view too, and sizes its own text.
         for scroll in widgets.values.compactMap({ $0 as? UIScrollView }) where !(scroll is UITextView) {
             let size = scroll.subviews.reduce(CGSize.zero) { size, child in
-
-                guard !exits.contains(child) else { return size }
+                // UIKit's scroll indicators are in there too, at the end of what is in sight.
+                guard widgets[child.tag] === child, !exits.contains(child) else { return size }
 
                 return CGSize(
                     width: max(size.width, child.frame.maxX),
