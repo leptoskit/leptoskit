@@ -33,6 +33,9 @@ pub(crate) const MANIFEST: &str = "fonts.json";
 /// The stylesheet web builds write beside `index.html`.
 pub(crate) const STYLESHEET: &str = "leptoskit-fonts.css";
 
+/// The weight plain text is drawn at.
+const REGULAR: u16 = 400;
+
 /// What a family falls back to when neither its file nor its sized fallback
 /// can draw the text.
 const FALLBACK: &str = "ui-sans-serif,system-ui,sans-serif";
@@ -191,6 +194,7 @@ impl WebFonts {
 				"<link rel=\"preload\" href=\"{prefix}{file}\" as=\"font\" \
 					 type=\"{media_type}\" crossorigin />"
 			);
+
 			links
 		})
 	}
@@ -290,7 +294,7 @@ fn body_face(font: &FontConfig) -> Option<&FontFaceConfig> {
 
 		(
 			face.style == FontStyleConfig::Italic,
-			400_u16.clamp(min, max).abs_diff(400),
+			REGULAR.clamp(min, max).abs_diff(REGULAR),
 		)
 	})
 }
@@ -380,7 +384,9 @@ pub(crate) fn write_web(
 /// `html` with the preloads, the font stylesheet, and its script before
 /// `</head>`: against the page's `<base>` when it has one, beside the page
 /// when it loads its bundle relatively (`./pkg/`), and from the site's root
-/// otherwise, as the bundle's preloads are. Idempotent.
+/// otherwise, as the bundle's preloads are. A page that already links the
+/// stylesheet keeps it in the same place, with the preloads brought up to
+/// date.
 fn link_stylesheet(html: &str, fonts: &WebFonts) -> String {
 	let lower = html.to_ascii_lowercase();
 
@@ -395,17 +401,41 @@ fn link_stylesheet(html: &str, fonts: &WebFonts) -> String {
 	} else {
 		"/"
 	};
+	let stylesheet = format!("<link rel=\"stylesheet\" href=\"{prefix}{STYLESHEET}\" />");
 	let links = format!(
-		"{}<link rel=\"stylesheet\" href=\"{prefix}{STYLESHEET}\" />{}",
+		"{}{stylesheet}{}",
 		fonts.preload_links(prefix),
 		fonts.script()
 	);
 
-	if html.contains(&links) {
-		return html.to_owned();
+	let Some((before, after)) = html.split_once(&stylesheet) else {
+		return format!("{}{links}{}", &html[..head_end], &html[head_end..]);
+	};
+
+	let after = after.strip_prefix(LOAD_FALLBACKS).unwrap_or(after);
+
+	format!("{}{links}{after}", without_preloads(before))
+}
+
+/// `html` without the font preloads it ends with: the ones an earlier build
+/// wrote before the stylesheet, which may name fonts the app no longer has.
+fn without_preloads(html: &str) -> &str {
+	let mut rest = html;
+
+	while let Some(start) = rest.rfind("<link rel=\"preload\"") {
+		let link = &rest[start..];
+
+		if !link.ends_with(" crossorigin />")
+			|| !link.contains(" as=\"font\" ")
+			|| link.matches('<').count() > 1
+		{
+			break;
+		}
+
+		rest = &rest[..start];
 	}
 
-	format!("{}{links}{}", &html[..head_end], &html[head_end..])
+	rest
 }
 
 #[cfg(test)]

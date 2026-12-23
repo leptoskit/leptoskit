@@ -40,9 +40,9 @@ pub(crate) fn write(root: &Path, config: &LeptoskitConfig, out_dir: &Path) -> Re
 }
 
 /// The fragment: a preload for each font the page's body text needs, one
-/// `<style>` with every declaration, and the script the fonts need. A document at any path can include
-/// it, so files are named from the site's root. Empty when the app declares
-/// neither.
+/// `<style>` with every declaration, and the script the fonts need. A document
+/// at any path can include it, so files are named from the site's root. Empty
+/// when the app declares neither.
 fn fragment(theme: Option<String>, fonts: Option<&crate::fonts::WebFonts>) -> String {
 	let mut css = theme.unwrap_or_default();
 	let mut head = String::new();

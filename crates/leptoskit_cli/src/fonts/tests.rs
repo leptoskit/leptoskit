@@ -396,6 +396,31 @@ fn the_stylesheet_links_from_the_root_unless_the_page_is_relative() {
 }
 
 #[test]
+fn a_rebuild_replaces_the_links_of_the_last_one_in_place() {
+	let fonts = |preload: &[&str], fallbacks| WebFonts {
+		css: String::new(),
+		preload: preload.iter().map(|&file| file.to_owned()).collect(),
+		fallbacks,
+	};
+	let page = "<head><link rel=\"preload\" href=\"/hero.avif\" as=\"image\" crossorigin /><link \
+	            rel=\"stylesheet\" href=\"/leptoskit-fonts.css\" /><link rel=\"stylesheet\" \
+	            href=\"/site.css\" /></head>";
+	let two = link_stylesheet(page, &fonts(&["assets/a.ttf", "assets/b.ttf"], true));
+
+	assert_eq!(two.matches("as=\"font\"").count(), 2, "{two}");
+	assert!(
+		two.find("leptoskit-fonts.css") < two.find("site.css"),
+		"the page's own styles stay last: {two}"
+	);
+
+	let one = link_stylesheet(&two, &fonts(&["assets/b.ttf"], true));
+	assert_eq!(one.matches("as=\"font\"").count(), 1, "{one}");
+	assert!(!one.contains("assets/a.ttf"), "{one}");
+	assert_eq!(one.matches("<script>").count(), 1, "{one}");
+	assert_eq!(link_stylesheet(&one, &fonts(&[], false)), page);
+}
+
+#[test]
 fn file_names_are_escaped_as_url_paths() {
 	assert_eq!(
 		url_path("fonts/a b#c?d%e.ttf"),
