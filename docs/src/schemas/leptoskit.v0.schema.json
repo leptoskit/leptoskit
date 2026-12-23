@@ -2802,6 +2802,10 @@
 						"string",
 						"null"
 					]
+				},
+				"preload": {
+					"description": "Whether web pages fetch the family's body face (upright, weight 400)\nalong with the page, so text is drawn in it as early as it can be.\nDefault true. Turn it off for a family that only some pages use.",
+					"type": "boolean"
 				}
 			},
 			"additionalProperties": false,

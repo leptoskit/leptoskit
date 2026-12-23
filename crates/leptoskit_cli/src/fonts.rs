@@ -6,6 +6,11 @@
 //! layout (the shape `leptoskit_native::fonts::Fonts` reads), and web builds
 //! write `leptoskit-fonts.css`, which declares each face with `@font-face`
 //! and names each family as the custom property `font-[var(--name)]` reads.
+//!
+//! A page must not jump when a font file arrives, so the stylesheet also
+//! declares a fallback for each face: a font the device already has, scaled
+//! to the size of the app's (see [`metrics`]). The page preloads the face its
+//! body text uses, so the fallback shows as briefly as it can.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -14,10 +19,13 @@ use std::path::PathBuf;
 use anyhow::Context;
 use anyhow::Result;
 use leptoskit_config::FontConfig;
+use leptoskit_config::FontFaceConfig;
 use leptoskit_config::FontStyleConfig;
 use leptoskit_config::LeptoskitConfig;
 use leptoskit_config::ThemeConfig;
 use serde::Serialize;
+
+mod metrics;
 
 /// The manifest native hosts read, beside the app bundle.
 pub(crate) const MANIFEST: &str = "fonts.json";
@@ -25,8 +33,12 @@ pub(crate) const MANIFEST: &str = "fonts.json";
 /// The stylesheet web builds write beside `index.html`.
 pub(crate) const STYLESHEET: &str = "leptoskit-fonts.css";
 
-/// What a family falls back to while its file loads, or when it can't.
+/// What a family falls back to when neither its file nor its sized fallback
+/// can draw the text.
 const FALLBACK: &str = "ui-sans-serif,system-ui,sans-serif";
+
+/// As [`FALLBACK`], for a family whose characters all have one width.
+const MONOSPACE_FALLBACK: &str = "ui-monospace,monospace";
 
 #[derive(Serialize)]
 struct Manifest<'a> {
@@ -68,12 +80,7 @@ pub(crate) fn check(root: &Path, config: &LeptoskitConfig) -> Result<()> {
 
 	for (key, font) in config.theme.iter().flat_map(|theme| theme.fonts.iter()) {
 		for (index, face) in font.faces.iter().enumerate() {
-			let path = face
-				.file
-				.split('/')
-				.fold(assets.clone(), |path, segment| path.join(segment));
-
-			check_face(&path).with_context(|| {
+			check_face(&face_path(&assets, &face.file)).with_context(|| {
 				format!(
 					"[theme.fonts.{key}] faces[{index}] declares `{}`, which must be a font file \
 					 in the app's assets folder",
@@ -145,25 +152,75 @@ pub(crate) fn write_manifest(
 	Ok(path)
 }
 
-/// The web stylesheet: an `@font-face` rule per declared face, its file
-/// under the build's `assets/`, and a `:root` rule naming each family as its
-/// custom property. `None` when the app declares no fonts.
-pub(crate) fn stylesheet(config: &LeptoskitConfig) -> Option<String> {
+/// Loads the sized fallbacks in Firefox, before it draws any text.
+///
+/// While the first family in a `font-family` list is on its way, Firefox
+/// doesn't start loading the next one, even one that is already on the
+/// device: it skips to the system font, at the wrong size. A fallback that
+/// has loaded by then is used. Other browsers load it by themselves.
+const LOAD_FALLBACKS: &str = "<script>if(CSS.supports(\"-moz-appearance\",\"none\"))\
+                              document.fonts.forEach(f=>/ Fallback\"?$/.test(f.family)&&f.\
+                              load())</script>";
+
+/// What web pages need to draw the declared fonts.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct WebFonts {
+	/// An `@font-face` rule per declared face and per fallback face, and a
+	/// `:root` rule naming each family as its custom property. Files are
+	/// under `assets/`, relative to the stylesheet.
+	pub(crate) css: String,
+	/// The files to preload, relative to the stylesheet as above.
+	pub(crate) preload: Vec<String>,
+	/// Whether any face has a fallback of its own size.
+	fallbacks: bool,
+}
+
+impl WebFonts {
+	/// A `<link rel="preload">` for each file to preload, under `prefix`. The
+	/// browser reuses a preloaded font only when both requests are anonymous,
+	/// even on the page's own origin, hence `crossorigin`.
+	pub(crate) fn preload_links(&self, prefix: &str) -> String {
+		self.preload.iter().fold(String::new(), |mut links, file| {
+			let media_type = if file.to_ascii_lowercase().ends_with(".otf") {
+				"font/otf"
+			} else {
+				"font/ttf"
+			};
+			let _ = write!(
+				links,
+				"<link rel=\"preload\" href=\"{prefix}{file}\" as=\"font\" \
+					 type=\"{media_type}\" crossorigin />"
+			);
+			links
+		})
+	}
+
+	/// The script that goes after the stylesheet, or nothing when there are
+	/// no fallbacks to load.
+	pub(crate) const fn script(&self) -> &'static str {
+		if self.fallbacks { LOAD_FALLBACKS } else { "" }
+	}
+}
+
+/// The web fonts of the app whose files are in the `assets` folder, or `None`
+/// when it declares none.
+///
+/// Each family is named with its fallback after it, so text keeps its place
+/// when the family's file arrives. A file whose size can't be read gets no
+/// fallback of its own and falls back to the system font.
+pub(crate) fn web(assets: &Path, config: &LeptoskitConfig) -> Result<Option<WebFonts>> {
 	let mut css = String::new();
-	let mut root = String::new();
+	let mut variables = String::new();
+	let mut preload = Vec::new();
+	let mut fallbacks = false;
 
 	for (name, family, font) in families(config) {
+		let mut fallback_rules = String::new();
+		let mut monospace = false;
+
 		for face in &font.faces {
-			let [min, max] = face.weight.range();
-			let weight = if min == max {
-				min.to_string()
-			} else {
-				format!("{min} {max}")
-			};
-			let style = match face.style {
-				FontStyleConfig::Normal => "normal",
-				FontStyleConfig::Italic => "italic",
-			};
+			let weight = face.weight.range();
+			let style = css_style(face.style);
 			// The configuration accepts only TrueType and OpenType files.
 			let format = face
 				.format()
@@ -172,25 +229,98 @@ pub(crate) fn stylesheet(config: &LeptoskitConfig) -> Option<String> {
 			let _ = write!(
 				css,
 				"@font-face{{font-family:\"{family}\";src:url(\"assets/{}\"){format};\
-				 font-weight:{weight};font-style:{style};font-display:swap;}}",
-				url_path(&face.file)
+				 font-weight:{};font-style:{style};font-display:swap;}}",
+				url_path(&face.file),
+				css_weight(weight),
 			);
+
+			let path = face_path(assets, &face.file);
+			let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+
+			for fallback in metrics::fallbacks(&bytes, weight) {
+				monospace |= fallback.monospace;
+				fallback_rules.push_str(&fallback.rule(&format!("{family} Fallback"), style));
+			}
 		}
 
-		let _ = write!(root, "--{name}:\"{family}\",{FALLBACK};");
+		let _ = write!(variables, "--{name}:\"{family}\",");
+
+		if !fallback_rules.is_empty() {
+			fallbacks = true;
+			let _ = write!(variables, "\"{family} Fallback\",");
+		}
+
+		variables.push_str(if monospace {
+			MONOSPACE_FALLBACK
+		} else {
+			FALLBACK
+		});
+		variables.push(';');
+		css.push_str(&fallback_rules);
+
+		if font.preload
+			&& let Some(face) = body_face(font)
+		{
+			let file = format!("assets/{}", url_path(&face.file));
+
+			if !preload.contains(&file) {
+				preload.push(file);
+			}
+		}
 	}
 
-	if root.is_empty() {
-		return None;
+	if variables.is_empty() {
+		return Ok(None);
 	}
 
-	let _ = write!(css, ":root{{{root}}}");
+	let _ = write!(css, ":root{{{variables}}}");
 
-	Some(css)
+	Ok(Some(WebFonts {
+		css,
+		preload,
+		fallbacks,
+	}))
+}
+
+/// The face plain body text is drawn in: the upright one that draws weight
+/// 400, or the nearest thing the family has.
+fn body_face(font: &FontConfig) -> Option<&FontFaceConfig> {
+	font.faces.iter().min_by_key(|face| {
+		let [min, max] = face.weight.range();
+
+		(
+			face.style == FontStyleConfig::Italic,
+			400_u16.clamp(min, max).abs_diff(400),
+		)
+	})
+}
+
+/// `weight` as `font-weight` in an `@font-face` rule.
+fn css_weight([min, max]: [u16; 2]) -> String {
+	if min == max {
+		min.to_string()
+	} else {
+		format!("{min} {max}")
+	}
+}
+
+/// `style` as `font-style` in an `@font-face` rule.
+fn css_style(style: FontStyleConfig) -> &'static str {
+	match style {
+		FontStyleConfig::Normal => "normal",
+		FontStyleConfig::Italic => "italic",
+	}
+}
+
+/// Where a declared face's file is.
+fn face_path(assets: &Path, file: &str) -> PathBuf {
+	file.split('/')
+		.fold(assets.to_owned(), |path, segment| path.join(segment))
 }
 
 /// `file` as a URL path: the characters that end a path or start an escape
-/// are escaped.
+/// are escaped, and so are the ones that would end the CSS string or HTML
+/// attribute the path is written in.
 fn url_path(file: &str) -> String {
 	let mut path = String::with_capacity(file.len());
 
@@ -200,6 +330,11 @@ fn url_path(file: &str) -> String {
 			'#' => path.push_str("%23"),
 			'?' => path.push_str("%3F"),
 			' ' => path.push_str("%20"),
+			'"' => path.push_str("%22"),
+			'&' => path.push_str("%26"),
+			'<' => path.push_str("%3C"),
+			'>' => path.push_str("%3E"),
+			'\\' => path.push_str("%5C"),
 			_ => path.push(ch),
 		}
 	}
@@ -208,41 +343,45 @@ fn url_path(file: &str) -> String {
 }
 
 /// Checks the declared faces and writes the web stylesheet into `out_dir`,
-/// linking it from `index.html`; removes a stylesheet an earlier build wrote
-/// when the app declares no fonts any more.
-pub(crate) fn write_web(root: &Path, config: &LeptoskitConfig, out_dir: &Path) -> Result<()> {
+/// linking it from `index.html` with its preloads; removes a stylesheet an
+/// earlier build wrote when the app declares no fonts any more.
+pub(crate) fn write_web(
+	root: &Path,
+	config: &LeptoskitConfig,
+	out_dir: &Path,
+) -> Result<Option<WebFonts>> {
 	check(root, config)?;
 	let path = out_dir.join(STYLESHEET);
 
-	let Some(css) = stylesheet(config) else {
+	let Some(fonts) = web(&root.join(&config.build.inputs.assets), config)? else {
 		if path.is_file() {
 			std::fs::remove_file(&path).with_context(|| format!("remove {}", path.display()))?;
 		}
 
-		return Ok(());
+		return Ok(None);
 	};
 
-	std::fs::write(&path, css).with_context(|| format!("write {}", path.display()))?;
+	std::fs::write(&path, &fonts.css).with_context(|| format!("write {}", path.display()))?;
 	let index = out_dir.join("index.html");
 
 	if index.is_file() {
 		let html =
 			std::fs::read_to_string(&index).with_context(|| format!("read {}", index.display()))?;
-		let linked = link_stylesheet(&html);
+		let linked = link_stylesheet(&html, &fonts);
 
 		if linked != html {
 			std::fs::write(&index, linked).with_context(|| format!("write {}", index.display()))?;
 		}
 	}
 
-	Ok(())
+	Ok(Some(fonts))
 }
 
-/// `html` with the font stylesheet linked before `</head>`: against the
-/// page's `<base>` when it has one, beside the page when it loads its bundle
-/// relatively (`./pkg/`), and from the site's root otherwise, as the bundle's
-/// preloads are. Idempotent.
-fn link_stylesheet(html: &str) -> String {
+/// `html` with the preloads, the font stylesheet, and its script before
+/// `</head>`: against the page's `<base>` when it has one, beside the page
+/// when it loads its bundle relatively (`./pkg/`), and from the site's root
+/// otherwise, as the bundle's preloads are. Idempotent.
+fn link_stylesheet(html: &str, fonts: &WebFonts) -> String {
 	let lower = html.to_ascii_lowercase();
 
 	let Some(head_end) = lower.find("</head>") else {
@@ -256,13 +395,17 @@ fn link_stylesheet(html: &str) -> String {
 	} else {
 		"/"
 	};
-	let link = format!("<link rel=\"stylesheet\" href=\"{prefix}{STYLESHEET}\" />");
+	let links = format!(
+		"{}<link rel=\"stylesheet\" href=\"{prefix}{STYLESHEET}\" />{}",
+		fonts.preload_links(prefix),
+		fonts.script()
+	);
 
-	if html.contains(&link) {
+	if html.contains(&links) {
 		return html.to_owned();
 	}
 
-	format!("{}{link}{}", &html[..head_end], &html[head_end..])
+	format!("{}{links}{}", &html[..head_end], &html[head_end..])
 }
 
 #[cfg(test)]

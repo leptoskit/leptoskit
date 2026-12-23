@@ -43,6 +43,7 @@ A family set on an element reaches every text inside it: labels, buttons, text i
 | table name     |                | The custom property the family is chosen with: `[theme.fonts.hand]` is `font-[var(--hand)]`. It may not name a color or length. |
 | `family`       | the table name | The family name the web stylesheet declares.                                                                                    |
 | `faces`        |                | The family's files, at least one.                                                                                               |
+| `preload`      | `true`         | Whether web pages fetch the family's body face along with the page. Turn it off for a family that only some pages use.          |
 | `faces.file`   |                | The file's path inside `assets/`, as an `asset://` path is written. TrueType (`.ttf`) or OpenType (`.otf`).                     |
 | `faces.weight` | `400`          | The weight the file draws, from 1 to 1000, or `[min, max]` for a variable font's `wght` axis.                                   |
 | `faces.style`  | `"normal"`     | `"normal"` or `"italic"`.                                                                                                       |
@@ -65,16 +66,36 @@ Layout measures each piece of text in the face that draws it, so a label in a wi
 
 The build checks every declared file, then each platform loads the faces before its first layout:
 
-| Platform                                         | How the fonts load                                                                                                                                                                                                                                       |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Web                                              | The build writes `leptoskit-fonts.css` beside `index.html` and links it there: an `@font-face` rule per face, with `font-display: swap`, and a `:root` rule naming each family (`--hand: "Skribble Noto Sketch", ui-sans-serif, system-ui, sans-serif`). |
-| Browser extensions                               | Each packaged extension writes `leptoskit-fonts.css` at the package root beside `assets/` and links it automatically in every generated extension page (`popup.html`, `options.html`, `side_panel.html`, `overlay.html`, …) before `assets/app.css`.     |
-| iOS                                              | The app bundles `fonts.json` and the `assets` folder. At start-up the host registers each file with Core Text for the app's process, and draws and measures with the same Core Text font.                                                                |
-| Android                                          | The APK carries `fonts.json` and the files under its assets. The host loads each face with `Typeface.Builder`, setting the `wght` axis of a variable face, and measures with the same typeface it draws.                                                 |
-| macOS                                            | As on iOS, from `Contents/Resources/fonts.json` and `Contents/Resources/assets`.                                                                                                                                                                         |
-| Windows, Linux, HarmonyOS, watchOS, the terminal | The system font. The class is accepted and the build still checks the files, but nothing loads them yet.                                                                                                                                                 |
+| Platform                                         | How the fonts load                                                                                                                                                                                                                                                                                                         |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Web                                              | The build writes `leptoskit-fonts.css`: an `@font-face` rule per face, with `font-display: swap`, a fallback of the same size for each, and a `:root` rule naming each family. `index.html` links it, and a server-rendered page has the same rules inline. See [The first paint on the web](#the-first-paint-on-the-web). |
+| Browser extensions                               | Each packaged extension writes `leptoskit-fonts.css` at the package root beside `assets/` and links it automatically in every generated extension page (`popup.html`, `options.html`, `side_panel.html`, `overlay.html`, …) before `assets/app.css`.                                                                       |
+| iOS                                              | The app bundles `fonts.json` and the `assets` folder. At start-up the host registers each file with Core Text for the app's process, and draws and measures with the same Core Text font.                                                                                                                                  |
+| Android                                          | The APK carries `fonts.json` and the files under its assets. The host loads each face with `Typeface.Builder`, setting the `wght` axis of a variable face, and measures with the same typeface it draws.                                                                                                                   |
+| macOS                                            | As on iOS, from `Contents/Resources/fonts.json` and `Contents/Resources/assets`.                                                                                                                                                                                                                                           |
+| Windows, Linux, HarmonyOS, watchOS, the terminal | The system font. The class is accepted and the build still checks the files, but nothing loads them yet.                                                                                                                                                                                                                   |
 
 Wear OS and Meta Quest builds use the Android host, so they load the fonts the same way; they have not been checked on a device.
+
+## The first paint on the web
+
+A browser shows a page before its font files arrive. It draws the text in a font the device has, then draws it again in yours. When the two are different sizes, every line changes length and the page jumps. The build stops the jump, and there is nothing to turn on:
+
+- **The fallback is the size of your font.** The build reads each face's letter widths and line height, and declares a second family, such as `"Skribble Noto Sketch Fallback"`, that scales Arial (Roboto on Android, Liberation Sans on Linux) to match. A weight of 600 or more scales the bold face, and a monospace font scales Courier New. `--hand` names it straight after your family, so when the font arrives the letters change shape and the lines stay where they are.
+- **The body face loads with the page.** The page preloads each family's upright face nearest weight 400. The other faces load when some text needs them. Set `preload = false` on a family that only some pages use.
+- **A server-rendered page has its styles in it.** The build writes `leptoskit-head.html` beside `index.html`, with the preloads, the `[theme]` colors and lengths, and the font rules. `ShellOptions::from_env()` puts it at the start of every document's `<head>`, before your own styles, so you can override any of it.
+
+A server that writes its own document instead of calling `render_document_async` puts the same thing in its `<head>`:
+
+```rust,no_run
+use leptoskit::web::ShellOptions;
+
+let head = ShellOptions::from_env().theme_head().to_html_string();
+```
+
+The match is on average letter width, so a very short line, such as a button's label, can still change by a pixel or two, and Firefox can round a line's height a pixel differently. An icon font, or any font without Latin letters, has nothing to compare and falls back to the system font as it is. Safari [before 27.3](https://caniuse.com/mdn-css_at-rules_font-face_ascent-override) ignores the line height overrides, so set a line height, such as `leading-6`, on text that must not move there.
+
+To have the first frame drawn in your own letters, the font has to be inside the page. That suits a small file: [`leptoskit_skribble`](https://openbudgetfun.github.io/skribble/guides/leptoskit) does it with 14 KB of skribble Noto.
 
 ## A missing file
 

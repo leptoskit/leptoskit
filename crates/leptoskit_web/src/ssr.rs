@@ -259,6 +259,7 @@ fn assemble_document(
 	}
 
 	html.push_str("><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">");
+	options.shell.theme_head().write_html(&mut html);
 	meta.write_head_tags(&mut html);
 
 	if !stylesheets.is_empty() {

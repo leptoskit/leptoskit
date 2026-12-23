@@ -387,7 +387,7 @@ fn theme_name(key: &str) -> &str {
 /// Each face is one TrueType (`.ttf`) or OpenType (`.otf`) file inside the
 /// app's `assets` folder. A face declares the weight it draws, or the
 /// `[min, max]` range of a variable font's `wght` axis.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FontConfig {
@@ -397,6 +397,21 @@ pub struct FontConfig {
 	pub family: Option<String>,
 	/// The family's files, at least one.
 	pub faces: Vec<FontFaceConfig>,
+	/// Whether web pages fetch the family's body face (upright, weight 400)
+	/// along with the page, so text is drawn in it as early as it can be.
+	/// Default true. Turn it off for a family that only some pages use.
+	#[serde(default = "default_true", skip_serializing_if = "is_true")]
+	pub preload: bool,
+}
+
+impl Default for FontConfig {
+	fn default() -> Self {
+		Self {
+			family: None,
+			faces: Vec::new(),
+			preload: true,
+		}
+	}
 }
 
 impl FontConfig {

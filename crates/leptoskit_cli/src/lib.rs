@@ -81,6 +81,7 @@ pub mod trace_store;
 pub mod ui;
 pub mod verify;
 pub mod wasm;
+mod web_head;
 pub mod workspace;
 
 mod secrets;
