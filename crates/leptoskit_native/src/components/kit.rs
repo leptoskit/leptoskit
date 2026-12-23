@@ -22,6 +22,7 @@ use super::Text;
 use super::View;
 use super::helpers::Column;
 use super::helpers::Row;
+use super::labels::labels;
 use crate::Color;
 use crate::Current;
 use crate::Element;
@@ -293,7 +294,7 @@ pub fn Breadcrumb(items: &[BreadcrumbItem]) -> Element {
 
 	View()
 		.role(Role::Navigation)
-		.aria_label("Breadcrumb")
+		.aria_label(labels().breadcrumb)
 		.child(list)
 }
 
@@ -310,14 +311,15 @@ pub fn Pagination(
 	let current = page.clamp(1, total);
 	let on_page: Arc<dyn Fn(usize) + Send + Sync> = Arc::new(on_page);
 
+	let labels = labels();
 	let mut bar = Row()
 		.role(Role::Navigation)
-		.aria_label("Pagination")
+		.aria_label(labels.pagination)
 		.class("items-center gap-1 flex-wrap");
 
 	let prev_cb = Arc::clone(&on_page);
 	bar = bar.child(
-		Button("Previous")
+		Button(labels.previous)
 			.class("px-3 py-1 rounded border text-sm")
 			.enabled(current > 1)
 			.on_press(move || prev_cb(current.saturating_sub(1).max(1))),
@@ -347,7 +349,7 @@ pub fn Pagination(
 
 	let next_cb = Arc::clone(&on_page);
 	bar = bar.child(
-		Button("Next")
+		Button(labels.next)
 			.class("px-3 py-1 rounded border text-sm")
 			.enabled(current < total)
 			.on_press(move || next_cb((current + 1).min(total))),
@@ -685,7 +687,7 @@ fn sheet_inner(
 								.font(17.0, FontWeight::Semibold),
 						)
 						.child(
-							Button("Close")
+							Button(labels().close)
 								.class("px-3 py-1 rounded border text-sm")
 								.on_press(move || close_cb()),
 						),

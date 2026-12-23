@@ -239,6 +239,32 @@ pub fn LanguageMenu() -> Element {
 
 To remember the choice, store the tag with the `store` runtime plugin or `leptoskit_use`'s storage hooks and pass it as the preferred locale at the next start.
 
+### Translate the built-in components
+
+A few components say a word you don't pass them: the buttons of a `Pagination`, the one that closes a `Sheet`, and the names screen readers use for a `Breadcrumb` and for toasts. They are English until the app provides its own, next to its translations:
+
+```rust
+use leptoskit::prelude::*;
+
+use crate::l10n::use_l10n;
+
+#[component]
+pub fn Home() -> Element {
+	let l10n = use_l10n();
+	provide_component_labels(move || ComponentLabels {
+		previous: l10n.previous().to_owned(),
+		next: l10n.next().to_owned(),
+		close: l10n.close().to_owned(),
+		..ComponentLabels::default()
+	});
+	Screens::builder().build()
+}
+```
+
+The closure runs whenever one of these components is built, so one that sits inside a closure of the view changes with the language.
+
+Other components take their words where you use them: `TableLabels` for a table, `empty_text` and `loading_text` on a `ComboBox`, `back_title` and `menu_title` on the router's navigators, and the `Messages` trait of `leptoskit_auth_ui` for the sign-in screens.
+
 ### Lay out right-to-left languages
 
 Arabic, Hebrew, Persian and Urdu run from right to left: a row starts at the right edge, and so does a line of text. Tell the outermost element which way the locale runs, and everything inside follows:

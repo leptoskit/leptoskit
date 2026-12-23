@@ -17,6 +17,7 @@ use leptoskit_native::components::BreadcrumbItem;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Callout;
 use leptoskit_native::components::CalloutTone;
+use leptoskit_native::components::ComponentLabels;
 use leptoskit_native::components::EmptyState;
 use leptoskit_native::components::Pagination;
 use leptoskit_native::components::SegmentedControl;
@@ -28,8 +29,16 @@ use leptoskit_native::components::SkeletonCircle;
 use leptoskit_native::components::SkeletonText;
 use leptoskit_native::components::StatCard;
 use leptoskit_native::components::Text;
+use leptoskit_native::components::ToastOptions;
+use leptoskit_native::components::ToastViewport;
+use leptoskit_native::components::Toaster;
 use leptoskit_native::components::Tooltip;
 use leptoskit_native::components::View;
+use leptoskit_native::components::provide_component_labels;
+use leptoskit_reactive::Get as _;
+use leptoskit_reactive::Owner;
+use leptoskit_reactive::RwSignal;
+use leptoskit_reactive::Set as _;
 
 #[test]
 fn composable_ui_kit_commits_cleanly_on_headless_surface() {
@@ -116,6 +125,80 @@ fn composable_ui_kit_commits_cleanly_on_headless_surface() {
 	assert_eq!(tree.children[8].props.aria().role, Some(Role::RadioGroup));
 	assert_eq!(tree.children[11].props.aria().role, Some(Role::Tooltip));
 	assert_eq!(tree.children[12].props.aria().role, Some(Role::AlertDialog));
+}
+
+/// Every text and accessible name in `element`, in order.
+fn words(element: &leptoskit_native::Element) -> Vec<String> {
+	let own = [&element.props.text, &element.props.accessibility_label];
+
+	own.into_iter()
+		.flatten()
+		.cloned()
+		.chain(element.children.iter().flat_map(words))
+		.collect()
+}
+
+#[test]
+fn built_in_words_follow_the_apps_language() {
+	let screen = || {
+		let mut toaster = Toaster::default();
+		toaster.info(
+			"Guardado",
+			ToastOptions {
+				duration: Some(std::time::Duration::ZERO),
+				..ToastOptions::default()
+			},
+		);
+		// A toast shows its button once it has opened.
+		let now = std::time::Instant::now();
+		toaster.poll(now);
+		toaster.poll(now + std::time::Duration::from_secs(1));
+
+		words(
+			&View()
+				.child(Breadcrumb(&[]))
+				.child(Pagination(1, 1, |_| {}))
+				.child(Sheet("s", "T", SheetSide::Right, true, || {}, View()))
+				.child(ToastViewport(
+					toaster.state(),
+					Arc::new(|_| {}),
+					Arc::new(|_, _| {}),
+				)),
+		)
+	};
+	let labels = |language: &str| ComponentLabels {
+		breadcrumb: format!("{language} breadcrumb"),
+		pagination: format!("{language} pagination"),
+		previous: format!("{language} previous"),
+		next: format!("{language} next"),
+		close: format!("{language} close"),
+		notifications: format!("{language} notifications"),
+		dismiss_notification: format!("{language} dismiss"),
+	};
+	let expect = |shown: &[String], labels: ComponentLabels| {
+		for word in [
+			labels.breadcrumb,
+			labels.pagination,
+			labels.previous,
+			labels.next,
+			labels.close,
+			labels.notifications,
+			labels.dismiss_notification,
+		] {
+			assert!(shown.contains(&word), "{word} is missing from {shown:?}");
+		}
+	};
+
+	Owner::new().with(|| {
+		expect(&screen(), ComponentLabels::default());
+
+		let language = RwSignal::new("es");
+		provide_component_labels(move || labels(language.get()));
+		expect(&screen(), labels("es"));
+
+		language.set("fr");
+		expect(&screen(), labels("fr"));
+	});
 }
 
 #[test]
