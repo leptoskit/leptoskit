@@ -18,6 +18,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Looper
 import android.text.Editable
 import android.text.InputFilter
@@ -401,14 +402,17 @@ class WidgetHost(
                 when (name) {
                     "Create" -> {
                         create(id, fields.getString("kind"), fields.getJSONObject("props"))
+                        scrollToOffset(checkNotNull(nodes[id]))
                         relabel = relabel || labelledBy(fields.getJSONObject("props")) != null
                         if (!fields.getJSONObject("props").isNull("focus_request")) focus = id
                     }
 
                     "UpdateProps" -> {
                         val node = checkNotNull(nodes[id])
+                        val scrolled = node.props.optJSONObject("scroll_offset")?.toString()
                         node.props = fields.getJSONObject("props")
                         update(node)
+                        if (node.props.optJSONObject("scroll_offset")?.toString() != scrolled) scrollToOffset(node)
                         relabel = relabel || labelledBy(node.props) != null
                         if (!node.props.isNull("focus_request")) focus = id
                     }
@@ -890,8 +894,11 @@ class WidgetHost(
                             code: Int,
                             event: KeyEvent,
                         ): Boolean {
-                            val increase = code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_UP
-                            val decrease = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_DOWN
+                            val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
+                            val forward = if (rtl) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+                            val backward = if (rtl) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+                            val increase = code == forward || code == KeyEvent.KEYCODE_DPAD_UP
+                            val decrease = code == backward || code == KeyEvent.KEYCODE_DPAD_DOWN
 
                             if (increase || decrease) {
                                 if (event.repeatCount == 0) emit(id, if (increase) 8 else 9)
@@ -1071,31 +1078,38 @@ class WidgetHost(
         target: View,
         props: JSONObject,
     ) {
-        if (props.optBoolean("aria_hidden")) {
+        // The properties travel together, inside one nested object.
+        val aria = props.optJSONObject("aria") ?: JSONObject()
+        if (aria.optBoolean("aria_hidden")) {
             target.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         } else if (target.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
             target.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         }
 
-        when (props.string("aria_live")) {
+        when (aria.string("aria_live")) {
             "polite" -> target.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE)
             "assertive" -> target.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE)
             else -> target.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE)
         }
 
-        val role = props.string("role")
+        val role = aria.string("role")
         val heading = role == "heading"
-        val described = props.string("aria_description")
-        val valueText = props.string("aria_value_text")
-        val checked = props.string("aria_checked")
-        val selected = props.optBoolean("aria_selected")
-        val expanded = if (props.isNull("aria_expanded")) null else props.optBoolean("aria_expanded")
-        val position = props.number("aria_pos_in_set", -1.0).toInt()
+        val described = aria.string("aria_description")
+        val valueText = aria.string("aria_value_text")
+        val checked = aria.string("aria_checked")
+        val pressed = aria.string("aria_pressed")
+        // The current page or step reads as the selected one.
+        val current = aria.string("aria_current")?.let { it != "false" } ?: false
+        val selected = aria.optBoolean("aria_selected") || current
+        val roleDescription = aria.string("aria_role_description")
+        val expanded = if (aria.isNull("aria_expanded")) null else aria.optBoolean("aria_expanded")
+        val position = aria.number("aria_pos_in_set", -1.0).toInt()
 
-        val setSize = props.number("aria_set_size", -1.0).toInt()
+        val setSize = aria.number("aria_set_size", -1.0).toInt()
         if (role == null && described == null && valueText == null && checked == null && !selected &&
-            expanded == null && position <= 0 && setSize <= 0
+            pressed == null && roleDescription == null && expanded == null && position <= 0 && setSize <= 0
         ) {
+            target.accessibilityDelegate = null
             return
         }
 
@@ -1110,7 +1124,7 @@ class WidgetHost(
                     // kind; the shared resolver already folded labels and
                     // relationships into contentDescription.
                     when (role) {
-                        "button", "option", "tab", "treeitem" -> {
+                        "button", "menuitem", "option", "tab", "treeitem" -> {
                             info.className = "android.widget.Button"
                         }
 
@@ -1146,18 +1160,28 @@ class WidgetHost(
                             info.className = "android.widget.TextView"
                         }
 
-                        "menuitem" -> {
-                            info.className = "android.widget.MenuItem"
+                        "combobox" -> {
+                            info.className = "android.widget.Spinner"
+                        }
+
+                        "tablist" -> {
+                            info.className = "android.widget.TabWidget"
                         }
                     }
 
                     if (heading && Build.VERSION.SDK_INT >= 28) info.isHeading = true
-                    described?.let { info.hintText = it }
+                    // A field's hint is its placeholder, so a description goes
+                    // beside it.
+                    described?.let { if (Build.VERSION.SDK_INT >= 28) info.tooltipText = it else info.hintText = it }
 
                     if (valueText != null && Build.VERSION.SDK_INT >= 30) {
                         info.stateDescription = valueText
                     }
-                    when (checked) {
+                    // A toggle button is on or off, where a button is only pressed.
+                    if (pressed != null) info.className = "android.widget.ToggleButton"
+                    roleDescription?.let { info.extras.putCharSequence("AccessibilityNodeInfo.roleDescription", it) }
+
+                    when (checked ?: pressed) {
                         "true" -> {
                             info.isCheckable = true
                             info.isChecked = true
@@ -1176,9 +1200,15 @@ class WidgetHost(
                     }
 
                     if (selected) info.isSelected = true
+                    // TalkBack tells the state from what is left to do: it calls
+                    // a view that can be expanded collapsed.
                     expanded?.let {
                         info.addAction(
-                            if (it) AccessibilityNodeInfo.ACTION_EXPAND else AccessibilityNodeInfo.ACTION_COLLAPSE,
+                            if (it) {
+                                AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE
+                            } else {
+                                AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND
+                            },
                         )
                     }
 
@@ -1192,6 +1222,21 @@ class WidgetHost(
                                 heading,
                             )
                     }
+                }
+
+                override fun performAccessibilityAction(
+                    host: View,
+                    action: Int,
+                    args: Bundle?,
+                ): Boolean {
+                    // Opening and closing is what pressing the control does.
+                    if (expanded != null &&
+                        (action == AccessibilityNodeInfo.ACTION_EXPAND || action == AccessibilityNodeInfo.ACTION_COLLAPSE)
+                    ) {
+                        return host.isEnabled && host.performClick()
+                    }
+
+                    return super.performAccessibilityAction(host, action, args)
                 }
             }
     }
@@ -1225,7 +1270,7 @@ class WidgetHost(
 
         applyAccessibility(target, props)
         // A labelled drawing is an image; an unlabelled one is decoration.
-        if (control is VectorView && !props.optBoolean("aria_hidden")) {
+        if (control is VectorView && props.optJSONObject("aria")?.optBoolean("aria_hidden") != true) {
             control.importantForAccessibility =
                 if (label != null) View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
@@ -1597,6 +1642,45 @@ class WidgetHost(
                 refresh()
             }
         }
+    }
+
+    /** Scrolls a view to the offset it was given, once its content is laid out. */
+    private fun scrollToOffset(node: Node) {
+        val scroll = node.scroll ?: return
+        val offset = node.props.optJSONObject("scroll_offset") ?: return
+        val x = px(offset.getDouble("x")).roundToInt()
+        val y = px(offset.getDouble("y")).roundToInt()
+        val animated = offset.optBoolean("animated")
+        val move = {
+            if (animated) {
+                scroll.horizontal.smoothScrollTo(x, 0)
+                scroll.vertical.smoothScrollTo(0, y)
+            } else {
+                scroll.horizontal.scrollTo(x, 0)
+                scroll.vertical.scrollTo(0, y)
+            }
+        }
+
+        if (scroll.horizontal.isLaidOut && !scroll.horizontal.isLayoutRequested) return move()
+
+        scroll.horizontal.addOnLayoutChangeListener(
+            object : View.OnLayoutChangeListener {
+                override fun onLayoutChange(
+                    view: View,
+                    left: Int,
+                    top: Int,
+                    right: Int,
+                    bottom: Int,
+                    oldLeft: Int,
+                    oldTop: Int,
+                    oldRight: Int,
+                    oldBottom: Int,
+                ) {
+                    view.removeOnLayoutChangeListener(this)
+                    move()
+                }
+            },
+        )
     }
 
     private fun scrollEvent(

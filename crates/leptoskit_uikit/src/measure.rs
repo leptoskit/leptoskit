@@ -73,9 +73,10 @@ impl UIKitTextMeasurer {
 		// SAFETY: Core Text accepts its documented font and paragraph-style
 		// keys and values; the objects are immutable once made.
 		let attributes = unsafe {
-			let direction = match style.direction {
-				leptoskit_yoga::Direction::Ltr => CTWritingDirection::LeftToRight,
-				leptoskit_yoga::Direction::Rtl => CTWritingDirection::RightToLeft,
+			let direction = if style.direction.is_rtl() {
+				CTWritingDirection::RightToLeft
+			} else {
+				CTWritingDirection::LeftToRight
 			};
 
 			let setting = CTParagraphStyleSetting {

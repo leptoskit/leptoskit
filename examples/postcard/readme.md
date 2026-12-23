@@ -15,4 +15,4 @@ cargo test -p postcard_example
 
 After editing an ARB file, run `leptoskit l10n` here to rewrite `src/l10n.rs`, or `leptoskit l10n --check` to fail when someone forgot; `leptoskit dev` and `leptoskit build` regenerate it too. The tests check the committed module matches the ARB files.
 
-Direction does not pass from a parent element to its children yet, so the Arabic screen sets right to left on every element of the tree (`screen::right_to_left`).
+The screen gives its outermost element the direction of the language in use (`l10n.locale().direction()`), and everything inside follows, so the Arabic screen runs right to left.

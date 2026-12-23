@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use leptoskit_yoga::Direction;
 use leptoskit_yoga::Style;
 
 use crate::Capitalize;
@@ -410,6 +411,7 @@ pub(crate) struct InheritedProps {
 	pub(crate) italic: Option<bool>,
 	pub(crate) font_family: Option<crate::FontFamily>,
 	pub(crate) text_align: Option<TextAlign>,
+	pub(crate) direction: Option<Direction>,
 	pub(crate) disabled: bool,
 	pub(crate) aria_hidden: bool,
 	pub(crate) hidden: bool,
@@ -426,6 +428,7 @@ impl InheritedProps {
 			italic: props.italic,
 			font_family: props.font_family,
 			text_align: props.text_align,
+			direction: props.direction,
 			disabled: props.enabled == Some(false),
 			aria_hidden: props.aria().hidden == Some(true),
 			hidden: props.hidden == Some(true),
@@ -1704,12 +1707,20 @@ impl Element {
 			&& (context.active || pointed.is_some_and(Pointed::presses_here));
 		let hovered = props.enabled != Some(false)
 			&& (context.hover || pointed.is_some_and(Pointed::hovers_here));
+		// Known before the classes apply: some of them name a start or an
+		// end, or hold in one direction only.
+		let direction = style
+			.direction
+			.resolve(parent.direction.unwrap_or(context.direction));
+		style.direction = direction;
+		props.direction = Some(direction);
 		self.classes.apply(
 			&mut style,
 			&mut props,
 			&StyleContext {
 				active: pressed,
 				hover: hovered,
+				direction,
 				..*context
 			},
 		);
@@ -1719,8 +1730,6 @@ impl Element {
 		if self.classes.uses_hover() && props.tracks_hover.is_none() {
 			props.rare.get_mut().tracks_hover = Some(crate::HoverTracking::Style);
 		}
-
-		props.direction = Some(style.direction);
 
 		// Native backends paint fixed colors; `currentColor` becomes the text
 		// color this element inherited or set, else CSS's initial black. The
@@ -1829,6 +1838,7 @@ impl Element {
 			|| previous.italic != next.italic
 			|| previous.font_family != next.font_family
 			|| previous.text_align != next.text_align
+			|| previous.direction != next.direction
 			|| (previous.enabled == Some(false)) != (next.enabled == Some(false))
 			|| (previous.aria().hidden == Some(true)) != (next.aria().hidden == Some(true))
 			|| (previous.hidden == Some(true)) != (next.hidden == Some(true))
@@ -1914,12 +1924,15 @@ impl Element {
 			aria.set_size = aria.set_size.or(set_size);
 		}
 
-		if self.props.aria().effective_live(self.kind) != Live::Off
-			&& !self.props.aria().is_hidden()
-			&& self.props.hidden != Some(true)
-		{
+		let live = self.props.aria().effective_live(self.kind);
+
+		if live != Live::Off && !self.props.aria().is_hidden() && self.props.hidden != Some(true) {
 			let content = self.text_content();
-			self.props.aria_mut().live_text = Some(content);
+			let aria = self.props.aria_mut();
+			aria.live_text = Some(content);
+			// A generated app's host sees the properties, not what a role
+			// implies.
+			aria.live = Some(live);
 		}
 
 		for child in &mut self.children {
@@ -1986,6 +1999,18 @@ impl Element {
 	#[must_use]
 	pub fn props(mut self, props: NativeProps) -> Self {
 		self.props = props;
+		self
+	}
+
+	/// Sets the writing direction for this element and everything inside it:
+	/// rows run from that side, and text starts there. An element inside can
+	/// set its own, as an email address in an Arabic screen does. Without one
+	/// anywhere, the interface runs left to right.
+	///
+	/// On the web this is the HTML `dir` attribute.
+	#[must_use]
+	pub fn direction(mut self, direction: Direction) -> Self {
+		self.style.direction = direction;
 		self
 	}
 

@@ -24,14 +24,18 @@ use objc2_ui_kit::UIColor;
 use crate::measure::font;
 
 pub(crate) fn alignment(style: TextStyle) -> NSTextAlignment {
-	match (style.text_align, style.direction) {
+	match (style.text_align, style.direction.is_rtl()) {
 		(TextAlign::Center, _) => NSTextAlignment::Center,
-		(TextAlign::Start, Direction::Ltr) | (TextAlign::End, Direction::Rtl) => {
-			NSTextAlignment::Left
-		}
-		(TextAlign::Start, Direction::Rtl) | (TextAlign::End, Direction::Ltr) => {
-			NSTextAlignment::Right
-		}
+		(TextAlign::Start, false) | (TextAlign::End, true) => NSTextAlignment::Left,
+		(TextAlign::Start, true) | (TextAlign::End, false) => NSTextAlignment::Right,
+	}
+}
+
+const fn writing_direction(direction: Direction) -> NSWritingDirection {
+	if direction.is_rtl() {
+		NSWritingDirection::RightToLeft
+	} else {
+		NSWritingDirection::LeftToRight
 	}
 }
 
@@ -50,10 +54,7 @@ pub(crate) fn attributed(
 	let font = font(style);
 	let paragraph = NSMutableParagraphStyle::new();
 	paragraph.setAlignment(alignment(style));
-	paragraph.setBaseWritingDirection(match style.direction {
-		Direction::Ltr => NSWritingDirection::LeftToRight,
-		Direction::Rtl => NSWritingDirection::RightToLeft,
-	});
+	paragraph.setBaseWritingDirection(writing_direction(style.direction));
 
 	paragraph.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
 	// SAFETY: UIKit exports immutable attribute keys with the documented font,

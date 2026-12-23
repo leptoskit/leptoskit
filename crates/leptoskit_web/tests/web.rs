@@ -1353,7 +1353,7 @@ fn compositions_emit_scoped_grid_clipping_and_scroll_css_on_the_web() {
 	assert!(html.contains("grid-template-columns:minmax(0px,1fr) minmax(0px,1fr);"));
 	assert!(html.contains("overflow:auto;"));
 	assert!(html.contains("border-radius:8px;"));
-	assert!(html.contains("direction:rtl;"));
+	assert!(html.contains(" dir=\"rtl\""), "{html}");
 }
 
 #[test]

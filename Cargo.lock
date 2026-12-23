@@ -6530,6 +6530,7 @@ dependencies = [
  "leptoskit_native",
  "leptoskit_rive",
  "leptoskit_yoga",
+ "libc",
  "libtest-mimic",
  "pangocairo",
 ]
@@ -6573,6 +6574,7 @@ dependencies = [
  "js-sys",
  "leptoskit_l10n_codegen",
  "leptoskit_reactive",
+ "leptoskit_yoga",
  "thiserror 2.0.21",
  "unic-langid",
  "web-sys",

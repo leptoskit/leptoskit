@@ -2,83 +2,83 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-View [bg-slate-100 h-full text-slate-900 w-full] #d2dbdf123762
-  ScrollView [h-full w-full] #57dab0cda22e
-    View [bg-slate-900 gap-1.5 lg:px-6 pb-5 pt-safe-offset-5 px-4] #f1db5ef0d479
-      View [flex-row gap-2 items-center] #f82f99c3fbdb
-        View [bg-teal-300 h-1 rounded w-5] #33e69bdb73a1
-        Text "01 / FORMS & INPUTS" [font-bold text-teal-200 text-xs] #63b99b0e0d56
-      Text "Native form controls" [font-bold lg:text-[28px] text-2xl text-white] #36dbf45105f4
-      Text "Set up a release, then save the project to see the submission status." [text-slate-200 text-sm] #4feb4681f270
-    Form [w-full] #5d058c548057
-      HiddenInput #396e22073178
-      View [gap-4 grid grid-cols-1 lg:gap-5 lg:grid-cols-2 lg:p-6 p-3 pb-safe-offset-6] #bd182c35351d
-        View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #5912e2f74771
-          Text "Project settings" [font-bold text-slate-900 text-xl] #f84db9562c6f
-          View [gap-1.5] #2baa410d4ccd
-            Text "Project name (required)" [font-semibold text-slate-800 text-sm] #fa0db42413f8
-            View [bg-white border border-slate-500 h-11 min-w-0 px-3 py-2 rounded-lg w-full] #1da78a270b7d
-              TextInput [border-0 h-full min-w-0 text-slate-900 w-full] #b5b2e2a841a2
-          View [gap-1.5] #2baa410d4ccd
-            Text "API token" [font-semibold text-slate-800 text-sm] #2c1cadae27a0
-            View [bg-white border border-slate-500 h-11 min-w-0 px-3 py-2 rounded-lg w-full] #1da78a270b7d
-              PasswordInput [border-0 h-full min-w-0 text-slate-900 w-full] #f0234a4a0f46
-          View [gap-1.5] #2baa410d4ccd
-            View [flex-row flex-wrap gap-2 items-center justify-between] #fd29d9e4df03
-              Text "Deploy region (required)" [font-semibold text-slate-800 text-sm] #21b490931969
-              Text "us-east" [font-mono text-indigo-800 text-sm] #d22afcdad33b
-            Select [bg-white border border-slate-500 h-11 min-w-0 px-3 rounded-lg text-slate-900 w-full] #5493b654ba4d
-          View [flex-row flex-wrap gap-4] #0505dfb33038
-            View [flex-1 gap-1.5 min-w-32] #af2d97e17d26
-              Text "Seats (1–500)" [font-semibold text-slate-800 text-sm] #05a8d3d69dc5
-              View [bg-white border border-slate-500 h-11 min-w-0 px-3 py-2 rounded-lg w-full] #1da78a270b7d
-                NumberInput [border-0 h-full min-w-0 text-slate-900 w-full] #b4a4e957bbc0
-            View [gap-1.5] #2baa410d4ccd
-              Text "Accent color" [font-semibold text-slate-800 text-sm] #c284f016d53e
-              View [flex-row gap-2 items-center min-h-11] #87e835d6ea07
-                ColorPicker [border border-slate-500 h-11 rounded-lg w-12] #5ca2414318f8
-                Text "#2563eb" [font-mono text-slate-700 text-sm] #6eb50bb591be
-          View [flex-row flex-wrap gap-4] #0505dfb33038
-            View [flex-1 gap-1.5 min-w-36] #63eb5d339aef
-              Text "Launch date" [font-semibold text-slate-800 text-sm] #e76ecd62e664
-              View [bg-white border border-slate-500 h-11 min-w-0 px-3 py-2 rounded-lg w-full] #1da78a270b7d
-                TextInput [border-0 h-full min-w-0 text-slate-900 w-full] #e071e92210b8
-            View [flex-1 gap-1.5 min-w-28] #f569f7c48e87
-              Text "Launch time" [font-semibold text-slate-800 text-sm] #7a2e8aa9459a
-              View [bg-white border border-slate-500 h-11 min-w-0 px-3 py-2 rounded-lg w-full] #1da78a270b7d
-                TextInput [border-0 h-full min-w-0 text-slate-900 w-full] #6f5315f96527
-        View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #5912e2f74771
-          Text "Release details" [font-bold text-slate-900 text-xl] #61a4643865b6
-          View [gap-1.5] #2baa410d4ccd
-            Text "Release notes" [font-semibold text-slate-800 text-sm] #5c8790cb1dd7
-            View [bg-white border border-slate-500 h-24 min-w-0 p-3 rounded-lg w-full] #d6facd7fb439
-              TextArea [border-0 h-full text-slate-900 w-full] #b4c565990bca
-          View [bg-slate-50 border border-slate-300 gap-1.5 p-3 rounded-lg] #5a15e78f19f0
-            Text "Bundle archive" [font-semibold text-slate-800 text-sm] #86d5ddfd66ce
-            FileInput [min-h-8 min-w-0 w-full] #53636b86d154
-            Text "No bundle selected · .wasm, .zip, .png" [text-[13px] text-slate-700] #77c655e638d2
-          View [bg-slate-50 gap-1 p-3 rounded-lg] #c0166ee3b389
-            Text "Repositories" [font-semibold text-slate-800 text-sm] #8ab00019f7fa
-            View [flex-row gap-2 items-center min-h-11] #87e835d6ea07
-              Checkbox [size-6] #7b7576abf902
-              Text "Select all repositories" [font-medium text-sm] #117e51fb4496
-            View [flex-row flex-wrap gap-1 lg:gap-4 pl-6] #b565ac4be55f
-              View [flex-row gap-2 items-center min-h-11] #87e835d6ea07
-                Checkbox [size-6] #584df1c22ede
-                Text "leptoskit/core" [text-sm] #76ff9ddd0ad0
-              View [flex-row gap-2 items-center min-h-11] #87e835d6ea07
-                Checkbox [size-6] #786577ba079b
-                Text "leptoskit/web" [text-sm] #0a7a7ef3646d
-          View [gap-2] #dee669661f80
-            Text "Billing tier" [font-semibold text-slate-800 text-sm] #6fa3b77b59ba
-            View [flex-row flex-wrap gap-4 items-center] #2b5713d2d7c0
-              View [flex-row gap-2 items-center min-h-11] #87e835d6ea07
-                Radio [size-6] #808cc0e933e2
-                Text "Starter" [text-sm] #d4a6b69a5f4b
-              View [flex-row gap-2 items-center min-h-11] #87e835d6ea07
-                Radio [size-6] #4337e53e2d4b
-                Text "Pro" [text-sm] #48e97cc3b07c
-          View [border-slate-200 border-t flex-row flex-wrap gap-3 items-center justify-between pt-3] #fcd4e4c1df9e
-            View [font-semibold text-indigo-800 text-sm] #f79773d3badc
-              Text "Region: us-east · Seats: 5" #a6cb4f157f82
-            Button "Save project" [bg-indigo-700 font-semibold min-h-11 px-4 py-3 rounded-lg text-sm text-white] #c34d6b5353e0
+View [bg-slate-100 h-full text-slate-900 w-full] #ca49162d980d
+  ScrollView [h-full w-full] #191cf110a2a9
+    View [bg-slate-900 gap-1.5 lg:px-6 pb-5 pt-safe-offset-5 px-4] #c8cb9f44e87a
+      View [flex-row gap-2 items-center] #61501b7bddc1
+        View [bg-teal-300 h-1 rounded w-5] #30d3008fdb69
+        Text "01 / FORMS & INPUTS" [font-bold text-teal-200 text-xs] #a4aef02c1229
+      Text "Native form controls" [font-bold lg:text-[28px] text-2xl text-white] #c10ffa0d0a11
+      Text "Set up a release, then save the project to see the submission status." [text-slate-200 text-sm] #232f6ac4f773
+    Form [w-full] #f195d9722816
+      HiddenInput #62d1624261e4
+      View [gap-4 grid grid-cols-1 lg:gap-5 lg:grid-cols-2 lg:p-6 p-3 pb-safe-offset-6] #1247189c998f
+        View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #83ff0b7b6695
+          Text "Project settings" [font-bold text-slate-900 text-xl] #8343a6846906
+          View [gap-1.5] #c37ebf115373
+            Text "Project name (required)" [font-semibold text-slate-800 text-sm] #52ad5181111e
+            View [bg-white border border-slate-500 h-11 min-w-0 px-3 py-2 rounded-lg w-full] #2e97725fa40c
+              TextInput [border-0 h-full min-w-0 text-slate-900 w-full] #afd33b6ec28d
+          View [gap-1.5] #c37ebf115373
+            Text "API token" [font-semibold text-slate-800 text-sm] #a761cf5091eb
+            View [bg-white border border-slate-500 h-11 min-w-0 px-3 py-2 rounded-lg w-full] #2e97725fa40c
+              PasswordInput [border-0 h-full min-w-0 text-slate-900 w-full] #3f05030e81fc
+          View [gap-1.5] #c37ebf115373
+            View [flex-row flex-wrap gap-2 items-center justify-between] #a7d963d3de11
+              Text "Deploy region (required)" [font-semibold text-slate-800 text-sm] #e6f5496aeeaa
+              Text "us-east" [font-mono text-indigo-800 text-sm] #f8dad59cd81f
+            Select [bg-white border border-slate-500 h-11 min-w-0 px-3 rounded-lg text-slate-900 w-full] #5dc6580e3bfe
+          View [flex-row flex-wrap gap-4] #ff6a02f14b86
+            View [flex-1 gap-1.5 min-w-32] #5004ba022347
+              Text "Seats (1–500)" [font-semibold text-slate-800 text-sm] #e99f35d77897
+              View [bg-white border border-slate-500 h-11 min-w-0 px-3 py-2 rounded-lg w-full] #2e97725fa40c
+                NumberInput [border-0 h-full min-w-0 text-slate-900 w-full] #19342b4ac796
+            View [gap-1.5] #c37ebf115373
+              Text "Accent color" [font-semibold text-slate-800 text-sm] #825140e6f93e
+              View [flex-row gap-2 items-center min-h-11] #c28b67403682
+                ColorPicker [border border-slate-500 h-11 rounded-lg w-12] #201ec26df5c8
+                Text "#2563eb" [font-mono text-slate-700 text-sm] #bb7bc9783b0c
+          View [flex-row flex-wrap gap-4] #ff6a02f14b86
+            View [flex-1 gap-1.5 min-w-36] #24e2755aab2a
+              Text "Launch date" [font-semibold text-slate-800 text-sm] #e4295be09410
+              View [bg-white border border-slate-500 h-11 min-w-0 px-3 py-2 rounded-lg w-full] #2e97725fa40c
+                TextInput [border-0 h-full min-w-0 text-slate-900 w-full] #b6399da442ca
+            View [flex-1 gap-1.5 min-w-28] #7588e2c12ab8
+              Text "Launch time" [font-semibold text-slate-800 text-sm] #9901d332bf0a
+              View [bg-white border border-slate-500 h-11 min-w-0 px-3 py-2 rounded-lg w-full] #2e97725fa40c
+                TextInput [border-0 h-full min-w-0 text-slate-900 w-full] #2a730c43bea3
+        View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #83ff0b7b6695
+          Text "Release details" [font-bold text-slate-900 text-xl] #7e4faf647f05
+          View [gap-1.5] #c37ebf115373
+            Text "Release notes" [font-semibold text-slate-800 text-sm] #cd65e2e8b2fb
+            View [bg-white border border-slate-500 h-24 min-w-0 p-3 rounded-lg w-full] #ecd481010759
+              TextArea [border-0 h-full text-slate-900 w-full] #51a7f6f9a69d
+          View [bg-slate-50 border border-slate-300 gap-1.5 p-3 rounded-lg] #ee7cefb66111
+            Text "Bundle archive" [font-semibold text-slate-800 text-sm] #142a0cec260d
+            FileInput [min-h-8 min-w-0 w-full] #a6704c39f74b
+            Text "No bundle selected · .wasm, .zip, .png" [text-[13px] text-slate-700] #e76ba37427e7
+          View [bg-slate-50 gap-1 p-3 rounded-lg] #a4a73a6824e4
+            Text "Repositories" [font-semibold text-slate-800 text-sm] #9fa4a0eac361
+            View [flex-row gap-2 items-center min-h-11] #c28b67403682
+              Checkbox [size-6] #50912ee1850b
+              Text "Select all repositories" [font-medium text-sm] #42f9ca39a45e
+            View [flex-row flex-wrap gap-1 lg:gap-4 pl-6] #c442ed84901f
+              View [flex-row gap-2 items-center min-h-11] #c28b67403682
+                Checkbox [size-6] #abf2cb70745e
+                Text "leptoskit/core" [text-sm] #23ce061194a1
+              View [flex-row gap-2 items-center min-h-11] #c28b67403682
+                Checkbox [size-6] #64cdaab2b6a1
+                Text "leptoskit/web" [text-sm] #1dd796326add
+          View [gap-2] #2ab83a978646
+            Text "Billing tier" [font-semibold text-slate-800 text-sm] #1bc4f681a447
+            View [flex-row flex-wrap gap-4 items-center] #d57cb1f9f30e
+              View [flex-row gap-2 items-center min-h-11] #c28b67403682
+                Radio [size-6] #3a99d7dc5bdb
+                Text "Starter" [text-sm] #80ee2be96581
+              View [flex-row gap-2 items-center min-h-11] #c28b67403682
+                Radio [size-6] #8e09ed927311
+                Text "Pro" [text-sm] #87227e97fe24
+          View [border-slate-200 border-t flex-row flex-wrap gap-3 items-center justify-between pt-3] #6fad54efc4fe
+            View [font-semibold text-indigo-800 text-sm] #e6ef11d1a86b
+              Text "Region: us-east · Seats: 5" #f9b4d9c3f9aa
+            Button "Save project" [bg-indigo-700 font-semibold min-h-11 px-4 py-3 rounded-lg text-sm text-white] #09d9a420f260

@@ -169,30 +169,38 @@ pub fn DynamicVirtualList(
 			let index = virtual_item.index;
 			let expected = virtual_item.size;
 			let on_measure = Arc::clone(&on_measure);
-			placed_dynamic(virtual_item, axis)
+			let report = move |rect: LayoutRect| {
+				let measured = f64::from(match axis {
+					Axis::Vertical => rect.height,
+					Axis::Horizontal => rect.width,
+				});
+				if measured.is_finite()
+					&& measured > 0.0
+					&& (measured - expected).abs() > MEASURE_EPSILON
+				{
+					on_measure(index, measured);
+				}
+			};
+			let row = placed_dynamic(virtual_item, axis)
 				.key(index)
 				.aria_pos_in_set(aria_count(index + 1))
-				.aria_set_size(set_size)
-				.on_layout(move |rect: LayoutRect| {
-					let measured = f64::from(match axis {
-						Axis::Vertical => rect.height,
-						Axis::Horizontal => rect.width,
-					});
-					if measured.is_finite()
-						&& measured > 0.0 && (measured - expected).abs() > MEASURE_EPSILON
-					{
-						on_measure(index, measured);
-					}
-				})
-				.child(item(virtual_item))
+				.aria_set_size(set_size);
+
+			match axis {
+				Axis::Vertical => row.on_layout(report).child(item(virtual_item)),
+				Axis::Horizontal => {
+					row.child(measured_sideways(item(virtual_item)).on_layout(report))
+				}
+			}
 		}));
 
 	Ok(scroll_container(axis, on_scroll, content))
 }
 
-/// Like [`placed`], but leaves the scroll axis `Dimension::Auto` so variable
+/// Like [`placed`], but leaves the height `Dimension::Auto` so variable
 /// content lays out to its intrinsic extent before [`Element::on_layout`]
-/// reports the measured size.
+/// reports the measured size. Sideways, [`measured_sideways`] does that: a
+/// box without a width has no side to be placed from.
 fn placed_dynamic(virtual_item: &VirtualItem, axis: Axis) -> Element {
 	let start = Dimension::Points(virtual_item.start as f32);
 	let edge = Dimension::Points(0.0);
@@ -204,10 +212,20 @@ fn placed_dynamic(virtual_item: &VirtualItem, axis: Axis) -> Element {
 				style.inset = Rect::all_edges(start, edge, Dimension::Auto, edge);
 			}
 			Axis::Horizontal => {
-				style.inset = Rect::all_edges(edge, Dimension::Auto, edge, start);
+				style.inset = from_start(edge, edge, start);
+				style.width = Dimension::Points(virtual_item.size as f32);
+				style.flex_direction = FlexDirection::Row;
 			}
 		}
 	})
+}
+
+/// The box inside a sideways item's place that is as wide as the item
+/// itself, whatever width the place expects.
+fn measured_sideways(item: Element) -> Element {
+	View()
+		.with_style(|style| style.flex_shrink = 0.0)
+		.child(item)
 }
 
 /// A virtual list whose items show nothing but what `deps` returns for
@@ -398,11 +416,22 @@ fn placed(virtual_item: &VirtualItem, axis: Axis) -> Element {
 				style.height = size;
 			}
 			Axis::Horizontal => {
-				style.inset = Rect::all_edges(edge, Dimension::Auto, edge, start);
+				style.inset = from_start(edge, edge, start);
 				style.width = size;
 			}
 		}
 	})
+}
+
+/// Insets that put a box of a given width `start` from where a line starts:
+/// the left, or the right in a right-to-left language. With a width, one of
+/// the two sides is one too many, and layout drops the one a line ends at.
+pub(crate) const fn from_start(
+	top: Dimension,
+	bottom: Dimension,
+	start: Dimension,
+) -> Rect<Dimension> {
+	Rect::all_edges(top, start, bottom, start)
 }
 
 /// A count as ARIA carries it, saturating past `u32::MAX` items.

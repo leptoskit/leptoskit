@@ -504,6 +504,50 @@ fn resolver_numbers_radio_options_and_keeps_explicit_positions() {
 }
 
 #[test]
+fn a_chosen_element_is_selected_current_or_the_checked_radio() {
+	let chosen = |element: Element| element.props.aria().is_chosen();
+
+	assert!(chosen(View().aria_selected(true)));
+	assert!(chosen(View().aria_current(Current::Page)));
+	assert!(!chosen(View().aria_current(Current::False)));
+	assert!(chosen(
+		View()
+			.role(Role::MenuItemRadio)
+			.aria_checked(Tristate::True)
+	));
+	assert!(!chosen(
+		View().role(Role::Checkbox).aria_checked(Tristate::True)
+	));
+}
+
+#[test]
+fn a_named_dialog_or_alert_still_shows_its_contents() {
+	for role in [
+		Role::Dialog,
+		Role::AlertDialog,
+		Role::Alert,
+		Role::Group,
+		Role::List,
+		Role::TabList,
+		Role::TabPanel,
+		Role::TreeItem,
+		Role::Row,
+	] {
+		assert!(!role.reads_as_one(), "{role}");
+	}
+
+	for role in [
+		Role::Button,
+		Role::Heading,
+		Role::Img,
+		Role::Tab,
+		Role::Switch,
+	] {
+		assert!(role.reads_as_one(), "{role}");
+	}
+}
+
+#[test]
 fn resolver_fills_live_text_and_inherits_hidden_semantics() {
 	let tree = View()
 		.child(
@@ -543,6 +587,11 @@ fn resolver_fills_live_text_and_inherits_hidden_semantics() {
 	assert_eq!(
 		resolved.children[1].props.aria().live_text.as_deref(),
 		Some("3 items in your cart")
+	);
+	assert_eq!(
+		resolved.children[1].props.aria().live,
+		Some(Live::Polite),
+		"a generated app's host sees what the role implies"
 	);
 	assert_eq!(
 		resolved.children[2].props.aria().live_text.as_deref(),

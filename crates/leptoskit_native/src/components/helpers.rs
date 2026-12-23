@@ -284,7 +284,7 @@ pub fn AspectRatio(ratio: f32) -> Result<Element, LayoutError> {
 /// Packs children at one of nine positions inside its allocated box.
 ///
 /// Multiple children form a column. Start and end follow this wrapper's
-/// `direction` style, which defaults to LTR in the shared element model.
+/// writing direction, which it takes from its parent unless it sets its own.
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Align(alignment: Alignment) -> Element {
 	let (vertical, horizontal) = alignment.axes();

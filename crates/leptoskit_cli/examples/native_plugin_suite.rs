@@ -110,6 +110,7 @@ const OPTIONAL_PLUGINS: &[(&str, &str)] = &[
 ];
 
 const ANDROID_TESTS: &[&str] = &[
+	"leptoskit_bridge_ffi/android-tests/AccessibilityTest.kt",
 	"leptoskit_bridge_ffi/android-tests/ActivityResultBrokerTest.kt",
 	"leptoskit_bridge_ffi/android-tests/NativeVectorViewTest.kt",
 	"leptoskit_bridge_ffi/android-tests/NativeFailureViewTest.kt",

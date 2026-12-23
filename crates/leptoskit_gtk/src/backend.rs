@@ -17,6 +17,7 @@ use gtk::gdk;
 use gtk::glib;
 use gtk::graphene;
 use gtk::prelude::*;
+use leptoskit_native::Aria;
 use leptoskit_native::Capitalize;
 use leptoskit_native::Keyboard;
 use leptoskit_native::Mutation;
@@ -69,6 +70,9 @@ struct Widget {
 	/// Set for a `Modal` or `Popover`: GTK shows its frame in a window of
 	/// its own, so the frame is never a child of its parent's.
 	overlay: Option<Overlay>,
+	/// The ARIA the control was last given, to take back what an update
+	/// drops.
+	described: RefCell<Option<Box<Aria>>>,
 	pointer: Pointer,
 	/// Delivers what `pointer` hears.
 	emit: pointer::Emit,
@@ -1088,17 +1092,7 @@ impl NativeBackend for GtkBackend {
 		};
 
 		let css = OnceCell::new();
-		let radio_anchor = if kind == NativeKind::Radio {
-			let anchor = gtk::CheckButton::new();
-			control
-				.clone()
-				.downcast::<gtk::CheckButton>()
-				.expect("radio is a check button")
-				.set_group(Some(&anchor));
-			Some(anchor)
-		} else {
-			None
-		};
+		let radio_anchor = (kind == NativeKind::Radio).then(|| radio_anchor(&control));
 
 		let styled = needs_stylesheet(kind, props);
 
@@ -1167,6 +1161,7 @@ impl NativeBackend for GtkBackend {
 			animation: None,
 			radio_anchor,
 			overlay: None,
+			described: RefCell::default(),
 			pointer: Pointer::default(),
 			emit: Rc::clone(&emit),
 		};
@@ -1176,6 +1171,7 @@ impl NativeBackend for GtkBackend {
 			Overlay::new(popover, &widget.frame, move || emit(NativeEvent::Dismiss))
 		});
 		connect(&self.state, id, &widget);
+		crate::accessibility::announce(&widget.control, None, props, kind);
 		let mut state = self.state.borrow_mut();
 
 		if kind == NativeKind::ScrollView && props.scroll_offset.is_some() {
@@ -1199,6 +1195,12 @@ impl NativeBackend for GtkBackend {
 			scrolls = widget.kind == NativeKind::ScrollView
 				&& props.scroll_offset.is_some()
 				&& props.scroll_offset != widget.props.scroll_offset;
+			crate::accessibility::announce(
+				&widget.control,
+				Some(&widget.props),
+				props,
+				widget.kind,
+			);
 			widget.props = props.clone();
 			widget.sync_pointer();
 
@@ -1964,7 +1966,24 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 			.reset_relation(gtk::AccessibleRelation::LabelledBy);
 	}
 
-	crate::accessibility::apply(&widget.control, props, widget.kind);
+	let mut described = widget.described.borrow_mut();
+	crate::accessibility::apply(&widget.control, described.as_deref(), props, widget.kind);
+
+	if described.as_deref() != props.aria.as_deref() {
+		described.clone_from(&props.aria);
+	}
+}
+
+/// Groups a radio with a hidden partner, which lets it be the only one of its
+/// group and still turn off.
+fn radio_anchor(control: &gtk::Widget) -> gtk::CheckButton {
+	let anchor = gtk::CheckButton::new();
+	control
+		.clone()
+		.downcast::<gtk::CheckButton>()
+		.expect("radio is a check button")
+		.set_group(Some(&anchor));
+	anchor
 }
 
 /// A scrolled window showing `content`, which draws only what is in view.

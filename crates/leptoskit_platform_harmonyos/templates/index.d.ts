@@ -38,6 +38,8 @@ export interface WidgetProps {
 	/** Whether text draws italic. Unset means upright. */
 	italic?: boolean | null;
 	text_align?: string | null;
+	/** Which way text runs: `Ltr` or `Rtl`. */
+	direction?: string | null;
 	aria?: AriaState | null;
 }
 /** Per-edge stroke widths. Named so ArkTS does not treat the shape as `any`. */
@@ -49,7 +51,11 @@ export interface BorderEdges {
 }
 /** Accessibility state carried on a widget. */
 export interface AriaState {
+	role?: string | null;
 	aria_hidden?: boolean | null;
+	aria_description?: string | null;
+	aria_role_description?: string | null;
+	aria_value_text?: string | null;
 }
 export interface Frame {
 	id: number;

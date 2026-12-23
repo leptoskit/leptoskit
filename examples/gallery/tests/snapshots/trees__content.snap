@@ -2,52 +2,52 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-View [bg-slate-100 h-full text-slate-900 w-full] #d2dbdf123762
-  ScrollView [h-full w-full] #57dab0cda22e
-    View [bg-slate-900 gap-1.5 lg:px-6 pb-5 pt-safe-offset-5 px-4] #f1db5ef0d479
-      View [flex-row gap-2 items-center] #f82f99c3fbdb
-        View [bg-teal-300 h-1 rounded w-5] #33e69bdb73a1
-        Text "04 / RICH CONTENT & DATA" [font-bold text-teal-200 text-xs] #b663645e08a2
-      Text "RichText, vectors & tables" [font-bold lg:text-[28px] text-2xl text-white] #bb51eb99c67d
-      Text "Compare a formatted release note with its component coverage." [text-slate-200 text-sm] #193b5341c261
-    View [gap-4 grid grid-cols-1 lg:gap-5 lg:grid-cols-2 lg:p-6 p-3 pb-safe-offset-6] #bd182c35351d
-      View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #5912e2f74771
-        View [flex-row gap-2 items-center] #f82f99c3fbdb
-          Vector [size-7] #bf3b71f26815
-          Text "Sanitized RichText" [flex-1 font-bold min-w-0 text-slate-900 text-xl] #26f59bd1d6c1
-        RichText "Release v0.4 Highlights\nRichText renders sanitized HTML on the web and automatically extracts clean plain text on native platforms and terminals.\nNative <form>, <select>, <input type=\"number|file|color|date\">.\nAutomatic rel=\"noopener noreferrer\" on external links.\nBuilt-in allow-list sanitizer strips scripts and inline handlers." [leading-relaxed text-[15px] text-slate-800] #4014d88f7977
-        View [bg-indigo-50 gap-3 p-4 rounded-lg] #fc04ba99aecc
-          Text "Typography scale" [font-semibold text-indigo-800 text-sm] #5c50e2723153
-          Text "Heading 2 — Section" [font-bold text-2xl text-indigo-950] #5a6f24be1fec
-          Text "Heading 3 — Group" [font-semibold text-indigo-900 text-lg] #71d4c44af94a
-          Text "Heading 4 — Detail" [font-medium text-slate-700 text-sm] #7976ff9efef7
-      View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #5912e2f74771
-        Text "Component coverage" [font-bold text-slate-900 text-xl] #d794086b6a19
-        View [border border-slate-200 overflow-hidden rounded-lg w-full] #a6b3659c643c
-          View [bg-slate-800 flex-row gap-2 lg:px-3 px-2 py-3] #1086cb5a1323
-            Text "Component" [flex-1 font-semibold min-w-0 text-white text-xs] #58d6b7ae1545
-            Text "Web HTML" [flex-1 font-semibold min-w-0 text-white text-xs] #e7a73a689575
-            Text "Status" [font-semibold lg:w-20 text-white text-xs w-14] #5543a28b6d5f
-          View [border-b border-slate-200 flex-row gap-2 items-center lg:px-3 px-2 py-3] #1c0be5178219
-            Text "Form & HiddenInput" [flex-1 font-medium min-w-0 text-slate-900 text-sm] #43fcd8a0ce23
-            Text "<form>, <input type=\"hidden\">" [flex-1 font-mono min-w-0 text-slate-700 text-xs] #51410c4d09b6
-            Text "Shipped" [font-bold lg:w-20 text-emerald-800 text-xs w-14] #f133bc780bcb
-          View [border-b border-slate-200 flex-row gap-2 items-center lg:px-3 px-2 py-3] #1c0be5178219
-            Text "Select & Optgroup" [flex-1 font-medium min-w-0 text-slate-900 text-sm] #18afbcc8b102
-            Text "<select>, <optgroup>" [flex-1 font-mono min-w-0 text-slate-700 text-xs] #ed7b098114b0
-            Text "Shipped" [font-bold lg:w-20 text-emerald-800 text-xs w-14] #f133bc780bcb
-          View [border-b border-slate-200 flex-row gap-2 items-center lg:px-3 px-2 py-3] #1c0be5178219
-            Text "Number / File / Color" [flex-1 font-medium min-w-0 text-slate-900 text-sm] #dac15d37b38b
-            Text "<input type=\"number|file|color\">" [flex-1 font-mono min-w-0 text-slate-700 text-xs] #d9a0f0592bb4
-            Text "Shipped" [font-bold lg:w-20 text-emerald-800 text-xs w-14] #f133bc780bcb
-          View [border-b border-slate-200 flex-row gap-2 items-center lg:px-3 px-2 py-3] #1c0be5178219
-            Text "RichText & Link rel" [flex-1 font-medium min-w-0 text-slate-900 text-sm] #f40b3ad5bc61
-            Text "Sanitized HTML + <a rel>" [flex-1 font-mono min-w-0 text-slate-700 text-xs] #ab971f291b3d
-            Text "Shipped" [font-bold lg:w-20 text-emerald-800 text-xs w-14] #f133bc780bcb
-          View [border-b border-slate-200 flex-row gap-2 items-center lg:px-3 px-2 py-3] #1c0be5178219
-            Text "Composable UI Kit" [flex-1 font-medium min-w-0 text-slate-900 text-sm] #939861c817b9
-            Text "Accordion, Sheet, Dialog" [flex-1 font-mono min-w-0 text-slate-700 text-xs] #8c6ec958a701
-            Text "Shipped" [font-bold lg:w-20 text-emerald-800 text-xs w-14] #f133bc780bcb
-        View [bg-slate-50 flex-row flex-wrap gap-3 items-center justify-between p-3 rounded-lg] #03399ab8d2a6
-          Text "Interactive clicks recorded: 12" [font-medium text-slate-700 text-sm] #de48fe0e4a9c
-          Button "Test interaction" [bg-indigo-700 font-semibold min-h-11 px-4 py-3 rounded-lg text-sm text-white] #7def901ff520
+View [bg-slate-100 h-full text-slate-900 w-full] #ca49162d980d
+  ScrollView [h-full w-full] #191cf110a2a9
+    View [bg-slate-900 gap-1.5 lg:px-6 pb-5 pt-safe-offset-5 px-4] #c8cb9f44e87a
+      View [flex-row gap-2 items-center] #61501b7bddc1
+        View [bg-teal-300 h-1 rounded w-5] #30d3008fdb69
+        Text "04 / RICH CONTENT & DATA" [font-bold text-teal-200 text-xs] #25140e072d11
+      Text "RichText, vectors & tables" [font-bold lg:text-[28px] text-2xl text-white] #8ffaa7c3934f
+      Text "Compare a formatted release note with its component coverage." [text-slate-200 text-sm] #d2f7ffbd11bd
+    View [gap-4 grid grid-cols-1 lg:gap-5 lg:grid-cols-2 lg:p-6 p-3 pb-safe-offset-6] #1247189c998f
+      View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #83ff0b7b6695
+        View [flex-row gap-2 items-center] #61501b7bddc1
+          Vector [size-7] #05be64870394
+          Text "Sanitized RichText" [flex-1 font-bold min-w-0 text-slate-900 text-xl] #c7306dbea703
+        RichText "Release v0.4 Highlights\nRichText renders sanitized HTML on the web and automatically extracts clean plain text on native platforms and terminals.\nNative <form>, <select>, <input type=\"number|file|color|date\">.\nAutomatic rel=\"noopener noreferrer\" on external links.\nBuilt-in allow-list sanitizer strips scripts and inline handlers." [leading-relaxed text-[15px] text-slate-800] #b7dc4309f2f7
+        View [bg-indigo-50 gap-3 p-4 rounded-lg] #e1808d72de8c
+          Text "Typography scale" [font-semibold text-indigo-800 text-sm] #2a3511f29aa8
+          Text "Heading 2 — Section" [font-bold text-2xl text-indigo-950] #e598d5fdc7c7
+          Text "Heading 3 — Group" [font-semibold text-indigo-900 text-lg] #2803e505f1dc
+          Text "Heading 4 — Detail" [font-medium text-slate-700 text-sm] #20827ffad75e
+      View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #83ff0b7b6695
+        Text "Component coverage" [font-bold text-slate-900 text-xl] #4368ee7854c7
+        View [border border-slate-200 overflow-hidden rounded-lg w-full] #1f8340997d33
+          View [bg-slate-800 flex-row gap-2 lg:px-3 px-2 py-3] #660a885fb97d
+            Text "Component" [flex-1 font-semibold min-w-0 text-white text-xs] #86f8cff029ad
+            Text "Web HTML" [flex-1 font-semibold min-w-0 text-white text-xs] #623b1c8f588e
+            Text "Status" [font-semibold lg:w-20 text-white text-xs w-14] #61fcc49f6813
+          View [border-b border-slate-200 flex-row gap-2 items-center lg:px-3 px-2 py-3] #5c2e64dd992b
+            Text "Form & HiddenInput" [flex-1 font-medium min-w-0 text-slate-900 text-sm] #98ccc09e69fa
+            Text "<form>, <input type=\"hidden\">" [flex-1 font-mono min-w-0 text-slate-700 text-xs] #6989d511285d
+            Text "Shipped" [font-bold lg:w-20 text-emerald-800 text-xs w-14] #d1960cf478ce
+          View [border-b border-slate-200 flex-row gap-2 items-center lg:px-3 px-2 py-3] #5c2e64dd992b
+            Text "Select & Optgroup" [flex-1 font-medium min-w-0 text-slate-900 text-sm] #22a5245d1a04
+            Text "<select>, <optgroup>" [flex-1 font-mono min-w-0 text-slate-700 text-xs] #f72f08cebd21
+            Text "Shipped" [font-bold lg:w-20 text-emerald-800 text-xs w-14] #d1960cf478ce
+          View [border-b border-slate-200 flex-row gap-2 items-center lg:px-3 px-2 py-3] #5c2e64dd992b
+            Text "Number / File / Color" [flex-1 font-medium min-w-0 text-slate-900 text-sm] #32062f77d7b2
+            Text "<input type=\"number|file|color\">" [flex-1 font-mono min-w-0 text-slate-700 text-xs] #ca7772dfe673
+            Text "Shipped" [font-bold lg:w-20 text-emerald-800 text-xs w-14] #d1960cf478ce
+          View [border-b border-slate-200 flex-row gap-2 items-center lg:px-3 px-2 py-3] #5c2e64dd992b
+            Text "RichText & Link rel" [flex-1 font-medium min-w-0 text-slate-900 text-sm] #a88ddcf4c619
+            Text "Sanitized HTML + <a rel>" [flex-1 font-mono min-w-0 text-slate-700 text-xs] #3479750d5c82
+            Text "Shipped" [font-bold lg:w-20 text-emerald-800 text-xs w-14] #d1960cf478ce
+          View [border-b border-slate-200 flex-row gap-2 items-center lg:px-3 px-2 py-3] #5c2e64dd992b
+            Text "Composable UI Kit" [flex-1 font-medium min-w-0 text-slate-900 text-sm] #c0d06278a468
+            Text "Accordion, Sheet, Dialog" [flex-1 font-mono min-w-0 text-slate-700 text-xs] #e24cdec93ec0
+            Text "Shipped" [font-bold lg:w-20 text-emerald-800 text-xs w-14] #d1960cf478ce
+        View [bg-slate-50 flex-row flex-wrap gap-3 items-center justify-between p-3 rounded-lg] #15c118b78269
+          Text "Interactive clicks recorded: 12" [font-medium text-slate-700 text-sm] #5b0abfbf45f8
+          Button "Test interaction" [bg-indigo-700 font-semibold min-h-11 px-4 py-3 rounded-lg text-sm text-white] #5bc80d744a9d

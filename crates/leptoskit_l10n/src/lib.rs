@@ -147,6 +147,7 @@
 	html_favicon_url = "https://raw.githubusercontent.com/leptoskit/leptoskit/main/docs/src/assets/mark.svg"
 )]
 
+mod direction;
 mod handle;
 mod locale;
 mod negotiate;

@@ -107,6 +107,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let context = StyleContext {
 			active: self.pressed == Some(id),
 			hover: self.hovered.contains(&id),
+			direction: self.shadows[id.index()].props.direction.unwrap_or_default(),
 			..self.style_context()
 		};
 		tailwind

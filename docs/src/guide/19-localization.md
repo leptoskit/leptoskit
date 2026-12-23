@@ -229,6 +229,47 @@ pub fn LanguageMenu() -> Element {
 
 To remember the choice, store the tag with the `store` runtime plugin or `leptoskit_use`'s storage hooks and pass it as the preferred locale at the next start.
 
+### Lay out right-to-left languages
+
+Arabic, Hebrew, Persian and Urdu run from right to left: a row starts at the right edge, and so does a line of text. Tell the outermost element which way the locale runs, and everything inside follows:
+
+```rust
+use leptoskit::prelude::*;
+
+use crate::l10n::use_l10n;
+
+#[component]
+pub fn App() -> Element {
+	let l10n = use_l10n();
+	View()
+		.direction(l10n.locale().direction())
+		.child(Home::builder().build())
+}
+```
+
+`Locale::direction` knows every language written right to left, and that a language such as Punjabi changes script with its region. On the web the element gets HTML's `dir` attribute; on native platforms leptoskit passes the direction down to the layout, the text and the platform's own controls.
+
+Some styles should mirror with the text and some should not. Name an edge by where a line starts or ends when it should:
+
+| Mirrors                                         | Stays put                                       |
+| ----------------------------------------------- | ----------------------------------------------- |
+| `ms-4`, `me-4`                                  | `ml-4`, `mr-4`                                  |
+| `ps-4`, `pe-4`                                  | `pl-4`, `pr-4`                                  |
+| `start-0`, `end-0`                              | `left-0`, `right-0`                             |
+| `border-s`, `border-e`                          | `border-l`, `border-r`                          |
+| `rounded-s-lg`, `rounded-e-lg`, `rounded-ss-lg` | `rounded-l-lg`, `rounded-r-lg`, `rounded-tl-lg` |
+| `text-start`, `text-end`                        |                                                 |
+
+`rtl:` and `ltr:` cover what no edge describes. Arabic letters join up, for example, so a heading with wide letter spacing should drop it:
+
+```rust
+Text(l10n.title()).class("tracking-widest rtl:tracking-normal")
+```
+
+A picture never mirrors by itself. For an arrow that should point the other way, choose the image from `l10n.locale().direction().is_rtl()`.
+
+Something inside that always runs one way sets its own direction. An email address or a phone number in an Arabic screen reads left to right: `Text(email).direction(Direction::Ltr)`.
+
 </Steps>
 
 ## Writing messages
@@ -372,7 +413,6 @@ Standard ICU `.arb` files work directly. Keep three details in mind when authori
 
 ## What is not here yet
 
-- Layout direction does not pass from a parent to its children. To lay a right-to-left language such as Arabic out right to left, set `Direction::Rtl` on every element of the screen; `examples/postcard` does it with one function over the tree. Native sliders keep filling from the left.
 - Placeholders are strings and numbers. Dates, times, currencies, and formatted numbers are not typed or formatted; format them in Rust and pass the text as a `String` placeholder. `#` writes the number plainly, without grouping separators.
 - Plurals are cardinal. Ordinal forms (`1st`, `2nd`) and `offset:` are rejected with an error that says so.
 - The locale is not saved or carried from server to client for you. Pass the same preferences on both sides, as the server and browser tabs above do, and store a user's own choice with the storage of your choice.

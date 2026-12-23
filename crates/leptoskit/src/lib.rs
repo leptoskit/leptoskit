@@ -799,6 +799,7 @@ pub mod prelude {
 	pub use leptoskit_native::view::IntoView;
 	pub use leptoskit_yoga::Align;
 	pub use leptoskit_yoga::Dimension;
+	pub use leptoskit_yoga::Direction;
 	pub use leptoskit_yoga::FlexDirection;
 	pub use leptoskit_yoga::JustifyContent;
 	pub use leptoskit_yoga::Style;
