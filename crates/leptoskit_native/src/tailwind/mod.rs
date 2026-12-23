@@ -18,7 +18,7 @@
 //! supply [`StyleContext::safe_area`].
 //! `sm`/`md`/`lg`/`xl`/`2xl`, their `max-*` counterparts, arbitrary pixel
 //! widths (`min-[968px]`, `max-[968px]`), `dark`, `active`, `hover`,
-//! `starting` (the look a widget enters from, as CSS `@starting-style`),
+//! `disabled`, `starting` (the look a widget enters from, as CSS `@starting-style`),
 //! and trailing `!`
 //! (or the older leading `!`) are supported. Dark mode follows the system
 //! preference on the web unless the document's root element carries
@@ -31,7 +31,9 @@
 //! pointer rests over it, on the web only (CSS `:hover` behind
 //! `@media (hover:hover)`, so touch screens never keep it); native hosts
 //! accept the class and never apply it, so hover may only change colors,
-//! opacity, and the cursor: polish, never layout or meaning.
+//! opacity, and the cursor: polish, never layout or meaning. `disabled`
+//! styles a control that cannot be used right now, and what is inside it, on
+//! every platform.
 //!
 //! `font-[var(--name)]` chooses a family the app declares as
 //! `[theme.fonts.name]` in `leptoskit.toml`, on every platform: the web
@@ -50,7 +52,7 @@
 //! input order: base rules precede conditional rules, larger minimum widths
 //! override smaller ones, broad spacing precedes axes and individual edges,
 //! pressed rules override all of those (as the extra specificity of `:active`
-//! does in CSS), and important rules win. Conflicting utilities of equal rank
+//! does in CSS), disabled rules override those, and important rules win. Conflicting utilities of equal rank
 //! use lexical class order. As with Tailwind, avoid specifying competing
 //! utilities for the same property and variant. The exact ordering of such
 //! conflicts is not a compatibility promise with Tailwind's upstream compiler.
@@ -472,6 +474,8 @@ struct Conditions {
 	/// `focus-visible:`, while the element has visible keyboard focus. The web
 	/// only: native hosts draw their own focus rings.
 	focus_visible: bool,
+	/// `disabled:`, while the control the element is, or is in, is disabled.
+	disabled: bool,
 	/// `starting:`, the look a widget enters from, as CSS
 	/// `@starting-style`. It never applies on its own.
 	starting: bool,
@@ -790,8 +794,11 @@ impl Tailwind {
 			return;
 		}
 
+		// A disabled control passes this down to what it holds.
+		let disabled = props.enabled == Some(false);
+
 		for rule in &inner.rules {
-			if rule.conditions.active(context) {
+			if rule.conditions.active(context) && (disabled || !rule.conditions.disabled) {
 				for declaration in &rule.declarations {
 					declaration.apply(style, props, context);
 				}
@@ -821,11 +828,14 @@ impl Tailwind {
 		props: &mut NativeProps,
 		context: &StyleContext,
 	) {
+		let disabled = props.enabled == Some(false);
 		let mut starting = inner
 			.rules
 			.iter()
 			.filter(|rule| {
-				rule.conditions.starting && rule.conditions.active_when_starting(context)
+				rule.conditions.starting
+					&& rule.conditions.active_when_starting(context)
+					&& (disabled || !rule.conditions.disabled)
 			})
 			.peekable();
 
@@ -996,6 +1006,12 @@ impl Rule {
 			css.push_str(":active:not([aria-disabled=true])");
 		}
 
+		// The control or anything in it, as on native, where a disabled
+		// control disables what it holds.
+		if conditions.disabled {
+			css.push_str(":is(:disabled,[aria-disabled=true],:disabled *,[aria-disabled=true] *)");
+		}
+
 		css.push('{');
 
 		for declaration in &self.declarations {
@@ -1041,6 +1057,11 @@ impl Rule {
 
 			if variant == "active" {
 				conditions.active = true;
+				continue;
+			}
+
+			if variant == "disabled" {
+				conditions.disabled = true;
 				continue;
 			}
 
@@ -1160,6 +1181,7 @@ impl Rule {
 		bool,
 		bool,
 		bool,
+		bool,
 		u16,
 		Reverse<u16>,
 		u16,
@@ -1168,6 +1190,7 @@ impl Rule {
 		(
 			self.important,
 			self.conditions.starting,
+			self.conditions.disabled,
 			self.conditions.active,
 			self.conditions.focus_visible,
 			self.conditions.hover,
@@ -1327,6 +1350,10 @@ fn variant(conditions: &Conditions) -> Option<String> {
 
 	if conditions.active {
 		parts.push("active".to_owned());
+	}
+
+	if conditions.disabled {
+		parts.push("disabled".to_owned());
 	}
 
 	// `hover:` rules never reach here either: no native host applies them.

@@ -108,9 +108,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 			active: self.pressed == Some(id),
 			..self.style_context()
 		};
+		let disabled = self.shadows[id.index()].props.enabled == Some(false);
 		tailwind
 			.explain(&context)
 			.into_iter()
+			.filter(|explained| {
+				let variant = explained.variant.as_deref().unwrap_or_default();
+				disabled || !variant.ends_with("disabled")
+			})
 			.map(|explained| StyleRule {
 				class: explained.class,
 				declarations: explained.declarations,
