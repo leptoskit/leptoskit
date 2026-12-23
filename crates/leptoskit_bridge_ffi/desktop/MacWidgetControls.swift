@@ -177,6 +177,10 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
         documentView = text
         hint.textColor = .placeholderTextColor
         hint.isHidden = true
+        hint.usesSingleLineMode = false
+        hint.lineBreakMode = .byWordWrapping
+        hint.cell?.wraps = true
+        hint.cell?.isScrollable = false
         text.addSubview(hint)
     }
 
@@ -187,10 +191,10 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
         super.layout()
         let inset = text.textContainerInset
         let padding = text.textContainer?.lineFragmentPadding ?? 0
-        hint.frame = NSRect(
-            x: inset.width + padding, y: inset.height,
-            width: max(0, text.bounds.width - 2 * (inset.width + padding)),
-            height: hint.intrinsicContentSize.height)
+        let width = max(0, text.bounds.width - 2 * (inset.width + padding))
+        let height = hint.cell?.cellSize(
+            forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height ?? 0
+        hint.frame = NSRect(x: inset.width + padding, y: inset.height, width: width, height: height)
     }
 
     func apply(_ props: WidgetProps, font: NSFont, color: NSColor, alignment: NSTextAlignment) {
@@ -213,6 +217,8 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
             text.isAutomaticSpellingCorrectionEnabled = false
             text.isContinuousSpellCheckingEnabled = false
         }
+        // Inside the app's own frame, the first line keeps the room UIKit gives it on a phone.
+        text.textContainerInset.height = props.isCustomDrawn ? 8 : 0
         borderType = props.isCustomDrawn ? .noBorder : .bezelBorder
         let ring: NSFocusRingType = props.drawsOwnFocus ? .none : .default
         focusRingType = ring

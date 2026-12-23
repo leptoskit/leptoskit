@@ -69,6 +69,7 @@ private struct WidgetExtras: Decodable {
     let autocorrect: Bool?
     let submitLabel: String?
     let overlay: WidgetOverlay?
+    let appearance: String?
     let extra: WidgetExtraProps?
 }
 
@@ -206,7 +207,8 @@ private struct BinaryReader {
             scene3d: extras?.scene3d, video: extras?.video, camera: extras?.camera, map: extras?.map,
             livePhoto: extras?.livePhoto, keyboard: extras?.keyboard, readOnly: extras?.readOnly,
             maxLength: extras?.maxLength, capitalize: extras?.capitalize, autocorrect: extras?.autocorrect,
-            submitLabel: extras?.submitLabel, overlay: extras?.overlay, extra: extras?.extra)
+            submitLabel: extras?.submitLabel, overlay: extras?.overlay, appearance: extras?.appearance,
+            extra: extras?.extra)
     }
 
     private mutating func lineHeight() throws -> WidgetLineHeight {

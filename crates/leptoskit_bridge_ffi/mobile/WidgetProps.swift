@@ -74,6 +74,8 @@ struct WidgetProps: Decodable {
     let submitLabel: String?
     /// Whether a `Modal` or `Popover` is showing, and where.
     let overlay: WidgetOverlay?
+    /// The app's own choice of `light` or `dark`, or `system` to follow the device. Only the root's counts.
+    let appearance: String?
     /// The less common properties the guest keeps by name, such as `focus_ring`.
     let extra: WidgetExtraProps?
 }
