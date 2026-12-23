@@ -331,6 +331,18 @@ fn aria_property(property: UIA_PROPERTY_ID, aria: &Aria, kind: NativeKind) -> Op
 	})
 }
 
+/// What a provider of ours answers. UI Automation takes no answer about
+/// validity for "not valid", so a widget is valid until the app says otherwise.
+fn provided_property(property: UIA_PROPERTY_ID, aria: &Aria, kind: NativeKind) -> VARIANT {
+	aria_property(property, aria, kind).unwrap_or_else(|| {
+		if property == UIA_IsDataValidForFormPropertyId {
+			VARIANT::from(true)
+		} else {
+			VARIANT::default()
+		}
+	})
+}
+
 /// Whether a screen reader stops at the widget. A view that only arranges
 /// others has nothing to say; its children do.
 fn is_element(widget: &Widget, props: &NativeProps) -> bool {
@@ -432,7 +444,7 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
 				// SAFETY: UI Automation calls on the thread that owns the window.
 				VARIANT::from(unsafe { GetFocus() } == self.hwnd)
 			}
-			property => aria_property(property, aria, widget.kind).unwrap_or_default(),
+			property => provided_property(property, aria, widget.kind),
 		})
 	}
 
@@ -731,7 +743,7 @@ impl IRawElementProviderSimple_Impl for SliderProvider_Impl {
 		}
 
 		let props = widget.props.borrow();
-		Ok(aria_property(property, props.aria(), widget.kind).unwrap_or_default())
+		Ok(provided_property(property, props.aria(), widget.kind))
 	}
 
 	fn HostRawElementProvider(&self) -> windows::core::Result<IRawElementProviderSimple> {
