@@ -1321,7 +1321,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// Call it with the platform's setting before [`Self::start`], and again
 	/// when the setting changes.
 	pub fn set_text_scale(&mut self, scale: leptoskit_native::TextScale) {
-		if self.surface.text_scale() == scale || !self.allow_render(self.committed_nodes()) {
+		if self.surface.text_scale() == scale || self.render_error().is_some() {
 			return;
 		}
 
