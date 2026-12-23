@@ -313,6 +313,13 @@ impl<B: NativeBackend> WidgetTester<B> {
 		Ok(())
 	}
 
+	/// Lays the widget out as for a person who chose a larger or smaller text
+	/// size, where `1.0` is the standard one and `2.0` twice as large.
+	pub fn set_text_scale(&mut self, factor: f32) {
+		self.surface
+			.set_text_scale(leptoskit_native::TextScale::new(factor));
+	}
+
 	/// Read-only access for backend-specific assertions and screenshots.
 	pub fn surface(&self) -> &NativeSurface<B> {
 		&self.surface

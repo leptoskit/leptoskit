@@ -100,19 +100,33 @@ impl Bound {
 		self.ids.len()
 	}
 
-	/// Keeps the nodes `keep` accepts. A refresh skips an unread node that
-	/// left the tree, and an id is never used twice.
-	fn retain(&mut self, keep: impl FnMut(&i64) -> bool) {
-		self.ids.retain(keep);
+	/// Drops the nodes that regions replaced or built again since the list
+	/// was `listed` long, keeping where a node was last listed. A refresh
+	/// skips an unread node that left the tree, and an id is never used
+	/// twice.
+	///
+	/// Once for all the regions a turn changed: looking through the list for
+	/// each of them would cost the square of a screen whose every list
+	/// follows one signal.
+	fn relist(&mut self, listed: usize, nodes: &HashMap<i64, Node, FastHash>) {
+		let mut again = self.ids.split_off(listed);
+		let mut last = HashSet::with_capacity_and_hasher(again.len(), FastHash::default());
+		let binds = |id: &i64| {
+			nodes
+				.get(id)
+				.is_some_and(|node| !node.element.bindings().is_empty())
+		};
+		again.reverse();
+		again.retain(|id| last.insert(*id) && binds(id));
+		again.reverse();
+		self.ids.retain(|id| !last.contains(id) && binds(id));
+		self.ids.append(&mut again);
 	}
 }
 
 #[derive(Default)]
 pub(super) struct Tree {
 	nodes: HashMap<i64, Node, FastHash>,
-	/// Node ids in build order, parents before children: the order the host
-	/// hears about them, independent of the map's.
-	order: Vec<i64>,
 	/// Node ids evicted during the current [`Self::update`], recorded in
 	/// forward build order so [`Self::publish_in_place`] sends `host.delete`
 	/// in reverse order (leaves and trailing siblings first).
@@ -363,7 +377,6 @@ impl Tree {
 		element
 			.validate()
 			.unwrap_or_else(|error| panic!("invalid leptoskit element tree: {error}"));
-		self.order.clear();
 		self.removed.clear();
 		self.bound.clear();
 		self.wire_arena.clear();
@@ -388,6 +401,7 @@ impl Tree {
 	/// whether there was anything to commit.
 	pub(super) fn settle(&mut self, host: &mut impl Host) -> bool {
 		let mut changed = false;
+		let bound = self.bound.len();
 
 		// A region that runs while settling can queue another. A handful of
 		// passes covers a list whose items are themselves lists; past that the
@@ -400,12 +414,17 @@ impl Tree {
 			}
 
 			for id in dirty {
-				let Some(slot) = self.regions.get(&id).cloned() else {
+				// A region built again since it was queued is up to date.
+				let Some(slot) = self.regions.get(&id).filter(|slot| slot.queued()).cloned() else {
 					continue;
 				};
 				let children = slot.evaluate();
 				changed |= self.splice(id, children, host);
 			}
+		}
+
+		if changed {
+			self.bound.relist(bound, &self.nodes);
 		}
 
 		changed |= self.refresh_bindings(host);
@@ -450,12 +469,6 @@ impl Tree {
 			// A reused node subscribes again if it is still a region, and a
 			// dropped slot unsubscribes.
 			self.regions.remove(&id);
-		}
-
-		if !replaced.is_empty() {
-			let gone: HashSet<i64, FastHash> = replaced.iter().copied().collect();
-			self.order.retain(|id| !gone.contains(id));
-			self.bound.retain(|id| !gone.contains(id));
 		}
 
 		let old_keys: HashMap<crate::keyed::Key, i64, FastHash> = previous_children
@@ -676,7 +689,6 @@ impl Tree {
 				&& let Some(node) = self.nodes.get_mut(&id)
 			{
 				node.parent = parent;
-				self.order.push(id);
 
 				if kept.bound {
 					self.enlist_bound(id);
@@ -910,7 +922,6 @@ impl Tree {
 		let node = self.nodes.get_mut(&prev_id).expect("reused leaf exists");
 		node.parent = parent;
 		node.key = element.keying.key();
-		self.order.push(prev_id);
 
 		if !element.bindings().is_empty() {
 			self.bound.push(prev_id);
@@ -985,7 +996,6 @@ impl Tree {
 				.expect("guest node ids exhausted");
 			self.next_id
 		});
-		self.order.push(id);
 		let op_index = self.build_ops.len();
 		self.build_ops.push(BuildOp {
 			id,
@@ -1191,7 +1201,6 @@ impl Tree {
 			self.next_id
 		};
 
-		self.order.push(id);
 		let op_index = self.build_ops.len();
 		self.build_ops.push(BuildOp {
 			id,

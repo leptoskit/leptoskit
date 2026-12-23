@@ -482,6 +482,70 @@ pub(crate) struct ResolvedOwn {
 	pub(crate) props: NativeProps,
 }
 
+/// The most text one render copies into names, descriptions, and
+/// announcements.
+///
+/// An element's text is copied for each one that refers to it, so an app with
+/// long texts and many references could ask for any amount of memory. What
+/// assistive technology reads out is far shorter than this, so the rest is
+/// left out.
+const MAX_ACCESSIBLE_TEXT: usize = 16 * 1024 * 1024;
+
+/// The text of the elements that others are named or described by.
+struct AccessibleNames {
+	by_id: BTreeMap<String, String>,
+	/// How much of [`MAX_ACCESSIBLE_TEXT`] is left.
+	remaining: usize,
+}
+
+impl Default for AccessibleNames {
+	fn default() -> Self {
+		Self {
+			by_id: BTreeMap::new(),
+			remaining: MAX_ACCESSIBLE_TEXT,
+		}
+	}
+}
+
+impl AccessibleNames {
+	/// As much of `text` as there is room for.
+	fn keep(&mut self, text: impl FnOnce() -> String) -> String {
+		if self.remaining == 0 {
+			return String::new();
+		}
+
+		let mut text = text();
+		text.truncate(text.floor_char_boundary(self.remaining));
+		self.remaining -= text.len();
+		text
+	}
+
+	/// The names of `ids` in order, or `None` when none of them has one.
+	fn joined(&mut self, ids: &[String]) -> Option<String> {
+		let mut joined = String::new();
+
+		for name in ids.iter().filter_map(|id| self.by_id.get(id)) {
+			if name.is_empty() {
+				continue;
+			}
+
+			if self.remaining == 0 {
+				break;
+			}
+
+			if !joined.is_empty() {
+				joined.push(' ');
+			}
+
+			let name = &name[..name.floor_char_boundary(self.remaining)];
+			joined.push_str(name);
+			self.remaining -= name.len();
+		}
+
+		(!joined.is_empty()).then_some(joined)
+	}
+}
+
 impl Element {
 	/// Checks structural control and accessibility contracts before any
 	/// backend mutations occur.
@@ -1856,18 +1920,38 @@ impl Element {
 	/// Folds relationships, radio set positions, and live-region text into
 	/// concrete fields, since native accessibility APIs have no id references.
 	fn resolve_accessibility(&mut self) {
-		let mut names = BTreeMap::new();
+		let mut names = AccessibleNames::default();
+		self.collect_references(&mut names);
 		self.collect_names(&mut names);
 		let mut set_sizes = BTreeMap::new();
 		self.count_radios(&mut set_sizes);
 		let mut positions = BTreeMap::new();
-		self.fill_accessibility(&names, &set_sizes, &mut positions);
+		self.fill_accessibility(&mut names, &set_sizes, &mut positions);
 	}
 
-	/// The accessible text of each element with an id.
-	fn collect_names(&self, names: &mut BTreeMap<String, String>) {
-		if let Some(id) = &self.props.id {
-			names.insert(id.clone(), self.text_content());
+	/// The ids other elements are named or described by. Any other id names
+	/// nothing here, and an app may give one to every element.
+	fn collect_references(&self, names: &mut AccessibleNames) {
+		if let Some(aria) = self.props.aria.as_deref() {
+			for id in aria.labelled_by.iter().chain(&aria.described_by) {
+				if !names.by_id.contains_key(id) {
+					names.by_id.insert(id.clone(), String::new());
+				}
+			}
+		}
+
+		for child in &self.children {
+			child.collect_references(names);
+		}
+	}
+
+	/// The accessible text of each element whose id is referenced.
+	fn collect_names(&self, names: &mut AccessibleNames) {
+		if let Some(id) = &self.props.id
+			&& names.by_id.contains_key(id)
+		{
+			let name = names.keep(|| self.text_content());
+			names.by_id.insert(id.clone(), name);
 		}
 
 		for child in &self.children {
@@ -1890,26 +1974,15 @@ impl Element {
 
 	fn fill_accessibility(
 		&mut self,
-		names: &BTreeMap<String, String>,
+		names: &mut AccessibleNames,
 		set_sizes: &BTreeMap<String, u32>,
 		positions: &mut BTreeMap<String, u32>,
 	) {
-		let referenced = |ids: &[String]| {
-			let joined = ids
-				.iter()
-				.filter_map(|id| names.get(id))
-				.filter(|name| !name.is_empty())
-				.cloned()
-				.collect::<Vec<_>>()
-				.join(" ");
-			(!joined.is_empty()).then_some(joined)
-		};
-
-		if let Some(label) = referenced(&self.props.aria().labelled_by) {
+		if let Some(label) = names.joined(&self.props.aria().labelled_by) {
 			self.props.accessibility_label = Some(label);
 		}
 
-		if let Some(description) = referenced(&self.props.aria().described_by) {
+		if let Some(description) = names.joined(&self.props.aria().described_by) {
 			self.props.aria_mut().description = Some(description);
 		}
 
@@ -1927,7 +2000,7 @@ impl Element {
 		let live = self.props.aria().effective_live(self.kind);
 
 		if live != Live::Off && !self.props.aria().is_hidden() && self.props.hidden != Some(true) {
-			let content = self.text_content();
+			let content = names.keep(|| self.text_content());
 			let aria = self.props.aria_mut();
 			aria.live_text = Some(content);
 			// A generated app's host sees the properties, not what a role
@@ -3004,11 +3077,15 @@ impl Element {
 	/// `value` attribute (for `HiddenInput`, `Checkbox`, `Radio`, `Switch`, and
 	/// `Button`).
 	///
-	/// On the web, a field is set back to this value after each change, so it
-	/// keeps what was typed only when the change draws it again with the new
-	/// value. Read the signal with `get`, not `get_untracked`, or use
+	/// A field is set back to this value after each change, so it keeps what
+	/// was typed only when the change draws it again with the new value. Read
+	/// the signal with `get`, not `get_untracked`, or use
 	/// [`bind_value`](Self::bind_value) to follow it without drawing the
 	/// screen again.
+	///
+	/// A field without a value keeps what the person types, and `on_change`
+	/// still reports it. Give the field a value and then leave it out again,
+	/// and the field empties once.
 	#[inline]
 	#[must_use]
 	pub fn value(mut self, value: impl Into<String>) -> Self {

@@ -28,6 +28,7 @@ use leptoskit_reactive::Owner;
 use leptoskit_reactive::graph::AnySource;
 use leptoskit_reactive::graph::AnySubscriber;
 use leptoskit_reactive::graph::ReactiveNode;
+use leptoskit_reactive::graph::SourceSet;
 use leptoskit_reactive::graph::Subscriber;
 use leptoskit_reactive::graph::ToAnySubscriber;
 use leptoskit_reactive::sync::Mutex;
@@ -117,7 +118,7 @@ impl Drop for UnchangedGuard {
 struct DirtyProbe {
 	tracked: AtomicBool,
 	dirty: AtomicBool,
-	sources: Mutex<Vec<AnySource>>,
+	sources: Mutex<SourceSet>,
 	this: AnySubscriber,
 }
 
@@ -131,14 +132,14 @@ impl DirtyProbe {
 			Self {
 				tracked: AtomicBool::new(false),
 				dirty: AtomicBool::new(false),
-				sources: Mutex::new(Vec::new()),
+				sources: Mutex::new(SourceSet::default()),
 				this: subscriber,
 			}
 		})
 	}
 
 	fn clear(&self) {
-		let sources = std::mem::take(&mut *self.sources.lock());
+		let sources = self.sources.lock().take();
 
 		for source in sources {
 			source.remove_subscriber(&self.this);
@@ -175,11 +176,7 @@ impl ReactiveNode for DirtyProbe {
 impl Subscriber for DirtyProbe {
 	fn add_source(&self, source: AnySource) {
 		self.tracked.store(true, Ordering::Relaxed);
-		let mut sources = self.sources.lock();
-
-		if !sources.iter().any(|known| known == &source) {
-			sources.push(source);
-		}
+		self.sources.lock().insert(source);
 	}
 
 	fn clear_sources(&self, _subscriber: &AnySubscriber) {
@@ -287,6 +284,12 @@ impl<B: NativeBackend> DirectHost<B> {
 	/// Updates safe-area insets for `*-safe` padding utilities.
 	pub fn set_safe_area(&mut self, insets: Rect<f32>) {
 		self.surface.set_safe_area(insets);
+	}
+
+	/// Shows text at the size the person chose for their device; see
+	/// [`NativeSurface::set_text_scale`].
+	pub fn set_text_scale(&mut self, scale: crate::TextScale) {
+		self.surface.set_text_scale(scale);
 	}
 
 	/// Refreshes the backend text measurer snapshot (e.g. after a DPI change).

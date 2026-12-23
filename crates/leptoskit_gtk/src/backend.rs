@@ -1206,11 +1206,22 @@ impl NativeBackend for GtkBackend {
 				props,
 				widget.kind,
 			);
+			let emptied = props.field_text().is_none() && widget.props.field_text().is_some();
 			widget.props = props.clone();
 			widget.sync_pointer();
 
 			if widget.kind == NativeKind::Vector {
 				update_vector_role(widget);
+			}
+
+			// The refresh writes only a text the app gives, so a field that
+			// loses its own is emptied here.
+			if emptied {
+				if let Some(entry) = widget.control.downcast_ref::<gtk::Entry>() {
+					entry.set_text("");
+				} else if let Some(view) = text_view(widget) {
+					view.buffer().set_text("");
+				}
 			}
 
 			state.restyle.borrow_mut().insert(id);
@@ -2152,17 +2163,16 @@ fn text_view(widget: &Widget) -> Option<gtk::TextView> {
 /// A text view has no placeholder of its own, so the placeholder only names
 /// the field for assistive technology here.
 fn configure_text_view(view: &gtk::TextView, props: &NativeProps) {
-	let value = props
-		.value
-		.as_deref()
-		.or(props.text.as_deref())
-		.unwrap_or("");
 	let buffer = view.buffer();
 	let current = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
 
+	let value = props
+		.field_text()
+		.map_or_else(|| limited(&current, props.max_length), str::to_owned);
+
 	if current != value {
 		let position = buffer.cursor_position();
-		buffer.set_text(value);
+		buffer.set_text(&value);
 		let cursor = buffer.iter_at_offset(position.min(value.chars().count() as i32));
 		buffer.place_cursor(&cursor);
 	}
@@ -2202,11 +2212,8 @@ fn limited(text: &str, max_length: Option<usize>) -> String {
 }
 
 fn configure_entry(entry: &gtk::Entry, kind: NativeKind, props: &NativeProps, rtl: bool) {
-	let value = props
-		.value
-		.as_deref()
-		.or(props.text.as_deref())
-		.unwrap_or("");
+	let typed = entry.text();
+	let value = props.field_text().unwrap_or(&typed);
 
 	let physical = match props.text_align.unwrap_or_default() {
 		TextAlign::Start => {
@@ -2884,6 +2891,7 @@ mod gtk_tests {
 	use leptoskit_native::NativeEvent;
 	use leptoskit_native::NativeKind;
 	use leptoskit_native::NativeProps;
+	use leptoskit_native::components::TextInput;
 	use leptoskit_yoga::NodeId;
 	use leptoskit_yoga::Yoga;
 
@@ -2930,6 +2938,110 @@ mod gtk_tests {
 		a_widget_hears_the_pointer_while_its_props_ask();
 		a_scrolled_list_draws_the_rows_it_shows();
 		an_animated_scroll_moves_over_several_frames();
+		the_text_size_follows_the_font_resolution();
+		a_field_without_a_text_keeps_what_the_person_typed();
+	}
+
+	/// 96 dots an inch is the standard size, and "Large Text" is 1.25 of it.
+	fn the_text_size_follows_the_font_resolution() {
+		let settings = gtk::Settings::default().unwrap();
+		let shown = [96.0, 120.0, -1.0_f32 / 1024.0].map(|dots| {
+			settings.set_gtk_xft_dpi((dots * 1024.0) as i32);
+			crate::text_scale(&settings).factor()
+		});
+		settings.reset_property("gtk-xft-dpi");
+		assert_eq!(shown, [1.0, 1.25, 1.0]);
+	}
+
+	/// The app hears each letter without giving the field a text, so the
+	/// letters stay when something else about it changes, and go when the app
+	/// takes its own text away.
+	fn a_field_without_a_text_keeps_what_the_person_typed() {
+		let mut yoga = Yoga::new();
+		let [root, line, area] = std::array::from_fn(|_| yoga.create_node());
+		let mut backend = GtkBackend::new();
+		let insert = |child, index| Mutation::InsertChild {
+			parent: root,
+			child,
+			index,
+		};
+		batch(
+			&mut backend,
+			[
+				create(root, NativeKind::View, NativeProps::default()),
+				create(line, NativeKind::TextInput, NativeProps::default()),
+				create(area, NativeKind::TextArea, NativeProps::default()),
+				insert(line, 0),
+				insert(area, 1),
+				layout(root, 0.0, 200.0),
+				layout(line, 0.0, 40.0),
+				layout(area, 60.0, 80.0),
+			],
+		);
+		let window = backend
+			.open_window(root, "Fields", 200, 200)
+			.expect("the root has a frame");
+		let entry = control::<gtk::Entry>(&backend, line);
+		let buffer = control::<gtk::TextView>(&backend, area).buffer();
+		let shown = || {
+			let (start, end) = buffer.bounds();
+			(
+				entry.text().to_string(),
+				buffer.text(&start, &end, false).to_string(),
+			)
+		};
+		let update = |backend: &mut GtkBackend, props: &NativeProps| {
+			for id in [line, area] {
+				batch(
+					backend,
+					[Mutation::UpdateProps {
+						id,
+						props: Box::new(props.clone()),
+					}],
+				);
+			}
+		};
+
+		entry.set_text("hi");
+		buffer.set_text("hi");
+		assert_eq!(shown(), ("hi".to_owned(), "hi".to_owned()));
+
+		let mut props = TextInput().placeholder("Name").props;
+		update(&mut backend, &props);
+		assert_eq!(shown(), ("hi".to_owned(), "hi".to_owned()));
+
+		props.value = Some("Ada".into());
+		update(&mut backend, &props);
+		assert_eq!(shown(), ("Ada".to_owned(), "Ada".to_owned()));
+
+		props.value = None;
+		update(&mut backend, &props);
+		assert_eq!(shown(), (String::new(), String::new()));
+
+		window.destroy();
+	}
+
+	/// The control of type `W` somewhere in the node's frame.
+	fn control<W: IsA<gtk::Widget>>(backend: &GtkBackend, id: NodeId) -> W {
+		fn find<W: IsA<gtk::Widget>>(widget: &gtk::Widget) -> Option<W> {
+			if let Some(found) = widget.downcast_ref::<W>() {
+				return Some(found.clone());
+			}
+
+			let mut child = widget.first_child();
+
+			while let Some(next) = child {
+				if let Some(found) = find(&next) {
+					return Some(found);
+				}
+
+				child = next.next_sibling();
+			}
+
+			None
+		}
+
+		find(&backend.view(id).expect("the node has a frame")).expect("the frame holds the control")
 	}
 
 	/// A widget has a tooltip, a motion controller, and a secondary-click

@@ -1048,15 +1048,15 @@ impl Widget {
 		// SAFETY: Message payloads match the standard native control class.
 		unsafe {
 			match self.kind {
-				NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput => {
+				kind if kind.is_text_field() => {
+					// A field without a text belongs to the person typing in it.
 					let value = props
-						.value
-						.as_deref()
-						.or(props.text.as_deref())
-						.unwrap_or("");
-					let value = &*native_lines(self.kind, value);
+						.field_text()
+						.map(|value| native_lines(self.kind, value));
 
-					if window_text(control) != value {
+					if let Some(value) = value.as_deref()
+						&& window_text(control) != value
+					{
 						let mut start = 0_u32;
 						let mut end = 0_u32;
 						SendMessageW(
@@ -1110,6 +1110,7 @@ impl Widget {
 		}
 
 		let old_source = self.props.borrow().source.clone();
+		let emptied = props.field_text().is_none() && self.props.borrow().field_text().is_some();
 
 		// A scroll view scrolls when its offset changes, and not again while
 		// it holds the same one. The refresh that ends the batch keeps the
@@ -1142,6 +1143,16 @@ impl Widget {
 		}
 		*self.font.borrow_mut() = font;
 		self.restore_control();
+
+		// The app took a field's text away, so the field starts empty.
+		if let Some(control) = self.control
+			&& emptied
+			&& self.kind.is_text_field()
+		{
+			let _suppressed = self.sink.suppress();
+			// SAFETY: The live edit window belongs to this widget.
+			unsafe { SetWindowTextW(control, w!("")) }.expect("owned edit window accepts text");
+		}
 
 		if self.kind == NativeKind::Image && old_source != props.source {
 			let image = props.source.as_deref().map(load_image).transpose();
@@ -1271,10 +1282,7 @@ impl Widget {
 			}
 		}
 
-		if matches!(
-			self.kind,
-			NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput
-		) {
+		if self.kind.is_text_field() {
 			update_input(control, props, rtl);
 		}
 

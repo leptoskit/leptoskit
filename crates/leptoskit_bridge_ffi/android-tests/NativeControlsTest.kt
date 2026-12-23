@@ -247,6 +247,32 @@ class NativeControlsTest {
             shows("mine", 4)
         }
 
+    /** The app may show something else after each letter, without ever giving the field a value. */
+    @Test
+    fun aFieldWithoutAValueKeepsWhatThePersonTyped() =
+        onMain {
+            for (kind in listOf("text_input", "password_input", "text_area")) {
+                val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
+                val renderer = NativeWidgetRenderer(root, { _, _, _ -> })
+                renderer.render(RenderBatch(1, listOf(RenderMutation.Create(1, kind, WidgetProps()))))
+                val field = root.getChildAt(0) as EditText
+
+                fun shows(
+                    text: String,
+                    props: WidgetProps,
+                ) {
+                    renderer.render(RenderBatch(null, listOf(RenderMutation.UpdateProps(1, props))))
+                    assertEquals(kind, text, field.text.toString())
+                }
+
+                field.text.insert(0, "hi")
+                shows("hi", WidgetProps(placeholder = "Your name"))
+                shows("Ada", WidgetProps(value = "Ada"))
+                // The app takes its value away, so the field starts empty.
+                shows("", WidgetProps())
+            }
+        }
+
     @Test
     fun aTextAreaKeepsEnterForANewLine() =
         onMain {

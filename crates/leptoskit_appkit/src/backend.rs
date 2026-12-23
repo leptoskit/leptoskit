@@ -90,6 +90,7 @@ use crate::views::PlaceholderLabel;
 use crate::views::PressButton;
 use crate::views::RadioButton;
 use crate::views::RadioMember;
+use crate::views::show_placeholder;
 
 /// A [`NativeBackend`] that renders into real AppKit views.
 ///
@@ -1218,12 +1219,12 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			text_box::set_insets(label, props.content_insets);
 		}
 		Control::Switch { switch, target } => {
-			target.sync_props(props);
+			let _ = target.sync_props(props);
 			switch.setState(isize::from(props.checked.unwrap_or(false)));
 			switch.setEnabled(enabled);
 		}
 		Control::Toggle { button, target, .. } => {
-			target.sync_props(props);
+			let _ = target.sync_props(props);
 			button.setState(isize::from(props.checked.unwrap_or(false)));
 			button.setTitle(&NSString::from_str(
 				props.text.as_deref().unwrap_or_default(),
@@ -1232,7 +1233,7 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			button.setEnabled(enabled);
 		}
 		Control::Slider { slider, target } => {
-			target.sync_props(props);
+			let _ = target.sync_props(props);
 			let state = props.slider.unwrap_or_default();
 			slider.setMinValue(state.min());
 			slider.setMaxValue(state.max());
@@ -1282,7 +1283,7 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			button.setEnabled(enabled);
 		}
 		Control::Input { field, target } => {
-			target.sync_props(props);
+			let written = target.sync_props(props);
 			let custom = props.is_custom_drawn();
 			field.setBezeled(!custom);
 			field.setDrawsBackground(!custom);
@@ -1314,14 +1315,11 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			// value can still be selected and copied.
 			field.setEditable(props.read_only != Some(true));
 			field.setSelectable(true);
-			let value = props
-				.value
-				.as_deref()
-				.or(props.text.as_deref())
-				.unwrap_or_default();
 			// Rewriting an unchanged value would move the caret while typing.
-			if field.stringValue().to_string() != value {
-				field.setStringValue(&NSString::from_str(value));
+			if let Some(value) = written
+				&& field.stringValue().to_string() != value
+			{
+				field.setStringValue(&NSString::from_str(&value));
 			}
 
 			field.setEnabled(enabled);
@@ -1357,7 +1355,7 @@ fn apply_area(
 	props: &NativeProps,
 	enabled: bool,
 ) {
-	target.sync_props(props);
+	let written = target.sync_props(props);
 	let custom = props.is_custom_drawn();
 	scroll.setBorderType(if custom {
 		NSBorderType::NoBorder
@@ -1383,14 +1381,11 @@ fn apply_area(
 	text.setAutomaticSpellingCorrectionEnabled(corrects);
 	text.setContinuousSpellCheckingEnabled(corrects);
 
-	let value = props
-		.value
-		.as_deref()
-		.or(props.text.as_deref())
-		.unwrap_or_default();
 	// Rewriting an unchanged value would move the caret while typing.
-	if text.string().to_string() != value {
-		text.setString(&NSString::from_str(value));
+	if let Some(value) = written
+		&& text.string().to_string() != value
+	{
+		text.setString(&NSString::from_str(&value));
 	}
 
 	// A text view has no placeholder, so a label over it stands in
@@ -1409,7 +1404,7 @@ fn apply_area(
 	placeholder.sizeToFit();
 	// The placeholder sits where the text would.
 	placeholder.setFrameOrigin(text.set_insets(props.content_insets));
-	placeholder.setHidden(!value.is_empty() || props.placeholder.is_none());
+	show_placeholder(text);
 }
 
 /// Loads an image from a `source`: an `asset://` file in the bundle's

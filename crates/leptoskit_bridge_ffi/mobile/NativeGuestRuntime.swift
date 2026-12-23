@@ -21,6 +21,7 @@ final class NativeGuestRuntime {
     private var started = false
     private var lastSize = CGSize.zero
     private var lastDark = false
+    private var lastTextScale: CGFloat = 1
     private lazy var frames = NativeFrameLink { [weak self] timestamp, period in
         self?.frame(timestamp: timestamp, period: period)
     }
@@ -86,9 +87,14 @@ final class NativeGuestRuntime {
     }
 
     /// The first positive layout starts the guest; later size or appearance
-    /// changes resize it.
-    func layout(size: CGSize, dark: Bool) throws {
+    /// changes resize it. `textScale` is how much larger than usual the person wants body text.
+    func layout(size: CGSize, dark: Bool, textScale: CGFloat) throws {
         guard let guest, size.width > 0, size.height > 0 else { return }
+
+        if lastTextScale != textScale {
+            try check(lk_guest_set_text_scale(guest, Float(textScale)))
+            lastTextScale = textScale
+        }
 
         if !started {
             started = true

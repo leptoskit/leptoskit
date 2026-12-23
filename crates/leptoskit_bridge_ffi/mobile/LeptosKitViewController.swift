@@ -88,16 +88,25 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
 
     public override func viewDidLoad() {
         super.viewDidLoad()
-        // A light or dark switch lays the guest out again, which passes it on.
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: Self, _) in
+        // A light or dark switch, or another text size, lays the guest out again, which passes it on.
+        let traits: [UITrait] = [UITraitUserInterfaceStyle.self, UITraitPreferredContentSizeCategory.self]
+        registerForTraitChanges(traits) { (controller: Self, _) in
             controller.view.setNeedsLayout()
         }
+    }
+
+    /// How much larger than usual the person wants body text, under Text Size and Larger Text in Settings.
+    private var textScale: CGFloat {
+        let body: CGFloat = 17
+
+        return UIFontMetrics(forTextStyle: .body).scaledValue(for: body, compatibleWith: traitCollection) / body
     }
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         do {
-            try runtime?.layout(size: view.bounds.size, dark: traitCollection.userInterfaceStyle == .dark)
+            try runtime?.layout(
+                size: view.bounds.size, dark: traitCollection.userInterfaceStyle == .dark, textScale: textScale)
         } catch { fail(error) }
     }
 

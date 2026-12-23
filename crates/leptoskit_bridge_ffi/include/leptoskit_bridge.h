@@ -404,6 +404,11 @@ int32_t lk_guest_stop(lk_guest *guest);
 void lk_guest_ack(const lk_guest *guest);
 int32_t lk_guest_start(const lk_guest *guest, float width, float height);
 int32_t lk_guest_resize(const lk_guest *guest, float width, float height, bool dark);
+/* Shows text factor times its usual size, as the person chose for their device,
+ * where 1 is the platform's standard size. Call it before lk_guest_start and
+ * when the setting changes. A host that scales text itself, as Android does with
+ * scaled pixels, must not call it. */
+int32_t lk_guest_set_text_scale(const lk_guest *guest, float factor);
 /* lk_app_event's kinds. A scroll replaces a queued scroll of the same node; a
  * malformed event fails the guest. */
 int32_t lk_guest_event(const lk_guest *guest, size_t node, uint32_t kind,

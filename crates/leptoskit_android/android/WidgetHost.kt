@@ -32,6 +32,7 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextWatcher
 import android.text.style.LineHeightSpan
+import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -72,6 +73,10 @@ class WidgetHost(
     private val context: Context,
 ) : Closeable {
     val density: Float = context.resources.displayMetrics.density
+
+    /** How much larger than usual the user wants body text, from Android's font size setting. */
+    val textScale: Float
+        get() = TextLayout.scale(context.resources.displayMetrics)
     private val nodes = linkedMapOf<Long, Node>()
     private var handle = 0L
     private var applying = 0
@@ -410,7 +415,10 @@ class WidgetHost(
                     "UpdateProps" -> {
                         val node = checkNotNull(nodes[id])
                         val scrolled = node.props.optJSONObject("scroll_offset")?.toString()
+                        val hadText = fieldText(node.props) != null
                         node.props = fields.getJSONObject("props")
+                        // The app took its text away, so the field starts empty.
+                        if (hadText && fieldText(node.props) == null) (node.control as? EditText)?.setText("")
                         update(node)
                         if (node.props.optJSONObject("scroll_offset")?.toString() != scrolled) scrollToOffset(node)
                         relabel = relabel || labelledBy(node.props) != null
@@ -1332,8 +1340,9 @@ class WidgetHost(
                 }
 
             if (control is EditText) {
-                val value = props.string("value") ?: props.string("text") ?: ""
-                if (control.text.toString() != value) {
+                // A field without a text belongs to the person typing in it.
+                val value = fieldText(props)
+                if (value != null && control.text.toString() != value) {
                     val start = control.selectionStart.coerceAtLeast(0).coerceAtMost(value.length)
                     val end = control.selectionEnd.coerceAtLeast(0).coerceAtMost(value.length)
                     control.setText(value)
@@ -1616,6 +1625,9 @@ class WidgetHost(
             )
         scroll.horizontal.requestLayout()
     }
+
+    /** The text the app gives a field. */
+    private fun fieldText(props: JSONObject): String? = props.string("value") ?: props.string("text")
 
     private fun emit(
         id: Long,
@@ -2360,8 +2372,17 @@ private fun autofillHint(token: String): String? =
  * of a word whose ink reaches past its advances.
  */
 internal object TextLayout {
+    /** The size of body text at the standard setting, to which `TextScale` applies the whole factor. */
+    private const val BODY_TEXT = 17f
     private const val BREAK_STRATEGY = Layout.BREAK_STRATEGY_SIMPLE
     private const val HYPHENATION = Layout.HYPHENATION_FREQUENCY_NONE
+
+    /**
+     * How much larger than usual the user wants body text. Android 14 scales large text less than small
+     * text, so this asks about body text rather than reading `fontScale`.
+     */
+    fun scale(metrics: DisplayMetrics): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BODY_TEXT, metrics) / metrics.density / BODY_TEXT
 
     /** Lays [text] out in [width] pixels as a text view given [apply] would. */
     fun layout(

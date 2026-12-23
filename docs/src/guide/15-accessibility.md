@@ -218,7 +218,7 @@ Prefer a live region for anything that is also on the screen. It reaches people 
 
 ## What the person chose
 
-People tell their device once that they want less motion, bolder text, or more contrast. LeptosKit follows two of these choices by itself: animations written as classes stop for people who ask for [less motion](32-motion.md), and text grows with the system's text size. For your own code, the same plugin reads them. Start `watch` once, beside the state your app creates when it starts, and read the signal wherever you need it:
+People tell their device once that they want less motion, bolder text, or more contrast. LeptosKit follows two of these choices by itself: animations written as classes stop for people who ask for [less motion](32-motion.md), and text grows with the [text size](#larger-text) they chose. For your own code, the same plugin reads them. Start `watch` once, beside the state your app creates when it starts, and read the signal wherever you need it:
 
 ```rust,ignore
 let settings = RwSignal::new(leptoskit_plugin_accessibility::Settings::default());
@@ -246,6 +246,31 @@ Every field is `None` where the platform doesn't tell apps, so compare with `Som
 ## Images
 
 `Image` is decorative until named: the web renders `alt=""` and native backends leave it out of the accessibility tree. Name informative images with `aria_label`, and hide purely decorative subtrees with `aria_hidden(true)`.
+
+## Larger text
+
+People choose a larger text size for their whole device, and native apps follow it. Every font size and fixed line height grows, and the screen is laid out again. You write the sizes you would have written anyway.
+
+| Platform  | The setting                                                                                 |
+| --------- | ------------------------------------------------------------------------------------------- |
+| iOS       | Text Size, and Larger Text under Accessibility. A change shows at once.                     |
+| Android   | Font size. Android starts the screen again when it changes.                                 |
+| Windows   | Text size under Accessibility. A change shows at once.                                      |
+| Linux     | Large Text and the text scaling factor in GNOME, and the font DPI elsewhere, shown at once. |
+| macOS     | It has no such setting for apps.                                                            |
+| Web       | The browser's zoom.                                                                         |
+| Terminal  | The terminal's own font size.                                                               |
+| HarmonyOS | Not followed yet.                                                                           |
+
+Body text, up to 17 units, grows by the whole factor. A larger title grows by as many units as body text does, so it doesn't fill the screen. A generated Android app uses Android's own curve, which does much the same.
+
+Leave room for it. At the largest sizes text is two or three times as tall:
+
+- Give a box that holds text a smallest height, not a fixed one: `min-h-10` rather than `h-10`.
+- Let a row of labels wrap with `flex-wrap`, and let long text use several lines.
+- Put a screen that fills the window in a `ScrollView`.
+
+`WidgetTester::set_text_scale(2.0)` lays a screen out as someone with twice the usual size sees it. If you wrote the native program around a `NativeSurface` or a `WasmHost` yourself, pass the setting on with `set_text_scale`: `leptoskit_gtk::text_scale`, `WindowsWindow::text_scale` and `AndroidBackend::text_scale` read it. `UIKitHost` does this by itself.
 
 ## Testing
 
