@@ -265,7 +265,8 @@ final class DrawnDialogs {
         }
 
         marked.subtracting(around).forEach { $0.accessibilityViewIsModal = false }
-        around.subtracting(marked).forEach { $0.accessibilityViewIsModal = true }
+        // Setting a view's own accessibility properties takes the mark off again.
+        around.forEach { if !$0.accessibilityViewIsModal { $0.accessibilityViewIsModal = true } }
         marked = around
 
         if let opened { UIAccessibility.post(notification: .screenChanged, argument: opened) }

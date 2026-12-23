@@ -2804,8 +2804,11 @@
 					]
 				},
 				"preload": {
-					"description": "Whether web pages fetch the family's body face (upright, weight 400)\nalong with the page, so text is drawn in it as early as it can be.\nDefault true. Turn it off for a family that only some pages use.",
-					"type": "boolean"
+					"description": "How web pages load the family before they first draw. When it isn't\nset, a page carries the Latin letters of the family's body and bold\nfaces, so the first frame is drawn in them, and fetches a file only for\ntext that needs more of it. Set `true` for pages in another script, to\nfetch the body face's whole file along with the page too. Set `false`\nfor a family that only some pages use, to do neither.",
+					"type": [
+						"boolean",
+						"null"
+					]
 				}
 			},
 			"additionalProperties": false,

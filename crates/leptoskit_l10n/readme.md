@@ -41,8 +41,10 @@ Messages live in one ARB file per locale (`locales/en.arb`, `locales/pt-BR.arb`)
 
 - `Locale` is a language tag (`en`, `pt-BR`, `zh-Hant-TW`, `ca-ES-valencia`), parsed, canonicalised, and compared case-insensitively.
 - `negotiate` picks the supported locale that serves a user's preferences best, in a way based on Flutter's: the same tag, then the same language and script, then language and region, then language alone. A tag without a script gets the one CLDR expects for its region, so `zh-TW` picks `zh-Hant`; the [localization guide](https://leptoskit.dev/docs/guide/19-localization.html#how-a-locale-is-chosen) lists where it chooses differently from Flutter.
-- `PluralRules` carry CLDR's cardinal rules for every language it covers, so `{count, plural, one {# item} other {# items}}` picks the right form in Polish and Arabic as well as English.
-- `accept_language` reads a request's `Accept-Language` header on the server, leaving out entries with a quality value RFC 9110 does not allow. `browser_locales` reads `navigator.languages` in the browser with the `web` feature, and returns an empty list everywhere else.
+- `PluralRules` carry CLDR's rules for every language it covers, so `{count, plural, one {# item} other {# items}}` picks the right form in Polish and Arabic as well as English. `PluralRules::for_ordinals` has the ones for places, such as `1st`.
+- `NumberPattern`, `CompactPattern`, and `DatePattern` are how one locale writes a number, a price, `1.2K`, or a date. The generated module holds the ones its messages use, such as `{total, number, ::currency/EUR}`.
+- `DateTime` is the date and time a message takes. The `chrono` feature converts `chrono`'s types into it.
+- `accept_language` reads a request's `Accept-Language` header on the server, leaving out entries with a quality value RFC 9110 does not allow. `browser_locales` reads `navigator.languages` in the browser with the `web` feature, and returns an empty list everywhere else. `native_locales` asks the device in a native app with the `native` feature.
 - `L10n` holds the locale in use in a signal and provides the translations to the component tree; a view that reads a message renders again when the locale changes.
 
 The [localization guide](https://leptoskit.dev/docs/guide/19-localization.html) covers the setup: the `[l10n]` table, the ARB files, the generated module, and where the preferred locales come from on web, iOS, Android, macOS, Windows, Linux, and HarmonyOS.
@@ -59,9 +61,7 @@ Messages live in one ARB file per locale; `leptoskit l10n` writes the typed modu
 
 ```rust
 let l10n = use_l10n();
-view! {
-	<Text>{move || l10n.cart_items(count.get())}</Text>
-}
+Text(move || l10n.cart_items(count.get()))
 ```
 
 ## Learn more

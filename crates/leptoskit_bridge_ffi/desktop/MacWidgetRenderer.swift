@@ -6,7 +6,11 @@ import LeptosKitBridge
 // file is a few lines past the default limit after the DevTools overlay.
 
 final class FlippedView: NSView {
+    /// Whether assistive technology finds nothing inside, because the view's name says it all.
+    var readsAsOne = false
     override var isFlipped: Bool { true }
+
+    override func accessibilityChildren() -> [Any]? { readsAsOne ? [] : super.accessibilityChildren() }
 
     /// A light or dark switch lays the guest out again, which passes it on.
     override func viewDidChangeEffectiveAppearance() {
@@ -769,9 +773,8 @@ enum MacWidgetStyle {
 
         if let press = widget as? PressView {
             applyPress(props, to: press)
-            resetAccessibility(of: press, props)
         }
-        applyAria(props, to: widget)
+        MacWidgetAccessibility.apply(props, to: widget)
 
         if let image = widget as? NativeRiveImageView {
             image.imageScaling = .scaleProportionallyUpOrDown
@@ -779,83 +782,6 @@ enum MacWidgetStyle {
         } else if let image = widget as? NSImageView { try applyImage(props.source, to: image) }
 
         if let vector = widget as? MacVectorView { vector.apply(props) }
-    }
-
-    /// Makes a pressable the button it is without ARIA properties, which `applyAria` then refines, so no
-    /// role or state outlives the properties that set it.
-    private static func resetAccessibility(of press: PressView, _ props: WidgetProps) {
-        press.setAccessibilityElement(true)
-        press.setAccessibilityRole(.button)
-        press.setAccessibilitySubrole(nil)
-        press.setAccessibilityRoleDescription(nil)
-        press.setAccessibilityHelp(nil)
-        press.setAccessibilityValue(nil)
-        press.setAccessibilitySelected(false)
-        press.setAccessibilityEnabled(props.enabled ?? true)
-        press.setAccessibilityChildren([])
-    }
-
-    private static func applyAria(_ props: WidgetProps, to widget: NSView) {
-        guard let aria = props.aria else { return }
-
-        if let hidden = aria.ariaHidden { widget.setAccessibilityElement(!hidden) }
-
-        if let modal = aria.ariaModal { widget.setAccessibilityModal(modal) }
-
-        if let desc = aria.ariaDescription { widget.setAccessibilityHelp(desc) }
-
-        if let val = aria.resolvedValueText { widget.setAccessibilityValue(val) }
-
-        if let role = ariaRole(aria.role) { widget.setAccessibilityRole(role) }
-
-        if let roleDesc = aria.ariaRoleDescription { widget.setAccessibilityRoleDescription(roleDesc) }
-
-        if aria.role == "switch" {
-            // As `NSSwitch` reports itself: a button of the switch kind, whose value says on or off.
-            widget.setAccessibilitySubrole(.switch)
-
-            if aria.resolvedValueText == nil {
-                widget.setAccessibilityValue(NSNumber(value: aria.ariaChecked == "true" ? 1 : 0))
-            }
-        } else if aria.ariaSelected == true || aria.ariaChecked == "true" || aria.ariaPressed == "true" {
-            widget.setAccessibilitySelected(true)
-        } else if aria.ariaSelected == false {
-            widget.setAccessibilitySelected(false)
-        }
-
-        if let live = aria.ariaLive, live == "polite" || live == "assertive",
-           let text = aria.ariaLiveText, !text.isEmpty, let window = widget.window {
-            let priority: NSAccessibilityPriorityLevel = live == "assertive" ? .high : .medium
-            NSAccessibility.post(
-                element: window,
-                notification: .announcementRequested,
-                userInfo: [.announcement: text, .priority: priority.rawValue])
-        }
-    }
-
-    private static func ariaRole(_ name: String?) -> NSAccessibility.Role? {
-        switch name {
-        case "button", "switch": .button
-        case "link": .link
-        case "img": .image
-        case "checkbox": .checkBox
-        case "radio": .radioButton
-        case "slider": .slider
-        case "progressbar": .progressIndicator
-        case "dialog", "alertdialog": .sheet
-        case "group", "region", "form", "main", "navigation", "banner", "contentinfo": .group
-        case "list": .list
-        case "row": .row
-        case "table", "grid": .table
-        case "tablist": .tabGroup
-        case "toolbar": .toolbar
-        case "menu", "menubar": .menu
-        case "menuitem", "menuitemcheckbox", "menuitemradio": .menuItem
-        case "textbox", "searchbox": .textField
-        case "heading": .staticText
-        case "none", "presentation": .unknown
-        default: nil
-        }
     }
 
     private static func applyLayer(_ props: WidgetProps, to widget: NSView) {

@@ -11,6 +11,9 @@
 	"quoted": "É '{'assim'}' que se escreve",
 	"emptyMessage": "",
 	"URLLabel": "Abrir {url}",
+	"sent": "{count, plural, one {# mensagem enviada} many {# de mensagens enviadas} other {# mensagens enviadas}}",
+	"balance": "Saldo: {amount}",
+	"posted": "Publicado por {author} em {when, date, long}",
 	"justName": "{name}"
 }
 

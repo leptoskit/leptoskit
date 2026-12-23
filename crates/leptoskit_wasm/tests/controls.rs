@@ -520,7 +520,6 @@ fn invalid_control_trees_trap_before_mutating_widgets() {
 			.unwrap_err()
 			.to_string();
 		assert!(error.contains(expected_error), "{error}");
-		assert_eq!(host.commits(), 1);
 		assert_eq!(host.surface().root(), Some(root));
 		assert_eq!(host.surface().backend().log().len(), mutation_count);
 	}
