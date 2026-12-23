@@ -289,7 +289,6 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             self.onEvent?(id, Self.dismiss, "")
         }
         overlay.onPresses = { [weak self, weak overlay] in self?.handlePresses($0, in: overlay) ?? $0 }
-        overlay.onEscape = { [weak self, weak overlay] in self?.handleKey("Escape", in: overlay) ?? false }
         overlay.onWindowChange = { [weak self] in
             guard let self, self.open, !self.applying else { return }
             self.applying = true

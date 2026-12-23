@@ -175,9 +175,9 @@ final class MacOverlayView: NSView, NSPopoverDelegate {
         }
     }
 
-    /// Gives the keyboard back to `widget`'s window when the popover's own window has taken it.
-    func leaveKeyboard(to widget: NSView) {
-        guard presentation == .popover, let window = widget.window, content.window?.isKeyWindow == true else { return }
+    /// Gives the keyboard back to the window behind a popover whose own window has taken it.
+    func leaveKeyboard(to window: NSWindow) {
+        guard presentation == .popover, content.window?.isKeyWindow == true else { return }
         isLeavingKeyboard = true
         window.makeKey()
         isLeavingKeyboard = false

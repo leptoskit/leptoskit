@@ -87,8 +87,8 @@ internal class NativeOverlayView(
     /** Offers a key pressed in the overlay's window to the app, which says whether it took it. */
     var onKey: ((ViewGroup, KeyEvent) -> Boolean)? = null
 
-    /** A dialog's content view, as large as what the modal holds. */
-    private val holder = FrameLayout(context).apply { addView(content) }
+    /** A dialog's content view, as large as what the modal holds. A popup window takes [content] itself. */
+    private val holder by lazy { FrameLayout(context).apply { addView(content) } }
 
     /** The overlay's frame, in pixels from the viewport's corner. */
     private val frame = Rect()
