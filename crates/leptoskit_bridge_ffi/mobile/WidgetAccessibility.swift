@@ -1,0 +1,211 @@
+import UIKit
+
+/// Tells VoiceOver the roles, states and live regions an app declares with ARIA.
+///
+/// UIKit describes its own controls, and only once something like VoiceOver is on, which can be long after
+/// an app declared something. Read before that they say nothing, so this never asks a control what it is.
+/// It leaves one alone until an app says something else, and then adds to what UIKit is known to say.
+@MainActor
+enum WidgetAccessibility {
+    /// The views whose traits or visibility this has set. Views are reused and apps take properties back,
+    /// so these are told again what they are by nature.
+    private static let described = NSHashTable<UIView>.weakObjects()
+
+    /// The text each live region announced last: only a change is news.
+    private static let announced = NSMapTable<UIView, NSString>.weakToStrongObjects()
+
+    static func apply(_ props: WidgetProps, to widget: UIView) {
+        if let container = widget as? ContainerView {
+            container.reads = reading(props)
+            let type = containerType(props)
+
+            if container.accessibilityContainerType != type { container.accessibilityContainerType = type }
+        }
+        // UIKit has nothing to say of these.
+        let isOurs = widget is PressView || widget is UIImageView || widget is VectorView
+        let wasDescribed = described.count > 0 && described.contains(widget)
+        let isDescribed = props.aria != nil || wasDescribed
+
+        // Most views never are.
+        guard isDescribed || isOurs else { return }
+        let natural = nature(of: widget, props)
+        applyVisibility(props.aria, natural.isElement, isKnown: isOurs || wasDescribed, to: widget)
+        applyTraits(props, natural.traits, isKnown: isOurs || wasDescribed, to: widget)
+
+        guard isDescribed else { return }
+        described.add(widget)
+        applyValue(props.aria, to: widget)
+        widget.accessibilityHint = props.aria?.ariaDescription
+        widget.accessibilityViewIsModal = props.aria?.ariaModal ?? false
+
+        // Before this VoiceOver has no words for it that UIKit would translate.
+        if #available(iOS 18.0, *) {
+            switch props.aria?.ariaExpanded {
+            case true?: widget.accessibilityExpandedStatus = .expanded
+            case false?: widget.accessibilityExpandedStatus = .collapsed
+            case nil: widget.accessibilityExpandedStatus = .unsupported
+            }
+        }
+        announce(props.aria, from: widget)
+    }
+
+    /// What VoiceOver finds of a widget no app described.
+    private static func nature(
+        of widget: UIView, _ props: WidgetProps
+    ) -> (traits: UIAccessibilityTraits, isElement: Bool) {
+        let isNamed = !(props.accessibilityLabel ?? "").isEmpty
+
+        return switch widget {
+        // The renderer has just told a checkbox or radio button what it is.
+        case is ChoiceButton: (widget.accessibilityTraits, true)
+        case is UILabel: (.staticText, true)
+        // A text field adds these to what UIKit says of it.
+        case is UITextField, is UITextView: (.none, true)
+        case is UISlider: (.adjustable, true)
+        case is UISwitch: ([.button, .toggleButton], true)
+        case is PressView, is UIControl: (.button, true)
+        case is LinearProgressView: (.updatesFrequently, true)
+        case is UIActivityIndicatorView: (.updatesFrequently, isNamed)
+        case is NativeRiveImageView, is NativeScene3dView: (.image, true)
+        case is UIImageView, is VectorView, is NativeLivePhotoView: (.image, isNamed)
+        default: (.none, false)
+        }
+    }
+
+    private static func applyVisibility(
+        _ aria: WidgetAria?, _ isNaturallyFound: Bool, isKnown: Bool, to widget: UIView
+    ) {
+        let isHidden = aria?.ariaHidden == true
+        let isIgnored = isHidden || aria?.role == "none" || aria?.role == "presentation"
+
+        if widget.accessibilityElementsHidden != isHidden { widget.accessibilityElementsHidden = isHidden }
+
+        // A plain view finds out from what it holds whether it is an element.
+        guard isKnown || isIgnored, !(widget is ContainerView) else { return }
+        let isElement = isNaturallyFound && !isIgnored
+
+        if widget.isAccessibilityElement != isElement { widget.isAccessibilityElement = isElement }
+    }
+
+    private static func applyTraits(
+        _ props: WidgetProps, _ natural: UIAccessibilityTraits, isKnown: Bool, to widget: UIView
+    ) {
+        var traits = natural.union(roleTraits(props.aria?.role))
+
+        if props.aria?.role == "link", widget is PressView { traits.remove(.button) }
+
+        if toggleState(props.aria, of: widget) != nil { traits.formUnion([.button, .toggleButton]) }
+
+        if props.aria?.isChosen == true { traits.insert(.selected) }
+
+        guard isKnown || traits != natural else { return }
+
+        if props.enabled == false { traits.insert(.notEnabled) }
+
+        if widget.accessibilityTraits != traits { widget.accessibilityTraits = traits }
+    }
+
+    private static func applyValue(_ aria: WidgetAria?, to widget: UIView) {
+        if let value = aria?.resolvedValueText {
+            widget.accessibilityValue = value
+        } else if let state = toggleState(aria, of: widget) {
+            // As `UISwitch` reports it: VoiceOver reads the value of a toggle as on or off.
+            widget.accessibilityValue = ["true": "1", "false": "0"][state] ?? state
+        } else if !(widget is UILabel || widget is ChoiceButton || widget is UISlider
+            || widget is LinearProgressView) {
+            // The renderer has just told those theirs.
+            widget.accessibilityValue = nil
+        }
+    }
+
+    /// Whether a control the app drew itself, and says is on or off, is on. A switch is off until the app
+    /// says otherwise. UIKit's own controls know.
+    private static func toggleState(_ aria: WidgetAria?, of widget: UIView) -> String? {
+        guard let aria, !(widget is UISwitch), !(widget is ChoiceButton) else { return nil }
+
+        return switch aria.role {
+        case "switch": aria.ariaChecked ?? "false"
+        case "checkbox", "menuitemcheckbox": aria.ariaChecked
+        default: aria.ariaPressed
+        }
+    }
+
+    private static func roleTraits(_ role: String?) -> UIAccessibilityTraits {
+        switch role {
+        case "button", "menuitem", "menuitemradio", "option", "radio", "tab", "treeitem": .button
+        case "heading": .header
+        case "img": .image
+        case "link": .link
+        case "search", "searchbox": .searchField
+        case "slider", "spinbutton", "scrollbar": .adjustable
+        case "tablist": .tabBar
+        case "alert", "feed", "log", "marquee", "meter", "progressbar", "status", "timer": .updatesFrequently
+        case "article", "code", "definition", "note", "paragraph", "term", "time", "tooltip": .staticText
+        default: .none
+        }
+    }
+
+    /// How VoiceOver reads a plain view. UIKit hides everything inside a view that is an element, so a named
+    /// one that holds others is one only when its role reads as one thing. One whose parts are all hidden, such
+    /// as a row of a list that says itself in one sentence, has only its name to read.
+    private static func reading(_ props: WidgetProps) -> ContainerView.Reading {
+        guard !(props.accessibilityLabel ?? "").isEmpty else { return .contents }
+
+        return props.aria?.role.map(WidgetAria.readAsOne.contains) == true ? .name : .nameUnlessItHoldsElements
+    }
+
+    /// VoiceOver says a group's or a landmark's name on the way in, and where a list starts and ends.
+    private static func containerType(_ props: WidgetProps) -> UIAccessibilityContainerType {
+        switch props.aria?.role {
+        case "feed", "list", "listbox", "menu", "menubar", "tablist", "tree": .list
+        case "banner", "complementary", "contentinfo", "form", "main", "navigation", "region", "search": .landmark
+        default: (props.accessibilityLabel ?? "").isEmpty ? .none : .semanticGroup
+        }
+    }
+
+    private static func announce(_ aria: WidgetAria?, from widget: UIView) {
+        guard let aria, aria.ariaLive == "polite" || aria.ariaLive == "assertive" else {
+            announced.removeObject(forKey: widget)
+
+            return
+        }
+        let text = aria.ariaLiveText ?? ""
+
+        guard announced.object(forKey: widget) as String? != text else { return }
+        announced.setObject(text as NSString, forKey: widget)
+
+        guard !text.isEmpty else { return }
+        // Low waits for what VoiceOver is saying, and high interrupts it.
+        let priority: UIAccessibilityPriority = aria.ariaLive == "assertive" ? .high : .low
+        UIAccessibility.post(
+            notification: .announcement,
+            argument: NSAttributedString(
+                string: text, attributes: [.accessibilitySpeechAnnouncementPriority: priority]))
+    }
+}
+
+/// A plain view of the shared tree, which VoiceOver looks into unless it reads as one thing.
+final class ContainerView: UIView {
+    enum Reading { case contents, name, nameUnlessItHoldsElements }
+
+    var reads = Reading.contents
+
+    override var isAccessibilityElement: Bool {
+        get {
+            guard !accessibilityElementsHidden else { return false }
+
+            return switch reads {
+            case .contents: false
+            case .name: true
+            case .nameUnlessItHoldsElements: !Self.holdsElements(self)
+            }
+        }
+        set { if !newValue { reads = .contents } }
+    }
+
+    private static func holdsElements(_ view: UIView) -> Bool {
+        view.subviews.contains {
+            !$0.isHidden && !$0.accessibilityElementsHidden && ($0.isAccessibilityElement || holdsElements($0))
+        }
+    }
+}

@@ -186,7 +186,6 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
         updateScrollSizes()
         scrollToTargets()
-        speakForHiddenParts()
         updateCanvas(transaction.root)
         let requests = focusRequests
         focusRequests.removeAll()
@@ -303,7 +302,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         switch item.kind {
         case "view", "View", "form", "Form", "hidden_input", "HiddenInput",
             "file_input", "FileInput":
-            widget = recycled.views.popLast() ?? UIView()
+            widget = recycled.views.popLast() ?? ContainerView()
         case "text", "text_run", "Text", "TextRun", "rich_text", "RichText": widget = makeLabel()
         case "button", "Button": widget = makeButton(item.id)
         case "pressable", "Pressable": widget = makePressable(item.id)
@@ -665,30 +664,6 @@ extension MobileWidgetRenderer {
         let offset = CGPoint(x: min(scroll.contentOffset.x, most.x), y: min(scroll.contentOffset.y, most.y))
 
         if scroll.contentOffset != offset { scroll.contentOffset = offset }
-    }
-
-    /// Has VoiceOver read a view by its own label when nothing in it can be read, as for a row of figures
-    /// said in one sentence. A labelled view with parts to read stays the group they are in.
-    fileprivate func speakForHiddenParts() {
-        for widget in widgets.values where type(of: widget) == UIView.self {
-            guard widget.accessibilityLabel?.isEmpty == false else { continue }
-            let speaks = !widget.accessibilityElementsHidden && !Self.hasReadableParts(widget)
-
-            if widget.isAccessibilityElement != speaks { widget.isAccessibilityElement = speaks }
-        }
-    }
-
-    private static func hasReadableParts(_ widget: UIView) -> Bool {
-        widget.subviews.contains { part in
-            guard !part.isHidden, !part.accessibilityElementsHidden else { return false }
-
-            if type(of: part) == UIView.self {
-                return part.accessibilityLabel?.isEmpty == false || hasReadableParts(part)
-            }
-
-            // A picture says itself whether it can be read. Everything else is there to be read or used.
-            return part is VectorView || part is UIImageView ? part.isAccessibilityElement : true
-        }
     }
 
     /// Scrolls each view whose target changed, once its frame and content size are current.

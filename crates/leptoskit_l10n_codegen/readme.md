@@ -43,7 +43,9 @@ The `leptoskit l10n` command and the CLI's build pipeline use this crate; apps n
 - `write(output, &generated)` writes the module only when it changed, and never overwrites a file leptoskit did not write.
 - `status(output, &generated)` compares without writing, for `leptoskit l10n --check`. Formatting and item order do not count as changes, so rustfmt can format the committed file.
 
-Messages are the subset of ICU MessageFormat that ARB files use: text, `{placeholders}`, `{count, plural, ...}` with `=N` forms and `#`, `{kind, select, ...}`, nesting, and ICU's quoting, where quoting a placeholder (`'{name}'`) is an error rather than a silent literal. Locales with variants, such as `ca-ES-valencia`, each get their own messages. The generator never runs app code.
+Messages are the subset of ICU MessageFormat that ARB files use: text, `{placeholders}`, `{count, plural, ...}` with `=N` forms, `offset:`, and `#`, `{place, selectordinal, ...}`, `{kind, select, ...}`, `{total, number, ::currency/EUR}`, `{when, date, long}`, nesting, and ICU's quoting, where quoting a placeholder (`'{name}'`) is an error rather than a silent literal. Locales with variants, such as `ca-ES-valencia`, each get their own messages. The generator never runs app code.
+
+How each locale writes numbers and dates comes from Unicode's CLDR, in `src/cldr/data.jsonl`. `cargo run -p leptoskit_l10n_codegen --example update_cldr` rewrites it, and the plural rules in `leptoskit_l10n`, from a new release; the example's documentation says how to get one. The data is under the [Unicode licence](https://github.com/leptoskit/leptoskit/blob/main/crates/leptoskit_l10n_codegen/src/cldr/LICENSE).
 
 ## How it fits
 

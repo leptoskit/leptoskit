@@ -515,10 +515,28 @@ const fn rgb(value: u32) -> Color {
 
 /// Variables and data the components' examples read.
 #[cfg(feature = "reference")]
-const EXAMPLE_SETUP: &str = "<Var name=\"rent\" value={1800} />\n<Var name=\"saving\" value={500} \
+const EXAMPLE_SETUP: &str = "<Let name=\"spent\" value={900} />\n<Var name=\"rent\" value={1800} />\n<Var name=\"saving\" value={500} \
                              />\n<Var name=\"plan\" value=\"steady\" />\n<Var name=\"round_up\" \
                              value={false} />\n<Let name=\"left\" value={4200 - rent} />\n<Let \
-                             name=\"yearly\" value={rent * 12} />\n\n";
+                             name=\"yearly\" value={rent * 12} />\n<Var name=\"included\" \
+                             value={[\"rent\"]} />\n<Var name=\"changes\" value={{}} />\n<Var \
+                             name=\"from\" value={null} />\n<Var name=\"amount\" value={20} \
+                             />\n<Var name=\"payday\" value={null} />\n\n";
+
+#[cfg(feature = "reference")]
+fn records<const N: usize>(rows: Vec<[(&str, Value); N]>) -> Value {
+	Value::List(
+		rows.into_iter()
+			.map(|row| {
+				Value::Record(
+					row.into_iter()
+						.map(|(name, value)| (name.to_owned(), value))
+						.collect(),
+				)
+			})
+			.collect(),
+	)
+}
 
 #[cfg(feature = "reference")]
 #[test]
@@ -534,6 +552,46 @@ fn every_component_example_renders_cleanly_on_every_host() {
 					("amount".to_owned(), Value::from(-82.4)),
 				])],
 			)
+			.data(
+				"accounts",
+				records(vec![
+					[
+						("id", Value::from("a1")),
+						("name", Value::from("Current")),
+						("balance", Value::from(1200)),
+					],
+					[
+						("id", Value::from("a2")),
+						("name", Value::from("Savings")),
+						("balance", Value::from(5400.5)),
+					],
+				]),
+			)
+			.data(
+				"budgets",
+				records(vec![[
+					("id", Value::from("b1")),
+					("name", Value::from("Groceries")),
+					("planned", Value::from(400)),
+				]]),
+			)
+			.data(
+				"months",
+				records(vec![
+					[("spent", Value::from(900))],
+					[("spent", Value::from(1100))],
+				]),
+			)
+			.data(
+				"days",
+				records(
+					(0..31)
+						.map(|day| [("spent", Value::from(day * 3))])
+						.collect(),
+				),
+			)
+			.data("year", 9000)
+			.data("today", "2027-03-09")
 			.on_action(|_| {});
 		let reference = ui.reference();
 		let examples: Vec<&str> = reference
@@ -541,7 +599,7 @@ fn every_component_example_renders_cleanly_on_every_host() {
 			.skip(1)
 			.filter_map(|block| block.split("\n```").next())
 			.collect();
-		assert!(examples.len() >= 17, "{} examples", examples.len());
+		assert!(examples.len() >= 28, "{} examples", examples.len());
 
 		for example in examples {
 			let source: &'static str =
@@ -551,6 +609,12 @@ fn every_component_example_renders_cleanly_on_every_host() {
 				rendered.diagnostics.is_empty(),
 				"{widgets:?}: {example}\n{:?}",
 				rendered.diagnostics
+			);
+			let inspected = ui.inspect(source);
+			assert!(
+				inspected.diagnostics.is_empty(),
+				"{widgets:?}: {example}\n{:?}",
+				inspected.diagnostics
 			);
 			// Mounting commits the tree, which the host checks for widgets it
 			// cannot nest.
@@ -562,6 +626,7 @@ fn every_component_example_renders_cleanly_on_every_host() {
 				NativeKind::Checkbox,
 				NativeKind::Radio,
 				NativeKind::ActivityIndicator,
+				NativeKind::Select,
 			];
 
 			if widgets != Widgets::All {

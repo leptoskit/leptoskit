@@ -43,6 +43,9 @@ extension UIKitControls {
         try render(#"{"UpdateProps":{"id":4,"props":{"text":"£394","aria":{"aria_hidden":true}}}}"#)
         record(row.isAccessibilityElement, "it is read as one again once its parts are hidden")
 
+        try render(#"{"UpdateProps":{"id":2,"props":{"accessibility_label":"Row","aria":{"role":"listitem"}}}}"#)
+        record(row.isAccessibilityElement, "so is one with the role of a list item")
+
         try render(#"{"UpdateProps":{"id":2,"props":{"accessibility_label":"Row","aria":{"aria_hidden":true}}}}"#)
         record(!row.isAccessibilityElement, "a row the app hides is not read")
 

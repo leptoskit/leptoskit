@@ -9,6 +9,7 @@ use std::panic::Location;
 use std::sync::Arc;
 use std::sync::Weak;
 
+use crate::edges::EdgeList;
 use crate::flight_recorder;
 use crate::flight_recorder::FlightEventKind;
 use crate::id::NodeId;
@@ -697,7 +698,7 @@ impl<T> IntoIterator for SmallList<T> {
 /// Shared subscriber list helper used by signals, triggers, and memos.
 #[derive(Default)]
 pub(crate) struct SubscriberSet {
-	subscribers: SmallList<AnySubscriber>,
+	subscribers: EdgeList<AnySubscriber>,
 }
 
 impl SubscriberSet {
@@ -707,16 +708,11 @@ impl SubscriberSet {
 	}
 
 	pub(crate) fn add(&mut self, subscriber: AnySubscriber) {
-		if !self.subscribers.any(|existing| existing == &subscriber) {
-			self.subscribers.push(subscriber);
-		}
+		self.subscribers.insert(subscriber);
 	}
 
 	pub(crate) fn remove(&mut self, source_id: NodeId, subscriber: &AnySubscriber) {
-		let before = self.subscribers.len();
-		self.subscribers.retain(|existing| existing != subscriber);
-
-		if self.subscribers.len() < before
+		if self.subscribers.remove(subscriber)
 			&& observer::has_observer()
 			&& let Some(sub_id) = subscriber.node_id()
 		{
@@ -726,11 +722,11 @@ impl SubscriberSet {
 
 	pub(crate) fn clear(&mut self, source_id: NodeId) {
 		if observer::has_observer() {
-			for sub in self.subscribers.as_slice() {
+			self.subscribers.for_each(|sub| {
 				if let Some(sub_id) = sub.node_id() {
 					observer::emit_unsubscribed(source_id, sub_id);
 				}
-			}
+			});
 		}
 
 		self.subscribers.clear();
@@ -743,7 +739,37 @@ impl SubscriberSet {
 			return SmallList::Empty;
 		}
 		self.subscribers.retain(|sub| sub.1.strong_count() > 0);
-		self.subscribers.clone()
+		self.subscribers.snapshot()
+	}
+}
+
+/// The sources a [`Subscriber`] has read, each once, for a renderer that
+/// implements one.
+#[derive(Default)]
+pub struct SourceSet(EdgeList<AnySource>);
+
+impl SourceSet {
+	/// Records `source`. Returns whether it was not recorded yet.
+	pub fn insert(&mut self, source: AnySource) -> bool {
+		self.0.insert(source)
+	}
+
+	/// How many sources were read.
+	#[must_use]
+	pub fn len(&self) -> usize {
+		self.0.len()
+	}
+
+	/// Whether nothing was read.
+	#[must_use]
+	pub fn is_empty(&self) -> bool {
+		self.0.is_empty()
+	}
+
+	/// Takes the sources out, to unsubscribe from each of them without
+	/// holding on to the set.
+	pub fn take(&mut self) -> impl Iterator<Item = AnySource> + use<> {
+		self.0.take().into_iter()
 	}
 }
 
