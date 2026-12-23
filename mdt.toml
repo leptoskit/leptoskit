@@ -6,6 +6,7 @@ after = 1
 [data]
 cargo = "Cargo.toml"
 plugin_accelerometer = "crates/leptoskit_plugin_accelerometer/Cargo.toml"
+plugin_accessibility = "crates/leptoskit_plugin_accessibility/Cargo.toml"
 plugin_android_alarm_manager = "crates/leptoskit_plugin_android_alarm_manager/Cargo.toml"
 plugin_android_intent = "crates/leptoskit_plugin_android_intent/Cargo.toml"
 plugin_age_range = "crates/leptoskit_plugin_age_range/Cargo.toml"
