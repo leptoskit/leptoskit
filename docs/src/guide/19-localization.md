@@ -157,7 +157,7 @@ let preferred = use_context::<http::request::Parts>()
 </Tab>
 <Tab label="Native">
 
-The `localization` runtime plugin reports the device's languages in preference order on iOS, Android, and macOS. Grant it in `leptoskit.toml` as described in [runtime plugins](../platforms/plugins.md), then parse the tags it returns. The generated Linux app registers it too, and reports no time zone when the system has none configured. The generated Windows, terminal, and HarmonyOS apps don't register it yet, so there `Localization::new()` returns `Unavailable`: fall back to your default locale.
+The `localization` runtime plugin reports the user's languages in preference order in every generated app: iOS, Android, macOS, Windows, Linux, the terminal, and HarmonyOS. Grant it in `leptoskit.toml` as described in [runtime plugins](../platforms/plugins.md), then parse the tags it returns. In a host you wrote yourself, `Localization::new()` returns `Unavailable` until you register the plugin; fall back to your default locale there.
 
 ```rust
 use leptoskit_l10n::Locale;

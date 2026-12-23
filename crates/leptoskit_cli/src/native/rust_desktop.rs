@@ -449,6 +449,47 @@ mod tests {
 	}
 
 	#[test]
+	fn every_rust_host_finds_the_users_language() {
+		let manifest = Path::new(env!("CARGO_MANIFEST_DIR"))
+			.join("../leptoskit_plugin_localization/Cargo.toml");
+		let manifest: toml::Table = std::fs::read_to_string(manifest).unwrap().parse().unwrap();
+		let runtime = &manifest["package"]["metadata"]["leptoskit"]["runtime"];
+
+		for target in [Target::Linux, Target::Windows, Target::Tui] {
+			let platform = target.platform();
+			let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
+				"leptoskit-{platform}-localization-{}",
+				std::process::id()
+			));
+			write(
+				&root.join(format!("{platform}/Cargo.toml")),
+				"# owned manifest",
+			)
+			.unwrap();
+			let mut config = LeptoskitConfig::default();
+			config.app.name = "field".into();
+			config.native.package_id = "dev.example.field".into();
+			let mut localization = plugin(serde_json::to_value(runtime).unwrap());
+			localization.crate_name = "leptoskit_plugin_localization".into();
+			let mut registry = registry(&root, &format!("field_{platform}"));
+			registry.plugins = vec![localization];
+			registry.select(target, MissingPlugins::Error).unwrap();
+			generate(&root, &config, &registry, target).unwrap();
+
+			let path = root.join(format!(".leptoskit/{platform}/registrant.rs"));
+			let registrant = std::fs::read_to_string(path).unwrap();
+			assert!(
+				registrant.contains(
+					"    plugins.install(host, \
+					 Box::new(leptoskit_plugin_localization::desktop::Localization::default()))?;"
+				),
+				"{platform}:\n{registrant}"
+			);
+			std::fs::remove_dir_all(root).unwrap();
+		}
+	}
+
+	#[test]
 	fn follows_cargos_executable_and_rejects_ambiguous_artifacts() {
 		let messages = concat!(
 			"{\"reason\":\"compiler-message\",\"rendered\":\"warning: unused import\\n\"}\n",
