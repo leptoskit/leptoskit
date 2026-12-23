@@ -145,14 +145,14 @@ Each call to `request()` moves focus once, after the screen next updates. The pe
 The handle is `Copy`, so any number of handlers can capture it. Give one handle to one widget; when two requests arrive in the same update, the newest wins. A widget that leaves the screen and comes back does not take focus again until `request()` is called again.
 
 - **Web:** the element is focused with `focus()`. A `Text`, a heading or a container takes focus too: it gets `tabindex="-1"`, so it can be focused from code without joining the Tab order.
-- **Terminal:** focus moves to any widget in the focus ring, and the widget hears `Focus` as it would from Tab.
+- **Terminal:** focus moves to any widget in the focus ring, and `on_focus` hears it as it would from Tab.
 - **Linux (GTK):** the widget grabs focus if GTK lets it take focus.
 - **macOS:** text fields and text areas become first responder. Buttons, pressables, switches, checkboxes and sliders take focus only while Keyboard Navigation is turned on in System Settings, which is how macOS treats them everywhere. Text and containers are left alone.
 - **Windows:** buttons, toggles, sliders and text fields take focus. Text and containers are left alone.
 - **iOS:** a text field or text area takes the keyboard. Any other widget takes the VoiceOver cursor. While a hardware keyboard is connected, a pressable takes its keys as well, and shows a ring.
 - **Android:** a text field takes input focus. Other widgets take focus when the device is driven by a keyboard or remote, and take the TalkBack cursor either way. The on-screen keyboard is not raised for you.
 
-On macOS, Windows, iOS and Android the widget does not hear a `Focus` event for a move the app asked for, because events are held back while an update is applied. The web, the terminal and GTK deliver it.
+`on_focus` hears of a move your app asked for on the web, in the terminal, on Windows and on Linux. On macOS, iOS and Android it does not, because events are held back while an update is applied.
 
 ### Keyboard shortcuts for the whole app
 

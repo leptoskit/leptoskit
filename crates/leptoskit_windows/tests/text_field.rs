@@ -15,6 +15,9 @@ use leptoskit_windows::WindowsWindow;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::LPARAM;
 use windows::Win32::Foundation::WPARAM;
+use windows::Win32::UI::Controls::EM_GETSEL;
+use windows::Win32::UI::Controls::EM_SETSEL;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::EnumChildWindows;
 use windows::Win32::UI::WindowsAndMessaging::GetClassNameW;
 use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
@@ -159,5 +162,46 @@ fn a_field_without_a_text_keeps_what_the_person_typed() {
 
 		shown.update(&field("Name"));
 		assert_eq!(shown.text(), "");
+	}
+}
+
+#[test]
+fn a_field_keeps_its_caret_when_the_app_rewrites_the_text() {
+	for build in [TextInput as fn() -> Element, TextArea] {
+		let field = |value: &str| {
+			View().class("p-4").child(
+				build()
+					.accessibility_label("Amount")
+					.value(value)
+					.class("w-40 h-20"),
+			)
+		};
+		let mut shown = show(&field("1234"));
+		let edit = shown.field();
+		// SAFETY: The field belongs to this thread.
+		let select = |start: usize, end: isize| unsafe {
+			SendMessageW(edit, EM_SETSEL, Some(WPARAM(start)), Some(LPARAM(end)))
+		};
+		let selected = || {
+			// SAFETY: The field belongs to this thread. Without places to
+			// write to, it answers both ends in one number.
+			let ends = unsafe { SendMessageW(edit, EM_GETSEL, None, None) }.0;
+			(ends & 0xffff, ends >> 16)
+		};
+
+		// Nobody is typing in it yet.
+		select(1, 2);
+		shown.update(&field("12345"));
+		assert_eq!(selected(), (1, 2));
+
+		// SAFETY: The field belongs to this thread.
+		unsafe { SetFocus(Some(edit)) }.unwrap();
+		select(2, 2);
+		shown.update(&field("12,345"));
+		assert_eq!(selected(), (3, 3));
+
+		select(6, 6);
+		shown.update(&field("Bookings"));
+		assert_eq!(selected(), (8, 8));
 	}
 }

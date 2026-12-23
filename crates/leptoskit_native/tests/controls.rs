@@ -13,6 +13,7 @@ use leptoskit_native::NativeEventSlot;
 use leptoskit_native::NativeKind;
 use leptoskit_native::NativeSurface;
 use leptoskit_native::StyleContext;
+use leptoskit_native::caret_in_new_text;
 use leptoskit_native::components::*;
 use leptoskit_yoga::Dimension;
 
@@ -781,6 +782,24 @@ fn progress_values_convert_to_and_from_their_fraction() {
 		value
 	);
 	assert!(ProgressValue::try_from(1.5).is_err());
+}
+
+#[test]
+fn a_caret_stays_before_the_same_text_when_the_app_replaces_it() {
+	let caret = |old: &str, caret, new: &str| {
+		let [old, new] = [old, new].map(|text| text.chars().collect::<Vec<_>>());
+		caret_in_new_text(&old, caret, &new)
+	};
+
+	// Picking a suggestion, and grouping the digits of a number.
+	assert_eq!(caret("bo", 2, "Bookings"), 8);
+	assert_eq!(caret("1234", 4, "1,234"), 5);
+	assert_eq!(caret("12345", 2, "12,345"), 3);
+	// Capitals change the text on both sides of the caret.
+	assert_eq!(caret("été", 1, "ÉTÉ"), 1);
+	assert_eq!(caret("Bergen", 5, "Oslo"), 4);
+	assert_eq!(caret("Bergen", 3, ""), 0);
+	assert_eq!(caret("", 9, "Oslo"), 4);
 }
 
 #[test]

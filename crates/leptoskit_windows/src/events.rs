@@ -37,6 +37,18 @@ use crate::keys::KeyListener;
 /// A UI-thread callback receiving a native user proposal.
 pub type EventListener = Rc<dyn Fn(NodeId, NativeEvent)>;
 
+/// Tells a control's listener that focus moved while a batch was applied. The
+/// `WPARAM` is 1 for a control that took focus and 0 for one that lost it.
+const LATE_FOCUS: u32 = WM_APP + 1;
+
+fn focus_event(focused: bool) -> NativeEvent {
+	if focused {
+		NativeEvent::Focus
+	} else {
+		NativeEvent::Blur
+	}
+}
+
 #[derive(Default)]
 pub(crate) struct EventSink {
 	pub listener: RefCell<Option<EventListener>>,
@@ -52,6 +64,11 @@ impl EventSink {
 	pub fn suppress(self: &Rc<Self>) -> Suppression {
 		self.suppressed.set(self.suppressed.get() + 1);
 		Suppression(Rc::clone(self))
+	}
+
+	/// Whether a batch is being applied, which no listener hears events in.
+	pub fn is_suppressed(&self) -> bool {
+		self.suppressed.get() != 0
 	}
 
 	/// What hears a key now, if anything does.
@@ -338,16 +355,36 @@ fn control_message(
 		// remove the control. No HWND is accessed after the listener
 		// runs.
 		let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
-		widget.sink.emit(
-			widget,
-			if message == WM_SETFOCUS {
-				NativeEvent::Focus
-			} else {
-				NativeEvent::Blur
-			},
-		);
+		let focused = message == WM_SETFOCUS;
+
+		if widget.sink.is_suppressed() {
+			// A batch moved focus itself, and no listener runs inside one.
+			// SAFETY: The control is alive, and takes the message once the
+			// batch is done.
+			let _ = unsafe {
+				PostMessageW(
+					Some(hwnd),
+					LATE_FOCUS,
+					WPARAM(usize::from(focused)),
+					LPARAM(0),
+				)
+			};
+		} else {
+			widget.sink.emit(widget, focus_event(focused));
+		}
 
 		return Some(result);
+	}
+
+	if message == LATE_FOCUS {
+		let focused = wparam.0 != 0;
+
+		// SAFETY: The query has no arguments.
+		if (unsafe { GetFocus() } == hwnd) == focused {
+			widget.sink.emit(widget, focus_event(focused));
+		}
+
+		return Some(LRESULT(0));
 	}
 
 	if message == WM_GETDLGCODE {

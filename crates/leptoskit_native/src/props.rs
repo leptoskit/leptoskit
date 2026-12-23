@@ -437,6 +437,25 @@ pub struct NativeProps {
 	pub rare: Rare,
 }
 
+/// Where the caret goes in a text field the app writes `new` into while
+/// someone types in it: before the same text as it was, or as far along as
+/// the new text reaches.
+///
+/// A field that picks a suggestion puts its caret behind it, and one that
+/// groups the digits of a number keeps it at the digit being typed. The
+/// texts are slices of the units the platform counts its caret in.
+#[must_use]
+pub fn caret_in_new_text<T: PartialEq>(old: &[T], caret: usize, new: &[T]) -> usize {
+	let caret = caret.min(old.len());
+	let after = &old[caret..];
+
+	if new.ends_with(after) {
+		new.len() - after.len()
+	} else {
+		caret.min(new.len())
+	}
+}
+
 /// The props few widgets set, which [`NativeProps`] keeps in [`Rare`] and
 /// reaches by name through `Deref`: `props.checked` reads
 /// `props.rare.checked`.

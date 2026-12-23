@@ -35,6 +35,29 @@ fn value(field: &JsValue) -> String {
 
 fn type_text(field: &JsValue, text: &str) {
 	js_sys::Reflect::set(field, &"value".into(), &text.into()).expect("set value");
+	send_input(field);
+}
+
+/// The person has typed: the field shows `text` with the caret at `caret`.
+fn type_at(field: &JsValue, text: &str, caret: u32) {
+	js_sys::Reflect::set(field, &"value".into(), &text.into()).expect("set value");
+	place_caret(field, caret);
+	send_input(field);
+}
+
+fn place_caret(field: &JsValue, caret: u32) {
+	for name in ["selectionStart", "selectionEnd"] {
+		js_sys::Reflect::set(field, &name.into(), &caret.into()).expect("place the caret");
+	}
+}
+
+fn caret(field: &JsValue) -> Option<f64> {
+	js_sys::Reflect::get(field, &"selectionEnd".into())
+		.expect("selectionEnd")
+		.as_f64()
+}
+
+fn send_input(field: &JsValue) {
 	let init = web_sys::EventInit::new();
 	init.set_bubbles(true);
 	let input = web_sys::Event::new_with_event_init_dict("input", &init).expect("event");
@@ -95,4 +118,49 @@ fn a_field_with_a_value_shows_it() {
 	assert_eq!(value(&field), "");
 	type_text(&field, "mine");
 	assert_eq!(value(&field), "mine");
+}
+
+#[wasm_bindgen_test]
+fn the_caret_stays_at_what_is_typed_when_the_app_rewrites_it() {
+	for tag in ["input", "textarea"] {
+		let digits = RwSignal::new(String::from("1234"));
+		let screen =
+			render(move || {
+				let field = if tag == "input" {
+					TextInput()
+				} else {
+					TextArea()
+				};
+				// The app groups the digits it is given.
+				let mut grouped = digits.get();
+
+				if let Some(thousands) = grouped.len().checked_sub(3).filter(|at| *at > 0) {
+					grouped.insert(thousands, ',');
+				}
+
+				View().child(field.aria_label("Amount").value(grouped).on_change(
+					move |text: &str| {
+						digits.set(text.replace(',', ""));
+					},
+				))
+			});
+		let field = find(screen.container(), tag);
+		field
+			.unchecked_ref::<web_sys::HtmlElement>()
+			.focus()
+			.expect("focus the field");
+
+		type_at(&field, "1,2934", 4);
+		assert_eq!(value(&field), "12,934", "{tag}");
+		assert_eq!(caret(&field), Some(4.0), "{tag}");
+
+		type_at(&field, "12,9345", 7);
+		assert_eq!(value(&field), "129,345", "{tag}");
+		assert_eq!(caret(&field), Some(7.0), "{tag}");
+
+		// The same text as before: the letter was refused.
+		type_at(&field, "129,,345", 4);
+		assert_eq!(value(&field), "129,345", "{tag}");
+		assert_eq!(caret(&field), Some(3.0), "{tag}");
+	}
 }
