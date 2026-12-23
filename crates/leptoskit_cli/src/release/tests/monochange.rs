@@ -159,6 +159,29 @@ impl Layout {
 }
 
 #[test]
+fn approved_package_and_group_trees_keep_the_shipped_and_previous_pins() -> Result<()> {
+	for layout in [PACKAGE, GROUP] {
+		let dir = tempfile::tempdir()?;
+		let root = dir.path();
+		let mut input = layout.history(root);
+		for intent in ["patch", "minor"] {
+			if intent == "minor" {
+				input["candidate"] = input["previous"].take();
+				input["intent"] = json!(intent);
+			}
+			let direct = decide(root, &input)?;
+			let resolved = approved::from_tree(root, &input)?;
+			assert_eq!(
+				serde_json::to_value(&resolved)?,
+				serde_json::to_value(direct)?
+			);
+			assert_eq!(resolved.route, Route::Ota);
+		}
+	}
+	Ok(())
+}
+
+#[test]
 fn consecutive_package_and_group_records_allow_a_patch_on_a_minor_guest() {
 	for layout in [PACKAGE, GROUP] {
 		let dir = tempfile::tempdir().unwrap();

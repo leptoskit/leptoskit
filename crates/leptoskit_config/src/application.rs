@@ -8,6 +8,7 @@ use serde::Deserialize;
 use serde::Serialize;
 
 use crate::BuildConfig;
+use crate::CodePushConfig;
 use crate::ConfigError;
 use crate::DbConfig;
 use crate::LeptoskitConfig;
@@ -87,6 +88,10 @@ pub struct TargetConfig {
 	pub build: Option<BuildConfig>,
 	/// Native configuration for this destination.
 	pub native: Option<NativeConfig>,
+	/// Replaces the entire application code push policy. Enabling it requires
+	/// an internal iOS or Android track, or a direct Android track.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub codepush: Option<CodePushConfig>,
 	/// Listener settings for this destination.
 	pub serve: Option<ServeConfig>,
 	/// Database used by this target, independent of other targets.
@@ -270,6 +275,27 @@ impl LeptoskitConfig {
 		if let Some(native) = &target.native {
 			config.native.clone_from(native);
 		}
+
+		if let Some(policy) = &target.codepush {
+			let distribution = policy
+				.native_track
+				.as_ref()
+				.map(|track| track.distribution.as_str());
+
+			match (target.platform, distribution) {
+				(_, None) if !policy.enabled => {}
+				(Platform::Ios | Platform::Android, Some("internal"))
+				| (Platform::Android, Some("direct")) => {}
+				_ => {
+					return Err(invalid(format!(
+						"targets.{name}.codepush needs a native_track with distribution internal for iOS or Android, or direct for Android"
+					)));
+				}
+			}
+
+			config.codepush.clone_from(policy);
+		}
+
 		if config.native.package_id.is_empty() {
 			config.native.package_id = crate::default_package_id(&config.app.name);
 		}
@@ -364,6 +390,117 @@ fn validate_inputs(inputs: &FrontendInputs) -> Result<(), ConfigError> {
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	const MOBILE: &str = r#"
+		[app]
+		name = "phone"
+		platforms = ["ios", "android", "macos"]
+		default_platform = "ios"
+		[targets.store]
+		platform = "ios"
+		[targets.store.codepush]
+		enabled = false
+		[targets.legacy]
+		platform = "ios"
+		[targets.test]
+		platform = "ios"
+		[targets.test.codepush]
+		enabled = true
+		server = "https://internal.invalid"
+		public_keys = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+		[targets.test.codepush.native_track]
+		distribution = "internal"
+	"#;
+
+	#[test]
+	fn codepush_overrides_replace_the_whole_policy_and_stay_on_their_target() {
+		let root = Path::new("/project");
+		let config = LeptoskitConfig::from_toml(MOBILE, root).unwrap();
+		assert_eq!(
+			config.resolve_target(None).unwrap().codepush,
+			CodePushConfig::default()
+		);
+		let mut config = LeptoskitConfig::from_toml(
+			&format!(
+				r#"{MOBILE}
+			[codepush]
+			enabled = true
+			allow_http = true
+			channel = "legacy"
+			server = "https://legacy.invalid"
+			public_keys = ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"]
+			mandatory = true
+			staging_dir = "shared"
+		"#
+			),
+			root,
+		)
+		.unwrap();
+		config.app.default_target = Some("store".into());
+		let internal = config.resolve_target(Some("test")).unwrap();
+		assert!(internal.codepush.enabled);
+		assert_eq!(internal.codepush.server, "https://internal.invalid");
+		assert_eq!(internal.codepush.public_keys, ["a".repeat(64)]);
+		assert_eq!(internal.codepush.channel, "production");
+		assert!(!internal.codepush.allow_http && !internal.codepush.mandatory);
+		assert_eq!(internal.codepush.staging_dir, "codepush");
+		assert!(internal.resolve_target(Some("store")).is_err());
+		let store = config.resolve_target(None).unwrap();
+		assert_eq!(store.codepush, CodePushConfig::default());
+		assert!(store.resolve_target(Some("test")).is_err());
+		assert!(!store.to_toml_string().unwrap().contains("internal.invalid"));
+		let legacy = config.resolve_target(Some("legacy")).unwrap();
+		assert_eq!(legacy.codepush, config.codepush);
+		assert!(legacy.codepush.native_track.is_none());
+		assert_eq!(config.resolve_target(Some("test")).unwrap(), internal);
+	}
+
+	#[test]
+	fn target_codepush_requires_explicit_opt_in_and_a_matching_track() {
+		let parse = |raw: &str| LeptoskitConfig::from_toml(raw, Path::new("/project"));
+		let disabled = parse(&MOBILE.replace("enabled = true", "")).unwrap();
+		assert!(
+			!disabled
+				.resolve_target(Some("test"))
+				.unwrap()
+				.codepush
+				.enabled
+		);
+		let no_track = MOBILE
+			.split("[targets.test.codepush.native_track]")
+			.next()
+			.unwrap();
+		assert!(parse(no_track).is_err());
+		for distribution in ["app-store", "google-play", "direct", "Internal", ""] {
+			assert!(parse(&MOBILE.replace("\"internal\"", &format!("{distribution:?}"))).is_err());
+		}
+		let mut config = parse(MOBILE).unwrap();
+		config.targets.get_mut("test").unwrap().platform = Platform::Macos;
+		assert!(config.validate().is_err());
+		config.targets.get_mut("test").unwrap().platform = Platform::Android;
+		assert!(config.validate().is_ok());
+		let policy = config
+			.targets
+			.get_mut("test")
+			.unwrap()
+			.codepush
+			.as_mut()
+			.unwrap();
+		policy.native_track.as_mut().unwrap().distribution = "direct".into();
+		assert!(config.validate().is_ok());
+		for missing in ["server =", "public_keys ="] {
+			let incomplete = MOBILE
+				.lines()
+				.filter(|line| !line.trim_start().starts_with(missing))
+				.collect::<Vec<_>>()
+				.join("\n");
+			let with_root = format!(
+				"{incomplete}\n[codepush]\nserver='https://root.invalid'\npublic_keys=['{}']",
+				"b".repeat(64)
+			);
+			assert!(parse(&with_root).is_err());
+		}
+	}
 
 	#[test]
 	fn lint_selection_keeps_frontend_rules_and_exclusions_together() {
