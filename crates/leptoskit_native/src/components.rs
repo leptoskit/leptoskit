@@ -58,11 +58,15 @@ pub mod helpers;
 /// `SegmentedControl`, `Sheet`, `Skeleton`, `StatCard`, `Tooltip`).
 pub mod kit;
 
+mod labels;
+
 /// Ding-inspired toast notifications: morphing pills with spring motion.
 pub mod toast;
 
 pub use controls::*;
 pub use kit::*;
+pub use labels::ComponentLabels;
+pub use labels::provide_component_labels;
 pub use toast::Toast;
 pub use toast::ToastAction;
 pub use toast::ToastIcon;
