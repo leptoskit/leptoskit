@@ -1065,3 +1065,61 @@ fn the_platform_decoders_fixture_matches_the_encoder() {
 		json_transaction(root, &mutations)
 	);
 }
+
+/// The record counts keyframes in one byte.
+#[test]
+fn more_keyframes_than_the_record_counts_are_thinned_out() {
+	let id = Yoga::new().create_node();
+	let frames = 1_001_u16;
+	let animation = Animation {
+		keyframes: Some(Keyframes::new(
+			400.0,
+			(0..frames).map(|frame| Keyframe::at(f32::from(frame) / 1_000.0).opacity(0.5)),
+		)),
+		..Animation::default()
+	};
+	let mutations = [Mutation::UpdateProps {
+		id,
+		props: Box::new(NativeProps {
+			rare: leptoskit_native::RareProps {
+				animation: Some(Box::new(animation)),
+				..Default::default()
+			}
+			.into(),
+			..NativeProps::default()
+		}),
+	}];
+	let sent = decode(&encode(None, &mutations, usize::MAX).unwrap());
+	let frames = sent["mutations"][0]["UpdateProps"]["props"]["animation"]["keyframes"]["frames"]
+		.as_array()
+		.unwrap()
+		.clone();
+	let offsets: Vec<f64> = frames
+		.iter()
+		.map(|frame| frame["offset"].as_f64().unwrap())
+		.collect();
+	assert_eq!(offsets.len(), 255);
+	assert_eq!((offsets[0], offsets[254]), (0.0, 1.0));
+	assert!(offsets.is_sorted_by(|before, after| before < after));
+}
+
+/// The record counts spans in two bytes.
+#[test]
+fn more_spans_than_the_record_counts_ride_in_json() {
+	let id = Yoga::new().create_node();
+	let mutations = [Mutation::UpdateProps {
+		id,
+		props: Box::new(NativeProps {
+			rare: leptoskit_native::RareProps {
+				spans: Some(vec![leptoskit_native::TextSpan::new("a"); 70_000]),
+				..Default::default()
+			}
+			.into(),
+			..NativeProps::default()
+		}),
+	}];
+	assert_eq!(
+		decode(&encode(None, &mutations, usize::MAX).unwrap()),
+		json_transaction(None, &mutations)
+	);
+}
