@@ -51,7 +51,11 @@ export interface BorderEdges {
 }
 /** Accessibility state carried on a widget. */
 export interface AriaState {
+	role?: string | null;
 	aria_hidden?: boolean | null;
+	aria_description?: string | null;
+	aria_role_description?: string | null;
+	aria_value_text?: string | null;
 }
 export interface Frame {
 	id: number;

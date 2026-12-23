@@ -73,6 +73,7 @@ pub(crate) const IOS: &[&str] = &[
 ];
 
 pub(crate) const ANDROID: &[&str] = &[
+	"mobile/NativeAccessibility.kt",
 	"mobile/NativeRiveAnimator.kt",
 	"mobile/NativeScene3d.kt",
 	"mobile/NativeVideo.kt",

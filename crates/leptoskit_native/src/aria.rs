@@ -476,6 +476,37 @@ impl Role {
 		)
 	}
 
+	/// Whether a named element with this role reads as one thing, so
+	/// assistive technology does not look for parts inside it: a button is its
+	/// name, but a dialog, a list, or an alert has contents of its own.
+	///
+	/// These are the roles whose children WAI-ARIA calls presentational, and
+	/// those that wrap a piece of text.
+	#[must_use]
+	pub const fn reads_as_one(self) -> bool {
+		matches!(
+			self,
+			Self::Button
+				| Self::Checkbox
+				| Self::Heading
+				| Self::Img | Self::Link
+				| Self::Math | Self::MenuItem
+				| Self::MenuItemCheckbox
+				| Self::MenuItemRadio
+				| Self::Meter
+				| Self::Option
+				| Self::Paragraph
+				| Self::ProgressBar
+				| Self::Radio
+				| Self::ScrollBar
+				| Self::Separator
+				| Self::Slider
+				| Self::Switch
+				| Self::Tab | Self::Term
+				| Self::Time | Self::Tooltip
+		)
+	}
+
 	/// The live politeness this role implies without `aria-live`, if any.
 	#[must_use]
 	pub const fn implicit_live(self) -> Option<Live> {
@@ -1109,6 +1140,19 @@ impl Aria {
 		self.live
 			.or_else(|| self.effective_role(kind).and_then(Role::implicit_live))
 			.unwrap_or_default()
+	}
+
+	/// Whether this is the chosen or current one among its neighbours: selected,
+	/// the current page or step, or the checked choice of a radio group.
+	/// Platforms without a state for each of these have one that says so.
+	#[must_use]
+	pub fn is_chosen(&self) -> bool {
+		self.selected == Some(true)
+			|| self
+				.current
+				.is_some_and(|current| current != Current::False)
+			|| matches!(self.role, Some(Role::Radio | Role::MenuItemRadio))
+				&& self.checked == Some(Tristate::True)
 	}
 
 	/// Whether the effective role is a control.
