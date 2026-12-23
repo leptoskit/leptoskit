@@ -26,7 +26,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
-import org.json.JSONObject
 
 /**
  * Native update controls and guest lifecycle. Runtime policy, signatures and
@@ -57,10 +56,11 @@ class LeptosKitApplicationView(
 
     /** The process's quiet update session, shared with every recreated Activity. */
     private var quiet: NativeQuietUpdates? = null
+    private val blocked: Boolean
 
     /** Shared across Activities on enabled release tracks. Null for legacy and development hosts. */
     val rollout: RolloutUpdates?
-        get() = quiet
+        get() = if (blocked) UnavailableRollout else quiet
 
     private fun registerGuest(
         bridge: Long,
@@ -115,12 +115,12 @@ class LeptosKitApplicationView(
         // Target SDK 35 draws edge to edge; keep the update bar and guest clear of system bars.
         fitsSystemWindows = true
         val developmentUrl = NativeDevelopmentGuests.url(context)
-        // `leptoskit dev` serves every new guest itself, so it replaces the release store.
-        val settings = JSONObject(configuration.toString(Charsets.UTF_8))
-        val enabled = developmentUrl == null && settings.getBoolean("enabled")
-        val quietUpdates = enabled && NativeQuietUpdates.isRequested(settings)
+        // The worker must open the same bytes we checked, even if the caller reuses its array.
+        val settings = configuration.copyOf()
+        val mode = NativeUpdateMode.resolve(settings, developmentUrl != null) { InstalledPackage.read(context) }
+        blocked = mode == NativeUpdateMode.BLOCKED
 
-        if (enabled && !quietUpdates) {
+        if (mode == NativeUpdateMode.LEGACY) {
             status.contentDescription = "leptoskit-update-status"
             status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             action.contentDescription = "leptoskit-update-action"
@@ -141,7 +141,7 @@ class LeptosKitApplicationView(
             addView(bar, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
         }
 
-        if (quietUpdates) {
+        if (mode == NativeUpdateMode.QUIET) {
             val stage = FrameLayout(context)
             stage.addView(guests, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             addView(stage, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
@@ -150,18 +150,18 @@ class LeptosKitApplicationView(
             addView(guests, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         }
 
-        if (quietUpdates) {
-            val session =
-                NativeQuietUpdates.shared {
-                    NativeReleases(context.noBackupFilesDir.resolve("leptoskit-updates"), embedded, configuration).apply {
-                        open { opened -> opened.onFailure { NativeLog.warn(NativeLog.BRIDGE, "Cannot open updates", it) } }
-                    }
+        val session =
+            mode.session {
+                NativeReleases(context.noBackupFilesDir.resolve("leptoskit-updates"), embedded, settings).apply {
+                    open { opened -> opened.onFailure { NativeLog.warn(NativeLog.BRIDGE, "Cannot open updates", it) } }
                 }
+            }
+        if (session != null) {
             quiet = session
             session.observe(this)
             activate()
-        } else if (enabled) {
-            val owner = NativeReleases(context.noBackupFilesDir.resolve("leptoskit-updates"), embedded, configuration)
+        } else if (mode == NativeUpdateMode.LEGACY) {
+            val owner = NativeReleases(context.noBackupFilesDir.resolve("leptoskit-updates"), embedded, settings)
             releases = owner
             setBusy(true, "Loading application…")
             owner.open { result ->
@@ -170,7 +170,7 @@ class LeptosKitApplicationView(
         } else {
             NativeBridge.load()
             // Before the first app, so every guest `leptoskit dev` sends reports to its hub.
-            NativeDevtools.configure(context)
+            if (!blocked) NativeDevtools.configure(context)
             val wasm = NativeUpdates.entry(embedded)
             runningGuest = wasm
 
@@ -185,7 +185,7 @@ class LeptosKitApplicationView(
                 if (error is NativeApplicationInitializationFailure) transition { joinInitialization(error) }
             }
 
-            development = developmentUrl?.let { NativeDevelopmentGuests(it, wasm, ::reload) }
+            if (!blocked) development = developmentUrl?.let { NativeDevelopmentGuests(it, wasm, ::reload) }
         }
     }
 

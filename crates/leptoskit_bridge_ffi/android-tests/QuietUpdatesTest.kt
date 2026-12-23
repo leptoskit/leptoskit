@@ -421,6 +421,64 @@ private fun noticeDecisions(
     println("PASS invalid policy and snooze hide the card, no repeated speech, prompt consumption or second sync")
 }
 
+private suspend fun installedIdentity() {
+    val apk = InstalledPackage("dev.leptoskit.test", "1.0.0", 1)
+    val valid =
+        """
+        {"enabled":true,"runtime":{"host":{"platform":"android"}},
+         "track":{"package_id":"dev.leptoskit.test","native_version":"1.0.0","native_build":1,
+                  "logical_channel":"milestone","distribution":"internal"}}
+        """.trimIndent()
+    val disk = Disk().apply { staged = 2 }
+    val store = Store(disk)
+    val rejected =
+        listOf(
+            valid.replace(apk.id, "dev.leptoskit.other"),
+            valid.replace(apk.version, "1.0.1"),
+            valid.replace("android", "ios"),
+            valid.replace("package_id", "missing"),
+            valid.replace("runtime", "missing"),
+            """{"enabled":true,"track":{}}""",
+            """{"enabled":true,"track":[]}""",
+            """{"enabled":true,"channel":"native-v1-missing"}""",
+            "{",
+        ) + listOf("2", "1.0", "true", "null", "\"1\"").map { valid.replace("\"native_build\":1", "\"native_build\":" + it) }
+
+    fun mode(
+        json: String,
+        development: Boolean = false,
+    ) = NativeUpdateMode.resolve(json.toByteArray(), development) { apk }
+
+    check(mode(valid) == NativeUpdateMode.QUIET)
+    check(mode(valid, true) == NativeUpdateMode.QUIET)
+    check(NativeUpdateMode.resolve(valid.toByteArray(), false) { null } == NativeUpdateMode.BLOCKED)
+    check(mode("""{"enabled":false,"track":{}}""") == NativeUpdateMode.DISABLED)
+    check(mode("""{"enabled":true}""") == NativeUpdateMode.LEGACY)
+    check(mode("""{"enabled":true,"track":"production"}""") == NativeUpdateMode.LEGACY)
+    check(mode("""{"enabled":true}""", true) == NativeUpdateMode.DISABLED)
+    for (json in rejected) {
+        val result = mode(json)
+        check(result == NativeUpdateMode.BLOCKED && mode(json, true) == NativeUpdateMode.BLOCKED)
+        check(result.session { error("opened a store before verifying the APK") } == null)
+    }
+    val session = checkNotNull(mode(valid).session { store })
+    val view = application(session)
+    put(view, "blocked", true)
+    val plugin = NativeRolloutPlugin(view.rollout)
+    try {
+        plugin.invoke(1, ByteBuffer.wrap(byteArrayOf(0, 1, 1)))
+        error("unverified APK admitted work or claimed disabled updates")
+    } catch (error: PluginException) {
+        check(error.code == PluginException.UNAVAILABLE)
+    }
+    for (json in rejected) {
+        check(mode(json).session { store } == null)
+    }
+    check(store.launches == 0 && store.syncs == 0 && disk.staged == 2L && store.observations.isEmpty())
+    NativeQuietUpdates.endProcess()
+    println("PASS installed APK identity, mismatches, unavailable package, disabled and legacy, no store or rollout bypass")
+}
+
 private suspend fun firstProcess(disk: Disk) {
     val store = Store(disk)
     val session = NativeQuietUpdates.shared { store }
@@ -565,6 +623,7 @@ private fun closedProcess() {
 
 fun main() =
     runBlocking {
+        installedIdentity()
         val disk = Disk()
         firstProcess(disk)
         dismissedReopen(disk)

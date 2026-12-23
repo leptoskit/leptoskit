@@ -12,7 +12,6 @@ import UIKit
 /// the next start. Quiet scenes never replace their running guest.
 @MainActor
 public final class LeptosKitApplicationController: UIViewController {
-    private struct Configuration: Decodable { let enabled: Bool }
     private let embedded: Data
     let register: (OpaquePointer, NativeDispatcher, NativePluginContext) throws -> Void
     /// This scene's own release store, behind the update toolbar.
@@ -20,7 +19,7 @@ public final class LeptosKitApplicationController: UIViewController {
     /// The process's quiet update session, shared with every other scene.
     let quiet: MobileQuietUpdates?
     /// Shared across scenes on enabled release tracks. Nil for legacy and development hosts.
-    public var rollout: (any RolloutUpdates)? { quiet }
+    public let rollout: (any RolloutUpdates)?
     private var notice: MobileUpdateNotice?
     let chrome = MobileApplicationChrome()
     // The active guest owns orientation policy (its plugin context) and the
@@ -42,19 +41,18 @@ public final class LeptosKitApplicationController: UIViewController {
         register: @escaping (OpaquePointer, NativeDispatcher, NativePluginContext) throws -> Void
     ) throws {
         self.embedded = embedded
-        // `leptoskit dev` serves every new guest itself, so it replaces the release store.
-        let enabled = try NativeDevelopmentGuests.url == nil
-            && JSONDecoder().decode(Configuration.self, from: configuration).enabled
-        let quiet = enabled && MobileQuietUpdates.isRequested(configuration)
-        let session = quiet ? MobileQuietUpdates.shared(configuration: configuration, embedded: embedded) : nil
+        let mode = MobileUpdateMode.resolve(configuration, development: NativeDevelopmentGuests.url != nil)
+        let session = mode == .quiet ? MobileQuietUpdates.shared(configuration: configuration, embedded: embedded) : nil
         self.quiet = session
+        let updates: (any RolloutUpdates)? = mode == .blocked ? UnavailableRollout() : session
+        rollout = updates
         self.register = { bridge, dispatcher, context in
             try register(bridge, dispatcher, context)
-            try dispatcher.register(MobileRolloutPlugin(updates: session), on: bridge)
+            try dispatcher.register(MobileRolloutPlugin(updates: updates), on: bridge)
         }
-        releases = enabled && !quiet ? NativeReleases(configuration: configuration, embedded: embedded) : nil
+        releases = mode == .legacy ? NativeReleases(configuration: configuration, embedded: embedded) : nil
         super.init(nibName: nil, bundle: nil)
-        chrome.plainErrors = quiet
+        chrome.plainErrors = updates != nil
     }
 
     required init?(coder: NSCoder) { nil }
@@ -386,6 +384,7 @@ extension LeptosKitApplicationController {
             active = controller
         } catch { chrome.showError(error, hasActive: active != nil) }
 
+        guard rollout == nil else { return }
         if let url = NativeDevelopmentGuests.url { development = followDevelopment(url, running: running) }
         DevelopmentSession.follow = { [weak self] url in
             self?.openDevelopmentGuest(url) ?? false

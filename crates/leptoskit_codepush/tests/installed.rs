@@ -3291,6 +3291,203 @@ fn strict_cohort_and_signed_native_deadline_persist_without_a_download() {
 	);
 }
 
+// Model a previously valid, now expired control without sleeping. Update the
+// selector too so the installer checks the record itself, beyond its digest.
+fn edit_rollout(directory: &std::path::Path, edit: impl FnOnce(&mut serde_json::Value)) {
+	let path = directory.join("rollout.json");
+	let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+	edit(&mut record);
+	let bytes = serde_json::to_vec(&record).unwrap();
+	fs::write(path, &bytes).unwrap();
+	edit_state(directory, |s| {
+		s["rollout_hash"] = serde_json::json!(leptoskit_codepush::hash_bytes(&bytes));
+	});
+}
+
+fn expire_rollout(directory: &std::path::Path, registry: &mut Registry, policy: Rollout) {
+	registry.control(Rollout {
+		expires_unix: 2,
+		..policy
+	});
+	edit_rollout(directory, |record| {
+		record["state"]["accepted"] = serde_json::to_value(&registry.rollout).unwrap();
+	});
+}
+
+#[test]
+fn strict_expired_work_survives_restart_until_settled_and_renewed() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let open = || InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	let mut registry = Registry::governed(strict_guest(&host.channel, "1.1.0", 1), 2);
+	open().sync_with(&mut registry).unwrap();
+	expire_rollout(directory.path(), &mut registry, running(2));
+
+	let recovery = Some(Decision {
+		action: Action::Recovery,
+		urgency: Urgency::Optional,
+		prompt: false,
+	});
+	for work in [Work::Unsaved, Work::InFlight, Work::SafePoint] {
+		assert_eq!(
+			open().observe_rollout(work, Connectivity::Offline).unwrap(),
+			recovery
+		);
+	}
+
+	let mut app = open();
+	assert!(app.eligible_staged_release().is_err());
+	assert_eq!(app.launch().unwrap().wasm, BASELINE);
+	for revision in [1, 2] {
+		registry.control(running(revision));
+		assert!(app.sync_with(&mut registry).is_err());
+	}
+	registry.control(running(3));
+	app.sync_with(&mut registry).unwrap();
+	let save = app
+		.observe_rollout(Work::SafePoint, Connectivity::Offline)
+		.unwrap()
+		.unwrap();
+	assert_eq!(save.action, Action::SaveOrRecover);
+	assert!(save.prompt);
+	drop(app);
+
+	expire_rollout(directory.path(), &mut registry, running(3));
+	assert_eq!(
+		open()
+			.observe_rollout(Work::SavedOrRecovered, Connectivity::Offline)
+			.unwrap(),
+		recovery
+	);
+	assert_eq!(open().launch().unwrap().wasm, BASELINE);
+	registry.control(running(4));
+	open().sync_with(&mut registry).unwrap();
+	assert!(open().launch().unwrap().metadata.candidate);
+}
+
+#[test]
+fn strict_expiry_preserves_only_applicable_security_restrictions() {
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let minimum = |build| ReleaseVersion {
+		version: Version::new(1, 0, 0),
+		build,
+	};
+	let restricted = Urgency::RestrictNewSensitiveOperations;
+	let optional = Urgency::Optional;
+	for (status, coverage, native, bundle, expected) in [
+		(Status::Running, 10_000, 43, 0, restricted),
+		(Status::Running, 10_000, 42, 1, restricted),
+		(Status::Running, 10_000, 42, 0, optional),
+		(Status::Running, 0, 43, 1, optional),
+		(Status::Paused, 10_000, 43, 1, optional),
+		(Status::Withdrawn, 10_000, 43, 1, optional),
+	] {
+		let directory = tempfile::tempdir().unwrap();
+		let open = || InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+		let mut registry = Registry::new(strict_guest(&host.channel, "1.1.0", 1));
+		let policy = Rollout {
+			status,
+			basis_points: coverage,
+			requirement: Requirement::Security {
+				minimum_native: Some(minimum(native)),
+				minimum_bundle: Some(minimum(bundle)),
+				deadline_unix: 1,
+			},
+			..running(1)
+		};
+		registry.control(policy.clone());
+		open().sync_with(&mut registry).unwrap();
+		expire_rollout(directory.path(), &mut registry, policy);
+
+		let mut app = open();
+		for (work, connection) in [
+			(Work::InFlight, Connectivity::Offline),
+			(Work::SavedOrRecovered, Connectivity::StoreAvailable),
+		] {
+			assert_eq!(
+				app.observe_rollout(work, connection).unwrap(),
+				Some(Decision {
+					action: Action::Recovery,
+					urgency: expected,
+					prompt: false,
+				})
+			);
+		}
+	}
+}
+
+#[test]
+fn strict_expired_offer_cannot_be_accepted_or_staged() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let mut app = InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	let mut registry = Registry::new(strict_guest(&host.channel, "1.1.0", 1));
+	registry.control(Rollout {
+		expires_unix: 2,
+		..running(5)
+	});
+	assert!(app.sync_with(&mut registry).is_err());
+	assert_eq!(registry.fetched.len(), 1);
+	assert_eq!(release_entries(directory.path()), 0);
+	assert_eq!(
+		app.observe_rollout(Work::SafePoint, Connectivity::Offline)
+			.unwrap(),
+		None
+	);
+}
+
+#[test]
+fn strict_expired_observations_require_authentic_bound_offers_on_this_track() {
+	let directory = tempfile::tempdir().unwrap();
+	let host = strict_host(1);
+	let baseline = strict_guest(&host.channel, "1.0.0", 0);
+	let open = || InstalledBundles::open(directory.path(), &baseline, host.clone()).unwrap();
+	let mut registry = Registry::governed(strict_guest(&host.channel, "1.1.0", 1), 1);
+	open().sync_with(&mut registry).unwrap();
+	expire_rollout(directory.path(), &mut registry, running(1));
+	let path = directory.path().join("rollout.json");
+	let original: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+	let reject = |record: serde_json::Value| {
+		edit_rollout(directory.path(), |cached| *cached = record);
+		assert!(
+			open()
+				.observe_rollout(Work::SavedOrRecovered, Connectivity::Offline)
+				.is_err()
+		);
+	};
+
+	let mut bad_control = original.clone();
+	bad_control["state"]["accepted"]["signature"] = "00".repeat(64).into();
+	reject(bad_control);
+	let mut bad_release = original.clone();
+	bad_release["offer"]["signature"]["signature"] = "00".repeat(64).into();
+	reject(bad_release);
+
+	// A valid signature on another release cannot substitute for the binding.
+	let mut mismatch = original.clone();
+	let other = Registry::new(strict_guest(&host.channel, "1.2.0", 1));
+	mismatch["offer"]["manifest"] = serde_json::to_value(other.index.manifest).unwrap();
+	mismatch["offer"]["signature"] = serde_json::to_value(other.index.signature).unwrap();
+	reject(mismatch);
+
+	for channel in [&strict_host(2).channel, &host.channel] {
+		// Even a correctly bound, signed pair must satisfy the pinned target and major.
+		let mut other = Registry::new(strict_guest(channel, "2.0.0", 1));
+		other.control(Rollout {
+			expires_unix: 2,
+			..running(1)
+		});
+		let mut wrong = original.clone();
+		wrong["offer"]["manifest"] = serde_json::to_value(other.index.manifest).unwrap();
+		wrong["offer"]["signature"] = serde_json::to_value(other.index.signature).unwrap();
+		wrong["state"]["accepted"] = serde_json::to_value(other.rollout).unwrap();
+		reject(wrong);
+	}
+}
+
 #[test]
 fn strict_expired_offline_trial_and_tampered_cache_keep_the_confirmed_guest() {
 	let directory = tempfile::tempdir().unwrap();
@@ -3305,19 +3502,9 @@ fn strict_expired_offline_trial_and_tampered_cache_keep_the_confirmed_guest() {
 	let mut candidate = Registry::governed(strict_guest(&host.channel, "1.1.0", 1), 2);
 	app.sync_with(&mut candidate).unwrap();
 	drop(app);
-	// Model a previously valid, now expired signed control without sleeping.
+	expire_rollout(directory.path(), &mut candidate, running(2));
 	let path = directory.path().join("rollout.json");
-	let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-	candidate.control(Rollout {
-		expires_unix: 2,
-		..running(2)
-	});
-	record["state"]["accepted"] = serde_json::to_value(&candidate.rollout).unwrap();
-	let bytes = serde_json::to_vec(&record).unwrap();
-	fs::write(&path, &bytes).unwrap();
-	edit_state(directory.path(), |s| {
-		s["rollout_hash"] = serde_json::json!(leptoskit_codepush::hash_bytes(&bytes));
-	});
+	let bytes = fs::read(&path).unwrap();
 	let mut app = open();
 	let fallback = app.launch().unwrap();
 	assert!(!fallback.metadata.candidate);
@@ -3331,6 +3518,10 @@ fn strict_expired_offline_trial_and_tampered_cache_keep_the_confirmed_guest() {
 	// Replacing just the policy file with an older valid snapshot fails closed.
 	fs::write(&path, bytes).unwrap();
 	let mut app = open();
+	assert!(
+		app.observe_rollout(Work::InFlight, Connectivity::Offline)
+			.is_err()
+	);
 	assert!(app.sync_with(&mut candidate).is_err());
 	assert_eq!(
 		app.launch().unwrap().metadata.version,

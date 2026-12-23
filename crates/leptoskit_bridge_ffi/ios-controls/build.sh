@@ -15,6 +15,21 @@ sdk=$(/usr/bin/xcrun --sdk iphonesimulator --show-sdk-path)
 
 "$compiler" --version
 
+# Exercise the Foundation-only identity gate without launching a simulator.
+host="$output/host"
+mkdir -p "$host"
+/usr/bin/xcrun clang -I "$source_root/include" -c "$controls/NativeFixture.c" -o "$host/fixture.o"
+/usr/bin/xcrun clang -I "$source_root/include" -c "$controls/UnusedBoundary.c" -o "$host/unused.o"
+/usr/bin/xcrun --sdk macosx swiftc -swift-version "$swift_language_version" \
+	-emit-library -static -emit-module -module-name LeptosKitBridge \
+	-I "$source_root/include" "$source_root"/apple/*.swift -o "$host/libLeptosKitBridge.a" \
+	-emit-module-path "$host/LeptosKitBridge.swiftmodule"
+/usr/bin/xcrun --sdk macosx swiftc -swift-version "$swift_language_version" -warnings-as-errors \
+	-I "$source_root/include" -I "$host" -L "$host" -lLeptosKitBridge \
+	"$source_root/mobile/NativeReleases.swift" "$controls/IdentityControls.swift" \
+	"$host/fixture.o" "$host/unused.o" -o "$host/identity"
+"$host/identity"
+
 /usr/bin/xcrun clang -target arm64-apple-ios17.0-simulator \
 	-isysroot "$sdk" -I "$source_root/include" \
 	-c "$controls/NativeFixture.c" -o "$output/fixture.o"
@@ -41,6 +56,7 @@ cat >"$output/Controls.app/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>dev.leptoskit.join-controls</string>
 <key>CFBundleExecutable</key><string>Controls</string>
 <key>CFBundleName</key><string>Controls</string>
+<key>CFBundleShortVersionString</key><string>1.0.0</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSRequiresIPhoneOS</key><true/>
