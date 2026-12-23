@@ -49,6 +49,11 @@ mod application {
 		super::generated::configure(&mut host);
 		let mut plugins = PluginHost::new(wake_from_plugin);
 		super::generated::plugins(&mut plugins, &mut host)?;
+
+		if let Some(settings) = gtk::Settings::default() {
+			host.set_text_scale(leptoskit::gtk::text_scale(&settings));
+		}
+
 		host.start(INITIAL_WIDTH as f32, INITIAL_HEIGHT as f32)?;
 
 		let host = Rc::new(RefCell::new(host));

@@ -34,6 +34,7 @@ use leptoskit_native::PointerRoute;
 use leptoskit_native::PointerSample;
 use leptoskit_native::SharedTextMeasurer;
 use leptoskit_native::TextMeasurer;
+use leptoskit_native::TextScale;
 use leptoskit_native::TextStyle;
 use leptoskit_yoga::AvailableSpace;
 use leptoskit_yoga::Direction;
@@ -124,6 +125,24 @@ impl AndroidBackend {
 			measurer,
 			_ui_thread: PhantomData,
 		})
+	}
+
+	/// The font size the user chose in Android's settings.
+	///
+	/// Give it to `NativeSurface::set_text_scale` before the first render, and
+	/// again from the activity's `onConfigurationChanged` when the manifest
+	/// lists `fontScale` under `configChanges`. Without that, Android restarts
+	/// the activity.
+	///
+	/// # Errors
+	/// Returns a JNI error if the host is an older `WidgetHost`.
+	pub fn text_scale(&self) -> Result<TextScale, AndroidError> {
+		let mut env = self.vm.attach_current_thread()?;
+		let factor = env
+			.call_method(self.host.as_obj(), "getTextScale", "()F", &[])?
+			.f()?;
+
+		Ok(TextScale::new(factor))
 	}
 
 	/// Replaces the UI-thread listener receiving typed native proposals.

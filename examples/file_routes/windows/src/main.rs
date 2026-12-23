@@ -45,6 +45,7 @@ mod application {
 		let wasm = runtime::guest("windows")?;
 		let mut app = WasmHost::new(backend, &wasm)?;
 		super::generated::configure(&mut app);
+		app.set_text_scale(WindowsWindow::text_scale());
 		let (width, height) = window.client_size()?;
 		app.start(width, height)?;
 
@@ -82,6 +83,11 @@ mod application {
 
 			if !window.is_open() {
 				break;
+			}
+
+			if window.take_settings_change() {
+				host.borrow_mut()
+					.set_text_scale(WindowsWindow::text_scale());
 			}
 
 			let now = Instant::now();

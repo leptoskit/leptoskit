@@ -204,6 +204,31 @@ The web emits the attributes and the browser announces changes. Android uses its
 
 `Image` is decorative until named: the web renders `alt=""` and native backends leave it out of the accessibility tree. Name informative images with `aria_label`, and hide purely decorative subtrees with `aria_hidden(true)`.
 
+## Larger text
+
+People choose a larger text size for their whole device, and native apps follow it. Every font size and fixed line height grows, and the screen is laid out again. You write the sizes you would have written anyway.
+
+| Platform  | The setting                                                                                 |
+| --------- | ------------------------------------------------------------------------------------------- |
+| iOS       | Text Size, and Larger Text under Accessibility. A change shows at once.                     |
+| Android   | Font size. Android starts the screen again when it changes.                                 |
+| Windows   | Text size under Accessibility. A change shows at once.                                      |
+| Linux     | Large Text and the text scaling factor in GNOME, and the font DPI elsewhere, shown at once. |
+| macOS     | It has no such setting for apps.                                                            |
+| Web       | The browser's zoom.                                                                         |
+| Terminal  | The terminal's own font size.                                                               |
+| HarmonyOS | Not followed yet.                                                                           |
+
+Body text, up to 17 units, grows by the whole factor. A larger title grows by as many units as body text does, so it doesn't fill the screen. A generated Android app uses Android's own curve, which does much the same.
+
+Leave room for it. At the largest sizes text is two or three times as tall:
+
+- Give a box that holds text a smallest height, not a fixed one: `min-h-10` rather than `h-10`.
+- Let a row of labels wrap with `flex-wrap`, and let long text use several lines.
+- Put a screen that fills the window in a `ScrollView`.
+
+`WidgetTester::set_text_scale(2.0)` lays a screen out as someone with twice the usual size sees it. If you wrote the native program around a `NativeSurface` or a `WasmHost` yourself, pass the setting on with `set_text_scale`: `leptoskit_gtk::text_scale`, `WindowsWindow::text_scale` and `AndroidBackend::text_scale` read it. `UIKitHost` does this by itself.
+
 ## Testing
 
 - `Finder::aria_role(Role::Button, "Continue")` finds elements by effective role and accessible name, like Testing Library's `getByRole` — the role a widget kind implies counts.
@@ -212,4 +237,4 @@ The web emits the attributes and the browser announces changes. Android uses its
 
 ## Limits and what comes next
 
-Widget behaviors — disclosure, toggle buttons, tabs, field wiring, dialogs — now ship as headless components in `leptoskit_aria`; see the [accessible components guide](16-accessible-components.md). Focus scopes, traps, and restoration — the prerequisite for containing dialog focus — are still pending, as are custom accessibility actions (React Native's `accessibilityActions`, Flutter's `customSemanticsActions`). Runtime services such as announcements outside a live region, screen-reader detection, reduce-motion, and font-scale preferences belong in a follow-up `leptoskit_plugin_accessibility` runtime plugin, modelled on the speech plugin; the declarative model needs no extra library.
+Widget behaviors — disclosure, toggle buttons, tabs, field wiring, dialogs — now ship as headless components in `leptoskit_aria`; see the [accessible components guide](16-accessible-components.md). Focus scopes, traps, and restoration — the prerequisite for containing dialog focus — are still pending, as are custom accessibility actions (React Native's `accessibilityActions`, Flutter's `customSemanticsActions`). Runtime services such as announcements outside a live region, screen-reader detection, and reduce-motion preferences belong in a follow-up `leptoskit_plugin_accessibility` runtime plugin, modelled on the speech plugin; the declarative model needs no extra library.

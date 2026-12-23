@@ -1232,6 +1232,21 @@ impl<B: NativeBackend> WasmHost<B> {
 		self.resync_map();
 	}
 
+	/// Shows text at the size the person chose for their device; see
+	/// [`NativeSurface::set_text_scale`](leptoskit_native::NativeSurface::set_text_scale).
+	/// Call it with the platform's setting before [`Self::start`], and again
+	/// when the setting changes.
+	pub fn set_text_scale(&mut self, scale: leptoskit_native::TextScale) {
+		if self.surface.text_scale() == scale || !self.allow_render(self.committed_nodes()) {
+			return;
+		}
+
+		self.record_input(leptoskit_trace::Input::TextScale {
+			factor: scale.factor(),
+		});
+		self.surface.set_text_scale(scale);
+	}
+
 	/// Refreshes native font metrics after the host's font or DPI changes.
 	/// Any replacement widgets retain their original guest event targets.
 	pub fn refresh_text_measurer(&mut self) {

@@ -42,7 +42,7 @@ Actions re-query the current tree, reject ambiguous and disabled controls, dispa
 
 Errors carry the tree, labels, values, frames, and visibility/enabled states. `resize` re-lays out for orientation and viewport tests. Dropping the tester drops the component closure, surface, and handlers.
 
-`WidgetTester::with_backend` accepts a real backend. An AppKit backend must be created and driven on the main thread. Headless metrics approximate fonts; use a platform backend for native text sizing and screenshots.
+`WidgetTester::with_backend` accepts a real backend. An AppKit backend must be created and driven on the main thread. Headless metrics approximate fonts; use a platform backend for native text sizing and screenshots. `set_text_scale(2.0)` lays the screen out for someone who [doubled the text size](15-accessibility.md#larger-text) on their device.
 
 ### Testing Library queries
 

@@ -254,6 +254,48 @@ fn the_guest_thread_runs_the_guest_and_posts_for_the_ui_thread() {
 	}
 }
 
+#[test]
+fn the_guest_draws_at_the_text_size_the_person_chose() {
+	let app = app();
+	let (guest, _) = spawn(app);
+
+	// SAFETY: The guest is live until stopped, and the app is the caller's
+	// again after that.
+	unsafe {
+		assert_eq!(lk_guest_set_text_scale(guest, 1.5), 0);
+		assert_eq!(lk_guest_start(guest, 390.0, 844.0), 0);
+		wait("the first transaction", || transaction(guest));
+		assert_eq!(lk_guest_set_text_scale(guest, 2.0), 0);
+		// Steps run in order, so the frame's view comes after the new size.
+		assert_eq!(lk_guest_frame(guest, 1_000_000, 16_666_667), 0);
+		wait("the frame's view", || transaction(guest));
+		assert_eq!(lk_guest_failed(guest), 0);
+		assert_eq!(lk_guest_stop(guest), 0);
+		let factor = (*app).with_host(|host| host.surface().text_scale().factor());
+		assert!((factor - 2.0).abs() < f32::EPSILON, "{factor}");
+		lk_app_destroy(app);
+	}
+}
+
+#[test]
+fn a_text_size_that_is_no_size_fails_the_guest() {
+	let app = app();
+	let (guest, _) = spawn(app);
+
+	// SAFETY: As above.
+	unsafe {
+		assert_eq!(lk_guest_start(guest, 390.0, 844.0), 0);
+		assert_eq!(lk_guest_set_text_scale(guest, f32::NAN), 0);
+		wait("the failure", || {
+			(lk_guest_failed(guest) == 1).then_some(())
+		});
+		let reason = String::from_utf8(take(lk_guest_error(guest))).unwrap();
+		assert!(reason.contains("text scale"), "{reason}");
+		assert_eq!(lk_guest_stop(guest), 0);
+		lk_app_destroy(app);
+	}
+}
+
 /// Sends a text edit, as typing `text` into the view does.
 unsafe fn edit(guest: *const Guest, text: &str) {
 	// SAFETY: The test lends its live guest, and the text outlives the call.
