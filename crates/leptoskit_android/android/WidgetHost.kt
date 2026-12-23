@@ -422,7 +422,10 @@ class WidgetHost(
                     "UpdateProps" -> {
                         val node = checkNotNull(nodes[id])
                         val scrolled = node.props.optJSONObject("scroll_offset")?.toString()
+                        val hadText = fieldText(node.props) != null
                         node.props = fields.getJSONObject("props")
+                        // The app took its text away, so the field starts empty.
+                        if (hadText && fieldText(node.props) == null) (node.control as? EditText)?.setText("")
                         update(node)
                         if (node.props.optJSONObject("scroll_offset")?.toString() != scrolled) scrollToOffset(node)
                         relabel = relabel || labelledBy(node.props) != null
@@ -1344,8 +1347,9 @@ class WidgetHost(
                 }
 
             if (control is EditText) {
-                val value = props.string("value") ?: props.string("text") ?: ""
-                if (control.text.toString() != value) {
+                // A field without a text belongs to the person typing in it.
+                val value = fieldText(props)
+                if (value != null && control.text.toString() != value) {
                     val start = control.selectionStart.coerceAtLeast(0).coerceAtMost(value.length)
                     val end = control.selectionEnd.coerceAtLeast(0).coerceAtMost(value.length)
                     control.setText(value)
@@ -1628,6 +1632,9 @@ class WidgetHost(
             )
         scroll.horizontal.requestLayout()
     }
+
+    /** The text the app gives a field. */
+    private fun fieldText(props: JSONObject): String? = props.string("value") ?: props.string("text")
 
     private fun emit(
         id: Long,
