@@ -8,6 +8,9 @@ import LeptosKitBridge
 final class FlippedView: NSView {
     /// Whether assistive technology finds nothing inside, because the view's name says it all.
     var readsAsOne = false
+    /// Whether this holds a list that opens under a field, which keeps the keyboard. AppKit would give it
+    /// to the first item that takes it.
+    var leavesKeyboard = false
     override var isFlipped: Bool { true }
 
     override func accessibilityChildren() -> [Any]? { readsAsOne ? [] : super.accessibilityChildren() }
@@ -132,6 +135,11 @@ final class PressView: NSView {
     override var acceptsFirstResponder: Bool {
         isEnabled && (isMenuItem || Self.keyboardNavigation())
             && NSApplication.shared.currentEvent?.type != .leftMouseDown
+            && !isInList
+    }
+
+    private var isInList: Bool {
+        sequence(first: self as NSView, next: \.superview).contains { ($0 as? FlippedView)?.leavesKeyboard == true }
     }
 
     override var canBecomeKeyView: Bool { acceptsFirstResponder && super.canBecomeKeyView }
@@ -327,9 +335,18 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         for id in overlayIds.sorted() {
             guard let overlay = widgets[id] as? MacOverlayView, let state = properties[id]?.overlay else { continue }
             let anchor = state.open ? state.anchor.flatMap(named) : nil
+            let target = state.open ? state.initialFocus.flatMap(named) : nil
+            // The field above a list of suggestions, which is typed in while the list is open.
+            let field = target.flatMap { $0.isDescendant(of: overlay.content) ? nil : $0 }
+            overlay.content.leavesKeyboard = field != nil
+            let selection = (field as? NSTextField)?.currentEditor()?.selectedRange
 
-            if overlay.present(open: state.open, anchor: anchor, placement: state.placement) {
-                focusInside(overlay, state.initialFocus)
+            guard overlay.present(open: state.open, anchor: anchor, placement: state.placement) else { continue }
+
+            if let field {
+                focusOutside(overlay, field, selection)
+            } else if let target {
+                focusInside(overlay, target)
             }
         }
     }
@@ -339,17 +356,23 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         properties.first { $0.value.id == name }.flatMap { widgets[$0.key] }
     }
 
+    /// Keeps the keyboard with a widget outside an overlay that has just been shown, or gives it to that
+    /// widget, with the text in it selected as it was.
+    private func focusOutside(_ overlay: MacOverlayView, _ widget: NSView, _ selection: NSRange?) {
+        guard let window = widget.window else { return }
+        overlay.leaveKeyboard(to: window)
+        let field = widget as? NSTextField
+        let target: NSView = (widget as? MacTextArea)?.text ?? widget
+
+        guard field?.currentEditor() == nil, window.firstResponder !== target,
+              window.makeFirstResponder(target) else { return }
+
+        if let selection { field?.currentEditor()?.selectedRange = selection }
+    }
+
     /// Moves keyboard focus to the widget named by `initial_focus` inside an overlay that has just been
-    /// shown. Without a name, AppKit picks what its window focuses first. The name of a widget outside a
-    /// popover, such as the field above a list of suggestions, leaves the keyboard with that widget.
-    private func focusInside(_ overlay: MacOverlayView, _ name: String?) {
-        guard let widget = name.flatMap(named) else { return }
-
-        guard widget.isDescendant(of: overlay.content) else {
-            overlay.leaveKeyboard(to: widget)
-
-            return
-        }
+    /// shown. Without a name, AppKit picks what its window focuses first.
+    private func focusInside(_ overlay: MacOverlayView, _ widget: NSView) {
         let target: NSView = (widget as? MacTextArea)?.text ?? widget
 
         guard target.acceptsFirstResponder, let window = overlay.presentedWindow else { return }

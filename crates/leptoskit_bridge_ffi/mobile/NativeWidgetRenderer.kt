@@ -263,10 +263,11 @@ internal class NativeWidgetRenderer(
      * app's window, where Back goes. Returns whether there was one.
      */
     fun dismissPopover(): Boolean {
-        val overlay = overlayIds.sortedDescending().firstNotNullOfOrNull { id -> (widgets[id] as? NativeOverlayView)?.takeIf { it.leavesFocus } }
-        overlay?.dismiss()
+        val overlays = overlayIds.sorted().map { widgets[it] as? NativeOverlayView }
+        val open = overlays.lastOrNull { it?.leavesFocus == true }
+        open?.dismiss()
 
-        return overlay != null
+        return open != null
     }
 
     /** A place holder in the tree whose content Android shows in a dialog or a popup window. */

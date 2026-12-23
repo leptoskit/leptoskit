@@ -274,11 +274,9 @@ The field has the `combobox` role and says whether the list is open (`aria-expan
 - **Terminal:** the keys work as described.
 - **macOS:** the list opens in an `NSPopover` at the field, and focus stays in the field, so the keys work as described. VoiceOver is not told which option is active.
 - **iOS:** the list opens in a popover at the field, and a press on an option picks it. The keys of a connected keyboard work as described. VoiceOver is not told which option is active. Typing with the list open has not been tried.
-- **Android:** the list opens in a popup window that takes focus from the field, so neither typing nor the keys reach the field while the list shows. A press on an option picks it. TalkBack is not told which option is active.
+- **Android:** the list opens in a popup window at the field, and focus stays in the field, so typing goes on. A press on an option picks it. A touch outside or the Back gesture closes the list. The keys of a connected keyboard work as described. TalkBack is not told which option is active.
 - **Linux (GTK):** the list opens in a popover at the field, and focus stays in the field. Typing, the keys and a press on an option all work as described. Screen readers are not told which option is active.
-- **Windows:** the list opens in a popup window that takes activation from the app's window. Giving focus back to the field takes it away again, and a popover that loses activation asks to close, so expect the list to close as soon as it opens.
-
-Only Linux has been run with a combobox: the notes for the other native platforms follow from how each one presents a `Popover` and delivers keys.
+- **Windows:** the list opens in a popup window at the field, and focus stays in the field. Typing, the keys and a press on an option work as described. A press elsewhere or going to another app closes the list. Screen readers are not told which option is active.
 
 ## Testing
 

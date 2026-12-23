@@ -24,7 +24,7 @@ extension UIKitControls {
         defer { keys.renderer.close(); host.removeFromSuperview() }
         try keys.render("""
         {"Create":{"id":1,"kind":"view","props":{}}},
-        {"Create":{"id":2,"kind":"text_input","props":{}}},
+        {"Create":{"id":2,"kind":"text_input","props":{"id":"field"}}},
         {"Create":{"id":3,"kind":"pressable","props":{"id":"menu"}}},
         {"Create":{"id":4,"kind":"popover","props":{"overlay":{"open":false,"anchor":"menu"}}}},
         {"Create":{"id":5,"kind":"pressable","props":{"id":"first","aria":{"role":"menuitem"}}}},
@@ -47,7 +47,8 @@ extension UIKitControls {
             return
         }
         try await focusKeys(keys, field, press)
-        try overlayKeys(keys, popover)
+        try await overlayKeys(keys, popover)
+        try await listKeys(keys, field, popover)
     }
 
     private func focusKeys(_ keys: KeyScene, _ field: UITextField, _ press: PressView) async throws {
@@ -79,21 +80,45 @@ extension UIKitControls {
         PressView.hasKeyboard = { true }
     }
 
-    private func overlayKeys(_ keys: KeyScene, _ popover: MobileOverlayView) throws {
+    private func overlayKeys(_ keys: KeyScene, _ popover: MobileOverlayView) async throws {
         try keys.render("""
         {"UpdateProps":{"id":4,"props":{"overlay":{"open":true,"anchor":"menu","initial_focus":"first"}}}}
         """)
-        record(popover.content.subviews.first?.isFirstResponder == true, "a menu's first item has the keyboard")
+        let item = popover.content.subviews.first
+        // UIKit gives it the keyboard once the popover is in a window, on a later turn of the run loop.
+        record(await until { item?.isFirstResponder == true }, "a menu's first item has the keyboard")
         keys.presses = []
         record(keys.renderer.handleKey("ArrowDown", in: popover), "the menu hears the arrow keys")
         record(keys.presses == ["5 ArrowDown false"], "at the item with focus")
         keys.events = []
         keys.takes = "Escape"
-        popover.controller.perform(NSSelectorFromString("dismissRequested"))
-        record(keys.events.isEmpty, "Escape the app takes does not also ask to close")
+        record(keys.renderer.handleKey("Escape", in: popover), "Escape the app takes ends there")
         keys.takes = nil
+        record(!keys.renderer.handleKey("Escape", in: popover), "Escape it leaves goes on to the overlay")
         popover.controller.perform(NSSelectorFromString("dismissRequested"))
-        record(keys.events.map(\.kind) == [MobileWidgetRenderer.dismiss], "Escape it leaves does")
+        record(keys.events.map(\.kind) == [MobileWidgetRenderer.dismiss], "which asks to close")
+        try keys.render(#"{"UpdateProps":{"id":4,"props":{"overlay":{"open":false}}}}"#)
+    }
+
+    /// A list of suggestions opens under a field that goes on being typed in.
+    private func listKeys(_ keys: KeyScene, _ field: UITextField, _ popover: MobileOverlayView) async throws {
+        _ = await until { popover.controller.presentingViewController == nil }
+        _ = field.becomeFirstResponder()
+        field.text = "Ber"
+        keys.events = []
+        try keys.render("""
+        {"UpdateProps":{"id":4,"props":{"overlay":{"open":true,"anchor":"field","initial_focus":"field"}}}}
+        """)
+        record(await until { popover.content.window != nil }, "the list opens")
+        // UIKit moves focus on a later turn of the run loop, if it does.
+        try await Task.sleep(for: .milliseconds(300))
+        record(field.isFirstResponder, "the field keeps the keyboard while its list is open")
+        record(keys.events.isEmpty, "and hears of no change of focus")
+        field.insertText("l")
+        record(field.text == "Berl", "and is typed in")
+        keys.presses = []
+        _ = keys.renderer.handleKey("ArrowDown")
+        record(keys.presses == ["2 ArrowDown false"], "the arrow keys reach the field")
         try keys.render(#"{"UpdateProps":{"id":4,"props":{"overlay":{"open":false}}}}"#)
     }
 }

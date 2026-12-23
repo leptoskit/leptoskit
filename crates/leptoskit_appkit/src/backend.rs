@@ -45,6 +45,7 @@ use objc2_app_kit::NSScrollView;
 use objc2_app_kit::NSSecureTextField;
 use objc2_app_kit::NSSlider;
 use objc2_app_kit::NSSwitch;
+use objc2_app_kit::NSText;
 use objc2_app_kit::NSTextContent;
 use objc2_app_kit::NSTextContentType;
 use objc2_app_kit::NSTextContentTypeEmailAddress;
@@ -59,6 +60,7 @@ use objc2_app_kit::NSViewBoundsDidChangeNotification;
 use objc2_app_kit::NSWindowOrderingMode;
 use objc2_foundation::NSNotificationCenter;
 use objc2_foundation::NSPoint;
+use objc2_foundation::NSRange;
 use objc2_foundation::NSRect;
 use objc2_foundation::NSSize;
 use objc2_foundation::NSString;
@@ -255,6 +257,14 @@ impl Widget {
 			| Control::Sheet(_)
 			| Control::Popover(_) => return None,
 		})
+	}
+
+	/// The editor of a text field that is being typed in.
+	fn editor(&self) -> Option<Retained<NSText>> {
+		match &self.control {
+			Control::Input { field, .. } => field.currentEditor(),
+			_ => None,
+		}
 	}
 }
 
@@ -568,6 +578,14 @@ impl AppKitBackend {
 				continue;
 			};
 
+			let field = overlay
+				.initial_focus
+				.as_deref()
+				.filter(|_| overlay.open)
+				.and_then(|name| self.named(name))
+				.and_then(Widget::editor);
+			let selection = field.map(|editor| editor.selectedRange());
+
 			let shown = match self.widget(id).map(|widget| &widget.control) {
 				Some(Control::Sheet(_)) => self.refresh_sheet(id, overlay.open),
 				Some(Control::Popover(_)) => self.refresh_popover(id, &overlay),
@@ -575,7 +593,7 @@ impl AppKitBackend {
 			};
 
 			if shown {
-				self.focus_inside(id, overlay.initial_focus.as_deref());
+				self.focus_overlay(id, overlay.initial_focus.as_deref(), selection);
 			}
 		}
 	}
@@ -630,25 +648,32 @@ impl AppKitBackend {
 		}
 	}
 
-	/// Moves keyboard focus to the widget named `initial` inside an overlay
-	/// that has just been shown. Without a name, AppKit picks what its
-	/// window focuses first.
-	fn focus_inside(&self, id: NodeId, initial: Option<&str>) {
-		let Some(target) = initial
-			.and_then(|name| self.named(name))
-			.and_then(Widget::key_view)
-		else {
+	/// Moves keyboard focus to the widget named `initial`, now that an
+	/// overlay has just been shown. Without a name, AppKit picks what the
+	/// overlay's window focuses first.
+	///
+	/// A popover can name a widget outside it: the field above a list of
+	/// suggestions, which goes on being typed in. AppKit may have moved
+	/// focus into the list, so the field gets it back, with the text in it
+	/// selected as it was in `selection`.
+	fn focus_overlay(&self, id: NodeId, initial: Option<&str>, selection: Option<NSRange>) {
+		let Some(named) = initial.and_then(|name| self.named(name)) else {
 			return;
 		};
-		let widget = self.expect_widget(id);
-
-		let window = match &widget.control {
+		let Some(target) = named.key_view().filter(|_| named.editor().is_none()) else {
+			return;
+		};
+		let window = match &self.expect_widget(id).control {
 			Control::Sheet(sheet) => Some(sheet.window().retain()),
-			_ => widget.view.window(),
+			_ => target.window(),
 		};
 
 		if let Some(window) = window {
 			window.makeFirstResponder(Some(target));
+		}
+
+		if let (Some(selection), Some(editor)) = (selection, named.editor()) {
+			editor.setSelectedRange(selection);
 		}
 	}
 

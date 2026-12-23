@@ -146,7 +146,7 @@ struct MacKeyTests {
         #expect(try scene.type(Self.down, code: Self.downCode, in: popover))
         #expect(scene.presses == [Press(node: 5, key: "ArrowDown")])
 
-        try scene.render(#"{"UpdateProps":{"id":6,"props":{"focus_request":7}}}"#)
+        try scene.render(#"{"UpdateProps":{"id":6,"props":{"aria":{"role":"menuitem"},"focus_request":7}}}"#)
         #expect(try popover.firstResponder === scene.widget(6))
 
         // With nothing focused in the window behind, its keys belong to what is open.
@@ -167,12 +167,15 @@ struct MacKeyTests {
         let editor = try #require(scene.window.firstResponder as? NSTextView)
         editor.insertText("Ber", replacementRange: NSRange(location: 0, length: 0))
         scene.events = []
+        // With Keyboard Navigation on, AppKit would give the keyboard to the first item.
+        PressView.keyboardNavigation = { true }
         try scene.render("""
         {"UpdateProps":{"id":4,"props":{"overlay":{"open":true,"anchor":"field","initial_focus":"field"}}}}
         """)
         let overlay = try #require(scene.widget(4) as? MacOverlayView)
         #expect(overlay.isShown)
         #expect(overlay.presentedWindow?.isKeyWindow != true)
+        #expect(try !scene.widget(5).acceptsFirstResponder)
         #expect(scene.window.firstResponder === editor)
         #expect(editor.selectedRange() == NSRange(location: 3, length: 0))
         #expect(scene.events.isEmpty)
