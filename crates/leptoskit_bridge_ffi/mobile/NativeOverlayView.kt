@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -57,6 +58,9 @@ internal class NativeOverlayContent(
     init {
         clipChildren = false
     }
+
+    /** The overlay has a window of its own, so its keys do not pass through the app's view. */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = owner.onKey?.invoke(this, event) == true || super.dispatchKeyEvent(event)
 }
 
 /**
@@ -79,6 +83,9 @@ internal class NativeOverlayView(
 
     /** The view joined a window, so an open overlay may now have somewhere to show. */
     var onWindowChange: (() -> Unit)? = null
+
+    /** Offers a key pressed in the overlay's window to the app, which says whether it took it. */
+    var onKey: ((ViewGroup, KeyEvent) -> Boolean)? = null
 
     /** A dialog's content view, as large as what the modal holds. A popup window takes [content] itself. */
     private val holder by lazy { FrameLayout(context).apply { addView(content) } }

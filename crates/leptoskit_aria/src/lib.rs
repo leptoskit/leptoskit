@@ -57,9 +57,8 @@
 //! ```
 //!
 //! [`Tabs`] and [`RadioGroup`] are one Tab stop each: the arrow keys, Home and
-//! End move inside them. That needs key presses, which the web, the
-//! terminal, Windows and Linux deliver; on macOS, iOS and Android every item
-//! stays reachable with Tab. [`Menu`] is a button that opens a list of actions in a popover, and
+//! End move inside them. On the native platforms every item is also in the
+//! Tab order. [`Menu`] is a button that opens a list of actions in a popover, and
 //! [`Dialog::modal`] is a dialog above the screen that keeps focus inside.
 //! The web and the terminal present both fully; the accessibility guide
 //! says what the other backends do.
@@ -67,9 +66,8 @@
 //! [`ComboBox`] is a text field with a list of options to pick from,
 //! filtered as the person types, for lists too long to scroll. It is built
 //! for the web, where the whole WAI-ARIA pattern works, and its keys work
-//! in the terminal and on Linux too. The other native backends fall short:
-//! macOS, iOS and Android deliver no key presses, and on Android and Windows
-//! the list's own window takes focus from the field.
+//! in the terminal, on Linux and on macOS too. On Android and Windows the
+//! list's own window takes focus from the field.
 //! `aria-activedescendant` reaches no native screen reader.
 //! Its documentation lists what each one does.
 

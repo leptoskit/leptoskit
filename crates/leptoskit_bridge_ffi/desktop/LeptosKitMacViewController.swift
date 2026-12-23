@@ -63,15 +63,14 @@ public final class LeptosKitMacViewController: NSViewController, NSTextFieldDele
         closeGuest()
     }
 
+    /// Every key press in the app's windows comes here before a control or a menu acts on it, and one the
+    /// app takes goes no further.
     private func installKeyMonitor() {
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] keyEvent in
-            MainActor.assumeIsolated {
-                guard let self, keyEvent.window === self.view.window else { return }
-                self.renderer?.handleKeyDown(keyEvent)
-            }
+            let taken = MainActor.assumeIsolated { self?.renderer?.handleKeyDown(keyEvent) ?? false }
 
-            return keyEvent
+            return taken ? nil : keyEvent
         }
     }
 
@@ -109,6 +108,7 @@ public final class LeptosKitMacViewController: NSViewController, NSTextFieldDele
     private func installRenderer() {
         let renderer = MacWidgetRenderer(view: view)
         renderer.onEvent = { [weak self] node, kind, text in self?.runtime?.event(node, kind, text) }
+        renderer.onKey = { [weak self] node, press in self?.runtime?.key(node, press) ?? false }
         self.renderer = renderer
         let animator = NativeRiveAnimator(view: view)
         animator.sink = renderer

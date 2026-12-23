@@ -149,10 +149,10 @@ The handle is `Copy`, so any number of handlers can capture it. Give one handle 
 - **Linux (GTK):** the widget grabs focus if GTK lets it take focus.
 - **macOS:** text fields and text areas become first responder. Buttons, pressables, switches, checkboxes and sliders take focus only while Keyboard Navigation is turned on in System Settings, which is how macOS treats them everywhere. Text and containers are left alone.
 - **Windows:** buttons, toggles, sliders and text fields take focus. Text and containers are left alone.
-- **iOS:** a text field or text area takes the keyboard. Any other widget takes the VoiceOver cursor instead, because iOS has no keyboard focus for it without a hardware keyboard.
+- **iOS:** a text field or text area takes the keyboard. Any other widget takes the VoiceOver cursor. While a hardware keyboard is connected, a pressable takes its keys as well, and shows a ring.
 - **Android:** a text field takes input focus. Other widgets take focus when the device is driven by a keyboard or remote, and take the TalkBack cursor either way. The on-screen keyboard is not raised for you.
 
-`on_focus` hears of a move your app asked for on the web, in the terminal, on Windows and on Linux. On macOS, iOS and Android it does not, because events are held back while an update is applied.
+`on_focus` hears of a move your app asked for too, once the update that moved it is applied. The exception is a Rust app that hosts `leptoskit_appkit`, `leptoskit_uikit` or `leptoskit_android` itself.
 
 ### Keyboard shortcuts for the whole app
 
@@ -181,8 +181,8 @@ fn Notes() -> Element {
 A shortcut lasts as long as the component that made it, and the latest `run` replaces the last one when the screen builds again. When two shortcuts match the same key, the one made last runs, so a screen's own shortcut wins over the app's. A key an element's `on_key` handles never reaches a shortcut, so a dialog that takes Enter or Escape keeps it. While a `Modal` is open, no shortcut runs. A shortcut that runs takes the key from the browser, so ⌘K does not also open the browser's search.
 
 - **Web:** shortcuts listen on the window.
-- **Windows, Linux and the terminal:** shortcuts listen on the app's windows. A terminal is never told about ⌘, so `Shortcut::primary` means Ctrl there, also on a Mac.
-- **macOS, iOS and Android:** these don't deliver keys to shortcuts yet, so a shortcut does nothing there for now.
+- **macOS, Windows, Linux and the terminal:** shortcuts listen on the app's windows. On macOS a shortcut comes before the same key in the menu bar. A terminal is never told about ⌘, so `Shortcut::primary` means Ctrl there, also on a Mac.
+- **iOS and Android:** shortcuts listen to a connected keyboard. The on-screen keyboard only types.
 
 A plain container with a `role` or an `aria_label` becomes one accessibility element, merging its content the way React Native's `accessible` does — VoiceOver and TalkBack read the card below as a single item:
 
