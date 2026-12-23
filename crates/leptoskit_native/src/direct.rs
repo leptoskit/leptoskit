@@ -286,6 +286,12 @@ impl<B: NativeBackend> DirectHost<B> {
 		self.surface.set_safe_area(insets);
 	}
 
+	/// Shows text at the size the person chose for their device; see
+	/// [`NativeSurface::set_text_scale`].
+	pub fn set_text_scale(&mut self, scale: crate::TextScale) {
+		self.surface.set_text_scale(scale);
+	}
+
 	/// Refreshes the backend text measurer snapshot (e.g. after a DPI change).
 	pub fn refresh_text_measurer(&mut self) {
 		self.surface.refresh_text_measurer();

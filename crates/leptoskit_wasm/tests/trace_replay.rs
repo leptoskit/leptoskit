@@ -565,7 +565,7 @@ fn timers_record_and_replay_without_real_timer_wait() {
 }
 
 #[test]
-fn boundary_exports_dark_mode_system_back_and_replace_guest_are_recorded() {
+fn boundary_exports_appearance_system_back_and_replace_guest_are_recorded() {
 	let wat = r#"
 (module
   (func (export "leptoskit_wire_features") (param i64))
@@ -580,6 +580,7 @@ fn boundary_exports_dark_mode_system_back_and_replace_guest_are_recorded() {
 	host.start_recording(RecordOptions::for_guest(wasm));
 	host.start(400.0, 800.0).expect("start");
 	host.set_dark_mode(true);
+	host.set_text_scale(leptoskit_native::TextScale::new(1.5));
 	host.set_viewport(500.0, 900.0);
 	assert_eq!(host.system_back().expect("back"), EventOutcome::Handled);
 
@@ -594,6 +595,7 @@ fn boundary_exports_dark_mode_system_back_and_replace_guest_are_recorded() {
 		"clock",
 		"start",
 		"dark_mode",
+		"text_scale",
 		"system_back",
 		"replace_guest",
 	] {

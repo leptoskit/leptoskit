@@ -886,6 +886,19 @@ impl App {
 		self.record(Ok(()))
 	}
 
+	/// Shows text at the size the person chose for their device.
+	fn set_text_scale(&mut self, factor: f32) -> i32 {
+		if !(factor.is_finite() && factor > 0.0) {
+			self.fail("the text scale must be a positive number");
+
+			return -1;
+		}
+
+		self.host_mut()
+			.set_text_scale(leptoskit_native::TextScale::new(factor));
+		self.record(Ok(()))
+	}
+
 	/// Sends an event to the rendered node it names, if it still exists.
 	/// While the `DevTools` hub waits to pick a node, the next press picks
 	/// the node instead of reaching the guest.

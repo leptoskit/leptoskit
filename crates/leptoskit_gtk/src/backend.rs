@@ -2938,7 +2938,19 @@ mod gtk_tests {
 		a_widget_hears_the_pointer_while_its_props_ask();
 		a_scrolled_list_draws_the_rows_it_shows();
 		an_animated_scroll_moves_over_several_frames();
+		the_text_size_follows_the_font_resolution();
 		a_field_without_a_text_keeps_what_the_person_typed();
+	}
+
+	/// 96 dots an inch is the standard size, and "Large Text" is 1.25 of it.
+	fn the_text_size_follows_the_font_resolution() {
+		let settings = gtk::Settings::default().unwrap();
+		let shown = [96.0, 120.0, -1.0_f32 / 1024.0].map(|dots| {
+			settings.set_gtk_xft_dpi((dots * 1024.0) as i32);
+			crate::text_scale(&settings).factor()
+		});
+		settings.reset_property("gtk-xft-dpi");
+		assert_eq!(shown, [1.0, 1.25, 1.0]);
 	}
 
 	/// The app hears each letter without giving the field a text, so the
