@@ -115,14 +115,13 @@
 //!   parentless node traps, and committing with no nodes at all leaves the
 //!   previous interface on screen.
 //!
-//! Rendering also limits live nodes to [`MAX_RENDER_NODES`], each property
-//! JSON payload to [`MAX_NODE_PROPERTY_BYTES`], and their retained total to
-//! [`MAX_RENDER_PROPERTY_BYTES`]. Replacing or deleting properties returns
-//! their allowance. These limits survive fuel resets. Host rendering work
-//! has a separate per-entry allowance, [`MAX_RENDER_WORK`], as large as the
-//! instruction budget, so only a guest that never stops asking for work
-//! reaches it. Exceeding a rendering limit traps and disables further guest
-//! entry until the host is reloaded.
+//! What an app shows is limited by the memory it may use and by the
+//! instructions it may run in one entry. The host has limits of its own on
+//! live nodes ([`MAX_RENDER_NODES`]), on the property bytes it keeps for them
+//! ([`MAX_RENDER_PROPERTY_BYTES`]), and on the work it does for one entry
+//! ([`MAX_RENDER_WORK`]), each set where a guest that keeps its own tree runs
+//! out of memory or instructions first. Exceeding one traps and disables
+//! further guest entry until the host is reloaded.
 //!
 //! ## Memory ownership
 //!
@@ -164,9 +163,6 @@ mod shims;
 
 mod trace;
 
-pub use budget::MAX_NODE_PROPERTY_BYTES;
-pub use budget::MAX_RENDER_ALLOCATED_NODES;
-pub use budget::MAX_RENDER_COMMIT_BYTES;
 pub use budget::MAX_RENDER_MUTATION_BYTES;
 pub use budget::MAX_RENDER_NODES;
 pub use budget::MAX_RENDER_PROPERTY_BYTES;
@@ -328,16 +324,17 @@ impl EventKind {
 pub const MAX_TREE_DEPTH: usize = 256;
 
 /// The fuel granted to each wasm entry point unless
-/// [`WasmHost::set_fuel_budget`] overrides it: enough for a rebuild, small
-/// enough that an infinite loop in a bad bundle gives up.
-pub const DEFAULT_FUEL_BUDGET: u64 = 2_000_000_000;
+/// [`WasmHost::set_fuel_budget`] overrides it: several seconds of work, so a
+/// slow turn finishes, yet an infinite loop in a bad bundle gives up.
+pub const DEFAULT_FUEL_BUDGET: u64 = 10_000_000_000;
 
-/// The linear-memory ceiling per host: 64 MiB (1,024 WebAssembly pages).
+/// The linear-memory ceiling per host: 512 MiB (8,192 WebAssembly pages).
 ///
 /// The single-memory limit makes this a total linear-memory budget, including
-/// memories the guest does not export. Interpreter metadata and host-side
-/// allocations are separate from this budget.
-pub const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+/// memories the guest does not export. A guest takes memory as it needs it, so
+/// this is what the largest app may use, not what any app does. Interpreter
+/// metadata and host-side allocations are separate from this budget.
+pub const MAX_MEMORY_BYTES: usize = 512 * 1024 * 1024;
 
 /// The element ceiling for each of a host's two permitted tables.
 ///
@@ -605,10 +602,10 @@ impl HostState {
 	}
 
 	fn check_nodes(&mut self, additional: usize) -> Result<(), HostTrap> {
-		if additional > MAX_RENDER_NODES - self.nodes.len() {
-			return Err(self
-				.budget
-				.reject("render node limit exceeded; reload the guest"));
+		if additional > self.budget.max_nodes - self.nodes.len() {
+			return Err(self.budget.reject(
+				"the app put more than a million elements on the screen; reload the guest",
+			));
 		}
 
 		Ok(())
@@ -626,14 +623,7 @@ impl HostState {
 	fn assemble_checked(&mut self, root: i64) -> Result<Assembled, HostTrap> {
 		self.budget
 			.charge(self.nodes.len() * 256 + self.budget.property_bytes)?;
-		let assembled = self.assemble(root)?;
-		let bytes =
-			budget::commit_bytes(&assembled.tree, self.budget.property_bytes).ok_or_else(|| {
-				self.budget
-					.reject("render commit byte limit exceeded; reload the guest")
-			})?;
-		self.budget.charge(bytes)?;
-		Ok(assembled)
+		self.assemble(root)
 	}
 
 	/// Assembles and validates the whole tree under `root`.
@@ -1286,7 +1276,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// as it was, and the next [`Self::start`] or [`Self::dispatch`] returns
 	/// the error.
 	pub fn set_viewport(&mut self, width: f32, height: f32) {
-		if !self.allow_render(self.committed_nodes()) {
+		if self.render_error().is_some() {
 			return;
 		}
 
@@ -1317,7 +1307,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// Updates the host appearance and re-evaluates retained `dark:` utilities.
 	/// Any replacement widgets keep their original guest event targets.
 	pub fn set_dark_mode(&mut self, dark: bool) {
-		if !self.allow_render(self.committed_nodes()) {
+		if self.render_error().is_some() {
 			return;
 		}
 
@@ -1329,7 +1319,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// Refreshes native font metrics after the host's font or DPI changes.
 	/// Any replacement widgets retain their original guest event targets.
 	pub fn refresh_text_measurer(&mut self) {
-		if !self.allow_render(self.committed_nodes()) {
+		if self.render_error().is_some() {
 			return;
 		}
 
@@ -1340,7 +1330,7 @@ impl<B: NativeBackend> WasmHost<B> {
 	/// Changes native backend settings and refreshes layout and event targets.
 	/// Hosts use this when a window moves to a display with a different DPI.
 	pub fn update_backend(&mut self, update: impl FnOnce(&mut B)) {
-		if !self.allow_render(self.committed_nodes()) {
+		if self.render_error().is_some() {
 			return;
 		}
 
@@ -1679,9 +1669,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			return Ok(EventOutcome::Unhandled);
 		}
 
-		if !self.allow_render(self.committed_nodes()) {
-			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
-		}
+		self.check_render()?;
 
 		let result = (|| {
 			self.refuel()?;
@@ -1786,9 +1774,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			return Err(error);
 		}
 
-		if !self.allow_render(self.committed_nodes()) {
-			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
-		}
+		self.check_render()?;
 
 		if !self.surface.is_alive(target) {
 			return Ok(EventOutcome::Unhandled);
@@ -1857,9 +1843,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			return Err(error);
 		}
 
-		if !self.allow_render(self.committed_nodes()) {
-			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
-		}
+		self.check_render()?;
 
 		let decision = self.surface.pointer(sample);
 		self.drain_gesture_events()?;
@@ -1876,9 +1860,7 @@ impl<B: NativeBackend> WasmHost<B> {
 			return Err(error);
 		}
 
-		if !self.allow_render(self.committed_nodes()) {
-			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
-		}
+		self.check_render()?;
 
 		let decision = self.surface.advance_gestures(now_ms);
 		self.drain_gesture_events()?;
@@ -2146,11 +2128,6 @@ impl<B: NativeBackend> WasmHost<B> {
 		Ok((ptr, len))
 	}
 
-	/// The number of wire nodes in the committed tree.
-	fn committed_nodes(&self) -> usize {
-		self.runtime.state().committed.node_by_wire.len()
-	}
-
 	/// Renders the tree the guest last committed, if it committed since the
 	/// host last rendered, and resyncs the id map.
 	///
@@ -2181,13 +2158,6 @@ impl<B: NativeBackend> WasmHost<B> {
 
 		if let Some(patches) = planned {
 			state.clear_dirty();
-			let nodes = patches.nodes();
-
-			if !self.allow_render(nodes) {
-				return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
-			}
-
-			let state = self.runtime.state_mut();
 
 			match incremental::apply(&mut self.surface, state, patches) {
 				Ok(true) => {
@@ -2209,13 +2179,6 @@ impl<B: NativeBackend> WasmHost<B> {
 			Err(error) => return Err(in_commit(&error).into()),
 		};
 		state.clear_dirty();
-
-		// Replacing a held widget can trigger a second reconciliation to
-		// release its active styles. Reserve both complete trees before the
-		// renderer allocates any widgets.
-		if !self.allow_render(structure.len()) {
-			return Err(host_trap(self.render_error().expect("rendering was rejected")).into());
-		}
 
 		self.surface.set_owned_root(tree);
 		let state = self.runtime.state_mut();
@@ -2263,26 +2226,10 @@ impl<B: NativeBackend> WasmHost<B> {
 		error.into()
 	}
 
-	fn allow_render(&mut self, nodes: usize) -> bool {
-		if self.render_error().is_some() {
-			return false;
-		}
-
-		if self
-			.surface
-			.allocated_nodes()
-			.saturating_add(nodes.saturating_mul(2))
-			> MAX_RENDER_ALLOCATED_NODES
-		{
-			self.runtime
-				.state_mut()
-				.budget
-				.stop("render allocation limit exceeded; reload the guest");
-
-			return false;
-		}
-
-		true
+	/// The error that stopped rendering, if one did.
+	fn check_render(&self) -> Result<(), WasmError> {
+		self.render_error()
+			.map_or(Ok(()), |error| Err(host_trap(error).into()))
 	}
 
 	fn check_backend(&mut self) -> Result<(), WasmError> {

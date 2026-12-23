@@ -9,10 +9,11 @@ use super::Access;
 use super::HostNode;
 use super::HostState;
 use super::HostTrap;
-use super::MAX_NODE_PROPERTY_BYTES;
-use super::MAX_RENDER_PROPERTY_BYTES;
 use super::MAX_TREE_DEPTH;
 use super::host_trap;
+
+const PROPERTY_LIMIT: &str =
+	"the app put more text and data on the screen than a guest's memory holds; reload the guest";
 
 /// `node_create(id, kind)`: makes node `id` a widget of `kind`.
 pub(crate) fn node_create(state: &mut HostState, id: i64, kind: i32) -> Result<(), HostTrap> {
@@ -54,12 +55,6 @@ pub(crate) fn node_set_props(
 			.ok_or_else(|| host_trap(format!("props range {start}+{len} is out of bounds")))?
 	};
 
-	if len > MAX_NODE_PROPERTY_BYTES {
-		return Err(state
-			.budget
-			.reject("render property limit exceeded; reload the guest"));
-	}
-
 	state.budget.charge(256 + len)?;
 	let (is_new, old_bytes) = match state.nodes.get(&id) {
 		Some(node) => (false, node.property_bytes),
@@ -68,10 +63,8 @@ pub(crate) fn node_set_props(
 	state.check_nodes(usize::from(is_new))?;
 	let property_bytes = state.budget.property_bytes - old_bytes + len;
 
-	if property_bytes > MAX_RENDER_PROPERTY_BYTES {
-		return Err(state
-			.budget
-			.reject("render retained property limit exceeded; reload the guest"));
+	if property_bytes > state.budget.max_property_bytes {
+		return Err(state.budget.reject(PROPERTY_LIMIT));
 	}
 
 	// Decoded in place into the host's spare node, then swapped into the
@@ -104,16 +97,8 @@ pub(crate) fn node_set_props(
 		rive_bytes = previous.rive_bytes;
 		retained_bytes += rive_bytes;
 
-		if retained_bytes > MAX_NODE_PROPERTY_BYTES {
-			return Err(state.budget.reject(
-				"render property limit exceeded by retained Rive scene; reload the guest",
-			));
-		}
-
-		if property_bytes + rive_bytes > MAX_RENDER_PROPERTY_BYTES {
-			return Err(state
-				.budget
-				.reject("render retained property limit exceeded; reload the guest"));
+		if property_bytes + rive_bytes > state.budget.max_property_bytes {
+			return Err(state.budget.reject(PROPERTY_LIMIT));
 		}
 
 		let mut content = previous.wire.props.rive.clone().ok_or_else(|| {
