@@ -322,6 +322,14 @@ impl HeadlessBackend {
 		&self.log
 	}
 
+	/// About how many bytes the recorded mutations serialize to, erring on the
+	/// high side, for a host that drains them sooner when there are many. Zero
+	/// without a log limit, which is what counts them.
+	#[cfg(feature = "serde")]
+	pub fn undrained_bytes(&self) -> usize {
+		self.log_budget.as_ref().map_or(0, limits::LogBudget::spent)
+	}
+
 	/// Clears the log.
 	pub fn clear(&mut self) {
 		self.log.clear();

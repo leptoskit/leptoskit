@@ -86,7 +86,7 @@ use crate::events::EventListener;
 use crate::events::EventSink;
 use crate::events::RadioButton;
 use crate::events::RadioMember;
-use crate::events::input_value;
+use crate::events::show_placeholder;
 use crate::events::slider_coordinate;
 use crate::events::visible;
 use crate::measure::UIKitTextMeasurer;
@@ -925,11 +925,11 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 			slider.setAccessibilityValue(Some(&NSString::from_str(&announced)), mtm);
 		}
 		Control::Input { field, .. } => {
-			apply_input_props(field, props, widget.kind, &foreground, &font);
+			apply_input_props(field, &widget.props, props, widget.kind, &foreground, &font);
 		}
 		Control::Area {
 			text, placeholder, ..
-		} => apply_area_props(text, placeholder, props, &foreground, &font),
+		} => apply_area_props(text, placeholder, &widget.props, props, &foreground, &font),
 		Control::Image { image, source } => {
 			if source != &props.source {
 				let loaded = props.source.as_deref().and_then(load_image);
@@ -1195,17 +1195,19 @@ fn build_area(
 	)
 }
 
-/// Applies a `TextArea`'s value, hints, and placeholder.
+/// Applies a `TextArea`'s value, hints, and placeholder, given the props it
+/// had `before`.
 fn apply_area_props(
 	text: &UITextView,
 	placeholder: &UILabel,
+	before: &NativeProps,
 	props: &NativeProps,
 	foreground: &UIColor,
 	font: &UIFont,
 ) {
-	let value = input_value(props);
-
-	if text.text().to_string() != value {
+	if let Some(value) = props.field_text_after(before)
+		&& text.text().to_string() != value
+	{
 		text.setText(Some(&NSString::from_str(value)));
 	}
 
@@ -1266,7 +1268,7 @@ fn apply_area_props(
 	frame.origin = pad_area(text, props.content_insets);
 	placeholder.setFrame(frame);
 
-	placeholder.setHidden(!value.is_empty() || props.placeholder.is_none());
+	show_placeholder(text);
 }
 
 /// How strongly a placeholder shows its field's text color, as in
@@ -1287,19 +1289,20 @@ fn placeholder_color(props: &NativeProps) -> Retained<UIColor> {
 
 fn apply_input_props(
 	field: &PaddedField,
+	before: &NativeProps,
 	props: &NativeProps,
 	kind: NativeKind,
 	foreground: &UIColor,
 	font: &UIFont,
 ) {
 	field.set_insets(props.content_insets);
-	let value = input_value(props);
 
-	if field
-		.text()
-		.map(|text| text.to_string())
-		.unwrap_or_default()
-		!= value
+	if let Some(value) = props.field_text_after(before)
+		&& field
+			.text()
+			.map(|text| text.to_string())
+			.unwrap_or_default()
+			!= value
 	{
 		field.setText(Some(&NSString::from_str(value)));
 	}

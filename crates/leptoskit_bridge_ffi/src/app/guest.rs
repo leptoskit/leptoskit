@@ -161,6 +161,7 @@ enum Command {
 		height: f32,
 		dark: bool,
 	},
+	TextScale(f32),
 	Event {
 		node: usize,
 		event: NativeEvent,
@@ -519,6 +520,19 @@ pub unsafe extern "C" fn lk_guest_resize(
 			},
 		)
 	}
+}
+
+/// Shows text `factor` times its usual size, as the person chose for their
+/// device, where 1 is the platform's standard size. Call it before
+/// [`lk_guest_start`] and again when the setting changes. A host that scales
+/// text itself, as Android does with scaled pixels, must not call it.
+///
+/// # Safety
+/// `guest` is null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_guest_set_text_scale(guest: *const Guest, factor: f32) -> i32 {
+	// SAFETY: The caller keeps the guest live for this call.
+	unsafe { post(guest, Command::TextScale(factor)) }
 }
 
 /// Sends an event, as [`super::lk_app_event`] describes it, for the guest to
@@ -1071,6 +1085,7 @@ fn step(
 				height,
 				dark,
 			} => app.resize(width, height, dark),
+			Command::TextScale(factor) => app.set_text_scale(factor),
 			Command::Event { node, event } => app.dispatch_event(node, &event),
 			Command::Complete { id, reply } => complete(app, id, reply),
 			Command::CompleteWorker { id, reply } => complete_worker(app, id, *reply),

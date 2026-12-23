@@ -1,0 +1,8 @@
+{
+	"imports": {
+		"../plugins": "../../leptoskit_platform_harmonyos/templates/plugins.ts",
+		"@kit.AbilityKit": "./testing/abilitykit.ts",
+		"@kit.AccessibilityKit": "./testing/accessibilitykit.ts",
+		"@kit.ArkTS": "./testing/arkts.ts"
+	}
+}

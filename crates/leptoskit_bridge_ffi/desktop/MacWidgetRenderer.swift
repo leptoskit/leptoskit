@@ -356,6 +356,10 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         return overlay
     }
 
+    private func typedText(in widget: NSView) -> String? {
+        (widget as? NSTextField)?.stringValue ?? (widget as? MacTextArea)?.text.string
+    }
+
     /// The view a widget's style goes on: an overlay's is what it shows, not its place in the tree.
     private func style(_ props: WidgetProps, on widget: NSView) throws {
         guard let overlay = widget as? MacOverlayView else {
@@ -511,8 +515,12 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         if let item = change.updateProps, let widget = widgets[item.id] {
             if let layer = widget.layer { motion.willChange(item.id, layer, from: properties[item.id], to: item.props) }
             if item.props.focusRequest != nil { focusTarget = item.id }
+            // A field without a value keeps what the person typed, whatever else changes.
+            let keepsText = item.props.value == nil && properties[item.id]?.value == nil
             properties[item.id] = item.props
-            try style(item.props, on: widget)
+            var shown = item.props
+            if keepsText { shown.value = typedText(in: widget) }
+            try style(shown, on: widget)
             pointer.apply(item.props, to: widget, item.id)
             scrolls.receive(item.props.scrollOffset, for: item.id)
             (widget as? NativeScene3dView)?.show(scene: item.props.scene3d)
