@@ -353,7 +353,8 @@ pub(crate) fn heatmap() -> Component {
 		"Heatmap",
 		doc_str!(
 			"A grid of squares, stronger where the number is larger than the others, such as \
-			 spending on each day of a month: seven columns, one row a week."
+			 spending on each day of a month: seven columns, one row a week. In dark mode a \
+			 stronger square is a lighter one, so never write that darker means more."
 		),
 		|props, cx| {
 			let values = props.numbers("values")?;
