@@ -104,16 +104,6 @@ pub(super) struct WireRegion {
 	pub kept: Vec<i64>,
 }
 
-impl WirePatches {
-	/// The number of wire nodes the patches render.
-	pub fn nodes(&self) -> usize {
-		self.regions
-			.iter()
-			.map(|region| region.structure.as_ref().map_or(1, Vec::len))
-			.sum()
-	}
-}
-
 /// What a patch plan's walk learned of a node's ancestors: how many levels
 /// it is below the root, and whether it or a node above it changed its
 /// structure. It answers only for the plan whose `stamp` it carries.

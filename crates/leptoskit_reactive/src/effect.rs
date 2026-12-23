@@ -6,6 +6,7 @@ use std::panic::Location;
 use std::sync::Arc;
 use std::sync::Weak;
 
+use crate::edges::EdgeList;
 use crate::flight_recorder;
 use crate::flight_recorder::FlightEventKind;
 use crate::graph;
@@ -13,7 +14,6 @@ use crate::graph::AnySource;
 use crate::graph::AnySubscriber;
 use crate::graph::ReactiveNode;
 use crate::graph::ScheduledEffect;
-use crate::graph::SmallList;
 use crate::graph::Subscriber;
 use crate::graph::Timer;
 use crate::id::NodeId;
@@ -42,7 +42,7 @@ struct EffectRuntime<T> {
 	state: EffectState,
 	queued: bool,
 	value: Option<T>,
-	sources: SmallList<AnySource>,
+	sources: EdgeList<AnySource>,
 	child_owner: Option<Owner>,
 }
 
@@ -83,7 +83,7 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 					state: EffectState::Dirty,
 					queued: false,
 					value: None,
-					sources: SmallList::new(),
+					sources: EdgeList::default(),
 					child_owner: None,
 				}),
 				self_sub,
@@ -98,7 +98,7 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 			if rt.sources.is_empty() {
 				return;
 			}
-			std::mem::take(&mut rt.sources)
+			rt.sources.take()
 		};
 
 		for source in old_sources {
@@ -115,7 +115,7 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 					return;
 				}
 				EffectState::Dirty => None,
-				EffectState::Check => Some(rt.sources.clone()),
+				EffectState::Check => Some(rt.sources.snapshot()),
 			}
 		};
 
@@ -180,7 +180,7 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 impl<T> Drop for EffectInner<T> {
 	fn drop(&mut self) {
 		let rt = self.runtime.get_mut();
-		let old_sources = std::mem::take(&mut rt.sources);
+		let old_sources = rt.sources.take();
 
 		for source in old_sources {
 			source.remove_subscriber(&self.self_sub);
@@ -259,9 +259,7 @@ impl<T: Send + Sync + 'static> Subscriber for EffectInner<T> {
 	fn add_source(&self, source: AnySource) {
 		let mut rt = self.runtime.lock();
 
-		if !rt.sources.any(|existing| existing == &source) {
-			rt.sources.push(source);
-		}
+		rt.sources.insert(source);
 	}
 
 	fn clear_sources(&self, _subscriber: &AnySubscriber) {
