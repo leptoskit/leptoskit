@@ -63,7 +63,7 @@ enum WidgetStyle {
         WidgetTextStyle.apply(props, to: widget)
         applyControl(props, to: widget)
 
-        if let press = widget as? PressView { resetAccessibility(of: press, props) }
+        resetAccessibility(of: widget, props)
         applyAria(props, to: element)
         try WidgetImageStyle.apply(props, to: widget)
         (widget as? VectorView)?.apply(props)
@@ -140,16 +140,32 @@ enum WidgetStyle {
         }
     }
 
-    /// Makes a pressable the button it is without ARIA properties, which `applyAria` then refines, so no
-    /// role or state outlives the properties that set it.
-    private static func resetAccessibility(of press: PressView, _ props: WidgetProps) {
-        press.isAccessibilityElement = true
-        press.accessibilityElementsHidden = false
-        press.accessibilityHint = nil
-        press.accessibilityValue = nil
-        press.accessibilityTraits = props.aria?.role == "link" ? .link : .button
+    /// Brings a view, a label or a pressable back to what its kind is without ARIA properties, which
+    /// `applyAria` then refines, so no role, state or hiding outlives the properties that set it. Views and
+    /// labels also outlive their elements: one that hid a decoration may hold a whole page next.
+    private static func resetAccessibility(of widget: UIView, _ props: WidgetProps) {
+        let container = type(of: widget) == UIView.self
+        let label = widget is MobileLabel
 
-        if props.enabled == false { press.accessibilityTraits.insert(.notEnabled) }
+        guard container || label || widget is PressView else { return }
+        var traits: UIAccessibilityTraits = container ? .none : .staticText
+
+        if widget is PressView {
+            traits = props.aria?.role == "link" ? .link : .button
+
+            if props.enabled == false { traits.insert(.notEnabled) }
+        }
+
+        if widget.accessibilityElementsHidden { widget.accessibilityElementsHidden = false }
+
+        if widget.isAccessibilityElement == container { widget.isAccessibilityElement = !container }
+
+        if widget.accessibilityHint != nil { widget.accessibilityHint = nil }
+
+        // A label's value is its text, which the text style sets.
+        if !label, widget.accessibilityValue != nil { widget.accessibilityValue = nil }
+
+        if widget.accessibilityTraits != traits { widget.accessibilityTraits = traits }
     }
 
     /// Maps WAI-ARIA roles, states, hints, and live regions to UIAccessibility.

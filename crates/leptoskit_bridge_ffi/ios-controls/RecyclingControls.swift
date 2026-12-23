@@ -23,9 +23,10 @@ extension UIKitControls {
             {"UpdateLayout":{"id":\(id),"x":0,"y":0,"width":200,"height":44}}
             """
         }
-        // As `animate-pulse` arrives.
+        // As `animate-pulse` arrives on a decoration, which assistive technology skips.
         let pulse = """
-        {"text":"Loading","animation":{"keyframes":{"frames":[{"offset":0.5,"opacity":0.5}],\
+        {"text":"Loading","enabled":false,"aria":{"role":"heading","aria_hidden":true,\
+        "aria_description":"Not ready"},"animation":{"keyframes":{"frames":[{"offset":0.5,"opacity":0.5}],\
         "duration_ms":2000,"iterations":"infinite","easing":"linear"}}}
         """
         try render("""
@@ -37,6 +38,9 @@ extension UIKitControls {
         record(
             pulsing.count == 2 && pulsing.allSatisfy { $0.layer.animationKeys()?.isEmpty == false },
             "a view and a label pulse while something loads")
+        record(
+            pulsing.allSatisfy { $0.accessibilityElementsHidden && $0.accessibilityTraits.contains(.notEnabled) },
+            "VoiceOver skips what pulses")
 
         try render("""
         {"RemoveChild":{"parent":1,"child":2}}, {"Delete":{"id":2}},
@@ -51,5 +55,18 @@ extension UIKitControls {
         record(
             next.allSatisfy { $0.layer.animationKeys() == nil },
             "a view leaves its animations behind when the next element gets it")
+        record(
+            next.allSatisfy { !$0.accessibilityElementsHidden && $0.accessibilityHint == nil },
+            "VoiceOver finds the next elements in the same views")
+        record(
+            next.first?.isAccessibilityElement == false && next.last?.isAccessibilityElement == true
+                && next.first?.accessibilityTraits == UIAccessibilityTraits.none
+                && next.last?.accessibilityTraits == .staticText,
+            "a role and a state stay behind with the element that set them")
+
+        try render(#"{"UpdateProps":{"id":4,"props":{"aria":{"aria_hidden":true}}}}"#)
+        record(next.first?.accessibilityElementsHidden == true, "a view hides what is in it")
+        try render(#"{"UpdateProps":{"id":4,"props":{}}}"#)
+        record(next.first?.accessibilityElementsHidden == false, "a view shows it again once nothing hides it")
     }
 }
