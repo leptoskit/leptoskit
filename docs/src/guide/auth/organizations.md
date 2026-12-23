@@ -28,6 +28,8 @@ Every organization has a name, a slug for its URLs (made from the name, or chose
 | `admin`  | change the organization (`organization:update`), its members (`members:manage`), and its [domains](#verified-domains) (`domains:manage`) |
 | `member` | see who else is there (`members:read`), and what `[auth.organizations.roles]` gives it                                                   |
 
+A role of the app's own has only what you list for it. Leave `members:read` out, such as for a contractor, and whoever has it doesn't see who else is in the organization.
+
 Whoever makes one is its owner, and there's always at least one: the last owner can't leave, step down, or delete their account while anyone else is in it, and is told to make someone else an owner first. Only an owner makes someone an owner or changes an owner's role. The app checks its own permissions where it acts:
 
 ```rust
@@ -108,7 +110,7 @@ let auth = Auth::from_config(&db, &config)?
 	.build()?;
 ```
 
-Each change says the organization as it will be (`Update` its name, slug and logo, `Invite` the address and role, `Join` the account, role, and what let them in as `Joining`, `Role` the old and new role, `Leave` the role they had and why as `Leaving`), and runs before auth writes it, so the tables still say what was; `Create` runs once the organization and its first owner exist, so your rows can point at it. `actor` is who's making the change, an [operator](operators.md#help-an-organization) included, or `None` for an identity provider, a directory, or the [platform hosting the app](operators.md#let-the-platform-hosting-it-help). Your own code's changes to the tables don't come through here, and neither do memberships an account's deletion ends (that's `OnDeleteAccount`'s) or a [merge](providers/readme.md#connecting-disconnecting-and-merging) moves (`OnMerge`'s).
+Each change says the organization as it will be (`Update` its name, slug and logo, `Invite` the address and role, `Join` the account, role, and what let them in as `Joining`, `Role` the old and new role, `Leave` the role they had and why as `Leaving`), and runs before auth writes it, so the tables still say what was; `Create` runs once the organization and its first owner exist, so your rows can point at it, and `Accept` once someone has accepted an invitation, so a row can point at their membership, such as what the invitation gives them in your app. `actor` is who's making the change, an [operator](operators.md#help-an-organization) included, or `None` for an identity provider, a directory, or the [platform hosting the app](operators.md#let-the-platform-hosting-it-help). Your own code's changes to the tables don't come through here, and neither do memberships an account's deletion ends (that's `OnDeleteAccount`'s) or a [merge](providers/readme.md#connecting-disconnecting-and-merging) moves (`OnMerge`'s).
 
 ## Changing them from your own code
 
@@ -229,7 +231,7 @@ Turn off `personal_account(false)` when everything in the app belongs to an orga
 - **SAML**, where the server has `saml`: it shows the entity ID and ACS URL to enter at the provider instead, and takes the provider's metadata URL or XML, or its issuer, SSO URL, how it takes sign-in requests, and signing certificate. It lists each saved certificate's fingerprint and expiry, and says when one expires within 30 days. See [SAML](single-sign-on.md#over-saml).
 - **Directory sync**, where the server has `scim`, for the same people: it shows the SCIM base URL, makes a token and shows it once until they say they've copied it, lists the token's last characters, when the provider last synced, and how many people it keeps, and makes a new token or turns sync off once they confirm. See [directory sync](single-sign-on.md#directory-sync).
 - **IT admin setup** makes a [setup link](single-sign-on.md#setup-links) for whichever of those the server offers. They choose its parts, may give the IT admin's address to email it to, and see the link once until they say they've copied it. Then the page shows who it's for or who opened it, what it sets up, until when, and End.
-- **Members** lists who's in the organization with their roles, answers requests to join with Accept or Decline, invites people by email with a role from `GET /auth/organizations/roles`, and revokes invitations no one has answered.
+- **Members**, for someone with `members:read`, lists who's in the organization with their roles, answers requests to join with Accept or Decline, invites people by email with a role from `GET /auth/organizations/roles`, and revokes invitations no one has answered.
 
 Add the app's own pages, such as billing, after Members:
 

@@ -10,6 +10,7 @@
 mod support;
 
 use leptoskit_cloud::server::Control;
+use support::access;
 use support::disabling;
 use support::grants;
 use support::leaving;
@@ -92,6 +93,31 @@ async fn merging_an_account_retires_its_credentials_and_moves_its_memberships() 
 		&support::app().await,
 	)
 	.await;
+}
+
+#[tokio::test]
+async fn merging_an_account_moves_its_roles_on_projects() {
+	merging::merging_an_account_moves_its_roles_on_projects(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_contributor_works_on_the_projects_they_are_given() {
+	access::a_contributor_works_on_the_projects_they_are_given(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_projects_admin_says_who_works_on_it() {
+	access::a_projects_admin_says_who_works_on_it(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn an_invitation_brings_its_projects() {
+	access::an_invitation_brings_its_projects(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_token_reaches_the_projects_its_maker_does() {
+	access::a_token_reaches_the_projects_its_maker_does(&support::app().await).await;
 }
 
 #[tokio::test]

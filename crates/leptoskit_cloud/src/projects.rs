@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::access::ProjectRole;
 use crate::size::Scale;
 use crate::size::Size;
 use crate::size::Sleep;
@@ -292,6 +293,9 @@ pub struct ProjectSummary {
 	pub slug: String,
 	pub name: String,
 	pub region: String,
+	/// What the caller is on it: the stronger of what their role in the
+	/// organisation makes them and the role they were given here.
+	pub role: ProjectRole,
 	pub created_at: Timestamp,
 }
 
@@ -348,8 +352,8 @@ pub struct CreatedProject {
 	pub detected: Detected,
 }
 
-/// The organisation's projects that the caller can see: all of them, or a
-/// project-bound token's one.
+/// The organisation's projects that the caller can see: all of them, the
+/// ones a contributor was given, or a project-bound token's one.
 ///
 /// # Errors
 ///

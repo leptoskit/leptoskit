@@ -1,13 +1,13 @@
 //! The control plane's tables: what it keeps about each organisation
 //! beside auth's own rows for it, its members, and its invitations; API
-//! tokens, projects, environments, operators, and the audit log; source
-//! archives, deployments and their events, clusters and where environments
-//! are placed on them, workers and their pairing codes, jobs, log chunks,
-//! and what clusters report; variables, secrets and the keys they are
-//! sealed with, and the leases that say where a secret's value went;
-//! managed databases and the backups taken of them; what each organisation
-//! used each month, and its spend cap; and the plans granted to
-//! organisations without payment.
+//! tokens, projects and who has a role on one, environments, operators,
+//! and the audit log; source archives, deployments and their events,
+//! clusters and where environments are placed on them, workers and their
+//! pairing codes, jobs, log chunks, and what clusters report; variables,
+//! secrets and the keys they are sealed with, and the leases that say where
+//! a secret's value went; managed databases and the backups taken of them;
+//! what each organisation used each month, and its spend cap; and the plans
+//! granted to organisations without payment.
 //!
 //! Every key is a UUID v7, so rows order by creation. People are
 //! `Id<Account>`s from `leptoskit_auth`, stored without a foreign key: a
@@ -23,12 +23,15 @@
 // Tables are server-only; client types are plain serde types and operations
 // never return rows.
 use leptoskit_auth::Account;
+use leptoskit_auth::Invitation;
+use leptoskit_auth::Membership;
 use leptoskit_auth::Organization;
 use leptoskit_db::Id;
 use leptoskit_db::Json;
 use leptoskit_db::Timestamp;
 use leptoskit_db::table;
 
+use crate::access::ProjectRole;
 use crate::access::TokenScope;
 use crate::databases::BackupKind;
 use crate::databases::BackupState;
@@ -137,6 +140,47 @@ pub struct Project {
 	pub detected_variables: Json<Vec<String>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
+}
+
+/// Someone's role on one project, beside their role in its organisation:
+/// the stronger of the two decides what they may do there. It belongs to
+/// their membership, so it goes however they leave the organisation, and
+/// coming back starts without it.
+#[table(
+	name = "project_access",
+	unique(membership_id, project_id),
+	index(project_id)
+)]
+pub struct ProjectAccess {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub membership_id: Id<Membership>,
+	#[db(on_delete = cascade)]
+	pub project_id: Id<Project>,
+	pub role: ProjectRole,
+	/// Who gave it.
+	#[db(no_foreign_key)]
+	pub granted_by: Id<Account>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// A project an invitation to its organisation comes with, and the role
+/// on it: whoever accepts gets a [`ProjectAccess`] for each.
+#[table(
+	name = "invitation_projects",
+	unique(invitation_id, project_id),
+	index(project_id)
+)]
+pub struct InvitationProject {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub invitation_id: Id<Invitation>,
+	#[db(on_delete = cascade)]
+	pub project_id: Id<Project>,
+	pub role: ProjectRole,
 }
 
 /// A running copy of a project, such as `production`. Its scale is stored

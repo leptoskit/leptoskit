@@ -87,6 +87,7 @@ fn permissions(role: &str) -> Value {
 			"members:read",
 			"organization:update"
 		]),
+		"contractor" => json!([]),
 		_ => json!(["members:read"]),
 	}
 }
@@ -891,6 +892,22 @@ fn the_apps_own_pages_come_after_members() {
 	screen.tap(NativeKind::Button, "Billing");
 
 	assert!(screen.has(&Finder::text("Billing for acme")));
+}
+
+#[test]
+fn a_role_that_does_not_see_members_has_no_members_page() {
+	let mut screen = Screen::open(Session::In("contractor"), || {
+		OrganizationProfile::new().page("Billing", |organization| {
+			leptoskit_native::components::Text(format!("Invoices of {}", organization.name))
+		})
+	});
+
+	assert!(!screen.has(&Finder::text("Members")));
+	assert!(screen.has(&Finder::role(NativeKind::Button, "Leave organization")));
+
+	screen.tap(NativeKind::Button, "Billing");
+
+	assert!(screen.has(&Finder::text("Invoices of Acme Corp")));
 }
 
 #[test]

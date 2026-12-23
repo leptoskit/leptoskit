@@ -16,7 +16,9 @@ mod support;
 mod postgres;
 
 use support::App;
+use support::access;
 use support::leaving;
+use support::merging;
 use support::organizations;
 use support::scenarios;
 
@@ -106,6 +108,41 @@ async fn projects_and_environments() {
 async fn the_cli_signs_in_with_the_device_flow() {
 	if let Some((_postgres, app)) = app().await {
 		scenarios::the_cli_signs_in_with_the_device_flow(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn a_contributor_works_on_the_projects_they_are_given() {
+	if let Some((_postgres, app)) = app().await {
+		access::a_contributor_works_on_the_projects_they_are_given(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn a_projects_admin_says_who_works_on_it() {
+	if let Some((_postgres, app)) = app().await {
+		access::a_projects_admin_says_who_works_on_it(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn an_invitation_brings_its_projects() {
+	if let Some((_postgres, app)) = app().await {
+		access::an_invitation_brings_its_projects(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn a_token_reaches_the_projects_its_maker_does() {
+	if let Some((_postgres, app)) = app().await {
+		access::a_token_reaches_the_projects_its_maker_does(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn merging_an_account_moves_its_roles_on_projects() {
+	if let Some((_postgres, app)) = app().await {
+		merging::merging_an_account_moves_its_roles_on_projects(&app).await;
 	}
 }
 

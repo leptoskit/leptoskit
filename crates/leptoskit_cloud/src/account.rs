@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::access::Role;
 use crate::access::TokenScope;
+use crate::project_access::ProjectGrant;
 
 /// How the caller reached the cloud.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -210,6 +211,9 @@ pub struct PendingInvitation {
 	pub invited_by: Uuid,
 	pub expires_at: Timestamp,
 	pub created_at: Timestamp,
+	/// The roles on projects it comes with, by the project's slug.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub projects: Vec<ProjectGrant>,
 }
 
 /// Who is calling: the person, how they reached the cloud, the
@@ -298,7 +302,9 @@ pub async fn rename_organization(
 ///
 /// # Errors
 ///
-/// `NotFound` for an organisation the caller can't see.
+/// `NotFound` for an organisation the caller can't see; `Forbidden` for a
+/// contributor, who sees the projects they work on and not who else is in
+/// it.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
 #[rpc::query]
 pub async fn members(cx: &rpc::QueryCx, organization: String) -> rpc::Result<Vec<Member>> {
@@ -309,11 +315,20 @@ pub async fn members(cx: &rpc::QueryCx, organization: String) -> rpc::Result<Vec
 /// once they sign in with that address. The link works once and lasts
 /// seven days. Inviting the same address again replaces the earlier link.
 ///
+/// # Arguments
+///
+/// - `role`: what they'll be in the organisation. A `contributor` sees only the
+///   projects they're given.
+/// - `projects`: the projects they're given a role on when they accept, each by
+///   its slug.
+///
 /// # Errors
 ///
 /// `Forbidden` unless the caller manages members (and, to invite an owner,
-/// is one); `Conflict` (`already_member`) when the address belongs to a
-/// member; `Invalid` for an address that isn't one.
+/// is one); `Invalid` for an address that isn't one, or a project named
+/// twice; `NotFound` (`project_not_found`) for a project the organisation
+/// doesn't have; `Conflict` (`already_reaches`) for a role on a project
+/// that `role` gives on every one.
 #[rpc::api(scope = crate::OAuthScope::Cloud, tag = "account")]
 #[rpc::mutation]
 pub async fn invite_member(
@@ -321,8 +336,9 @@ pub async fn invite_member(
 	organization: String,
 	email: String,
 	role: Role,
+	#[serde(default)] projects: Vec<ProjectGrant>,
 ) -> rpc::Result<PendingInvitation> {
-	crate::server::account::invite_member(cx, &organization, email, role).await
+	crate::server::account::invite_member(cx, &organization, email, role, projects).await
 }
 
 /// Accepts an invitation with the token from its link, as the signed-in

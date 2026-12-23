@@ -101,26 +101,24 @@ pub(crate) async fn environment_status(
 	// Why the cloud stopped it and how it starts again, in the words of
 	// the refusal a deployment to it gets, so the command line says what
 	// the server does.
-	let stopped = match suspended {
-		Some(SuspendReason::SpendCapReached) => {
-			Some(super::billing::stopped_at_cap_for(cx.db(), shipping, &access).await?)
+	let stopped =
+		match suspended {
+			Some(SuspendReason::SpendCapReached) => {
+				Some(super::billing::stopped_at_cap_for(cx.db(), shipping, &access).await?)
+			}
+			// Said to the caller's role: the commands only to who may run them.
+			Some(SuspendReason::PlanLimitExceeded) => Some(
+				super::billing::stopped_over_limits_for(shipping, &access, &environment),
+			),
+			_ => None,
 		}
-		// Said to the caller's role: the commands only to who may run them.
-		Some(SuspendReason::PlanLimitExceeded) => Some(super::billing::stopped_over_limits_for(
-			shipping,
-			&access.organization,
-			&environment,
-			access.role,
-		)),
-		_ => None,
-	}
-	.map(|refusal| {
-		let message = refusal.message();
-		message
-			.split_once(": ")
-			.map_or(message, |(_, words)| words)
-			.to_owned()
-	});
+		.map(|refusal| {
+			let message = refusal.message();
+			message
+				.split_once(": ")
+				.map_or(message, |(_, words)| words)
+				.to_owned()
+		});
 	let plan = suspended
 		.is_some()
 		.then(|| super::billing::plan_called(shipping, &access.organization));

@@ -102,7 +102,9 @@ pub struct OrganizationOptions {
 	/// [`MANAGE_DOMAINS`],
 	/// `member` has [`READ_MEMBERS`], and `owner` has every permission
 	/// named anywhere, [`MANAGE_SSO`] among them, which no other role has
-	/// unless the app gives it.
+	/// unless the app gives it. The app's own roles have what it lists and
+	/// nothing else: one without [`READ_MEMBERS`], such as a contractor's,
+	/// doesn't see who's in the organization.
 	pub roles: BTreeMap<String, Vec<String>>,
 	/// The DNS-over-HTTPS resolver ([RFC 8484](https://www.rfc-editor.org/rfc/rfc8484))
 	/// that reads a domain's `TXT` record when an organization proves it
@@ -202,8 +204,9 @@ impl OrganizationOptions {
 		matches!(role, OWNER_ROLE | ADMIN_ROLE | MEMBER_ROLE) || self.roles.contains_key(role)
 	}
 
-	/// What `role` may do, sorted. An owner may do everything; a role the
-	/// app no longer has, only see who's there.
+	/// What `role` may do, sorted. An owner may do everything; one of the
+	/// app's own roles, what the app lists for it; and a role the app no
+	/// longer has, only see who's there.
 	pub(crate) fn permissions(&self, role: &str) -> Vec<String> {
 		if role == OWNER_ROLE {
 			return self.every_permission();
@@ -216,6 +219,7 @@ impl OrganizationOptions {
 				READ_MEMBERS,
 				MANAGE_DOMAINS,
 			],
+			own if own != MEMBER_ROLE && self.roles.contains_key(own) => &[],
 			_ => &[READ_MEMBERS],
 		};
 
@@ -353,7 +357,8 @@ pub(crate) fn checked_image(url: &str) -> Result<Option<String>> {
 /// A change to an organization, for the app's [`OnOrganization`] to make
 /// its own rows follow, or to refuse. Each says the organization as it
 /// will be, and the app reads what it was from the tables, which haven't
-/// changed yet, except for [`OrganizationChange::Create`].
+/// changed yet, except for [`OrganizationChange::Create`] and
+/// [`OrganizationChange::Accept`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OrganizationChange<'a> {
@@ -391,6 +396,18 @@ pub enum OrganizationChange<'a> {
 		role: &'a str,
 		/// What lets them in.
 		how: Joining,
+	},
+	/// `account` accepted `invitation`, and has `membership` of it, whether
+	/// the invitation just let them in or they were in already: the app's
+	/// rows can point at the membership now. It follows the
+	/// [`OrganizationChange::Join`] of someone the invitation let in.
+	Accept {
+		/// Who accepted it.
+		account: leptoskit_db::Id<crate::Account>,
+		/// Their membership.
+		membership: leptoskit_db::Id<crate::Membership>,
+		/// The invitation, now closed.
+		invitation: leptoskit_db::Id<crate::Invitation>,
 	},
 	/// `account`'s role is changing.
 	Role {
@@ -1717,27 +1734,32 @@ mod server {
 			}
 
 			let organization = invitation.organization_id;
-			let already = self
-				.organization_role(me.account, organization)
-				.await?
-				.is_some();
 			let tx = self.inner.db.begin().await?;
 			let result = async {
 				close(&tx, invitation.id, InvitationOutcome::Accepted).await?;
 				super::rows::forget_request(&tx, organization, me.account).await?;
-
-				if !already {
-					self.add_member(
-						&tx,
-						organization,
-						me.account,
-						&invitation.role,
-						Joining::Invitation {
-							invited_by: invitation.invited_by,
-						},
-						Some(me.account),
-					)
+				let already = Membership::query()
+					.filter(|row| {
+						row.organization_id.eq(organization) & row.account_id.eq(me.account)
+					})
+					.first(&tx)
 					.await?;
+
+				let membership = if let Some(already) = already {
+					already.id
+				} else {
+					let joined = self
+						.add_member(
+							&tx,
+							organization,
+							me.account,
+							&invitation.role,
+							Joining::Invitation {
+								invited_by: invitation.invited_by,
+							},
+							Some(me.account),
+						)
+						.await?;
 					let name = Organization::find(&tx, organization)
 						.await?
 						.map(|row| row.name)
@@ -1750,9 +1772,20 @@ mod server {
 						request,
 					)
 					.await?;
-				}
+					joined.id
+				};
 
-				Ok(())
+				self.changing(
+					&tx,
+					organization,
+					Some(me.account),
+					OrganizationChange::Accept {
+						account: me.account,
+						membership,
+						invitation: invitation.id,
+					},
+				)
+				.await
 			}
 			.await;
 			finish(tx, result).await?;
@@ -2264,11 +2297,15 @@ mod tests {
 					vec!["billing:manage".to_owned(), READ_MEMBERS.to_owned()],
 				),
 				("member".to_owned(), vec!["projects:read".to_owned()]),
+				("contractor".to_owned(), Vec::new()),
 			]
 			.into(),
 			..OrganizationOptions::default()
 		};
 		assert!(options.check().is_ok());
+		// One of the app's own roles has what the app lists, and no more.
+		assert!(options.permissions("contractor").is_empty());
+		assert!(!options.allows("contractor", READ_MEMBERS));
 		assert!(options.allows(OWNER_ROLE, "billing:manage"));
 		assert!(options.allows(OWNER_ROLE, "anything:at-all"));
 		assert!(options.allows(ADMIN_ROLE, MANAGE_MEMBERS));
