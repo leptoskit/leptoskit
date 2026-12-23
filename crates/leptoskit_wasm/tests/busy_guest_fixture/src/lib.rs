@@ -7,7 +7,8 @@
 //!   own that all follow one signal, so a single press changes every one;
 //! - [`ROWS`]: one long list, which presses reverse, shorten, and restore;
 //! - [`TALLY`]: one long list whose every row follows the same selection, under
-//!   a total of every row's own count.
+//!   a total of every row's own count;
+//! - [`ARTICLE`]: one text, whose length a press doubles.
 #![cfg(target_arch = "wasm32")]
 #![allow(unsafe_code)] // Exported C names form the interpreter's entry points.
 #![allow(
@@ -34,6 +35,8 @@ const DASHBOARD: f32 = 100.0;
 const ROWS: f32 = 200.0;
 /// The width at which the app opens on [`tally`].
 const TALLY: f32 = 300.0;
+/// The width at which the app opens on [`article`].
+const ARTICLE: f32 = 400.0;
 
 /// The rows each of a widget's lists shows.
 const WIDGET_ROWS: u32 = 6;
@@ -50,6 +53,7 @@ pub extern "C" fn leptoskit_main() {
 		DASHBOARD => dashboard(size),
 		ROWS => rows(size),
 		TALLY => tally(size),
+		ARTICLE => article(size),
 		_ => unreachable!("no screen opens at this width"),
 	}
 }
@@ -155,6 +159,20 @@ fn tally(count: u32) {
 					}
 				})
 			})))
+	});
+}
+
+/// A text of `kilobytes`, twice as long after each press.
+fn article(kilobytes: u32) {
+	let length = RwSignal::new(kilobytes);
+	guest::mount(move || {
+		Element::view()
+			.child(Element::button("Double").on_press(move || {
+				length.update(|length| *length *= 2);
+			}))
+			.child(Element::text_from(move || {
+				"a".repeat(length.get() as usize * 1024)
+			}))
 	});
 }
 

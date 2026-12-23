@@ -531,3 +531,84 @@ fn control_events(app: &mut App) {
 		}
 	}
 }
+
+/// Shows a text of a megabyte, asks a Rust plugin 20 things at once, and
+/// changes the text at each answer.
+const LONG_ANSWERS: &str = r#"(module
+ (import "leptoskit" "node_create" (func $create (param i64 i32)))
+ (import "leptoskit" "node_set_props" (func $props (param i64 i32 i32)))
+ (import "leptoskit" "commit" (func $commit))
+ (import "leptoskit_plugins_v1" "resolve" (func $resolve (param i32 i32) (result i64)))
+ (import "leptoskit_plugins_v1" "submit" (func $submit (param i32 i32 i32 i32) (result i64)))
+ (memory (export "memory") 18)
+ (data (i32.const 16) "echo")
+ (data (i32.const 65536) "{\22text\22:\22")
+ (data (i32.const 1114121) "\22}")
+ (global $answers (mut i32) (i32.const 0))
+ (func $show
+   (memory.fill (i32.const 65545) (i32.add (i32.const 97) (global.get $answers)) (i32.const 1048576))
+   (call $props (i64.const 1) (i32.const 65536) (i32.const 1048587))
+   (call $commit))
+ (func (export "leptoskit_main")
+   (local $calls i32)
+   (call $create (i64.const 1) (i32.const 1))
+   (call $show)
+   (loop $ask
+     (drop (call $submit (i32.wrap_i64 (call $resolve (i32.const 16) (i32.const 4))) (i32.const 7) (i32.const 0) (i32.const 0)))
+     (local.set $calls (i32.add (local.get $calls) (i32.const 1)))
+     (br_if $ask (i32.lt_u (local.get $calls) (i32.const 20)))))
+ (func (export "leptoskit_event") (param i64 i32 i32 i32) (result i32) i32.const 0)
+ (func (export "leptoskit_plugins_ready")
+   (global.set $answers (i32.add (global.get $answers) (i32.const 1)))
+   (call $show))
+)"#;
+
+/// Every answer may change the whole screen, and the changes wait in memory
+/// until the platform draws them, so it draws in between.
+#[test]
+fn answers_that_change_much_are_drawn_before_the_next_ones() {
+	let mut diagnostic = MaybeUninit::uninit();
+	// SAFETY: All app accesses are exclusive and the input lives for the call.
+	unsafe {
+		let app = create(
+			LONG_ANSWERS.as_ptr(),
+			LONG_ANSWERS.len(),
+			diagnostic.as_mut_ptr(),
+			|app| app.install(Box::new(Echo)).map(|_| ()),
+		);
+		assert!(!app.is_null());
+		assert_eq!(lk_app_start(app, 100.0, 100.0), 0);
+		let mut shown = String::new();
+		let mut draws = 0;
+
+		loop {
+			let mut request = MaybeUninit::<NativeRequest>::uninit();
+			let status = lk_app_next_request(app, request.as_mut_ptr());
+			assert!(
+				status == 0 || status == 2,
+				"{}",
+				String::from_utf8_lossy(&take(lk_app_error(app)))
+			);
+			let frame = take(lk_app_render(app));
+			assert!(frame.len() < 16 * 1024 * 1024, "{} bytes", frame.len());
+			let frame: serde_json::Value = serde_json::from_slice(&frame).unwrap();
+			draws += 1;
+
+			for mutation in frame["mutations"].as_array().unwrap() {
+				for change in ["Create", "UpdateProps"] {
+					if let Some(text) = mutation[change]["props"]["text"].as_str() {
+						text[..1].clone_into(&mut shown);
+					}
+				}
+			}
+
+			if status == 0 {
+				break;
+			}
+		}
+
+		assert_eq!(shown, "u", "the text of the 20th answer");
+		assert!((4..=12).contains(&draws), "drew {draws} times");
+		lk_app_destroy(app);
+	}
+}
