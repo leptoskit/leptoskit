@@ -340,9 +340,16 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     }
 
     /// Moves keyboard focus to the widget named by `initial_focus` inside an overlay that has just been
-    /// shown. Without a name, AppKit picks what its window focuses first.
+    /// shown. Without a name, AppKit picks what its window focuses first. The name of a widget outside a
+    /// popover, such as the field above a list of suggestions, leaves the keyboard with that widget.
     private func focusInside(_ overlay: MacOverlayView, _ name: String?) {
         guard let widget = name.flatMap(named) else { return }
+
+        guard widget.isDescendant(of: overlay.content) else {
+            overlay.leaveKeyboard(to: widget)
+
+            return
+        }
         let target: NSView = (widget as? MacTextArea)?.text ?? widget
 
         guard target.acceptsFirstResponder, let window = overlay.presentedWindow else { return }

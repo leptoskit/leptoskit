@@ -37,7 +37,7 @@ Headless accessible components for the leptoskit element tree, in the spirit of 
 
 Every component emits roles, states, and relationships in the shared `Element` tree. The web renderer and every native backend consume this model, each as far as its platform's accessibility API goes; the [accessibility guide](https://leptoskit.dev/docs/guide/15-accessibility.html) lists the limits. Compound parts share a stable id prefix, and the renderer's own validation enforces the wiring: a tree that references a missing label or panel id fails to commit.
 
-`ComboBox` is built for the web. Its keys also work in the terminal and on Linux. macOS, iOS and Android deliver no key presses, no native screen reader is told which option is active, and on Android and Windows the list's own window takes focus from the field. The [accessible components guide](https://leptoskit.dev/docs/guide/16-accessible-components.html#combobox) says what each platform does.
+`ComboBox` is built for the web. Its keys also work in the terminal, on Linux and on macOS. No native screen reader is told which option is active, and on Android and Windows the list's own window takes focus from the field. The [accessible components guide](https://leptoskit.dev/docs/guide/16-accessible-components.html#combobox) says what each platform does.
 
 Use the crate directly or enable `leptoskit`'s `aria` feature and import `leptoskit::aria::*`.
 

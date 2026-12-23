@@ -44,7 +44,7 @@ struct MacKeyTests {
             }
             try render("""
             {"Create":{"id":1,"kind":"view","props":{}}},
-            {"Create":{"id":2,"kind":"text_input","props":{}}},
+            {"Create":{"id":2,"kind":"text_input","props":{"id":"field"}}},
             {"Create":{"id":3,"kind":"pressable","props":{"id":"button"}}},
             {"Create":{"id":4,"kind":"popover","props":{"overlay":{"open":false}}}},
             {"Create":{"id":5,"kind":"pressable","props":{"id":"first","aria":{"role":"menuitem"}}}},
@@ -156,6 +156,33 @@ struct MacKeyTests {
         #expect(scene.presses == [Press(node: 4, key: "Escape")])
 
         try scene.render(#"{"UpdateProps":{"id":4,"props":{"overlay":{"open":false}}}}"#)
+    }
+
+    /// A list of suggestions opens under a field that goes on being typed in.
+    @Test func aListLeavesTheKeyboardInItsField() throws {
+        let scene = try Scene()
+        scene.window.makeKeyAndOrderFront(nil)
+        defer { scene.window.close() }
+        #expect(try scene.window.makeFirstResponder(scene.widget(2)))
+        let editor = try #require(scene.window.firstResponder as? NSTextView)
+        editor.insertText("Ber", replacementRange: NSRange(location: 0, length: 0))
+        scene.events = []
+        try scene.render("""
+        {"UpdateProps":{"id":4,"props":{"overlay":{"open":true,"anchor":"field","initial_focus":"field"}}}}
+        """)
+        let overlay = try #require(scene.widget(4) as? MacOverlayView)
+        #expect(overlay.isShown)
+        #expect(overlay.presentedWindow?.isKeyWindow != true)
+        #expect(scene.window.firstResponder === editor)
+        #expect(editor.selectedRange() == NSRange(location: 3, length: 0))
+        #expect(scene.events.isEmpty)
+
+        scene.takes = "ArrowDown"
+        #expect(try scene.type(Self.down, code: Self.downCode))
+        #expect(scene.presses == [Press(node: 2, key: "ArrowDown")])
+
+        try scene.render(#"{"UpdateProps":{"id":4,"props":{"overlay":{"open":false}}}}"#)
+        #expect(scene.window.firstResponder === editor)
     }
 
     @Test func keysOfAnotherWindowAreNotTheApps() throws {

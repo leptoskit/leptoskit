@@ -33,6 +33,8 @@ final class MacOverlayView: NSView, NSPopoverDelegate {
     private var panel: MacSheetPanel?
     private var host: NSWindow?
     private var popover: NSPopover?
+    /// Set while the keyboard goes back to the window behind a popover, which is no wish to close it.
+    private var isLeavingKeyboard = false
 
     init(_ presentation: Presentation) {
         self.presentation = presentation
@@ -173,6 +175,14 @@ final class MacOverlayView: NSView, NSPopoverDelegate {
         }
     }
 
+    /// Gives the keyboard back to `widget`'s window when the popover's own window has taken it.
+    func leaveKeyboard(to widget: NSView) {
+        guard presentation == .popover, let window = widget.window, content.window?.isKeyWindow == true else { return }
+        isLeavingKeyboard = true
+        window.makeKey()
+        isLeavingKeyboard = false
+    }
+
     /// Asks to close as Escape does. The overlay stays until the app closes it.
     func cancel() {
         switch presentation {
@@ -182,7 +192,7 @@ final class MacOverlayView: NSView, NSPopoverDelegate {
     }
 
     func popoverShouldClose(_ popover: NSPopover) -> Bool {
-        onDismiss?()
+        if !isLeavingKeyboard { onDismiss?() }
 
         // The app closes it by sending the next tree without it open.
         return false
