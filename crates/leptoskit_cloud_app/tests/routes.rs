@@ -13,6 +13,7 @@ use leptoskit_cloud_app::routes::Org;
 use leptoskit_cloud_app::routes::OrgBilling;
 use leptoskit_cloud_app::routes::OrgProject;
 use leptoskit_cloud_app::routes::OrgProjectEnv;
+use leptoskit_cloud_app::routes::OrgProjectSettings;
 use leptoskit_cloud_app::routes::Route;
 use leptoskit_cloud_app::routes::SignIn;
 use leptoskit_cloud_app::routes::SignInEmail;
@@ -98,6 +99,13 @@ fn every_page_has_its_address() {
 		(
 			"/acme/notes",
 			Route::OrgProject(OrgProject {
+				org: "acme".to_owned(),
+				project: "notes".to_owned(),
+			}),
+		),
+		(
+			"/acme/notes/settings",
+			Route::OrgProjectSettings(OrgProjectSettings {
 				org: "acme".to_owned(),
 				project: "notes".to_owned(),
 			}),

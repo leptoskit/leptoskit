@@ -25,6 +25,7 @@ main
   tablist "Organisation settings"
     tab "General" [selected=true]
     tab "Members"
+    tab "Projects"
   tabpanel "General"
     heading(2) "General"
     heading(3) "Organisation profile"

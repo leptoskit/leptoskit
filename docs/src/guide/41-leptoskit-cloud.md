@@ -201,7 +201,9 @@ The invitation is an email with a link. Someone's role in the organisation decid
 
 Someone can also have a role on a single project: `admin`, `developer` or `viewer`. It adds to their role in the organisation, and the stronger of the two counts. So a viewer of the organisation can be a developer on one project, and a role on a project never takes anything away.
 
-Run these in the project's folder, or name it with `--org` and `--project`:
+In the console, open the project and choose **Settings**. **People** lists everyone who has a role on it, and everyone who sees it because of their role in the organisation. You can give a role, change one or take one back there. In the organisation's own settings, **Projects** lists the roles on all of its projects.
+
+From a terminal, run these in the project's folder, or name it with `--org` and `--project`:
 
 ```sh
 lk cloud project access                                     # who can see it, and why
@@ -211,7 +213,7 @@ lk cloud project revoke sam@example.com                     # take it back
 
 Owners and admins of the organisation can do this for every project, and a project's own admins can do it for theirs. `lk cloud org access acme` lists every role on a single project in the organisation.
 
-For someone from outside the team, such as a contractor, invite them as a contributor to the projects they'll work on:
+For someone from outside the team, such as a contractor, invite them as a contributor to the projects they'll work on. The console offers this when you give a role to an address nobody in the organisation has. From a terminal, one invitation can name several projects:
 
 ```sh
 lk cloud org invite acme cy@example.com --role contributor --on web:developer --on docs-site:viewer
@@ -223,7 +225,7 @@ An API token can never do more than the person who made it. When someone's role 
 
 ### Move a project to another organisation
 
-A project that started as your own can move to your team's organisation, with everything in it:
+A project that started as your own can move to your team's organisation, with everything in it. In the console, open the project's **Settings** and use **Move to another organisation**. From a terminal:
 
 ```sh
 lk cloud project transfer notes --to acme --confirm notes
@@ -237,7 +239,7 @@ A few things change:
 - The new organisation pays for what it uses from then on. What it used before stays on the old organisation's bill.
 - The first build after the move is slower, because an organisation's build cache is never shared.
 
-The move waits for a deployment or backup that's under way, and is refused when the project doesn't fit the new organisation's plan. If that organisation already has a project with the same slug, `--slug` gives it another one there.
+The move waits for a deployment or backup that's under way, and is refused when the project doesn't fit the new organisation's plan. If that organisation already has a project with the same slug, `--slug` gives it another one there. The console asks for one in the same form.
 
 ## Configuring `[cloud]` in `leptoskit.toml`
 

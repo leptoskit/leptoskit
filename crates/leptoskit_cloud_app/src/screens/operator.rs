@@ -12,7 +12,6 @@ use leptoskit::db::Timestamp;
 use leptoskit::native::Capitalize;
 use leptoskit::native::Keyboard;
 use leptoskit::native::Role;
-use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 use leptoskit::query::MutateCallbacks;
 use leptoskit::query::SuccessArgs;
@@ -57,6 +56,7 @@ use crate::components::notice;
 use crate::components::plain_button;
 use crate::components::plan_days;
 use crate::components::problem;
+use crate::components::text_input;
 use crate::console::Console;
 use crate::console::FormProblem;
 use crate::console::GrantForm;
@@ -662,61 +662,6 @@ fn list(state: &OperatorState, label: &str, rows: impl IntoIterator<Item = Eleme
 		}))
 }
 
-/// A one-line text field: Enter does `submit`, and typing does `change`.
-fn text_input(
-	console: &Console,
-	value: &str,
-	keyboard: Keyboard,
-	enabled: bool,
-	change: impl Fn(&str) + Send + Sync + 'static,
-	submit: Action,
-	next: Option<FocusRequest>,
-) -> Element {
-	let typing = console.typing;
-
-	// Words are written as a sentence; an address or a count isn't.
-	let words = keyboard == Keyboard::Text;
-	// Enter moves on to the next field, as the key says, and sends the
-	// form from the last.
-	let enter: Action = match next {
-		Some(next) => Arc::new(move || next.request()),
-		None => submit,
-	};
-	TextInput()
-		.submit_label(if next.is_some() {
-			SubmitLabel::Next
-		} else {
-			SubmitLabel::Go
-		})
-		.value(value.to_owned())
-		.keyboard(keyboard)
-		.autocomplete("off")
-		.capitalize(if words {
-			Capitalize::Sentences
-		} else {
-			Capitalize::None
-		})
-		.autocorrect(words)
-		.read_only(!enabled)
-		.on_change(move |text: &str| change(text))
-		.on_key(move |key| {
-			if key.is("Enter", false, false, false) {
-				enter();
-				return EventOutcome::Handled;
-			}
-
-			EventOutcome::Unhandled
-		})
-		.on(NativeEventSlot::Focus, move |_| {
-			typing.set(true);
-			EventOutcome::Unhandled
-		})
-		.on(NativeEventSlot::Blur, move |_| {
-			typing.set(false);
-			EventOutcome::Unhandled
-		})
-}
-
 /// `problem`'s sentence when it's about `field`.
 fn about<'a>(problem: Option<&'a FormProblem>, field: &str) -> Option<&'a str> {
 	problem
@@ -1169,6 +1114,7 @@ fn invite_row(
 			id: &format!("operator-invite-revoke-{id}"),
 			asked: format!("Revoke the invite for {called}?"),
 			consequence: "Its code stops working now.",
+			kind: Kind::Danger,
 			answer: "Revoke",
 			busy_answer: "Revoking…",
 			busy,
@@ -1856,6 +1802,7 @@ fn grant_row(
 			id: &format!("operator-grant-revoke-{organization}"),
 			asked: format!("Revoke the {plan} plan granted to {organization}?"),
 			consequence: &consequence,
+			kind: Kind::Danger,
 			answer: "Revoke",
 			busy_answer: "Revoking…",
 			busy,

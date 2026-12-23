@@ -5,14 +5,12 @@
 use std::sync::Arc;
 
 use leptoskit::native::Keyboard;
-use leptoskit::native::Role;
 use leptoskit::native::SubmitLabel;
-use leptoskit::native::Tristate;
 use leptoskit::prelude::*;
 
+use super::Choice;
+use super::Choosable;
 use super::field_focused_hinted;
-use super::focus_ring;
-use super::problem_described;
 use crate::console::Console;
 use crate::style;
 
@@ -84,10 +82,6 @@ impl PlanChoice {
 	/// does `submit`, and Escape anywhere in it does `cancel`, when given.
 	/// `focus` moves keyboard focus to the group's Tab stop once, when given:
 	/// the chosen option, or the first.
-	#[expect(
-		clippy::too_many_lines,
-		reason = "one group of options, its keys and its marks, in the order it draws"
-	)]
 	pub fn build(
 		&self,
 		console: &Console,
@@ -97,133 +91,38 @@ impl PlanChoice {
 		cancel: Option<KeyAction>,
 		focus: Option<FocusRequest>,
 	) -> Element {
-		let order: Vec<(Option<String>, String)> = self
-			.none
-			.iter()
-			.map(|none| (None, none.clone()))
-			.chain(
-				self.plans
-					.iter()
-					.map(|(slug, name)| (Some(slug.clone()), name.clone())),
-			)
-			.collect();
-		let current = order.iter().position(|(slug, _)| *slug == self.chosen);
-		// One Tab stop for the group, the checked option or else the first;
-		// the arrow keys move between options and check the one they reach.
-		let focus = focus.unwrap_or_default();
-		let problem_id = format!("{}-plan-problem", self.id);
-		let note_id = format!("{}-plan-note", self.id);
-		// What the Tab stop is described by: the problem, then the note.
-		let described: Vec<String> = self
-			.problem
-			.as_ref()
-			.map(|_| problem_id.clone())
-			.into_iter()
-			.chain(self.note.as_ref().map(|_| note_id.clone()))
-			.collect();
-		let options = order
-			.iter()
-			.cloned()
-			.enumerate()
-			.map(|(index, (slug, name))| {
-				let selected = slug == self.chosen;
-				let stop = current.unwrap_or(0) == index;
-				let id = format!("{}-plan-{}", self.id, slug.as_deref().unwrap_or("none"));
-				// Busy, the choices keep focus and ignore presses, rather than
-				// go away from under it.
-				let enabled = self.enabled;
-				let mut choice = Pressable(name.clone())
-					.role(Role::Radio)
-					.tab_index(if stop { 0 } else { -1 })
-					.aria_busy(!enabled)
-					.aria_checked(if selected {
-						Tristate::True
-					} else {
-						Tristate::False
-					})
-					.class(if selected {
-						style::CHOICE_SELECTED
-					} else {
-						style::CHOICE
-					})
-					.test_id(&id)
-					.on_press({
-						let choose = choose.clone();
-						move || {
-							if enabled {
-								choose(slug.clone());
-							}
-						}
-					})
-					.child(crate::components::choice_mark(selected))
-					.child(Text(name));
-
-				// Focus lands on the Tab stop, which reads what's wrong.
-				if stop {
-					choice = choice.focus_on(focus);
-
-					if !described.is_empty() {
-						choice = choice.aria_described_by(described.clone());
-					}
-				}
-
-				focus_ring(console.focus, &id, choice)
-			})
-			.collect::<Vec<_>>();
-		let escape = cancel.clone();
-		let enabled = self.enabled;
-		let slugs: Vec<Option<String>> = order.into_iter().map(|(slug, _)| slug).collect();
-		// On a phone, a grid of two, or when there are three, a line they
-		// share by the width of their names (`style::document_css`), so none
-		// sits alone beside an empty cell, each name centred in its cell;
-		// one column under 340px, where three names don't fit across, each
-		// at the column's start so the rings line up (`style::document_css`);
-		// in a row from 640px.
-		let group = View()
-			.class(if slugs.len() == 3 {
-				"grid grid-cols-3 gap-2 sm:flex sm:flex-row sm:flex-wrap"
-			} else {
-				"grid grid-cols-2 gap-2 sm:flex sm:flex-row sm:flex-wrap"
-			})
-			.role(Role::RadioGroup)
-			.accessibility_label(self.label.clone())
+		let mut chooser = Choice {
+			id: format!("{}-plan", self.id),
+			label: self.label.clone(),
+			options: self
+				.none
+				.iter()
+				.map(|none| Choosable {
+					value: None,
+					key: "none".to_owned(),
+					name: none.clone(),
+				})
+				.chain(self.plans.iter().map(|(slug, name)| Choosable {
+					value: Some(slug.clone()),
+					key: slug.clone(),
+					name: name.clone(),
+				}))
+				.collect(),
+			// With no usual plan to fall back on, none chosen is no option
+			// chosen.
+			chosen: Some(self.chosen.clone()),
 			// Without a usual plan to fall back on, a plan must be chosen.
-			.aria_required(self.none.is_none())
-			.on_key(move |key| {
-				if let Some(cancel) = &escape
-					&& key.is("Escape", false, false, false)
-				{
-					cancel();
-					return EventOutcome::Handled;
-				}
-
-				if enabled && let Some(next) = super::radio_step(key, current, slugs.len()) {
-					choose(slugs[next].clone());
-					focus.request();
-					return EventOutcome::Handled;
-				}
-
-				EventOutcome::Unhandled
-			})
-			.children(options);
-		let mut chooser = View()
-			.class("flex-col gap-1.5 w-full")
-			.child(
-				Text(self.label.clone())
-					.class(style::FIELD_LABEL_ABOVE)
-					.aria_hidden(true),
-			)
-			.child(group)
-			.children(
-				self.problem
-					.as_deref()
-					.map(|problem| problem_described(problem).id(problem_id.clone())),
-			)
-			.children(
-				self.note
-					.clone()
-					.map(|note| Text(note).id(note_id.clone()).class(style::MUTED)),
-			);
+			required: self.none.is_none(),
+			problem: self.problem.clone(),
+			note: self.note.clone(),
+			enabled: self.enabled,
+		}
+		.build(
+			console.focus,
+			choose,
+			cancel.clone(),
+			focus.unwrap_or_default(),
+		);
 
 		// Shown once a plan is chosen; where there's no usual plan to fall
 		// back on, from the start, so the card's "for as long as you say"

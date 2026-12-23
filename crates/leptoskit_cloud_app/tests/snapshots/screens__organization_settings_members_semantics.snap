@@ -25,6 +25,7 @@ main
   tablist "Organisation settings"
     tab "General"
     tab "Members" [selected=true]
+    tab "Projects"
   tabpanel "Members"
     heading(2) "Members"
     heading(3) "Members"

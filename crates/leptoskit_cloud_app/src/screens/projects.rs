@@ -277,40 +277,54 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 		.role
 		.allows(leptoskit_cloud::access::Permission::CreateProject)
 	{
+		let members = super::members_link(organization);
+		// The plan is the team's business: a contributor sees neither it nor
+		// the bill.
+		let plan = members
+			.is_some()
+			.then(|| crate::components::plan_terms(plan));
+		let mut lines = vec![
+			View()
+				.class("flex-col gap-2")
+				.child(Heading(1, "No projects yet").class(style::DISPLAY))
+				.child(
+					Text(if members.is_some() {
+						format!(
+							"A project is one app here: its environments, its deployments and \
+							 what they cost. Owners, admins and developers make them in {}; \
+							 once they do, they show here.",
+							organization.name
+						)
+					} else {
+						// A contributor sees only what they're given.
+						format!(
+							"As a contributor in {}, you see the projects you're given a role \
+							 on, and none has been given to you yet. Its owners and admins, \
+							 and a project's own admins, give them.",
+							organization.name
+						)
+					})
+					.class(style::SECONDARY),
+				),
+			View()
+				.class("flex-col gap-1")
+				.children(members.map(|(words, href)| crate::components::link(words, href)))
+				// A phone has no rail: the way to another organisation,
+				// as the creator's page ends with it.
+				.children(several.then(|| {
+					View()
+						.class("flex md:hidden")
+						.child(crate::components::link(
+							"Your organisations →",
+							"/organizations",
+						))
+				})),
+		];
+		lines.extend(plan);
 		return View()
 			.class("flex-col items-start w-full")
 			.test_id("projects-empty")
-			.child(crate::components::wide_sheet(vec![
-				View()
-					.class("flex-col gap-2")
-					.child(Heading(1, "No projects yet").class(style::DISPLAY))
-					.child(
-						Text(format!(
-							"A project is one app here: its environments, its deployments and \
-							 what they cost. Owners, admins and developers make them in {}; once \
-							 they do, they show here.",
-							organization.name
-						))
-						.class(style::SECONDARY),
-					),
-				View()
-					.class("flex-col gap-1")
-					.child(crate::components::link(
-						"See the members and their roles in Organisation settings →",
-						format!("/{org}/settings/organization"),
-					))
-					// A phone has no rail: the way to another organisation,
-					// as the creator's page ends with it.
-					.children(several.then(|| {
-						View()
-							.class("flex md:hidden")
-							.child(crate::components::link(
-								"Your organisations →",
-								"/organizations",
-							))
-					})),
-				crate::components::plan_terms(plan),
-			]));
+			.child(crate::components::wide_sheet(lines));
 	}
 	let lines = vec![
 		View()
@@ -344,6 +358,20 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 		}
 		.build(console.copied),
 	];
+	// A project often starts as someone's own, before there's a team to give
+	// it to.
+	let bring = (!organization.personal)
+		.then(|| match console.me() {
+			Load::Ready(me) => me.organizations.into_iter().find(|own| own.personal),
+			_ => None,
+		})
+		.flatten()
+		.map(|own| {
+			crate::components::link(
+				"Have a project of your own already? Move it here from its Settings →",
+				format!("/{}", own.slug),
+			)
+		});
 	// A team is for working with other people: a new one says how they
 	// get in, where the person may invite them.
 	let invite = (!organization.personal
@@ -376,7 +404,7 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 		plan,
 		grant.into_iter().collect(),
 	));
-	// Then the other way in, and the ways on: inviting people, and on a
+	// Then the other ways in, and the ways on: inviting people, and on a
 	// phone, which has no rail, switching to another organisation.
 	let switch = several.then(|| {
 		View()
@@ -399,6 +427,7 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 						format!("/{org}/new"),
 					)),
 			)
+			.children(bring)
 			.children(invite)
 			.children(switch),
 	);

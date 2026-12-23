@@ -356,7 +356,7 @@ button:focus-visible>[data-testid=copy-face]{outline:3px dashed var(--cloud-focu
 [data-testid=scale-facts]>*{align-items:baseline!important}
 @media (max-width:639px) {
   [role=radiogroup][class~=grid] [role=radio]{justify-content:center}
-  [role=radiogroup][class~=grid-cols-3]{display:flex!important;flex-wrap:wrap}
+  [role=radiogroup][class~=grid-cols-3]{display:flex!important;flex-flow:row wrap!important}
   [role=radiogroup][class~=grid-cols-3]>*{flex:1 1 auto}
   [role=radiogroup][class~=grid-cols-3] [role=radio]{padding-inline:10px!important}
 }
