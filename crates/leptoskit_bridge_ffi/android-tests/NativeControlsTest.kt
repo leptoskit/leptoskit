@@ -12,6 +12,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -390,6 +391,8 @@ class NativeControlsTest {
             assertEquals(0, popover.content.childCount)
             assertTrue(checkNotNull(modal.state).open)
             assertFalse(checkNotNull(popover.state).open)
+            // A popup window takes what the popover holds, which must have no parent by then.
+            assertNull(popover.content.parent)
 
             // The root is in no window, so an open overlay has nowhere to show and nothing asks to close.
             assertFalse(modal.showing)
