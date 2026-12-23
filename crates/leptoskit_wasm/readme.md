@@ -80,7 +80,7 @@ The host keeps the wire tree a tree and traps the offending call otherwise:
 - `node_insert` moves a child that already has a parent, like the DOM's `insertBefore`; an `index` past the end appends.
 - `node_insert` refuses to put a node inside itself or its own descendants, and the tree may be at most `MAX_TREE_DEPTH` (256) levels deep.
 - `node_delete` destroys one node; its children become parentless and must be reattached or deleted.
-- `commit` renders the single parentless node as the root. More than one parentless node traps; no nodes at all leaves the previous interface on screen.
+- `commit` renders the single parentless node as the root, once the guest returns: a guest that commits several times in one call shows the last, and edits after it wait for the next. More than one parentless node traps; no nodes at all leaves the previous interface on screen.
 - Control values are validated when decoded, and complete trees are validated before commit. Leaf children, missing radio groups, duplicate radio selection, and invalid slider/progress values trap before changing the committed native interface.
 
 ### Memory ownership
