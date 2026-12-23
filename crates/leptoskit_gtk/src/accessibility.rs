@@ -28,6 +28,7 @@ use gtk::prelude::Cast;
 use gtk::prelude::ObjectExt;
 use gtk::prelude::WidgetExt;
 use leptoskit_native::Aria;
+use leptoskit_native::Current;
 use leptoskit_native::Live;
 use leptoskit_native::NativeKind;
 use leptoskit_native::NativeProps;
@@ -208,7 +209,7 @@ fn take_back(control: &gtk::Widget, before: &Aria, aria: &Aria) {
 		),
 		(
 			State::Selected,
-			before.selected.is_some() && aria.selected.is_none(),
+			selected(before).is_some() && selected(aria).is_none(),
 		),
 		(
 			State::Expanded,
@@ -395,6 +396,16 @@ fn apply_properties(control: &gtk::Widget, aria: &Aria, kind: NativeKind) {
 	}
 }
 
+/// Whether the element reads as selected, for one that says either way. GTK
+/// has no word for the current page or step, so that is the selected one.
+fn selected(aria: &Aria) -> Option<bool> {
+	let current = aria
+		.current
+		.is_some_and(|current| current != Current::False);
+
+	if current { Some(true) } else { aria.selected }
+}
+
 fn apply_states(control: &gtk::Widget, aria: &Aria) {
 	let mut states = Vec::new();
 
@@ -406,7 +417,7 @@ fn apply_states(control: &gtk::Widget, aria: &Aria) {
 		states.push(accessible::State::Pressed(tristate(pressed)));
 	}
 
-	if let Some(selected) = aria.selected {
+	if let Some(selected) = selected(aria) {
 		states.push(accessible::State::Selected(Some(selected)));
 	}
 
@@ -490,6 +501,22 @@ mod tests {
 			Some(("Payment failed".to_owned(), Live::Assertive))
 		);
 		assert_eq!(hears(Some(&failed), &failed), None);
+	}
+
+	#[test]
+	fn the_current_page_reads_as_the_selected_one() {
+		let says = |chosen: Option<bool>, current: Option<Current>| {
+			let mut props = NativeProps::default();
+			props.aria_mut().selected = chosen;
+			props.aria_mut().current = current;
+			selected(props.aria())
+		};
+
+		assert_eq!(says(None, Some(Current::Page)), Some(true));
+		assert_eq!(says(Some(false), Some(Current::Step)), Some(true));
+		assert_eq!(says(Some(true), None), Some(true));
+		assert_eq!(says(None, Some(Current::False)), None);
+		assert_eq!(says(None, None), None);
 	}
 
 	#[test]

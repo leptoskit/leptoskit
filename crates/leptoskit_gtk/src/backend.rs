@@ -1122,9 +1122,12 @@ impl NativeBackend for GtkBackend {
 		}
 
 		// GTK fixes the accessible role of native controls itself; an
-		// explicit role restyles plain containers at creation.
+		// explicit role restyles plain containers at creation. A spinner has
+		// none of its own, and GTK keeps the name of such a widget to itself.
 		if let Some(role) = props.aria().role {
 			control.set_accessible_role(crate::accessibility::role(role));
+		} else if kind == NativeKind::ActivityIndicator {
+			control.set_accessible_role(gtk::AccessibleRole::ProgressBar);
 		}
 
 		if kind == NativeKind::Switch {
@@ -2891,6 +2894,8 @@ mod gtk_tests {
 	use leptoskit_native::NativeEvent;
 	use leptoskit_native::NativeKind;
 	use leptoskit_native::NativeProps;
+	use leptoskit_native::Role;
+	use leptoskit_native::components::ActivityIndicator;
 	use leptoskit_native::components::TextInput;
 	use leptoskit_yoga::NodeId;
 	use leptoskit_yoga::Yoga;
@@ -2940,6 +2945,34 @@ mod gtk_tests {
 		an_animated_scroll_moves_over_several_frames();
 		the_text_size_follows_the_font_resolution();
 		a_field_without_a_text_keeps_what_the_person_typed();
+		a_spinner_reads_as_progress_unless_it_has_a_role();
+	}
+
+	fn a_spinner_reads_as_progress_unless_it_has_a_role() {
+		let mut yoga = Yoga::new();
+		let [root, plain, status] = std::array::from_fn(|_| yoga.create_node());
+		let mut backend = GtkBackend::new();
+		let indicator = ActivityIndicator(true).aria_label("Loading");
+		batch(
+			&mut backend,
+			[
+				create(root, NativeKind::View, NativeProps::default()),
+				create(
+					plain,
+					NativeKind::ActivityIndicator,
+					indicator.clone().props,
+				),
+				create(
+					status,
+					NativeKind::ActivityIndicator,
+					indicator.role(Role::Status).props,
+				),
+			],
+		);
+		let role = |id| control::<gtk::Spinner>(&backend, id).accessible_role();
+
+		assert_eq!(role(plain), gtk::AccessibleRole::ProgressBar);
+		assert_eq!(role(status), gtk::AccessibleRole::Status);
 	}
 
 	/// 96 dots an inch is the standard size, and "Large Text" is 1.25 of it.
