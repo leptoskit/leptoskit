@@ -276,10 +276,12 @@ mod tests {
 		(String::new(), String::new())
 	}
 
+	/// Answer and say that the connection ends here. Otherwise the agent may
+	/// send its next request on it just before the test drops it.
 	fn respond(stream: &mut std::net::TcpStream, status: &str, body: &str) {
 		let response = format!(
-			"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: \
-			 {}\r\n\r\n{body}",
+			"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nConnection: \
+			 close\r\nContent-Length: {}\r\n\r\n{body}",
 			body.len()
 		);
 		stream.write_all(response.as_bytes()).unwrap();

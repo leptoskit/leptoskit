@@ -8,7 +8,23 @@ use anyhow::Context;
 use anyhow::Result;
 use fs4::FileExt;
 
-pub(super) fn acquire(root: &Path) -> Result<File> {
+/// The native build lock of one application, released when the guard drops
+/// rather than when the last inherited descriptor closes.
+#[derive(Debug)]
+pub(super) struct BuildLock {
+	file: File,
+}
+
+impl Drop for BuildLock {
+	fn drop(&mut self) {
+		// On Unix, `flock` belongs to the open file description. A child forked
+		// by a concurrent spawn shares it until it execs or exits, so closing
+		// the file alone can leave the lock held for a moment longer.
+		let _ = FileExt::unlock(&self.file);
+	}
+}
+
+pub(super) fn acquire(root: &Path) -> Result<BuildLock> {
 	let directory = root
 		.canonicalize()
 		.context("canonicalize native application directory")?
@@ -35,32 +51,17 @@ pub(super) fn acquire(root: &Path) -> Result<File> {
 		}
 	}
 
-	// Retain the file through platform bundling. Never unlink it: a waiter
-	// could otherwise hold a different inode and bypass mutual exclusion.
-	Ok(file)
+	// Retain the lock through platform bundling. Never unlink the file: a
+	// waiter could otherwise hold a different inode and bypass mutual exclusion.
+	Ok(BuildLock { file })
 }
 
 #[cfg(test)]
 mod tests {
-	use std::sync::Mutex;
-	use std::sync::MutexGuard;
-	use std::sync::PoisonError;
-
 	use super::*;
-
-	/// `flock` locks belong to the open file description, and a child process
-	/// forked while another test holds or drops a guard briefly shares that
-	/// description. Serialize these tests so a sibling's subprocess cannot keep
-	/// a released lock alive.
-	static SERIAL: Mutex<()> = Mutex::new(());
-
-	fn serial() -> MutexGuard<'static, ()> {
-		SERIAL.lock().unwrap_or_else(PoisonError::into_inner)
-	}
 
 	#[test]
 	fn competing_builds_fail_and_release_allows_retry() {
-		let _serial = serial();
 		let app = tempfile::tempdir().unwrap();
 		let other_app = tempfile::tempdir().unwrap();
 		let guard = acquire(app.path()).unwrap();
@@ -76,9 +77,22 @@ mod tests {
 		let _retry = acquire(app.path()).unwrap();
 	}
 
+	/// A child forked while the lock is held shares its open file description
+	/// until it execs, as this second descriptor does.
+	#[cfg(unix)]
+	#[test]
+	fn a_dropped_lock_is_free_while_a_child_still_shares_it() {
+		let app = tempfile::tempdir().unwrap();
+		let guard = acquire(app.path()).unwrap();
+		let shared = guard.file.try_clone().unwrap();
+		drop(guard);
+
+		let _retry = acquire(app.path()).unwrap();
+		drop(shared);
+	}
+
 	#[test]
 	fn separate_process_cannot_acquire_an_active_build_lock() {
-		let _serial = serial();
 		const APP_PATH: &str = "LEPTOSKIT_TEST_NATIVE_LOCK_APP";
 
 		if let Some(path) = std::env::var_os(APP_PATH) {
@@ -113,7 +127,6 @@ mod tests {
 	#[cfg(any(unix, windows))]
 	#[test]
 	fn directory_aliases_contend_for_the_same_lock() {
-		let _serial = serial();
 		let directory = tempfile::tempdir().unwrap();
 		let app = directory.path().join("app");
 		let alias = directory.path().join("alias");
