@@ -109,7 +109,8 @@ internal class NativeAccessibility {
             role(info)
             states(host, info)
             hints(host, info)
-            collection(host, info)
+
+            if (aria.role in TABLES || aria.role in CELLS) grid(host, info) else collection(host, info)
         }
 
         private fun role(info: AccessibilityNodeInfo) {
@@ -204,6 +205,61 @@ internal class NativeAccessibility {
                 )
         }
 
+        /** Says how many rows and columns a table has, and which of them a cell is in. */
+        private fun grid(
+            host: View,
+            info: AccessibilityNodeInfo,
+        ) {
+            if (aria.role in TABLES) {
+                val rows = inside(host) { it.role == "row" }
+                @Suppress("DEPRECATION")
+                info.collectionInfo =
+                    AccessibilityNodeInfo.CollectionInfo.obtain(
+                        aria.rowCount?.takeIf { it > 0 } ?: rows.size,
+                        aria.columnCount?.takeIf { it > 0 } ?: rows.maxOfOrNull { cells(it).size } ?: 0,
+                        false,
+                    )
+
+                return
+            }
+            val row = around(host) { it.role == "row" } ?: return
+            val table = around(row) { it.role in TABLES } ?: return
+            val rowIndex = delegates[row]?.aria?.rowIndex ?: (inside(table) { it.role == "row" }.indexOf(row) + 1)
+            val columnIndex = aria.columnIndex ?: (cells(row).indexOf(host) + 1)
+            @Suppress("DEPRECATION")
+            info.collectionItemInfo =
+                AccessibilityNodeInfo.CollectionItemInfo.obtain(
+                    rowIndex - 1,
+                    1,
+                    columnIndex - 1,
+                    1,
+                    aria.role in HEADERS,
+                    info.isSelected,
+                )
+        }
+
+        private fun cells(row: View) = inside(row) { it.role in CELLS }
+
+        /** The views inside [view] that are [wanted], without those inside one of them, in order. */
+        private fun inside(
+            view: View,
+            wanted: (WidgetAria) -> Boolean,
+        ): List<View> {
+            val group = view as? ViewGroup ?: return emptyList()
+
+            return (0 until group.childCount).map(group::getChildAt).flatMap { child ->
+                if (delegates[child]?.aria?.let(wanted) == true) listOf(child) else inside(child, wanted)
+            }
+        }
+
+        /** The nearest view around [view] that is [wanted]. */
+        private fun around(
+            view: View,
+            wanted: (WidgetAria) -> Boolean,
+        ): View? =
+            generateSequence(view.parent as? View) { it.parent as? View }
+                .firstOrNull { delegates[it]?.aria?.let(wanted) == true }
+
         /** The items on screen, or how many there are in all when an item says so. */
         private fun itemCount(list: ViewGroup): Int {
             val items = if (list is ScrollView) list.getChildAt(0) as? ViewGroup ?: return 0 else list
@@ -253,6 +309,10 @@ internal class NativeAccessibility {
 
         /** Roles whose items TalkBack counts. */
         val COLLECTIONS = setOf("list", "listbox", "menu", "menubar", "radiogroup", "tablist", "tree", "feed")
+
+        val TABLES = setOf("table", "grid", "treegrid")
+        val HEADERS = setOf("columnheader", "rowheader")
+        val CELLS = HEADERS + setOf("cell", "gridcell")
 
         /** Roles read as one thing. The same list as `Role::reads_as_one` in `leptoskit_native`. */
         val READ_AS_ONE =
