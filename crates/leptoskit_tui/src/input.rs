@@ -63,6 +63,7 @@ pub fn key_press(key: Key) -> Option<leptoskit_native::KeyPress> {
 		KeyCode::PageUp => ("PageUp".to_owned(), false),
 		KeyCode::PageDown => ("PageDown".to_owned(), false),
 		KeyCode::Escape => ("Escape".to_owned(), false),
+		KeyCode::Function(number) => (format!("F{number}"), false),
 		KeyCode::Other => return None,
 	};
 
@@ -78,6 +79,7 @@ pub fn key_press(key: Key) -> Option<leptoskit_native::KeyPress> {
 
 /// The keys the backend routes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(variant_size_differences, reason = "a character is four bytes")]
 pub enum KeyCode {
 	/// A character key, including space.
 	Char(char),
@@ -109,6 +111,8 @@ pub enum KeyCode {
 	PageDown,
 	/// Escape.
 	Escape,
+	/// A function key: 1 for F1.
+	Function(u8),
 	/// A key the backend does not route, which every widget ignores.
 	Other,
 }

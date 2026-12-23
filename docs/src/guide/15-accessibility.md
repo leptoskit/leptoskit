@@ -178,10 +178,11 @@ fn Notes() -> Element {
 
 `Shortcut::primary` holds the platform's command key: ⌘ on Apple devices and Ctrl everywhere else, the same rule as `KeyPress::is_primary`. Add `.shift()` or `.alt()` for more modifiers. A letter matches in either case, so `Shortcut::key("w").shift()` is Shift+W. `unless_typing()` leaves the key alone while the person types in a text field, so a plain letter stays a letter there.
 
-A shortcut lasts as long as the component that made it, and the latest `run` replaces the last one when the screen builds again. When two shortcuts match the same key, the one made last runs, so a screen's own shortcut wins over the app's. A key an element's `on_key` handles never reaches a shortcut, so a dialog that takes Enter or Escape keeps it. A shortcut that runs takes the key from the browser, so ⌘K does not also open the browser's search.
+A shortcut lasts as long as the component that made it, and the latest `run` replaces the last one when the screen builds again. When two shortcuts match the same key, the one made last runs, so a screen's own shortcut wins over the app's. A key an element's `on_key` handles never reaches a shortcut, so a dialog that takes Enter or Escape keeps it. While a `Modal` is open, no shortcut runs. A shortcut that runs takes the key from the browser, so ⌘K does not also open the browser's search.
 
 - **Web:** shortcuts listen on the window.
-- **Native and terminal:** hosts don't deliver keys to shortcuts yet, so a shortcut does nothing there for now.
+- **Windows, Linux and the terminal:** shortcuts listen on the app's windows. A terminal is never told about ⌘, so `Shortcut::primary` means Ctrl there, also on a Mac.
+- **macOS, iOS and Android:** these don't deliver keys to shortcuts yet, so a shortcut does nothing there for now.
 
 A plain container with a `role` or an `aria_label` becomes one accessibility element, merging its content the way React Native's `accessible` does — VoiceOver and TalkBack read the card below as a single item:
 
@@ -282,4 +283,4 @@ Leave room for it. At the largest sizes text is two or three times as tall:
 
 ## Limits and what comes next
 
-Widget behaviors — disclosure, toggle buttons, tabs, field wiring, dialogs — now ship as headless components in `leptoskit_aria`; see the [accessible components guide](16-accessible-components.md). Focus scopes, traps, and restoration — the prerequisite for containing dialog focus — are still pending, as are custom accessibility actions (React Native's `accessibilityActions`, Flutter's `customSemanticsActions`). Keyboard shortcuts don't reach native and terminal apps yet either.
+Widget behaviors — disclosure, toggle buttons, tabs, field wiring, dialogs — now ship as headless components in `leptoskit_aria`; see the [accessible components guide](16-accessible-components.md). Focus scopes, traps, and restoration — the prerequisite for containing dialog focus — are still pending, as are custom accessibility actions (React Native's `accessibilityActions`, Flutter's `customSemanticsActions`). Keyboard shortcuts don't reach macOS, iOS and Android apps yet either.

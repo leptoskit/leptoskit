@@ -230,6 +230,8 @@ impl TuiHost {
 		source: &mut dyn EventSource,
 		out: &mut dyn OutputSink,
 	) -> Result<Exit, crate::TuiError> {
+		// ⌘ never reaches a terminal, so shortcuts use control on a Mac too.
+		leptoskit_native::props::register_primary_is_command_hook(|| false);
 		// A terminal can briefly report a zero dimension during startup;
 		// every frame needs at least one cell.
 		self.size = clamped(out.size()?);

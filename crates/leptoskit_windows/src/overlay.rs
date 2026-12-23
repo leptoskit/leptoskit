@@ -81,6 +81,27 @@ pub(crate) fn dialog_for(target: HWND, host: HWND) -> HWND {
 	}
 }
 
+/// The overlay a top-level window shows, if it is a shell.
+pub(crate) fn shown_in(window: HWND) -> Option<Rc<Widget>> {
+	let atom = SHELL_ATOM.load(Ordering::Relaxed);
+
+	if atom == 0 || window.is_invalid() {
+		return None;
+	}
+
+	// SAFETY: The class names the windows `shell_proc` runs, whose user data
+	// is a context until their last message clears it.
+	unsafe {
+		if GetClassLongPtrW(window, GCW_ATOM) as u16 != atom {
+			return None;
+		}
+
+		let context = GetWindowLongPtrW(window, GWLP_USERDATA) as *const Context;
+
+		context.as_ref()?.widget.upgrade()
+	}
+}
+
 /// What a shell's window procedure knows of its overlay.
 struct Context {
 	widget: Weak<Widget>,

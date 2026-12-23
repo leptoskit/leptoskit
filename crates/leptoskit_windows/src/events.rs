@@ -17,6 +17,7 @@ use windows::Win32::UI::Accessibility::UiaRootObjectId;
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::DefSubclassProc;
+use windows::Win32::UI::Shell::GetWindowSubclass;
 use windows::Win32::UI::Shell::RemoveWindowSubclass;
 use windows::Win32::UI::Shell::SetWindowSubclass;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -31,6 +32,7 @@ use crate::drawing::Brush;
 use crate::drawing::draw_text;
 use crate::drawing::rgb;
 use crate::drawing::text_flags;
+use crate::keys::KeyListener;
 
 /// A UI-thread callback receiving a native user proposal.
 pub type EventListener = Rc<dyn Fn(NodeId, NativeEvent)>;
@@ -38,6 +40,7 @@ pub type EventListener = Rc<dyn Fn(NodeId, NativeEvent)>;
 #[derive(Default)]
 pub(crate) struct EventSink {
 	pub listener: RefCell<Option<EventListener>>,
+	pub keys: RefCell<Option<KeyListener>>,
 	suppressed: Cell<usize>,
 	/// The widgets under the pointer that track it, innermost first.
 	pub pointed: RefCell<Vec<Weak<Widget>>>,
@@ -49,6 +52,13 @@ impl EventSink {
 	pub fn suppress(self: &Rc<Self>) -> Suppression {
 		self.suppressed.set(self.suppressed.get() + 1);
 		Suppression(Rc::clone(self))
+	}
+
+	/// What hears a key now, if anything does.
+	pub fn key_listener(&self) -> Option<KeyListener> {
+		(self.suppressed.get() == 0)
+			.then(|| self.keys.borrow().clone())
+			.flatten()
 	}
 
 	pub fn emit(&self, widget: &Widget, event: NativeEvent) {
@@ -91,6 +101,30 @@ pub(crate) fn install_subclass(widget: &Rc<Widget>, hwnd: HWND, control: bool) {
 		}
 		panic!("Windows could not install a native widget subclass");
 	}
+}
+
+/// The live widget whose windows `window` is, or is inside.
+pub(crate) fn widget_around(mut window: HWND) -> Option<Rc<Widget>> {
+	while !window.is_invalid() {
+		let mut data = 0;
+		// SAFETY: The query accepts any window handle and fills one local
+		// number, the context `install_subclass` gave this window. The
+		// subclass owns that context for as long as the window has it.
+		let context = unsafe {
+			GetWindowSubclass(window, Some(subclass), 1, Some(&raw mut data))
+				.as_bool()
+				.then(|| &*(data as *const Context))
+		};
+
+		if let Some(context) = context {
+			return context.widget.upgrade().filter(|widget| widget.alive.get());
+		}
+
+		// SAFETY: The query accepts any window handle.
+		window = unsafe { GetAncestor(window, GA_PARENT) };
+	}
+
+	None
 }
 
 unsafe extern "system" fn subclass(

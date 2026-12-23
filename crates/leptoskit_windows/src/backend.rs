@@ -43,6 +43,7 @@ use crate::drawing::WindowsTextMeasurer;
 use crate::events::EventListener;
 use crate::events::EventSink;
 use crate::events::install_subclass;
+use crate::keys::KeyListener;
 use crate::overlay::Shell;
 use crate::pointer::Tooltip;
 use crate::pointer::sync_tooltip;
@@ -287,6 +288,20 @@ impl WindowsBackend {
 	/// actions.
 	pub fn set_event_listener(&mut self, listener: EventListener) {
 		*self.sink.listener.borrow_mut() = Some(listener);
+	}
+
+	/// Receives each key [`WindowsWindow`](crate::WindowsWindow)'s message
+	/// loop takes for this backend's windows, at the element with focus or at
+	/// the root, before a control acts on it. The control never sees a key the
+	/// listener answers [`EventOutcome::Handled`] for.
+	///
+	/// Deliver it to the surface as a [`NativeEvent::Key`], which runs the
+	/// `on_key` handlers around the element and then the app's shortcuts.
+	///
+	/// [`EventOutcome::Handled`]: leptoskit_native::EventOutcome::Handled
+	/// [`NativeEvent::Key`]: leptoskit_native::NativeEvent::Key
+	pub fn set_key_listener(&mut self, listener: KeyListener) {
+		*self.sink.keys.borrow_mut() = Some(listener);
 	}
 
 	/// The outer window whose frame is controlled by Yoga.

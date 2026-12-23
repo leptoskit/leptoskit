@@ -29,9 +29,9 @@ type OnChange = Arc<dyn Fn(usize) + Send + Sync>;
 /// arrow keys, Home and End move to another option, choose it, and take
 /// focus with them. Enter and Space choose the focused option.
 ///
-/// The web and the terminal deliver key presses. The other backends do not
-/// yet, and they also ignore `tabindex`, so every option stays reachable
-/// with Tab there.
+/// The web, the terminal, Windows and Linux deliver key presses. macOS, iOS
+/// and Android do not yet. The native backends also ignore `tabindex`, so
+/// every option stays reachable with Tab there.
 ///
 /// Each option is named by its label. Build the group on every render from
 /// current state and turn it into an element with `Element::from`:

@@ -1627,6 +1627,7 @@ dependencies = [
  "gtk4",
  "leptoskit_native",
  "leptoskit_yoga",
+ "libc",
  "pangocairo",
 ]
 
