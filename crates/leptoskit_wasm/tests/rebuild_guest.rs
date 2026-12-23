@@ -10,17 +10,9 @@ use leptoskit_wasm::WasmHost;
 
 #[test]
 fn remembered_state_survives_a_rebuild_and_leaves_with_its_screen() {
-	let Some(wasm) = common::load_guest_fixture(common::GuestFixture {
-		env_var: "LEPTOSKIT_REBUILD_GUEST",
-		package: "rebuild_guest_probe",
-		release: false,
-		features: &[],
-		target_subdir: "",
-	}) else {
+	let Some(mut host) = open(320.0) else {
 		return;
 	};
-	let mut host = WasmHost::headless(&wasm).expect("the rebuild guest instantiates");
-	host.start(320.0, 480.0).expect("the rebuild guest mounts");
 	assert_eq!(texts(&host), ["Tap", "Remembered: 0", "Fresh: 0", "Leave"]);
 
 	press(&mut host, 0);
@@ -42,6 +34,75 @@ fn remembered_state_survives_a_rebuild_and_leaves_with_its_screen() {
 		["Tap", "Remembered: 0", "Fresh: 0", "Leave"],
 		"leaving the screen released what it remembered"
 	);
+}
+
+/// Nothing answers a plugin call here, so what a screen starts while it is
+/// built has to run because the runtime runs it. The list's rows are in a box
+/// of their own, so the last text is empty.
+#[test]
+fn work_a_screen_starts_runs_before_the_turn_ends() {
+	let Some(mut host) = open(100.0) else {
+		return;
+	};
+	assert_eq!(
+		texts(&host),
+		[
+			"Add a row",
+			"Effect: 2",
+			"Task: 1",
+			"Rows started: 2",
+			"Pressed: 0",
+			""
+		]
+	);
+
+	// A list that changed builds each of its rows again.
+	press(&mut host, 0);
+	assert_eq!(
+		texts(&host),
+		[
+			"Add a row",
+			"Effect: 3",
+			"Task: 1",
+			"Rows started: 5",
+			"Pressed: 1",
+			""
+		]
+	);
+}
+
+#[test]
+fn a_screen_that_always_queues_more_work_gives_the_turn_back() {
+	let Some(mut host) = open(200.0) else {
+		return;
+	};
+	let opened = builds(&host);
+	assert!(opened > 1, "its task ran: {opened}");
+
+	press(&mut host, 0);
+	assert!(builds(&host) > opened, "the next turn carries on");
+}
+
+/// How often the restless screen says it was built.
+fn builds(host: &WasmHost<HeadlessBackend>) -> u32 {
+	texts(host)[1]
+		.strip_prefix("Builds: ")
+		.and_then(|count| count.parse().ok())
+		.expect("a build count")
+}
+
+/// Opens the app at a width, which picks its first screen.
+fn open(width: f32) -> Option<WasmHost<HeadlessBackend>> {
+	let wasm = common::load_guest_fixture(common::GuestFixture {
+		env_var: "LEPTOSKIT_REBUILD_GUEST",
+		package: "rebuild_guest_probe",
+		release: false,
+		features: &[],
+		target_subdir: "",
+	})?;
+	let mut host = WasmHost::headless(&wasm).expect("the rebuild guest instantiates");
+	host.start(width, 480.0).expect("the rebuild guest mounts");
+	Some(host)
 }
 
 /// The text of each child of the root, in order.
