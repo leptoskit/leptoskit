@@ -10,6 +10,7 @@ use leptoskit_table::Column;
 use leptoskit_table::DataTable;
 use leptoskit_table::TableLabels;
 use leptoskit_table::TableState;
+use leptoskit_table::for_header_press;
 use leptoskit_testing::Finder;
 use leptoskit_testing::TestError;
 use leptoskit_testing::WidgetTester;
@@ -82,6 +83,13 @@ fn header(tester: &WidgetTester, name: &str) -> Result<leptoskit_testing::Widget
 	tester.find(&Finder::aria_role(Role::ColumnHeader, name))
 }
 
+/// What the button of the Moons column says of the sort.
+fn sorted_words(tester: &WidgetTester) -> Result<Option<String>, TestError> {
+	let button = tester.find(&Finder::aria_role(Role::Button, "Moons"))?;
+
+	Ok(button.props.aria().description.clone())
+}
+
 #[test]
 fn header_presses_sort_the_rendered_rows() -> Result<(), TestError> {
 	let (_, mut tester) = mount(TableState::new().with_page_size(10), &DATA)?;
@@ -99,6 +107,11 @@ fn header_presses_sort_the_rendered_rows() -> Result<(), TestError> {
 		moons.props.aria().extra.get("aria-sort"),
 		Some(&"ascending".to_owned())
 	);
+	assert_eq!(
+		sorted_words(&tester)?.as_deref(),
+		Some("Sorted ascending"),
+		"not every screen reader says aria-sort"
+	);
 	let venus = tester.find(&Finder::text("Venus"))?;
 	let mars = tester.find(&Finder::text("Mars"))?;
 	assert!(venus.frame.y < mars.frame.y, "no moons sorts first");
@@ -110,6 +123,7 @@ fn header_presses_sort_the_rendered_rows() -> Result<(), TestError> {
 		moons.props.aria().extra.get("aria-sort"),
 		Some(&"descending".to_owned())
 	);
+	assert_eq!(sorted_words(&tester)?.as_deref(), Some("Sorted descending"));
 	let saturn = tester.find(&Finder::text("Saturn"))?;
 	let venus = tester.find(&Finder::text("Venus"))?;
 	assert!(saturn.frame.y < venus.frame.y, "Saturn leads Venus");
@@ -122,6 +136,7 @@ fn header_presses_sort_the_rendered_rows() -> Result<(), TestError> {
 	tester.tap(&Finder::aria_role(Role::Button, "Moons"))?;
 	let moons = header(&tester, "Moons")?;
 	assert_eq!(moons.props.aria().extra.get("aria-sort"), None);
+	assert_eq!(sorted_words(&tester)?, None);
 	Ok(())
 }
 
@@ -228,17 +243,12 @@ fn labels_translate_the_controls() -> Result<(), TestError> {
 		previous_page: "Anterior".to_owned(),
 		next_page: "Siguiente".to_owned(),
 		page_status: Arc::new(|page, pages| format!("Página {page} de {pages}")),
+		ascending: "Orden ascendente".to_owned(),
+		descending: "Orden descendente".to_owned(),
 	};
+	let sorted = for_header_press(&TableState::new().with_page_size(2), "moons");
 	let tester = WidgetTester::new(
-		move || {
-			DataTable(
-				&make_columns(),
-				&DATA,
-				&TableState::new().with_page_size(2),
-				&labels,
-				|_| (),
-			)
-		},
+		move || DataTable(&make_columns(), &DATA, &sorted, &labels, |_| ()),
 		800.0,
 		600.0,
 	)?;
@@ -246,6 +256,7 @@ fn labels_translate_the_controls() -> Result<(), TestError> {
 	tester.find(&Finder::aria_role(Role::Button, "Anterior"))?;
 	tester.find(&Finder::aria_role(Role::Button, "Siguiente"))?;
 	tester.find(&Finder::text("Página 1 de 2"))?;
+	assert_eq!(sorted_words(&tester)?.as_deref(), Some("Orden ascendente"));
 	Ok(())
 }
 
@@ -317,5 +328,22 @@ fn custom_cell_view_sticky_header_and_virtualized_data_table() -> Result<(), Tes
 	assert!(grid.children[0].classes().classes().contains("sticky"));
 	let rendered_rows = &grid.children[1].children[0].children;
 	assert_eq!(rendered_rows.len(), 10, "only 10 rows built out of 50,000");
+
+	// The table holds a group of rows, and each says which row it is.
+	assert_eq!(grid.children[1].props.aria().role, Some(Role::RowGroup));
+	assert_eq!(
+		grid.children[0].props.aria().extra.get("aria-rowindex"),
+		Some(&"1".to_owned())
+	);
+	let placed = rendered_rows[0].props.aria();
+	assert_eq!(placed.role, Some(Role::Presentation));
+	assert_eq!((placed.pos_in_set, placed.set_size), (None, None));
+	let row = rendered_rows[0].children[0].props.aria();
+	assert_eq!(row.role, Some(Role::Row));
+	assert_eq!(
+		row.extra.get("aria-rowindex"),
+		Some(&"1002".to_owned()),
+		"the 1,001st row of data comes after the header"
+	);
 	Ok(())
 }

@@ -241,9 +241,17 @@ internal data class WidgetAria(
     val roleDescription: String? = null,
     val valueText: String? = null,
     val tabIndex: Int? = null,
+    /** Where a table's rows and cells are, and how many it has, counted from one. */
+    val rowCount: Int? = null,
+    val rowIndex: Int? = null,
+    val columnCount: Int? = null,
+    val columnIndex: Int? = null,
 ) {
     companion object {
         fun fromJson(aria: JSONObject): WidgetAria {
+            // Attributes without a property of their own, by their ARIA name.
+            val extra = aria.optJSONObject("aria_extra")
+
             fun string(key: String) = if (aria.isNull(key)) null else aria.getString(key)
 
             fun int(key: String) = if (aria.isNull(key)) null else aria.getInt(key)
@@ -272,6 +280,10 @@ internal data class WidgetAria(
                 roleDescription = string("aria_role_description"),
                 valueText = string("aria_value_text"),
                 tabIndex = int("tab_index"),
+                rowCount = extra?.optString("aria-rowcount")?.toIntOrNull(),
+                rowIndex = extra?.optString("aria-rowindex")?.toIntOrNull(),
+                columnCount = extra?.optString("aria-colcount")?.toIntOrNull(),
+                columnIndex = extra?.optString("aria-colindex")?.toIntOrNull(),
             )
         }
     }
