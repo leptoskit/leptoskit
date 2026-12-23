@@ -40,6 +40,7 @@ impl Fields {
 					 `yMMMd` or `jm`"
 				));
 			};
+
 			let letter = match letter {
 				'L' => 'M',
 				'c' | 'e' => 'E',
@@ -52,6 +53,7 @@ impl Fields {
 				'a' | 'G' => continue,
 				_ => letter,
 			};
+
 			let most = match letter {
 				'y' | 'd' | 'h' | 'H' | 'm' | 's' => 2,
 				'M' => 5,
@@ -64,21 +66,25 @@ impl Fields {
 					));
 				}
 			};
+
 			if count > most {
 				return Err(format!(
 					"`{}` in `{written}` is too long: `{letter}` is written at most {most} times",
 					letter.to_string().repeat(count)
 				));
 			}
+
 			if fields.width(letter).is_some() {
 				return Err(format!("`{written}` names `{letter}` twice"));
 			}
+
 			fields.0.push((letter, count));
 		}
 
 		if fields.0.is_empty() {
 			return Err("a date needs the fields to show, such as `yMMMd` or `jm`".to_owned());
 		}
+
 		if fields.width('h').is_some() && fields.width('H').is_some() {
 			return Err(format!(
 				"`{written}` asks for a clock of 12 hours and one of 24: keep one, or write `j` \
@@ -189,6 +195,7 @@ pub(crate) fn check_pattern(pattern: &str) -> Result<(), String> {
 			));
 		}
 	}
+
 	Ok(())
 }
 
@@ -261,6 +268,7 @@ impl Locale {
 
 		let date = fields.only(&DATE_FIELDS);
 		let time = fields.only(&TIME_FIELDS);
+
 		if date.0.is_empty() || time.0.is_empty() {
 			// One field needs no order.
 			return (fields.0.len() == 1).then(|| fields.name());
@@ -290,6 +298,7 @@ impl Locale {
 			if listed.iter().any(|(listed, _)| listed.is_like(&fields)) {
 				return None;
 			}
+
 			// Names in the form that stands alone are a last resort.
 			let alone = if letters.contains(['c', 'L']) { 32 } else { 0 };
 			Some((alone, true, fields, pattern))
@@ -310,6 +319,7 @@ impl Locale {
 		}
 
 		let mut changed = String::new();
+
 		for piece in pieces(pattern, |character| character.is_ascii_alphabetic()) {
 			match piece {
 				Piece::Text(text) => changed.push_str(&quoted(&text)),
@@ -319,6 +329,7 @@ impl Locale {
 				}
 			}
 		}
+
 		Some(changed)
 	}
 
@@ -330,6 +341,7 @@ impl Locale {
 			(Some(3), _) => "medium",
 			_ => "short",
 		};
+
 		self.text(&format!("both-{width}"))
 			.replace("{1}", date)
 			.replace("{0}", time)
@@ -419,6 +431,7 @@ fn changed_width(
 		'Y' => 'y',
 		_ => letter,
 	};
+
 	// The locale decides how many digits a time has.
 	if TIME_FIELDS.contains(&field) {
 		return count;
@@ -428,6 +441,7 @@ fn changed_width(
 		return count;
 	};
 	let is_name = |width| matches!(field, 'M' | 'Q') && width > 2 || field == 'E';
+
 	if !is_style && (listed.width(field) == Some(width) || is_name(count) != is_name(width)) {
 		return count;
 	}
@@ -449,6 +463,7 @@ fn letters(pattern: &str) -> String {
 /// Text as a pattern writes it.
 fn quoted(text: &str) -> String {
 	let text = text.replace('\'', "''");
+
 	if text.contains(|character: char| character.is_ascii_alphabetic()) {
 		format!("'{text}'")
 	} else {

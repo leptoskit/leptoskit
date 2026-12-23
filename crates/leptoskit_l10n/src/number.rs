@@ -82,16 +82,20 @@ impl NumberPattern {
 
 		for (index, digit) in whole.iter().enumerate() {
 			let left = whole.len() - index;
+
 			if grouped && index > 0 && left >= last && (left - last).is_multiple_of(other.max(1)) {
 				text.push_str(self.group);
 			}
+
 			text.push(self.digit(*digit));
 		}
 
 		let fraction = decimal.fraction();
 		let shown = fraction.len().max(usize::from(fewest));
+
 		if shown > 0 {
 			text.push_str(self.decimal);
+
 			for index in 0..shown {
 				text.push(self.digit(fraction.get(index).copied().unwrap_or(0)));
 			}
@@ -107,6 +111,7 @@ impl NumberPattern {
 		} else {
 			self.positive
 		};
+
 		[before, text, after].concat()
 	}
 
@@ -192,6 +197,7 @@ impl CompactPattern {
 				return self.number.enclose(unwritable.negative, unwritable.text);
 			}
 		};
+
 		let step = self.step(exact.whole_digits());
 		let mut decimal = self.shorten(&exact, step);
 		// Rounding can carry into the next step: 999,999 is `1M`, not `1000K`.
@@ -219,10 +225,12 @@ impl CompactPattern {
 	fn shorten(&self, exact: &Decimal, step: Option<&CompactStep>) -> Decimal {
 		let mut decimal = exact.clone();
 		decimal.lower(step.map_or(0, |step| step.shift));
+
 		match self.rounding {
 			Some([_, most]) => decimal.round(most),
 			None => decimal.round_compact(),
 		}
+
 		decimal
 	}
 
@@ -231,6 +239,7 @@ impl CompactPattern {
 			(Some(rules), [_, _, ..]) => rules.category(decimal.to_f64()),
 			_ => PluralCategory::Other,
 		};
+
 		step.forms
 			.iter()
 			.find(|(form, _)| *form == category)
@@ -268,6 +277,7 @@ impl Decimal {
 
 		if !written.starts_with(|first: char| first.is_ascii_digit()) {
 			let text = if written == "NaN" { "NaN" } else { "∞" };
+
 			return Err(Unwritable { negative, text });
 		}
 
@@ -290,9 +300,11 @@ impl Decimal {
 		let leading = self.digits.iter().take_while(|digit| **digit == 0).count();
 		self.digits.drain(..leading);
 		self.point -= leading.cast_signed();
+
 		while self.digits.last() == Some(&0) {
 			self.digits.pop();
 		}
+
 		if self.digits.is_empty() {
 			self.point = 0;
 		}
@@ -331,6 +343,7 @@ impl Decimal {
 		let Ok(count) = usize::try_from(count) else {
 			self.digits.clear();
 			self.tidy();
+
 			return;
 		};
 
@@ -379,13 +392,17 @@ impl Decimal {
 	/// The number again, to ask for its plural category.
 	fn to_f64(&self) -> f64 {
 		let mut text = String::new();
+
 		for digit in self.whole() {
 			text.push(digit_from('0', digit));
 		}
+
 		text.push('.');
+
 		for digit in self.fraction() {
 			text.push(digit_from('0', digit));
 		}
+
 		text.push('0');
 		text.parse().unwrap_or(f64::NAN)
 	}
@@ -435,6 +452,7 @@ mod tests {
 		assert_eq!(rounded(0.04, 1), "0");
 		assert_eq!(rounded(0.000_123, 6), "0.000123");
 		assert_eq!(rounded(f64::MIN_POSITIVE, 3), "0");
+
 		assert_eq!(ENGLISH.format(0.1_f32), "0.1");
 		assert_eq!(ENGLISH.format(1234.5678), "1,234.568");
 	}
@@ -532,6 +550,7 @@ mod tests {
 		assert_eq!(COMPACT.format(12_345), "12 grands");
 		assert_eq!(COMPACT.format(-1500), "-1.5 grands");
 		assert_eq!(COMPACT.format(0.0123), "0.012");
+
 		assert_eq!(COMPACT.format(f64::INFINITY), "∞");
 	}
 
