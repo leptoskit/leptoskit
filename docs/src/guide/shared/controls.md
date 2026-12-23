@@ -202,6 +202,8 @@ pub fn Preferences(
 
 `on_toggle` receives a proposed boolean. `on_value_change` receives a proposed slider value. Both renderers restore the committed value if the application rejects the proposal. Related radios share a validated `RadioGroup` and application-owned selection.
 
+`on_focus` runs when focus comes to a control and `on_blur` when it leaves, whether the person moves it or your app does. A container hears of the controls inside it. Check what was typed in a field with `on_blur`, once the person is done with it, rather than after each letter.
+
 Use `Pressable("Accessible name")` for custom decorative button content. Register its action with `on_press`, then add text, images, and layout containers as children. Nested controls, scrolling descendants, and descendant event handlers are invalid. `Pressable` currently provides activation rather than React Native's full press lifecycle.
 
 Use `ScrollView()` for a scroll container. `View().class("overflow-scroll")` also becomes a native scroll widget during resolution. Scroll views scroll on both axes. To react to scrolling, register a handler with `.on(NativeEventSlot::Scroll, handler)`: the web, the generated macOS, iOS, Android, Windows, and Linux apps, and every native backend crate report scroll offsets (HarmonyOS does not yet).
