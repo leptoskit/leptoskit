@@ -218,12 +218,16 @@ Prefer a live region for anything that is also on the screen. It reaches people 
 
 ## What the person chose
 
-People tell their device once that they want less motion, bolder text, or more contrast. LeptosKit follows two of these choices by itself: animations written as classes stop for people who ask for [less motion](32-motion.md), and text grows with the system's text size. For your own code, the same plugin reads them:
+People tell their device once that they want less motion, bolder text, or more contrast. LeptosKit follows two of these choices by itself: animations written as classes stop for people who ask for [less motion](32-motion.md), and text grows with the system's text size. For your own code, the same plugin reads them. Start `watch` once, beside the state your app creates when it starts, and read the signal wherever you need it:
 
 ```rust,ignore
 let settings = RwSignal::new(leptoskit_plugin_accessibility::Settings::default());
 
-let watching = Accessibility::new()?.watch(move |current| settings.set(*current));
+if let Ok(accessibility) = Accessibility::new() {
+	leptoskit::guest::spawn(async move {
+		let _ = accessibility.watch(|current| settings.set(*current)).await;
+	});
+}
 ```
 
 | Field                 | What the person asked for                    | What an app can do                                            |
@@ -237,7 +241,7 @@ let watching = Accessibility::new()?.watch(move |current| settings.set(*current)
 
 Every field is `None` where the platform doesn't tell apps, so compare with `Some(true)`. Browsers never say that a screen reader is running. The plugin's [readme](https://docs.rs/leptoskit_plugin_accessibility) lists which platform tells what.
 
-`watch` calls back with the settings at once and again after every change, until you drop it. Linux, Windows, and terminal apps report the settings once, because the plugin can't wait for changes there yet.
+`watch` calls back with the settings at once and again after every change, until you drop it. Don't start it in a screen: a spawned `watch` goes on after the person leaves the screen, and only one can run at a time, so coming back would start a second one that ends with `Busy`. Linux, Windows, and terminal apps report the settings once, because the plugin can't wait for changes there yet.
 
 ## Images
 
