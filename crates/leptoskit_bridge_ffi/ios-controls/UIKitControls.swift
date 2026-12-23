@@ -289,7 +289,7 @@ final class UIKitControls: UIResponder, UIApplicationDelegate {
             try labelledTextAccessibility()
             try interactionControls()
             try vectorPaintReentryControls()
-            try overlayControls()
+            try await overlayControls()
             try boxControls()
             try pressControls()
             try accessibilityControls()
