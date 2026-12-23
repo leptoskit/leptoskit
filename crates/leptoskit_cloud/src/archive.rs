@@ -131,7 +131,7 @@ impl Digest {
 	}
 
 	/// The digest of `bytes`.
-	#[cfg(feature = "archive")]
+	#[cfg(any(feature = "archive", feature = "server"))]
 	#[must_use]
 	pub fn of(bytes: &[u8]) -> Self {
 		use sha2::Digest as _;
@@ -233,7 +233,7 @@ mod tests {
 		}
 	}
 
-	#[cfg(feature = "archive")]
+	#[cfg(any(feature = "archive", feature = "server"))]
 	#[test]
 	fn digest_of_matches_a_known_hash() {
 		assert_eq!(
