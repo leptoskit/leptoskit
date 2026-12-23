@@ -311,6 +311,45 @@ fn controlled_inputs_event_bubbling_and_disabled_guards() {
 }
 
 #[test]
+fn a_field_without_a_value_keeps_what_the_person_typed() {
+	let owner = Owner::new();
+	let heard = owner.with(|| RwSignal::new(String::new()));
+	let shown = owner.with(|| RwSignal::new(None::<String>));
+	let dom = MemoryDom::new();
+	let _handle = dom.mount_element(move || {
+		let field = TextInput()
+			.test_id("name")
+			.aria_label("Name")
+			.placeholder(format!("{} letters", heard.get().len()))
+			.on_change(move |next| heard.set(next.to_owned()));
+
+		match shown.get() {
+			Some(value) => field.value(value),
+			None => field,
+		}
+	});
+	let input = dom.find_by_testid("name").unwrap();
+	assert_eq!(dom.node_attr(input, "value"), None);
+
+	dom.dispatch_input(input, "hi");
+	assert_eq!(heard.get_untracked(), "hi");
+	assert_eq!(
+		dom.node_attr(input, "placeholder").as_deref(),
+		Some("2 letters")
+	);
+	assert_eq!(dom.node_prop(input, "value").as_deref(), Some("hi"));
+
+	// The app's own value replaces it, and taking that away empties the field.
+	shown.set(Some("Ada".to_owned()));
+	assert_eq!(dom.node_prop(input, "value").as_deref(), Some("Ada"));
+	shown.set(None);
+	assert_eq!(
+		dom.node_prop(input, "value").unwrap_or_default(),
+		String::new()
+	);
+}
+
+#[test]
 fn single_pass_hydration_reuses_nodes_and_replays_shared_context() {
 	// 1. Server render writes hydration payload slot 0 via SharedContext.
 	let options = SsrOptions::new(ShellOptions::new("demo_app"));

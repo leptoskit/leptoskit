@@ -79,6 +79,22 @@ What each platform honours:
 
 Text the application sets is never rewritten by capitalization or correction; they shape what the person types.
 
+### Whose text is it
+
+A field with a `value` shows that value. After each change it goes back to the value you render next, so an edit you refuse disappears. This is what the examples above do.
+
+A field without a `value` belongs to the person typing in it. It keeps what they type while the rest of the screen redraws, and `.on_change` still tells you about each edit. Leave the value out when you only need the text once, such as when a form is sent:
+
+```rust
+TextInput()
+	.aria_label("Search")
+	.on_change(move |next| query.set(next.to_owned()))
+```
+
+To empty such a field, give it a `value("")` for one render. Taking a value away empties the field too.
+
+This works the same way in `TextInput`, `PasswordInput`, `TextArea`, and `NumberInput`, on every platform.
+
 ## Ask for a date or a time
 
 `Keyboard::Date`, `Keyboard::Time`, and `Keyboard::DateTime` make a `TextInput` a date or time field. Its value is the ISO 8601 text a browser's own picker produces, on every platform:

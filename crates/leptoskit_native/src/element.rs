@@ -3004,11 +3004,15 @@ impl Element {
 	/// `value` attribute (for `HiddenInput`, `Checkbox`, `Radio`, `Switch`, and
 	/// `Button`).
 	///
-	/// On the web, a field is set back to this value after each change, so it
-	/// keeps what was typed only when the change draws it again with the new
-	/// value. Read the signal with `get`, not `get_untracked`, or use
+	/// A field is set back to this value after each change, so it keeps what
+	/// was typed only when the change draws it again with the new value. Read
+	/// the signal with `get`, not `get_untracked`, or use
 	/// [`bind_value`](Self::bind_value) to follow it without drawing the
 	/// screen again.
+	///
+	/// A field without a value keeps what the person types, and `on_change`
+	/// still reports it. Give the field a value and then leave it out again,
+	/// and the field empties once.
 	#[inline]
 	#[must_use]
 	pub fn value(mut self, value: impl Into<String>) -> Self {
