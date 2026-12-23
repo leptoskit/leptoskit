@@ -1145,8 +1145,10 @@ pub fn control(selector: &str, kind: NativeKind, styles_active: bool) -> String 
 			 }}{selector}:not(:popover-open){{display:none!important;}}"
 		),
 		NativeKind::Switch => format!(
-			":where({selector}:checked){{background-color:var(--lk-switch-active,#2563eb);\
-			 background-position:right 2px \
+			":where({selector}:dir(rtl)){{background-position:right 2px \
+			 center;}}:where({selector}:checked){{background-color:var(--lk-switch-active,\
+			 #2563eb);background-position:right 2px \
+			 center;}}:where({selector}:checked:dir(rtl)){{background-position:2px \
 			 center;}}:where({selector}:focus-visible){{outline:2px solid \
 			 Highlight;outline-offset:2px;}}:where({selector}:disabled){{opacity:.5;}}"
 		),

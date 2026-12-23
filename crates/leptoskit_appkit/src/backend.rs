@@ -53,6 +53,7 @@ use objc2_app_kit::NSTextContentTypePassword;
 use objc2_app_kit::NSTextContentTypeUsername;
 use objc2_app_kit::NSTextField;
 use objc2_app_kit::NSTextFieldBezelStyle;
+use objc2_app_kit::NSUserInterfaceLayoutDirection;
 use objc2_app_kit::NSView;
 use objc2_app_kit::NSViewBoundsDidChangeNotification;
 use objc2_app_kit::NSWindowOrderingMode;
@@ -1143,6 +1144,12 @@ fn label_view(field: &NSTextField) -> Retained<NSView> {
 fn apply_common(view: &NSView, props: &NativeProps, kind: NativeKind) {
 	view.setHidden(props.hidden.unwrap_or(false));
 	view.setAlphaValue(f64::from(props.opacity.unwrap_or(1.0).clamp(0.0, 1.0)));
+	// Sliders, progress bars, and switches fill from the side a line starts.
+	view.setUserInterfaceLayoutDirection(if props.is_rtl() {
+		NSUserInterfaceLayoutDirection::RightToLeft
+	} else {
+		NSUserInterfaceLayoutDirection::LeftToRight
+	});
 	crate::accessibility::apply(view, props, kind);
 	let Some(layer) = view.layer() else {
 		return;

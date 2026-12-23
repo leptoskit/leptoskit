@@ -496,6 +496,8 @@ fn android_host_for(
 		manifest = super::manifest::with_icon(&manifest)?;
 	}
 
+	manifest = super::manifest::with_rtl(&manifest)?;
+
 	// `app.launch_screen` becomes a theme for the launcher activity, which
 	// extends the application's own.
 	let launch = crate::launch::Launch::load(root, config)?;

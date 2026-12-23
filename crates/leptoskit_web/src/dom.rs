@@ -3295,8 +3295,12 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 					let Some(scroll_chain) = state.borrow().scroll_chain.clone() else {
 						return;
 					};
+					// A browser counts down from zero in a right-to-left
+					// element, and also while Safari bounces at the left.
+					let left = el.scroll_left();
+					let rtl = left < 0 && el.matches(":dir(rtl)").unwrap_or(false);
 					let native = NativeEvent::Scroll {
-						offset_x: el.scroll_left() as f32,
+						offset_x: if rtl { -left } else { left } as f32,
 						offset_y: el.scroll_top() as f32,
 					};
 					for group in scroll_chain.iter().rev() {

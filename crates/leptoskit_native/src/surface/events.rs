@@ -19,7 +19,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			return EventOutcome::Unhandled;
 		}
 
-		let Some(event) = self.normalized_event(target, event) else {
+		let Some(mut event) = self.normalized_event(target, event) else {
 			return EventOutcome::Unhandled;
 		};
 
@@ -33,6 +33,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 			self.scrolled
 				.borrow_mut()
 				.insert(target, (offset_x, offset_y));
+
+			// The app counts from where the content starts.
+			if let Some(scroll) = self.rtl_scrolls.get(&target) {
+				event = Cow::Owned(NativeEvent::Scroll {
+					offset_x: scroll.most() - offset_x,
+					offset_y,
+				});
+			}
 		}
 
 		// A dismissal, hover transition, layout measurement, or serialized

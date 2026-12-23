@@ -648,6 +648,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 			self.reveals.push((id, reveal));
 		}
 
+		// The app counts a right-to-left view's offset from the right. A view
+		// not laid out yet gets its offset once it is.
+		if let Some(offset) = &mut rare.scroll_offset
+			&& let Some(scroll) = self.rtl_scrolls.get(&id)
+		{
+			offset.x = scroll.left_offset(offset.x);
+		}
+
 		props
 	}
 
@@ -893,6 +901,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		self.meta_dirty[id.index()] = true;
 		self.subtree_has_overlay[id.index()] = false;
 		self.scrolled.borrow_mut().remove(&id);
+		self.rtl_scrolls.remove(&id);
 		out.push(Mutation::Delete { id });
 		self.pending_free.push(id);
 	}

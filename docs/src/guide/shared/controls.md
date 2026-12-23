@@ -220,8 +220,8 @@ To carry the person there as well, pair it with a [focus request](../15-accessib
 
 - **Web:** the browser's `scrollIntoView` scrolls every scrolling ancestor that needs to move, including the page. The scroll is smooth unless the person asked their system to reduce motion, and then it jumps.
 - **macOS, iOS and Android apps:** the nearest `ScrollView` around the element scrolls, with the platform's own scroll animation.
-- **Linux (GTK), Windows, and the AppKit backend crate:** the nearest `ScrollView` scrolls, and the content arrives at once, without an animation.
-- **Terminal and HarmonyOS:** nothing scrolls yet.
+- **Linux (GTK), Windows, the terminal, and the AppKit backend crate:** the nearest `ScrollView` scrolls, and the content arrives at once, without an animation.
+- **HarmonyOS:** nothing scrolls yet.
 
 In the apps only the nearest `ScrollView` moves. An element in a scroll view that is itself scrolled out of sight in an outer one stays out of sight, where the web would scroll both. An element outside any `ScrollView` has nothing to scroll, so the request does nothing.
 

@@ -498,7 +498,7 @@ fn relative_insets_choose_the_leading_edge_without_moving_siblings() {
 
 			layout(&mut tree, root, 200.0, 100.0);
 
-			let base_x = if display == Display::Flex && direction == Direction::Rtl {
+			let base_x = if direction == Direction::Rtl {
 				160.0
 			} else {
 				0.0

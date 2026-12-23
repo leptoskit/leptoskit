@@ -313,4 +313,4 @@ Web renders semantic DOM controls through `leptoskit_web`, including async serve
 
 Every backend crate and every generated macOS, iOS, Android, Windows, and Linux app renders the full set of built-in widget kinds (media and 3D views such as `Scene3d`, `Video`, `Camera`, `Map`, and `LivePhoto` require their corresponding runtime plugins). HarmonyOS (experimental) draws a smaller subset. [Platforms](../platforms/readme.md) lists each platform's exact capabilities and gaps.
 
-The [CSS coverage reference](css-coverage.md) records engine and utility limits. In particular, the grid engine does not yet implement full right-to-left grid placement. Flex cross-axis alignment does follow its direction.
+The [CSS coverage reference](css-coverage.md) records engine and utility limits.

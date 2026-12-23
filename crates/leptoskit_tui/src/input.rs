@@ -457,10 +457,16 @@ fn slider_key(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 		.step()
 		.unwrap_or(if span > 0.0 { span / 20.0 } else { 1.0 });
 	let value = state.value();
+	// The lower values are where the line starts.
+	let (lower, higher) = if node.props.is_rtl() {
+		(KeyCode::Right, KeyCode::Left)
+	} else {
+		(KeyCode::Left, KeyCode::Right)
+	};
 
 	let proposed = match key.code {
-		KeyCode::Left | KeyCode::Down => value - step,
-		KeyCode::Right | KeyCode::Up => value + step,
+		code if code == lower || code == KeyCode::Down => value - step,
+		code if code == higher || code == KeyCode::Up => value + step,
 		KeyCode::Home => state.min(),
 		KeyCode::End => state.max(),
 		_ => return Vec::new(),
@@ -827,6 +833,7 @@ fn click(backend: &mut TuiBackend, hit: NodeId, x: f32, y: f32) -> Vec<Dispatch>
 				x,
 				frame.x,
 				frame.width,
+				node.props.is_rtl(),
 			)
 		}),
 		NativeKind::Select => select_step(node, 1).map(|value| NativeEvent::Change { value }),
@@ -857,12 +864,14 @@ fn slider_click(
 	x: f32,
 	frame_x: f32,
 	frame_width: f32,
+	rtl: bool,
 ) -> Option<NativeEvent> {
 	if frame_width <= 0.0 {
 		return None;
 	}
 
-	let ratio = f64::from(((x - frame_x) / frame_width).clamp(0.0, 1.0));
+	let from_left = f64::from(((x - frame_x) / frame_width).clamp(0.0, 1.0));
+	let ratio = if rtl { 1.0 - from_left } else { from_left };
 
 	Some(NativeEvent::ValueChange {
 		value: state.min() + ratio * (state.max() - state.min()),

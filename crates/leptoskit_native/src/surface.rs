@@ -53,6 +53,31 @@ pub struct Frame {
 	pub height: f32,
 }
 
+/// The width of a scroll view and of what it holds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct SidewaysScroll {
+	content: f32,
+	view: f32,
+}
+
+impl SidewaysScroll {
+	/// The offset from the left that shows the right end of the content.
+	fn most(self) -> f32 {
+		(self.content - self.view).max(0.0)
+	}
+
+	/// The offset to give a backend, for one that counts from the right.
+	/// The start itself is asked for as the end of the content: a backend
+	/// stops there, also one whose scroll bar narrows the view.
+	fn left_offset(self, from_right: f32) -> f32 {
+		if from_right <= 0.0 && self.most() > 0.0 {
+			self.content
+		} else {
+			(self.most() - from_right).max(0.0)
+		}
+	}
+}
+
 /// A viewport-space box enclosing every point that can hit a node in a
 /// subtree: the node's own frame plus, unless it clips or is a `Pressable`,
 /// its descendants' boxes. Inert subtrees are [`HitBounds::EMPTY`].
@@ -446,6 +471,12 @@ pub struct NativeSurface<B: NativeBackend> {
 	/// from the scroll events dispatched through it, and from the offsets it
 	/// has sent.
 	scrolled: RefCell<std::collections::HashMap<NodeId, (f32, f32)>>,
+	/// How wide the content of each right-to-left scroll view is, and the
+	/// view itself. Its content starts at the right, and backends count from
+	/// the left.
+	rtl_scrolls: std::collections::HashMap<NodeId, SidewaysScroll>,
+	/// The entries of `rtl_scrolls` this layout pass changed.
+	rtl_scroll_changes: Vec<(NodeId, SidewaysScroll)>,
 	/// The committed nodes that the patch being reconciled keeps as they are
 	/// ([`Element::kept`]), with everything below them. Empty outside a patch.
 	kept: std::collections::HashSet<NodeId, crate::hash::FastHash>,
@@ -500,6 +531,8 @@ impl<B: NativeBackend> NativeSurface<B> {
 			reveal_answered: 0,
 			reveals: Vec::new(),
 			scrolled: RefCell::default(),
+			rtl_scrolls: std::collections::HashMap::new(),
+			rtl_scroll_changes: Vec::new(),
 			kept: std::collections::HashSet::default(),
 			pending_free: Vec::new(),
 			layout_changes: Vec::new(),
@@ -778,6 +811,15 @@ impl<B: NativeBackend> NativeSurface<B> {
 		}
 
 		self.frames.get(id.index()).copied().flatten()
+	}
+
+	/// The sideways offset a platform reports, counted from the left, where
+	/// a scroll view's content is `x` from its start.
+	#[doc(hidden)]
+	pub fn platform_scroll_x(&self, view: NodeId, x: f32) -> f32 {
+		self.rtl_scrolls
+			.get(&view)
+			.map_or(x, |scroll| scroll.most() - x)
 	}
 
 	/// The committed children of a node, in order.
