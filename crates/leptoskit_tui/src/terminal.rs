@@ -290,6 +290,7 @@ impl From<crossterm::event::KeyEvent> for Key {
 			crossterm::event::KeyCode::PageUp => KeyCode::PageUp,
 			crossterm::event::KeyCode::PageDown => KeyCode::PageDown,
 			crossterm::event::KeyCode::Esc => KeyCode::Escape,
+			crossterm::event::KeyCode::F(number) => KeyCode::Function(number),
 			_ => KeyCode::Other,
 		};
 

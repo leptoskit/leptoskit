@@ -3077,11 +3077,15 @@ impl Element {
 	/// `value` attribute (for `HiddenInput`, `Checkbox`, `Radio`, `Switch`, and
 	/// `Button`).
 	///
-	/// On the web, a field is set back to this value after each change, so it
-	/// keeps what was typed only when the change draws it again with the new
-	/// value. Read the signal with `get`, not `get_untracked`, or use
+	/// A field is set back to this value after each change, so it keeps what
+	/// was typed only when the change draws it again with the new value. Read
+	/// the signal with `get`, not `get_untracked`, or use
 	/// [`bind_value`](Self::bind_value) to follow it without drawing the
 	/// screen again.
+	///
+	/// A field without a value keeps what the person types, and `on_change`
+	/// still reports it. Give the field a value and then leave it out again,
+	/// and the field empties once.
 	#[inline]
 	#[must_use]
 	pub fn value(mut self, value: impl Into<String>) -> Self {
@@ -4075,6 +4079,9 @@ impl Element {
 	/// when it opens, by `id`. Without one, the first focusable element
 	/// inside does. Pick the safe choice in a confirmation: "Keep it", not
 	/// "Delete".
+	///
+	/// A `Popover` can name an element outside it, which then has focus while
+	/// the popover is open: the field above a list of suggestions.
 	#[inline]
 	#[must_use]
 	pub fn initial_focus(mut self, id: impl Into<String>) -> Self {
@@ -4152,6 +4159,49 @@ impl Element {
 			}),
 		);
 		self
+	}
+
+	/// Runs `handler` when focus comes to this element or to one inside it,
+	/// whether the person moves it or your app does.
+	///
+	/// The elements around this one hear of it too. When focus goes from one
+	/// control inside this element to another, `on_blur` runs for the first
+	/// and `on_focus` for the second.
+	///
+	/// ```
+	/// use leptoskit_native::components::TextInput;
+	/// use leptoskit_native::components::View;
+	/// use leptoskit_reactive::RwSignal;
+	/// use leptoskit_reactive::Set;
+	///
+	/// fn search(focused: RwSignal<bool>) -> leptoskit_native::Element {
+	/// 	View().child(
+	/// 		TextInput()
+	/// 			.aria_label("Search")
+	/// 			.on_focus(move || focused.set(true))
+	/// 			.on_blur(move || focused.set(false)),
+	/// 	)
+	/// }
+	/// ```
+	#[inline]
+	#[must_use]
+	pub fn on_focus(self, handler: impl Fn() + Send + Sync + 'static) -> Self {
+		self.on(NativeEventSlot::Focus, move |_| {
+			handler();
+			crate::props::EventOutcome::Unhandled
+		})
+	}
+
+	/// Runs `handler` when focus leaves this element or one inside it: see
+	/// [`on_focus`](Self::on_focus). A field that checks what was typed does
+	/// it here, once the person is done with it.
+	#[inline]
+	#[must_use]
+	pub fn on_blur(self, handler: impl Fn() + Send + Sync + 'static) -> Self {
+		self.on(NativeEventSlot::Blur, move |_| {
+			handler();
+			crate::props::EventOutcome::Unhandled
+		})
 	}
 
 	/// Handles a boolean control's proposed checked state.

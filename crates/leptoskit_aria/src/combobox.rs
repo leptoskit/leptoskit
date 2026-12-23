@@ -10,6 +10,7 @@ use leptoskit_native::KeyPress;
 use leptoskit_native::Placement;
 use leptoskit_native::Role;
 use leptoskit_native::components::Popover;
+use leptoskit_native::components::Pressable;
 use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
@@ -183,19 +184,14 @@ impl ComboBoxOption {
 ///
 /// # Where it works
 ///
-/// Everything above works on the web, which is what it is built for, and in
-/// the terminal. Elsewhere it follows [`Popover`](fn@Popover) and key delivery,
-/// and falls short:
+/// Everything above works on the web, which is what it is built for. In the
+/// terminal and on the native platforms the field is typed in, its keys work
+/// and a press on an option picks it, with two differences:
 ///
 /// - `aria-activedescendant` and `aria-autocomplete` reach only the web. Native
 ///   screen readers are not told which option the arrows are on.
-/// - macOS, iOS, Android, Linux (GTK) and Windows deliver no key presses to the
-///   app, so the arrows, Enter and Escape do nothing there. Typing still
-///   filters, and pressing an option still picks it.
-/// - On iOS and Android the list is a popover or popup window that takes focus
-///   from the field, and on Windows it is a popup window whose activation
-///   closes it when focus goes back to the field. None of them has been run
-///   with a combobox.
+/// - iOS and Android hear the keys of a connected keyboard, not those of the
+///   one on the screen.
 pub struct ComboBox {
 	id: String,
 	state: ComboBoxState,
@@ -578,12 +574,12 @@ fn option_element(
 			.child(Text(label.clone()))
 			.children(detail.clone().map(Text))
 	});
-	let element = View()
+	// Only a pressable control can be pressed on every platform.
+	let element = Pressable(label)
 		.id(id)
 		.role(Role::Option)
-		.aria_label(label)
-		// Options are never focused: the field keeps focus and points at
-		// the active one.
+		// Options are not in the Tab order: focus stays in the field, which
+		// points at the active one.
 		.tab_index(-1)
 		.child(content);
 

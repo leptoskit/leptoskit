@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 
+use leptoskit_native::TextScale;
 use leptoskit_yoga::NodeId;
 use leptoskit_yoga::Rect;
 use objc2::ClassType;
@@ -16,11 +17,16 @@ use objc2::runtime::NSObjectProtocol;
 use objc2_foundation::NSString;
 use objc2_ui_kit::UIApplication;
 use objc2_ui_kit::UIApplicationDelegate;
+use objc2_ui_kit::UIFontMetrics;
+use objc2_ui_kit::UIFontTextStyleBody;
+use objc2_ui_kit::UILegibilityWeight;
 use objc2_ui_kit::UIScene;
 use objc2_ui_kit::UISceneConfiguration;
 use objc2_ui_kit::UISceneConnectionOptions;
 use objc2_ui_kit::UISceneDelegate;
 use objc2_ui_kit::UISceneSession;
+use objc2_ui_kit::UITraitCollection;
+use objc2_ui_kit::UITraitEnvironment;
 use objc2_ui_kit::UIViewController;
 use objc2_ui_kit::UIWindow;
 use objc2_ui_kit::UIWindowScene;
@@ -103,6 +109,28 @@ define_class!(
 		fn set_window(&self, window: Option<&UIWindow>) { self.ivars().window.replace(window.map(Message::retain)); }
 	}
 );
+
+/// The size the person chose for text, under Text Size and Larger Text in
+/// Settings, as `traits` has it.
+///
+/// [`UIKitHost`] follows it by itself. Another host gives this to
+/// [`NativeSurface::set_text_scale`] before the first render, and again when
+/// its view controller's traits change.
+pub fn text_scale(traits: &UITraitCollection) -> TextScale {
+	/// The size of iOS's body text at the standard setting.
+	const BODY: f64 = 17.0;
+	// SAFETY: UIKit exports this immutable text style name.
+	let metrics = UIFontMetrics::metricsForTextStyle(unsafe { UIFontTextStyleBody });
+	let shown = metrics.scaledValueForValue_compatibleWithTraitCollection(BODY, Some(traits));
+
+	TextScale::new((shown / BODY) as f32)
+}
+
+/// Whether the person turned on Bold Text in Settings.
+fn bold_text(traits: &UITraitCollection) -> bool {
+	// SAFETY: The main thread reads the traits of its own view controller.
+	(unsafe { traits.legibilityWeight() }) == UILegibilityWeight::Bold
+}
 
 impl UIKitBackend {
 	/// Installs a live node as the content view of an existing controller.
@@ -193,6 +221,9 @@ struct SurfaceState {
 	controller: RefCell<Option<Weak<SurfaceController>>>,
 	/// The bounds and safe-area insets of the latest render.
 	layout: Cell<(CGSize, UIEdgeInsets)>,
+	/// Whether the latest render measured text for someone who turned on bold
+	/// text, which makes every system font heavier.
+	bold: Cell<bool>,
 }
 
 impl SurfaceState {
@@ -204,6 +235,17 @@ impl SurfaceState {
 		self.layout.set((size, insets));
 		let tree = (self.render)();
 		let mut surface = self.surface.borrow_mut();
+		let traits = controller.traitCollection();
+
+		let bold = bold_text(&traits);
+
+		if self.bold.replace(bold) != bold {
+			crate::fonts_changed();
+			surface.refresh_text_measurer();
+			surface.backend().refit_placeholders();
+		}
+
+		surface.set_text_scale(text_scale(&traits));
 		surface.set_viewport(size.width as f32, size.height as f32);
 		surface.set_safe_area(Rect::all_edges(
 			insets.top as f32,
@@ -263,6 +305,20 @@ define_class!(
 			if (size, view.safeAreaInsets()) != self.ivars().host.layout.get() { self.ivars().host.render(self, size); }
 		}
 
+		#[unsafe(method(traitCollectionDidChange:))]
+		fn traits_changed(&self, previous: Option<&UITraitCollection>) {
+			// SAFETY: UIViewController implements this lifecycle selector.
+			unsafe { let _: () = msg_send![super(self), traitCollectionDidChange: previous]; }
+			let host = &self.ivars().host;
+			let traits = self.traitCollection();
+			let scale = text_scale(&traits);
+			// UIKit may tell while this host renders, which reads both itself.
+			let changed = host.surface.try_borrow().is_ok_and(|surface| {
+				surface.text_scale() != scale || host.bold.get() != bold_text(&traits)
+			});
+			if changed { host.refresh(); }
+		}
+
 		#[unsafe(method(viewDidAppear:))]
 		fn appeared(&self, animated: bool) {
 			// SAFETY: UIViewController implements this lifecycle selector.
@@ -314,6 +370,7 @@ impl UIKitHost {
 					right: 0.0,
 				},
 			)),
+			bold: Cell::new(false),
 		});
 		let weak = Rc::downgrade(&state);
 		state

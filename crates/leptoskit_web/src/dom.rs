@@ -717,8 +717,7 @@ impl MemoryDomState {
 				let old_children = if let Some(MemNode::Element(el)) = &mut self.entries[id.0].node
 				{
 					self.stats.attr_updates += attrs.len();
-					apply_mem_attr_patches(&mut el.attrs, attrs);
-					el.props = props;
+					patch_mem_attrs_and_props(el, attrs, props);
 
 					if update_listeners {
 						el.handlers = new_handlers;
@@ -932,6 +931,33 @@ impl MemoryDomState {
 
 		true
 	}
+}
+
+/// Patches an element's attributes and replaces its properties. Like in a
+/// browser, a field the app gives no value keeps what was typed into it.
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
+fn patch_mem_attrs_and_props(
+	el: &mut MemElement,
+	attrs: Vec<AttrPatch>,
+	props: Vec<(Cow<'static, str>, String)>,
+) {
+	let typed = el
+		.props
+		.iter()
+		.position(|(name, _)| name == "value" && !has_committed_value(&el.attrs))
+		.map(|at| el.props.swap_remove(at));
+	apply_mem_attr_patches(&mut el.attrs, attrs);
+	el.props = props;
+
+	if !has_committed_value(&el.attrs) {
+		el.props.extend(typed);
+	}
+}
+
+/// Whether the app gives this field a value, which it then goes back to.
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
+fn has_committed_value(attrs: &[(Cow<'static, str>, Option<String>)]) -> bool {
+	attrs.iter().any(|(name, _)| name == "data-lk-value")
 }
 
 #[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
@@ -1949,6 +1975,7 @@ mod browser {
 	use leptoskit_native::NativeEventSlot;
 	use leptoskit_native::NativeKind;
 	use leptoskit_native::SliderState;
+	use leptoskit_native::caret_in_new_text;
 	use leptoskit_native::memo;
 	use leptoskit_native::reactive::Bindings;
 	use leptoskit_native::remember::ScreenState;
@@ -2694,18 +2721,42 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		}
 	}
 
+	/// Writes a text into an input or a text area. A browser moves the caret
+	/// to the end of a new text; the one of a field someone is typing in goes
+	/// back to the text it was at.
+	fn write_text(field: &web_sys::Element, text: &str) {
+		// A text area has each property used here under the same name.
+		let field = field.unchecked_ref::<web_sys::HtmlInputElement>();
+		let old = field.value();
+
+		if old == text {
+			return;
+		}
+
+		// A number or an email field has no caret to ask for.
+		let caret = if field.matches(":focus").unwrap_or(false) {
+			field.selection_end().ok().flatten()
+		} else {
+			None
+		};
+		field.set_value(text);
+
+		if let Some(caret) = caret {
+			let [old, new] =
+				[old.as_str(), text].map(|text| text.encode_utf16().collect::<Vec<_>>());
+			let caret = caret_in_new_text(&old, caret as usize, &new) as u32;
+			let _ = field.set_selection_range(caret, caret);
+		}
+	}
+
 	fn sync_element_props(el: &web_sys::Element, props: &[(Cow<'static, str>, String)]) {
 		for (name, val) in props {
 			match name.as_ref() {
 				"value" => {
-					if let Some(input) = el.dyn_ref::<web_sys::HtmlInputElement>()
-						&& input.value() != *val
+					if el.is_instance_of::<web_sys::HtmlInputElement>()
+						|| el.is_instance_of::<web_sys::HtmlTextAreaElement>()
 					{
-						input.set_value(val);
-					} else if let Some(area) = el.dyn_ref::<web_sys::HtmlTextAreaElement>()
-						&& area.value() != *val
-					{
-						area.set_value(val);
+						write_text(el, val);
 					} else if let Some(select) = el.dyn_ref::<web_sys::HtmlSelectElement>()
 						&& select.value() != *val
 					{
@@ -3510,9 +3561,8 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 			if handled
 				&& !is_composing
 				&& let Some(committed) = area.get_attribute("data-lk-value")
-				&& area.value() != committed
 			{
-				area.set_value(&committed);
+				write_text(&area, &committed);
 			}
 		} else if let Ok(input) = target.dyn_into::<web_sys::HtmlInputElement>() {
 			let native = NativeEvent::Change {
@@ -3522,9 +3572,8 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 			if handled
 				&& !is_composing
 				&& let Some(committed) = input.get_attribute("data-lk-value")
-				&& input.value() != committed
 			{
-				input.set_value(&committed);
+				write_text(&input, &committed);
 			}
 		} else {
 			return;
@@ -3793,6 +3842,10 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 
 		let attrs_changed = old_e.attrs != new_e.attrs;
 		let props_changed = !new_e.props.is_empty() && old_e.props != new_e.props;
+		// The app took a field's value away, so the field starts empty.
+		let value_dropped = new_e.props.is_empty()
+			&& old_e.props.iter().any(|(name, _)| name == "value")
+			&& matches!(new_e.tag.as_ref(), "input" | "textarea");
 		let update_listeners = !same_handlers(old_e.handlers.as_ref(), new_e.handlers.as_ref())
 			|| !same_handler_chain(&old_e.control_chain, &new_e.control_chain)
 			|| !same_scroll_chain(old_e.scroll_chain.as_deref(), new_e.scroll_chain.as_deref())
@@ -3800,13 +3853,22 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		let bindings_changed = !same_bindings(old_e.bindings.as_deref(), new_e.bindings.as_deref());
 		let has_region = old_e.region.is_some() || new_e.region.is_some();
 
-		if attrs_changed || props_changed || update_listeners || bindings_changed || has_region {
+		if attrs_changed
+			|| props_changed
+			|| value_dropped
+			|| update_listeners
+			|| bindings_changed
+			|| has_region
+		{
 			let el = node.dom.unchecked_ref::<web_sys::Element>();
 			if attrs_changed {
 				patch_browser_attrs(el, &old_e.attrs, &new_e.attrs);
 			}
 			if props_changed {
 				sync_element_props(el, &new_e.props);
+			}
+			if value_dropped {
+				sync_element_props(el, &[(Cow::Borrowed("value"), String::new())]);
 			}
 			if update_listeners {
 				update_element_listeners(

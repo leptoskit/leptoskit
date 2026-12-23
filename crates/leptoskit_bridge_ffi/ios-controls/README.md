@@ -20,8 +20,10 @@ Overlay controls present a `Modal` as a form sheet and a `Popover` from its anch
 
 Box controls render labels, fields, a text area and a switch into fixed frames and read the pixels back. They check that a reused label draws its whole line, that text and placeholders start inside `content_insets`, and that a switch stays inside the box layout gave it.
 
+Row controls render a labelled row in a scroll view. They check that VoiceOver reads the row by its label while its parts are hidden, opens it up once a part can be read, and that the scroll view moves back when the row gets shorter.
+
 Press controls read what VoiceOver finds of a pressable: one enabled or disabled button named by its label, nothing while the app hides it, and a toggle that is on or off when its role is a switch. A `UISwitch` is the reference where the simulator runs its accessibility service; elsewhere it reports nothing to compare with. Activating the pressable presses it.
 
 Accessibility controls read what VoiceOver finds of the ARIA roles and states an app declares. A named view is a group that shows its contents, unless its role, such as an image, reads as one thing. Expanded, pressed, checked and current states reach the matching UIKit properties, and a view or label that is used again keeps nothing it was told before. The expanded state needs an iOS 18 simulator.
 
-Row controls render a labelled row in a scroll view. They check that VoiceOver reads the row by its label while its parts are hidden, opens it up once a part can be read, and that the scroll view moves back when the row gets shorter.
+Key controls offer the presses of a hardware keyboard to an app that takes one key. They check which widget the key goes to, that a key the app takes ends there, that Return presses the pressable with focus, that a menu's items hear the arrow keys inside their popover, and that focus the app moves itself is reported once its transaction is applied.

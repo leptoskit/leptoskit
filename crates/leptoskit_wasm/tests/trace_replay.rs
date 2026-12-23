@@ -10,6 +10,7 @@ use std::time::Instant;
 use leptoskit_bridge::Bytes;
 use leptoskit_bridge::MethodId;
 use leptoskit_native::EventOutcome;
+use leptoskit_native::KeyPress;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
 use leptoskit_trace::Input;
@@ -448,6 +449,15 @@ fn recording_respects_redaction_policy_and_truncation_cap() {
 		},
 	)
 	.expect("change password");
+
+	for (field, press) in [
+		(0, KeyPress::new("J").shift()),
+		(1, KeyPress::new("S").shift()),
+		(1, KeyPress::new("Enter")),
+	] {
+		host.dispatch(children[field], &NativeEvent::Key(press))
+			.expect("press a key");
+	}
 	let redacted_trace = host.take_trace().expect("redacted trace");
 	let redacted_payloads: Vec<String> = redacted_trace
 		.tape
@@ -464,7 +474,12 @@ fn recording_respects_redaction_policy_and_truncation_cap() {
 		redacted_payloads,
 		vec![
 			r#"{"value":"Aa0!"}"#.to_owned(),
-			format!(r#"{{"value":"{SECURE_PLACEHOLDER}"}}"#)
+			format!(r#"{{"value":"{SECURE_PLACEHOLDER}"}}"#),
+			r#"{"key":"A","ctrl":false,"alt":false,"shift":true,"meta":false}"#.to_owned(),
+			format!(
+				r#"{{"key":"{SECURE_PLACEHOLDER}","ctrl":false,"alt":false,"shift":true,"meta":false}}"#
+			),
+			r#"{"key":"Enter","ctrl":false,"alt":false,"shift":false,"meta":false}"#.to_owned(),
 		]
 	);
 
@@ -565,7 +580,7 @@ fn timers_record_and_replay_without_real_timer_wait() {
 }
 
 #[test]
-fn boundary_exports_dark_mode_system_back_and_replace_guest_are_recorded() {
+fn boundary_exports_appearance_system_back_and_replace_guest_are_recorded() {
 	let wat = r#"
 (module
   (func (export "leptoskit_wire_features") (param i64))
@@ -580,6 +595,7 @@ fn boundary_exports_dark_mode_system_back_and_replace_guest_are_recorded() {
 	host.start_recording(RecordOptions::for_guest(wasm));
 	host.start(400.0, 800.0).expect("start");
 	host.set_dark_mode(true);
+	host.set_text_scale(leptoskit_native::TextScale::new(1.5));
 	host.set_viewport(500.0, 900.0);
 	assert_eq!(host.system_back().expect("back"), EventOutcome::Handled);
 
@@ -594,6 +610,7 @@ fn boundary_exports_dark_mode_system_back_and_replace_guest_are_recorded() {
 		"clock",
 		"start",
 		"dark_mode",
+		"text_scale",
 		"system_back",
 		"replace_guest",
 	] {

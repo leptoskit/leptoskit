@@ -27,6 +27,7 @@ use objc2_ui_kit::UIButton;
 use objc2_ui_kit::UIControl;
 use objc2_ui_kit::UIControlEvents;
 use objc2_ui_kit::UIEvent;
+use objc2_ui_kit::UILabel;
 use objc2_ui_kit::UIScrollView;
 use objc2_ui_kit::UIScrollViewDelegate;
 use objc2_ui_kit::UISlider;
@@ -36,6 +37,9 @@ use objc2_ui_kit::UITextFieldDelegate;
 use objc2_ui_kit::UITextView;
 use objc2_ui_kit::UITextViewDelegate;
 use objc2_ui_kit::UIView;
+
+use crate::text_box::write_area;
+use crate::text_box::write_field;
 
 /// Receives native user proposals outside borrowed backend state.
 pub type EventListener = Rc<dyn Fn(NodeId, &NativeEvent)>;
@@ -177,12 +181,15 @@ pub(crate) fn slider_proposal(state: SliderState, coordinate: f32) -> Option<f64
 	state.proposed_value(proposal)
 }
 
-pub(crate) fn input_value(props: &NativeProps) -> &str {
-	props
-		.value
-		.as_deref()
-		.or(props.text.as_deref())
-		.unwrap_or_default()
+/// Shows the placeholder over a `TextArea`'s text view while it is empty.
+pub(crate) fn show_placeholder(text: &UITextView) {
+	let hidden = text.text().length() > 0;
+
+	for view in text.subviews() {
+		if let Some(placeholder) = view.downcast_ref::<UILabel>() {
+			placeholder.setHidden(hidden);
+		}
+	}
 }
 
 pub(crate) struct TargetState {
@@ -256,13 +263,9 @@ define_class!(
 				self.emit(&NativeEvent::Change { value: field.text().map(|text| text.to_string()).unwrap_or_default() });
 			}
 			if self.ivars().active.get() {
-				let value = {
-					let props = self.ivars().props.borrow();
-					input_value(&props).to_owned()
-				};
-				if field.text().map(|text| text.to_string()).unwrap_or_default() != value {
-					field.setText(Some(&NSString::from_str(&value)));
-				}
+				// A field without a text belongs to the person typing in it.
+				let value = self.ivars().props.borrow().field_text().map(str::to_owned);
+				if let Some(value) = value { write_field(&field, &value); }
 			}
 		}
 	}
@@ -349,14 +352,11 @@ define_class!(
 			}
 
 			if self.ivars().active.get() {
-				let value = {
-					let props = self.ivars().props.borrow();
-					input_value(&props).to_owned()
-				};
+				let value = self.ivars().props.borrow().field_text().map(str::to_owned);
 
-				if text.text().to_string() != value {
-					text.setText(Some(&NSString::from_str(&value)));
-				}
+				if let Some(value) = value { write_area(&text, &value); }
+
+				show_placeholder(&text);
 			}
 		}
 

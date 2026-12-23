@@ -146,6 +146,15 @@ enum WidgetStyle {
         let drawn = props.drawsOwnFocus
 
         if drawn != (widget.focusEffect != nil) { widget.focusEffect = drawn ? UIFocusEffect() : nil }
+
+        (widget as? PressView)?.drawsOwnFocus = drawn
+    }
+
+    private static func isNearlyWhite(_ color: UIColor) -> Bool {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+        color.getRed(&red, green: &green, blue: &blue, alpha: nil)
+
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.8
     }
 
     private static func applyControl(_ props: WidgetProps, to widget: UIView) {
@@ -156,6 +165,8 @@ enum WidgetStyle {
             control.isEnabled = props.enabled ?? true
             control.isOn = props.checked ?? false
             control.onTintColor = tint
+            // UIKit's white knob would vanish on a track as light as the white text of a dark screen.
+            control.thumbTintColor = control.isOn && isNearlyWhite(tint) ? .black : nil
         }
 
         if let button = widget as? ChoiceButton {

@@ -120,6 +120,16 @@ impl serde::Serialize for NativeKind {
 }
 
 impl NativeKind {
+	/// Whether a person types text into the kind: `TextInput`,
+	/// `PasswordInput`, `NumberInput`, and `TextArea`.
+	#[must_use]
+	pub const fn is_text_field(self) -> bool {
+		matches!(
+			self,
+			Self::TextInput | Self::PasswordInput | Self::NumberInput | Self::TextArea
+		)
+	}
+
 	/// The wire name of the kind, for serialization and tooling.
 	pub fn wire_name(self) -> &'static str {
 		match self {
@@ -425,6 +435,25 @@ pub struct NativeProps {
 	/// through `Deref`.
 	#[cfg_attr(feature = "serde", serde(flatten))]
 	pub rare: Rare,
+}
+
+/// Where the caret goes in a text field the app writes `new` into while
+/// someone types in it: before the same text as it was, or as far along as
+/// the new text reaches.
+///
+/// A field that picks a suggestion puts its caret behind it, and one that
+/// groups the digits of a number keeps it at the digit being typed. The
+/// texts are slices of the units the platform counts its caret in.
+#[must_use]
+pub fn caret_in_new_text<T: PartialEq>(old: &[T], caret: usize, new: &[T]) -> usize {
+	let caret = caret.min(old.len());
+	let after = &old[caret..];
+
+	if new.ends_with(after) {
+		new.len() - after.len()
+	} else {
+		caret.min(new.len())
+	}
 }
 
 /// The props few widgets set, which [`NativeProps`] keeps in [`Rare`] and
@@ -1333,6 +1362,22 @@ impl NativeProps {
 			text: Some(content.into()),
 			..Self::default()
 		}
+	}
+
+	/// The text the app gives a text field, or `None` for a field that
+	/// belongs to the person typing in it.
+	#[must_use]
+	pub fn field_text(&self) -> Option<&str> {
+		self.value.as_deref().or(self.text.as_deref())
+	}
+
+	/// What a backend writes into a text field when these props replace
+	/// `before`: the app's text, or nothing where the app had a text and
+	/// takes it away. `None` leaves what the person typed.
+	#[must_use]
+	pub fn field_text_after(&self, before: &Self) -> Option<&str> {
+		self.field_text()
+			.or_else(|| before.field_text().map(|_| ""))
 	}
 
 	/// The link target set by [`Element::href`](crate::Element::href), when
@@ -2727,7 +2772,7 @@ pub struct GestureCallbackEvent {
 /// character (`"p"`, `"P"`, `"/"`), and the others are `"Enter"`,
 /// `"Escape"`, `"Tab"`, `"Backspace"`, `"Delete"`, `"ArrowUp"`,
 /// `"ArrowDown"`, `"ArrowLeft"`, `"ArrowRight"`, `"Home"`, `"End"`,
-/// `"PageUp"`, and `"PageDown"`.
+/// `"PageUp"`, `"PageDown"`, and `"F1"` to `"F12"`.
 ///
 /// A shortcut that should follow the platform asks [`KeyPress::is_primary`]:
 /// ⌘ on Apple platforms and control everywhere else.
@@ -2819,8 +2864,8 @@ impl KeyPress {
 	/// assert!(!saves(&KeyPress::new("Enter").ctrl().meta()));
 	/// ```
 	///
-	/// A terminal never hears ⌘, so a terminal app checks
-	/// [`ctrl`](KeyPress::ctrl) instead.
+	/// A terminal never hears ⌘, so in a terminal app control is the
+	/// modifier on a Mac too.
 	#[must_use]
 	pub fn is_primary(&self) -> bool {
 		if primary_is_command() {
@@ -2839,13 +2884,40 @@ pub fn register_primary_is_command_hook(hook: fn() -> bool) {
 	let _ = PRIMARY_IS_COMMAND_HOOK.set(hook);
 }
 
-/// Whether shortcuts on this device use ⌘ rather than control.
-fn primary_is_command() -> bool {
+/// Whether shortcuts on this device use ⌘ rather than control, as
+/// [`KeyPress::is_primary`] asks.
+#[must_use]
+pub fn primary_is_command() -> bool {
 	if let Some(hook) = PRIMARY_IS_COMMAND_HOOK.get() {
 		return hook();
 	}
 
-	cfg!(target_vendor = "apple")
+	cfg!(target_vendor = "apple") || HOST_USES_COMMAND.get()
+}
+
+thread_local! {
+	/// Whether the host of this WebAssembly app uses ⌘. The app is the same
+	/// everywhere, so the host says so with each key.
+	#[cfg_attr(target_os = "android", expect(clippy::missing_const_for_thread_local, reason = "Android fallback TLS: rust-clippy#13422"))]
+	static HOST_USES_COMMAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Reads the [`KeyPress`] a host sent as JSON, and whether that host uses ⌘.
+#[cfg(feature = "guest")]
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub(crate) fn key_from_host(payload: &[u8]) -> Option<KeyPress> {
+	#[derive(serde::Deserialize)]
+	struct Sent {
+		#[serde(default)]
+		command: bool,
+		#[serde(flatten)]
+		press: KeyPress,
+	}
+
+	let Sent { command, press } = serde_json::from_slice(payload).ok()?;
+	HOST_USES_COMMAND.set(command);
+
+	Some(press)
 }
 
 /// Whether a browser's `navigator.platform` names an Apple device.

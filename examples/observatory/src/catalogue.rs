@@ -56,6 +56,7 @@ pub fn labels() -> TableLabels {
 		previous_page: "Previous plate".to_owned(),
 		next_page: "Next plate".to_owned(),
 		page_status: Arc::new(|plate, plates| format!("Plate {plate} of {plates}")),
+		..TableLabels::default()
 	}
 }
 

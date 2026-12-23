@@ -63,6 +63,8 @@ impl DataTableOptions {
 /// 	previous_page: "Página anterior".to_owned(),
 /// 	next_page: "Página siguiente".to_owned(),
 /// 	page_status: Arc::new(|page, pages| format!("Página {page} de {pages}")),
+/// 	ascending: "Orden ascendente".to_owned(),
+/// 	descending: "Orden descendente".to_owned(),
 /// };
 /// assert_eq!((labels.page_status)(2, 5), "Página 2 de 5");
 /// ```
@@ -76,6 +78,10 @@ pub struct TableLabels {
 	pub next_page: String,
 	/// The live page status, from the one-based page and the page count.
 	pub page_status: PageStatus,
+	/// What screen readers say of the header that sorts from low to high.
+	pub ascending: String,
+	/// What screen readers say of the header that sorts from high to low.
+	pub descending: String,
 }
 
 impl Default for TableLabels {
@@ -85,6 +91,8 @@ impl Default for TableLabels {
 			previous_page: "Previous page".to_owned(),
 			next_page: "Next page".to_owned(),
 			page_status: Arc::new(|page, pages| format!("Page {page} of {pages}")),
+			ascending: "Sorted ascending".to_owned(),
+			descending: "Sorted descending".to_owned(),
 		}
 	}
 }
@@ -96,6 +104,8 @@ impl fmt::Debug for TableLabels {
 			.field("filter", &self.filter)
 			.field("previous_page", &self.previous_page)
 			.field("next_page", &self.next_page)
+			.field("ascending", &self.ascending)
+			.field("descending", &self.descending)
 			.finish_non_exhaustive()
 	}
 }
@@ -108,7 +118,7 @@ impl fmt::Debug for TableLabels {
 /// The grid is ARIA roles over the shared tree — `table`, `row`,
 /// `columnheader`, `cell` — and sorted headers carry `aria-sort`. A
 /// sortable header holds a button, so it is announced as both a column
-/// header and a control. Style it with Tailwind classes like any component;
+/// header and a control, and the button says which way it sorts. Style it with Tailwind classes like any component;
 /// build a custom grid from [`rows`](crate::rows) and the same roles when
 /// this composition is not the one.
 ///
@@ -189,6 +199,7 @@ pub fn DataTableWithOptions<T>(
 		.child(header_row(
 			columns,
 			state,
+			labels,
 			&on_change,
 			options.sticky_header,
 		));
@@ -289,19 +300,37 @@ pub fn VirtualizedDataTable<T>(
 	let table = rows(data, columns, state);
 	let on_change: Arc<dyn Fn(TableState) + Send + Sync> = Arc::new(on_change);
 
-	let body = VirtualList(virtualizer, Axis::Vertical, on_scroll, |item| {
-		if let Some(row) = table.rows.get(item.index) {
+	let mut body = VirtualList(virtualizer, Axis::Vertical, on_scroll, |item| {
+		let row = if let Some(row) = table.rows.get(item.index) {
 			body_row(columns, row)
 		} else {
 			View().role(Role::Row).class("flex-row")
-		}
-	})?;
+		};
+
+		// Rows count from one, and the first is the header.
+		row.aria_attr("aria-rowindex", (item.index + 2).to_string())
+	})?
+	.role(Role::RowGroup);
+
+	// The list calls each box it places an item of a list. Here they hold the
+	// rows of a table, which may have nothing with a meaning of its own between
+	// them and the table.
+	for placed in body
+		.children
+		.iter_mut()
+		.flat_map(|content| &mut content.children)
+	{
+		let aria = placed.props.aria_mut();
+		aria.role = Some(Role::Presentation);
+		aria.pos_in_set = None;
+		aria.set_size = None;
+	}
 
 	let grid = View()
 		.role(Role::Table)
 		.aria_attr("aria-rowcount", (table.rows.len() + 1).to_string())
 		.class("flex-col flex-1 min-h-0 w-full")
-		.child(header_row(columns, state, &on_change, true))
+		.child(header_row(columns, state, labels, &on_change, true).aria_attr("aria-rowindex", "1"))
 		.child(body);
 
 	let filter_field = filter_input(state, labels, &on_change);
@@ -344,11 +373,13 @@ fn body_row<T>(columns: &[Column<T>], row: &T) -> Element {
 
 /// The header row: one `columnheader` per column. A sortable column's header
 /// holds a button that proposes the next sort, and sorted columns carry
-/// `aria-sort` with a visual mark that screen readers skip, since `aria-sort`
-/// already says it.
+/// `aria-sort` with a visual mark that screen readers skip. Only some screen
+/// readers say `aria-sort`, and none on a native platform, so the button is
+/// described in words too.
 fn header_row<T>(
 	columns: &[Column<T>],
 	state: &TableState,
+	labels: &TableLabels,
 	on_change: &Arc<dyn Fn(TableState) + Send + Sync>,
 	sticky: bool,
 ) -> Element {
@@ -377,25 +408,27 @@ fn header_row<T>(
 		};
 		// The header names itself: native backends do not name a container
 		// from its children's text the way browsers do.
-		let mut header = View()
+		let header = View()
 			.role(Role::ColumnHeader)
 			.aria_label(column.header.clone())
 			.class(CELL_CLASS)
-			.class("flex-row items-center gap-1")
-			.child(Element::button(column.header.clone()).on_press(press));
+			.class("flex-row items-center gap-1");
+		let button = Element::button(column.header.clone()).on_press(press);
+		let sorted = state
+			.sort_direction(&column.id)
+			.map(|direction| match direction {
+				SortDirection::Ascending => ("▲", "ascending", &labels.ascending),
+				SortDirection::Descending => ("▼", "descending", &labels.descending),
+			});
 
-		if let Some(direction) = state.sort_direction(&column.id) {
-			let (mark, value) = match direction {
-				SortDirection::Ascending => ("▲", "ascending"),
-				SortDirection::Descending => ("▼", "descending"),
-			};
-
-			header = header
+		row = row.child(match sorted {
+			Some((mark, value, words)) => header
 				.aria_attr("aria-sort", value)
-				.child(Text(mark).aria_hidden(true));
-		}
+				.child(button.aria_description(words.clone()))
+				.child(Text(mark).aria_hidden(true)),
 
-		row = row.child(header);
+			None => header.child(button),
+		});
 	}
 
 	row

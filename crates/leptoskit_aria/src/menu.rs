@@ -43,10 +43,9 @@ struct Item {
 /// app owns the open state. [`Menu::on_toggle`] is told when it should
 /// change.
 ///
-/// Where each part works follows [`Popover`] and key delivery: all of it on
-/// the web and in the terminal. On the other backends the menu shows and
-/// its items run, but the arrow keys, Escape and a press outside do nothing
-/// yet, so the button and the items are how it closes.
+/// It works on the web, in the terminal and on every native platform whose
+/// host shows a [`Popover`]. iOS and Android hear the keys of a connected
+/// keyboard.
 ///
 /// ```
 /// use leptoskit_aria::Menu;

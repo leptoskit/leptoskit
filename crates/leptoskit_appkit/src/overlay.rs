@@ -18,6 +18,7 @@ use objc2::Message;
 use objc2::define_class;
 use objc2::msg_send;
 use objc2::rc::Retained;
+use objc2::rc::Weak;
 use objc2::runtime::AnyObject;
 use objc2::runtime::NSObject;
 use objc2::runtime::NSObjectProtocol;
@@ -29,11 +30,14 @@ use objc2_app_kit::NSPopover;
 use objc2_app_kit::NSPopoverBehavior;
 use objc2_app_kit::NSPopoverDelegate;
 use objc2_app_kit::NSResponder;
+use objc2_app_kit::NSTextField;
+use objc2_app_kit::NSTextView;
 use objc2_app_kit::NSView;
 use objc2_app_kit::NSViewController;
 use objc2_app_kit::NSWindow;
 use objc2_app_kit::NSWindowStyleMask;
 use objc2_foundation::NSPoint;
+use objc2_foundation::NSRange;
 use objc2_foundation::NSRect;
 use objc2_foundation::NSRectEdge;
 use objc2_foundation::NSSize;
@@ -224,6 +228,63 @@ pub(crate) struct Hanging {
 	popover: Retained<NSPopover>,
 	/// The popover holds its delegate weakly, so the widget keeps it alive.
 	_delegate: Retained<PopoverDelegate>,
+	opener: RefCell<Option<Opener>>,
+}
+
+/// What had the keyboard when a popover opened, which gets it back when the
+/// popover closes.
+struct Opener {
+	view: Weak<NSView>,
+	/// What was selected in it, for a text field being typed in.
+	selection: Option<NSRange>,
+}
+
+impl Opener {
+	/// What has the keyboard in the window of `anchor`, or else the anchor.
+	fn of(anchor: &NSView) -> Self {
+		let first = anchor.window().and_then(|window| window.firstResponder());
+		// A field that is typed in leaves the keyboard to its window's editor.
+		let editor = first
+			.as_ref()
+			.and_then(|first| first.downcast_ref::<NSTextView>())
+			.filter(|editor| editor.isFieldEditor());
+		let field = editor.and_then(NSTextView::delegate).and_then(|delegate| {
+			let delegate: Retained<AnyObject> = delegate.into();
+			delegate.downcast::<NSView>().ok()
+		});
+		let selection = field
+			.as_ref()
+			.and(editor)
+			.map(|editor| editor.selectedRange());
+		let view = field
+			.or_else(|| first.and_then(|first| first.downcast::<NSView>().ok()))
+			.unwrap_or_else(|| anchor.retain());
+
+		Self {
+			view: Weak::from_retained(&view),
+			selection,
+		}
+	}
+
+	/// Gives the keyboard back. `AppKit` does so for a field, and selects its
+	/// text, which the next key would replace.
+	fn focus(&self) {
+		let Some(view) = self.view.load() else {
+			return;
+		};
+		let focused = view.canBecomeKeyView()
+			&& view
+				.window()
+				.is_some_and(|window| window.makeFirstResponder(Some(&view)));
+
+		if let (true, Some(selection)) = (focused, self.selection)
+			&& let Some(editor) = view
+				.downcast_ref::<NSTextField>()
+				.and_then(|field| field.currentEditor())
+		{
+			editor.setSelectedRange(selection);
+		}
+	}
 }
 
 impl Hanging {
@@ -247,6 +308,7 @@ impl Hanging {
 		Self {
 			popover,
 			_delegate: delegate,
+			opener: RefCell::new(None),
 		}
 	}
 
@@ -286,6 +348,8 @@ impl Hanging {
 		};
 		let edge = if placement.is_above() { above } else { below };
 
+		// Showing it moves the window's own first responder into the popover.
+		self.opener.replace(Some(Opener::of(anchor)));
 		self.popover
 			.showRelativeToRect_ofView_preferredEdge(anchor.bounds(), anchor, edge);
 		self.popover.isShown()
@@ -303,10 +367,38 @@ impl Hanging {
 			// AppKit calls a popover shown until it has faded out, and one
 			// opened again in that time would stay away. Closing at once keeps
 			// its answer true to what the app asked for.
+			let opener = self
+				.opener
+				.take()
+				.filter(|opener| self.has_keyboard(opener));
 			self.popover.setAnimates(false);
 			self.popover.close();
 			self.popover.setAnimates(true);
+
+			if let Some(opener) = opener {
+				opener.focus();
+			}
 		}
+	}
+
+	/// Whether nothing outside the popover has taken the keyboard since it
+	/// opened.
+	fn has_keyboard(&self, opener: &Opener) -> bool {
+		let Some(window) = opener.view.load().and_then(|view| view.window()) else {
+			return false;
+		};
+		let Some(first) = window.firstResponder() else {
+			return true;
+		};
+		let content = self
+			.popover
+			.contentViewController()
+			.map(|controller| controller.view());
+
+		std::ptr::addr_eq(&raw const *first, &raw const *window)
+			|| first
+				.downcast_ref::<NSView>()
+				.is_some_and(|first| content.is_some_and(|content| first.isDescendantOf(&content)))
 	}
 
 	/// Detaches the delegate before the popover's node goes away.

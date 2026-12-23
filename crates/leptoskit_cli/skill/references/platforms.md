@@ -67,6 +67,7 @@ Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `lep
   origins = ["https://api.example.com"]
   ```
 - Enable `leptoskit` Cargo features (`live-activities`, `home-widgets`, `app-shortcuts`, `android-intent`, `menu`, `window-state`, `updater`, or bundles `mobile-surfaces` / `desktop-extras`) to import under `leptoskit::platform::*`. Enabling `leptoskit/guest` forwards `guest` to each enabled runtime plugin; also add each runtime plugin crate as a direct dependency of each native host's `Cargo.toml` and list its runtime name under `native.plugins`.
+- Announce what no element shows, and read the person's settings (screen reader, reduce motion, bold text, contrast, transparency, text scale), with `leptoskit_plugin_accessibility` (`"accessibility"`): `Accessibility::new()?.announce("Link copied", Urgency::Polite).await?`, `snapshot()`, `watch(..)`; in the browser `web::announce(..)`. Text on the screen speaks through `Status`/`Alert` instead.
 - Scaffold custom runtime plugins with `lk generate plugin my-plugin`.
 
 ## Over-the-air updates (Code Push)

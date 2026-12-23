@@ -24,11 +24,15 @@ mod events;
 #[cfg(target_os = "windows")]
 mod host;
 #[cfg(target_os = "windows")]
+mod keys;
+#[cfg(target_os = "windows")]
 mod overlay;
 #[cfg(target_os = "windows")]
 mod pointer;
 #[cfg(target_os = "windows")]
 mod rive;
+#[cfg(any(target_os = "windows", test))]
+mod stacking;
 #[cfg(target_os = "windows")]
 mod vector;
 
@@ -40,3 +44,5 @@ pub use drawing::WindowsTextMeasurer;
 pub use events::EventListener;
 #[cfg(target_os = "windows")]
 pub use host::WindowsWindow;
+#[cfg(target_os = "windows")]
+pub use keys::KeyListener;

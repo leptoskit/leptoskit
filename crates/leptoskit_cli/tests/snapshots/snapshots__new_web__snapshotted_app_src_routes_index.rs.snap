@@ -7,6 +7,7 @@ expression: contents
 use leptoskit::prelude::Button;
 use leptoskit::prelude::Element;
 use leptoskit::prelude::Get;
+use leptoskit::prelude::Heading;
 use leptoskit::prelude::Text;
 use leptoskit::prelude::View;
 use leptoskit::prelude::component;
@@ -28,9 +29,9 @@ pub fn Page() -> Element {
 	let value = state.signal();
 
 	View()
-		.class("flex-1 justify-center gap-8 bg-slate-950 p-6")
+		.class("min-h-full justify-center gap-8 p-6")
 		.child(Text("leptoskit").class("text-sm font-semibold text-indigo-300"))
-		.child(Text("Hello, leptoskit").class("text-4xl font-bold text-white"))
+		.child(Heading(1, "Hello, leptoskit").class("text-4xl font-bold text-white"))
 		.child(
 			Text("One tree of components, drawn as real widgets on every platform you ship.")
 				.class("text-base text-slate-300"),

@@ -45,6 +45,7 @@ use objc2_app_kit::NSScrollView;
 use objc2_app_kit::NSSecureTextField;
 use objc2_app_kit::NSSlider;
 use objc2_app_kit::NSSwitch;
+use objc2_app_kit::NSText;
 use objc2_app_kit::NSTextContent;
 use objc2_app_kit::NSTextContentType;
 use objc2_app_kit::NSTextContentTypeEmailAddress;
@@ -59,6 +60,7 @@ use objc2_app_kit::NSViewBoundsDidChangeNotification;
 use objc2_app_kit::NSWindowOrderingMode;
 use objc2_foundation::NSNotificationCenter;
 use objc2_foundation::NSPoint;
+use objc2_foundation::NSRange;
 use objc2_foundation::NSRect;
 use objc2_foundation::NSSize;
 use objc2_foundation::NSString;
@@ -90,6 +92,7 @@ use crate::views::PlaceholderLabel;
 use crate::views::PressButton;
 use crate::views::RadioButton;
 use crate::views::RadioMember;
+use crate::views::show_placeholder;
 
 /// A [`NativeBackend`] that renders into real AppKit views.
 ///
@@ -254,6 +257,14 @@ impl Widget {
 			| Control::Sheet(_)
 			| Control::Popover(_) => return None,
 		})
+	}
+
+	/// The editor of a text field that is being typed in.
+	fn editor(&self) -> Option<Retained<NSText>> {
+		match &self.control {
+			Control::Input { field, .. } => field.currentEditor(),
+			_ => None,
+		}
 	}
 }
 
@@ -567,6 +578,14 @@ impl AppKitBackend {
 				continue;
 			};
 
+			let field = overlay
+				.initial_focus
+				.as_deref()
+				.filter(|_| overlay.open)
+				.and_then(|name| self.named(name))
+				.and_then(Widget::editor);
+			let selection = field.map(|editor| editor.selectedRange());
+
 			let shown = match self.widget(id).map(|widget| &widget.control) {
 				Some(Control::Sheet(_)) => self.refresh_sheet(id, overlay.open),
 				Some(Control::Popover(_)) => self.refresh_popover(id, &overlay),
@@ -574,7 +593,7 @@ impl AppKitBackend {
 			};
 
 			if shown {
-				self.focus_inside(id, overlay.initial_focus.as_deref());
+				self.focus_overlay(id, overlay.initial_focus.as_deref(), selection);
 			}
 		}
 	}
@@ -629,25 +648,32 @@ impl AppKitBackend {
 		}
 	}
 
-	/// Moves keyboard focus to the widget named `initial` inside an overlay
-	/// that has just been shown. Without a name, AppKit picks what its
-	/// window focuses first.
-	fn focus_inside(&self, id: NodeId, initial: Option<&str>) {
-		let Some(target) = initial
-			.and_then(|name| self.named(name))
-			.and_then(Widget::key_view)
-		else {
+	/// Moves keyboard focus to the widget named `initial`, now that an
+	/// overlay has just been shown. Without a name, AppKit picks what the
+	/// overlay's window focuses first.
+	///
+	/// A popover can name a widget outside it: the field above a list of
+	/// suggestions, which goes on being typed in. AppKit may have moved
+	/// focus into the list, so the field gets it back, with the text in it
+	/// selected as it was in `selection`.
+	fn focus_overlay(&self, id: NodeId, initial: Option<&str>, selection: Option<NSRange>) {
+		let Some(named) = initial.and_then(|name| self.named(name)) else {
 			return;
 		};
-		let widget = self.expect_widget(id);
-
-		let window = match &widget.control {
+		let Some(target) = named.key_view().filter(|_| named.editor().is_none()) else {
+			return;
+		};
+		let window = match &self.expect_widget(id).control {
 			Control::Sheet(sheet) => Some(sheet.window().retain()),
-			_ => widget.view.window(),
+			_ => target.window(),
 		};
 
 		if let Some(window) = window {
 			window.makeFirstResponder(Some(target));
+		}
+
+		if let (Some(selection), Some(editor)) = (selection, named.editor()) {
+			editor.setSelectedRange(selection);
 		}
 	}
 
@@ -1218,12 +1244,12 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			text_box::set_insets(label, props.content_insets);
 		}
 		Control::Switch { switch, target } => {
-			target.sync_props(props);
+			let _ = target.sync_props(props);
 			switch.setState(isize::from(props.checked.unwrap_or(false)));
 			switch.setEnabled(enabled);
 		}
 		Control::Toggle { button, target, .. } => {
-			target.sync_props(props);
+			let _ = target.sync_props(props);
 			button.setState(isize::from(props.checked.unwrap_or(false)));
 			button.setTitle(&NSString::from_str(
 				props.text.as_deref().unwrap_or_default(),
@@ -1232,7 +1258,7 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			button.setEnabled(enabled);
 		}
 		Control::Slider { slider, target } => {
-			target.sync_props(props);
+			let _ = target.sync_props(props);
 			let state = props.slider.unwrap_or_default();
 			slider.setMinValue(state.min());
 			slider.setMaxValue(state.max());
@@ -1282,7 +1308,7 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			button.setEnabled(enabled);
 		}
 		Control::Input { field, target } => {
-			target.sync_props(props);
+			let written = target.sync_props(props);
 			let custom = props.is_custom_drawn();
 			field.setBezeled(!custom);
 			field.setDrawsBackground(!custom);
@@ -1314,14 +1340,8 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			// value can still be selected and copied.
 			field.setEditable(props.read_only != Some(true));
 			field.setSelectable(true);
-			let value = props
-				.value
-				.as_deref()
-				.or(props.text.as_deref())
-				.unwrap_or_default();
-			// Rewriting an unchanged value would move the caret while typing.
-			if field.stringValue().to_string() != value {
-				field.setStringValue(&NSString::from_str(value));
+			if let Some(value) = written {
+				text_box::write_field(field, &value);
 			}
 
 			field.setEnabled(enabled);
@@ -1357,7 +1377,7 @@ fn apply_area(
 	props: &NativeProps,
 	enabled: bool,
 ) {
-	target.sync_props(props);
+	let written = target.sync_props(props);
 	let custom = props.is_custom_drawn();
 	scroll.setBorderType(if custom {
 		NSBorderType::NoBorder
@@ -1383,14 +1403,8 @@ fn apply_area(
 	text.setAutomaticSpellingCorrectionEnabled(corrects);
 	text.setContinuousSpellCheckingEnabled(corrects);
 
-	let value = props
-		.value
-		.as_deref()
-		.or(props.text.as_deref())
-		.unwrap_or_default();
-	// Rewriting an unchanged value would move the caret while typing.
-	if text.string().to_string() != value {
-		text.setString(&NSString::from_str(value));
+	if let Some(value) = written {
+		text_box::write_area(text, &value);
 	}
 
 	// A text view has no placeholder, so a label over it stands in
@@ -1409,7 +1423,7 @@ fn apply_area(
 	placeholder.sizeToFit();
 	// The placeholder sits where the text would.
 	placeholder.setFrameOrigin(text.set_insets(props.content_insets));
-	placeholder.setHidden(!value.is_empty() || props.placeholder.is_none());
+	show_placeholder(text);
 }
 
 /// Loads an image from a `source`: an `asset://` file in the bundle's

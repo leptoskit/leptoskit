@@ -200,6 +200,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// offset before: it forgets that one first.
 	fn scroll_view_to(&self, view: NodeId, offset: crate::ScrollOffset, out: &mut MutationList) {
 		let mut props = self.shadows[view.index()].props.clone();
+		self.text_scale.apply(&mut props);
 
 		if let Some(rare) = props.rare.get_mut_if_set() {
 			rare.focus_request = None;

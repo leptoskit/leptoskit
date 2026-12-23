@@ -169,6 +169,11 @@ pub enum Input {
 		/// Whether dark mode is active.
 		dark: bool,
 	},
+	/// The device's text size (`WasmHost::set_text_scale`).
+	TextScale {
+		/// How much larger than usual body text is.
+		factor: f32,
+	},
 	/// Wall clock reading passed to `leptoskit_clock(unix_ms)`.
 	Clock {
 		/// Milliseconds since the Unix epoch.
@@ -277,6 +282,7 @@ impl Input {
 				| Self::Start
 				| Self::Viewport { .. }
 				| Self::DarkMode { .. }
+				| Self::TextScale { .. }
 				| Self::Event { .. }
 				| Self::SystemBack
 				| Self::WakePlugins
@@ -292,6 +298,7 @@ impl Input {
 			Self::Start => "start",
 			Self::Viewport { .. } => "viewport",
 			Self::DarkMode { .. } => "dark_mode",
+			Self::TextScale { .. } => "text_scale",
 			Self::Clock { .. } => "clock",
 			Self::Event { .. } => "event",
 			Self::SystemBack => "system_back",
@@ -321,6 +328,7 @@ impl Input {
 			| Self::Start
 			| Self::Viewport { .. }
 			| Self::DarkMode { .. }
+			| Self::TextScale { .. }
 			| Self::Clock { .. }
 			| Self::SystemBack
 			| Self::WakePlugins

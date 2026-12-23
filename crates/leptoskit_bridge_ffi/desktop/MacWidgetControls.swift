@@ -193,7 +193,7 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
     ) {
         let value = props.value ?? props.text ?? ""
 
-        if text.string != value { text.string = value }
+        text.replaceText(with: value)
         maxLength = props.maxLength
         hint.stringValue = props.placeholder ?? ""
         hint.font = font
@@ -225,7 +225,7 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
         // to `maxLength` before the proposal leaves.
         if let max = maxLength, value.count > max {
             value = String(value.prefix(max))
-            text.string = value
+            text.replaceText(with: value)
         }
         hint.isHidden = !value.isEmpty
         onChange?(value)
@@ -233,6 +233,45 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
 
     func textDidBeginEditing(_ notification: Notification) { onFocus?(true) }
     func textDidEndEditing(_ notification: Notification) { onFocus?(false) }
+}
+
+extension NSTextField {
+    /// Shows `new` text, leaving the caret of a person typing at the text being typed.
+    func replaceText(with new: String) {
+        guard stringValue != new else { return }
+        let old = stringValue
+        let caret = currentEditor()?.caret
+        stringValue = new
+        currentEditor()?.putCaretBack(caret, from: old, to: new)
+    }
+}
+
+extension NSTextView {
+    /// Shows `new` text, leaving the caret of a person typing at the text being typed.
+    func replaceText(with new: String) {
+        guard string != new else { return }
+        let old = string
+        let caret = window?.firstResponder === self ? self.caret : nil
+        string = new
+        putCaretBack(caret, from: old, to: new)
+    }
+}
+
+extension NSText {
+    fileprivate var caret: Int { NSMaxRange(selectedRange) }
+
+    /// AppKit leaves a field's caret as far along as it was, and moves an area's to the end of new text. This
+    /// puts it before the same text as it was, or as far along as the new text reaches: the rule of
+    /// `caret_in_new_text` in `leptoskit_native`.
+    fileprivate func putCaretBack(_ caret: Int?, from old: String, to new: String) {
+        guard let caret else { return }
+        let after = (old as NSString).substring(from: min(caret, old.utf16.count))
+        let length = new.utf16.count
+        // `hasSuffix` takes an accent of its own and one in its letter for the same, which differ in length.
+        let stays = new.utf16.reversed().starts(with: after.utf16.reversed())
+        let place = stays ? length - after.utf16.count : min(caret, length)
+        selectedRange = NSRange(location: place, length: 0)
+    }
 }
 
 extension MacWidgetRenderer {

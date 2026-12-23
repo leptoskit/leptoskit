@@ -2,6 +2,8 @@
 //! UIKit.
 
 use std::cell::RefCell;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 use leptoskit_native::FontWeight;
 use leptoskit_native::TextMeasurer;
@@ -32,6 +34,22 @@ use objc2_ui_kit::UIFont;
 /// Core Text string attributes: a font and a paragraph style.
 type Attributes = CFRetained<CFDictionary<CFString, CFType>>;
 
+/// How often the system's fonts changed, so that each thread drops the fonts
+/// it kept from before.
+static CHANGES: AtomicUsize = AtomicUsize::new(0);
+
+/// Forgets the fonts text was measured in, once the person turned bold text on
+/// or off: a system font stays as it was made. Call it before
+/// [`NativeSurface::refresh_text_measurer`](leptoskit_native::NativeSurface::refresh_text_measurer).
+///
+/// [`UIKitHost`](crate::UIKitHost) does this by itself.
+pub fn fonts_changed() {
+	CHANGES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// The fonts and attributes a thread measured in, and the change they are from.
+type Measured = (usize, Vec<(TextStyle, Retained<UIFont>, Attributes)>);
+
 /// Measures text with Core Text, typesetting each call independently.
 ///
 /// Fonts and attributes are immutable and cached per thread; no UIKit or
@@ -53,11 +71,16 @@ impl UIKitTextMeasurer {
 	/// paragraph style and dictionary for each cost as much as typesetting.
 	fn attributes(style: TextStyle) -> (Retained<UIFont>, Attributes) {
 		thread_local! {
-			static CACHE: RefCell<Vec<(TextStyle, Retained<UIFont>, Attributes)>> =
-				const { RefCell::new(Vec::new()) };
+			static CACHE: RefCell<Measured> = const { RefCell::new((0, Vec::new())) };
 		}
 
-		if let Some(found) = CACHE.with_borrow(|cache| {
+		if let Some(found) = CACHE.with_borrow_mut(|(from, cache)| {
+			let now = CHANGES.load(Ordering::Relaxed);
+
+			if std::mem::replace(from, now) != now {
+				cache.clear();
+			}
+
 			cache
 				.iter()
 				.find(|(cached, ..)| *cached == style)
@@ -91,7 +114,7 @@ impl UIKitTextMeasurer {
 				&values,
 			)
 		};
-		CACHE.with_borrow_mut(|cache| {
+		CACHE.with_borrow_mut(|(_, cache)| {
 			// A handful of styles per app; a bound keeps a pathological one
 			// small.
 			if cache.len() >= Self::CACHED_STYLES {

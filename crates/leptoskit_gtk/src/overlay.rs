@@ -9,35 +9,7 @@ use gtk::graphene;
 use gtk::prelude::*;
 
 use crate::frame::Frame;
-
-/// The class every overlay's window carries, so the theme's own panel,
-/// shadow and padding leave the application's drawing alone.
-const CLASS: &str = "leptoskit-overlay";
-const CSS: &str = "window.leptoskit-overlay, popover.leptoskit-overlay, popover.leptoskit-overlay \
-                   > contents { background: none; box-shadow: none; border: none; padding: 0; \
-                   margin: 0; border-radius: 0; min-width: 0; min-height: 0; }";
-
-thread_local! {
-	static STYLED: RefCell<Vec<gdk::Display>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Loads the overlay style once for each display.
-fn style(display: &gdk::Display) {
-	STYLED.with_borrow_mut(|styled| {
-		if styled.contains(display) {
-			return;
-		}
-
-		let provider = gtk::CssProvider::new();
-		provider.load_from_data(CSS);
-		gtk::style_context_add_provider_for_display(
-			display,
-			&provider,
-			gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
-		);
-		styled.push(display.clone());
-	});
-}
+use crate::theme;
 
 #[derive(Clone)]
 enum Shown {
@@ -62,10 +34,7 @@ impl Overlay {
 	/// runs when the window manager asks a dialog to close: the window stays
 	/// up, and the application decides.
 	pub(crate) fn new(popover: bool, frame: &Frame, dismiss: impl Fn() + 'static) -> Self {
-		if let Some(display) = gdk::Display::default() {
-			style(&display);
-		}
-
+		theme::load();
 		let host = Frame::new();
 		host.put(frame, graphene::Rect::zero(), 0, false);
 		let shown = if popover {
@@ -75,7 +44,7 @@ impl Overlay {
 				.position(gtk::PositionType::Bottom)
 				.child(&host)
 				.build();
-			popover.add_css_class(CLASS);
+			popover.add_css_class(theme::OVERLAY);
 			Shown::Hanging(popover)
 		} else {
 			let window = gtk::Window::builder()
@@ -84,7 +53,7 @@ impl Overlay {
 				.resizable(false)
 				.child(&host)
 				.build();
-			window.add_css_class(CLASS);
+			window.add_css_class(theme::OVERLAY);
 			window.connect_close_request(move |_| {
 				dismiss();
 				glib::Propagation::Stop
@@ -228,7 +197,14 @@ impl Overlay {
 				popover.popdown();
 				let before = self.before.take().and_then(|before| before.upgrade());
 
-				if inside && let Some(before) = before {
+				let Some(before) = before.filter(|_| inside) else {
+					return;
+				};
+
+				// A field gets its caret back, not all its text selected.
+				if let Some(text) = before.downcast_ref::<gtk::Text>() {
+					text.grab_focus_without_selecting();
+				} else {
 					before.grab_focus();
 				}
 			}

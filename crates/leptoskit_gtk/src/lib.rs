@@ -18,6 +18,8 @@ mod backend;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod frame;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+mod keys;
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod measure;
 
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
@@ -29,6 +31,8 @@ mod radio;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod text;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+mod theme;
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod vector;
 
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
@@ -36,9 +40,32 @@ pub use backend::EventListener;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub use backend::GtkBackend;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub use backend::KeyListener;
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub use gtk;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 pub use measure::GtkTextMeasurer;
+
+/// The size the person chose for text: "Large Text" and the text scaling
+/// factor in GNOME's settings, which other desktops set as a font resolution.
+///
+/// The backend draws text in pixels, which GTK leaves alone, so an application
+/// gives this to `set_text_scale` before the first render, and again when
+/// `gtk-xft-dpi` changes.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+#[must_use]
+pub fn text_scale(settings: &gtk::Settings) -> leptoskit_native::TextScale {
+	/// `gtk-xft-dpi` at the standard text size: 96 dots an inch, in 1024ths.
+	const STANDARD: f32 = 96.0 * 1024.0;
+	let resolution = settings.gtk_xft_dpi();
+
+	// GTK reports -1 when the desktop doesn't say.
+	if resolution <= 0 {
+		return leptoskit_native::TextScale::default();
+	}
+
+	leptoskit_native::TextScale::new(resolution as f32 / STANDARD)
+}
 
 /// Runs GTK's event loop while a desktop window is visible.
 ///

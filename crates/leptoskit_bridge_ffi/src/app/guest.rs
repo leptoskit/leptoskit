@@ -5,7 +5,8 @@
 //! The UI thread creates the [`App`], registers its plugins, and lends it to
 //! [`lk_guest_spawn`]. Until [`lk_guest_stop`] returns, only the guest thread
 //! touches it. Every other function here runs on the UI thread: each posts a
-//! command or takes something the guest posted, and none waits for the guest.
+//! command or takes something the guest posted, and none waits for the guest,
+//! but [`lk_guest_key`], which waits a moment for its answer.
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -59,6 +60,15 @@ const MAX_WAITING_REQUESTS: usize = 64;
 /// a parked thread costs more than the reply itself.
 const SPIN: Duration = Duration::from_micros(200);
 
+/// How long the UI thread waits to hear whether the guest took a key press,
+/// before the control has it. A guest at rest answers in well under a
+/// millisecond.
+const KEY_WAIT: Duration = Duration::from_millis(100);
+
+/// The same for a key that types into a text field, which must not feel slow
+/// when the guest is.
+const TYPING_WAIT: Duration = Duration::from_millis(8);
+
 /// How the guest thread reaches the UI thread.
 #[repr(C)]
 pub struct GuestCallbacks {
@@ -89,6 +99,8 @@ struct Shared {
 	state: Mutex<State>,
 	/// Wakes the guest thread when the inbox gains something.
 	work_ready: Condvar,
+	/// Wakes the UI thread when the guest has answered a key press.
+	key_answered: Condvar,
 	notifier: Notifier,
 	/// Set by a notification until the UI thread acknowledges it.
 	notified: AtomicBool,
@@ -125,7 +137,17 @@ struct State {
 	/// Answers to system Back offers, oldest first: whether the guest went
 	/// back.
 	system_back: VecDeque<bool>,
+	keys: Keys,
 	error: Option<String>,
+}
+
+/// The key presses the guest was sent, and what it made of them.
+#[derive(Default)]
+struct Keys {
+	sent: u64,
+	answered: u64,
+	/// Whether the guest handled the last key it answered.
+	handled: bool,
 }
 
 /// The events the guest has not finished, queued or in the step it is running.
@@ -161,7 +183,14 @@ enum Command {
 		height: f32,
 		dark: bool,
 	},
+	TextScale(f32),
+	FontsChanged,
 	Event {
+		node: usize,
+		event: NativeEvent,
+	},
+	/// A key press whose answer the UI thread waits for.
+	Key {
 		node: usize,
 		event: NativeEvent,
 	},
@@ -259,6 +288,7 @@ impl Shared {
 		Self {
 			state: Mutex::default(),
 			work_ready: Condvar::new(),
+			key_answered: Condvar::new(),
 			notifier,
 			notified: AtomicBool::new(false),
 			frame_wanted: AtomicBool::new(false),
@@ -346,6 +376,50 @@ impl Shared {
 		self.wake_guest();
 	}
 
+	/// Sends a key press and waits up to `limit` to hear whether the guest
+	/// handled it.
+	///
+	/// While an earlier key has no answer the guest is busy, and this one is
+	/// not waited for: a slow guest holds up the first key of a word, not
+	/// every letter. The guest still hears each key.
+	fn offer_key(&self, node: usize, event: NativeEvent, limit: Duration) -> bool {
+		let mut state = self.lock();
+
+		if state.stop || state.error.is_some() {
+			return false;
+		}
+
+		let waits = state.keys.answered == state.keys.sent;
+		state.keys.sent += 1;
+		let turn = state.keys.sent;
+		state.unsettled.send(&event);
+		state.commands.push_back(Command::Key { node, event });
+		drop(state);
+		self.wake_guest();
+
+		if !waits {
+			return false;
+		}
+
+		let (state, _) = self
+			.key_answered
+			.wait_timeout_while(self.lock(), limit, |state| {
+				state.keys.answered < turn && state.error.is_none()
+			})
+			.unwrap_or_else(PoisonError::into_inner);
+
+		state.keys.answered >= turn && state.keys.handled
+	}
+
+	/// Says whether the guest handled the oldest key without an answer.
+	fn answer_key(&self, handled: bool) {
+		let mut state = self.lock();
+		state.keys.answered += 1;
+		state.keys.handled = handled;
+		drop(state);
+		self.key_answered.notify_all();
+	}
+
 	fn post_frame(&self, frame: Frame) {
 		let mut state = self.lock();
 
@@ -392,6 +466,7 @@ impl Shared {
 	fn fail(&self, message: String) {
 		self.lock().error.get_or_insert(message);
 		self.failed.store(true, Ordering::Release);
+		self.key_answered.notify_all();
 		self.notify();
 	}
 }
@@ -521,6 +596,31 @@ pub unsafe extern "C" fn lk_guest_resize(
 	}
 }
 
+/// Shows text `factor` times its usual size, as the person chose for their
+/// device, where 1 is the platform's standard size. Call it before
+/// [`lk_guest_start`] and again when the setting changes. A host that scales
+/// text itself, as Android does with scaled pixels, must not call it.
+///
+/// # Safety
+/// `guest` is null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_guest_set_text_scale(guest: *const Guest, factor: f32) -> i32 {
+	// SAFETY: The caller keeps the guest live for this call.
+	unsafe { post(guest, Command::TextScale(factor)) }
+}
+
+/// Measures all text again, once the person turned bold text on or off, which
+/// changes the system's fonts. A guest that hasn't started measures with the
+/// new fonts anyway.
+///
+/// # Safety
+/// `guest` is null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_guest_fonts_changed(guest: *const Guest) -> i32 {
+	// SAFETY: The caller keeps the guest live for this call.
+	unsafe { post(guest, Command::FontsChanged) }
+}
+
 /// Sends an event, as [`super::lk_app_event`] describes it, for the guest to
 /// dispatch. A scroll replaces the previous scroll of the same view while
 /// the guest has not taken it. A malformed event fails the guest.
@@ -549,6 +649,46 @@ pub unsafe extern "C" fn lk_guest_event(
 		}
 		Err(error) => {
 			let message = format!("event {kind} for view {node}: {error}");
+			log::error!(target: leptoskit_log::target::BRIDGE, "{message}");
+			guest.shared.fail(message);
+			-1
+		}
+	}
+}
+
+/// Offers a key press to the guest before a control acts on it, at the focused
+/// node or the root, and waits a moment for the answer: 1 when the guest
+/// handled it and the control should not see it, 0 when the control may have
+/// it, -1 for a malformed key, which fails the guest. Text is a `KeyPress` as
+/// JSON. `typing` says that the key writes a character in a text field.
+///
+/// A guest that is busy does not hold the key up for long. It hears the key
+/// later, and the control has it already.
+///
+/// # Safety
+/// `guest` is null or live; `text` addresses `len` bytes, null only when 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_guest_key(
+	guest: *const Guest,
+	node: usize,
+	text: *const u8,
+	len: usize,
+	typing: bool,
+) -> i32 {
+	// SAFETY: The caller lends a live guest and the key's text.
+	let (Some(guest), event) = (unsafe { guest.as_ref() }, unsafe {
+		super::decode_event(super::KEY, text, len)
+	}) else {
+		return -1;
+	};
+
+	match event {
+		Ok(event) => {
+			let limit = if typing { TYPING_WAIT } else { KEY_WAIT };
+			i32::from(guest.shared.offer_key(node, event, limit))
+		}
+		Err(error) => {
+			let message = format!("key press for view {node}: {error}");
 			log::error!(target: leptoskit_log::target::BRIDGE, "{message}");
 			guest.shared.fail(message);
 			-1
@@ -1039,6 +1179,15 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
 		.unwrap_or("a panic without a message")
 }
 
+/// Offers the guest a key press the UI thread waits for, and answers at once:
+/// before the step renders what the key changed.
+fn hear_key(app: &mut App, shared: &Shared, node: usize, event: &NativeEvent) -> i32 {
+	let status = app.offer_event(node, event);
+	shared.answer_key(status == 1);
+
+	status
+}
+
 /// Runs one batch of commands and the frame, then does what a UI-thread pump
 /// does: poll the service, move cancellations and native requests to the
 /// outbox, and render. Returns whether it handed the platform a call.
@@ -1071,7 +1220,10 @@ fn step(
 				height,
 				dark,
 			} => app.resize(width, height, dark),
+			Command::TextScale(factor) => app.set_text_scale(factor),
+			Command::FontsChanged => app.fonts_changed(),
 			Command::Event { node, event } => app.dispatch_event(node, &event),
+			Command::Key { node, event } => hear_key(app, shared, node, &event),
 			Command::Complete { id, reply } => complete(app, id, reply),
 			Command::CompleteWorker { id, reply } => complete_worker(app, id, *reply),
 			Command::Wake => 0,
@@ -1219,7 +1371,7 @@ fn step(
 fn events_in(commands: &VecDeque<Command>) -> usize {
 	commands
 		.iter()
-		.filter(|command| matches!(command, Command::Event { .. }))
+		.filter(|command| matches!(command, Command::Event { .. } | Command::Key { .. }))
 		.count()
 }
 

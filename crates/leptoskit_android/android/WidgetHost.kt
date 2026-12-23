@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
@@ -16,6 +17,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.fonts.FontStyle
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -32,6 +34,7 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextWatcher
 import android.text.style.LineHeightSpan
+import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -72,6 +75,10 @@ class WidgetHost(
     private val context: Context,
 ) : Closeable {
     val density: Float = context.resources.displayMetrics.density
+
+    /** How much larger than usual the user wants body text, from Android's font size setting. */
+    val textScale: Float
+        get() = TextLayout.scale(context.resources.displayMetrics)
     private val nodes = linkedMapOf<Long, Node>()
     private var handle = 0L
     private var applying = 0
@@ -79,6 +86,11 @@ class WidgetHost(
     private var foreground = true
     private var closed = false
     private var suspendedFocus: Long? = null
+
+    init {
+        TextLayout.follow(context.resources.configuration)
+    }
+
     private var mountedRoot: RootMount? = null
 
     private class RootMount(
@@ -410,7 +422,10 @@ class WidgetHost(
                     "UpdateProps" -> {
                         val node = checkNotNull(nodes[id])
                         val scrolled = node.props.optJSONObject("scroll_offset")?.toString()
+                        val hadText = fieldText(node.props) != null
                         node.props = fields.getJSONObject("props")
+                        // The app took its text away, so the field starts empty.
+                        if (hadText && fieldText(node.props) == null) (node.control as? EditText)?.setText("")
                         update(node)
                         if (node.props.optJSONObject("scroll_offset")?.toString() != scrolled) scrollToOffset(node)
                         relabel = relabel || labelledBy(node.props) != null
@@ -504,12 +519,18 @@ class WidgetHost(
             val presented = node.presented ?: continue
             val overlay = node.props.optJSONObject("overlay")
             val open = overlay?.optBoolean("open") == true && node.parent != null && nodes.containsKey(node.id)
-            val shown = if (node.kind == "modal") refreshDialog(node, presented, open) else refreshPopup(node, presented, open)
+            val name = overlay?.string("initial_focus")
+            val target = nodes.values.firstOrNull { open && name != null && it.props.string("id") == name }
+            // The field above a list of suggestions, which is typed in while the list is open.
+            val outside = target != null && generateSequence(target) { inner -> inner.parent?.let(nodes::get) }.none { it === node }
+            val shown =
+                if (node.kind == "modal") {
+                    refreshDialog(node, presented, open)
+                } else {
+                    refreshPopup(node, presented, open, leaveFocus = outside)
+                }
 
-            if (shown) {
-                val name = overlay?.string("initial_focus")
-                nodes.values.firstOrNull { name != null && it.props.string("id") == name }?.let(::moveFocus)
-            }
+            if (shown && target != null && !(outside && target.outer.hasFocus())) moveFocus(target)
         }
     }
 
@@ -593,12 +614,14 @@ class WidgetHost(
     /**
      * Shows or takes down a popover's popup window. Returns whether this call
      * showed it. Layout has already placed the popover beside its anchor, in
-     * viewport coordinates, so the window goes exactly there.
+     * viewport coordinates, so the window goes exactly there. With [leaveFocus]
+     * it opens without taking input focus.
      */
     private fun refreshPopup(
         node: Node,
         presented: Presented,
         open: Boolean,
+        leaveFocus: Boolean,
     ): Boolean {
         val frame = node.outer.frame
         val width = frame.width().roundToInt()
@@ -649,6 +672,9 @@ class WidgetHost(
 
             return false
         }
+        popup.isFocusable = !leaveFocus
+        // Below the on-screen keyboard, whose touches would else count as outside the popup.
+        popup.inputMethodMode = if (leaveFocus) PopupWindow.INPUT_METHOD_NEEDED else PopupWindow.INPUT_METHOD_FROM_FOCUSABLE
         popup.showAtLocation(below.outer, Gravity.NO_GRAVITY, left, top)
 
         return true
@@ -1332,12 +1358,16 @@ class WidgetHost(
                 }
 
             if (control is EditText) {
-                val value = props.string("value") ?: props.string("text") ?: ""
-                if (control.text.toString() != value) {
-                    val start = control.selectionStart.coerceAtLeast(0).coerceAtMost(value.length)
-                    val end = control.selectionEnd.coerceAtLeast(0).coerceAtMost(value.length)
+                // A field without a text belongs to the person typing in it.
+                val value = fieldText(props)
+                if (value != null && control.text.toString() != value) {
+                    // The cursor of a field being typed in stays before the same text
+                    // as it was, or as far along as the new text reaches.
+                    val cursor = control.selectionEnd.coerceAtLeast(0)
+                    val after = control.text.substring(cursor)
+                    val typing = control.isFocused && value.endsWith(after)
                     control.setText(value)
-                    control.setSelection(start, end)
+                    control.setSelection(if (typing) value.length - after.length else cursor.coerceAtMost(value.length))
                 }
 
                 control.hint = props.string("placeholder")
@@ -1616,6 +1646,9 @@ class WidgetHost(
             )
         scroll.horizontal.requestLayout()
     }
+
+    /** The text the app gives a field. */
+    private fun fieldText(props: JSONObject): String? = props.string("value") ?: props.string("text")
 
     private fun emit(
         id: Long,
@@ -2293,7 +2326,7 @@ class WidgetHost(
             val paint =
                 TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     textSize = fontSize * density
-                    typeface = Typeface.create(Typeface.DEFAULT, weight, false)
+                    typeface = TextLayout.typeface(weight)
                 }
             val desired = Layout.getDesiredWidth(text, paint)
             val limit =
@@ -2360,8 +2393,33 @@ private fun autofillHint(token: String): String? =
  * of a word whose ink reaches past its advances.
  */
 internal object TextLayout {
+    /** The size of body text at the standard setting, to which `TextScale` applies the whole factor. */
+    private const val BODY_TEXT = 17f
     private const val BREAK_STRATEGY = Layout.BREAK_STRATEGY_SIMPLE
     private const val HYPHENATION = Layout.HYPHENATION_FREQUENCY_NONE
+
+    /**
+     * How much larger than usual the user wants body text. Android 14 scales large text less than small
+     * text, so this asks about body text rather than reading `fontScale`.
+     */
+    fun scale(metrics: DisplayMetrics): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BODY_TEXT, metrics) / metrics.density / BODY_TEXT
+
+    /** How much heavier than the app asks for every text view draws, for someone who turned on bold text. */
+    @Volatile private var heavier = 0
+
+    fun follow(configuration: Configuration) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val adjustment = configuration.fontWeightAdjustment
+        heavier = if (adjustment == Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED) 0 else adjustment
+    }
+
+    /** The typeface a text view given the system font at CSS [weight] draws in. */
+    fun typeface(weight: Int): Typeface {
+        val drawn = (weight + heavier).coerceIn(FontStyle.FONT_WEIGHT_MIN, FontStyle.FONT_WEIGHT_MAX)
+
+        return Typeface.create(Typeface.DEFAULT, drawn, false)
+    }
 
     /** Lays [text] out in [width] pixels as a text view given [apply] would. */
     fun layout(

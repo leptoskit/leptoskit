@@ -66,6 +66,8 @@ pub use leptoskit_reactive::use_context;
 
 use crate::Element;
 use crate::props::Color;
+use crate::remember::RegionPlace;
+use crate::remember::in_row;
 
 thread_local! {
 	/// How many render scopes that will immediately evaluate `For`/`Show`
@@ -318,8 +320,13 @@ pub(crate) fn hash_key<K: Hash + ?Sized>(key: &K) -> u64 {
 /// An element whose children come from `render`, filled once up front when
 /// outside a deferring renderer so direct inspection still sees the first
 /// value.
+///
+/// The region keeps what its children remember at the caller's place in the
+/// screen, so every public function that makes one tracks its caller.
+#[track_caller]
 fn region_element(render: impl Fn() -> Vec<(u64, Element)> + Send + Sync + 'static) -> Element {
-	let region = Region::new(render);
+	let place = RegionPlace::here();
+	let region = Region::new(move || place.build(&render));
 	let mut element = Element::view();
 
 	if DEFER_REGIONS.with(Cell::get) == 0 {
@@ -352,6 +359,7 @@ fn region_element(render: impl Fn() -> Vec<(u64, Element)> + Send + Sync + 'stat
 /// ```
 #[allow(non_snake_case)]
 #[must_use]
+#[track_caller]
 pub fn For<T, K, KF, VF>(
 	each: impl Fn() -> Vec<T> + Send + Sync + 'static,
 	key: KF,
@@ -372,7 +380,7 @@ where
 			.into_iter()
 			.map(|item| {
 				let id = hash_key(&key(&item));
-				(id, view(item))
+				(id, in_row(id, || view(item)))
 			})
 			.collect()
 	})
@@ -394,6 +402,7 @@ where
 /// ```
 #[allow(non_snake_case)]
 #[must_use]
+#[track_caller]
 pub fn Show<W, VF>(when: W, view: VF) -> Element
 where
 	W: Fn() -> bool + Send + Sync + 'static,
@@ -440,6 +449,7 @@ where
 /// ```
 #[allow(non_snake_case)]
 #[must_use]
+#[track_caller]
 pub fn ErrorBoundary<E, VF, FF>(view: VF, fallback: FF) -> Element
 where
 	E: 'static,
@@ -479,6 +489,7 @@ where
 /// ```
 #[allow(non_snake_case)]
 #[must_use]
+#[track_caller]
 pub fn Suspense<FF, VF>(fallback: FF, view: VF) -> Element
 where
 	FF: Fn() -> Element + Send + Sync + 'static,
