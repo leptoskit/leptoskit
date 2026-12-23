@@ -773,8 +773,18 @@ fn data_table() -> Component {
 						}
 					})
 					.collect();
-				for (width, text) in widths.iter_mut().zip(&line) {
-					*width = longest_word(text).max(*width);
+				for ((width, text), column) in widths.iter_mut().zip(&line).zip(&columns) {
+					// Where a date does not fit, its year goes below the day
+					// and the month, which stay together.
+					let day = text
+						.rsplit_once(' ')
+						.map_or(0, |(day, _)| day.chars().count());
+					let whole = if date_columns.contains(column) {
+						day.min(16)
+					} else {
+						0
+					};
+					*width = longest_word(text).max(whole).max(*width);
 				}
 				lines.push(line);
 			}
