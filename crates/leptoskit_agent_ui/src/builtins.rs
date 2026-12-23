@@ -488,7 +488,8 @@ fn stat() -> Component {
 			if props.has("delta") {
 				let delta = props.get("delta");
 				let falling = match delta {
-					Value::Number(number) => Some(*number < 0.0),
+					// Nothing changed is neither good nor bad.
+					Value::Number(number) => (*number != 0.0).then_some(*number < 0.0),
 					other => {
 						let text = display(other);
 						let text = text.trim_start();

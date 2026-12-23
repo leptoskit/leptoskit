@@ -120,7 +120,8 @@ fn stats_show_their_change_in_both_directions() {
 	              delta={-5} good=\"down\" caption=\"Lower is better\" />\n\n<Stat \
 	              label=\"Falling text\" value={100} delta=\"-4% vs May\" />\n\n<Stat \
 	              label=\"Rising text\" value={100} delta=\"+4% vs May\" />\n\n<Stat label=\"Flat \
-	              text\" value={100} delta=\"steady\" />\n";
+	              text\" value={100} delta=\"steady\" />\n\n<Stat label=\"Same\" value={100} \
+	              delta={0} format=\"money\" />\n";
 	assert_clean(&ui, source);
 	let tester = mount(&ui, source);
 	tester.get_by_text("▼ -$120").unwrap();
@@ -132,6 +133,7 @@ fn stats_show_their_change_in_both_directions() {
 	tester.get_by_text("Lower is better").unwrap();
 	tester.get_by_text("▼ -4% vs May").unwrap();
 	tester.get_by_text("▲ +4% vs May").unwrap();
+	tester.get_by_text("$0").unwrap();
 }
 
 #[test]
@@ -752,6 +754,21 @@ fn a_long_sentence_between_tags_stays_inside() {
 		assert!(words.x + words.width <= 320.0, "{source}: {words:?}");
 		assert!(words.height > 30.0, "it wraps: {words:?}");
 	}
+}
+
+#[test]
+fn a_wrapping_list_in_a_row_wraps() {
+	let ui = AgentUi::new();
+	let source = "<Var name=\"shop\" value={\"\"} />\n\n<Row>\n<Each items={[\"Landlord\", \
+	              \"Supermarket\", \"Corner shop\", \"Energy Co\"]} as=\"place\" wrap>\n<Button \
+	              set=\"shop\" to={place}>{place}</Button>\n</Each>\n</Row>";
+	let tester = WidgetTester::new(move || ui.render(source).element, 240.0, 600.0).unwrap();
+	let frame = |name: &str| tester.get_by_text(name).unwrap().frame;
+	for name in ["Landlord", "Supermarket", "Corner shop", "Energy Co"] {
+		let button = frame(name);
+		assert!(button.x + button.width <= 240.0, "{name}: {button:?}");
+	}
+	assert!(frame("Energy Co").y > frame("Landlord").y);
 }
 
 #[test]

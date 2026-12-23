@@ -20,6 +20,8 @@ An app can now declare the actions a document's buttons may send, check a docume
 - Month names under a narrow chart are written under every second or third bar instead of being cut to a letter or two.
 - A bar below zero has its value written above the line, and a row below zero has a colour of its own. A chart with a `target` leaves out the values its line would cross.
 - `Heatmap` ranks its squares, so one large day no longer leaves the rest alike, and `<Row equal>` gives its items one height as well as one width.
+- `<Each wrap>` inside a `<Row>` wraps instead of running off a phone's edge, and a pie of percentages writes each one once.
+- A `Stat` whose `delta` is zero shows it quietly, without an arrow.
 - A long sentence with a formula or a link in it wraps inside its card, and a `NumberField` for money starts as `4.50`.
 - A document that grows when the user presses something now stays within `Limits::max_nodes` too.
 - `AgentUiViews` draws the new inputs in MCP Apps hosts.

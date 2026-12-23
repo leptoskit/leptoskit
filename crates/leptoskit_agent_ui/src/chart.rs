@@ -1018,11 +1018,7 @@ fn pie(
 			.child(swatch(theme, index))
 			.child(Text(label).class("text-sm flex-1 min-w-0"))
 			.child(Text(format.shown(*value)).class("text-sm font-semibold"))
-			.child(
-				Text(format!("{:.0}%", value / total * 100.0))
-					.class("text-xs min-w-[36px] text-end")
-					.class(&muted),
-			)
+			.children(share(format, value / total).map(|share| share.class(&muted)))
 	});
 
 	Ok(View()
@@ -1033,6 +1029,13 @@ fn pie(
 				.class("flex-col gap-1.5 grow shrink basis-40 min-w-0")
 				.children(rows),
 		))
+}
+
+/// The share a part has of its whole, beside its amount. An amount that is a
+/// percentage already says it.
+fn share(format: &Format, part: f64) -> Option<Element> {
+	(!matches!(format, Format::Percent))
+		.then(|| Text(format!("{:.0}%", part * 100.0)).class("text-xs min-w-[36px] text-end"))
 }
 
 /// The total of a series a pie shows, or why a pie cannot show it.
@@ -1074,7 +1077,7 @@ fn parts(
 			.get(index)
 			.cloned()
 			.unwrap_or_else(|| format!("Slice {}", index + 1));
-		let share = (value / total) as f32;
+		let part = value / total;
 		View()
 			.class("flex-col gap-1 min-w-0")
 			.child(
@@ -1083,13 +1086,9 @@ fn parts(
 					.child(swatch(theme, index))
 					.child(Text(label).class("text-sm flex-1 min-w-0"))
 					.child(Text(format.shown(*value)).class("text-sm font-semibold"))
-					.child(
-						Text(format!("{:.0}%", share * 100.0))
-							.class("text-xs min-w-[36px] text-end")
-							.class(&muted),
-					),
+					.children(share(format, part).map(|share| share.class(&muted))),
 			)
-			.child(meter(theme, share, &series_role(index), "h-1.5"))
+			.child(meter(theme, part as f32, &series_role(index), "h-1.5"))
 	});
 
 	Ok(View().class("flex-col gap-2 min-w-0").children(rows))
