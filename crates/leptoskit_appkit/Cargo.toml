@@ -58,6 +58,7 @@ backend = [
 	"objc2-app-kit/NSTextFieldCell",
 	"objc2-app-kit/NSTextView",
 	"objc2-app-kit/NSTrackingArea",
+	"objc2-app-kit/NSUserInterfaceLayout",
 	"objc2-app-kit/NSView",
 	"objc2-app-kit/NSViewController",
 	"objc2-app-kit/NSVisualEffectView",

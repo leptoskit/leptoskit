@@ -549,10 +549,16 @@ impl Yoga {
 			Size::new(area_width, area_height),
 			sized.style.direction,
 		);
-		let x = inner_padding.left
-			+ area_x + sized.offset.width
-			+ lead_x + margins.left
-			+ relative.width;
+		// Columns count from the side a line starts, and so does an item
+		// within its area.
+		let from_start = area_x + sized.offset.width;
+		let area_left = if sized.style.direction.is_rtl() {
+			let area_right = sized.border_box.width - inner_padding.right - from_start;
+			area_right - area_width + free_x - lead_x
+		} else {
+			inner_padding.left + from_start + lead_x
+		};
+		let x = area_left + margins.left + relative.width;
 		let y = inner_padding.top
 			+ area_y + sized.offset.height
 			+ lead_y + margins.top

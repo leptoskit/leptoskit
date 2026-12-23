@@ -347,10 +347,8 @@ fn control_message(
 	if widget.kind == NativeKind::Radio
 		&& [VK_LEFT.0, VK_RIGHT.0, VK_UP.0, VK_DOWN.0].contains(&key)
 	{
-		radio_arrow(
-			widget,
-			matches!(key, key if key == VK_LEFT.0 || key == VK_UP.0),
-		);
+		let (backward, _) = sideways_keys(widget);
+		radio_arrow(widget, key == backward || key == VK_UP.0);
 
 		return Some(LRESULT(0));
 	}
@@ -361,15 +359,16 @@ fn control_message(
 
 	let state = widget.props.borrow().slider.unwrap_or_default();
 	let increment = state.step().unwrap_or((state.max() - state.min()) / 100.0);
+	let (backward, forward) = sideways_keys(widget);
 
 	let next = match key {
 		key if key == VK_HOME.0 => state.min(),
 
 		key if key == VK_END.0 => state.max(),
 
-		key if key == VK_LEFT.0 || key == VK_DOWN.0 => (-increment).mul_add(1.0, state.value()),
+		key if key == backward || key == VK_DOWN.0 => (-increment).mul_add(1.0, state.value()),
 
-		key if key == VK_RIGHT.0 || key == VK_UP.0 => increment.mul_add(1.0, state.value()),
+		key if key == forward || key == VK_UP.0 => increment.mul_add(1.0, state.value()),
 
 		key if key == VK_PRIOR.0 => increment.mul_add(10.0, state.value()),
 
@@ -387,6 +386,15 @@ fn control_message(
 fn propose(widget: &Rc<Widget>, event: NativeEvent) {
 	widget.sink.emit(widget, event);
 	widget.restore_control();
+}
+
+/// The arrow keys that point to where a line starts and to where it ends.
+fn sideways_keys(widget: &Widget) -> (u16, u16) {
+	if widget.props.borrow().is_rtl() {
+		(VK_RIGHT.0, VK_LEFT.0)
+	} else {
+		(VK_LEFT.0, VK_RIGHT.0)
+	}
 }
 
 fn radio_arrow(widget: &Rc<Widget>, backward: bool) {

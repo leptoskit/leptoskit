@@ -105,6 +105,8 @@ pub struct TuiBackend {
 	focus: Option<NodeId>,
 	pub(crate) drafts: Vec<Option<Draft>>,
 	scrolls: Vec<Option<Scroll>>,
+	/// The scroll views given a new offset, to scroll once frames are in.
+	scroll_requests: Vec<NodeId>,
 	dark: bool,
 	/// The animation tick, advanced between repaints.
 	tick: u64,
@@ -540,6 +542,34 @@ impl TuiBackend {
 		})
 	}
 
+	/// Scrolls each scroll view that was given a new offset, as far as its
+	/// content allows. A widget created in this batch has no frame until the
+	/// next one, so its request waits.
+	fn scroll_to_requests(&mut self) {
+		for id in std::mem::take(&mut self.scroll_requests) {
+			let Some((kind, offset, laid_out)) = self
+				.node(id)
+				.map(|node| (node.kind, node.props.scroll_offset, node.frame.width > 0.0))
+			else {
+				continue;
+			};
+			let Some(offset) = offset.filter(|_| kind == NativeKind::ScrollView) else {
+				continue;
+			};
+
+			if !laid_out {
+				self.scroll_requests.push(id);
+				continue;
+			}
+
+			let current = self.scrolls[id.index()].unwrap_or_default();
+
+			if let Some(event) = self.scroll_by(id, offset.x - current.x, offset.y - current.y) {
+				self.pending.push(Dispatch { node: id, event });
+			}
+		}
+	}
+
 	/// The size of a scroll view's content, in logical pixels relative to its
 	/// own origin, from the frames of everything inside it.
 	pub(crate) fn content_extent(&self, id: NodeId) -> Option<(f32, f32)> {
@@ -622,6 +652,7 @@ impl NativeBackend for TuiBackend {
 		}
 
 		self.follow_overlays();
+		self.scroll_to_requests();
 
 		// A one-shot request moves focus once. A widget holding focus with
 		// `focused(true)` still takes it back, as it does after any commit.
@@ -668,6 +699,10 @@ impl NativeBackend for TuiBackend {
 			});
 		}
 
+		if props.scroll_offset.is_some() {
+			self.scroll_requests.push(id);
+		}
+
 		// The mutation stream creates the root before any other node, and a
 		// root replacement is the first create after the old root's delete.
 		if self.root.is_none() {
@@ -679,6 +714,10 @@ impl NativeBackend for TuiBackend {
 		let Some(node) = self.slots.get_mut(id.index()).and_then(Option::as_mut) else {
 			return;
 		};
+
+		if props.scroll_offset.is_some() && props.scroll_offset != node.props.scroll_offset {
+			self.scroll_requests.push(id);
+		}
 
 		node.props = props.clone();
 

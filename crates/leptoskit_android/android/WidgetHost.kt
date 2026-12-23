@@ -401,14 +401,17 @@ class WidgetHost(
                 when (name) {
                     "Create" -> {
                         create(id, fields.getString("kind"), fields.getJSONObject("props"))
+                        scrollToOffset(checkNotNull(nodes[id]))
                         relabel = relabel || labelledBy(fields.getJSONObject("props")) != null
                         if (!fields.getJSONObject("props").isNull("focus_request")) focus = id
                     }
 
                     "UpdateProps" -> {
                         val node = checkNotNull(nodes[id])
+                        val scrolled = node.props.optJSONObject("scroll_offset")?.toString()
                         node.props = fields.getJSONObject("props")
                         update(node)
+                        if (node.props.optJSONObject("scroll_offset")?.toString() != scrolled) scrollToOffset(node)
                         relabel = relabel || labelledBy(node.props) != null
                         if (!node.props.isNull("focus_request")) focus = id
                     }
@@ -890,8 +893,11 @@ class WidgetHost(
                             code: Int,
                             event: KeyEvent,
                         ): Boolean {
-                            val increase = code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_UP
-                            val decrease = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_DOWN
+                            val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
+                            val forward = if (rtl) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+                            val backward = if (rtl) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+                            val increase = code == forward || code == KeyEvent.KEYCODE_DPAD_UP
+                            val decrease = code == backward || code == KeyEvent.KEYCODE_DPAD_DOWN
 
                             if (increase || decrease) {
                                 if (event.repeatCount == 0) emit(id, if (increase) 8 else 9)
@@ -1597,6 +1603,45 @@ class WidgetHost(
                 refresh()
             }
         }
+    }
+
+    /** Scrolls a view to the offset it was given, once its content is laid out. */
+    private fun scrollToOffset(node: Node) {
+        val scroll = node.scroll ?: return
+        val offset = node.props.optJSONObject("scroll_offset") ?: return
+        val x = px(offset.getDouble("x")).roundToInt()
+        val y = px(offset.getDouble("y")).roundToInt()
+        val animated = offset.optBoolean("animated")
+        val move = {
+            if (animated) {
+                scroll.horizontal.smoothScrollTo(x, 0)
+                scroll.vertical.smoothScrollTo(0, y)
+            } else {
+                scroll.horizontal.scrollTo(x, 0)
+                scroll.vertical.scrollTo(0, y)
+            }
+        }
+
+        if (scroll.horizontal.isLaidOut && !scroll.horizontal.isLayoutRequested) return move()
+
+        scroll.horizontal.addOnLayoutChangeListener(
+            object : View.OnLayoutChangeListener {
+                override fun onLayoutChange(
+                    view: View,
+                    left: Int,
+                    top: Int,
+                    right: Int,
+                    bottom: Int,
+                    oldLeft: Int,
+                    oldTop: Int,
+                    oldRight: Int,
+                    oldBottom: Int,
+                ) {
+                    view.removeOnLayoutChangeListener(this)
+                    move()
+                }
+            },
+        )
     }
 
     private fun scrollEvent(
