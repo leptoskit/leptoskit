@@ -52,7 +52,7 @@ pub(crate) fn each() -> Component {
 
 			Ok(View()
 				.class(if props.bool_or("wrap", false) {
-					"flex-row flex-wrap gap-2 min-w-0"
+					"flex-row flex-wrap gap-2 min-w-0 max-w-full"
 				} else {
 					"flex-col gap-2 min-w-0"
 				})

@@ -1115,7 +1115,9 @@ impl Pass {
 					}
 				},
 			)
-			.class("min-w-0"),
+			// Among items side by side it is never wider than all of them, so
+			// what it holds can wrap.
+			.class("min-w-0 max-w-full"),
 		)
 	}
 

@@ -4,6 +4,7 @@ use leptoskit_agent_ui::AgentUi;
 use leptoskit_agent_ui::Limits;
 use leptoskit_agent_ui::Widgets;
 use leptoskit_native::Color;
+use leptoskit_testing::Finder;
 use leptoskit_testing::Queries;
 use leptoskit_testing::WidgetTester;
 
@@ -169,6 +170,20 @@ fn pies_and_donuts_split_a_whole() {
 	let tester = mount(&ui, source);
 	tester.get_by_text("Slice 1").unwrap();
 	tester.get_by_text("100%").unwrap();
+}
+
+/// A share given as a percentage says so once.
+#[test]
+fn a_pie_of_percentages_writes_each_once() {
+	for widgets in [Widgets::All, Widgets::Basic] {
+		let ui = AgentUi::new().widgets(widgets);
+		let tester = mount(
+			&ui,
+			"<Chart type=\"pie\" labels={[\"Rent\", \"Food\"]} values={[0.68, 0.32]} \
+			 format=\"percent\" />\n",
+		);
+		assert_eq!(tester.find_all(&Finder::text("68%")).len(), 1);
+	}
 }
 
 #[test]
