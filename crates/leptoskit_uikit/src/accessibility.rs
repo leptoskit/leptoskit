@@ -250,6 +250,13 @@ pub(crate) fn is_element(props: &NativeProps, holds_elements: bool) -> bool {
 			.map_or(!holds_elements, Role::reads_as_one)
 }
 
+/// Makes a named picture or drawing one image, or what its role says. An
+/// unnamed one is decorative.
+pub(crate) fn apply_picture(view: &UIView, props: &NativeProps, mtm: MainThreadMarker) {
+	view.setIsAccessibilityElement(is_element(props, false), mtm);
+	view.setAccessibilityTraits(traits(props.aria().role.unwrap_or(Role::Img)), mtm);
+}
+
 /// Makes a plain view one element, or a named place that holds others.
 pub(crate) fn apply_container(
 	view: &UIView,

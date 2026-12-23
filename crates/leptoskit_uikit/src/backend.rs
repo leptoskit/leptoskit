@@ -14,7 +14,6 @@ use leptoskit_native::NativeKind;
 use leptoskit_native::NativeProps;
 use leptoskit_native::Overlay;
 use leptoskit_native::Progress;
-use leptoskit_native::Role;
 use leptoskit_native::SharedTextMeasurer;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::TextContent;
@@ -969,19 +968,14 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 				source.clone_from(&props.source);
 			}
 
-			view.setIsAccessibilityElement(crate::accessibility::is_element(props, false), mtm);
+			crate::accessibility::apply_picture(view, props, mtm);
 		}
 		Control::Vector(layers) => {
 			if widget.props.drawing != props.drawing {
 				layers.draw(view, props.drawing.as_ref());
 			}
 
-			// A named drawing reads as one image; an unnamed one is decorative.
-			view.setIsAccessibilityElement(crate::accessibility::is_element(props, false), mtm);
-			view.setAccessibilityTraits(
-				crate::accessibility::traits(props.aria().role.unwrap_or(Role::Img)),
-				mtm,
-			);
+			crate::accessibility::apply_picture(view, props, mtm);
 		}
 		Control::Scroll { scroll, .. } => {
 			scroll.setScrollEnabled(enabled);
