@@ -491,6 +491,7 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 	let time = "2026-11-18T00:00:00Z";
 	let organization = json!({"id": id, "slug": "team", "name": "Team", "plan": "hobby", "personal": false, "role": "owner"});
 	let project = json!({"id": id, "slug": "notes", "name": "Notes", "region": "eu-central", "role": "admin", "created_at": time});
+	let transferred = json!({"id": id, "slug": "notebook", "name": "Notes", "region": "eu-central", "role": "admin", "created_at": time});
 	let scale =
 		json!({"app": {"size": "xs", "min": 0, "max": 1, "sleep": "when-idle"}, "services": {}});
 	let environment = json!({"id": id, "name": "staging", "kind": "staging", "scale": scale, "revision": 7, "scale_differs": false, "created_at": time, "updated_at": time});
@@ -635,6 +636,22 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 			"remove_project_access",
 			json!({"organization": "team", "project": "notes", "person": "cy@example.com"}),
 			Value::Null,
+		),
+		(
+			vec![
+				"project",
+				"transfer",
+				"notes",
+				"--to",
+				"acme",
+				"--slug",
+				"notebook",
+				"--confirm",
+				"notes",
+			],
+			"transfer_project",
+			json!({"organization": "team", "project": "notes", "to": "acme", "slug": "notebook", "confirm": "notes"}),
+			json!({"organization": "acme", "project": transferred, "revoked_tokens": 2, "removed_roles": 1, "linked": false}),
 		),
 		(
 			vec!["project", "delete", "notes", "--confirm", "notes"],
@@ -956,6 +973,7 @@ fn cloud_error_codes_are_actionable_and_never_echo_credentials() {
 		"confirmation_mismatch",
 		"production",
 		"slug_taken",
+		"same_organization",
 		"name_taken",
 		"already_member",
 		"last_owner",
@@ -3101,6 +3119,100 @@ fn a_rename_says_where_the_old_slug_is_still_written() {
 	assert_eq!(
 		rename_text("team", &json!({ "slug": "team", "name": "Crew" })),
 		"`team` is now called Crew."
+	);
+}
+
+/// A transfer changes the folder's link only when that is what moved, and
+/// keeps whatever else the file says.
+#[test]
+fn a_transfer_takes_the_folders_link_with_it() {
+	let transferred = |link: &str, arguments: &[&str]| {
+		let server = server(|path, _, body| {
+			let body: Value = serde_json::from_str(body).unwrap();
+			json_response(match path {
+				"/rpc/organizations" => json!([
+					{"id": uuid::Uuid::nil(), "slug": "ana", "name": "Ana", "plan": "hobby", "role": "owner", "personal": true},
+					{"id": uuid::Uuid::nil(), "slug": "acme", "name": "Acme", "plan": "hobby", "role": "owner", "personal": false},
+				]),
+				"/rpc/transfer_project" => json!({
+					"organization": body["to"],
+					"project": {
+						"id": uuid::Uuid::nil(),
+						"slug": body["slug"].as_str().unwrap_or("notes"),
+						"name": "Notes",
+						"region": "eu-central",
+						"created_at": "2026-11-18T00:00:00Z",
+						"role": "admin",
+					},
+					"revoked_tokens": 0,
+					"removed_roles": 0,
+				}),
+				other => panic!("unexpected {other}"),
+			})
+		});
+		let folder = tempfile::tempdir().unwrap();
+		let file = folder.path().join("leptoskit.toml");
+		std::fs::write(&file, link).unwrap();
+		let directory = private_directory();
+		let document: toml::Value = toml::from_str(link).unwrap();
+		let mut context = signed_in(&server, &directory, Some(file.clone()));
+		context.config = document["cloud"].clone().try_into().unwrap();
+		context.url = DEFAULT_URL.to_owned();
+		let args = CloudArgs {
+			org: None,
+			..parsed(arguments)
+		};
+		let said = format_human(&args, &execute(&args, &context).unwrap());
+		(std::fs::read_to_string(file).unwrap(), said)
+	};
+	let to_acme = [
+		"project",
+		"transfer",
+		"notes",
+		"--to",
+		"acme",
+		"--confirm",
+		"notes",
+	];
+
+	let (file, said) = transferred("[cloud] # ours\nproject = \"notes\"\n", &to_acme);
+	assert_eq!(
+		file,
+		"[cloud] # ours\nproject = \"notes\"\norganization = \"acme\"\n"
+	);
+	assert_eq!(
+		said,
+		"`notes` is now `notes` in `acme`. What it runs keeps running, at the same \
+		 addresses.\nleptoskit.toml links to it there now: commit that for everyone else."
+	);
+
+	// Back to the personal organization, which a link leaves out.
+	let (file, _) = transferred(
+		"[cloud]\norganization = \"acme\"\nproject = \"site\"\n",
+		&[
+			"project",
+			"transfer",
+			"site",
+			"--to",
+			"ana",
+			"--slug",
+			"notes",
+			"--confirm",
+			"site",
+		],
+	);
+	assert_eq!(file, "[cloud]\nproject = \"notes\"\n");
+
+	// Another project's link stays as it is.
+	let other = "[cloud]\nproject = \"blog\"\n";
+	let (file, said) = transferred(other, &to_acme);
+	assert_eq!(file, other);
+	assert!(
+		said.ends_with(
+			"Where a leptoskit.toml links to it, run `lk cloud link --org acme --project notes \
+			 --force` in its folder."
+		),
+		"{said}"
 	);
 }
 

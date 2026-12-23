@@ -221,6 +221,24 @@ They have those roles as soon as they accept. To them, the organisation's other 
 
 An API token can never do more than the person who made it. When someone's role gets weaker, their tokens lose the same things.
 
+### Move a project to another organisation
+
+A project that started as your own can move to your team's organisation, with everything in it:
+
+```sh
+lk cloud project transfer notes --to acme --confirm notes
+```
+
+What it runs keeps running, at the same addresses, and nothing restarts. Its environments, secrets, database, backups, domains and history move with it. You need to be an owner or admin of the organisation it leaves, and able to create projects in the one it joins.
+
+A few things change:
+
+- The new organisation's roles decide who can see it. Roles people had been given on the project are taken back, and API tokens bound to it are revoked.
+- The new organisation pays for what it uses from then on. What it used before stays on the old organisation's bill.
+- The first build after the move is slower, because an organisation's build cache is never shared.
+
+The move waits for a deployment or backup that's under way, and is refused when the project doesn't fit the new organisation's plan. If that organisation already has a project with the same slug, `--slug` gives it another one there.
+
 ## Configuring `[cloud]` in `leptoskit.toml`
 
 Add a `[cloud]` table when you want version-controlled control over region, sizing, autoscaling, scale-to-zero, managed Postgres, or object storage buckets:

@@ -27,6 +27,7 @@ pub mod review;
 pub mod scenarios;
 pub mod shipping;
 pub mod subscriptions;
+pub mod transfers;
 pub mod waitlist;
 
 use std::collections::HashMap;

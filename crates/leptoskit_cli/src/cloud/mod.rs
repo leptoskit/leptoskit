@@ -15,6 +15,7 @@ mod stores;
 
 #[cfg(test)]
 mod tests;
+mod transfer;
 mod transport;
 mod users;
 
@@ -393,6 +394,26 @@ pub enum ProjectCommand {
 		/// Their email address or account ID.
 		person: String,
 	},
+	/// Moves a project to another organization with everything in it. What it
+	/// runs keeps running, at the same addresses.
+	///
+	/// The API tokens bound to it are revoked, and the roles people were given
+	/// on it are taken back: the other organization's roles decide from then
+	/// on. A leptoskit.toml that links to it is changed to match.
+	Transfer {
+		/// The project's slug.
+		slug: String,
+		/// The slug of the organization to move it to, where you may make
+		/// projects.
+		#[arg(long)]
+		to: String,
+		/// Another slug for it there, when its own is taken.
+		#[arg(long = "slug", value_name = "SLUG")]
+		new_slug: Option<String>,
+		/// The project's slug, again.
+		#[arg(long)]
+		confirm: String,
+	},
 	/// Deletes a project and everything in it.
 	Delete {
 		slug: String,
@@ -576,14 +597,18 @@ impl Context {
 	}
 
 	fn organization(&self, args: &CloudArgs) -> Result<String> {
-		if let Some(org) = args.org.as_deref().or(self
-			.config
-			.organization
-			.as_ref()
-			.map(leptoskit_cloud::slug::Slug::as_str))
-		{
-			return Ok(org.to_owned());
+		match &args.org {
+			Some(organization) => Ok(organization.clone()),
+			None => self.linked_organization(),
 		}
+	}
+
+	/// The organization `leptoskit.toml` names, or else their personal one.
+	fn linked_organization(&self) -> Result<String> {
+		if let Some(organization) = &self.config.organization {
+			return Ok(organization.to_string());
+		}
+
 		self.client
 			.organizations(account::Organizations {})?
 			.into_iter()
@@ -796,6 +821,9 @@ fn format_human_with(args: &CloudArgs, result: &Value, offers: deploy::Offers) -
 		CloudCommand::Project {
 			command: ProjectCommand::Access,
 		} => access::people_text(result),
+		CloudCommand::Project {
+			command: ProjectCommand::Transfer { slug, .. },
+		} => transfer::text(slug, result),
 		CloudCommand::Cancel { .. } => ship::cancel_text(result),
 		CloudCommand::Waitlist {
 			command: WaitlistCommand::Join,
@@ -1005,6 +1033,9 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 			command:
 				ProjectCommand::Access | ProjectCommand::Grant { .. } | ProjectCommand::Revoke { .. },
 		} => Requirement::Project(Permission::ManageProjectAccess),
+		CloudCommand::Project {
+			command: ProjectCommand::Transfer { .. },
+		} => Requirement::Project(Permission::TransferProject),
 
 		_ => Requirement::SignedIn,
 	};
@@ -1308,6 +1339,21 @@ fn project(command: &ProjectCommand, args: &CloudArgs, context: &Context) -> Res
 			})?;
 			Ok(Value::Null)
 		}
+		ProjectCommand::Transfer {
+			slug,
+			to,
+			new_slug,
+			confirm,
+		} => transfer::run(
+			&transfer::Transfer {
+				project: slug,
+				to,
+				slug: new_slug.as_deref(),
+				confirm,
+			},
+			args,
+			context,
+		),
 		ProjectCommand::Delete {
 			slug,
 			confirm: confirmation,

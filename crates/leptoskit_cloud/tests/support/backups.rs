@@ -48,7 +48,7 @@ async fn list(shop: &Shop<'_>, environment: &str) -> Value {
 		.json()
 }
 
-fn taken(name: &str) -> Value {
+pub fn taken(name: &str) -> Value {
 	json!({
 		"kind": "backup_database",
 		"result": "taken",
@@ -59,7 +59,7 @@ fn taken(name: &str) -> Value {
 
 /// Asks for a backup of `environment` and has the cluster's worker take
 /// it, keeping it as `name`. Returns the backup's ID.
-async fn back_up(shop: &Shop<'_>, environment: &str, name: &str) -> Value {
+pub async fn back_up(shop: &Shop<'_>, environment: &str, name: &str) -> Value {
 	let asked = shop
 		.app
 		.call("create_backup", place(shop, environment), shop.as_ana())
@@ -71,7 +71,7 @@ async fn back_up(shop: &Shop<'_>, environment: &str, name: &str) -> Value {
 	id
 }
 
-fn restore_args(shop: &Shop<'_>, environment: &str, backup: &Value) -> Value {
+pub fn restore_args(shop: &Shop<'_>, environment: &str, backup: &Value) -> Value {
 	let mut args = place(shop, environment);
 	args["backup"] = backup.clone();
 	args["confirm"] = json!(format!("notes/{environment}"));

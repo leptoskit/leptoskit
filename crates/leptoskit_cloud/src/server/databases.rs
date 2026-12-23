@@ -23,6 +23,7 @@ use super::config::Lessee;
 use super::organizations::Org;
 use super::projects::environment;
 use super::secret;
+use super::transfers::Rekeying;
 use super::vault;
 use super::vault::DatabasePlace;
 use super::vault::Vault;
@@ -433,6 +434,29 @@ pub(crate) async fn address(
 	};
 
 	Ok(Ok(Address { row, url, password }))
+}
+
+/// Gives `row` to another organisation: its password is opened with the
+/// old one's data key and sealed with the new one's. The password itself
+/// stays, so what is connected stays connected.
+///
+/// # Errors
+///
+/// `Server` (`vault_unavailable`) when the vault can't open it.
+pub(crate) fn seal_again(row: &mut Database, keys: &Rekeying) -> rpc::Result<()> {
+	let place = |organization| DatabasePlace {
+		organization,
+		environment: row.environment_id,
+		database: row.id,
+		version: row.credential_version,
+	};
+	let password = keys
+		.old
+		.open_password(&place(keys.from), &row.sealed_password)?;
+	let sealed = keys.new.seal_password(&place(keys.into), &password)?;
+	row.sealed_password = sealed;
+	row.organization_id = keys.into;
+	Ok(())
 }
 
 /// Records that `address` goes to the lessee's worker, in the transaction
