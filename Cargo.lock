@@ -1270,6 +1270,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "busy_guest_fixture"
+version = "0.5.1"
+dependencies = [
+ "leptoskit_native",
+ "leptoskit_reactive",
+]
+
+[[package]]
 name = "bytecount"
 version = "0.6.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
