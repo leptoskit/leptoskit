@@ -339,6 +339,36 @@ where
 		self
 	}
 
+	/// Says which errors asking again doesn't change, such as "not found" or
+	/// "you may not see this". A scope that retries by counting, as every
+	/// scope does by default, then shows one at once, rather than after three
+	/// more tries over seven seconds. [`Retry::decide`] sees the error itself,
+	/// so it has the last word.
+	///
+	/// ```
+	/// use leptoskit_query::QueryScope;
+	///
+	/// #[derive(Clone, Debug, PartialEq)]
+	/// enum Failure {
+	/// 	NotFound,
+	/// 	Network,
+	/// }
+	///
+	/// let note = QueryScope::new(|id: u64| async move {
+	/// 	if id == 0 { Err(Failure::NotFound) } else { Ok(id) }
+	/// })
+	/// .with_final_errors(|error| *error == Failure::NotFound);
+	/// # let _ = note;
+	/// ```
+	#[must_use]
+	pub fn with_final_errors(
+		mut self,
+		is_final: impl Fn(&E) -> bool + Send + Sync + 'static,
+	) -> Self {
+		self.options = self.options.with_final_errors(is_final);
+		self
+	}
+
 	/// See [`RetryDelay`].
 	#[must_use]
 	pub fn with_retry_delay(mut self, retry_delay: impl Into<RetryDelay<E>>) -> Self {

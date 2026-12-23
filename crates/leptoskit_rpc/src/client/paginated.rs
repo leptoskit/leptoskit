@@ -102,6 +102,7 @@ fn scope<Q: Paginated>(page_size: u32) -> Scope<Q> {
 			.then(|| PageArgs::after(context.page.end.clone(), page_size))
 	})
 	.with_name(&format!("{}:pages", super::scope_name(Q::SERVICE, Q::NAME)))
+	.with_final_errors(super::turned_down)
 	.with_ssr()
 	.with_ssr_errors()
 }

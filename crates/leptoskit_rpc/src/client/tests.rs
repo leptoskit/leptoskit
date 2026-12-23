@@ -470,6 +470,36 @@ fn query_keys_compare_by_their_arguments() {
 	let _ = super::mutation_scope::<Search>();
 }
 
+/// A page for something that isn't there, or isn't yours, says so at once.
+#[test]
+fn a_query_asks_again_only_when_the_answer_may_change() {
+	use leptoskit_query::QueryDefaults;
+	use leptoskit_query::ResolvedQueryOptions;
+
+	let scope = super::query_scope::<Search>();
+	let browser = ResolvedQueryOptions::resolve(&QueryDefaults::new(), scope.options(), false);
+
+	for error in [
+		FnError::Refused {
+			status: 404,
+			code: "note_not_found".to_owned(),
+			message: "There's no such note.".to_owned(),
+			retry_after: None,
+		},
+		FnError::Invalid("bad arguments".to_owned()),
+		FnError::from_wire("ServerError|project_not_found: there's no such project"),
+	] {
+		assert!(!browser.retry.should_retry(0, &error), "{error:?}");
+	}
+
+	for error in [
+		FnError::Network("offline".to_owned()),
+		FnError::Other("the gateway answered 502".to_owned()),
+	] {
+		assert!(browser.retry.should_retry(0, &error), "{error:?}");
+	}
+}
+
 #[tokio::test]
 async fn keys_are_long_random_and_fresh() {
 	let first = Key::Fresh.resolve().await.unwrap();

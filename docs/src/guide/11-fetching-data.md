@@ -94,6 +94,8 @@ A leptoskit screen rebuilds when the data it read arrives, and the rebuild runs 
 
 A key closure may return `Option<K>`: `None` disables the query until the key is known, which is how dependent queries are written. `use_query_with` adds per-observer options such as `keep_previous_data()` for pagination, `with_enabled`, placeholder and initial data, or a different stale time.
 
+When a fetch fails, the query tries again up to three times over about seven seconds, and only then shows the error. That helps with a dropped connection, but not with an answer such as "not found". Say which errors are answers with `.with_final_errors(|error| …)` on the scope, and a query shows those at once. The queries of [your own server](sharing-the-rpc/queries-and-mutations.md) do this already: an error your server answers with shows at once, and a lost connection is tried again.
+
 ## Write with a mutation
 
 A `MutationScope` is `useMutation`'s options. `on_mutate` runs first and whatever it returns is the _context_ every later callback receives — the place to remember what an optimistic update should roll back to.

@@ -9,6 +9,7 @@
 use std::time::Duration;
 
 use crate::retry::Backoff;
+use crate::retry::FinalErrors;
 use crate::retry::Retry;
 use crate::retry::RetryDelay;
 use crate::retry::RetryPolicy;
@@ -136,6 +137,9 @@ pub struct QueryOptions<E> {
 	pub gc_time: Option<GcTime>,
 	/// See [`Retry`].
 	pub retry: Option<Retry<E>>,
+	/// The errors asking again doesn't change, which a policy that only
+	/// counts surfaces at once. [`Retry::decide`] has the last word.
+	pub final_errors: Option<FinalErrors<E>>,
 	/// See [`RetryDelay`].
 	pub retry_delay: Option<RetryDelay<E>>,
 	/// Whether a query that last failed retries when a new observer mounts.
@@ -162,6 +166,7 @@ impl<E> std::fmt::Debug for QueryOptions<E> {
 			.field("stale_time", &self.stale_time)
 			.field("gc_time", &self.gc_time)
 			.field("retry", &self.retry)
+			.field("final_errors", &self.final_errors)
 			.field("retry_delay", &self.retry_delay)
 			.field("retry_on_mount", &self.retry_on_mount)
 			.field("refetch_interval", &self.refetch_interval)
@@ -184,6 +189,7 @@ impl<E> Clone for QueryOptions<E> {
 			stale_time: self.stale_time,
 			gc_time: self.gc_time,
 			retry: self.retry.clone(),
+			final_errors: self.final_errors.clone(),
 			retry_delay: self.retry_delay.clone(),
 			retry_on_mount: self.retry_on_mount,
 			refetch_interval: self.refetch_interval,
@@ -203,6 +209,7 @@ impl<E> Default for QueryOptions<E> {
 			stale_time: None,
 			gc_time: None,
 			retry: None,
+			final_errors: None,
 			retry_delay: None,
 			retry_on_mount: None,
 			refetch_interval: None,
@@ -241,6 +248,16 @@ impl<E> QueryOptions<E> {
 	#[must_use]
 	pub fn with_retry(mut self, retry: impl Into<Retry<E>>) -> Self {
 		self.retry = Some(retry.into());
+		self
+	}
+
+	/// See [`QueryScope::with_final_errors`](crate::QueryScope::with_final_errors).
+	#[must_use]
+	pub fn with_final_errors(
+		mut self,
+		is_final: impl Fn(&E) -> bool + Send + Sync + 'static,
+	) -> Self {
+		self.final_errors = Some(FinalErrors::new(is_final));
 		self
 	}
 
@@ -534,7 +551,24 @@ impl<E> ResolvedQueryOptions<E> {
 	/// On the server a query never retries and is never garbage collected:
 	/// the client lives for one request and is dropped with it.
 	#[must_use]
-	pub fn resolve(defaults: &QueryDefaults, options: &QueryOptions<E>, on_server: bool) -> Self {
+	pub fn resolve(defaults: &QueryDefaults, options: &QueryOptions<E>, on_server: bool) -> Self
+	where
+		E: 'static,
+	{
+		let retry = options
+			.retry
+			.clone()
+			.or(defaults.retry.map(Retry::Policy))
+			.unwrap_or(if on_server {
+				Retry::never()
+			} else {
+				Retry::count(3)
+			});
+		let retry = match &options.final_errors {
+			Some(errors) => retry.giving_up_on(errors),
+			None => retry,
+		};
+
 		Self {
 			stale_time: options
 				.stale_time
@@ -549,16 +583,7 @@ impl<E> ResolvedQueryOptions<E> {
 					GcTime::DEFAULT
 				}),
 
-			retry: options
-				.retry
-				.clone()
-				.or(defaults.retry.map(Retry::Policy))
-				.unwrap_or(if on_server {
-					Retry::never()
-				} else {
-					Retry::count(3)
-				}),
-
+			retry,
 			retry_delay: options
 				.retry_delay
 				.clone()
