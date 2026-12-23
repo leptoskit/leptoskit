@@ -1040,7 +1040,7 @@ fn typed_weights_and_line_heights_render_as_css() {
 	)
 	.to_html();
 	assert!(fixed.contains("font-weight:100;"), "{fixed}");
-	assert!(fixed.contains("line-height:22px;"), "{fixed}");
+	assert!(fixed.contains("line-height:1.375rem;"), "{fixed}");
 
 	let span = render(
 		Text("").spans([leptoskit_native::TextSpan::new("light").weight(FontWeight::Light)]),
@@ -1783,7 +1783,7 @@ fn sticky_overflow_axes_z_index_shadow_corner_radii_theme_scope_and_rich_spans()
 		html.contains(r#"<a href="https://leptoskit.dev/guide""#),
 		"{html}"
 	);
-	assert!(html.contains("font-size:15px;"), "{html}");
+	assert!(html.contains("font-size:0.9375rem;"), "{html}");
 	assert!(html.contains("text-decoration:underline;"), "{html}");
 	assert!(!html.contains("javascript:"), "{html}");
 }

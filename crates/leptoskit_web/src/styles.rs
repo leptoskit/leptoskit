@@ -501,7 +501,7 @@ pub(crate) fn delta_into_with_tag(
 		css.push_str("font-family:system-ui,sans-serif;");
 
 		if props.font_size.is_none() {
-			let _ = write!(css, "font-size:{}px;", TextStyle::DEFAULT_FONT_SIZE);
+			font_size(css, TextStyle::DEFAULT_FONT_SIZE);
 		}
 
 		if props.font_weight.is_none() {
@@ -736,11 +736,9 @@ fn base(element: &Element, root: bool) -> String {
 	}
 
 	if root {
-		let _ = write!(
-			css,
-			"font-family:system-ui,sans-serif;font-size:{}px;font-weight:400;text-align:start;",
-			TextStyle::DEFAULT_FONT_SIZE
-		);
+		css.push_str("font-family:system-ui,sans-serif;");
+		font_size(&mut css, TextStyle::DEFAULT_FONT_SIZE);
+		css.push_str("font-weight:400;text-align:start;");
 	}
 
 	box_layout(&mut css, element);
@@ -1083,6 +1081,12 @@ fn corners(css: &mut String, props: &NativeProps) {
 	}
 }
 
+/// Writes a text size in `rem`, as Tailwind does, so text grows with the font
+/// size people set in their browser.
+fn font_size(css: &mut String, size: f32) {
+	let _ = write!(css, "font-size:{}rem;", size / keyword::REM);
+}
+
 fn text(css: &mut String, element: &Element) {
 	let props = &element.props;
 
@@ -1091,7 +1095,7 @@ fn text(css: &mut String, element: &Element) {
 	}
 
 	if let Some(size) = props.font_size {
-		let _ = write!(css, "font-size:{size}px;");
+		font_size(css, size);
 	}
 
 	if let Some(weight) = props.font_weight {
@@ -1195,7 +1199,7 @@ pub fn span_css(span: &TextSpan) -> String {
 	}
 
 	if let Some(size) = span.font_size {
-		let _ = write!(css, "font-size:{size}px;");
+		font_size(&mut css, size);
 	}
 
 	if let Some(weight) = span.font_weight {
