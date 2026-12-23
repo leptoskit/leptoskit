@@ -34,6 +34,7 @@ pub mod ssr;
 pub mod styles;
 pub mod suspense;
 mod sync;
+mod theme_head;
 pub mod vdom;
 
 #[cfg(feature = "axum")]

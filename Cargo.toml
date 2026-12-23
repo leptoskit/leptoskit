@@ -194,6 +194,8 @@ serde_qs = "1.1.3"
 sha2 = "0.10"
 signal-hook = "0.3.18"
 skribble_rough = "0.2.2"
+# Reads a font file's metrics, to size the web fallback faces like the font.
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 solana_kit_browser = { version = "0.2.3", default-features = false }
 solana_kit_client = { version = "0.2.3", default-features = false }
 solana_kit_core = { version = "0.2.3", default-features = false }

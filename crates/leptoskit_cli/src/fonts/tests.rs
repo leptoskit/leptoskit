@@ -6,11 +6,12 @@ use leptoskit_native::fonts::Fonts;
 
 use super::MANIFEST;
 use super::STYLESHEET;
+use super::WebFonts;
 use super::check;
 use super::link_stylesheet;
 use super::manifest;
-use super::stylesheet;
 use super::url_path;
+use super::web;
 use super::write_manifest;
 use super::write_web;
 
@@ -99,7 +100,7 @@ fn an_app_without_fonts_writes_an_empty_manifest() {
 		Fonts::from_json(&manifest).expect("its shape"),
 		Fonts::default()
 	);
-	assert_eq!(stylesheet(&config), None);
+	assert_eq!(web(Path::new("assets"), &config).expect("no fonts"), None);
 }
 
 #[test]
@@ -166,8 +167,15 @@ fn a_face_that_is_not_a_font_fails_the_build() {
 
 #[test]
 fn the_web_stylesheet_declares_every_face_and_names_every_family() {
+	let root = declared_project();
+	let fonts = web(&root.path().join("assets"), &config(DECLARED))
+		.expect("readable faces")
+		.expect("a stylesheet");
+
+	// These files are too short to measure, so the families fall back to the
+	// system font.
 	assert_eq!(
-		stylesheet(&config(DECLARED)).expect("a stylesheet"),
+		fonts.css,
 		concat!(
 			r#"@font-face{font-family:"gentle";src:url("assets/fonts/Gentle%20100%25.otf") format("opentype");font-weight:300 900;font-style:normal;font-display:swap;}"#,
 			r#"@font-face{font-family:"Skribble Noto Sketch";src:url("assets/fonts/Sketch.ttf") format("truetype");font-weight:400;font-style:normal;font-display:swap;}"#,
@@ -175,6 +183,168 @@ fn the_web_stylesheet_declares_every_face_and_names_every_family() {
 			r#":root{--gentle:"gentle",ui-sans-serif,system-ui,sans-serif;--hand:"Skribble Noto Sketch",ui-sans-serif,system-ui,sans-serif;}"#,
 		)
 	);
+	// The italic is left for the pages that use it.
+	assert_eq!(
+		fonts.preload,
+		[
+			"assets/fonts/Gentle%20100%25.otf",
+			"assets/fonts/Sketch.ttf"
+		]
+	);
+	assert_eq!(fonts.script(), "", "there is no sized fallback to load");
+}
+
+/// A repository font file, small enough to read in a test.
+fn repository_font(file: &str) -> Vec<u8> {
+	let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+		.join("../..")
+		.join(file);
+	std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+}
+
+#[test]
+fn text_keeps_its_place_when_the_font_arrives() {
+	let sketch = repository_font("examples/typefaces/assets/fonts/SkribbleNotoSketch-Latin.ttf");
+	let root = project(&[("Sketch.ttf", &sketch)]);
+	let fonts = web(
+		&root.path().join("assets"),
+		&config(
+			r#"
+[app]
+name = "sketch"
+
+[theme.fonts.hand]
+family = "Noto Sketch"
+faces = [{ file = "Sketch.ttf" }]
+"#,
+		),
+	)
+	.expect("a readable face")
+	.expect("a stylesheet");
+
+	// The sizes are what fontTools reads from the same file: English text
+	// is 0.5089 em wide on average, against Arial's 0.43672, and a line is
+	// 1.069 em above the baseline and 0.293 em below it.
+	assert!(
+		fonts.css.contains(
+			"font-weight:400;font-style:normal;size-adjust:116.53%;ascent-override:91.74%;\
+			 descent-override:25.14%;line-gap-override:0.00%;"
+		),
+		"{}",
+		fonts.css
+	);
+	assert!(
+		fonts
+			.css
+			.contains("@font-face{font-family:\"Noto Sketch Fallback\";src:local(\"Arial\"),"),
+		"{}",
+		fonts.css
+	);
+	assert!(
+		fonts.css.ends_with(
+			":root{--hand:\"Noto Sketch\",\"Noto Sketch Fallback\",ui-sans-serif,system-ui,sans-serif;}"
+		),
+		"{}",
+		fonts.css
+	);
+	// Firefox only uses the fallback when it has loaded before the text is
+	// drawn, so the page loads it straight after the stylesheet.
+	assert!(fonts.script().starts_with("<script>"));
+	let page = link_stylesheet("<head></head>", &fonts);
+	assert!(
+		page.ends_with(&format!(
+			"leptoskit-fonts.css\" />{}</head>",
+			fonts.script()
+		)),
+		"{page}"
+	);
+	assert_eq!(link_stylesheet(&page, &fonts), page, "linked once");
+}
+
+#[test]
+fn a_variable_font_falls_back_to_a_regular_and_a_bold_face() {
+	let gentle =
+		repository_font("examples/typefaces/assets/fonts/SkribbleVariableGentle-Latin.ttf");
+	let rules = |weight| {
+		super::metrics::fallbacks(&gentle, weight)
+			.iter()
+			.map(|fallback| fallback.rule("Gentle Fallback", "normal"))
+			.collect::<Vec<_>>()
+	};
+
+	let both = rules([300, 1000]);
+	assert_eq!(both.len(), 2, "{both:?}");
+	assert!(both[0].contains("local(\"Arial\")"), "{both:?}");
+	assert!(both[0].contains("font-weight:300 599;"), "{both:?}");
+	assert!(both[1].contains("local(\"Arial Bold\")"), "{both:?}");
+	assert!(both[1].contains("font-weight:600 1000;"), "{both:?}");
+
+	let regular = rules([300, 500]);
+	assert_eq!(regular.len(), 1, "{regular:?}");
+	assert!(regular[0].contains("font-weight:300 500;"), "{regular:?}");
+	let bold = rules([700, 700]);
+	assert_eq!(bold.len(), 1, "{bold:?}");
+	assert!(bold[0].contains("font-weight:700;"), "{bold:?}");
+}
+
+#[test]
+fn a_monospace_font_falls_back_to_a_monospace_face() {
+	let mono = repository_font("devtools/assets/fonts/SkribbleMonoPlayful-DevTools.ttf");
+	let root = project(&[("Mono.ttf", &mono)]);
+	let fonts = web(
+		&root.path().join("assets"),
+		&config(
+			r#"
+[app]
+name = "mono"
+
+[theme.fonts.code]
+faces = [{ file = "Mono.ttf" }]
+"#,
+		),
+	)
+	.expect("a readable face")
+	.expect("a stylesheet");
+
+	assert!(
+		fonts.css.contains("local(\"Courier New\")"),
+		"{}",
+		fonts.css
+	);
+	assert!(
+		fonts
+			.css
+			.ends_with(":root{--code:\"code\",\"code Fallback\",ui-monospace,monospace;}"),
+		"{}",
+		fonts.css
+	);
+}
+
+#[test]
+fn only_the_body_face_is_preloaded_and_an_app_can_turn_it_off() {
+	let faces = r#"faces = [
+  { file = "Bold.ttf", weight = 700 },
+  { file = "Italic.ttf", style = "italic" },
+  { file = "Book.ttf", weight = 350 },
+]"#;
+	let root = project(&[
+		("Bold.ttf", TRUETYPE),
+		("Italic.ttf", TRUETYPE),
+		("Book.ttf", TRUETYPE),
+	]);
+	let preload = |extra: &str| {
+		let config = config(&format!(
+			"[app]\nname = \"faces\"\n\n[theme.fonts.body]\n{extra}\n{faces}\n"
+		));
+
+		web(&root.path().join("assets"), &config)
+			.expect("readable faces")
+			.expect("a stylesheet")
+			.preload
+	};
+
+	assert_eq!(preload(""), ["assets/Book.ttf"]);
+	assert!(preload("preload = false").is_empty());
 }
 
 #[test]
@@ -194,8 +364,10 @@ fn web_builds_write_and_link_the_stylesheet_once() {
 	assert!(out.join(STYLESHEET).is_file());
 	assert_eq!(
 		std::fs::read_to_string(out.join("index.html")).expect("the page"),
-		"<html><head><script type=\"module\" src=\"./pkg/app.js\"></script><link \
-		 rel=\"stylesheet\" href=\"./leptoskit-fonts.css\" /></head></html>"
+		"<html><head><script type=\"module\" src=\"./pkg/app.js\"></script><link rel=\"preload\" \
+		 href=\"./assets/fonts/Gentle%20100%25.otf\" as=\"font\" type=\"font/otf\" crossorigin \
+		 /><link rel=\"preload\" href=\"./assets/fonts/Sketch.ttf\" as=\"font\" type=\"font/ttf\" \
+		 crossorigin /><link rel=\"stylesheet\" href=\"./leptoskit-fonts.css\" /></head></html>"
 	);
 
 	// Fonts the app no longer declares leave the build.
@@ -205,17 +377,47 @@ fn web_builds_write_and_link_the_stylesheet_once() {
 
 #[test]
 fn the_stylesheet_links_from_the_root_unless_the_page_is_relative() {
+	let fonts = WebFonts {
+		css: String::new(),
+		preload: Vec::new(),
+		fallbacks: false,
+	};
 	assert_eq!(
-		link_stylesheet("<HEAD><!-- leptoskit-fonts.css --></HEAD>"),
+		link_stylesheet("<HEAD><!-- leptoskit-fonts.css --></HEAD>", &fonts),
 		"<HEAD><!-- leptoskit-fonts.css --><link rel=\"stylesheet\" href=\"/leptoskit-fonts.css\" \
 		 /></HEAD>"
 	);
 	assert_eq!(
-		link_stylesheet("<head><base href=\"/docs/\" /></head>"),
+		link_stylesheet("<head><base href=\"/docs/\" /></head>", &fonts),
 		"<head><base href=\"/docs/\" /><link rel=\"stylesheet\" href=\"leptoskit-fonts.css\" \
 		 /></head>"
 	);
-	assert_eq!(link_stylesheet("<body></body>"), "<body></body>");
+	assert_eq!(link_stylesheet("<body></body>", &fonts), "<body></body>");
+}
+
+#[test]
+fn a_rebuild_replaces_the_links_of_the_last_one_in_place() {
+	let fonts = |preload: &[&str], fallbacks| WebFonts {
+		css: String::new(),
+		preload: preload.iter().map(|&file| file.to_owned()).collect(),
+		fallbacks,
+	};
+	let page = "<head><link rel=\"preload\" href=\"/hero.avif\" as=\"image\" crossorigin /><link \
+	            rel=\"stylesheet\" href=\"/leptoskit-fonts.css\" /><link rel=\"stylesheet\" \
+	            href=\"/site.css\" /></head>";
+	let two = link_stylesheet(page, &fonts(&["assets/a.ttf", "assets/b.ttf"], true));
+
+	assert_eq!(two.matches("as=\"font\"").count(), 2, "{two}");
+	assert!(
+		two.find("leptoskit-fonts.css") < two.find("site.css"),
+		"the page's own styles stay last: {two}"
+	);
+
+	let one = link_stylesheet(&two, &fonts(&["assets/b.ttf"], true));
+	assert_eq!(one.matches("as=\"font\"").count(), 1, "{one}");
+	assert!(!one.contains("assets/a.ttf"), "{one}");
+	assert_eq!(one.matches("<script>").count(), 1, "{one}");
+	assert_eq!(link_stylesheet(&one, &fonts(&[], false)), page);
 }
 
 #[test]
@@ -224,4 +426,5 @@ fn file_names_are_escaped_as_url_paths() {
 		url_path("fonts/a b#c?d%e.ttf"),
 		"fonts/a%20b%23c%3Fd%25e.ttf"
 	);
+	assert_eq!(url_path("a\"<b>&c.ttf"), "a%22%3Cb%3E%26c.ttf");
 }

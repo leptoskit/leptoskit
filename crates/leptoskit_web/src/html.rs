@@ -3,6 +3,7 @@
 //! ([`MetaContext`]).
 
 use std::fmt::Write as _;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use leptoskit_reactive::provide_context;
@@ -549,6 +550,10 @@ pub fn path() -> HtmlElement {
 	HtmlElement::svg_ns("path")
 }
 
+/// The file in the site root that [`ShellOptions::from_env`] includes in
+/// `<head>`. The CLI's web builds write it under this name.
+const THEME_HEAD_FILE: &str = "leptoskit-head.html";
+
 /// Configuration for emitting client loader and hydration scripts in an SSR
 /// document shell (replaces `LeptosOptions` + `HydrationScripts`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -564,6 +569,11 @@ pub struct ShellOptions {
 	/// Whether a build-time static Tailwind stylesheet
 	/// (`{site_pkg_dir}/leptoskit-tailwind.css`) is linked in `<head>`.
 	pub static_tailwind: bool,
+	/// The `leptoskit-head.html` a web build writes from `[theme]`: the
+	/// preloads, styles, and script that define the app's colors, lengths, and
+	/// fonts. [`theme_head`](Self::theme_head) puts it in `<head>`, so the
+	/// first paint already has them. A file that isn't there adds nothing.
+	pub theme_head_file: Option<PathBuf>,
 	/// Optional Content-Security-Policy nonce added to inline `<script>` and
 	/// `<style>` elements.
 	pub csp_nonce: Option<String>,
@@ -578,6 +588,7 @@ impl Default for ShellOptions {
 			site_pkg_dir: String::from("pkg"),
 			islands: false,
 			static_tailwind: false,
+			theme_head_file: None,
 			csp_nonce: None,
 			lang: String::from("en"),
 		}
@@ -608,13 +619,13 @@ impl ShellOptions {
 		let islands = std::env::var("LEPTOSKIT_ISLANDS")
 			.or_else(|_| std::env::var("LEPTOS_ISLANDS"))
 			.is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
+		let site_root = std::env::var("LEPTOSKIT_SITE_ROOT")
+			.or_else(|_| std::env::var("LEPTOS_SITE_ROOT"))
+			.map_or_else(|_| PathBuf::from("dist"), PathBuf::from);
 		let static_tailwind = if let Ok(v) = std::env::var("LEPTOSKIT_STATIC_TAILWIND") {
 			v == "1" || v.eq_ignore_ascii_case("true")
 		} else {
-			let site_root = std::env::var("LEPTOSKIT_SITE_ROOT")
-				.or_else(|_| std::env::var("LEPTOS_SITE_ROOT"))
-				.unwrap_or_else(|_| String::from("dist"));
-			std::path::Path::new(&site_root)
+			site_root
 				.join(site_pkg_dir.trim_matches('/'))
 				.join("leptoskit-tailwind.css")
 				.is_file()
@@ -624,6 +635,7 @@ impl ShellOptions {
 			site_pkg_dir,
 			islands,
 			static_tailwind,
+			theme_head_file: Some(site_root.join(THEME_HEAD_FILE)),
 			..Self::default()
 		}
 	}
@@ -650,6 +662,14 @@ impl ShellOptions {
 		self
 	}
 
+	/// Includes the `leptoskit-head.html` a web build wrote at `file`, as
+	/// [`from_env`](Self::from_env) does with the one in the site root.
+	#[must_use]
+	pub fn theme_head_file(mut self, file: impl Into<PathBuf>) -> Self {
+		self.theme_head_file = Some(file.into());
+		self
+	}
+
 	/// Sets a Content-Security-Policy nonce attached to inline `<script>` and
 	/// `<style>` elements.
 	#[must_use]
@@ -663,6 +683,35 @@ impl ShellOptions {
 	pub fn lang(mut self, lang: impl Into<String>) -> Self {
 		self.lang = lang.into();
 		self
+	}
+
+	/// Builds the preloads, styles, and script that define the app's `[theme]`
+	/// colors, lengths, and fonts, from [`theme_head_file`](Self::theme_head_file).
+	///
+	/// [`render_document_sync`](crate::render_document_sync) and its async
+	/// siblings put this first in `<head>`. A server that writes its own
+	/// document does the same, before the app's own styles, so they can use
+	/// and override the theme's properties.
+	#[must_use]
+	pub fn theme_head(&self) -> HtmlNode {
+		let head = self
+			.theme_head_file
+			.as_deref()
+			.and_then(crate::theme_head::read);
+		let Some(head) = head else {
+			return HtmlNode::Fragment(Vec::new());
+		};
+
+		RawHtml::trusted(self.csp_nonce.as_deref().map_or_else(
+			|| head.to_string(),
+			|nonce| {
+				let nonce = escape_html_attr(nonce);
+
+				head.replace("<style>", &format!("<style nonce=\"{nonce}\">"))
+					.replace("<script>", &format!("<script nonce=\"{nonce}\">"))
+			},
+		))
+		.into()
 	}
 
 	/// Builds the `<link rel="modulepreload">`, `<link rel="preload" as="fetch">`,

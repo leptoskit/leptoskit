@@ -1389,3 +1389,86 @@ fn shell_options_links_static_tailwind_stylesheet_when_enabled() {
 		"{with}"
 	);
 }
+
+/// A folder of the test's own, removed when the test ends.
+struct SiteRoot(std::path::PathBuf);
+
+impl SiteRoot {
+	fn new(name: &str) -> Self {
+		let path = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+		std::fs::create_dir_all(&path).expect("the site root");
+		Self(path)
+	}
+
+	fn write_head(&self, html: &str) -> std::path::PathBuf {
+		let path = self.0.join("leptoskit-head.html");
+		std::fs::write(&path, html).expect("the fragment");
+		path
+	}
+}
+
+impl Drop for SiteRoot {
+	fn drop(&mut self) {
+		let _ = std::fs::remove_dir_all(&self.0);
+	}
+}
+
+#[test]
+fn documents_start_with_the_theme_the_build_wrote() {
+	let site = SiteRoot::new("leptoskit-theme-head");
+	let file = site.write_head(
+		"<link rel=\"preload\" href=\"/assets/hand.ttf\" as=\"font\" \
+		 /><style>:root{--brand:#e4572e;}</style><script>document.fonts</script>",
+	);
+	let render = |options: &SsrOptions| {
+		render_document_sync(
+			options,
+			|| {},
+			|| {
+				if let Some(meta) = MetaContext::current() {
+					meta.add_head_node(html::style().raw_html(RawHtml::trusted("body{margin:0}")));
+				}
+				html::main().text("Hello").into()
+			},
+		)
+		.html
+	};
+
+	let options = SsrOptions::new(ShellOptions::new("demo").theme_head_file(&file));
+	let html = render(&options);
+	let theme = html
+		.find("<style>:root{--brand:#e4572e;}</style>")
+		.unwrap_or_else(|| panic!("the theme is not in {html}"));
+	assert!(html.contains("href=\"/assets/hand.ttf\""), "{html}");
+	assert!(
+		theme < html.find("body{margin:0}").expect("the app's own style"),
+		"the app's styles come later, so they can override the theme: {html}"
+	);
+	assert!(theme < html.find("</head>").expect("a head"), "{html}");
+
+	// A policy that only allows what has a nonce allows these.
+	let strict = SsrOptions::new(
+		ShellOptions::new("demo")
+			.theme_head_file(&file)
+			.csp_nonce("n0nce"),
+	);
+	let html = render(&strict);
+	assert!(
+		html.contains(
+			"<style nonce=\"n0nce\">:root{--brand:#e4572e;}</style><script \
+			 nonce=\"n0nce\">document.fonts</script>"
+		),
+		"{html}"
+	);
+
+	// `leptoskit dev` writes the file again on a `[theme]` edit, and the
+	// server that is already running serves the new one.
+	site.write_head("<style>:root{--brand:rebeccapurple;}</style>");
+	let html = render(&options);
+	assert!(html.contains("--brand:rebeccapurple;"), "{html}");
+	assert!(!html.contains("#e4572e"), "{html}");
+
+	// An app that drops its theme has no file, and that is not an error.
+	std::fs::remove_file(&file).expect("the fragment");
+	assert!(!render(&options).contains("--brand"));
+}

@@ -50,6 +50,7 @@ Use them in classes on every platform:
 - Named theme colors: `bg-brand`, `text-brand/80`, `border-surface`
 - CSS variable syntax: `bg-[var(--brand)]`, `bg-[var(--brand, #e11d48)]/50`, `p-[var(--gutter)]`
 - Custom fonts: `font-[var(--display)]` (draws and measures in the bundled font on web, iOS, Android, and macOS; system font on Windows, Linux, HarmonyOS, watchOS, and terminal)
+- First paint on the web: the build sizes a fallback to match each font and preloads the body face, so text doesn't move when the font arrives. SSR documents get the theme and font rules inline through `ShellOptions::from_env()`; don't link `leptoskit-theme.css` or `leptoskit-fonts.css` by hand. Set `preload = false` on a family only some pages use.
 - Scoped overrides: wrap a subtree with `ThemeScope(theme, || ...)`
 
 ## Assets & safe areas
