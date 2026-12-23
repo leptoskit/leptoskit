@@ -1035,11 +1035,16 @@ enum MacWidgetStyle {
     private static func applyText(_ props: WidgetProps, to widget: NSView) {
         if let button = widget as? NSButton, !(button is MacSelectButton) {
             applyButton(props, to: button)
+            button.suitFill(to: props.color)
         }
 
-        if let field = widget as? NSTextField { applyField(props, to: field) }
+        if let field = widget as? NSTextField {
+            applyField(props, to: field)
+            field.suitFill(to: props.color)
+        }
 
         if let area = widget as? MacTextArea {
+            area.suitFill(to: props.color)
             area.apply(
                 props, font: font(props), color: props.color.map(color) ?? .labelColor,
                 placeholder: placeholderColor(props), alignment: alignment(props))
@@ -1080,6 +1085,13 @@ enum MacWidgetStyle {
         button.isEnabled = props.enabled ?? true
         button.isBordered = !props.isCustomDrawn
         button.focusRingType = props.drawsOwnFocus ? .none : .default
+
+        // AppKit tints the title of a borderless button only.
+        if let color = button.contentTintColor, button.isBordered, button.isEnabled {
+            let title = NSMutableAttributedString(attributedString: button.attributedTitle)
+            title.addAttribute(.foregroundColor, value: color, range: NSRange(location: 0, length: title.length))
+            button.attributedTitle = title
+        }
     }
 
     private static func applyField(_ props: WidgetProps, to field: NSTextField) {

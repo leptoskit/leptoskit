@@ -440,3 +440,31 @@ enum MacControlStyle {
         return String(format: "#%02x%02x%02x", rVal, gVal, bVal)
     }
 }
+
+extension NSView {
+    /// Shows a control in the light or dark theme its text can be read in. AppKit picks the fill of a field and
+    /// a button, and the color of a selection, to suit its own text. An app's color goes with its page instead:
+    /// white text on a dark page cannot be read on the light theme's white field. A color that shows on either
+    /// fill leaves the app's theme, as `dark_fill` in `leptoskit_appkit` does.
+    func suitFill(to text: UInt32?) {
+        let name: NSAppearance.Name? = switch text.map(Self.luminance) {
+        // Where the contrast with the light theme's white field, and with the dark one's #1e1e1e, falls under
+        // 2 to 1.
+        case let light? where light > 0.475: .darkAqua
+        case let dark? where dark < 0.076: .aqua
+        default: nil
+        }
+
+        if appearance?.name != name { appearance = name.flatMap(NSAppearance.init(named:)) }
+    }
+
+    private static func luminance(_ rgba: UInt32) -> Double {
+        let linear = [24, 16, 8].map { (shift: UInt32) in
+            let value = Double((rgba >> shift) & 255) / 255
+
+            return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+    }
+}
