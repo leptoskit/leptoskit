@@ -163,7 +163,7 @@ unsafe extern "system" fn subclass(
 
 	if message == WM_GETOBJECT
 		&& lparam.0 as i32 == UiaRootObjectId
-		&& (widget.presentational() || !widget.is_element_window(hwnd))
+		&& (widget.presentational() || hwnd != widget.element_window())
 	{
 		let provider: IRawElementProviderSimple = DecorativeProvider {
 			widget: Rc::downgrade(&widget),

@@ -198,19 +198,16 @@ pub(crate) struct ElementProvider {
 /// Whether [`ElementProvider`] speaks for `hwnd`. Other standard controls
 /// already describe their values and states to Windows.
 pub(crate) fn speaks_for(widget: &Widget, hwnd: HWND) -> bool {
-	match widget.control {
-		None => hwnd == widget.frame,
-		Some(control) => {
-			hwnd == control
-				&& matches!(
-					widget.kind,
-					NativeKind::Button
-						| NativeKind::Pressable
-						| NativeKind::Text | NativeKind::TextRun
-						| NativeKind::RichText
-				)
-		}
-	}
+	hwnd == widget.element_window()
+		&& (widget.control.is_none()
+			|| matches!(
+				widget.kind,
+				NativeKind::Button
+					| NativeKind::Pressable
+					| NativeKind::Text
+					| NativeKind::TextRun
+					| NativeKind::RichText
+			))
 }
 
 /// Whether pressing the widget does something.
@@ -569,7 +566,7 @@ pub(crate) fn annotate_control(
 /// Tells a listening screen reader which states a committed update changed,
 /// so it says "expanded" or "selected" while the widget has the focus.
 pub(crate) fn report_changes(widget: &Rc<Widget>, before: &Aria) {
-	let hwnd = widget.control.unwrap_or(widget.frame);
+	let hwnd = widget.element_window();
 
 	// SAFETY: A query without arguments.
 	if !speaks_for(widget, hwnd) || !unsafe { UiaClientsAreListening() }.as_bool() {

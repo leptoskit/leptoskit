@@ -5,7 +5,9 @@
 //!
 //! - [`DASHBOARD`]: a card per widget, each with lists and conditions of its
 //!   own that all follow one signal, so a single press changes every one;
-//! - [`ROWS`]: one long list, which presses reverse, shorten, and restore.
+//! - [`ROWS`]: one long list, which presses reverse, shorten, and restore;
+//! - [`TALLY`]: one long list whose every row follows the same selection, under
+//!   a total of every row's own count.
 #![cfg(target_arch = "wasm32")]
 #![allow(unsafe_code)] // Exported C names form the interpreter's entry points.
 #![allow(
@@ -18,14 +20,20 @@ use leptoskit_native::Element;
 use leptoskit_native::guest;
 use leptoskit_native::reactive::For;
 use leptoskit_native::reactive::Get;
+use leptoskit_native::reactive::GetUntracked;
+use leptoskit_native::reactive::Memo;
 use leptoskit_native::reactive::RwSignal;
 use leptoskit_native::reactive::Show;
+use leptoskit_native::reactive::StoredValue;
 use leptoskit_native::reactive::Update;
+use leptoskit_native::reactive::WithValue;
 
 /// The width at which the app opens on [`dashboard`].
 const DASHBOARD: f32 = 100.0;
 /// The width at which the app opens on [`rows`].
 const ROWS: f32 = 200.0;
+/// The width at which the app opens on [`tally`].
+const TALLY: f32 = 300.0;
 
 /// The rows each of a widget's lists shows.
 const WIDGET_ROWS: u32 = 6;
@@ -41,6 +49,7 @@ pub extern "C" fn leptoskit_main() {
 	match width {
 		DASHBOARD => dashboard(size),
 		ROWS => rows(size),
+		TALLY => tally(size),
 		_ => unreachable!("no screen opens at this width"),
 	}
 }
@@ -116,6 +125,36 @@ fn rows(count: u32) {
 				|item| *item,
 				|item| Element::text(item.to_string()),
 			))
+	});
+}
+
+/// A list of `count` rows that all follow one selection, each with a count of
+/// its own, under the total of them.
+fn tally(count: u32) {
+	let selected = RwSignal::new(0_u32);
+	let counts = StoredValue::new((0..count).map(|_| RwSignal::new(1_u32)).collect::<Vec<_>>());
+	let total =
+		Memo::new(move |_| counts.with_value(|counts| counts.iter().map(Get::get).sum::<u32>()));
+	guest::mount(move || {
+		Element::view()
+			.child(Element::button("Count the next").on_press(move || {
+				selected.update(|selected| *selected += 1);
+				counts.with_value(|counts| {
+					counts[selected.get_untracked() as usize].update(|count| *count += 1);
+				});
+			}))
+			.child(Element::text_from(move || {
+				format!("{} in all", total.get())
+			}))
+			.child(Element::view().children((0..count).map(|row| {
+				Element::text_from(move || {
+					if selected.get() == row {
+						format!("{row}, selected")
+					} else {
+						row.to_string()
+					}
+				})
+			})))
 	});
 }
 

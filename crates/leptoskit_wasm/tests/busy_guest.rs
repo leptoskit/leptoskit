@@ -15,6 +15,10 @@ const DASHBOARD: f32 = 100.0;
 /// The width at which the guest opens a list; the height is how many rows it
 /// has.
 const ROWS: f32 = 200.0;
+/// The width at which the guest opens a list whose rows all follow one
+/// selection, under a total of their counts; the height is how many rows it
+/// has.
+const TALLY: f32 = 300.0;
 
 fn open(screen: f32, size: f32) -> Option<WasmHost<HeadlessBackend>> {
 	let wasm = common::load_guest_fixture(common::GuestFixture {
@@ -133,4 +137,51 @@ fn one_press_may_move_every_row_of_a_long_list() {
 
 	press(&mut host, 3);
 	assert_rows(&host, &(0..count).collect::<Vec<_>>());
+}
+
+/// Every list that followed a signal used to look through all the others, and
+/// through every node on the screen, to subscribe again, so four times the
+/// widgets took a press fifteen times the work and passed the instruction
+/// budget at a couple of hundred.
+#[test]
+fn a_press_costs_in_step_with_the_screen() {
+	let work = |widgets: f32| {
+		let mut host = open(DASHBOARD, widgets)?;
+		press(&mut host, 0);
+		Some(host.last_fuel_used())
+	};
+	let (Some(small), Some(large)) = (work(12.0), work(48.0)) else {
+		return;
+	};
+
+	assert!(
+		large < small * 5,
+		"four times the widgets took {small} instructions to {large}"
+	);
+}
+
+/// Thousands of readers of one signal, and one reader of thousands of
+/// signals, are each subscribed without looking through the rest.
+#[test]
+fn every_row_may_follow_one_signal_and_one_total_every_row() {
+	let count = 3_000_u16;
+	let Some(mut host) = open(TALLY, f32::from(count)) else {
+		return;
+	};
+
+	for selected in 1..=3_u16 {
+		press(&mut host, 0);
+		assert!(host.last_fuel_used() < 100_000_000);
+		let root = host.surface().root().expect("a root");
+		let shown = texts(&host, root);
+		assert_eq!(shown[1], format!("{} in all", count + selected));
+
+		for (row, text) in shown[2..].iter().enumerate() {
+			if row == usize::from(selected) {
+				assert_eq!(*text, format!("{row}, selected"));
+			} else {
+				assert_eq!(*text, row.to_string());
+			}
+		}
+	}
 }
