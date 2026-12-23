@@ -128,6 +128,19 @@ pub fn navigator() -> Tabs<Route> {
 
 The layout still wraps the page for theme and spacing; the navigator adds the chrome around that layout's output. Switching tabs calls `replace` to go to the tab's root so nested history under another tab is not left on the stack. A tab root matches itself and routes under it by href; `/` matches only `/`, so a Today tab does not steal `/notes`.
 
+The screen gets the room the bar leaves. Return a `ScrollView` from the layout, and a screen that is too tall scrolls above the bar, on a small phone or when someone has large text turned on:
+
+```rust
+#[component]
+pub fn Layout(children: Children) -> Element {
+	ScrollView().class("flex-1 min-h-0").children(children)
+}
+```
+
+Each tab has its own copy of the layout, so a tab opens at the top wherever the last one was scrolled to. `Tabs::class` colors the screen and the bar together, such as `.class("bg-slate-950 text-white")`. When the tabs are the outermost part of your app, a phone also paints that background behind its status bar and home indicator.
+
+A screen reader hears that the bar is navigation and which tab is the current one, and the same for a drawer's rows. A drawer's button also says whether the panel is open.
+
 A stack at the root of the app presents some routes as a sheet or modal above the previous screen, and can offer an edge hit target for Back where a true UIKit interactive-pop gesture is not available yet:
 
 ```rust
@@ -145,9 +158,10 @@ pub fn navigator() -> Stack<Route> {
 }
 ```
 
-The built-in tab bar is a plain row of titles, and sheets sit on a plain white layer. Give them your app's look with `bar` and `surface`. `bar` receives every tab and whether it is selected; wrap what you draw for each tab in `bar.link`, which switches tabs the same way the built-in bar does:
+The built-in tab bar is a plain row of titles with the current one in bold, and sheets sit on a plain white layer. Give them your app's look with `bar` and `surface`. `bar` receives every tab and whether it is selected; wrap what you draw for each tab in `bar.link`, which switches tabs the same way the built-in bar does:
 
 ```rust
+use leptoskit::native::Current;
 use leptoskit_router::navigators::Tab;
 use leptoskit_router::navigators::TabBar;
 use leptoskit_router::navigators::Tabs;
@@ -159,15 +173,23 @@ pub fn navigator() -> Tabs<Route> {
 	])
 	.bar(|bar: &TabBar<'_, Route>| {
 		let tabs = bar.items().map(|(tab, selected)| {
-			let class = if selected { "font-bold" } else { "opacity-60" };
-			bar.link(tab, Text(tab.label().to_owned()).class(class))
+			let link = bar.link(tab, Text(tab.label().to_owned()));
+
+			if selected {
+				link.class("font-bold").aria_current(Current::Page)
+			} else {
+				link.class("opacity-60")
+			}
 		});
 		View()
+			.role(Role::Navigation)
 			.class("flex-row justify-around border-t p-2")
 			.children(tabs.collect::<Vec<_>>())
 	})
 }
 ```
+
+Your bar decides how the current tab looks, so mark it with `aria_current` too: a screen reader reads that out.
 
 `surface` receives the presentation and the route's screen, and returns the whole layer:
 
@@ -186,6 +208,8 @@ Stack::new()
 ```
 
 A drawer lists typed roots in a side panel. Open state lives on the router, so it survives re-renders. [`examples/file_routes`](https://github.com/leptoskit/leptoskit/tree/main/examples/file_routes) uses Stack at the root, Tabs under `(tabs)/`, and a Drawer under `settings/`.
+
+Two built-in labels are in English. In another language, set the words on the drawer's button with `Drawer::menu_title`, and what a screen reader calls the stack's edge target with `Stack::back_title`.
 
 ### Deep links and system Back
 

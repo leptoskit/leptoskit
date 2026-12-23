@@ -1,6 +1,8 @@
 //! Drawer navigator: a side panel of typed route roots.
 
+use leptoskit_native::Current;
 use leptoskit_native::Element;
+use leptoskit_native::Role;
 use leptoskit_native::components::Pressable;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
@@ -50,6 +52,7 @@ where
 #[derive(Clone, Debug)]
 pub struct Drawer<R> {
 	items: Vec<DrawerItem<R>>,
+	menu_title: String,
 }
 
 impl<R> Drawer<R>
@@ -60,7 +63,16 @@ where
 	pub fn new(items: impl IntoIterator<Item = DrawerItem<R>>) -> Self {
 		Self {
 			items: items.into_iter().collect(),
+			menu_title: "Menu".to_owned(),
 		}
+	}
+
+	/// Sets the words on the button that opens and closes the panel, for an
+	/// app in another language. It says "Menu" unless told otherwise.
+	#[must_use]
+	pub fn menu_title(mut self, title: impl Into<String>) -> Self {
+		self.menu_title = title.into();
+		self
 	}
 
 	/// The configured rows.
@@ -85,13 +97,14 @@ where
 			.class("flex-row items-center p-3 gap-3")
 			.test_id("drawer-header")
 			.child(
-				Pressable("Menu")
+				Pressable(self.menu_title.clone())
 					.test_id("drawer-toggle")
+					.aria_expanded(open.get())
 					.on_press(move || {
 						let next = !open_for_press.get();
 						toggle.set_drawer_open(next);
 					})
-					.child(Text("Menu".to_owned())),
+					.child(Text(self.menu_title.clone())),
 			);
 
 		let mut shell = View()
@@ -122,22 +135,24 @@ where
 		let label = item.title.clone();
 		let root = item.root.clone();
 		let router = navigation.clone();
-		let class = if selected {
-			"p-3 opacity-100"
-		} else {
-			"p-3 opacity-60"
-		};
-		Pressable(label.clone())
-			.class(class)
+		let row = Pressable(label.clone())
+			.class("p-3")
 			.test_id(format!("drawer-{}", item.title.to_ascii_lowercase()))
 			.on_press(move || {
 				router.replace(root.clone());
 				router.set_drawer_open(false);
 			})
-			.child(Text(label))
+			.child(Text(label));
+
+		if selected {
+			row.class("font-semibold").aria_current(Current::Page)
+		} else {
+			row.class("opacity-60")
+		}
 	});
 
 	View()
+		.role(Role::Navigation)
 		.class("w-56 bg-slate-100 dark:bg-slate-900")
 		.test_id("drawer-panel")
 		.children(rows)
