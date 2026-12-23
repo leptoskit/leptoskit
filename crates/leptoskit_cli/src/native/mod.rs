@@ -1400,6 +1400,10 @@ fn report_application_size(root: &Path, target: Target, release: bool) {
 /// transport's TLS) compile with cc-rs, and a wrapped cc on PATH (nix, a
 /// sysroot prefix) rejects Apple targets. Empty off macOS, where there is no
 /// SDK to find.
+///
+/// A macOS build also gets the SDK itself. cc-rs names it to the compiler only
+/// when it sees Xcode's own path, so behind a compiler cache the system headers
+/// would go missing. An `SDKROOT` already set stays as it is.
 fn apple_cc_environment(target: Target) -> Vec<(String, String)> {
 	let sdk = match target {
 		Target::Ios => "iphoneos",
@@ -1417,6 +1421,14 @@ fn apple_cc_environment(target: Target) -> Vec<(String, String)> {
 		if let Some(plusplus) = xcrun_find(sdk, "clang++") {
 			environment.push((format!("CXX_{target_key}"), plusplus.display().to_string()));
 		}
+	}
+
+	if matches!(target, Target::Macos)
+		&& std::env::var_os("SDKROOT").is_none()
+		&& let Some(path) = xcrun_in(&search_path(), &["--sdk", sdk, "--show-sdk-path"])
+		&& path.is_dir()
+	{
+		environment.push(("SDKROOT".to_owned(), path.display().to_string()));
 	}
 
 	environment
@@ -2062,16 +2074,21 @@ fn strip_ansi(text: &str) -> String {
 /// The path of `tool` inside an SDK, from the `xcrun` on `PATH`: Xcode's own
 /// compiler, not whatever `cc` resolves to on the surrounding machine.
 fn xcrun_find(sdk: &str, tool: &str) -> Option<PathBuf> {
-	xcrun_find_in(
-		std::env::var_os("PATH").as_deref().unwrap_or_default(),
-		sdk,
-		tool,
-	)
+	xcrun_find_in(&search_path(), sdk, tool)
+}
+
+fn search_path() -> std::ffi::OsString {
+	std::env::var_os("PATH").unwrap_or_default()
 }
 
 /// [`xcrun_find`] over an explicit `PATH`, so the lookup is testable without
 /// mutating the environment.
 fn xcrun_find_in(search: &std::ffi::OsStr, sdk: &str, tool: &str) -> Option<PathBuf> {
+	xcrun_in(search, &["--sdk", sdk, "--find", tool]).filter(|path| path.is_file())
+}
+
+/// The path the first `xcrun` on `search` answers `arguments` with.
+fn xcrun_in(search: &std::ffi::OsStr, arguments: &[&str]) -> Option<PathBuf> {
 	let mut xcrun = None;
 
 	for directory in std::env::split_paths(&search) {
@@ -2083,18 +2100,15 @@ fn xcrun_find_in(search: &std::ffi::OsStr, sdk: &str, tool: &str) -> Option<Path
 		}
 	}
 
-	let output = Command::new(xcrun?)
-		.args(["--sdk", sdk, "--find", tool])
-		.output()
-		.ok()?;
+	let output = Command::new(xcrun?).args(arguments).output().ok()?;
 
 	if !output.status.success() {
 		return None;
 	}
 
 	let path = String::from_utf8(output.stdout).ok()?;
-	let path = PathBuf::from(path.trim());
-	path.is_file().then_some(path)
+	let path = path.trim();
+	(!path.is_empty()).then(|| PathBuf::from(path))
 }
 
 /// The NDK Gradle and the host build use: `ANDROID_NDK_HOME`, or the newest
@@ -2581,6 +2595,13 @@ mod tests {
 					}),
 					"the SDK compiler is named for {target:?}: {environment:?}"
 				);
+				// Only a macOS build is told where the SDK is, and only when
+				// the machine does not say already.
+				assert_eq!(
+					environment.iter().any(|(key, _)| key == "SDKROOT"),
+					target == Target::Macos && std::env::var_os("SDKROOT").is_none(),
+					"the SDK's own path for {target:?}: {environment:?}"
+				);
 			} else {
 				assert!(environment.is_empty(), "no SDK off macOS: {environment:?}");
 			}
@@ -2791,7 +2812,10 @@ mod tests {
 		std::fs::write(root.join("clang"), b"").unwrap();
 		std::fs::write(
 			root.join("xcrun"),
-			format!("#!/bin/sh\nprintf '%s\\n' \"{}/clang\"\n", root.display()),
+			format!(
+				"#!/bin/sh\ncase \"$*\" in\n*--find*) echo \"{}/clang\" ;;\n--silent) echo ;;\n*) echo \"/sdk/$*\" ;;\nesac\n",
+				root.display()
+			),
 		)
 		.unwrap();
 		std::fs::set_permissions(root.join("xcrun"), std::fs::Permissions::from_mode(0o755))
@@ -2802,6 +2826,13 @@ mod tests {
 			xcrun_find_in(std::ffi::OsStr::new("/nonexistent"), "macosx", "clang").is_none(),
 			"no xcrun on the search path finds nothing"
 		);
+
+		// Asked for a folder, it repeats the question, so the arguments show.
+		assert_eq!(
+			xcrun_in(root.as_os_str(), &["--sdk", "macosx", "--show-sdk-path"]),
+			Some(PathBuf::from("/sdk/--sdk macosx --show-sdk-path"))
+		);
+		assert_eq!(xcrun_in(root.as_os_str(), &["--silent"]), None);
 
 		std::fs::remove_dir_all(root).unwrap();
 	}
