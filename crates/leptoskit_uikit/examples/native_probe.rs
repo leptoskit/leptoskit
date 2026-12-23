@@ -84,6 +84,7 @@ mod probe {
 	use objc2_ui_kit::NSObjectUIAccessibilityAction;
 	use objc2_ui_kit::UIAccessibilityTraitButton;
 	use objc2_ui_kit::UIAccessibilityTraitImage;
+	use objc2_ui_kit::UIAccessibilityTraitLink;
 	use objc2_ui_kit::UIAccessibilityTraitNotEnabled;
 	use objc2_ui_kit::UIActivityIndicatorView;
 	use objc2_ui_kit::UIApplication;
@@ -623,12 +624,37 @@ mod probe {
 			let label = &*self.label;
 			let image = &*self.image;
 			let scroll = &*self.scroll;
+			let mtm = self.mtm;
 			assert!(label.window().is_some());
 			assert!(image.image().is_some(), "packaged resource loads");
 			modify(surface, "image", |props| {
 				props.source = Some("resource://probe-image.bmp".into());
 			});
 			assert!(image.image().is_some(), "gallery BMP decodes in UIKit");
+			let reads_as = |name: Option<&str>, role: Option<Role>| {
+				modify(surface, "image", |props| {
+					props.accessibility_label = name.map(str::to_owned);
+					props.aria_mut().role = role;
+				});
+
+				(
+					image.isAccessibilityElement(mtm),
+					image.accessibilityTraits(mtm),
+				)
+			};
+			// SAFETY: UIKit exports these immutable trait bit flags.
+			let (picture, link) = unsafe { (UIAccessibilityTraitImage, UIAccessibilityTraitLink) };
+			assert_eq!(
+				reads_as(Some("A lake"), None),
+				(true, picture),
+				"a named picture reads as an image"
+			);
+			assert_eq!(
+				reads_as(Some("Lake photos"), Some(Role::Link)),
+				(true, link),
+				"a picture reads as the role the app gives it"
+			);
+			assert!(!reads_as(None, None).0, "an unnamed picture is decorative");
 
 			let local_image = format!("{}/Documents/a local image.png", NSHomeDirectory());
 			std::fs::write(&local_image, include_bytes!("../probe/probe-image.png"))
