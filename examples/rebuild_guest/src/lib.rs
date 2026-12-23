@@ -7,15 +7,26 @@
 //! second screen stands in for another route: leaving the counter releases
 //! what it remembered, and coming back starts over. It also has a region that
 //! starts a task while it is built, as a page that asks for its data does.
+//!
+//! A third screen is a dashboard: one press changes many lists at once, on a
+//! page that says a lot.
 #![cfg(target_arch = "wasm32")]
 #![allow(unsafe_code)] // Exported C names form the interpreter's entry points.
 
 use leptoskit::component;
 use leptoskit::prelude::*;
 
-/// Mounts the counter, with a signal that says which screen is showing.
+/// The viewport width at which the app opens on [`Dashboard`].
+const DASHBOARD_WIDTH: f32 = 400.0;
+
+/// Mounts the counter, with a signal that says which screen is showing, or
+/// the dashboard.
 #[unsafe(no_mangle)]
 pub extern "C" fn leptoskit_main() {
+	if leptoskit::guest::viewport().is_some_and(|(width, _)| width == DASHBOARD_WIDTH) {
+		return leptoskit::guest::mount(Dashboard);
+	}
+
 	let counting = RwSignal::new(true);
 	leptoskit::guest::mount(move || {
 		if counting.get() {
@@ -24,6 +35,12 @@ pub extern "C" fn leptoskit_main() {
 			Elsewhere(counting)
 		}
 	});
+}
+
+/// Reports the viewport before the app starts and when it changes.
+#[unsafe(no_mangle)]
+pub extern "C" fn leptoskit_viewport(width: f32, height: f32) {
+	leptoskit::guest::set_viewport(width, height);
 }
 
 /// Two counts, one remembered and one not, and a way to leave.
@@ -68,6 +85,21 @@ fn Elsewhere(counting: RwSignal<bool>) -> Element {
 				Text(move || format!("Asked {asked}, answered {}", answers.get()))
 			},
 		))
+}
+
+/// Lists beside long texts, all changed by one press.
+#[component]
+fn Dashboard() -> Element {
+	let shown = RwSignal::new(0_u32);
+	View()
+		.child(Button("Change").on_press(move || shown.update(|shown| *shown += 1)))
+		.children((0..20).map(move |list| {
+			View().child(Text("long ".repeat(10_000))).child(For(
+				move || vec![shown.get()],
+				|shown| *shown,
+				move |shown| Text(format!("List {list} shows {shown}")),
+			))
+		}))
 }
 
 /// Forwards platform-neutral events to the shared tree's handlers.

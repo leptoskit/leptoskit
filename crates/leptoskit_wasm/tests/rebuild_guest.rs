@@ -7,8 +7,8 @@ use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeKind;
 use leptoskit_native::NativeSurface;
-use leptoskit_yoga::NodeId;
 use leptoskit_wasm::WasmHost;
+use leptoskit_yoga::NodeId;
 
 #[test]
 fn remembered_state_survives_a_rebuild_and_leaves_with_its_screen() {
@@ -74,6 +74,37 @@ fn a_region_can_start_a_task_while_it_is_built() {
 				format!("Asked {turn}, answered {turn}")
 			],
 			"the task ran once the tree had changed, and what it wrote is shown"
+		);
+	}
+}
+
+/// Each list that changed used to be a commit of its own, and the host
+/// assembled the whole page for every one until it refused to go on.
+#[test]
+fn one_press_that_changes_many_lists_is_one_commit() {
+	let Some(wasm) = common::load_guest_fixture(common::GuestFixture {
+		env_var: "LEPTOSKIT_REBUILD_GUEST",
+		package: "rebuild_guest_probe",
+		release: false,
+		features: &[],
+		target_subdir: "",
+	}) else {
+		return;
+	};
+	let mut host = WasmHost::headless(&wasm).expect("the rebuild guest instantiates");
+	host.start(400.0, 480.0).expect("the rebuild guest mounts");
+	assert_eq!(host.commits(), 1);
+
+	press(&mut host, 0);
+	assert_eq!(host.commits(), 2);
+	let surface = host.surface();
+	let root = surface.root().expect("a root node");
+
+	for (list, &part) in surface.children(root)[1..].iter().enumerate() {
+		let row = surface.children(surface.children(part)[1])[0];
+		assert_eq!(
+			surface.props(row).text.as_deref(),
+			Some(format!("List {list} shows 1").as_str())
 		);
 	}
 }

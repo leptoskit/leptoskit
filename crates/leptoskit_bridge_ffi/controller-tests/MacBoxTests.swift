@@ -70,6 +70,53 @@ struct MacBoxTests {
         #expect(abs(edited.minX - drawn.minX) <= 1)
     }
 
+    /// macOS opens its password menu under `frame.minY` as the parent view counts, so a password field
+    /// fills a place of its own whose y counts upwards, wherever layout or a move puts it.
+    @Test func passwordFieldsFillAPlaceThatIsNotFlipped() throws {
+        let view = NSView()
+        let renderer = MacWidgetRenderer(view: view)
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func render(_ mutations: String) throws {
+            try renderer.render(decoder.decode(
+                Transaction.self, from: Data(#"{"version":1,"root":1,"mutations":[\#(mutations)]}"#.utf8)))
+        }
+
+        try render(#"""
+        {"Create":{"id":1,"kind":"View","props":{}}},
+        {"Create":{"id":2,"kind":"PasswordInput","props":{"value":"secret","border_width":1}}},
+        {"Create":{"id":3,"kind":"Text","props":{"text":"Forgot it?"}}},
+        {"UpdateLayout":{"id":2,"x":12,"y":30,"width":200,"height":44}},
+        {"InsertChild":{"parent":1,"child":2}},
+        {"InsertChild":{"parent":1,"child":3}}
+        """#)
+        let root = try #require(view.subviews.first)
+        let field = try #require(root.subviews.first?.subviews.first as? NSSecureTextField)
+        let place = try #require(field.superview)
+        #expect(root.isFlipped)
+        #expect(!place.isFlipped)
+        #expect(place.frame == NSRect(x: 12, y: 30, width: 200, height: 44))
+        #expect(field.frame == place.bounds)
+
+        try render(#"{"UpdateLayout":{"id":2,"x":12,"y":60,"width":160,"height":50}}"#)
+        #expect(place.frame == NSRect(x: 12, y: 60, width: 160, height: 50))
+        #expect(field.frame == place.bounds)
+
+        // Moved after the text, it keeps the frame it was laid out in.
+        try render(#"""
+        {"RemoveChild":{"parent":1,"child":2}},
+        {"InsertChild":{"parent":1,"child":2}}
+        """#)
+        #expect(root.subviews.count == 2)
+        #expect(root.subviews.last === field.superview)
+        #expect(field.superview?.frame == NSRect(x: 12, y: 60, width: 160, height: 50))
+        #expect(field.frame.origin == .zero)
+
+        try render(#"{"RemoveChild":{"parent":1,"child":2}},{"Delete":{"id":2}}"#)
+        #expect(root.subviews.count == 1)
+        #expect(field.superview == nil)
+    }
+
     /// A native bezelled field at its own height keeps AppKit's own placement.
     @Test func bezelledFieldsKeepTheirPlace() throws {
         let native = NSTextField(string: "Hg")

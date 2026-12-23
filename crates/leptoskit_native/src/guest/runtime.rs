@@ -47,6 +47,8 @@ thread_local! {
 	/// The reactive owner every application signal belongs to.
 	static OWNER: RefCell<Option<leptoskit_reactive::Owner>> = const { RefCell::new(None) };
 	static PAYLOAD: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+	/// What the outermost [`commit_once`] still has to commit, while one runs.
+	static COMMIT: Cell<Commit> = const { Cell::new(Commit::Now) };
 	/// What the turn the guest is running has asked of the view.
 	static TURN: Cell<Turn> = const { Cell::new(Turn::CLOSED) };
 	/// The runtime is changing the tree, which nothing else can read then.
@@ -59,6 +61,37 @@ thread_local! {
 	/// The appearance the last rendered root carried to the host.
 	static SENT_APPEARANCE: Cell<Option<crate::Appearance>> =
 		const { Cell::new(None) };
+}
+
+/// When the host hears that the tree changed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Commit {
+	/// At once: no [`commit_once`] is running.
+	Now,
+	/// Nothing changed yet inside the one running.
+	Held,
+	/// Once the one running ends.
+	Due,
+}
+
+/// Commits what `change` did to the tree once, at its end.
+///
+/// A list or a condition that changed is a commit of its own, and so are the
+/// view and its bindings. The host shows only the last commit of a call into
+/// the guest, but assembles the whole tree for each one after the first. A
+/// large screen with many lists went past the host's limit that way.
+fn commit_once(change: impl FnOnce()) {
+	if COMMIT.get() != Commit::Now {
+		change();
+		return;
+	}
+
+	COMMIT.set(Commit::Held);
+	change();
+
+	if COMMIT.replace(Commit::Now) == Commit::Due {
+		Imports.commit();
+	}
 }
 
 /// A turn the runtime settles once, at its end: the handlers of one event,
@@ -102,7 +135,7 @@ impl Turn {
 	/// in it asked.
 	fn close() {
 		let turn = TURN.replace(Self::CLOSED);
-		sync(turn.event, turn.render);
+		commit_once(|| sync(turn.event, turn.render));
 	}
 
 	fn update(change: impl FnOnce(&mut Self)) {
@@ -269,7 +302,7 @@ pub fn flush() {
 		return;
 	}
 
-	sync(false, false);
+	commit_once(|| sync(false, false));
 }
 
 /// Builds the view again and commits it, after state changed outside a
@@ -294,8 +327,10 @@ pub fn render() {
 		return;
 	}
 
-	build();
-	Later::catch_up();
+	commit_once(|| {
+		build();
+		Later::catch_up();
+	});
 }
 
 /// Builds the view and commits it.
@@ -524,6 +559,11 @@ impl Host for Imports {
 	}
 
 	fn commit(&mut self) {
+		if COMMIT.get() != Commit::Now {
+			COMMIT.set(Commit::Due);
+			return;
+		}
+
 		// SAFETY: This import accesses only the host's assembled tree.
 		unsafe { commit() };
 	}
