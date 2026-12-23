@@ -67,6 +67,7 @@ fn from_source(name: &str, source: &str, lists: &mut Vec<(String, String)>) {
 	// Every literal inside `.class(…)`, including both arms of an `if`.
 	for (at, _) in source.match_indices(".class(") {
 		let call = balanced(&source[at + ".class(".len()..]);
+
 		for literal in literals(call) {
 			lists.push((format!("{name}@{at}"), literal));
 		}
@@ -83,11 +84,13 @@ fn from_source(name: &str, source: &str, lists: &mut Vec<(String, String)>) {
 			let is_name = constant
 				.chars()
 				.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+
 			if !is_name || NOT_CLASSES.contains(&constant) {
 				continue;
 			}
 
 			let end = after.find(';').unwrap_or(after.len());
+
 			for literal in literals(&after[..end]) {
 				lists.push((format!("{name}:{constant}"), literal));
 			}
@@ -98,6 +101,7 @@ fn from_source(name: &str, source: &str, lists: &mut Vec<(String, String)>) {
 	if let Some(start) = source.find("const fn own_look(") {
 		let body = &source[start..];
 		let end = body.find("\n}\n").unwrap_or(body.len());
+
 		for literal in literals(&body[..end]) {
 			lists.push((format!("{name}:own_look"), literal));
 		}
@@ -150,6 +154,7 @@ fn literals(text: &str) -> Vec<String> {
 		}
 
 		let mut literal = String::new();
+
 		while let Some(c) = chars.next() {
 			match c {
 				'\\' => match chars.next() {
@@ -201,6 +206,7 @@ fn tabs_in(dir: &Path, found: &mut Vec<String>) {
 			tabs_in(&path, found);
 		} else if path.extension().is_some_and(|extension| extension == "rs") {
 			let source = fs::read_to_string(&path).expect("a source file");
+
 			for line in lines_with_tabbed_strings(&source) {
 				found.push(format!("{}:{line}", path.display()));
 			}
@@ -213,10 +219,12 @@ fn tabs_in(dir: &Path, found: &mut Vec<String>) {
 fn raw_string_hashes(after: &std::iter::Peekable<std::str::Chars<'_>>) -> Option<usize> {
 	let mut ahead = after.clone();
 	let mut hashes = 0;
+
 	while ahead.peek() == Some(&'#') {
 		ahead.next();
 		hashes += 1;
 	}
+
 	(ahead.next() == Some('"')).then_some(hashes)
 }
 
@@ -227,10 +235,13 @@ fn lines_escaped(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> usize 
 	if chars.next() != Some('\n') {
 		return 0;
 	}
+
 	let mut passed = 1;
+
 	while let Some(next) = chars.next_if(|next| next.is_whitespace()) {
 		passed += usize::from(next == '\n');
 	}
+
 	passed
 }
 
@@ -246,6 +257,7 @@ fn lines_with_tabbed_strings(source: &str) -> Vec<usize> {
 		if character == '\n' {
 			line += 1;
 		}
+
 		if in_string {
 			match character {
 				'\\' => line += lines_escaped(&mut chars),
@@ -253,8 +265,10 @@ fn lines_with_tabbed_strings(source: &str) -> Vec<usize> {
 				'\t' if lines.last() != Some(&line) => lines.push(line),
 				_ => {}
 			}
+
 			continue;
 		}
+
 		match character {
 			// A raw string, up to its closing quote and hashes: the quotes
 			// inside it end nothing.
@@ -266,11 +280,13 @@ fn lines_with_tabbed_strings(source: &str) -> Vec<usize> {
 
 				for inside in chars.by_ref() {
 					read.push(inside);
+
 					match inside {
 						'\n' => line += 1,
 						'\t' if lines.last() != Some(&line) => lines.push(line),
 						_ => {}
 					}
+
 					if read.ends_with(&end) {
 						break;
 					}
@@ -301,6 +317,7 @@ fn lines_with_tabbed_strings(source: &str) -> Vec<usize> {
 					_ => {}
 				}
 			}
+
 			_ => {}
 		}
 	}

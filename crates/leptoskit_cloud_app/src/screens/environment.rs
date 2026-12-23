@@ -139,6 +139,7 @@ pub fn switch_href(route: &Route) -> String {
 	let Some((org, project, _)) = environment_in(route) else {
 		return String::new();
 	};
+
 	let section = match route {
 		Route::EnvUsers(_) | Route::EnvUser(_) => "/users",
 		Route::EnvOrganizations(_) | Route::EnvOrganization(_) => "/organizations",
@@ -205,6 +206,7 @@ pub fn build(
 	children: Children,
 ) -> Element {
 	let console = *console;
+
 	let body = match frame {
 		EnvironmentFrame::Loading => vec![super::loading(
 			"Loading the environment",
@@ -347,16 +349,20 @@ impl EnvironmentPage {
 			Load::Ready(status) if status.environment != route.env => Load::Loading,
 			status => status,
 		};
+
 		let summary = match &status {
 			_ if !place.project.role.allows(Permission::ViewUsers) => None,
 			Load::Loading => Some(Load::Loading),
+
 			Load::Ready(status) if answers(status) => {
 				Some(Load::of(&console.app_summary, auth_problem))
 			}
+
 			// Nothing shipped, stopped, its app failed, or no word from the
 			// cluster: no app to ask.
 			Load::Ready(_) | Load::Failed(_) => None,
 		};
+
 		let free = nothing_pays(console, &place.organization.plan);
 
 		Some(Self {
@@ -412,6 +418,7 @@ pub fn stop_reason(
 	use leptoskit_cloud::billing::PastTheCap;
 
 	let used_up = || format!("{} is used up", crate::data::plan_name(plan));
+
 	match reason {
 		SuspendReason::SpendCapReached => match (past, free) {
 			(Some(PastTheCap::CapRaised), _) | (None, Some(false)) => {
@@ -420,6 +427,7 @@ pub fn stop_reason(
 			(Some(_), _) | (None, Some(true)) => used_up(),
 			(None, None) => "usage ran out".to_owned(),
 		},
+
 		SuspendReason::PlanLimitExceeded => "over the plan's limits".to_owned(),
 		SuspendReason::IdleHibernation => "hibernating".to_owned(),
 	}
@@ -451,6 +459,7 @@ pub fn view(
 		return View();
 	};
 	let environment = &page.environment;
+
 	let running = match &page.status {
 		Load::Loading => super::loading("Loading what's running", &["h-40 w-full"]),
 		Load::Failed(error) => {
@@ -461,11 +470,13 @@ pub fn view(
 		}
 		Load::Ready(status) => running(&console, page, status),
 	};
+
 	// Whether anything has shipped: until then, "Not running yet" says how.
 	let shipped = match &page.status {
 		Load::Ready(status) => status.hostname.is_some(),
 		Load::Loading | Load::Failed(_) => true,
 	};
+
 	// Stopped by the cloud, or with a failed process: the running card
 	// carries those steps, so the terminal card doesn't repeat them, nor
 	// offer what the cloud refuses while it's stopped.
@@ -491,6 +502,7 @@ pub fn view(
 		Load::Ready(status) => status.scale_pending,
 		Load::Loading | Load::Failed(_) => true,
 	};
+
 	let scale = scale_facts(
 		environment,
 		shipped,
@@ -544,6 +556,7 @@ pub fn view(
 /// step, so the terminal card doesn't link them a second time.
 fn members_above(page: &EnvironmentPage, suspended: Option<SuspendReason>) -> bool {
 	let role = page.organization.role;
+
 	match suspended {
 		Some(SuspendReason::IdleHibernation) => !page.role.allows(Permission::Deploy),
 		Some(SuspendReason::SpendCapReached | SuspendReason::PlanLimitExceeded) => {
@@ -617,6 +630,7 @@ fn in_the_terminal(
 				deploy.pinned()
 			});
 		}
+
 		// A failed process has its logs and the way back on its card.
 		// Stopped, nothing writes: the last lines it wrote, from a week's
 		// window (the default is the last hour, which has none), not a
@@ -638,7 +652,9 @@ fn in_the_terminal(
 			});
 		}
 	}
+
 	let configures = may(Permission::ManageConfig);
+
 	if configures {
 		rows.extend([
 			TerminalRow::new(
@@ -651,9 +667,11 @@ fn in_the_terminal(
 			),
 		]);
 	}
+
 	// A plan with no custom domains says so, and where another plan is,
 	// rather than offer a command the cloud refuses.
 	let plan = super::plan_of(&console, &organization);
+
 	let domains = match plan.filter(|plan| plan.limits.custom_domains == Some(0)) {
 		Some(plan) => TerminalRow {
 			what: format!(
@@ -678,9 +696,11 @@ fn in_the_terminal(
 			],
 		),
 	};
+
 	if configures {
 		rows.push(domains);
 	}
+
 	if shipped && !failed && !capped && can_roll_back && may(Permission::Deploy) {
 		rows.push(TerminalRow::new(
 			"Go back to an earlier deployment that ran: find its number, then roll back",
@@ -690,6 +710,7 @@ fn in_the_terminal(
 			],
 		));
 	}
+
 	// At the cap there's no rolling back, but its deployments still read.
 	if shipped && capped && may(Permission::Deploy) {
 		rows.push(TerminalRow::new(
@@ -697,6 +718,7 @@ fn in_the_terminal(
 			vec![here("lk cloud deployments")],
 		));
 	}
+
 	// Over the plan's limits, its card has the scale change.
 	if !capped && !over && may(Permission::ManageEnvironments) {
 		rows.push(super::scale_row(
@@ -709,6 +731,7 @@ fn in_the_terminal(
 			|command| super::command_here(&console, None, command),
 		));
 	}
+
 	if super::named(environment).is_some() && may(Permission::DeleteEnvironment) {
 		rows.push(TerminalRow::danger(
 			format!(
@@ -730,6 +753,7 @@ fn in_the_terminal(
 	// Someone who only reads: what they can run, then who changes the
 	// rest, and where to see who that is.
 	let reads_only = !may(Permission::Deploy) && !configures;
+
 	if reads_only {
 		if shipped {
 			rows.push(TerminalRow::new(
@@ -744,6 +768,7 @@ fn in_the_terminal(
 				vec![here("lk cloud status")],
 			));
 		}
+
 		rows.push(TerminalRow {
 			// Who, from the rule the server refuses by.
 			what: format!(
@@ -792,6 +817,7 @@ fn in_the_terminal(
 /// and how they sign in, which the app's `[auth]` settings decide.
 fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUsers) -> Element {
 	let console = *console;
+
 	let summary = match &users.summary {
 		Load::Loading => return super::loading("Loading the app's users", &["h-40 w-full"]),
 		Load::Failed(error) => {
@@ -802,6 +828,7 @@ fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUse
 		}
 		Load::Ready(summary) => summary,
 	};
+
 	let front = vec![
 		View()
 			.class("flex-row flex-wrap items-end gap-2")
@@ -872,6 +899,7 @@ fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUse
 /// How many signed up and came back in the summary's days.
 fn lately(summary: &AuthSummary) -> String {
 	let days = summary.days;
+
 	match (summary.signed_up, summary.active) {
 		(0, 0) => format!("No one signed up or signed in during the last {days} days."),
 		(signed_up, active) => format!(
@@ -922,11 +950,13 @@ fn second_step(summary: &AuthSummary) -> String {
 		"A second step is up to each person.".to_owned()
 	} else {
 		let roles = &summary.second_step_roles;
+
 		let list = match roles.as_slice() {
 			[one] => one.clone(),
 			[rest @ .., last] => format!("{} or {last}", rest.join(", ")),
 			[] => String::new(),
 		};
+
 		format!(
 			"People whose role is {list} need a second step; for everyone else it's up to them."
 		)
@@ -945,6 +975,7 @@ fn and_list(items: &[String]) -> String {
 /// The items joined by commas, or "none".
 fn list_or_none(items: impl Iterator<Item = String>) -> String {
 	let items: Vec<String> = items.collect();
+
 	if items.is_empty() {
 		"none".to_owned()
 	} else {
@@ -1083,6 +1114,7 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 	let console = *console;
 	let environment = &page.environment;
 	let name = &environment.name;
+
 	let (front, back) = match &status.hostname {
 		// The first ship is offered to those who may deploy; anyone else
 		// reads the state alone, and the terminal card under it says who
@@ -1114,6 +1146,7 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 			let silent = match status.suspended {
 				Some(SuspendReason::IdleHibernation) => Some("while it's hibernating"),
 				Some(_) => Some("while it's stopped"),
+
 				None if app_failed(status) => Some("while its app is down"),
 				None => None,
 			};
@@ -1138,6 +1171,7 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 			} else {
 				crate::components::link_code(format!("{hostname} ↗"), format!("https://{hostname}"))
 			}];
+
 			let mut back = vec![
 				status.cluster.as_deref().map_or_else(
 					|| fact("Cluster", "none yet"),
@@ -1337,6 +1371,7 @@ fn stopped(
 			} else {
 				super::members_link(organization).map(|(words, href)| link(words, href))
 			};
+
 			who.into_iter().chain(then).collect()
 		}
 	};
@@ -1346,6 +1381,7 @@ fn stopped(
 	} else {
 		format!("or until this cloud's operators grant {org} another plan")
 	};
+
 	let said = |sentence: &str| {
 		crate::components::figured(sentence, style::SECONDARY, style::FIGURE_INLINE)
 	};
@@ -1362,6 +1398,7 @@ fn stopped(
 				Some(false) => Some(PastTheCap::CapRaised),
 				None => None,
 			});
+
 			let used_all =
 				format!("{org} has used everything the {plan} plan includes this month.");
 			let (why, way_on, step, who) = match past {
@@ -1396,6 +1433,7 @@ fn stopped(
 					"Owners and billing members change the plan and the cap.",
 				),
 			};
+
 			std::iter::once(said(&format!(
 				"{why} Nothing new ships, and its environments stay stopped until {until} {way_on}. \
 				 Their data, domains and secrets are kept."
@@ -1444,6 +1482,7 @@ fn stopped(
 				.chain(wake_steps(console, page))
 				.collect();
 			}
+
 			let over = over_plan
 				.filter(|over| !over.is_empty())
 				.unwrap_or_else(|| vec![("app", &scale.app)]);
@@ -1459,6 +1498,7 @@ fn stopped(
 					} else {
 						format!(" --process {process}")
 					};
+
 					super::command_here(
 						console,
 						None,
@@ -1495,6 +1535,7 @@ fn stopped(
 					" An owner or a billing member can also move {org} to a plan that allows more."
 				)
 			};
+
 			// The scale is changed by those who may change it; anyone else
 			// is told who does.
 			let rescales = page.role.allows(Permission::ManageEnvironments);
@@ -1529,6 +1570,7 @@ fn stopped(
 					[only] if over.first().is_some_and(|(name, _)| *name != "app") => {
 						format!("Change the scale of {only}, from any folder")
 					}
+
 					[] | [_] => "Change its scale, from any folder".to_owned(),
 					[first, second] => format!(
 						"Change the scale of {first} and {second}, both over the plan, from any \
@@ -1540,6 +1582,7 @@ fn stopped(
 						rest.join(", ")
 					),
 				};
+
 				View()
 					.class("flex-col gap-2")
 					.child(
@@ -1619,6 +1662,7 @@ fn failed_logs(
 	} else {
 		"lk cloud logs --since-minutes 1440".to_owned()
 	};
+
 	let here = |command: &str| super::command_here(console, Some(environment), command);
 	let step = |label: &str, commands: Vec<String>| {
 		View()
@@ -1658,6 +1702,7 @@ fn failed_logs(
 /// as `✓ app ready: 2 of 2 instances`.
 fn process_line(process: &ProcessStatus) -> Element {
 	let instances = |count: u32| if count == 1 { "instance" } else { "instances" };
+
 	let (tone, state, rest) = match &process.state {
 		ProcessCondition::Ready => (
 			Tone::Good,

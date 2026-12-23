@@ -73,6 +73,7 @@ impl ProjectPage {
 			Load::Failed(error) => return Self::Failed(error),
 			Load::Ready(me) => me,
 		};
+
 		let Some(organization) = me
 			.organizations
 			.iter()
@@ -104,6 +105,7 @@ impl ProjectPage {
 				organization: organization.clone(),
 				detail,
 			},
+
 			(_, Some(error)) if not_found(&error) => missing_project(),
 			(_, Some(error)) => Self::ProjectFailed(rpc_problem(&error)),
 			_ => Self::Loading,
@@ -297,6 +299,7 @@ fn from_your_terminal(
 	// is told who ships and changes it.
 	let may = |permission: Permission| project.role.allows(permission);
 	let mut rows = Vec::new();
+
 	if may(Permission::Deploy) {
 		rows.push(
 			TerminalRow::new(
@@ -306,6 +309,7 @@ fn from_your_terminal(
 			.pinned(),
 		);
 	}
+
 	// An environment's scale is changed from its own page, where the
 	// example starts from the scale it has.
 	if may(Permission::ManageEnvironments) {
@@ -315,6 +319,7 @@ fn from_your_terminal(
 			vec![scope.command("lk cloud env create <name> --kind staging")],
 		));
 	}
+
 	if may(Permission::DeleteProject) {
 		rows.push(TerminalRow::danger(
 			format!(
@@ -328,7 +333,9 @@ fn from_your_terminal(
 			))],
 		));
 	}
+
 	let reads_only = rows.is_empty();
+
 	if reads_only {
 		rows.extend([
 			TerminalRow::new(
@@ -511,6 +518,7 @@ pub fn instances(min: u32, max: u32) -> String {
 			format!("{count} instances")
 		}
 	};
+
 	if min == 0 {
 		format!("up to {}", count(max))
 	} else if min == max {
@@ -524,6 +532,7 @@ pub fn instances(min: u32, max: u32) -> String {
 #[must_use]
 pub fn scale_words(scale: &ProcessScale) -> String {
 	let replicas = instances(scale.min, scale.max);
+
 	let sleep = match scale.sleep {
 		Sleep::Never => "always on",
 		Sleep::WhenIdle => "sleeps when idle",
@@ -556,6 +565,7 @@ pub fn in_order(environments: &[EnvironmentSummary]) -> Vec<EnvironmentSummary> 
 		EnvironmentKind::Staging => 1,
 		EnvironmentKind::Preview => 2,
 	};
+
 	let mut environments = environments.to_vec();
 	environments.sort_by(|a, b| {
 		rank(a.kind)
@@ -566,5 +576,6 @@ pub fn in_order(environments: &[EnvironmentSummary]) -> Vec<EnvironmentSummary> 
 			})
 			.then_with(|| a.name.cmp(&b.name))
 	});
+
 	environments
 }

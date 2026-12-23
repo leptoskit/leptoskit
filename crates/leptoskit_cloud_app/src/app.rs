@@ -103,6 +103,7 @@ pub fn page_title(route: &Route) -> String {
 		}
 		Route::NotFound(_) => "Page not found".to_owned(),
 	};
+
 	format!("{page} · LeptosKit Cloud")
 }
 
@@ -169,6 +170,7 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 			.map_or_else(|| slug.to_owned(), |organization| organization.name.clone()),
 		_ => slug.to_owned(),
 	};
+
 	// An environment's page knows its project by its own query, before the
 	// rail's list has loaded.
 	let framed = match route {
@@ -180,12 +182,15 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 			EnvironmentFrame::Environment(place) => Some(place.project.name.clone()),
 			_ => None,
 		},
+
 		_ => None,
 	};
+
 	let project = |slug: &str| {
 		if let Some(name) = &framed {
 			return name.clone();
 		}
+
 		console
 			.projects
 			.data()
@@ -197,6 +202,7 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 			})
 			.unwrap_or_else(|| slug.to_owned())
 	};
+
 	let page = match route {
 		Route::Org(route) => format!("Projects · {}", organization(&route.org)),
 		Route::OrgNew(route) => format!("New project · {}", organization(&route.org)),
@@ -231,6 +237,7 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 		}
 		_ => return page_title(route),
 	};
+
 	format!("{page} · LeptosKit Cloud")
 }
 
@@ -362,6 +369,7 @@ pub fn render_ssr() -> leptoskit::web::HtmlNode {
 					.attr("href", format!("{}/{font}", crate::style::FONT_PATH)),
 			);
 		}
+
 		meta.add_head_node(leptoskit::web::html::style().raw_html(
 			leptoskit::web::RawHtml::trusted(crate::style::document_css()),
 		));

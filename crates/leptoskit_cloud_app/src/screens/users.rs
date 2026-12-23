@@ -122,7 +122,9 @@ impl Section {
 			// What the cluster said about this environment, not the one
 			// before it.
 			Load::Ready(status) if status.environment != place.environment.name => Self::Loading,
+
 			Load::Ready(status) if status.hostname.is_none() => Self::NotShipped(place.environment),
+
 			Load::Ready(status) if let Some(reason) = status.suspended => Self::Stopped {
 				environment: place.environment,
 				failed: false,
@@ -134,12 +136,14 @@ impl Section {
 					&place.organization.plan,
 				)),
 			},
+
 			Load::Ready(status) if super::environment::app_failed(&status) => Self::Stopped {
 				environment: place.environment,
 				failed: true,
 				hibernating: false,
 				why: None,
 			},
+
 			// When the status didn't load, the app may still answer: ask it.
 			Load::Ready(_) | Load::Failed(_) => Self::Ready(Reach {
 				routes: operator_routes(
@@ -329,6 +333,7 @@ pub fn view(
 	screen: impl FnOnce(&Reach) -> Element,
 ) -> Element {
 	let console = *console;
+
 	let body = match section {
 		Section::Hidden => Vec::new(),
 		Section::NotAllowed {
@@ -341,6 +346,7 @@ pub fn view(
 				Kind::Users => "users",
 				Kind::Organisations => "organisations",
 			};
+
 			// Who does, from the rule the server refuses by.
 			let seers = leptoskit_cloud::access::who_may(Permission::ViewUsers);
 			// A card with a title, as the tab's other states are.
@@ -432,6 +438,7 @@ pub fn view(
 					),
 			]
 		}
+
 		Section::Stopped {
 			environment,
 			failed,
@@ -444,6 +451,7 @@ pub fn view(
 				Kind::Users => "users",
 				Kind::Organisations => "organisations",
 			};
+
 			let name = &environment.name;
 			let (title, sentence) = if *failed {
 				(
@@ -477,12 +485,14 @@ pub fn view(
 					),
 				)
 			};
+
 			// The state's mark, as the overview's title has it.
 			let tone = if *hibernating {
 				crate::components::Tone::Info
 			} else {
 				crate::components::Tone::Bad
 			};
+
 			let overview = overview_of(&console, &environment.name);
 			vec![
 				// No landmark or named group: the page's one card, named by

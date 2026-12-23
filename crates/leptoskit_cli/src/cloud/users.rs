@@ -311,6 +311,7 @@ fn send(
 			super::sign_in(args, &context.client, true, false)?;
 			context.client.users(&call)
 		}
+
 		answer => answer,
 	}
 }
@@ -392,6 +393,7 @@ pub(super) fn text(command: &UsersCommand, result: &Value) -> String {
 
 			lines.join("\n")
 		}
+
 		UsersCommand::Disable { user, until, .. } => match until {
 			Some(until) => format!(
 				"Disabled {} until {}. They're signed out everywhere.",
@@ -403,6 +405,7 @@ pub(super) fn text(command: &UsersCommand, result: &Value) -> String {
 				printable(user)
 			),
 		},
+
 		UsersCommand::Enable { user } => format!("{} can sign in again.", printable(user)),
 		UsersCommand::Unlock { user } => format!("Unlocked {}.", printable(user)),
 		UsersCommand::ResetTwoStep { user } => format!(
@@ -499,6 +502,7 @@ fn list_text(search: Option<&str>, users: &Value) -> String {
 			Some(search) if !search.trim().is_empty() => {
 				format!("No user matches {}.", printable(search))
 			}
+
 			_ => "No users yet.".to_owned(),
 		};
 	}
@@ -513,6 +517,7 @@ fn list_text(search: Option<&str>, users: &Value) -> String {
 			} else {
 				"active"
 			};
+
 			[
 				printable(user["id"].as_str().unwrap_or_default()),
 				printable(user["email"].as_str().unwrap_or("(no address)")),

@@ -93,6 +93,7 @@ pub fn page(_navigation: &Navigation) -> Element {
 /// The page, as it stands at `now`, which says which invites have expired.
 pub fn view(console: &Console, now: Timestamp) -> Element {
 	let state = console.operator;
+
 	let catalogue = match Load::of(&state.plans, rpc_problem) {
 		Load::Ready(list) => list
 			.plans
@@ -224,6 +225,7 @@ fn refresh(console: &Console) -> Element {
 				if let Some(limits) = limits {
 					drop(limits.await);
 				}
+
 				let failed = state.invites.is_error()
 					|| state.waitlist.is_error()
 					|| state.grants.is_error()
@@ -347,6 +349,7 @@ pub fn refusal(error: &FnError) -> FormProblem {
 
 	let (code, sentence) = coded(error);
 	let names = ticked(&sentence);
+
 	let (field, text) = match (code.as_deref(), names.as_slice()) {
 		(Some("subscribed"), _) => {
 			// What they pay for is the server's words: "the Pro plan", or "a
@@ -452,6 +455,7 @@ pub fn check_invite(form: &InviteForm) -> Result<IssueCloudInvite, FormProblem> 
 		.ok()
 		.filter(|uses| (1..=MAX_INVITE_USES).contains(uses))
 		.ok_or_else(|| wrong("uses", uses_problem()))?;
+
 	let expires_in_days = match form.expires.trim() {
 		"" => None,
 		typed => Some(
@@ -462,6 +466,7 @@ pub fn check_invite(form: &InviteForm) -> Result<IssueCloudInvite, FormProblem> 
 				.ok_or_else(|| wrong("expires", expiry_problem()))?,
 		),
 	};
+
 	let plan_days = match &form.plan {
 		Some(_) => plan_days(&form.plan_days).map_err(|text| wrong("plan-days", text))?,
 		None => None,
@@ -628,6 +633,7 @@ fn close_rows(state: &OperatorState) -> bool {
 			OperatorControl::RevokeGrant(organization)
 		}
 	};
+
 	edit_rows(state, OperatorEdit::Idle, Some(back));
 	true
 }
@@ -691,9 +697,11 @@ fn plans_instead(console: &Console, so: &str) -> Option<Element> {
 		Load::Failed(error) => Some(super::load_failed("the plans", &error, move || {
 			drop(plans.refetch());
 		})),
+
 		Load::Ready(list) if list.plans.is_empty() => {
 			Some(Text(format!("This cloud has no price catalogue, {so}.")).class(style::MUTED))
 		}
+
 		Load::Ready(_) => None,
 	}
 }
@@ -1038,6 +1046,7 @@ fn issue(state: &OperatorState) {
 			if let Some(field) = invite_field(&state.fields, problem.field) {
 				crate::focus::again(field);
 			}
+
 			state.invite_problem.set(Some(problem));
 		}
 		Ok(args) => {
@@ -1232,6 +1241,7 @@ fn waitlist(console: &Console, catalogue: &Catalogue) -> Vec<Element> {
 
 	if entries.is_empty() {
 		body.push(Text("Nobody has joined the waitlist yet.").class(style::SECONDARY));
+
 		return body;
 	}
 
@@ -1342,6 +1352,7 @@ fn waiting_row(
 		);
 	})
 	.accessibility_label(format!("Let {} in", entry.email));
+
 	let let_in = match returns_to(&state, edit, OperatorControl::LetIn(id)) {
 		Some(request) => let_in.focus_on(request),
 		None => let_in,
@@ -1384,8 +1395,10 @@ fn admitting(
 						return;
 					}
 				},
+
 				None => None,
 			};
+
 			let catalogue = catalogue.clone();
 			state.row_problem.set(None);
 			state.waitlist_notice.set(None);
@@ -1592,6 +1605,7 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 		.from
 		.as_ref()
 		.filter(|from| from.slug == form.organization.trim());
+
 	let offered: Catalogue = match sent {
 		Some(from) => catalogue
 			.iter()
@@ -1600,6 +1614,7 @@ fn grant_form(console: &Console, catalogue: &Catalogue) -> Element {
 			.collect(),
 		None => catalogue.clone(),
 	};
+
 	let on_now = sent.map(|from| {
 		format!(
 			"{} isn't offered: {} is on it now.",
@@ -1707,6 +1722,7 @@ fn grant(state: &OperatorState, catalogue: &Catalogue) {
 			if let Some(field) = grant_field(&state.fields, problem.field) {
 				crate::focus::again(field);
 			}
+
 			state.grant_problem.set(Some(problem));
 		}
 		Ok(args) => {
@@ -1834,6 +1850,7 @@ fn grant_row(
 			first.chars().skip(1).collect::<String>()
 		);
 	}
+
 	let line = vec![
 		View()
 			.class("flex-1 flex-col gap-0.5 min-w-[200px]")

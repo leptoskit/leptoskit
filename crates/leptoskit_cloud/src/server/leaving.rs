@@ -232,10 +232,12 @@ async fn carry_out(tx: &Tx, account: Id<Account>, plan: Plan) -> leptoskit_auth:
 			})
 			.all(&directory)
 			.await?;
+
 		for invitation in sent {
 			rows.close_invitation(invitation.id, InvitationOutcome::Revoked)
 				.await?;
 		}
+
 		// Their personal organisation, if others are in it, carries on as
 		// a team's.
 		Tenant::update()
@@ -243,6 +245,7 @@ async fn carry_out(tx: &Tx, account: Id<Account>, plan: Plan) -> leptoskit_auth:
 			.set(|row| row.personal_owner, None)
 			.run(tx)
 			.await?;
+
 		audit::record(
 			tx,
 			&actor,

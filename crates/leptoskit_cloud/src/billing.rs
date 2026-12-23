@@ -116,6 +116,7 @@ pub fn project_room(
 	use crate::access::who_may;
 
 	let either = |permission| who_may(permission).replace(" and ", " or ");
+
 	let delete = match (role.allows(Permission::DeleteProject), said) {
 		(true, Said::Console) => {
 			format!(
@@ -206,6 +207,7 @@ pub fn grouped(value: u64) -> String {
 		if index > 0 && (digits.len() - index).is_multiple_of(3) {
 			out.push(',');
 		}
+
 		out.push(digit);
 	}
 

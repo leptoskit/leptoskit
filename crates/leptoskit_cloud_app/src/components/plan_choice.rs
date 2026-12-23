@@ -167,10 +167,12 @@ impl PlanChoice {
 					typing.set(false);
 					EventOutcome::Unhandled
 				});
+
 			let input = match self.days_focus {
 				Some(days) => input.focus_on(days),
 				None => input,
 			};
+
 			// A count: in the mono face and as wide as Operator's other counts.
 			let input = input.class(style::MONO).class(style::NUMBER_INPUT);
 

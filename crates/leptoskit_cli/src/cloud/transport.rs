@@ -100,19 +100,24 @@ pub(super) fn scope_environment_commands(text: &str, scope: &str, environment: &
 		"users",
 	];
 	let text = scope_commands(text, scope);
+
 	if environment.is_empty() {
 		return text;
 	}
+
 	let mut out = String::with_capacity(text.len() + environment.len());
+
 	for (index, part) in text.split('`').enumerate() {
 		if index > 0 {
 			out.push('`');
 		}
+
 		let quoted = index % 2 == 1;
 		let about = part
 			.strip_prefix("lk cloud ")
 			.and_then(|rest| rest.split(' ').next())
 			.is_some_and(|command| ABOUT_AN_ENVIRONMENT.contains(&command));
+
 		if quoted && about && !part.contains("--environment") && !part.contains(" -e ") {
 			out.push_str(part);
 			out.push_str(environment);
@@ -120,6 +125,7 @@ pub(super) fn scope_environment_commands(text: &str, scope: &str, environment: &
 			out.push_str(part);
 		}
 	}
+
 	out
 }
 
@@ -131,16 +137,21 @@ pub(super) fn url_commands(text: &str, url: &str) -> String {
 	if url.is_empty() {
 		return text.to_owned();
 	}
+
 	let mut out = String::with_capacity(text.len() + url.len());
+
 	for (index, part) in text.split('`').enumerate() {
 		if index > 0 {
 			out.push('`');
 		}
+
 		out.push_str(part);
+
 		if index % 2 == 1 && part.starts_with("lk cloud ") && !part.contains("--url") {
 			out.push_str(url);
 		}
 	}
+
 	out
 }
 
@@ -150,13 +161,17 @@ fn scope_commands(text: &str, scope: &str) -> String {
 	if scope.is_empty() {
 		return text.to_owned();
 	}
+
 	let mut out = String::with_capacity(text.len() + scope.len());
+
 	for (index, part) in text.split('`').enumerate() {
 		if index > 0 {
 			out.push('`');
 		}
+
 		out.push_str(part);
 		let quoted = index % 2 == 1;
+
 		// `lk cloud org members acme` names its organisation itself, an
 		// operator's command (`lk cloud operator plan grant acme`) works on
 		// the whole cloud, never in a project, and signing in, joining the
@@ -175,6 +190,7 @@ fn scope_commands(text: &str, scope: &str) -> String {
 					.nth(1)
 					.is_some_and(|word| !word.is_empty() && !word.starts_with('-'))
 			});
+
 		if quoted
 			&& part.starts_with("lk cloud ")
 			&& !names_its_organization
@@ -188,6 +204,7 @@ fn scope_commands(text: &str, scope: &str) -> String {
 			out.push_str(scope.find(" --url ").map_or("", |at| &scope[at..]));
 		}
 	}
+
 	out
 }
 
@@ -201,12 +218,14 @@ impl Rejected {
 
 	fn write_text(&self, f: &mut String) -> std::fmt::Result {
 		use std::fmt::Write as _;
+
 		if self.code == "plan_not_applied" && !self.message.is_empty() {
 			let server = super::printable(&self.message).replace('\n', " ");
 			let server = server.trim_end_matches('.');
 
 			return write!(f, "{server}. Check `lk cloud billing status`.");
 		}
+
 		// The server says the person's role, in which organisation (its
 		// first quoted word) and which roles can; `org members` lists who
 		// has them there, whichever organisation the command named. Not for
@@ -232,14 +251,17 @@ impl Rejected {
 						format!("lk cloud org members {}", super::printable(organization))
 					},
 				);
+
 			return write!(f, "{server} Ask one of them: `{members}` lists them.");
 		}
+
 		// The server says which rule a slug breaks, as the console does,
 		// and here, as there, the nearest slug that keeps the rules follows
 		// (made from the slug it quotes first).
 		if self.code == "invalid_slug" && !self.message.is_empty() {
 			let server = sentence(&self.message);
 			let typed = self.message.split('`').nth(1).unwrap_or_default();
+
 			return match leptoskit_cloud::slug::Slug::suggest(typed)
 				.ok()
 				.filter(|suggestion| suggestion.as_str() != typed)
@@ -248,11 +270,13 @@ impl Rejected {
 				None => f.write_str(&server),
 			};
 		}
+
 		// An app's own auth answers in its own words, so the CLI's are
 		// kept for those.
 		if let Some(message) = users_message(&self.code) {
 			return f.write_str(message);
 		}
+
 		// The cloud's own sentence, as the console shows it, with where to
 		// look next where it names no command; the CLI's own words only
 		// where the cloud sent none.
@@ -266,6 +290,7 @@ impl Rejected {
 				None => f.write_str(&server),
 			};
 		}
+
 		match message(&self.code) {
 			Some(message) => f.write_str(message),
 			None => f.write_str(&sentence(&self.message)),
@@ -321,9 +346,11 @@ pub(super) fn sentence(server: &str) -> String {
 		return String::new();
 	};
 	let mut sentence: String = first.to_uppercase().chain(letters).collect();
+
 	if !sentence.ends_with(['?', '!']) {
 		sentence.push('.');
 	}
+
 	sentence
 }
 

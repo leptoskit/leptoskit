@@ -80,6 +80,7 @@ impl SettingsPage {
 			Load::Failed(error) => return Self::Failed(error),
 			Load::Ready(me) => me,
 		};
+
 		let Some(organization) = me
 			.organizations
 			.into_iter()
@@ -96,6 +97,7 @@ impl SettingsPage {
 				organization,
 				active,
 			},
+
 			_ => {
 				// Only a failure to move to this organisation is this page's.
 				let moving_here =
@@ -210,6 +212,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 	// group and the tab bar say Settings, and the tab's title and the
 	// heading "Organisation settings".
 	let title = |_: &str| Heading(1, "Organisation settings").class(style::PAGE_TITLE);
+
 	let body = match page {
 		SettingsPage::Loading => vec![
 			Heading(1, "Organisation settings").class(style::PAGE_TITLE),
@@ -463,6 +466,7 @@ impl Messages for Words {
 				super::sign_in::retry_sentence(error.retry_after)
 			);
 		}
+
 		// A wrong code may be entered again until its tries run out; the
 		// server doesn't say which it was, so the words cover both.
 		if error.error == "invalid_code" {
@@ -471,6 +475,7 @@ impl Messages for Words {
 			        send a new one."
 				.to_owned();
 		}
+
 		spelled(&English.error(error))
 	}
 	// One name for the page wherever it's named: the top bar, the tab's
@@ -537,6 +542,7 @@ impl Messages for Words {
 
 		"Slug".to_owned()
 	}
+
 	fn organization_slug_hint(&self) -> String {
 		if on_an_app() {
 			return English.organization_slug_hint();
@@ -546,6 +552,7 @@ impl Messages for Words {
 		 hyphens. A new slug changes both, so old links and scripts stop working."
 			.to_owned()
 	}
+
 	// The console's slug rule, in the words New organisation says it
 	// with, so a slug the server would refuse is said under its field.
 	fn organization_slug_problem(&self, slug: &str) -> Option<String> {
@@ -562,6 +569,7 @@ impl Messages for Words {
 
 		"Its name, slug and logo, which everyone in it sees.".to_owned()
 	}
+
 	fn organization_role(&self, role: &str) -> String {
 		// The cloud keeps its viewers as auth's `member`; an app's own
 		// organizations, on an environment's pages, keep their roles as
@@ -636,6 +644,7 @@ impl Messages for Words {
 
 		"Organisation settings".to_owned()
 	}
+
 	fn no_organization(&self) -> String {
 		spelled(&English.no_organization())
 	}

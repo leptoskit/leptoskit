@@ -151,6 +151,7 @@ impl SignInSheet {
 		let busy = if flow.provider.is_pending() {
 			match flow.opening.get().as_deref() {
 				Some("google") => Busy::Google,
+
 				Some(id) if is_sso(id) => Busy::Sso,
 				_ => Busy::GitHub,
 			}
@@ -165,6 +166,7 @@ impl SignInSheet {
 		} else {
 			Busy::Idle
 		};
+
 		let action_error = flow
 			.provider
 			.error()
@@ -233,6 +235,7 @@ fn is_sso(id: &str) -> bool {
 fn provider_name(id: &str) -> &'static str {
 	match id {
 		"google" => "Google",
+
 		id if is_sso(id) => "Single sign-on",
 		_ => "GitHub",
 	}
@@ -250,6 +253,7 @@ pub fn outcome_problem(outcome: &ProviderOutcome, provider: &str) -> Option<Stri
 				"provider" => format!("{name} couldn't be reached"),
 				other => format!("it answered “{other}”"),
 			};
+
 			Some(format!(
 				"{name} didn't sign you in: {why}. Try again, or use another way."
 			))
@@ -358,6 +362,7 @@ pub fn page(route: &SignIn, navigation: &Navigation) -> Element {
 	if let Who::SignedIn(_) = console.who() {
 		let to = next.unwrap_or_else(|| "/welcome".to_owned());
 		redirect(navigation, &to);
+
 		return continuing(&to);
 	}
 
@@ -384,6 +389,7 @@ fn continuing(to: &str) -> Element {
 /// or by its address.
 fn onward(to: &str) -> String {
 	let path = to.split(['?', '#']).next().unwrap_or(to);
+
 	match path {
 		"/device" => "Sign in a terminal".to_owned(),
 		"/account" => "Your account".to_owned(),
@@ -584,6 +590,7 @@ fn submit(flow: SignInFlow, field: FocusRequest) {
 		flow.problem
 			.set(Some("That doesn't look like an email address.".to_owned()));
 		crate::focus::again(field);
+
 		return;
 	}
 
@@ -648,6 +655,7 @@ fn sso_step(console: &Console, route: &SsoRoute, state: &SignInSheet) -> Element
 			send_code(flow, email);
 		},
 	);
+
 	let mut another = plain_button(Kind::Quiet, "Use a different email", None, move || {
 		flow.sso_route.set(None);
 		flow.sso.reset();
@@ -737,11 +745,13 @@ fn email_row(console: &Console, state: &SignInSheet, disabled: bool, main: bool)
 
 			EventOutcome::Unhandled
 		});
+
 	let working = match state.busy {
 		Busy::Looking => Some("Checking…"),
 		Busy::Email => Some("Sending…"),
 		_ => None,
 	};
+
 	let field = field_focused(
 		"sign-in-email",
 		"Email",
@@ -919,6 +929,7 @@ fn tick(flow: SignInFlow, left: u32) {
 			if left == 0 || flow.resend_in.get_untracked() != left {
 				return;
 			}
+
 			let left = left - 1;
 			flow.resend_in.set(left);
 			if left > 0 {
@@ -954,6 +965,7 @@ fn say_wait(flow: SignInFlow, words: impl FnOnce(u32) -> String + 'static) {
 			if NEWEST.with(std::cell::Cell::get) != call {
 				return;
 			}
+
 			let words = words(flow.resend_in.get_untracked());
 			note.set(Some(words.clone()));
 			leptoskit::web::set_timeout(
@@ -980,6 +992,7 @@ pub fn wait_words(resent: bool, left: u32) -> String {
 		0 => "You can send a new one now.".to_owned(),
 		left => format!("You can send a new one in {}.", clock(left)),
 	};
+
 	if resent {
 		format!("{NEWEST_CODE} {wait}")
 	} else {
@@ -999,6 +1012,7 @@ pub fn said_wait_words(resent: bool, left: u32) -> String {
 			leptoskit::auth_ui::seconds_in_words(left)
 		),
 	};
+
 	if resent {
 		format!("{} {wait}", NEWEST_CODE.replace('\u{a0}', " "))
 	} else {
@@ -1026,6 +1040,7 @@ fn wait_line(resent: bool, left: u32) -> Element {
 	} else {
 		"You can send a new one in".to_owned()
 	};
+
 	// Its runs are inline in a browser, as a sentence's are; "in 0:28."
 	// is held together, so the figure never starts a line alone.
 	View()
@@ -1092,6 +1107,7 @@ pub fn email_page(route: &SignInEmail, navigation: &Navigation) -> Element {
 	if let Who::SignedIn(_) = console.who() {
 		let to = next.unwrap_or_else(|| "/welcome".to_owned());
 		redirect(navigation, &to);
+
 		return continuing(&to);
 	}
 
@@ -1100,6 +1116,7 @@ pub fn email_page(route: &SignInEmail, navigation: &Navigation) -> Element {
 			.as_deref()
 			.map_or_else(|| "/sign-in".to_owned(), super::sign_in_href);
 		redirect(navigation, &back);
+
 		return continuing(&back);
 	};
 
@@ -1115,6 +1132,7 @@ pub fn email_page(route: &SignInEmail, navigation: &Navigation) -> Element {
 				.map(|error| sign_in_problem(&error))
 		}),
 		send_problem: flow.send.error().map(|error| sign_in_problem(&error)),
+
 		waiting: if flow.verify.is_pending() {
 			EmailWait::Checking
 		} else if flow.send.is_pending() {
@@ -1122,6 +1140,7 @@ pub fn email_page(route: &SignInEmail, navigation: &Navigation) -> Element {
 		} else {
 			EmailWait::Nothing
 		},
+
 		resent: flow.resent.get() && flow.sent_to.get().as_deref() == Some(to.as_str()),
 		resend_in: flow.resend_in.get(),
 		to,
@@ -1150,6 +1169,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 				flow.code_problem
 					.set(Some("Enter the code from the email.".to_owned()));
 				crate::focus::again(land);
+
 				return;
 			}
 
@@ -1206,6 +1226,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	if !state.second_step {
 		input = input.focus_on(land);
 	}
+
 	let different = {
 		let navigation = navigation.clone();
 		let back = super::sign_in_href(state.next.as_deref().unwrap_or("/"));
@@ -1296,6 +1317,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		if let Some(problem_text) = &state.problem {
 			lines.push(problem(problem_text.clone()));
 		}
+
 		lines.push(second_step(&console));
 	} else {
 		// A wrong code is the field's: it's marked, and says so under it.
@@ -1308,6 +1330,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		} else {
 			crate::components::field_led
 		};
+
 		// After a new code went, the field is described by that too, so
 		// coming back to it says which code to enter.
 		let lead = if newest {
@@ -1315,6 +1338,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 		} else {
 			"sign-in-sent"
 		};
+
 		lines.push(field(
 			"sign-in-code",
 			"Code from the email",
@@ -1370,6 +1394,7 @@ pub fn email_view(console: &Console, navigation: &Navigation, state: &EmailSheet
 	} else {
 		newest.then(|| "A new code is on its way. Enter\u{a0}the\u{a0}newest\u{a0}code.".to_owned())
 	};
+
 	// A reader reads the figure as a clock time, so while it counts the
 	// line reads the time in words instead ("24 seconds").
 	let counting = flow.wait_pressed.get() && state.resend_in > 0;

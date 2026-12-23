@@ -228,6 +228,7 @@ pub(crate) async fn refuse_in_flight(
 		} else {
 			""
 		};
+
 		// Only a queued or building one can be stopped; `deployments`
 		// shows any of them as it goes.
 		let then = if matches!(
@@ -1637,6 +1638,7 @@ async fn rollback_database(
 /// that sets them again.
 fn secrets_wanted(missing: &[String]) -> (String, String) {
 	let names: Vec<String> = missing.iter().map(|name| format!("`{name}`")).collect();
+
 	match names.as_slice() {
 		[one] => (
 			one.clone(),
@@ -2096,6 +2098,7 @@ async fn refuse_suspended_scale(
 	environment: &Environment,
 ) -> rpc::Result<bool> {
 	let lifts = placement.suspended_reason.as_deref() == Some("plan_limit_exceeded");
+
 	match placement.suspended_reason.as_deref() {
 		None | Some("idle_hibernation" | "plan_limit_exceeded") => {}
 		Some("spend_cap_reached") => {
@@ -2112,6 +2115,7 @@ async fn refuse_suspended_scale(
 	if super::billing::environment_has_active_job(tx, environment.id).await? {
 		return Err(still_busy(environment));
 	}
+
 	Ok(lifts)
 }
 
@@ -2215,6 +2219,7 @@ pub(crate) async fn apply_live_scale(
 	if is_held(cx.tx(), environment).await? {
 		return Ok(false);
 	}
+
 	let Some(mut placement) = Placement::query()
 		.filter(|row| row.environment_id.eq(environment_id))
 		.first(cx.tx())
@@ -2357,6 +2362,7 @@ pub(crate) async fn apply_live_scale(
 		placement.suspended_reason = None;
 		placement.save(cx.tx()).await?;
 	}
+
 	let waker = services.clone();
 	cx.after_commit(async move { jobs::wake(&waker) });
 	Ok(true)
@@ -2416,6 +2422,7 @@ pub(crate) async fn cancel_deployment(
 	// Past its build it's changing what runs, and a finished one has
 	// nothing left to stop: the list's words for each.
 	let name = &environment.name;
+
 	match row.state.0 {
 		DeploymentState::Queued | DeploymentState::Building => {}
 		DeploymentState::Migrating | DeploymentState::RollingOut => {
@@ -2900,6 +2907,7 @@ async fn suspended_build_blocker(
 		.filter(|placement| placement.environment_id.eq(environment_id))
 		.one(tx)
 		.await?;
+
 	match placement.suspended_reason.as_deref() {
 		Some(reason @ "spend_cap_reached") => {
 			Ok(Some((reason.to_owned(), Blocker::SpendCapReached)))
@@ -2923,6 +2931,7 @@ async fn suspended_build_blocker(
 			if !fits {
 				return Ok(Some((reason.to_owned(), Blocker::QuotaExceeded)));
 			}
+
 			placement.suspended_reason = None;
 			placement.save(tx).await?;
 			Ok(None)
@@ -3467,6 +3476,7 @@ pub(crate) async fn wake_environment(
 			if super::billing::environment_has_active_job(cx.tx(), environment_id).await? {
 				return Err(still_busy(&environment));
 			}
+
 			super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access).await?;
 			if Box::pin(apply_live_scale(
 				cx,
@@ -3901,6 +3911,7 @@ async fn restore_live(tx: &Tx, placement: &Placement) -> rpc::Result<()> {
 		.one(tx)
 		.await?;
 	let organization_id = project.organization_id;
+
 	let organization = Org::one(tx, organization_id).await?;
 
 	if queue_resume_release(

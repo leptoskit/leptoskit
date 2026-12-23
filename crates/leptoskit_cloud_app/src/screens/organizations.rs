@@ -62,6 +62,7 @@ pub fn slug_for(name: &str, typed: Option<&str>) -> (String, Option<String>) {
 
 	if RESERVED_ORGANIZATION_SLUGS.contains(&slug.as_str()) {
 		let problem = "That slug is one of the console's own addresses; choose another.".to_owned();
+
 		return (slug, Some(problem));
 	}
 
@@ -150,6 +151,7 @@ impl OrganizationsPage {
 				),
 				_ => (None, false),
 			};
+
 			let at_limit = room.as_ref().map(OrganizationRoom::at_limit);
 			let refused_full = at_limit.is_some()
 				&& refused
@@ -173,6 +175,7 @@ impl OrganizationsPage {
 					.collect(),
 				None => Vec::new(),
 			};
+
 			Form {
 				refused_full,
 				full: room.map(|room| Full {
@@ -218,6 +221,7 @@ impl OrganizationsPage {
 				}),
 			_ => None,
 		};
+
 		Self {
 			list: Load::of(&console.organizations, rpc_problem),
 			form,
@@ -271,6 +275,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 			} else {
 				crate::components::raised(opener)
 			};
+
 			focus_ring(console.focus, "organizations-create", opener).class("-my-1")
 		}));
 	let header = View().class("flex-col gap-2").child(header).children(
@@ -283,6 +288,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &OrganizationsPage
 					.id("organizations-full-line")
 			}),
 	);
+
 	let list = match &page.list {
 		Load::Loading => super::loading("Loading organisations", &["h-20 w-full", "h-20 w-full"]),
 		Load::Failed(error) => {
@@ -326,6 +332,7 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 				.is_some_and(|remembered| remembered.slug == organization.slug)
 	});
 	let mut facts = Vec::new();
+
 	if current {
 		facts.push(
 			View()
@@ -340,12 +347,14 @@ fn row(console: &Console, organization: &OrganizationSummary) -> Element {
 				),
 		);
 	}
+
 	// Each fact says what it is in its own words, seen and heard alike:
 	// what kind of organisation it is first, then a role's name, and the
 	// plan named a plan, so a wrapped line never leaves "Personal" alone.
 	if organization.personal {
 		facts.push(Text("Personal").class(style::SECONDARY));
 	}
+
 	facts.push(Text(role_name(organization.role).to_owned()).class(style::SECONDARY));
 	facts.push(Text(format!("{} plan", plan_name(&organization.plan))).class(style::SECONDARY));
 
@@ -429,6 +438,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 				if !new.create.is_pending() {
 					new.create.reset();
 				}
+
 				new.name.set(text.to_owned());
 			}),
 	);
@@ -444,6 +454,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 				if !new.create.is_pending() {
 					new.create.reset();
 				}
+
 				new.slug
 					.set((!text.is_empty()).then(|| text.trim().to_lowercase()));
 			}),
@@ -452,6 +463,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 	// fields say what.
 	let ready =
 		!form.name.trim().is_empty() && form.slug_problem.is_none() && !form.slug.is_empty();
+
 	let name_problem =
 		(new.tried.get() && form.name.trim().is_empty()).then(|| "Give it a name.".to_owned());
 	let name_missing = form.name.trim().is_empty();
@@ -465,11 +477,13 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 			if !ready {
 				// Focus goes to what's missing, so its problem is read.
 				new.tried.set(true);
+
 				if name_missing {
 					crate::focus::again(field_focus);
 				} else {
 					crate::focus::again(next_field);
 				}
+
 				return;
 			}
 
@@ -552,6 +566,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 	} else {
 		create_button
 	};
+
 	let create_button = if at_limit {
 		create_button
 	} else {
@@ -601,6 +616,7 @@ fn form(console: &Console, navigation: &Navigation, form: &Form) -> Element {
 								if crate::focus::page_has_focus() {
 									landed.set(false);
 								}
+
 								EventOutcome::Unhandled
 							}
 						})
@@ -754,6 +770,7 @@ mod tests {
 				 space and an underscore (`_`): try `my-app-x`."
 			)
 		);
+
 		let (_, problem) = slug_for("", Some("1acme"));
 		assert_eq!(
 			problem.as_deref(),

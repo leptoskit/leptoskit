@@ -170,6 +170,7 @@ impl InviteSheet {
 		} else {
 			typed
 		};
+
 		let redeem_error = flow.redeem.error();
 		let plan_note = redeem_error
 			.as_ref()
@@ -299,10 +300,12 @@ pub fn view(console: &Console, navigation: &Navigation, state: &InviteSheet) -> 
 			} else {
 				typed.as_str()
 			};
+
 			let trimmed = candidate.trim().to_owned();
 
 			if trimmed.is_empty() {
 				flow.problem.set(Some("Enter your invite code.".to_owned()));
+
 				return;
 			}
 
@@ -437,6 +440,7 @@ fn open(
 		flow.join.mutate(JoinWaitlist {});
 	};
 	let joining = state.waitlist == Waitlist::Joining;
+
 	let intro = match &state.email {
 		Some(email) => {
 			format!(

@@ -1443,6 +1443,7 @@ mod coordination {
 			.unwrap_or_default()
 			.as_secs()
 			% 60;
+
 		if sec_in_minute >= 56 {
 			tokio::time::sleep(Duration::from_secs(61 - sec_in_minute)).await;
 		}
@@ -1464,6 +1465,7 @@ mod coordination {
 				.await
 				.expect(200);
 		}
+
 		for _ in 0..2 {
 			replica_b
 				.call("whoami", json!({}), As::Session(&ana))
@@ -1516,12 +1518,14 @@ mod coordination {
 				.await
 				.expect(401);
 		}
+
 		for _ in 0..2 {
 			replica_b
 				.call("whoami", json!({}), As::Nobody)
 				.await
 				.expect(401);
 		}
+
 		replica_a
 			.call("whoami", json!({}), As::Nobody)
 			.await
@@ -1540,6 +1544,7 @@ mod coordination {
 				.as_secs(),
 		)
 		.expect("unix secs");
+
 		for idx in 0..3_i64 {
 			NewRateLimitWindow {
 				bucket_key: format!("person:expired-{idx}"),
@@ -1551,6 +1556,7 @@ mod coordination {
 			.await
 			.expect("insert expired row");
 		}
+
 		let swept = replica_a.control.sweep().await.expect("sweep");
 		assert_eq!(swept.rate_limit_windows, 3, "{swept:?}");
 

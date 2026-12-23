@@ -1471,6 +1471,7 @@ pub async fn metered_overage_skips_unpaid_grants_agreement_plans_and_expired_gra
 		.await
 		.expect(200);
 	let release = shop.cluster.take().await;
+
 	shop.cluster
 		.finish(&release, shipping::applied())
 		.await
@@ -1922,6 +1923,7 @@ pub async fn a_grant_wakes_and_sleeps_an_oversized_environment(app: &App) {
 		.expect(200);
 	assert_eq!(shop.sweep().await.resumed, 1);
 	let retry = shop.cluster.take().await;
+
 	assert_eq!(retry["input"], resume_job["input"]);
 	shop.cluster
 		.finish(&retry, shipping::applied())
@@ -2002,6 +2004,7 @@ pub async fn a_grant_wakes_and_sleeps_an_oversized_environment(app: &App) {
 		.await
 		.expect("placement")
 		.expect("placement exists");
+
 	assert_eq!(placement.suspended_reason, None);
 }
 
@@ -2179,6 +2182,7 @@ pub async fn each_process_is_brought_within_the_plan_in_turn(app: &App) {
 			"live_path": "/healthz",
 		}));
 	shop.build.finish(&build, output).await.expect(200);
+
 	let release = shop.cluster.take().await;
 	shop.cluster
 		.finish(&release, shipping::applied())

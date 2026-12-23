@@ -50,6 +50,7 @@ fn typed<T: Display>(limit: Ceiling<T>) -> String {
 fn parse<T: FromStr>(text: &str, label: &str) -> Result<Ceiling<T>, String> {
 	match text.trim() {
 		"" => Ok(Ceiling::Inherit),
+
 		value if value.eq_ignore_ascii_case("unlimited") => Ok(Ceiling::Unlimited),
 		value => value
 			.parse()
@@ -81,6 +82,7 @@ impl LimitDraft {
 			custom_domains: parse(&self.domains, "custom domains")?,
 			max_size: parse(&self.size, "process size")?,
 			max_replicas: parse(&self.replicas, "instances")?,
+
 			require_sleep: match self.sleep.trim() {
 				"" => None,
 				"true" => Some(true),
@@ -101,9 +103,11 @@ fn limit_lookup(console: &Console, saving: bool) -> Element {
 	let state = console.operator;
 	let lookup = move || {
 		let slug = state.limit_slug.get_untracked().trim().to_owned();
+
 		if !saving && !slug.is_empty() {
 			state.limit_draft.set(None);
 			state.save_limits.reset();
+
 			if state.lookup.get_untracked().as_ref() == Some(&slug) {
 				drop(state.limits.refetch());
 			} else {
@@ -150,6 +154,7 @@ pub(super) fn limits(console: &Console, plans: &super::Catalogue) -> Vec<Element
 	let Some(slug) = state.lookup.get() else {
 		return body;
 	};
+
 	let summary = match Load::of(&state.limits, rpc_problem) {
 		Load::Ready(summary) if summary.organization == slug => summary,
 		Load::Failed(error) => {
@@ -164,11 +169,13 @@ pub(super) fn limits(console: &Console, plans: &super::Catalogue) -> Vec<Element
 			return body;
 		}
 	};
+
 	let current = summary.effective;
 	let draft = state
 		.limit_draft
 		.get()
 		.unwrap_or_else(|| LimitDraft::new(summary.clone(), summary.overrides));
+
 	body.push(
 		Heading(
 			3,
@@ -232,6 +239,7 @@ pub(super) fn limits(console: &Console, plans: &super::Catalogue) -> Vec<Element
 			.enabled(!saving),
 		],
 	));
+
 	if draft.original.personal {
 		body.push(input(
 			"organizations",
@@ -241,6 +249,7 @@ pub(super) fn limits(console: &Console, plans: &super::Catalogue) -> Vec<Element
 			|d, v| v.clone_into(&mut d.organizations),
 		));
 	}
+
 	body.push(input(
 		"domains",
 		"Custom domains (optional)",
@@ -279,9 +288,11 @@ fn limit_actions(console: &Console, draft: LimitDraft, saving: bool) -> Vec<Elem
 	let state = console.operator;
 	let mut body = Vec::new();
 	let changes = draft.changes();
+
 	if let Err(error) = &changes {
 		body.push(problem(error));
 	}
+
 	let valid = changes.is_ok();
 	body.push(
 		View()
@@ -314,11 +325,13 @@ fn limit_actions(console: &Console, draft: LimitDraft, saving: bool) -> Vec<Elem
 				.enabled(!saving),
 			),
 	);
+
 	if let Some(error) = state.save_limits.error() {
 		body.push(problem(rpc_problem(&error)));
 	} else if let Some(saved) = state.save_limits.data() {
 		body.push(notice(format!("Saved limits for {}.", saved.organization)));
 	}
+
 	body
 }
 
@@ -328,6 +341,7 @@ fn hint<T: Display>(value: Option<T>) -> String {
 
 pub(super) fn catalogue(console: &Console) -> Vec<Element> {
 	let state = console.operator;
+
 	let current = match Load::of(&state.catalogue, rpc_problem) {
 		Load::Ready(value) if value.json.is_some() => value,
 		Load::Ready(_) => {
@@ -344,6 +358,7 @@ pub(super) fn catalogue(console: &Console) -> Vec<Element> {
 		}
 		Load::Failed(error) => return vec![problem(error)],
 	};
+
 	let mut body = vec![
 		Text(if current.revision.is_some() {
 			"This cloud uses the catalogue saved here. Restore defaults goes back to the deployment's."
@@ -352,9 +367,11 @@ pub(super) fn catalogue(console: &Console) -> Vec<Element> {
 		})
 		.class(style::SECONDARY),
 	];
+
 	if let Some(draft) = state.catalogue_draft.get() {
 		let busy = state.save_catalogue.is_pending();
 		let reset = draft.json.is_none();
+
 		if let Some(json) = draft.json {
 			body.push(
 				Text(
@@ -364,6 +381,7 @@ pub(super) fn catalogue(console: &Console) -> Vec<Element> {
 				)
 				.class(style::SECONDARY),
 			);
+
 			body.extend(editor(console, &json, busy));
 		} else {
 			body.push(
@@ -374,6 +392,7 @@ pub(super) fn catalogue(console: &Console) -> Vec<Element> {
 				.class(style::BODY),
 			);
 		}
+
 		body.push(
 			View()
 				.class("flex-row flex-wrap gap-3")
@@ -429,11 +448,13 @@ pub(super) fn catalogue(console: &Console) -> Vec<Element> {
 				})),
 		);
 	}
+
 	if let Some(error) = state.save_catalogue.error() {
 		body.push(problem(rpc_problem(&error)));
 	} else if state.save_catalogue.data().is_some() {
 		body.push(notice("Catalogue updated."));
 	}
+
 	body
 }
 
@@ -510,6 +531,7 @@ fn editor(console: &Console, json: &str, busy: bool) -> Vec<Element> {
 	let state = console.operator;
 	let mut body = Vec::new();
 	let selected = state.editing_plan.get();
+
 	if let Ok(catalogue) = serde_json::from_str::<Catalogue>(json) {
 		let names = catalogue
 			.plans()
@@ -522,6 +544,7 @@ fn editor(console: &Console, json: &str, busy: bool) -> Vec<Element> {
 			"Check the catalogue before going back to one plan at a time.",
 		));
 	}
+
 	if selected.is_some() {
 		body.push(
 			View().class("flex-row").child(
@@ -532,6 +555,7 @@ fn editor(console: &Console, json: &str, busy: bool) -> Vec<Element> {
 			),
 		);
 	}
+
 	if let Some(index) = selected {
 		body.extend(plan_fields(console, json, index, busy));
 	} else {
@@ -554,6 +578,7 @@ fn editor(console: &Console, json: &str, busy: bool) -> Vec<Element> {
 			None,
 		));
 	}
+
 	body
 }
 
@@ -586,6 +611,7 @@ fn plan_fields(console: &Console, json: &str, index: usize, busy: bool) -> Vec<E
 		),
 	] {
 		let limit = !matches!(key, "name" | "monthly" | "included_usage" | "spend_cap");
+
 		if key == "organizations"
 			&& plan["id"]
 				!= value["starting_plan"]
@@ -599,11 +625,13 @@ fn plan_fields(console: &Console, json: &str, index: usize, busy: bool) -> Vec<E
 		} else {
 			&plan[key]
 		};
+
 		let text = match field_value {
 			Value::Null => String::new(),
 			Value::String(text) => text.clone(),
 			value => value.to_string(),
 		};
+
 		body.push(field(
 			&format!("operator-plan-{key}"),
 			label,
@@ -646,5 +674,6 @@ fn plan_fields(console: &Console, json: &str, index: usize, busy: bool) -> Vec<E
 			None,
 		));
 	}
+
 	body
 }

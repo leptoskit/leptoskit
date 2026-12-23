@@ -183,6 +183,7 @@ pub(crate) async fn set_variable(
 		.insert(cx.tx())
 		.await?
 	};
+
 	if crate::notifications::is_setting(&row.name) {
 		super::notifications::changed(cx.tx(), environment_id).await?;
 	}
@@ -407,6 +408,7 @@ async fn store(cx: &rpc::MutationCx, args: StoreSecret) -> rpc::Result<SecretSum
 		.insert(cx.tx())
 		.await?
 	};
+
 	let version = row.version + 1;
 	row.sealed = key.seal(
 		&Place {
@@ -725,6 +727,7 @@ pub(crate) async fn lease(
 
 	if !missing.is_empty() {
 		missing.sort_unstable();
+
 		return Err(LeaseError::Missing(missing));
 	}
 

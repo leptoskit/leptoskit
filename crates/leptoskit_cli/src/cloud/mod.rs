@@ -707,6 +707,7 @@ fn named_again(error: anyhow::Error, args: &CloudArgs) -> anyhow::Error {
 	let scope = scope_flags(args);
 	let environment = environment_flag(args);
 	let url = url_flag(args);
+
 	let error = match error.downcast::<transport::Rejected>() {
 		Ok(rejected) => {
 			return anyhow::Error::new(
@@ -719,9 +720,11 @@ fn named_again(error: anyhow::Error, args: &CloudArgs) -> anyhow::Error {
 		}
 		Err(error) => error,
 	};
+
 	if error.downcast_ref::<crate::ui::Declined>().is_some() {
 		return error;
 	}
+
 	let said: Vec<String> = error
 		.chain()
 		.map(|cause| {
@@ -731,6 +734,7 @@ fn named_again(error: anyhow::Error, args: &CloudArgs) -> anyhow::Error {
 			)
 		})
 		.collect();
+
 	if said
 		.iter()
 		.zip(error.chain())
@@ -740,9 +744,11 @@ fn named_again(error: anyhow::Error, args: &CloudArgs) -> anyhow::Error {
 	}
 	let mut said = said.into_iter().rev();
 	let mut named = anyhow::anyhow!(said.next().unwrap_or_default());
+
 	for line in said {
 		named = named.context(line);
 	}
+
 	named
 }
 
@@ -755,8 +761,10 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 	if let CloudCommand::External(argv) = &args.command {
 		return external::run_external(args, argv);
 	}
+
 	let context = Context::load(args).map_err(|error| named_again(error, args))?;
 	let result = execute(args, &context).map_err(|error| named_again(error, args))?;
+
 	if args.json {
 		anstream::println!("{}", serde_json::to_string_pretty(&result)?);
 
@@ -774,12 +782,14 @@ pub fn run(args: &CloudArgs) -> Result<()> {
 
 		return Ok(());
 	}
+
 	// What ships, wakes or rolls back is offered only to someone who may
 	// do it, and a rollback only while the cloud would take it.
 	let offers = match &args.command {
 		CloudCommand::Status | CloudCommand::Deployments { .. } => deploy::offers(args, &context),
 		_ => deploy::Offers::EVERY,
 	};
+
 	anstream::println!("{}", format_human_with(args, &result, offers));
 	Ok(())
 }
@@ -855,6 +865,7 @@ fn environment_flag(args: &CloudArgs) -> String {
 		} => Some(name),
 		_ => None,
 	};
+
 	args.environment
 		.as_ref()
 		.or(named)
@@ -867,12 +878,15 @@ fn environment_flag(args: &CloudArgs) -> String {
 /// environment.
 fn scope_flags(args: &CloudArgs) -> String {
 	let mut flags = String::new();
+
 	if let Some(organization) = &args.org {
 		let _ = write!(flags, " --org {}", printable(organization));
 	}
+
 	if let Some(project) = &args.project {
 		let _ = write!(flags, " --project {}", printable(project));
 	}
+
 	flags.push_str(&url_flag(args));
 	flags
 }
@@ -901,19 +915,24 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 	} else {
 		&result["scale"]["services"][which]
 	};
+
 	let size = scale["size"].as_str().unwrap_or("?");
 	let min = scale["min"].as_u64().unwrap_or(0);
 	let max = scale["max"].as_u64().unwrap_or(1);
+
 	let instances = match (min, max) {
 		(_, 1) if min <= 1 => "one instance".to_owned(),
+
 		(min, max) if min == max => format!("{max} instances"),
 		(min, max) => format!("{min} to {max} instances"),
 	};
+
 	let sleeps = if scale["sleep"].as_str() == Some("when-idle") && min == 0 {
 		", sleeping when idle"
 	} else {
 		""
 	};
+
 	let saved = format!(
 		"Saved {name}'s scale: `{}` at `{size}`, {instances}{sleeps}.",
 		printable(which)
@@ -927,6 +946,7 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 	// are still over them, each with a scale the plan allows.
 	let still_over: Vec<projects::ProcessOver> =
 		serde_json::from_value(result["still_over"].clone()).unwrap_or_default();
+
 	let then = match result["suspended"].as_str() {
 		Some("plan_limit_exceeded") if still_over.is_empty() => format!(
 			"Every process fits the organization's plan now, and {name} is still stopped: `lk cloud \
@@ -945,6 +965,7 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 					} else {
 						format!(" --process {}", printable(&over.process))
 					};
+
 					format!(
 						"`lk cloud env update {name}{which} {}{scope}`",
 						over.fits.flags()
@@ -956,6 +977,7 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 			} else {
 				("are", "them")
 			};
+
 			format!(
 				"{name} stays stopped: {} {is} still over the organization's plan limits. Change \
 				 {it} too: {}.",
@@ -971,18 +993,24 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 			"{name} is hibernating, and that's the scale it already had: `lk cloud env wake \
 			 {name}{scope}` starts it."
 		),
+
 		_ if restarts => format!("{name} restarts at that scale now."),
+
 		_ if shipped == Some(false) => format!("It takes effect when {name} first ships."),
+
 		_ if shipped == Some(true) && !changed => {
 			format!("That's the scale {name} already runs at, so nothing restarts.")
 		}
+
 		// Saved, and not applied now: the caller may not deploy, or an
 		// operation holds the environment.
 		_ if shipped == Some(true) => {
 			format!("{name} keeps its current scale until its next deployment.")
 		}
+
 		_ => String::new(),
 	};
+
 	// A saved scale lasts one deployment, as the console's Scale card says.
 	let lasts = if changed {
 		let table = if which == "app" {
@@ -990,6 +1018,7 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 		} else {
 			format!("[cloud.environments.{name}.services.{}]", printable(which))
 		};
+
 		format!(
 			"The next deployment keeps this scale; after that `leptoskit.toml` sets the scale \
 			 again, so set it under `{table}` there to keep it."
@@ -997,6 +1026,7 @@ fn scale_text(name: &str, process: Option<&str>, scope: &str, result: &Value) ->
 	} else {
 		String::new()
 	};
+
 	[saved, then, lasts]
 		.into_iter()
 		.filter(|line| !line.is_empty())
@@ -1466,6 +1496,7 @@ fn environment(command: &EnvCommand, args: &CloudArgs, context: &Context) -> Res
 				&mut updated,
 			) {
 				fields.insert("shipped".to_owned(), Value::Bool(status.cluster.is_some()));
+
 				if let Some(reason) = status.suspended {
 					fields.insert("suspended".to_owned(), Value::from(reason.as_str()));
 				}

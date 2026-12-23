@@ -393,6 +393,7 @@ pub(super) fn deployments_text(
 	};
 	let scoped =
 		|text: &str| super::transport::scope_environment_commands(text, scope, environment);
+
 	if deployments.is_empty() {
 		if !offers.deploy {
 			// As `lk cloud status` names who ships it, for someone who may not.
@@ -410,6 +411,7 @@ pub(super) fn deployments_text(
 			"No deployments yet. `lk cloud deploy`, in the app's folder, ships the first.",
 		);
 	}
+
 	let mut lines: Vec<String> = deployments
 		.iter()
 		.zip(result.as_array().into_iter().flatten())
@@ -424,6 +426,7 @@ pub(super) fn deployments_text(
 				DeploymentState::Failed { stage, .. } => format!("failed {}", stage.words()),
 				DeploymentState::Cancelled => "cancelled".to_owned(),
 			};
+
 			// What it shipped, where that's more than the app's folder.
 			let what = match (&deployment.source, deployment.rollback_of) {
 				(Source::Rollback { .. }, Some(of)) => Some(format!("a rollback to #{of}")),
@@ -447,6 +450,7 @@ pub(super) fn deployments_text(
 				SignedBy::Person { email: None, .. } => "a person".to_owned(),
 				SignedBy::Token { name, .. } => format!("the `{}` token", super::printable(name)),
 			};
+
 			let from = deployment
 				.signer
 				.host
@@ -458,6 +462,7 @@ pub(super) fn deployments_text(
 			} else {
 				""
 			};
+
 			[
 				Some(format!("#{} {state}{quiet}", deployment.number)),
 				what,
@@ -484,6 +489,7 @@ pub(super) fn deployments_text(
 			)
 		})
 		.collect();
+
 	match stoppable.as_slice() {
 		_ if !offers.deploy => {}
 		[] => {}
@@ -501,6 +507,7 @@ pub(super) fn deployments_text(
 			ways.push("`lk cloud cancel <number>` stops one that's queued or building.".to_owned());
 		}
 	}
+
 	if offers.roll_back
 		&& deployments
 			.iter()
@@ -508,10 +515,12 @@ pub(super) fn deployments_text(
 	{
 		ways.push("`lk cloud rollback <number>` goes back to one that ran.".to_owned());
 	}
+
 	if !ways.is_empty() {
 		lines.push(String::new());
 		lines.extend(ways);
 	}
+
 	scoped(&lines.join("\n"))
 }
 

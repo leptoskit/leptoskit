@@ -126,18 +126,23 @@ impl ProcessScale {
 	#[must_use]
 	pub fn keys_to(&self, to: &Self, app: bool) -> Vec<String> {
 		let mut keys = Vec::new();
+
 		if self.size != to.size {
 			keys.push(format!("`size = \"{}\"`", to.size));
 		}
+
 		if self.min != to.min {
 			keys.push(format!("`min = {}`", to.min));
 		}
+
 		if self.max != to.max {
 			keys.push(format!("`max = {}`", to.max));
 		}
+
 		if app && self.sleep != to.sleep {
 			keys.push(format!("`sleep = \"{}\"`", to.sleep));
 		}
+
 		keys
 	}
 

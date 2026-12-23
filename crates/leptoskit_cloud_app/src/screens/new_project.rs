@@ -99,9 +99,11 @@ fn full(console: &Console, organization: &OrganizationSummary) -> Option<Full> {
 	let plan = super::plan_of(console, &organization.slug)?;
 	let limit = plan.limits.projects?;
 	let count = u64::try_from(console.projects.data()?.len()).unwrap_or(u64::MAX);
+
 	if count < limit {
 		return None;
 	}
+
 	let sells = console
 		.billing
 		.plans
@@ -109,6 +111,7 @@ fn full(console: &Console, organization: &OrganizationSummary) -> Option<Full> {
 		.is_some_and(|plans| plans.sells);
 	let operator = matches!(console.me(), Load::Ready(me) if me.operator);
 	let role = organization.role;
+
 	// Room is made by deleting one, which only some roles may do, or by
 	// another plan, which the cloud sells or its operators grant: the
 	// server's refusal says it in the same words.
@@ -189,6 +192,7 @@ pub fn slug_for(name: &str, typed: Option<&str>) -> (String, Option<String>) {
 
 	if RESERVED_PROJECT_SLUGS.contains(&slug.as_str()) {
 		let problem = "That slug is one of the console's own addresses; choose another.".to_owned();
+
 		return (slug, Some(problem));
 	}
 
@@ -257,6 +261,7 @@ fn refusal(error: &FnError, organization: &OrganizationSummary, full: Option<&Fu
 	if rpc_code(error).as_deref() != Some("quota_exceeded") {
 		return format!("The project wasn't created. {}", rpc_refusal(error));
 	}
+
 	full.map_or_else(
 		|| {
 			format!(
@@ -413,6 +418,7 @@ pub fn view(console: &Console, navigation: &Navigation, page: &NewProjectPage) -
 										if crate::focus::page_has_focus() {
 											landed.set(false);
 										}
+
 										EventOutcome::Unhandled
 									}
 								})
@@ -582,6 +588,7 @@ fn empty_form(
 				if !new.create.is_pending() {
 					new.create.reset();
 				}
+
 				new.name.set(text.to_owned());
 			}),
 	);
@@ -597,6 +604,7 @@ fn empty_form(
 				if !new.create.is_pending() {
 					new.create.reset();
 				}
+
 				new.slug
 					.set((!text.is_empty()).then(|| text.trim().to_lowercase()));
 			}),
@@ -617,11 +625,13 @@ fn empty_form(
 			if !ready {
 				// Focus goes to what's missing, so its problem is read.
 				new.tried.set(true);
+
 				if name_missing {
 					crate::focus::again(field_focus);
 				} else {
 					crate::focus::again(next_field);
 				}
+
 				return;
 			}
 
@@ -738,9 +748,11 @@ fn empty_form(
 				if crate::focus::page_has_focus() {
 					landed.set(false);
 				}
+
 				EventOutcome::Unhandled
 			}
 		});
+
 	card.child(
 		View()
 			.class(style::FORM_HEAD)
