@@ -1,6 +1,7 @@
 //! The subset of ICU `MessageFormat` that ARB messages are written in: text,
-//! `{placeholders}`, `{count, plural, ...}`, `{kind, select, ...}`, and `#`
-//! for the number inside a plural form.
+//! `{placeholders}`, `{total, number, ...}`, `{when, date, ...}`,
+//! `{count, plural, ...}`, `{place, selectordinal, ...}`,
+//! `{kind, select, ...}`, and `#` for the number inside a plural form.
 //!
 //! Quoting follows ICU: `''` is an apostrophe; a `'` before `{` or `}`, or
 //! before `#` inside a plural, where `#` means the number, quotes literal
@@ -13,6 +14,8 @@
 
 use std::fmt;
 
+use crate::format::Format;
+
 /// One piece of a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Part {
@@ -20,9 +23,12 @@ pub(crate) enum Part {
 	Text(String),
 	/// `{name}`: the placeholder's value.
 	Placeholder(String),
+	/// `{name, number, ...}`, `{name, date, ...}`, or `{name, time, ...}`:
+	/// the placeholder's value, written the way the message says.
+	Formatted(String, Format),
 	/// `#` inside a plural form: the number being counted.
 	Number,
-	/// `{name, plural, ...}`.
+	/// `{name, plural, ...}` or `{name, selectordinal, ...}`.
 	Plural(Plural),
 	/// `{name, select, ...}`.
 	Select(Select),
@@ -33,6 +39,11 @@ pub(crate) enum Part {
 pub(crate) struct Plural {
 	/// The placeholder being counted.
 	pub arg: String,
+	/// Whether the forms are for places, `1st` and `2nd`, rather than counts.
+	pub ordinal: bool,
+	/// What `offset:` takes off the number before its category and `#`. The
+	/// `=N` forms match the number as it is.
+	pub offset: u64,
 	/// The `=0 {...}` forms, in the order written.
 	pub exact: Vec<(u64, Vec<Part>)>,
 	/// The `one {...}`, `few {...}`, ... forms, in the order written.
@@ -293,27 +304,86 @@ impl Parser {
 				let kind = self.word();
 				self.skip_whitespace();
 				match kind.as_str() {
-					"plural" => {
-						self.expect(',', "`plural` needs a comma and its forms after it")?;
-						self.plural(name).map(Part::Plural)
+					"plural" | "selectordinal" => {
+						self.expect(
+							',',
+							&format!("`{kind}` needs a comma and its forms after it"),
+						)?;
+						self.plural(name, &kind).map(Part::Plural)
 					}
 					"select" => {
 						self.expect(',', "`select` needs a comma and its forms after it")?;
 						self.select(name, in_plural).map(Part::Select)
 					}
 					"" => Err(self.error(format!(
-						"`{{{name},` needs `plural` or `select` after the comma"
+						"`{{{name},` needs `plural`, `selectordinal`, `select`, `number`, `date`, \
+						 or `time` after the comma"
 					))),
-					other => Err(self.error(format!(
-						"`{{{name}, {other}}}` is not supported: only `plural` and `select` \
-							 are"
-					))),
+					_ => self.formatted(name, &kind),
 				}
 			}
 			_ => Err(self.error(format!(
 				"`{{{name}` needs `}}` to close it, or `, plural,` or `, select,` and forms"
 			))),
 		}
+	}
+
+	/// Reads what follows `{name, <kind>`, for a kind that formats the value,
+	/// through the closing `}`.
+	fn formatted(&mut self, name: String, kind: &str) -> Result<Part, SyntaxError> {
+		let mut start = self.position;
+		let mut style = String::new();
+
+		if self.peek() == Some(',') {
+			self.position += 1;
+			self.skip_whitespace();
+			start = self.position;
+			while let Some(next) = self.peek().filter(|next| *next != '}') {
+				style.push(next);
+				self.position += 1;
+			}
+		}
+
+		let Some(format) = Format::parse(kind, style.trim_end()) else {
+			return Err(error_at(
+				start,
+				format!(
+					"`{{{name}, {kind}}}` is not supported: use `plural`, `selectordinal`, \
+					 `select`, `number`, `date`, or `time`"
+				),
+			));
+		};
+		let format = format.map_err(|message| error_at(start, message))?;
+		self.expect('}', &format!("`{{{name}, {kind}` needs `}}` to close it"))?;
+		Ok(Part::Formatted(name, format))
+	}
+
+	/// Reads `offset:N` at the start of a plural's forms, if it is there.
+	fn offset(&mut self) -> Result<u64, SyntaxError> {
+		const OFFSET: &str = "offset:";
+		self.skip_whitespace();
+		let start = self.position;
+
+		if !self.chars[start..]
+			.iter()
+			.copied()
+			.zip(OFFSET.chars())
+			.map(|(written, expected)| written == expected)
+			.chain(std::iter::repeat(false))
+			.take(OFFSET.len())
+			.all(|same| same)
+		{
+			return Ok(0);
+		}
+
+		self.position += OFFSET.len();
+		self.skip_whitespace();
+		self.word().parse().map_err(|_| {
+			error_at(
+				start,
+				"`offset:` needs a whole number after it, such as `offset:1`",
+			)
+		})
 	}
 
 	/// Reads a form's selector, `=N` or a word, returning it with the
@@ -341,10 +411,10 @@ impl Parser {
 			return Err(self.error("expected a form such as `one {...}`, or `}` to end the forms"));
 		}
 
-		if self.peek() == Some(':') {
+		if word == "offset" && self.peek() == Some(':') {
 			return Err(error_at(
 				start,
-				"`offset:` is not supported; count the placeholder as it is",
+				"`offset:` comes before the first form of a plural",
 			));
 		}
 
@@ -379,12 +449,14 @@ impl Parser {
 		}
 	}
 
-	fn plural(&mut self, arg: String) -> Result<Plural, SyntaxError> {
+	/// Reads the forms of `kind`, `plural` or `selectordinal`.
+	fn plural(&mut self, arg: String, kind: &str) -> Result<Plural, SyntaxError> {
+		let offset = self.offset()?;
 		let mut exact = Vec::new();
 		let mut categories: Vec<(Category, Vec<Part>)> = Vec::new();
 		let mut other = None;
 
-		while !self.forms_end(&arg, "plural")? {
+		while !self.forms_end(&arg, kind)? {
 			let (selector, start) = self.selector()?;
 
 			if let Some(digits) = selector.strip_prefix('=') {
@@ -406,13 +478,15 @@ impl Parser {
 			return Err(error_at(
 				self.position.saturating_sub(1),
 				format!(
-					"`{{{arg}, plural, ...}}` needs an `other` form, for every number no other \
+					"`{{{arg}, {kind}, ...}}` needs an `other` form, for every number no other \
 					 form claims"
 				),
 			));
 		};
 		Ok(Plural {
 			arg,
+			ordinal: kind == "selectordinal",
+			offset,
 			exact,
 			categories,
 			other,
@@ -619,6 +693,8 @@ mod tests {
 			parse("{n, plural, other {'#' {n, select, other {'#'}}}}").unwrap(),
 			[Part::Plural(Plural {
 				arg: "n".to_owned(),
+				ordinal: false,
+				offset: 0,
 				exact: vec![],
 				categories: vec![],
 				other: vec![
@@ -688,6 +764,8 @@ mod tests {
 			parsed,
 			[Part::Plural(Plural {
 				arg: "count".to_owned(),
+				ordinal: false,
+				offset: 0,
 				exact: vec![(0, vec![text("none")]), (1, vec![text("just one")])],
 				categories: vec![(Category::One, vec![Part::Number, text(" item")])],
 				other: vec![Part::Number, text(" items")],
@@ -698,6 +776,8 @@ mod tests {
 			parsed,
 			[Part::Plural(Plural {
 				arg: "n".to_owned(),
+				ordinal: false,
+				offset: 0,
 				exact: vec![],
 				categories: vec![],
 				other: vec![placeholder("n")],
@@ -715,6 +795,45 @@ mod tests {
 			assert_eq!(category.variant().to_lowercase(), keyword);
 		}
 		assert_eq!(Category::parse("other"), None);
+	}
+
+	#[test]
+	fn formats() {
+		let format = |kind: &str, style: &str| Format::parse(kind, style).unwrap().unwrap();
+		assert_eq!(
+			parse("{total,number,::currency/EUR .00} on { when , date }").unwrap(),
+			[
+				Part::Formatted("total".to_owned(), format("number", "::currency/EUR .00")),
+				text(" on "),
+				Part::Formatted("when".to_owned(), format("date", "medium")),
+			]
+		);
+		assert_eq!(
+			parse("{n, number}").unwrap(),
+			[Part::Formatted("n".to_owned(), format("number", ""))]
+		);
+	}
+
+	#[test]
+	fn ordinals_and_offsets() {
+		let parsed = parse("{place, selectordinal, one {#st} other {#th}}").unwrap();
+		let [Part::Plural(place)] = parsed.as_slice() else {
+			panic!("{parsed:?}");
+		};
+		assert!(place.ordinal);
+		assert_eq!(place.offset, 0);
+
+		for message in [
+			"{n, plural, offset:2 =0 {none} other {#}}",
+			"{n, plural,offset: 2=0{none}other{#}}",
+		] {
+			let parsed = parse(message).unwrap();
+			let [Part::Plural(guests)] = parsed.as_slice() else {
+				panic!("{parsed:?}");
+			};
+			assert_eq!((guests.ordinal, guests.offset), (false, 2));
+			assert_eq!(guests.exact, [(0, vec![text("none")])]);
+		}
 	}
 
 	#[test]
@@ -751,9 +870,21 @@ mod tests {
 		);
 	}
 
+	/// Each message, where its error points, and what it says.
+	fn fails(cases: &[(&str, usize, &str)]) {
+		for &(message, offset, expected) in cases {
+			let found = error(message);
+			assert_eq!(
+				(found.offset, found.message.as_str()),
+				(offset, expected),
+				"{message}"
+			);
+		}
+	}
+
 	#[test]
-	fn errors_say_where_and_what() {
-		let cases = [
+	fn placeholder_errors_say_where_and_what() {
+		fails(&[
 			(
 				"}",
 				0,
@@ -777,13 +908,37 @@ mod tests {
 			(
 				"{name,}",
 				6,
-				"`{name,` needs `plural` or `select` after the comma",
+				"`{name,` needs `plural`, `selectordinal`, `select`, `number`, `date`, or `time` \
+				 after the comma",
 			),
 			(
-				"{when, date}",
-				11,
-				"`{when, date}` is not supported: only `plural` and `select` are",
+				"{when, duration}",
+				15,
+				"`{when, duration}` is not supported: use `plural`, `selectordinal`, `select`, \
+				 `number`, `date`, or `time`",
 			),
+			(
+				"{when, date, short",
+				18,
+				"`{when, date` needs `}` to close it",
+			),
+			(
+				"{when, date, tiny}",
+				13,
+				"`tiny` is not a date style: use `short`, `medium`, `long`, `full`, or the fields \
+				 to show, such as `::yMMMd`",
+			),
+		]);
+
+		assert_eq!(
+			error("}").to_string(),
+			"`}` closes nothing; write `'}'` for a literal brace (at character 1)"
+		);
+	}
+
+	#[test]
+	fn form_errors_say_where_and_what() {
+		fails(&[
 			(
 				"{n, plural other{}}",
 				11,
@@ -815,9 +970,25 @@ mod tests {
 				"`=` needs a whole number after it, such as `=0`",
 			),
 			(
-				"{n, plural, offset:1 other {y}}",
+				"{n, selectordinal other{}}",
+				18,
+				"`selectordinal` needs a comma and its forms after it",
+			),
+			(
+				"{n, selectordinal, one {x}}",
+				26,
+				"`{n, selectordinal, ...}` needs an `other` form, for every number no other form \
+				 claims",
+			),
+			(
+				"{n, plural, offset:x other {y}}",
 				12,
-				"`offset:` is not supported; count the placeholder as it is",
+				"`offset:` needs a whole number after it, such as `offset:1`",
+			),
+			(
+				"{n, plural, =0 {x} offset:1 other {y}}",
+				19,
+				"`offset:` comes before the first form of a plural",
 			),
 			(
 				"{n, plural, one x other {y}}",
@@ -879,20 +1050,6 @@ mod tests {
 				17,
 				"`{n, select, ...}` needs an `other` form, for every value no other form names",
 			),
-		];
-
-		for (message, offset, expected) in cases {
-			let found = error(message);
-			assert_eq!(
-				(found.offset, found.message.as_str()),
-				(offset, expected),
-				"{message}"
-			);
-		}
-
-		assert_eq!(
-			error("}").to_string(),
-			"`}` closes nothing; write `'}'` for a literal brace (at character 1)"
-		);
+		]);
 	}
 }

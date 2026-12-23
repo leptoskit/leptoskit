@@ -15,6 +15,7 @@ use unic_langid::LanguageIdentifier;
 use crate::Diagnostic;
 use crate::arb;
 use crate::arb::ArbFile;
+use crate::format::Format;
 use crate::message;
 use crate::message::Part;
 use crate::message::Plural;
@@ -29,6 +30,8 @@ pub(crate) enum PlaceholderType {
 	Int,
 	/// `num` or `double` in ARB: `f64`.
 	Num,
+	/// `DateTime` in ARB: the runtime crate's `DateTime`.
+	Date,
 }
 
 impl PlaceholderType {
@@ -37,6 +40,7 @@ impl PlaceholderType {
 			"String" => Some(Self::Str),
 			"int" => Some(Self::Int),
 			"num" | "double" => Some(Self::Num),
+			"DateTime" => Some(Self::Date),
 			_ => None,
 		}
 	}
@@ -46,6 +50,7 @@ impl PlaceholderType {
 			Self::Str => quote!(&str),
 			Self::Int => quote!(i64),
 			Self::Num => quote!(f64),
+			Self::Date => quote!(::leptoskit_l10n::DateTime),
 		}
 	}
 
@@ -54,6 +59,7 @@ impl PlaceholderType {
 			Self::Str => "&str",
 			Self::Int => "i64",
 			Self::Num => "f64",
+			Self::Date => "DateTime",
 		}
 	}
 
@@ -62,6 +68,7 @@ impl PlaceholderType {
 			Self::Str => "String",
 			Self::Int => "int",
 			Self::Num => "num",
+			Self::Date => "DateTime",
 		}
 	}
 
@@ -76,7 +83,7 @@ impl PlaceholderType {
 		match self {
 			Self::Int => i64::MAX.unsigned_abs(),
 			Self::Num => 1 << f64::MANTISSA_DIGITS,
-			Self::Str => u64::MAX,
+			Self::Str | Self::Date => u64::MAX,
 		}
 	}
 }
@@ -89,6 +96,8 @@ pub(crate) struct Placeholder {
 	/// The parameter, such as `user_name`.
 	pub ident: syn::Ident,
 	pub ty: PlaceholderType,
+	/// How it is written wherever a message names it without a format.
+	pub format: Option<Format>,
 }
 
 /// One message, as the template defines it.
@@ -519,6 +528,10 @@ enum Usage {
 	Counted,
 	/// `{name, select, ...}`: matched.
 	Matched,
+	/// `{name, number, ...}`: written as a number.
+	Number,
+	/// `{name, date, ...}` or `{name, time, ...}`: written as a date.
+	Date,
 }
 
 impl Usage {
@@ -527,6 +540,28 @@ impl Usage {
 			Self::Shown => "shown",
 			Self::Counted => "counted by a plural",
 			Self::Matched => "matched by a select",
+			Self::Number => "written as a number",
+			Self::Date => "written as a date",
+		}
+	}
+
+	/// Whether a placeholder of this type can be used this way.
+	fn allows(self, placeholder: PlaceholderType) -> bool {
+		match self {
+			Self::Shown => true,
+			Self::Counted | Self::Number => placeholder.is_number(),
+			Self::Matched => placeholder == PlaceholderType::Str,
+			Self::Date => placeholder == PlaceholderType::Date,
+		}
+	}
+
+	/// The types [`Usage::allows`], as ARB names them.
+	fn expects(self) -> &'static str {
+		match self {
+			Self::Shown => "any",
+			Self::Counted | Self::Number => "int or num",
+			Self::Matched => "String",
+			Self::Date => "DateTime",
 		}
 	}
 }
@@ -537,6 +572,8 @@ fn usages(parts: &[Part], out: &mut Vec<(String, Usage)>) {
 		match part {
 			Part::Text(_) | Part::Number => {}
 			Part::Placeholder(name) => out.push((name.clone(), Usage::Shown)),
+			Part::Formatted(name, Format::Number(_)) => out.push((name.clone(), Usage::Number)),
+			Part::Formatted(name, Format::Date(_)) => out.push((name.clone(), Usage::Date)),
 			Part::Plural(plural) => {
 				out.push((plural.arg.clone(), Usage::Counted));
 				for (_, body) in &plural.exact {
@@ -579,14 +616,12 @@ fn type_placeholders(
 	};
 
 	for name in &names {
-		let Some(typed) = type_of(name, key, written, &used, &mut report) else {
-			complete = false;
+		let declared = written.declared.get(*name).cloned().unwrap_or_default();
+		let inferred = || inferred_type(name, parts, &used, declared.format.as_ref());
+		let ty = declared.ty.unwrap_or_else(inferred);
+		complete &= agrees(name, key, ty, &used, declared.format.is_some(), &mut report);
 
-			continue;
-		};
-		complete &= typed.valid;
-
-		let Some(found) = placeholder(name, key, typed.ty, &mut report) else {
+		let Some(found) = placeholder(name, key, ty, declared.format, &mut report) else {
 			complete = false;
 
 			continue;
@@ -635,61 +670,92 @@ fn unique_names(used: &[(String, Usage)]) -> Vec<&str> {
 	names
 }
 
-/// A placeholder's type, and whether its uses agree with each other.
-struct Typed {
-	ty: PlaceholderType,
-	/// False when a use contradicts the declared or inferred type.
-	valid: bool,
+/// The type of a placeholder the template does not declare one for: what its
+/// uses need, and text where they do not say.
+fn inferred_type(
+	name: &str,
+	parts: &[Part],
+	used: &[(String, Usage)],
+	declared: Option<&Format>,
+) -> PlaceholderType {
+	let used_as = |usage| used.iter().any(|(used, how)| used == name && *how == usage);
+
+	if used_as(Usage::Date) || matches!(declared, Some(Format::Date(_))) {
+		PlaceholderType::Date
+	} else if shows_fractions(name, parts)
+		|| matches!(declared, Some(Format::Number(format)) if format.shows_fractions())
+	{
+		PlaceholderType::Num
+	} else if used_as(Usage::Counted) || used_as(Usage::Number) || declared.is_some() {
+		PlaceholderType::Int
+	} else {
+		PlaceholderType::Str
+	}
 }
 
-/// What a placeholder's uses say its type is. `None` when it is both counted
-/// and matched, which no single parameter can be.
-fn type_of(
+/// Whether a message writes `name` in a style for amounts with a fraction,
+/// such as a currency or a percentage.
+fn shows_fractions(name: &str, parts: &[Part]) -> bool {
+	parts.iter().any(|part| match part {
+		Part::Formatted(arg, Format::Number(format)) => arg == name && format.shows_fractions(),
+		Part::Plural(plural) => plural_bodies(plural)
+			.into_iter()
+			.any(|body| shows_fractions(name, body)),
+		Part::Select(select) => select_bodies(select)
+			.into_iter()
+			.any(|body| shows_fractions(name, body)),
+		Part::Text(_) | Part::Placeholder(_) | Part::Formatted(..) | Part::Number => false,
+	})
+}
+
+/// Whether every use of a placeholder in the template fits its type.
+fn agrees(
 	name: &str,
 	key: &str,
-	written: &arb::Message,
+	ty: PlaceholderType,
 	used: &[(String, Usage)],
+	has_format: bool,
 	report: &mut impl FnMut(String),
-) -> Option<Typed> {
+) -> bool {
 	let used_as = |usage| used.iter().any(|(used, how)| used == name && *how == usage);
-	let counted = used_as(Usage::Counted);
-	let matched = used_as(Usage::Matched);
 
-	if counted && matched {
+	if used_as(Usage::Counted) && used_as(Usage::Matched) {
 		report(format!(
 			"`{name}` is counted by a plural and matched by a select in `{key}`; use two \
 			 placeholders"
 		));
 
-		return None;
+		return false;
 	}
-
-	let declared = written.declared.get(name).copied().flatten();
-	let ty = declared.unwrap_or(if counted {
-		PlaceholderType::Int
-	} else {
-		PlaceholderType::Str
-	});
 
 	let mut valid = true;
 
-	if counted && !ty.is_number() {
-		report(format!(
-			"`{name}` is counted by a plural in `{key}`, so its type must be int or num, not {}",
-			ty.arb_name()
-		));
+	for usage in [Usage::Counted, Usage::Matched, Usage::Number, Usage::Date] {
+		if used_as(usage) && !usage.allows(ty) {
+			report(format!(
+				"`{name}` is {} in `{key}`, so its type must be {}, not {}",
+				usage.describe(),
+				usage.expects(),
+				ty.arb_name()
+			));
+			valid = false;
+		}
+	}
+
+	if ty == PlaceholderType::Date && used_as(Usage::Shown) && !has_format {
+		report(date_without_format(name, key));
 		valid = false;
 	}
 
-	if matched && ty != PlaceholderType::Str {
-		report(format!(
-			"`{name}` is matched by a select in `{key}`, so its type must be String, not {}",
-			ty.arb_name()
-		));
-		valid = false;
-	}
+	valid
+}
 
-	Some(Typed { ty, valid })
+/// The error for a date a message shows without saying how.
+fn date_without_format(name: &str, key: &str) -> String {
+	format!(
+		"`{name}` is a DateTime, and `{key}` does not say how to write it: use `{{{name}, date, \
+		 medium}}`, or add a `format` such as `yMMMd` to the placeholder in the template"
+	)
 }
 
 /// One placeholder, named as a Rust field. `None` when `name` cannot become
@@ -698,6 +764,7 @@ fn placeholder(
 	name: &str,
 	key: &str,
 	ty: PlaceholderType,
+	format: Option<Format>,
 	report: &mut impl FnMut(String),
 ) -> Option<Placeholder> {
 	let snake = name.to_snake_case();
@@ -718,6 +785,7 @@ fn placeholder(
 		name: name.to_owned(),
 		ident,
 		ty,
+		format,
 	})
 }
 
@@ -813,25 +881,22 @@ fn check_usage(
 		return true;
 	};
 
-	let allowed = match usage {
-		Usage::Shown => true,
-		Usage::Counted => placeholder.ty.is_number(),
-		Usage::Matched => placeholder.ty == PlaceholderType::Str,
-	};
-
-	if allowed {
-		return true;
-	}
-
-	diagnostics.push(Diagnostic::new(
-		path,
-		Some(line),
+	let problem = if !usage.allows(placeholder.ty) {
 		format!(
 			"`{name}` is {} in `{key}`, but the template types it as {}",
 			usage.describe(),
 			placeholder.ty.arb_name()
-		),
-	));
+		)
+	} else if usage == Usage::Shown
+		&& placeholder.ty == PlaceholderType::Date
+		&& placeholder.format.is_none()
+	{
+		date_without_format(name, key)
+	} else {
+		return true;
+	};
+
+	diagnostics.push(Diagnostic::new(path, Some(line), problem));
 
 	false
 }
@@ -852,7 +917,7 @@ fn exact_numbers_fit(
 
 	for part in parts {
 		let inside = match part {
-			Part::Text(_) | Part::Placeholder(_) | Part::Number => continue,
+			Part::Text(_) | Part::Placeholder(_) | Part::Formatted(..) | Part::Number => continue,
 			Part::Plural(plural) => {
 				fit &= exact_forms_fit(path, line, key, plural, placeholders, diagnostics);
 				plural_bodies(plural)
@@ -897,7 +962,9 @@ fn exact_forms_fit(
 				plural.arg,
 				match placeholder.ty {
 					PlaceholderType::Int => "an int",
-					PlaceholderType::Num | PlaceholderType::Str => "a num",
+					PlaceholderType::Num | PlaceholderType::Str | PlaceholderType::Date => {
+						"a num"
+					}
 				}
 			),
 		));

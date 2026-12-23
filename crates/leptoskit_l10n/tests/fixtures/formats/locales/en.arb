@@ -1,0 +1,36 @@
+{
+	"@@locale": "en",
+	"number": "{n, number}",
+	"@number": {
+		"placeholders": {
+			"n": {
+				"type": "num"
+			}
+		}
+	},
+	"euros": "{n, number, ::currency/EUR}",
+	"dollars": "{n, number, ::currency/USD unit-width-narrow}",
+	"yen": "{n, number, ::currency/JPY}",
+	"percent": "{n, number, percent}",
+	"short": "{n, number, ::compact-short}",
+	"@short": {
+		"placeholders": {
+			"n": {
+				"type": "num"
+			}
+		}
+	},
+	"long": "{n, number, ::compact-long}",
+	"@long": {
+		"placeholders": {
+			"n": {
+				"type": "num"
+			}
+		}
+	},
+	"day": "{when, date}",
+	"fullDay": "{when, date, full}",
+	"shortDay": "{when, date, ::yMMMEd}",
+	"clock": "{when, time, short}",
+	"moment": "{when, date, ::yMMMMdjm}"
+}
