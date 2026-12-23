@@ -3,9 +3,18 @@
 
 use leptoskit::reactive::RwSignal;
 use leptoskit::reactive::Update;
+use leptoskit_l10n::DateTime;
 
 /// Where the postcard is sent from.
 pub const PLACE: &str = "Lisbon";
+
+/// What the stamp cost, in euros.
+pub const POSTAGE: f64 = 1.35;
+
+/// The day on the postmark: 14 July 2026.
+pub fn posted() -> DateTime {
+	DateTime::new(2026, 7, 14).expect("July has a 14th")
+}
 
 /// The sky, as a select over `sunny`, `rainy`, and anything else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

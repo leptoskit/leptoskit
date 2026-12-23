@@ -591,3 +591,118 @@ fn inlines_simple_plural_rules_and_keeps_plural_rules_for_complex_locales() {
 		generated.source
 	);
 }
+
+#[test]
+fn reports_every_problem_with_a_format() {
+	let locales = Locales::new(&[
+		(
+			"en.arb",
+			r#"{
+	"badKind": "{n, spellout}",
+	"badStyle": "{n, number, money}",
+	"badToken": "{n, number, ::currency/USD sign-always}",
+	"badCurrency": "{n, number, ::currency/DOLLAR}",
+	"noCurrency": "{n, number, currency}",
+	"noUnit": "{n, number, ::unit-width-narrow}",
+	"badDigits": "{n, number, ::.0#0}",
+	"compactShare": "{n, number, ::percent compact-short}",
+	"badDate": "{when, date, tiny}",
+	"badTime": "{when, time, tiny}",
+	"zonedTime": "{when, time, full}",
+	"badFields": "{when, date, ::yMMMMw}",
+	"textAsNumber": "{name, number}",
+	"@textAsNumber": { "placeholders": { "name": { "type": "String" } } },
+	"dateAsNumber": "{when, number}",
+	"@dateAsNumber": { "placeholders": { "when": { "type": "DateTime" } } },
+	"numberAsDate": "{n, date}",
+	"@numberAsDate": { "placeholders": { "n": { "type": "int" } } },
+	"bothWays": "{x, number} {x, date}",
+	"bareDate": "{when}",
+	"@bareDate": { "placeholders": { "when": { "type": "DateTime" } } },
+	"badName": "{n}",
+	"@badName": { "placeholders": { "n": { "type": "num", "format": "money" } } },
+	"badParameter": "{n}",
+	"@badParameter": {
+		"placeholders": {
+			"n": { "type": "num", "format": "compact", "optionalParameters": { "decimalDigits": 1 } }
+		}
+	},
+	"badPattern": "{when}",
+	"@badPattern": {
+		"placeholders": {
+			"when": { "type": "DateTime", "format": "yyyy 'at", "isCustomDateFormat": true }
+		}
+	},
+	"formattedText": "{name}",
+	"@formattedText": { "placeholders": { "name": { "type": "String", "format": "compact" } } },
+	"badOrdinal": "{n, selectordinal, one {#st}}",
+	"badOffset": "{n, plural, offset:x other {#}}",
+	"fine": "{n, number} on {when, date}",
+	"fineToo": "{n, number}"
+}
+"#,
+		),
+		(
+			"de.arb",
+			r#"{
+	"fine": "{n, number, ::currency/EURO} am {when}",
+	"fineToo": "{n, date}"
+}
+"#,
+		),
+	]);
+	insta::assert_snapshot!(locales.diagnostics("en"));
+}
+
+#[test]
+fn each_locale_writes_a_format_its_own_way() {
+	let locales = Locales::new(&[
+		(
+			"en.arb",
+			r#"{
+	"total": "{amount, number, ::currency/USD} for {count, plural, one {# item} other {# items}}",
+	"again": "{amount, number, ::currency/USD}",
+	"due": "Due {when, date, ::yMMMd}",
+	"place": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}}",
+	"followers": "{n, number, ::compact-long}"
+}
+"#,
+		),
+		(
+			"pl.arb",
+			r#"{
+	"total": "{amount, number, ::currency/USD} za {count, plural, one {# rzecz} few {# rzeczy} many {# rzeczy} other {# rzeczy}}",
+	"due": "Termin: {when, date, ::yMMMd}",
+	"place": "{n}. miejsce",
+	"followers": "{n, number, ::compact-long}"
+}
+"#,
+		),
+	]);
+	let generated = leptoskit_l10n_codegen::generate(&locales.dir(), "en").expect("valid files");
+	insta::assert_snapshot!(generated.source);
+}
+
+/// Whole millions are `many` in the Romance languages, which the rule written
+/// inline leaves out, so a message that names `many` asks the full rules.
+#[test]
+fn a_message_that_names_many_asks_the_full_rules() {
+	let locales = Locales::new(&[
+		(
+			"en.arb",
+			r#"{ "sent": "{count, plural, one {# message} other {# messages}}" }"#,
+		),
+		(
+			"es.arb",
+			r#"{ "sent": "{count, plural, one {# mensaje} other {# mensajes}}" }"#,
+		),
+		(
+			"fr.arb",
+			r#"{ "sent": "{count, plural, one {# message} many {# de messages} other {# messages}}" }"#,
+		),
+	]);
+	let generated = leptoskit_l10n_codegen::generate(&locales.dir(), "en").expect("valid files");
+	assert!(!generated.source.contains("ES_PLURALS"));
+	assert!(generated.source.contains("FR_PLURALS"));
+	assert!(generated.source.contains("PluralCategory::Many => "));
+}

@@ -16,9 +16,17 @@ apple-module = "LeptosKitLocalization"
 apple-type = "LocalizationPlugin"
 android-type = "dev.leptoskit.plugins.localization.LocalizationPlugin"
 android-context = true
+harmonyos-type = "LocalizationPlugin"
 
-# The generated Linux app answers from the Rust snapshot.
+# The generated Linux, Windows, and terminal apps answer from the Rust
+# snapshot.
 [package.metadata.leptoskit.runtime.linux]
+rust-type = "desktop::Localization"
+
+[package.metadata.leptoskit.runtime.windows]
+rust-type = "desktop::Localization"
+
+[package.metadata.leptoskit.runtime.tui]
 rust-type = "desktop::Localization"
 
 [features]

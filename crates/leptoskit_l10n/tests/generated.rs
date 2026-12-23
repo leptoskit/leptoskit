@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use leptoskit_l10n::DateTime;
 use leptoskit_l10n::Locale;
 use leptoskit_reactive::Owner;
 
@@ -142,6 +143,48 @@ fn template_shapes_compile_and_read_right() {
 		assert_eq!(l10n.merged(3), "3 of them");
 		assert_eq!(l10n.same_as_other(1), "1 left");
 		assert_eq!(l10n.same_as_other(4), "4 left");
+	});
+}
+
+#[test]
+fn places_offsets_and_formats_read_right() {
+	let when = DateTime::new(2026, 12, 23).unwrap().at(9, 5, 7).unwrap();
+
+	reading("en", |l10n| {
+		assert_eq!(l10n.place(1), "1st place");
+		assert_eq!(l10n.place(12), "12th place");
+		assert_eq!(l10n.place(1_022), "1,022nd place");
+
+		// `=N` forms look at the count; the others, and `#`, at what is left
+		// of it.
+		assert_eq!(l10n.guests(0, "Ana"), "Nobody comes");
+		assert_eq!(l10n.guests(1, "Ana"), "Ana comes");
+		assert_eq!(l10n.guests(2, "Ana"), "Ana and 1 other come");
+		assert_eq!(l10n.guests(1_500, "Ana"), "Ana and 1,499 others come");
+
+		assert_eq!(l10n.balance(-1234.5), "Balance: -€1,234.50");
+		assert_eq!(l10n.posted(when, "Ana"), "Posted Dec 23, 2026 by Ana");
+		assert_eq!(l10n.logged(when, "info"), "2026-12-23 09:05:07 info");
+		// A plain placeholder is the number as it is, for a code or a year.
+		assert_eq!(
+			l10n.visits(12_000),
+			"12,000 visits, 12,000 today, code 12000"
+		);
+	});
+
+	reading("pt-BR", |l10n| {
+		assert_eq!(l10n.sent(0), "0 mensagem enviada");
+		assert_eq!(l10n.sent(12), "12 mensagens enviadas");
+		// Whole millions take `many` in the Romance languages.
+		assert_eq!(l10n.sent(2_000_000), "2.000.000 de mensagens enviadas");
+		assert_eq!(l10n.balance(1234.5), "Saldo: €\u{a0}1.234,50");
+		// A translation may choose a format of its own, and an order.
+		assert_eq!(
+			l10n.posted(when, "Ana"),
+			"Publicado por Ana em 23 de dezembro de 2026"
+		);
+		// What it leaves out is the template's, in the template's words.
+		assert_eq!(l10n.place(3), "3rd place");
 	});
 }
 

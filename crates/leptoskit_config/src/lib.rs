@@ -387,7 +387,7 @@ fn theme_name(key: &str) -> &str {
 /// Each face is one TrueType (`.ttf`) or OpenType (`.otf`) file inside the
 /// app's `assets` folder. A face declares the weight it draws, or the
 /// `[min, max]` range of a variable font's `wght` axis.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
 pub struct FontConfig {
@@ -397,21 +397,14 @@ pub struct FontConfig {
 	pub family: Option<String>,
 	/// The family's files, at least one.
 	pub faces: Vec<FontFaceConfig>,
-	/// Whether web pages fetch the family's body face (upright, weight 400)
-	/// along with the page, so text is drawn in it as early as it can be.
-	/// Default true. Turn it off for a family that only some pages use.
-	#[serde(default = "default_true", skip_serializing_if = "is_true")]
-	pub preload: bool,
-}
-
-impl Default for FontConfig {
-	fn default() -> Self {
-		Self {
-			family: None,
-			faces: Vec::new(),
-			preload: true,
-		}
-	}
+	/// How web pages load the family before they first draw. When it isn't
+	/// set, a page carries the Latin letters of the family's body and bold
+	/// faces, so the first frame is drawn in them, and fetches a file only for
+	/// text that needs more of it. Set `true` for pages in another script, to
+	/// fetch the body face's whole file along with the page too. Set `false`
+	/// for a family that only some pages use, to do neither.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub preload: Option<bool>,
 }
 
 impl FontConfig {
@@ -3930,7 +3923,7 @@ impl AuthOrganizationsConfig {
 /// accounts, `[auth.addresses]`. Each entry of `allow` and `block` is a
 /// domain such as `example.com`, every domain under one as
 /// `*.example.com`, or one address.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct AuthAddressesConfig {

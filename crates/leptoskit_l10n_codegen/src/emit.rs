@@ -4,6 +4,7 @@
 
 use std::cell::Cell;
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -19,6 +20,10 @@ use crate::catalog::Locale;
 use crate::catalog::Message;
 use crate::catalog::Placeholder;
 use crate::catalog::PlaceholderType;
+use crate::cldr;
+use crate::format::Format;
+use crate::format::NumberFormat;
+use crate::message::Category;
 use crate::message::Part;
 use crate::message::Plural;
 use crate::message::Select;
@@ -214,16 +219,17 @@ fn signature(message: &Message, unread: &BTreeSet<&str>) -> TokenStream {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InlinePluralRule {
 	/// CLDR `one` when `|n| == 1` (`en`, `de`, `nl`, `es`, `it`, `pt-PT`,
-	/// `sv`, `nb`, `no`, `fi`, `el`, `hu`, `tr`, `ca`).
+	/// `sv`, `nb`, `no`, `fi`, `el`, `hu`, `tr`, `ca`). Whole millions are
+	/// `many` in the Romance ones, which [`counts_millions`] knows about.
 	OneIsAbsOne,
 	/// CLDR `one` when the integer part of `|n|` is `0` or `1` (`fr`, and `pt`
-	/// outside `pt-PT`, including `pt-BR`).
+	/// outside `pt-PT`, including `pt-BR`). Whole millions are `many`.
 	OneIsZeroOrOne,
 	/// CLDR Danish (`da`): `one` when `|n| == 1` (integers) or `0 < |n| < 2`
 	/// (floats with non-zero fractional digits or `1.0`).
 	Danish,
-	/// CLDR cardinal rule that always selects `other` (`ja`, `ko`, `zh`, `vi`,
-	/// `th`, `id`).
+	/// CLDR cardinal rule that always selects `other` (`ja`, `ko`, `zh`, `th`,
+	/// `id`).
 	AlwaysOther,
 }
 
@@ -242,23 +248,133 @@ impl InlinePluralRule {
 			) => Some(Self::OneIsAbsOne),
 			("pt" | "fr", _) => Some(Self::OneIsZeroOrOne),
 			("da", _) => Some(Self::Danish),
-			("ja" | "ko" | "zh" | "vi" | "th" | "id", _) => Some(Self::AlwaysOther),
+			("ja" | "ko" | "zh" | "th" | "id", _) => Some(Self::AlwaysOther),
 			_ => None,
 		}
 	}
 
-	const fn reaches(self, category: crate::message::Category) -> bool {
+	const fn reaches(self, category: Category) -> bool {
 		match self {
 			Self::OneIsAbsOne | Self::OneIsZeroOrOne | Self::Danish => {
-				matches!(category, crate::message::Category::One)
+				matches!(category, Category::One)
 			}
 			Self::AlwaysOther => false,
 		}
 	}
 }
 
-/// A locale's unit struct, its plural rules when it needs them, and its
-/// `Messages`.
+/// Whether a language that has an [`InlinePluralRule`] also puts whole millions
+/// in `many`, as in the French "1 000 000 de messages". A message that names
+/// `many` in one of them asks the full rules instead.
+fn counts_millions(tag: &str) -> bool {
+	matches!(
+		tag.split('-').next(),
+		Some("ca" | "es" | "fr" | "it" | "pt")
+	)
+}
+
+/// One locale while its messages are written: how it counts and formats, and
+/// what its messages turn out to need beside them.
+struct LocaleWriter<'a> {
+	runtime: &'a TokenStream,
+	/// The locale's tag in capitals, which starts the name of every static.
+	/// No parameter is in capitals, so a placeholder never shadows one.
+	prefix: String,
+	/// Simple CLDR cardinal rule to emit inline instead of using
+	/// `plural_rules`.
+	inline_rule: Option<InlinePluralRule>,
+	/// Whether whole millions are `many`, which the inline rule leaves out.
+	counts_millions: bool,
+	/// The static that holds the locale's plural rules.
+	plural_rules: syn::Ident,
+	/// The static that holds its rules for places, such as `1st`.
+	ordinal_rules: syn::Ident,
+	/// How the locale writes numbers and dates.
+	formats: cldr::Locale,
+	/// The formats its messages use, each with its static.
+	used: RefCell<BTreeMap<Format, (syn::Ident, TokenStream)>>,
+	/// Whether anything asks the plural rules for a category.
+	asks_rules: Cell<bool>,
+	/// Whether anything asks the rules for places.
+	asks_ordinals: Cell<bool>,
+}
+
+impl<'a> LocaleWriter<'a> {
+	fn new(locale: &Locale, template: &Locale, runtime: &'a TokenStream) -> Self {
+		let prefix = locale.tag.to_shouty_snake_case();
+		// A language CLDR does not know writes numbers and dates the way the
+		// template does, as it takes the template's text for what it leaves
+		// out.
+		let formats = [locale.tag.as_str(), template.tag.as_str(), "en"]
+			.into_iter()
+			.find_map(cldr::Locale::find)
+			.expect("the data has English");
+
+		Self {
+			runtime,
+			inline_rule: InlinePluralRule::for_tag(&locale.tag),
+			counts_millions: counts_millions(&locale.tag),
+			plural_rules: format_ident!("{prefix}_PLURALS"),
+			ordinal_rules: format_ident!("{prefix}_ORDINALS"),
+			prefix,
+			formats,
+			used: RefCell::default(),
+			asks_rules: Cell::new(false),
+			asks_ordinals: Cell::new(false),
+		}
+	}
+
+	/// The static that holds `format`, declared the first time it is used.
+	fn format(&self, format: &Format) -> syn::Ident {
+		if let Some((ident, _)) = self.used.borrow().get(format) {
+			return ident.clone();
+		}
+
+		let base = format!("{}_{}", self.prefix, format.name());
+		let ident = self.free_name(&base);
+		let runtime = self.runtime;
+		let documentation = doc(format!("How this locale writes `{{…, {format}}}`."));
+		let (ty, value) = match format {
+			Format::Number(number) => {
+				let written = self.formats.number(number, runtime, &self.plural_rules);
+				if written.asks_rules {
+					self.asks_rules.set(true);
+				}
+				(written.ty, written.value)
+			}
+			Format::Date(date) => (
+				format_ident!("DatePattern"),
+				self.formats.date(date, runtime),
+			),
+		};
+		let item = quote! {
+			#documentation
+			static #ident: #runtime::#ty = #value;
+		};
+		self.used
+			.borrow_mut()
+			.insert(format.clone(), (ident.clone(), item));
+		ident
+	}
+
+	/// `base`, with a number after it when another format has the name: `Hm`
+	/// and `hm` are both `HM` in capitals.
+	fn free_name(&self, base: &str) -> syn::Ident {
+		let used = self.used.borrow();
+		let mut ident = format_ident!("{base}");
+		let mut attempt = 1;
+
+		while used.values().any(|(taken, _)| *taken == ident) {
+			attempt += 1;
+			ident = format_ident!("{base}_{attempt}");
+		}
+
+		ident
+	}
+}
+
+/// A locale's unit struct, its plural rules and formats when it needs them,
+/// and its `Messages`.
 fn locale_items(
 	catalog: &Catalog,
 	locale: &Locale,
@@ -268,40 +384,43 @@ fn locale_items(
 	let template = catalog.template();
 	let ident = &locale.ident;
 	let tag = &locale.tag;
-	let inline_rule = InlinePluralRule::for_tag(tag);
-	// In capitals, which no parameter is, so a placeholder never shadows it.
-	let plural_rules = format_ident!("{}_PLURALS", tag.to_shouty_snake_case());
 	let documentation = locale_docs(catalog, locale, locales_dir);
-	let mut asks_rules = false;
+	let writer = LocaleWriter::new(locale, template, runtime);
 	let methods: Vec<TokenStream> = catalog
 		.messages
 		.iter()
-		.map(|message| {
-			message_method(
-				message,
-				locale,
-				template,
-				runtime,
-				inline_rule,
-				&plural_rules,
-				&mut asks_rules,
-			)
-		})
+		.map(|message| message_method(message, locale, template, &writer))
 		.collect();
-	let rules = asks_rules.then(|| {
-		let rules_doc = doc(format!("The plural rules of `{tag}`."));
+	let rules = [
+		(&writer.asks_rules, &writer.plural_rules, "for_locale", "plural rules"),
+		(
+			&writer.asks_ordinals,
+			&writer.ordinal_rules,
+			"for_ordinals",
+			"rules for places, such as `1st`,",
+		),
+	]
+	.into_iter()
+	.filter(|(asks, ..)| asks.get())
+	.map(|(_, ident, constructor, name)| {
+		let documentation = doc(format!("The {name} of `{tag}`."));
+		let constructor = format_ident!("{constructor}");
 		quote! {
-			#rules_doc
-			static #plural_rules: ::std::sync::LazyLock<#runtime::PluralRules> =
-				::std::sync::LazyLock::new(|| #runtime::PluralRules::for_locale(&#runtime::__private::locale(#tag)));
+			#documentation
+			static #ident: ::std::sync::LazyLock<#runtime::PluralRules> =
+				::std::sync::LazyLock::new(|| #runtime::PluralRules::#constructor(&#runtime::__private::locale(#tag)));
 		}
 	});
+	let formats = writer.used.borrow();
+	let formats = formats.values().map(|(_, item)| item);
 
 	quote! {
 		#documentation
 		pub struct #ident;
 
-		#rules
+		#(#rules)*
+
+		#(#formats)*
 
 		impl Messages for #ident {
 			#(#methods)*
@@ -344,10 +463,7 @@ fn message_method(
 	message: &Message,
 	locale: &Locale,
 	template: &Locale,
-	runtime: &TokenStream,
-	inline_rule: Option<InlinePluralRule>,
-	plural_rules: &syn::Ident,
-	asks_rules: &mut bool,
+	writer: &LocaleWriter<'_>,
 ) -> TokenStream {
 	let method = &message.method;
 	let Some(parts) = locale.translated.get(&message.key) else {
@@ -365,12 +481,9 @@ fn message_method(
 		};
 	};
 	let emitter = Emitter {
-		runtime,
+		locale: writer,
 		placeholders: &message.placeholders,
-		inline_rule,
-		plural_rules,
 		read: RefCell::default(),
-		asks_rules: Cell::new(false),
 		compares_floats: Cell::new(false),
 	};
 	let body = if message.is_literal() {
@@ -386,7 +499,6 @@ fn message_method(
 		emitter.string(parts, None)
 	};
 
-	*asks_rules |= emitter.asks_rules.get();
 	// A body that is already a block becomes the method's block, rather than a
 	// block inside it.
 	let statements = match syn::parse2::<syn::Expr>(body.clone()) {
@@ -420,26 +532,33 @@ fn message_method(
 }
 
 /// Writes one message's text as an expression, and notes what it reads, so
-/// the method around it can name its unread parameters, declare the plural
-/// rules it asks, and allow the float comparisons it makes.
+/// the method around it can name its unread parameters and allow the float
+/// comparisons it makes.
 ///
 /// Forms with the same text share one arm or branch, and a form with the
 /// text of `other` is left to `other`, so the code has no arms or branches
 /// that clippy's `match_same_arms` and `if_same_then_else` would flag.
 struct Emitter<'a> {
-	runtime: &'a TokenStream,
+	locale: &'a LocaleWriter<'a>,
 	placeholders: &'a [Placeholder],
-	/// Simple CLDR cardinal rule to emit inline instead of using `plural_rules`.
-	inline_rule: Option<InlinePluralRule>,
-	/// The static that holds the locale's plural rules.
-	plural_rules: &'a syn::Ident,
 	/// The placeholders the expression reads, by name.
 	read: RefCell<BTreeSet<String>>,
-	/// Whether the expression asks the plural rules for a category.
-	asks_rules: Cell<bool>,
 	/// Whether the expression compares a float with an exact number, which
 	/// clippy's `float_cmp` would flag.
 	compares_floats: Cell<bool>,
+}
+
+/// The number `#` shows: the placeholder of the plural around it, less the
+/// plural's `offset:`.
+#[derive(Clone, Copy)]
+struct Counted<'p> {
+	placeholder: &'p Placeholder,
+	offset: u64,
+	/// Whether the plural's forms are for places rather than counts.
+	ordinal: bool,
+	/// The rule to write inline for its forms, in a language with a simple
+	/// one.
+	inline: Option<InlinePluralRule>,
 }
 
 /// One test in a plural's chain of `if`s: an `=N` form, or the categories a
@@ -484,35 +603,76 @@ impl Emitter<'_> {
 		&placeholder.ident
 	}
 
-	/// `parts` as a `String` expression. `number` is the placeholder of the
-	/// plural the parts are inside, which `#` shows.
+	/// The number a plural counts, once `offset:` is taken off.
+	fn counted(&self, counted: Counted<'_>) -> TokenStream {
+		let arg = self.read(counted.placeholder);
+
+		if counted.offset == 0 {
+			quote!(#arg)
+		} else if counted.placeholder.ty == PlaceholderType::Num {
+			let offset = Literal::f64_unsuffixed(counted.offset as f64);
+			quote!((#arg - #offset))
+		} else {
+			let offset = Literal::u64_unsuffixed(counted.offset);
+			quote!(#arg.saturating_sub(#offset))
+		}
+	}
+
+	/// `#`: the number being counted, in the format the template gives its
+	/// placeholder or as the locale writes numbers.
+	fn number(&self, counted: Option<Counted<'_>>) -> TokenStream {
+		let counted = counted.expect("`#` only appears inside a plural");
+		let plain = Format::Number(NumberFormat::decimal());
+		let format = counted.placeholder.format.as_ref().unwrap_or(&plain);
+		let format = self.locale.format(format);
+		let value = self.counted(counted);
+		// The parentheses around a difference are the call's.
+		let value = match syn::parse2::<syn::Expr>(value.clone()) {
+			Ok(syn::Expr::Paren(inner)) => {
+				let inner = inner.expr;
+				quote!(#inner)
+			}
+			_ => value,
+		};
+		quote!(#format.format(#value))
+	}
+
+	/// A placeholder in a format, as an expression.
+	fn formatted(&self, placeholder: &Placeholder, format: &Format) -> TokenStream {
+		let format = self.locale.format(format);
+		let arg = self.read(placeholder);
+		quote!(#format.format(#arg))
+	}
+
+	/// `parts` as a `String` expression. `number` is what `#` shows in the
+	/// plural the parts are inside.
 	///
 	/// A plural or select inside other text is bound to a local first, named
-	/// after its placeholder (`count_form`), so the `format!` that follows
-	/// reads like the message.
-	fn string(&self, parts: &[Part], number: Option<&Placeholder>) -> TokenStream {
-		let shown_number = || self.read(number.expect("`#` only appears inside a plural"));
-
+	/// after its placeholder (`count_form`), and so is a formatted value
+	/// (`count_text`), so the `format!` that follows reads like the message.
+	fn string(&self, parts: &[Part], number: Option<Counted<'_>>) -> TokenStream {
 		match parts {
 			[] => quote!(::std::string::String::new()),
 			[Part::Text(text)] => quote!(#text.to_owned()),
 			[Part::Placeholder(name)] => {
-				let ident = self.read(self.placeholder(name));
+				let placeholder = self.placeholder(name);
+				if let Some(format) = &placeholder.format {
+					return self.formatted(placeholder, format);
+				}
+				let ident = self.read(placeholder);
 				quote!(#ident.to_string())
 			}
-			[Part::Number] => {
-				let ident = shown_number();
-				quote!(#ident.to_string())
-			}
+			[Part::Formatted(name, format)] => self.formatted(self.placeholder(name), format),
+			[Part::Number] => self.number(number),
 			[Part::Plural(plural)] => self.plural(plural),
 			[Part::Select(select)] => self.select(select, number),
 			_ => self.concatenated(parts, number),
 		}
 	}
 
-	/// Parts that need a `format!`, with every plural and select bound to a
-	/// local first so the template reads like the message.
-	fn concatenated(&self, parts: &[Part], number: Option<&Placeholder>) -> TokenStream {
+	/// Parts that need a `format!`, with every plural, select, and formatted
+	/// value bound to a local first so the template reads like the message.
+	fn concatenated(&self, parts: &[Part], number: Option<Counted<'_>>) -> TokenStream {
 		let mut template = String::new();
 		let mut bindings: Vec<(syn::Ident, TokenStream)> = Vec::new();
 
@@ -523,23 +683,35 @@ impl Emitter<'_> {
 				}
 
 				Part::Placeholder(name) => {
-					let ident = self.read(self.placeholder(name));
-					let _ = write!(template, "{{{ident}}}");
+					let placeholder = self.placeholder(name);
+					if let Some(format) = &placeholder.format {
+						let text = self.formatted(placeholder, format);
+						self.bind(name, "text", text, &mut template, &mut bindings);
+					} else {
+						let ident = self.read(placeholder);
+						let _ = write!(template, "{{{ident}}}");
+					}
+				}
+
+				Part::Formatted(name, format) => {
+					let text = self.formatted(self.placeholder(name), format);
+					self.bind(name, "text", text, &mut template, &mut bindings);
 				}
 
 				Part::Number => {
-					let ident = self.read(number.expect("`#` only appears inside a plural"));
-					let _ = write!(template, "{{{ident}}}");
+					let text = self.number(number);
+					let name = number.map_or("number", |counted| counted.placeholder.name.as_str());
+					self.bind(name, "text", text, &mut template, &mut bindings);
 				}
 
 				Part::Plural(plural) => {
 					let form = self.plural(plural);
-					self.bind(&plural.arg, form, &mut template, &mut bindings);
+					self.bind(&plural.arg, "form", form, &mut template, &mut bindings);
 				}
 
 				Part::Select(select) => {
 					let form = self.select(select, number);
-					self.bind(&select.arg, form, &mut template, &mut bindings);
+					self.bind(&select.arg, "form", form, &mut template, &mut bindings);
 				}
 			}
 		}
@@ -557,17 +729,24 @@ impl Emitter<'_> {
 		}}
 	}
 
-	/// Binds `form` to a local named after `arg`, and shows that local in
-	/// `template`. A name a placeholder already uses gains a number.
+	/// Binds `form` to a local named after `arg` and `kind`, and shows that
+	/// local in `template`. A name a placeholder already uses gains a number,
+	/// and the same expression keeps the local it has.
 	fn bind(
 		&self,
 		arg: &str,
+		kind: &str,
 		form: TokenStream,
 		template: &mut String,
 		bindings: &mut Vec<(syn::Ident, TokenStream)>,
 	) {
+		if let Some((ident, _)) = bindings.iter().find(|(_, bound)| same(bound, &form)) {
+			let _ = write!(template, "{{{ident}}}");
+			return;
+		}
+
 		let snake = arg.to_snake_case();
-		let mut ident = format_ident!("{snake}_form");
+		let mut ident = format_ident!("{snake}_{kind}");
 		let mut attempt = 1;
 
 		while bindings.iter().any(|(bound, _)| *bound == ident)
@@ -577,7 +756,7 @@ impl Emitter<'_> {
 				.any(|placeholder| placeholder.ident == ident)
 		{
 			attempt += 1;
-			ident = format_ident!("{snake}_form_{attempt}");
+			ident = format_ident!("{snake}_{kind}_{attempt}");
 		}
 
 		let _ = write!(template, "{{{ident}}}");
@@ -587,17 +766,29 @@ impl Emitter<'_> {
 	/// A plural: its `=N` forms and the category of a single form as a chain
 	/// of `if`s, and two or more categories as a `match` on the category.
 	fn plural(&self, plural: &Plural) -> TokenStream {
-		let placeholder = self.placeholder(&plural.arg);
-		let runtime = self.runtime;
-		let other = self.string(&plural.other, Some(placeholder));
+		let names_many = plural
+			.categories
+			.iter()
+			.any(|(category, _)| *category == Category::Many);
+		let counted = Counted {
+			placeholder: self.placeholder(&plural.arg),
+			offset: plural.offset,
+			ordinal: plural.ordinal,
+			inline: self
+				.locale
+				.inline_rule
+				.filter(|_| !(plural.ordinal || names_many && self.locale.counts_millions)),
+		};
+		let runtime = self.locale.runtime;
+		let other = self.string(&plural.other, Some(counted));
 		let categories = plural
 			.categories
 			.iter()
-			.filter(|(category, _)| self.inline_rule.is_none_or(|rule| rule.reaches(*category)))
+			.filter(|(category, _)| counted.inline.is_none_or(|rule| rule.reaches(*category)))
 			.map(|(category, body)| {
 				(
 					format_ident!("{}", category.variant()),
-					self.string(body, Some(placeholder)),
+					self.string(body, Some(counted)),
 				)
 			});
 		let (like_other, named): (Vec<_>, Vec<_>) = merge(categories)
@@ -606,7 +797,7 @@ impl Emitter<'_> {
 		let exact = plural
 			.exact
 			.iter()
-			.map(|(number, body)| (*number, self.string(body, Some(placeholder))));
+			.map(|(number, body)| (*number, self.string(body, Some(counted))));
 		let mut chain: Vec<(Vec<Condition>, TokenStream)> = merge(exact)
 			.into_iter()
 			.map(|(numbers, body)| (vec![Condition::Exact(numbers)], body))
@@ -635,7 +826,7 @@ impl Emitter<'_> {
 			}
 
 			Err(named) => {
-				let category = self.category(placeholder);
+				let category = self.category(counted);
 				let arms = named.iter().map(
 					|(variants, body)| quote!(#(#runtime::PluralCategory::#variants)|* => #body,),
 				);
@@ -657,14 +848,14 @@ impl Emitter<'_> {
 			}
 		};
 
-		self.chain(placeholder, chain, fallback)
+		self.chain(counted, chain, fallback)
 	}
 
 	/// `if` the first conditions hold, their text, `else if` the next, and so
 	/// on, ending in `fallback`.
 	fn chain(
 		&self,
-		placeholder: &Placeholder,
+		counted: Counted<'_>,
 		chain: Vec<(Vec<Condition>, TokenStream)>,
 		fallback: TokenStream,
 	) -> TokenStream {
@@ -674,17 +865,19 @@ impl Emitter<'_> {
 			.fold(fallback, |rest, (conditions, body)| {
 				let condition = conditions
 					.into_iter()
-					.map(|condition| self.condition(placeholder, condition))
+					.map(|condition| self.condition(counted, condition))
 					.reduce(|left, right| quote!(#left || #right))
 					.expect("every link in the chain has a condition");
 				let rest = else_branch(rest);
 
-				quote!(if #condition { #body } else #rest)
+				let body = braced(body);
+				quote!(if #condition #body else #rest)
 			})
 	}
 
-	fn condition(&self, placeholder: &Placeholder, condition: Condition) -> TokenStream {
-		let runtime = self.runtime;
+	fn condition(&self, counted: Counted<'_>, condition: Condition) -> TokenStream {
+		let runtime = self.locale.runtime;
+		let placeholder = counted.placeholder;
 
 		match condition {
 			Condition::Exact(numbers) => {
@@ -697,7 +890,7 @@ impl Emitter<'_> {
 								self.compares_floats.set(true);
 								Literal::f64_unsuffixed(number as f64)
 							}
-							PlaceholderType::Int | PlaceholderType::Str => {
+							PlaceholderType::Int | PlaceholderType::Str | PlaceholderType::Date => {
 								Literal::u64_unsuffixed(number)
 							}
 						};
@@ -708,14 +901,14 @@ impl Emitter<'_> {
 					.expect("a merged form has a number")
 			}
 			Condition::Categories(variants) => {
-				if let Some(rule) = self.inline_rule {
+				if let Some(rule) = counted.inline {
 					debug_assert!(
 						variants.len() == 1 && variants[0] == "One",
 						"inline plural rules only reach `PluralCategory::One`"
 					);
-					self.inline_one_condition(placeholder, rule)
+					self.inline_one_condition(counted, rule)
 				} else {
-					let category = self.category(placeholder);
+					let category = self.category(counted);
 					if let [variant] = variants.as_slice() {
 						quote!(#category == #runtime::PluralCategory::#variant)
 					} else {
@@ -728,21 +921,20 @@ impl Emitter<'_> {
 
 	/// Direct boolean test for `PluralCategory::One` under a simple inline
 	/// CLDR cardinal rule, avoiding any `PluralRules` static or runtime lookup.
-	fn inline_one_condition(
-		&self,
-		placeholder: &Placeholder,
-		rule: InlinePluralRule,
-	) -> TokenStream {
-		let arg = self.read(placeholder);
+	fn inline_one_condition(&self, counted: Counted<'_>, rule: InlinePluralRule) -> TokenStream {
+		let arg = self.counted(counted);
 
-		match (rule, placeholder.ty) {
+		match (rule, counted.placeholder.ty) {
 			(
 				InlinePluralRule::OneIsAbsOne | InlinePluralRule::Danish,
-				PlaceholderType::Int | PlaceholderType::Str,
+				PlaceholderType::Int | PlaceholderType::Str | PlaceholderType::Date,
 			) => {
 				quote!(#arg.unsigned_abs() == 1)
 			}
-			(InlinePluralRule::OneIsZeroOrOne, PlaceholderType::Int | PlaceholderType::Str) => {
+			(
+				InlinePluralRule::OneIsZeroOrOne,
+				PlaceholderType::Int | PlaceholderType::Str | PlaceholderType::Date,
+			) => {
 				quote!(#arg.unsigned_abs() <= 1)
 			}
 			(InlinePluralRule::OneIsAbsOne, PlaceholderType::Num) => {
@@ -761,17 +953,21 @@ impl Emitter<'_> {
 		}
 	}
 
-	/// The category of the placeholder's number in the locale.
-	fn category(&self, placeholder: &Placeholder) -> TokenStream {
-		self.asks_rules.set(true);
-		let plural_rules = self.plural_rules;
-		let arg = self.read(placeholder);
-		quote!(#plural_rules.category(#arg))
+	/// The category of the number in the locale.
+	fn category(&self, counted: Counted<'_>) -> TokenStream {
+		let (asked, rules) = if counted.ordinal {
+			(&self.locale.asks_ordinals, &self.locale.ordinal_rules)
+		} else {
+			(&self.locale.asks_rules, &self.locale.plural_rules)
+		};
+		asked.set(true);
+		let arg = self.counted(counted);
+		quote!(#rules.category(#arg))
 	}
 
 	/// A select: one form as an `if`, two or more as a `match`, and only
 	/// `other` as its text alone.
-	fn select(&self, select: &Select, number: Option<&Placeholder>) -> TokenStream {
+	fn select(&self, select: &Select, number: Option<Counted<'_>>) -> TokenStream {
 		let placeholder = self.placeholder(&select.arg);
 		let other = self.string(&select.other, number);
 		let cases = select
@@ -792,7 +988,8 @@ impl Emitter<'_> {
 				};
 
 				let other = else_branch(other);
-				quote!(if #condition { #body } else #other)
+				let body = braced(body.clone());
+				quote!(if #condition #body else #other)
 			}
 			named => {
 				let arg = self.read(placeholder);
@@ -815,6 +1012,15 @@ impl Emitter<'_> {
 /// anything else gets braces.
 fn else_branch(expression: TokenStream) -> TokenStream {
 	if matches!(syn::parse2(expression.clone()), Ok(syn::Expr::If(_))) {
+		expression
+	} else {
+		braced(expression)
+	}
+}
+
+/// `expression` as a block, which one that is a block already is.
+fn braced(expression: TokenStream) -> TokenStream {
+	if matches!(syn::parse2(expression.clone()), Ok(syn::Expr::Block(_))) {
 		expression
 	} else {
 		quote!({ #expression })

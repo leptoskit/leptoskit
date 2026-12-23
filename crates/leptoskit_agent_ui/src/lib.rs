@@ -61,6 +61,7 @@
 //! does not; see [`Widgets`].
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 
@@ -83,10 +84,18 @@ macro_rules! doc_str {
 
 pub(crate) use doc_str;
 
+mod action;
 mod builtins;
 mod chart;
 mod class;
+mod currency;
+mod dates;
 mod expr;
+mod figures;
+mod format;
+mod grammar;
+mod inputs;
+mod inspect;
 mod parse;
 #[cfg(feature = "reference")]
 mod reference;
@@ -97,7 +106,12 @@ mod state;
 mod theme;
 mod value;
 
+pub use action::ActionSpec;
+pub use currency::Currency;
 pub use expr::FormulaError;
+pub use grammar::Capabilities;
+pub use inspect::Inspection;
+pub use registry::ActionRefusal;
 pub use registry::Component;
 pub use registry::Context;
 pub use registry::Input;
@@ -243,6 +257,7 @@ pub struct Rendered {
 
 type ActionHandler = dyn Fn(&Action) + Send + Sync;
 type ImagePolicy = dyn Fn(&str) -> bool + Send + Sync;
+type Finish = dyn Fn(Element, &Props) -> Element + Send + Sync;
 
 /// Everything a render reads, shared by the closures that re-render parts of
 /// a document when its variables change.
@@ -255,15 +270,25 @@ pub(crate) struct Inner {
 	pub(crate) images: Option<Arc<ImagePolicy>>,
 	pub(crate) show_errors: bool,
 	pub(crate) widgets: Widgets,
+	/// The actions documents may send, when the application declares them.
+	pub(crate) actions: BTreeMap<String, ActionSpec>,
+	pub(crate) currency: Option<Currency>,
+	/// How the application restyles what a component draws, by name.
+	pub(crate) finishes: BTreeMap<String, Arc<Finish>>,
+	/// The only functions a formula may call, when narrowed.
+	pub(crate) functions: Option<BTreeSet<String>>,
+	/// Whether `<Select>` draws the platform's own picker.
+	pub(crate) pickers: bool,
 }
 
 impl Inner {
-	pub(crate) const fn budget(&self) -> Budget {
+	pub(crate) fn budget(&self) -> Budget {
 		Budget::new(
 			self.limits.formula_fuel,
 			self.limits.max_list,
 			self.limits.max_formula_bytes,
 		)
+		.in_currency(self.currency.as_ref())
 	}
 }
 
@@ -327,6 +352,11 @@ impl AgentUi {
 				images: None,
 				show_errors: true,
 				widgets: Widgets::All,
+				actions: BTreeMap::new(),
+				currency: None,
+				finishes: BTreeMap::new(),
+				functions: None,
+				pickers: false,
 			}),
 		}
 	}
@@ -345,6 +375,11 @@ impl AgentUi {
 				images: inner.images.clone(),
 				show_errors: inner.show_errors,
 				widgets: inner.widgets,
+				actions: inner.actions.clone(),
+				currency: inner.currency.clone(),
+				finishes: inner.finishes.clone(),
+				functions: inner.functions.clone(),
+				pickers: inner.pickers,
 			};
 			edit(&mut copy);
 			self.inner = Arc::new(copy);
@@ -379,6 +414,65 @@ impl AgentUi {
 	pub fn without(self, name: &str) -> Self {
 		self.configure(|inner| {
 			inner.components.remove(name);
+		})
+	}
+
+	/// Declares an action documents may send, with the value it takes.
+	///
+	/// Once an application declares one, those are the only actions a
+	/// document can use: a button that names another is refused, and one
+	/// whose value does not fit yet, such as before the user has picked an
+	/// account, waits disabled. The reference teaches the agent every
+	/// declared action, so it knows what a button can do.
+	///
+	/// ```
+	/// use leptoskit_agent_ui::ActionSpec;
+	/// use leptoskit_agent_ui::AgentUi;
+	/// use leptoskit_agent_ui::Prop;
+	///
+	/// let ui = AgentUi::new()
+	/// 	.action(
+	/// 		ActionSpec::new("move_money", "Moves money between two budgets.")
+	/// 			.field(Prop::text("from", "The budget to take from.").required())
+	/// 			.field(Prop::text("to", "The budget to give to.").required())
+	/// 			.field(Prop::number("amount", "How much.").required().range(0.01, 1e9)),
+	/// 	)
+	/// 	.on_action(|action| println!("{}", action.value));
+	/// let unknown = r#"<Button action="delete_everything">Tidy up</Button>"#;
+	/// assert_eq!(ui.check(unknown).len(), 1);
+	/// ```
+	#[must_use]
+	pub fn action(self, action: ActionSpec) -> Self {
+		self.configure(|inner| {
+			inner.actions.insert(action.name().to_owned(), action);
+		})
+	}
+
+	/// Shows every amount in `currency`, whatever symbol a document names.
+	#[must_use]
+	pub fn currency(self, currency: Currency) -> Self {
+		self.configure(|inner| inner.currency = Some(currency))
+	}
+
+	/// Restyles what the component named `name` draws, built-in or
+	/// registered, so documents wear the application's own look: its card
+	/// border, or its button's shape. It receives the drawn element and the
+	/// component's props, and returns the element to show.
+	///
+	/// ```
+	/// use leptoskit_agent_ui::AgentUi;
+	///
+	/// let ui = AgentUi::new().finish("Card", |card, _props| card.class("rounded-3xl p-6"));
+	/// # let _ = ui;
+	/// ```
+	#[must_use]
+	pub fn finish(
+		self,
+		name: &str,
+		finish: impl Fn(Element, &Props) -> Element + Send + Sync + 'static,
+	) -> Self {
+		self.configure(|inner| {
+			inner.finishes.insert(name.to_owned(), Arc::new(finish));
 		})
 	}
 
@@ -423,6 +517,15 @@ impl AgentUi {
 	#[must_use]
 	pub fn widgets(self, widgets: Widgets) -> Self {
 		self.configure(|inner| inner.widgets = widgets)
+	}
+
+	/// Draws a `<Select>` with the platform's own picker, `<select>` on the
+	/// web, instead of a list that opens under a button. Off by default,
+	/// because the Linux host and app shells generated before leptoskit 0.5
+	/// have no picker; turn it on for the web.
+	#[must_use]
+	pub fn pickers(self, native: bool) -> Self {
+		self.configure(|inner| inner.pickers = native)
 	}
 
 	/// Shares a value with documents as a read-only variable, such as the
@@ -488,6 +591,43 @@ impl AgentUi {
 		self.render(source).diagnostics
 	}
 
+	/// Reads a document without rendering it: what it uses, everything it
+	/// says, and what is wrong with it.
+	///
+	/// [`check`](Self::check) finds the problems a render meets, which leaves
+	/// out content that is not showing, such as a closed `<Details>`. This
+	/// walks every branch, so an application can decide whether to accept a
+	/// document someone else wrote: which actions its buttons name, which of
+	/// the application's data it reads, and every word it could show.
+	///
+	/// ```
+	/// use leptoskit_agent_ui::AgentUi;
+	///
+	/// let ui = AgentUi::new().data("income", 5200);
+	/// let found = ui.inspect(
+	/// 	"<Show when={income > 9000}>\n\n<Button action=\"apply\">Go</Button>\n\n</Show>",
+	/// );
+	/// assert!(found.actions.contains("apply"));
+	/// assert!(found.data.contains("income"));
+	/// ```
+	pub fn inspect(&self, source: &str) -> Inspection {
+		inspect::document(&self.inner, source)
+	}
+
+	/// What this renderer can show, for a server to compose with: see
+	/// [`Capabilities`].
+	pub fn capabilities(&self) -> Capabilities {
+		Capabilities::of(&self.inner)
+	}
+
+	/// This renderer without whatever `client` cannot show, so its reference
+	/// teaches, and its checks accept, only what the device in the user's
+	/// hand has.
+	#[must_use]
+	pub fn narrowed(self, client: &Capabilities) -> Self {
+		self.configure(|inner| client.narrow(inner))
+	}
+
 	/// A document that follows `source`, re-rendering when it changes, as
 	/// while an agent streams its answer into a signal.
 	///
@@ -524,5 +664,15 @@ impl AgentUi {
 	#[cfg(feature = "reference")]
 	pub fn reference(&self) -> String {
 		reference::write(&self.inner)
+	}
+
+	/// Everything [`reference`](Self::reference) teaches, as data: each
+	/// component with its props and the values they take, the formula
+	/// functions, the actions, the shared data, and the limits. Its
+	/// [`to_json`](Value::to_json) suits a tool that validates or completes
+	/// documents, or an application that lists what a document may do.
+	#[cfg(feature = "reference")]
+	pub fn grammar(&self) -> Value {
+		grammar::describe(&self.inner)
 	}
 }

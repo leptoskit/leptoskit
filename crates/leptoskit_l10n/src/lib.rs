@@ -21,8 +21,9 @@
 //!
 //! This crate is the runtime behind that module: [`Locale`] tags, the
 //! [`negotiate`] step that picks a supported locale for a user,
-//! [`PluralRules`] for messages that count, and the [`L10n`] handle that
-//! provides the translations to a component tree. The localization guide
+//! [`PluralRules`] for messages that count, [`NumberPattern`] and
+//! [`DatePattern`] for messages with a price or a date, and the [`L10n`]
+//! handle that provides the translations to a component tree. The localization guide
 //! covers the setup; this page covers the parts.
 //!
 //! # A translations module by hand
@@ -126,8 +127,10 @@
 //! - On the server, [`accept_language`] reads the request's `Accept-Language`
 //!   header, so the page renders in the language the browser will hydrate it
 //!   in.
-//! - In a native app, the `localization` runtime plugin reports the device's
-//!   locales; parse their tags with [`Locale::new`].
+//! - In a native app, [`native_locales`] asks the device through the
+//!   `localization` runtime plugin, with the `native` feature on. The answer
+//!   comes after the app starts, so pass it to
+//!   [`L10n::set_preferred_locales`].
 //! - An empty list starts on the template locale, and [`L10n::set_locale`]
 //!   switches later, from a language menu or a saved preference.
 //!
@@ -139,6 +142,20 @@
 //! and always name `other`; the generated code asks the rules which one a
 //! number takes, so a Polish message can write `one`, `few`, `many`, and
 //! `other` and get each at the right numbers.
+//!
+//! # Numbers and dates
+//!
+//! A message such as `{total, number, ::currency/EUR}` or
+//! `{when, date, long}` is written the way its language writes one. The
+//! generated module holds a pattern for each format its messages use, and a
+//! date is a [`DateTime`]:
+//!
+//! ```
+//! use leptoskit_l10n::DateTime;
+//!
+//! let meeting = DateTime::new(2026, 12, 23).and_then(|day| day.at(15, 5, 0));
+//! assert_eq!(meeting.unwrap().to_string(), "2026-12-23T15:05:00");
+//! ```
 #![deny(missing_docs)]
 #![doc(
 	html_logo_url = "https://raw.githubusercontent.com/leptoskit/leptoskit/main/docs/src/assets/icon.svg"
@@ -147,20 +164,30 @@
 	html_favicon_url = "https://raw.githubusercontent.com/leptoskit/leptoskit/main/docs/src/assets/mark.svg"
 )]
 
+mod date;
 mod direction;
 mod handle;
 mod locale;
+mod native;
 mod negotiate;
+mod number;
 mod plural;
 mod web;
 
+pub use date::DatePart;
+pub use date::DatePattern;
+pub use date::DateTime;
 pub use handle::L10n;
 pub use handle::Translations;
 pub use handle::use_l10n;
 pub use locale::Locale;
 pub use locale::LocaleError;
 pub use locale::accept_language;
+pub use native::native_locales;
 pub use negotiate::negotiate;
+pub use number::CompactPattern;
+pub use number::CompactStep;
+pub use number::NumberPattern;
 pub use plural::PluralCategory;
 pub use plural::PluralNumber;
 pub use plural::PluralRules;
