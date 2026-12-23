@@ -3,10 +3,11 @@
 #![cfg(target_os = "windows")]
 #![allow(unsafe_code, reason = "the field is typed into through Win32 calls")]
 
-use std::sync::Arc;
-use std::sync::Mutex;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use leptoskit_native::Element;
+use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeSurface;
 use leptoskit_native::components::*;
 use leptoskit_windows::WindowsBackend;
@@ -24,6 +25,8 @@ use windows::core::BOOL;
 struct Shown {
 	window: WindowsWindow,
 	surface: NativeSurface<WindowsBackend>,
+	/// The text of the last change the field reported.
+	heard: Rc<RefCell<String>>,
 }
 
 fn show(root: &Element) -> Shown {
@@ -31,6 +34,15 @@ fn show(root: &Element) -> Shown {
 	let mut backend = WindowsBackend::new().unwrap();
 	backend.set_dpi(window.dpi());
 	let mut surface = NativeSurface::new(backend);
+	let heard = Rc::new(RefCell::new(String::new()));
+	let listener = Rc::clone(&heard);
+	surface
+		.backend_mut()
+		.set_event_listener(Rc::new(move |_, event| {
+			if let NativeEvent::Change { value } = event {
+				*listener.borrow_mut() = value;
+			}
+		}));
 	let (width, height) = window.client_size().unwrap();
 	surface.set_viewport(width, height);
 	surface.set_root(root);
@@ -39,7 +51,11 @@ fn show(root: &Element) -> Shown {
 		.unwrap();
 	window.show();
 	window.pump_messages();
-	Shown { window, surface }
+	Shown {
+		window,
+		surface,
+		heard,
+	}
 }
 
 impl Shown {
@@ -110,21 +126,18 @@ fn a_field_without_a_text_keeps_what_the_person_typed() {
 		(TextArea, "Ada", "hi"),
 		(NumberInput, "12", "34"),
 	] {
-		let heard = Arc::new(Mutex::new(String::new()));
 		let field = |hint: &str| {
-			let heard = Arc::clone(&heard);
 			View().class("p-4").child(
 				build()
 					.accessibility_label("Name")
 					.placeholder(hint)
-					.on_change(move |next| next.clone_into(&mut heard.lock().unwrap()))
 					.class("w-40 h-20"),
 			)
 		};
 		let mut shown = show(&field("Name"));
 
 		shown.type_text(typed);
-		assert_eq!(heard.lock().unwrap().as_str(), typed);
+		assert_eq!(shown.heard.borrow().as_str(), typed);
 		assert_eq!(shown.text(), typed);
 
 		shown.update(&field("Your name"));
