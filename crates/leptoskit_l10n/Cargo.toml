@@ -22,6 +22,7 @@ unic-langid = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true, optional = true }
+leptoskit_plugin_localization = { workspace = true, optional = true, features = ["guest"] }
 web-sys = { workspace = true, optional = true, features = ["Navigator", "Window"] }
 
 [dev-dependencies]
@@ -39,6 +40,10 @@ chrono = ["dep:chrono"]
 # `leptoskit l10n` can set `default-features = false` to leave them out of
 # their Wasm bundle.
 intl-plurals = []
+# Ask the device for the user's languages in `native_locales`, through the
+# `localization` runtime plugin. Only takes effect in a native app's wasm guest;
+# leave it off in browser builds.
+native = ["dep:leptoskit_plugin_localization"]
 # Read the browser's preferred languages from `navigator.languages` in
 # `browser_locales`. Only takes effect in browser wasm builds; leave it off in
 # a native app's wasm guest, which has no browser to ask.

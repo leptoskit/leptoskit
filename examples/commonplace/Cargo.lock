@@ -2808,6 +2808,7 @@ name = "leptoskit_l10n"
 version = "0.5.1"
 dependencies = [
  "js-sys",
+ "leptoskit_plugin_localization",
  "leptoskit_reactive",
  "leptoskit_yoga",
  "thiserror 2.0.21",
@@ -2990,6 +2991,19 @@ name = "leptoskit_plugin_live_activities"
 version = "0.5.1"
 dependencies = [
  "leptoskit_bridge",
+]
+
+[[package]]
+name = "leptoskit_plugin_localization"
+version = "0.5.1"
+dependencies = [
+ "iana-time-zone",
+ "js-sys",
+ "leptoskit_bridge",
+ "sys-locale",
+ "unic-langid",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -5033,6 +5047,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.9",
+]
+
+[[package]]
+name = "sys-locale"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8eab9a99a024a169fe8a903cf9d4a3b3601109bcc13bd9e3c6fff259138626c4"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
