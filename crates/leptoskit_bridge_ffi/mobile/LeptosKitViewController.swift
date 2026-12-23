@@ -35,6 +35,7 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
         super.init(nibName: nil, bundle: nil)
         runtime = try NativeGuestRuntime(wasm: wasm, identifier: nil, owner: self, register: register)
         runtime?.onTransaction = { [weak self] bytes in try self?.renderer?.render(try Transaction(binary: bytes)) }
+        runtime?.onSettled = { [weak self] in self?.renderer?.settleEdits() }
         runtime?.onRiveFrame = { [weak self] node, width, height, pixels in
             try self?.renderer?.presentRive(node, width: width, height: height, pixels: pixels)
         }
@@ -56,6 +57,7 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
         view = UIView()
         view.backgroundColor = .systemBackground
         let renderer = MobileWidgetRenderer(view: view)
+        renderer.answersLater = true
         renderer.onEvent = { [weak self] node, kind, text in self?.runtime?.event(node, kind, text) }
         renderer.onReady = { [weak self] in self?.onReady?() }
         renderer.onCanvasChange = { [weak self] in self?.onCanvasColorChange?() }

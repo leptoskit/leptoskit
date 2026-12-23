@@ -3,8 +3,20 @@ import UIKit
 
 /// A tappable container reporting holds from its touch's start to its end or
 /// cancellation; a recognized tap cancels the touch.
+///
+/// Assistive technology finds one control named by the app's label. The shared tree refuses anything
+/// interactive inside a pressable, so its content only decorates it.
 final class PressView: UIView {
     var onHold: ((Bool) -> Void)?
+    /// Runs when assistive technology activates the control.
+    var onActivate: (() -> Void)?
+
+    override func accessibilityActivate() -> Bool {
+        guard isUserInteractionEnabled, let onActivate else { return false }
+        onActivate()
+
+        return true
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         onHold?(true)
@@ -32,6 +44,10 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     let view: UIView
     private var widgets: [Int: UIView] = [:]
     var properties: [Int: WidgetProps] = [:]
+    /// Whether the guest answers events later, on its own thread, and ``settleEdits()`` follows.
+    var answersLater = false
+    /// Fields holding text the guest has not answered yet, which is newer than the value it last rendered.
+    private var edited: Set<Int> = []
     private var focusRequests: [Int: Bool] = [:]
     /// The widget this transaction asks to focus once, through `Element::focus_on`.
     private var focusTarget: Int?
@@ -93,6 +109,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         dismissTap = nil
         view.endEditing(true)
         properties.removeAll()
+        edited.removeAll()
         focusRequests.removeAll()
         focusTarget = nil
         devtools?.close()
@@ -338,7 +355,9 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             motion.willChange(item.id, widget.layer, from: properties[item.id], to: item.props)
             properties[item.id] = item.props
             radii[item.id] = item.props.cornerRadius
-            try style(item.props, on: widget)
+            var shown = item.props
+            if edited.contains(item.id) { shown.value = typedText(in: widget) }
+            try style(shown, on: widget)
             scrolls.receive(item.props.scrollOffset, for: item.id)
 
             (widget as? NativeScene3dView)?.show(scene: item.props.scene3d)
@@ -381,6 +400,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
         if let item = change.delete {
             properties[item.id] = nil
+            edited.remove(item.id)
             focusRequests[item.id] = nil
             if focusTarget == item.id { focusTarget = nil }
             radii[item.id] = nil
@@ -431,6 +451,40 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         container.bringSubviewToFront(child)
         child.isUserInteractionEnabled = false
         exits.keep(child, props)
+    }
+
+    /// Sends what a person typed. The guest may refuse or rewrite it, so once it has answered, the field
+    /// shows the guest's value. Until then the field keeps the typed text: comparing it with the last value
+    /// at once would drop each letter typed before the answer.
+    func edit(_ node: Int, _ text: String) {
+        if answersLater { edited.insert(node) }
+        event(node, 1, text)
+        if !answersLater { restoreText(node) }
+    }
+
+    /// Gives every edited field the guest's value, once the guest has answered every event it was sent.
+    func settleEdits() {
+        guard !edited.isEmpty else { return }
+        let fields = edited
+        edited.removeAll()
+        fields.forEach(restoreText)
+    }
+
+    /// A field without a value belongs to the person typing in it.
+    private func restoreText(_ node: Int) {
+        guard let value = properties[node]?.value else { return }
+
+        switch widgets[node] {
+        case let field as UITextField: field.replaceText(with: value)
+        case let area as MobileTextArea:
+            area.replaceText(with: value)
+            area.hint.isHidden = !value.isEmpty
+        default: break
+        }
+    }
+
+    private func typedText(in widget: UIView) -> String? {
+        (widget as? UITextField)?.text ?? (widget as? UITextView)?.text
     }
 
     func event(_ node: Int, _ kind: UInt32, _ text: String = "") {

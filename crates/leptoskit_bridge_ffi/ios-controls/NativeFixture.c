@@ -355,6 +355,7 @@ int32_t lk_guest_resize(const lk_guest *guest, float width, float height, bool d
 int32_t lk_guest_event(const lk_guest *guest, size_t node, uint32_t kind, const uint8_t *text, size_t len) {
     return 0;
 }
+int32_t lk_guest_events_settled(const lk_guest *guest) { return 1; }
 /* The fixture guest never waits for a display frame, so the link stays paused. */
 int32_t lk_guest_frame(const lk_guest *guest, uint64_t timestamp_ns, uint64_t period_ns) { return 0; }
 int32_t lk_guest_frame_requested(const lk_guest *guest) { return 0; }

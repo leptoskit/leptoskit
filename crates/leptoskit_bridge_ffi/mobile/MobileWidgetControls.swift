@@ -49,6 +49,7 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
     func makePressable(_ id: Int) -> UIView {
         let press = PressView()
         press.onHold = { [weak self] held in self?.event(id, held ? Self.pressIn : Self.pressOut) }
+        press.onActivate = { [weak self] in self?.event(id, 0) }
         press.isUserInteractionEnabled = true
         press.addGestureRecognizer(
             UITapGestureRecognizer(
@@ -65,12 +66,7 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         field.addAction(
             UIAction { [weak self, weak field] _ in
                 guard let self, let field else { return }
-                let proposed = field.text ?? ""
-                self.event(id, 1, proposed)
-                // Restore authoritative guest value if the proposal was rejected or rewritten.
-                if let expected = self.properties[id]?.value, field.text != expected {
-                    field.text = expected
-                }
+                self.edit(id, field.text ?? "")
             }, for: .editingChanged)
 
         return field
@@ -102,11 +98,7 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
     }
 
     func textViewDidChange(_ textView: UITextView) {
-        let id = textView.tag
-        event(id, 1, textView.text ?? "")
-        if let expected = properties[id]?.value, textView.text != expected {
-            textView.text = expected
-        }
+        edit(textView.tag, textView.text ?? "")
         (textView as? MobileTextArea)?.hint.isHidden = !textView.text.isEmpty
     }
 

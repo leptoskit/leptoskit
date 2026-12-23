@@ -108,6 +108,7 @@ struct Shared {
 struct State {
 	// The inbox, from the UI thread.
 	commands: VecDeque<Command>,
+	unsettled: Unsettled,
 	/// The newest display frame not yet delivered: a slow guest skips to it
 	/// rather than working through every frame it missed.
 	frame: Option<Frame>,
@@ -125,6 +126,29 @@ struct State {
 	/// back.
 	system_back: VecDeque<bool>,
 	error: Option<String>,
+}
+
+/// The events the guest has not finished, queued or in the step it is running.
+#[derive(Default)]
+struct Unsettled {
+	events: usize,
+	/// One of them was a text edit. Its field waits for
+	/// [`lk_guest_events_settled`], so the guest notifies once it is settled,
+	/// whatever the events changed.
+	edited: bool,
+}
+
+impl Unsettled {
+	fn send(&mut self, event: &NativeEvent) {
+		self.events += 1;
+		self.edited |= matches!(event, NativeEvent::Change { .. });
+	}
+
+	/// Counts `events` as finished. Returns whether that settled a text edit.
+	fn finish(&mut self, events: usize) -> bool {
+		self.events -= events;
+		self.events == 0 && std::mem::take(&mut self.edited)
+	}
 }
 
 enum Command {
@@ -309,7 +333,13 @@ impl Shared {
 
 			(Command::Wake, Some(Command::Wake))
 			| (Command::BackgroundWake, Some(Command::BackgroundWake)) => {}
-			_ => state.commands.push_back(command),
+			_ => {
+				if let Command::Event { event, .. } = &command {
+					state.unsettled.send(event);
+				}
+
+				state.commands.push_back(command);
+			}
 		}
 
 		drop(state);
@@ -524,6 +554,27 @@ pub unsafe extern "C" fn lk_guest_event(
 			-1
 		}
 	}
+}
+
+/// Whether the guest has finished every event it was sent (1) or not (0). -1
+/// for a null guest.
+///
+/// A text field shows what a person types before the guest answers, so until
+/// this is 1 its text is newer than the value the guest last rendered. Read
+/// this after [`lk_guest_ack`] and before taking the transactions: when it is
+/// 1, they hold every answer, and after applying them a field whose text still
+/// differs from its value was refused or rewritten. A notification follows
+/// once the events after a text edit are settled, even when they changed
+/// nothing.
+///
+/// # Safety
+/// `guest` is null or live.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_guest_events_settled(guest: *const Guest) -> i32 {
+	// SAFETY: The caller lends a live guest.
+	unsafe { guest.as_ref() }.map_or(-1, |guest| {
+		i32::from(guest.shared.lock().unsettled.events == 0)
+	})
 }
 
 /// Delivers a display frame from the platform's display link. A frame the
@@ -1006,6 +1057,7 @@ fn step(
 	#[cfg(not(all(feature = "rive", not(target_arch = "wasm32"))))]
 	let rive_pending: Option<bool> = None;
 	let mut system_back = Vec::new();
+	let events = events_in(&commands);
 
 	if app.poll_timers() < 0 {
 		return Err(app.error.clone());
@@ -1154,13 +1206,21 @@ fn step(
 	}
 
 	state.refill |= more;
+	let edit_settled = state.unsettled.finish(events);
 	drop(state);
 
-	if posted || flags_changed {
+	if posted || flags_changed || edit_settled {
 		shared.notify();
 	}
 
 	Ok(handed_out)
+}
+
+fn events_in(commands: &VecDeque<Command>) -> usize {
+	commands
+		.iter()
+		.filter(|command| matches!(command, Command::Event { .. }))
+		.count()
 }
 
 /// Completes a platform plugin call. A call the guest stopped waiting for is

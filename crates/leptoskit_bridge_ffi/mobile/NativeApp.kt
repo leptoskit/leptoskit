@@ -123,6 +123,12 @@ object NativeApp {
         text: ByteArray,
     ): Int
 
+    /**
+     * Whether the guest has finished every event it was sent. Ask after
+     * [guestAck] and before taking transactions, which then hold every answer.
+     */
+    @JvmStatic external fun guestEventsSettled(guest: Long): Boolean
+
     @JvmStatic external fun guestFrame(
         guest: Long,
         timestampNs: Long,

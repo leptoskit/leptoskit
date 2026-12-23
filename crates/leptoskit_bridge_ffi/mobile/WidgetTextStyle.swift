@@ -111,7 +111,7 @@ enum WidgetTextStyle {
     ) {
         let value = props.value ?? props.text ?? ""
 
-        if area.text != value { area.text = value }
+        area.replaceText(with: value)
 
         area.hint.text = props.placeholder
         area.hint.font = font
@@ -160,7 +160,7 @@ enum WidgetTextStyle {
     ) {
         let value = props.value ?? props.text ?? ""
 
-        if field.text != value { field.text = value }
+        field.replaceText(with: value)
 
         field.placeholder = props.placeholder
         field.textContentType = contentType(props.textContent)
@@ -322,5 +322,39 @@ extension UITextField {
         autocorrectionType = .no
         spellCheckingType = .no
         autocapitalizationType = .none
+    }
+}
+
+extension UITextField {
+    /// Shows `new` text, leaving the cursor of a person typing where it was.
+    func replaceText(with new: String) {
+        let old = text ?? ""
+
+        if old != new { keepCursor(from: old, to: new) { text = new } }
+    }
+}
+
+extension UITextView {
+    /// Shows `new` text, leaving the cursor of a person typing where it was.
+    func replaceText(with new: String) {
+        let old = text ?? ""
+
+        if old != new { keepCursor(from: old, to: new) { text = new } }
+    }
+}
+
+extension UITextInput where Self: UIView {
+    /// Runs `assign`, which shows `new` in place of `old`. UIKit moves the cursor to the end of new text;
+    /// this puts it before the same text as it was, or as far along as the new text reaches.
+    fileprivate func keepCursor(from old: String, to new: String, assign: () -> Void) {
+        guard isFirstResponder, let selection = selectedTextRange else { return assign() }
+        let cursor = min(offset(from: beginningOfDocument, to: selection.end), old.utf16.count)
+        let after = (old as NSString).substring(from: cursor)
+        assign()
+        let length = new.utf16.count
+        let target = new.hasSuffix(after) ? length - after.utf16.count : min(cursor, length)
+
+        guard let position = position(from: beginningOfDocument, offset: max(target, 0)) else { return }
+        selectedTextRange = textRange(from: position, to: position)
     }
 }

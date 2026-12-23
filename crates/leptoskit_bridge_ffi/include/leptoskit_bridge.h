@@ -387,6 +387,11 @@ int32_t lk_guest_resize(const lk_guest *guest, float width, float height, bool d
  * malformed event fails the guest. */
 int32_t lk_guest_event(const lk_guest *guest, size_t node, uint32_t kind,
                        const uint8_t *text, size_t len);
+/* 1 once the guest has finished every event it was sent, else 0. Read it after
+ * lk_guest_ack and before taking transactions, which then hold every answer: a
+ * text field keeps what was typed until this is 1. A notification follows a
+ * text edit once this is 1, even when nothing changed. */
+int32_t lk_guest_events_settled(const lk_guest *guest);
 /* A frame not yet taken is replaced: a slow guest skips to the newest. */
 int32_t lk_guest_frame(const lk_guest *guest, uint64_t timestamp_ns, uint64_t period_ns);
 /* 1 while the guest waits for a frame; a notification follows each change. */
