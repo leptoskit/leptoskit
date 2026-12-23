@@ -152,7 +152,7 @@ The handle is `Copy`, so any number of handlers can capture it. Give one handle 
 - **iOS:** a text field or text area takes the keyboard. Any other widget takes the VoiceOver cursor. While a hardware keyboard is connected, a pressable takes its keys as well, and shows a ring.
 - **Android:** a text field takes input focus. Other widgets take focus when the device is driven by a keyboard or remote, and take the TalkBack cursor either way. The on-screen keyboard is not raised for you.
 
-`on_focus` hears of a move your app asked for on the web, in the terminal, on Windows and on Linux. On macOS, iOS and Android it does not, because events are held back while an update is applied.
+`on_focus` hears of a move your app asked for too, once the update that moved it is applied. The exception is a Rust app that hosts `leptoskit_appkit`, `leptoskit_uikit` or `leptoskit_android` itself.
 
 ### Keyboard shortcuts for the whole app
 
