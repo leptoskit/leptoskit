@@ -2672,10 +2672,10 @@ fn connect(state: &Rc<RefCell<State>>, id: NodeId, widget: &Widget) {
 		let focus = gtk::EventControllerFocus::new();
 		let weak_focus = weak.clone();
 		let flag_focus = flag.clone();
-		focus.connect_enter(move |_| emit(&weak_focus, &flag_focus, id, NativeEvent::Focus));
+		focus.connect_enter(move |focus| emit_focus(&weak_focus, &flag_focus, id, focus, true));
 		let weak_focus = weak.clone();
 		let flag_focus = flag.clone();
-		focus.connect_leave(move |_| emit(&weak_focus, &flag_focus, id, NativeEvent::Blur));
+		focus.connect_leave(move |focus| emit_focus(&weak_focus, &flag_focus, id, focus, false));
 
 		widget.control.add_controller(focus);
 	}
@@ -2699,6 +2699,38 @@ fn connect(state: &Rc<RefCell<State>>, id: NodeId, widget: &Widget) {
 		});
 		widget.control.add_controller(key);
 	}
+}
+
+/// Tells the app that an element took or lost focus.
+///
+/// A batch moves focus itself when it closes a popover, and no listener runs
+/// inside a batch. The app then hears of it on the main loop's next idle
+/// turn, if it still holds.
+fn emit_focus(
+	weak: &Weak<RefCell<State>>,
+	flag: &Rc<Cell<bool>>,
+	id: NodeId,
+	controller: &gtk::EventControllerFocus,
+	focused: bool,
+) {
+	let event = if focused {
+		NativeEvent::Focus
+	} else {
+		NativeEvent::Blur
+	};
+
+	if !flag.get() {
+		emit(weak, flag, id, event);
+		return;
+	}
+
+	let (weak, flag) = (weak.clone(), flag.clone());
+	let controller = controller.clone();
+	glib::idle_add_local_once(move || {
+		if controller.contains_focus() == focused {
+			emit(&weak, &flag, id, event);
+		}
+	});
 }
 
 /// Turns each native control's own value signals into shared event
@@ -3154,6 +3186,7 @@ mod gtk_tests {
 		an_empty_text_area_shows_its_placeholder();
 		keys_reach_the_app_before_the_control();
 		a_popover_opens_beside_its_anchor_every_time();
+		the_app_hears_of_focus_a_closed_popover_gives_back();
 	}
 
 	fn keys_reach_the_app_before_the_control() {
@@ -3301,6 +3334,53 @@ mod gtk_tests {
 		assert_eq!(places.len(), 2);
 		assert_eq!(places[0], places[1]);
 		assert!(places[0].y() > 24, "below the button: {:?}", places[0]);
+
+		window.destroy();
+	}
+
+	/// Closing a popover gives focus back to what had it, and the app hears of
+	/// that as it does of focus the person moves.
+	fn the_app_hears_of_focus_a_closed_popover_gives_back() {
+		let tree = |open: bool| {
+			View()
+				.class("p-6")
+				.child(Button("Account").id("account"))
+				.child(
+					Popover("account", open).child(Button("Sign out").class("h-[30px] w-[80px]")),
+				)
+		};
+		let mut surface = NativeSurface::new(GtkBackend::new());
+		surface.set_viewport(300.0, 300.0);
+		surface.set_root(&tree(false));
+		let root = surface.root().expect("the tree has a root");
+		let &[account, popover] = surface.children(root) else {
+			panic!("the root has two children");
+		};
+		let window = surface
+			.backend()
+			.open_window(root, "Menu", 300, 300)
+			.expect("the root has a frame");
+		let item = surface.children(popover)[0];
+		let heard = Rc::new(RefCell::new(Vec::new()));
+		let log = Rc::clone(&heard);
+		surface.backend().set_event_listener(move |id, event| {
+			log.borrow_mut().push((id, event));
+		});
+		let until_focus_is_on = |id: NodeId| {
+			let end = Instant::now() + Duration::from_secs(5);
+
+			while heard.borrow().last() != Some(&(id, NativeEvent::Focus)) {
+				assert!(Instant::now() < end, "{:?}", heard.borrow());
+				gtk::glib::MainContext::default().iteration(false);
+			}
+		};
+
+		control::<gtk::Button>(surface.backend(), account).grab_focus();
+		until_focus_is_on(account);
+		surface.set_root(&tree(true));
+		until_focus_is_on(item);
+		surface.set_root(&tree(false));
+		until_focus_is_on(account);
 
 		window.destroy();
 	}
