@@ -39,7 +39,9 @@ use objc2_app_kit::NSView;
 use objc2_foundation::NSNotification;
 use objc2_foundation::NSPoint;
 use objc2_foundation::NSRect;
-use objc2_foundation::NSString;
+
+use crate::text_box::write_area;
+use crate::text_box::write_field;
 
 define_class!(
 	// SAFETY:
@@ -512,7 +514,7 @@ define_class!(
 
 				if truncated != value {
 					value = truncated;
-					field.setStringValue(&NSString::from_str(&value));
+					write_field(&field, &value);
 				}
 			}
 
@@ -522,9 +524,8 @@ define_class!(
 
 			if self.ivars().active.get()
 				&& let Some(value) = self.ivars().value.borrow().as_deref()
-				&& field.stringValue().to_string() != value
 			{
-				field.setStringValue(&NSString::from_str(value));
+				write_field(&field, value);
 			}
 		}
 
@@ -576,7 +577,7 @@ define_class!(
 
 				if truncated != value {
 					value = truncated;
-					text.setString(&NSString::from_str(&value));
+					write_area(&text, &value);
 				}
 			}
 
@@ -586,9 +587,8 @@ define_class!(
 
 			if self.ivars().active.get()
 				&& let Some(value) = self.ivars().value.borrow().as_deref()
-				&& text.string().to_string() != value
 			{
-				text.setString(&NSString::from_str(value));
+				write_area(&text, value);
 			}
 
 			show_placeholder(&text);

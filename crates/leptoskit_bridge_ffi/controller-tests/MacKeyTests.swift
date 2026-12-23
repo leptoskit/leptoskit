@@ -200,6 +200,24 @@ struct MacKeyTests {
         #expect(editor.selectedRange() == NSRange(location: 6, length: 0))
     }
 
+    /// A field that groups the digits of a number keeps its caret at the digit being typed.
+    @Test func theCaretStaysAtTheTextBeingTyped() throws {
+        let scene = try Scene()
+        #expect(try scene.window.makeFirstResponder(scene.widget(2)))
+        let editor = try #require(scene.window.firstResponder as? NSTextView)
+
+        for (old, caret, new, expected) in [
+            ("1234", 4, "1,234", 5), ("12345", 3, "12,345", 4), ("abc", 1, "ABC", 1), ("abcdef", 5, "ab", 2)
+        ] {
+            try scene.render("{\"UpdateProps\":{\"id\":2,\"props\":{\"id\":\"field\",\"value\":\"\(old)\"}}}")
+            editor.setSelectedRange(NSRange(location: caret, length: 0))
+            try scene.render("{\"UpdateProps\":{\"id\":2,\"props\":{\"id\":\"field\",\"value\":\"\(new)\"}}}")
+            #expect(scene.window.firstResponder === editor)
+            #expect(editor.string == new)
+            #expect(editor.selectedRange() == NSRange(location: expected, length: 0), "\(old) to \(new)")
+        }
+    }
+
     /// A list of suggestions opens under a field that goes on being typed in.
     @Test func aListLeavesTheKeyboardInItsField() throws {
         let scene = try Scene()

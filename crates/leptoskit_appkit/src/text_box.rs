@@ -6,6 +6,7 @@
 
 use std::cell::Cell;
 
+use leptoskit_native::caret_in_new_text;
 use leptoskit_yoga::Rect;
 use objc2::DefinedClass;
 use objc2::MainThreadMarker;
@@ -26,6 +27,7 @@ use objc2_app_kit::NSTextFieldCell;
 use objc2_app_kit::NSTextView;
 use objc2_app_kit::NSView;
 use objc2_foundation::NSPoint;
+use objc2_foundation::NSRange;
 use objc2_foundation::NSRect;
 use objc2_foundation::NSSize;
 use objc2_foundation::NSString;
@@ -208,6 +210,53 @@ pub(crate) fn center_inside_padding(field: &NSTextField, secure: bool, mtm: Main
 		let cell = PlainTextCell::new(mtm, true);
 		cell.setScrollable(true);
 		field.setCell(Some(&cell));
+	}
+}
+
+/// Writes the app's `value` into a text field, unless it holds that already.
+pub(crate) fn write_field(field: &NSTextField, value: &str) {
+	let old = field.stringValue().to_string();
+
+	if old != value {
+		let caret = field.currentEditor().map(|editor| caret(&editor));
+		field.setStringValue(&NSString::from_str(value));
+
+		if let Some(editor) = field.currentEditor() {
+			put_caret_back(&editor, caret, &old, value);
+		}
+	}
+}
+
+/// Writes the app's `value` into a text area, unless it holds that already.
+pub(crate) fn write_area(area: &NSText, value: &str) {
+	let old = area.string().to_string();
+
+	if old != value {
+		let typed_in = area
+			.window()
+			.and_then(|window| window.firstResponder())
+			.is_some_and(|first| std::ptr::addr_eq(&raw const *first, area));
+		let caret = typed_in.then(|| caret(area));
+		area.setString(&NSString::from_str(value));
+		put_caret_back(area, caret, &old, value);
+	}
+}
+
+/// Where the caret is, in UTF-16 code units.
+fn caret(text: &NSText) -> usize {
+	let selected = text.selectedRange();
+
+	selected.location + selected.length
+}
+
+/// Puts the caret back at the text being typed. `AppKit` moves it to the end of
+/// a text that is written.
+fn put_caret_back(text: &NSText, caret: Option<usize>, old: &str, new: &str) {
+	let units = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+
+	if let Some(caret) = caret {
+		let caret = caret_in_new_text(&units(old), caret, &units(new));
+		text.setSelectedRange(NSRange::new(caret, 0));
 	}
 }
 
