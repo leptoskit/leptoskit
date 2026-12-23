@@ -2389,10 +2389,9 @@ fn configure_text_view(view: &gtk::TextView, props: &NativeProps) {
 		.map_or_else(|| limited(&current, props.max_length), str::to_owned);
 
 	if current != value {
-		let position = buffer.cursor_position();
+		let position = caret_in(&current, buffer.cursor_position(), &value, view.is_focus());
 		buffer.set_text(&value);
-		let cursor = buffer.iter_at_offset(position.min(value.chars().count() as i32));
-		buffer.place_cursor(&cursor);
+		buffer.place_cursor(&buffer.iter_at_offset(position));
 	}
 
 	view.set_justification(match props.text_align.unwrap_or_default() {
@@ -2424,6 +2423,21 @@ fn configure_text_view(view: &gtk::TextView, props: &NativeProps) {
 	}
 
 	view.set_input_hints(hints);
+}
+
+/// Where a field's caret goes when the app writes `new` in place of `old`,
+/// in characters. A field nobody is `typing` in keeps it where it was, so a
+/// long text still shows its start.
+fn caret_in(old: &str, caret: i32, new: &str, typing: bool) -> i32 {
+	let new = new.chars().collect::<Vec<_>>();
+	let caret = usize::try_from(caret).unwrap_or_default();
+	let caret = if typing {
+		leptoskit_native::caret_in_new_text(&old.chars().collect::<Vec<_>>(), caret, &new)
+	} else {
+		caret.min(new.len())
+	};
+
+	i32::try_from(caret).unwrap_or(i32::MAX)
 }
 
 /// A text view cannot refuse an insertion, so a `max_length` field reports
@@ -2491,10 +2505,11 @@ fn configure_entry(entry: &gtk::Entry, kind: NativeKind, props: &NativeProps, rt
 		},
 	);
 
-	if entry.text() != value {
-		let position = entry.position();
+	if typed != value {
+		let typing = entry.state_flags().contains(gtk::StateFlags::FOCUS_WITHIN);
+		let position = caret_in(&typed, entry.position(), value, typing);
 		entry.set_text(value);
-		entry.set_position(position.min(value.chars().count() as i32));
+		entry.set_position(position);
 	}
 
 	entry.set_placeholder_text(props.placeholder.as_deref());
@@ -2712,10 +2727,10 @@ fn connect(state: &Rc<RefCell<State>>, id: NodeId, widget: &Widget) {
 		let focus = gtk::EventControllerFocus::new();
 		let weak_focus = weak.clone();
 		let flag_focus = flag.clone();
-		focus.connect_enter(move |_| emit(&weak_focus, &flag_focus, id, NativeEvent::Focus));
+		focus.connect_enter(move |focus| emit_focus(&weak_focus, &flag_focus, id, focus, true));
 		let weak_focus = weak.clone();
 		let flag_focus = flag.clone();
-		focus.connect_leave(move |_| emit(&weak_focus, &flag_focus, id, NativeEvent::Blur));
+		focus.connect_leave(move |focus| emit_focus(&weak_focus, &flag_focus, id, focus, false));
 
 		widget.control.add_controller(focus);
 	}
@@ -2739,6 +2754,38 @@ fn connect(state: &Rc<RefCell<State>>, id: NodeId, widget: &Widget) {
 		});
 		widget.control.add_controller(key);
 	}
+}
+
+/// Tells the app that an element took or lost focus.
+///
+/// A batch moves focus itself when it closes a popover, and no listener runs
+/// inside a batch. The app then hears of it on the main loop's next idle
+/// turn, if it still holds.
+fn emit_focus(
+	weak: &Weak<RefCell<State>>,
+	flag: &Rc<Cell<bool>>,
+	id: NodeId,
+	controller: &gtk::EventControllerFocus,
+	focused: bool,
+) {
+	let event = if focused {
+		NativeEvent::Focus
+	} else {
+		NativeEvent::Blur
+	};
+
+	if !flag.get() {
+		emit(weak, flag, id, event);
+		return;
+	}
+
+	let (weak, flag) = (weak.clone(), flag.clone());
+	let controller = controller.clone();
+	glib::idle_add_local_once(move || {
+		if controller.contains_focus() == focused {
+			emit(&weak, &flag, id, event);
+		}
+	});
 }
 
 /// Turns each native control's own value signals into shared event
@@ -3188,12 +3235,14 @@ mod gtk_tests {
 		an_animated_scroll_moves_over_several_frames();
 		the_text_size_follows_the_font_resolution();
 		a_field_without_a_text_keeps_what_the_person_typed();
+		a_field_keeps_its_caret_when_the_app_rewrites_the_text();
 		a_spinner_reads_as_progress_unless_it_has_a_role();
 		text_keeps_the_space_around_it();
 		an_empty_text_area_shows_its_placeholder();
 		keys_reach_the_app_before_the_control();
 		a_popover_opens_beside_its_anchor_every_time();
 		a_list_leaves_the_field_it_hangs_from_alone();
+		the_app_hears_of_focus_a_closed_popover_gives_back();
 	}
 
 	fn keys_reach_the_app_before_the_control() {
@@ -3409,6 +3458,53 @@ mod gtk_tests {
 			&|| steps.borrow().ends_with(&["layout", "events"]),
 			"the window's events follow its layout",
 		);
+
+		window.destroy();
+	}
+
+	/// Closing a popover gives focus back to what had it, and the app hears of
+	/// that as it does of focus the person moves.
+	fn the_app_hears_of_focus_a_closed_popover_gives_back() {
+		let tree = |open: bool| {
+			View()
+				.class("p-6")
+				.child(Button("Account").id("account"))
+				.child(
+					Popover("account", open).child(Button("Sign out").class("h-[30px] w-[80px]")),
+				)
+		};
+		let mut surface = NativeSurface::new(GtkBackend::new());
+		surface.set_viewport(300.0, 300.0);
+		surface.set_root(&tree(false));
+		let root = surface.root().expect("the tree has a root");
+		let &[account, popover] = surface.children(root) else {
+			panic!("the root has two children");
+		};
+		let window = surface
+			.backend()
+			.open_window(root, "Menu", 300, 300)
+			.expect("the root has a frame");
+		let item = surface.children(popover)[0];
+		let heard = Rc::new(RefCell::new(Vec::new()));
+		let log = Rc::clone(&heard);
+		surface.backend().set_event_listener(move |id, event| {
+			log.borrow_mut().push((id, event));
+		});
+		let until_focus_is_on = |id: NodeId| {
+			let end = Instant::now() + Duration::from_secs(5);
+
+			while heard.borrow().last() != Some(&(id, NativeEvent::Focus)) {
+				assert!(Instant::now() < end, "{:?}", heard.borrow());
+				gtk::glib::MainContext::default().iteration(false);
+			}
+		};
+
+		control::<gtk::Button>(surface.backend(), account).grab_focus();
+		until_focus_is_on(account);
+		surface.set_root(&tree(true));
+		until_focus_is_on(item);
+		surface.set_root(&tree(false));
+		until_focus_is_on(account);
 
 		window.destroy();
 	}
@@ -3659,6 +3755,68 @@ mod gtk_tests {
 		props.value = None;
 		update(&mut backend, &props);
 		assert_eq!(shown(), (String::new(), String::new()));
+
+		window.destroy();
+	}
+
+	/// An app that groups the digits of a number writes a new text while the
+	/// person is in the middle of the old one.
+	fn a_field_keeps_its_caret_when_the_app_rewrites_the_text() {
+		let mut yoga = Yoga::new();
+		let [root, line, area] = std::array::from_fn(|_| yoga.create_node());
+		let mut backend = GtkBackend::new();
+		let insert = |child, index| Mutation::InsertChild {
+			parent: root,
+			child,
+			index,
+		};
+		let field = |value: &str| TextInput().value(value).props;
+		batch(
+			&mut backend,
+			[
+				create(root, NativeKind::View, NativeProps::default()),
+				create(line, NativeKind::TextInput, field("1234")),
+				create(area, NativeKind::TextArea, field("1234")),
+				insert(line, 0),
+				insert(area, 1),
+				layout(root, 0.0, 200.0),
+				layout(line, 0.0, 40.0),
+				layout(area, 60.0, 80.0),
+			],
+		);
+		let window = backend
+			.open_window(root, "Fields", 200, 200)
+			.expect("the root has a frame");
+		let entry = control::<gtk::Entry>(&backend, line);
+		let view = control::<gtk::TextView>(&backend, area);
+		let buffer = view.buffer();
+		let write = |backend: &mut GtkBackend, value: &str| {
+			for id in [line, area] {
+				batch(
+					backend,
+					[Mutation::UpdateProps {
+						id,
+						props: Box::new(field(value)),
+					}],
+				);
+			}
+
+			(entry.position(), buffer.cursor_position())
+		};
+		let place = |offset: i32| {
+			entry.set_position(offset);
+			buffer.place_cursor(&buffer.iter_at_offset(offset));
+		};
+
+		entry.grab_focus();
+		place(2);
+		assert_eq!(write(&mut backend, "1,234").0, 3);
+		place(5);
+		assert_eq!(write(&mut backend, "Bookings"), (8, 5));
+
+		view.grab_focus();
+		place(3);
+		assert_eq!(write(&mut backend, "1kings"), (3, 1));
 
 		window.destroy();
 	}

@@ -1361,10 +1361,13 @@ class WidgetHost(
                 // A field without a text belongs to the person typing in it.
                 val value = fieldText(props)
                 if (value != null && control.text.toString() != value) {
-                    val start = control.selectionStart.coerceAtLeast(0).coerceAtMost(value.length)
-                    val end = control.selectionEnd.coerceAtLeast(0).coerceAtMost(value.length)
+                    // The cursor of a field being typed in stays before the same text
+                    // as it was, or as far along as the new text reaches.
+                    val cursor = control.selectionEnd.coerceAtLeast(0)
+                    val after = control.text.substring(cursor)
+                    val typing = control.isFocused && value.endsWith(after)
                     control.setText(value)
-                    control.setSelection(start, end)
+                    control.setSelection(if (typing) value.length - after.length else cursor.coerceAtMost(value.length))
                 }
 
                 control.hint = props.string("placeholder")

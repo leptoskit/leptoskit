@@ -327,6 +327,48 @@ fn caret_moves_within_the_draft() {
 }
 
 #[test]
+fn the_caret_stays_at_what_is_typed_when_the_application_rewrites_it() {
+	let digits = shared(String::new());
+	let screen = {
+		let digits = Arc::clone(&digits);
+		move || {
+			// The application groups the digits it is given.
+			let mut grouped = digits.lock().unwrap().clone();
+
+			if let Some(thousands) = grouped.len().checked_sub(3).filter(|at| *at > 0) {
+				grouped.insert(thousands, ',');
+			}
+
+			TextInput()
+				.accessibility_label("Amount")
+				.value(grouped)
+				.on_change({
+					let digits = Arc::clone(&digits);
+					move |next: &str| *digits.lock().unwrap() = next.replace(',', "")
+				})
+				.class("w-20")
+		}
+	};
+	let mut events = vec![plain(KeyCode::Tab)];
+	events.extend("12345".chars().map(char));
+	// Between "3" and "4", where a letter pushes the comma along.
+	events.extend([
+		plain(KeyCode::Left),
+		plain(KeyCode::Left),
+		char('0'),
+		char('9'),
+	]);
+	let sink = session(screen, events, 16, 2);
+
+	assert_eq!(digits.lock().unwrap().as_str(), "1230945");
+	assert!(
+		sink.lines()[0].starts_with("1230,945"),
+		"{:?}",
+		sink.lines()
+	);
+}
+
+#[test]
 fn an_application_rewrite_replaces_the_draft() {
 	let value = shared(String::new());
 	let screen = {

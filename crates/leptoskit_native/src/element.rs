@@ -4161,6 +4161,49 @@ impl Element {
 		self
 	}
 
+	/// Runs `handler` when focus comes to this element or to one inside it,
+	/// whether the person moves it or your app does.
+	///
+	/// The elements around this one hear of it too. When focus goes from one
+	/// control inside this element to another, `on_blur` runs for the first
+	/// and `on_focus` for the second.
+	///
+	/// ```
+	/// use leptoskit_native::components::TextInput;
+	/// use leptoskit_native::components::View;
+	/// use leptoskit_reactive::RwSignal;
+	/// use leptoskit_reactive::Set;
+	///
+	/// fn search(focused: RwSignal<bool>) -> leptoskit_native::Element {
+	/// 	View().child(
+	/// 		TextInput()
+	/// 			.aria_label("Search")
+	/// 			.on_focus(move || focused.set(true))
+	/// 			.on_blur(move || focused.set(false)),
+	/// 	)
+	/// }
+	/// ```
+	#[inline]
+	#[must_use]
+	pub fn on_focus(self, handler: impl Fn() + Send + Sync + 'static) -> Self {
+		self.on(NativeEventSlot::Focus, move |_| {
+			handler();
+			crate::props::EventOutcome::Unhandled
+		})
+	}
+
+	/// Runs `handler` when focus leaves this element or one inside it: see
+	/// [`on_focus`](Self::on_focus). A field that checks what was typed does
+	/// it here, once the person is done with it.
+	#[inline]
+	#[must_use]
+	pub fn on_blur(self, handler: impl Fn() + Send + Sync + 'static) -> Self {
+		self.on(NativeEventSlot::Blur, move |_| {
+			handler();
+			crate::props::EventOutcome::Unhandled
+		})
+	}
+
 	/// Handles a boolean control's proposed checked state.
 	#[inline]
 	#[must_use]
