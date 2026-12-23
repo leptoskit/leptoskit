@@ -1065,7 +1065,7 @@ impl Pass {
 			return Some(View().class("flex-col gap-3 min-w-0").children(children));
 		};
 
-		let plan = match self.plan(node, tag, &component) {
+		let mut plan = match self.plan(node, tag, &component) {
 			Ok(plan) => plan,
 			Err(error) => return Some(self.failure(Some(node), error)),
 		};
@@ -1116,7 +1116,6 @@ impl Pass {
 			Vec::new()
 		};
 
-		let mut plan = plan;
 		let text = if component.content == Content::Label {
 			let mut pieces = Vec::new();
 			if let Err((node, error)) = label_pieces(&content, &mut pieces) {

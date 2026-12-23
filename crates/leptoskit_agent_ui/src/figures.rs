@@ -1,5 +1,7 @@
 //! Components that show things: lists, badges, and small graphics.
 
+use std::fmt::Write as _;
+
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 
@@ -308,7 +310,7 @@ pub(crate) fn gauge() -> Component {
 			}
 			let mut name = format!("{}: {percent}", props.text_or("label", "Gauge"));
 			if !repeats {
-				name.push_str(&format!(", {amounts}"));
+				let _ = write!(name, ", {amounts}");
 			}
 
 			if !cx.widgets().vectors() {
