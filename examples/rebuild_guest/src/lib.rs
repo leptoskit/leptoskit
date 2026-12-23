@@ -6,15 +6,34 @@
 //! a `RwSignal::new` in the screen body, which the rebuild creates again. A
 //! second screen stands in for another route: leaving the counter releases
 //! what it remembered, and coming back starts over.
+//!
+//! A third screen starts work while it is built: an effect, a task, and a
+//! task for each row of a list. The runtime has to run them without waiting
+//! for a plugin to answer or for the next event.
 #![cfg(target_arch = "wasm32")]
 #![allow(unsafe_code)] // Exported C names form the interpreter's entry points.
 
 use leptoskit::component;
 use leptoskit::prelude::*;
 
-/// Mounts the counter, with a signal that says which screen is showing.
+/// The viewport width at which the app opens on [`Work`].
+const WORK_WIDTH: f32 = 100.0;
+/// The viewport width at which the app opens on [`Restless`].
+const RESTLESS_WIDTH: f32 = 200.0;
+
+/// Mounts the counter, with a signal that says which screen is showing, or
+/// the screen the test asked for by the width it opened the app at.
 #[unsafe(no_mangle)]
 pub extern "C" fn leptoskit_main() {
+	match leptoskit::guest::viewport() {
+		Some((WORK_WIDTH, _)) => return leptoskit::guest::mount(Work),
+		Some((RESTLESS_WIDTH, _)) => {
+			let builds = RwSignal::new(0_u32);
+			return leptoskit::guest::mount(move || Restless(builds));
+		}
+		_ => {}
+	}
+
 	let counting = RwSignal::new(true);
 	leptoskit::guest::mount(move || {
 		if counting.get() {
@@ -23,6 +42,12 @@ pub extern "C" fn leptoskit_main() {
 			Elsewhere(counting)
 		}
 	});
+}
+
+/// Reports the viewport before the app starts and when it changes.
+#[unsafe(no_mangle)]
+pub extern "C" fn leptoskit_viewport(width: f32, height: f32) {
+	leptoskit::guest::set_viewport(width, height);
 }
 
 /// Two counts, one remembered and one not, and a way to leave.
@@ -48,6 +73,46 @@ fn Elsewhere(counting: RwSignal<bool>) -> Element {
 	View()
 		.class("flex-col gap-2 p-4")
 		.child(Button("Back").on_press(move || counting.set(true)))
+}
+
+/// What its effect, its task, its rows, and its button started.
+#[component]
+fn Work() -> Element {
+	let effect = RwSignal::new(0_u32);
+	let task = RwSignal::new(0_u32);
+	let rows = RwSignal::new(vec![1_u32, 2]);
+	let started = RwSignal::new(0_u32);
+	let pressed = RwSignal::new(0_u32);
+	leptoskit::reactive::Effect::new(move |_| effect.set(rows.get().len() as u32));
+	leptoskit::reactive::spawn_local(async move { task.set(1) });
+	let press = move || {
+		rows.update(|rows| rows.push(3));
+		leptoskit::reactive::spawn_local(async move { pressed.update(|count| *count += 1) });
+	};
+	View()
+		.child(Button("Add a row").on_press(press))
+		.child(Text(move || format!("Effect: {}", effect.get())))
+		.child(Text(move || format!("Task: {}", task.get())))
+		.child(Text(move || format!("Rows started: {}", started.get())))
+		.child(Text(move || format!("Pressed: {}", pressed.get())))
+		.child(For(
+			move || rows.get(),
+			|row| *row,
+			move |row| {
+				leptoskit::guest::spawn(async move { started.update(|count| *count += 1) });
+				Text(format!("Row {row}"))
+			},
+		))
+}
+
+/// A screen whose task builds it again, which queues the task again.
+#[component]
+fn Restless(builds: RwSignal<u32>) -> Element {
+	let count = builds.get();
+	leptoskit::reactive::spawn_local(async move { builds.set(count + 1) });
+	View()
+		.child(Button("Press"))
+		.child(Text(format!("Builds: {count}")))
 }
 
 /// Forwards platform-neutral events to the shared tree's handlers.
