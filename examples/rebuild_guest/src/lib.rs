@@ -5,7 +5,8 @@
 //! it. One count comes from `remember` and survives the rebuild; the other is
 //! a `RwSignal::new` in the screen body, which the rebuild creates again. A
 //! second screen stands in for another route: leaving the counter releases
-//! what it remembered, and coming back starts over.
+//! what it remembered, and coming back starts over. It also has a region that
+//! starts a task while it is built, as a page that asks for its data does.
 #![cfg(target_arch = "wasm32")]
 #![allow(unsafe_code)] // Exported C names form the interpreter's entry points.
 
@@ -42,12 +43,31 @@ fn Counter(counting: RwSignal<bool>) -> Element {
 		.child(Button("Leave").on_press(move || counting.set(false)))
 }
 
-/// Another route, which remembers nothing.
+/// Another route, which asks for its answers once it is told to.
 #[component]
 fn Elsewhere(counting: RwSignal<bool>) -> Element {
+	let asked = remember(|| 0_u32);
+	let answers = remember(|| 0_u32);
 	View()
 		.class("flex-col gap-2 p-4")
 		.child(Button("Back").on_press(move || counting.set(true)))
+		.child(Button("Ask").on_press(move || asked.update(|asked| *asked += 1)))
+		.child(For(
+			move || vec![asked.get()],
+			|asked| *asked,
+			move |asked| {
+				if asked > answers.get_untracked() {
+					// The runtime is still changing the tree this belongs to.
+					leptoskit::guest::spawn(async move {
+						answers.update(|answers| *answers += 1);
+						leptoskit::guest::render();
+					});
+					leptoskit::guest::render();
+				}
+
+				Text(move || format!("Asked {asked}, answered {}", answers.get()))
+			},
+		))
 }
 
 /// Forwards platform-neutral events to the shared tree's handlers.
