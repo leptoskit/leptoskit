@@ -200,6 +200,48 @@ struct MacKeyTests {
         #expect(editor.selectedRange() == NSRange(location: 6, length: 0))
     }
 
+    /// A field that groups the digits of a number keeps its caret at the digit being typed.
+    @Test func theCaretStaysAtTheTextBeingTyped() throws {
+        let scene = try Scene()
+        #expect(try scene.window.makeFirstResponder(scene.widget(2)))
+        let editor = try #require(scene.window.firstResponder as? NSTextView)
+
+        for (old, caret, new, expected) in [
+            ("1234", 4, "1,234", 5), ("12345", 3, "12,345", 4), ("abc", 1, "ABC", 1), ("abcdef", 5, "ab", 2),
+            ("cafe\u{301}", 3, "1 caf\u{E9}", 3)
+        ] {
+            try scene.render("{\"UpdateProps\":{\"id\":2,\"props\":{\"id\":\"field\",\"value\":\"\(old)\"}}}")
+            editor.setSelectedRange(NSRange(location: caret, length: 0))
+            try scene.render("{\"UpdateProps\":{\"id\":2,\"props\":{\"id\":\"field\",\"value\":\"\(new)\"}}}")
+            #expect(scene.window.firstResponder === editor)
+            #expect(editor.string == new)
+            #expect(editor.selectedRange() == NSRange(location: expected, length: 0), "\(old) to \(new)")
+        }
+    }
+
+    /// So does a text area, whose text view has the keyboard itself.
+    @Test func theCaretOfAnAreaStaysAtTheTextBeingTyped() throws {
+        let scene = try Scene()
+        try scene.render("""
+        {"Create":{"id":7,"kind":"text_area","props":{"id":"area"}}},
+        {"InsertChild":{"parent":1,"child":7,"index":3}},
+        {"UpdateLayout":{"id":7,"x":0,"y":160,"width":200,"height":80}}
+        """)
+        let text = try #require(scene.widget(7) as? MacTextArea).text
+        #expect(scene.window.makeFirstResponder(text))
+
+        for (old, caret, new, expected) in [
+            ("1234", 4, "1,234", 5), ("12345", 3, "12,345", 4), ("abc", 1, "ABC", 1), ("abcdef", 5, "ab", 2)
+        ] {
+            try scene.render("{\"UpdateProps\":{\"id\":7,\"props\":{\"id\":\"area\",\"value\":\"\(old)\"}}}")
+            text.setSelectedRange(NSRange(location: caret, length: 0))
+            try scene.render("{\"UpdateProps\":{\"id\":7,\"props\":{\"id\":\"area\",\"value\":\"\(new)\"}}}")
+            #expect(scene.window.firstResponder === text)
+            #expect(text.string == new)
+            #expect(text.selectedRange() == NSRange(location: expected, length: 0), "\(old) to \(new)")
+        }
+    }
+
     /// A list of suggestions opens under a field that goes on being typed in.
     @Test func aListLeavesTheKeyboardInItsField() throws {
         let scene = try Scene()
