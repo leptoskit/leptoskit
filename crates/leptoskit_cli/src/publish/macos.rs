@@ -34,8 +34,9 @@ pub struct Plan<'a> {
 	pub build: Option<u64>,
 	/// The signing identity.
 	pub identity: &'a str,
-	/// The Safari extension's entitlements, when the app carries it.
-	pub safari_entitlements: Option<&'a Path>,
+	/// The app extensions the app carries: each one's name, and the
+	/// entitlements to sign it with.
+	pub extensions: &'a [(&'a str, &'a Path)],
 	/// The app's own entitlements
 	/// ([`crate::native::desktop::distribution_entitlements`]): the
 	/// executable memory its machine code needs under the hardened runtime,
@@ -165,15 +166,19 @@ pub fn distribute(runner: &dyn Runner, plan: &Plan<'_>, key: &KeyFile) -> Result
 	// seals.
 	runner.run(&Tool::new("ditto").path(plan.built).path(&artifacts.app))?;
 
-	let appex = artifacts
-		.app
-		.join("Contents/PlugIns")
-		.join(format!("{}.appex", crate::native::safari::NAME));
 	let mut plists = vec![artifacts.app.join("Contents/Info.plist")];
-	let extension = plan.safari_entitlements.filter(|_| appex.is_dir());
+	let mut extensions = Vec::new();
 
-	if extension.is_some() {
-		plists.push(appex.join("Contents/Info.plist"));
+	for (name, entitlements) in plan.extensions {
+		let appex = artifacts
+			.app
+			.join("Contents/PlugIns")
+			.join(format!("{name}.appex"));
+
+		if appex.is_dir() {
+			plists.push(appex.join("Contents/Info.plist"));
+			extensions.push((appex, *entitlements));
+		}
 	}
 
 	for plist in &plists {
@@ -184,9 +189,9 @@ pub fn distribute(runner: &dyn Runner, plan: &Plan<'_>, key: &KeyFile) -> Result
 	// A build made for a distribution carries none of its own.
 	crate::native::desktop::embed_profile(&artifacts.app, plan.provisioning_profile)?;
 
-	// Inside out: the extension is sealed before the app that contains it.
-	if let Some(entitlements) = extension {
-		runner.run(&sign(plan.identity, &appex, Some(entitlements)))?;
+	// Inside out: an extension is sealed before the app that contains it.
+	for (appex, entitlements) in &extensions {
+		runner.run(&sign(plan.identity, appex, Some(entitlements)))?;
 	}
 
 	runner.run(&sign(
@@ -300,9 +305,13 @@ mod tests {
 			.replace("__VERSION__", "0.0.1");
 		std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
 		std::fs::write(app.join("Contents/Info.plist"), &info).unwrap();
-		let appex = app.join("Contents/PlugIns/SafariExtension.appex/Contents");
-		std::fs::create_dir_all(&appex).unwrap();
-		std::fs::write(appex.join("Info.plist"), &info).unwrap();
+
+		for name in ["SafariExtension", "Widgets"] {
+			let appex = app.join(format!("Contents/PlugIns/{name}.appex/Contents"));
+			std::fs::create_dir_all(&appex).unwrap();
+			std::fs::write(appex.join("Info.plist"), &info).unwrap();
+		}
+
 		app
 	}
 
@@ -317,7 +326,7 @@ mod tests {
 				version: "1.0.0",
 				build: None,
 				identity: "",
-				safari_entitlements: None,
+				extensions: &[],
 				entitlements: Path::new("/project/out/App.entitlements"),
 				provisioning_profile: None,
 			}
@@ -343,7 +352,8 @@ mod tests {
 		let root = tempfile::tempdir_in(base).unwrap();
 		let app = built(root.path());
 		let out = root.path().join("out");
-		let entitlements = root.path().join("entitlements.plist");
+		let safari = root.path().join("SafariExtension.entitlements");
+		let widgets = root.path().join("Widgets.entitlements");
 		let app_entitlements = root.path().join("App.entitlements");
 		let profile = root.path().join("push.provisionprofile");
 		std::fs::write(&profile, "developer id profile").unwrap();
@@ -364,7 +374,7 @@ mod tests {
 			version: "1.4.0",
 			build: Some(7),
 			identity: "Developer ID Application: Example (ABCDE12345)",
-			safari_entitlements: Some(&entitlements),
+			extensions: &[("SafariExtension", &safari), ("Widgets", &widgets)],
 			entitlements: &app_entitlements,
 			provisioning_profile: Some(&profile),
 		};
@@ -390,7 +400,8 @@ mod tests {
 			.collect();
 		insta::assert_snapshot!(seen.join("\n"), @r"
 		ditto <root>/App.app <root>/out/Notes.app
-		codesign --force --sign Developer ID Application: Example (ABCDE12345) --options runtime --timestamp --entitlements <root>/entitlements.plist <root>/out/Notes.app/Contents/PlugIns/SafariExtension.appex
+		codesign --force --sign Developer ID Application: Example (ABCDE12345) --options runtime --timestamp --entitlements <root>/SafariExtension.entitlements <root>/out/Notes.app/Contents/PlugIns/SafariExtension.appex
+		codesign --force --sign Developer ID Application: Example (ABCDE12345) --options runtime --timestamp --entitlements <root>/Widgets.entitlements <root>/out/Notes.app/Contents/PlugIns/Widgets.appex
 		codesign --force --sign Developer ID Application: Example (ABCDE12345) --options runtime --timestamp --entitlements <root>/App.entitlements <root>/out/Notes.app
 		codesign --verify --strict --deep <root>/out/Notes.app
 		hdiutil create -volname Notes -srcfolder <root>/out/Notes.app -ov -format UDZO <root>/out/Notes.dmg
@@ -420,6 +431,7 @@ mod tests {
 		for plist in [
 			"Contents/Info.plist",
 			"Contents/PlugIns/SafariExtension.appex/Contents/Info.plist",
+			"Contents/PlugIns/Widgets.appex/Contents/Info.plist",
 		] {
 			let plist = plist::Value::from_file(artifacts.app.join(plist)).unwrap();
 			let plist = plist.as_dictionary().unwrap();

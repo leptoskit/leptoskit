@@ -36,6 +36,7 @@ pub mod publish;
 pub mod schema;
 
 pub mod services;
+pub mod widgets;
 pub mod workspace;
 
 pub use assets::AndroidIcons;
@@ -1775,6 +1776,10 @@ pub struct NativeConfig {
 	/// chrome, vibrancy/Mica backdrop, and close-to-tray behavior).
 	#[serde(skip_serializing_if = "DesktopWindowConfig::is_default")]
 	pub window: DesktopWindowConfig,
+	/// Widgets people can add to their home screen, desktop, or Lock Screen
+	/// on macOS, iOS, and Android. The app needs the `home-widgets` plugin.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub widgets: Vec<widgets::WidgetConfig>,
 	/// With `mode = "menu-bar"` on macOS, show the app in a panel that drops
 	/// down from its menu-bar item instead of in a window.
 	#[serde(skip_serializing_if = "Option::is_none")]
@@ -1816,6 +1821,7 @@ impl Default for NativeConfig {
 			watchos: WatchosConfig::default(),
 			harmonyos: HarmonyosConfig::default(),
 			window: DesktopWindowConfig::default(),
+			widgets: Vec::new(),
 			panel: None,
 			viewport_width: 390.0,
 			viewport_height: 844.0,
@@ -1995,6 +2001,13 @@ pub struct IosConfig {
 	/// push entitlement.
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub aps_environment: Option<ApsEnvironment>,
+	/// The App Group the app shares with its widgets, such as
+	/// `group.com.example.notes`: iOS gives the two separate storage, and this
+	/// is the part both can reach. An app with `[[native.widgets]]` needs
+	/// one. Automatic signing registers it with Apple; for manual signing,
+	/// add it to the provisioning profile.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub app_group: Option<String>,
 }
 
 /// Which APNs environment an Apple app's entitlement names — `aps-environment`
@@ -5130,6 +5143,7 @@ impl LeptoskitConfig {
 		}
 
 		self.native.validate_requirements()?;
+		widgets::validate(&self.native)?;
 
 		if let Some(panel) = &self.native.panel {
 			if self.native.mode != application::NativeMode::MenuBar {
@@ -5452,6 +5466,9 @@ pub enum ConfigError {
 	/// A required/optional native capability or plugin declaration is invalid.
 	#[error("invalid native capability requirement: {0}")]
 	InvalidNativeRequirement(String),
+	/// A widget is malformed, or something it relies on is missing.
+	#[error("invalid native.widgets: {0}")]
+	InvalidWidgets(String),
 	/// No `leptoskit.toml` in this directory or any ancestor.
 	#[error("no {CONFIG_FILE} found in this directory or any ancestor")]
 	NotFound,

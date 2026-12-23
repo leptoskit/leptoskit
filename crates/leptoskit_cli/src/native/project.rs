@@ -1,4 +1,5 @@
-mod ios;
+pub(super) mod app_extension;
+pub(super) mod ios;
 pub(super) mod platform_sources;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -297,8 +298,8 @@ fn android_res_warning(root: &Path) -> Option<String> {
 	(!script.contains(".leptoskit/android/res")).then(|| {
 		format!(
 			"warning: {} doesn't add .leptoskit/android/res to the main source set's res \
-			 directories, so app.icon's launcher icons and app.launch_screen won't reach the app. \
-			 Add it next to the assets line, as `leptoskit new` writes it.",
+			 directories, so app.icon's launcher icons, app.launch_screen, and native.widgets \
+			 won't reach the app. Add it next to the assets line, as `leptoskit new` writes it.",
 			path.display()
 		)
 	})
@@ -462,17 +463,31 @@ fn android_host_for(
 		});
 	}
 
-	manifest = super::manifest::services::app_components(
-		&manifest,
-		&services,
-		&android_receivers(registry),
-	)?;
+	let mut receivers = android_receivers(registry);
+	// A watch and a headset have no home screen to put a widget on.
+	let widgets = target == Target::Android && super::widgets::android::configured(config);
+
+	if widgets {
+		write(
+			&sources.join(super::widgets::android::SOURCE),
+			&super::widgets::android::kotlin(config)?,
+		)?;
+		receivers.extend(super::widgets::android::receivers(config));
+	}
+
+	manifest = super::manifest::services::app_components(&manifest, &services, &receivers)?;
 	// `app.icon` becomes the launcher icons, in resources only leptoskit
 	// writes.
 	let res = dir.join("res");
 
 	if res.is_dir() {
 		std::fs::remove_dir_all(&res)?;
+	}
+
+	if widgets {
+		for (path, xml) in super::widgets::android::resources(config)? {
+			write(&res.join(path), &xml)?;
+		}
 	}
 
 	let icon = crate::icons::write(root, config, crate::icons::Platform::Android, &res)?;
@@ -512,7 +527,7 @@ fn android_host_for(
 	let launch_assets = launch
 		.as_ref()
 		.is_some_and(crate::launch::Launch::for_android);
-	if (icon || launch_assets)
+	if (icon || launch_assets || widgets)
 		&& let Some(warning) = android_res_warning(root)
 	{
 		crate::ui::warning(warning);
@@ -798,7 +813,9 @@ fn android_receivers(registry: &Registry) -> Vec<super::manifest::services::Rece
 		.map(|receiver| super::manifest::services::ReceiverComponent {
 			name: receiver.name.clone(),
 			exported: receiver.exported,
+			label: None,
 			actions: receiver.actions.clone(),
+			meta_data: Vec::new(),
 		})
 		.collect()
 }

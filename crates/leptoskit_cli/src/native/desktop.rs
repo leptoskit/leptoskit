@@ -65,6 +65,7 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, registry: &Registry) -> R
 	let app = resident_host(&config.native, &app).map_or(app, Cow::into_owned);
 	write(&directory.join("Sources/App.swift"), &app)?;
 	write_macos_entitlements(root, config)?;
+	super::widgets::apple::generate_macos(root, config, registry)?;
 	let mut sources = vec!["App.swift".to_owned(), "GeneratedPlugins.swift".to_owned()];
 
 	for source in super::project::platform_sources::MACOS {
@@ -196,6 +197,10 @@ pub fn build(
 			&bundle,
 			&root.join(crate::extension::OUTPUT).join("safari"),
 		)?;
+	}
+
+	if super::widgets::apple::configured(config, true) {
+		super::widgets::apple::assemble_macos(root, &bundle)?;
 	}
 
 	// The profile goes in before the signature seals the bundle.

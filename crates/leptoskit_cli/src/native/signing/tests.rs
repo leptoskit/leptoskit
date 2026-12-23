@@ -660,6 +660,18 @@ fn manual_ios_signing_names_its_identity_and_profile() {
 		.unwrap()
 		.to_string();
 	assert!(error.contains("Safari extension"), "{error}");
+
+	let widgets = config_for(
+		"\"ios\"",
+		"apple_team_id = \"ABCDE12345\"\nplugins = \
+		 [\"home-widgets\"]\n[native.ios]\nsigning-style = \"manual\"\napp-group = \
+		 \"group.com.example.notes\"\n[[native.widgets]]\nkind = \"status\"\nname = \"Status\"\n",
+	);
+	let error = IosSigning::resolve(root.path(), &widgets, &options, &env(&identity))
+		.err()
+		.unwrap()
+		.to_string();
+	assert!(error.contains("its widgets"), "{error}");
 }
 
 const P8: &str = "-----BEGIN PRIVATE \
