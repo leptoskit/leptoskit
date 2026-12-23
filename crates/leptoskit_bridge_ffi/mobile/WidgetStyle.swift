@@ -142,7 +142,7 @@ enum WidgetStyle {
     /// labels also outlive their elements: one that hid a decoration may hold a whole page next.
     private static func resetAccessibility(of widget: UIView, _ props: WidgetProps) {
         let container = type(of: widget) == UIView.self
-        let label = widget is MobileLabel
+        let label = widget is UILabel
 
         guard container || label || widget is PressView else { return }
         var traits: UIAccessibilityTraits = container ? .none : .staticText
