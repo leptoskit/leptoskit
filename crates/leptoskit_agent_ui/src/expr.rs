@@ -973,8 +973,8 @@ pub(crate) const FUNCTIONS: &[Function] = &[
 		"date",
 		"date(\"2027-03-09\", style = \"medium\")",
 		"A date as people write it: `medium` is `9 Mar 2027`, `short` is `9 Mar`, `weekday` is \
-		 `Tue 9 Mar`, `month` is `March 2027`, and `month-short` is `Mar`. A list of dates gives a \
-		 list, for a chart's labels.",
+		 `Tue 9 Mar`, `month` is `March 2027`, `month-short` is `Mar`, and `day` is `9`. A list of \
+		 dates gives a list, for a chart's labels.",
 	),
 	function!(
 		"days_between",
