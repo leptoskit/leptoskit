@@ -4,6 +4,7 @@
 	"greeting": "Saudações de {place}!",
 	"daysAway": "{days, plural, =0 {Cheguei hoje} one {# dia longe de casa} other {# dias longe de casa}}",
 	"photosTaken": "{count, plural, =0 {Nenhuma foto do mar ainda} one {Uma foto do mar} other {# fotos do mar}}",
+	"posted": "Enviado em {when, date, full}, com selo de {postage, number, ::currency/EUR}",
 	"languageLabel": "Idioma",
 	"daysLabel": "Dias fora"
 }

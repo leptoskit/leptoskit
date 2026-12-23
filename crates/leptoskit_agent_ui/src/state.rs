@@ -38,6 +38,26 @@ pub(crate) enum Variable {
 	Data(ArcRwSignal<Value>),
 }
 
+/// The items a part of a document sits inside: what an `<Each>` calls its
+/// row. They shadow the document's variables and never change in place, so a
+/// formula that reads nothing else is as good as a constant.
+pub(crate) type Locals = Arc<BTreeMap<String, Value>>;
+
+/// The document's variables as a part of it sees them.
+pub(crate) struct Scoped<'a> {
+	pub(crate) store: &'a Store,
+	pub(crate) locals: &'a Locals,
+}
+
+impl Scope for Scoped<'_> {
+	fn variable(&self, name: &str, budget: &mut Budget) -> Result<Option<Value>, FormulaError> {
+		match self.locals.get(name) {
+			Some(value) => Ok(Some(value.clone())),
+			None => self.store.variable(name, budget),
+		}
+	}
+}
+
 /// Every variable, shared by every render of the documents one
 /// [`AgentUi`](crate::AgentUi) shows.
 ///
@@ -53,6 +73,11 @@ pub(crate) struct Store {
 pub(crate) enum Declare {
 	Ok,
 	Refused(String),
+}
+
+/// Whether a component keeps this variable for itself.
+fn hidden(name: &str) -> bool {
+	name.contains('.')
 }
 
 impl Store {
@@ -107,6 +132,15 @@ impl Store {
 				Declare::Ok
 			}
 		}
+	}
+
+	/// Declares a component's own variable, unless the document did.
+	pub(crate) fn declare_missing(&self, name: &str, initial: Value, max: usize) -> Declare {
+		if self.lock().contains_key(name) {
+			return Declare::Ok;
+		}
+
+		self.declare_input(name, initial, max)
 	}
 
 	/// Declares or replaces a formula variable.
@@ -165,7 +199,12 @@ impl Store {
 		max_list: usize,
 		max_bytes: usize,
 	) -> BTreeMap<String, Value> {
-		let names: Vec<String> = self.lock().keys().cloned().collect();
+		let names: Vec<String> = self
+			.lock()
+			.keys()
+			.filter(|name| !hidden(name))
+			.cloned()
+			.collect();
 
 		names
 			.into_iter()
@@ -183,7 +222,9 @@ impl Store {
 		self.lock()
 			.iter()
 			.filter_map(|(name, variable)| match variable {
-				Variable::Input { signal, .. } => Some((name.clone(), signal.get_untracked())),
+				Variable::Input { signal, .. } if !hidden(name) => {
+					Some((name.clone(), signal.get_untracked()))
+				}
 				_ => None,
 			})
 			.collect()
@@ -198,6 +239,15 @@ impl Store {
 				Variable::Data(signal) => Some((name.clone(), signal.get_untracked())),
 				_ => None,
 			})
+			.collect()
+	}
+
+	/// The names of the application's data.
+	pub(crate) fn data_names(&self) -> Vec<String> {
+		self.lock()
+			.iter()
+			.filter(|(_, variable)| matches!(variable, Variable::Data(_)))
+			.map(|(name, _)| name.clone())
 			.collect()
 	}
 

@@ -11,7 +11,9 @@ use leptoskit_l10n::PluralRules;
 
 use crate::l10n::use_l10n;
 use crate::trip::PLACE;
+use crate::trip::POSTAGE;
 use crate::trip::Trip;
+use crate::trip::posted;
 
 /// The whole screen.
 #[component]
@@ -68,6 +70,7 @@ pub fn Card(trip: Trip) -> Element {
 			Text(move || l10n.greeting(PLACE))
 				.class("font-serif text-2xl font-bold text-indigo-950"),
 		)
+		.child(Text(move || l10n.posted(posted(), POSTAGE)).class("text-sm text-slate-600"))
 		.child(Text(move || l10n.days_away(trip.days.get())).class("text-slate-700"))
 		.child(Text(move || l10n.photos_taken(trip.photos.get())).class("text-slate-700"))
 		.child(

@@ -4878,15 +4878,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "intl_pluralrules"
-version = "7.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "078ea7b7c29a2b4df841a7f6ac8775ff6074020c6776d48491ce2268e068f972"
-dependencies = [
- "unic-langid",
-]
-
-[[package]]
 name = "inventory"
 version = "0.3.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6570,9 +6561,10 @@ dependencies = [
 name = "leptoskit_l10n"
 version = "0.5.1"
 dependencies = [
- "intl_pluralrules",
+ "chrono",
  "js-sys",
  "leptoskit_l10n_codegen",
+ "leptoskit_plugin_localization",
  "leptoskit_reactive",
  "leptoskit_yoga",
  "thiserror 2.0.21",
@@ -6584,6 +6576,7 @@ dependencies = [
 name = "leptoskit_l10n_codegen"
 version = "0.5.1"
 dependencies = [
+ "anyhow",
  "heck",
  "insta",
  "prettyplease 0.3.0",

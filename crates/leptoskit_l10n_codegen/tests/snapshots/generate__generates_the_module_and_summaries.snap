@@ -76,6 +76,18 @@ pub trait Messages: Send + Sync {
 /// The `en` messages, from `locales/en.arb`. The template every other locale translates.
 pub struct En;
 
+/// How this locale writes `{…, number}`.
+static EN_NUMBER: ::leptoskit_l10n::NumberPattern = ::leptoskit_l10n::NumberPattern {
+    zero: '0',
+    decimal: ".",
+    group: ",",
+    grouping: [3, 3, 1],
+    fraction: [0, 3],
+    scale: 0,
+    positive: ["", ""],
+    negative: ["-", ""],
+};
+
 impl Messages for En {
     fn app_title(&self) -> &'static str {
         "Field Notes"
@@ -84,9 +96,11 @@ impl Messages for En {
         if count == 0 {
             "Your cart is empty".to_owned()
         } else if count.unsigned_abs() == 1 {
-            format!("{count} item in your cart")
+            let count_text = EN_NUMBER.format(count);
+            format!("{count_text} item in your cart")
         } else {
-            format!("{count} items in your cart")
+            let count_text = EN_NUMBER.format(count);
+            format!("{count_text} items in your cart")
         }
     }
     #[allow(clippy::float_cmp)]
@@ -94,7 +108,8 @@ impl Messages for En {
         let km_form = if km == 1.0 {
             "one kilometre".to_owned()
         } else {
-            format!("{km} kilometres")
+            let km_text = EN_NUMBER.format(km);
+            format!("{km_text} kilometres")
         };
         format!("{km_form} to go")
     }
@@ -106,23 +121,23 @@ impl Messages for En {
     }
     fn inbox(&self, who: &str, count: i64) -> String {
         if who == "you" {
-            {
-                let count_form = if count.unsigned_abs() == 1 {
-                    format!("{count} message")
-                } else {
-                    format!("{count} messages")
-                };
-                format!("You have {count_form}")
-            }
+            let count_form = if count.unsigned_abs() == 1 {
+                let count_text = EN_NUMBER.format(count);
+                format!("{count_text} message")
+            } else {
+                let count_text = EN_NUMBER.format(count);
+                format!("{count_text} messages")
+            };
+            format!("You have {count_form}")
         } else {
-            {
-                let count_form = if count.unsigned_abs() == 1 {
-                    format!("{count} message")
-                } else {
-                    format!("{count} messages")
-                };
-                format!("{who} has {count_form}")
-            }
+            let count_form = if count.unsigned_abs() == 1 {
+                let count_text = EN_NUMBER.format(count);
+                format!("{count_text} message")
+            } else {
+                let count_text = EN_NUMBER.format(count);
+                format!("{count_text} messages")
+            };
+            format!("{who} has {count_form}")
         }
     }
     fn just_name(&self, name: &str) -> String {
@@ -150,6 +165,18 @@ pub struct Ar;
 static AR_PLURALS: ::std::sync::LazyLock<::leptoskit_l10n::PluralRules> = ::std::sync::LazyLock::new(||
 ::leptoskit_l10n::PluralRules::for_locale(&::leptoskit_l10n::__private::locale("ar")));
 
+/// How this locale writes `{…, number}`.
+static AR_NUMBER: ::leptoskit_l10n::NumberPattern = ::leptoskit_l10n::NumberPattern {
+    zero: '0',
+    decimal: ".",
+    group: ",",
+    grouping: [3, 3, 1],
+    fraction: [0, 3],
+    scale: 0,
+    positive: ["", ""],
+    negative: ["\u{200e}-", ""],
+};
+
 impl Messages for Ar {
     fn app_title(&self) -> &'static str {
         "ملاحظات ميدانية"
@@ -159,11 +186,18 @@ impl Messages for Ar {
             ::leptoskit_l10n::PluralCategory::Zero => "لا عناصر".to_owned(),
             ::leptoskit_l10n::PluralCategory::One => "عنصر واحد".to_owned(),
             ::leptoskit_l10n::PluralCategory::Two => "عنصران".to_owned(),
-            ::leptoskit_l10n::PluralCategory::Few => format!("{count} عناصر"),
-            ::leptoskit_l10n::PluralCategory::Many => {
-                format!("{count} عنصر\u{64b}ا")
+            ::leptoskit_l10n::PluralCategory::Few => {
+                let count_text = AR_NUMBER.format(count);
+                format!("{count_text} عناصر")
             }
-            ::leptoskit_l10n::PluralCategory::Other => format!("{count} عنصر"),
+            ::leptoskit_l10n::PluralCategory::Many => {
+                let count_text = AR_NUMBER.format(count);
+                format!("{count_text} عنصر\u{64b}ا")
+            }
+            ::leptoskit_l10n::PluralCategory::Other => {
+                let count_text = AR_NUMBER.format(count);
+                format!("{count_text} عنصر")
+            }
         }
     }
     #[allow(clippy::float_cmp)]
@@ -171,7 +205,8 @@ impl Messages for Ar {
         let km_form = if km == 1.0 {
             "كيلومتر واحد".to_owned()
         } else {
-            format!("{km} كيلومترات")
+            let km_text = AR_NUMBER.format(km);
+            format!("{km_text} كيلومترات")
         };
         format!("{km_form} متبقية")
     }
@@ -201,6 +236,18 @@ impl Messages for Ar {
 /// The `pt-BR` messages, from `locales/pt-BR.arb`. Messages it leaves out fall back to `En`: `distance`.
 pub struct PtBr;
 
+/// How this locale writes `{…, number}`.
+static PT_BR_NUMBER: ::leptoskit_l10n::NumberPattern = ::leptoskit_l10n::NumberPattern {
+    zero: '0',
+    decimal: ",",
+    group: ".",
+    grouping: [3, 3, 1],
+    fraction: [0, 3],
+    scale: 0,
+    positive: ["", ""],
+    negative: ["-", ""],
+};
+
 impl Messages for PtBr {
     fn app_title(&self) -> &'static str {
         "Notas de Campo"
@@ -209,9 +256,11 @@ impl Messages for PtBr {
         if count == 0 {
             "Seu carrinho está vazio".to_owned()
         } else if count.unsigned_abs() <= 1 {
-            format!("{count} item no carrinho")
+            let count_text = PT_BR_NUMBER.format(count);
+            format!("{count_text} item no carrinho")
         } else {
-            format!("{count} itens no carrinho")
+            let count_text = PT_BR_NUMBER.format(count);
+            format!("{count_text} itens no carrinho")
         }
     }
     fn distance(&self, km: f64) -> String {
@@ -225,23 +274,23 @@ impl Messages for PtBr {
     }
     fn inbox(&self, who: &str, count: i64) -> String {
         if who == "you" {
-            {
-                let count_form = if count.unsigned_abs() <= 1 {
-                    format!("{count} mensagem")
-                } else {
-                    format!("{count} mensagens")
-                };
-                format!("Você tem {count_form}")
-            }
+            let count_form = if count.unsigned_abs() <= 1 {
+                let count_text = PT_BR_NUMBER.format(count);
+                format!("{count_text} mensagem")
+            } else {
+                let count_text = PT_BR_NUMBER.format(count);
+                format!("{count_text} mensagens")
+            };
+            format!("Você tem {count_form}")
         } else {
-            {
-                let count_form = if count.unsigned_abs() <= 1 {
-                    format!("{count} mensagem")
-                } else {
-                    format!("{count} mensagens")
-                };
-                format!("{who} tem {count_form}")
-            }
+            let count_form = if count.unsigned_abs() <= 1 {
+                let count_text = PT_BR_NUMBER.format(count);
+                format!("{count_text} mensagem")
+            } else {
+                let count_text = PT_BR_NUMBER.format(count);
+                format!("{count_text} mensagens")
+            };
+            format!("{who} tem {count_form}")
         }
     }
     fn just_name(&self, name: &str) -> String {

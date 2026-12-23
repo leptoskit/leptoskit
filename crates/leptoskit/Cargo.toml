@@ -170,6 +170,7 @@ guest = [
 	"leptoskit_idp?/guest",
 	"leptoskit_rpc?/guest",
 	"leptoskit_devtools?/guest",
+	"leptoskit_l10n?/native",
 	"leptoskit_3d?/guest",
 	"leptoskit_plugin_android_intent?/guest",
 	"leptoskit_plugin_app_shortcuts?/guest",
