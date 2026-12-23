@@ -242,6 +242,8 @@ fn an_apps_own_commands_join_only_when_it_has_some() {
 	syn::parse_file(&main).unwrap();
 	syn::parse_file(&source(&own, "src/ux.rs")).unwrap();
 	assert!(main.contains("#[command(flatten)]\n\tApp(app_commands::Commands),"));
+	// An argument of theirs called `profile` is not the program's `--profile`.
+	assert!(main.contains("id = \"cli.profile\", long = \"profile\", value_name = \"PROFILE\""));
 	// They run before the runtime and the client that server calls need.
 	assert!(main.find("command.run()").unwrap() < main.find("tokio::runtime").unwrap());
 
@@ -261,6 +263,7 @@ fn an_apps_own_commands_join_only_when_it_has_some() {
 			"app_commands",
 			"command_failed",
 			"debug-assertions",
+			"id = \"cli.",
 			"of its own",
 		] {
 			assert!(

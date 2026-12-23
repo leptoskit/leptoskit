@@ -356,7 +356,10 @@ pub enum Commands {
 #[derive(Debug, clap::Subcommand)]
 pub enum Draft {
     /// Start a draft.
-    New,
+    New {
+        /// Where the draft's settings are. The program has a `--profile` too, for sign-ins.
+        profile: PathBuf,
+    },
 }
 
 impl Commands {
@@ -365,8 +368,8 @@ impl Commands {
             Self::Words { file } => std::fs::read_to_string(&file)
                 .map(|text| text.split_whitespace().count().to_string())
                 .map_err(|error| format!("{}: {error}", file.display())),
-            Self::Draft(Draft::New) => {
-                println!("started");
+            Self::Draft(Draft::New { profile }) => {
+                println!("started from {}", profile.display());
                 Ok(String::new())
             }
         }
@@ -431,7 +434,10 @@ fn app_cli_own_commands() {
 	};
 	fs::write(dir.join("note.txt"), "three short words").unwrap();
 	assert_eq!(text(&["words", "note.txt"]), "3\n");
-	assert_eq!(text(&["draft", "new"]), "started\n");
+	assert_eq!(
+		text(&["--profile", "work", "draft", "new", "short.toml"]),
+		"started from short.toml\n"
+	);
 	assert_eq!(
 		serde_json::from_str::<Value>(&text(&["--json", "words", "note.txt"])).unwrap(),
 		json!({"ok": true, "result": 3})
@@ -470,10 +476,12 @@ fn app_cli_own_commands() {
 			"notes",
 		),
 		(
-			COMMANDS.replace(
-				"file: PathBuf,",
-				"#[arg(long = \"json\")]\n        file: PathBuf,",
-			),
+			COMMANDS
+				.replace(
+					"        file: PathBuf,",
+					"        file: PathBuf,\n        #[arg(long)]\n        json: bool,",
+				)
+				.replace("Words { file }", "Words { file, .. }"),
 			"json",
 		),
 	] {

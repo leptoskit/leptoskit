@@ -179,18 +179,43 @@ fn generator(context: &Context<'_>) -> &'static str {
 	}
 }
 
+/// How a flag that every command takes is declared. Clap matches arguments by id, so beside an
+/// app's own commands these get ids that no field can have. Otherwise a command's `profile` would
+/// be read as the program's `--profile`, and fail each time it runs.
+fn shared_flag(context: &Context<'_>, flag: &str, takes_value: bool) -> String {
+	if context.commands.is_none() {
+		return "long".to_owned();
+	}
+
+	let value_name = if takes_value {
+		let name = flag.to_ascii_uppercase().replace('-', "_");
+		format!(", value_name = {}", rust_string(&name))
+	} else {
+		String::new()
+	};
+	format!(
+		"id = {}, long = {}{value_name}",
+		rust_string(&format!("cli.{flag}")),
+		rust_string(flag)
+	)
+}
+
 fn cli_header(context: &Context<'_>, sign_in: bool) -> String {
 	let profile = if sign_in {
-		"\t/// Select an independent sign-in for this server.\n\t#[arg(long, global = true, default_value = \"default\")]\n\tprofile: String,\n"
+		format!(
+			"\t/// Select an independent sign-in for this server.\n\t#[arg({}, global = true, default_value = \"default\")]\n\tprofile: String,\n",
+			shared_flag(context, "profile", true)
+		)
 	} else {
-		""
+		String::new()
 	};
 	let transport_field = if context.options.wire {
 		format!(
 			"\n\t/// HTTP wire transport (`json`, `wire`, `wire+raw`, `wire+lz4`, or \
-			 `wire+deflate`).\n\t/// Also read from `{env}` or `LEPTOSKIT_RPC_TRANSPORT`.\n\t#[arg(long, \
+			 `wire+deflate`).\n\t/// Also read from `{env}` or `LEPTOSKIT_RPC_TRANSPORT`.\n\t#[arg({flag}, \
 			 global = true, value_enum)]\n\ttransport: Option<CliTransport>,\n",
 			env = transport_env_name(context),
+			flag = shared_flag(context, "transport", true),
 		)
 	} else {
 		String::new()
@@ -202,8 +227,8 @@ fn cli_header(context: &Context<'_>, sign_in: bool) -> String {
 		 api::*;\nuse clap::Parser;\nuse clap::Subcommand;\n\n/// A typed \
 		 client for the {title} RPC.\n#[derive(Debug, Parser)]\n#[command(\n\tname = \
 		 {command_name},\n\tversion,\n\tabout = {about},\n)]\nstruct Cli {{\n\t/// The origin the \
-		 RPC is served from, such as https://api.example.com.\n\t#[arg(long, global = true)]\n\t\
-		 server_url: Option<String>,\n\t/// Print a compact JSON result or error. Device login is disabled.\n\t#[arg(long, global = true)]\n\tjson: bool,\n\t/// Fail instead of requesting interactive sign-in.\n\t#[arg(long, global = true)]\n\tnon_interactive: bool,\n{transport_field}{profile}\n\t#[command(subcommand)]\n\tcommand: \
+		 RPC is served from, such as https://api.example.com.\n\t#[arg({server_url}, global = true)]\n\t\
+		 server_url: Option<String>,\n\t/// Print a compact JSON result or error. Device login is disabled.\n\t#[arg({json}, global = true)]\n\tjson: bool,\n\t/// Fail instead of requesting interactive sign-in.\n\t#[arg({non_interactive}, global = true)]\n\tnon_interactive: bool,\n{transport_field}{profile}\n\t#[command(subcommand)]\n\tcommand: \
 		 Command,\n}}\n\n/// One command per published function.\n#[derive(Debug, Subcommand)]\nenum \
 		 Command {{\n",
 		banner = context.banner("//"),
@@ -212,6 +237,9 @@ fn cli_header(context: &Context<'_>, sign_in: bool) -> String {
 		login_module = if sign_in { "mod login;\n" } else { "" },
 		command_name = rust_string(&command_name(context)),
 		generator = generator(context),
+		server_url = shared_flag(context, "server-url", true),
+		json = shared_flag(context, "json", false),
+		non_interactive = shared_flag(context, "non-interactive", false),
 		about = rust_string(&format!(
 			"A command line for the {} RPC. Use --help on a command for arguments, permissions and examples.",
 			context.spec.title
