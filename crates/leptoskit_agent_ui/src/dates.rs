@@ -128,9 +128,10 @@ pub(crate) fn format(value: &Value, style: &Value) -> Result<Value, FormulaError
 		"weekday" => format!("{} {day} {short}", date.weekday()),
 		"month" => format!("{} {year}", date.month_name()),
 		"month-short" => short.to_owned(),
+		"day" => day.to_string(),
 		other => {
 			return Err(FormulaError(format!(
-				"`date` writes `medium`, `short`, `weekday`, `month`, or `month-short`, not \
+				"`date` writes `medium`, `short`, `weekday`, `month`, `month-short`, or `day`, not \
 				 {other:?}"
 			)));
 		}
@@ -162,6 +163,7 @@ mod tests {
 		assert_eq!(shown("2027-03-09", "weekday"), "Tue 9 Mar");
 		assert_eq!(shown("2027-03-09T08:00:00Z", "month"), "March 2027");
 		assert_eq!(shown("2027-03", "month-short"), "Mar");
+		assert_eq!(shown("2027-03-09", "day"), "9");
 		assert_eq!(
 			format(&Value::Null, &Value::Null).unwrap(),
 			Value::Null,
