@@ -34,6 +34,81 @@ final class MacValueSlider: NSSlider {
     override func accessibilityPerformDecrement() -> Bool { step(false) }
 }
 
+extension NSTextFieldCell {
+    /// Where a field's one line of text goes, centered from top to bottom. AppKit's own cells draw it
+    /// against the top edge of `natural`, however tall the field is.
+    fileprivate func centeredLine(_ natural: NSRect) -> NSRect {
+        var rect = natural
+
+        guard let font else { return rect }
+
+        let line = (font.ascender - font.descender + font.leading).rounded(.up)
+        let top = ((rect.height - line) / 2).rounded(.down)
+        rect.origin.y += top
+        rect.size.height = max(line, rect.height - top)
+
+        return rect
+    }
+}
+
+final class MacTextFieldCell: NSTextFieldCell {
+    /// Whether AppKit is placing the field editor in a rectangle that is already the text's.
+    private var isPlaced = false
+
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        isPlaced ? rect : centeredLine(super.drawingRect(forBounds: rect))
+    }
+
+    override func edit(
+        withFrame rect: NSRect, in controlView: NSView, editor: NSText, delegate: Any?, event: NSEvent?
+    ) {
+        let text = drawingRect(forBounds: rect)
+        isPlaced = true
+        defer { isPlaced = false }
+        super.edit(withFrame: text, in: controlView, editor: editor, delegate: delegate, event: event)
+    }
+
+    override func select(
+        withFrame rect: NSRect, in controlView: NSView, editor: NSText, delegate: Any?,
+        start: Int, length: Int
+    ) {
+        let text = drawingRect(forBounds: rect)
+        isPlaced = true
+        defer { isPlaced = false }
+        super.select(
+            withFrame: text, in: controlView, editor: editor, delegate: delegate, start: start, length: length)
+    }
+}
+
+/// The masked twin of `MacTextFieldCell`.
+final class MacSecureTextFieldCell: NSSecureTextFieldCell {
+    private var isPlaced = false
+
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        isPlaced ? rect : centeredLine(super.drawingRect(forBounds: rect))
+    }
+
+    override func edit(
+        withFrame rect: NSRect, in controlView: NSView, editor: NSText, delegate: Any?, event: NSEvent?
+    ) {
+        let text = drawingRect(forBounds: rect)
+        isPlaced = true
+        defer { isPlaced = false }
+        super.edit(withFrame: text, in: controlView, editor: editor, delegate: delegate, event: event)
+    }
+
+    override func select(
+        withFrame rect: NSRect, in controlView: NSView, editor: NSText, delegate: Any?,
+        start: Int, length: Int
+    ) {
+        let text = drawingRect(forBounds: rect)
+        isPlaced = true
+        defer { isPlaced = false }
+        super.select(
+            withFrame: text, in: controlView, editor: editor, delegate: delegate, start: start, length: length)
+    }
+}
+
 /// Several lines of editable text: a text view inside a scroll view. Return
 /// adds a line, the text wraps at the view's width, and the view scrolls its
 /// own content. AppKit's text view has no placeholder, so a label over the

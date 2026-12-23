@@ -66,6 +66,11 @@ final class PressButton: NSButton {
 /// the start of editing only at the first keystroke, so a field focused by a
 /// click or Tab would not report focus until the person typed.
 final class MacTextField: NSTextField {
+    override static var cellClass: AnyClass? {
+        get { MacTextFieldCell.self }
+        set { super.cellClass = newValue }
+    }
+
     var onFocus: (() -> Void)?
 
     override func becomeFirstResponder() -> Bool {
@@ -79,6 +84,11 @@ final class MacTextField: NSTextField {
 
 /// The masked twin of `MacTextField`.
 final class MacSecureTextField: NSSecureTextField {
+    override static var cellClass: AnyClass? {
+        get { MacSecureTextFieldCell.self }
+        set { super.cellClass = newValue }
+    }
+
     var onFocus: (() -> Void)?
 
     override func becomeFirstResponder() -> Bool {
