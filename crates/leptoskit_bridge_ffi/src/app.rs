@@ -978,6 +978,10 @@ impl App {
 			{
 				if let Some(reply) = guest.answer(&request) {
 					self.complete_inline(request.id, reply)?;
+
+					if self.has_much_to_render() {
+						break;
+					}
 				}
 
 				continue;
@@ -1010,9 +1014,20 @@ impl App {
 			});
 
 			self.complete_inline(request.id, reply)?;
+
+			if self.has_much_to_render() {
+				break;
+			}
 		}
 
 		Ok(NextRequest::Yield)
+	}
+
+	/// Whether answered calls changed so much that the platform should draw it
+	/// before the next one is answered. Each answer may render the whole
+	/// screen, and every render waits in memory until the platform takes it.
+	fn has_much_to_render(&mut self) -> bool {
+		self.host_mut().surface().backend().undrained_bytes() > MUCH_TO_RENDER
 	}
 
 	/// Completes a call answered in this app, then lets the guest run.
@@ -1773,9 +1788,9 @@ pub unsafe extern "C" fn lk_app_render_pending(app: *mut App) -> i32 {
 }
 
 /// The v1 JSON rendering protocol is separate from binary plugin payloads.
-/// Drain regularly: undrained mutation batches are limited to 32 MiB.
-/// Serialization is limited to 64 MiB; exceeding either limit returns `null`,
-/// records a diagnostic and disables further updates until the app is reloaded.
+/// Drain after every call: what a drain finds waits in memory until then. A
+/// failed app returns `null` and records a diagnostic; it takes no further
+/// updates until it is reloaded.
 ///
 /// # Safety
 /// `app` is exclusively borrowed on its owning thread.
@@ -1905,8 +1920,9 @@ pub unsafe extern "C" fn lk_app_error(app: *mut App) -> Buffer {
 	)
 }
 
-/// Services at most 64 Rust calls, then returns a native request (1), idle (0),
-/// or a request to yield and pump on the next UI turn (2). Negative is failure.
+/// Services at most 64 Rust calls, fewer when they change much of the screen,
+/// then returns a native request (1), idle (0), or a request to yield, draw, and
+/// pump on the next UI turn (2). Negative is failure.
 ///
 /// # Safety
 /// `app` is exclusively borrowed; `out` is writable. An available request
@@ -1934,13 +1950,18 @@ pub unsafe extern "C" fn lk_app_next_request(app: *mut App, out: *mut NativeRequ
 	}
 }
 
+/// About how many bytes of changes may wait before the platform is asked to draw
+/// them, ahead of the calls still to answer: far more than one screen takes.
+const MUCH_TO_RENDER: usize = 16 * 1024 * 1024;
+
 /// What [`App::next_platform_request`] found.
 enum NextRequest {
 	/// A call for a Swift, Kotlin, worker, or async plugin.
 	Platform(leptoskit_bridge::Request),
 	/// No call is waiting.
 	Idle,
-	/// It answered its limit of Rust calls; ask again on the next turn.
+	/// It answered its limit of Rust calls, or they changed much of the
+	/// screen; ask again on the next turn, after drawing.
 	Yield,
 }
 

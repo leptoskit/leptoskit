@@ -9,17 +9,18 @@ use super::Access;
 use super::HostNode;
 use super::HostState;
 use super::HostTrap;
-use super::MAX_NODE_PROPERTY_BYTES;
-use super::MAX_RENDER_PROPERTY_BYTES;
 use super::MAX_TREE_DEPTH;
-use super::PendingCommit;
 use super::host_trap;
+
+const PROPERTY_LIMIT: &str =
+	"the app put more text and data on the screen than a guest's memory holds; reload the guest";
 
 /// `node_create(id, kind)`: makes node `id` a widget of `kind`.
 pub(crate) fn node_create(state: &mut HostState, id: i64, kind: i32) -> Result<(), HostTrap> {
 	state.budget.charge(256)?;
 	state.check_nodes(usize::from(!state.nodes.contains_key(&id)))?;
 	let kind = leptoskit_native::wire::kind(kind).unwrap_or(NativeKind::View);
+	state.preserve(id);
 	let node = state.ensure_node(id);
 
 	// A different widget kind replaces the node and everything below it.
@@ -54,12 +55,6 @@ pub(crate) fn node_set_props(
 			.ok_or_else(|| host_trap(format!("props range {start}+{len} is out of bounds")))?
 	};
 
-	if len > MAX_NODE_PROPERTY_BYTES {
-		return Err(state
-			.budget
-			.reject("render property limit exceeded; reload the guest"));
-	}
-
 	state.budget.charge(256 + len)?;
 	let (is_new, old_bytes) = match state.nodes.get(&id) {
 		Some(node) => (false, node.property_bytes),
@@ -68,10 +63,8 @@ pub(crate) fn node_set_props(
 	state.check_nodes(usize::from(is_new))?;
 	let property_bytes = state.budget.property_bytes - old_bytes + len;
 
-	if property_bytes > MAX_RENDER_PROPERTY_BYTES {
-		return Err(state
-			.budget
-			.reject("render retained property limit exceeded; reload the guest"));
+	if property_bytes > state.budget.max_property_bytes {
+		return Err(state.budget.reject(PROPERTY_LIMIT));
 	}
 
 	// Decoded in place into the host's spare node, then swapped into the
@@ -104,16 +97,8 @@ pub(crate) fn node_set_props(
 		rive_bytes = previous.rive_bytes;
 		retained_bytes += rive_bytes;
 
-		if retained_bytes > MAX_NODE_PROPERTY_BYTES {
-			return Err(state.budget.reject(
-				"render property limit exceeded by retained Rive scene; reload the guest",
-			));
-		}
-
-		if property_bytes + rive_bytes > MAX_RENDER_PROPERTY_BYTES {
-			return Err(state
-				.budget
-				.reject("render retained property limit exceeded; reload the guest"));
+		if property_bytes + rive_bytes > state.budget.max_property_bytes {
+			return Err(state.budget.reject(PROPERTY_LIMIT));
 		}
 
 		let mut content = previous.wire.props.rive.clone().ok_or_else(|| {
@@ -123,6 +108,13 @@ pub(crate) fn node_set_props(
 			.replace_inputs(inputs)
 			.map_err(|error| host_trap(error.to_string()))?;
 		wire.props.rive = Some(content);
+	}
+
+	// Not `HostState::preserve`: the decoded node borrows the state.
+	if state.requested.is_some()
+		&& let Entry::Vacant(entry) = state.uncommitted.entry(id)
+	{
+		entry.insert(state.nodes.get(&id).cloned().map(Box::new));
 	}
 
 	let node = match state.nodes.entry(id) {
@@ -180,14 +172,17 @@ pub(crate) fn node_insert(
 		),
 		None => (false, 0, false, None),
 	};
-	let shifted = parent_len.saturating_sub(target_index);
-	state.budget.charge(256 + 8 * (sibling_count + shifted))?;
 
 	// A parent whose children changed may list unchanged siblings; one already
 	// at `index` under `parent` stays as it is.
 	if already_there {
-		return Ok(());
+		return state.budget.charge(256);
 	}
+
+	let shifted = parent_len.saturating_sub(target_index);
+	state
+		.budget
+		.charge(256 + moved_entries(sibling_count + shifted))?;
 
 	// Walk up from the parent: finding the child means the insert would close
 	// a cycle. The walk is bounded, so a hostile chain cannot stall the host.
@@ -224,6 +219,9 @@ pub(crate) fn node_insert(
 		state.check_nodes(additional)?;
 	}
 
+	state.preserve(parent);
+	state.preserve(child);
+
 	if old_parent.is_some() {
 		state.detach(child);
 	}
@@ -253,7 +251,9 @@ pub(crate) fn node_insert(
 
 /// `node_remove(parent, child)`: detaches `child` from `parent`.
 pub(crate) fn node_remove(state: &mut HostState, parent: i64, child: i64) -> Result<(), HostTrap> {
-	state.budget.charge(256 + 8 * state.sibling_count(child))?;
+	state
+		.budget
+		.charge(256 + moved_entries(state.sibling_count(child)))?;
 
 	if state.nodes.get(&child).and_then(|node| node.parent) == Some(parent) {
 		state.detach(child);
@@ -267,7 +267,8 @@ pub(crate) fn node_delete(state: &mut HostState, id: i64) -> Result<(), HostTrap
 	let child_count = state.nodes.get(&id).map_or(0, |node| node.children.len());
 	state
 		.budget
-		.charge(256 + 8 * (state.sibling_count(id) + child_count))?;
+		.charge(256 + moved_entries(state.sibling_count(id)) + 64 * child_count)?;
+	state.preserve(id);
 	state.detach(id);
 	state.roots.remove(&id);
 
@@ -275,6 +276,8 @@ pub(crate) fn node_delete(state: &mut HostState, id: i64) -> Result<(), HostTrap
 		state.budget.property_bytes -= node.property_bytes;
 
 		for child in node.children {
+			state.preserve(child);
+
 			if let Some(child_node) = state.nodes.get_mut(&child) {
 				child_node.parent = None;
 			}
@@ -286,7 +289,8 @@ pub(crate) fn node_delete(state: &mut HostState, id: i64) -> Result<(), HostTrap
 	Ok(())
 }
 
-/// `commit()`: readies the tree under the only root for the host loop.
+/// `commit()`: asks the host to render the tree under the only root, as it is
+/// now, when the guest returns.
 pub(crate) fn commit(state: &mut HostState) -> Result<(), HostTrap> {
 	state.budget.charge(256)?;
 
@@ -301,25 +305,17 @@ pub(crate) fn commit(state: &mut HostState) -> Result<(), HostTrap> {
 		}
 	};
 
-	// Only the nodes changed since the last commit are rebuilt, unless a
-	// commit is already waiting or the root itself changed.
-	if state.pending.is_none()
-		&& let Some(patches) = state.plan_patches(root)?
-	{
-		state.pending = Some(PendingCommit::Patch(patches));
-		state.commits = state.commits.saturating_add(1);
-		state.clear_dirty();
-		crate::trace::on_commit(state, root)?;
-
-		return Ok(());
-	}
-
-	let pending = state.assemble_checked(root)?;
-	state.pending = Some(pending);
+	state.requested = Some(root);
+	state.uncommitted.clear();
 	state.commits = state.commits.saturating_add(1);
-	state.clear_dirty();
-	crate::trace::on_commit(state, root)?;
-	Ok(())
+	crate::trace::on_commit(state, root)
+}
+
+/// The work of moving or scanning past `entries` of a child list. They are
+/// eight bytes each and sit side by side, so the host passes several in the
+/// time it reads one byte of props.
+const fn moved_entries(entries: usize) -> usize {
+	entries / 4
 }
 
 /// Why a node's props did not decode, as the trap's message and an error

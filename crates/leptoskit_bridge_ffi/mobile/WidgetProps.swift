@@ -225,6 +225,21 @@ struct WidgetAria: Decodable, Equatable {
 
     /// Rust serializes `aria_value_text`; keep `valueText` for legacy fixtures.
     var resolvedValueText: String? { ariaValueText ?? valueText }
+
+    /// Whether this is the chosen or current one among its neighbours. The same rule as `Aria::is_chosen`
+    /// in `leptoskit_native`.
+    var isChosen: Bool {
+        ariaSelected == true || (ariaCurrent ?? "false") != "false"
+            || (role == "radio" || role == "menuitemradio") && ariaChecked == "true"
+    }
+
+    /// Roles read as one thing, with nothing to find inside. The same list as `Role::reads_as_one` in
+    /// `leptoskit_native`.
+    static let readAsOne: Set = [
+        "button", "checkbox", "heading", "img", "link", "math", "menuitem", "menuitemcheckbox", "menuitemradio",
+        "meter", "option", "paragraph", "progressbar", "radio", "scrollbar", "separator", "slider", "switch",
+        "tab", "term", "time", "tooltip"
+    ]
 }
 
 /// Where a scroll view's content is scrolled to, in points, as `Element::scroll_offset` sets it.
