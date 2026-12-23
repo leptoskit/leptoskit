@@ -496,9 +496,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             area.onChange = { [weak self, weak area] value in
                 guard let self, let area else { return }
                 self.event(item.id, 1, value)
-                if let expected = self.properties[item.id]?.value, area.text.string != expected {
-                    area.text.string = expected
-                }
+                if let expected = self.properties[item.id]?.value { area.text.replaceText(with: expected) }
             }
             area.onFocus = { [weak self] focused in self?.focusChanged(item.id, focused) }
             widget = area
@@ -698,14 +696,12 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             // truncate to `maxLength` before the proposal leaves.
             if let max = properties[id]?.maxLength, value.count > max {
                 value = String(value.prefix(max))
-                field.stringValue = value
+                field.replaceText(with: value)
             }
 
             event(id, 1, value)
 
-            if let expected = properties[id]?.value, field.stringValue != expected {
-                field.stringValue = expected
-            }
+            if let expected = properties[id]?.value { field.replaceText(with: expected) }
         }
     }
 
@@ -1092,7 +1088,7 @@ enum MacWidgetStyle {
         // is turned off below for a read-only one.
         let value = props.value ?? props.text ?? ""
 
-        if field.stringValue != value { field.stringValue = value }
+        field.replaceText(with: value)
         field.contentType = contentType(props.textContent)
         field.font = font(props)
         (field.cell as? MacFieldCell)?.insets = props.contentInsets

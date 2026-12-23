@@ -1340,11 +1340,8 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			// value can still be selected and copied.
 			field.setEditable(props.read_only != Some(true));
 			field.setSelectable(true);
-			// Rewriting an unchanged value would move the caret while typing.
-			if let Some(value) = written
-				&& field.stringValue().to_string() != value
-			{
-				field.setStringValue(&NSString::from_str(&value));
+			if let Some(value) = written {
+				text_box::write_field(field, &value);
 			}
 
 			field.setEnabled(enabled);
@@ -1406,11 +1403,8 @@ fn apply_area(
 	text.setAutomaticSpellingCorrectionEnabled(corrects);
 	text.setContinuousSpellCheckingEnabled(corrects);
 
-	// Rewriting an unchanged value would move the caret while typing.
-	if let Some(value) = written
-		&& text.string().to_string() != value
-	{
-		text.setString(&NSString::from_str(&value));
+	if let Some(value) = written {
+		text_box::write_area(text, &value);
 	}
 
 	// A text view has no placeholder, so a label over it stands in
