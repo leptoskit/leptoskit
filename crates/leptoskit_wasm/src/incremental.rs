@@ -7,6 +7,10 @@
 //! which child lists changed (`dirty_structure`), and a commit hands the
 //! surface one [`SourcePatch`] per changed region.
 //!
+//! A `commit` only names the tree to show. The host plans and applies the
+//! patches once, when the guest returns, so a turn that commits for each part
+//! it changed costs what one commit of all of them does.
+//!
 //! The committed wire tree is mirrored in [`Committed`], apart from the
 //! guest's mutable forest, so widgets pair with wire ids even while the guest
 //! holds uncommitted edits.
