@@ -24,4 +24,6 @@ An app can now declare the actions a document's buttons may send, check a docume
 - A `Stat` whose `delta` is zero shows it quietly, without an arrow.
 - A long sentence with a formula or a link in it wraps inside its card, and a `NumberField` for money starts as `4.50`.
 - A document that grows when the user presses something now stays within `Limits::max_nodes` too.
+- `Text` tags in a `<Row>`, one to a line, are the row's items, so a heading written that way stands above its column. A `class` such as `flex-1` also holds for a component that follows a variable.
+- A `DataTable` gives a column with long words more of the width and sets amounts to the right, `Progress` and `Gauge` write a share once as `42%`, and an input inside a `Card` has a line around it.
 - `AgentUiViews` draws the new inputs in MCP Apps hosts.

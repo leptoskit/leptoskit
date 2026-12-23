@@ -141,7 +141,9 @@ pub(crate) fn loud(theme: &Theme, element: Element) -> Element {
 /// at the sides belongs to the box around the field. `field` keeps the space
 /// above and below, which leaves the whole height of the box to tap.
 pub(crate) fn boxed_field(theme: &Theme, field: Element) -> Element {
-	quiet(theme, View().class("rounded-lg px-3 min-w-0"))
+	quiet(theme, View().class("rounded-lg px-3 min-w-0 border"))
+		// On a card the box has the colour of what is behind it.
+		.class(theme.class("border", "line"))
 		.child(field.class("w-full min-w-0 border-0 bg-[#00000000] py-2"))
 }
 
@@ -575,6 +577,16 @@ fn stat() -> Component {
 	.inert()
 }
 
+/// `value` out of `max`. As a percentage that is one figure, and a part of a
+/// whole of 1 is a percentage already.
+pub(crate) fn amount_of(format: &Format, value: f64, max: f64) -> String {
+	if matches!(format, Format::Percent) {
+		format.shown(value / max)
+	} else {
+		format!("{} of {}", format.shown(value), format.shown(max))
+	}
+}
+
 fn progress() -> Component {
 	Component::new(
 		"Progress",
@@ -599,7 +611,7 @@ fn progress() -> Component {
 			};
 
 			let fraction = (value / max).clamp(0.0, 1.0) as f32;
-			let amount = format!("{} of {}", format.shown(value), format.shown(max));
+			let amount = amount_of(&format, value, max);
 
 			let mut header = View().class("flex-row gap-2 items-center min-w-0");
 			if props.has("label") {
@@ -607,19 +619,14 @@ fn progress() -> Component {
 			}
 
 			header = header.child(
-				Text(amount)
+				Text(amount.clone())
 					.class("text-sm")
 					.class(theme.class("text", if over { "negative" } else { "muted" })),
 			);
 
 			Ok(View()
 				.class("flex-col gap-1.5 min-w-0")
-				.aria_label(format!(
-					"{}: {} of {}",
-					props.text_or("label", "Progress"),
-					format.shown(value),
-					format.shown(max)
-				))
+				.aria_label(format!("{}: {amount}", props.text_or("label", "Progress")))
 				.child(header)
 				.child(meter(&theme, fraction, fill, "h-2")))
 		},
@@ -684,6 +691,16 @@ fn spinner() -> Component {
 	.inert()
 }
 
+/// How many letters the longest word of a cell has, within what a column can
+/// ask for.
+fn longest_word(text: &str) -> usize {
+	text.split_whitespace()
+		.map(|word| word.chars().count())
+		.max()
+		.unwrap_or_default()
+		.clamp(5, 16)
+}
+
 fn data_table() -> Component {
 	Component::new(
 		"DataTable",
@@ -712,40 +729,66 @@ fn data_table() -> Component {
 			let theme = cx.theme().clone();
 			let rule = theme.class("bg", "line");
 
-			let header = View()
-				.class("flex-row min-w-0")
-				.children(columns.iter().enumerate().map(|(index, column)| {
-					let title = headers.get(index).unwrap_or(column);
-					View()
-						.class("flex-1 min-w-0 px-2 py-1.5")
-						.child(Text(title.clone()).class("text-sm font-semibold"))
-				}));
-
-			let mut table = View().class("flex-col min-w-0").child(header);
+			let titles: Vec<String> = columns
+				.iter()
+				.enumerate()
+				.map(|(index, column)| headers.get(index).unwrap_or(column).clone())
+				.collect();
+			// A column is as wide as its longest word asks for, so that a name
+			// does not run into the column beside it.
+			let mut widths: Vec<usize> = titles.iter().map(|title| longest_word(title)).collect();
+			let mut lines = Vec::with_capacity(shown_rows);
 			for row in &rows[..shown_rows] {
-				let cells = columns.iter().map(|column| {
-					let value = match row {
-						Value::Record(fields) => fields.get(column).cloned().unwrap_or_default(),
-						_ => Value::Null,
-					};
-					let text = match &value {
-						Value::Number(number) if money_columns.contains(column) => {
-							currency.format(*number)
+				let line: Vec<String> = columns
+					.iter()
+					.map(|column| {
+						let value = match row {
+							Value::Record(fields) => {
+								fields.get(column).cloned().unwrap_or_default()
+							}
+							_ => Value::Null,
+						};
+						match &value {
+							Value::Number(number) if money_columns.contains(column) => {
+								currency.format(*number)
+							}
+							value if date_columns.contains(column) => {
+								dates::format(value, &Value::Null)
+									.map_or_else(|_| display(value), |date| display(&date))
+							}
+							value => display(value),
 						}
-						value if date_columns.contains(column) => {
-							dates::format(value, &Value::Null)
-								.map_or_else(|_| display(value), |date| display(&date))
-						}
-						value => display(value),
-					};
+					})
+					.collect();
+				for (width, text) in widths.iter_mut().zip(&line) {
+					*width = longest_word(text).max(*width);
+				}
+				lines.push(line);
+			}
 
+			let cells = |texts: Vec<String>, class: &'static str| {
+				let cells = texts.into_iter().enumerate().map(|(index, text)| {
+					// Amounts line up on their last digit.
+					let end = if money_columns.contains(&columns[index]) {
+						"text-end"
+					} else {
+						""
+					};
+					let grow = widths[index] as f32;
 					View()
-						.class("flex-1 min-w-0 px-2 py-1.5")
-						.child(Text(text).class("text-sm"))
+						.class("flex-1 min-w-0 px-1 py-1.5 overflow-hidden")
+						.with_style(move |style| style.flex_grow = grow)
+						.child(Text(text).class("text-sm").class(class).class(end))
 				});
+				View().class("flex-row min-w-0").children(cells)
+			};
+			let mut table = View()
+				.class("flex-col min-w-0")
+				.child(cells(titles, "font-semibold"));
+			for line in lines {
 				table = table
 					.child(View().class("h-px w-full").class(&rule))
-					.child(View().class("flex-row min-w-0").children(cells));
+					.child(cells(line, ""));
 			}
 
 			if rows.len() > shown_rows {

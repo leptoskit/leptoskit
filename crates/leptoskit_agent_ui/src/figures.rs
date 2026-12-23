@@ -3,6 +3,7 @@
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 
+use crate::builtins::amount_of;
 use crate::builtins::label;
 use crate::builtins::meter;
 use crate::builtins::quiet;
@@ -293,15 +294,22 @@ pub(crate) fn gauge() -> Component {
 			let role = tone(&props.text_or("tone", "accent"));
 			let fraction = share.clamp(0.0, 1.0) as f32;
 			let percent = format!("{}%", (share * 100.0).round());
-			let amounts = format!("{} of {}", format.shown(value), format.shown(max));
+			let amounts = amount_of(&format, value, max);
+			// The ring has the percentage in it already.
+			let repeats = matches!(format, Format::Percent);
 			let mut words = View().class("flex-col gap-0.5 min-w-0");
 
 			if props.has("label") {
 				words = words.child(Text(props.text("label")?).class("font-semibold"));
 			}
 
-			words = words.child(label(&theme, amounts.clone()));
-			let name = format!("{}: {percent}, {amounts}", props.text_or("label", "Gauge"));
+			if !repeats || !cx.widgets().vectors() {
+				words = words.child(label(&theme, amounts.clone()));
+			}
+			let mut name = format!("{}: {percent}", props.text_or("label", "Gauge"));
+			if !repeats {
+				name.push_str(&format!(", {amounts}"));
+			}
 
 			if !cx.widgets().vectors() {
 				return Ok(View()
