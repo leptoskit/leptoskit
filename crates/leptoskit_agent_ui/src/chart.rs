@@ -23,17 +23,23 @@ use leptoskit_yoga::Dimension;
 
 use crate::Theme;
 use crate::builtins::meter;
-use crate::builtins::shown;
+use crate::format::Format;
+use crate::format::symbol_prop;
 use crate::registry::Component;
 use crate::registry::Context;
 use crate::registry::Prop;
 use crate::registry::Props;
-use crate::value::format_number;
 
 /// The most bars before labels thin out to every few.
 const MAX_LABELLED_BARS: usize = 12;
 /// The most bars that carry their value at the tip.
 const MAX_VALUE_LABELS: usize = 8;
+
+/// What a plot draws besides its series.
+struct Options {
+	stacked: bool,
+	target: Option<f64>,
+}
 
 /// One named run of values.
 struct Series {
@@ -54,9 +60,13 @@ pub(crate) fn chart() -> Component {
 	.prop(
 		Prop::text(
 			"type",
-			crate::doc_str!("`bar`, `line`, `area`, `pie`, or `donut`."),
+			crate::doc_str!(
+				"`bar`, `rows`, `line`, `area`, `pie`, or `donut`. `rows` lays its bars on their \
+				 side, with room for long names."
+			),
 		)
-		.default(crate::doc_str!("bar")),
+		.default(crate::doc_str!("bar"))
+		.one_of(["bar", "rows", "line", "area", "pie", "donut"]),
 	)
 	.prop(Prop::list(
 		"labels",
@@ -79,9 +89,10 @@ pub(crate) fn chart() -> Component {
 			"format",
 			crate::doc_str!("How values show: `number`, `money`, or `percent` (of a fraction)."),
 		)
-		.default(crate::doc_str!("number")),
+		.default(crate::doc_str!("number"))
+		.one_of(["number", "money", "percent"]),
 	)
-	.prop(crate::builtins::symbol_prop())
+	.prop(symbol_prop())
 	.prop(
 		Prop::number(
 			"height",
@@ -89,6 +100,21 @@ pub(crate) fn chart() -> Component {
 		)
 		.default(crate::doc_str!("180")),
 	)
+	.prop(
+		Prop::bool(
+			"stacked",
+			crate::doc_str!("Stacks the series of a `bar` or `rows` chart into one bar each."),
+		)
+		.default(crate::doc_str!("false")),
+	)
+	.prop(Prop::number(
+		"target",
+		crate::doc_str!("A level to compare with, drawn as a line across the plot."),
+	))
+	.prop(Prop::text(
+		"targetLabel",
+		crate::doc_str!("What the target is, such as `Budget`."),
+	))
 	.data_child("Series")
 	.children(crate::doc_str!("Any number of <Series> tags, up to 8."))
 	.example(crate::doc_str!(
@@ -116,7 +142,7 @@ pub(crate) fn series() -> Component {
 
 fn render(props: &Props, cx: &mut Context) -> Result<Element, String> {
 	let kind = props.text_or("type", "bar");
-	let format = crate::builtins::format_of(props);
+	let format = Format::of(props, cx);
 	let labels = props.texts("labels")?;
 	let height = props.number_or("height", 180.0)?.clamp(80.0, 480.0) as f32;
 
@@ -138,25 +164,48 @@ fn render(props: &Props, cx: &mut Context) -> Result<Element, String> {
 
 	check(&series, &labels, cx)?;
 
+	let options = Options {
+		stacked: props.bool_or("stacked", false) && series.len() > 1,
+		target: if props.has("target") {
+			Some(props.number("target")?).filter(|target| target.is_finite())
+		} else {
+			None
+		},
+	};
+
+	if options.stacked
+		&& series
+			.iter()
+			.flat_map(|series| &series.values)
+			.any(|value| *value < 0.0)
+	{
+		return Err("cannot stack negative values; leave out `stacked`".to_owned());
+	}
+
 	let theme = cx.theme().clone();
 
 	let plot = match kind.as_str() {
-		"bar" => bars(cx, &theme, &series, &labels, &format, height)?,
+		"bar" => bars(cx, &theme, &series, &labels, &format, height, &options)?,
+		"rows" => rows(cx, &theme, &series, &labels, &format, &options)?,
 		// Without vector paths, change over time still reads as columns, and
 		// parts of a whole as the legend's amounts and shares.
 		"line" | "area" if !cx.ui.widgets.vectors() => {
-			bars(cx, &theme, &series, &labels, &format, height)?
+			bars(cx, &theme, &series, &labels, &format, height, &options)?
 		}
 		"pie" | "donut" if !cx.ui.widgets.vectors() => {
 			parts(cx, &theme, &series[0], &labels, &format)?
 		}
-		"line" => lines(cx, &theme, &series, &labels, &format, height, false)?,
-		"area" => lines(cx, &theme, &series, &labels, &format, height, true)?,
+		"line" => lines(
+			cx, &theme, &series, &labels, &format, height, false, &options,
+		)?,
+		"area" => lines(
+			cx, &theme, &series, &labels, &format, height, true, &options,
+		)?,
 		"pie" => pie(cx, &theme, &series[0], &labels, &format, height, false)?,
 		"donut" => pie(cx, &theme, &series[0], &labels, &format, height, true)?,
 		other => {
 			return Err(format!(
-				"`type` is `bar`, `line`, `area`, `pie`, or `donut`, not `{other}`"
+				"`type` is `bar`, `rows`, `line`, `area`, `pie`, or `donut`, not `{other}`"
 			));
 		}
 	};
@@ -174,7 +223,26 @@ fn render(props: &Props, cx: &mut Context) -> Result<Element, String> {
 		chart = chart.child(legend(&theme, &series));
 	}
 
-	Ok(chart.child(plot))
+	chart = chart.child(plot);
+
+	if let Some(target) = options.target
+		&& !matches!(kind.as_str(), "pie" | "donut")
+	{
+		let name = props.text_or("targetLabel", "Target");
+		chart = chart.child(
+			View()
+				.class("flex-row gap-1.5 items-center")
+				.aria_hidden(true)
+				.child(View().class("w-4 h-0.5").class(theme.class("bg", "muted")))
+				.child(
+					Text(format!("{name} {}", format.shown(target)))
+						.class("text-xs")
+						.class(theme.class("text", "muted")),
+				),
+		);
+	}
+
+	Ok(chart)
 }
 
 fn check(series: &[Series], labels: &[String], cx: &Context) -> Result<(), String> {
@@ -224,7 +292,7 @@ fn check(series: &[Series], labels: &[String], cx: &Context) -> Result<(), Strin
 }
 
 /// What the chart shows, for screen readers.
-fn summary(props: &Props, series: &[Series], labels: &[String], format: &str) -> String {
+fn summary(props: &Props, series: &[Series], labels: &[String], format: &Format) -> String {
 	let mut text = props.text_or("title", "Chart");
 
 	for series in series {
@@ -241,8 +309,8 @@ fn summary(props: &Props, series: &[Series], labels: &[String], format: &str) ->
 			.enumerate()
 			.take(24)
 			.map(|(index, value)| match labels.get(index) {
-				Some(label) => format!("{label} {}", shown(*value, format)),
-				None => shown(*value, format),
+				Some(label) => format!("{label} {}", format.shown(*value)),
+				None => format.shown(*value),
 			})
 			.collect::<Vec<_>>();
 		text.push_str(&items.join(", "));
@@ -253,34 +321,6 @@ fn summary(props: &Props, series: &[Series], labels: &[String], format: &str) ->
 	}
 
 	text
-}
-
-/// A short form for axis labels: `1.2K`, `$3M`.
-fn compact(value: f64, format: &str) -> String {
-	let magnitude = value.abs();
-	let (scaled, suffix) = if magnitude >= 1e9 {
-		(value / 1e9, "B")
-	} else if magnitude >= 1e6 {
-		(value / 1e6, "M")
-	} else if magnitude >= 1e3 {
-		(value / 1e3, "K")
-	} else {
-		return shown(value, format);
-	};
-
-	let number = format_number((scaled * 10.0).round() / 10.0);
-
-	match format.strip_prefix("money") {
-		Some(symbol) => {
-			let symbol = if symbol.is_empty() { "$" } else { symbol };
-			if value < 0.0 {
-				format!("-{symbol}{}{suffix}", number.trim_start_matches('-'))
-			} else {
-				format!("{symbol}{number}{suffix}")
-			}
-		}
-		None => format!("{number}{suffix}"),
-	}
 }
 
 /// The class that paints series `index`, counting from 0.
@@ -337,10 +377,15 @@ fn percent_height(element: Element, fraction: f64) -> Element {
 }
 
 /// The value range a plot spans, always including zero.
-fn domain(series: &[Series]) -> (f64, f64) {
+fn domain(series: &[Series], options: &Options) -> (f64, f64) {
+	let stacks = (0..series[0].values.len())
+		.filter(|_| options.stacked)
+		.map(|index| series.iter().map(|series| series.values[index]).sum());
 	let values = series
 		.iter()
-		.flat_map(|series| series.values.iter().copied());
+		.flat_map(|series| series.values.iter().copied())
+		.chain(options.target)
+		.chain(stacks);
 	let (low, high) = values.fold((0.0_f64, 0.0_f64), |(low, high), value| {
 		(low.min(value), high.max(value))
 	});
@@ -367,7 +412,10 @@ fn axis_labels(theme: &Theme, labels: &[String], count: usize, align: &'static s
 
 			View().class("flex-1 min-w-0").child(
 				Text(text)
-					.class("text-xs")
+					// A long name is cut to its bar's width rather than
+					// running into the next one. The chart's description
+					// says each in full.
+					.class("text-xs w-full truncate")
 					.class(theme.class("text", "muted"))
 					.class(align),
 			)
@@ -375,7 +423,7 @@ fn axis_labels(theme: &Theme, labels: &[String], count: usize, align: &'static s
 }
 
 /// The value axis beside a plot: its top and bottom values.
-fn value_axis(theme: &Theme, high: f64, low: f64, format: &str, height: f32) -> Element {
+fn value_axis(theme: &Theme, high: f64, low: f64, format: &Format, height: f32) -> Element {
 	let muted = theme.class("text", "muted");
 	View()
 		.class("flex-col")
@@ -383,12 +431,235 @@ fn value_axis(theme: &Theme, high: f64, low: f64, format: &str, height: f32) -> 
 		.child(fixed_height(
 			View()
 				.class("flex-col justify-between items-end")
-				.child(Text(compact(high, format)).class("text-xs").class(&muted))
-				.child(Text(compact(low, format)).class("text-xs").class(&muted)),
+				.child(Text(format.compact(high)).class("text-xs").class(&muted))
+				.child(Text(format.compact(low)).class("text-xs").class(&muted)),
 			height,
 		))
 		// Keeps the axis level with the plot above the category labels.
 		.child(Text(" ").class("text-xs"))
+}
+
+/// A level drawn across a plot, `top` percent of the way down.
+fn target_line(theme: &Theme, top: f32) -> Element {
+	View()
+		.class("absolute left-0 right-0 h-0.5")
+		.class(theme.class("bg", "muted"))
+		.aria_hidden(true)
+		.with_style(|style| {
+			style.inset.top = Dimension::Percent((top / 100.0).clamp(0.0, 1.0));
+		})
+}
+
+/// One bar made of every series' value at `index`, each as long as its share.
+fn stack(theme: &Theme, series: &[Series], index: usize) -> Element {
+	let total: f64 = series.iter().map(|series| series.values[index]).sum();
+	View()
+		.class("rounded-[3px] overflow-hidden")
+		.children(series.iter().enumerate().map(|(position, series)| {
+			View()
+				.class(theme.class("bg", &series_role(position)))
+				.with_style(|style| {
+					style.flex_grow = (series.values[index] / total.max(f64::MIN_POSITIVE)) as f32;
+				})
+		}))
+}
+
+/// Bars on their side: a name, its bar, and its value on each line.
+fn rows(
+	cx: &mut Context,
+	theme: &Theme,
+	series: &[Series],
+	labels: &[String],
+	format: &Format,
+	options: &Options,
+) -> Result<Element, String> {
+	let count = series[0].values.len();
+	cx.reserve(count * (series.len() * 5 + 7) + 2)?;
+
+	let largest = |index: usize| {
+		let values = series.iter().map(|series| series.values[index].abs());
+		if options.stacked {
+			values.sum::<f64>()
+		} else {
+			values.fold(0.0, f64::max)
+		}
+	};
+	let longest = (0..count)
+		.map(largest)
+		.chain(options.target)
+		.fold(f64::MIN_POSITIVE, f64::max);
+	let muted = theme.class("text", "muted");
+
+	let lines = (0..count).map(|index| {
+		let name = labels.get(index).cloned().unwrap_or_default();
+		let header = View()
+			.class("flex-row gap-2 items-center min-w-0")
+			.child(Text(name).class("text-sm flex-1 min-w-0"));
+		let track = |bar: Element, value: f64| {
+			let share = (value.abs() / longest).clamp(0.0, 1.0) as f32;
+			let bar = bar
+				.class("h-2.5 min-w-[3px]")
+				.with_style(|style| style.width = Dimension::Percent(share));
+			let Some(target) = options.target else {
+				return bar;
+			};
+			let left = (target / longest).clamp(0.0, 1.0) as f32;
+			View().class("relative w-full min-w-0").child(bar).child(
+				View()
+					.class("absolute top-0 bottom-0 w-0.5 -ml-0.5")
+					.class(theme.class("bg", "muted"))
+					.aria_hidden(true)
+					.with_style(|style| style.inset.left = Dimension::Percent(left)),
+			)
+		};
+
+		if options.stacked {
+			let total: f64 = series.iter().map(|series| series.values[index]).sum();
+			return View()
+				.class("flex-col gap-1 min-w-0")
+				.child(header.child(Text(format.shown(total)).class("text-sm font-semibold")))
+				.child(track(stack(theme, series, index).class("flex-row"), total));
+		}
+
+		let single = series.len() == 1;
+		let header = if single {
+			header.child(Text(format.shown(series[0].values[index])).class("text-sm font-semibold"))
+		} else {
+			header
+		};
+		let bars = series.iter().enumerate().map(|(position, series)| {
+			let value = series.values[index];
+			let bar = track(
+				View()
+					.class("rounded-[3px]")
+					.class(theme.class("bg", &series_role(position))),
+				value,
+			);
+			if single {
+				return bar;
+			}
+
+			View()
+				.class("flex-row gap-2 items-center min-w-0")
+				.child(View().class("flex-1 min-w-0").child(bar))
+				.child(
+					Text(format.compact(value))
+						.class("text-xs min-w-[48px] text-end")
+						.class(&muted),
+				)
+		});
+		View()
+			.class("flex-col gap-1 min-w-0")
+			.child(header)
+			.children(bars)
+	});
+
+	Ok(View().class("flex-col gap-2.5 min-w-0").children(lines))
+}
+
+/// A small line without axes, for the shape of a run of numbers.
+pub(crate) fn sparkline(
+	cx: &Context,
+	values: &[f64],
+	role: &str,
+	height: f32,
+) -> Result<Element, String> {
+	if values.iter().any(|value| !value.is_finite()) {
+		return Err("values must be finite numbers".to_owned());
+	}
+
+	if values.len() > cx.ui.limits.max_chart_points {
+		return Err(format!(
+			"draws at most {} points",
+			cx.ui.limits.max_chart_points
+		));
+	}
+
+	let theme = cx.theme();
+	let error = |error: leptoskit_native::vector::VectorError| format!("cannot draw it: {error:?}");
+	let (low, high) = values
+		.iter()
+		.fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), value| {
+			(low.min(*value), high.max(*value))
+		});
+	let range = (high - low).max(f64::MIN_POSITIVE);
+	let level = |value: f64| {
+		if high > low {
+			(100.0 - (value - low) / range * 100.0) as f32
+		} else {
+			50.0
+		}
+	};
+
+	if !cx.ui.widgets.vectors() || values.len() < 2 {
+		// Without vector paths the shape still reads as a row of columns.
+		let columns = values.iter().map(|value| {
+			percent_height(
+				View()
+					.class("flex-1 min-w-px")
+					.class(theme.class("bg", role)),
+				f64::from(100.0 - level(*value)) / 100.0 * 0.9 + 0.1,
+			)
+		});
+		return Ok(fixed_height(
+			View()
+				.class("flex-row items-end gap-px w-full")
+				.aria_hidden(true)
+				.children(columns),
+			height,
+		));
+	}
+
+	let view_box = ViewBox::new(0.0, -6.0, 100.0, 112.0).map_err(error)?;
+	let points: Vec<Point> = values
+		.iter()
+		.enumerate()
+		.map(|(index, value)| {
+			Point::new(
+				index as f32 / (values.len() - 1) as f32 * 100.0,
+				level(*value),
+			)
+		})
+		.collect();
+	let line = layer(view_box, theme, role, None).path(
+		VectorPath::new(PathData::polyline(points).map_err(error)?).stroke(
+			Stroke::new(Paint::CurrentColor, 2.0)
+				.map_err(error)?
+				.round(),
+		),
+	);
+	Ok(fixed_height(
+		View().class("relative w-full").child(line),
+		height,
+	))
+}
+
+/// A ring filled to `fraction`, with room for text in the middle.
+pub(crate) fn ring(theme: &Theme, fraction: f32, role: &str, size: f32) -> Result<Element, String> {
+	let error = |error: leptoskit_native::vector::VectorError| format!("cannot draw it: {error:?}");
+	let view_box = ViewBox::new(0.0, 0.0, 100.0, 100.0).map_err(error)?;
+	let draw = |start: f32, end: f32, role: &str| {
+		PathData::parse(&slice(start, end, 48.0, 37.0))
+			.map(|path| {
+				layer(view_box, theme, role, None)
+					.path(VectorPath::new(path).fill(Paint::CurrentColor))
+			})
+			.map_err(error)
+	};
+	let sweep = fraction.clamp(0.0, 1.0) * 360.0;
+	let mut layers = vec![draw(0.0, 360.0, "line")?];
+
+	if sweep > 0.5 {
+		layers.push(draw(0.0, sweep, role)?);
+	}
+
+	Ok(View()
+		.class("relative items-center justify-center")
+		.with_style(|style| {
+			style.width = Dimension::Points(size);
+			style.height = Dimension::Points(size);
+		})
+		.children(layers))
 }
 
 fn bars(
@@ -396,17 +667,20 @@ fn bars(
 	theme: &Theme,
 	series: &[Series],
 	labels: &[String],
-	format: &str,
+	format: &Format,
 	height: f32,
+	options: &Options,
 ) -> Result<Element, String> {
 	let count = series[0].values.len();
-	cx.reserve(count * (series.len() * 2 + 3) + 12)?;
+	cx.reserve(count * (series.len() * 2 + 3) + 13)?;
 
-	let (low, high) = domain(series);
+	let (low, high) = domain(series, options);
 	let range = high - low;
 	let tips = series.len() == 1 && count <= MAX_VALUE_LABELS;
 	// Leaves room above the tallest bar for its value.
 	let headroom = if tips { 0.82 } else { 1.0 };
+	// A bar below the line has its value above it, where there is room.
+	let below = high / range > 0.2;
 
 	let side = |negative: bool| {
 		let groups = (0..count).map(|index| {
@@ -428,13 +702,23 @@ fn bars(
 			let mut group = View()
 				.class("flex-1 flex-row justify-center gap-[2px] min-w-0")
 				.class(if negative { "items-start" } else { "items-end" });
+			if options.stacked {
+				let total: f64 = series.iter().map(|series| series.values[index]).sum();
+				return View()
+					.class("flex-1 flex-col justify-end items-center min-w-0")
+					.child(percent_height(
+						stack(theme, series, index).class("flex-col-reverse w-full max-w-[32px]"),
+						if negative { 0.0 } else { total / high },
+					));
+			}
+
 			if tips && !negative {
 				let value = series[0].values[index];
 				group = View()
 					.class("flex-1 flex-col justify-end items-center gap-0.5 min-w-0")
 					.child(
-						Text(if value >= 0.0 {
-							compact(value, format)
+						Text(if value >= 0.0 || below {
+							format.compact(value)
 						} else {
 							String::new()
 						})
@@ -471,29 +755,41 @@ fn bars(
 		plot = plot.child(percent_height(side(true), -low / range));
 	}
 
+	let mut plot = fixed_height(plot, height);
+	if let Some(target) = options.target {
+		plot = plot
+			.class("relative")
+			.child(target_line(theme, ((high - target) / range * 100.0) as f32));
+	}
+
 	Ok(View()
 		.class("flex-row gap-2 min-w-0")
 		.child(value_axis(theme, high, low, format, height))
 		.child(
 			View()
 				.class("flex-col flex-1 gap-1 min-w-0")
-				.child(fixed_height(plot, height))
+				.child(plot)
 				.child(axis_labels(theme, labels, count, "text-center")),
 		))
 }
 
+#[allow(
+	clippy::too_many_arguments,
+	reason = "each is one independent part of a plot"
+)]
 fn lines(
 	cx: &mut Context,
 	theme: &Theme,
 	series: &[Series],
 	labels: &[String],
-	format: &str,
+	format: &Format,
 	height: f32,
 	area: bool,
+	options: &Options,
 ) -> Result<Element, String> {
 	cx.reserve(series.len() * 3 + 16)?;
 	let count = series[0].values.len();
-	let (low, high) = domain(series);
+	let (low, high) = domain(series, options);
 	let range = high - low;
 
 	let x = |index: usize| {
@@ -584,7 +880,10 @@ fn lines(
 			View()
 				.class("flex-col flex-1 gap-1 min-w-0")
 				.child(fixed_height(
-					View().class("relative w-full").children(layers),
+					View()
+						.class("relative w-full")
+						.children(layers)
+						.children(options.target.map(|target| target_line(theme, y(target)))),
 					height,
 				))
 				.child(ends),
@@ -632,7 +931,7 @@ fn pie(
 	theme: &Theme,
 	series: &Series,
 	labels: &[String],
-	format: &str,
+	format: &Format,
 	height: f32,
 	donut: bool,
 ) -> Result<Element, String> {
@@ -684,7 +983,7 @@ fn pie(
 			.class("flex-row gap-2 items-center min-w-0")
 			.child(swatch(theme, index))
 			.child(Text(label).class("text-sm flex-1 min-w-0"))
-			.child(Text(shown(*value, format)).class("text-sm font-semibold"))
+			.child(Text(format.shown(*value)).class("text-sm font-semibold"))
 			.child(
 				Text(format!("{:.0}%", value / total * 100.0))
 					.class("text-xs min-w-[36px] text-end")
@@ -730,7 +1029,7 @@ fn parts(
 	theme: &Theme,
 	series: &Series,
 	labels: &[String],
-	format: &str,
+	format: &Format,
 ) -> Result<Element, String> {
 	let total = whole(series)?;
 	cx.reserve(series.values.len() * 6 + 2)?;
@@ -749,7 +1048,7 @@ fn parts(
 					.class("flex-row gap-2 items-center min-w-0")
 					.child(swatch(theme, index))
 					.child(Text(label).class("text-sm flex-1 min-w-0"))
-					.child(Text(shown(*value, format)).class("text-sm font-semibold"))
+					.child(Text(format.shown(*value)).class("text-sm font-semibold"))
 					.child(
 						Text(format!("{:.0}%", share * 100.0))
 							.class("text-xs min-w-[36px] text-end")
@@ -765,17 +1064,6 @@ fn parts(
 #[cfg(test)]
 mod tests {
 	use super::*;
-
-	#[test]
-	fn compacts_axis_values() {
-		assert_eq!(compact(950.0, "number"), "950");
-		assert_eq!(compact(1200.0, "number"), "1.2K");
-		assert_eq!(compact(2_500_000.0, "money"), "$2.5M");
-		assert_eq!(compact(-1500.0, "money"), "-$1.5K");
-		assert_eq!(compact(2_500_000.0, "money£"), "£2.5M");
-		assert_eq!(compact(-1500.0, "money€"), "-€1.5K");
-		assert_eq!(compact(0.25, "percent"), "25%");
-	}
 
 	#[test]
 	fn slices_parse_as_paths() {

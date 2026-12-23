@@ -195,7 +195,7 @@ fn the_web_stylesheet_declares_every_face_and_names_every_family() {
 }
 
 /// A repository font file, small enough to read in a test.
-fn repository_font(file: &str) -> Vec<u8> {
+pub(super) fn repository_font(file: &str) -> Vec<u8> {
 	let path = Path::new(env!("CARGO_MANIFEST_DIR"))
 		.join("../..")
 		.join(file);
@@ -247,8 +247,9 @@ faces = [{ file = "Sketch.ttf" }]
 		"{}",
 		fonts.css
 	);
-	// Firefox only uses the fallback when it has loaded before the text is
-	// drawn, so the page loads it straight after the stylesheet.
+	// Browsers use the letters, and Firefox the fallback, only when they have
+	// loaded before the text is drawn, so the page loads them straight after
+	// the stylesheet.
 	assert!(fonts.script().starts_with("<script>"));
 	let page = link_stylesheet("<head></head>", &fonts);
 	assert!(
@@ -320,31 +321,132 @@ faces = [{ file = "Mono.ttf" }]
 	);
 }
 
+/// The web fonts of an app that declares `families` from `files`.
+fn web_fonts(files: &[(&str, &[u8])], families: &str) -> WebFonts {
+	web(
+		&project(files).path().join("assets"),
+		&config(&format!("[app]\nname = \"faces\"\n\n{families}")),
+	)
+	.expect("readable faces")
+	.expect("a stylesheet")
+}
+
+/// The family and weight of each rule with letters in it, in order.
+fn letters(css: &str) -> Vec<(&str, &str)> {
+	css.split("@font-face{")
+		.filter(|rule| rule.contains("src:url(data:font/woff2;base64,"))
+		.map(|rule| {
+			let value = |property: &str| {
+				let (_, value) = rule.split_once(property).expect(property);
+
+				value.split(';').next().expect("a value")
+			};
+
+			(value("font-family:"), value("font-weight:"))
+		})
+		.collect()
+}
+
 #[test]
-fn only_the_body_face_is_preloaded_and_an_app_can_turn_it_off() {
-	let faces = r#"faces = [
+fn pages_carry_the_letters_of_each_familys_body_and_bold_faces() {
+	let sketch = repository_font("examples/typefaces/assets/fonts/SkribbleNotoSketch-Latin.ttf");
+	let fonts = web_fonts(
+		&[
+			("Bold.ttf", &sketch),
+			("Medium.ttf", &sketch),
+			("Italic.ttf", &sketch),
+			("Book.ttf", &sketch),
+		],
+		r#"[theme.fonts.body]
+faces = [
   { file = "Bold.ttf", weight = 700 },
+  { file = "Medium.ttf", weight = 500 },
   { file = "Italic.ttf", style = "italic" },
   { file = "Book.ttf", weight = 350 },
-]"#;
-	let root = project(&[
-		("Bold.ttf", TRUETYPE),
-		("Italic.ttf", TRUETYPE),
-		("Book.ttf", TRUETYPE),
-	]);
-	let preload = |extra: &str| {
-		let config = config(&format!(
-			"[app]\nname = \"faces\"\n\n[theme.fonts.body]\n{extra}\n{faces}\n"
-		));
+]
+"#,
+	);
 
-		web(&root.path().join("assets"), &config)
-			.expect("readable faces")
-			.expect("a stylesheet")
-			.preload
+	assert_eq!(
+		letters(&fonts.css),
+		[("\"body\"", "350"), ("\"body\"", "700")]
+	);
+	assert!(fonts.preload.is_empty(), "{:?}", fonts.preload);
+
+	// The letters come after the file's own rule, so browsers look in them
+	// first, and hold the text back for the moment it takes to read them.
+	let file = fonts.css.find("url(\"assets/Book.ttf\")");
+	let carried = fonts.css.find("url(data:");
+	assert!(file.is_some() && file < carried, "{}", fonts.css);
+	assert!(
+		fonts
+			.css
+			.contains("font-style:normal;font-display:block;unicode-range:U+20-7E,U+A0-FF,"),
+		"{}",
+		fonts.css
+	);
+	// The script tells them from an app's own faces by how the range starts.
+	assert!(
+		fonts.script().contains(r"/^U\+20-7E,/i"),
+		"{}",
+		fonts.script()
+	);
+	// The same rules go in a `<style>`, which nothing in them may end.
+	assert!(!fonts.css.contains('<'));
+}
+
+#[test]
+fn a_page_carries_only_as_many_letters_as_it_has_room_for() {
+	let sketch = repository_font("examples/typefaces/assets/fonts/SkribbleNotoSketch-Latin.ttf");
+	let fonts = web_fonts(
+		&[("Sketch.ttf", &sketch), ("Bold.ttf", &sketch)],
+		r#"[theme.fonts.a]
+faces = [{ file = "Sketch.ttf" }, { file = "Bold.ttf", weight = 700 }]
+
+[theme.fonts.b]
+faces = [{ file = "Sketch.ttf" }]
+
+[theme.fonts.c]
+faces = [{ file = "Sketch.ttf" }]
+
+[theme.fonts.d]
+faces = [{ file = "Bold.ttf" }]
+"#,
+	);
+
+	// Three of these faces fit. The body faces come first, and the one that
+	// is left out is fetched along with the page instead.
+	assert_eq!(
+		letters(&fonts.css),
+		[("\"a\"", "400"), ("\"b\"", "400"), ("\"c\"", "400")]
+	);
+	assert_eq!(fonts.preload, ["assets/Bold.ttf"]);
+}
+
+#[test]
+fn preload_fetches_the_whole_file_too_or_nothing() {
+	let sketch = repository_font("examples/typefaces/assets/fonts/SkribbleNotoSketch-Latin.ttf");
+	let family = |file: &str, extra: &str| {
+		web_fonts(
+			&[("Sketch.ttf", &sketch), ("Icons.ttf", TRUETYPE)],
+			&format!("[theme.fonts.body]\n{extra}\nfaces = [{{ file = \"{file}\" }}]\n"),
+		)
 	};
 
-	assert_eq!(preload(""), ["assets/Book.ttf"]);
-	assert!(preload("preload = false").is_empty());
+	let both = family("Sketch.ttf", "preload = true");
+	assert_eq!(letters(&both.css).len(), 1);
+	assert_eq!(both.preload, ["assets/Sketch.ttf"]);
+
+	let neither = family("Sketch.ttf", "preload = false");
+	assert!(letters(&neither.css).is_empty());
+	assert!(neither.preload.is_empty());
+
+	// A font with no Latin letters to carry is still fetched early.
+	let icons = family("Icons.ttf", "");
+	assert!(letters(&icons.css).is_empty());
+	assert_eq!(icons.preload, ["assets/Icons.ttf"]);
+	assert_eq!(icons.script(), "", "nothing to load");
+	assert!(family("Icons.ttf", "preload = false").preload.is_empty());
 }
 
 #[test]
@@ -380,7 +482,7 @@ fn the_stylesheet_links_from_the_root_unless_the_page_is_relative() {
 	let fonts = WebFonts {
 		css: String::new(),
 		preload: Vec::new(),
-		fallbacks: false,
+		ready: false,
 	};
 	assert_eq!(
 		link_stylesheet("<HEAD><!-- leptoskit-fonts.css --></HEAD>", &fonts),
@@ -397,10 +499,10 @@ fn the_stylesheet_links_from_the_root_unless_the_page_is_relative() {
 
 #[test]
 fn a_rebuild_replaces_the_links_of_the_last_one_in_place() {
-	let fonts = |preload: &[&str], fallbacks| WebFonts {
+	let fonts = |preload: &[&str], ready| WebFonts {
 		css: String::new(),
 		preload: preload.iter().map(|&file| file.to_owned()).collect(),
-		fallbacks,
+		ready,
 	};
 	let page = "<head><link rel=\"preload\" href=\"/hero.avif\" as=\"image\" crossorigin /><link \
 	            rel=\"stylesheet\" href=\"/leptoskit-fonts.css\" /><link rel=\"stylesheet\" \

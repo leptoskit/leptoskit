@@ -3003,6 +3003,12 @@ impl Element {
 	/// Sets a text field's controlled value or a form control's submitted
 	/// `value` attribute (for `HiddenInput`, `Checkbox`, `Radio`, `Switch`, and
 	/// `Button`).
+	///
+	/// On the web, a field is set back to this value after each change, so it
+	/// keeps what was typed only when the change draws it again with the new
+	/// value. Read the signal with `get`, not `get_untracked`, or use
+	/// [`bind_value`](Self::bind_value) to follow it without drawing the
+	/// screen again.
 	#[inline]
 	#[must_use]
 	pub fn value(mut self, value: impl Into<String>) -> Self {
