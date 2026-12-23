@@ -913,11 +913,31 @@ impl Widget {
 			.is_some_and(|parent| parent.kind == NativeKind::Pressable || parent.decorative())
 	}
 
-	/// Whether assistive technology skips this widget: content inside a
-	/// pressable, which names it, or a drawing with neither a name nor a role,
-	/// which is decoration as an image without alternative text is.
+	/// The window that stands for this widget: its standard control, or its
+	/// frame when it has none. The others only hold it.
+	pub fn is_element_window(&self, hwnd: HWND) -> bool {
+		hwnd == self.control.unwrap_or(self.frame)
+	}
+
+	/// Whether something around this widget already reads as one named whole,
+	/// the way a labelled link or picture does.
+	fn told_by_ancestor(&self) -> bool {
+		self.parent.borrow().upgrade().is_some_and(|parent| {
+			let props = parent.props.borrow();
+			let whole = props.names_itself() && props.aria().role.is_some_and(Role::reads_as_one);
+			drop(props);
+			whole || parent.told_by_ancestor()
+		})
+	}
+
+	/// Whether assistive technology skips this widget: hidden from it by the
+	/// app, content that an ancestor already names, or a drawing with neither a
+	/// name nor a role, which is decoration as an image without alternative
+	/// text is.
 	pub fn presentational(&self) -> bool {
 		self.decorative()
+			|| self.props.borrow().aria().is_hidden()
+			|| self.told_by_ancestor()
 			|| self.kind == NativeKind::Vector && {
 				let props = self.props.borrow();
 				!props.names_itself() && props.aria().role.is_none()
@@ -1125,13 +1145,23 @@ impl Widget {
 			]);
 		}
 
-		*self.props.borrow_mut() = props.clone();
+		let before = self.props.replace(props.clone());
 		sync_tooltip(self);
 		let font = Font::new(props.text_style(), self.scale());
 		*self.brush.borrow_mut() = Brush::new(self.fill());
 
 		if let Some(control) = self.control {
 			self.update_control(control, props, &font);
+
+			if !crate::accessibility::speaks_for(self, control) && self.kind != NativeKind::Slider {
+				crate::accessibility::annotate_control(
+					self.accessibility.services(),
+					control,
+					self.kind,
+					before.aria(),
+					props.aria(),
+				);
+			}
 		} else {
 			self.annotate_frame(props);
 		}
@@ -1604,6 +1634,15 @@ impl Widget {
 						&[PROPID_ACC_NAME, PROPID_ACC_STATE, PROPID_ACC_VALUE],
 					)
 					.expect("owned control annotations can be cleared");
+				self.accessibility
+					.services()
+					.ClearHwndProps(
+						control,
+						OBJID_CLIENT.0 as u32,
+						CHILDID_SELF,
+						&crate::accessibility::control_annotations(),
+					)
+					.expect("owned control annotations can be cleared");
 			}
 
 			// Frames without a control always carry a name and role.
@@ -1843,8 +1882,16 @@ impl NativeBackend for WindowsBackend {
 		let _suppressed = self.sink.suppress();
 
 		if let Some(widget) = self.widget(id) {
+			let before = {
+				let current = widget.props.borrow();
+				(current.aria() != props.aria()).then(|| current.aria().clone())
+			};
 			crate::accessibility::announce_live(widget, props);
 			widget.update_props(props);
+
+			if let Some(before) = before {
+				crate::accessibility::report_changes(widget, &before);
+			}
 		}
 
 		self.refresh_tree();
@@ -2114,6 +2161,22 @@ fn update_input(control: HWND, props: &NativeProps, rtl: bool) {
 	}
 }
 
+/// Whether the kind draws a picture rather than holding other widgets.
+pub(crate) fn is_picture(kind: NativeKind) -> bool {
+	matches!(
+		kind,
+		NativeKind::Image
+			| NativeKind::Vector
+			| NativeKind::Rive
+			| NativeKind::Scene3d
+			| NativeKind::Canvas
+			| NativeKind::Video
+			| NativeKind::Camera
+			| NativeKind::Map
+			| NativeKind::LivePhoto
+	)
+}
+
 /// The MSAA role a frame without a standard control announces: its explicit
 /// ARIA role, or a default for its kind.
 fn msaa_role(role: Option<Role>, kind: NativeKind) -> u32 {
@@ -2144,15 +2207,7 @@ fn msaa_role(role: Option<Role>, kind: NativeKind) -> u32 {
 		}
 		Some(Role::Img) => ROLE_SYSTEM_GRAPHIC,
 		_ => match kind {
-			NativeKind::Image
-			| NativeKind::Vector
-			| NativeKind::Rive
-			| NativeKind::Scene3d
-			| NativeKind::Canvas
-			| NativeKind::Video
-			| NativeKind::Camera
-			| NativeKind::Map
-			| NativeKind::LivePhoto => ROLE_SYSTEM_GRAPHIC,
+			kind if is_picture(kind) => ROLE_SYSTEM_GRAPHIC,
 			NativeKind::ActivityIndicator => ROLE_SYSTEM_ANIMATION,
 			_ => ROLE_SYSTEM_GROUPING,
 		},

@@ -1,0 +1,329 @@
+//! What a screen reader is told about real windows, asked the way Narrator and
+//! NVDA ask: through UI Automation, from outside the window's own thread.
+#![cfg(target_os = "windows")]
+#![allow(
+	unsafe_code,
+	reason = "UI Automation's client interfaces are COM objects"
+)]
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc;
+use std::time::Duration;
+use std::time::Instant;
+
+use leptoskit_native::Current;
+use leptoskit_native::Element;
+use leptoskit_native::Invalid;
+use leptoskit_native::NativeSurface;
+use leptoskit_native::Role;
+use leptoskit_native::components::*;
+use leptoskit_windows::WindowsBackend;
+use leptoskit_windows::WindowsWindow;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::CLSCTX_INPROC_SERVER;
+use windows::Win32::System::Com::COINIT_MULTITHREADED;
+use windows::Win32::System::Com::CoCreateInstance;
+use windows::Win32::System::Com::CoInitializeEx;
+use windows::Win32::UI::Accessibility::*;
+
+/// How long the client may take to answer before the test fails.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+fn app(open: &Arc<AtomicBool>) -> Element {
+	let expanded = open.load(Ordering::SeqCst);
+	let pressed = Arc::clone(open);
+
+	View().class("w-full h-full p-4 gap-2").children([
+		Text("Settings").role(Role::Heading).aria_level(1),
+		Pressable("Details")
+			.aria_expanded(expanded)
+			.aria_description("Shows the rest")
+			.on_press(move || {
+				pressed.fetch_xor(true, Ordering::SeqCst);
+			})
+			.child(Text("Details, drawn")),
+		View().role(Role::TabList).aria_label("Sections").children([
+			Pressable("General").role(Role::Tab).aria_selected(true),
+			Pressable("Privacy").role(Role::Tab).aria_selected(false),
+		]),
+		Button("Bold").aria_pressed(true),
+		Pressable("Home")
+			.role(Role::Link)
+			.aria_current(Current::Page),
+		View()
+			.role(Role::Dialog)
+			.aria_label("Delete it?")
+			.child(Text("This cannot be undone")),
+		View()
+			.role(Role::Link)
+			.aria_label("Read more")
+			.child(Text("Drawn inside the link")),
+		View().child(Text("In a plain view")),
+		View().aria_hidden(true).child(Text("Only for show")),
+		TextInput()
+			.aria_label("Email")
+			.aria_description("We never share it")
+			.aria_required(true)
+			.aria_invalid(Invalid::True),
+	])
+}
+
+/// One element as UI Automation describes it.
+#[derive(Clone, Debug)]
+struct Heard {
+	name: String,
+	control: UIA_CONTROLTYPE_ID,
+	heading: i32,
+	help: String,
+	aria: String,
+	role: String,
+	/// Which of these hold: "dialog", "required", "invalid", "focusable".
+	traits: Vec<&'static str>,
+	expanded: Option<ExpandCollapseState>,
+	toggled: Option<ToggleState>,
+	selected: Option<bool>,
+}
+
+/// Asks UI Automation from its own thread, as a screen reader does.
+struct Client {
+	automation: IUIAutomation,
+	window: IUIAutomationElement,
+}
+
+impl Client {
+	fn new(window: isize) -> windows::core::Result<Self> {
+		// SAFETY: This thread owns its apartment, and the window outlives the
+		// client because the test joins this thread first.
+		unsafe {
+			CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+			let automation: IUIAutomation =
+				CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)?;
+			let window = automation.ElementFromHandle(HWND(window as *mut _))?;
+			Ok(Self { automation, window })
+		}
+	}
+
+	/// The elements a screen reader stops at.
+	fn elements(&self) -> windows::core::Result<Vec<IUIAutomationElement>> {
+		// SAFETY: Every interface belongs to this thread's apartment.
+		unsafe {
+			let found = self.window.FindAll(
+				TreeScope_Descendants,
+				&self.automation.ControlViewCondition()?,
+			)?;
+			(0..found.Length()?)
+				.map(|index| found.GetElement(index))
+				.collect()
+		}
+	}
+
+	fn named(&self, name: &str) -> windows::core::Result<IUIAutomationElement> {
+		for element in self.elements()? {
+			// SAFETY: As in `elements`.
+			if unsafe { element.CurrentName() }? == name {
+				return Ok(element);
+			}
+		}
+
+		panic!("no element is named {name:?}: {:#?}", self.listen()?);
+	}
+
+	fn listen(&self) -> windows::core::Result<Vec<Heard>> {
+		self.elements()?
+			.into_iter()
+			.map(|element| {
+				// SAFETY: As in `elements`.
+				unsafe {
+					let expand: windows::core::Result<IUIAutomationExpandCollapsePattern> =
+						element.GetCurrentPatternAs(UIA_ExpandCollapsePatternId);
+					let toggle: windows::core::Result<IUIAutomationTogglePattern> =
+						element.GetCurrentPatternAs(UIA_TogglePatternId);
+					let selection: windows::core::Result<IUIAutomationSelectionItemPattern> =
+						element.GetCurrentPatternAs(UIA_SelectionItemPatternId);
+
+					let dialog = element.GetCurrentPropertyValue(UIA_IsDialogPropertyId)?;
+					let traits = [
+						("dialog", bool::try_from(&dialog).unwrap_or(false)),
+						("required", element.CurrentIsRequiredForForm()?.as_bool()),
+						("invalid", !element.CurrentIsDataValidForForm()?.as_bool()),
+						("focusable", element.CurrentIsKeyboardFocusable()?.as_bool()),
+					];
+
+					Ok(Heard {
+						name: element.CurrentName()?.to_string(),
+						control: element.CurrentControlType()?,
+						heading: i32::try_from(
+							&element.GetCurrentPropertyValue(UIA_HeadingLevelPropertyId)?,
+						)
+						.unwrap_or(0),
+						help: element.CurrentHelpText()?.to_string(),
+						aria: element.CurrentAriaProperties()?.to_string(),
+						role: element.CurrentAriaRole()?.to_string(),
+						traits: traits
+							.into_iter()
+							.filter_map(|(name, holds)| holds.then_some(name))
+							.collect(),
+						expanded: expand
+							.and_then(|pattern| pattern.CurrentExpandCollapseState())
+							.ok(),
+						toggled: toggle.and_then(|pattern| pattern.CurrentToggleState()).ok(),
+						selected: selection
+							.and_then(|pattern| pattern.CurrentIsSelected())
+							.map(windows::core::BOOL::as_bool)
+							.ok(),
+					})
+				}
+			})
+			.collect()
+	}
+}
+
+/// What the client learned: everything before, and the disclosure's state
+/// after it asked to expand and after the app redrew.
+struct Answers {
+	before: Vec<Heard>,
+	after: Option<ExpandCollapseState>,
+}
+
+fn ask(window: isize) -> windows::core::Result<Answers> {
+	let client = Client::new(window)?;
+	let before = client.listen()?;
+	let details = client.named("Details")?;
+
+	// SAFETY: As in `Client::elements`.
+	let after = unsafe {
+		let pattern: IUIAutomationExpandCollapsePattern =
+			details.GetCurrentPatternAs(UIA_ExpandCollapsePatternId)?;
+		pattern.Expand()?;
+		let asked = Instant::now();
+
+		loop {
+			let state = pattern.CurrentExpandCollapseState()?;
+
+			if state == ExpandCollapseState_Expanded || asked.elapsed() > PATIENCE / 2 {
+				break Some(state);
+			}
+
+			std::thread::sleep(Duration::from_millis(20));
+		}
+	};
+
+	Ok(Answers { before, after })
+}
+
+/// Shows the app in a real window and lets the client listen to it.
+fn listen_to(open: &Arc<AtomicBool>) -> Answers {
+	let window = WindowsWindow::new("Accessibility", 480, 640).unwrap();
+	let mut backend = WindowsBackend::new().unwrap();
+	backend.set_dpi(window.dpi());
+	let surface = Rc::new(RefCell::new(NativeSurface::new(backend)));
+	let (width, height) = window.client_size().unwrap();
+	surface.borrow_mut().set_viewport(width, height);
+	surface.borrow_mut().set_root(&app(open));
+	let weak = Rc::downgrade(&surface);
+	let state = Arc::clone(open);
+	surface
+		.borrow_mut()
+		.backend_mut()
+		.set_event_listener(Rc::new(move |id, event| {
+			let surface = weak.upgrade().expect("the surface outlives its window");
+			let mut surface = surface.borrow_mut();
+			surface.dispatch_event(id, &event);
+			surface.set_root(&app(&state));
+		}));
+	window
+		.mount(surface.borrow().backend(), surface.borrow().root().unwrap())
+		.unwrap();
+	window.show();
+	window.pump_messages();
+
+	let handle = window.handle().0 as isize;
+	let (sender, receiver) = mpsc::channel();
+	let client = std::thread::spawn(move || {
+		let _ = sender.send(ask(handle));
+	});
+	let started = Instant::now();
+	let answers = loop {
+		window.pump_messages();
+
+		match receiver.recv_timeout(Duration::from_millis(5)) {
+			Ok(answers) => break answers.unwrap(),
+			Err(mpsc::RecvTimeoutError::Timeout) => {
+				assert!(started.elapsed() < PATIENCE, "UI Automation never answered");
+			}
+			Err(mpsc::RecvTimeoutError::Disconnected) => {
+				client.join().unwrap();
+				unreachable!("the client sends its answers before it ends");
+			}
+		}
+	};
+	client.join().unwrap();
+	answers
+}
+
+#[test]
+fn a_screen_reader_hears_names_roles_and_states() {
+	let open = Arc::new(AtomicBool::new(false));
+	let answers = listen_to(&open);
+	let heard = |name: &str| {
+		let found = answers
+			.before
+			.iter()
+			.filter(|heard| heard.name == name)
+			.collect::<Vec<_>>();
+		assert_eq!(found.len(), 1, "{name:?} in {:#?}", answers.before);
+		found[0].clone()
+	};
+
+	let title = heard("Settings");
+	assert_eq!(title.control, UIA_TextControlTypeId);
+	assert_eq!(title.heading, HeadingLevel1.0);
+
+	let details = heard("Details");
+	assert_eq!(details.control, UIA_ButtonControlTypeId);
+	assert_eq!(details.expanded, Some(ExpandCollapseState_Collapsed));
+	assert_eq!(details.help, "Shows the rest");
+	assert_eq!(details.traits, ["focusable"]);
+	assert_eq!(answers.after, Some(ExpandCollapseState_Expanded));
+	assert!(open.load(Ordering::SeqCst), "expanding presses the button");
+
+	assert_eq!(heard("Sections").control, UIA_TabControlTypeId);
+	let general = heard("General");
+	assert_eq!(general.control, UIA_TabItemControlTypeId);
+	assert_eq!(general.selected, Some(true));
+	assert_eq!(heard("Privacy").selected, Some(false));
+
+	assert_eq!(heard("Bold").toggled, Some(ToggleState_On));
+
+	let home = heard("Home");
+	assert_eq!(home.control, UIA_HyperlinkControlTypeId);
+	assert_eq!(home.role, "link");
+	assert_eq!(home.aria, "current=page");
+
+	assert_eq!(heard("Delete it?").traits, ["dialog"]);
+	heard("This cannot be undone");
+	heard("Read more");
+	heard("In a plain view");
+
+	for silent in [
+		"Details, drawn",
+		"Drawn inside the link",
+		"Only for show",
+		"",
+	] {
+		assert!(
+			answers.before.iter().all(|heard| heard.name != silent),
+			"{silent:?} is silent in {:#?}",
+			answers.before
+		);
+	}
+
+	let email = heard("Email");
+	assert_eq!(email.control, UIA_EditControlTypeId);
+	assert_eq!(email.help, "We never share it");
+	assert_eq!(email.traits, ["required", "invalid", "focusable"]);
+}
