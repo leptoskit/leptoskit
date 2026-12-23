@@ -1297,7 +1297,7 @@ fn compile_element_node(
 			.collect()
 	};
 
-	let semantic_attrs = if !has_rare
+	let mut semantic_attrs = if !has_rare
 		&& !hidden
 		&& !decorative
 		&& !matches!(
@@ -1321,6 +1321,11 @@ fn compile_element_node(
 			custom_control,
 		)
 	};
+
+	if let Some(dir) = semantics::dir(element.style.direction) {
+		semantic_attrs.push((Cow::Borrowed("dir"), dir.to_owned()));
+	}
+
 	let is_text_input = matches!(
 		kind,
 		NativeKind::TextInput

@@ -17,7 +17,6 @@ use crate::element::Element;
 use crate::element::InheritedProps;
 use crate::element::Pointed;
 use crate::props::NativeKind;
-use crate::tailwind::StyleContext;
 
 /// One change to a committed tree, for [`NativeSurface::try_patch`].
 #[derive(Debug)]
@@ -215,13 +214,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		let Some(root_source) = self.source.take() else {
 			return;
 		};
-		let context = StyleContext {
-			viewport: self.viewport,
-			dark: self.dark,
-			safe_area: self.safe_area,
-			active: false,
-			hover: false,
-		};
+		let context = self.style_context();
 		let mut mutations = MutationList::new();
 		let mut resolved_subtrees: Vec<&Vec<usize>> = Vec::new();
 
@@ -319,13 +312,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			return;
 		};
 		let source = source_at(&root_source, &path);
-		let context = StyleContext {
-			viewport: self.viewport,
-			dark: self.dark,
-			safe_area: self.safe_area,
-			active: false,
-			hover: false,
-		};
+		let context = self.style_context();
 		let parent = self.shadows[id.index()]
 			.parent
 			.map(|parent| InheritedProps::from_props(&self.shadows[parent.index()].props))

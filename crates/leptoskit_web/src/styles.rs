@@ -40,7 +40,6 @@ use leptoskit_native::vector::VectorPath;
 use leptoskit_native::vector::VectorScaling;
 use leptoskit_yoga::BoxSizing;
 use leptoskit_yoga::Dimension;
-use leptoskit_yoga::Direction;
 use leptoskit_yoga::Display;
 use leptoskit_yoga::FlexDirection;
 use leptoskit_yoga::FlexWrap;
@@ -556,10 +555,6 @@ pub(crate) fn delta_into_with_tag(
 			property(css, "position", keyword::position(style.position));
 		}
 
-		if style.direction != Direction::Ltr {
-			property(css, "direction", direction(style.direction));
-		}
-
 		if style.flex_direction != FlexDirection::Column {
 			property(
 				css,
@@ -816,7 +811,6 @@ fn box_layout(css: &mut String, element: &Element) {
 		("display", display),
 		("box-sizing", keyword::box_sizing(style.box_sizing)),
 		("position", keyword::position(style.position)),
-		("direction", direction(style.direction)),
 		(
 			"flex-direction",
 			keyword::flex_direction(style.flex_direction),
@@ -1670,13 +1664,6 @@ fn track(value: &TrackSizing) -> String {
 		TrackSizing::MinMax(bounds) => {
 			format!("minmax({},{})", track(&bounds.min), track(&bounds.max))
 		}
-	}
-}
-
-const fn direction(value: Direction) -> &'static str {
-	match value {
-		Direction::Ltr => "ltr",
-		Direction::Rtl => "rtl",
 	}
 }
 

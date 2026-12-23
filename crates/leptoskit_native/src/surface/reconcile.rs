@@ -33,13 +33,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			.pressed
 			.filter(|&id| self.is_committed(id))
 			.map(|id| self.path_to(id));
-		let context = StyleContext {
-			viewport: self.viewport,
-			dark: self.dark,
-			safe_area: self.safe_area,
-			active: false,
-			hover: false,
-		};
+		let context = self.style_context();
 		if self.kept.is_empty() {
 			self.uses_viewport = false;
 			self.uses_safe_area = false;

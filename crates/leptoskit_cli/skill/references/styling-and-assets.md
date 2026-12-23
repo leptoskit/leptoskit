@@ -70,4 +70,4 @@ Use them in classes on every platform:
 
 1. Put ICU ARB catalogs in `locales/` (e.g. `locales/en.arb`, `locales/ar.arb`).
 2. Run `lk l10n` (or `lk dev` / `lk build`, plus `lk l10n --check` in CI) to generate a typed `Messages` trait with checked placeholders, plural categories (`zero`/`one`/`two`/`few`/`many`/`other`), and `select` formatting.
-3. Wrap RTL locales in a directional root (`Direction::Rtl` on `View` / `Theme`); Yoga flips flex/grid row layout automatically on web and native.
+3. Give the outermost element the locale's direction: `View().direction(l10n.locale().direction())`. It passes to everything inside, mirroring rows, grids, and text on web and native. Prefer edges that mirror (`ms-*`, `me-*`, `ps-*`, `pe-*`, `start-*`, `end-*`, `border-s`, `rounded-s-*`, `text-start`) over `ml-*`/`left-*`, use `rtl:`/`ltr:` for the rest, choose arrow images from `locale().direction().is_rtl()`, and set `.direction(Direction::Ltr)` on emails, phone numbers, and code.

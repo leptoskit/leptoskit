@@ -56,7 +56,6 @@ use objc2_app_kit::NSTextFieldBezelStyle;
 use objc2_app_kit::NSView;
 use objc2_app_kit::NSViewBoundsDidChangeNotification;
 use objc2_app_kit::NSWindowOrderingMode;
-use objc2_app_kit::NSWritingDirection;
 use objc2_foundation::NSNotificationCenter;
 use objc2_foundation::NSPoint;
 use objc2_foundation::NSRect;
@@ -74,6 +73,7 @@ use crate::text::attributed_string;
 use crate::text::font;
 use crate::text::ns_alignment;
 use crate::text::ns_color;
+use crate::text::ns_writing_direction;
 use crate::text::text_color;
 use crate::text_box;
 use crate::text_box::AreaTextView;
@@ -1284,10 +1284,7 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			field.setFont(Some(&font(props.text_style())));
 			field.setTextColor(props.color.map(ns_color).as_deref());
 			field.setAlignment(ns_alignment(props.text_style()));
-			field.setBaseWritingDirection(match props.text_style().direction {
-				leptoskit_yoga::Direction::Ltr => NSWritingDirection::LeftToRight,
-				leptoskit_yoga::Direction::Rtl => NSWritingDirection::RightToLeft,
-			});
+			field.setBaseWritingDirection(ns_writing_direction(props.text_style().direction));
 
 			// A placeholder is the text color, faded; without a text color it
 			// is the system's secondary label color, which adapts to the
@@ -1368,10 +1365,7 @@ fn apply_area(
 	text.setFont(Some(&font));
 	text.setTextColor(Some(&text_color(props.color)));
 	text.setAlignment(ns_alignment(props.text_style()));
-	text.setBaseWritingDirection(match props.text_style().direction {
-		leptoskit_yoga::Direction::Ltr => NSWritingDirection::LeftToRight,
-		leptoskit_yoga::Direction::Rtl => NSWritingDirection::RightToLeft,
-	});
+	text.setBaseWritingDirection(ns_writing_direction(props.text_style().direction));
 
 	// A read-only or disabled view refuses edits; only a disabled
 	// one also refuses selection.
