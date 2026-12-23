@@ -35,15 +35,15 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
-use windows::Win32::UI::WindowsAndMessaging::CHILDID_SELF;
-use windows::Win32::UI::WindowsAndMessaging::OBJID_CLIENT;
 use windows::core::BOOL;
+use windows::core::GUID;
 use windows::core::HRESULT;
 use windows::core::IUnknown;
 use windows::core::IUnknownImpl;
 use windows::core::Interface;
 use windows::core::implement;
 
+use crate::backend::Accessibility;
 use crate::backend::Widget;
 use crate::backend::is_picture;
 
@@ -505,7 +505,7 @@ impl ISelectionItemProvider_Impl for ElementProvider_Impl {
 
 /// The ARIA facts a standard control can't know, added to what it already
 /// tells Windows.
-const ANNOTATIONS: [(windows::core::GUID, UIA_PROPERTY_ID); 6] = [
+const ANNOTATIONS: [(GUID, UIA_PROPERTY_ID); 6] = [
 	(HelpText_Property_GUID, UIA_HelpTextPropertyId),
 	(ItemStatus_Property_GUID, UIA_ItemStatusPropertyId),
 	(LiveSetting_Property_GUID, UIA_LiveSettingPropertyId),
@@ -523,46 +523,35 @@ const ANNOTATIONS: [(windows::core::GUID, UIA_PROPERTY_ID); 6] = [
 	),
 ];
 
+/// Every fact a control may have been given, to take back with the control.
+pub(crate) const CONTROL_FACTS: [GUID; 9] = [
+	PROPID_ACC_NAME,
+	PROPID_ACC_STATE,
+	PROPID_ACC_VALUE,
+	HelpText_Property_GUID,
+	ItemStatus_Property_GUID,
+	LiveSetting_Property_GUID,
+	LocalizedControlType_Property_GUID,
+	IsRequiredForForm_Property_GUID,
+	IsDataValidForForm_Property_GUID,
+];
+
 /// Adds a control's description and form state to what Windows knows about it,
 /// and takes back what `before` said and `props` no longer does.
 pub(crate) fn annotate_control(
-	services: &IAccPropServices,
+	accessibility: &Accessibility,
 	control: HWND,
 	kind: NativeKind,
 	before: &Aria,
 	aria: &Aria,
 ) {
 	for (annotation, property) in ANNOTATIONS {
-		let value = aria_property(property, aria, kind);
-
-		// SAFETY: The control is a live window owned by this widget, and the
-		// value outlives its synchronous call.
-		let annotated = unsafe {
-			match value {
-				Some(value) => services.SetHwndProp(
-					control,
-					OBJID_CLIENT.0 as u32,
-					CHILDID_SELF,
-					annotation,
-					&value,
-				),
-				None if aria_property(property, before, kind).is_some() => services.ClearHwndProps(
-					control,
-					OBJID_CLIENT.0 as u32,
-					CHILDID_SELF,
-					&[annotation],
-				),
-				None => Ok(()),
-			}
-		};
-		annotated.expect("owned control accepts its ARIA annotations");
+		if let Some(value) = aria_property(property, aria, kind) {
+			accessibility.annotate(control, annotation, &value);
+		} else if aria_property(property, before, kind).is_some() {
+			accessibility.retract(control, &[annotation]);
+		}
 	}
-}
-
-/// The annotations [`annotate_control`] may have made, to clear with the
-/// control.
-pub(crate) fn control_annotations() -> [windows::core::GUID; ANNOTATIONS.len()] {
-	ANNOTATIONS.map(|(annotation, _)| annotation)
 }
 
 /// Tells a listening screen reader which states a committed update changed,
