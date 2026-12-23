@@ -159,11 +159,38 @@ body {
     return isFinite(value) ? value : 0;
   }
 
+  // A number within the bounds its field declares.
+  function bounded(element, value) {
+    var min = parseFloat(element.getAttribute("data-agent-min"));
+    var max = parseFloat(element.getAttribute("data-agent-max"));
+    if (isFinite(min) && value < min) value = min;
+    if (isFinite(max) && value > max) value = max;
+    return value;
+  }
+
   function read(element) {
     var kind = element.getAttribute("data-agent-kind");
     if (kind === "bool") return !!element.checked;
-    if (kind === "number") return numberFrom(element.value);
+    if (kind === "number") return bounded(element, numberFrom(element.value));
+    if (kind === "json") return parse(element.value);
+    if (kind === "date") return element.value || null;
     return element.value;
+  }
+
+  // Writes a field's value. One row of an editable list changes its own key
+  // of the list's record, and leaves it out when it is back where it started.
+  function write(element) {
+    var name = element.getAttribute("data-agent-bind");
+    var value = read(element);
+    var key = element.getAttribute("data-agent-key");
+    if (key === null || !state) {
+      setInput(name, value);
+      return;
+    }
+    var record = Object.assign({}, state.inputs[name] || {});
+    if (value === parseFloat(element.getAttribute("data-agent-starts"))) delete record[key];
+    else record[key] = value;
+    setInput(name, record);
   }
 
   // A button sends its action to the conversation: `ask` sends its value as
@@ -198,8 +225,8 @@ body {
   root.addEventListener("change", function (event) {
     var target = event.target;
     if (target.hasAttribute("data-agent-bind")) {
-      setInput(target.getAttribute("data-agent-bind"), read(target));
-    } else if (target.hasAttribute("data-agent-set") && target.checked) {
+      write(target);
+    } else if (target.hasAttribute("data-agent-set") && (target.checked || target.type === "checkbox")) {
       setInput(target.getAttribute("data-agent-set"), parse(target.getAttribute("data-agent-to")));
     }
   });
@@ -207,7 +234,7 @@ body {
   root.addEventListener("keydown", function (event) {
     var target = event.target;
     if (event.key === "Enter" && target.matches("input[data-agent-bind]")) {
-      setInput(target.getAttribute("data-agent-bind"), read(target));
+      write(target);
     }
   });
 

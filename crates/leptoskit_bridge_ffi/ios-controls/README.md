@@ -22,4 +22,6 @@ Box controls render labels, fields, a text area and a switch into fixed frames a
 
 Press controls read what VoiceOver finds of a pressable: one enabled or disabled button named by its label, nothing while the app hides it, and a toggle that is on or off when its role is a switch. A `UISwitch` is the reference where the simulator runs its accessibility service; elsewhere it reports nothing to compare with. Activating the pressable presses it.
 
-Recycling controls render a view and a label with a repeating animation, delete both, and check that the next elements to get the same views start still, and that no role, state or hiding from the first ones reaches them.
+Recycling controls render a view and a label with a repeating animation, delete both, and check that the next elements to get the same views start still.
+
+Accessibility controls read what VoiceOver finds of the ARIA roles and states an app declares. A named view is a group that shows its contents, unless its role, such as an image, reads as one thing. Expanded, pressed, checked and current states reach the matching UIKit properties, and a view or label that is used again keeps nothing it was told before. The expanded state needs an iOS 18 simulator.

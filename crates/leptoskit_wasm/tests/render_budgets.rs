@@ -120,7 +120,7 @@ fn replacing_and_deleting_properties_return_their_budget() {
 }
 
 #[test]
-fn repeated_commits_pay_for_host_work_even_with_fuel_remaining() {
+fn a_guest_that_commits_forever_is_stopped() {
 	let source = guest(
 		"(call $create (i64.const 1) (i32.const 0)) (loop $forever (call $commit) (br $forever))",
 		"",
@@ -128,7 +128,7 @@ fn repeated_commits_pay_for_host_work_even_with_fuel_remaining() {
 	);
 	let mut host = WasmHost::headless(source.as_bytes()).unwrap();
 	let error = host.start(320.0, 480.0).unwrap_err().to_string();
-	assert!(error.contains("render work limit"), "{error}");
+	assert!(error.contains("never stopped updating"), "{error}");
 	assert!(
 		host.surface().root().is_none(),
 		"a trapped entry must not publish its pending commit"

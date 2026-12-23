@@ -7,6 +7,7 @@
 //! the admin wires in its script is a signal here.
 
 mod chips;
+mod choice;
 mod command_block;
 mod get_started;
 mod icons;
@@ -25,6 +26,8 @@ pub use chips::EnvRow;
 pub use chips::Environment;
 pub use chips::OfflineChip;
 pub use chips::ShippingChip;
+pub use choice::Choice;
+pub use choice::Choosable;
 pub use command_block::COPIED_FOR;
 pub use command_block::CommandBlock;
 pub use command_block::CommandLine;
@@ -33,7 +36,10 @@ pub use icons::ICON_BIN;
 pub use icons::ICON_PENCIL;
 pub use icons::IconTone;
 pub use icons::icon_button;
+use leptoskit::native::Capitalize;
+use leptoskit::native::Keyboard;
 use leptoskit::native::Live;
+use leptoskit::native::SubmitLabel;
 use leptoskit::prelude::*;
 pub use mark::ICON_ACCOUNT;
 pub use mark::ICON_ALERT;
@@ -61,6 +67,7 @@ pub use mark::icon;
 pub use mark::icon_large;
 pub use mark::mark;
 pub use once_value::OnceValue;
+pub use plan_choice::KeyAction;
 pub use plan_choice::PlanChoice;
 pub use plan_choice::plan_days;
 pub use qr::QrCode;
@@ -1154,6 +1161,61 @@ pub fn focus_ring(focus: RwSignal<Option<String>>, id: &str, control: Element) -
 		})
 		.class("self-start")
 		.child(control)
+}
+
+/// A one-line text field: Enter does `submit`, and typing does `change`.
+pub(crate) fn text_input(
+	console: &crate::console::Console,
+	value: &str,
+	keyboard: Keyboard,
+	enabled: bool,
+	change: impl Fn(&str) + Send + Sync + 'static,
+	submit: KeyAction,
+	next: Option<FocusRequest>,
+) -> Element {
+	let typing = console.typing;
+
+	// Words are written as a sentence; an address or a count isn't.
+	let words = keyboard == Keyboard::Text;
+	// Enter moves on to the next field, as the key says, and sends the
+	// form from the last.
+	let enter: KeyAction = match next {
+		Some(next) => std::sync::Arc::new(move || next.request()),
+		None => submit,
+	};
+	TextInput()
+		.submit_label(if next.is_some() {
+			SubmitLabel::Next
+		} else {
+			SubmitLabel::Go
+		})
+		.value(value.to_owned())
+		.keyboard(keyboard)
+		.autocomplete("off")
+		.capitalize(if words {
+			Capitalize::Sentences
+		} else {
+			Capitalize::None
+		})
+		.autocorrect(words)
+		.read_only(!enabled)
+		.on_change(move |text: &str| change(text))
+		.on_key(move |key| {
+			if key.is("Enter", false, false, false) {
+				enter();
+				return EventOutcome::Handled;
+			}
+
+			EventOutcome::Unhandled
+		})
+		.on(NativeEventSlot::Focus, move |_| {
+			typing.set(true);
+			EventOutcome::Unhandled
+		})
+		.on(NativeEventSlot::Blur, move |_| {
+			typing.set(false);
+			EventOutcome::Unhandled
+		})
 }
 
 /// A labelled text field with its error under it. The label names the field

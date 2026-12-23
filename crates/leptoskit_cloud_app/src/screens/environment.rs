@@ -11,10 +11,10 @@
 //! the cloud's operator routes (`/auth/operator/summary`).
 
 use leptoskit::auth::AuthSummary;
-use leptoskit::native::Current;
 use leptoskit::native::Role;
 use leptoskit::prelude::*;
 use leptoskit_cloud::access::Permission;
+use leptoskit_cloud::access::ProjectRole;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::deployments::EnvironmentStatus;
 use leptoskit_cloud::deployments::ProcessCondition;
@@ -39,7 +39,6 @@ use crate::components::Tone;
 use crate::components::TurnCard;
 use crate::components::fact;
 use crate::components::fact_code;
-use crate::components::focus_ring;
 use crate::components::link;
 use crate::console::Console;
 use crate::console::Load;
@@ -163,7 +162,7 @@ fn sections(route: &Route, place: &Place) -> Vec<(&'static str, String, bool)> {
 		matches!(route, Route::OrgProjectEnv(_)),
 	)];
 
-	if place.organization.role.allows(Permission::ViewUsers) {
+	if place.project.role.allows(Permission::ViewUsers) {
 		sections.push((
 			"App users",
 			format!("{base}/users"),
@@ -226,39 +225,11 @@ pub fn build(
 		EnvironmentFrame::NotFound(missing) => vec![not_here(missing)],
 		EnvironmentFrame::Environment(place) => {
 			let sections = sections(route, place);
-			// The sections are tabs on a dashed rule, the current one in ink
-			// over a coral bar lying on the rule, as the shared language marks
-			// a chosen tab and as the drop-ins' tabs draw it: the bar starts
-			// on the page's edge and the words sit in by the tab's padding.
-			// It sits a little closer to the switcher than the page's gap: the
-			// pills' and the tabs' 44px targets already leave air between.
 			let nav = (sections.len() > 1).then(|| {
-				View().class("flex-col -mt-2").child(
-					View()
-						.class(style::SECTION_TABS)
-						.test_id("section-tabs")
-						.role(Role::Navigation)
-						.accessibility_label(format!("In {}", place.environment.name))
-						.children(sections.into_iter().map(|(words, href, current)| {
-							let mut item = Pressable(words)
-								.href(href)
-								.class(if current {
-									style::SECTION_TAB_CURRENT
-								} else {
-									style::SECTION_TAB
-								})
-								.child(Text(words));
-
-							if current {
-								item = item.aria_current(Current::Page);
-							}
-
-							focus_ring(
-								console.focus,
-								&format!("section-{}", words.to_lowercase().replace(' ', "-")),
-								item,
-							)
-						})),
+				super::section_tabs(
+					&console,
+					&format!("In {}", place.environment.name),
+					sections,
 				)
 			});
 
@@ -337,6 +308,8 @@ pub struct EnvironmentPage {
 	pub users: Option<AppUsers>,
 	/// Its organisation, which a stopped environment's words name.
 	pub organization: OrganizationSummary,
+	/// What the person is on its project.
+	pub role: ProjectRole,
 	/// Whether nothing pays for more than the organisation's plan
 	/// includes, once the plans are known: it's free, or granted on a cloud
 	/// that sells none.
@@ -375,7 +348,7 @@ impl EnvironmentPage {
 			status => status,
 		};
 		let summary = match &status {
-			_ if !place.organization.role.allows(Permission::ViewUsers) => None,
+			_ if !place.project.role.allows(Permission::ViewUsers) => None,
 			Load::Loading => Some(Load::Loading),
 			Load::Ready(status) if answers(status) => {
 				Some(Load::of(&console.app_summary, auth_problem))
@@ -387,6 +360,7 @@ impl EnvironmentPage {
 		let free = nothing_pays(console, &place.organization.plan);
 
 		Some(Self {
+			role: place.project.role,
 			organization: place.organization,
 			free,
 			sells: console.billing.plans.data().map(|plans| plans.sells),
@@ -553,8 +527,7 @@ pub fn view(
 		.children(users)
 		.child(in_the_terminal(
 			&console,
-			environment,
-			page.organization.role,
+			page,
 			match (shipped, failed) {
 				(false, _) => Shipped::NotYet,
 				(true, true) => Shipped::Failed,
@@ -572,7 +545,7 @@ pub fn view(
 fn members_above(page: &EnvironmentPage, suspended: Option<SuspendReason>) -> bool {
 	let role = page.organization.role;
 	match suspended {
-		Some(SuspendReason::IdleHibernation) => !role.allows(Permission::Deploy),
+		Some(SuspendReason::IdleHibernation) => !page.role.allows(Permission::Deploy),
 		Some(SuspendReason::SpendCapReached | SuspendReason::PlanLimitExceeded) => {
 			page.sells != Some(false)
 				&& !role.allows(Permission::ManageBilling)
@@ -595,8 +568,8 @@ enum Shipped {
 
 /// What's done from a terminal rather than here: logs, variables,
 /// secrets, domains and going back, each as the commands that do it,
-/// pointed at this environment so they run as printed. Only what `role`
-/// may do is offered: a viewer or a billing member reads its logs and
+/// pointed at this environment so they run as printed. Only what the
+/// person's role on the project may do is offered: a viewer or a billing member reads its logs and
 /// deployments, and is told who changes the rest.
 #[expect(
 	clippy::too_many_lines,
@@ -604,16 +577,16 @@ enum Shipped {
 )]
 fn in_the_terminal(
 	console: &Console,
-	environment: &EnvironmentSummary,
-	role: leptoskit_cloud::access::Role,
+	page: &EnvironmentPage,
 	state: Shipped,
 	suspended: Option<SuspendReason>,
 	can_roll_back: bool,
 	members_above: bool,
 ) -> Element {
+	let environment = &page.environment;
 	let shipped = state != Shipped::NotYet;
 	let failed = state == Shipped::Failed;
-	let may = |permission: Permission| role.allows(permission);
+	let may = |permission: Permission| page.role.allows(permission);
 	// At the cap, the cloud refuses a deploy, a rollback and a scale
 	// change until the month turns or the plan or cap changes. Over the
 	// plan's limits, a scale the plan allows starts it again: its card has
@@ -622,10 +595,7 @@ fn in_the_terminal(
 	let over = suspended == Some(SuspendReason::PlanLimitExceeded);
 	let console = *console;
 	let here = |command: &str| super::command_here(&console, Some(environment), command);
-	let route = console.navigation().current();
-	let organization = crate::shell::organization_slug(&route)
-		.unwrap_or_default()
-		.to_owned();
+	let organization = page.organization.slug.clone();
 	let mut rows = Vec::new();
 	// Before anything has shipped, "Not running yet" shows how to sign in, link
 	// and deploy, and there are no logs or deployments to go back to yet:
@@ -782,12 +752,9 @@ fn in_the_terminal(
 			),
 			commands: Vec::new(),
 			// Once, where the stopped card above hasn't linked them.
-			link: (!members_above).then(|| {
-				(
-					"See the members and their roles in Organisation settings →".to_owned(),
-					format!("/{organization}/settings/organization"),
-				)
-			}),
+			link: (!members_above)
+				.then(|| super::members_link(&page.organization))
+				.flatten(),
 			danger: false,
 			pinned: false,
 			note: None,
@@ -1120,7 +1087,7 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 		// The first ship is offered to those who may deploy; anyone else
 		// reads the state alone, and the terminal card under it says who
 		// ships.
-		None if !page.organization.role.allows(Permission::Deploy) => (
+		None if !page.role.allows(Permission::Deploy) => (
 			vec![Text(format!("Nothing has shipped to {name} yet.")).class(style::SECONDARY)],
 			vec![fact("Cluster", "none yet")],
 		),
@@ -1219,10 +1186,7 @@ fn running(console: &Console, page: &EnvironmentPage, status: &EnvironmentStatus
 									// Rolling back is a deploy's to make, once an
 									// earlier deployment ran.
 									first_failed == Some(index)
-										&& status.can_roll_back && page
-										.organization
-										.role
-										.allows(Permission::Deploy),
+										&& status.can_roll_back && page.role.allows(Permission::Deploy),
 								))
 						})),
 				);
@@ -1369,14 +1333,11 @@ fn stopped(
 			// Who changes it, unless the sentence above already said so.
 			let who = (!who.is_empty()).then(|| Text(who.to_owned()).class(style::SECONDARY));
 			let then = if sees_billing {
-				to_billing()
+				Some(to_billing())
 			} else {
-				link(
-					"See the members and their roles in Organisation settings →",
-					format!("/{}/settings/organization", organization.slug),
-				)
+				super::members_link(organization).map(|(words, href)| link(words, href))
 			};
-			who.into_iter().chain([then]).collect()
+			who.into_iter().chain(then).collect()
 		}
 	};
 	let another_plan = if page.operator {
@@ -1480,7 +1441,7 @@ fn stopped(
 					"Every process now fits what {plan} allows {org}, and it's still stopped: \
 					 waking it starts it at that scale. Its data, domains and secrets are kept."
 				)))
-				.chain(wake_steps(console, environment, organization))
+				.chain(wake_steps(console, page))
 				.collect();
 			}
 			let over = over_plan
@@ -1536,7 +1497,7 @@ fn stopped(
 			};
 			// The scale is changed by those who may change it; anyone else
 			// is told who does.
-			let rescales = organization.role.allows(Permission::ManageEnvironments);
+			let rescales = page.role.allows(Permission::ManageEnvironments);
 			std::iter::once(crate::components::prose(
 				&if rescales && !environment.scale_differs {
 					format!(
@@ -1600,19 +1561,15 @@ fn stopped(
 			"It went unused for a long time, so the cloud hibernated it. A visit won't wake it; \
 			 its data, domains and secrets are kept.",
 		))
-		.chain(wake_steps(console, environment, organization))
+		.chain(wake_steps(console, page))
 		.collect(),
 	}
 }
 
 /// The way to wake a stopped environment: the command, for those who may
 /// run it, and for anyone else who can.
-fn wake_steps(
-	console: &Console,
-	environment: &EnvironmentSummary,
-	organization: &OrganizationSummary,
-) -> Vec<Element> {
-	if organization.role.allows(Permission::Deploy) {
+fn wake_steps(console: &Console, page: &EnvironmentPage) -> Vec<Element> {
+	if page.role.allows(Permission::Deploy) {
 		vec![
 			View()
 				.class("flex-col gap-2")
@@ -1621,7 +1578,7 @@ fn wake_steps(
 					CommandLine {
 						command: super::command_here(
 							console,
-							Some(environment),
+							Some(&page.environment),
 							"lk cloud env wake",
 						),
 					}
@@ -1630,13 +1587,9 @@ fn wake_steps(
 		]
 	} else {
 		// Who wakes it, and where to see who they are.
-		vec![
-			Text("Owners, admins and developers wake it.").class(style::SECONDARY),
-			link(
-				"See the members and their roles in Organisation settings →",
-				format!("/{}/settings/organization", organization.slug),
-			),
-		]
+		std::iter::once(Text("Owners, admins and developers wake it.").class(style::SECONDARY))
+			.chain(super::members_link(&page.organization).map(|(words, href)| link(words, href)))
+			.collect()
 	}
 }
 

@@ -422,9 +422,7 @@ pub(super) fn build(root: &Path, target: Target, release: bool) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-	use super::super::registry::Capability;
 	use super::super::registry::HostCapabilities;
-	use super::super::registry::Missing;
 	use super::*;
 
 	#[test]
@@ -616,14 +614,18 @@ mod tests {
 				.to_string()
 				.contains("no harmonyos/Missing.ts")
 		);
-		// The HarmonyOS host never activates Rust services, so a service
-		// beside an ArkTS plugin isn't registered at all.
+		// A service runs beside an ArkTS plugin: the bridge activates it.
 		registry.plugins[0].rust_service_factory = Some("service".into());
 		let capabilities = HostCapabilities::of(Target::Harmonyos);
 		assert_eq!(
 			registry.plugins[0].implementation(Target::Harmonyos, capabilities),
-			Err(Missing::HostCannotRun(Capability::Service))
+			Ok(Implementation::Hybrid {
+				service: "service",
+				native: Box::new(Implementation::ArkTs { ty: "Missing" }),
+			})
 		);
+		let rust = project::rust_registrant(&registry, Target::Harmonyos, None).unwrap();
+		assert!(rust.contains("app.defer_service("), "{rust}");
 
 		// Neither a linked source nor a linked output directory is followed.
 		#[cfg(unix)]

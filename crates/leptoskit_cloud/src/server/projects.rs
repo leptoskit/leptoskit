@@ -11,6 +11,7 @@ use super::authorize;
 use super::identity::client;
 use super::services;
 use crate::access::Permission;
+use crate::access::ProjectRole;
 use crate::access::RESERVED_ENVIRONMENT_NAMES;
 use crate::access::RESERVED_PROJECT_SLUGS;
 use crate::projects::CreatedProject;
@@ -42,27 +43,30 @@ pub(crate) async fn projects(
 		Permission::ViewOrganization,
 	)
 	.await?;
-	let organization_id = access.organization.id;
 	let bound = access.caller.token().and_then(|token| token.project);
-	let rows = Project::query()
-		.filter(|project| project.organization_id.eq(organization_id))
-		.order_by(|project| project.slug.asc())
-		.all(cx.db())
-		.await?;
+	let rows = super::seen::projects(
+		cx.db(),
+		access.organization.id,
+		access.membership,
+		access.role,
+	)
+	.await?;
 	Ok(rows
 		.iter()
 		// A project-bound token sees its project and no other.
-		.filter(|project| bound.is_none_or(|bound| bound == project.id))
-		.map(summary)
+		.filter(|(project, _)| bound.is_none_or(|bound| bound == project.id))
+		.map(|(project, role)| summary(project, *role))
 		.collect())
 }
 
-fn summary(project: &Project) -> ProjectSummary {
+/// `project`, on which the caller is `role`.
+pub(crate) fn summary(project: &Project, role: ProjectRole) -> ProjectSummary {
 	ProjectSummary {
 		id: project.id.uuid(),
 		slug: project.slug.clone(),
 		name: project.name.clone(),
 		region: project.region.clone(),
+		role,
 		created_at: project.created_at,
 	}
 }
@@ -109,7 +113,7 @@ pub(crate) async fn project(
 	organization: &str,
 	project: &str,
 ) -> rpc::Result<ProjectDetail> {
-	let (_, project) = authorize::project(
+	let (access, project) = authorize::project(
 		cx.db(),
 		cx.context(),
 		organization,
@@ -120,7 +124,7 @@ pub(crate) async fn project(
 	Ok(ProjectDetail {
 		environments: environments_of(cx.db(), &project).await?,
 		detected: detected(&project),
-		project: summary(&project),
+		project: summary(&project, access.on_project()),
 	})
 }
 
@@ -136,6 +140,11 @@ fn check_slug(slug: &str, reserved: &[&str], what: &str) -> rpc::Result<()> {
 	}
 
 	Ok(())
+}
+
+/// Checks a slug a project is to have.
+pub(crate) fn check_project_slug(slug: &str) -> rpc::Result<()> {
+	check_slug(slug, &RESERVED_PROJECT_SLUGS, "a project")
 }
 
 pub(crate) async fn create_project(
@@ -155,7 +164,7 @@ pub(crate) async fn create_project(
 	.await?;
 	// A grant past its date decides no limit or cap checked here.
 	let services = &super::plans::settle_for_check(cx, &mut access.organization).await?;
-	check_slug(&slug, &RESERVED_PROJECT_SLUGS, "a project")?;
+	check_project_slug(&slug)?;
 	let name = check_name(&name)?;
 	let region = match region {
 		Some(region) => region,
@@ -183,6 +192,7 @@ pub(crate) async fn create_project(
 		region: region.as_str().to_owned(),
 		detected_targets: Json(detected.targets.clone()),
 		detected_variables: Json(detected.variables.clone()),
+		home_id: None,
 	}
 	.insert(cx.tx())
 	.await
@@ -208,20 +218,19 @@ pub(crate) async fn create_project(
 	.await?;
 
 	Ok(CreatedProject {
-		project: summary(&project),
+		project: summary(&project, access.on_project()),
 		environment: environment_summary(&environment),
 		detected,
 	})
 }
 
-/// `Invalid` unless `confirm` is `expected`, typed back.
-/// `Invalid` (`confirmation_mismatch`) unless `confirm` is `expected`, the
-/// `what` (`slug` or `name`) of the `thing` being deleted. The command line
-/// adds the flag that takes it.
-fn confirmed(confirm: &str, expected: &str, thing: &str, what: &str) -> rpc::Result<()> {
+/// `Invalid` (`confirmation_mismatch`) unless `confirm` is `expected`, typed
+/// back: the `what` (`slug` or `name`) of what is about to be `done`, such as
+/// "delete the project". The command line adds the flag that takes it.
+pub(crate) fn confirmed(confirm: &str, expected: &str, done: &str, what: &str) -> rpc::Result<()> {
 	if confirm != expected {
 		return Err(rpc::Error::invalid(format!(
-			"confirmation_mismatch: to delete the {thing}, confirm with its {what}, `{expected}`"
+			"confirmation_mismatch: to {done}, confirm with its {what}, `{expected}`"
 		)));
 	}
 
@@ -242,7 +251,7 @@ pub(crate) async fn delete_project(
 		Permission::DeleteProject,
 	)
 	.await?;
-	confirmed(confirm, &row.slug, "project", "slug")?;
+	confirmed(confirm, &row.slug, "delete the project", "slug")?;
 	let organization_id = access.organization.id;
 	let project_id = row.id;
 	let removals = before_removal(cx, &access.organization, &row).await?;
@@ -479,7 +488,7 @@ pub(crate) async fn delete_environment(
 		));
 	}
 
-	confirmed(confirm, &row.name, "environment", "name")?;
+	confirmed(confirm, &row.name, "delete the environment", "name")?;
 	let removal =
 		super::deployments::before_removal(cx.tx(), &access.organization, &project, &row).await?;
 	let target = format!("{} {}", row.id, row.name);

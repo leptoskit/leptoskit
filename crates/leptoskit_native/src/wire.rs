@@ -945,12 +945,10 @@ pub fn encode_binary_with_interactions(
 		});
 	}
 
-	if let Some(d) = props.direction {
+	// An inherited direction says nothing the host does not find itself.
+	if let Some(d @ (Direction::Ltr | Direction::Rtl)) = props.direction {
 		present |= F_DIRECTION;
-		out.push(match d {
-			Direction::Ltr => 0,
-			Direction::Rtl => 1,
-		});
+		out.push(u8::from(d.is_rtl()));
 	}
 
 	if let Some(lh) = props.line_height {

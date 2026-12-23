@@ -1,8 +1,8 @@
 //! The authorisation matrix, from the table in `access::OPERATIONS`: every
 //! operation, called by a person with each role, by that person through
-//! the CLI, by a token each role made with each scope it may give, bound
-//! to a project and not, and by nobody, is answered exactly as the table
-//! says. The operations the server serves must be the table's, so a new
+//! the CLI, by someone with a role on one project beside it, by a token
+//! each role made with each scope it may give, bound to a project and not,
+//! and by nobody, is answered exactly as the table says. The operations the server serves must be the table's, so a new
 //! operation without a decided permission fails here.
 
 #![cfg(not(target_arch = "wasm32"))]
@@ -12,6 +12,8 @@ mod support;
 use std::collections::BTreeSet;
 
 use leptoskit_cloud::access::OPERATIONS;
+use leptoskit_cloud::access::Permission;
+use leptoskit_cloud::access::ProjectRole;
 use leptoskit_cloud::access::Requirement;
 use leptoskit_cloud::access::Role;
 use leptoskit_cloud::access::TokenScope;
@@ -72,6 +74,9 @@ async fn the_openapi_document_publishes_what_is_served() {
 enum Caller {
 	/// The member, signed in with a session.
 	Person(Role),
+	/// The member, signed in with a session, who was also given a role on
+	/// the project `web`.
+	OnWeb(Role, ProjectRole),
 	/// The member, through the first-party CLI's device-flow access token.
 	Cli(Role),
 	/// An API token the member made, with one scope, bound to the project
@@ -89,14 +94,33 @@ impl Caller {
 	/// The role of the member the caller acts for.
 	const fn role(self) -> Role {
 		match self {
-			Self::Person(role) | Self::Cli(role) | Self::Token { maker: role, .. } => role,
+			Self::Person(role)
+			| Self::OnWeb(role, _)
+			| Self::Cli(role)
+			| Self::Token { maker: role, .. } => role,
 		}
+	}
+
+	/// What the caller is on the project `web`.
+	const fn on_web(self) -> Option<ProjectRole> {
+		let given = match self {
+			Self::OnWeb(_, given) => Some(given),
+			Self::Person(_) | Self::Cli(_) | Self::Token { .. } => None,
+		};
+		ProjectRole::stronger(self.role().in_projects(), given)
+	}
+
+	/// Whether the caller deletes `web`, last, since they can't delete any
+	/// other project: a token bound to it can't, nor can someone who is
+	/// only an admin there.
+	const fn deletes_web(self) -> bool {
+		matches!(self, Self::Token { bound: true, .. } | Self::OnWeb(..))
 	}
 
 	/// How the toolkit's own `rpc.*` operations see the caller.
 	const fn who(self) -> Who {
 		match self {
-			Self::Person(_) => Who::Person,
+			Self::Person(_) | Self::OnWeb(..) => Who::Person,
 			Self::Cli(_) => Who::Cli,
 			Self::Token { .. } => Who::Token,
 		}
@@ -159,13 +183,13 @@ impl Outcome {
 }
 
 /// What the table, with the roles' and scopes' predicates, says `caller`
-/// gets from `operation`, in the order the server checks: a token for what
-/// only a person may do, then the member's role, then the token's scopes,
-/// then its project binding.
+/// gets from `operation`, in the order the server checks: whether they see
+/// the project, a token for what only a person may do, then the member's
+/// role, then the token's scopes, then its project binding.
 fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcome {
 	let token = match caller {
 		Caller::Token { scope, bound, .. } => Some((scope, bound)),
-		Caller::Person(_) | Caller::Cli(_) => None,
+		Caller::Person(_) | Caller::OnWeb(..) | Caller::Cli(_) => None,
 	};
 
 	let permission = match requirement {
@@ -196,11 +220,22 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		Requirement::Organization(permission) | Requirement::Project(permission) => permission,
 	};
 
+	if matches!(requirement, Requirement::Project(_)) && caller.on_web().is_none() {
+		return Outcome::Refused(404, "project_not_found");
+	}
+
 	if token.is_some() && permission.requires_person() {
 		return Outcome::Refused(403, "person_required");
 	}
 
-	if !caller.role().allows(permission) {
+	let allowed = match requirement {
+		Requirement::Project(_) if permission.is_project_level() => {
+			caller.on_web().is_some_and(|role| role.allows(permission))
+		}
+		_ => caller.role().allows(permission),
+	};
+
+	if !allowed {
 		return Outcome::Refused(403, "insufficient_role");
 	}
 
@@ -278,6 +313,8 @@ struct Fixture {
 	credential: String,
 	caller: Caller,
 	extra_account: String,
+	/// A contributor's account, with no role on any project.
+	contributor_account: String,
 	pending_invitation: String,
 	token_id: String,
 	/// A live pairing code for a build worker.
@@ -456,6 +493,23 @@ impl Arranging<'_> {
 	async fn credential(self, caller: Caller) -> String {
 		match caller {
 			Caller::Person(role) => self.member(role).await,
+			Caller::OnWeb(role, on_web) => {
+				let member = self.member(role).await;
+				self.app
+					.call(
+						"set_project_access",
+						json!({
+							"organization": self.organization,
+							"project": "web",
+							"person": "member@example.com",
+							"role": on_web.as_str(),
+						}),
+						self.as_owner(),
+					)
+					.await
+					.expect(200);
+				member
+			}
 			Caller::Cli(role) => {
 				let member = self.member(role).await;
 				self.app.cli_access(&member).await
@@ -535,6 +589,15 @@ impl Fixture {
 			)
 			.await;
 		let extra_account = app.account(As::Session(&extra)).await;
+		let contributor = app
+			.join(
+				As::Session(&owner),
+				&organization,
+				"contributor@example.com",
+				"contributor",
+			)
+			.await;
+		let contributor_account = app.account(As::Session(&contributor)).await;
 		let pending_invitation = arranging.pending_invitation().await;
 
 		let (_, token_id) = app
@@ -550,6 +613,7 @@ impl Fixture {
 			credential,
 			caller,
 			extra_account,
+			contributor_account,
 			pending_invitation,
 			token_id,
 			pairing_code: shipping.pairing_code,
@@ -561,7 +625,7 @@ impl Fixture {
 
 	fn as_caller(&self) -> As<'_> {
 		match self.caller {
-			Caller::Person(_) => As::Session(&self.credential),
+			Caller::Person(_) | Caller::OnWeb(..) => As::Session(&self.credential),
 			Caller::Cli(_) | Caller::Token { .. } => As::Bearer(&self.credential),
 		}
 	}
@@ -585,11 +649,10 @@ impl Fixture {
 	)]
 	async fn args(&self, operation: &str) -> Value {
 		let organization = self.organization.as_str();
-		// A bound token can see only its own project, so it deletes that,
-		// last.
-		let doomed = match self.caller {
-			Caller::Token { bound: true, .. } => "web",
-			_ => "doomed",
+		let doomed = if self.caller.deletes_web() {
+			"web"
+		} else {
+			"doomed"
 		};
 
 		let nothing = "00000000-0000-0000-0000-000000000000";
@@ -631,6 +694,7 @@ impl Fixture {
 			| "invitations"
 			| "tokens"
 			| "in_flight"
+			| "organization_access"
 			| "solana_subscription_cancel_prepare"
 			| "solana_subscription_resume_prepare" => {
 				json!({ "organization": organization })
@@ -651,6 +715,22 @@ impl Fixture {
 			"remove_member" => {
 				json!({ "organization": organization, "account": self.extra_account })
 			}
+			// Whoever may take it back may give it, and gave it just before.
+			"set_project_access" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"person": self.contributor_account,
+					"role": "viewer",
+				})
+			}
+			"remove_project_access" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"person": "contributor@example.com",
+				})
+			}
 			// Only the name, so the slug the other rows name stays.
 			"rename_organization" => json!({ "organization": organization, "name": "Renamed" }),
 			"create_token" => {
@@ -660,11 +740,25 @@ impl Fixture {
 			"create_project" => {
 				json!({ "organization": organization, "slug": "fresh", "name": "Fresh" })
 			}
-			"project" | "environments" | "deployments" => {
+			"project" | "environments" | "deployments" | "project_access" => {
 				json!({ "organization": organization, "project": "web" })
 			}
 			"delete_project" => {
 				json!({ "organization": organization, "project": doomed, "confirm": doomed })
+			}
+			// Whoever may transfer a project just made `fresh`, and the
+			// organisation it goes to. Everyone else is refused before
+			// anything is asked of either.
+			"transfer_project" => {
+				let theirs = matches!(self.caller, Caller::Person(_) | Caller::Cli(_))
+					&& self.caller.role().allows(Permission::TransferProject);
+				let project = if theirs { "fresh" } else { "web" };
+				json!({
+					"organization": organization,
+					"project": project,
+					"to": "new-team",
+					"confirm": project,
+				})
 			}
 			"create_environment" => {
 				json!({
@@ -867,7 +961,7 @@ impl Fixture {
 }
 
 /// The table's operations in the order the matrix runs them: deleting a
-/// project last, since a bound token deletes the project the others use.
+/// project last, since some callers delete the project the others use.
 fn in_matrix_order() -> impl Iterator<Item = &'static (&'static str, Requirement)> {
 	let last = |(name, _): &&(&str, Requirement)| *name == "delete_project";
 	OPERATIONS
@@ -914,6 +1008,20 @@ async fn every_person_is_allowed_what_their_role_is() {
 	run_all(Role::ALL.into_iter().map(Caller::Person).collect()).await;
 }
 
+/// A role on one project adds to the member's role there and nowhere else:
+/// a contributor, who sees no project otherwise, and someone who only
+/// looks at them all.
+#[tokio::test]
+async fn a_role_on_a_project_is_allowed_there_what_it_is() {
+	let mut callers: Vec<Caller> = ProjectRole::ALL
+		.into_iter()
+		.map(|on_web| Caller::OnWeb(Role::Contributor, on_web))
+		.collect();
+	callers.push(Caller::OnWeb(Role::Viewer, ProjectRole::Developer));
+	callers.push(Caller::OnWeb(Role::Billing, ProjectRole::Admin));
+	run_all(callers).await;
+}
+
 /// The CLI's access token is its person: the same answers as their
 /// session, except from the toolkit's own operations, which aren't the
 /// cloud's to answer.
@@ -930,7 +1038,7 @@ async fn every_token_is_allowed_what_its_maker_and_scope_both_are() {
 	let tokens = Caller::tokens();
 	assert_eq!(
 		tokens.len(),
-		70,
+		84,
 		"every role, with every scope, bound or not"
 	);
 	run_all(tokens).await;

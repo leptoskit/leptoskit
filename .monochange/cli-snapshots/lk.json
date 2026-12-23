@@ -1313,9 +1313,25 @@
                   "canonical_name": "--role",
                   "hidden": false,
                   "global": false,
+                  "summary": "What they'll be in the organization. A contributor sees only the projects they're given",
                   "value": {
                     "kind": "string",
                     "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--on"
+                  ],
+                  "canonical_name": "--on",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "A project they'll have a role of their own on, and which: `--on web:developer`. Repeat it, or separate them with commas",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
                     "repeatable": true,
                     "variadic": false
                   }
@@ -1424,6 +1440,36 @@
                   "value": {
                     "kind": "string",
                     "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cloud",
+                "org",
+                "access"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Lists the roles people were given on single projects of an organization: the one named, or else the selected one",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "positionals": [
+                {
+                  "name": "organization",
+                  "hidden": false,
+                  "value": {
+                    "kind": "string",
+                    "required": false,
                     "repeatable": true,
                     "variadic": false
                   }
@@ -1642,6 +1688,182 @@
                   "="
                 ]
               }
+            },
+            {
+              "path": [
+                "cloud",
+                "project",
+                "access"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Lists who can see the selected project and what they are on it, with anyone invited to it",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              }
+            },
+            {
+              "path": [
+                "cloud",
+                "project",
+                "grant"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Gives someone in the organization a role on the selected project, or changes the one they have. It adds to their role in the organization, and the stronger of the two counts",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--role"
+                  ],
+                  "canonical_name": "--role",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "What they'll be on it: `admin`, `developer`, or `viewer`",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ],
+              "positionals": [
+                {
+                  "name": "person",
+                  "hidden": false,
+                  "summary": "Their email address or account ID",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cloud",
+                "project",
+                "revoke"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Takes back the role someone was given on the selected project. Their role in the organization stays",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "positionals": [
+                {
+                  "name": "person",
+                  "hidden": false,
+                  "summary": "Their email address or account ID",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cloud",
+                "project",
+                "transfer"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Moves a project to another organization with everything in it. What it runs keeps running, at the same addresses",
+              "description": "Moves a project to another organization with everything in it. What it runs keeps running, at the same addresses.\n\nThe API tokens bound to it are revoked, and the roles people were given on it are taken back: the other organization's roles decide from then on. A leptoskit.toml that links to it is changed to match.",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--to"
+                  ],
+                  "canonical_name": "--to",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "The slug of the organization to move it to, where you may make projects",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--slug"
+                  ],
+                  "canonical_name": "--slug",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Another slug for it there, when its own is taken",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--confirm"
+                  ],
+                  "canonical_name": "--confirm",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "The project's slug, again",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ],
+              "positionals": [
+                {
+                  "name": "slug",
+                  "hidden": false,
+                  "summary": "The project's slug",
+                  "value": {
+                    "kind": "string",
+                    "required": true,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
             },
             {
               "path": [
@@ -8095,6 +8317,25 @@
                 "required": false,
                 "repeatable": true,
                 "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--without-widgets"
+              ],
+              "canonical_name": "--without-widgets",
+              "hidden": false,
+              "global": false,
+              "summary": "Leave the widgets under `[[native.widgets]]` out of this build, as the Mac App Store and manual iOS signing need",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
               }
             }
           ],
@@ -17239,6 +17480,25 @@
             "required": false,
             "repeatable": true,
             "variadic": false
+          }
+        },
+        {
+          "names": [
+            "--without-widgets"
+          ],
+          "canonical_name": "--without-widgets",
+          "hidden": false,
+          "global": false,
+          "summary": "Leave the widgets under `[[native.widgets]]` out of this build, as the Mac App Store and manual iOS signing need",
+          "value": {
+            "kind": "flag",
+            "required": false,
+            "repeatable": false,
+            "variadic": false,
+            "enum_values": [
+              "true",
+              "false"
+            ]
           }
         }
       ]

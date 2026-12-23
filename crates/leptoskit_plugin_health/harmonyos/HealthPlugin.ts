@@ -1,14 +1,27 @@
 import type { common } from "@kit.AbilityKit";
+import { deviceInfo } from "@kit.BasicServicesKit";
+import { healthStore } from "@kit.HealthServiceKit";
 import {
 	CANCELLED,
 	INVALID_ARGUMENT,
+	NATIVE,
 	NativeCall,
 	NativePlugin,
+	PERMISSION_DENIED,
 	PluginError,
 	UNAVAILABLE,
 } from "../plugins";
+import {
+	activityCodes,
+	encodeSample,
+	Kind,
+	KINDS,
+	Source,
+} from "./HealthRecords";
+import type { Authorizations, HealthStore, StoreRecord } from "./HealthStore";
+import { WireReader, WireWriter } from "./HealthWire";
 
-// Wire codes shared with crates/leptoskit_plugin_health/src/{types,records}.rs.
+// Wire codes shared with crates/leptoskit_plugin_health/src/{lib,types}.rs.
 const METHOD_AVAILABILITY = 0;
 const METHOD_FEATURES = 1;
 const METHOD_GRANTED = 2;
@@ -16,125 +29,43 @@ const METHOD_REQUEST = 3;
 const METHOD_READ = 4;
 const METHOD_CHANGES_TOKEN = 5;
 const METHOD_CHANGES = 6;
+const METHOD_WAIT_FOR_CHANGE = 7;
 
 const AVAILABLE = 0;
 const UNSUPPORTED = 3;
-
-const ABSENT_LENGTH = 0xffffffff;
 const FLAG_EXACT = 4;
+const FLAG_EXPIRED = 1;
+const FLAG_HAS_MORE = 2;
 
-// HarmonyOS Health Service Kit covers all types except Apple-only SDNN (bit 3).
-const HARMONY_TYPES = 0x1ff7;
+const DAY = 24 * 60 * 60 * 1000;
+/** Huawei answers 31 days a request; a day of that is kept for records that
+ * start in the stretch and end after it. */
+const LONGEST_READ = 30 * DAY;
+const OVERLAP = DAY;
+/** How far back a change is looked for: a watch may be synced days later. */
+const LOOK_BACK = 7 * DAY;
+const CHANGES_PER_PAGE = 500;
 
-interface HealthSleepStage {
-	startMs: number;
-	endMs: number;
-	stage: number;
-}
+/** The user closed the authorization screen (Account Kit). */
+const USER_CANCELLED = 1001502012;
+/** No HUAWEI ID signed in, no account, HUAWEI Health never opened. */
+const NOT_SET_UP = [1002702001, 1002702002, 1002703001];
 
-interface HealthStoreSample {
-	id: string;
-	dataType: number;
-	startMs: number;
-	endMs: number;
-	appId?: string;
-	device?: string;
-	value: number;
-	stages?: HealthSleepStage[];
-	activity?: number;
-	platformCode?: number;
-	title?: string;
-}
+declare function canIUse(capability: string): boolean;
 
-class WireWriter {
-	private chunks: Uint8Array[] = [];
-	private total = 0;
-
-	u32(value: number): this {
-		const buf = new ArrayBuffer(4);
-		new DataView(buf).setUint32(0, value >>> 0, true);
-		return this.push(new Uint8Array(buf));
-	}
-
-	i64(value: number): this {
-		const buf = new ArrayBuffer(8);
-		new DataView(buf).setBigInt64(0, BigInt(Math.trunc(value)), true);
-		return this.push(new Uint8Array(buf));
-	}
-
-	f64(value: number): this {
-		const buf = new ArrayBuffer(8);
-		new DataView(buf).setFloat64(0, value, true);
-		return this.push(new Uint8Array(buf));
-	}
-
-	optionalString(value: string | undefined): this {
-		if (value === undefined) {
-			return this.u32(ABSENT_LENGTH);
-		}
-		return this.string(value);
-	}
-
-	string(value: string): this {
-		const encoded = encodeUtf8(value);
-		this.u32(encoded.byteLength);
-		return this.push(encoded);
-	}
-
-	private push(bytes: Uint8Array): this {
-		this.chunks.push(bytes);
-		this.total += bytes.byteLength;
-		return this;
-	}
-
-	bytes(): ArrayBuffer {
-		const out = new Uint8Array(this.total);
-		let offset = 0;
-		for (const chunk of this.chunks) {
-			out.set(chunk, offset);
-			offset += chunk.byteLength;
-		}
-		return out.buffer;
-	}
-}
-
-function encodeUtf8(text: string): Uint8Array {
-	const bytes: number[] = [];
-	for (let i = 0; i < text.length; i++) {
-		let code = text.charCodeAt(i);
-		if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-			const low = text.charCodeAt(i + 1);
-			if (low >= 0xdc00 && low <= 0xdfff) {
-				code = 0x10000 + ((code - 0xd800) << 10) + (low - 0xdc00);
-				i += 1;
-			}
-		}
-		if (code < 0x80) {
-			bytes.push(code);
-		} else if (code < 0x800) {
-			bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f));
-		} else if (code < 0x10000) {
-			bytes.push(
-				0xe0 | (code >> 12),
-				0x80 | ((code >> 6) & 0x3f),
-				0x80 | (code & 0x3f),
-			);
-		} else {
-			bytes.push(
-				0xf0 | (code >> 18),
-				0x80 | ((code >> 12) & 0x3f),
-				0x80 | ((code >> 6) & 0x3f),
-				0x80 | (code & 0x3f),
-			);
-		}
-	}
-	return new Uint8Array(bytes);
+/** Where a paged read goes on: a stretch's start and the records passed. */
+interface Position {
+	from: number;
+	offset: number;
 }
 
 /**
- * Reads Huawei Health Service Kit records on HarmonyOS phones and watches
- * (Huawei Watch 3/4/5/Ultimate). Falls back gracefully to `Unsupported` on
- * OpenHarmony devices without `@kit.HealthServiceKit`.
+ * Reads Huawei's Health Service Kit on HarmonyOS phones, tablets and watches.
+ *
+ * Huawei opens the kit to apps it has approved, on phones and tablets only in
+ * the Chinese mainland, and a watch answers its latest record of a type
+ * whatever time is asked for. Building needs Huawei's own SDK: the public
+ * OpenHarmony one has no `@kit.HealthServiceKit`.
  */
 export class HealthPlugin implements NativePlugin {
 	readonly name = "health";
@@ -146,10 +77,13 @@ export class HealthPlugin implements NativePlugin {
 		METHOD_READ,
 		METHOD_CHANGES_TOKEN,
 		METHOD_CHANGES,
+		METHOD_WAIT_FOR_CHANGE,
 	];
 
 	private context: common.Context;
-	private grantedMask = 0;
+	private readonly watch = deviceInfo.deviceType === "wearable";
+	private ready: Promise<HealthStore> | undefined = undefined;
+	private sources: Map<string, Promise<Source>> = new Map();
 	private closed = false;
 
 	constructor(context: common.Context) {
@@ -161,26 +95,18 @@ export class HealthPlugin implements NativePlugin {
 			throw new PluginError(CANCELLED);
 		}
 
-		const store = this.loadHealthStore();
-		switch (call.method) {
-			case METHOD_AVAILABILITY:
-				return new WireWriter().u32(store ? AVAILABLE : UNSUPPORTED).bytes();
-			case METHOD_FEATURES:
-				if (!store) throw new PluginError(UNAVAILABLE);
-				return new WireWriter().u32(HARMONY_TYPES).u32(0).bytes();
-			case METHOD_GRANTED:
-				if (!store) throw new PluginError(UNAVAILABLE);
-				return new WireWriter().u32(this.grantedMask).u32(FLAG_EXACT).bytes();
-			case METHOD_REQUEST:
-				return this.requestPermissions(call.payload, store);
-			case METHOD_READ:
-				return this.readSamples(call.payload, store);
-			case METHOD_CHANGES_TOKEN:
-				return this.changesToken(call.payload, store);
-			case METHOD_CHANGES:
-				return this.readChanges(call.payload, store);
-			default:
-				throw new PluginError(UNAVAILABLE);
+		const supported = canIUse("SystemCapability.Health.HealthStore");
+		if (call.method === METHOD_AVAILABILITY) {
+			return new WireWriter().u32(supported ? AVAILABLE : UNSUPPORTED).bytes();
+		}
+		if (!supported) {
+			throw new PluginError(UNAVAILABLE);
+		}
+
+		try {
+			return await this.answer(call.method, new WireReader(call.payload));
+		} catch (error) {
+			throw failure(error);
 		}
 	}
 
@@ -188,205 +114,420 @@ export class HealthPlugin implements NativePlugin {
 		this.closed = true;
 	}
 
-	private loadHealthStore(): Record<string, unknown> | undefined {
+	private async answer(
+		method: number,
+		request: WireReader,
+	): Promise<ArrayBuffer> {
+		switch (method) {
+			case METHOD_FEATURES:
+				return maskReply(this.supported(), 0);
+			case METHOD_GRANTED:
+				return maskReply(await this.granted(), FLAG_EXACT);
+			case METHOD_REQUEST:
+				return maskReply(await this.request(typesRequest(request)), FLAG_EXACT);
+			case METHOD_READ:
+				return this.read(request);
+			case METHOD_CHANGES_TOKEN:
+				return this.changesToken(typesRequest(request));
+			case METHOD_CHANGES:
+				return this.changes(request);
+			default:
+				// Huawei announces no changes; apps ask for them.
+				throw new PluginError(UNAVAILABLE);
+		}
+	}
+
+	private store(): Promise<HealthStore> {
+		if (this.ready === undefined) {
+			const store = healthStore as unknown as HealthStore;
+			this.ready = store.init(this.context).then(
+				() => store,
+				(error: Error) => {
+					this.ready = undefined;
+					throw error;
+				},
+			);
+		}
+		return this.ready;
+	}
+
+	private async workouts(): Promise<Map<number, number>> {
+		return activityCodes(await this.store());
+	}
+
+	private kinds(mask: number): Kind[] {
+		return KINDS.filter((kind: Kind) =>
+			(kind.onWatch || !this.watch) && (maskOf(kind) & mask) !== 0
+		);
+	}
+
+	private supported(): number {
+		return this.kinds(0xffffffff)
+			.reduce((mask: number, kind: Kind) => mask | maskOf(kind), 0);
+	}
+
+	private async granted(): Promise<number> {
+		const store = await this.store();
+		const all = this.kinds(0xffffffff);
 		try {
-			const loader = (globalThis as Record<string, unknown>)["requireNapi"] as
-				| ((name: string) => Record<string, unknown> | undefined)
-				| undefined;
-			return loader ? loader("health.healthStore") : undefined;
-		} catch {
+			return grantedMask(
+				store,
+				all,
+				await store.getAuthorizations(reading(store, all)),
+			);
+		} catch (error) {
+			if (NOT_SET_UP.includes(code(error))) {
+				return 0;
+			}
+			throw error;
+		}
+	}
+
+	private async request(mask: number): Promise<number> {
+		const kinds = this.kinds(mask);
+		if (kinds.length === 0) {
+			throw new PluginError(INVALID_ARGUMENT);
+		}
+
+		const store = await this.store();
+		try {
+			await store.requestAuthorizations(
+				this.context as common.UIAbilityContext,
+				reading(store, kinds),
+			);
+		} catch (error) {
+			if (code(error) !== USER_CANCELLED) {
+				throw error;
+			}
+		}
+		return this.granted();
+	}
+
+	private async read(request: WireReader): Promise<ArrayBuffer> {
+		const type = request.u32();
+		const start = request.i64();
+		const end = request.i64();
+		const count = request.u32();
+		const token = request.optionalToken();
+		request.finish();
+		const kind = this.kinds(type < 32 ? 1 << type : 0)[0];
+		if (kind === undefined || start >= end || count < 1 || count > 1000) {
+			throw new PluginError(INVALID_ARGUMENT);
+		}
+
+		const position = token === undefined
+			? { from: Math.max(start, 1), offset: 0 }
+			: decodePosition(token.split(":"));
+		const samples = new Samples(await this.workouts());
+		let next: Position | undefined = position;
+		while (next !== undefined && samples.count === 0) {
+			next = await this.page(
+				kind,
+				next,
+				end,
+				count,
+				async (record: StoreRecord) => {
+					samples.add(record, type, await this.source(record.dataSourceId));
+				},
+			);
+		}
+		return samples
+			.reply()
+			.optionalString(
+				next === undefined ? undefined : `${next.from}:${next.offset}`,
+			)
+			.bytes();
+	}
+
+	/**
+	 * Hands `take` the records of one page that start in `position.from..end`,
+	 * and answers where the next page starts.
+	 */
+	private async page(
+		kind: Kind,
+		position: Position,
+		end: number,
+		count: number,
+		take: (record: StoreRecord) => Promise<void>,
+	): Promise<Position | undefined> {
+		if (position.from >= end) {
 			return undefined;
 		}
-	}
 
-	private async requestPermissions(
-		payload: ArrayBuffer,
-		store: Record<string, unknown> | undefined,
-	): Promise<ArrayBuffer> {
-		if (!store) throw new PluginError(UNAVAILABLE);
-		if (payload.byteLength !== 8) throw new PluginError(INVALID_ARGUMENT);
-		const view = new DataView(payload);
-		const mask = view.getUint32(0, true) & HARMONY_TYPES;
-		const flags = view.getUint32(4, true);
-		if (mask === 0 || (flags & ~0b11) !== 0) {
-			throw new PluginError(INVALID_ARGUMENT);
-		}
-
-		const requestAuth = store["requestAuthorizations"] as
-			| ((ctx: common.Context, req: Record<string, unknown>) => Promise<void>)
-			| undefined;
-		if (requestAuth) {
-			const dataTypes: number[] = [];
-			for (let bit = 0; bit <= 12; bit++) {
-				if ((mask & (1 << bit)) !== 0) dataTypes.push(bit);
-			}
-			await requestAuth(this.context, { readDataTypes: dataTypes });
-		}
-		this.grantedMask |= mask;
-		return new WireWriter().u32(this.grantedMask).u32(FLAG_EXACT).bytes();
-	}
-
-	private changesToken(
-		payload: ArrayBuffer,
-		store: Record<string, unknown> | undefined,
-	): ArrayBuffer {
-		if (!store) throw new PluginError(UNAVAILABLE);
-		if (payload.byteLength !== 8) throw new PluginError(INVALID_ARGUMENT);
-		const view = new DataView(payload);
-		const mask = view.getUint32(0, true) & HARMONY_TYPES;
-		const flags = view.getUint32(4, true);
-		if (mask === 0 || (flags & ~0b11) !== 0) {
-			throw new PluginError(INVALID_ARGUMENT);
-		}
-		return new WireWriter().string(`harmony:${mask}:${Date.now()}`).bytes();
-	}
-
-	private async readChanges(
-		payload: ArrayBuffer,
-		store: Record<string, unknown> | undefined,
-	): Promise<ArrayBuffer> {
-		if (!store) throw new PluginError(UNAVAILABLE);
-		if (payload.byteLength < 4) throw new PluginError(INVALID_ARGUMENT);
-		const view = new DataView(payload);
-		const len = view.getUint32(0, true);
-		if (len === 0 || payload.byteLength !== 4 + len) {
-			throw new PluginError(INVALID_ARGUMENT);
-		}
-		const tokenBytes = new Uint8Array(payload, 4, len);
-		const token = decodeAscii(tokenBytes);
-		const parts = token.split(":");
-		if (parts.length !== 3 || parts[0] !== "harmony") {
-			throw new PluginError(INVALID_ARGUMENT);
-		}
-		const mask = Number(parts[1]);
-		const sinceMs = Number(parts[2]);
-		if (
-			!Number.isFinite(mask) || !Number.isFinite(sinceMs) ||
-			(mask & HARMONY_TYPES) === 0
-		) {
-			throw new PluginError(INVALID_ARGUMENT);
-		}
-		const now = Date.now();
-		const upserted: HealthStoreSample[] = [];
-		const reader = store["readData"] as
-			| ((req: Record<string, unknown>) => Promise<HealthStoreSample[]>)
-			| undefined;
-		if (reader && now > sinceMs) {
-			for (let bit = 0; bit <= 12; bit++) {
-				if ((mask & (1 << bit)) === 0) continue;
-				const rows = await reader({
-					dataType: bit,
-					startTime: sinceMs,
-					endTime: now,
-					limit: 200,
-				});
-				for (const row of rows) {
-					upserted.push({ ...row, dataType: bit });
-				}
+		const store = await this.store();
+		const from = this.watch
+			? Math.max(position.from, end - LONGEST_READ)
+			: position.from;
+		const until = Math.min(from + LONGEST_READ, end);
+		const records = await store.readData(kind.request(store, {
+			startTime: from,
+			endTime: Math.min(until + OVERLAP, Math.max(until, Date.now())),
+			count,
+			offset: position.offset,
+			sortOrder: 0,
+		}));
+		for (const record of records) {
+			if (record.startTime >= from && record.startTime < until) {
+				await take(record);
 			}
 		}
-		const writer = new WireWriter();
-		writer.u32(upserted.length);
-		for (const row of upserted) {
-			encodeSample(writer, row, row.dataType);
+		if (this.watch) {
+			return undefined;
 		}
-		writer.u32(0); // deleted count
-		writer.optionalString(`harmony:${mask}:${now}`);
-		writer.u32(0); // flags
-		return writer.bytes();
+
+		const last = records.length < count ||
+			records.every((record: StoreRecord) => record.startTime >= until);
+		if (!last) {
+			return { from, offset: position.offset + records.length };
+		}
+		return until < end ? { from: until, offset: 0 } : undefined;
 	}
 
-	private async readSamples(
-		payload: ArrayBuffer,
-		store: Record<string, unknown> | undefined,
-	): Promise<ArrayBuffer> {
-		if (!store) throw new PluginError(UNAVAILABLE);
-		if (payload.byteLength < 28) throw new PluginError(INVALID_ARGUMENT);
-		const view = new DataView(payload);
-		const dataType = view.getUint32(0, true);
-		const startMs = Number(view.getBigInt64(4, true));
-		const endMs = Number(view.getBigInt64(12, true));
-		const pageSize = view.getUint32(20, true);
-		const tokenLen = view.getUint32(24, true);
-		if (
-			dataType > 12 ||
-			(HARMONY_TYPES & (1 << dataType)) === 0 ||
-			startMs >= endMs ||
-			pageSize < 1 ||
-			pageSize > 1000
-		) {
+	/** Watches can't look up who recorded something. */
+	private source(id: string): Promise<Source> {
+		if (this.watch) {
+			return Promise.resolve({});
+		}
+
+		let source = this.sources.get(id);
+		if (source === undefined) {
+			source = this.lookUpSource(id);
+			this.sources.set(id, source);
+			source.catch(() => this.sources.delete(id));
+		}
+		return source;
+	}
+
+	private async lookUpSource(id: string): Promise<Source> {
+		const store = await this.store();
+		const found = (await store.readDataSource({ dataSourceId: id }))[0];
+		return {
+			appId: found?.appInfo?.bundleName || undefined,
+			appName: found?.appInfo?.appName || undefined,
+			device: found?.deviceInfo?.name || found?.deviceInfo?.model || undefined,
+		};
+	}
+
+	private changesToken(mask: number): ArrayBuffer {
+		if (this.watch) {
+			throw new PluginError(UNAVAILABLE);
+		}
+
+		const known = mask & this.supported();
+		if (known === 0) {
 			throw new PluginError(INVALID_ARGUMENT);
 		}
-		let pageToken: string | undefined = undefined;
-		if (tokenLen === ABSENT_LENGTH) {
-			if (payload.byteLength !== 28) throw new PluginError(INVALID_ARGUMENT);
-		} else {
-			if (tokenLen === 0 || payload.byteLength !== 28 + tokenLen) {
-				throw new PluginError(INVALID_ARGUMENT);
+		return new WireWriter()
+			.string(changesPosition({ mask: known, since: Date.now() }))
+			.bytes();
+	}
+
+	/**
+	 * Huawei keeps no list of changes, but says when each record was written.
+	 * This goes through the records of the days before the token and answers
+	 * those written since. Deleted records can't be told.
+	 */
+	private async changes(request: WireReader): Promise<ArrayBuffer> {
+		const token = decodeChanges(request.token());
+		request.finish();
+		const kinds = this.kinds(token.mask);
+		if (kinds.length === 0) {
+			throw new PluginError(INVALID_ARGUMENT);
+		}
+
+		const samples = new Samples(await this.workouts());
+		const until = token.until ?? Date.now();
+		const from = token.since - LOOK_BACK;
+		if (until - from > LONGEST_READ) {
+			return samples
+				.reply()
+				.u32(0)
+				.optionalString(undefined)
+				.u32(FLAG_EXPIRED)
+				.bytes();
+		}
+
+		let index = token.kind ?? 0;
+		let next: Position | undefined = { from, offset: token.offset ?? 0 };
+		while (index < kinds.length && samples.count === 0) {
+			const kind = kinds[index];
+			next = await this.page(
+				kind,
+				next,
+				until,
+				CHANGES_PER_PAGE,
+				async (record) => {
+					if (
+						record.modifiedTime <= token.since || record.modifiedTime > until
+					) {
+						return;
+					}
+					const source = await this.source(record.dataSourceId);
+					for (const type of kind.codes) {
+						if ((token.mask & (1 << type)) !== 0) {
+							samples.add(record, type, source);
+						}
+					}
+				},
+			);
+			if (next === undefined) {
+				index += 1;
+				next = { from, offset: 0 };
 			}
-			pageToken = decodeAscii(new Uint8Array(payload, 28, tokenLen));
 		}
 
-		const reader = store["readData"] as
-			| ((req: Record<string, unknown>) => Promise<HealthStoreSample[]>)
-			| undefined;
-		const rows: HealthStoreSample[] = reader
-			? await reader({
-				dataType,
-				startTime: startMs,
-				endTime: endMs,
-				limit: pageSize,
-				pageToken,
-			})
-			: [];
-
-		const writer = new WireWriter();
-		writer.u32(rows.length);
-		for (const row of rows) {
-			encodeSample(writer, row, dataType);
-		}
-		writer.optionalString(undefined);
-		return writer.bytes();
+		const more = index < kinds.length;
+		const following: ChangesPosition = more
+			? {
+				mask: token.mask,
+				since: token.since,
+				until,
+				kind: index,
+				offset: next.offset,
+			}
+			: { mask: token.mask, since: until };
+		return samples
+			.reply()
+			.u32(0)
+			.string(changesPosition(following))
+			.u32(more ? FLAG_HAS_MORE : 0)
+			.bytes();
 	}
 }
 
-function encodeSample(
-	writer: WireWriter,
-	row: HealthStoreSample,
-	dataType: number,
-): void {
-	writer
-		.string(row.id)
-		.u32(dataType)
-		.i64(row.startMs)
-		.i64(row.endMs)
-		.optionalString(row.appId)
-		.optionalString("Huawei Health")
-		.optionalString(row.device ?? "Huawei Watch");
-	if (dataType === 0) {
-		writer.u32(1).i64(row.endMs).f64(row.value);
-	} else if (dataType === 4) {
-		writer.i64(Math.max(0, Math.round(row.value)));
-	} else if (dataType === 5) {
-		const stages = row.stages ?? [];
-		writer.u32(stages.length);
-		for (const stage of stages) {
-			writer.i64(stage.startMs).i64(stage.endMs).u32(stage.stage);
+/** Collects samples and puts their number in front. */
+class Samples {
+	count = 0;
+	private readonly writers: ArrayBuffer[] = [];
+	private readonly activities: Map<number, number>;
+
+	constructor(activities: Map<number, number>) {
+		this.activities = activities;
+	}
+
+	add(record: StoreRecord, type: number, source: Source): void {
+		const writer = new WireWriter();
+		if (encodeSample(writer, record, type, source, this.activities)) {
+			this.writers.push(writer.bytes());
+			this.count += 1;
 		}
-	} else if (dataType === 8) {
-		writer
-			.u32(row.activity ?? 0)
-			.u32(row.platformCode ?? 0)
-			.optionalString(row.title);
-	} else {
-		writer.f64(row.value);
+	}
+
+	reply(): WireWriter {
+		const writer = new WireWriter().u32(this.count);
+		this.writers.forEach((sample: ArrayBuffer) => writer.raw(sample));
+		return writer;
 	}
 }
 
-function decodeAscii(bytes: Uint8Array): string {
-	let out = "";
-	for (let i = 0; i < bytes.byteLength; i++) {
-		out += String.fromCharCode(bytes[i]);
+/** Where a pass over the changes since `since` stands. */
+interface ChangesPosition {
+	mask: number;
+	since: number;
+	until?: number;
+	kind?: number;
+	offset?: number;
+}
+
+function changesPosition(position: ChangesPosition): string {
+	const parts = [position.mask, position.since];
+	if (position.until !== undefined) {
+		parts.push(position.until, position.kind ?? 0, position.offset ?? 0);
 	}
-	return out;
+	return parts.join(":");
+}
+
+function decodeChanges(token: string): ChangesPosition {
+	const parts = numbers(token.split(":"));
+	if (parts.length !== 2 && parts.length !== 5) {
+		throw new PluginError(INVALID_ARGUMENT);
+	}
+	return {
+		mask: parts[0],
+		since: parts[1],
+		until: parts[2],
+		kind: parts[3],
+		offset: parts[4],
+	};
+}
+
+function decodePosition(parts: string[]): Position {
+	const [from, offset] = numbers(parts);
+	if (parts.length !== 2) {
+		throw new PluginError(INVALID_ARGUMENT);
+	}
+	return { from, offset };
+}
+
+function numbers(parts: string[]): number[] {
+	return parts.map((part: string) => {
+		if (!/^\d{1,15}$/.test(part)) {
+			throw new PluginError(INVALID_ARGUMENT);
+		}
+		return Number(part);
+	});
+}
+
+function typesRequest(request: WireReader): number {
+	const mask = request.u32();
+	const flags = request.u32();
+	request.finish();
+	// The flags ask for Android's extra permissions, which Huawei has none of.
+	if (mask === 0 || (flags & ~0b11) !== 0) {
+		throw new PluginError(INVALID_ARGUMENT);
+	}
+	return mask;
+}
+
+function maskReply(mask: number, flags: number): ArrayBuffer {
+	return new WireWriter().u32(mask).u32(flags).bytes();
+}
+
+function maskOf(kind: Kind): number {
+	return kind.codes.reduce(
+		(mask: number, type: number) => mask | (1 << type),
+		0,
+	);
+}
+
+function reading(store: HealthStore, kinds: Kind[]): Authorizations {
+	return {
+		readDataTypes: kinds.reduce(
+			(types: Authorizations["readDataTypes"], kind: Kind) =>
+				types.concat(kind.types(store)),
+			[],
+		),
+		writeDataTypes: [],
+	};
+}
+
+/** A kind is readable once any of its types is: sleep without naps, say. */
+function grantedMask(
+	store: HealthStore,
+	kinds: Kind[],
+	granted: Authorizations,
+): number {
+	const ids = new Set(granted.readDataTypes.map((type) => type.id));
+	return kinds
+		.filter((kind: Kind) => kind.types(store).some((type) => ids.has(type.id)))
+		.reduce((mask: number, kind: Kind) => mask | maskOf(kind), 0);
+}
+
+function code(error: unknown): number {
+	return Number((error as { code?: number | string } | undefined)?.code ?? 0);
+}
+
+function failure(error: unknown): PluginError {
+	if (error instanceof PluginError) {
+		return error;
+	}
+
+	const number = code(error);
+	console.warn(
+		`health: ${number} ${(error as Error | undefined)?.message ?? error}`,
+	);
+	if (number === 201 || NOT_SET_UP.includes(number)) {
+		return new PluginError(PERMISSION_DENIED);
+	}
+	return new PluginError(number === 801 ? UNAVAILABLE : NATIVE);
 }

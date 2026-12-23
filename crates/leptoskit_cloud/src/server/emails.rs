@@ -26,6 +26,7 @@ use leptoskit_auth::SignInCodeEmail;
 use leptoskit_email::prelude::*;
 
 use crate::access::Role;
+use crate::project_access::ProjectGrant;
 
 /// The inks, light then dark, as `style::TOKENS` has them: ink, then the
 /// secondary and the quiet ink.
@@ -72,12 +73,15 @@ impl EmailRenderer for CloudEmailRenderer {
 			leptoskit_db::now() + chrono::TimeDelta::try_days(days).unwrap_or_default();
 		let mail = organization_invitation_mail(
 			info.recipient.to_owned(),
-			info.inviter,
-			info.organization,
-			Role::from_auth_name(info.role),
-			origin_of(info.link),
-			info.link,
-			expires_at,
+			&OrganizationInvitation {
+				inviter: info.inviter,
+				organization: info.organization,
+				role: Role::from_auth_name(info.role),
+				projects: &[],
+				origin: origin_of(info.link),
+				link: info.link,
+				expires_at,
+			},
 		);
 		RenderedMail {
 			subject: mail.subject,
@@ -237,18 +241,38 @@ fn render_code(info: &SignInCodeEmail<'_>, words: &CodeWords) -> RenderedMail {
 	}
 }
 
+/// How many projects an invitation's mail names before it counts the rest.
+const PROJECTS_NAMED: usize = 10;
+
+/// What an invitation's mail says.
+#[derive(Clone, Copy, Debug)]
+pub struct OrganizationInvitation<'a> {
+	/// The inviter's address, when they have one.
+	pub inviter: Option<&'a str>,
+	/// The organisation's name.
+	pub organization: &'a str,
+	pub role: Role,
+	/// The projects it comes with, and the role on each.
+	pub projects: &'a [ProjectGrant],
+	/// The console's origin.
+	pub origin: &'a str,
+	pub link: &'a str,
+	pub expires_at: leptoskit_db::Timestamp,
+}
+
 /// Renders an organization invitation email for `LeptosKit` Cloud (HTML + plain
 /// text fallback).
 #[must_use]
-pub fn organization_invitation_mail(
-	to: String,
-	inviter: Option<&str>,
-	organization: &str,
-	role: Role,
-	origin: &str,
-	link: &str,
-	expires_at: leptoskit_db::Timestamp,
-) -> Mail {
+pub fn organization_invitation_mail(to: String, invitation: &OrganizationInvitation<'_>) -> Mail {
+	let OrganizationInvitation {
+		inviter,
+		organization,
+		role,
+		projects,
+		origin,
+		link,
+		expires_at,
+	} = *invitation;
 	let who = inviter.unwrap_or("Someone");
 	let article = if matches!(role, Role::Owner | Role::Admin) {
 		"an"
@@ -258,21 +282,33 @@ pub fn organization_invitation_mail(
 	let expires = expires_at.format("%-d %B %Y, %H:%M UTC").to_string();
 	let subject = format!("Join {organization} on LeptosKit Cloud");
 	// The plain text says what the HTML says, in its order.
+	let projects = super::project_access::listed(projects, PROJECTS_NAMED);
+	let on_projects = projects
+		.as_deref()
+		.map(|projects| format!("Projects: {projects}\n"))
+		.unwrap_or_default();
 	let text = format!(
 		"Join {organization}\n\n{who} invited you to join {organization} on LeptosKit Cloud as \
-		 {article} {role}.\n\nSign in as: {to}\nWorks until: {expires}\n\nAccept invitation: \
-		 {link}\n\n{INVITATION_SAFETY}\n"
+		 {article} {role}.\n\nSign in as: {to}\n{on_projects}Works until: {expires}\n\nAccept \
+		 invitation: {link}\n\n{INVITATION_SAFETY}\n"
 	);
 	let preheader =
 		format!("{who} invited you to join {organization} on LeptosKit Cloud as {article} {role}.");
 
-	// What the sentence above doesn't say: who to sign in as, and until
-	// when.
-	let details = well()
+	// What the sentence above doesn't say: who to sign in as, what to work
+	// on, and until when.
+	let mut details = well()
 		.class("my-6")
 		.child(detail_row("Sign in as", named(to.as_str())))
-		.child(detail_divider())
-		.child(detail_row("Works until", date_and_time(expires_at)));
+		.child(detail_divider());
+
+	if let Some(projects) = projects.as_deref() {
+		details = details
+			.child(detail_row("Projects", named(projects)))
+			.child(detail_divider());
+	}
+
+	let details = details.child(detail_row("Works until", date_and_time(expires_at)));
 
 	let document = cloud_shell(
 		&subject,
@@ -1590,6 +1626,7 @@ fn split_security_guidance(message: &str) -> (&str, Option<&str>) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::access::ProjectRole;
 
 	#[test]
 	fn turned_on_by_someone_else_the_advice_needs_no_code_from_their_app() {
@@ -1752,14 +1789,18 @@ mod tests {
 			.to_utc();
 		let mail = organization_invitation_mail(
 			"bob@example.com".to_owned(),
-			Some("ana@example.com"),
-			"Acme Corp",
-			Role::Developer,
-			"https://cloud.leptoskit.dev",
-			"https://cloud.leptoskit.dev/organizations/join?invitation=abc123",
-			expires,
+			&OrganizationInvitation {
+				inviter: Some("ana@example.com"),
+				organization: "Acme Corp",
+				role: Role::Developer,
+				projects: &[],
+				origin: "https://cloud.leptoskit.dev",
+				link: "https://cloud.leptoskit.dev/organizations/join?invitation=abc123",
+				expires_at: expires,
+			},
 		);
 		assert_eq!(mail.subject, "Join Acme Corp on LeptosKit Cloud");
+		assert!(!mail.text.contains("Projects:"), "{}", mail.text);
 		assert!(mail.text.contains("ana@example.com invited you"));
 		assert!(
 			mail.text
@@ -1770,6 +1811,47 @@ mod tests {
 		assert!(html.contains("https://cloud.leptoskit.dev/organizations/join?invitation=abc123"));
 		assert!(html.contains("Acme Corp"));
 		assert!(html.contains("developer"));
+	}
+
+	/// A contributor's says which projects it's for, which is all they'll
+	/// see, and counts the ones past the first few.
+	#[test]
+	fn invitation_email_names_its_projects() {
+		let mail = |count: usize| {
+			let projects: Vec<ProjectGrant> = (1..=count)
+				.map(|number| ProjectGrant {
+					project: format!("app-{number}"),
+					role: ProjectRole::Developer,
+				})
+				.collect();
+			organization_invitation_mail(
+				"cy@example.com".to_owned(),
+				&OrganizationInvitation {
+					inviter: Some("ana@example.com"),
+					organization: "Acme Corp",
+					role: Role::Contributor,
+					projects: &projects,
+					origin: "https://cloud.leptoskit.dev",
+					link: "https://cloud.leptoskit.dev/organizations/join?invitation=abc123",
+					expires_at: leptoskit_db::now(),
+				},
+			)
+		};
+		let two = mail(2);
+		let named = "app-1 (developer), app-2 (developer)";
+		assert!(
+			two.text
+				.contains(&format!("\nProjects: {named}\nWorks until: ")),
+			"{}",
+			two.text
+		);
+		let html = two.html.expect("HTML version");
+		assert!(read(&html).contains(named), "{html}");
+		let many = mail(12).text;
+		assert!(
+			many.contains("app-10 (developer) and 2 more\n") && !many.contains("app-11"),
+			"{many}"
+		);
 	}
 
 	#[test]
@@ -1861,12 +1943,18 @@ mod tests {
 		});
 		let invite = organization_invitation_mail(
 			"bob@acme.dev".to_owned(),
-			Some("ana@acme.dev"),
-			"Acme Corp",
-			Role::Developer,
-			origin,
-			"https://cloud.leptoskit.dev/organizations/join?invitation=9f3c2a7d1e8b405a9f3c2a7d1e8b405a9f3c2a7d1e8b405a9f3c2a7d1e8b405a",
-			expires,
+			&OrganizationInvitation {
+				inviter: Some("ana@acme.dev"),
+				organization: "Acme Corp",
+				role: Role::Contributor,
+				projects: &[ProjectGrant {
+					project: "storefront".to_owned(),
+					role: ProjectRole::Developer,
+				}],
+				origin,
+				link: "https://cloud.leptoskit.dev/organizations/join?invitation=9f3c2a7d1e8b405a9f3c2a7d1e8b405a9f3c2a7d1e8b405a9f3c2a7d1e8b405a",
+				expires_at: expires,
+			},
 		);
 		let passkey_added = render_security_notice(&SecurityNoticeEmail {
 			app_name: "LeptosKit Cloud",

@@ -15,7 +15,6 @@ use leptoskit_native::NativeProps;
 use leptoskit_native::Progress;
 use leptoskit_native::Role;
 use leptoskit_native::SharedTextMeasurer;
-use leptoskit_yoga::Direction;
 use leptoskit_yoga::NodeId;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -1166,7 +1165,7 @@ impl Widget {
 	/// Applies font, direction, accessible name, and kind-specific content to
 	/// the widget's standard control.
 	fn update_control(&self, control: HWND, props: &NativeProps, font: &Font) {
-		let rtl = props.text_style().direction == Direction::Rtl;
+		let rtl = props.is_rtl();
 		// SAFETY: All message arguments remain alive throughout synchronous
 		// calls.
 		unsafe {
@@ -1177,15 +1176,30 @@ impl Widget {
 				Some(LPARAM(1)),
 			);
 			let exstyle = GetWindowLongW(control, GWL_EXSTYLE) as u32;
+			// A bar has no text to read: its drawing and its mouse positions
+			// mirror instead.
+			let bar = matches!(
+				self.kind,
+				NativeKind::Slider | NativeKind::LinearProgressIndicator
+			);
+			let mirrored = if bar {
+				WS_EX_LAYOUTRTL.0
+			} else {
+				WS_EX_RTLREADING.0
+			};
 			SetWindowLongW(
 				control,
 				GWL_EXSTYLE,
 				if rtl {
-					exstyle | WS_EX_RTLREADING.0
+					exstyle | mirrored
 				} else {
-					exstyle & !WS_EX_RTLREADING.0
+					exstyle & !mirrored
 				} as i32,
 			);
+
+			if bar && rtl != (exstyle & mirrored != 0) {
+				let _ = InvalidateRect(Some(control), None, true);
+			}
 			let label = if self.decorative() {
 				""
 			} else {

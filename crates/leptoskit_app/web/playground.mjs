@@ -88,12 +88,14 @@ if (themeButton) {
 }
 
 if (letteringButton) {
-	const updatePressed = () =>
-		letteringButton.setAttribute(
-			"aria-pressed",
-			String(root.dataset.lettering === "plain"),
-		);
-	updatePressed();
+	const nameLettering = () => {
+		const name = root.dataset.lettering === "plain"
+			? "Switch to drawn lettering"
+			: "Switch to plain lettering";
+		letteringButton.setAttribute("aria-label", name);
+		letteringButton.title = name;
+	};
+	nameLettering();
 	letteringButton.addEventListener("click", () => {
 		const plain = root.dataset.lettering !== "plain";
 		if (plain) root.dataset.lettering = "plain";
@@ -103,7 +105,7 @@ if (letteringButton) {
 		} catch {
 			// Without storage the choice lasts until the page is left.
 		}
-		updatePressed();
+		nameLettering();
 	});
 }
 

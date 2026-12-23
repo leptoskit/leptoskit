@@ -9,6 +9,7 @@ pub(crate) const MACOS: &[&str] = &[
 	"mobile/NativeLivePhoto.swift",
 	"desktop/LeptosKitMacViewController.swift",
 	"desktop/MacWidgetRenderer.swift",
+	"desktop/MacWidgetAccessibility.swift",
 	"desktop/MacWidgetControls.swift",
 	"desktop/MacTextLabel.swift",
 	"desktop/MacPointer.swift",
@@ -49,6 +50,7 @@ pub(crate) const IOS: &[&str] = &[
 	"mobile/ExitingViews.swift",
 	"mobile/ScrollTracker.swift",
 	"mobile/WidgetStyle.swift",
+	"mobile/WidgetAccessibility.swift",
 	"mobile/WidgetTextStyle.swift",
 	"mobile/WidgetImageStyle.swift",
 	"mobile/NativeReleases.swift",
@@ -73,6 +75,7 @@ pub(crate) const IOS: &[&str] = &[
 ];
 
 pub(crate) const ANDROID: &[&str] = &[
+	"mobile/NativeAccessibility.kt",
 	"mobile/NativeRiveAnimator.kt",
 	"mobile/NativeScene3d.kt",
 	"mobile/NativeVideo.kt",

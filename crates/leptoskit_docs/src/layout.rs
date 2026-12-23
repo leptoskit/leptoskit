@@ -137,14 +137,15 @@ pub(crate) fn page(page: Page<'_>) -> String {
 												)
 										}))
 										// Where the header's switch is a bare "Aa", the
-										// sidebar names it in full.
+										// sidebar names it in full: the theme writes the
+										// lettering it switches to, and site.js keeps the
+										// name in step, as the header's.
 										.child(
 											html::button()
 												.attr("type", "button")
-												.attr("aria-pressed", "false")
+												.attr("aria-label", "Switch to plain lettering")
 												.attr("data-lk-lettering", "")
-												.class("lk-sidebar-lettering")
-												.text("Plain lettering"),
+												.class("lk-sidebar-lettering"),
 										),
 								)
 								// Scrolls the list to where the reader left it, or to
@@ -437,27 +438,25 @@ fn header(site: &Site, root: &str) -> HtmlElement {
 				)
 				.child_opt(repository)
 				// Long reading in a drawn face tires some eyes: this sets the
-				// text (not the headings) in the system's plain face, and
-				// theme.js keeps the choice from page to page.
+				// page's lettering in the system's plain face, and theme.js
+				// keeps the choice from page to page. Like the theme switch,
+				// it is named for what it does; site.js keeps the name in
+				// step.
 				.child(
 					html::button()
 						.attr("type", "button")
-						.attr("aria-label", "Aa Plain lettering")
-						.attr("title", "Plain lettering")
-						.attr("aria-pressed", "false")
+						.attr("aria-label", "Switch to plain lettering")
+						.attr("title", "Switch to plain lettering")
 						.attr("data-lk-lettering", "")
 						.class("lk-icon-button lk-lettering")
 						.child(html::span().attr("aria-hidden", "true").text("Aa"))
-						// A space between the words, so the text read off the
-						// button matches its name, "Aa Plain lettering".
-						.text(" ")
-						// Shown beside "Aa" where the header has room, so the
-						// choice is found without hovering.
+						// Beside "Aa" where the header has room, the theme
+						// writes the lettering it switches to ("Plain", or the
+						// site's own), so the choice is found without hovering.
 						.child(
 							html::span()
 								.attr("aria-hidden", "true")
-								.class("lk-lettering-word")
-								.text("Plain"),
+								.class("lk-lettering-word"),
 						),
 				)
 				.child(

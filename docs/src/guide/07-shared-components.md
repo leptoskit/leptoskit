@@ -176,6 +176,8 @@ surface.set_viewport(900.0, 600.0);
 surface.set_dark_mode(true);
 ```
 
+`ltr:` and `rtl:` apply a utility only where text runs from left to right, or from right to left. See [Lay out right-to-left languages](./19-localization.md#lay-out-right-to-left-languages).
+
 On native, the host supplies the viewport in logical pixels and calls `set_dark_mode` when appearance changes. The browser uses generated width media queries and `prefers-color-scheme`. Browser resizing does not require rebuilding the screen.
 
 ## Let people choose light or dark

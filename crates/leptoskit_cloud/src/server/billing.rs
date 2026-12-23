@@ -600,7 +600,7 @@ pub(crate) async fn estimate(
 		cx.db(),
 		cx.context(),
 		organization,
-		Permission::ViewProjects,
+		Permission::ViewOrganization,
 	)
 	.await?;
 	let services = &services(cx.context())?.with_pricing(cx.db()).await?;
@@ -1001,6 +1001,7 @@ async fn at_the_cap_for(
 
 	let (organization, role) = (&access.organization, access.role);
 	let slug = &organization.slug;
+	let listed = access.where_members_are();
 	let past = past_the_cap(db, shipping, organization).await?;
 	// One of this cloud's operators grants the plan themselves, as the
 	// console's plan card offers them.
@@ -1038,13 +1039,11 @@ async fn at_the_cap_for(
 		(_, true, None) if operates => format!(" You can see the usage in {usage}, and {grant}."),
 		(_, true, None) => format!(" You can see the usage in {usage}."),
 		(false, true, Some(step)) => format!(
-			" You can see the usage in {usage}; the {} of `{slug}` {step} there (`lk cloud org \
-			 members {slug}` lists them).",
+			" You can see the usage in {usage}; the {} of `{slug}` {step} there{listed}.",
 			crate::access::who_may(Permission::ManageBilling)
 		),
 		(false, false, Some(step)) => format!(
-			" The {} of `{slug}` {step} in the console's Billing (`lk cloud org members {slug}` \
-			 lists them).",
+			" The {} of `{slug}` {step} in the console's Billing{listed}.",
 			crate::access::who_may(Permission::ManageBilling)
 		),
 		(_, false, None) if operates => format!(" You can {grant}."),
@@ -1170,20 +1169,21 @@ pub(crate) fn stopped_over_limits(
 	))
 }
 
-/// [`stopped_over_limits`] as `role` reads it on the environment's
-/// status: someone who may change the scale and wake it gets the refusal's
-/// commands; anyone else is told who does, as the console tells them,
-/// with no command they couldn't run.
+/// [`stopped_over_limits`] as `access`'s caller reads it on the
+/// environment's status: someone who may change the scale and wake it gets
+/// the refusal's commands; anyone else is told who does, as the console
+/// tells them, with no command they couldn't run.
 pub(crate) fn stopped_over_limits_for(
 	shipping: &Shipping,
-	organization: &Org,
+	access: &authorize::Access,
 	environment: &Environment,
-	role: crate::access::Role,
 ) -> rpc::Error {
-	use crate::access::Permission;
 	use crate::access::who_may;
 
-	if role.allows(Permission::ManageEnvironments) && role.allows(Permission::Deploy) {
+	let organization = &access.organization;
+
+	if access.role_allows(Permission::ManageEnvironments) && access.role_allows(Permission::Deploy)
+	{
 		return stopped_over_limits(shipping, organization, environment);
 	}
 	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
@@ -1191,12 +1191,12 @@ pub(crate) fn stopped_over_limits_for(
 	let slug = &organization.slug;
 	let plan = plan_called(shipping, organization);
 	let either = |permission| who_may(permission).replace(" and ", " or ");
+	let listed = access.where_members_are();
 	if over_limits(shipping, organization, &environment.scale.0).is_empty() {
 		return rpc::Error::conflict(format!(
 			"plan_limit_exceeded: `{name}` stopped for asking more than the {plan} plan of \
 			 `{slug}` allowed, and every process fits now: it starts again once one of the {} of \
-			 `{slug}` wakes it (`lk cloud org members {slug}` lists them). Its data, domains and \
-			 secrets are kept",
+			 `{slug}` wakes it{listed}. Its data, domains and secrets are kept",
 			either(Permission::Deploy)
 		));
 	}
@@ -1204,7 +1204,7 @@ pub(crate) fn stopped_over_limits_for(
 	// where, as the console's card links them to Billing.
 	let move_it = if !sells {
 		format!("or once this cloud's operators grant `{slug}` a plan that allows this one")
-	} else if role.allows(Permission::ManageBilling) {
+	} else if access.role.allows(Permission::ManageBilling) {
 		format!("or once you move `{slug}` to a plan that allows this one in the console's Billing")
 	} else {
 		format!("or once `{slug}` moves to a plan that allows this one")
@@ -1212,8 +1212,7 @@ pub(crate) fn stopped_over_limits_for(
 	rpc::Error::conflict(format!(
 		"plan_limit_exceeded: `{name}` asks for more than the {plan} plan of `{slug}` allows. It \
 		 starts again once one of the {} of `{slug}` changes its scale to one the {plan} plan \
-		 allows (`lk cloud org members {slug}` lists them), {move_it}. Its data, domains and \
-		 secrets are kept",
+		 allows{listed}, {move_it}. Its data, domains and secrets are kept",
 		either(Permission::ManageEnvironments),
 	))
 }
@@ -1634,6 +1633,86 @@ pub(crate) async fn refuse_another_domain(
 	shipping: &Shipping,
 	organization: &Org,
 ) -> rpc::Result<()> {
+	let Some((limit, count)) = domains_allowed(db, shipping, organization).await? else {
+		return Ok(());
+	};
+
+	if count < limit {
+		return Ok(());
+	}
+
+	let slug = &organization.slug;
+	Err(rpc::Error::forbidden(if limit == 0 {
+		format!(
+			"quota_exceeded: custom domains aren't part of the {} plan of `{slug}`: to add one, {}",
+			plan_called(shipping, organization),
+			way_to_more(shipping, slug),
+		)
+	} else {
+		format!(
+			"quota_exceeded: the {} plan of `{slug}` allows {limit} custom domain{}, and it has \
+			 that many over all its projects: remove one it no longer needs (`lk cloud domain \
+			 list` lists an environment's), or {}",
+			plan_called(shipping, organization),
+			if limit == 1 { "" } else { "s" },
+			way_to_more(shipping, slug),
+		)
+	}))
+}
+
+/// `Forbidden` (`quota_exceeded`) when `project`, with its `moving` custom
+/// domains, would take `organization` past what its plan allows.
+///
+/// # Errors
+///
+/// That, or when the database fails.
+pub(crate) async fn refuse_domains_moving_in(
+	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
+	organization: &Org,
+	project: &str,
+	moving: u64,
+) -> rpc::Result<()> {
+	if moving == 0 {
+		return Ok(());
+	}
+
+	let Some((limit, count)) = domains_allowed(db, shipping, organization).await? else {
+		return Ok(());
+	};
+
+	if count.saturating_add(moving) <= limit {
+		return Ok(());
+	}
+
+	let slug = &organization.slug;
+	let domains =
+		|count: u64| format!("{count} custom domain{}", if count == 1 { "" } else { "s" });
+	let allows = match (limit, count) {
+		(0, _) => "allows none".to_owned(),
+		(_, 0) => format!("allows {limit}"),
+		_ => format!("allows {limit}, of which it uses {count}"),
+	};
+	Err(rpc::Error::forbidden(format!(
+		"quota_exceeded: `{project}` has {}, and the {} plan of `{slug}` {allows}: remove those it \
+		 can do without first (`lk cloud domain remove <hostname> --confirm <hostname>`), or {}",
+		domains(moving),
+		plan_called(shipping, organization),
+		way_to_more(shipping, slug),
+	)))
+}
+
+/// How many custom domains `organization`'s plan allows, and how many it
+/// has over every environment. `None` when its plan sets no limit.
+///
+/// # Errors
+///
+/// `Forbidden` when its plan has no price, or when the database fails.
+async fn domains_allowed(
+	db: &impl leptoskit_db::Read,
+	shipping: &Shipping,
+	organization: &Org,
+) -> rpc::Result<Option<(u64, u64)>> {
 	if let Some(error) = unpriced_error(shipping, organization) {
 		return Err(error);
 	}
@@ -1643,7 +1722,7 @@ pub(crate) async fn refuse_another_domain(
 		..
 	}) = limits(shipping, organization)
 	else {
-		return Ok(());
+		return Ok(None);
 	};
 	let organization_id = organization.id;
 	let projects: Vec<Id<Project>> = Project::query()
@@ -1673,27 +1752,7 @@ pub(crate) async fn refuse_another_domain(
 			.await?
 	};
 
-	if count >= limit {
-		let slug = &organization.slug;
-		return Err(rpc::Error::forbidden(if limit == 0 {
-			format!(
-				"quota_exceeded: custom domains aren't part of the {} plan of `{slug}`: to add one, {}",
-				plan_called(shipping, organization),
-				way_to_more(shipping, slug),
-			)
-		} else {
-			format!(
-				"quota_exceeded: the {} plan of `{slug}` allows {limit} custom domain{}, and it has \
-				 that many over all its projects: remove one it no longer needs (`lk cloud domain \
-				 list` lists an environment's), or {}",
-				plan_called(shipping, organization),
-				if limit == 1 { "" } else { "s" },
-				way_to_more(shipping, slug),
-			)
-		}));
-	}
-
-	Ok(())
+	Ok(Some((limit, count)))
 }
 
 /// Chunk size for batched `IN (...)` queries in limit enforcement.

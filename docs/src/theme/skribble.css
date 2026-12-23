@@ -499,6 +499,14 @@
 	/* Mint deep enough for words on the paper (5.4:1). */
 	--sk-mint-text: #007048;
 	--sk-sky: #60ccfc;
+	/* The line that marks a link, wavy or straight: the sky, deepened in
+	 * light (oklch 0.54, its own hue) so the line alone holds 3:1 on the
+	 * paper (4.8:1) and on every fill and tint (3.8:1 on the deepest, the
+	 * sunken paper). Under a pointer it deepens again (oklch 0.44, 5.7:1
+	 * and up) and thickens. On night paper the line is the sky itself
+	 * (7.1:1 and up), brightening under a pointer. */
+	--sk-link-line: #007ab0;
+	--sk-link-line-hover: #005c90;
 	--sk-pink: #fc7eb3;
 	--sk-tangerine: #fca35a;
 	/* A big surface (a card, a scene, a callout, a band) is tinted, never
@@ -533,6 +541,13 @@
 		"SkribbleMonoPlayful", "SkribbleMonoFallback", "SkribbleMonoFallbackNarrow",
 		"SkribbleMonoFallbackCourier", ui-monospace, "SFMono-Regular", Menlo,
 		"Cascadia Mono", Consolas, monospace;
+	/* The lettering switch names this site's own lettering "Drawn". */
+	--lk-lettering-own: "Drawn";
+	/* Plain lettering: the system's own faces. */
+	--sk-plain:
+		-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans",
+		"Helvetica Neue", Arial, system-ui, sans-serif;
+	--sk-plain-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
 	/* Leading for the drawn lettering. Its ascenders reach 0.77em above the
 	 * baseline and its descenders 0.26em below, so a line needs more room
 	 * than most fonts' to keep a "g" off the capital beneath it. */
@@ -581,7 +596,9 @@
 	--lk-muted: var(--sk-quiet);
 	--lk-heading: var(--sk-ink);
 	--lk-link: var(--sk-ink);
-	--lk-link-hover: var(--sk-coral-text);
+	/* A link's words go to ink under a pointer, and its sky line deepens:
+	 * coral words over a sky line read as two signals. */
+	--lk-link-hover: var(--sk-ink);
 	--lk-mint-text: var(--sk-mint-text);
 	--lk-inline-code: var(--sk-ink);
 	--lk-inline-code-bg: var(--sk-paper-3);
@@ -603,38 +620,45 @@
 	color-scheme: light;
 }
 
-/* Plain lettering, chosen with the header's Aa button: text in the system's
- * face for long reading, the sidebar's part names and the contents bar
- * included, and the labels a reader scans while reading (section headings,
- * callout, card and pager titles), set in the face's bold. The page's title
- * and the brand stay drawn, as the signature; so do the frames. */
+/* Plain lettering, chosen with the header's Aa button: every word in the
+ * system's face, the page's title, the sidebar's part names and the
+ * contents bar included, and the headings and labels a reader scans
+ * (titles, callout, card and pager titles) in the face's bold. Only the
+ * brand stays drawn, as the signature; so do the frames. */
 :root:root[data-lettering="plain"] {
-	--lk-font-body:
-		-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans",
-		"Helvetica Neue", Arial, system-ui, sans-serif;
-	--lk-font-display: var(--lk-font-body);
-	--lk-font-mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+	--lk-font-body: var(--sk-plain);
+	--lk-font-display: var(--sk-plain);
+	--lk-font-mono: var(--sk-plain-mono);
 }
 
-:root[data-lettering="plain"] :is(.lk-article h1, .lk-brand-name) {
+:root[data-lettering="plain"] .lk-brand-name {
 	font-family: var(--sk-font);
 }
 
+:root[data-lettering="plain"] .lk-article :is(h1, h2, h3, h4, h5, h6),
+:root[data-lettering="plain"] .lk-hero-copy h1,
 :root[data-lettering="plain"]
-	:is(.lk-article
-		:is(h2, h3, h4, h5, h6), .lk-callout-title, .lk-card-title, .lk-pager-title, .lk-toc-title, .lk-toc-mobile
-		summary) {
+	:is(.lk-callout-title, .lk-card-title, .lk-pager-title, .lk-toc-title),
+:root[data-lettering="plain"] .lk-toc-mobile summary {
 	font-weight: 650;
 }
 
-.lk-lettering {
-	font: 400 1.1rem/1 var(--lk-font-body);
+/* The switch names the lettering it switches to, set in that lettering:
+ * "Plain" in the system's face while the page is drawn, "Drawn" in the
+ * drawn face while it is plain. */
+.lk-lettering,
+.lk-sidebar-lettering {
+	font-family: var(--sk-plain);
 }
 
-.lk-lettering[aria-pressed="true"] {
-	background: color-mix(in srgb, var(--sk-wash) 45%, transparent);
-	/* A wash alone is too faint to read as a state. */
-	box-shadow: inset 0 -3px 0 var(--sk-ink);
+:root[data-lettering="plain"] :is(.lk-lettering, .lk-sidebar-lettering) {
+	font-family: var(--sk-font);
+}
+
+.lk-lettering {
+	font-size: 1.1rem;
+	font-weight: 400;
+	line-height: 1;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -651,6 +675,8 @@
 		--sk-mint: #2feda1;
 		--sk-mint-text: var(--sk-mint);
 		--sk-sky: #60ccfc;
+		--sk-link-line: var(--sk-sky);
+		--sk-link-line-hover: #a1e1ff;
 		--sk-pink: #fc7eb3;
 		--sk-rule: #474266;
 		/* Skribble's night tints: 14% of the wash in the night paper, its
@@ -696,6 +722,8 @@
 	--sk-mint: #2feda1;
 	--sk-mint-text: var(--sk-mint);
 	--sk-sky: #60ccfc;
+	--sk-link-line: var(--sk-sky);
+	--sk-link-line-hover: #a1e1ff;
 	--sk-pink: #fc7eb3;
 	--sk-rule: #474266;
 	/* Skribble's night tints: 14% of the wash in the night paper, its
@@ -837,28 +865,29 @@ body {
 }
 
 a {
-	text-decoration-color: var(--sk-coral);
+	text-decoration-color: var(--sk-link-line);
 	text-decoration-thickness: 2px;
 	text-decoration-style: wavy;
 	text-underline-offset: 0.22em;
 	text-decoration-skip-ink: none;
 }
 
+/* Under a pointer a link's line deepens (brightens in dark) and thickens,
+ * in the same sky. */
 @media (hover: hover) {
 	a:hover {
-		text-decoration-color: var(--sk-sun);
+		text-decoration-color: var(--sk-link-line-hover);
+		text-decoration-thickness: 2.5px;
 	}
 }
 
 /* In running text, where links sit among highlights and code, the line is
- * straight and finer, in the deeper coral so it still marks the link
- * plainly: a paragraph of wavy links read as a page of spell-check marks.
- * Under a hovering pointer it takes the wave, in the sun. */
+ * straight and finer, so it still marks the link plainly: a paragraph of
+ * wavy links read as a page of spell-check marks. Under a hovering pointer
+ * it takes the wave. */
 .lk-article :is(p, li, td, dd, blockquote) > a:not(:hover) {
-	/* The text shade of coral, so the line alone holds 3:1 and more. */
 	text-decoration-style: solid;
 	text-decoration-thickness: 1.5px;
-	text-decoration-color: var(--sk-coral-text);
 }
 
 /* The line sits below the text face's descenders (0.26em under the
@@ -952,7 +981,7 @@ kbd {
 @media (hover: hover) {
 	.lk-docs-home:hover {
 		color: var(--sk-ink);
-		text-decoration: underline wavy var(--sk-coral) 1.5px;
+		text-decoration: underline wavy var(--sk-link-line-hover) 2px;
 		text-underline-offset: 0.3em;
 	}
 }
@@ -1035,7 +1064,7 @@ kbd {
 		padding-top: 0.75rem;
 		border-top: 1.5px dashed var(--sk-rule);
 		color: var(--sk-ink);
-		text-decoration: underline wavy var(--sk-coral) 1.5px;
+		text-decoration: underline wavy var(--sk-link-line) 1.5px;
 		text-underline-offset: 0.3em;
 	}
 
@@ -1977,9 +2006,9 @@ kbd {
 	color: var(--sk-on-accent);
 }
 
-/* Wrap, switched on, is pressed: a sun wash and an ink bar along its foot,
- * as the lettering switch is (a wash alone is too faint to read as a
- * state, 1.2:1 against the paper in light). */
+/* Wrap, switched on, is pressed: a sun wash and an ink bar along its foot
+ * (a wash alone is too faint to read as a state, 1.2:1 against the paper
+ * in light). */
 .lk-wrap[aria-pressed="true"] {
 	border-color: var(--sk-ink);
 	background: color-mix(in srgb, var(--sk-wash) 45%, var(--sk-paper));
@@ -2700,17 +2729,16 @@ kbd {
 	}
 }
 
-/* A crumb that leads somewhere is underlined at rest, faintly and straight
+/* A crumb that leads somewhere is underlined at rest, finely and straight
  * (a link among words, as in running text), so it reads apart from a
- * part's plain name beside it; on hover it takes the coral wave. */
+ * part's plain name beside it; on hover it takes the wave. */
 .lk-breadcrumb a {
 	display: inline-flex;
 	align-items: center;
 	min-height: 24px;
-	/* 3:1 against the paper, so a crumb that leads somewhere is told from
-	 * the plain crumbs beside it by more than a hint. */
-	text-decoration: underline solid
-		color-mix(in srgb, var(--sk-quiet) 80%, transparent) 1.5px;
+	/* 3:1 and more against the paper, so a crumb that leads somewhere is
+	 * told from the plain crumbs beside it by more than a hint. */
+	text-decoration: underline solid var(--sk-link-line) 1.5px;
 	text-underline-offset: 0.3em;
 }
 
@@ -2731,7 +2759,7 @@ kbd {
 @media (hover: hover) {
 	.lk-breadcrumb a:hover {
 		color: var(--sk-ink);
-		text-decoration-color: var(--sk-coral);
+		text-decoration-color: var(--sk-link-line-hover);
 		text-decoration-style: wavy;
 	}
 }
@@ -2787,8 +2815,7 @@ kbd {
 	position: relative;
 	min-height: 1.5rem;
 	color: var(--sk-quiet);
-	text-decoration: underline solid
-		color-mix(in srgb, var(--sk-quiet) 80%, transparent) 1.5px;
+	text-decoration: underline solid var(--sk-link-line) 1.5px;
 	text-underline-offset: 0.3em;
 }
 
@@ -2867,7 +2894,7 @@ kbd {
 @media (hover: hover) {
 	.lk-edit:hover::after {
 		--sk-mask: url("../_leptoskit/generated/underline-4.svg");
-		--sk-ink-tone: var(--sk-coral);
+		--sk-ink-tone: var(--sk-link-line-hover);
 		left: 0;
 		right: 0;
 		bottom: -0.35rem;
@@ -2968,7 +2995,7 @@ dialog.lk-search {
 @media (pointer: coarse) {
 	.lk-search-close {
 		color: var(--sk-ink);
-		text-decoration: underline wavy var(--sk-coral) 1.5px;
+		text-decoration: underline wavy var(--sk-link-line) 1.5px;
 		text-underline-offset: 0.3em;
 	}
 }
@@ -4005,7 +4032,6 @@ summary {
 
 	/* A pressed switch's wash and inset line are dropped here: a
 	 * Highlight edge says it is on. */
-	.lk-lettering[aria-pressed="true"],
 	.lk-wrap[aria-pressed="true"] {
 		outline: 2px solid Highlight;
 		outline-offset: -2px;
@@ -4024,12 +4050,6 @@ summary {
 	.lk-toc a[aria-current="true"],
 	.lk-toc-mobile a[aria-current="true"] {
 		border-left: 3px solid Highlight;
-	}
-
-	.lk-sidebar-lettering[aria-pressed="true"]::before {
-		forced-color-adjust: none;
-		background: Highlight;
-		border-color: Highlight;
 	}
 
 	/* The phone's contents bar and an inline name lose their drawn frame
@@ -4240,8 +4260,8 @@ summary {
 	width: calc(var(--lk-title-last) + 1rem);
 }
 
-/* Where the header's switch is a bare "Aa", the sidebar names it in full,
- * with a drawn box that is filled while it is on. */
+/* Where the header's switch is a bare "Aa", the sidebar names it in full
+ * ("Plain lettering", or "Drawn lettering"). */
 .lk-sidebar-lettering {
 	display: none;
 }
@@ -4257,22 +4277,9 @@ summary {
 		border: 0;
 		background: none;
 		color: var(--sk-ink);
-		font: inherit;
+		font-size: inherit;
+		line-height: inherit;
 		cursor: pointer;
-	}
-
-	.lk-sidebar-lettering::before {
-		content: "";
-		flex: none;
-		width: 1.05rem;
-		height: 1.05rem;
-		border: 2px solid currentColor;
-		border-radius: 3px 5px 3px 4px;
-	}
-
-	.lk-sidebar-lettering[aria-pressed="true"]::before {
-		background: var(--sk-coral);
-		box-shadow: inset 0 0 0 2px var(--sk-paper);
 	}
 }
 

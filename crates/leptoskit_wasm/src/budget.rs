@@ -15,9 +15,15 @@ pub const MAX_NODE_PROPERTY_BYTES: usize = 64 * 1024;
 /// Compact Rive updates also retain the original scene's payload bound.
 /// Counting input conservatively covers unknown fields and whitespace.
 pub const MAX_RENDER_PROPERTY_BYTES: usize = 4 * 1024 * 1024;
-/// Host work per entry point, in bytes plus a fixed cost per node operation.
-/// Assembly pays for the entire retained forest before cloning any properties.
-pub const MAX_RENDER_WORK: usize = 16 * 1024 * 1024;
+/// Host work per entry point, in bytes plus a fixed cost per node operation:
+/// about a nanosecond each, as an instruction of the guest's own is.
+///
+/// It matches [`DEFAULT_FUEL_BUDGET`](crate::DEFAULT_FUEL_BUDGET), and what
+/// the host does is proportional to what the guest asked for, which costs the
+/// guest more to work out than the host to do. So only a guest that asks for
+/// the same thing forever reaches it: an app runs out of fuel first.
+#[expect(clippy::cast_possible_truncation, reason = "it fits in 32 bits")]
+pub const MAX_RENDER_WORK: usize = crate::DEFAULT_FUEL_BUDGET as usize;
 /// Maximum JSON bytes retained in an undrained headless mutation queue.
 pub const MAX_RENDER_MUTATION_BYTES: usize = 32 * 1024 * 1024;
 /// Maximum property input plus text expanded during accessibility resolution.
@@ -157,7 +163,9 @@ impl RenderBudget {
 		}
 
 		if bytes > self.remaining_work {
-			return Err(self.reject("render work limit exceeded; reload the guest"));
+			return Err(self.reject(
+				"the app never stopped updating its interface; look for a loop that renders forever",
+			));
 		}
 
 		self.remaining_work -= bytes;

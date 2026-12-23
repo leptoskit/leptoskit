@@ -31,6 +31,8 @@
 //!   row; every operation answers a view type.
 //! - [`account`], [`tokens`], [`projects`], [`deployments`], [`operator`]: the
 //!   control plane's operations, as every client calls them.
+//! - [`project_access`]: who works on a project, beside those whose role in its
+//!   organisation reaches them all.
 //! - [`config`], [`domains`], [`databases`]: an environment's variables and
 //!   secrets, its custom domains, and its managed Postgres database.
 //! - [`billing`]: the plans, what an organisation used this month and what it
@@ -73,6 +75,7 @@ pub mod domains;
 pub mod notifications;
 pub mod operator;
 pub mod pricing;
+pub mod project_access;
 pub mod projects;
 pub mod publishing;
 pub mod release;

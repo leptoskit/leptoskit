@@ -89,6 +89,9 @@ pub fn page_title(route: &Route) -> String {
 		Route::OrgBilling(route) => format!("Billing · {}", route.org),
 		Route::OrgSettings(route) => format!("Organisation settings · {}", route.org),
 		Route::OrgProject(route) => format!("{} · {}", route.project, route.org),
+		Route::OrgProjectSettings(route) => {
+			format!("Project settings · {} · {}", route.project, route.org)
+		}
 		Route::OrgProjectEnv(route) => format!("{} · {}", route.env, route.project),
 		Route::EnvUsers(route) => format!("App users · {} {}", route.project, route.env),
 		Route::EnvUser(route) => format!("App user · {} {}", route.project, route.env),
@@ -111,6 +114,7 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 	use crate::console::Load;
 	use crate::screens::environment::EnvironmentFrame;
 	use crate::screens::project::ProjectPage;
+	use crate::screens::project_settings::SettingsPage;
 
 	let missing = match route {
 		Route::Org(_) | Route::OrgNew(_) | Route::OrgBilling(_) | Route::OrgSettings(_) => {
@@ -123,6 +127,12 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 			matches!(
 				ProjectPage::read(console, project),
 				ProjectPage::NotFound(_)
+			)
+		}
+		Route::OrgProjectSettings(settings) => {
+			matches!(
+				SettingsPage::read(console, settings),
+				SettingsPage::NotFound(_)
 			)
 		}
 		Route::OrgProjectEnv(_)
@@ -197,6 +207,11 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 		Route::OrgProject(route) => {
 			format!("{} · {}", project(&route.project), organization(&route.org))
 		}
+		Route::OrgProjectSettings(route) => format!(
+			"Project settings · {} · {}",
+			project(&route.project),
+			organization(&route.org)
+		),
 		Route::OrgProjectEnv(route) => format!("{} · {}", route.env, project(&route.project)),
 		Route::EnvUsers(route) => format!("App users · {} {}", project(&route.project), route.env),
 		Route::EnvUser(route) => format!("App user · {} {}", project(&route.project), route.env),

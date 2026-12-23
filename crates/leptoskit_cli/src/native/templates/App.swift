@@ -6,6 +6,9 @@ import LeptosKitAppShortcuts
 #if canImport(LeptosKitBackground)
 import LeptosKitBackground
 #endif
+#if canImport(LeptosKitHealth)
+import LeptosKitHealth
+#endif
 #if canImport(LeptosKitNotifications)
 import LeptosKitNotifications
 #endif
@@ -26,6 +29,19 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // iOS ends an app that registers a background task's handler after
         // launch finishes, so the handlers go in now; `start` schedules later.
         BackgroundPlugin.registerLaunchHandlers()
+        #endif
+
+        return true
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+    ) -> Bool {
+        #if canImport(LeptosKitHealth)
+        // HealthKit can start the app to tell it about new data, and looks for
+        // the queries that are set up by the time launch finishes.
+        HealthPlugin.registerLaunchHandlers()
         #endif
 
         return true

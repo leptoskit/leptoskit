@@ -15,13 +15,16 @@ Arguments:
 
 Options:
       --role <ROLE>
-          
+          What they'll be in the organization. A contributor sees only the projects they're given
 
       --url <URL>
           Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
 
       --json
           Prints the documented JSON result
+
+      --on <PROJECT:ROLE>
+          A project they'll have a role of their own on, and which: `--on web:developer`. Repeat it, or separate them with commas
 
       --org <ORG>
           Organization slug; defaults to [cloud].organization or your personal one

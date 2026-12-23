@@ -17,8 +17,8 @@
 //! `env(safe-area-inset-*)`, which needs `viewport-fit=cover`; native hosts
 //! supply [`StyleContext::safe_area`].
 //! `sm`/`md`/`lg`/`xl`/`2xl`, their `max-*` counterparts, arbitrary pixel
-//! widths (`min-[968px]`, `max-[968px]`), `dark`, `active`, `hover`,
-//! `starting` (the look a widget enters from, as CSS `@starting-style`),
+//! widths (`min-[968px]`, `max-[968px]`), `dark`, `ltr`, `rtl`, `active`,
+//! `hover`, `starting` (the look a widget enters from, as CSS `@starting-style`),
 //! and trailing `!`
 //! (or the older leading `!`) are supported. Dark mode follows the system
 //! preference on the web unless the document's root element carries
@@ -33,6 +33,12 @@
 //! which the surface sets for the elements under the pointer. Touch screens
 //! accept the class and never apply it, so hover may only change colors,
 //! opacity, and the cursor: polish, never layout or meaning.
+//!
+//! `ms`, `me`, `ps`, `pe`, `start`, `end`, `border-s`, `border-e`, and
+//! `rounded-s`, `-e`, `-ss`, `-se`, `-es`, `-ee` name the start or the end of
+//! a line instead of the left or the right, so one class string mirrors with
+//! the element's writing direction. `ltr:` and `rtl:` hold in one direction
+//! only, for what does not mirror by itself.
 //!
 //! `font-[var(--name)]` chooses a family the app declares as
 //! `[theme.fonts.name]` in `leptoskit.toml`, on every platform: the web
@@ -101,6 +107,7 @@ use std::fmt::Write;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use leptoskit_yoga::Direction;
 use leptoskit_yoga::Rect;
 use leptoskit_yoga::Size;
 use leptoskit_yoga::Style;
@@ -139,6 +146,13 @@ pub struct StyleContext {
 	/// [`NativeSurface`](crate::NativeSurface) sets it only for the elements
 	/// under the pointer.
 	pub hover: bool,
+	/// The writing direction the element being styled sits in, which an
+	/// element that leaves its own at [`Direction::Inherit`] takes. `rtl:`
+	/// and `ltr:` utilities and those that name a start or an end, such as
+	/// `ms-4`, resolve against the element's own direction. Resolving a whole
+	/// tree with it set gives the root that direction, as `dir` on the
+	/// `<html>` element does.
+	pub direction: Direction,
 }
 
 /// The most distinct class strings [`Tailwind::parse`] keeps parsed.
@@ -646,6 +660,8 @@ struct Conditions {
 	/// `starting:`, the look a widget enters from, as CSS
 	/// `@starting-style`. It never applies on its own.
 	starting: bool,
+	/// `ltr:` or `rtl:`, the writing direction the rule holds in.
+	direction: Option<Direction>,
 }
 
 impl Tailwind {
@@ -1283,6 +1299,13 @@ impl Rule {
 		css.push('.');
 		escape_identifier(&self.class, css);
 
+		// Without specificity of its own, so precedence stays the rules' order.
+		match conditions.direction {
+			Some(Direction::Rtl) => css.push_str(":where(:dir(rtl))"),
+			Some(_) => css.push_str(":where(:dir(ltr))"),
+			None => {}
+		}
+
 		// Disabled links render without an `href`, which browsers would
 		// still mark `:active` under the pointer; native controls never
 		// press while disabled.
@@ -1338,6 +1361,22 @@ impl Rule {
 		for variant in parts {
 			if variant == "dark" {
 				conditions.dark = true;
+				continue;
+			}
+
+			if let Some(direction) = match variant {
+				"ltr" => Some(Direction::Ltr),
+				"rtl" => Some(Direction::Rtl),
+				_ => None,
+			} {
+				if conditions
+					.direction
+					.replace(direction)
+					.is_some_and(|other| other != direction)
+				{
+					return Err("`ltr` and `rtl` never hold together".to_owned());
+				}
+
 				continue;
 			}
 
@@ -1453,29 +1492,22 @@ impl Rule {
 		})
 	}
 
-	fn precedence(
-		&self,
-	) -> (
-		bool,
-		bool,
-		bool,
-		bool,
-		bool,
-		bool,
-		u16,
-		Reverse<u16>,
-		u16,
-		&str,
-	) {
+	/// Where the rule stands in the sheet: later rules win.
+	fn precedence(&self) -> ([bool; 7], u16, Reverse<u16>, u16, &str) {
+		let conditions = self.conditions;
+
 		(
-			self.important,
-			self.conditions.starting,
-			self.conditions.active,
-			self.conditions.focus_visible,
-			self.conditions.hover,
-			self.conditions.dark,
-			self.conditions.min_width.unwrap_or(0),
-			Reverse(self.conditions.max_width.unwrap_or(u16::MAX)),
+			[
+				self.important,
+				conditions.starting,
+				conditions.active,
+				conditions.focus_visible,
+				conditions.hover,
+				conditions.dark,
+				conditions.direction.is_some(),
+			],
+			conditions.min_width.unwrap_or(0),
+			Reverse(conditions.max_width.unwrap_or(u16::MAX)),
 			self.order,
 			&self.class,
 		)
@@ -1494,6 +1526,9 @@ impl Conditions {
 			&& (!self.hover || context.hover)
 			&& (!self.dark || context.dark)
 			&& (!self.active || context.active)
+			&& self
+				.direction
+				.is_none_or(|direction| direction.is_rtl() == context.direction.is_rtl())
 			&& self
 				.min_width
 				.is_none_or(|min| context.viewport.width >= f32::from(min))
@@ -1617,6 +1652,10 @@ fn variant(conditions: &Conditions) -> Option<String> {
 
 	if conditions.dark {
 		parts.push("dark".to_owned());
+	}
+
+	if let Some(direction) = conditions.direction {
+		parts.push(if direction.is_rtl() { "rtl" } else { "ltr" }.to_owned());
 	}
 
 	if let Some(min) = conditions.min_width {

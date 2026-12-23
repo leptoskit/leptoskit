@@ -6,9 +6,10 @@
 //! Linux, Windows, and terminal hosts automatically register it where it has a Rust
 //! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
 //! explicit registration in a custom host. Guests enable the `guest` feature and reuse
-//! `guest::HomeWidgets` rather than resolving the plugin on every call. The plugin
-//! publishes bounded snapshot text for `WidgetKit` and Android App Widgets and asks the OS
-//! to reload them; it does not draw the widget UI or scaffold the extension target.
+//! `guest::HomeWidgets` rather than resolving the plugin on every call. An app describes a
+//! widget once in Rust and declares it under `[[native.widgets]]`; the macOS, iOS, and
+//! Android builds generate the `WidgetKit` extension or App Widget that draws it and passes
+//! on its button presses.
 //!
 //! <!-- {/p_home_widgetsSummary} -->
 
@@ -18,6 +19,7 @@ use leptoskit_bridge::MethodId;
 use leptoskit_bridge::codec::Decoder;
 use leptoskit_bridge::codec::Encoder;
 
+pub mod layout;
 pub mod surfaces;
 pub use surfaces::ControlCenterControl;
 pub use surfaces::ControlKind;
@@ -37,7 +39,8 @@ pub const CAPABILITY: MethodId = MethodId(0);
 pub const SET: MethodId = MethodId(1);
 /// One length-prefixed kind; replies with the stored [`Snapshot`].
 pub const GET: MethodId = MethodId(2);
-/// One length-prefixed kind; removes that kind's snapshot.
+/// One length-prefixed kind; removes that kind's snapshot and published
+/// widget.
 pub const CLEAR: MethodId = MethodId(3);
 /// Optional kind string (empty payload means every kind this plugin owns).
 pub const RELOAD: MethodId = MethodId(4);
@@ -59,6 +62,13 @@ pub const RELOAD_CONTROLS: MethodId = MethodId(10);
 pub const SET_QUICK_TILE: MethodId = MethodId(11);
 /// One length-prefixed tile id; replies with the stored [`QuickSettingsTile`].
 pub const GET_QUICK_TILE: MethodId = MethodId(12);
+/// One [`layout::Widget`]; empty reply. Stores the widget for its generated
+/// extension or provider to draw, and refreshes it when it changed.
+pub const PUBLISH: MethodId = MethodId(13);
+/// Empty payload; stays pending until someone presses a widget's button, then
+/// replies with one [`layout::Press`]. One call waits at a time: a newer one
+/// ends the older with [`Error::Cancelled`].
+pub const NEXT_PRESS: MethodId = MethodId(14);
 /// Independently grantable operations.
 pub const METHODS: &[MethodId] = &[
 	CAPABILITY,
@@ -74,6 +84,8 @@ pub const METHODS: &[MethodId] = &[
 	RELOAD_CONTROLS,
 	SET_QUICK_TILE,
 	GET_QUICK_TILE,
+	PUBLISH,
+	NEXT_PRESS,
 ];
 
 /// Maximum UTF-8 bytes for a snapshot title.

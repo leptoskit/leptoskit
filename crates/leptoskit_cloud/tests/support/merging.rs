@@ -12,6 +12,7 @@ use leptoskit_auth::Organization;
 use leptoskit_auth::SiwsInput;
 use leptoskit_auth::WalletProof;
 use leptoskit_cloud::tables::ApiToken;
+use leptoskit_cloud::tables::ProjectAccess;
 use leptoskit_cloud::tables::Tenant;
 use leptoskit_db::Db;
 use leptoskit_db::Id;
@@ -260,5 +261,104 @@ pub async fn merging_an_account_retires_its_credentials_and_moves_its_membership
 	assert_eq!(
 		memberships(&db, survivors_own.id).await,
 		vec![(ana.survivor, "owner".to_owned())]
+	);
+}
+
+/// Merging an account away moves the roles it was given on projects too:
+/// the survivor has the stronger of the two on each, and all of them in an
+/// organisation only the merged account was in.
+pub async fn merging_an_account_moves_its_roles_on_projects(app: &App) {
+	let olive = app.sign_in("olive@example.com").await;
+	let mut sessions = Vec::new();
+
+	for (team, given) in [
+		(
+			"acme",
+			vec![
+				("ana@example.com", "web", "developer"),
+				("ana@example.com", "blog", "viewer"),
+				("bob@example.com", "web", "viewer"),
+				("bob@example.com", "blog", "admin"),
+			],
+		),
+		("labs", vec![("ana@example.com", "web", "viewer")]),
+	] {
+		app.call(
+			"create_organization",
+			json!({ "slug": team, "name": team }),
+			As::Session(&olive),
+		)
+		.await
+		.expect(200);
+
+		for project in ["web", "blog"] {
+			app.project(As::Session(&olive), team, project).await;
+		}
+
+		for person in ["ana@example.com", "bob@example.com"] {
+			if given.iter().any(|(who, ..)| *who == person) {
+				let session = app
+					.join(As::Session(&olive), team, person, "contributor")
+					.await;
+				sessions.push(session);
+			}
+		}
+
+		for (person, project, role) in given {
+			app.call(
+				"set_project_access",
+				json!({
+					"organization": team,
+					"project": project,
+					"person": person,
+					"role": role,
+				}),
+				As::Session(&olive),
+			)
+			.await
+			.expect(200);
+		}
+	}
+
+	let (ana, bob) = (&sessions[0], &sessions[1]);
+	let wallet = SoftwareWallet::new();
+	link(app, ana, &wallet, true).await;
+	assert_eq!(link(app, bob, &wallet, false).await["outcome"], "merge");
+	app.post_json(
+		"/auth/merge",
+		json!({ "mode": "move_login", "confirm": true }),
+		As::Session(bob),
+	)
+	.await
+	.expect(204);
+
+	for (team, expected) in [
+		("acme", json!([["blog", "admin"], ["web", "developer"]])),
+		("labs", json!([["web", "viewer"]])),
+	] {
+		let projects = app
+			.call(
+				"projects",
+				json!({ "organization": team }),
+				As::Session(bob),
+			)
+			.await
+			.expect(200)
+			.json();
+		let projects: Vec<Value> = projects
+			.as_array()
+			.expect("projects")
+			.iter()
+			.map(|project| json!([project["slug"], project["role"]]))
+			.collect();
+		assert_eq!(json!(projects), expected, "{team}");
+	}
+
+	assert_eq!(
+		ProjectAccess::query()
+			.count(&app.system())
+			.await
+			.expect("roles"),
+		3
 	);
 }

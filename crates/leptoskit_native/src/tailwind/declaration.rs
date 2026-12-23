@@ -1,6 +1,7 @@
 use leptoskit_yoga::Align;
 use leptoskit_yoga::BoxSizing;
 use leptoskit_yoga::Dimension;
+use leptoskit_yoga::Direction;
 use leptoskit_yoga::Display;
 use leptoskit_yoga::FlexDirection;
 use leptoskit_yoga::FlexWrap;
@@ -48,9 +49,23 @@ pub(super) enum Edge {
 	Right,
 	Bottom,
 	Left,
+	/// The edge a line starts at: the left one, and the right one where text
+	/// runs right to left.
+	Start,
+	/// The edge a line ends at, opposite [`Self::Start`].
+	End,
 }
 
-impl Edge {
+/// An edge of the box once the writing direction is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Side {
+	Top,
+	Right,
+	Bottom,
+	Left,
+}
+
+impl Side {
 	fn of<T: Copy>(self, rect: Rect<T>) -> T {
 		match self {
 			Self::Top => rect.top,
@@ -68,13 +83,27 @@ impl Edge {
 			Self::Left => &mut rect.left,
 		}
 	}
+}
 
+impl Edge {
+	fn side(self, direction: Direction) -> Side {
+		match (self, direction.is_rtl()) {
+			(Self::Top, _) => Side::Top,
+			(Self::Bottom, _) => Side::Bottom,
+			(Self::Right, _) | (Self::End, false) | (Self::Start, true) => Side::Right,
+			(Self::Left, _) | (Self::Start, false) | (Self::End, true) => Side::Left,
+		}
+	}
+
+	/// The edge's name within a longer property, as `margin-<name>`.
 	fn css(self) -> &'static str {
 		match self {
 			Self::Top => "top",
 			Self::Right => "right",
 			Self::Bottom => "bottom",
 			Self::Left => "left",
+			Self::Start => "inline-start",
+			Self::End => "inline-end",
 		}
 	}
 }
@@ -115,11 +144,40 @@ pub(super) enum Corner {
 	TopRight,
 	BottomRight,
 	BottomLeft,
+	/// The top corner at the start of a line.
+	StartStart,
+	/// The top corner at the end of a line.
+	StartEnd,
+	/// The bottom corner at the start of a line.
+	EndStart,
+	/// The bottom corner at the end of a line.
+	EndEnd,
 }
 
 impl Corner {
+	fn of_mut(self, radii: &mut crate::props::CornerRadii, direction: Direction) -> &mut f32 {
+		match (self, direction.is_rtl()) {
+			(Self::TopLeft, _) | (Self::StartStart, false) | (Self::StartEnd, true) => {
+				&mut radii.top_left
+			}
+			(Self::TopRight, _) | (Self::StartEnd, false) | (Self::StartStart, true) => {
+				&mut radii.top_right
+			}
+			(Self::BottomRight, _) | (Self::EndEnd, false) | (Self::EndStart, true) => {
+				&mut radii.bottom_right
+			}
+			(Self::BottomLeft, _) | (Self::EndStart, false) | (Self::EndEnd, true) => {
+				&mut radii.bottom_left
+			}
+		}
+	}
+
 	fn css(self) -> &'static str {
 		match self {
+			Self::StartStart => "border-start-start-radius",
+			Self::StartEnd => "border-start-end-radius",
+			Self::EndStart => "border-end-start-radius",
+			Self::EndEnd => "border-end-end-radius",
 			Self::TopLeft => "border-top-left-radius",
 			Self::TopRight => "border-top-right-radius",
 			Self::BottomRight => "border-bottom-right-radius",
@@ -370,12 +428,13 @@ impl Declaration {
 					EdgeField::Margin => &mut style.margin,
 					EdgeField::Inset => &mut style.inset,
 				};
-				*edge.of_mut(rect) = length.dimension(context);
+				*edge.side(context.direction).of_mut(rect) = length.dimension(context);
 			}
 
 			Self::SafePadding(edge, offset) => {
-				let points = safe_inset(edge.of(context.safe_area), offset, context);
-				*edge.of_mut(&mut style.padding) = Dimension::Points(points);
+				let side = edge.side(context.direction);
+				let points = safe_inset(side.of(context.safe_area), offset, context);
+				*side.of_mut(&mut style.padding) = Dimension::Points(points);
 			}
 			Self::Gap(axis, length) => {
 				let value = length.dimension(context);
@@ -529,12 +588,13 @@ impl Declaration {
 				let mut widths = props.border_edges();
 
 				for &edge in *edges {
-					*edge.of_mut(&mut style.border) = width;
-					*match edge {
-						Edge::Top => &mut widths.top,
-						Edge::Right => &mut widths.right,
-						Edge::Bottom => &mut widths.bottom,
-						Edge::Left => &mut widths.left,
+					let side = edge.side(context.direction);
+					*side.of_mut(&mut style.border) = width;
+					*match side {
+						Side::Top => &mut widths.top,
+						Side::Right => &mut widths.right,
+						Side::Bottom => &mut widths.bottom,
+						Side::Left => &mut widths.left,
 					} = width;
 				}
 
@@ -555,12 +615,7 @@ impl Declaration {
 				let radius = value.points(context);
 				let mut radii = props.resolved_corner_radii();
 				for &corner in *corners {
-					*match corner {
-						Corner::TopLeft => &mut radii.top_left,
-						Corner::TopRight => &mut radii.top_right,
-						Corner::BottomRight => &mut radii.bottom_right,
-						Corner::BottomLeft => &mut radii.bottom_left,
-					} = radius;
+					*corner.of_mut(&mut radii, context.direction) = radius;
 				}
 				props.corner_radii = Some(radii);
 			}
@@ -723,10 +778,11 @@ impl Declaration {
 			}
 			Self::Size(field, length) => write(output, important, field.css(), &length.css()),
 			Self::Edge(field, edge, length) => {
-				let prefix = match field {
-					EdgeField::Padding => "padding-",
-					EdgeField::Margin => "margin-",
-					EdgeField::Inset => "",
+				let prefix = match (field, edge) {
+					(EdgeField::Padding, _) => "padding-",
+					(EdgeField::Margin, _) => "margin-",
+					(EdgeField::Inset, Edge::Start | Edge::End) => "inset-",
+					(EdgeField::Inset, _) => "",
 				};
 
 				write(

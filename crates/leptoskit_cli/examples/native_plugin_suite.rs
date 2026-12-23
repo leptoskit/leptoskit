@@ -110,6 +110,7 @@ const OPTIONAL_PLUGINS: &[(&str, &str)] = &[
 ];
 
 const ANDROID_TESTS: &[&str] = &[
+	"leptoskit_bridge_ffi/android-tests/AccessibilityTest.kt",
 	"leptoskit_bridge_ffi/android-tests/ActivityResultBrokerTest.kt",
 	"leptoskit_bridge_ffi/android-tests/NativeVectorViewTest.kt",
 	"leptoskit_bridge_ffi/android-tests/NativeFailureViewTest.kt",
@@ -647,6 +648,19 @@ fn configure(destination: &Path, sdk: &Path) -> Result<()> {
 			plugins.push((*name).into());
 		}
 
+		// `HomeWidgetsPluginTest` draws from the layouts this generates.
+		let widget = toml::toml! {
+			kind = "status"
+			name = "Status"
+			sizes = ["small", "medium", "large"]
+		};
+		native.insert("widgets".into(), vec![widget].into());
+		let ios = native
+			.entry("ios")
+			.or_insert_with(|| toml::Table::new().into())
+			.as_table_mut()
+			.context("native.ios must be a table")?;
+		ios.insert("app-group".into(), "group.dev.leptoskit.suite".into());
 		Ok(())
 	})?;
 

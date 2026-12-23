@@ -8,6 +8,7 @@
 	reason = "each test binary uses the helpers it needs from this shared module"
 )]
 
+pub mod access;
 pub mod backups;
 pub mod billing;
 pub mod config;
@@ -26,6 +27,7 @@ pub mod review;
 pub mod scenarios;
 pub mod shipping;
 pub mod subscriptions;
+pub mod transfers;
 pub mod waitlist;
 
 use std::collections::HashMap;

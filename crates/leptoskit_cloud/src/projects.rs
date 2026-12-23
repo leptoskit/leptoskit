@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::access::ProjectRole;
 use crate::size::Scale;
 use crate::size::Size;
 use crate::size::Sleep;
@@ -292,6 +293,9 @@ pub struct ProjectSummary {
 	pub slug: String,
 	pub name: String,
 	pub region: String,
+	/// What the caller is on it: the stronger of what their role in the
+	/// organisation makes them and the role they were given here.
+	pub role: ProjectRole,
 	pub created_at: Timestamp,
 }
 
@@ -348,8 +352,20 @@ pub struct CreatedProject {
 	pub detected: Detected,
 }
 
-/// The organisation's projects that the caller can see: all of them, or a
-/// project-bound token's one.
+/// A project where it went, and what stopped reaching it on the way.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TransferredProject {
+	/// The slug of the organisation it is in now.
+	pub organization: String,
+	pub project: ProjectSummary,
+	/// How many API tokens bound to it were revoked.
+	pub revoked_tokens: u64,
+	/// How many roles people had been given on it were taken back.
+	pub removed_roles: u64,
+}
+
+/// The organisation's projects that the caller can see: all of them, the
+/// ones a contributor was given, or a project-bound token's one.
 ///
 /// # Errors
 ///
@@ -420,6 +436,44 @@ pub async fn delete_project(
 	confirm: String,
 ) -> rpc::Result<()> {
 	crate::server::projects::delete_project(cx, &organization, &project, &confirm).await
+}
+
+/// Moves a project to another organisation the caller is in, with its
+/// environments, deployments, variables, secrets, databases and their
+/// backups, and domains. What it runs keeps running where it is.
+///
+/// The API tokens bound to it are revoked, and the roles people were given
+/// on it are taken back: the new organisation's roles decide who reaches
+/// it. What it used before stays the old organisation's to pay for.
+///
+/// # Arguments
+///
+/// - `to`: the slug of the organisation it goes to, where the caller may
+///   create projects.
+/// - `slug`: its slug there; the one it has when left out.
+/// - `confirm`: its slug now, typed back.
+///
+/// # Errors
+///
+/// `Forbidden` unless the caller is a person who is an owner or admin of
+/// the organisation it is in; `Invalid` (`confirmation_mismatch`,
+/// `same_organization`); `Conflict` (`slug_taken`) when the other
+/// organisation has a project of that slug, and (`deployment_in_flight`)
+/// while anything is being deployed, backed up, restored or published;
+/// `Forbidden` (`quota_exceeded`, `spend_cap_reached`) when the other
+/// organisation's plan wouldn't allow the project as it is.
+#[rpc::api(scope = crate::OAuthScope::Cloud, tag = "projects")]
+#[rpc::mutation]
+pub async fn transfer_project(
+	cx: &rpc::MutationCx,
+	organization: String,
+	project: String,
+	to: String,
+	#[serde(default)] slug: Option<String>,
+	confirm: String,
+) -> rpc::Result<TransferredProject> {
+	crate::server::transfers::transfer_project(cx, &organization, &project, &to, slug, &confirm)
+		.await
 }
 
 /// A project's environments, `production` first.

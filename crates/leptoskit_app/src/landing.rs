@@ -589,11 +589,7 @@ fn header(mode: Mode) -> Element {
 						// switches are here too (landing.mjs passes a press
 						// on to them and keeps the words in step): the
 						// lettering, and on a phone the theme.
-						.child(
-							Button("Plain lettering")
-								.id("menu-lettering")
-								.aria_pressed(false),
-						)
+						.child(Button("Switch to plain lettering").id("menu-lettering"))
 						.child(Button("Switch to the dark theme").id("menu-theme")),
 				)
 				.child(link("nav-tree", "Platforms", "#tree"))
@@ -613,13 +609,16 @@ fn header(mode: Mode) -> Element {
 					View()
 						.id("header-top")
 						.child(link("nav-github", "GitHub ↗", REPOSITORY))
-						// The docs' plain-lettering switch: the text in the
-						// system's face, saved where the docs read it.
+						// The docs' lettering switch: every word but the brand
+						// in the system's face, saved where the docs read it.
+						// It is named for what it does, as the theme switch is
+						// (landing.mjs keeps the name in step), and landing.css
+						// writes the lettering it switches to beside "Aa".
 						.child(
 							Button("Aa")
 								.id("nav-lettering")
 								.data("lettering-toggle", "")
-								.accessibility_label("Aa Plain lettering"),
+								.accessibility_label("Switch to plain lettering"),
 						),
 				)
 				// landing.mjs names the theme it switches to and saves the

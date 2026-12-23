@@ -110,6 +110,24 @@ impl OnOrganization for Changes {
 				.await?;
 				Ok(())
 			}
+			OrganizationChange::Accept {
+				membership,
+				invitation,
+				..
+			} => {
+				// The projects it came with, given by who sent it: joining
+				// checked that they still may.
+				let sent = Invitation::query()
+					.filter(|row| row.id.eq(invitation))
+					.first(&writing(tx)?)
+					.await?;
+
+				if let Some(inviter) = sent.and_then(|row| row.invited_by) {
+					super::project_access::accept(tx, invitation, membership, inviter).await?;
+				}
+
+				Ok(())
+			}
 			OrganizationChange::Role { account, from, to } => {
 				stop_invitations(tx, &org, account, Some(Role::from_auth_name(to)), actor).await?;
 				log(
@@ -332,6 +350,7 @@ fn shown(role: &str) -> &'static str {
 		Role::Developer => "developer",
 		Role::Billing => "billing",
 		Role::Viewer => "viewer",
+		Role::Contributor => "contributor",
 	}
 }
 

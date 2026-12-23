@@ -32,6 +32,7 @@
 - [Localization](guide/19-localization.md)
 - [Gestures](guide/38-gestures.md)
 - [Foldable phones](guide/21-foldable-phones.md)
+- [Home-screen and desktop widgets](guide/44-widgets.md)
 
 # Platforms
 

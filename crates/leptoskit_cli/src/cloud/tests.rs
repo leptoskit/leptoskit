@@ -490,13 +490,18 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 	let id = "00000000-0000-0000-0000-000000000001";
 	let time = "2026-11-18T00:00:00Z";
 	let organization = json!({"id": id, "slug": "team", "name": "Team", "plan": "hobby", "personal": false, "role": "owner"});
-	let project = json!({"id": id, "slug": "notes", "name": "Notes", "region": "eu-central", "created_at": time});
+	let project = json!({"id": id, "slug": "notes", "name": "Notes", "region": "eu-central", "role": "admin", "created_at": time});
+	let transferred = json!({"id": id, "slug": "notebook", "name": "Notes", "region": "eu-central", "role": "admin", "created_at": time});
 	let scale =
 		json!({"app": {"size": "xs", "min": 0, "max": 1, "sleep": "when-idle"}, "services": {}});
 	let environment = json!({"id": id, "name": "staging", "kind": "staging", "scale": scale, "revision": 7, "scale_differs": false, "created_at": time, "updated_at": time});
 	let token = json!({"id": id, "name": "ci", "prefix": "lkc_0123456789ab", "scopes": ["read"], "project": null, "expires_at": time, "last_used_at": null, "created_by": id, "created_at": time});
 
 	let invitation = json!({"id": id, "email": "invite@example.com", "role": "viewer", "invited_by": id, "expires_at": time, "created_at": time});
+	let mut with_projects = invitation.clone();
+	with_projects["role"] = json!("contributor");
+	with_projects["projects"] =
+		json!([{"project": "notes", "role": "developer"}, {"project": "docs", "role": "viewer"}]);
 	vec![
 		(
 			vec!["whoami"],
@@ -554,14 +559,20 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 				"viewer",
 			],
 			"invite_member",
-			json!({"organization": "team", "email": "invite@example.com", "role": "viewer"}),
+			json!({"organization": "team", "email": "invite@example.com", "role": "viewer", "projects": []}),
 			invitation.clone(),
 		),
 		(
 			vec!["org", "invitations", "team"],
 			"invitations",
 			json!({"organization": "team"}),
-			json!([invitation]),
+			json!([with_projects]),
+		),
+		(
+			vec!["org", "access", "team"],
+			"organization_access",
+			json!({"organization": "team"}),
+			json!([{"account": id, "email": "cy@example.com", "project": "notes", "role": "developer", "given_at": time}]),
 		),
 		(
 			vec!["org", "revoke-invitation", "team", id, "--confirm", id],
@@ -598,6 +609,49 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 			"project",
 			json!({"organization": "team", "project": "notes"}),
 			json!({"project": project, "environments": [environment.clone()], "detected": {"targets": [], "variables": []}}),
+		),
+		(
+			vec!["project", "access"],
+			"project_access",
+			json!({"organization": "team", "project": "notes"}),
+			json!({
+				"people": [
+					{"account": id, "email": "person@example.com", "organization_role": "owner", "given": null, "role": "admin"},
+					{"account": id, "email": "cy@example.com", "organization_role": "contributor", "given": "developer", "role": "developer"},
+					{"account": id, "email": null, "organization_role": "viewer", "given": null, "role": "viewer"},
+				],
+				"invited": [
+					{"invitation": id, "email": "dee@example.com", "organization_role": "contributor", "role": "viewer", "expires_at": time},
+				],
+			}),
+		),
+		(
+			vec!["project", "grant", "cy@example.com", "--role", "developer"],
+			"set_project_access",
+			json!({"organization": "team", "project": "notes", "person": "cy@example.com", "role": "developer"}),
+			json!({"account": id, "email": "cy@example.com", "organization_role": "contributor", "given": "developer", "role": "developer"}),
+		),
+		(
+			vec!["project", "revoke", "cy@example.com"],
+			"remove_project_access",
+			json!({"organization": "team", "project": "notes", "person": "cy@example.com"}),
+			Value::Null,
+		),
+		(
+			vec![
+				"project",
+				"transfer",
+				"notes",
+				"--to",
+				"acme",
+				"--slug",
+				"notebook",
+				"--confirm",
+				"notes",
+			],
+			"transfer_project",
+			json!({"organization": "team", "project": "notes", "to": "acme", "slug": "notebook", "confirm": "notes"}),
+			json!({"organization": "acme", "project": transferred, "revoked_tokens": 2, "removed_roles": 1, "linked": false}),
 		),
 		(
 			vec!["project", "delete", "notes", "--confirm", "notes"],
@@ -919,6 +973,7 @@ fn cloud_error_codes_are_actionable_and_never_echo_credentials() {
 		"confirmation_mismatch",
 		"production",
 		"slug_taken",
+		"same_organization",
 		"name_taken",
 		"already_member",
 		"last_owner",
@@ -3067,6 +3122,100 @@ fn a_rename_says_where_the_old_slug_is_still_written() {
 	);
 }
 
+/// A transfer changes the folder's link only when that is what moved, and
+/// keeps whatever else the file says.
+#[test]
+fn a_transfer_takes_the_folders_link_with_it() {
+	let transferred = |link: &str, arguments: &[&str]| {
+		let server = server(|path, _, body| {
+			let body: Value = serde_json::from_str(body).unwrap();
+			json_response(match path {
+				"/rpc/organizations" => json!([
+					{"id": uuid::Uuid::nil(), "slug": "ana", "name": "Ana", "plan": "hobby", "role": "owner", "personal": true},
+					{"id": uuid::Uuid::nil(), "slug": "acme", "name": "Acme", "plan": "hobby", "role": "owner", "personal": false},
+				]),
+				"/rpc/transfer_project" => json!({
+					"organization": body["to"],
+					"project": {
+						"id": uuid::Uuid::nil(),
+						"slug": body["slug"].as_str().unwrap_or("notes"),
+						"name": "Notes",
+						"region": "eu-central",
+						"created_at": "2026-11-18T00:00:00Z",
+						"role": "admin",
+					},
+					"revoked_tokens": 0,
+					"removed_roles": 0,
+				}),
+				other => panic!("unexpected {other}"),
+			})
+		});
+		let folder = tempfile::tempdir().unwrap();
+		let file = folder.path().join("leptoskit.toml");
+		std::fs::write(&file, link).unwrap();
+		let directory = private_directory();
+		let document: toml::Value = toml::from_str(link).unwrap();
+		let mut context = signed_in(&server, &directory, Some(file.clone()));
+		context.config = document["cloud"].clone().try_into().unwrap();
+		context.url = DEFAULT_URL.to_owned();
+		let args = CloudArgs {
+			org: None,
+			..parsed(arguments)
+		};
+		let said = format_human(&args, &execute(&args, &context).unwrap());
+		(std::fs::read_to_string(file).unwrap(), said)
+	};
+	let to_acme = [
+		"project",
+		"transfer",
+		"notes",
+		"--to",
+		"acme",
+		"--confirm",
+		"notes",
+	];
+
+	let (file, said) = transferred("[cloud] # ours\nproject = \"notes\"\n", &to_acme);
+	assert_eq!(
+		file,
+		"[cloud] # ours\nproject = \"notes\"\norganization = \"acme\"\n"
+	);
+	assert_eq!(
+		said,
+		"`notes` is now `notes` in `acme`. What it runs keeps running, at the same \
+		 addresses.\nleptoskit.toml links to it there now: commit that for everyone else."
+	);
+
+	// Back to the personal organization, which a link leaves out.
+	let (file, _) = transferred(
+		"[cloud]\norganization = \"acme\"\nproject = \"site\"\n",
+		&[
+			"project",
+			"transfer",
+			"site",
+			"--to",
+			"ana",
+			"--slug",
+			"notes",
+			"--confirm",
+			"site",
+		],
+	);
+	assert_eq!(file, "[cloud]\nproject = \"notes\"\n");
+
+	// Another project's link stays as it is.
+	let other = "[cloud]\nproject = \"blog\"\n";
+	let (file, said) = transferred(other, &to_acme);
+	assert_eq!(file, other);
+	assert!(
+		said.ends_with(
+			"Where a leptoskit.toml links to it, run `lk cloud link --org acme --project notes \
+			 --force` in its folder."
+		),
+		"{said}"
+	);
+}
+
 #[test]
 fn a_rename_needs_a_slug_or_a_name() {
 	use clap::Parser as _;
@@ -4447,8 +4596,9 @@ fn string_literals(source: &str) -> Vec<String> {
 
 /// Whether `lk {command}` parses, each `<placeholder>` or lone `{}` filled
 /// with a word of its kind (an ID for an account, an invitation or an
-/// `id`, a role for a role, a number otherwise); a `{}` glued to a word or
-/// after a placeholder stands for flags and is left out.
+/// `id`, a role for a role, a number otherwise), after a `:` too, as in
+/// `--on web:<role>`; a `{}` glued to a word or after a placeholder stands
+/// for flags and is left out.
 fn quoted_command_parses(command: &str) -> Result<(), clap::error::ErrorKind> {
 	use clap::Parser as _;
 	const ID: &str = "00000000-0000-0000-0000-000000000001";
@@ -4467,7 +4617,7 @@ fn quoted_command_parses(command: &str) -> Result<(), clap::error::ErrorKind> {
 						}
 						name.push(inner);
 					}
-					let alone = words.is_empty() || words.ends_with(' ');
+					let alone = words.is_empty() || words.ends_with([' ', ':']);
 					if alone && !(c == '{' && after_placeholder) {
 						let name = name.to_ascii_lowercase();
 						words.push_str(if name.contains("role") {

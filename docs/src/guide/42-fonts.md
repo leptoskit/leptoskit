@@ -43,6 +43,7 @@ A family set on an element reaches every text inside it: labels, buttons, text i
 | table name     |                | The custom property the family is chosen with: `[theme.fonts.hand]` is `font-[var(--hand)]`. It may not name a color or length. |
 | `family`       | the table name | The family name the web stylesheet declares.                                                                                    |
 | `faces`        |                | The family's files, at least one.                                                                                               |
+| `preload`      | not set        | How web pages load the family before they first draw. See [The first paint on the web](#the-first-paint-on-the-web).            |
 | `faces.file`   |                | The file's path inside `assets/`, as an `asset://` path is written. TrueType (`.ttf`) or OpenType (`.otf`).                     |
 | `faces.weight` | `400`          | The weight the file draws, from 1 to 1000, or `[min, max]` for a variable font's `wght` axis.                                   |
 | `faces.style`  | `"normal"`     | `"normal"` or `"italic"`.                                                                                                       |
@@ -65,16 +66,41 @@ Layout measures each piece of text in the face that draws it, so a label in a wi
 
 The build checks every declared file, then each platform loads the faces before its first layout:
 
-| Platform                                         | How the fonts load                                                                                                                                                                                                                                       |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Web                                              | The build writes `leptoskit-fonts.css` beside `index.html` and links it there: an `@font-face` rule per face, with `font-display: swap`, and a `:root` rule naming each family (`--hand: "Skribble Noto Sketch", ui-sans-serif, system-ui, sans-serif`). |
-| Browser extensions                               | Each packaged extension writes `leptoskit-fonts.css` at the package root beside `assets/` and links it automatically in every generated extension page (`popup.html`, `options.html`, `side_panel.html`, `overlay.html`, …) before `assets/app.css`.     |
-| iOS                                              | The app bundles `fonts.json` and the `assets` folder. At start-up the host registers each file with Core Text for the app's process, and draws and measures with the same Core Text font.                                                                |
-| Android                                          | The APK carries `fonts.json` and the files under its assets. The host loads each face with `Typeface.Builder`, setting the `wght` axis of a variable face, and measures with the same typeface it draws.                                                 |
-| macOS                                            | As on iOS, from `Contents/Resources/fonts.json` and `Contents/Resources/assets`.                                                                                                                                                                         |
-| Windows, Linux, HarmonyOS, watchOS, the terminal | The system font. The class is accepted and the build still checks the files, but nothing loads them yet.                                                                                                                                                 |
+| Platform                                         | How the fonts load                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Web                                              | The build writes `leptoskit-fonts.css`: an `@font-face` rule per face, with `font-display: swap`, the letters the first frame is drawn in, a fallback of the same size for each face, and a `:root` rule naming each family. `index.html` links it, and a server-rendered page has the same rules inline. See [The first paint on the web](#the-first-paint-on-the-web). |
+| Browser extensions                               | Each packaged extension writes `leptoskit-fonts.css` at the package root beside `assets/` and links it automatically in every generated extension page (`popup.html`, `options.html`, `side_panel.html`, `overlay.html`, …) before `assets/app.css`.                                                                                                                     |
+| iOS                                              | The app bundles `fonts.json` and the `assets` folder. At start-up the host registers each file with Core Text for the app's process, and draws and measures with the same Core Text font.                                                                                                                                                                                |
+| Android                                          | The APK carries `fonts.json` and the files under its assets. The host loads each face with `Typeface.Builder`, setting the `wght` axis of a variable face, and measures with the same typeface it draws.                                                                                                                                                                 |
+| macOS                                            | As on iOS, from `Contents/Resources/fonts.json` and `Contents/Resources/assets`.                                                                                                                                                                                                                                                                                         |
+| Windows, Linux, HarmonyOS, watchOS, the terminal | The system font. The class is accepted and the build still checks the files, but nothing loads them yet.                                                                                                                                                                                                                                                                 |
 
 Wear OS and Meta Quest builds use the Android host, so they load the fonts the same way; they have not been checked on a device.
+
+## The first paint on the web
+
+A browser shows a page before its font files arrive. It draws the text in a font the device has, then draws it again in yours. The letters change, and when the two fonts are different sizes, every line changes length and the page jumps. The build stops both, and there is nothing to turn on:
+
+- **The page carries your letters.** The build cuts each family's body face (the upright one nearest weight 400) and bold face (the one nearest 700) down to the letters, digits, and punctuation of the Western European languages, and puts them in the page's styles. The first frame is drawn in your font, and a browser fetches the file only when some text has other characters in it, or needs another face. One weight takes about 20 KB.
+- **The fallback is the size of your font.** Text that does wait for a file keeps its place. The build reads each face's letter widths and line height, and declares a second family, such as `"Skribble Noto Sketch Fallback"`, that scales Arial (Roboto on Android, Liberation Sans on Linux) to match. A weight of 600 or more scales the bold face, and a monospace font scales Courier New. `--hand` names it straight after your family, so when the file arrives the letters change shape and the lines stay where they are.
+- **A server-rendered page has its styles in it.** The build writes `leptoskit-head.html` beside `index.html`, with the `[theme]` colors and lengths, the font rules, and your letters. `ShellOptions::from_env()` puts it at the start of every document's `<head>`, before your own styles, so you can override any of it.
+
+A server that writes its own document instead of calling `render_document_async` puts the same thing in its `<head>`:
+
+```rust,no_run
+use leptoskit::web::ShellOptions;
+
+let head = ShellOptions::from_env().theme_head().to_html_string();
+```
+
+The match is on average letter width, so a very short line, such as a button's label, can still change by a pixel or two, and Firefox can round a line's height a pixel differently. An icon font, or any font without Latin letters, has nothing to compare and falls back to the system font as it is. Safari [before 27.3](https://caniuse.com/mdn-css_at-rules_font-face_ascent-override) ignores the line height overrides, so set a line height, such as `leading-6`, on text that must not move there.
+
+A page carries up to 96 KB of letters: every family's body face first, then the bold faces. When a body face doesn't fit, or has no Latin letters, the page [preloads](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Attributes/rel/preload) its file instead, and the fallback shows until it arrives. A variable font with many axes is often too big; one with only a weight axis usually fits, and draws every weight. `preload` changes this for a family:
+
+- `preload = true` fetches the body face's whole file along with the page, as well as carrying its letters. Set it when your pages are in Greek, Arabic, Japanese, or any other script the letters leave out.
+- `preload = false` does neither. Set it on a family that only some pages use.
+
+The letters keep the font's kerning, ligatures, variable axes, and the equal-width digits of `tabular-nums`. They leave out optional features, such as stylistic sets, so set `preload = false` on a family whose optional features your own CSS turns on. A Content Security Policy has to allow `font-src data:` for the browser to read the letters. Without it, text is drawn in the fallback until the file arrives.
 
 ## A missing file
 

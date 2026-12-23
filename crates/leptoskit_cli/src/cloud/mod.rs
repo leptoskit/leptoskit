@@ -3,6 +3,7 @@
 //! and the first-class shipping workflow (`launch`, `deploy`, `status`,
 //! `logs`, `estimate`, and `open`).
 
+pub(crate) mod access;
 pub(crate) mod billing;
 pub mod client;
 mod credentials;
@@ -14,6 +15,7 @@ mod stores;
 
 #[cfg(test)]
 mod tests;
+mod transfer;
 mod transport;
 mod users;
 
@@ -30,10 +32,13 @@ use clap::Args;
 use clap::Subcommand;
 use client::Client;
 use leptoskit_cloud::access::Permission;
+use leptoskit_cloud::access::ProjectRole;
 use leptoskit_cloud::access::Requirement;
 use leptoskit_cloud::access::Role;
 use leptoskit_cloud::access::TokenScope;
 use leptoskit_cloud::account;
+use leptoskit_cloud::project_access;
+use leptoskit_cloud::project_access::ProjectGrant;
 use leptoskit_cloud::projects;
 use leptoskit_cloud::tokens;
 use serde::Serialize;
@@ -318,8 +323,14 @@ pub enum OrgCommand {
 	Invite {
 		organization: String,
 		email: String,
+		/// What they'll be in the organization. A contributor sees only the
+		/// projects they're given.
 		#[arg(long, value_parser = role)]
 		role: Role,
+		/// A project they'll have a role of their own on, and which:
+		/// `--on web:developer`. Repeat it, or separate them with commas.
+		#[arg(long, value_name = "PROJECT:ROLE", value_delimiter = ',', value_parser = grant)]
+		on: Vec<ProjectGrant>,
 	},
 	/// Lists the pending invitations of an organization: the one named, or
 	/// else the selected one (`--org`, or `[cloud].organization` in
@@ -332,6 +343,9 @@ pub enum OrgCommand {
 		#[arg(long)]
 		confirm: String,
 	},
+	/// Lists the roles people were given on single projects of an
+	/// organization: the one named, or else the selected one.
+	Access { organization: Option<String> },
 	/// Changes a member's role.
 	SetRole {
 		organization: String,
@@ -361,6 +375,45 @@ pub enum ProjectCommand {
 	},
 	/// Shows the selected project and its environments.
 	Show,
+	/// Lists who can see the selected project and what they are on it, with
+	/// anyone invited to it.
+	Access,
+	/// Gives someone in the organization a role on the selected project, or
+	/// changes the one they have. It adds to their role in the organization,
+	/// and the stronger of the two counts.
+	Grant {
+		/// Their email address or account ID.
+		person: String,
+		/// What they'll be on it: `admin`, `developer`, or `viewer`.
+		#[arg(long, value_parser = project_role)]
+		role: ProjectRole,
+	},
+	/// Takes back the role someone was given on the selected project. Their
+	/// role in the organization stays.
+	Revoke {
+		/// Their email address or account ID.
+		person: String,
+	},
+	/// Moves a project to another organization with everything in it. What it
+	/// runs keeps running, at the same addresses.
+	///
+	/// The API tokens bound to it are revoked, and the roles people were given
+	/// on it are taken back: the other organization's roles decide from then
+	/// on. A leptoskit.toml that links to it is changed to match.
+	Transfer {
+		/// The project's slug.
+		slug: String,
+		/// The slug of the organization to move it to, where you may make
+		/// projects.
+		#[arg(long)]
+		to: String,
+		/// Another slug for it there, when its own is taken.
+		#[arg(long = "slug", value_name = "SLUG")]
+		new_slug: Option<String>,
+		/// The project's slug, again.
+		#[arg(long)]
+		confirm: String,
+	},
 	/// Deletes a project and everything in it.
 	Delete {
 		slug: String,
@@ -436,7 +489,23 @@ fn role(value: &str) -> Result<Role, String> {
 	Role::ALL
 		.into_iter()
 		.find(|role| role.as_str() == value)
-		.ok_or_else(|| "Use owner, admin, developer, billing or viewer.".into())
+		.ok_or_else(|| "Use owner, admin, developer, billing, viewer or contributor.".into())
+}
+fn project_role(value: &str) -> Result<ProjectRole, String> {
+	ProjectRole::ALL
+		.into_iter()
+		.find(|role| role.as_str() == value)
+		.ok_or_else(|| "Use admin, developer or viewer.".into())
+}
+fn grant(value: &str) -> Result<ProjectGrant, String> {
+	let (project, role) = value
+		.split_once(':')
+		.filter(|(project, _)| !project.is_empty())
+		.ok_or("Name a project and a role on it, such as `web:developer`.")?;
+	Ok(ProjectGrant {
+		project: project.to_owned(),
+		role: project_role(role)?,
+	})
 }
 fn scope(value: &str) -> Result<TokenScope, String> {
 	TokenScope::ALL
@@ -528,14 +597,18 @@ impl Context {
 	}
 
 	fn organization(&self, args: &CloudArgs) -> Result<String> {
-		if let Some(org) = args.org.as_deref().or(self
-			.config
-			.organization
-			.as_ref()
-			.map(leptoskit_cloud::slug::Slug::as_str))
-		{
-			return Ok(org.to_owned());
+		match &args.org {
+			Some(organization) => Ok(organization.clone()),
+			None => self.linked_organization(),
 		}
+	}
+
+	/// The organization `leptoskit.toml` names, or else their personal one.
+	fn linked_organization(&self) -> Result<String> {
+		if let Some(organization) = &self.config.organization {
+			return Ok(organization.to_string());
+		}
+
 		self.client
 			.organizations(account::Organizations {})?
 			.into_iter()
@@ -742,6 +815,15 @@ fn format_human_with(args: &CloudArgs, result: &Value, offers: deploy::Offers) -
 		CloudCommand::Org {
 			command: OrgCommand::Rename { organization, .. },
 		} => rename_text(organization, result),
+		CloudCommand::Org {
+			command: OrgCommand::Invite { .. } | OrgCommand::Invitations { .. },
+		} => human(&access::with_projects_on_one_line(result)),
+		CloudCommand::Project {
+			command: ProjectCommand::Access,
+		} => access::people_text(result),
+		CloudCommand::Project {
+			command: ProjectCommand::Transfer { slug, .. },
+		} => transfer::text(slug, result),
 		CloudCommand::Cancel { .. } => ship::cancel_text(result),
 		CloudCommand::Waitlist {
 			command: WaitlistCommand::Join,
@@ -943,9 +1025,17 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 			OrgCommand::List => Requirement::SignedIn,
 			OrgCommand::Create { .. } => Requirement::Person,
 			OrgCommand::Rename { .. } => Requirement::Organization(Permission::ManageOwners),
-			OrgCommand::Members { .. } => Requirement::Organization(Permission::ViewOrganization),
+			OrgCommand::Members { .. } => Requirement::Organization(Permission::ViewMembers),
 			_ => Requirement::Organization(Permission::ManageMembers),
 		},
+
+		CloudCommand::Project {
+			command:
+				ProjectCommand::Access | ProjectCommand::Grant { .. } | ProjectCommand::Revoke { .. },
+		} => Requirement::Project(Permission::ManageProjectAccess),
+		CloudCommand::Project {
+			command: ProjectCommand::Transfer { .. },
+		} => Requirement::Project(Permission::TransferProject),
 
 		_ => Requirement::SignedIn,
 	};
@@ -1019,6 +1109,13 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		} => value(client.invitations(account::Invitations {
 			organization: context.organization(args)?,
 		})?),
+		CloudCommand::Org {
+			command: OrgCommand::Access { organization: None },
+		} => value(
+			client.organization_access(project_access::OrganizationAccess {
+				organization: context.organization(args)?,
+			})?,
+		),
 		CloudCommand::Org { command } => organization(command, client),
 		CloudCommand::Project { command } => project(command, args, context),
 		CloudCommand::Env { command } => environment(command, args, context),
@@ -1143,10 +1240,12 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 			organization,
 			email,
 			role,
+			on,
 		} => value(client.invite_member(account::InviteMember {
 			organization: organization.clone(),
 			email: email.clone(),
 			role: *role,
+			projects: on.clone(),
 		})?),
 		OrgCommand::Invitations { organization } => value(
 			client.invitations(account::Invitations {
@@ -1167,6 +1266,13 @@ fn organization(command: &OrgCommand, client: &Client) -> Result<Value> {
 			})?;
 			Ok(Value::Null)
 		}
+		OrgCommand::Access { organization } => value(
+			client.organization_access(project_access::OrganizationAccess {
+				organization: organization
+					.clone()
+					.context("Name the organization: `lk cloud org access <org>`.")?,
+			})?,
+		),
 		OrgCommand::SetRole {
 			organization,
 			account,
@@ -1213,6 +1319,41 @@ fn project(command: &ProjectCommand, args: &CloudArgs, context: &Context) -> Res
 			organization,
 			slug: context.project(args)?,
 		})?),
+		ProjectCommand::Access => value(client.project_access(project_access::ProjectAccess {
+			organization,
+			project: context.project(args)?,
+		})?),
+		ProjectCommand::Grant { person, role } => {
+			value(client.set_project_access(project_access::SetProjectAccess {
+				organization,
+				project: context.project(args)?,
+				person: person.clone(),
+				role: *role,
+			})?)
+		}
+		ProjectCommand::Revoke { person } => {
+			client.remove_project_access(project_access::RemoveProjectAccess {
+				organization,
+				project: context.project(args)?,
+				person: person.clone(),
+			})?;
+			Ok(Value::Null)
+		}
+		ProjectCommand::Transfer {
+			slug,
+			to,
+			new_slug,
+			confirm,
+		} => transfer::run(
+			&transfer::Transfer {
+				project: slug,
+				to,
+				slug: new_slug.as_deref(),
+				confirm,
+			},
+			args,
+			context,
+		),
 		ProjectCommand::Delete {
 			slug,
 			confirm: confirmation,

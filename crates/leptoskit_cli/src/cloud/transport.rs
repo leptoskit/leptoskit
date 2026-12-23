@@ -209,9 +209,18 @@ impl Rejected {
 		}
 		// The server says the person's role, in which organisation (its
 		// first quoted word) and which roles can; `org members` lists who
-		// has them there, whichever organisation the command named.
+		// has them there, whichever organisation the command named. Not for
+		// a role on one project, whose admins it doesn't tell apart, nor
+		// for a contributor, who can't see who else is in it.
 		if self.code == "insufficient_role" && !self.message.is_empty() {
 			let server = sentence(&self.message);
+
+			if self.message.contains(" on this project, ")
+				|| self.message.starts_with("you're a contributor ")
+			{
+				return write!(f, "{server} Ask one of them.");
+			}
+
 			let members = self
 				.message
 				.split('`')
@@ -327,6 +336,7 @@ fn next_step(code: &str) -> Option<&'static str> {
 		"environment_not_found" => "`lk cloud env list` lists its environments.",
 		"invitation_not_found" => "`lk cloud org invitations` lists them.",
 		"member_not_found" => "`lk cloud org members` lists them.",
+		"access_not_found" => "`lk cloud project access` lists who has one.",
 		"token_not_found" => "`lk cloud token list` lists them.",
 		"variable_not_found" => "`lk cloud var list` lists them.",
 		"secret_not_found" => "`lk cloud secret list` lists them.",
@@ -374,6 +384,7 @@ fn message(code: &str) -> Option<&'static str> {
 		}
 		"production" => "Production cannot be deleted. Delete the project to remove it.",
 		"slug_taken" => "That slug is in use. Choose another slug.",
+		"same_organization" => "The project is in that organization already.",
 		"name_taken" => "That name is in use. Choose another name.",
 		"already_member" => {
 			"That person is already a member. `lk cloud org set-role <organisation> <account> \

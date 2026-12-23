@@ -7,6 +7,8 @@
 //! for the one that also waits on `whoami`): a screen never makes a handle of
 //! its own while it builds.
 
+pub mod project;
+
 use leptoskit::auth::ActiveOrganization;
 use leptoskit::auth::AuthSummary;
 use leptoskit::auth::ErrorResponse;
@@ -83,12 +85,16 @@ use leptoskit_cloud::operator::SetOrganizationLimits;
 use leptoskit_cloud::operator::SetPriceCatalogue;
 use leptoskit_cloud::operator::Waitlist;
 use leptoskit_cloud::operator::WaitlistEntrySummary;
+use leptoskit_cloud::project_access::GivenAccess;
+use leptoskit_cloud::project_access::OrganizationAccess;
+use leptoskit_cloud::project_access::ProjectAccess;
 use leptoskit_cloud::projects;
 use leptoskit_cloud::projects::ProjectDetail;
 use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_cloud::projects::Projects;
 use uuid::Uuid;
 
+use self::project::ProjectSettings;
 use crate::components::Connection;
 use crate::components::Turned;
 use crate::routes::Navigation;
@@ -1173,14 +1179,47 @@ fn place(
 	(project, environment)
 }
 
+/// The roles given on single projects, for the organisation settings: asked
+/// on `/<org>/settings/organization` once the page is live, and only for
+/// those who manage the organisation's members.
+fn given(
+	navigation: &Navigation,
+	mounted: RwSignal<bool>,
+	whoami: QueryHandle<WhoAmI, FnError>,
+) -> QueryHandle<Vec<GivenAccess>, FnError> {
+	let navigation = navigation.clone();
+
+	use_query_with(
+		query_scope::<OrganizationAccess>(),
+		move || {
+			let Route::OrgSettings(route) = navigation.current() else {
+				return None;
+			};
+			let manages = whoami.with_data(|me| {
+				me.organizations.iter().any(|organization| {
+					organization.slug == route.org
+						&& organization.role.allows(Permission::ManageMembers)
+				})
+			});
+
+			(mounted.get() && manages == Some(true)).then(|| {
+				Args::new(OrganizationAccess {
+					organization: route.org,
+				})
+			})
+		},
+		QueryObserverOptions::default(),
+	)
+}
+
 /// The environment overview's sum of the app's users: asked on
-/// `/<org>/<project>/<env>` once the page is live, the person's role there
-/// sees the app's users (`view_users`), and the cluster says something has
+/// `/<org>/<project>/<env>` once the page is live, the person's role on the
+/// project sees the app's users (`view_users`), and the cluster says something has
 /// shipped, since until then there's no app to ask.
 fn app_summary(
 	navigation: &Navigation,
 	mounted: RwSignal<bool>,
-	whoami: QueryHandle<WhoAmI, FnError>,
+	project: QueryHandle<ProjectDetail, FnError>,
 	environment: QueryHandle<EnvironmentStatus, FnError>,
 ) -> QueryHandle<AuthSummary, ErrorResponse> {
 	let navigation = navigation.clone();
@@ -1191,11 +1230,9 @@ fn app_summary(
 			let Route::OrgProjectEnv(route) = navigation.current() else {
 				return None;
 			};
-			let sees_users = whoami.with_data(|me| {
-				me.organizations.iter().any(|organization| {
-					organization.slug == route.org
-						&& organization.role.allows(Permission::ViewUsers)
-				})
+			let sees_users = project.with_data(|detail| {
+				detail.project.slug == route.project
+					&& detail.project.role.allows(Permission::ViewUsers)
 			});
 			let shipped = environment.with_data(|status| {
 				status.environment == route.env && crate::screens::environment::answers(status)
@@ -1404,6 +1441,14 @@ pub fn organization_renamed(
 			let old = old.to_owned();
 			move |args: &Args<projects::EnvironmentStatus>| args.get().organization == old
 		}),
+		QueryFilter::keys_where(&query_scope::<ProjectAccess>(), {
+			let old = old.to_owned();
+			move |args: &Args<ProjectAccess>| args.get().organization == old
+		}),
+		QueryFilter::keys_where(&query_scope::<OrganizationAccess>(), {
+			let old = old.to_owned();
+			move |args: &Args<OrganizationAccess>| args.get().organization == old
+		}),
 		QueryFilter::keys_where(&query_scope::<Subscription>(), {
 			let old = old.to_owned();
 			move |args: &Args<Subscription>| args.get().organization == old
@@ -1456,6 +1501,11 @@ pub struct Console {
 	pub project: QueryHandle<ProjectDetail, FnError>,
 	/// What the environment on screen runs, as its cluster last said.
 	pub environment: QueryHandle<EnvironmentStatus, FnError>,
+	/// The project settings page.
+	pub project_settings: ProjectSettings,
+	/// The roles given on single projects of the organisation on screen, for
+	/// its settings: asked for those who manage its members.
+	pub given: QueryHandle<Vec<GivenAccess>, FnError>,
 	/// The app's users in sum, for the environment's overview: asked
 	/// through the cloud's operator routes once something has shipped, and
 	/// only for those who see the app's users.
@@ -1593,6 +1643,7 @@ impl Console {
 			QueryObserverOptions::default(),
 		);
 		let (project, environment) = place(navigation);
+		let project_settings = ProjectSettings::new(navigation);
 		let device = DeviceFlow::new(navigation);
 		let account = AccountState::new();
 		let billing = BillingState::new(navigation, mounted, whoami);
@@ -1619,6 +1670,7 @@ impl Console {
 						Route::OrgBilling(route) => route.org,
 						Route::OrgSettings(route) => route.org,
 						Route::OrgProject(route) => route.org,
+						Route::OrgProjectSettings(route) => route.org,
 						Route::OrgProjectEnv(route) => route.org,
 						Route::EnvUsers(route) => route.org,
 						Route::EnvUser(route) => route.org,
@@ -1657,9 +1709,10 @@ impl Console {
 		// The operator screen's reads wait on `whoami` too, so they come
 		// last.
 		let operator = OperatorState::new(navigation, mounted, whoami);
-		// The app's users in sum wait on `whoami` and the environment's
-		// status, so they're made after everything else.
-		let app_summary = app_summary(navigation, mounted, whoami, environment);
+		// So do the roles given on single projects, and the app's users in
+		// sum, on the project and its environment's status.
+		let given = given(navigation, mounted, whoami);
+		let app_summary = app_summary(navigation, mounted, project, environment);
 
 		Self {
 			session,
@@ -1672,6 +1725,8 @@ impl Console {
 			projects,
 			project,
 			environment,
+			project_settings,
+			given,
 			app_summary,
 			sign_in,
 			device,
@@ -1782,6 +1837,7 @@ impl Console {
 pub fn project_in(route: &Route) -> Option<(&str, &str)> {
 	match route {
 		Route::OrgProject(route) => Some((&route.org, &route.project)),
+		Route::OrgProjectSettings(route) => Some((&route.org, &route.project)),
 		_ => environment_in(route).map(|(org, project, _)| (org, project)),
 	}
 }

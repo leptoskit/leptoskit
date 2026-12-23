@@ -46,21 +46,26 @@ mod payments;
 mod personal;
 pub(crate) mod plans;
 pub(crate) mod pricing;
+pub(crate) mod project_access;
 pub mod projects;
 pub(crate) mod publishing;
 mod secret;
+mod seen;
 pub mod solana_payments;
 pub(crate) mod status;
 mod storage;
 pub(crate) mod subscriptions;
 mod throttle;
 pub mod tokens;
+pub(crate) mod transfers;
 pub(crate) mod uploads;
 mod users;
 mod vault;
 pub(crate) mod waitlist;
 pub(crate) mod workers;
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -641,6 +646,44 @@ pub(crate) async fn primary_email(
 		.find(|row| row.is_primary)
 		.or_else(|| rows.first());
 	Ok(chosen.map(|row| row.address.to_string()))
+}
+
+/// How many accounts' addresses one statement reads, below SQLite's limit
+/// on bound parameters.
+const ACCOUNT_BATCH: usize = 500;
+
+/// The address [`primary_email`] answers for each of `accounts` that has
+/// one, read together.
+pub(crate) async fn primary_emails(
+	db: &impl leptoskit_db::Read,
+	accounts: impl IntoIterator<Item = Id<Account>>,
+) -> leptoskit_db::Result<HashMap<Id<Account>, String>> {
+	let accounts: Vec<Id<Account>> = accounts.into_iter().collect();
+	let mut chosen: HashMap<Id<Account>, leptoskit_auth::EmailAddress> =
+		HashMap::with_capacity(accounts.len());
+
+	for batch in accounts.chunks(ACCOUNT_BATCH) {
+		for row in leptoskit_auth::EmailAddress::query()
+			.filter(|row| row.account_id.in_list(batch.to_vec()) & row.verified_at.is_not_null())
+			.all(db)
+			.await?
+		{
+			match chosen.entry(row.account_id) {
+				Entry::Vacant(entry) => {
+					entry.insert(row);
+				}
+				Entry::Occupied(mut entry) if row.is_primary => {
+					entry.insert(row);
+				}
+				Entry::Occupied(_) => {}
+			}
+		}
+	}
+
+	Ok(chosen
+		.into_iter()
+		.map(|(account, row)| (account, row.address.to_string()))
+		.collect())
 }
 
 /// Whether `account` is an operator.

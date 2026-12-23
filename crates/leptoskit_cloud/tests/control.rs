@@ -10,12 +10,14 @@
 mod support;
 
 use leptoskit_cloud::server::Control;
+use support::access;
 use support::disabling;
 use support::grants;
 use support::leaving;
 use support::merging;
 use support::organizations;
 use support::scenarios;
+use support::transfers;
 use support::waitlist;
 
 #[tokio::test]
@@ -92,6 +94,53 @@ async fn merging_an_account_retires_its_credentials_and_moves_its_memberships() 
 		&support::app().await,
 	)
 	.await;
+}
+
+#[tokio::test]
+async fn merging_an_account_moves_its_roles_on_projects() {
+	merging::merging_an_account_moves_its_roles_on_projects(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_contributor_works_on_the_projects_they_are_given() {
+	access::a_contributor_works_on_the_projects_they_are_given(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_projects_admin_says_who_works_on_it() {
+	access::a_projects_admin_says_who_works_on_it(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn an_invitation_brings_its_projects() {
+	access::an_invitation_brings_its_projects(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_token_reaches_the_projects_its_maker_does() {
+	access::a_token_reaches_the_projects_its_maker_does(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_transferred_project_keeps_running() {
+	transfers::a_transferred_project_keeps_running(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn only_who_runs_both_ends_transfers_a_project() {
+	transfers::only_who_runs_both_ends_transfers_a_project(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_transfer_waits_for_what_is_under_way() {
+	transfers::a_transfer_waits_for_what_is_under_way(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_transfer_fits_the_plan_it_goes_to() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	transfers::a_transfer_fits_the_plan_it_goes_to(&app).await;
 }
 
 #[tokio::test]

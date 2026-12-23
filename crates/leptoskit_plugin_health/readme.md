@@ -1,7 +1,7 @@
 <h1 align="center">leptoskit_plugin_health</h1>
 
 <p align="center">
-  <strong>leptoskit_plugin_health</strong> is the leptoskit plugin for reading smartwatch and phone health data from Health Connect on Android and HealthKit on iOS.
+  <strong>leptoskit_plugin_health</strong> is the leptoskit plugin for reading smartwatch and phone health data from Health Connect on Android, HealthKit on iOS and watchOS, and Health Service Kit on HarmonyOS.
 </p>
 
 <br>
@@ -41,9 +41,13 @@ The app owns its permission story. On iOS the CLI adds the HealthKit entitlement
 
 Ask with `request_permissions`, then read. Health Connect reports grants exactly; HealthKit does not expose read authorization, so its grants return an empty mask with `exact = false`. That means unknown, not denied: request permission and read the records without using the mask to decide whether a read is allowed. Android's optional `READ_HEALTH_DATA_IN_BACKGROUND` and `READ_HEALTH_DATA_HISTORY` permissions are requested through `Extra` flags when the app also declares them in its own manifest, and `features()` says whether the store supports them. Heart-rate variability is reported as RMSSD on Android and SDNN on iOS as distinct data types; they are never converted into each other. Sleep arrives as sessions with stages on Android and as one record per stage on iOS. iOS reads page by counting already-delivered samples, because HealthKit has no page cursors; two samples with identical start and end could swap across a page boundary. Health Connect expires change tokens after 30 days and the reply says so; start over with a fresh token then.
 
-Real watches, permission prompts and the stores themselves have not been read in this implementation; tests are synthetic codec and manifest fixtures.
+On iOS and watchOS, `wait_for_change` answers with the types that were written to since the last call. HealthKit also starts the app in the background for them, so the generated `App.swift` calls `HealthPlugin.registerLaunchHandlers()` when it launches; a project with its own `App.swift` adds that call. Read what changed before waiting again: the next wait is what tells HealthKit that the change was dealt with. Other platforms answer `Unavailable`; poll there.
 
-References: [Health Connect](https://developer.android.com/health-and-fitness/guides/health-connect), [HealthKit](https://developer.apple.com/documentation/healthkit).
+HarmonyOS reads Huawei's Health Service Kit, which is part of Huawei's SDK and not of OpenHarmony. Huawei must approve the application first, and the entry module's `module.json5` then carries its `client_id`. Phones and tablets are served in the Chinese mainland only. A watch app gets only the latest record of each type, so keep what you read. Heart-rate variability is RMSSD; respiratory rate and floors are not offered.
+
+Real watches, permission prompts and the stores themselves have not been read in this implementation; tests use synthetic codecs, manifests and a stand-in for Huawei's store.
+
+References: [Health Connect](https://developer.android.com/health-and-fitness/guides/health-connect), [HealthKit](https://developer.apple.com/documentation/healthkit), [Health Service Kit](https://developer.huawei.com/consumer/en/doc/harmonyos-guides/health-service-kit-ability).
 
 ## How it fits
 

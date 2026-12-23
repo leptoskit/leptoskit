@@ -577,6 +577,7 @@ in
         test:docs
         deno test crates/leptoskit_rive/tests/lifecycle.mjs
         deno test crates/leptoskit_app/tests/landing.mjs
+        deno test --allow-read docs/site/tests/play_frame.mjs
       '';
       description = "Run all tests.";
       binary = "bash";
@@ -672,8 +673,12 @@ in
           crates/leptoskit_platform_harmonyos/templates/plugins_test.ts
         deno test --config crates/leptoskit_plugin_posture/harmonyos/deno.json \
           crates/leptoskit_plugin_posture/harmonyos/posture_test.ts
+        deno test --config crates/leptoskit_plugin_health/harmonyos/deno.json \
+          crates/leptoskit_plugin_health/harmonyos/health_test.ts
+        deno test --config crates/leptoskit_plugin_localization/harmonyos/deno.json \
+          crates/leptoskit_plugin_localization/harmonyos/localization_test.ts
       '';
-      description = "Check HarmonyOS render mutations, ArkTS plugin dispatch, and fold posture (no device SDK required).";
+      description = "Check HarmonyOS render mutations, ArkTS plugin dispatch, and ArkTS plugins (no device SDK required).";
       binary = "bash";
     };
     "test:harmonyos:sdk" = {

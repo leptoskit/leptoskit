@@ -177,6 +177,70 @@ An API token with the `users` scope reads them, so a script or an agent can look
 
 The live release needs `leptoskit`'s `auth-platform` feature for the cloud to reach its users. Without it, the commands say so.
 
+## Working with a team
+
+Your first projects belong to your personal organisation. Make an organisation to share projects with other people:
+
+```sh
+lk cloud org create Acme
+lk cloud org invite acme sam@example.com --role developer
+```
+
+The invitation is an email with a link. Someone's role in the organisation decides what they can do in all of its projects:
+
+| Role          | What they can do                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------- |
+| `owner`       | Everything, including the plan, renaming the organisation, and choosing other owners              |
+| `admin`       | Everything but that: members, API tokens, and creating and deleting projects                      |
+| `developer`   | Create projects, ship them, and change their environments, variables, secrets and domains         |
+| `billing`     | See every project, and look after usage, the bill and the spend cap                               |
+| `viewer`      | See every project, but never the values of secrets                                                |
+| `contributor` | Nothing until they're given a project. They see only those projects, and not who else is a member |
+
+### Give someone a role on one project
+
+Someone can also have a role on a single project: `admin`, `developer` or `viewer`. It adds to their role in the organisation, and the stronger of the two counts. So a viewer of the organisation can be a developer on one project, and a role on a project never takes anything away.
+
+In the console, open the project and choose **Settings**. **People** lists everyone who has a role on it, and everyone who sees it because of their role in the organisation. You can give a role, change one or take one back there. In the organisation's own settings, **Projects** lists the roles on all of its projects.
+
+From a terminal, run these in the project's folder, or name it with `--org` and `--project`:
+
+```sh
+lk cloud project access                                     # who can see it, and why
+lk cloud project grant sam@example.com --role developer     # give or change a role on it
+lk cloud project revoke sam@example.com                     # take it back
+```
+
+Owners and admins of the organisation can do this for every project, and a project's own admins can do it for theirs. `lk cloud org access acme` lists every role on a single project in the organisation.
+
+For someone from outside the team, such as a contractor, invite them as a contributor to the projects they'll work on. The console offers this when you give a role to an address nobody in the organisation has. From a terminal, one invitation can name several projects:
+
+```sh
+lk cloud org invite acme cy@example.com --role contributor --on web:developer --on docs-site:viewer
+```
+
+They have those roles as soon as they accept. To them, the organisation's other projects don't exist: they aren't listed, and asking for one says it isn't found.
+
+An API token can never do more than the person who made it. When someone's role gets weaker, their tokens lose the same things.
+
+### Move a project to another organisation
+
+A project that started as your own can move to your team's organisation, with everything in it. In the console, open the project's **Settings** and use **Move to another organisation**. From a terminal:
+
+```sh
+lk cloud project transfer notes --to acme --confirm notes
+```
+
+What it runs keeps running, at the same addresses, and nothing restarts. Its environments, secrets, database, backups, domains and history move with it. You need to be an owner or admin of the organisation it leaves, and able to create projects in the one it joins.
+
+A few things change:
+
+- The new organisation's roles decide who can see it. Roles people had been given on the project are taken back, and API tokens bound to it are revoked.
+- The new organisation pays for what it uses from then on. What it used before stays on the old organisation's bill.
+- The first build after the move is slower, because an organisation's build cache is never shared.
+
+The move waits for a deployment or backup that's under way, and is refused when the project doesn't fit the new organisation's plan. If that organisation already has a project with the same slug, `--slug` gives it another one there. The console asks for one in the same form.
+
 ## Configuring `[cloud]` in `leptoskit.toml`
 
 Add a `[cloud]` table when you want version-controlled control over region, sizing, autoscaling, scale-to-zero, managed Postgres, or object storage buckets:

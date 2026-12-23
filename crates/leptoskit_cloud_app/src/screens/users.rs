@@ -20,7 +20,8 @@ use leptoskit::auth_ui::operator::AskWhy;
 use leptoskit::db::Id;
 use leptoskit::prelude::*;
 use leptoskit_cloud::access::Permission;
-use leptoskit_cloud::access::Role;
+use leptoskit_cloud::access::ProjectRole;
+use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::projects::EnvironmentKind;
 use leptoskit_cloud::projects::EnvironmentSummary;
 use leptoskit_cloud::users::operator_routes;
@@ -47,12 +48,12 @@ pub enum Section {
 	Hidden,
 	/// The person's role doesn't see the app's users.
 	NotAllowed {
-		/// The organisation's name.
-		organization: String,
-		/// Its slug, for the link to who can.
-		slug: String,
-		/// The person's role in it.
-		role: Role,
+		/// The organisation, for the link to who can.
+		organization: OrganizationSummary,
+		/// The project's name.
+		project: String,
+		/// What the person is on it.
+		role: ProjectRole,
 		/// The environment's name, for the way back to its overview.
 		environment: String,
 	},
@@ -98,12 +99,12 @@ impl Section {
 		let EnvironmentFrame::Environment(place) = EnvironmentFrame::read(console, route) else {
 			return Self::Hidden;
 		};
-		let role = place.organization.role;
+		let role = place.project.role;
 
 		if !role.allows(Permission::ViewUsers) {
 			return Self::NotAllowed {
-				organization: place.organization.name.clone(),
-				slug: place.organization.slug.clone(),
+				organization: place.organization,
+				project: place.project.name,
 				role,
 				environment: place.environment.name.clone(),
 			};
@@ -332,7 +333,7 @@ pub fn view(
 		Section::Hidden => Vec::new(),
 		Section::NotAllowed {
 			organization,
-			slug,
+			project,
 			role,
 			environment,
 		} => {
@@ -355,7 +356,7 @@ pub fn view(
 							)
 							.child(
 								Text(format!(
-									"As {} in {organization}, you don't see the app's {what}.",
+									"As {} on {project}, you don't see the app's {what}.",
 									role.in_a_sentence()
 								))
 								.class(style::SECONDARY),
@@ -372,10 +373,10 @@ pub fn view(
 								format!("{environment}'s overview →"),
 								overview_of(&console, environment),
 							))
-							.child(crate::components::link(
-								"See the members and their roles in Organisation settings →",
-								format!("/{slug}/settings/organization"),
-							)),
+							.children(
+								super::members_link(organization)
+									.map(|(words, href)| crate::components::link(words, href)),
+							),
 					),
 			]
 		}

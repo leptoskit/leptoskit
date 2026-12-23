@@ -16,6 +16,7 @@ pub mod operator;
 pub mod organization;
 pub mod organizations;
 pub mod project;
+pub mod project_settings;
 pub mod projects;
 pub mod sign_in;
 pub mod username;
@@ -524,6 +525,49 @@ fn terminal_row(row: TerminalRow, copied: RwSignal<Option<String>>) -> Element {
 		.children(row.link.map(|(label, href)| link(label, href)))
 }
 
+/// The sections of an environment or a project, each a page: the words,
+/// where it is, and whether it's the page on screen. They're tabs on a
+/// dashed rule, the current one in ink over a coral bar lying on the rule,
+/// as the shared language marks a chosen tab and as the drop-ins' tabs draw
+/// it: the bar starts on the page's edge and the words sit in by the tab's
+/// padding. It sits a little closer to what's over it than the page's gap:
+/// the 44px targets already leave air between.
+pub(crate) fn section_tabs(
+	console: &Console,
+	label: &str,
+	sections: Vec<(&'static str, String, bool)>,
+) -> Element {
+	let focus = console.focus;
+
+	View().class("flex-col -mt-2").child(
+		View()
+			.class(style::SECTION_TABS)
+			.test_id("section-tabs")
+			.role(Role::Navigation)
+			.accessibility_label(label)
+			.children(sections.into_iter().map(move |(words, href, current)| {
+				let mut item = Pressable(words)
+					.href(href)
+					.class(if current {
+						style::SECTION_TAB_CURRENT
+					} else {
+						style::SECTION_TAB
+					})
+					.child(Text(words));
+
+				if current {
+					item = item.aria_current(leptoskit::native::Current::Page);
+				}
+
+				focus_ring(
+					focus,
+					&format!("section-{}", words.to_lowercase().replace(' ', "-")),
+					item,
+				)
+			})),
+	)
+}
+
 /// `words` with a capital first letter, for a list of roles that starts a
 /// sentence.
 pub(crate) fn capitalised(words: &str) -> String {
@@ -531,6 +575,22 @@ pub(crate) fn capitalised(words: &str) -> String {
 	letters.next().map_or_else(String::new, |first| {
 		first.to_uppercase().chain(letters).collect()
 	})
+}
+
+/// Where to see who's in `organization` and their roles, as a link's words
+/// and address, for those who see them: a contributor doesn't.
+pub(crate) fn members_link(
+	organization: &leptoskit_cloud::account::OrganizationSummary,
+) -> Option<(String, String)> {
+	organization
+		.role
+		.allows(leptoskit_cloud::access::Permission::ViewMembers)
+		.then(|| {
+			(
+				"See the members and their roles in Organisation settings →".to_owned(),
+				format!("/{}/settings/organization", organization.slug),
+			)
+		})
 }
 
 /// One thing to do from the terminal: what it does, its commands, and a

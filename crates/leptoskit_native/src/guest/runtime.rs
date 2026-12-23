@@ -47,6 +47,10 @@ thread_local! {
 	/// The reactive owner every application signal belongs to.
 	static OWNER: RefCell<Option<leptoskit_reactive::Owner>> = const { RefCell::new(None) };
 	static PAYLOAD: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+	/// A task was queued that no run of the pool has seen yet.
+	static QUEUED: Cell<bool> = const { Cell::new(false) };
+	/// The view, or a list in it, is being built. Tasks wait for it.
+	static BUILDING: Cell<bool> = const { Cell::new(false) };
 	/// What the turn the guest is running has asked of the view.
 	static TURN: Cell<Turn> = const { Cell::new(Turn::CLOSED) };
 	/// The event being handled said it changed nothing the view shows.
@@ -56,6 +60,11 @@ thread_local! {
 	static SENT_APPEARANCE: Cell<Option<crate::Appearance>> =
 		const { Cell::new(None) };
 }
+
+/// How often one turn runs the tasks its own settling queued. A screen that
+/// queues a task every time it is built, whose task builds it again, then
+/// carries on in the next turn instead of holding this one forever.
+const TASK_ROUNDS: usize = 64;
 
 /// A turn the runtime settles once, at its end: the handlers of one event,
 /// or the tasks one poll runs.
@@ -94,11 +103,22 @@ impl Turn {
 		true
 	}
 
-	/// Closes the turn and settles what it wrote, rendering once if anything
-	/// in it asked.
+	/// Closes the turn: runs the tasks it queued or woke, then settles what
+	/// they and the turn wrote, rendering once if anything asked. A view built
+	/// then can queue tasks of its own, such as the first run of an effect, and
+	/// they run before this returns.
 	fn close() {
-		let turn = TURN.replace(Self::CLOSED);
-		sync(turn.event, turn.render);
+		for _ in 0..TASK_ROUNDS {
+			let ran = run_tasks();
+			let turn = TURN.replace(Self::CLOSED);
+			sync(turn.event, turn.render);
+
+			if !ran || !QUEUED.get() || !Self::open() {
+				return;
+			}
+		}
+
+		TURN.set(Self::CLOSED);
 	}
 
 	fn update(change: impl FnOnce(&mut Self)) {
@@ -161,6 +181,7 @@ pub fn mount(view: impl Fn() -> Element + 'static) {
 		});
 	});
 	render();
+	flush();
 }
 
 /// Binds application signals to the renderer for this thread.
@@ -174,6 +195,7 @@ struct GuestExecutor;
 impl leptoskit_reactive::LocalCustomExecutor for GuestExecutor {
 	fn spawn_local(&self, fut: leptoskit_reactive::PinnedLocalFuture<()>) {
 		let _ = SPAWNER.try_with(|spawner| spawner.spawn_local(fut));
+		QUEUED.set(true);
 	}
 }
 
@@ -193,7 +215,8 @@ fn ensure_owner() {
 	});
 }
 
-/// Settles whatever a turn wrote, without the application asking.
+/// Runs the tasks a turn queued and settles whatever it wrote, without the
+/// application asking.
 ///
 /// The native host calls this after every turn it gives the guest — the
 /// plugin poll that runs application tasks, and the module's own start —
@@ -202,7 +225,13 @@ fn ensure_owner() {
 /// rewrite the nodes whose value differs. The view is built again only when
 /// it read the signal that changed.
 pub fn flush() {
-	sync(false, false);
+	// An event or a poll has already run its tasks, and the host flushes after
+	// every one, so only a task queued since then is worth another run.
+	if QUEUED.get() && Turn::open() {
+		Turn::close();
+	} else {
+		sync(false, false);
+	}
 }
 
 /// Builds the view again and commits it, after state changed outside a
@@ -225,6 +254,12 @@ pub fn render() {
 
 /// Builds the view and commits it.
 fn build() {
+	let building = BUILDING.replace(true);
+	build_view();
+	BUILDING.set(building);
+}
+
+fn build_view() {
 	let mounted = APPLICATION.with_borrow(|application| {
 		application
 			.as_ref()
@@ -283,30 +318,49 @@ pub fn unchanged() {
 ///
 /// The generated guest exports `leptoskit_poll` as a call to this. The host
 /// calls that export after a plugin reply, so an application does not keep an
-/// executor of its own. A task spawned from inside a poll is queued for the
-/// poll already running, and one spawned from an event handler runs before
-/// the handler's turn settles; either way the turn settles once.
+/// executor of its own. Tasks queued while the application starts, handles an
+/// event, or builds its view run without a call to this, before that turn
+/// ends.
 pub fn poll() {
-	let opened = Turn::open();
-	// The pool is busy only while a poll runs it, and a task spawned then is
-	// queued for that run.
-	let _ = POOL.try_with(|pool| {
-		if let Ok(mut pool) = pool.try_borrow_mut() {
-			pool.run_until_stalled();
-		}
-	});
-
-	if opened {
+	if Turn::open() {
 		Turn::close();
+	} else {
+		run_tasks();
 	}
 }
 
-/// Queues `task` on the guest executor and runs it until it waits.
+/// Runs every queued task that can make progress. Returns whether it could.
+///
+/// Tasks queued by a running task join the run already going. While the view
+/// is built, or while an executor the application drives itself is running,
+/// nothing runs here: the tasks wait for a later turn.
+fn run_tasks() -> bool {
+	if BUILDING.get() || futures::executor::enter().is_err() {
+		return false;
+	}
+
+	POOL.try_with(|pool| {
+		let Ok(mut pool) = pool.try_borrow_mut() else {
+			return false;
+		};
+		pool.run_until_stalled();
+		QUEUED.set(false);
+		true
+	})
+	.unwrap_or(false)
+}
+
+/// Queues `task` on the guest executor and runs it until it waits. A task
+/// spawned while the view is built starts once the view is on the screen.
 pub fn spawn(task: impl Future<Output = ()> + 'static) {
 	SPAWNER
 		.with(|spawner| spawner.spawn_local(task))
 		.expect("the guest executor lives as long as the guest");
-	poll();
+	QUEUED.set(true);
+
+	if !BUILDING.get() {
+		poll();
+	}
 }
 
 /// Settles the turn. `on_event` rebuilds a view that has no bindings and no
@@ -338,11 +392,13 @@ fn sync(on_event: bool, asked: bool) {
 		build();
 	}
 
+	let building = BUILDING.replace(true);
 	APPLICATION.with_borrow_mut(|application| {
 		if let Some(application) = application.as_mut() {
 			application.tree.settle(&mut Imports);
 		}
 	});
+	BUILDING.set(building);
 }
 
 /// Allocates the initialized buffer used by the host for one payload event.

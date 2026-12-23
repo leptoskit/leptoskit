@@ -7,14 +7,30 @@ let package = Package(
     products: [.library(name: "LeptosKitHomeWidgets", targets: ["LeptosKitHomeWidgets"])],
     dependencies: [.package(path: "../leptoskit_bridge_ffi")],
     targets: [
+        // What the app and its widget extension both read and write.
+        .target(name: "LeptosKitWidgetContent", path: "apple-widgets/Content"),
         .target(
             name: "LeptosKitHomeWidgets",
-            dependencies: [.product(name: "LeptosKitBridge", package: "leptoskit_bridge_ffi")],
+            dependencies: [
+                "LeptosKitWidgetContent",
+                .product(name: "LeptosKitBridge", package: "leptoskit_bridge_ffi")
+            ],
             path: "apple"
+        ),
+        // The build compiles these sources into each app's widget extension
+        // instead of linking them: Xcode finds the App Intent behind a
+        // widget's buttons only in the extension's own sources. The target is
+        // here so the package's tests cover them.
+        .target(
+            name: "LeptosKitWidgetExtension",
+            dependencies: ["LeptosKitWidgetContent"],
+            path: "apple-widgets/Extension"
         ),
         .testTarget(
             name: "LeptosKitHomeWidgetsTests",
-            dependencies: ["LeptosKitHomeWidgets"],
+            dependencies: [
+                "LeptosKitHomeWidgets", "LeptosKitWidgetContent", "LeptosKitWidgetExtension"
+            ],
             path: "apple-tests"
         )
     ]

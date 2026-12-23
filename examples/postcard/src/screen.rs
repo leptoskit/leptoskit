@@ -6,39 +6,23 @@ use leptoskit::native::SliderState;
 use leptoskit::prelude::*;
 use leptoskit::reactive::Get;
 use leptoskit::reactive::Set;
-use leptoskit::yoga::Direction;
-use leptoskit_l10n::Locale;
 use leptoskit_l10n::PluralCategory;
 use leptoskit_l10n::PluralRules;
 
 use crate::l10n::use_l10n;
 use crate::trip::PLACE;
+use crate::trip::POSTAGE;
 use crate::trip::Trip;
-
-/// The languages written right to left among those the app has.
-const RIGHT_TO_LEFT: [&str; 1] = ["ar"];
-
-/// Whether `locale` is written right to left.
-pub fn is_right_to_left(locale: &Locale) -> bool {
-	RIGHT_TO_LEFT.contains(&locale.language())
-}
-
-/// Lays `element` and everything inside it out right to left: rows run from
-/// the right, and text starts at the right edge.
-///
-/// Direction does not pass from a parent to its children in leptoskit yet,
-/// so a right-to-left language sets it on every element of the subtree.
-pub fn right_to_left(mut element: Element) -> Element {
-	element.style.direction = Direction::Rtl;
-	element.children = element.children.into_iter().map(right_to_left).collect();
-	element
-}
+use crate::trip::posted;
 
 /// The whole screen.
 #[component]
 pub fn Screen(trip: Trip) -> Element {
 	let l10n = use_l10n();
-	let screen = View()
+
+	View()
+		// The whole screen mirrors for a right-to-left language.
+		.direction(l10n.locale().direction())
 		.class("flex-col md:flex-row gap-6 md:gap-8 p-4 md:p-8 w-full h-full bg-amber-50")
 		.child(
 			View()
@@ -55,14 +39,7 @@ pub fn Screen(trip: Trip) -> Element {
 				.class("gap-5 md:flex-1 min-w-0")
 				.child(Stamps())
 				.child(PluralGauge(trip)),
-		);
-
-	// The whole screen mirrors for a right-to-left language.
-	if is_right_to_left(&l10n.locale()) {
-		right_to_left(screen)
-	} else {
-		screen
-	}
+		)
 }
 
 const CYCLE_CLASS: &str = "flex-row items-center gap-2 px-3 py-2 rounded-md bg-indigo-50 cursor-pointer hover:bg-indigo-100 active:bg-indigo-200";
@@ -93,6 +70,7 @@ pub fn Card(trip: Trip) -> Element {
 			Text(move || l10n.greeting(PLACE))
 				.class("font-serif text-2xl font-bold text-indigo-950"),
 		)
+		.child(Text(move || l10n.posted(posted(), POSTAGE)).class("text-sm text-slate-600"))
 		.child(Text(move || l10n.days_away(trip.days.get())).class("text-slate-700"))
 		.child(Text(move || l10n.photos_taken(trip.photos.get())).class("text-slate-700"))
 		.child(
@@ -180,10 +158,7 @@ pub fn Stamps() -> Element {
 
 	View()
 		.class("gap-2")
-		.child(
-			Text(move || l10n.language_label().to_owned())
-				.class("text-base font-semibold text-slate-800"),
-		)
+		.child(Text(move || l10n.language_label()).class("text-base font-semibold text-slate-800"))
 		.child(
 			View()
 				.class("flex-row flex-wrap gap-2")

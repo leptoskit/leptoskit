@@ -67,8 +67,10 @@ use sha2::Sha256;
 /// on events and sessions, and the linked Cloud tables that export Stripe
 /// usage exactly once. Format 27 keeps how recent a sign-in a device asked
 /// for. Format 28 includes the linked Cloud tables' saved price catalogue
-/// and each organisation's limit exceptions.
-pub const GENERATION_FORMAT: u32 = 28;
+/// and each organisation's limit exceptions, and format 29 the roles people
+/// have on single projects there, and those an invitation brings. Format
+/// 30 keeps the organisation each project there was made in.
+pub const GENERATION_FORMAT: u32 = 30;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

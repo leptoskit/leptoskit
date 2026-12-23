@@ -1674,6 +1674,13 @@ impl NativeProps {
 			})
 	}
 
+	/// Whether the element runs from right to left: its rows, its text, and
+	/// the way a slider or a progress bar fills.
+	#[must_use]
+	pub fn is_rtl(&self) -> bool {
+		self.direction.is_some_and(Direction::is_rtl)
+	}
+
 	/// The font these props measure and draw text with, resolving unset
 	/// fields to their defaults.
 	///
@@ -1688,7 +1695,7 @@ impl NativeProps {
 			font_size: self.font_size.unwrap_or(TextStyle::DEFAULT_FONT_SIZE),
 			font_weight,
 			text_align: self.text_align.unwrap_or_default(),
-			direction: self.direction.unwrap_or_default(),
+			direction: self.direction.unwrap_or_default().resolve(Direction::Ltr),
 			line_height: self.line_height.and_then(|line_height| {
 				line_height.points(self.font_size.unwrap_or(TextStyle::DEFAULT_FONT_SIZE))
 			}),
@@ -1918,14 +1925,15 @@ impl BoxShadow {
 }
 
 /// Where a scroll view's content is scrolled to: the content point at the
-/// view's top-left corner, in layout units.
+/// view's top corner where a line starts, in layout units. That is the left
+/// corner, or the right one in a right-to-left language.
 ///
 /// Platforms keep the offset inside the scrollable range, so a target past
 /// the end stops at the end.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ScrollOffset {
-	/// The horizontal offset.
+	/// The horizontal offset, from where a line starts.
 	pub x: f32,
 	/// The vertical offset.
 	pub y: f32,

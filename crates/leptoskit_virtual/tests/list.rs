@@ -23,6 +23,7 @@ use leptoskit_virtual::MemoVirtualList;
 use leptoskit_virtual::VirtualList;
 use leptoskit_virtual::VirtualOptions;
 use leptoskit_virtual::Virtualizer;
+use leptoskit_yoga::Direction;
 
 /// A list screen whose scroll offset lives in shared state, the way a screen
 /// owns the loop: the list reports offsets, the next build reads them.
@@ -571,4 +572,86 @@ fn virtual_grid_materializes_only_visible_cells_of_one_million_cell_grid() {
 		elapsed.as_millis() < 100,
 		"1M-cell VirtualGrid viewport build took {elapsed:?}"
 	);
+}
+
+/// The labelled strip of `count` cards, 60 wide each, read from the right.
+fn right_to_left_cards(
+	build: impl Fn(&Virtualizer, Arc<RwLock<f64>>) -> Element + 'static,
+) -> impl Fn() -> Element + 'static {
+	let offset = Arc::new(RwLock::new(0.0_f64));
+
+	move || {
+		let mut virtualizer = Virtualizer::new(VirtualOptions::fixed(1_000, 60.0));
+		virtualizer.set_viewport(300.0);
+		virtualizer.scroll_to(*offset.read().expect("uncontended"));
+
+		View()
+			.direction(Direction::Rtl)
+			.class("w-[300px] h-[120px]")
+			.child(build(&virtualizer, Arc::clone(&offset)).aria_label("Cards"))
+	}
+}
+
+#[test]
+fn a_sideways_list_starts_at_the_right_in_a_right_to_left_language() -> Result<(), TestError> {
+	let render = right_to_left_cards(|virtualizer, offset| {
+		VirtualList(
+			virtualizer,
+			Axis::Horizontal,
+			move |next| *offset.write().expect("uncontended") = next,
+			|item| Text(format!("Card {}", item.index)),
+		)
+		.expect("a fixed estimate is valid")
+	});
+	let mut tester = WidgetTester::new(render, 390.0, 844.0)?;
+	let strip = tester.find(&Finder::label("Cards"))?;
+	let first = tester.find(&Finder::text("Card 0"))?;
+	let second = tester.find(&Finder::text("Card 1"))?;
+
+	assert_eq!(first.frame.x + first.frame.width, strip.frame.x + 300.0);
+	assert_eq!(first.frame.x - second.frame.x, 60.0);
+
+	tester.scroll(&Finder::label("Cards"), 6_000.0, 0.0)?;
+	assert_eq!(committed(&tester, "Card"), (100..105).collect::<Vec<_>>());
+
+	Ok(())
+}
+
+#[test]
+fn a_measured_sideways_list_reports_widths_in_either_direction() -> Result<(), TestError> {
+	use std::sync::Mutex;
+
+	use leptoskit_virtual::DynamicVirtualList;
+
+	let measured = Arc::new(Mutex::new(Vec::<(usize, f64)>::new()));
+	let report = Arc::clone(&measured);
+	let render = right_to_left_cards(move |virtualizer, _| {
+		let report = Arc::clone(&report);
+		DynamicVirtualList(
+			virtualizer,
+			Axis::Horizontal,
+			|_| (),
+			move |index, width| report.lock().expect("uncontended").push((index, width)),
+			|item| {
+				let width = if item.index == 0 {
+					"w-[90px] h-[40px]"
+				} else {
+					"w-[60px] h-[40px]"
+				};
+				View()
+					.class(width)
+					.aria_label(format!("Card {}", item.index))
+			},
+		)
+		.expect("a fixed estimate is valid")
+	});
+	let tester = WidgetTester::new(render, 390.0, 844.0)?;
+	let strip = tester.find(&Finder::label("Cards"))?;
+	let first = tester.find(&Finder::label("Card 0"))?;
+
+	assert_eq!(first.frame.x + first.frame.width, strip.frame.x + 300.0);
+	assert_eq!(first.frame.width, 90.0);
+	assert_eq!(*measured.lock().expect("uncontended"), [(0, 90.0)]);
+
+	Ok(())
 }

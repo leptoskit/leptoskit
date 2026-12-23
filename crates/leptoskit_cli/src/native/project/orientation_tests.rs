@@ -47,9 +47,11 @@ fn android_portrait_applies_to_the_launchers_in_the_checked_in_wrapper() {
 			  </application>
 			</manifest>"#
 		);
+		// Every Android build also lays out from right to left; see `with_rtl`.
+		let unoriented = source.replace("<application>", r#"<application a:supportsRtl="true">"#);
 		fixture(&owned, &source);
 		generate(&root, &config, &registry, Target::Android, false).unwrap();
-		assert_eq!(std::fs::read_to_string(&generated).unwrap(), source);
+		assert_eq!(std::fs::read_to_string(&generated).unwrap(), unoriented);
 
 		config.native.orientation = portrait;
 		generate(&root, &config, &registry, Target::Android, false).unwrap();
@@ -98,7 +100,7 @@ fn android_portrait_applies_to_the_launchers_in_the_checked_in_wrapper() {
 
 		config.native.orientation = None;
 		generate(&root, &config, &registry, Target::Android, false).unwrap();
-		assert_eq!(std::fs::read_to_string(&generated).unwrap(), source);
+		assert_eq!(std::fs::read_to_string(&generated).unwrap(), unoriented);
 		assert_eq!(std::fs::read_to_string(&owned).unwrap(), source);
 	}
 }

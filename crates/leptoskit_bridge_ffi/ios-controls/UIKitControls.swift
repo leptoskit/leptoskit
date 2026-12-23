@@ -293,6 +293,7 @@ final class UIKitControls: UIResponder, UIApplicationDelegate {
             try boxControls()
             try pressControls()
             try recyclingControls()
+            try accessibilityControls()
             try await nativeRiveImage()
             try await coldCandidate()
             try await replacement()

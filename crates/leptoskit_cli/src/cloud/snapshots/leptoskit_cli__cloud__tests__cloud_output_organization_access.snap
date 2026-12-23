@@ -1,0 +1,9 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "format_human(&args, &output)"
+---
+account: 00000000-0000-0000-0000-000000000001
+email: cy@example.com
+given_at: 2026-11-18T00:00:00Z
+project: notes
+role: developer

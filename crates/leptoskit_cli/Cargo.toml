@@ -117,6 +117,8 @@ semver = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+skera = { workspace = true }
+skrifa = { workspace = true }
 subtle = { workspace = true }
 syn = { workspace = true, features = ["full", "visit"] }
 tar = { workspace = true }
@@ -124,6 +126,7 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sync", "time", "process", "io-util"] }
 toml = { workspace = true }
 toml_edit = { workspace = true }
+ttf2woff2 = { workspace = true }
 # WebDriver BiDi uses a loopback WebSocket; no TLS backend is needed.
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 ureq = { workspace = true, features = ["rustls", "json"] }
