@@ -90,6 +90,7 @@ services=(
 compile_errors=(leptoskit leptoskit_rpc)
 windows=(
 	gallery
+	leptoskit_plugin_accessibility
 	leptoskit_plugin_arguments
 	leptoskit_plugin_autostart
 	leptoskit_plugin_dialog
@@ -119,6 +120,7 @@ macos_core=(
 	postcard_example
 )
 macos_plugins=(
+	leptoskit_plugin_accessibility
 	leptoskit_plugin_arguments
 	leptoskit_plugin_autostart
 	leptoskit_plugin_battery
