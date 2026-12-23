@@ -49,6 +49,25 @@ fn bars_with_negative_values_draw_two_sides() {
 	tester.get_by_text("Jan").unwrap();
 }
 
+/// A year of months does not fit under a phone's chart, where each used to be
+/// cut to its first letter.
+#[test]
+fn months_share_labels_and_names_do_not() {
+	let ui = AgentUi::new();
+	let year = r#"<Chart labels={["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]} values={range(12)} />"#;
+	let tester = mount(&ui, year);
+	for month in ["Jan", "Mar", "Nov"] {
+		tester.get_by_text(month).unwrap();
+	}
+	assert!(tester.query_all_by_text("Feb").is_empty());
+
+	let names = r#"<Chart labels={["Groceries", "Eating out", "Transport", "Clothes", "Holiday", "Bills"]} values={range(6)} />"#;
+	let tester = mount(&ui, names);
+	for name in ["Groceries", "Eating out", "Bills"] {
+		tester.get_by_text(name).unwrap();
+	}
+}
+
 #[test]
 fn many_bars_thin_their_labels() {
 	let ui = AgentUi::new();
