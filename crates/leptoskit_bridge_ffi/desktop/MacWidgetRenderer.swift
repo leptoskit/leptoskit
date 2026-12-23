@@ -1085,6 +1085,13 @@ enum MacWidgetStyle {
         button.isEnabled = props.enabled ?? true
         button.isBordered = !props.isCustomDrawn
         button.focusRingType = props.drawsOwnFocus ? .none : .default
+
+        // AppKit tints the title of a borderless button only.
+        if let color = button.contentTintColor, button.isBordered, button.isEnabled {
+            let title = NSMutableAttributedString(attributedString: button.attributedTitle)
+            title.addAttribute(.foregroundColor, value: color, range: NSRange(location: 0, length: title.length))
+            button.attributedTitle = title
+        }
     }
 
     private static func applyField(_ props: WidgetProps, to field: NSTextField) {
