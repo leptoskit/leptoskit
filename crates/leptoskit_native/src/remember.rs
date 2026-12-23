@@ -33,15 +33,23 @@
 //!
 //! A call is told apart by where it is in the source and by how many times
 //! that line already ran in this build, so a component used twice keeps two
-//! values, in the order it was used. Rows that can move, appear, or disappear
-//! name their own value with [`remember_keyed`] and the row's key instead, so
-//! a value follows its row rather than its position.
+//! values, in the order it was used. Inside [`For`](crate::reactive::For) it
+//! is told apart by the row's key as well, so a value follows its row rather
+//! than its position. Rows built some other way, with a loop, name their own
+//! value with [`remember_keyed`] and the row's key.
 //!
 //! A value lives as long as the screen keeps asking for it. Once a whole build
 //! finishes without reaching it — the route changed, or a branch that held it
 //! stopped rendering — the value is released and its signal disposed. State
 //! that outlives a screen belongs in a signal created before the app mounts,
 //! as before.
+//!
+//! A part of the screen that updates on its own, such as
+//! [`Show`](crate::reactive::Show) or [`For`](crate::reactive::For), keeps
+//! what was remembered inside it in the same way: it holds a value from one of
+//! its updates to the next, and releases one that an update did not reach. The
+//! rest of the screen has no part in that, so a value survives both the
+//! part's own updates and a rebuild of the screen around it.
 //!
 //! The renderers supply the [`ScreenState`]: the native runtime's
 //! `guest::mount` and the web's `web::screen` wrap every build in one. Outside
@@ -50,6 +58,7 @@
 
 use std::any::Any;
 use std::any::TypeId;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::panic::Location;
@@ -57,6 +66,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
+use std::sync::Weak;
 
 use leptoskit_reactive::Dispose;
 use leptoskit_reactive::Owner;
@@ -64,6 +74,7 @@ use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::provide_context;
 use leptoskit_reactive::use_context;
 
+use crate::hash::FastHash;
 use crate::reactive::hash_key;
 
 /// The remembered values of one mounted screen, and the builds that keep them.
@@ -71,7 +82,7 @@ use crate::reactive::hash_key;
 /// Cloning is cheap; clones share the values.
 #[derive(Clone)]
 pub struct ScreenState {
-	inner: Arc<Mutex<Inner>>,
+	scope: Arc<Scope>,
 }
 
 impl std::fmt::Debug for ScreenState {
@@ -82,24 +93,46 @@ impl std::fmt::Debug for ScreenState {
 	}
 }
 
-struct Inner {
+/// What the screen, or one part of it that updates on its own, remembers.
+struct Scope {
+	screen: Arc<Screen>,
+	inner: Mutex<Inner>,
+}
+
+/// What every scope of a screen shares.
+struct Screen {
 	/// Owns every remembered signal, so a build's own owner being cleaned up
 	/// never disposes one.
 	owner: Owner,
-	values: HashMap<Slot, Value>,
+	/// The values named by a key, which belong to the whole screen: each scope
+	/// that asks for one holds the same.
+	keyed: Mutex<HashMap<Slot, Weak<Remembered>, FastHash>>,
+}
+
+#[derive(Default)]
+struct Inner {
+	values: HashMap<Slot, Value, FastHash>,
 	/// How many builds have started.
 	build: u64,
 	/// How many builds are running, counting nested ones.
 	depth: u32,
 	/// How many times each call site has run in the current build.
-	seen: HashMap<(&'static Location<'static>, TypeId), u32>,
+	seen: HashMap<Site, u32, FastHash>,
+}
+
+/// A line of the source that asks for a value, in a row of a list or not.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Site {
+	at: &'static Location<'static>,
+	ty: TypeId,
+	/// The key of the row that asks, or 0 outside a list.
+	row: u64,
 }
 
 /// Where a value was asked for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct Slot {
-	site: &'static Location<'static>,
-	ty: TypeId,
+	site: Site,
 	key: SlotKey,
 }
 
@@ -112,24 +145,45 @@ enum SlotKey {
 }
 
 struct Value {
-	signal: Box<dyn Any + Send + Sync>,
-	dispose: fn(&(dyn Any + Send + Sync)),
+	kept: Kept,
 	/// The last build that asked for it.
 	build: u64,
+}
+
+enum Kept {
+	Signal(Arc<Remembered>),
+	/// What a part of the screen that updates on its own remembers.
+	Region(ScreenState),
+}
+
+/// A remembered signal, disposed once no scope holds it.
+struct Remembered {
+	signal: Box<dyn Any + Send + Sync>,
+	dispose: fn(&(dyn Any + Send + Sync)),
+}
+
+impl Drop for Remembered {
+	fn drop(&mut self) {
+		(self.dispose)(self.signal.as_ref());
+	}
 }
 
 impl ScreenState {
 	/// An empty state whose signals belong to an owner below the current one.
 	#[must_use]
 	pub fn new() -> Self {
+		Self::on(Arc::new(Screen {
+			owner: Owner::new(),
+			keyed: Mutex::default(),
+		}))
+	}
+
+	fn on(screen: Arc<Screen>) -> Self {
 		Self {
-			inner: Arc::new(Mutex::new(Inner {
-				owner: Owner::new(),
-				values: HashMap::new(),
-				build: 0,
-				depth: 0,
-				seen: HashMap::new(),
-			})),
+			scope: Arc::new(Scope {
+				screen,
+				inner: Mutex::default(),
+			}),
 		}
 	}
 
@@ -143,25 +197,22 @@ impl ScreenState {
 	///
 	/// A build inside a build is part of the outer one.
 	pub fn build<T>(&self, build: impl FnOnce() -> T) -> T {
-		{
-			let mut inner = self.lock();
-
-			if inner.depth == 0 {
-				inner.build += 1;
-				inner.seen.clear();
-			}
-
-			inner.depth += 1;
-		}
-
-		let _end = EndBuild(self);
+		self.begin();
+		let _frame = Frame::scope(self.clone());
 		build()
 	}
 
 	/// How many values are remembered.
 	#[must_use]
 	pub fn len(&self) -> usize {
-		self.lock().values.len()
+		self.lock()
+			.values
+			.values()
+			.map(|value| match &value.kept {
+				Kept::Signal(_) => 1,
+				Kept::Region(region) => region.len(),
+			})
+			.sum()
 	}
 
 	/// Whether nothing is remembered.
@@ -171,56 +222,143 @@ impl ScreenState {
 	}
 
 	fn lock(&self) -> MutexGuard<'_, Inner> {
-		self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+		self.scope
+			.inner
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
 	}
 
-	fn signal<T>(
-		&self,
-		site: &'static Location<'static>,
-		key: Option<u64>,
-		init: impl FnOnce() -> T,
-	) -> RwSignal<T>
+	fn begin(&self) {
+		let mut inner = self.lock();
+
+		if inner.depth == 0 {
+			inner.build += 1;
+			inner.seen.clear();
+		}
+
+		inner.depth += 1;
+	}
+
+	/// Ends a build, releasing what it left behind.
+	fn end(&self) {
+		let released = {
+			let mut inner = self.lock();
+			inner.depth -= 1;
+
+			if inner.depth > 0 {
+				return;
+			}
+
+			let build = inner.build;
+
+			if inner.values.values().all(|value| value.build == build) {
+				return;
+			}
+
+			inner
+				.values
+				.extract_if(|_, value| value.build != build)
+				.collect()
+		};
+		self.release(released);
+	}
+
+	/// Disposes the values this scope no longer keeps. Not under the lock:
+	/// disposing runs cleanups, which may reach this state again.
+	fn release(&self, released: Vec<(Slot, Value)>) {
+		let keyed = released
+			.iter()
+			.any(|(slot, _)| matches!(slot.key, SlotKey::Keyed(_)));
+
+		for (_, value) in released {
+			match value.kept {
+				Kept::Signal(signal) => drop(signal),
+				Kept::Region(region) => {
+					let held = region.lock().values.drain().collect();
+					region.release(held);
+				}
+			}
+		}
+
+		if keyed {
+			self.keyed().retain(|_, signal| signal.strong_count() > 0);
+		}
+	}
+
+	fn keyed(&self) -> MutexGuard<'_, HashMap<Slot, Weak<Remembered>, FastHash>> {
+		self.scope
+			.screen
+			.keyed
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+	}
+
+	/// The slot of the next call from `site` in this build.
+	fn next(&self, site: Site) -> Slot {
+		let mut inner = self.lock();
+		let seen = inner.seen.entry(site).or_insert(0);
+		let nth = *seen;
+		*seen += 1;
+
+		Slot {
+			site,
+			key: SlotKey::Nth(nth),
+		}
+	}
+
+	/// The value this scope holds in `slot`, marked as asked for in this build.
+	fn held<T>(&self, slot: Slot, read: impl FnOnce(&Kept) -> Option<T>) -> Option<T> {
+		let mut inner = self.lock();
+		let build = inner.build;
+		let value = inner.values.get_mut(&slot)?;
+		value.build = build;
+
+		read(&value.kept)
+	}
+
+	fn hold(&self, slot: Slot, kept: Kept) {
+		let mut inner = self.lock();
+		let build = inner.build;
+		inner.values.insert(slot, Value { kept, build });
+	}
+
+	fn signal<T>(&self, slot: Slot, init: impl FnOnce() -> T) -> RwSignal<T>
 	where
 		T: Send + Sync + 'static,
 	{
-		let ty = TypeId::of::<T>();
-		let slot = {
-			let mut inner = self.lock();
-			let key = key.map_or_else(
-				|| {
-					let seen = inner.seen.entry((site, ty)).or_insert(0);
-					let nth = *seen;
-					*seen += 1;
-					SlotKey::Nth(nth)
-				},
-				SlotKey::Keyed,
-			);
-			let slot = Slot { site, ty, key };
-			let build = inner.build;
+		let held = self.held(slot, |kept| match kept {
+			Kept::Signal(signal) => signal.signal.downcast_ref::<RwSignal<T>>().copied(),
+			Kept::Region(_) => None,
+		});
 
-			if let Some(value) = inner.values.get_mut(&slot)
-				&& let Some(signal) = value.signal.downcast_ref::<RwSignal<T>>()
-			{
-				value.build = build;
-				return *signal;
-			}
+		if let Some(signal) = held {
+			return signal;
+		}
 
-			slot
-		};
+		let named = matches!(slot.key, SlotKey::Keyed(_));
 
-		// Not under the lock: `init` may remember values of its own.
+		// Another part of the screen may hold this key's value already.
+		if named
+			&& let Some(shared) = self.keyed().get(&slot).and_then(Weak::upgrade)
+			&& let Some(signal) = shared.signal.downcast_ref::<RwSignal<T>>().copied()
+		{
+			self.hold(slot, Kept::Signal(shared));
+			return signal;
+		}
+
+		// Not under a lock: `init` may remember values of its own.
 		let initial = init();
-		let mut inner = self.lock();
-		let signal = inner.owner.with(|| RwSignal::new(initial));
-		let build = inner.build;
-		inner.values.insert(
-			slot,
-			Value {
-				signal: Box::new(signal),
-				dispose: dispose::<T>,
-				build,
-			},
-		);
+		let signal = self.scope.screen.owner.with(|| RwSignal::new(initial));
+		let remembered = Arc::new(Remembered {
+			signal: Box::new(signal),
+			dispose: dispose::<T>,
+		});
+
+		if named {
+			self.keyed().insert(slot, Arc::downgrade(&remembered));
+		}
+
+		self.hold(slot, Kept::Signal(remembered));
 		signal
 	}
 }
@@ -231,65 +369,183 @@ impl Default for ScreenState {
 	}
 }
 
-/// Ends a build when it returns or unwinds, releasing what it left behind.
-struct EndBuild<'a>(&'a ScreenState);
-
-impl Drop for EndBuild<'_> {
-	fn drop(&mut self) {
-		let released = {
-			let mut inner = self.0.lock();
-			inner.depth -= 1;
-
-			if inner.depth > 0 {
-				return;
-			}
-
-			let build = inner.build;
-			let mut released = Vec::new();
-			inner.values.retain(|_, value| {
-				let keep = value.build == build;
-
-				if !keep {
-					released.push((
-						std::mem::replace(&mut value.signal, Box::new(())),
-						value.dispose,
-					));
-				}
-
-				keep
-			});
-			released
-		};
-
-		// Disposing runs cleanups, which may reach this state again.
-		for (signal, dispose) in released {
-			dispose(signal.as_ref());
-		}
-	}
-}
-
 fn dispose<T: Send + Sync + 'static>(signal: &(dyn Any + Send + Sync)) {
 	if let Some(signal) = signal.downcast_ref::<RwSignal<T>>() {
 		signal.dispose();
 	}
 }
 
+crate::local::local! {
+	/// What is being built: the screen, then each part of it that updates on
+	/// its own, innermost last.
+	static BUILDING: RefCell<Vec<Building>> = RefCell::new(Vec::new());
+}
+
+struct Building {
+	/// What remembers for it.
+	state: ScreenState,
+	/// Set for a part of the screen that has remembered nothing yet: its
+	/// place in `state`, which is then the scope around it. Most parts never
+	/// remember anything, and get no scope of their own.
+	place: Option<Slot>,
+	/// The key of the list row being built, or 0 outside one.
+	row: u64,
+}
+
+/// Keeps what is being built on the stack until it returns or unwinds.
+struct Frame;
+
+impl Frame {
+	/// A scope that has begun a build, which ends with the frame.
+	fn scope(state: ScreenState) -> Self {
+		Self::enter(state, None)
+	}
+
+	fn enter(state: ScreenState, place: Option<Slot>) -> Self {
+		BUILDING.with_borrow_mut(|building| {
+			building.push(Building {
+				state,
+				place,
+				row: 0,
+			});
+		});
+		Self
+	}
+}
+
+impl Drop for Frame {
+	fn drop(&mut self) {
+		let built = BUILDING.with_borrow_mut(Vec::pop);
+
+		if let Some(Building {
+			state, place: None, ..
+		}) = built
+		{
+			state.end();
+		}
+	}
+}
+
+/// The scope that remembers for the caller, and the key of the row it is in.
+fn current() -> Option<(ScreenState, u64)> {
+	let Some((state, place, row)) = BUILDING.with_borrow(|building| {
+		building
+			.last()
+			.map(|building| (building.state.clone(), building.place, building.row))
+	}) else {
+		return use_context::<ScreenState>().map(|state| (state, 0));
+	};
+	let Some(place) = place else {
+		return Some((state, row));
+	};
+
+	// The part remembers something for the first time.
+	let own = ScreenState::on(Arc::clone(&state.scope.screen));
+	own.begin();
+	state.hold(place, Kept::Region(own.clone()));
+	BUILDING.with_borrow_mut(|building| {
+		if let Some(building) = building.last_mut() {
+			building.state = own.clone();
+			building.place = None;
+		}
+	});
+
+	Some((own, row))
+}
+
+/// The place of one [`For`](crate::reactive::For),
+/// [`Show`](crate::reactive::Show) or other part of a screen that updates on
+/// its own, which keeps what is remembered inside it.
+pub(crate) struct RegionPlace(Option<(ScreenState, Slot)>);
+
+impl RegionPlace {
+	/// The caller's place in the screen being built. Without a screen, the
+	/// part remembers nothing.
+	#[track_caller]
+	pub(crate) fn here() -> Self {
+		let at = Location::caller();
+
+		Self(current().map(|(state, row)| {
+			let slot = state.next(Site {
+				at,
+				ty: TypeId::of::<Self>(),
+				row,
+			});
+			// The build asks for what the part remembers, whether the part
+			// updates within this build or after it.
+			state.held(slot, |_| Some(()));
+
+			(state, slot)
+		}))
+	}
+
+	/// Builds what the part shows now, with what it remembered.
+	pub(crate) fn build<T>(&self, build: impl FnOnce() -> T) -> T {
+		let Some((around, slot)) = &self.0 else {
+			return build();
+		};
+		let held = around.held(*slot, |kept| match kept {
+			Kept::Region(state) => Some(state.clone()),
+			Kept::Signal(_) => None,
+		});
+		let _frame = if let Some(state) = held {
+			state.begin();
+			Frame::scope(state)
+		} else {
+			Frame::enter(around.clone(), Some(*slot))
+		};
+
+		build()
+	}
+}
+
+/// Builds the row of a list that `key` names, so a value it remembers follows
+/// the row.
+pub(crate) fn in_row<T>(key: u64, build: impl FnOnce() -> T) -> T {
+	struct Row(u64);
+
+	impl Drop for Row {
+		fn drop(&mut self) {
+			replace(self.0);
+		}
+	}
+
+	fn replace(row: u64) -> u64 {
+		BUILDING.with_borrow_mut(|building| {
+			building
+				.last_mut()
+				.map_or(0, |building| std::mem::replace(&mut building.row, row))
+		})
+	}
+
+	let _row = Row(replace(key));
+	build()
+}
+
 /// The signal this call site holds on the current screen, created from `init`
 /// on the first build that reaches it.
 ///
 /// Calls are told apart by their place in the source and by order: the
-/// second time a line runs in one build it gets a value of its own. Use
-/// [`remember_keyed`] for rows that can reorder. Without a [`ScreenState`] in
-/// context, this is `RwSignal::new(init())`.
+/// second time a line runs in one build it gets a value of its own. In a row
+/// of [`For`](crate::reactive::For) the row's key tells them apart too. Use
+/// [`remember_keyed`] for other rows that can reorder. Without a
+/// [`ScreenState`] in context, this is `RwSignal::new(init())`.
 #[track_caller]
 pub fn remember<T>(init: impl FnOnce() -> T) -> RwSignal<T>
 where
 	T: Send + Sync + 'static,
 {
-	let site = Location::caller();
+	let at = Location::caller();
 
-	match use_context::<ScreenState>() {
-		Some(state) => state.signal(site, None, init),
+	match current() {
+		Some((state, row)) => {
+			let slot = state.next(Site {
+				at,
+				ty: TypeId::of::<T>(),
+				row,
+			});
+			state.signal(slot, init)
+		}
 		None => RwSignal::new(init()),
 	}
 }
@@ -299,18 +555,28 @@ where
 ///
 /// The key, not the order of calls, names the value, so a row's state follows
 /// the row when rows move. Two calls with the same key at the same place share
-/// one value. Without a [`ScreenState`] in context, this is
-/// `RwSignal::new(init())`.
+/// one value, wherever in the screen they run. Without a [`ScreenState`] in
+/// context, this is `RwSignal::new(init())`.
 #[track_caller]
 pub fn remember_keyed<K, T>(key: &K, init: impl FnOnce() -> T) -> RwSignal<T>
 where
 	K: Hash + ?Sized,
 	T: Send + Sync + 'static,
 {
-	let site = Location::caller();
+	let at = Location::caller();
 
-	match use_context::<ScreenState>() {
-		Some(state) => state.signal(site, Some(hash_key(key)), init),
+	match current() {
+		Some((state, _)) => {
+			let slot = Slot {
+				site: Site {
+					at,
+					ty: TypeId::of::<T>(),
+					row: 0,
+				},
+				key: SlotKey::Keyed(hash_key(key)),
+			};
+			state.signal(slot, init)
+		}
 		None => RwSignal::new(init()),
 	}
 }
@@ -321,6 +587,9 @@ mod tests {
 	use crate::reactive::Get;
 	use crate::reactive::GetUntracked;
 	use crate::reactive::Set;
+
+	/// Notes the signals its parts were given, by the name of the part.
+	type Given = Arc<Mutex<HashMap<&'static str, RwSignal<i32>>>>;
 
 	fn screen() -> (Owner, ScreenState) {
 		let owner = Owner::new();
@@ -456,6 +725,180 @@ mod tests {
 			let (outer, inner) = build();
 			assert_eq!((outer.get(), inner.get()), (10, 20));
 			assert_eq!(state.len(), 2);
+		});
+	}
+
+	/// What a renderer does with `Show` and `For`: the screen's build makes the
+	/// part, and the part is built later, as often as its signals change.
+	fn part(given: &Given, name: &'static str) -> impl Fn() + use<> {
+		let place = RegionPlace::here();
+		let given = Arc::clone(given);
+
+		move || {
+			place.build(|| {
+				given.lock().unwrap().insert(name, remember(|| 0));
+			});
+		}
+	}
+
+	#[test]
+	fn a_part_that_updates_on_its_own_keeps_its_values() {
+		let (owner, state) = screen();
+		let given = Given::default();
+		let value = |name| given.lock().unwrap()[name];
+		owner.with(|| {
+			let screen = || state.build(|| (part(&given, "first"), part(&given, "second")));
+			let (first, second) = screen();
+			first();
+			second();
+			value("first").set(1);
+			value("second").set(2);
+
+			// One part updates on its own, twice.
+			first();
+			first();
+			assert_eq!((value("first").get(), value("second").get()), (1, 2));
+			assert_eq!(state.len(), 2);
+
+			// The screen around them is built again, and its parts after it.
+			let (first, second) = screen();
+			assert_eq!(state.len(), 2, "the parts are still to come");
+			second();
+			first();
+			assert_eq!((value("first").get(), value("second").get()), (1, 2));
+
+			// A screen without them releases what they held.
+			state.build(|| ());
+			assert!(state.is_empty());
+			assert!(value("first").try_get_untracked().is_none());
+		});
+	}
+
+	#[test]
+	fn a_part_releases_what_its_update_does_not_reach() {
+		let (owner, state) = screen();
+		owner.with(|| {
+			let place = state.build(RegionPlace::here);
+			let shown = |open: bool| place.build(|| open.then(|| remember(|| 0)));
+			let value = shown(true).unwrap();
+			value.set(3);
+			assert_eq!(shown(true).unwrap().get(), 3);
+			assert!(shown(false).is_none());
+			assert!(value.try_get_untracked().is_none(), "it is disposed");
+			assert_eq!(shown(true).unwrap().get(), 0, "and starts over");
+		});
+	}
+
+	#[test]
+	fn a_part_inside_a_part_keeps_its_values_too() {
+		let (owner, state) = screen();
+		let given = Given::default();
+		let value = || given.lock().unwrap()["inner"];
+		owner.with(|| {
+			let screen = || state.build(RegionPlace::here);
+			let outer = screen();
+			outer.build(|| part(&given, "inner"))();
+			value().set(5);
+			// The outer part updates and makes the inner one again.
+			let inner = outer.build(|| part(&given, "inner"));
+			inner();
+			inner();
+			assert_eq!(value().get(), 5);
+
+			let outer = screen();
+			outer.build(|| part(&given, "inner"))();
+			assert_eq!(value().get(), 5);
+
+			// The outer part stays and the inner one goes.
+			let held = value();
+			outer.build(|| ());
+			assert!(held.try_get_untracked().is_none());
+			assert!(state.is_empty());
+		});
+	}
+
+	#[test]
+	fn a_row_of_a_list_keeps_its_value_when_it_moves() {
+		let (owner, state) = screen();
+		owner.with(|| {
+			let list = state.build(RegionPlace::here);
+			let rows = |keys: &[u64]| {
+				list.build(|| {
+					keys.iter()
+						.map(|key| in_row(*key, || (remember(|| 0), remember(|| *key))))
+						.collect::<Vec<_>>()
+				})
+			};
+			let first = rows(&[1, 2]);
+			first[0].0.set(10);
+			first[1].0.set(20);
+			let moved = rows(&[3, 2, 1]);
+			let counts: Vec<_> = moved.iter().map(|row| (row.1.get(), row.0.get())).collect();
+			assert_eq!(counts, [(3, 0), (2, 20), (1, 10)]);
+			assert_eq!(state.len(), 6);
+
+			rows(&[1]);
+			assert_eq!(state.len(), 2, "a row that left takes its values along");
+			// What follows the row in the same part is not in it.
+			let after = list.build(|| {
+				in_row(1, || ());
+				remember(|| 7)
+			});
+			assert_eq!(after.get(), 7);
+		});
+	}
+
+	#[test]
+	fn a_keyed_value_is_one_across_the_parts_of_a_screen() {
+		let (owner, state) = screen();
+		let draft = |id: &u32| remember_keyed(id, || 0);
+		owner.with(|| {
+			let screen =
+				|detail: bool| state.build(|| (RegionPlace::here(), detail.then(|| draft(&7))));
+			let (list, detail) = screen(true);
+			let row = list.build(|| draft(&7));
+			row.set(1);
+			assert_eq!(detail.unwrap().get(), 1);
+			assert_ne!(list.build(|| draft(&8)).get(), 1);
+
+			// The list let go of it, and the screen still shows it.
+			assert_eq!(detail.unwrap().get(), 1);
+			list.build(|| draft(&7));
+			let (list, _) = screen(false);
+			assert_eq!(row.get(), 1, "now only the list does");
+			list.build(|| ());
+			assert!(row.try_get_untracked().is_none());
+			assert_eq!(list.build(|| draft(&7)).get(), 0);
+		});
+	}
+
+	#[test]
+	fn a_part_that_panics_leaves_the_screen_whole() {
+		let (owner, state) = screen();
+		owner.with(|| {
+			let place = state.build(RegionPlace::here);
+			let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+				place.build(|| {
+					in_row(1, || {
+						let _ = remember(|| 1);
+						panic!("the row failed");
+					})
+				})
+			}));
+			assert!(panicked.is_err());
+			let value = state.build(|| remember(|| 2));
+			assert_eq!(value.get(), 2);
+			assert_eq!(state.len(), 1);
+		});
+	}
+
+	#[test]
+	fn a_part_without_a_screen_remembers_nothing() {
+		Owner::new().with(|| {
+			let place = RegionPlace::here();
+			let value = || place.build(|| in_row(1, || remember(|| 0)));
+			value().set(5);
+			assert_eq!(value().get(), 0);
 		});
 	}
 
