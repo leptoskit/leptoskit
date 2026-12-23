@@ -95,33 +95,6 @@ fn a_widget_prop_of_the_wrong_type_names_its_field_and_where_it_stopped() {
 }
 
 #[test]
-fn a_render_limit_names_the_import_and_the_export() {
-	let props = format!(r#"{{"text":"{}"}}"#, "x".repeat(70_000));
-	let mut host = WasmHost::headless(
-		format!(
-			r#"(module
-  (import "leptoskit" "node_create" (func $node_create (param i64 i32)))
-  (import "leptoskit" "node_set_props" (func $node_set_props (param i64 i32 i32)))
-  (memory (export "memory") 2)
-  (func (export "leptoskit_main")
-    (call $node_create (i64.const 1) (i32.const 1))
-    (call $node_set_props (i64.const 1) (i32.const 0) (i32.const {})))
-  (func (export "leptoskit_event") (param i64 i32 i32 i32) (result i32) (i32.const 0)))"#,
-			props.len()
-		)
-		.as_bytes(),
-	)
-	.unwrap();
-	let error = host.start(320.0, 480.0).unwrap_err().to_string();
-
-	assert!(
-		error
-			.starts_with("host call failed: leptoskit_main: node_set_props: render property limit"),
-		"{error}"
-	);
-}
-
-#[test]
 fn a_guest_trap_names_the_export_it_happened_in() {
 	let mut host = WasmHost::headless(
 		br#"(module

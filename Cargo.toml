@@ -10,6 +10,7 @@ members = [
 	"crates/leptoskit_db/tests/pack_fixture",
 	"crates/leptoskit_db/tests/studio_fixture",
 	"crates/leptoskit_rpc/tests/guest_fixture",
+	"crates/leptoskit_wasm/tests/busy_guest_fixture",
 	"crates/leptoskit_wasm/tests/trace_guest_fixture",
 	"docs/site",
 	# Listed one by one rather than as `examples/*`: huddle is a folder of

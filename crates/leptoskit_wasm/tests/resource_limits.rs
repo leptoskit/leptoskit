@@ -7,6 +7,8 @@ use leptoskit_wasm::WasmError;
 use leptoskit_wasm::WasmHost;
 
 const PAGE_BYTES: usize = 65_536;
+/// One page more than a guest's memory may have.
+const TOO_MANY_PAGES: usize = MAX_MEMORY_BYTES / PAGE_BYTES + 1;
 
 /// Whether these tests run on the compiled engine
 /// (`LEPTOSKIT_WASM_ENGINE=compiled`, with the `precompile` feature). It
@@ -100,7 +102,7 @@ fn oversized_initial_table_is_rejected() {
 
 #[test]
 fn oversized_initial_memory_is_rejected_even_when_not_exported() {
-	let pages = MAX_MEMORY_BYTES / PAGE_BYTES + 1;
+	let pages = TOO_MANY_PAGES;
 	let wasm = guest(&format!("(memory {pages})"), "", "", "");
 
 	assert!(matches!(
@@ -190,10 +192,13 @@ fn both_tables_can_grow_to_the_ceiling_but_not_beyond_it() {
 #[test]
 fn start_function_cannot_bypass_growth_limits() {
 	for (resources, grow) in [
-		("(memory 0)", "(drop (memory.grow (i32.const 1025)))"),
+		(
+			"(memory 0)",
+			format!("(drop (memory.grow (i32.const {TOO_MANY_PAGES})))"),
+		),
 		(
 			"(table 0 funcref)",
-			"(drop (table.grow (ref.null func) (i32.const 65537)))",
+			"(drop (table.grow (ref.null func) (i32.const 65537)))".to_owned(),
 		),
 	] {
 		let wasm = guest(
@@ -213,12 +218,16 @@ fn start_function_cannot_bypass_growth_limits() {
 #[test]
 fn allocator_and_plugin_callbacks_keep_the_store_limiter() {
 	for callback in [
-		"(func (export \"leptoskit_alloc\") (param i32) (result i32)
-			(drop (memory.grow (i32.const 1025))) i32.const 1)",
-		"(func (export \"leptoskit_plugins_ready\")
-			(drop (memory.grow (i32.const 1025))))",
+		format!(
+			"(func (export \"leptoskit_alloc\") (param i32) (result i32)
+			(drop (memory.grow (i32.const {TOO_MANY_PAGES}))) i32.const 1)"
+		),
+		format!(
+			"(func (export \"leptoskit_plugins_ready\")
+			(drop (memory.grow (i32.const {TOO_MANY_PAGES}))))"
+		),
 	] {
-		let wasm = guest("(memory (export \"memory\") 1)", "", "", callback);
+		let wasm = guest("(memory (export \"memory\") 1)", "", "", &callback);
 		let mut host = WasmHost::headless(wasm.as_bytes()).expect("small guest loads");
 		let result = if callback.contains("leptoskit_alloc") {
 			host.dispatch_wire(1, EventKind::Change, Some("{}"))

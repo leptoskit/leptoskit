@@ -644,6 +644,20 @@ impl UIKitBackend {
 		self.sink.set_radios(radios);
 	}
 
+	/// A named view reads as one element only while it holds nothing else.
+	fn refresh_element(&self, id: NodeId) {
+		let widget = self.widget(id);
+
+		if matches!(widget.control, Control::Plain) {
+			crate::accessibility::apply_container(
+				&widget.view,
+				&widget.props,
+				!widget.children.is_empty(),
+				self.mtm,
+			);
+		}
+	}
+
 	fn refresh_unbatched(&mut self) {
 		if !self.applying {
 			self.refresh();
@@ -872,7 +886,7 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 
 	match &mut widget.control {
 		Control::Plain | Control::Overlay(_) => {
-			view.setIsAccessibilityElement(crate::accessibility::is_element(props), mtm);
+			crate::accessibility::apply_container(view, props, !widget.children.is_empty(), mtm);
 		}
 		Control::Label(label) => {
 			label.setAttributedText(Some(&attributed(
@@ -923,7 +937,7 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 				source.clone_from(&props.source);
 			}
 
-			view.setIsAccessibilityElement(crate::accessibility::is_element(props), mtm);
+			view.setIsAccessibilityElement(crate::accessibility::is_element(props, false), mtm);
 		}
 		Control::Vector(layers) => {
 			if widget.props.drawing != props.drawing {
@@ -931,7 +945,7 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 			}
 
 			// A named drawing reads as one image; an unnamed one is decorative.
-			view.setIsAccessibilityElement(crate::accessibility::is_element(props), mtm);
+			view.setIsAccessibilityElement(crate::accessibility::is_element(props, false), mtm);
 			view.setAccessibilityTraits(
 				crate::accessibility::traits(props.aria().role.unwrap_or(Role::Img)),
 				mtm,
@@ -1018,10 +1032,15 @@ fn apply_button_props(
 			UIImage::systemImageNamed(&NSString::from_str(on)).as_deref(),
 			UIControlState::Selected,
 		);
+		let checked = props.checked.unwrap_or(false);
 		// SAFETY: UIKit exports immutable accessibility bit flags.
 		let traits = unsafe {
+			// A radio button is the selected one of its group, and a checkbox
+			// is on or off as a switch is.
 			UIAccessibilityTraitButton
-				| if props.checked.unwrap_or(false) {
+				| if kind != NativeKind::Radio {
+					crate::accessibility::toggle_button()
+				} else if checked {
 					UIAccessibilityTraitSelected
 				} else {
 					0
@@ -1032,14 +1051,9 @@ fn apply_button_props(
 			}
 		};
 		button.setAccessibilityTraits(traits, mtm);
-		button.setAccessibilityValue(
-			Some(&NSString::from_str(if props.checked.unwrap_or(false) {
-				"1"
-			} else {
-				"0"
-			})),
-			mtm,
-		);
+		let value = (kind != NativeKind::Radio)
+			.then(|| NSString::from_str(if checked { "1" } else { "0" }));
+		button.setAccessibilityValue(value.as_deref(), mtm);
 	}
 }
 
@@ -1890,6 +1904,7 @@ impl NativeBackend for UIKitBackend {
 
 		self.widget_mut(parent).children.insert(index, child);
 		self.widget_mut(child).parent = Some(parent);
+		self.refresh_element(parent);
 		self.refresh_unbatched();
 	}
 
@@ -1909,6 +1924,7 @@ impl NativeBackend for UIKitBackend {
 		self.widget_mut(parent)
 			.children
 			.retain(|node| *node != child);
+		self.refresh_element(parent);
 		self.refresh_unbatched();
 	}
 
