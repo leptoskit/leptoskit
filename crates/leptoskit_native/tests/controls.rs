@@ -782,3 +782,18 @@ fn progress_values_convert_to_and_from_their_fraction() {
 	);
 	assert!(ProgressValue::try_from(1.5).is_err());
 }
+
+#[test]
+fn a_backend_writes_a_text_field_only_when_the_app_gives_or_takes_its_text() {
+	let typed = TextInput().props;
+	let ada = TextInput().value("Ada").props;
+	let cleared = TextInput().value("").props;
+
+	assert_eq!(typed.field_text(), None);
+	assert_eq!(ada.field_text(), Some("Ada"));
+
+	assert_eq!(typed.field_text_after(&typed), None);
+	assert_eq!(ada.field_text_after(&typed), Some("Ada"));
+	assert_eq!(typed.field_text_after(&ada), Some(""));
+	assert_eq!(cleared.field_text_after(&ada), Some(""));
+}
