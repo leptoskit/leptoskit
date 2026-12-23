@@ -293,8 +293,15 @@ int32_t lk_updates_sync(lk_updates *updates, lk_buffer *metadata);
  * optional, grace (Unix seconds), restrict_new_sensitive_operations.
  * After launch, wait for a begin token before side effects. A restricted
  * sensitive begin returns no token. Complete each token once after settlement.
- * Only saved_or_recovered clears the durable hold, after all outstanding
- * work, including earlier sessions, is reconciled. Never gate reads or saves.
+ * Use saved_or_recovered only when one owner excludes grants throughout
+ * reconciliation and acknowledgement. For concurrent scenes, first send
+ * {"work":"capture_recovery","connectivity":"offline"} on a launched,
+ * enabled native track with no active work. This returns decision:null and
+ * a single-use recovery token without observing policy or changing the hold.
+ * After durably reconciling all scenes and earlier sessions, send
+ * "acknowledge_recovery" with that "token" and connectivity. Another capture,
+ * launch, grant (even if completed) or acknowledgement invalidates it. On
+ * failure never substitute saved_or_recovered. Never gate reads or saves.
  * A host-only passive query {"work":"notice","connectivity":"offline"}
  * instead returns {eligible:null|bundle_hash}. It checks a staged release
  * without consuming a guest prompt, settling work or starting a trial.
