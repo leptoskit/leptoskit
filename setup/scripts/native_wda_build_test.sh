@@ -89,10 +89,16 @@ if [[ "$has_showdestinations" -eq 1 ]]; then
 	if [[ "$scenario" == "diagnostic" ]]; then
 		echo "error: could not resolve id:${device}, for this scheme"
 	else
-		echo 'Available destinations for the "WebDriverAgentRunner" scheme:'
-		if [[ "$scenario" == "ineligible" ]]; then
-			echo "{ platform:iOS Simulator, id:placeholder, name:Any iOS Simulator Device }"
-			echo 'Ineligible destinations for the "WebDriverAgentRunner" scheme:'
+		usable="Available destinations for"
+		unusable="Ineligible destinations for"
+		if [[ "$scenario" == xcode-27.2-* ]]; then
+			usable="Destinations compatible with"
+			unusable="Destinations incompatible with"
+		fi
+		echo "	$usable the \"WebDriverAgentRunner\" scheme:"
+		if [[ "$scenario" == *ineligible* ]]; then
+			echo "		{ platform:iOS Simulator, id:placeholder, name:Any iOS Simulator Device }"
+			echo "	$unusable the \"WebDriverAgentRunner\" scheme:"
 		fi
 		platform="iOS Simulator"
 		if [[ "$scenario" == "mac" ]]; then
@@ -106,7 +112,7 @@ if [[ "$has_showdestinations" -eq 1 ]]; then
 		if [[ "$scenario" == "ineligible" ]]; then
 			error_suffix=", error:Runtime not ready"
 		fi
-		echo "{ platform:${platform}, arch:arm64, id:${identifier}, name:CI${error_suffix} }"
+		echo "		{ platform:${platform}, arch:arm64, id:${identifier}, name:CI${error_suffix} }"
 	fi
 	exit 0
 fi
@@ -208,6 +214,17 @@ test_ineligible_udid_never_starts_a_build() {
 	assert_eq "$(jq -r '.builds | length' "$CASE_STATE")" "0" "ineligible build count"
 }
 
+test_xcode_27_2_wording_is_understood() {
+	run_case "xcode-27.2-ready" 0
+	assert_eq "$CASE_RC" "0" "Xcode 27.2 exit (${CASE_STDERR})"
+	assert_eq "$(jq -r '.builds | length' "$CASE_STATE")" "1" "Xcode 27.2 build count"
+
+	# No error text on the device, so only the heading rules it out.
+	run_case "xcode-27.2-ineligible" 0
+	assert_ne "$CASE_RC" "0" "Xcode 27.2 ineligible should fail"
+	assert_eq "$(jq -r '.builds | length' "$CASE_STATE")" "0" "Xcode 27.2 ineligible build count"
+}
+
 test_mac_destination_never_starts_a_simulator_build() {
 	run_case "mac" 0
 	assert_ne "$CASE_RC" "0" "mac should fail"
@@ -254,6 +271,7 @@ main() {
 	for test_fn in \
 		test_available_simulator_preserves_build_arguments \
 		test_ineligible_udid_never_starts_a_build \
+		test_xcode_27_2_wording_is_understood \
 		test_mac_destination_never_starts_a_simulator_build \
 		test_diagnostic_mention_is_not_a_destination \
 		test_udid_prefix_does_not_match_another_device \
