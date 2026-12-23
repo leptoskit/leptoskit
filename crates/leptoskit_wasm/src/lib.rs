@@ -43,7 +43,9 @@
 //!   key payloads are
 //!   `{"key":"p","ctrl":true,"alt":false,"shift":false,"meta":false}`, where a
 //!   host that predates `meta` leaves it out and the module reads it as
-//!   `false`. A module that predates key events answers them `0`, unhandled;
+//!   `false`. On a device whose shortcuts use ⌘ the payload also has
+//!   `"command":true`. A module that predates key events answers them `0`,
+//!   unhandled;
 //! - `leptoskit_alloc(len) -> ptr` — *optional*, but required to receive
 //!   payload events: without it those dispatches fail with
 //!   [`WasmError::MissingExport`]. It returns a non-zero pointer to `len`
@@ -1986,7 +1988,13 @@ impl<B: NativeBackend> WasmHost<B> {
 				EventKind::ValueChange,
 				Some(self.value_payload(target, *value)?),
 			),
-			NativeEvent::Key(key) => (EventKind::Key, Some(serde_json::to_string(key).ok()?)),
+			NativeEvent::Key(key) => (
+				EventKind::Key,
+				Some(key_payload(
+					key,
+					leptoskit_native::props::primary_is_command(),
+				)?),
+			),
 			NativeEvent::Pointer(pointer) => (
 				EventKind::Pointer,
 				Some(serde_json::to_string(pointer).ok()?),
@@ -2304,6 +2312,18 @@ fn unix_ms() -> i64 {
 		.map_or(0, |elapsed| {
 			i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
 		})
+}
+
+/// A key as the guest reads it, which says so on a device whose shortcuts use
+/// ⌘: the same module runs everywhere and can't tell.
+fn key_payload(press: &leptoskit_native::KeyPress, command: bool) -> Option<String> {
+	let mut payload = serde_json::to_string(press).ok()?;
+
+	if command {
+		payload.insert_str(1, r#""command":true,"#);
+	}
+
+	Some(payload)
 }
 
 fn serialize_value(value: &str) -> String {

@@ -183,19 +183,19 @@ impl ComboBoxOption {
 ///
 /// # Where it works
 ///
-/// Everything above works on the web, which is what it is built for, and in
-/// the terminal. Elsewhere it follows [`Popover`](fn@Popover) and key delivery,
-/// and falls short:
+/// Everything above works on the web, which is what it is built for, and the
+/// keys also work in the terminal and on Linux. Elsewhere it follows
+/// [`Popover`](fn@Popover) and key delivery, and falls short:
 ///
 /// - `aria-activedescendant` and `aria-autocomplete` reach only the web. Native
 ///   screen readers are not told which option the arrows are on.
-/// - macOS, iOS, Android, Linux (GTK) and Windows deliver no key presses to the
-///   app, so the arrows, Enter and Escape do nothing there. Typing still
-///   filters, and pressing an option still picks it.
+/// - macOS, iOS and Android deliver no key presses to the app, so the arrows,
+///   Enter and Escape do nothing there. Typing still filters, and pressing an
+///   option still picks it.
 /// - On iOS and Android the list is a popover or popup window that takes focus
 ///   from the field, and on Windows it is a popup window whose activation
 ///   closes it when focus goes back to the field. None of them has been run
-///   with a combobox.
+///   with a combobox; Linux has.
 pub struct ComboBox {
 	id: String,
 	state: ComboBoxState,

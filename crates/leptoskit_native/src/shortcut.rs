@@ -25,8 +25,10 @@
 //! runs: the modal's keys are its own, and Escape closes it, not whatever
 //! the app's Escape does.
 //!
-//! On the web a shortcut listens on the window. Native hosts don't deliver
-//! keys to shortcuts yet, so there a shortcut does nothing for now.
+//! On the web a shortcut listens on the window. Elsewhere it runs when the
+//! host delivers a key as [`NativeEvent::Key`] and no element takes it.
+//!
+//! [`NativeEvent::Key`]: crate::NativeEvent::Key
 
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -184,6 +186,16 @@ pub fn use_shortcut(shortcut: Shortcut, run: impl Fn() + 'static) {
 /// A host calls this for a key that no element handled.
 #[must_use]
 pub fn dispatch(press: &KeyPress, typing: bool) -> bool {
+	dispatch_unless(press, typing, || false)
+}
+
+/// Like [`dispatch`], unless `modal` says one is open. It is asked only when
+/// a shortcut matches, so ordinary typing doesn't look for one.
+pub(crate) fn dispatch_unless(
+	press: &KeyPress,
+	typing: bool,
+	modal: impl FnOnce() -> bool,
+) -> bool {
 	let run = SHORTCUTS.with(|shortcuts| {
 		shortcuts
 			.borrow()
@@ -194,8 +206,13 @@ pub fn dispatch(press: &KeyPress, typing: bool) -> bool {
 	});
 
 	run.is_some_and(|run| {
-		run();
-		true
+		let runs = !modal();
+
+		if runs {
+			run();
+		}
+
+		runs
 	})
 }
 

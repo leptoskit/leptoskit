@@ -35,7 +35,7 @@
 
 Real GTK4 Linux widgets consuming leptoskit's shared native mutation stream.
 
-Initialize GTK on the application thread, construct `GtkBackend`, and use it in `NativeSurface`. `open_window` hosts a committed root; `run_application` runs the GTK event loop until the windows close. Controls emit typed events through `set_event_listener`. Application state owns values, including rejected input proposals. Updates preserve native widget identity and editor focus; replacing the root rebinds the existing window.
+Initialize GTK on the application thread, construct `GtkBackend`, and use it in `NativeSurface`. `open_window` hosts a committed root; `run_application` runs the GTK event loop until the windows close. Controls emit typed events through `set_event_listener`. `set_key_listener` offers each key press to the application before a control acts on it: pass it to `NativeSurface::dispatch_event` as `NativeEvent::Key` and return the outcome, and `on_key` and `use_shortcut` work. Application state owns values, including rejected input proposals. Updates preserve native widget identity and editor focus; replacing the root rebinds the existing window.
 
 Retain the surface in `Rc<RefCell<_>>` for an interactive application. Install an event listener holding a `Weak` surface reference, dispatch the event, and reconcile the next `Element` tree. `set_resize_listener` receives logical pixel dimensions from the event loop after native allocation; its callback can safely call `NativeSurface::set_viewport`. Hosts embedding GLib may drive its main context instead of `run_application`.
 

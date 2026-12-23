@@ -359,16 +359,28 @@ impl WindowsWindow {
 			let mut message = MSG::default();
 
 			while PeekMessageW(&raw mut message, None, 0, 0, PM_REMOVE).as_bool() {
-				if message.message != WM_QUIT
-					&& !IsDialogMessageW(
-						crate::overlay::dialog_for(message.hwnd, self.hwnd),
-						&raw const message,
-					)
-					.as_bool()
-				{
-					let _ = TranslateMessage(&raw const message);
-					DispatchMessageW(&raw const message);
+				if message.message != WM_QUIT {
+					self.route(&message);
 				}
+			}
+		}
+	}
+
+	/// Gives one message to the application's keys, to the keys that move
+	/// focus, or to its window.
+	fn route(&self, message: &MSG) {
+		if crate::keys::offer(message, self.hwnd, || self.state.root.borrow().upgrade()) {
+			return;
+		}
+
+		// SAFETY: The message is live for each synchronous call.
+		unsafe {
+			// Tab and Escape inside an overlay belong to its own window.
+			let dialog = crate::overlay::dialog_for(message.hwnd, self.hwnd);
+
+			if !IsDialogMessageW(dialog, message).as_bool() {
+				let _ = TranslateMessage(message);
+				DispatchMessageW(message);
 			}
 		}
 	}
@@ -396,13 +408,7 @@ impl WindowsWindow {
 					return Ok(());
 				}
 
-				// Tab and Escape inside an overlay belong to its own window.
-				let dialog = crate::overlay::dialog_for(message.hwnd, self.hwnd);
-
-				if !IsDialogMessageW(dialog, &raw const message).as_bool() {
-					let _ = TranslateMessage(&raw const message);
-					DispatchMessageW(&raw const message);
-				}
+				self.route(&message);
 			}
 		}
 	}

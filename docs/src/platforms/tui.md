@@ -104,7 +104,7 @@ let screen = View()
 
 To move focus once and then leave it alone, such as back to the button that opened a dialog, use a [`FocusRequest`](../guide/15-accessibility.md#move-focus-once).
 
-Both work in the terminal and in the browser, where a handled key also skips the browser's own meaning, such as printing on `Ctrl+P`. The other platforms do not deliver key presses or move focus for you yet.
+`on_key` works in the terminal, on Windows and Linux, and in the browser, where a handled key also skips the browser's own meaning, such as printing on `Ctrl+P`. macOS, iOS and Android do not deliver key presses yet. `focused(true)` works in the terminal and in the browser; the other platforms do not move focus for you yet, so use a `FocusRequest` there.
 
 ### Shortcuts that follow the platform
 
@@ -129,8 +129,9 @@ let editor = View()
 A key press also says whether ⌘ was held on its own, as `key.meta`, beside `ctrl`, `alt` and `shift`. `key.is(...)` never matches while ⌘ is held, so a handler for `Ctrl+P` leaves ⌘+Ctrl+P alone.
 
 - **Browser:** ⌘ keys reach `on_key` like any other key. On a Mac `is_primary()` asks for ⌘, and on Windows, Linux, Android and ChromeOS it asks for Ctrl; it goes by the device the browser is running on. A ⌘ key your handler returns `Unhandled` for stays the browser's, so ⌘+R still reloads and ⌘+L still goes to the address bar. Return `Handled` only for the shortcuts you mean to take. The browser keeps a few for itself whatever the page does, such as ⌘+W and ⌘+T.
-- **Terminal:** a terminal is never told about ⌘, so `meta` is always false there, and on a Mac `is_primary()` is never true. Check `key.ctrl` for a terminal app's shortcuts.
-- **macOS, iOS, Android, Windows and Linux (GTK):** these do not deliver key presses to `on_key` yet.
+- **Terminal:** a terminal is never told about ⌘, so `meta` is always false there, and `is_primary()` asks for Ctrl, also on a Mac.
+- **Windows and Linux (GTK):** `is_primary()` asks for Ctrl, and `meta` is the Windows or Super key. Keys an input method takes to write a character don't reach `on_key`.
+- **macOS, iOS and Android:** these do not deliver key presses to `on_key` yet.
 
 A screen that needs the terminal's size, such as a list that shows half the rows, can read it with `leptoskit::guest::viewport()` once the runner has reported it; layout and responsive classes such as `min-[968px]:flex` already follow the size on their own.
 

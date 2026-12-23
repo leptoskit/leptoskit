@@ -453,11 +453,28 @@ pub fn dispatch(node: i64, kind: i32, pointer: i32, length: i32) -> i32 {
 	UNCHANGED.set(false);
 	// Effects the handler started run before the settle, so a list it changed
 	// is patched once rather than once per write.
-	let mut outcome = leptoskit_reactive::batch(|| invoke(&event, &handlers));
+	let mut outcome = leptoskit_reactive::batch(|| {
+		let outcome = invoke(&event, &handlers);
+
+		if outcome == EventOutcome::Unhandled
+			&& let crate::NativeEvent::Key(press) = &event
+			&& crate::shortcut::dispatch_unless(
+				press,
+				ask_tree(|tree| tree.is_text_field(node)),
+				|| ask_tree(Tree::modal_open),
+			) {
+			return EventOutcome::Handled;
+		}
+
+		outcome
+	});
 
 	// A view that keeps its state in plain values is built again unless the
-	// handler said the event changed nothing it shows.
-	if !UNCHANGED.take() {
+	// handler said the event changed nothing it shows. A key nothing takes is
+	// typing, which the field reports with a change of its own.
+	if !UNCHANGED.take()
+		&& (outcome == EventOutcome::Handled || !matches!(event, crate::NativeEvent::Key(_)))
+	{
 		Turn::update(|turn| turn.event = true);
 	}
 
@@ -477,6 +494,15 @@ pub fn dispatch(node: i64, kind: i32, pointer: i32, length: i32) -> i32 {
 	}
 
 	i32::from(outcome == EventOutcome::Handled)
+}
+
+/// Answers a question about the committed tree.
+fn ask_tree(question: impl FnOnce(&Tree) -> bool) -> bool {
+	APPLICATION.with_borrow(|application| {
+		application
+			.as_ref()
+			.is_some_and(|application| question(&application.tree))
+	})
 }
 
 /// Synchronous ABI imports; the host copies all borrowed property bytes.

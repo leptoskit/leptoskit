@@ -349,7 +349,10 @@ fn crossterm_keys_map_to_routed_keys() {
 	assert!(key.ctrl);
 
 	let function = crossterm::event::KeyEvent::new(CKeyCode::F(1), KeyModifiers::NONE);
-	assert_eq!(Key::from(function).code, KeyCode::Other);
+	assert_eq!(Key::from(function).code, KeyCode::Function(1));
+
+	let media = crossterm::event::KeyEvent::new(CKeyCode::CapsLock, KeyModifiers::NONE);
+	assert_eq!(Key::from(media).code, KeyCode::Other);
 }
 
 #[test]
