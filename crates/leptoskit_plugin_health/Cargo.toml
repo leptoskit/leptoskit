@@ -15,7 +15,10 @@ name = "health"
 apple-module = "LeptosKitHealth"
 apple-type = "HealthPlugin"
 apple-usage-descriptions = ["NSHealthShareUsageDescription"]
-apple-entitlements = ["com.apple.developer.healthkit"]
+apple-entitlements = [
+	"com.apple.developer.healthkit",
+	"com.apple.developer.healthkit.background-delivery",
+]
 android-type = "dev.leptoskit.plugins.health.HealthPlugin"
 android-context = true
 android-dependencies = ["androidx.health.connect:connect-client:1.1.0"]

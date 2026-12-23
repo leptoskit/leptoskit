@@ -124,5 +124,11 @@ leptoskit_rive = { workspace = true }
 tempfile = { workspace = true }
 wasmi = { workspace = true, features = ["wat"] }
 
+# The app `setup/scripts/harmonyos_bridge_test.sh` runs the bridge with.
+[[example]]
+name = "harmonyos_test_host"
+crate-type = ["staticlib"]
+required-features = ["app"]
+
 [lints]
 workspace = true

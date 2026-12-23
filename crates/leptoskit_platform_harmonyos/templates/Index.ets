@@ -335,13 +335,7 @@ struct Index {
     if (delay >= 0) {
       this.timer = setTimeout(() => {
         this.timer = -1;
-        try {
-          if (this.runtime !== undefined) {
-            this.publish(this.runtime.pump());
-          }
-        } catch (error) {
-          this.fail(error);
-        }
+        this.wake();
       }, delay);
     }
   }
@@ -363,12 +357,24 @@ struct Index {
         this.scene = new Scene();
         const runtime = new Runtime(wasm, context.filesDir, context.cacheDir);
         this.runtime = runtime;
+        runtime.activate(() => this.wake());
         const plugins = new NativePlugins((id: number, code: number, payload: ArrayBuffer) => this.complete(id, code, payload));
         this.plugins = plugins;
         nativePlugins(context).forEach((plugin: NativePlugin) => plugins.add(runtime.register(plugin.name, plugin.methods), plugin));
         this.publish(runtime.start(width, height));
       } else {
         this.publish(this.runtime.resize(width, height, false));
+      }
+    } catch (error) {
+      this.fail(error);
+    }
+  }
+
+  /** A Rust service has something for the guest. */
+  wake(): void {
+    try {
+      if (this.runtime !== undefined) {
+        this.publish(this.runtime.pump());
       }
     } catch (error) {
       this.fail(error);

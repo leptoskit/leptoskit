@@ -45,7 +45,7 @@ Read this before changing anything. Paths are under `crates/` unless stated.
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ---------------------- |
 | iOS, macOS          | `leptoskit_bridge_ffi::App` (`app.rs:148`, fixed to `WasmHost<HeadlessBackend>`) + Swift                                          | `install`, `install_worker` (Swift `OperationQueue`, 4 wide), `install_async` (tokio, `async_jobs.rs`), `defer_service` | Swift `apple-type`     |
 | Android             | same `App` + Kotlin                                                                                                               | same; Kotlin worker pool and async glue                                                                                 | Kotlin `android-type`  |
-| HarmonyOS           | same `App` + `bridge.cpp` over NAPI                                                                                               | sync `install` only; no worker, async or service glue in `bridge.cpp`                                                   | ArkTS `harmonyos-type` |
+| HarmonyOS           | same `App` + `bridge.cpp` over NAPI                                                                                               | sync `install` and `defer_service`; no worker or async glue in `bridge.cpp`                                             | ArkTS `harmonyos-type` |
 | Windows, Linux, TUI | `WasmHost<WindowsBackend/GtkBackend/…>` directly, in app-owned runners (`templates/WindowsMain.rs`, `LinuxMain.rs`, `TuiMain.rs`) | none                                                                                                                    | none                   |
 
 The CLI picks a registration per plugin in `register_rust_plugin` (`native/project.rs:354`) and `uses_platform_dispatcher` (`native/registry.rs:154`). Rust registration, when present, wins on every platform; native dispatch is used only when there is no Rust registration (or for hybrid services).
@@ -91,7 +91,7 @@ pub enum Missing {
 }
 ```
 
-`HostCapabilities` says what each generated host can run (sync, worker, async, service, native kind). Today: iOS/macOS/Android run everything; HarmonyOS runs sync + ArkTS; Windows/Linux/TUI run nothing. Each phase widens it. All generators (Swift, Kotlin, ArkTS, desktop Rust, mobile Rust) iterate the resolved implementations instead of re-deriving them.
+`HostCapabilities` says what each generated host can run (sync, worker, async, service, native kind). Today: iOS/macOS/Android run everything; HarmonyOS runs sync + services + ArkTS; Windows/Linux/TUI run nothing. Each phase widens it. All generators (Swift, Kotlin, ArkTS, desktop Rust, mobile Rust) iterate the resolved implementations instead of re-deriving them.
 
 ### P2. Per-platform registration in plugin metadata
 
@@ -148,7 +148,7 @@ Once everything else is done, drop `macos` from the Rust-only dependency tables 
 
 ### P6. Services on desktop wait
 
-No in-repo plugin uses `rust-service-factory`. `ServiceInstaller` and `AppService` are typed to `WasmHost<HeadlessBackend>` (`bridge_ffi/src/app/services.rs:48`). Desktop and HarmonyOS hosts report `HostCannotRun("services")` until a plugin needs one; then do Phase 2.5.
+No in-repo plugin uses `rust-service-factory`. `ServiceInstaller` and `AppService` are typed to `WasmHost<HeadlessBackend>` (`bridge_ffi/src/app/services.rs:48`). Desktop hosts report `HostCannotRun("services")` until a plugin needs one; then do Phase 2.5. HarmonyOS runs services since whelmo needed one there: `bridge.cpp` activates them and carries their wakes through a Node-API thread-safe function, tested in Node by `setup/scripts/harmonyos_bridge_test.sh`.
 
 ### P7. TUI gets plugins with Windows and Linux **(open)**
 

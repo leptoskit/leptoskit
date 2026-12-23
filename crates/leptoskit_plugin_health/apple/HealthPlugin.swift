@@ -10,7 +10,7 @@ import HealthKit
 @MainActor
 public final class HealthPlugin: NativePlugin {
     public let name = "health"
-    public let methods: [UInt32] = [0, 1, 2, 3, 4, 5, 6]
+    public let methods: [UInt32] = [0, 1, 2, 3, 4, 5, 6, 7]
 
     #if os(iOS) || os(watchOS)
     private let store = HKHealthStore()
@@ -39,6 +39,7 @@ public final class HealthPlugin: NativePlugin {
         case Method.request: try await request(TypesRequest(data))
         case Method.read: try await read(ReadRequest(data))
         case Method.changesToken: try await changesToken(TypesRequest(data))
+        case Method.waitForChange: try await waitForChange(TypesRequest(data))
         default: try await changes(try token(data))
         }
     }
@@ -49,32 +50,51 @@ public final class HealthPlugin: NativePlugin {
             store.stop(query)
         }
         queries.removeAll()
+        HealthUpdates.shared.cancelWaiting()
+    }
+
+    /// Starts watching for the types the app last waited for. Call it from
+    /// `application(_:didFinishLaunchingWithOptions:)`: when HealthKit starts
+    /// an app in the background to tell it about new data, it looks for the
+    /// queries set up by the time launch ends. Does nothing until the app has
+    /// called `wait_for_change` once, and off iOS and watchOS.
+    public static func registerLaunchHandlers() {
+        guard HKHealthStore.isHealthDataAvailable() else { return }
+        HealthUpdates.shared.resumeAtLaunch()
+    }
+
+    /// Which of the requested types changed since the last call.
+    private func waitForChange(_ request: TypesRequest) async throws -> Data {
+        let changed = try await HealthUpdates.shared.nextChange(of: Set(request.types))
+        return encodeMask(changed.reduce(0) { $0 | 1 << UInt32($1) }, flags: 0)
     }
 
     /// Shows HealthKit's sheet for the requested types and reports the state
     /// it left behind.
     private func request(_ request: TypesRequest) async throws -> Data {
-        try await store.requestAuthorization(toShare: [], read: Set(request.types.map(objectType)))
+        try await store.requestAuthorization(toShare: [], read: Set(request.types.map(HealthKitTypes.object)))
         if closed { throw PluginError.cancelled }
         return encodeUnknownReadGrants()
     }
 
-    /// One page of one type's samples, oldest first; the token carries how
-    /// many samples earlier pages already delivered, because HealthKit has no
-    /// page cursors.
+    /// One page of the samples of one type that start in the window, oldest
+    /// first; the token carries how many samples earlier pages already
+    /// delivered, because HealthKit has no page cursors. A sample that runs
+    /// past the end belongs to the window it starts in, so windows that meet
+    /// deliver a night's sleep or a workout across midnight exactly once.
     private func read(_ request: ReadRequest) async throws -> Data {
         let offset = try request.token.map(offset(of:)) ?? 0
         let predicate = HKQuery.predicateForSamples(
             withStart: date(request.startMs),
             end: date(request.endMs),
-            options: [.strictStartDate, .strictEndDate]
+            options: .strictStartDate
         )
         let sort = [
             NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: true),
             NSSortDescriptor(key: HKSampleSortIdentifierEndDate, ascending: true)
         ]
         let found = try await sampleQuery(
-            type: sampleType(request.type),
+            type: HealthKitTypes.sample(request.type),
             predicate: predicate,
             limit: offset + request.pageSize,
             sort: sort
@@ -96,7 +116,7 @@ public final class HealthPlugin: NativePlugin {
         )
         var parts = ["1"]
         for code in request.types {
-            let result = try await anchoredQuery(type: sampleType(code), predicate: predicate, anchor: nil)
+            let result = try await anchoredQuery(type: HealthKitTypes.sample(code), predicate: predicate, anchor: nil)
             guard let anchor = result.anchor else { throw PluginError.native }
             parts.append("\(code):\(try Self.encode(anchor))")
         }
@@ -105,13 +125,17 @@ public final class HealthPlugin: NativePlugin {
         return writer.bytes()
     }
 
-    /// The samples written and deleted after the token's anchors. Deleted
-    /// samples only exist for sleep and workouts; other types report none.
+    /// The samples written and deleted after the token's anchors, up to
+    /// ``changesPerType`` of each type. The rest wait for the next token, so
+    /// a long time away never makes one reply too large for the bridge.
     private func changes(_ token: String) async throws -> Data {
         var anchors = try Self.anchors(of: token)
         var reply = ChangesReply()
         for (code, anchor) in anchors.sorted(by: { $0.key < $1.key }) {
-            let result = try await anchoredQuery(type: sampleType(code), predicate: nil, anchor: anchor)
+            let result = try await anchoredQuery(
+                type: HealthKitTypes.sample(code), predicate: nil, anchor: anchor, limit: Self.changesPerType
+            )
+            if result.samples.count + result.deleted.count >= Self.changesPerType { reply.hasMore = true }
             reply.upserted.append(contentsOf: result.samples.map(sample(of:)))
             reply.deleted.append(contentsOf: result.deleted.map(\.uuid.uuidString))
             if let next = result.anchor { anchors[code] = next }
@@ -128,6 +152,9 @@ public final class HealthPlugin: NativePlugin {
         HealthWire.sleep, HealthWire.oxygenSaturation, HealthWire.respiratoryRate, HealthWire.exercise,
         HealthWire.skinTemperature, HealthWire.activeCalories, HealthWire.distance, HealthWire.floorsClimbed
     ]
+
+    /// The most samples of one type in one changes reply.
+    private static let changesPerType = 1_000
 
     private static let available = 0
     private static let unsupported = 3
@@ -152,10 +179,10 @@ public final class HealthPlugin: NativePlugin {
                     predicate: predicate,
                     limit: limit,
                     sortDescriptors: sort
-                ) { [weak self] query, samples, error in
+                ) { @Sendable [weak self] query, samples, error in
                     Task { @MainActor in self?.forget(query) }
-                    if error != nil {
-                        continuation.resume(throwing: PluginError.native)
+                    if let error {
+                        continuation.resume(throwing: HealthKitTypes.failure(error))
                     } else {
                         continuation.resume(returning: samples ?? [])
                     }
@@ -173,7 +200,8 @@ public final class HealthPlugin: NativePlugin {
     private func anchoredQuery(
         type: HKSampleType,
         predicate: NSPredicate?,
-        anchor: HKQueryAnchor?
+        anchor: HKQueryAnchor?,
+        limit: Int = HKObjectQueryNoLimit
     ) async throws -> AnchoredResult {
         let holder = QueryHolder()
         return try await withTaskCancellationHandler {
@@ -182,11 +210,11 @@ public final class HealthPlugin: NativePlugin {
                     type: type,
                     predicate: predicate,
                     anchor: anchor,
-                    limit: HKObjectQueryNoLimit
-                ) { [weak self] query, samples, deleted, anchor, error in
+                    limit: limit
+                ) { @Sendable [weak self] query, samples, deleted, anchor, error in
                     Task { @MainActor in self?.forget(query) }
-                    if error != nil {
-                        continuation.resume(throwing: PluginError.native)
+                    if let error {
+                        continuation.resume(throwing: HealthKitTypes.failure(error))
                     } else {
                         continuation.resume(
                             returning: AnchoredResult(
@@ -242,42 +270,11 @@ public final class HealthPlugin: NativePlugin {
         guard !value.isEmpty, value.utf8.count <= 64 * 1024 else { throw PluginError.invalidArgument }
         return value
     }
-
-    private func objectType(_ code: Int) -> HKObjectType {
-        if code == HealthWire.exercise { return HKObjectType.workoutType() }
-        if code == HealthWire.sleep, let type = HKObjectType.categoryType(forIdentifier: .sleepAnalysis) {
-            return type
-        }
-        guard let type = HKObjectType.quantityType(forIdentifier: quantityIdentifier(code)) else {
-            preconditionFailure("unsupported health type code \(code)")
-        }
-        return type
-    }
-
-    private func sampleType(_ code: Int) -> HKSampleType {
-        guard let type = objectType(code) as? HKSampleType else {
-            preconditionFailure("unsupported health type code \(code)")
-        }
-        return type
-    }
-
-    private func quantityIdentifier(_ code: Int) -> HKQuantityTypeIdentifier {
-        switch code {
-        case HealthWire.heartRate: .heartRate
-        case HealthWire.restingHeartRate: .restingHeartRate
-        case HealthWire.hrvSdnn: .heartRateVariabilitySDNN
-        case HealthWire.steps: .stepCount
-        case HealthWire.oxygenSaturation: .oxygenSaturation
-        case HealthWire.respiratoryRate: .respiratoryRate
-        case HealthWire.skinTemperature: .appleSleepingWristTemperature
-        case HealthWire.activeCalories: .activeEnergyBurned
-        case HealthWire.distance: .distanceWalkingRunning
-        case HealthWire.floorsClimbed: .flightsClimbed
-        default: preconditionFailure("unsupported health type code \(code)")
-        }
-    }
     #else
     public init() {}
+
+    /// macOS has no health store to watch.
+    public static func registerLaunchHandlers() {}
 
     /// macOS has no health store: availability reports unsupported and every
     /// other call fails without prompting.
@@ -350,4 +347,5 @@ private enum Method {
     static let request: UInt32 = 3
     static let read: UInt32 = 4
     static let changesToken: UInt32 = 5
+    static let waitForChange: UInt32 = 7
 }

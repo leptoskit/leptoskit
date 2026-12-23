@@ -126,6 +126,11 @@ export interface RiveBatch {
 /** UI-thread guest; close is idempotent. Other calls after close throw. */
 export class Runtime {
 	constructor(wasm: ArrayBuffer, dataDir: string, cacheDir: string);
+	/**
+	 * Starts the app's Rust services; call it before `start`. `wake` is called
+	 * on later UI turns, whenever they have something for the guest: `pump`.
+	 */
+	activate(wake: () => void): void;
 	/** Registers an ArkTS plugin and grants its methods; returns its ID. */
 	register(name: string, methods: number[]): number;
 	/** Settles a call with 0 and reply bytes, or a bridge error code. */
