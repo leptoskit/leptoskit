@@ -230,6 +230,8 @@ enum WidgetTextStyle {
         let size: CGFloat
         let weight: CGFloat
         let italic: Bool
+        /// A system font made before the person turned Bold Text on or off stays as it was.
+        let boldText: Bool
     }
 
     /// The font every text view draws in: the declared face its family,
@@ -252,7 +254,8 @@ enum WidgetTextStyle {
         }
 
         let weight = WidgetFontWeight.uiKit(weightName)
-        let key = FontKey(size: size, weight: weight.rawValue, italic: italic)
+        let key = FontKey(
+            size: size, weight: weight.rawValue, italic: italic, boldText: UIAccessibility.isBoldTextEnabled)
 
         if let cached = fonts[key] { return cached }
 

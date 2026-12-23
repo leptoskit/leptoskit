@@ -19,6 +19,7 @@ use objc2_ui_kit::UIApplication;
 use objc2_ui_kit::UIApplicationDelegate;
 use objc2_ui_kit::UIFontMetrics;
 use objc2_ui_kit::UIFontTextStyleBody;
+use objc2_ui_kit::UILegibilityWeight;
 use objc2_ui_kit::UIScene;
 use objc2_ui_kit::UISceneConfiguration;
 use objc2_ui_kit::UISceneConnectionOptions;
@@ -125,6 +126,12 @@ pub fn text_scale(traits: &UITraitCollection) -> TextScale {
 	TextScale::new((shown / BODY) as f32)
 }
 
+/// Whether the person turned on Bold Text in Settings.
+fn bold_text(traits: &UITraitCollection) -> bool {
+	// SAFETY: The main thread reads the traits of its own view controller.
+	(unsafe { traits.legibilityWeight() }) == UILegibilityWeight::Bold
+}
+
 impl UIKitBackend {
 	/// Installs a live node as the content view of an existing controller.
 	///
@@ -214,6 +221,9 @@ struct SurfaceState {
 	controller: RefCell<Option<Weak<SurfaceController>>>,
 	/// The bounds and safe-area insets of the latest render.
 	layout: Cell<(CGSize, UIEdgeInsets)>,
+	/// Whether the latest render measured text for someone who turned on bold
+	/// text, which makes every system font heavier.
+	bold: Cell<bool>,
 }
 
 impl SurfaceState {
@@ -225,7 +235,16 @@ impl SurfaceState {
 		self.layout.set((size, insets));
 		let tree = (self.render)();
 		let mut surface = self.surface.borrow_mut();
-		surface.set_text_scale(text_scale(&controller.traitCollection()));
+		let traits = controller.traitCollection();
+
+		let bold = bold_text(&traits);
+
+		if self.bold.replace(bold) != bold {
+			crate::fonts_changed();
+			surface.refresh_text_measurer();
+		}
+
+		surface.set_text_scale(text_scale(&traits));
 		surface.set_viewport(size.width as f32, size.height as f32);
 		surface.set_safe_area(Rect::all_edges(
 			insets.top as f32,
@@ -290,9 +309,12 @@ define_class!(
 			// SAFETY: UIViewController implements this lifecycle selector.
 			unsafe { let _: () = msg_send![super(self), traitCollectionDidChange: previous]; }
 			let host = &self.ivars().host;
-			let scale = text_scale(&self.traitCollection());
-			// UIKit may tell while this host renders, which reads the scale itself.
-			let changed = host.surface.try_borrow().is_ok_and(|surface| surface.text_scale() != scale);
+			let traits = self.traitCollection();
+			let scale = text_scale(&traits);
+			// UIKit may tell while this host renders, which reads both itself.
+			let changed = host.surface.try_borrow().is_ok_and(|surface| {
+				surface.text_scale() != scale || host.bold.get() != bold_text(&traits)
+			});
 			if changed { host.refresh(); }
 		}
 
@@ -347,6 +369,7 @@ impl UIKitHost {
 					right: 0.0,
 				},
 			)),
+			bold: Cell::new(false),
 		});
 		let weak = Rc::downgrade(&state);
 		state

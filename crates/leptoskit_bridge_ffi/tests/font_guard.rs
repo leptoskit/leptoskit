@@ -77,11 +77,13 @@ const DESIGNATED: &[(&str, &str, usize, &str)] = &[
 	),
 	// The host's update status label sits outside the guest's layout tree.
 	(UPDATE_NOTICE, ".preferredFont(", 1, "text.font"),
-	// The Android system font, for text that names no declared family.
+	// The Android system font, for text that names no declared family, and any
+	// face as heavy as a text view draws it for someone who turned on bold
+	// text.
 	(
 		"leptoskit_bridge_ffi/mobile/NativeTextMeasurer.kt",
 		"Typeface.create(",
-		1,
+		2,
 		"NativeFonts.face(",
 	),
 	(

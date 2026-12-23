@@ -221,6 +221,8 @@ People choose a larger text size for their whole device, and native apps follow 
 
 Body text, up to 17 units, grows by the whole factor. A larger title grows by as many units as body text does, so it doesn't fill the screen. A generated Android app uses Android's own curve, which does much the same.
 
+Bold Text on iOS and Android makes every label heavier and a little wider, and layout makes room for it.
+
 Leave room for it. At the largest sizes text is two or three times as tall:
 
 - Give a box that holds text a smallest height, not a fixed one: `min-h-10` rather than `h-10`.

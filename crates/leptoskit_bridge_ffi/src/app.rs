@@ -899,6 +899,14 @@ impl App {
 		self.record(Ok(()))
 	}
 
+	/// Measures text again in the system's new fonts.
+	fn fonts_changed(&mut self) -> i32 {
+		#[cfg(target_os = "ios")]
+		leptoskit_uikit::fonts_changed();
+		self.host_mut().refresh_text_measurer();
+		self.record(Ok(()))
+	}
+
 	/// Sends an event to the rendered node it names, if it still exists.
 	/// While the `DevTools` hub waits to pick a node, the next press picks
 	/// the node instead of reaching the guest.
