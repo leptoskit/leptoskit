@@ -248,12 +248,10 @@ impl Opener {
 			.as_ref()
 			.and_then(|first| first.downcast_ref::<NSTextView>())
 			.filter(|editor| editor.isFieldEditor());
-		let field = editor
-			.and_then(|editor| editor.delegate())
-			.and_then(|delegate| {
-				let delegate: Retained<AnyObject> = delegate.into();
-				delegate.downcast::<NSView>().ok()
-			});
+		let field = editor.and_then(NSTextView::delegate).and_then(|delegate| {
+			let delegate: Retained<AnyObject> = delegate.into();
+			delegate.downcast::<NSView>().ok()
+		});
 		let selection = field
 			.as_ref()
 			.and(editor)
