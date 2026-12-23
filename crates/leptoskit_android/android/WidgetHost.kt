@@ -1312,11 +1312,15 @@ class WidgetHost(
             control.background = if (sharedPaint) null else node.nativeBackground
 
             if (!sharedPaint) {
+                // The app's own text color goes with its page, whatever the theme is, so the fill suits the text:
+                // of the two below, the one it stands out from more.
+                val onDark =
+                    if (props.isNull("color")) dark else android.graphics.Color.luminance(foregroundColor) > 0.24f
                 control.backgroundTintList =
                     ColorStateList.valueOf(
                         if (control is EditText) {
                             foregroundColor
-                        } else if (dark) {
+                        } else if (onDark) {
                             0xff424242.toInt()
                         } else {
                             0xffe0e0e0.toInt()

@@ -43,6 +43,41 @@ struct MacFocusTests {
         #expect(field.focusRingType != .none)
     }
 
+    /// The app's text color goes with its page. White text on a dark page is white on white in the light theme's
+    /// field, and what is selected in it is hard to read too, so the control takes the theme that suits its text.
+    @Test func controlsTakeTheThemeTheirTextCanBeReadIn() throws {
+        let view = NSView()
+        view.appearance = NSAppearance(named: .aqua)
+        let renderer = MacWidgetRenderer(view: view)
+        let kinds = ["TextInput", "TextArea", "Button"]
+        let nodes = kinds.enumerated().map { index, kind in
+            "{\"Create\":{\"id\":\(index + 2),\"kind\":\"\(kind)\",\"props\":{}}},"
+                + "{\"InsertChild\":{\"parent\":1,\"child\":\(index + 2),\"index\":\(index)}}"
+        }
+        try renderer.render(decode("""
+        {"version":1,"root":1,"mutations":[
+          {"Create":{"id":1,"kind":"View","props":{}}},\(nodes.joined(separator: ","))]}
+        """))
+        let controls = try #require(view.subviews.first?.subviews)
+        #expect(controls.count == kinds.count)
+
+        // White, black, red, and no color of the app's.
+        for (color, theme) in [
+            ("4294967295", NSAppearance.Name.darkAqua), ("255", .aqua), ("4014228735", nil), ("4294967295", .darkAqua),
+            ("null", nil)
+        ] {
+            let updates = kinds.indices.map { "{\"UpdateProps\":{\"id\":\($0 + 2),\"props\":{\"color\":\(color)}}}" }
+            try renderer.render(decode("""
+            {"version":1,"root":1,"mutations":[\(updates.joined(separator: ","))]}
+            """))
+
+            for (kind, control) in zip(kinds, controls) {
+                #expect(control.appearance?.name == theme, "\(kind) in \(color)")
+                #expect(control.effectiveAppearance.name == theme ?? .aqua, "\(kind) in \(color)")
+            }
+        }
+    }
+
     /// Focus is reported when the field gains it, not at the first keystroke, and only once.
     @Test func fieldReportsFocusWhenItGainsItAndBlurWhenEditingEnds() throws {
         let window = NSWindow(

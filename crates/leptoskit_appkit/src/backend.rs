@@ -181,6 +181,9 @@ struct Widget {
 	corner_radius: Option<f32>,
 	/// The tooltip, hover tracking, and secondary clicks of `view`.
 	pointer: Pointer,
+	/// Whether the text needs a dark fill (`true`) or a light one, when the
+	/// app's color for it settles that.
+	dark_fill: Option<bool>,
 }
 
 impl Widget {
@@ -189,6 +192,13 @@ impl Widget {
 		if let Control::Vector(layers) = &mut self.control {
 			layers.redraw();
 		}
+	}
+
+	/// Shows the view in the theme its text can be read in, or else in the
+	/// application's.
+	fn set_theme(&self, theme: Option<&NSAppearance>) {
+		let own = self.dark_fill.map(aqua);
+		self.view.setAppearance(own.as_deref().or(theme));
 	}
 
 	/// The view children are added to.
@@ -540,7 +550,6 @@ impl AppKitBackend {
 			NativeKind::ScrollView => build_scroll(mtm, target()),
 		};
 
-		view.setAppearance(self.appearance.as_deref());
 		Widget {
 			id,
 			kind,
@@ -554,6 +563,7 @@ impl AppKitBackend {
 			scroll_offset: None,
 			backdrop: None,
 			corner_radius: None,
+			dark_fill: None,
 			pointer: Pointer::default(),
 		}
 	}
@@ -1225,6 +1235,63 @@ fn sync_corners(view: &NSView, kind: NativeKind, requested: Option<f32>) {
 	layer.setCornerCurve(curve);
 }
 
+/// The light or the dark appearance `AppKit` supplies.
+fn aqua(dark: bool) -> Retained<NSAppearance> {
+	// SAFETY: AppKit exports immutable appearance-name strings.
+	let name = unsafe {
+		if dark {
+			NSAppearanceNameDarkAqua
+		} else {
+			NSAppearanceNameAqua
+		}
+	};
+
+	NSAppearance::appearanceNamed(name).expect("AppKit supplies Aqua appearances")
+}
+
+/// Whether a control's text needs a dark fill (`true`) or a light one.
+///
+/// `AppKit` picks the fill of a field and a button, and the color of a
+/// selection, to suit its own text. An application's color goes with its page
+/// instead: white text on a dark page cannot be read on the light theme's
+/// white field. A color that shows on either fill gives `None`.
+fn dark_fill(kind: NativeKind, props: &NativeProps) -> Option<bool> {
+	if !matches!(
+		kind,
+		NativeKind::TextInput
+			| NativeKind::PasswordInput
+			| NativeKind::NumberInput
+			| NativeKind::TextArea
+			| NativeKind::Button
+	) {
+		return None;
+	}
+
+	let color = props.color?;
+	let linear = |channel: u8| {
+		let value = f64::from(channel) / 255.0;
+
+		if value <= 0.040_45 {
+			value / 12.92
+		} else {
+			((value + 0.055) / 1.055).powf(2.4)
+		}
+	};
+	let luminance = 0.2126 * linear(color.red())
+		+ 0.7152 * linear(color.green())
+		+ 0.0722 * linear(color.blue());
+
+	// Where the contrast with the light theme's white field, and with the
+	// dark one's #1e1e1e, falls under 2 to 1.
+	if luminance > 0.475 {
+		Some(true)
+	} else if luminance < 0.076 {
+		Some(false)
+	} else {
+		None
+	}
+}
+
 /// How strongly a placeholder shows its field's text color.
 const PLACEHOLDER_OPACITY: f64 = 0.45;
 
@@ -1534,28 +1601,18 @@ impl NativeBackend for AppKitBackend {
 
 	fn set_dark_mode(&mut self, dark: bool) {
 		let _events = self.sink.suppress();
-		// SAFETY: AppKit exports immutable appearance-name strings.
-		let name = unsafe {
-			if dark {
-				NSAppearanceNameDarkAqua
-			} else {
-				NSAppearanceNameAqua
-			}
-		};
+		let appearance = aqua(dark);
 
 		if self
 			.appearance
 			.as_ref()
-			.is_some_and(|current| current.name().isEqualToString(name))
+			.is_some_and(|current| current.name().isEqualToString(&appearance.name()))
 		{
 			return;
 		}
 
-		let appearance =
-			NSAppearance::appearanceNamed(name).expect("AppKit supplies Aqua appearances");
-
 		for widget in self.widgets.iter().flatten() {
-			widget.view.setAppearance(Some(&appearance));
+			widget.set_theme(Some(&appearance));
 		}
 
 		self.appearance = Some(appearance);
@@ -1609,6 +1666,8 @@ impl NativeBackend for AppKitBackend {
 			.pointer
 			.sync(self.mtm, &widget.view, id, &self.sink, props);
 		apply_control(&mut widget.control, props);
+		widget.dark_fill = dark_fill(kind, props);
+		widget.set_theme(self.appearance.as_deref());
 		widget.remember(props);
 
 		if self.widgets.len() <= id.index() {
@@ -1637,6 +1696,9 @@ impl NativeBackend for AppKitBackend {
 		widget.sync_backdrop(props);
 		widget.pointer.sync(mtm, &widget.view, id, &sink, props);
 		apply_control(&mut widget.control, props);
+		let dark_fill = dark_fill(widget.kind, props);
+		let refilled = widget.dark_fill != dark_fill;
+		widget.dark_fill = dark_fill;
 		widget.remember(props);
 		let live = props.aria().effective_live(widget.kind);
 		let announced = (live != leptoskit_native::Live::Off)
@@ -1650,6 +1712,10 @@ impl NativeBackend for AppKitBackend {
 			}
 
 			widget.announced = announced;
+		}
+
+		if refilled {
+			self.expect_widget(id).set_theme(self.appearance.as_deref());
 		}
 
 		self.note_scroll_offset(id, props);

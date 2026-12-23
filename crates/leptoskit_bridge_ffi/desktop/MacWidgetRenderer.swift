@@ -1035,11 +1035,16 @@ enum MacWidgetStyle {
     private static func applyText(_ props: WidgetProps, to widget: NSView) {
         if let button = widget as? NSButton, !(button is MacSelectButton) {
             applyButton(props, to: button)
+            button.suitFill(to: props.color)
         }
 
-        if let field = widget as? NSTextField { applyField(props, to: field) }
+        if let field = widget as? NSTextField {
+            applyField(props, to: field)
+            field.suitFill(to: props.color)
+        }
 
         if let area = widget as? MacTextArea {
+            area.suitFill(to: props.color)
             area.apply(
                 props, font: font(props), color: props.color.map(color) ?? .labelColor,
                 placeholder: placeholderColor(props), alignment: alignment(props))

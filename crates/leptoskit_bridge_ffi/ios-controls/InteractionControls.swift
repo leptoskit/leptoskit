@@ -166,6 +166,15 @@ extension UIKitControls {
         renderer.settleEdits()
         record(shows("H E Y", 3), "a refused letter goes, and the cursor goes back")
 
+        // An accent of its own, and then one in its letter: the same text to Swift, and not as long.
+        try answer("{\"value\":\"cafe\\u0301\"}")
+
+        if let beforeE = field.position(from: field.beginningOfDocument, offset: 3) {
+            field.selectedTextRange = field.textRange(from: beforeE, to: beforeE)
+        }
+        try answer("{\"value\":\"1 caf\\u00e9\"}")
+        record(shows("1 caf\u{E9}", 3), "the cursor counts an accent as the text has it")
+
         try answer("{\"value\":\"\"}")
         try answer("{}")
         field.insertText("mine")
