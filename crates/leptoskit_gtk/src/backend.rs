@@ -1099,7 +1099,9 @@ impl NativeBackend for GtkBackend {
 				button.upcast()
 			}
 			NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
+				crate::theme::load();
 				let entry = gtk::Entry::new();
+				entry.add_css_class(crate::theme::FIELD);
 				entry.set_visibility(kind != NativeKind::PasswordInput);
 				entry.set_input_purpose(match kind {
 					NativeKind::PasswordInput => gtk::InputPurpose::Password,
@@ -2264,9 +2266,20 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 		.expect("formatting a String cannot fail");
 	}
 
-	if kind == NativeKind::Pressable || (kind == NativeKind::Button && props.background.is_some()) {
+	// The theme fills a control to suit its own text. An application's text
+	// color goes with the page behind the control, so the page shows through.
+	let own_text = props.color.is_some();
+
+	if kind == NativeKind::Pressable || (kind == NativeKind::Button && props.is_custom_drawn()) {
 		css.push_str(
 			"button { background: transparent; border: 0; box-shadow: none; padding: 0; }",
+		);
+	} else if kind == NativeKind::Button && own_text {
+		css.push_str(
+			"button { background: alpha(currentColor, 0.08); border-color: alpha(currentColor, \
+			 0.3); box-shadow: none; text-shadow: none; } button:hover { background: \
+			 alpha(currentColor, 0.14); } button:active { background: alpha(currentColor, 0.22); \
+			 } button:disabled { opacity: 0.5; }",
 		);
 	}
 
@@ -2274,6 +2287,11 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 		css.push_str(
 			"scrolledwindow, textview, textview text { background: transparent; border: 0; \
 			 box-shadow: none; }",
+		);
+	} else if kind == NativeKind::TextArea && own_text {
+		css.push_str(
+			"textview, textview text { background: transparent; } scrolledwindow { outline: 1px \
+			 solid alpha(currentColor, 0.3); outline-offset: -1px; }",
 		);
 	}
 
@@ -2289,6 +2307,11 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 		if props.is_custom_drawn() {
 			css.push_str(
 				"entry { background: transparent; border: 0; box-shadow: none; padding: 0; }",
+			);
+		} else if own_text {
+			css.push_str(
+				"entry { background: transparent; border-color: alpha(currentColor, 0.3); \
+				 box-shadow: none; }",
 			);
 		}
 
@@ -3239,6 +3262,7 @@ mod gtk_tests {
 		a_spinner_reads_as_progress_unless_it_has_a_role();
 		text_keeps_the_space_around_it();
 		an_empty_text_area_shows_its_placeholder();
+		plain_controls_can_be_read_on_the_apps_page();
 		keys_reach_the_app_before_the_control();
 		a_popover_opens_beside_its_anchor_every_time();
 		a_list_leaves_the_field_it_hangs_from_alone();
@@ -3536,13 +3560,13 @@ mod gtk_tests {
 			.expect("the root has a frame");
 		let frame = backend.view(area).expect("the field has a frame");
 		let buffer = control::<gtk::TextView>(&backend, area).buffer();
-		// Only the placeholder is in a faded color.
+		// Only the placeholder is in this faded color.
 		let shows = |hint: bool| {
 			let main = gtk::glib::MainContext::default();
 			let end = Instant::now() + Duration::from_secs(5);
 
 			while drawn(&frame).is_none_or(|node| {
-				String::from_utf8_lossy(&node.serialize()).contains("rgba(255,0,0") != hint
+				String::from_utf8_lossy(&node.serialize()).contains("rgba(255,0,0,0.6") != hint
 			}) {
 				assert!(Instant::now() < end, "the placeholder shows: {hint}");
 				main.iteration(false);
@@ -4117,6 +4141,112 @@ mod gtk_tests {
 		// Downloaded as premultiplied BGRA in native byte order.
 		let at = (y * width + x) * 4;
 		u32::from_be_bytes([data[at + 2], data[at + 1], data[at], data[at + 3]])
+	}
+
+	/// The app's text color goes with the app's page. Drawn on a fill the
+	/// theme picked for its own text, white text on a dark page was white on
+	/// white, and selected text was dark on dark.
+	fn plain_controls_can_be_read_on_the_apps_page() {
+		let kinds = [
+			NativeKind::TextInput,
+			NativeKind::TextArea,
+			NativeKind::Button,
+		];
+		let settings = gtk::Settings::default().expect("a display has settings");
+		let themed_dark = settings.is_gtk_application_prefer_dark_theme();
+
+		// Each page is the opposite of the theme.
+		for dark_theme in [false, true] {
+			settings.set_gtk_application_prefer_dark_theme(dark_theme);
+			let (page, ink) = if dark_theme {
+				(Color(0xffff_ffff), Color(0x0000_00ff))
+			} else {
+				(Color(0x0000_00ff), Color(0xffff_ffff))
+			};
+			let mut yoga = Yoga::new();
+			let root = yoga.create_node();
+			let controls = kinds.map(|_| yoga.create_node());
+			let mut backend = GtkBackend::new();
+			let mut mutations = vec![create(
+				root,
+				NativeKind::View,
+				NativeProps {
+					background: Some(page),
+					..NativeProps::default()
+				},
+			)];
+
+			for (index, (control, kind)) in controls.into_iter().zip(kinds).enumerate() {
+				mutations.push(create(
+					control,
+					kind,
+					NativeProps {
+						text: Some("MMMMMM".into()),
+						color: Some(ink),
+						..NativeProps::default()
+					},
+				));
+				mutations.push(Mutation::InsertChild {
+					parent: root,
+					child: control,
+					index,
+				});
+				mutations.push(layout(control, 40.0 * index as f32, 40.0));
+			}
+
+			mutations.push(layout(root, 0.0, 120.0));
+			batch(&mut backend, mutations);
+			let window = backend
+				.open_window(root, "readable", 200, 120)
+				.expect("the page opens");
+			window.present();
+			let entry = backend
+				.control(controls[0])
+				.and_downcast::<gtk::Entry>()
+				.expect("a text field is an entry");
+			entry.grab_focus();
+			entry.select_region(0, -1);
+			let page = backend.view(root).expect("the page has a frame");
+			let main = gtk::glib::MainContext::default();
+			let end = Instant::now() + Duration::from_secs(5);
+
+			while drawn(&page).is_none() {
+				assert!(Instant::now() < end, "the page draws");
+				main.iteration(false);
+			}
+
+			let texture = painted(&backend, &window, root);
+			// How bright a pixel is, from 0 to 255.
+			let light = |x: usize, y: usize| {
+				let [red, green, blue, _] = pixel(&texture, x, y).to_be_bytes();
+				(u32::from(red) + u32::from(green) + u32::from(blue)) / 3
+			};
+
+			for (index, kind) in kinds.into_iter().enumerate() {
+				let top = 40 * index;
+				// Inside the border, right of the text and above its line.
+				let fill = light(190, top + 6);
+				let text = (0..40)
+					.flat_map(|y| (0..200).map(move |x| (x, y)))
+					.filter(|(x, y)| (6..194).contains(x) && (6..34).contains(y))
+					.map(|(x, y)| light(x, top + y).abs_diff(fill))
+					.max()
+					.expect("the control has pixels");
+
+				assert!(
+					fill.abs_diff(light(199, 119)) < 60,
+					"the page shows through {kind:?}, dark theme: {dark_theme}"
+				);
+				assert!(
+					text > 170,
+					"the text of {kind:?} stands out by {text}, dark theme: {dark_theme}"
+				);
+			}
+
+			window.close();
+		}
+
+		settings.set_gtk_application_prefer_dark_theme(themed_dark);
 	}
 
 	/// A scroll view's content draws only the rows near what it shows, and

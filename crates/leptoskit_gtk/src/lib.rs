@@ -31,6 +31,8 @@ mod radio;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod text;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+mod theme;
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod vector;
 
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
