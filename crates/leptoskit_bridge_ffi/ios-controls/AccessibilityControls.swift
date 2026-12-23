@@ -1,0 +1,117 @@
+import LeptosKitBridge
+import UIKit
+
+/// What VoiceOver finds of the roles and states an app declares on plain views, text and pressables.
+extension UIKitControls {
+    func accessibilityControls() throws {
+        try namedViews()
+        try declaredStates()
+        try reusedText()
+    }
+
+    /// Renders one view around another, handing `body` both and a function that gives the outer one new
+    /// properties.
+    private func containing(
+        _ inner: String, _ kind: String = "view", _ props: String,
+        _ body: (UIView, UIView, (String) throws -> Void) throws -> Void
+    ) throws {
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+        window?.rootViewController?.view.addSubview(host)
+        let renderer = MobileWidgetRenderer(view: host, devtools: nil)
+        defer { renderer.close(); host.removeFromSuperview() }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        func render(_ mutations: String) throws {
+            let json = "{\"version\":1,\"root\":1,\"mutations\":[\(mutations)]}"
+            try renderer.render(decoder.decode(Transaction.self, from: Data(json.utf8)))
+        }
+        try render("""
+        {"Create":{"id":1,"kind":"\(kind)","props":\(props)}},
+        {"UpdateLayout":{"id":1,"x":0,"y":0,"width":320,"height":640}},
+        {"Create":{"id":2,"kind":"\(inner)","props":{"text":"Inside","accessibility_label":"Inside"}}},
+        {"InsertChild":{"parent":1,"child":2,"index":0}},
+        {"UpdateLayout":{"id":2,"x":0,"y":0,"width":200,"height":44}}
+        """)
+
+        guard let outer = host.subviews.first, let child = outer.subviews.first else {
+            record(false, "a view and its child are created")
+
+            return
+        }
+        try body(outer, child) { try render("{\"UpdateProps\":{\"id\":1,\"props\":\($0)}}") }
+    }
+
+    private func namedViews() throws {
+        try containing("text", #"{"accessibility_label":"Settings"}"#) { view, text, update in
+            record(
+                !view.isAccessibilityElement && text.isAccessibilityElement
+                    && view.accessibilityContainerType == .semanticGroup,
+                "a named view is a group whose text VoiceOver still finds")
+
+            try update(#"{"accessibility_label":"Delete?","aria":{"role":"alertdialog","aria_modal":true}}"#)
+            record(
+                !view.isAccessibilityElement && view.accessibilityViewIsModal,
+                "a named dialog keeps VoiceOver inside and shows its contents")
+
+            try update(#"{"accessibility_label":"4 of 5 stars","aria":{"role":"img"}}"#)
+            record(
+                view.isAccessibilityElement && view.accessibilityTraits == .image && !view.accessibilityViewIsModal,
+                "a named image is one element, whatever draws it")
+
+            try update(#"{"accessibility_label":"Files","aria":{"role":"list"}}"#)
+            record(
+                !view.isAccessibilityElement && view.accessibilityContainerType == .list
+                    && view.accessibilityTraits.isEmpty,
+                "a list says where it starts and ends, and is no longer an image")
+
+            try update("{}")
+            record(
+                !view.isAccessibilityElement && view.accessibilityContainerType == .none,
+                "a view the app says nothing about is only layout")
+        }
+        try containing("view", #"{"accessibility_label":"Online"}"#) { view, child, _ in
+            record(child.isAccessibilityElement, "a named view that holds nothing is an element")
+            record(!view.isAccessibilityElement, "and the named view around it is not")
+        }
+    }
+
+    private func declaredStates() throws {
+        try containing("view", "pressable", #"{"accessibility_label":"More","aria":{"aria_expanded":false}}"#
+        ) { press, _, update in
+            if #available(iOS 18.0, *) {
+                record(press.accessibilityExpandedStatus == .collapsed, "a closed menu button is collapsed")
+                try update(#"{"accessibility_label":"More","aria":{"aria_expanded":true}}"#)
+                record(press.accessibilityExpandedStatus == .expanded, "an open menu button is expanded")
+                try update(#"{"accessibility_label":"More"}"#)
+                record(press.accessibilityExpandedStatus == .unsupported, "a plain button is neither")
+            }
+            try update(#"{"accessibility_label":"Bold","aria":{"aria_pressed":"true"}}"#)
+            record(
+                press.accessibilityTraits == [.button, .toggleButton] && press.accessibilityValue == "1",
+                "a pressed toggle button is on")
+            try update(#"{"accessibility_label":"Agree","aria":{"role":"checkbox","aria_checked":"false"}}"#)
+            record(
+                press.accessibilityTraits == [.button, .toggleButton] && press.accessibilityValue == "0",
+                "a custom checkbox is off")
+            try update(#"{"accessibility_label":"Large","aria":{"role":"radio","aria_checked":"true"}}"#)
+            record(
+                press.accessibilityTraits == [.button, .selected] && press.accessibilityValue == nil,
+                "the checked radio button is the selected one")
+            try update(#"{"accessibility_label":"Home","aria":{"role":"link","aria_current":"page"}}"#)
+            record(press.accessibilityTraits == [.link, .selected], "the link to the current page is selected")
+        }
+    }
+
+    private func reusedText() throws {
+        try containing("view", "text", #"{"text":"Title","aria":{"role":"heading"}}"#) { text, _, update in
+            record(text.accessibilityTraits == [.staticText, .header], "text with the heading role is a heading")
+            try update(#"{"text":"Body","aria":{"aria_hidden":true}}"#)
+            record(!text.isAccessibilityElement && text.accessibilityElementsHidden, "hidden text is not found")
+            try update(#"{"text":"Body"}"#)
+            record(
+                text.isAccessibilityElement && !text.accessibilityElementsHidden
+                    && text.accessibilityTraits == .staticText,
+                "text the app says nothing about is text again")
+        }
+    }
+}
