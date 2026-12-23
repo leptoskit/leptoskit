@@ -16,6 +16,7 @@ description = "The leptoskit GTK4 widget backend for Linux."
 leptoskit_native = { workspace = true }
 leptoskit_yoga = { workspace = true }
 gtk = { package = "gtk4", version = "0.9", features = ["v4_6"] }
+libc = "0.2"
 pangocairo = "0.20"
 
 [dev-dependencies]

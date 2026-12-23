@@ -6492,6 +6492,7 @@ dependencies = [
  "leptoskit_native",
  "leptoskit_rive",
  "leptoskit_yoga",
+ "libc",
  "libtest-mimic",
  "pangocairo",
 ]
