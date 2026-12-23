@@ -212,7 +212,7 @@ fn refreshing_bindings_sends_only_the_labels_that_changed() {
 	host.updated.clear();
 
 	marked.set(true);
-	assert!(tree.refresh_reactive(&mut host));
+	assert!(tree.settle(&mut host));
 	assert_eq!(host.updated, vec![children[1]]);
 	assert_eq!(host.commits, 2);
 	assert_eq!(
@@ -226,7 +226,7 @@ fn refreshing_bindings_sends_only_the_labels_that_changed() {
 
 	// A refresh with nothing to send costs no commit, so a frame that changes
 	// no bound value does not reach the host at all.
-	assert!(!tree.refresh_reactive(&mut host));
+	assert!(!tree.settle(&mut host));
 	assert_eq!(host.commits, 2);
 	assert_eq!(host.created.len(), 3);
 }
@@ -278,17 +278,17 @@ fn a_refresh_reads_only_the_bindings_whose_signals_changed() {
 	let built = [count(0), count(1)];
 
 	// The first refresh reads each binding once, which subscribes it.
-	assert!(!tree.refresh_reactive(&mut host));
+	assert!(!tree.settle(&mut host));
 	assert_eq!([count(0), count(1)], [built[0] + 1, built[1] + 1]);
 
 	// A frame that changed nothing reads nothing.
-	assert!(!tree.refresh_reactive(&mut host));
+	assert!(!tree.settle(&mut host));
 	assert_eq!([count(0), count(1)], [built[0] + 1, built[1] + 1]);
 
 	// Several writes before a frame read the label once.
 	second.set(1);
 	second.set(2);
-	assert!(tree.refresh_reactive(&mut host));
+	assert!(tree.settle(&mut host));
 	assert_eq!([count(0), count(1)], [built[0] + 1, built[1] + 2]);
 	assert!(texts(&host).iter().any(|text| text == "1: 2"));
 	assert!(texts(&host).iter().any(|text| text == "0: 0"));
@@ -311,20 +311,20 @@ fn a_label_built_again_follows_the_signal_it_reads_now() {
 	let mut host = RecordedHost::default();
 	tree.update(screen(first), &mut host);
 
-	tree.refresh_reactive(&mut host);
+	tree.settle(&mut host);
 
 	// The same node, built again with a binding that reads another signal.
 	tree.update(screen(second), &mut host);
-	tree.refresh_reactive(&mut host);
+	tree.settle(&mut host);
 	assert_eq!(shown(&host), ["10"]);
 
 	second.set(11);
-	assert!(tree.refresh_reactive(&mut host));
+	assert!(tree.settle(&mut host));
 	assert_eq!(shown(&host), ["11"]);
 
 	// The signal the old binding read no longer reaches the label.
 	first.set(5);
-	assert!(!tree.refresh_reactive(&mut host));
+	assert!(!tree.settle(&mut host));
 	assert_eq!(shown(&host), ["11"]);
 }
 
@@ -356,31 +356,31 @@ fn a_screen_of_few_labels_reads_them_all_and_a_crowded_one_follows_signals() {
 
 	// A few labels: each refresh reads them, and the label follows nothing.
 	tree.update(screen(false), &mut host);
-	tree.refresh_reactive(&mut host);
+	tree.settle(&mut host);
 	let before = reads_now();
-	assert!(!tree.refresh_reactive(&mut host));
+	assert!(!tree.settle(&mut host));
 	assert_eq!(reads_now(), before + 1);
 	count.set(1);
-	assert!(tree.refresh_reactive(&mut host));
+	assert!(tree.settle(&mut host));
 	assert_eq!(shown(&host), ["Count: 1"]);
 
 	// Crowded: a refresh reads only what changed.
 	tree.update(screen(true), &mut host);
-	tree.refresh_reactive(&mut host);
+	tree.settle(&mut host);
 	let before = reads_now();
-	assert!(!tree.refresh_reactive(&mut host));
+	assert!(!tree.settle(&mut host));
 	assert_eq!(reads_now(), before);
 	count.set(2);
-	assert!(tree.refresh_reactive(&mut host));
+	assert!(tree.settle(&mut host));
 	assert_eq!(reads_now(), before + 1);
 
 	assert_eq!(shown(&host), ["Count: 2"]);
 
 	// Back to a few: reads them all again, and still shows each change.
 	tree.update(screen(false), &mut host);
-	tree.refresh_reactive(&mut host);
+	tree.settle(&mut host);
 	count.set(3);
-	assert!(tree.refresh_reactive(&mut host));
+	assert!(tree.settle(&mut host));
 	assert_eq!(shown(&host), ["Count: 3"]);
 }
 
@@ -1308,11 +1308,9 @@ fn a_region_splice_sends_only_its_own_subtree() {
 			"insert 19 20 0",
 			"commit",
 			"--",
-			// Each row's `Show` drops its own detail.
+			// Each row's `Show` drops its own detail, all in one commit.
 			"delete 15",
-			"commit",
 			"delete 7",
-			"commit",
 			"delete 20",
 			"commit",
 			"--",

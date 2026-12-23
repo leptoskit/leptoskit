@@ -10,6 +10,7 @@ members = [
 	"crates/leptoskit_db/tests/pack_fixture",
 	"crates/leptoskit_db/tests/studio_fixture",
 	"crates/leptoskit_rpc/tests/guest_fixture",
+	"crates/leptoskit_wasm/tests/busy_guest_fixture",
 	"crates/leptoskit_wasm/tests/trace_guest_fixture",
 	"docs/site",
 	# Listed one by one rather than as `examples/*`: huddle is a folder of
@@ -318,6 +319,7 @@ leptoskit_platform_horizon = { path = "crates/leptoskit_platform_horizon", versi
 leptoskit_platform_oculus = { path = "crates/leptoskit_platform_oculus", version = "0.5.1" }
 leptoskit_plugin = { path = "crates/leptoskit_plugin", version = "0.5.1" }
 leptoskit_plugin_accelerometer = { path = "crates/leptoskit_plugin_accelerometer", version = "0.5.1" }
+leptoskit_plugin_accessibility = { path = "crates/leptoskit_plugin_accessibility", version = "0.5.1" }
 leptoskit_plugin_age_range = { path = "crates/leptoskit_plugin_age_range", version = "0.5.1" }
 leptoskit_plugin_android_alarm_manager = { path = "crates/leptoskit_plugin_android_alarm_manager", version = "0.5.1" }
 leptoskit_plugin_android_intent = { path = "crates/leptoskit_plugin_android_intent", version = "0.5.1" }

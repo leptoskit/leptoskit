@@ -27,4 +27,4 @@ jobs:
           save-if: false
       - name: test
         shell: bash
-        run: cargo test --locked --no-fail-fast --package leptoskit_windows --test accessibility --test settings --test scratch_text -- --nocapture --test-threads=1
+        run: cargo test --locked --no-fail-fast --package leptoskit_plugin_accessibility -- --nocapture --test-threads=1

@@ -677,6 +677,8 @@ in
           crates/leptoskit_plugin_health/harmonyos/health_test.ts
         deno test --config crates/leptoskit_plugin_localization/harmonyos/deno.json \
           crates/leptoskit_plugin_localization/harmonyos/localization_test.ts
+        deno test --config crates/leptoskit_plugin_accessibility/harmonyos/deno.json \
+          crates/leptoskit_plugin_accessibility/harmonyos/accessibility_test.ts
       '';
       description = "Check HarmonyOS render mutations, ArkTS plugin dispatch, and ArkTS plugins (no device SDK required).";
       binary = "bash";
@@ -1243,6 +1245,7 @@ in
         export WASM_BINDGEN_TEST_WEBDRIVER_JSON="$(bash "$DEVENV_ROOT/setup/scripts/chrome_for_tests.sh")"
         CHROMEDRIVER="$DEVENV_PROFILE/bin/chromedriver" \
           cargo test --locked --target wasm32-unknown-unknown \
+            --package leptoskit_plugin_accessibility \
             --package leptoskit_plugin_audio \
             --package leptoskit_plugin_battery \
             --package leptoskit_plugin_device \

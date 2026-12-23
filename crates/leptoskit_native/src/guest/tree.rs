@@ -382,8 +382,13 @@ impl Tree {
 	///
 	/// A list or a condition rebuilds only its own children. Bindings then
 	/// rewrite the nodes whose value differs, in the same turn, so a handler
-	/// that changes both pays for both and for nothing around them.
-	pub(super) fn settle(&mut self, host: &mut impl Host) {
+	/// that changes both pays for both and for nothing around them. The host
+	/// hears of all of it in one commit: a screen whose every list follows
+	/// one signal costs one commit per turn, not one per list. Returns
+	/// whether there was anything to commit.
+	pub(super) fn settle(&mut self, host: &mut impl Host) -> bool {
+		let mut changed = false;
+
 		// A region that runs while settling can queue another. A handful of
 		// passes covers a list whose items are themselves lists; past that the
 		// closure is writing a signal it reads, and stopping beats looping.
@@ -399,11 +404,17 @@ impl Tree {
 					continue;
 				};
 				let children = slot.evaluate();
-				self.splice(id, children, host);
+				changed |= self.splice(id, children, host);
 			}
 		}
 
-		self.refresh_reactive(host);
+		changed |= self.refresh_bindings(host);
+
+		if changed {
+			host.commit();
+		}
+
+		changed
 	}
 
 	/// Replaces the children of `parent` with `children`, reusing a child that
@@ -411,11 +422,12 @@ impl Tree {
 	///
 	/// Only the region's own subtree is moved out and rebuilt; the rest of the
 	/// tree stays where it is, so a list that changes costs its own rows
-	/// rather than the size of the screen around it.
-	fn splice(&mut self, parent: i64, children: Vec<(u64, Element)>, host: &mut impl Host) {
+	/// rather than the size of the screen around it. Returns whether `parent`
+	/// was there to change; the caller commits.
+	fn splice(&mut self, parent: i64, children: Vec<(u64, Element)>, host: &mut impl Host) -> bool {
 		let Some(previous_children) = self.nodes.get(&parent).map(|node| node.children.clone())
 		else {
-			return;
+			return false;
 		};
 
 		// The replaced subtree, parents before children, moved rather than
@@ -518,7 +530,7 @@ impl Tree {
 		}
 
 		self.build_ops.clear();
-		host.commit();
+		true
 	}
 
 	/// Immediately removes an un-reused subtree from `self.nodes` in forward
@@ -763,8 +775,9 @@ impl Tree {
 	/// [`READ_EVERY_BINDING_UP_TO`], it reads the bindings of the nodes
 	/// built since the last one, which subscribes them, and of the nodes
 	/// whose bindings read a signal that changed since. A node is encoded
-	/// only when its value actually differs.
-	pub(super) fn refresh_reactive(&mut self, host: &mut impl Host) -> bool {
+	/// only when its value actually differs. Returns whether any did; the
+	/// caller commits.
+	fn refresh_bindings(&mut self, host: &mut impl Host) -> bool {
 		let subscribe = self.bound.len() > READ_EVERY_BINDING_UP_TO;
 
 		if subscribe != self.subscribed {
@@ -779,7 +792,6 @@ impl Tree {
 
 		if changed {
 			self.wire_arena.clear();
-			host.commit();
 		}
 
 		changed

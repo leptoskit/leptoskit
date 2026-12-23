@@ -255,6 +255,16 @@ use real system sensors, desktop has no sensor, and the browser uses Generic Sen
 `DeviceMotion`.
 <!-- {/p_accelerometerSummary} -->
 
+<!-- {@p_accessibilitySummary} -->
+Add `{{ plugin_accessibility.package.name }}` as a direct dependency and select the
+`{{ plugin_accessibility.package.metadata.leptoskit.runtime.name }}` plugin in
+`native.plugins`; the generated iOS, Android, macOS, Windows, Linux, terminal, and
+HarmonyOS apps discover it from Cargo metadata and register it. Guests enable the `guest`
+feature and reuse `guest::Accessibility` rather than resolving the plugin on every call. A
+setting the platform doesn't tell apps about is `None`, and an announcement succeeds
+whether or not a screen reader is running.
+<!-- {/p_accessibilitySummary} -->
+
 <!-- {@p_android_alarm_managerSummary} -->
 Add `{{ plugin_android_alarm_manager.package.name }}` as a direct dependency and select
 the `{{ plugin_android_alarm_manager.package.metadata.leptoskit.runtime.name }}` plugin
