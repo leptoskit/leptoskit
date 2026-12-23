@@ -23,6 +23,7 @@ use leptoskit_yoga::Dimension;
 
 use crate::Theme;
 use crate::builtins::meter;
+use crate::builtins::parts_of_row;
 use crate::format::Format;
 use crate::format::symbol_prop;
 use crate::registry::Component;
@@ -431,22 +432,19 @@ fn axis_labels(theme: &Theme, labels: &[String], count: usize) -> Element {
 		.children((0..count).step_by(every).map(|index| {
 			let bars = every.min(count - index);
 
-			View()
-				.class("flex-1 min-w-0")
-				.with_style(|style| style.flex_grow = bars as f32)
-				.child(
-					Text(labels.get(index).cloned().unwrap_or_default())
-						// A long name is cut to its bar's width rather than
-						// running into the next one. The chart's description
-						// says each in full.
-						.class("text-xs w-full truncate")
-						.class(theme.class("text", "muted"))
-						.class(if every == 1 {
-							"text-center"
-						} else {
-							"text-start"
-						}),
-				)
+			parts_of_row(View(), bars as f32).child(
+				Text(labels.get(index).cloned().unwrap_or_default())
+					// A long name is cut to its bar's width rather than
+					// running into the next one. The chart's description
+					// says each in full.
+					.class("text-xs w-full truncate")
+					.class(theme.class("text", "muted"))
+					.class(if every == 1 {
+						"text-center"
+					} else {
+						"text-start"
+					}),
+			)
 		}))
 }
 
