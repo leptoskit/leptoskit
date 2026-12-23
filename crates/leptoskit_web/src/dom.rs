@@ -717,8 +717,22 @@ impl MemoryDomState {
 				let old_children = if let Some(MemNode::Element(el)) = &mut self.entries[id.0].node
 				{
 					self.stats.attr_updates += attrs.len();
+					// Like a browser, a field the app gives no value keeps
+					// what was typed into it.
+					let typed = if has_committed_value(&el.attrs) {
+						None
+					} else {
+						el.props
+							.iter()
+							.position(|(name, _)| name == "value")
+							.map(|at| el.props.swap_remove(at))
+					};
 					apply_mem_attr_patches(&mut el.attrs, attrs);
 					el.props = props;
+
+					if !has_committed_value(&el.attrs) {
+						el.props.extend(typed);
+					}
 
 					if update_listeners {
 						el.handlers = new_handlers;
@@ -932,6 +946,12 @@ impl MemoryDomState {
 
 		true
 	}
+}
+
+/// Whether the app gives this field a value, which it then goes back to.
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
+fn has_committed_value(attrs: &[(Cow<'static, str>, Option<String>)]) -> bool {
+	attrs.iter().any(|(name, _)| name == "data-lk-value")
 }
 
 #[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
@@ -3793,6 +3813,10 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 
 		let attrs_changed = old_e.attrs != new_e.attrs;
 		let props_changed = !new_e.props.is_empty() && old_e.props != new_e.props;
+		// The app took a field's value away, so the field starts empty.
+		let value_dropped = new_e.props.is_empty()
+			&& old_e.props.iter().any(|(name, _)| name == "value")
+			&& matches!(new_e.tag.as_ref(), "input" | "textarea");
 		let update_listeners = !same_handlers(old_e.handlers.as_ref(), new_e.handlers.as_ref())
 			|| !same_handler_chain(&old_e.control_chain, &new_e.control_chain)
 			|| !same_scroll_chain(old_e.scroll_chain.as_deref(), new_e.scroll_chain.as_deref())
@@ -3800,13 +3824,22 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		let bindings_changed = !same_bindings(old_e.bindings.as_deref(), new_e.bindings.as_deref());
 		let has_region = old_e.region.is_some() || new_e.region.is_some();
 
-		if attrs_changed || props_changed || update_listeners || bindings_changed || has_region {
+		if attrs_changed
+			|| props_changed
+			|| value_dropped
+			|| update_listeners
+			|| bindings_changed
+			|| has_region
+		{
 			let el = node.dom.unchecked_ref::<web_sys::Element>();
 			if attrs_changed {
 				patch_browser_attrs(el, &old_e.attrs, &new_e.attrs);
 			}
 			if props_changed {
 				sync_element_props(el, &new_e.props);
+			}
+			if value_dropped {
+				sync_element_props(el, &[(Cow::Borrowed("value"), String::new())]);
 			}
 			if update_listeners {
 				update_element_listeners(

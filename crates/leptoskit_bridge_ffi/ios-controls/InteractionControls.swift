@@ -171,6 +171,12 @@ extension UIKitControls {
         field.insertText("mine")
         renderer.settleEdits()
         record(shows("mine", 4), "a field without a value keeps what was typed")
+        try answer("{\"placeholder\":\"Name\"}")
+        record(shows("mine", 4), "it also keeps it when something else about the field changes")
+        try answer("{\"value\":\"Ada\"}")
+        renderer.settleEdits()
+        try answer("{}")
+        record(shows("", 0), "a field whose value is taken away starts empty")
     }
 
     private func selectionControls(
