@@ -2,23 +2,14 @@ import UIKit
 
 /// Tells VoiceOver the roles, states and live regions an app declares with ARIA.
 ///
-/// UIKit's own controls describe themselves, and ARIA properties refine them. Views are reused and apps
-/// take properties back, so each view first gets back what it said before any app described it.
+/// UIKit describes its own controls, and only once something like VoiceOver is on, which can be long after
+/// an app declared something. Read before that they say nothing, so this never asks a control what it is.
+/// It leaves one alone until an app says something else, and then adds to what UIKit is known to say.
 @MainActor
 enum WidgetAccessibility {
-    /// What a view says of itself, kept while ARIA properties say otherwise.
-    private final class Native {
-        let traits: UIAccessibilityTraits
-        let isElement: Bool
-
-        @MainActor
-        init(_ widget: UIView) {
-            traits = widget is PressView ? .button : widget.accessibilityTraits.subtracting(.notEnabled)
-            isElement = widget is PressView || widget.isAccessibilityElement
-        }
-    }
-
-    private static let natives = NSMapTable<UIView, Native>.weakToStrongObjects()
+    /// The views whose traits or visibility this has set. Views are reused and apps take properties back,
+    /// so these are told again what they are by nature.
+    private static let described = NSHashTable<UIView>.weakObjects()
 
     /// The text each live region announced last: only a change is news.
     private static let announced = NSMapTable<UIView, NSString>.weakToStrongObjects()
@@ -30,81 +21,109 @@ enum WidgetAccessibility {
 
             if container.accessibilityContainerType != type { container.accessibilityContainerType = type }
         }
-        let known = natives.count > 0 ? natives.object(forKey: widget) : nil
+        // UIKit has nothing to say of these.
+        let isOurs = widget is PressView || widget is UIImageView || widget is VectorView
+        let wasDescribed = described.count > 0 && described.contains(widget)
+        let isDescribed = props.aria != nil || wasDescribed
 
-        // Most views are never described.
-        guard props.aria != nil || known != nil || widget is PressView else { return }
-        let native = known ?? Native(widget)
-        restore(native, to: widget, props)
+        // Most views never are.
+        guard isDescribed || isOurs else { return }
+        let natural = nature(of: widget, props)
+        applyVisibility(props.aria, natural.isElement, isKnown: isOurs || wasDescribed, to: widget)
+        applyTraits(props, natural.traits, isKnown: isOurs || wasDescribed, to: widget)
 
-        guard let aria = props.aria else {
-            natives.removeObject(forKey: widget)
-            announced.removeObject(forKey: widget)
+        guard isDescribed else { return }
+        described.add(widget)
+        applyValue(props.aria, to: widget)
+        widget.accessibilityHint = props.aria?.ariaDescription
+        widget.accessibilityViewIsModal = props.aria?.ariaModal ?? false
 
-            return
+        // Before this VoiceOver has no words for it that UIKit would translate.
+        if #available(iOS 18.0, *) {
+            switch props.aria?.ariaExpanded {
+            case true?: widget.accessibilityExpandedStatus = .expanded
+            case false?: widget.accessibilityExpandedStatus = .collapsed
+            case nil: widget.accessibilityExpandedStatus = .unsupported
+            }
         }
-
-        if known == nil { natives.setObject(native, forKey: widget) }
-        describe(aria, props, on: widget)
-        announce(aria, from: widget)
+        announce(props.aria, from: widget)
     }
 
-    private static func restore(_ native: Native, to widget: UIView, _ props: WidgetProps) {
-        widget.accessibilityElementsHidden = false
-        widget.accessibilityHint = nil
-        widget.accessibilityViewIsModal = false
+    /// What VoiceOver finds of a widget no app described.
+    private static func nature(
+        of widget: UIView, _ props: WidgetProps
+    ) -> (traits: UIAccessibilityTraits, isElement: Bool) {
+        let isNamed = !(props.accessibilityLabel ?? "").isEmpty
 
-        if #available(iOS 18.0, *) { widget.accessibilityExpandedStatus = .unsupported }
-
-        // The renderer has just told these what they are.
-        if widget is ChoiceButton || widget is LinearProgressView || widget is UIActivityIndicatorView { return }
-        widget.accessibilityTraits = native.traits
-
-        if props.enabled == false { widget.accessibilityTraits.insert(.notEnabled) }
-
-        if !(widget is UISlider) { widget.accessibilityValue = nil }
-
-        if !(widget is ContainerView) { widget.isAccessibilityElement = native.isElement }
-    }
-
-    private static func describe(_ aria: WidgetAria, _ props: WidgetProps, on widget: UIView) {
-        if aria.ariaHidden == true {
-            widget.accessibilityElementsHidden = true
-            widget.isAccessibilityElement = false
-        }
-
-        if aria.role == "none" || aria.role == "presentation" { widget.isAccessibilityElement = false }
-
-        if aria.role == "link", widget is PressView { widget.accessibilityTraits.remove(.button) }
-        widget.accessibilityHint = aria.ariaDescription
-        widget.accessibilityViewIsModal = aria.ariaModal ?? false
-        applyTraits(aria, to: widget)
-
-        if let value = aria.resolvedValueText { widget.accessibilityValue = value }
-
-        if #available(iOS 18.0, *), let isExpanded = aria.ariaExpanded {
-            // Before this VoiceOver has no words for it that UIKit would translate.
-            widget.accessibilityExpandedStatus = isExpanded ? .expanded : .collapsed
+        return switch widget {
+        // The renderer has just told a checkbox or radio button what it is.
+        case is ChoiceButton: (widget.accessibilityTraits, true)
+        case is UILabel: (.staticText, true)
+        // A text field adds these to what UIKit says of it.
+        case is UITextField, is UITextView: (.none, true)
+        case is UISlider: (.adjustable, true)
+        case is UISwitch: ([.button, .toggleButton], true)
+        case is PressView, is UIControl: (.button, true)
+        case is LinearProgressView: (.updatesFrequently, true)
+        case is UIActivityIndicatorView: (.updatesFrequently, isNamed)
+        case is NativeRiveImageView, is NativeScene3dView: (.image, true)
+        case is UIImageView, is VectorView, is NativeLivePhotoView: (.image, isNamed)
+        default: (.none, false)
         }
     }
 
-    private static func applyTraits(_ aria: WidgetAria, to widget: UIView) {
-        var traits = widget.accessibilityTraits.union(roleTraits(aria.role))
+    private static func applyVisibility(
+        _ aria: WidgetAria?, _ isNaturallyFound: Bool, isKnown: Bool, to widget: UIView
+    ) {
+        let isHidden = aria?.ariaHidden == true
+        let isIgnored = isHidden || aria?.role == "none" || aria?.role == "presentation"
 
-        if let state = toggled(aria) {
-            // As `UISwitch` reports it: VoiceOver reads the value of a toggle as on or off.
-            traits.formUnion([.button, .toggleButton])
-            widget.accessibilityValue = ["true": "1", "false": "0"][state] ?? state
-        }
+        if widget.accessibilityElementsHidden != isHidden { widget.accessibilityElementsHidden = isHidden }
 
-        if aria.isChosen { traits.insert(.selected) }
+        // A plain view finds out from what it holds whether it is an element.
+        guard isKnown || isIgnored, !(widget is ContainerView) else { return }
+        let isElement = isNaturallyFound && !isIgnored
+
+        if widget.isAccessibilityElement != isElement { widget.isAccessibilityElement = isElement }
+    }
+
+    private static func applyTraits(
+        _ props: WidgetProps, _ natural: UIAccessibilityTraits, isKnown: Bool, to widget: UIView
+    ) {
+        var traits = natural.union(roleTraits(props.aria?.role))
+
+        if props.aria?.role == "link", widget is PressView { traits.remove(.button) }
+
+        if toggleState(props.aria, of: widget) != nil { traits.formUnion([.button, .toggleButton]) }
+
+        if props.aria?.isChosen == true { traits.insert(.selected) }
+
+        guard isKnown || traits != natural else { return }
+
+        if props.enabled == false { traits.insert(.notEnabled) }
 
         if widget.accessibilityTraits != traits { widget.accessibilityTraits = traits }
     }
 
-    /// Whether a control that is on or off is on. A switch is off until the app says otherwise.
-    private static func toggled(_ aria: WidgetAria) -> String? {
-        switch aria.role {
+    private static func applyValue(_ aria: WidgetAria?, to widget: UIView) {
+        if let value = aria?.resolvedValueText {
+            widget.accessibilityValue = value
+        } else if let state = toggleState(aria, of: widget) {
+            // As `UISwitch` reports it: VoiceOver reads the value of a toggle as on or off.
+            widget.accessibilityValue = ["true": "1", "false": "0"][state] ?? state
+        } else if !(widget is UILabel || widget is ChoiceButton || widget is UISlider
+            || widget is LinearProgressView) {
+            // The renderer has just told those theirs.
+            widget.accessibilityValue = nil
+        }
+    }
+
+    /// Whether a control the app drew itself, and says is on or off, is on. A switch is off until the app
+    /// says otherwise. UIKit's own controls know.
+    private static func toggleState(_ aria: WidgetAria?, of widget: UIView) -> String? {
+        guard let aria, !(widget is UISwitch), !(widget is ChoiceButton) else { return nil }
+
+        return switch aria.role {
         case "switch": aria.ariaChecked ?? "false"
         case "checkbox", "menuitemcheckbox": aria.ariaChecked
         default: aria.ariaPressed
@@ -145,8 +164,8 @@ enum WidgetAccessibility {
         }
     }
 
-    private static func announce(_ aria: WidgetAria, from widget: UIView) {
-        guard aria.ariaLive == "polite" || aria.ariaLive == "assertive" else {
+    private static func announce(_ aria: WidgetAria?, from widget: UIView) {
+        guard let aria, aria.ariaLive == "polite" || aria.ariaLive == "assertive" else {
             announced.removeObject(forKey: widget)
 
             return

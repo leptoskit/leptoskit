@@ -313,6 +313,7 @@ final class LinearProgressView: UIView {
         addSubview(bar)
         layer.addSublayer(sweep)
         isAccessibilityElement = true
+        accessibilityTraits = .updatesFrequently
         bar.isAccessibilityElement = false
         clipsToBounds = true
     }
@@ -389,12 +390,7 @@ final class VectorView: UIView {
         paint()
     }
 
-    /// A labelled drawing is an image to assistive technology; an unlabelled one is decorative.
-    func apply(_ props: WidgetProps) {
-        isAccessibilityElement = !(props.accessibilityLabel ?? "").isEmpty
-        accessibilityTraits = .image
-        drawing = props.drawing
-    }
+    func apply(_ props: WidgetProps) { drawing = props.drawing }
 
     private func paint() {
         withLayerActionsDisabled { shapes.paint(drawing, in: layer) }

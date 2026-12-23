@@ -19,6 +19,21 @@ final class MobileLabel: UILabel {
     }
 
     override func drawText(in rect: CGRect) { super.drawText(in: insets.inset(rect)) }
+
+    /// UIKit describes text only once something like VoiceOver is on. A label says it itself, so a view that
+    /// holds one knows that there is something to find in it.
+    private var isRead = true
+    private var traits = UIAccessibilityTraits.staticText
+
+    override var isAccessibilityElement: Bool {
+        get { isRead && !(accessibilityLabel ?? text ?? "").isEmpty }
+        set { isRead = newValue }
+    }
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get { traits }
+        set { traits = newValue }
+    }
 }
 
 /// A single-line field that keeps its text, its placeholder, and its caret inside its padding.
@@ -30,6 +45,14 @@ final class MobileTextField: UITextField {
     override func textRect(forBounds bounds: CGRect) -> CGRect { insets.inset(super.textRect(forBounds: bounds)) }
     override func editingRect(forBounds bounds: CGRect) -> CGRect {
         insets.inset(super.editingRect(forBounds: bounds))
+    }
+
+    /// What the app declares, besides what UIKit says of a text field once something like VoiceOver is on.
+    private var declaredTraits = UIAccessibilityTraits.none
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get { super.accessibilityTraits.union(declaredTraits) }
+        set { declaredTraits = newValue }
     }
 }
 
@@ -98,6 +121,14 @@ final class MobileTextArea: UITextView {
         hint.frame = CGRect(
             x: inset.left + padding, y: inset.top, width: width,
             height: hint.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+    }
+
+    /// What the app declares, besides what UIKit says of a text field once something like VoiceOver is on.
+    private var declaredTraits = UIAccessibilityTraits.none
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get { super.accessibilityTraits.union(declaredTraits) }
+        set { declaredTraits = newValue }
     }
 }
 

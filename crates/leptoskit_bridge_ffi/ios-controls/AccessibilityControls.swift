@@ -7,12 +7,14 @@ extension UIKitControls {
         try namedViews()
         try declaredStates()
         try reusedText()
+        try images()
+        try nativeControls()
     }
 
     /// Renders one view around another, handing `body` both and a function that gives the outer one new
     /// properties.
     private func containing(
-        _ inner: String, _ kind: String = "view", _ props: String,
+        _ inner: String, _ kind: String, _ props: String,
         _ body: (UIView, UIView, (String) throws -> Void) throws -> Void
     ) throws {
         let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
@@ -42,7 +44,7 @@ extension UIKitControls {
     }
 
     private func namedViews() throws {
-        try containing("text", #"{"accessibility_label":"Settings"}"#) { view, text, update in
+        try containing("text", "view", #"{"accessibility_label":"Settings"}"#) { view, text, update in
             record(
                 !view.isAccessibilityElement && text.isAccessibilityElement
                     && view.accessibilityContainerType == .semanticGroup,
@@ -69,7 +71,7 @@ extension UIKitControls {
                 !view.isAccessibilityElement && view.accessibilityContainerType == .none,
                 "a view the app says nothing about is only layout")
         }
-        try containing("view", #"{"accessibility_label":"Online"}"#) { view, child, _ in
+        try containing("view", "view", #"{"accessibility_label":"Online"}"#) { view, child, _ in
             record(child.isAccessibilityElement, "a named view that holds nothing is an element")
             record(!view.isAccessibilityElement, "and the named view around it is not")
         }
@@ -113,5 +115,49 @@ extension UIKitControls {
                     && text.accessibilityTraits == .staticText,
                 "text the app says nothing about is text again")
         }
+    }
+
+    private func images() throws {
+        try containing("view", "image", #"{"accessibility_label":"A cat asleep"}"#) { image, _, update in
+            record(
+                image.isAccessibilityElement && image.accessibilityTraits == .image,
+                "an image with a description is found as an image")
+            try update("{}")
+            record(!image.isAccessibilityElement, "an image without one is decoration")
+            try update(#"{"accessibility_label":"A cat asleep","aria":{"aria_hidden":true}}"#)
+            record(!image.isAccessibilityElement, "and so is a hidden one")
+        }
+    }
+
+    /// UIKit describes its own controls only once something like VoiceOver is on, so what an app adds must
+    /// not replace what they say later.
+    private func nativeControls() throws {
+        try containing("view", "text_input", #"{"aria":{"aria_description":"As on your card"}}"#) { field, _, update in
+            record(
+                field.accessibilityHint == "As on your card"
+                    && field.accessibilityTraits == UITextField().accessibilityTraits,
+                "a described text field is still what UIKit says it is")
+            try update(#"{"aria":{"role":"searchbox"}}"#)
+            record(
+                field.accessibilityTraits == UITextField().accessibilityTraits.union(.searchField),
+                "a search field is one too")
+            try update("{}")
+            record(
+                field.accessibilityTraits == UITextField().accessibilityTraits && field.accessibilityHint == nil,
+                "and a plain field again")
+        }
+        try containing("view", "switch", #"{"checked":true,"aria":{"role":"switch"}}"#) { box, _, _ in
+            let control = (box as? MobileSwitch)?.control
+            record(
+                control?.accessibilityValue == UISwitch(on: true).accessibilityValue,
+                "a switch keeps saying whether it is on")
+        }
+    }
+}
+
+private extension UISwitch {
+    convenience init(on isOn: Bool) {
+        self.init()
+        self.isOn = isOn
     }
 }
