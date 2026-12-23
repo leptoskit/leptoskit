@@ -147,7 +147,7 @@ struct NativeWidget {
           .fontColor(color(this.node.props.color, 0xff111827)).textAlign(this.textAlign())
           .direction(this.writing())
           .onChange((text: string) => this.onEvent(this.node.id, 1, text))
-          .onSubmit(() => this.onEvent(this.node.id, 2, this.node.props.value ?? this.node.props.text ?? ''))
+          .onSubmit((_: EnterKeyType, event: SubmitEvent) => this.onEvent(this.node.id, 2, event.text))
           .onFocus(() => this.onEvent(this.node.id, 3, ''))
           .onBlur(() => this.onEvent(this.node.id, 4, ''))
       } else if (this.node.kind === 'image') {

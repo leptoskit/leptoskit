@@ -120,6 +120,16 @@ impl serde::Serialize for NativeKind {
 }
 
 impl NativeKind {
+	/// Whether a person types text into the kind: `TextInput`,
+	/// `PasswordInput`, `NumberInput`, and `TextArea`.
+	#[must_use]
+	pub const fn is_text_field(self) -> bool {
+		matches!(
+			self,
+			Self::TextInput | Self::PasswordInput | Self::NumberInput | Self::TextArea
+		)
+	}
+
 	/// The wire name of the kind, for serialization and tooling.
 	pub fn wire_name(self) -> &'static str {
 		match self {
@@ -1333,6 +1343,22 @@ impl NativeProps {
 			text: Some(content.into()),
 			..Self::default()
 		}
+	}
+
+	/// The text the app gives a text field, or `None` for a field that
+	/// belongs to the person typing in it.
+	#[must_use]
+	pub fn field_text(&self) -> Option<&str> {
+		self.value.as_deref().or(self.text.as_deref())
+	}
+
+	/// What a backend writes into a text field when these props replace
+	/// `before`: the app's text, or nothing where the app had a text and
+	/// takes it away. `None` leaves what the person typed.
+	#[must_use]
+	pub fn field_text_after(&self, before: &Self) -> Option<&str> {
+		self.field_text()
+			.or_else(|| before.field_text().map(|_| ""))
 	}
 
 	/// The link target set by [`Element::href`](crate::Element::href), when

@@ -274,11 +274,12 @@ internal class NativeWidgetRenderer(
         id: Long,
         view: View,
         item: WidgetProps,
+        keepsText: Boolean = false,
     ) {
         if (item.name == null) names.remove(id) else names[id] = item.name
 
         if (view !is NativeOverlayView) {
-            props.apply(view, item, keepsText = id in edited)
+            props.apply(view, item, keepsText = keepsText || id in edited)
 
             return
         }
@@ -340,10 +341,12 @@ internal class NativeWidgetRenderer(
 
             is RenderMutation.UpdateProps -> {
                 val view = widget(change.id)
+                // A field without a value keeps what the person typed, whatever else changes.
+                val keepsText = change.props.value == null && controlProps[change.id]?.value == null
                 rememberControl(change.id, view, change.props)
                 if (change.props.focusRequest != null) focusTarget = change.id
                 motion.touch(change.id, view, change.props)
-                style(change.id, view, change.props)
+                style(change.id, view, change.props, keepsText = view is EditText && keepsText)
                 retarget(view, change.props.scrollOffset)
                 (view as? NativeScene3dView)?.show(change.props.scene3d)
                 (view as? NativeVideoView)?.show(change.props.video)

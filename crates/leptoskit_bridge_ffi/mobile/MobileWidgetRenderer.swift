@@ -368,10 +368,12 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             if item.props.focusRequest != nil { focusTarget = item.id }
 
             motion.willChange(item.id, widget.layer, from: properties[item.id], to: item.props)
+            // A field without a value keeps what the person typed, whatever else changes.
+            let keepsText = item.props.value == nil && properties[item.id]?.value == nil
             properties[item.id] = item.props
             radii[item.id] = item.props.cornerRadius
             var shown = item.props
-            if edited.contains(item.id) { shown.value = typedText(in: widget) }
+            if keepsText || edited.contains(item.id) { shown.value = typedText(in: widget) }
             try style(shown, on: widget)
             scrolls.receive(item.props.scrollOffset, for: item.id)
 

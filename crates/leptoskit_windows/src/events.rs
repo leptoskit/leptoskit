@@ -298,14 +298,8 @@ fn control_message(
 		// message.
 		let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
 		let wants_return = wparam.0 == usize::from(VK_RETURN.0)
-			&& matches!(
-				widget.kind,
-				NativeKind::TextInput
-					| NativeKind::TextArea
-					| NativeKind::PasswordInput
-					| NativeKind::Button
-					| NativeKind::Pressable
-			);
+			&& (widget.kind.is_text_field()
+				|| matches!(widget.kind, NativeKind::Button | NativeKind::Pressable));
 		let selective_message = if wants_return { DLGC_WANTMESSAGE } else { 0 };
 		return Some(LRESULT(
 			result.0
@@ -331,7 +325,7 @@ fn control_message(
 
 	if matches!(
 		widget.kind,
-		NativeKind::TextInput | NativeKind::PasswordInput
+		NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput
 	) && key == VK_RETURN.0
 	{
 		propose(
@@ -520,10 +514,7 @@ fn frame_message(
 					})
 				}
 				(NativeKind::Radio, BN_CLICKED) => Some(NativeEvent::Toggle { checked: true }),
-				(
-					NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput,
-					EN_CHANGE,
-				) => Some(NativeEvent::Change {
+				(kind, EN_CHANGE) if kind.is_text_field() => Some(NativeEvent::Change {
 					value: crate::backend::edit_text(widget.kind, control),
 				}),
 				_ => None,
