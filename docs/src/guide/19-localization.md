@@ -210,7 +210,7 @@ pub fn Cart(count: RwSignal<i64>) -> Element {
 
 Read every message inside a closure, even one without placeholders: `Text(l10n.app_title())` reads the title once when the view is built and keeps showing the old language after a switch.
 
-A message without placeholders returns `&'static str`; one with placeholders returns a `String`. Rust infers `3` as the `i64` that `cart_items` takes, so counts read as plainly as `l10n.cart_items(3)`.
+A message without placeholders returns `&'static str`; one with placeholders returns a `String`. `Text` takes a closure that returns either. Rust infers `3` as the `i64` that `cart_items` takes, so counts read as plainly as `l10n.cart_items(3)`.
 
 ### Let the user switch
 

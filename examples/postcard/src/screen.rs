@@ -158,10 +158,7 @@ pub fn Stamps() -> Element {
 
 	View()
 		.class("gap-2")
-		.child(
-			Text(move || l10n.language_label().to_owned())
-				.class("text-base font-semibold text-slate-800"),
-		)
+		.child(Text(move || l10n.language_label()).class("text-base font-semibold text-slate-800"))
 		.child(
 			View()
 				.class("flex-row flex-wrap gap-2")
