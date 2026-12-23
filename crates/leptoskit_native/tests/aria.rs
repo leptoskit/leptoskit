@@ -873,3 +873,33 @@ fn unknown_roles_fail_with_the_expected_shape() {
 	let error = serde_json::from_str::<Role>("\"holographic\"").expect_err("unknown role");
 	assert!(error.to_string().contains("unknown variant"), "{error}");
 }
+
+/// Each reference copies the text it names, so many references to a long text
+/// would take any amount of memory. What is past the bound is left out, and
+/// the app keeps running.
+#[test]
+fn many_references_to_a_long_text_stay_bounded() {
+	let text = "\u{e9}".repeat(100_000);
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	surface.set_root(
+		&View()
+			.child(Text(text.clone()).id("long"))
+			.child(Text("Short").id("short"))
+			.children((0..512).map(|_| Button("Go").aria_labelled_by(["short", "long"]))),
+	);
+	let root = surface.root().unwrap();
+	let labels: Vec<String> = surface.children(root)[2..]
+		.iter()
+		.map(|&button| {
+			surface
+				.props(button)
+				.accessibility_label
+				.clone()
+				.unwrap_or_default()
+		})
+		.collect();
+	assert_eq!(labels[0], format!("Short {text}"));
+	let copied: usize = labels.iter().map(String::len).sum();
+	assert!(copied > 8 * 1024 * 1024, "{copied} bytes");
+	assert!(copied < 17 * 1024 * 1024, "{copied} bytes");
+}

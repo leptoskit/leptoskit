@@ -862,9 +862,18 @@ impl Writer {
 			])?;
 			self.put(&[u8::from(keyframes.alternate)])?;
 			self.easing(keyframes.easing)?;
-			self.put(&[u8::try_from(keyframes.frames.len()).map_err(|_| too_large("keyframes"))?])?;
+			let frames = &keyframes.frames;
+			// The record counts at most 255 keyframes. Of more, it carries that
+			// many evenly chosen ones, from the first to the last.
+			let count = u8::try_from(frames.len()).unwrap_or(u8::MAX);
+			self.put(&[count])?;
 
-			for frame in &keyframes.frames {
+			for index in 0..usize::from(count) {
+				let frame = &frames[if frames.len() > usize::from(count) {
+					index * (frames.len() - 1) / usize::from(count - 1)
+				} else {
+					index
+				}];
 				self.f32s(&[frame.offset])?;
 				self.visual(&frame.visual)?;
 				self.put(&[u8::from(frame.easing.is_some())])?;
@@ -1263,12 +1272,15 @@ fn aria_uses_binary(aria: Option<&Aria>) -> bool {
 
 /// Returns true when `spans` is present and every span uses only the four
 /// attributes encoded directly in the `LKB1` binary `SPANS` record. Spans
-/// carrying `font_size`, `underline`, or `href` ride in the JSON `rest`
-/// payload so older native binary decoders stay backward-compatible.
+/// carrying `font_size`, `underline`, or `href`, and more spans than the record
+/// can count, ride in the JSON `rest` payload so older native binary decoders
+/// stay backward-compatible.
 fn spans_use_binary(spans: Option<&[TextSpan]>) -> bool {
 	spans.is_some_and(|list| {
-		list.iter()
-			.all(|span| span.font_size.is_none() && span.underline.is_none() && span.href.is_none())
+		u16::try_from(list.len()).is_ok()
+			&& list.iter().all(|span| {
+				span.font_size.is_none() && span.underline.is_none() && span.href.is_none()
+			})
 	})
 }
 

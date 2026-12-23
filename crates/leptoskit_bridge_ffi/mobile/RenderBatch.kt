@@ -1,5 +1,6 @@
 package dev.leptoskit.mobile
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -120,10 +121,7 @@ internal class WidgetProps(
                     ?.getInt("declared")
             val borderWidths = props.optJSONObject("border_widths")?.let(BorderWidths::fromJson)
             val contentInsets = props.optJSONObject("content_insets")?.let(ContentInsets::fromJson)
-            val spans =
-                props.optJSONArray("spans")?.let { array ->
-                    List(array.length()) { index -> TextSpan.fromJson(array.getJSONObject(index)) }
-                }
+            val spans = props.optJSONArray("spans")?.let(TextSpan::listFromJson)
             val slider = props.optJSONObject("slider")?.let(SliderProps::fromJson)
             val progress = ProgressProps.fromJson(props)
             val aria = props.optJSONObject("aria")?.let(WidgetAria::fromJson)
@@ -335,6 +333,8 @@ internal data class TextSpan(
                 fontWeight = if (obj.isNull("font_weight")) null else obj.getString("font_weight"),
                 italic = if (obj.isNull("italic")) null else obj.getBoolean("italic"),
             )
+
+        fun listFromJson(spans: JSONArray) = List(spans.length()) { index -> fromJson(spans.getJSONObject(index)) }
     }
 }
 
@@ -709,7 +709,7 @@ internal class RenderBatch(
                 running = running ?: rest?.takeUnless { it.isNull("running") }?.getBoolean("running"),
                 borderWidths = borderWidths,
                 contentInsets = contentInsets,
-                spans = spans,
+                spans = spans ?: rest?.optJSONArray("spans")?.let(TextSpan::listFromJson),
                 name = name ?: rest?.takeUnless { it.isNull("id") }?.getString("id"),
                 scrollOffset = scrollOffset ?: rest?.optJSONObject("scroll_offset")?.let(ScrollOffset::fromJson),
                 focused = focused ?: rest?.takeUnless { it.isNull("focused") }?.getBoolean("focused"),
