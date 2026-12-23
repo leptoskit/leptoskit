@@ -59,6 +59,12 @@ extension UIKitControls {
         record(!sheet.isShown && !hanging.isShown, "closed overlays are not presented")
         record(page.presentedViewController == nil, "nothing is presented while every overlay is closed")
         try sheetControls(page, sheet, render: render) { dismissed }
+
+        for animated in [false, true] {
+            UIView.setAnimationsEnabled(animated)
+            try turnControls(page, sheet, hanging, render: render)
+        }
+        UIView.setAnimationsEnabled(false)
         dismissed.removeAll()
         try popoverControls(page, hanging, anchor: root.subviews[0], render: render) { dismissed }
     }
@@ -94,6 +100,47 @@ extension UIKitControls {
         settle { page.presentedViewController == nil }
         record(!sheet.isShown, "closing the modal takes the sheet down")
         record(page.presentedViewController == nil, "the page presents nothing after the modal closes")
+    }
+
+    /// UIKit shows nothing over a presentation that is leaving the screen, so what opens meanwhile waits.
+    private func turnControls(
+        _ page: UIViewController, _ sheet: MobileOverlayView, _ hanging: MobileOverlayView,
+        render: (String) throws -> Void
+    ) throws {
+        func modal(_ open: Bool) -> String {
+            "{\"UpdateProps\":{\"id\":3,\"props\":{\"overlay\":{\"open\":\(open)}}}}"
+        }
+        func menu(_ open: Bool) -> String {
+            "{\"UpdateProps\":{\"id\":5,\"props\":{\"overlay\":{\"open\":\(open),\"anchor\":\"menu\"}}}}"
+        }
+        func shows(_ overlay: MobileOverlayView) -> Bool {
+            page.presentedViewController === overlay.controller && overlay.isShown
+                && !overlay.controller.isBeingPresented
+        }
+        let how = UIView.areAnimationsEnabled ? "with animation" : "without animation"
+        try render(menu(true))
+        settle { shows(hanging) }
+        try render(menu(false) + "," + modal(true))
+        settle { shows(sheet) }
+        record(shows(sheet), "a modal opens as the menu that asked for it closes, \(how)")
+        try render(modal(false) + "," + menu(true))
+        settle { shows(hanging) }
+        record(shows(hanging), "a popover opens as a modal closes, \(how)")
+        try render(menu(false))
+        try render(menu(true))
+        settle { shows(hanging) }
+        record(shows(hanging), "a popover opened again while it closes comes back, \(how)")
+        try render(modal(true))
+        settle { sheet.isShown && !sheet.controller.isBeingPresented }
+        try render(menu(false))
+        settle { shows(sheet) }
+        record(shows(sheet), "a modal stays open when the popover under it closes, \(how)")
+        try render(modal(false))
+        settle { page.presentedViewController == nil }
+        try render(menu(true))
+        try render(menu(false))
+        settle { page.presentedViewController == nil }
+        record(page.presentedViewController == nil, "a popover closed while it opens goes away, \(how)")
     }
 
     private func popoverControls(

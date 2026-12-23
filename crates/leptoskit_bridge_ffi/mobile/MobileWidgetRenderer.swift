@@ -263,22 +263,30 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     /// the popover's anchor, is in one, it stays down.
     private func presentOverlays() {
         guard !overlayIds.isEmpty else { return }
-
         // Lowest id first, so an overlay inside another finds the outer one already on screen.
-        for id in overlayIds.sorted() {
-            guard let overlay = widgets[id] as? MobileOverlayView, let state = properties[id]?.overlay
-            else { continue }
-            let anchor = state.open ? state.anchor.flatMap(named) : nil
-            let first = state.open && !overlay.isShown ? firstResponder : nil
-
-            if overlay.present(open: state.open, anchor: anchor, placement: state.placement),
-               let target = state.initialFocus.flatMap(named) {
-                focus(target)
-
-                if target.isDescendant(of: overlay.content) { overlay.opener = first ?? anchor }
+        let overlays = overlayIds.sorted().compactMap { id in
+            (widgets[id] as? MobileOverlayView).flatMap { overlay in
+                properties[id]?.overlay.map { (overlay, $0) }
             }
+        }
 
-            if !state.open { returnKeyboard(from: overlay) }
+        // The closed ones go first, so one that opens in their place, as a question does after a press in a
+        // menu, sees that it has to wait for them.
+        for (overlay, state) in overlays where !state.open {
+            overlay.hide()
+            returnKeyboard(from: overlay)
+        }
+
+        for (overlay, state) in overlays where state.open {
+            let anchor = state.anchor.flatMap(named)
+            let first = overlay.isShown ? nil : firstResponder
+
+            guard overlay.present(anchor: anchor, placement: state.placement),
+                  let target = state.initialFocus.flatMap(named)
+            else { continue }
+            focus(target)
+
+            if target.isDescendant(of: overlay.content) { overlay.opener = first ?? anchor }
         }
     }
 
@@ -311,7 +319,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             self.onEvent?(id, Self.dismiss, "")
         }
         overlay.onPresses = { [weak self, weak overlay] in self?.handlePresses($0, in: overlay) ?? $0 }
-        overlay.onWindowChange = { [weak self] in
+        overlay.onReady = { [weak self] in
             guard let self, self.open, !self.applying else { return }
             self.applying = true
             defer { self.applying = false }
