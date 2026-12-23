@@ -78,6 +78,7 @@ pub fn organization_slug(route: &Route) -> Option<&str> {
 		| Route::OrgBilling(crate::routes::OrgBilling { org })
 		| Route::OrgSettings(crate::routes::OrgSettings { org })
 		| Route::OrgProject(crate::routes::OrgProject { org, .. })
+		| Route::OrgProjectSettings(crate::routes::OrgProjectSettings { org, .. })
 		| Route::OrgProjectEnv(crate::routes::OrgProjectEnv { org, .. })
 		| Route::EnvUsers(crate::routes::EnvUsers { org, .. })
 		| Route::EnvUser(crate::routes::EnvUser { org, .. })
@@ -723,17 +724,21 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 		)
 		.child(rail_group(
 			"Organisation",
-			vec![
-				rail_item(
-					console.focus,
-					"rail-billing",
-					"Billing",
-					"Billing",
-					ICON_BILLING,
-					&format!("/{}/settings/billing", organization.slug),
-					matches!(&chrome.route, Route::OrgBilling(route) if route.org == organization.slug),
-				),
-				rail_item(
+			// A contributor works on projects, and has no part in its bill.
+			on_the_team(organization)
+				.then(|| {
+					rail_item(
+						console.focus,
+						"rail-billing",
+						"Billing",
+						"Billing",
+						ICON_BILLING,
+						&format!("/{}/settings/billing", organization.slug),
+						matches!(&chrome.route, Route::OrgBilling(route) if route.org == organization.slug),
+					)
+				})
+				.into_iter()
+				.chain([rail_item(
 					console.focus,
 					"rail-organization",
 					// As the phone's tab names it: starting with the word shown.
@@ -742,14 +747,22 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 					ICON_PEOPLE,
 					&format!("/{}/settings/organization", organization.slug),
 					matches!(&chrome.route, Route::OrgSettings(route) if route.org == organization.slug),
-				),
-			],
+				)])
+				.collect(),
 		))
 		.children(
 			operator
 				.into_iter()
 				.map(|operator| rail_group("This cloud", vec![operator])),
 		)
+}
+
+/// Whether the person is in the organisation itself, and not only on some
+/// of its projects as a contributor is.
+fn on_the_team(organization: &OrganizationSummary) -> bool {
+	organization
+		.role
+		.allows(leptoskit_cloud::access::Permission::ViewMembers)
 }
 
 /// A group of the rail's entries under its name, in capitals under a rule.
@@ -967,6 +980,7 @@ fn tab_bar(chrome: &Chrome) -> Element {
 		Route::Org(_) => Some(Current::Page),
 		Route::OrgNew(_)
 		| Route::OrgProject(_)
+		| Route::OrgProjectSettings(_)
 		| Route::OrgProjectEnv(_)
 		| Route::EnvUsers(_)
 		| Route::EnvUser(_)
@@ -989,7 +1003,7 @@ fn tab_bar(chrome: &Chrome) -> Element {
 		.accessibility_label("Sections")
 		.test_id("tab-bar")
 		.child(tab("Projects", "Projects", ICON_APPS, &apps, on_apps))
-		.children(organization.map(|org| {
+		.children(organization.filter(|org| on_the_team(org)).map(|org| {
 			tab(
 				"Billing",
 				"Billing",

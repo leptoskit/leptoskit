@@ -19,21 +19,27 @@ use leptoskit::auth_ui::English;
 use leptoskit::auth_ui::Messages;
 use leptoskit::auth_ui::OrganizationProfile;
 use leptoskit::db::Id;
+use leptoskit::native::Role;
 use leptoskit::prelude::*;
 use leptoskit::query::QueryClient;
 use leptoskit::query::use_query_client;
 use leptoskit::reactive::use_context;
 use leptoskit::rpc::client::query_scope;
+use leptoskit_cloud::access::Permission;
 use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::account::Organizations;
 use leptoskit_cloud::account::Whoami;
+use leptoskit_cloud::project_access::GivenAccess;
+use leptoskit_cloud::projects::ProjectSummary;
 
 use crate::console::Console;
 use crate::console::Load;
 use crate::console::auth_problem;
 use crate::console::organization_renamed;
+use crate::console::rpc_problem;
 use crate::routes::Navigation;
 use crate::routes::OrgSettings;
+use crate::screens::project_settings::people::project_role_name;
 use crate::style;
 
 /// Everything the settings page shows.
@@ -252,6 +258,12 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 				move || left(&client, &navigation)
 			});
 
+			// Who works on which project, for those who decide who's in it.
+			if organization.role.allows(Permission::ManageMembers) {
+				let organization = organization.clone();
+				profile = profile.page("Projects", move |_| project_roles(&console, &organization));
+			}
+
 			// Someone's own organisation goes with their account (the
 			// server refuses otherwise), so the page says so instead.
 			if organization.personal {
@@ -306,6 +318,104 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 		.class("flex-col gap-6 w-full")
 		.test_id("organization-settings")
 		.children(body)
+}
+
+/// Who has a role on each of the organisation's projects alone, beside what
+/// its own roles give them, with the way to each project's settings, where
+/// they're given.
+fn project_roles(console: &Console, organization: &OrganizationSummary) -> Element {
+	let given = console.given;
+	let projects = console.projects;
+	let list = match (
+		Load::of(&given, rpc_problem),
+		Load::of(&projects, rpc_problem),
+	) {
+		(Load::Failed(error), _) | (_, Load::Failed(error)) => {
+			super::load_failed("the roles on projects", &error, move || {
+				drop(given.refetch());
+				drop(projects.refetch());
+			})
+		}
+		(Load::Ready(given), Load::Ready(projects)) if projects.is_empty() => {
+			let _ = given;
+			Text("It has no projects yet.").class(style::SECONDARY)
+		}
+		(Load::Ready(given), Load::Ready(projects)) => View()
+			.class("flex-col gap-3 w-full")
+			.role(Role::List)
+			.accessibility_label("Projects")
+			.children(projects.iter().enumerate().flat_map(|(index, project)| {
+				let there = given
+					.iter()
+					.filter(|given| given.project == project.slug)
+					.collect::<Vec<_>>();
+				[
+					(index > 0).then(|| View().class(style::RULE_ACROSS).aria_hidden(true)),
+					Some(on_project(organization, project, &there)),
+				]
+				.into_iter()
+				.flatten()
+			})),
+		_ => super::loading(
+			"Loading the roles on projects",
+			&["h-11 w-full", "h-11 w-full"],
+		),
+	};
+
+	View()
+		.class("flex-col gap-4 w-full")
+		.test_id("organization-projects")
+		.child(
+			View()
+				.class(style::CARD_HEAD)
+				.child(Heading(2, "Roles on single projects").class(style::CARD_TITLE))
+				.child(
+					Text(
+						"Someone can have a role on one project, beside their role here: the \
+						 stronger of the two counts. Give a contributor one to let them see that \
+						 project and nothing else.",
+					)
+					.class(style::SECONDARY),
+				),
+		)
+		.child(list)
+}
+
+/// A project, whoever has a role on it alone, and the way to its settings.
+fn on_project(
+	organization: &OrganizationSummary,
+	project: &ProjectSummary,
+	given: &[&GivenAccess],
+) -> Element {
+	let people: Vec<String> = if given.is_empty() {
+		vec!["Nobody has a role on it alone.".to_owned()]
+	} else {
+		given
+			.iter()
+			.map(|given| {
+				format!(
+					"{}, {}",
+					given.email.as_deref().unwrap_or("No email address"),
+					project_role_name(given.role).to_lowercase()
+				)
+			})
+			.collect()
+	};
+
+	View()
+		.class("flex-col gap-1 w-full")
+		.role(Role::ListItem)
+		.test_id(format!("organization-project-{}", project.slug))
+		.child(Heading(3, project.name.clone()).class(style::LABEL))
+		.children(
+			people
+				.into_iter()
+				.map(|line| Text(line).class(style::SECONDARY)),
+		)
+		.child(crate::components::link(
+			format!("People on {} →", project.name),
+			format!("/{}/{}/settings", organization.slug, project.slug),
+		))
 }
 
 /// The drop-in screens' words, as the console says them: "organisation",

@@ -324,6 +324,55 @@ async fn retry_decides_per_error() {
 }
 
 #[tokio::test]
+async fn a_final_error_shows_at_once_and_others_are_retried() {
+	let attempts = Counter::new();
+	let scope: QueryScope<bool, u32, Boom> = {
+		let attempts = attempts.clone();
+		QueryScope::new(move |found: bool| {
+			let attempts = attempts.clone();
+			async move {
+				attempts.hit();
+				Err(Boom(if found { "down" } else { "not found" }))
+			}
+		})
+	}
+	.with_name("final_errors")
+	.with_retry_delay(Duration::from_millis(1))
+	.with_final_errors(|error: &Boom| error.0 == "not found");
+	let mut seen = 0;
+	let mut tries = || {
+		let before = std::mem::replace(&mut seen, attempts.get());
+		attempts.get() - before
+	};
+
+	// By the scope's own count, and by the app's when the scope has none.
+	for (scope, defaults) in [
+		(scope.clone().with_retry(2), QueryDefaults::new()),
+		(
+			scope.clone(),
+			QueryDefaults::new().with_retry(RetryPolicy::Count(2)),
+		),
+	] {
+		let client = QueryClient::new().with_defaults(defaults);
+		assert_eq!(
+			client.fetch_query(&scope, false).await,
+			Err(Boom("not found"))
+		);
+		assert_eq!(tries(), 1, "asking again finds nothing either");
+		assert_eq!(client.fetch_query(&scope, true).await, Err(Boom("down")));
+		assert_eq!(tries(), 3, "one attempt plus two retries");
+	}
+
+	// Someone who reads the error decides for themselves.
+	let scope = scope.with_retry(Retry::decide(|failures, _: &Boom| failures < 1));
+	assert_eq!(
+		quiet_client().fetch_query(&scope, false).await,
+		Err(Boom("not found"))
+	);
+	assert_eq!(tries(), 2);
+}
+
+#[tokio::test]
 async fn invalidation_refetches_active_queries_only() {
 	let client = quiet_client();
 	let calls = Counter::new();

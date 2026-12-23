@@ -852,8 +852,20 @@ where
 {
 	QueryScope::new(|args: Args<Q>| call(args.into_inner()))
 		.with_name(&scope_name(Q::SERVICE, Q::NAME))
+		.with_final_errors(turned_down)
 		.with_ssr()
 		.with_ssr_errors()
+}
+
+/// Whether the server itself answered with the error, as it would again: a
+/// query says so at once instead of asking three more times. Asking again
+/// may help with a lost connection, or a gateway answering for a server that
+/// is being replaced ([`FnError::Other`]).
+fn turned_down(error: &FnError) -> bool {
+	matches!(
+		error,
+		FnError::Refused { .. } | FnError::Invalid(_) | FnError::Server(_)
+	)
 }
 
 /// A background job's state: live over the app's socket when it has one,
@@ -875,6 +887,7 @@ pub fn use_job(
 
 	let scope = QueryScope::new(|args: Args<crate::jobs::JobStatusArgs>| call(args.into_inner()))
 		.with_name("rpc:job_status")
+		.with_final_errors(turned_down)
 		.with_refetch_interval(std::time::Duration::from_secs(1));
 	use_query(scope, move || {
 		Args::new(crate::jobs::JobStatusArgs { id: id() })

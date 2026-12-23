@@ -1,0 +1,134 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: semantics
+---
+button "Skip to the page"
+banner
+  button "LeptosKit Cloud: your projects"
+  navigation "Where you are"
+    button "Acme: projects"
+    button "Storefront: overview" [current=page]
+  status "" live=polite atomic
+  button "Pro plan" description="Billing shows this month's spend."
+  button "Docs" description="On leptoskit.dev"
+  button "Switch to dark appearance"
+  button "Your account"
+navigation "Console: Acme"
+  button "Your organisations"
+  button "Projects"
+  list "Projects"
+    listitem
+      button "Storefront" [current=location]
+  status "" live=polite atomic
+  button "New project"
+  group "Organisation"
+    button "Billing"
+    button "Settings for Acme"
+main
+  heading(1) "Storefront: Settings"
+  list
+    listitem
+      text "Address: /acme/storefront"
+    listitem
+      text "Region"
+      text "eu-central"
+    listitem
+      text "Created 2\u{a0}November\u{a0}2026"
+  navigation "In Storefront"
+    button "Overview"
+    button "Settings" [current=page]
+  region "People on Storefront"
+    heading(2) "People"
+    text "Give someone a role on Storefront alone. It adds to what they are in Acme: the stronger of the two counts."
+    status "" live=polite atomic
+    list "Roles on Storefront"
+      listitem
+        text "cy@agency.example"
+        text "Contributor in Acme, so sees only the projects they're given"
+        text "Developer"
+        button "Change role: cy@agency.example"
+        button "Take back the role of cy@agency.example"
+      listitem
+        text "dee@example.com"
+        text "Viewer in Acme"
+        radiogroup "Role" [required=true]
+          radio "Admin" [checked=true] description="Everything a developer does here, and choosing who works on it and deleting it."
+          radio "Developer" [checked=false]
+        text "Everything a developer does here, and choosing who works on it and deleting it."
+        button "Save"
+        button "Cancel"
+      listitem
+        text "eve@agency.example"
+        text "Invited to Acme as a contributor, until 30\u{a0}December\u{a0}2026"
+        text "Viewer"
+        button "Revoke the invitation for eve@agency.example"
+    form "Give someone a role"
+      text "Their email address"
+      textbox "Their email address" [required=true]
+      radiogroup "Role" [required=true]
+        radio "Admin" [checked=false]
+        radio "Developer" [checked=true] description="Ships it, and changes its environments, variables, secrets and domains."
+        radio "Viewer" [checked=false]
+      text "Ships it, and changes its environments, variables, secrets and domains."
+      text ""
+      button "Give role"
+  region "Through Acme"
+    heading(2) "Through Acme"
+    text "What someone is in the organisation counts on every project: owners and admins are admins, developers are developers, and billing members and viewers are viewers."
+    group "Admins here"
+      text "ana@example.com (you), owner"
+    group "Viewers here"
+      text "bo@example.com, billing"
+    button "Change their roles in Organisation settings"
+  region "Move to another organisation"
+    heading(2) "Move to another organisation"
+    text "Storefront moves with everything in it and keeps running at the same addresses: its environments, deployments, databases, variables, secrets and domains."
+    text "The roles given on it alone are taken back, and API tokens bound to it are revoked: the other organisation's roles decide from then on. What it has used so far stays on Acme's bill."
+    form "Move Storefront"
+      radiogroup "Organisation" [required=true]
+        radio "ana" [checked=false]
+        radio "Labs" [checked=false]
+      text "Slug"
+      textbox "Slug" [required=true] description="3 to 40 lower-case letters, digits and hyphens; its address is then /<organisation>/storefront ."
+      status "" live=polite atomic
+      text "3 to 40 lower-case letters, digits and hyphens; its address is then /<organisation>/storefront."
+      text "Type storefront to confirm"
+      textbox "Type storefront to confirm" [required=true]
+      text ""
+      button "Move project"
+  region "From your terminal"
+    heading(2) "From your terminal"
+    text "These work from any folder. An API token can't run them: they need\u{a0}you."
+    button "All 5 commands"
+    list "Commands"
+      listitem
+        text "See who can see the project, and\u{a0}why"
+        text "lk cloud project access --org acme --project storefront --url https://cloud.example.test"
+        button "Copy lk cloud project access"
+        status "" live=polite atomic
+      listitem
+        text "Give someone a role, or change the one they\u{a0}have"
+        text "lk cloud project grant <email> --role developer --org acme --project storefront --url https://cloud.example.test"
+        button "Copy lk cloud project grant"
+        status "" live=polite atomic
+      listitem
+        text "Take their role\u{a0}back"
+        text "lk cloud project revoke <email> --org acme --project storefront --url https://cloud.example.test"
+        button "Copy lk cloud project revoke"
+        status "" live=polite atomic
+      listitem
+        text "Invite someone who isn't in Acme yet, to this project\u{a0}alone"
+        text "lk cloud org invite acme <email> --role contributor --on storefront:developer --url https://cloud.example.test"
+        button "Copy lk cloud org invite acme"
+        status "" live=polite atomic
+      listitem
+        text "Move it to another organisation: its slug in place of <organisation>, and storefront in place of\u{a0}<project>"
+        text "lk cloud project transfer storefront --to <organisation> --confirm <project> --org acme --url https://cloud.example.test"
+        button "Copy lk cloud project transfer storefront"
+        status "" live=polite atomic
+    button "Day-to-day commands" description="On leptoskit.dev"
+navigation "Sections"
+  button "Projects" [current=location]
+  button "Billing"
+  button "Settings for Acme"
+  button "Account"

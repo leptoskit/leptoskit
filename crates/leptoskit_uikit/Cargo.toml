@@ -24,7 +24,6 @@ backend = [
 	"objc2-ui-kit/objc2-quartz-core",
 	"objc2-ui-kit/UIAccessibility",
 	"objc2-ui-kit/UIAccessibilityConstants",
-	"objc2-ui-kit/UIAccessibilityContainer",
 	"objc2-ui-kit/NSText",
 	"objc2-ui-kit/NSTextContainer",
 	"objc2-ui-kit/NSParagraphStyle",

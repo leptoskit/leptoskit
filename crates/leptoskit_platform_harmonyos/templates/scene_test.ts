@@ -183,7 +183,10 @@ Deno.test("a screen reader hears what a widget is, its value, and its purpose", 
 		}),
 		"Rating, 4 of 5, Swipe up to change",
 	);
-	equal(spokenDescription({ aria: { aria_value_text: "Half full" } }), "Half full");
+	equal(
+		spokenDescription({ aria: { aria_value_text: "Half full" } }),
+		"Half full",
+	);
 });
 
 Deno.test("border edges prefer per-edge widths and keep missing edges undrawn", () => {

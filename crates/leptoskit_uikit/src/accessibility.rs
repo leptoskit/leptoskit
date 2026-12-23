@@ -17,14 +17,9 @@ use leptoskit_native::Tristate;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::runtime::NSObjectProtocol;
-use objc2::sel;
 use objc2_foundation::NSString;
 use objc2_ui_kit::NSObjectUIAccessibility;
-use objc2_ui_kit::NSObjectUIAccessibilityContainer;
 use objc2_ui_kit::UIAccessibilityAnnouncementNotification;
-use objc2_ui_kit::UIAccessibilityContainerType;
-use objc2_ui_kit::UIAccessibilityExpandedStatus;
 use objc2_ui_kit::UIAccessibilityLayoutChangedNotification;
 use objc2_ui_kit::UIAccessibilityPostNotification;
 use objc2_ui_kit::UIAccessibilityTraitAdjustable;
@@ -47,29 +42,24 @@ pub(crate) fn traits(role: Role) -> UIAccessibilityTraits {
 		match role {
 			Role::Button
 			| Role::MenuItem
+			| Role::MenuItemCheckbox
 			| Role::MenuItemRadio
 			| Role::Option
-			| Role::Radio
 			| Role::Tab
 			| Role::TreeItem => UIAccessibilityTraitButton,
 			// As `UISwitch` reports itself: `VoiceOver` reads the value as on or
 			// off.
-			Role::Checkbox | Role::MenuItemCheckbox | Role::Switch => {
-				UIAccessibilityTraitButton | toggle_button()
-			}
+			Role::Switch => UIAccessibilityTraitButton | toggle_button(),
 			Role::Link => UIAccessibilityTraitLink,
 			Role::Heading => UIAccessibilityTraitHeader,
 			Role::Img => UIAccessibilityTraitImage,
 			Role::Search | Role::SearchBox => UIAccessibilityTraitSearchField,
-			Role::Slider | Role::SpinButton | Role::ScrollBar => UIAccessibilityTraitAdjustable,
-			Role::Alert
-			| Role::Feed
-			| Role::Log
-			| Role::Marquee
-			| Role::Meter
-			| Role::ProgressBar
-			| Role::Status
-			| Role::Timer => UIAccessibilityTraitUpdatesFrequently,
+			Role::Slider | Role::SpinButton | Role::ScrollBar | Role::Meter => {
+				UIAccessibilityTraitAdjustable
+			}
+			Role::Alert | Role::Log | Role::Marquee | Role::Status | Role::Timer | Role::Feed => {
+				UIAccessibilityTraitUpdatesFrequently
+			}
 			Role::Article
 			| Role::Code
 			| Role::Definition
@@ -88,7 +78,7 @@ pub(crate) fn traits(role: Role) -> UIAccessibilityTraits {
 /// `UIAccessibilityTraitToggleButton`, or no trait before iOS 17, which added
 /// it. Linking the constant would stop apps launching on the older systems this
 /// crate supports, so it is looked up by name.
-pub(crate) fn toggle_button() -> UIAccessibilityTraits {
+fn toggle_button() -> UIAccessibilityTraits {
 	/// Searches every library the app has loaded.
 	const RTLD_DEFAULT: *mut c_void = std::ptr::without_provenance_mut(-2_isize as usize);
 	static TRAIT: OnceLock<UIAccessibilityTraits> = OnceLock::new();
@@ -129,7 +119,6 @@ pub(crate) fn apply(view: &UIView, props: &NativeProps, kind: NativeKind, mtm: M
 			custom
 				.then_some(aria.checked.or(off))
 				.flatten()
-				.or(aria.pressed)
 				.map(|checked| match checked {
 					Tristate::True => "1",
 					Tristate::False => "0",
@@ -143,7 +132,6 @@ pub(crate) fn apply(view: &UIView, props: &NativeProps, kind: NativeKind, mtm: M
 	// Set on every apply: a reused view that stops being modal must release
 	// VoiceOver, not keep hiding its siblings.
 	view.setAccessibilityViewIsModal(aria.modal == Some(true), mtm);
-	set_expanded(view, aria.expanded, mtm);
 
 	if kind == NativeKind::Pressable {
 		view.setIsAccessibilityElement(!aria.is_hidden(), mtm);
@@ -159,46 +147,12 @@ pub(crate) fn apply(view: &UIView, props: &NativeProps, kind: NativeKind, mtm: M
 	{
 		let mut role_traits = traits(role);
 
-		if aria.is_chosen() {
+		if aria.selected == Some(true) {
 			// SAFETY: as above.
 			role_traits |= unsafe { UIAccessibilityTraitSelected };
 		}
 
 		view.setAccessibilityTraits(role_traits, mtm);
-	}
-}
-
-/// Says whether what a control opens is open, which iOS 18 added a state for.
-/// Before that `VoiceOver` has no words for it that UIKit would translate.
-fn set_expanded(view: &UIView, expanded: Option<bool>, mtm: MainThreadMarker) {
-	if view.respondsToSelector(sel!(setAccessibilityExpandedStatus:)) {
-		view.setAccessibilityExpandedStatus(
-			match expanded {
-				Some(true) => UIAccessibilityExpandedStatus::Expanded,
-				Some(false) => UIAccessibilityExpandedStatus::Collapsed,
-				None => UIAccessibilityExpandedStatus::Unsupported,
-			},
-			mtm,
-		);
-	}
-}
-
-/// What `VoiceOver` calls a plain view that holds other elements: it says the
-/// name of a group or landmark on the way in, and where a list starts and ends.
-fn container(props: &NativeProps) -> UIAccessibilityContainerType {
-	match props.aria().role {
-		Some(
-			Role::Feed
-			| Role::List
-			| Role::ListBox
-			| Role::Menu
-			| Role::MenuBar
-			| Role::TabList
-			| Role::Tree,
-		) => UIAccessibilityContainerType::List,
-		Some(role) if role.is_landmark() => UIAccessibilityContainerType::Landmark,
-		_ if is_named(props) => UIAccessibilityContainerType::SemanticGroup,
-		_ => UIAccessibilityContainerType::None,
 	}
 }
 
@@ -215,11 +169,7 @@ fn pressable_traits(props: &NativeProps) -> UIAccessibilityTraits {
 			role
 		};
 
-		if aria.pressed.is_some() {
-			all |= toggle_button();
-		}
-
-		if aria.is_chosen() {
+		if aria.selected == Some(true) {
 			all |= UIAccessibilityTraitSelected;
 		}
 
@@ -231,34 +181,13 @@ fn pressable_traits(props: &NativeProps) -> UIAccessibilityTraits {
 	}
 }
 
-/// Whether an element has an accessible name.
-fn is_named(props: &NativeProps) -> bool {
-	props
-		.accessibility_label
-		.as_deref()
-		.is_some_and(|label| !label.is_empty())
-}
-
-/// Whether a view is one accessibility element. UIKit hides everything inside
-/// such a view, so a named one that holds other elements is only when its role
-/// reads as one thing.
-pub(crate) fn is_element(props: &NativeProps, holds_elements: bool) -> bool {
-	is_named(props)
-		&& props
-			.aria()
-			.role
-			.map_or(!holds_elements, Role::reads_as_one)
-}
-
-/// Makes a plain view one element, or a named place that holds others.
-pub(crate) fn apply_container(
-	view: &UIView,
-	props: &NativeProps,
-	holds_elements: bool,
-	mtm: MainThreadMarker,
-) {
-	view.setIsAccessibilityElement(is_element(props, holds_elements), mtm);
-	view.setAccessibilityContainerType(container(props), mtm);
+/// Whether a plain view becomes a single accessibility element, like React
+/// Native's `accessible`.
+pub(crate) fn is_element(props: &NativeProps) -> bool {
+	props.aria().role.is_some()
+		|| props.accessibility_label.is_some()
+		|| props.aria().description.is_some()
+		|| props.aria().live.is_some()
 }
 
 /// Moves the `VoiceOver` cursor to a view, as after a change of screen.

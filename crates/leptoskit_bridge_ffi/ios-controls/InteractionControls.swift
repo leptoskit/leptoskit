@@ -200,7 +200,7 @@ extension UIKitControls {
         radio.sendActions(for: .touchUpInside)
         record(events.last?.node == 4 && events.last?.text == "{\"checked\":true}",
             "selected radio never proposes false")
-        record(radio.accessibilityTraits.contains(.selected) && radio.accessibilityValue == nil,
+        record(radio.accessibilityTraits.contains(.selected) && radio.accessibilityValue == "1",
             "radio exposes selection to VoiceOver")
         var failure: Error?
         renderer.onEvent = { id, _, payload in

@@ -24,6 +24,7 @@ use windows::Win32::System::SystemServices::SS_CENTER;
 use windows::Win32::System::SystemServices::SS_LEFT;
 use windows::Win32::System::SystemServices::SS_NOPREFIX;
 use windows::Win32::System::SystemServices::SS_RIGHT;
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
@@ -31,6 +32,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::core::GUID;
 use windows::core::PCWSTR;
 use windows::core::w;
 
@@ -111,9 +113,6 @@ pub(crate) struct Widget {
 	pub dpi: Rc<Cell<u32>>,
 	pub parking: HWND,
 	decorative_annotation: Cell<bool>,
-	/// Whether decorative annotations ever reached the frame and group. MSAA
-	/// rejects clearing a window that was never annotated.
-	group_annotated: Cell<bool>,
 	/// Whether the group is layered and must repaint its placed subtree into
 	/// its own redirection surface.
 	repaint_group: Cell<bool>,
@@ -127,11 +126,60 @@ pub(crate) struct Widget {
 	this: Weak<Self>,
 }
 
-struct Accessibility(Option<IAccPropServices>);
+/// What screen readers are told about standard windows, on top of what the
+/// windows say themselves.
+///
+/// Windows may refuse any of it, and Wine refuses all of it. That costs a
+/// screen reader a detail, and must never cost the user the app.
+pub(crate) struct Accessibility(Option<IAccPropServices>);
+
+/// The facts a widget's frame and group may have been given.
+const FRAME_FACTS: [GUID; 5] = [
+	PROPID_ACC_NAME,
+	PROPID_ACC_ROLE,
+	PROPID_ACC_STATE,
+	PROPID_ACC_DESCRIPTION,
+	PROPID_ACC_VALUE,
+];
 
 impl Accessibility {
 	fn services(&self) -> &IAccPropServices {
 		self.0.as_ref().expect("COM apartment is live")
+	}
+
+	/// States one fact about a window, replacing what was said before.
+	pub(crate) fn annotate(&self, hwnd: HWND, fact: GUID, value: &VARIANT) {
+		// SAFETY: The call is synchronous, on the thread that owns the
+		// window, and only reads the value.
+		let _ = unsafe {
+			self.services()
+				.SetHwndProp(hwnd, OBJID_CLIENT.0 as u32, CHILDID_SELF, fact, value)
+		};
+	}
+
+	/// States one fact about a window that is words.
+	pub(crate) fn annotate_text(&self, hwnd: HWND, fact: GUID, value: &str) {
+		let value = wide(value);
+		// SAFETY: As in `annotate`; the string outlives the call.
+		let _ = unsafe {
+			self.services().SetHwndPropStr(
+				hwnd,
+				OBJID_CLIENT.0 as u32,
+				CHILDID_SELF,
+				fact,
+				PCWSTR(value.as_ptr()),
+			)
+		};
+	}
+
+	/// Takes facts back. Windows refuses this for a window nothing was said
+	/// about, which is what it asks for.
+	pub(crate) fn retract(&self, hwnd: HWND, facts: &[GUID]) {
+		// SAFETY: As in `annotate`.
+		let _ = unsafe {
+			self.services()
+				.ClearHwndProps(hwnd, OBJID_CLIENT.0 as u32, CHILDID_SELF, facts)
+		};
 	}
 }
 
@@ -956,55 +1004,21 @@ impl Widget {
 		let decorative = self.presentational();
 
 		if decorative != self.decorative_annotation.replace(decorative) {
-			if decorative {
-				self.group_annotated.set(true);
-			}
-
-			// SAFETY: Native MSAA names/states remain separate from edit
-			// values. UI Automation additionally receives a
-			// non-control provider in the subclass; flattened
-			// decorative HWNDs remain visually present only.
-			unsafe {
-				for hwnd in [Some(self.frame), Some(self.composition), self.control]
-					.into_iter()
-					.flatten()
-				{
-					if decorative {
-						self.accessibility
-							.services()
-							.SetHwndProp(
-								hwnd,
-								OBJID_CLIENT.0 as u32,
-								CHILDID_SELF,
-								PROPID_ACC_STATE,
-								&msaa_i4(STATE_SYSTEM_INVISIBLE.0 | STATE_SYSTEM_OFFSCREEN.0),
-							)
-							.expect(
-								"decorative native content accepts invisible accessibility state",
-							);
-						self.accessibility
-							.services()
-							.SetHwndPropStr(
-								hwnd,
-								OBJID_CLIENT.0 as u32,
-								CHILDID_SELF,
-								PROPID_ACC_NAME,
-								w!(""),
-							)
-							.expect(
-								"decorative native content accepts an empty accessibility name",
-							);
-					} else {
-						self.accessibility
-							.services()
-							.ClearHwndProps(
-								hwnd,
-								OBJID_CLIENT.0 as u32,
-								CHILDID_SELF,
-								&[PROPID_ACC_STATE],
-							)
-							.expect("native accessibility state can be restored");
-					}
+			// UI Automation also gets a provider that takes these windows out of
+			// its tree; what they draw stays visible.
+			for hwnd in [Some(self.frame), Some(self.composition), self.control]
+				.into_iter()
+				.flatten()
+			{
+				if decorative {
+					self.accessibility.annotate(
+						hwnd,
+						PROPID_ACC_STATE,
+						&msaa_i4(STATE_SYSTEM_INVISIBLE.0 | STATE_SYSTEM_OFFSCREEN.0),
+					);
+					self.accessibility.annotate_text(hwnd, PROPID_ACC_NAME, "");
+				} else {
+					self.accessibility.retract(hwnd, &[PROPID_ACC_STATE]);
 				}
 			}
 		}
@@ -1155,7 +1169,7 @@ impl Widget {
 
 			if !crate::accessibility::speaks_for(self, control) && self.kind != NativeKind::Slider {
 				crate::accessibility::annotate_control(
-					self.accessibility.services(),
+					&self.accessibility,
 					control,
 					self.kind,
 					before.aria(),
@@ -1241,15 +1255,7 @@ impl Widget {
 			};
 
 			self.accessibility
-				.services()
-				.SetHwndPropStr(
-					control,
-					OBJID_CLIENT.0 as u32,
-					CHILDID_SELF,
-					PROPID_ACC_NAME,
-					PCWSTR(wide(label).as_ptr()),
-				)
-				.expect("owned control accepts accessibility name");
+				.annotate_text(control, PROPID_ACC_NAME, label);
 
 			if matches!(
 				self.kind,
@@ -1287,17 +1293,11 @@ impl Widget {
 			}
 
 			if self.kind == NativeKind::Slider {
-				let value = props.slider.unwrap_or_default().value().to_string();
-				self.accessibility
-					.services()
-					.SetHwndPropStr(
-						control,
-						OBJID_CLIENT.0 as u32,
-						CHILDID_SELF,
-						PROPID_ACC_VALUE,
-						PCWSTR(wide(&value).as_ptr()),
-					)
-					.expect("native slider exposes its shared value to MSAA");
+				self.accessibility.annotate_text(
+					control,
+					PROPID_ACC_VALUE,
+					&props.slider.unwrap_or_default().value().to_string(),
+				);
 			}
 		}
 
@@ -1358,54 +1358,23 @@ impl Widget {
 				.unwrap_or("")
 		};
 
-		let role = msaa_role(props.aria().role, self.kind);
-		// SAFETY: The frame is a live window owned by this widget, and every
-		// string outlives its synchronous call.
-		unsafe {
-			self.accessibility
-				.services()
-				.SetHwndPropStr(
-					self.frame,
-					OBJID_CLIENT.0 as u32,
-					CHILDID_SELF,
-					PROPID_ACC_NAME,
-					PCWSTR(wide(label).as_ptr()),
-				)
-				.expect("owned frame accepts accessibility name");
-			self.accessibility
-				.services()
-				.SetHwndProp(
-					self.frame,
-					OBJID_CLIENT.0 as u32,
-					CHILDID_SELF,
-					PROPID_ACC_ROLE,
-					&msaa_i4(role),
-				)
-				.expect("owned frame accepts accessibility role");
-			let description = props.aria().description.as_deref().unwrap_or("");
-			self.accessibility
-				.services()
-				.SetHwndPropStr(
-					self.frame,
-					OBJID_CLIENT.0 as u32,
-					CHILDID_SELF,
-					PROPID_ACC_DESCRIPTION,
-					PCWSTR(wide(description).as_ptr()),
-				)
-				.expect("owned frame accepts accessibility description");
+		let aria = props.aria();
+		self.accessibility
+			.annotate_text(self.frame, PROPID_ACC_NAME, label);
+		self.accessibility.annotate(
+			self.frame,
+			PROPID_ACC_ROLE,
+			&msaa_i4(msaa_role(aria.role, self.kind)),
+		);
+		self.accessibility.annotate_text(
+			self.frame,
+			PROPID_ACC_DESCRIPTION,
+			aria.description.as_deref().unwrap_or(""),
+		);
 
-			if let Some(value) = props.aria().value_text.as_deref() {
-				self.accessibility
-					.services()
-					.SetHwndPropStr(
-						self.frame,
-						OBJID_CLIENT.0 as u32,
-						CHILDID_SELF,
-						PROPID_ACC_VALUE,
-						PCWSTR(wide(value).as_ptr()),
-					)
-					.expect("owned frame accepts accessibility value");
-			}
+		if let Some(value) = aria.value_text.as_deref() {
+			self.accessibility
+				.annotate_text(self.frame, PROPID_ACC_VALUE, value);
 		}
 	}
 
@@ -1626,51 +1595,15 @@ impl Widget {
 
 			if let Some(control) = self.control.filter(|_| self.control_alive.get()) {
 				self.accessibility
-					.services()
-					.ClearHwndProps(
-						control,
-						OBJID_CLIENT.0 as u32,
-						CHILDID_SELF,
-						&[PROPID_ACC_NAME, PROPID_ACC_STATE, PROPID_ACC_VALUE],
-					)
-					.expect("owned control annotations can be cleared");
-				self.accessibility
-					.services()
-					.ClearHwndProps(
-						control,
-						OBJID_CLIENT.0 as u32,
-						CHILDID_SELF,
-						&crate::accessibility::control_annotations(),
-					)
-					.expect("owned control annotations can be cleared");
+					.retract(control, &crate::accessibility::CONTROL_FACTS);
 			}
 
-			// Frames without a control always carry a name and role.
-			if self.frame_alive.get() && (self.control.is_none() || self.group_annotated.get()) {
-				self.accessibility
-					.services()
-					.ClearHwndProps(
-						self.frame,
-						OBJID_CLIENT.0 as u32,
-						CHILDID_SELF,
-						&[PROPID_ACC_NAME, PROPID_ACC_ROLE, PROPID_ACC_STATE],
-					)
-					.expect("owned frame annotations can be cleared");
+			if self.frame_alive.get() {
+				self.accessibility.retract(self.frame, &FRAME_FACTS);
 			}
 
 			if self.composition_alive.get() {
-				if self.group_annotated.get() {
-					self.accessibility
-						.services()
-						.ClearHwndProps(
-							self.composition,
-							OBJID_CLIENT.0 as u32,
-							CHILDID_SELF,
-							&[PROPID_ACC_NAME, PROPID_ACC_STATE],
-						)
-						.expect("owned group annotations can be cleared");
-				}
-
+				self.accessibility.retract(self.composition, &FRAME_FACTS);
 				DestroyWindow(self.composition).expect("owned widget group can be destroyed");
 			}
 		}
@@ -1850,7 +1783,6 @@ impl NativeBackend for WindowsBackend {
 			dpi: Rc::clone(&self.dpi),
 			parking: self.parking,
 			decorative_annotation: Cell::new(false),
-			group_annotated: Cell::new(false),
 			repaint_group: Cell::new(false),
 			accessibility: self.accessibility.clone(),
 			shell: matches!(kind, NativeKind::Modal | NativeKind::Popover).then(Shell::new),
@@ -2217,10 +2149,8 @@ fn msaa_role(role: Option<Role>, kind: NativeKind) -> u32 {
 /// MSAA role and state annotations must be `VT_I4`. The `windows` crate
 /// declares those constants as `u32`, whose `VARIANT` is `VT_UI4`, which
 /// `IAccPropServices` rejects with `E_INVALIDARG`.
-fn msaa_i4(value: u32) -> windows::Win32::System::Variant::VARIANT {
-	windows::Win32::System::Variant::VARIANT::from(
-		i32::try_from(value).expect("MSAA roles and states fit in VT_I4"),
-	)
+fn msaa_i4(value: u32) -> VARIANT {
+	VARIANT::from(i32::try_from(value).expect("MSAA roles and states fit in VT_I4"))
 }
 
 pub(crate) fn wide(text: &str) -> Vec<u16> {

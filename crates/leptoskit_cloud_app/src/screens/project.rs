@@ -16,6 +16,7 @@ use leptoskit_cloud::projects::EnvironmentKind;
 use leptoskit_cloud::projects::EnvironmentSummary;
 use leptoskit_cloud::projects::ProcessScale;
 use leptoskit_cloud::projects::ProjectDetail;
+use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_cloud::size::Sleep;
 
 use super::TerminalRow;
@@ -161,55 +162,47 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 			let project = &detail.project;
 			let base = format!("/{}/{}", organization.slug, project.slug);
 
-			vec![
-				View()
-					.class(style::PAGE_HEAD)
-					.child(Heading(1, project.name.clone()).class(style::PAGE_TITLE))
-					.child(
-						View()
-							.class("flex-row flex-wrap items-center gap-x-3 gap-y-1")
-							.child(facts_row(
-								// Its siblings say what they are ("Region",
-								// "Created"); the path says it to a screen
-								// reader too.
-								std::iter::once(
-									View()
-										.class("flex-row min-w-0 shrink")
-										.child(Text("Address: ").test_id("spoken"))
-										.child(
-											Text(format!(
-												"/{}/{}",
-												organization.slug, project.slug
-											))
-											.class(style::SLUG_PATH)
-											.class("min-w-0 shrink")
-											.test_id("address"),
-										),
-								)
-								.chain(region_facts(&project.region, &project.created_at))
-								.collect(),
-							)),
-					),
-				View()
-					.class("flex-col gap-3 pt-2")
-					// The section's heading, set as an eyebrow: the cards'
-					// titles are a level under it.
-					.child(Heading(2, "Environments").class(style::GROUP_LABEL))
-					.child(
-						View()
-							.class("grid grid-cols-1 xl:grid-cols-2 gap-4")
-							.role(Role::List)
-							.accessibility_label("Environments, with their scale")
-							.children(environments.iter().enumerate().map(
-								|(index, environment)| {
-									View().role(Role::ListItem).child(
-										card(&console, &base, environment, index).class("flex-1"),
-									)
-								},
-							)),
-					),
-				from_your_terminal(&console, organization, project),
+			let moved = console
+				.project_settings
+				.transfer
+				.moved
+				.get()
+				.filter(|moved| {
+					moved.organization == organization.slug && moved.project == project.slug
+				})
+				.map(|moved| {
+					super::project_settings::transfer::moved_card(&moved, &organization.name)
+				});
+
+			[
+				Some(head(&console, organization, project, false)),
+				moved,
+				Some(
+					View()
+						.class("flex-col gap-3 pt-2")
+						// The section's heading, set as an eyebrow: the cards'
+						// titles are a level under it.
+						.child(Heading(2, "Environments").class(style::GROUP_LABEL))
+						.child(
+							View()
+								.class("grid grid-cols-1 xl:grid-cols-2 gap-4")
+								.role(Role::List)
+								.accessibility_label("Environments, with their scale")
+								.children(environments.iter().enumerate().map(
+									|(index, environment)| {
+										View().role(Role::ListItem).child(
+											card(&console, &base, environment, index)
+												.class("flex-1"),
+										)
+									},
+								)),
+						),
+				),
+				Some(from_your_terminal(&console, organization, project)),
 			]
+			.into_iter()
+			.flatten()
+			.collect()
 		}
 	};
 
@@ -219,12 +212,75 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectPage) -> 
 		.children(body)
 }
 
+/// The head of a project's pages: its name, its address and where it runs,
+/// then its sections, for those who have more than one: its settings are its
+/// admins'.
+pub(crate) fn head(
+	console: &Console,
+	organization: &OrganizationSummary,
+	project: &ProjectSummary,
+	on_settings: bool,
+) -> Element {
+	let base = format!("/{}/{}", organization.slug, project.slug);
+	let tabs = project
+		.role
+		.allows(Permission::ManageProjectAccess)
+		.then(|| {
+			super::section_tabs(
+				console,
+				&format!("In {}", project.name),
+				vec![
+					("Overview", base.clone(), !on_settings),
+					("Settings", format!("{base}/settings"), on_settings),
+				],
+			)
+		});
+	let title = Heading(1, project.name.clone()).class(style::PAGE_TITLE);
+
+	View()
+		.class("flex-col gap-6 w-full")
+		.child(
+			View()
+				.class(style::PAGE_HEAD)
+				.child(if on_settings {
+					// The section's heading is its own to a screen reader,
+					// which lands on it after a tab is chosen.
+					title.accessibility_label(format!("{}: Settings", project.name))
+				} else {
+					title
+				})
+				.child(
+					View()
+						.class("flex-row flex-wrap items-center gap-x-3 gap-y-1")
+						.child(facts_row(
+							// Its siblings say what they are ("Region",
+							// "Created"); the path says it to a screen
+							// reader too.
+							std::iter::once(
+								View()
+									.class("flex-row min-w-0 shrink")
+									.child(Text("Address: ").test_id("spoken"))
+									.child(
+										Text(format!("/{}/{}", organization.slug, project.slug))
+											.class(style::SLUG_PATH)
+											.class("min-w-0 shrink")
+											.test_id("address"),
+									),
+							)
+							.chain(region_facts(&project.region, &project.created_at))
+							.collect(),
+						)),
+				),
+		)
+		.children(tabs)
+}
+
 /// The project's own commands: shipping it, more environments, and
 /// deleting it, which only the terminal does.
 fn from_your_terminal(
 	console: &Console,
 	organization: &OrganizationSummary,
-	project: &leptoskit_cloud::projects::ProjectSummary,
+	project: &ProjectSummary,
 ) -> Element {
 	let host = console.host();
 	let scope = crate::commands::Scope {
@@ -237,9 +293,9 @@ fn from_your_terminal(
 		project: None,
 		..scope
 	};
-	// Only what the person's role may do: a viewer or a billing member is
-	// told who ships and changes it.
-	let may = |permission: Permission| organization.role.allows(permission);
+	// Only what the person may do on this project: someone who only reads it
+	// is told who ships and changes it.
+	let may = |permission: Permission| project.role.allows(permission);
 	let mut rows = Vec::new();
 	if may(Permission::Deploy) {
 		rows.push(
@@ -286,10 +342,7 @@ fn from_your_terminal(
 					super::capitalised(&leptoskit_cloud::access::who_may(Permission::Deploy))
 				),
 				commands: Vec::new(),
-				link: Some((
-					"See the members and their roles in Organisation settings →".to_owned(),
-					format!("/{}/settings/organization", organization.slug),
-				)),
+				link: super::members_link(organization),
 				danger: false,
 				pinned: false,
 				note: None,

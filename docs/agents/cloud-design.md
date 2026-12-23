@@ -113,7 +113,7 @@ The cloud runs at `https://cloud.leptoskit.dev` by default (contract §5's `url`
 | `/<org>/<project>/stores`, `…/stores/<store>`                  | Stores; connect and check one                                                               | §13     |
 | `/<org>/<project>/publish`                                     | A draft sheet for store releases                                                            | §13.3   |
 | `/<org>/<project>/sign/<request>`                              | Seal a release with your wallet                                                             | §13.6   |
-| `/<org>/<project>/settings`                                    | Name, environments, delete                                                                  | §12.4   |
+| `/<org>/<project>/settings`                                    | Who works on it, moving it to another organisation; name, environments, delete              | §12.4   |
 | `/<org>/settings/organization`, `/tokens`, `/billing`          | Organisation                                                                                | §14     |
 | `/operator`, `/operator/clusters/<id>`, `/workers`, `/pairing` | Operator (operator role only): invites, the waitlist and plan grants on `/operator`         | §15     |
 | any route + `?workings=<card>`                                 | The same screen with that card's full workings open (the right column, or a page on phones) | §9.6    |
@@ -1221,6 +1221,11 @@ Database · production
 - **Environments**: one row each with its pill, what's serving and **Delete…** (not production while it's the only one). Delete is a `ConfirmPanel` typed as `notes/staging`: "Delete staging? Its processes, database, backups, secrets and domains go. Releases stay in the history." `projects::delete_environment`.
 - **Delete the project**: at the bottom, separated by a rule: "Delete notes? Every environment, database, backup, secret and domain goes, and its store connections are removed. Releases already in stores stay there." Type `acme/notes`. `projects::delete_project`.
 - The project's slug is its URL and the CLI's `[cloud] project`; there's no rename (the contract has none), and the page says "To use another name, create a project with it and ship there."
+- **As built**: the page is for the project's admins, and holds who works on it and where it can go. Anyone else who opens it reads what they are on the project and who can help (**Admins only**), and never sees the tab. Deleting it and its environments is on the overview, as commands.
+  - **People**: a row for each role given on the project (**Change role**, and the bin takes it back after a `RowQuestion` that says what they're left with), a row for each invitation that comes with one, then the form: an address, a role (`Choice`) and **Give role**. An address nobody in the organisation has becomes a question under the field, "Nobody in Acme has the address fay@example.com. Invite them?", which sends a contributor's invitation with that role to who may invite. `project_access::set_project_access`, `remove_project_access`, `account::invite_member`.
+  - **Through the organisation**: who sees it because of their role there. That changes in the organisation's settings, which the card links for who may open them.
+  - **Move to another organisation**: only for who may move it. A `Choice` of the organisations they may create projects in, the slug it gets there, and its slug now typed out. The person lands on the project in its new place, with a card that says what was taken back. `projects::transfer_project`.
+  - An answer is written into the cached lists at once and checked with the server behind it (`console::project::people_changed`, `project_moved`), so nothing flashes a loading state.
 
 ## 13. Stores
 
@@ -1433,6 +1438,8 @@ viewer     see everything except secret values
 - **Remove**: `ConfirmPanel`: "Remove Ben Ode from acme? Their tokens for acme stop working now." `remove_member`.
 - **The invitation page** is a sheet with a signature line, like sign-up: "Ben Ode invited you to acme as a developer." **Join acme** (`accept_invitation`). Signed out, it goes through `/sign-in?next=…`. Signed in as someone else: "This invitation is for cara@acme.dev, and you're signed in as ana@example.com. Sign out and use that address, or ask Ben for a new invitation." Expired: "This invitation expired on 12 November. Ask Ben Ode for a new one."
 - **As built**: one page, `/<org>/settings/organization`, is leptoskit's drop-in `OrganizationProfile` in the console's look, after the session moves to the organisation in the address: General (name and slug, verified domains, single sign-on, directory sync, the IT admin's setup link, leaving, deleting) and Members (members and roles, requests to join, invitations). The rail's **Settings** item (and the phone's Settings tab) opens it. A rename there moves the page and the console's links to the new slug. The invitation sheet is `JoinOrganization` at `/organizations/join?invitation=…`, and an IT admin's setup link opens `OrganizationSetup` at `/organizations/setup?setup=…`; both go through `/sign-in?next=…` when signed out. The control plane keeps the cloud's rules on auth's routes (`docs/agents/cloud.md`, Identity).
+- **Projects** (as built): a third page of the drop-in, for who sees the members. One block per project with the roles given on it alone, and a link to that project's People. `project_access::organization_access`, one request however many projects there are.
+- **Contributors** see the projects they were given and nothing about the rest: no Billing, no members, and an empty Projects page that says who can give them one.
 
 ### 14.3 API tokens: `/<org>/settings/tokens`
 

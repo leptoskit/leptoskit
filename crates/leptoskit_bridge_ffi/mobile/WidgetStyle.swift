@@ -63,7 +63,8 @@ enum WidgetStyle {
         WidgetTextStyle.apply(props, to: widget)
         applyControl(props, to: widget)
 
-        WidgetAccessibility.apply(props, to: element)
+        if let press = widget as? PressView { resetAccessibility(of: press, props) }
+        applyAria(props, to: element)
         try WidgetImageStyle.apply(props, to: widget)
         (widget as? VectorView)?.apply(props)
     }
@@ -139,6 +140,68 @@ enum WidgetStyle {
         }
     }
 
+    /// Makes a pressable the button it is without ARIA properties, which `applyAria` then refines, so no
+    /// role or state outlives the properties that set it.
+    private static func resetAccessibility(of press: PressView, _ props: WidgetProps) {
+        press.isAccessibilityElement = true
+        press.accessibilityElementsHidden = false
+        press.accessibilityHint = nil
+        press.accessibilityValue = nil
+        press.accessibilityTraits = props.aria?.role == "link" ? .link : .button
+
+        if props.enabled == false { press.accessibilityTraits.insert(.notEnabled) }
+    }
+
+    /// Maps WAI-ARIA roles, states, hints, and live regions to UIAccessibility.
+    private static func applyAria(_ props: WidgetProps, to widget: UIView) {
+        guard let aria = props.aria else { return }
+
+        if let hidden = aria.ariaHidden {
+            widget.accessibilityElementsHidden = hidden
+            if hidden { widget.isAccessibilityElement = false }
+        }
+
+        if let desc = aria.ariaDescription, widget.accessibilityHint != desc {
+            widget.accessibilityHint = desc
+        }
+
+        if let val = aria.resolvedValueText, widget.accessibilityValue != val {
+            widget.accessibilityValue = val
+        }
+
+        var traits = widget.accessibilityTraits
+
+        switch aria.role {
+        case "heading": traits.insert(.header)
+        case "button": traits.insert(.button)
+        case "link": traits.insert(.link)
+        case "img": traits.insert(.image)
+        case "searchbox": traits.insert(.searchField)
+        case "slider": traits.insert(.adjustable)
+        case "switch": traits.formUnion([.button, .toggleButton])
+        case "tablist": traits.insert(.tabBar)
+        case "progressbar", "timer", "status", "marquee": traits.insert(.updatesFrequently)
+        case "none", "presentation": widget.isAccessibilityElement = false
+        default: break
+        }
+
+        if aria.role == "switch" {
+            // As `UISwitch` reports it: VoiceOver reads the value of a toggle as on or off.
+            if aria.resolvedValueText == nil { widget.accessibilityValue = aria.ariaChecked == "true" ? "1" : "0" }
+        } else if aria.ariaSelected == true || aria.ariaChecked == "true" || aria.ariaPressed == "true" {
+            traits.insert(.selected)
+        }
+
+        if props.enabled == false { traits.insert(.notEnabled) }
+
+        if widget.accessibilityTraits != traits { widget.accessibilityTraits = traits }
+
+        if let live = aria.ariaLive, live == "polite" || live == "assertive",
+           let announcement = aria.ariaLiveText, !announcement.isEmpty {
+            UIAccessibility.post(notification: .announcement, argument: announcement)
+        }
+    }
+
     /// A control whose app draws its own focus indicator gets an effect that
     /// draws nothing, so a hardware keyboard's focus halo does not ring it;
     /// every other view keeps the system's choice.
@@ -165,11 +228,10 @@ enum WidgetStyle {
             button.setImage(UIImage(systemName: button.radio ? "circle" : "square"), for: .normal)
             button.setImage(UIImage(systemName: button.radio ? "largecircle.fill.circle" : "checkmark.square.fill"),
                 for: .selected)
-            // A radio button is the selected one of its group, and a checkbox is on or off as a switch is.
-            button.accessibilityValue = button.radio ? nil : button.isSelected ? "1" : "0"
-            button.accessibilityTraits = button.radio ? .button : [.button, .toggleButton]
+            button.accessibilityValue = button.isSelected ? "1" : "0"
+            button.accessibilityTraits = [.button]
 
-            if button.radio, button.isSelected { button.accessibilityTraits.insert(.selected) }
+            if button.isSelected { button.accessibilityTraits.insert(.selected) }
 
             if !button.isEnabled { button.accessibilityTraits.insert(.notEnabled) }
         }
@@ -401,12 +463,12 @@ final class VectorView: UIView {
     }
 }
 
-/// Plain containers and labels waiting to be reused. Both classes are final, so
-/// a view with its own behaviour is never handed out as a plain one.
+/// Plain containers and labels waiting to be reused, by exact class so a
+/// subclass with its own behaviour is never handed out as a plain view.
 struct RecycledViews {
     /// Enough for a screen of a few thousand views; beyond it, views go.
     private static let limit = 4096
-    var views: [ContainerView] = []
+    var views: [UIView] = []
     var labels: [MobileLabel] = []
 
     @MainActor
@@ -414,9 +476,9 @@ struct RecycledViews {
         if labels.count < Self.limit, let label = widget as? MobileLabel {
             label.frame = .zero
             labels.append(label)
-        } else if views.count < Self.limit, let view = widget as? ContainerView {
-            view.frame = .zero
-            views.append(view)
+        } else if type(of: widget) == UIView.self, views.count < Self.limit {
+            widget.frame = .zero
+            views.append(widget)
         }
     }
 }

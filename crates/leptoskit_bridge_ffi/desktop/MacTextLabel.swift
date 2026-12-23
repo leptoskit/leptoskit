@@ -106,28 +106,7 @@ final class TextLabel: NSView {
         needsDisplay = true
     }
 
-    /// What the app says the text is, which a role such as a heading changes.
-    var aria: WidgetAria?
-    private var isHeading: Bool { aria?.role == "heading" }
-
-    override func isAccessibilityElement() -> Bool {
-        aria?.ariaHidden != true && aria?.role != "none" && aria?.role != "presentation"
-    }
-
-    override func accessibilityRole() -> NSAccessibility.Role? {
-        aria.flatMap { MacWidgetAccessibility.role($0.role) } ?? .staticText
-    }
-
-    /// A heading's name is its text, because its value is its level.
-    override func accessibilityLabel() -> String? {
-        let label = super.accessibilityLabel()
-
-        return isHeading && (label ?? "").isEmpty ? text : label
-    }
-
-    override func accessibilityValue() -> Any? {
-        if let value = aria?.resolvedValueText { return value }
-
-        return isHeading ? aria?.ariaLevel.map { NSNumber(value: $0) } : text
-    }
+    override func isAccessibilityElement() -> Bool { true }
+    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+    override func accessibilityValue() -> Any? { text }
 }
