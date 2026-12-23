@@ -288,3 +288,45 @@ fn resolving_with_an_active_context_shows_every_control_pressed() {
 	assert_eq!(resting.children[0].props.background, color("bg-black"));
 	assert_eq!(resting.children[1].props.opacity, None);
 }
+
+#[test]
+fn disabled_utilities_style_a_disabled_control_and_what_it_holds() {
+	let save = |enabled| {
+		View().child(
+			Pressable("Save")
+				.class("bg-blue-600 disabled:bg-slate-200 disabled:active:bg-black")
+				.child(Text("Save").class("text-white disabled:text-slate-600"))
+				.enabled(enabled),
+		)
+	};
+	let text = |class: &str| {
+		let mut props = NativeProps::default();
+		Tailwind::parse(class).unwrap().apply(
+			&mut Style::default(),
+			&mut props,
+			&StyleContext::default(),
+		);
+		props.color
+	};
+	let mut surface = mounted(&save(true));
+	let button = child(&surface, 0);
+	let label = surface.children(button)[0];
+	assert_eq!(surface.props(button).background, color("bg-blue-600"));
+	assert_eq!(surface.props(label).color, text("text-white"));
+
+	surface.set_root(&save(false));
+	assert_eq!(surface.props(button).background, color("bg-slate-200"));
+	assert_eq!(surface.props(label).color, text("text-slate-600"));
+
+	surface.set_root(&save(true));
+	assert_eq!(surface.props(button).background, color("bg-blue-600"));
+
+	let css = Tailwind::parse("dark:disabled:bg-black").unwrap().css();
+	assert!(
+		css.contains(
+			".dark\\3a disabled\\3a bg-black:is(:disabled,[aria-disabled=true],:disabled \
+			 *,[aria-disabled=true] *){"
+		),
+		"{css}"
+	);
+}

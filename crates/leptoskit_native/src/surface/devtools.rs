@@ -110,9 +110,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 			direction: self.shadows[id.index()].props.direction.unwrap_or_default(),
 			..self.style_context()
 		};
+		let disabled = self.shadows[id.index()].props.enabled == Some(false);
 		tailwind
 			.explain(&context)
 			.into_iter()
+			.filter(|explained| {
+				let variant = explained.variant.as_deref().unwrap_or_default();
+				disabled || !variant.ends_with("disabled")
+			})
 			.map(|explained| StyleRule {
 				class: explained.class,
 				declarations: explained.declarations,

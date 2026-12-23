@@ -800,6 +800,8 @@ enum MacWidgetStyle {
 
         if let hidden = aria.ariaHidden { widget.setAccessibilityElement(!hidden) }
 
+        if let modal = aria.ariaModal { widget.setAccessibilityModal(modal) }
+
         if let desc = aria.ariaDescription { widget.setAccessibilityHelp(desc) }
 
         if let val = aria.resolvedValueText { widget.setAccessibilityValue(val) }
