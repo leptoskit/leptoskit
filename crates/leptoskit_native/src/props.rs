@@ -1688,7 +1688,7 @@ impl NativeProps {
 			font_size: self.font_size.unwrap_or(TextStyle::DEFAULT_FONT_SIZE),
 			font_weight,
 			text_align: self.text_align.unwrap_or_default(),
-			direction: self.direction.unwrap_or_default(),
+			direction: self.direction.unwrap_or_default().resolve(Direction::Ltr),
 			line_height: self.line_height.and_then(|line_height| {
 				line_height.points(self.font_size.unwrap_or(TextStyle::DEFAULT_FONT_SIZE))
 			}),

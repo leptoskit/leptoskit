@@ -138,11 +138,39 @@ pub enum PositionType {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum Direction {
-	/// Left to right.
+	/// The parent's direction, as an element without a `dir` attribute has on
+	/// a web page.
+	///
+	/// The shared element tree replaces it with the parent's direction before
+	/// layout, so a backend never sees it. The layout engine itself does not
+	/// pass direction down: a node laid out with `Inherit` runs left to right.
 	#[default]
+	Inherit,
+	/// Left to right.
 	Ltr,
 	/// Right to left.
 	Rtl,
+}
+
+impl Direction {
+	/// Whether text and rows run from the right edge.
+	#[inline]
+	#[must_use]
+	pub const fn is_rtl(self) -> bool {
+		matches!(self, Self::Rtl)
+	}
+
+	/// This direction, or `parent`'s where this one inherits it. The result
+	/// is never [`Inherit`](Self::Inherit): with nothing to inherit, layout
+	/// runs left to right.
+	#[inline]
+	#[must_use]
+	pub const fn resolve(self, parent: Self) -> Self {
+		match (self, parent) {
+			(Self::Ltr, _) | (Self::Inherit, Self::Ltr | Self::Inherit) => Self::Ltr,
+			(Self::Rtl, _) | (Self::Inherit, Self::Rtl) => Self::Rtl,
+		}
+	}
 }
 
 /// The main axis of a flex container.
@@ -665,7 +693,7 @@ pub(crate) const DEFAULT: Style = {
 	Style {
 		display: Display::Flex,
 		position: PositionType::Relative,
-		direction: Direction::Ltr,
+		direction: Direction::Inherit,
 		flex_direction: FlexDirection::Column,
 		justify_content: JustifyContent::FlexStart,
 		align_items: Align::Stretch,
@@ -874,7 +902,7 @@ impl Style {
 
 		(*display == Display::Flex)
 			&& (*position == PositionType::Relative)
-			&& (*direction == Direction::Ltr)
+			&& (*direction == Direction::Inherit)
 			&& (*flex_direction == FlexDirection::Column)
 			&& (*justify_content == JustifyContent::FlexStart)
 			&& (*align_items == Align::Stretch)

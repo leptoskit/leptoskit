@@ -289,6 +289,18 @@ pub fn attributes(
 	attrs
 }
 
+/// The `dir` attribute of an element that sets its own writing direction. The
+/// browser passes it down, mirrors rows and logical edges with it, and matches
+/// `:dir()` against it, which the `direction` property alone does not do.
+#[must_use]
+pub const fn dir(direction: leptoskit_yoga::Direction) -> Option<&'static str> {
+	match direction {
+		leptoskit_yoga::Direction::Inherit => None,
+		leptoskit_yoga::Direction::Ltr => Some("ltr"),
+		leptoskit_yoga::Direction::Rtl => Some("rtl"),
+	}
+}
+
 fn push(attrs: &mut Vec<(Cow<'static, str>, String)>, name: &'static str, value: Option<String>) {
 	if let Some(value) = value {
 		attrs.push((Cow::Borrowed(name), value));

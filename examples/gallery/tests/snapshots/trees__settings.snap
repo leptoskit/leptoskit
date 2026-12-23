@@ -2,73 +2,73 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-ScrollView [h-full w-full] #369ed6c2fcc0
-  View [flex-col gap-5 min-h-full pb-safe-offset-6 pt-safe-offset-5 px-4] #032d6c9ce307
-    View [flex-col gap-3] #088882765dbf
-      Text "Settings" #72ccefe1700e
-      View [bg-[#dde3eb] flex-row gap-2 h-11 items-center px-3 rounded-[12px]] #0dc9953be291
-        Vector [size-5] #dc2f9acae413
-        TextInput [bg-[#00000000] flex-1 h-11] #9477212c9774
-    View [flex-row gap-3 items-center px-4 py-4 rounded-[16px]] #9553ac03a7e5
-      Image [h-[60px] rounded-[30px] w-[60px]] #0a3594da0333
-      View [flex-1 flex-col gap-0.5] #a372e689dcc7
-        Text "Tolu Bankole" #60100b1275e3
-        Text "Account, backups, and purchases" #dd4660951325
-      Text "›" [font-normal text-[22px]] #fce64fd4bc3b
-    View [flex-col rounded-[16px]] #cef3f5cf3536
-      View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #f6d8f00a4364
-        View [items-center justify-center rounded-[9px] size-8] #a09530932080
-          Vector [size-5] #9e67b8ad3fde
-        Text "Airplane Mode" [flex-1 text-[16px]] #517a6da59c05
-        Switch #5dff66cad74b
-      View [h-[1px] ml-[60px]] #28e5c3e619ad
-      View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #f6d8f00a4364
-        View [items-center justify-center rounded-[9px] size-8] #4bbe271db79c
-          Vector [size-5] #bf03743964e7
-        Text "Wi-Fi" [flex-1 text-[16px]] #6b166ca71ff5
-        View [flex-row gap-2 items-center] #f82f99c3fbdb
-          Text "Home 5G" #b62fff81dd45
-          Text "›" [font-normal text-[22px]] #fce64fd4bc3b
-      View [h-[1px] ml-[60px]] #28e5c3e619ad
-      View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #f6d8f00a4364
-        View [items-center justify-center rounded-[9px] size-8] #7085d8d92596
-          Vector [size-5] #2548536fb1b1
-        Text "Bluetooth" [flex-1 text-[16px]] #dd9474f2fa03
-        View [flex-row gap-2 items-center] #f82f99c3fbdb
-          Text "On" #8068ba661e00
-          Text "›" [font-normal text-[22px]] #fce64fd4bc3b
-      View [h-[1px] ml-[60px]] #28e5c3e619ad
-      View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #f6d8f00a4364
-        View [items-center justify-center rounded-[9px] size-8] #5b5406c127b9
-          Vector [size-5] #c86e4864e548
-        Text "Mobile Data" [flex-1 text-[16px]] #aed731030de0
-        Text "›" [font-normal text-[22px]] #fce64fd4bc3b
-    View [flex-col gap-2] #ca7eb8b72816
-      View [flex-col rounded-[16px]] #cef3f5cf3536
-        View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #f6d8f00a4364
-          View [items-center justify-center rounded-[9px] size-8] #daf89a03831d
-            Vector [size-5] #619704b89dac
-          Text "Notifications" [flex-1 text-[16px]] #d6257f688ef7
-          Text "›" [font-normal text-[22px]] #fce64fd4bc3b
-        View [h-[1px] ml-[60px]] #28e5c3e619ad
-        View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #f6d8f00a4364
-          View [items-center justify-center rounded-[9px] size-8] #640be3d38ae6
-            Vector [size-5] #b2dacbd6cd5b
-          Text "Focus" [flex-1 text-[16px]] #1b7c6834c59d
-          View [flex-row gap-2 items-center] #f82f99c3fbdb
-            Text "Off" #2afd8b754f0f
-            Text "›" [font-normal text-[22px]] #fce64fd4bc3b
-        View [h-[1px] ml-[60px]] #28e5c3e619ad
-        View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #f6d8f00a4364
-          View [items-center justify-center rounded-[9px] size-8] #2fbae28623fb
-            Vector [size-5] #ce12b56e0208
-          Text "Haptics" [flex-1 text-[16px]] #a22c3cc1ada0
-          Switch #ef8b9985e72d
-        View [h-[1px] ml-[60px]] #28e5c3e619ad
-        View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #f6d8f00a4364
-          View [items-center justify-center rounded-[9px] size-8] #b7b975118f5f
-            Vector [size-5] #19982f7e3083
-          Text "Low Power Mode" [flex-1 text-[16px]] #d03e69d0f89b
-          Switch #6088e2c487e1
-      View [px-4 py-0] #b91a70a3efc3
-        Text "Low Power Mode reduces background activity like downloads and mail fetch until you charge your phone." #3a3c3f8ab3b4
+ScrollView [h-full w-full] #652bb4e8ca9c
+  View [flex-col gap-5 min-h-full pb-safe-offset-6 pt-safe-offset-5 px-4] #a8b022cf2113
+    View [flex-col gap-3] #0fd4bd695f4a
+      Text "Settings" #7a50d92656e0
+      View [bg-[#dde3eb] flex-row gap-2 h-11 items-center px-3 rounded-[12px]] #2f680c37af37
+        Vector [size-5] #69fdd26e0d54
+        TextInput [bg-[#00000000] flex-1 h-11] #7b23e0d5e746
+    View [flex-row gap-3 items-center px-4 py-4 rounded-[16px]] #eb925c8ef660
+      Image [h-[60px] rounded-[30px] w-[60px]] #c1a66d19dbef
+      View [flex-1 flex-col gap-0.5] #2e593e13132a
+        Text "Tolu Bankole" #735106ef9c34
+        Text "Account, backups, and purchases" #53ec6e7ed8d3
+      Text "›" [font-normal text-[22px]] #54fa8b75c052
+    View [flex-col rounded-[16px]] #3628316f9644
+      View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #d1ce1bb1e44b
+        View [items-center justify-center rounded-[9px] size-8] #04fca2fc59b1
+          Vector [size-5] #1fd838b93177
+        Text "Airplane Mode" [flex-1 text-[16px]] #18c7caaf5153
+        Switch #924d52cce6db
+      View [h-[1px] ml-[60px]] #8406db632b5f
+      View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #d1ce1bb1e44b
+        View [items-center justify-center rounded-[9px] size-8] #01aebf32f138
+          Vector [size-5] #8d0f58b7f2aa
+        Text "Wi-Fi" [flex-1 text-[16px]] #53ee29bb48b3
+        View [flex-row gap-2 items-center] #61501b7bddc1
+          Text "Home 5G" #29e67f385b84
+          Text "›" [font-normal text-[22px]] #54fa8b75c052
+      View [h-[1px] ml-[60px]] #8406db632b5f
+      View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #d1ce1bb1e44b
+        View [items-center justify-center rounded-[9px] size-8] #e4123190938b
+          Vector [size-5] #ae96887e4be1
+        Text "Bluetooth" [flex-1 text-[16px]] #8985d0171017
+        View [flex-row gap-2 items-center] #61501b7bddc1
+          Text "On" #a81ea4fe1ee0
+          Text "›" [font-normal text-[22px]] #54fa8b75c052
+      View [h-[1px] ml-[60px]] #8406db632b5f
+      View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #d1ce1bb1e44b
+        View [items-center justify-center rounded-[9px] size-8] #357427c416a9
+          Vector [size-5] #3efeb042b385
+        Text "Mobile Data" [flex-1 text-[16px]] #ec63dc050160
+        Text "›" [font-normal text-[22px]] #54fa8b75c052
+    View [flex-col gap-2] #3e5a28ccf896
+      View [flex-col rounded-[16px]] #3628316f9644
+        View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #d1ce1bb1e44b
+          View [items-center justify-center rounded-[9px] size-8] #beb5f000fd9e
+            Vector [size-5] #a30525667988
+          Text "Notifications" [flex-1 text-[16px]] #b4b6bce3decf
+          Text "›" [font-normal text-[22px]] #54fa8b75c052
+        View [h-[1px] ml-[60px]] #8406db632b5f
+        View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #d1ce1bb1e44b
+          View [items-center justify-center rounded-[9px] size-8] #7b5697bc8c82
+            Vector [size-5] #3729701860ed
+          Text "Focus" [flex-1 text-[16px]] #553d68eda500
+          View [flex-row gap-2 items-center] #61501b7bddc1
+            Text "Off" #d70abe5c00f7
+            Text "›" [font-normal text-[22px]] #54fa8b75c052
+        View [h-[1px] ml-[60px]] #8406db632b5f
+        View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #d1ce1bb1e44b
+          View [items-center justify-center rounded-[9px] size-8] #47559d20e9d4
+            Vector [size-5] #e7f81de165e8
+          Text "Haptics" [flex-1 text-[16px]] #1a3ea955a8bf
+          Switch #d36ca1983029
+        View [h-[1px] ml-[60px]] #8406db632b5f
+        View [flex-row gap-3 items-center min-h-[52px] px-4 py-2] #d1ce1bb1e44b
+          View [items-center justify-center rounded-[9px] size-8] #6cd904558edf
+            Vector [size-5] #4025521f4209
+          Text "Low Power Mode" [flex-1 text-[16px]] #3d7fc7ee0569
+          Switch #ba3f0a93f49b
+      View [px-4 py-0] #2d0b318d2811
+        Text "Low Power Mode reduces background activity like downloads and mail fetch until you charge your phone." #a64a99819b46

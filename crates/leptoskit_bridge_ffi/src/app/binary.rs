@@ -467,10 +467,7 @@ impl Writer {
 		rest: Option<&str>,
 	) -> io::Result<()> {
 		if let Some(direction) = props.direction {
-			self.put(&[match direction {
-				leptoskit_yoga::Direction::Ltr => 0,
-				leptoskit_yoga::Direction::Rtl => 1,
-			}])?;
+			self.put(&[u8::from(direction.is_rtl())])?;
 		}
 
 		if let Some(italic) = props.italic {

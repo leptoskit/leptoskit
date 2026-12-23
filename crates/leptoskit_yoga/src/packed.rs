@@ -547,7 +547,7 @@ codes!(position_code, position_from, PositionType {
 	Fixed = 2,
 	Sticky = 3,
 });
-codes!(direction_code, direction_from, Direction { Ltr = 0, Rtl = 1 });
+codes!(direction_code, direction_from, Direction { Ltr = 0, Rtl = 1, Inherit = 2 });
 codes!(flex_direction_code, flex_direction_from, FlexDirection {
 	Row = 0,
 	RowReverse = 1,

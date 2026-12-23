@@ -873,8 +873,8 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 	/// What the surface resolves classes against: its viewport, appearance,
 	/// and safe area. `active` and `hover` are unset; only [`Self::pressed`]
-	/// and [`Self::hovered`] have them.
-	#[cfg(feature = "devtools")]
+	/// and [`Self::hovered`] have them. The tree starts out left to right.
+	#[doc(hidden)]
 	pub fn style_context(&self) -> crate::tailwind::StyleContext {
 		crate::tailwind::StyleContext {
 			viewport: self.viewport,
@@ -882,6 +882,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			safe_area: self.safe_area,
 			active: false,
 			hover: false,
+			direction: leptoskit_yoga::Direction::Ltr,
 		}
 	}
 
