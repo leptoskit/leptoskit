@@ -58,6 +58,11 @@ impl Currency {
 		&self.symbol
 	}
 
+	/// An amount as someone would type it: all its decimals and no symbol.
+	pub(crate) fn typed(&self, amount: f64) -> String {
+		format!("{amount:.*}", usize::from(self.decimals))
+	}
+
 	/// An amount as documents show it, without decimals when it is whole.
 	pub fn format(&self, amount: f64) -> String {
 		if !amount.is_finite() {

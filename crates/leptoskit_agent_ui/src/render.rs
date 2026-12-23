@@ -851,9 +851,15 @@ impl Pass {
 			parts.push(self.text(&run, |spans| Text(String::new()).spans(spans)));
 		}
 
+		// A part longer than the line takes a line of its own and wraps in it,
+		// as `<Text>` with a sentence on one line does.
 		View()
-			.class("flex-row flex-wrap items-center gap-x-1 gap-y-1 min-w-0")
-			.children(parts)
+			.class("flex-row flex-wrap items-center gap-x-1 gap-y-1 min-w-0 max-w-full")
+			.children(
+				parts
+					.into_iter()
+					.map(|part| part.class("shrink min-w-0 max-w-full")),
+			)
 	}
 
 	fn image(&mut self, image: &mdast::Image) -> Element {

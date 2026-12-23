@@ -3,6 +3,7 @@
 use leptoskit_agent_ui::AgentUi;
 use leptoskit_agent_ui::Limits;
 use leptoskit_agent_ui::Widgets;
+use leptoskit_native::Color;
 use leptoskit_testing::Queries;
 use leptoskit_testing::WidgetTester;
 
@@ -355,4 +356,59 @@ fn money_shows_the_currency_symbol_a_document_names() {
 		assert!(text.contains("€2.5M"), "{text}");
 		assert!(!text.contains('$'), "{text}");
 	});
+}
+
+/// The backgrounds of the boxes `height` tall, in reading order.
+fn boxes(tester: &WidgetTester, height: f32) -> Vec<Option<Color>> {
+	let surface = tester.surface();
+	let mut found = Vec::new();
+	let mut pending: Vec<_> = surface.root().into_iter().collect();
+	while let Some(id) = pending.pop() {
+		if surface
+			.frame(id)
+			.is_some_and(|frame| (frame.height - height).abs() < 0.01)
+		{
+			found.push(surface.props(id).background);
+		}
+		pending.extend(surface.children(id).iter().rev().copied());
+	}
+	found
+}
+
+/// One rent day among small ones used to leave every other day alike.
+#[test]
+fn a_heatmap_ranks_its_squares_and_leaves_nothing_faintest() {
+	let ui = AgentUi::new();
+	let tester = mount(&ui, "<Heatmap values={[0, 18, 91, 40, 950]} columns={5} />");
+	// The first is the row that holds them.
+	let squares = &boxes(&tester, 20.0)[1..];
+	assert_eq!(squares.len(), 5);
+	for (one, other) in [(0, 1), (1, 2), (1, 3), (2, 3), (2, 4)] {
+		assert_ne!(squares[one], squares[other], "{one} and {other}");
+	}
+}
+
+#[test]
+fn a_target_takes_the_place_of_the_values_it_would_cross() {
+	let ui = AgentUi::new();
+	let plain = mount(&ui, "<Chart labels={[\"Jan\", \"Feb\"]} values={[3, 7]} />");
+	plain.get_by_text("3").unwrap();
+	let aimed = mount(
+		&ui,
+		"<Chart labels={[\"Jan\", \"Feb\"]} values={[3, 7]} target={5} />",
+	);
+	aimed.get_by_text("Target 5").unwrap();
+	assert!(aimed.query_by_text("3").unwrap().is_none());
+}
+
+#[test]
+fn a_row_below_zero_has_a_colour_of_its_own() {
+	let ui = AgentUi::new();
+	let tester = mount(
+		&ui,
+		"<Chart type=\"rows\" labels={[\"Rent\", \"Food\"]} values={[20, -20]} />",
+	);
+	let bars = boxes(&tester, 10.0);
+	assert_eq!(bars.len(), 2);
+	assert_ne!(bars[0], bars[1]);
 }

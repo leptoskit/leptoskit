@@ -227,7 +227,9 @@ fn row() -> Component {
 		|props, cx| {
 			let wrap = props.bool_or("wrap", true);
 			let equal = props.bool_or("equal", false);
-			let align = match props.text_or("align", "center").as_str() {
+			// Boxes of one width look like one row only at one height.
+			let usual = if equal { "stretch" } else { "center" };
+			let align = match props.text_or("align", usual).as_str() {
 				"start" => "items-start",
 				"end" => "items-end",
 				"stretch" => "items-stretch",
@@ -269,7 +271,7 @@ fn row() -> Component {
 	.prop(
 		Prop::bool(
 			"equal",
-			crate::doc_str!("Gives every item the same width, as for a row of stats."),
+			crate::doc_str!("Gives every item the same size, as for a row of stats."),
 		)
 		.default(crate::doc_str!("false")),
 	)
@@ -1305,7 +1307,11 @@ fn number_input(props: &Props, cx: &Context) -> Result<Element, String> {
 	let min = optional_number(props, "min")?;
 	let max = optional_number(props, "max")?;
 	let initial = match input.current() {
-		Value::Number(number) => typed(number),
+		// £4.50 rather than 4.5, as the amount reads everywhere else.
+		Value::Number(number) => match &format {
+			Format::Money(currency) if number.fract() != 0.0 => currency.typed(number),
+			_ => typed(number),
+		},
 		other => display(&other),
 	};
 	let bounded = move |value: f64| {
