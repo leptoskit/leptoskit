@@ -198,6 +198,19 @@ mod host {
 			device,
 			bundle.to_str().ok_or("bundle path must be Unicode")?,
 		])?;
+		// `UISwitch` names its traits only while an accessibility client, such as
+		// `VoiceOver`, is on, and the probe compares a pressable with it. A
+		// simulator given with `--device` keeps this setting.
+		sim(&[
+			"spawn",
+			device,
+			"defaults",
+			"write",
+			"com.apple.Accessibility",
+			"ApplicationAccessibilityEnabled",
+			"-bool",
+			"true",
+		])?;
 		let stdout = output.join("native-probe.stdout.log");
 		let stderr = output.join("native-probe.stderr.log");
 		let mut launch = Command::new("xcrun");

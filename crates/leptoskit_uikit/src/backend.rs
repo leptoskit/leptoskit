@@ -91,13 +91,16 @@ use crate::events::slider_coordinate;
 use crate::events::visible;
 use crate::measure::UIKitTextMeasurer;
 use crate::measure::font;
+use crate::overlay::FocusTarget;
 use crate::overlay::Presented;
-use crate::overlay::controller_of;
+use crate::overlay::Turns;
 use crate::text::alignment;
 use crate::text::attributed;
 use crate::text_box::PaddedField;
 use crate::text_box::PaddedLabel;
 use crate::text_box::fit_placeholder;
+use crate::text_box::write_area;
+use crate::text_box::write_field;
 use crate::vector::VectorLayers;
 
 /// Renders an existing shared mutation stream as UIKit views and controls.
@@ -116,6 +119,8 @@ pub struct UIKitBackend {
 	animations_active: Cell<bool>,
 	/// Every live `Modal` and `Popover`, in the order they were created.
 	overlays: Vec<NodeId>,
+	/// The overlays that wait for another to leave the screen.
+	turns: Rc<Turns>,
 	/// The scroll views given a new offset, scrolled once the batch's
 	/// layout says how far each one can go.
 	scrolls: Vec<NodeId>,
@@ -198,6 +203,15 @@ impl Widget {
 		matches!(self.control, Control::Overlay(_))
 	}
 
+	/// How the widget takes focus. Without a name to focus, UIKit moves
+	/// `VoiceOver` into a presentation by itself.
+	fn focus_target(&self) -> FocusTarget {
+		FocusTarget {
+			view: self.view.clone(),
+			text: matches!(self.control, Control::Input { .. } | Control::Area { .. }),
+		}
+	}
+
 	/// What a `Modal` or `Popover` was last told to show.
 	fn overlay(&self) -> Option<&Overlay> {
 		self.props.overlay.as_ref().filter(|_| self.is_overlay())
@@ -274,6 +288,7 @@ impl UIKitBackend {
 			applying: false,
 			animations_active: Cell::new(true),
 			overlays: Vec::new(),
+			turns: Rc::default(),
 			scrolls: Vec::new(),
 		}
 	}
@@ -520,7 +535,7 @@ impl UIKitBackend {
 	fn build_overlay(&self, id: NodeId, kind: NativeKind) -> (Retained<UIView>, Control) {
 		let view = UIView::initWithFrame(UIView::alloc(self.mtm), CGRect::ZERO);
 		let popover = kind == NativeKind::Popover;
-		let presented = Presented::new(self.mtm, id, &self.sink, popover, &view);
+		let presented = Presented::new(self.mtm, id, &self.sink, &self.turns, popover, &view);
 		(view, Control::Overlay(presented))
 	}
 
@@ -1223,10 +1238,8 @@ fn apply_area_props(
 	foreground: &UIColor,
 	font: &UIFont,
 ) {
-	if let Some(value) = props.field_text_after(before)
-		&& text.text().to_string() != value
-	{
-		text.setText(Some(&NSString::from_str(value)));
+	if let Some(value) = props.field_text_after(before) {
+		write_area(text, value);
 	}
 
 	text.setFont(Some(font));
@@ -1311,14 +1324,8 @@ fn apply_input_props(
 ) {
 	field.set_insets(props.content_insets);
 
-	if let Some(value) = props.field_text_after(before)
-		&& field
-			.text()
-			.map(|text| text.to_string())
-			.unwrap_or_default()
-			!= value
-	{
-		field.setText(Some(&NSString::from_str(value)));
+	if let Some(value) = props.field_text_after(before) {
+		write_field(field, value);
 	}
 	let style = TextStyle {
 		line_height: None,
@@ -1547,49 +1554,61 @@ impl UIKitBackend {
 		self.animations_active.get() && UIView::areAnimationsEnabled(self.mtm)
 	}
 
+	/// The overlays, each with what it was last told and its presentation.
+	fn live_overlays(&self) -> impl Iterator<Item = (&Widget, &Overlay, &Presented)> {
+		self.overlays.iter().filter_map(|&id| {
+			let widget = self.live(id)?;
+			let Control::Overlay(presented) = &widget.control else {
+				return None;
+			};
+
+			Some((widget, widget.overlay()?, presented))
+		})
+	}
+
 	fn refresh_overlays(&self) {
-		for &id in &self.overlays {
-			let Some(widget) = self.live(id) else {
-				continue;
-			};
-			let (Some(overlay), Control::Overlay(presented)) = (widget.overlay(), &widget.control)
-			else {
-				continue;
-			};
-			let shown = if widget.kind == NativeKind::Popover {
-				self.refresh_popover(presented, overlay)
+		self.turns.clear();
+
+		// The closed ones go first, so one that opens in their place, as a
+		// question does after a press in a menu, sees that it has to wait.
+		for (.., presented) in self.live_overlays().filter(|(_, overlay, _)| !overlay.open) {
+			presented.hide(self.animated());
+		}
+
+		for (widget, overlay, presented) in
+			self.live_overlays().filter(|(_, overlay, _)| overlay.open)
+		{
+			let popover = widget.kind == NativeKind::Popover;
+			let from = if popover {
+				overlay.anchor.as_deref().and_then(|name| self.named(name))
 			} else {
-				self.refresh_sheet(widget, presented, overlay.open)
+				self.fit_sheet(widget, presented)
 			};
 
-			if shown {
-				self.focus_inside(overlay.initial_focus.as_deref());
-			}
+			// It shows once its parent or its anchor is in a window.
+			let Some(from) = from.filter(|from| from.view.window().is_some()) else {
+				presented.hide(self.animated());
+				continue;
+			};
+			let focus = overlay
+				.initial_focus
+				.as_deref()
+				.and_then(|name| self.named(name))
+				.map(Widget::focus_target);
+
+			presented.show(
+				&from.view,
+				popover.then_some(overlay.placement),
+				focus,
+				self.animated(),
+			);
 		}
 	}
 
-	/// The controller to present over: the one holding `view`, once it is in
-	/// a window, or whatever that one has already presented.
-	fn presenter(view: &UIView, presented: &Presented) -> Option<Retained<UIViewController>> {
-		view.window()?;
-		let mut controller = controller_of(view)?;
-
-		while let Some(above) = controller.presentedViewController() {
-			if std::ptr::eq(&raw const *above, &raw const *presented.controller()) {
-				break;
-			}
-
-			controller = above;
-		}
-
-		Some(controller)
-	}
-
-	/// Shows or takes down a modal's sheet. Returns whether it was shown by
-	/// this call.
-	fn refresh_sheet(&self, widget: &Widget, presented: &Presented, open: bool) -> bool {
-		// What the modal holds decides the sheet's size: the modal itself
-		// covers the viewport.
+	/// Sizes a modal's sheet to what the modal holds, which covers the
+	/// viewport itself. Returns the widget whose page the sheet goes over, or
+	/// `None` while the modal holds nothing.
+	fn fit_sheet(&self, widget: &Widget, presented: &Presented) -> Option<&Widget> {
 		let content = widget
 			.children
 			.iter()
@@ -1597,55 +1616,10 @@ impl UIKitBackend {
 			.filter(|child| !child.is_overlay() && !child.view.isHidden())
 			.map(|child| child.view.frame())
 			.reduce(|a, b| objc2_core_graphics::CGRectUnion(a, b))
-			.filter(|content| content.size.width > 0.0 && content.size.height > 0.0);
-		let below = widget
-			.parent
-			.and_then(|parent| self.live(parent))
-			.and_then(|parent| Self::presenter(&parent.view, presented));
+			.filter(|content| content.size.width > 0.0 && content.size.height > 0.0)?;
+		presented.fit_sheet(&widget.view, content);
 
-		if let (true, Some(content), Some(below)) = (open, content, below) {
-			presented.show_sheet(&widget.view, content, &below, self.animated())
-		} else {
-			presented.hide(self.animated());
-			false
-		}
-	}
-
-	/// Shows or takes down a popover. Returns whether it was shown by this
-	/// call.
-	fn refresh_popover(&self, presented: &Presented, overlay: &Overlay) -> bool {
-		let anchor = overlay
-			.anchor
-			.as_deref()
-			.and_then(|name| self.named(name))
-			.map(|anchor| &*anchor.view);
-		let below = anchor.and_then(|anchor| Self::presenter(anchor, presented));
-
-		if let (true, Some(anchor), Some(below)) = (overlay.open, anchor, below) {
-			presented.show_popover(anchor, overlay.placement, &below, self.animated())
-		} else {
-			presented.hide(self.animated());
-			false
-		}
-	}
-
-	/// Moves focus to the widget named `initial` inside an overlay that has
-	/// just been shown. Without a name, UIKit moves `VoiceOver` into the
-	/// presentation by itself.
-	fn focus_inside(&self, initial: Option<&str>) {
-		let Some(widget) = initial.and_then(|name| self.named(name)) else {
-			return;
-		};
-
-		match &widget.control {
-			Control::Input { field, .. } => {
-				field.becomeFirstResponder();
-			}
-			Control::Area { text, .. } => {
-				text.becomeFirstResponder();
-			}
-			_ => crate::accessibility::move_cursor(&widget.view),
-		}
+		self.live(widget.parent?)
 	}
 
 	/// Moves focus to the widget the batch asks to focus, once its views
@@ -1668,15 +1642,7 @@ impl UIKitBackend {
 			return;
 		};
 
-		match &widget.control {
-			Control::Input { field, .. } => {
-				field.becomeFirstResponder();
-			}
-			Control::Area { text, .. } => {
-				text.becomeFirstResponder();
-			}
-			_ => crate::accessibility::move_cursor(&widget.view),
-		}
+		widget.focus_target().take();
 	}
 }
 
