@@ -18,9 +18,6 @@ use skrifa::instance::Size;
 /// face of a system font that has no semibold.
 const HEAVIEST_REGULAR: u16 = 599;
 
-/// The weight bold text is drawn at.
-const BOLD: u16 = 700;
-
 /// How often each character appears in English text. The fallback matches
 /// the average width these give, so a line of copy keeps its length.
 const LETTER_FREQUENCIES: [(char, f64); 30] = [
@@ -183,7 +180,7 @@ pub(super) fn fallbacks(font: &[u8], [min, max]: [u16; 2]) -> Vec<Fallback> {
 fn fallback(font: &FontRef<'_>, weight: [u16; 2]) -> Option<Fallback> {
 	let bold = weight[0] > HEAVIEST_REGULAR;
 	// The weight pages use most from the range: 400 or 700 where it has them.
-	let measured = if bold { BOLD } else { super::REGULAR }.clamp(weight[0], weight[1]);
+	let measured = if bold { super::BOLD } else { super::REGULAR }.clamp(weight[0], weight[1]);
 	// A font without a `wght` axis has nothing to set, and stays as drawn.
 	let location = font.axes().location([("wght", f32::from(measured))]);
 	let metrics = font.metrics(Size::unscaled(), &location);
