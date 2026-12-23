@@ -200,6 +200,49 @@ Alert("Connection lost") // role=alert: assertive
 
 The web emits the attributes and the browser announces changes. Android uses its native live region. iOS, macOS, Windows, and Linux announce when the resolved region text changes, at high priority for assertive regions. Linux needs GTK 4.14 or newer for this; on an older GTK, a screen reader still reads the region's text when it gets there.
 
+### Say something no element shows
+
+Some changes have no text on the screen: a swiped-away row, a copied link, a timer about to run out. Have a screen reader say it with the [`accessibility` plugin](../platforms/plugins.md#use-a-plugin):
+
+```rust,ignore
+use leptoskit_plugin_accessibility::Urgency;
+use leptoskit_plugin_accessibility::guest::Accessibility;
+
+let accessibility = Accessibility::new()?;
+accessibility.announce("Link copied", Urgency::Polite).await?;
+```
+
+`Polite` waits until the screen reader has finished its sentence. `Assertive` interrupts it, so keep that for what can't wait. In a browser build, call `leptoskit_plugin_accessibility::web::announce` instead. Both succeed when no screen reader is running, so there is no need to check first.
+
+Prefer a live region for anything that is also on the screen. It reaches people who read, people who listen, and people who come back a minute later.
+
+## What the person chose
+
+People tell their device once that they want less motion, bolder text, or more contrast. LeptosKit follows two of these choices by itself: animations written as classes stop for people who ask for [less motion](32-motion.md), and text grows with the [text size](#larger-text) they chose. For your own code, the same plugin reads them. Start `watch` once, beside the state your app creates when it starts, and read the signal wherever you need it:
+
+```rust,ignore
+let settings = RwSignal::new(leptoskit_plugin_accessibility::Settings::default());
+
+if let Ok(accessibility) = Accessibility::new() {
+	leptoskit::guest::spawn(async move {
+		let _ = accessibility.watch(|current| settings.set(*current)).await;
+	});
+}
+```
+
+| Field                 | What the person asked for                    | What an app can do                                            |
+| --------------------- | -------------------------------------------- | ------------------------------------------------------------- |
+| `reduce_motion`       | Less movement                                | Don't start videos and carousels by themselves                |
+| `increase_contrast`   | Text that stands out more from what's behind | Use darker borders and no pale grey text                      |
+| `reduce_transparency` | Solid backgrounds                            | Drop blurs and see-through bars                               |
+| `bold_text`           | Heavier text                                 | Use a heavier weight in canvases and images you draw yourself |
+| `text_scale`          | Larger text; `1.0` is the usual size         | Put columns under each other instead of side by side          |
+| `screen_reader`       | A screen reader is running                   | Keep messages up until they are dismissed                     |
+
+Every field is `None` where the platform doesn't tell apps, so compare with `Some(true)`. Browsers never say that a screen reader is running. The plugin's [readme](https://docs.rs/leptoskit_plugin_accessibility) lists which platform tells what.
+
+`watch` calls back with the settings at once and again after every change, until you drop it. Don't start it in a screen: a spawned `watch` goes on after the person leaves the screen, and only one can run at a time, so coming back would start a second one that ends with `Busy`. Linux, Windows, and terminal apps report the settings once, because the plugin can't wait for changes there yet.
+
 ## Images
 
 `Image` is decorative until named: the web renders `alt=""` and native backends leave it out of the accessibility tree. Name informative images with `aria_label`, and hide purely decorative subtrees with `aria_hidden(true)`.
@@ -239,4 +282,4 @@ Leave room for it. At the largest sizes text is two or three times as tall:
 
 ## Limits and what comes next
 
-Widget behaviors — disclosure, toggle buttons, tabs, field wiring, dialogs — now ship as headless components in `leptoskit_aria`; see the [accessible components guide](16-accessible-components.md). Focus scopes, traps, and restoration — the prerequisite for containing dialog focus — are still pending, as are custom accessibility actions (React Native's `accessibilityActions`, Flutter's `customSemanticsActions`). Runtime services such as announcements outside a live region, screen-reader detection, and reduce-motion preferences belong in a follow-up `leptoskit_plugin_accessibility` runtime plugin, modelled on the speech plugin; the declarative model needs no extra library.
+Widget behaviors — disclosure, toggle buttons, tabs, field wiring, dialogs — now ship as headless components in `leptoskit_aria`; see the [accessible components guide](16-accessible-components.md). Focus scopes, traps, and restoration — the prerequisite for containing dialog focus — are still pending, as are custom accessibility actions (React Native's `accessibilityActions`, Flutter's `customSemanticsActions`). Keyboard shortcuts don't reach native and terminal apps yet either.

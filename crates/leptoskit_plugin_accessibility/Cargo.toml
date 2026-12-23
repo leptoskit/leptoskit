@@ -1,0 +1,67 @@
+[package]
+name = "leptoskit_plugin_accessibility"
+version = "0.5.1"
+authors.workspace = true
+edition.workspace = true
+homepage.workspace = true
+license.workspace = true
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Screen reader announcements and accessibility settings for LeptosKit applications."
+
+[package.metadata.leptoskit.runtime]
+name = "accessibility"
+apple-module = "LeptosKitAccessibility"
+apple-type = "AccessibilityPlugin"
+android-type = "dev.leptoskit.plugins.accessibility.AccessibilityPlugin"
+android-context = true
+harmonyos-type = "AccessibilityPlugin"
+harmonyos-context = true
+
+# The generated Linux, Windows, and terminal apps answer snapshots. Waiting for
+# a change is unavailable there. The Linux settings come over D-Bus, which can
+# take a moment, so they are read on a worker. Windows reads them at once, and
+# only the window's own thread can speak for it.
+[package.metadata.leptoskit.runtime.linux]
+rust-type = "desktop::Accessibility"
+rust-worker = true
+
+[package.metadata.leptoskit.runtime.windows]
+rust-type = "desktop::Accessibility"
+
+[package.metadata.leptoskit.runtime.tui]
+rust-type = "desktop::Accessibility"
+rust-worker = true
+
+[features]
+guest = ["leptoskit_bridge/guest"]
+
+[dependencies]
+leptoskit_bridge = { workspace = true }
+
+[target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
+dbus = { version = "0.9.12", features = ["vendored"] }
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { workspace = true, features = ["std", "NSAccessibility", "NSWorkspace"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows-core = "0.62.2"
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+futures = { workspace = true }
+gloo-events = "0.2"
+gloo-timers = "0.3"
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["CssStyleDeclaration", "Document", "Element", "EventTarget", "HtmlElement", "MediaQueryList", "Node", "NodeList", "Window"] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dev-dependencies]
+gloo-timers = { version = "0.3", features = ["futures"] }
+js-sys = "0.3"
+wasm-bindgen-test = { workspace = true }
+
+[lints]
+workspace = true
