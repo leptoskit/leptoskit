@@ -22,7 +22,8 @@ const MAX_CELLS: usize = 420;
 /// How strongly a `<Heatmap>` cell shows, from the smallest value to the
 /// largest.
 const STRENGTHS: [&str; 5] = [
-	"bg-line",
+	// Fainter than the first step on a light ground and on a dark one.
+	"bg-line/40",
 	"bg-accent/25",
 	"bg-accent/50",
 	"bg-accent/75",
@@ -343,8 +344,8 @@ pub(crate) fn heatmap() -> Component {
 	Component::new(
 		"Heatmap",
 		doc_str!(
-			"A grid of squares, darker where the number is larger, such as spending on each day \
-			 of a month: seven columns, one row a week."
+			"A grid of squares, stronger where the number is larger than the others, such as \
+			 spending on each day of a month: seven columns, one row a week."
 		),
 		|props, cx| {
 			let values = props.numbers("values")?;
@@ -375,12 +376,17 @@ pub(crate) fn heatmap() -> Component {
 			let largest = values.iter().copied().fold(0.0, f64::max);
 			let smallest = values.iter().copied().fold(f64::INFINITY, f64::min);
 			let styles = STRENGTHS.map(|classes| cx.style(classes));
+			// A square's step is its place among the others, so that one very
+			// large number does not leave all the rest looking the same.
+			let mut above: Vec<f64> = values
+				.iter()
+				.copied()
+				.filter(|value| *value > 0.0)
+				.collect();
+			above.sort_by(f64::total_cmp);
 			let strength = |value: f64| {
-				if value <= 0.0 || largest <= 0.0 {
-					0
-				} else {
-					((value / largest * 4.0).ceil() as usize).clamp(1, 4)
-				}
+				let place = above.partition_point(|other| *other <= value);
+				(place * 4).div_ceil(above.len().max(1))
 			};
 			let mut grid = View().class("flex-col gap-1 min-w-0").aria_label(format!(
 				"{}: from {} to {}",

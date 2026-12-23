@@ -732,3 +732,55 @@ fn props_read_the_values_they_were_given() {
 	assert!(lines[11].contains("must hold numbers"));
 	assert_eq!(lines[12], "Ok([])");
 }
+
+/// A sentence written on the same line as its tags wraps in the room there is,
+/// where it used to run past the edge of the card and be cut.
+#[test]
+fn a_long_sentence_between_tags_stays_inside() {
+	let ui = AgentUi::new();
+	let sentence = "What is left in your envelopes, less the bills still to come, shared over \
+	                the days that are left of this month.";
+	for source in [
+		format!("<Text class=\"text-sm\">{sentence}</Text>"),
+		format!("<Callout kind=\"tip\">{sentence}</Callout>"),
+		format!("<Card title=\"One\"><Text>{sentence}</Text></Card>"),
+	] {
+		let (ui, document) = (ui.clone(), source.clone());
+		let tester =
+			WidgetTester::new(move || ui.render(&document).element, 320.0, 3000.0).unwrap();
+		let words = tester.get_by_text(sentence).unwrap().frame;
+		assert!(words.x + words.width <= 320.0, "{source}: {words:?}");
+		assert!(words.height > 30.0, "it wraps: {words:?}");
+	}
+}
+
+#[test]
+fn stats_side_by_side_are_one_height() {
+	let ui = AgentUi::new();
+	let tester = mount(
+		&ui,
+		"<Row equal>\n<Stat label=\"Left\" value={1} />\n<Stat label=\"Due\" value={2} caption=\"in three \
+		 weeks\" />\n</Row>",
+	);
+	let top = |label: &str| tester.get_by_text(label).unwrap().frame.y;
+	assert!((top("Left") - top("Due")).abs() < 0.01);
+}
+
+#[test]
+fn an_amount_field_starts_with_all_its_decimals() {
+	let ui = AgentUi::new();
+	let field = |source: &'static str| {
+		mount(&ui, source)
+			.find(&Finder::aria_role(leptoskit_native::Role::TextBox, "Price"))
+			.unwrap()
+			.props
+			.value
+			.clone()
+	};
+	let money = "<Var name=\"price\" value={4.5} />\n\n\
+	             <NumberField bind=\"price\" label=\"Price\" format=\"money\" />";
+	let plain =
+		"<Var name=\"price\" value={4.5} />\n\n<NumberField bind=\"price\" label=\"Price\" />";
+	assert_eq!(field(money).as_deref(), Some("4.50"));
+	assert_eq!(field(plain).as_deref(), Some("4.5"));
+}

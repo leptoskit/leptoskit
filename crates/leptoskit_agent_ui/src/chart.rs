@@ -558,9 +558,14 @@ fn rows(
 		let bars = series.iter().enumerate().map(|(position, series)| {
 			let value = series.values[index];
 			let bar = track(
-				View()
-					.class("rounded-[3px]")
-					.class(theme.class("bg", &series_role(position))),
+				View().class("rounded-[3px]").class(theme.class(
+					"bg",
+					&if single && value < 0.0 {
+						"negative".to_owned()
+					} else {
+						series_role(position)
+					},
+				)),
 				value,
 			);
 			if single {
@@ -704,7 +709,8 @@ fn bars(
 
 	let (low, high) = domain(series, options);
 	let range = high - low;
-	let tips = series.len() == 1 && count <= MAX_VALUE_LABELS;
+	// A target's line would run through the values.
+	let tips = series.len() == 1 && count <= MAX_VALUE_LABELS && options.target.is_none();
 	// Leaves room above the tallest bar for its value.
 	let headroom = if tips { 0.82 } else { 1.0 };
 	// A bar below the line has its value above it, where there is room.
