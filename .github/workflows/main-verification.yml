@@ -467,6 +467,7 @@ jobs:
           set -euo pipefail
           deno test crates/leptoskit_rive/tests/lifecycle.mjs
           deno test crates/leptoskit_app/tests/landing.mjs
+          deno test --allow-read docs/site/tests/play_frame.mjs
           cargo test --locked --package leptoskit_rive --package leptoskit_native \
             --package leptoskit_wasm --package leptoskit_bridge_ffi \
             --features leptoskit_rive/native,leptoskit_rive/serde,leptoskit_native/rive,leptoskit_native/serde,leptoskit_wasm/rive,leptoskit_bridge_ffi/app \
