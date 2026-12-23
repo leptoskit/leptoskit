@@ -18,6 +18,7 @@
 
 pub mod async_derived;
 pub mod callable;
+mod edges;
 pub mod effect;
 pub mod executor;
 pub mod flight_recorder;
