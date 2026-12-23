@@ -22,6 +22,7 @@ use windows::Win32::UI::Shell::SetWindowSubclass;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::accessibility::DecorativeProvider;
+use crate::accessibility::ElementProvider;
 use crate::accessibility::SliderProvider;
 use crate::backend::SLIDER_TICKS;
 use crate::backend::Widget;
@@ -162,7 +163,7 @@ unsafe extern "system" fn subclass(
 
 	if message == WM_GETOBJECT
 		&& lparam.0 as i32 == UiaRootObjectId
-		&& (widget.presentational() || hwnd == widget.composition)
+		&& (widget.presentational() || !widget.is_element_window(hwnd))
 	{
 		let provider: IRawElementProviderSimple = DecorativeProvider {
 			widget: Rc::downgrade(&widget),
@@ -172,6 +173,20 @@ unsafe extern "system" fn subclass(
 		// SAFETY: UI Automation retains the COM provider for as long as needed;
 		// the provider holds only a weak widget and rejects calls after
 		// teardown.
+		return unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, &provider) };
+	}
+
+	if message == WM_GETOBJECT
+		&& lparam.0 as i32 == UiaRootObjectId
+		&& crate::accessibility::speaks_for(&widget, hwnd)
+	{
+		let provider: IRawElementProviderSimple = ElementProvider {
+			widget: Rc::downgrade(&widget),
+			hwnd,
+		}
+		.into();
+		// SAFETY: As above; UIA retains the provider, which holds the widget
+		// weakly.
 		return unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, &provider) };
 	}
 

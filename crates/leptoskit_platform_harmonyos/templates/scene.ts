@@ -197,6 +197,55 @@ export function borderEdges(
 	return { top: width, right: width, bottom: width, left: width };
 }
 
+/**
+ * Roles whose content reads as one item, so a name for the whole replaces it.
+ *
+ * The same list as `Role::reads_as_one` in `leptoskit_native`.
+ */
+const readAsOne: string[] = [
+	"button",
+	"checkbox",
+	"heading",
+	"img",
+	"link",
+	"math",
+	"menuitem",
+	"menuitemcheckbox",
+	"menuitemradio",
+	"meter",
+	"option",
+	"paragraph",
+	"progressbar",
+	"radio",
+	"scrollbar",
+	"separator",
+	"slider",
+	"switch",
+	"tab",
+	"term",
+	"time",
+	"tooltip",
+];
+
+/** Whether a screen reader stops once at a widget, and not at what it holds. */
+export function readsAsOne(props: WidgetProps): boolean {
+	const role = props.aria?.role ?? "";
+	return (props.accessibility_label ?? "") !== "" && readAsOne.includes(role);
+}
+
+/**
+ * What a screen reader says after a widget's name: the app's own word for what
+ * the widget is, its value, and what it is for.
+ */
+export function spokenDescription(props: WidgetProps): string {
+	const parts: string[] = [
+		props.aria?.aria_role_description ?? "",
+		props.aria?.aria_value_text ?? "",
+		props.aria?.aria_description ?? "",
+	];
+	return parts.filter((part: string) => part !== "").join(", ");
+}
+
 /** Whether text should draw in the italic slant. Unset means upright. */
 export function isItalic(italic: boolean | null | undefined): boolean {
 	return italic === true;
