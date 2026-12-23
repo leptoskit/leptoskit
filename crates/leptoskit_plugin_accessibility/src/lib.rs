@@ -242,6 +242,9 @@ pub mod guest {
 		/// Calls `on_change` with the current settings and again after every
 		/// change, until the plugin fails. Drop the future to stop watching.
 		/// Where waiting is unavailable, it reports the settings once.
+		///
+		/// Start it once, where the app starts: a second one ends with
+		/// `Busy` while the first still runs.
 		pub async fn watch(
 			self,
 			mut on_change: impl FnMut(&Settings),

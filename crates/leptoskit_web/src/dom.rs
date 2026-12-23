@@ -717,22 +717,7 @@ impl MemoryDomState {
 				let old_children = if let Some(MemNode::Element(el)) = &mut self.entries[id.0].node
 				{
 					self.stats.attr_updates += attrs.len();
-					// Like a browser, a field the app gives no value keeps
-					// what was typed into it.
-					let typed = if has_committed_value(&el.attrs) {
-						None
-					} else {
-						el.props
-							.iter()
-							.position(|(name, _)| name == "value")
-							.map(|at| el.props.swap_remove(at))
-					};
-					apply_mem_attr_patches(&mut el.attrs, attrs);
-					el.props = props;
-
-					if !has_committed_value(&el.attrs) {
-						el.props.extend(typed);
-					}
+					patch_mem_attrs_and_props(el, attrs, props);
 
 					if update_listeners {
 						el.handlers = new_handlers;
@@ -945,6 +930,27 @@ impl MemoryDomState {
 		}
 
 		true
+	}
+}
+
+/// Patches an element's attributes and replaces its properties. Like in a
+/// browser, a field the app gives no value keeps what was typed into it.
+#[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
+fn patch_mem_attrs_and_props(
+	el: &mut MemElement,
+	attrs: Vec<AttrPatch>,
+	props: Vec<(Cow<'static, str>, String)>,
+) {
+	let typed = el
+		.props
+		.iter()
+		.position(|(name, _)| name == "value" && !has_committed_value(&el.attrs))
+		.map(|at| el.props.swap_remove(at));
+	apply_mem_attr_patches(&mut el.attrs, attrs);
+	el.props = props;
+
+	if !has_committed_value(&el.attrs) {
+		el.props.extend(typed);
 	}
 }
 

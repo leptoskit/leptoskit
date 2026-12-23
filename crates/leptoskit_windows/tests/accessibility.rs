@@ -29,6 +29,9 @@ use windows::Win32::System::Com::COINIT_MULTITHREADED;
 use windows::Win32::System::Com::CoCreateInstance;
 use windows::Win32::System::Com::CoInitializeEx;
 use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::WindowsAndMessaging::MWMO_INPUTAVAILABLE;
+use windows::Win32::UI::WindowsAndMessaging::MsgWaitForMultipleObjectsEx;
+use windows::Win32::UI::WindowsAndMessaging::QS_ALLINPUT;
 
 /// How long the client may take to answer before the test fails.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -269,14 +272,19 @@ fn listen_to(open: &Arc<AtomicBool>) -> Answers {
 	});
 	let started = Instant::now();
 	let answers = loop {
+		// Each question arrives as a message, and there are thousands. Waiting
+		// for one, as an app does, answers it at once; a sleep of any length
+		// would add up.
+		// SAFETY: It waits for this thread's own messages, and no handles.
+		unsafe { MsgWaitForMultipleObjectsEx(None, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
 		window.pump_messages();
 
-		match receiver.recv_timeout(Duration::from_millis(5)) {
+		match receiver.try_recv() {
 			Ok(answers) => break answers.unwrap(),
-			Err(mpsc::RecvTimeoutError::Timeout) => {
+			Err(mpsc::TryRecvError::Empty) => {
 				assert!(started.elapsed() < PATIENCE, "UI Automation never answered");
 			}
-			Err(mpsc::RecvTimeoutError::Disconnected) => {
+			Err(mpsc::TryRecvError::Disconnected) => {
 				client.join().unwrap();
 				unreachable!("the client sends its answers before it ends");
 			}

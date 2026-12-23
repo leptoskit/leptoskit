@@ -61,7 +61,7 @@ Add the crate to the native host and select `"accessibility"` in `native.plugins
 
 An announcement succeeds when no screen reader is running, so there is no need to check first. One without words is refused with `InvalidArgument`, and one longer than 4,096 bytes with `TooLarge`.
 
-Dropping `wait_for_change` or `watch` removes the platform's observers. Only one of them may be active for each native plugin; another gets `Busy`. The result is the latest settings: changes in between can be merged into one.
+Dropping `wait_for_change` or `watch` removes the platform's observers. Only one of them may be active for each native plugin; another gets `Busy`. So start `watch` once, where the app starts, and keep the settings in a signal that every screen reads. A `watch` started in a screen goes on after the person leaves it, and coming back starts a second one. The result is the latest settings: changes in between can be merged into one.
 
 Settings are exactly 24 bytes: five little-endian `u32` flags in the order of the struct's fields (`0` unknown, `1` off, `2` on), then the text scale as `f32` bits, where zero is unknown. An announcement is a `u32` urgency (`0` polite, `1` assertive) and the text as length-prefixed UTF-8. Method `0` reads the settings, method `1` waits for settings that differ from the 24 bytes it is given, and method `2` announces.
 

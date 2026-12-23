@@ -32,6 +32,7 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextWatcher
 import android.text.style.LineHeightSpan
+import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -73,17 +74,9 @@ class WidgetHost(
 ) : Closeable {
     val density: Float = context.resources.displayMetrics.density
 
-    /**
-     * How much larger than usual the user wants body text, from Android's font size setting. Android 14
-     * scales large text less than small text, so this asks about body text rather than reading `fontScale`.
-     */
+    /** How much larger than usual the user wants body text, from Android's font size setting. */
     val textScale: Float
-        get() {
-            val metrics = context.resources.displayMetrics
-
-            return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BODY_TEXT, metrics) /
-                metrics.density / BODY_TEXT
-        }
+        get() = TextLayout.scale(context.resources.displayMetrics)
     private val nodes = linkedMapOf<Long, Node>()
     private var handle = 0L
     private var applying = 0
@@ -2274,9 +2267,6 @@ class WidgetHost(
         /** A `Modal` or `Popover` asks to be closed. */
         private const val DISMISS = 12
 
-        /** The size of body text at the standard setting, to which `TextScale` applies the whole factor. */
-        private const val BODY_TEXT = 17f
-
         private val RADIO_KEYS =
             setOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
 
@@ -2382,8 +2372,17 @@ private fun autofillHint(token: String): String? =
  * of a word whose ink reaches past its advances.
  */
 internal object TextLayout {
+    /** The size of body text at the standard setting, to which `TextScale` applies the whole factor. */
+    private const val BODY_TEXT = 17f
     private const val BREAK_STRATEGY = Layout.BREAK_STRATEGY_SIMPLE
     private const val HYPHENATION = Layout.HYPHENATION_FREQUENCY_NONE
+
+    /**
+     * How much larger than usual the user wants body text. Android 14 scales large text less than small
+     * text, so this asks about body text rather than reading `fontScale`.
+     */
+    fun scale(metrics: DisplayMetrics): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BODY_TEXT, metrics) / metrics.density / BODY_TEXT
 
     /** Lays [text] out in [width] pixels as a text view given [apply] would. */
     fun layout(

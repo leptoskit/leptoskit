@@ -19,6 +19,9 @@ const ROWS: f32 = 200.0;
 /// selection, under a total of their counts; the height is how many rows it
 /// has.
 const TALLY: f32 = 300.0;
+/// The width at which the guest opens one text; the height is how many
+/// kilobytes long it is.
+const ARTICLE: f32 = 400.0;
 
 fn open(screen: f32, size: f32) -> Option<WasmHost<HeadlessBackend>> {
 	let wasm = common::load_guest_fixture(common::GuestFixture {
@@ -69,15 +72,15 @@ fn texts(host: &WasmHost<HeadlessBackend>, node: NodeId) -> Vec<String> {
 /// Each widget has a condition and four lists of six rows, and they all
 /// follow one signal. Each used to be a commit, which rendered the whole
 /// screen, so a press on 16 widgets passed the limit on host work and stopped
-/// the app.
+/// the app. More than 52 widgets passed a limit of 4,096 elements too.
 #[test]
 fn one_press_may_change_every_part_of_a_dashboard() {
-	for widgets in [8_u8, 16, 32] {
+	for widgets in [16_u8, 64] {
 		let Some(mut host) = open(DASHBOARD, f32::from(widgets)) else {
 			return;
 		};
 
-		for balance in 1..=3 {
+		for balance in 1..=2 {
 			let before = host.commits();
 			press(&mut host, 0);
 			assert_eq!(host.commits() - before, 1, "{widgets} widgets");
@@ -106,10 +109,10 @@ fn one_press_may_change_every_part_of_a_dashboard() {
 }
 
 /// Moving a row used to cost work for every row after it, so reversing a list
-/// of about 1,200 rows passed the limit too.
+/// of about 1,200 rows passed the limit too, and none had more than 4,096.
 #[test]
 fn one_press_may_move_every_row_of_a_long_list() {
-	let count = 4_000_u16;
+	let count = 6_000_u16;
 	let Some(mut host) = open(ROWS, f32::from(count)) else {
 		return;
 	};
@@ -184,4 +187,22 @@ fn every_row_may_follow_one_signal_and_one_total_every_row() {
 			}
 		}
 	}
+}
+
+/// One text used to be limited to 64 KiB, and all of them to 4 MiB.
+#[test]
+fn a_text_may_be_as_long_as_the_app_has_memory_for() {
+	let Some(mut host) = open(ARTICLE, 48.0) else {
+		return;
+	};
+	let mut length = 48 * 1024;
+
+	for _ in 0..8 {
+		press(&mut host, 0);
+		length *= 2;
+		let text = children(&host, NativeKind::Text)[0];
+		assert_eq!(texts(&host, text)[0].len(), length);
+	}
+
+	assert_eq!(length, 12 * 1024 * 1024);
 }
