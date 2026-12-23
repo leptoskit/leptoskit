@@ -24,7 +24,13 @@ use super::WorkerReply;
 use crate::NativeRequest;
 
 const MAX_JOBS: usize = 128;
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+/// The most request bytes admitted jobs hold. A job past it is refused.
+const MAX_REQUEST_BYTES: usize = 32 * 1024 * 1024;
+/// The most reply bytes running jobs may produce, room for four of the
+/// largest replies. A job past it waits for one to finish: every job reserves
+/// the largest reply its plugin allows, so an HTTP plugin that accepts large
+/// bodies would otherwise refuse the third of three small requests.
+const MAX_REPLY_BYTES: usize = 4 * 2 * MAX_REPLY;
 const MAX_REPLY: usize = 8 * 1024 * 1024;
 
 fn runtime() -> Result<&'static Runtime, Error> {
@@ -50,7 +56,8 @@ pub(super) struct AsyncHost {
 struct State {
 	closed: CancellationToken,
 	jobs: Arc<Semaphore>,
-	bytes: Arc<Semaphore>,
+	requests: Arc<Semaphore>,
+	replies: Arc<Semaphore>,
 }
 
 impl Default for AsyncHost {
@@ -60,7 +67,8 @@ impl Default for AsyncHost {
 			state: Arc::new(State {
 				closed: CancellationToken::new(),
 				jobs: Arc::new(Semaphore::new(MAX_JOBS)),
-				bytes: Arc::new(Semaphore::new(MAX_BYTES)),
+				requests: Arc::new(Semaphore::new(MAX_REQUEST_BYTES)),
+				replies: Arc::new(Semaphore::new(MAX_REPLY_BYTES)),
 			}),
 		}
 	}
@@ -98,7 +106,7 @@ impl AsyncHost {
 	/// Retains the job for call `id` when `plugin` is an installed async
 	/// plugin, admitting it against the shared limits. A call the bridge no
 	/// longer permits, or one over the limits, still makes a job: starting it
-	/// answers the error.
+	/// answers the error. A started job waits for room for its reply.
 	pub(super) fn job(
 		&self,
 		bridge: &Bridge,
@@ -166,9 +174,21 @@ pub struct AsyncJob {
 struct Admission {
 	_job: OwnedSemaphorePermit,
 	_request: OwnedSemaphorePermit,
-	_scratch: OwnedSemaphorePermit,
-	reply: ReplyReservation,
+	replies: Arc<Semaphore>,
 	limit: usize,
+}
+
+impl Admission {
+	/// Waits for room for the largest reply and for the plugin's own copy of it.
+	///
+	/// Both are taken together, so two jobs never each hold half of what they
+	/// need, and jobs are served in the order they asked.
+	async fn room(&self) -> Result<OwnedSemaphorePermit, Error> {
+		Arc::clone(&self.replies)
+			.acquire_many_owned((self.limit * 2) as u32)
+			.await
+			.map_err(|_| Error::Unavailable)
+	}
 }
 
 struct ReplyReservation {
@@ -189,20 +209,13 @@ fn admit(state: &State, request: usize, reply: usize) -> Result<Admission, Error
 	let job = Arc::clone(&state.jobs)
 		.try_acquire_owned()
 		.map_err(|_| Error::Busy)?;
-	let request = Arc::clone(&state.bytes)
+	let request = Arc::clone(&state.requests)
 		.try_acquire_many_owned((request * 2) as u32)
-		.map_err(|_| Error::Busy)?;
-	let response = Arc::clone(&state.bytes)
-		.try_acquire_many_owned(reply as u32)
-		.map_err(|_| Error::Busy)?;
-	let scratch = Arc::clone(&state.bytes)
-		.try_acquire_many_owned(reply as u32)
 		.map_err(|_| Error::Busy)?;
 	Ok(Admission {
 		_job: job,
 		_request: request,
-		_scratch: scratch,
-		reply: ReplyReservation { _permit: response },
+		replies: Arc::clone(&state.replies),
 		limit: reply,
 	})
 }
@@ -374,6 +387,13 @@ async fn execute(job: AsyncJob) -> Result<Reply, Error> {
 		return Err(Error::Cancelled);
 	}
 
+	let mut room = tokio::select! {
+		biased;
+		() = job.permission.cancelled() => return Err(Error::PermissionDenied),
+		() = job.cancellation.cancelled() => return Err(Error::Cancelled),
+		() = job.app_closed.cancelled() => return Err(Error::Cancelled),
+		room = admission.room() => room?,
+	};
 	let result = {
 		let future = job
 			.plugin
@@ -401,5 +421,8 @@ async fn execute(job: AsyncJob) -> Result<Reply, Error> {
 		return Err(Error::TooLarge);
 	}
 
-	Ok(reply.with_guard(admission.reply))
+	// Only the reply itself is still held, so only its own size stays taken.
+	let reserved = room.split(reply.bytes().len()).ok_or(Error::Native)?;
+	drop(room);
+	Ok(reply.with_guard(ReplyReservation { _permit: reserved }))
 }
