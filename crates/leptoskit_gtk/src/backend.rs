@@ -35,6 +35,7 @@ use leptoskit_native::Progress;
 use leptoskit_native::SharedTextMeasurer;
 use leptoskit_native::TextAlign;
 use leptoskit_yoga::NodeId;
+use leptoskit_yoga::Rect;
 
 use crate::frame::Frame;
 use crate::measure::GtkTextMeasurer;
@@ -915,8 +916,6 @@ fn text_area() -> gtk::ScrolledWindow {
 	let view = gtk::TextView::builder()
 		.wrap_mode(gtk::WrapMode::WordChar)
 		.accepts_tab(false)
-		.top_margin(8)
-		.bottom_margin(8)
 		.build();
 	let scroll = gtk::ScrolledWindow::new();
 	scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -1933,6 +1932,16 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 
 	if let Some(view) = text_view(widget) {
 		configure_text_view(&view, props);
+		widget.frame.set_direction(widget.control.direction());
+		widget.frame.paint_text(|painter| {
+			let hint = crate::text::TextContent {
+				text: props.placeholder.clone().unwrap_or_default(),
+				insets: area_insets(props),
+				hint: true,
+				..text_content(props)
+			};
+			painter.set_hint(hint, &view.buffer());
+		});
 	}
 
 	if let Ok(toggle) = widget.control.clone().downcast::<gtk::Switch>() {
@@ -2101,6 +2110,15 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 				"entry { background: transparent; border: 0; box-shadow: none; padding: 0; }",
 			);
 		}
+
+		if let Some(insets) = props.content_insets {
+			write!(
+				css,
+				"entry {{ padding: {}px {}px {}px {}px; }}",
+				insets.top, insets.right, insets.bottom, insets.left
+			)
+			.expect("formatting a String cannot fail");
+		}
 	}
 
 	if kind == NativeKind::Switch {
@@ -2117,14 +2135,31 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 }
 
 fn configure_text(text: &crate::text::Text, props: &NativeProps) {
+	text.set_content(text_content(props));
+}
+
+fn text_content(props: &NativeProps) -> crate::text::TextContent {
 	let style = props.text_style();
-	text.set_content(crate::text::TextContent {
+	crate::text::TextContent {
 		text: props.text.clone().unwrap_or_default(),
 		font: crate::measure::font_with_italic(style, props.italic.unwrap_or(false)),
 		line_height: style.line_height,
 		align: props.text_align.unwrap_or_default(),
 		color: props.color.map(crate::frame::rgba),
-	});
+		insets: props.content_insets.unwrap_or_default(),
+		hint: false,
+	}
+}
+
+/// The space around the text of a `TextArea`: the app's own, or some above
+/// and below it.
+fn area_insets(props: &NativeProps) -> Rect<f32> {
+	props.content_insets.unwrap_or(Rect {
+		top: 8.0,
+		right: 0.0,
+		bottom: 8.0,
+		left: 0.0,
+	})
 }
 
 fn configure_button(button: &gtk::Button, props: &NativeProps) {
@@ -2163,8 +2198,7 @@ fn text_view(widget: &Widget) -> Option<gtk::TextView> {
 
 /// Applies a `TextArea`'s committed value and hints to its text view.
 ///
-/// A text view has no placeholder of its own, so the placeholder only names
-/// the field for assistive technology here.
+/// A text view has no placeholder of its own, so its frame draws it.
 fn configure_text_view(view: &gtk::TextView, props: &NativeProps) {
 	let buffer = view.buffer();
 	let current = buffer.text(&buffer.start_iter(), &buffer.end_iter(), false);
@@ -2185,6 +2219,12 @@ fn configure_text_view(view: &gtk::TextView, props: &NativeProps) {
 		TextAlign::Center => gtk::Justification::Center,
 		TextAlign::End => gtk::Justification::Right,
 	});
+
+	let insets = area_insets(props);
+	view.set_top_margin(insets.top.round() as i32);
+	view.set_right_margin(insets.right.round() as i32);
+	view.set_bottom_margin(insets.bottom.round() as i32);
+	view.set_left_margin(insets.left.round() as i32);
 
 	// A read-only field refuses edits but stays selectable and copyable.
 	view.set_editable(props.read_only != Some(true));
@@ -2886,6 +2926,9 @@ mod phase_tests {
 
 #[cfg(test)]
 mod gtk_tests {
+	use std::time::Duration;
+	use std::time::Instant;
+
 	use gtk::prelude::*;
 	use leptoskit_native::Color;
 	use leptoskit_native::Mutation;
@@ -2896,8 +2939,10 @@ mod gtk_tests {
 	use leptoskit_native::NativeProps;
 	use leptoskit_native::Role;
 	use leptoskit_native::components::ActivityIndicator;
+	use leptoskit_native::components::TextArea;
 	use leptoskit_native::components::TextInput;
 	use leptoskit_yoga::NodeId;
+	use leptoskit_yoga::Rect;
 	use leptoskit_yoga::Yoga;
 
 	use super::GtkBackend;
@@ -2946,6 +2991,152 @@ mod gtk_tests {
 		the_text_size_follows_the_font_resolution();
 		a_field_without_a_text_keeps_what_the_person_typed();
 		a_spinner_reads_as_progress_unless_it_has_a_role();
+		text_keeps_the_space_around_it();
+		an_empty_text_area_shows_its_placeholder();
+	}
+
+	fn an_empty_text_area_shows_its_placeholder() {
+		let mut yoga = Yoga::new();
+		let [root, area] = std::array::from_fn(|_| yoga.create_node());
+		let mut backend = GtkBackend::new();
+		let props = TextArea()
+			.placeholder("Notes")
+			.color(Color(0xff00_00ff))
+			.props;
+		batch(
+			&mut backend,
+			[
+				create(root, NativeKind::View, NativeProps::default()),
+				create(area, NativeKind::TextArea, props),
+				Mutation::InsertChild {
+					parent: root,
+					child: area,
+					index: 0,
+				},
+				layout(root, 0.0, 200.0),
+				layout(area, 0.0, 80.0),
+			],
+		);
+		let window = backend
+			.open_window(root, "Hint", 200, 200)
+			.expect("the root has a frame");
+		let frame = backend.view(area).expect("the field has a frame");
+		let buffer = control::<gtk::TextView>(&backend, area).buffer();
+		// Only the placeholder is in a faded color.
+		let shows = |hint: bool| {
+			let main = gtk::glib::MainContext::default();
+			let end = Instant::now() + Duration::from_secs(5);
+
+			while drawn(&frame).is_none_or(|node| {
+				String::from_utf8_lossy(&node.serialize()).contains("rgba(255,0,0") != hint
+			}) {
+				assert!(Instant::now() < end, "the placeholder shows: {hint}");
+				main.iteration(false);
+			}
+		};
+
+		shows(true);
+		buffer.set_text("Milk");
+		shows(false);
+		buffer.set_text("");
+		shows(true);
+
+		window.destroy();
+	}
+
+	/// A widget fills its element's box, padding included, so it is what
+	/// keeps its text away from the edges.
+	fn text_keeps_the_space_around_it() {
+		let mut yoga = Yoga::new();
+		let [root, label, line, area] = std::array::from_fn(|_| yoga.create_node());
+		let mut backend = GtkBackend::new();
+		let padded = |text: &str| {
+			let mut props = NativeProps {
+				text: Some(text.into()),
+				background: Some(Color(0xffff_ffff)),
+				..NativeProps::default()
+			};
+			props.content_insets = Some(Rect {
+				top: 12.0,
+				right: 40.0,
+				bottom: 4.0,
+				left: 24.0,
+			});
+			props
+		};
+		let insert = |child, index| Mutation::InsertChild {
+			parent: root,
+			child,
+			index,
+		};
+		batch(
+			&mut backend,
+			[
+				create(root, NativeKind::View, NativeProps::default()),
+				create(
+					label,
+					NativeKind::Text,
+					NativeProps {
+						background: None,
+						..padded("Name")
+					},
+				),
+				create(line, NativeKind::TextInput, padded("")),
+				create(area, NativeKind::TextArea, padded("")),
+				insert(label, 0),
+				insert(line, 1),
+				insert(area, 2),
+				layout(root, 0.0, 200.0),
+				layout(label, 0.0, 40.0),
+				layout(line, 40.0, 40.0),
+				layout(area, 80.0, 80.0),
+			],
+		);
+		let window = backend
+			.open_window(root, "Padding", 200, 200)
+			.expect("the root has a frame");
+		let entry = control::<gtk::Text>(&backend, line);
+		let view = control::<gtk::TextView>(&backend, area);
+		let main = gtk::glib::MainContext::default();
+
+		while entry.width() == 0 {
+			main.iteration(true);
+		}
+
+		let entry = entry
+			.compute_bounds(&backend.view(line).expect("the field has a frame"))
+			.expect("the text is inside the field");
+		assert_eq!((entry.x(), entry.width()), (24.0, 200.0 - 24.0 - 40.0));
+		assert_eq!(
+			[
+				view.top_margin(),
+				view.right_margin(),
+				view.bottom_margin(),
+				view.left_margin(),
+			],
+			[12, 40, 4, 24]
+		);
+		let drawn = drawn(&backend.view(label).expect("the label has a frame"))
+			.expect("the label draws")
+			.bounds();
+		assert!(
+			(24.0..26.0).contains(&drawn.x()) && (12.0..18.0).contains(&drawn.y()),
+			"{drawn:?}"
+		);
+
+		window.destroy();
+	}
+
+	/// What a widget drew last.
+	fn drawn(widget: &gtk::Widget) -> Option<gtk::gsk::RenderNode> {
+		let paintable = gtk::WidgetPaintable::new(Some(widget));
+		let snapshot = gtk::Snapshot::new();
+		paintable.snapshot(
+			&snapshot,
+			f64::from(widget.width()),
+			f64::from(widget.height()),
+		);
+		snapshot.to_node()
 	}
 
 	fn a_spinner_reads_as_progress_unless_it_has_a_role() {
@@ -3327,11 +3518,11 @@ mod gtk_tests {
 		});
 		clock.request_phase(gtk::gdk::FrameClockPhase::AFTER_PAINT);
 		let context = gtk::glib::MainContext::default();
-		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+		let deadline = Instant::now() + Duration::from_secs(10);
 
 		while !painted.get() {
 			assert!(
-				std::time::Instant::now() < deadline,
+				Instant::now() < deadline,
 				"the window paints within ten seconds"
 			);
 			context.iteration(false);
@@ -3455,14 +3646,11 @@ mod gtk_tests {
 		let adjustment = scrolled.vadjustment();
 
 		let context = gtk::glib::MainContext::default();
-		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+		let deadline = Instant::now() + Duration::from_secs(10);
 
 		// A scroll view off screen has no frames to animate over.
 		while !scrolled.is_mapped() {
-			assert!(
-				std::time::Instant::now() < deadline,
-				"the scroll view shows"
-			);
+			assert!(Instant::now() < deadline, "the scroll view shows");
 			context.iteration(false);
 		}
 
@@ -3484,13 +3672,13 @@ mod gtk_tests {
 
 		while (adjustment.value() - 1_000.0).abs() > 0.5 {
 			assert!(
-				std::time::Instant::now() < deadline,
+				Instant::now() < deadline,
 				"the scroll stopped at {}",
 				adjustment.value()
 			);
 			context.iteration(false);
 			between |= adjustment.value() > 1.0 && adjustment.value() < 999.0;
-			std::thread::sleep(std::time::Duration::from_millis(1));
+			std::thread::sleep(Duration::from_millis(1));
 		}
 
 		assert!(between, "the scroll showed no offset between its ends");

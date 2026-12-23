@@ -291,6 +291,14 @@ fn control_message(
 		return Some(result);
 	}
 
+	if message == WM_PAINT && widget.kind == NativeKind::TextArea {
+		// SAFETY: The control paints itself first, with the original message.
+		let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+		paint_hint(widget, hwnd);
+
+		return Some(result);
+	}
+
 	if matches!(message, WM_SETFOCUS | WM_KILLFOCUS) {
 		// SAFETY: Complete native focus processing before the callback can
 		// remove the control. No HWND is accessed after the listener
@@ -519,6 +527,15 @@ fn frame_message(
 			let notification = ((wparam.0 >> 16) & 0xffff) as u32;
 			let control = widget.control.expect("matched control");
 
+			// The control draws only the lines that changed, and a longer
+			// placeholder was on others too.
+			if notification == EN_CHANGE && widget.hinted.get() {
+				// SAFETY: The control is live and belongs to this widget.
+				unsafe {
+					let _ = InvalidateRect(Some(control), None, true);
+				}
+			}
+
 			let event = match (widget.kind, notification) {
 				(NativeKind::Button | NativeKind::Pressable, BN_CLICKED) => {
 					Some(NativeEvent::Press)
@@ -588,19 +605,23 @@ fn frame_message(
 			Some(LRESULT(0))
 		}
 
+		// The space around a field's text belongs to the field.
+		WM_LBUTTONDOWN if widget.kind.is_text_field() && widget.interactive() => {
+			let control = widget.control?;
+			// SAFETY: The edit control is live and belongs to this thread. The
+			// focus callbacks run without any borrowed widget state.
+			unsafe {
+				let _ = SetFocus(Some(control));
+			}
+			Some(LRESULT(0))
+		}
 		WM_ERASEBKGND => Some(LRESULT(1)),
 		WM_PAINT => {
 			paint(widget, hwnd);
 			Some(LRESULT(0))
 		}
 		WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN => {
-			let props = widget.props.borrow();
-			let foreground = props.color.unwrap_or(if widget.dark.get() {
-				Color::rgba(245, 245, 245, 255)
-			} else {
-				Color::rgba(20, 20, 20, 255)
-			});
-
+			let foreground = widget.foreground();
 			let background = widget.background();
 			// SAFETY: Windows supplied this DC for the synchronous color query.
 			unsafe {
@@ -690,6 +711,52 @@ fn scroll(widget: &Rc<Widget>, message: u32, wparam: WPARAM) {
 	}
 }
 
+/// Draws the placeholder of an empty text area where its text would go.
+/// Windows does this only for fields with one line.
+fn paint_hint(widget: &Widget, control: HWND) {
+	let props = widget.props.borrow();
+	let hint = props.placeholder.as_deref().unwrap_or_default();
+	// SAFETY: The control is live, and the DC is given back before returning.
+	unsafe {
+		let shown = !hint.is_empty() && GetWindowTextLengthW(control) == 0;
+		widget.hinted.set(shown);
+
+		if !shown {
+			return;
+		}
+
+		let mut bounds = RECT::default();
+		SendMessageW(
+			control,
+			EM_GETRECT,
+			None,
+			Some(LPARAM((&raw mut bounds) as isize)),
+		);
+		// The caret is drawn by inverting pixels, so it goes away meanwhile.
+		let _ = HideCaret(Some(control));
+		let dc = GetDC(Some(control));
+		let previous = SelectObject(dc, widget.font.borrow().0.into());
+		SetTextColor(dc, rgb(faded(widget.foreground(), widget.background())));
+		SetBkMode(dc, TRANSPARENT);
+		draw_text(dc, hint, &mut bounds, text_flags(props.text_style()));
+		SelectObject(dc, previous);
+		ReleaseDC(Some(control), dc);
+		let _ = ShowCaret(Some(control));
+	}
+}
+
+/// A placeholder's color: the text's, faded into what is behind it.
+fn faded(text: Color, behind: Color) -> Color {
+	let mix = |text: u8, behind: u8| ((u16::from(text) * 3 + u16::from(behind) * 2) / 5) as u8;
+
+	Color::rgba(
+		mix(text.red(), behind.red()),
+		mix(text.green(), behind.green()),
+		mix(text.blue(), behind.blue()),
+		255,
+	)
+}
+
 fn paint(widget: &Widget, hwnd: HWND) {
 	let props = widget.props.borrow();
 	let mut paint = PAINTSTRUCT::default();
@@ -700,23 +767,10 @@ fn paint(widget: &Widget, hwnd: HWND) {
 		GetClientRect(hwnd, &raw mut bounds).expect("owned frame has a client rectangle");
 		FillRect(dc, &raw const bounds, widget.brush.borrow().0);
 		let previous_font = SelectObject(dc, widget.font.borrow().0.into());
-		let foreground = props.color.unwrap_or(if widget.dark.get() {
-			Color::rgba(245, 245, 245, 255)
-		} else {
-			Color::rgba(20, 20, 20, 255)
-		});
+		let foreground = widget.foreground();
 
 		SetTextColor(dc, rgb(foreground));
 		SetBkMode(dc, TRANSPARENT);
-
-		if matches!(widget.kind, NativeKind::Text | NativeKind::TextRun) {
-			draw_text(
-				dc,
-				props.text.as_deref().unwrap_or(""),
-				&mut bounds,
-				text_flags(props.text_style()),
-			);
-		}
 
 		if let Some(bitmap) = widget.rive.borrow().as_ref() {
 			if !bitmap.paint(dc, bounds.right, bounds.bottom) {
@@ -809,11 +863,7 @@ fn paint_overflow(widget: &Widget, dc: HDC, dirty: &RECT) {
 fn paint_button(widget: &Widget, draw: &NMCUSTOMDRAW) {
 	let props = widget.props.borrow();
 	let mut bounds = draw.rc;
-	let foreground = props.color.unwrap_or(if widget.dark.get() {
-		Color::rgba(245, 245, 245, 255)
-	} else {
-		Color::rgba(20, 20, 20, 255)
-	});
+	let foreground = widget.foreground();
 
 	// SAFETY: The native custom-draw DC is borrowed for this synchronous call.
 	unsafe {
