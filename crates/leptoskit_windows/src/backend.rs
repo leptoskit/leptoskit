@@ -30,6 +30,7 @@ use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::HiDpi::GetSystemMetricsForDpi;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -1163,8 +1164,10 @@ impl Widget {
 						.field_text()
 						.map(|value| native_lines(self.kind, value));
 
+					let typed = window_text(control);
+
 					if let Some(value) = value.as_deref()
-						&& window_text(control) != value
+						&& typed != value
 					{
 						let mut start = 0_u32;
 						let mut end = 0_u32;
@@ -1176,6 +1179,18 @@ impl Widget {
 						);
 						SetWindowTextW(control, PCWSTR(wide(value).as_ptr()))
 							.expect("owned edit window accepts text");
+
+						// Windows counts a caret in UTF-16 units. A field
+						// nobody is typing in keeps its selection.
+						if GetFocus() == control {
+							let [old, new] = [typed.as_str(), value]
+								.map(|text| text.encode_utf16().collect::<Vec<_>>());
+							let caret =
+								leptoskit_native::caret_in_new_text(&old, end as usize, &new);
+							start = u32::try_from(caret).unwrap_or(end);
+							end = start;
+						}
+
 						SendMessageW(
 							control,
 							EM_SETSEL,
