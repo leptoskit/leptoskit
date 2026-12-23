@@ -38,6 +38,9 @@ use objc2_ui_kit::UITextView;
 use objc2_ui_kit::UITextViewDelegate;
 use objc2_ui_kit::UIView;
 
+use crate::text_box::write_area;
+use crate::text_box::write_field;
+
 /// Receives native user proposals outside borrowed backend state.
 pub type EventListener = Rc<dyn Fn(NodeId, &NativeEvent)>;
 
@@ -262,11 +265,7 @@ define_class!(
 			if self.ivars().active.get() {
 				// A field without a text belongs to the person typing in it.
 				let value = self.ivars().props.borrow().field_text().map(str::to_owned);
-				if let Some(value) = value
-					&& field.text().map(|text| text.to_string()).unwrap_or_default() != value
-				{
-					field.setText(Some(&NSString::from_str(&value)));
-				}
+				if let Some(value) = value { write_field(&field, &value); }
 			}
 		}
 	}
@@ -355,11 +354,7 @@ define_class!(
 			if self.ivars().active.get() {
 				let value = self.ivars().props.borrow().field_text().map(str::to_owned);
 
-				if let Some(value) = value
-					&& text.text().to_string() != value
-				{
-					text.setText(Some(&NSString::from_str(&value)));
-				}
+				if let Some(value) = value { write_area(&text, &value); }
 
 				show_placeholder(&text);
 			}
