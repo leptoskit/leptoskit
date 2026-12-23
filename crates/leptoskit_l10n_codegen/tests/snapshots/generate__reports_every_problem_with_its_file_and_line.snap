@@ -15,8 +15,8 @@ locales/en.arb:12: `@orphan` describes `orphan`, which is not a message in this 
 locales/en.arb:13: `@appTitle` must be an object, with a `description` and `placeholders`
 locales/en.arb:15: the `description` of `@described` must be a string
 locales/en.arb:15: the `placeholders` of `@described` must be an object, with a key per placeholder
+locales/en.arb:19: `when` is a DateTime, and `typed` does not say how to write it: use `{when, date, medium}`, or add a `format` such as `yMMMd` to the placeholder in the template
 locales/en.arb:19: `@typed` declares the placeholder `ghost`, which the message does not use
-locales/en.arb:20: the placeholder `when` of `@typed` has type `DateTime`, which is not supported: use String, int, num, or double
 locales/en.arb:27: the `type` of placeholder `other` of `@untyped` must be a string
 locales/en.arb:27: the placeholder `thing` of `@untyped` must be an object, such as `{}`
 locales/en.arb:33: `x` is counted by a plural and matched by a select in `both`; use two placeholders
@@ -41,7 +41,6 @@ locales/pt-BR.arb:4: `appTitle` adds `{surprise}`, which the template does not h
 locales/pt-BR.arb:6: `cartItems` is not in the template `en.arb`; add it there first, or remove it here
 locales/pt-BR.arb:7: `described` adds `{x}`, which the template does not have; a translation uses the template's placeholders
 locales/pt-BR.arb:10: `leftOut` leaves out `{name}`; a translation uses the template's placeholders
-locales/pt-BR.arb:11: the placeholder `name` of `@leftOut` has type `DateTime`, which is not supported: use String, int, num, or double
 locales/pt-BR.arb:12: `name` is counted by a plural in `shownName`, but the template types it as String
 locales/pt-BR.arb:13: `n` is matched by a select in `counted`, but the template types it as int
 locales/pt-BR.arb:14: in `fine`, `{oops` needs `}` to close it, or `, plural,` or `, select,` and forms (at character 6)

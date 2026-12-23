@@ -6,14 +6,15 @@ categories = ["internationalization", "localization", "gui", "web-programming"]
 edition.workspace = true
 homepage.workspace = true
 keywords = ["leptos", "i18n", "l10n", "translations", "leptoskit"]
-license.workspace = true
+# The rules and formats in `src` are Unicode's, under its own licence.
+license = "Unlicense AND Unicode-3.0"
 readme = "readme.md"
 repository.workspace = true
 rust-version.workspace = true
 description = "Typed translations for leptoskit in the style of Flutter's gen_l10n: locales, negotiation, and plural rules behind the generated messages module."
 
 [dependencies]
-intl_pluralrules = { workspace = true, optional = true }
+chrono = { version = "0.4", optional = true, default-features = false }
 leptoskit_reactive = { workspace = true }
 leptoskit_yoga = { workspace = true }
 thiserror = { workspace = true }
@@ -31,11 +32,13 @@ unic-langid = { workspace = true, features = ["likelysubtags"] }
 
 [features]
 default = ["intl-plurals"]
-# Full CLDR cardinal plural rules via `intl_pluralrules` for complex locales
-# (such as Arabic, Polish, or Russian). Apps whose locales only use the simple
-# rules inlined by `leptoskit l10n` can set `default-features = false` to omit
-# the `intl_pluralrules` tables from their Wasm bundle.
-intl-plurals = ["dep:intl_pluralrules"]
+# Convert `chrono` dates and times into the `DateTime` a message takes.
+chrono = ["dep:chrono"]
+# CLDR's plural rules for every language, which Arabic, Polish, or Russian
+# need. Apps whose locales only use the simple rules inlined by
+# `leptoskit l10n` can set `default-features = false` to leave them out of
+# their Wasm bundle.
+intl-plurals = []
 # Read the browser's preferred languages from `navigator.languages` in
 # `browser_locales`. Only takes effect in browser wasm builds; leave it off in
 # a native app's wasm guest, which has no browser to ask.

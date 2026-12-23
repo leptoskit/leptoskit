@@ -141,7 +141,6 @@ hyper-util = "0.1"
 ignore = "0.4"
 indexmap = "2"
 insta = "1"
-intl_pluralrules = "7"
 inventory = "0.3"
 js-sys = "0.3"
 # Kubernetes API types, with exactly one version feature on: the crate
