@@ -1,9 +1,13 @@
 //! Stack, Tabs, Drawer, deep links, and system Back.
 
+use leptoskit_native::Color;
+use leptoskit_native::Current;
 use leptoskit_native::Element;
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeSurface;
+use leptoskit_native::Role;
+use leptoskit_native::components::ScrollView;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 use leptoskit_reactive::GetUntracked;
@@ -37,6 +41,7 @@ use leptoskit_router::navigators::TabPlacement;
 use leptoskit_router::navigators::Tabs;
 use leptoskit_router::navigators::href_matches_root;
 use leptoskit_router::route_path_from_link;
+use leptoskit_yoga::Direction;
 
 #[derive(Route, Clone, Debug, PartialEq)]
 struct NoteRoute {
@@ -208,6 +213,76 @@ fn tabs_draw_a_custom_bar_that_still_replaces() {
 }
 
 #[test]
+fn tabs_say_which_one_is_current() {
+	let tabs = Tabs::new([
+		Tab::root(Screen::Home).title("Home"),
+		Tab::root(Screen::Notes).title("Notes"),
+	]);
+	let router = Router::<Screen>::new(Screen::Notes);
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	surface.set_root(&tabs.shell(View(), &router, &Screen::Notes));
+
+	assert_eq!(current(&surface, "tab-home"), None);
+	assert_eq!(current(&surface, "tab-notes"), Some(Current::Page));
+	let bar = find_test_id(&surface, surface.root().unwrap(), "tabs-bar").unwrap();
+	assert_eq!(surface.props(bar).aria().role, Some(Role::Navigation));
+}
+
+#[test]
+fn a_tall_screen_scrolls_above_the_tab_bar() {
+	let tabs = Tabs::new([Tab::root(Screen::Home).title("Home")]).class("bg-slate-950");
+	let router = Router::<Screen>::new(Screen::Home);
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	surface.set_viewport(320.0, 480.0);
+	surface.set_root(
+		&tabs.shell(
+			ScrollView()
+				.class("flex-1 min-h-0")
+				.test_id("screen")
+				.child(View().class("h-[2000px]")),
+			&router,
+			&Screen::Home,
+		),
+	);
+
+	let root = surface.root().unwrap();
+	assert_eq!(
+		surface.props(root).background,
+		Some(Color::rgba(2, 6, 24, 255)),
+		"the outermost element has the background, which a phone also paints \
+		 behind its status bar"
+	);
+	let screen = surface.layout(find_test_id(&surface, root, "screen").unwrap());
+	let bar = surface.layout(find_test_id(&surface, root, "tabs-bar").unwrap());
+	assert!(bar.height >= 48.0, "{bar:?}");
+	assert_eq!(bar.y + bar.height, 480.0);
+	assert_eq!(screen.height, 480.0 - bar.height);
+}
+
+#[test]
+fn each_tab_opens_at_the_top() {
+	let tabs = Tabs::new([
+		Tab::root(Screen::Home).title("Home"),
+		Tab::root(Screen::Notes).title("Notes"),
+	]);
+	let router = Router::<Screen>::new(Screen::Home);
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	let mut scroll_view = |route: Screen| {
+		surface.set_root(&tabs.shell(ScrollView().test_id("screen"), &router, &route));
+		find_test_id(&surface, surface.root().unwrap(), "screen").unwrap()
+	};
+
+	let home = scroll_view(Screen::Home);
+	let notes = scroll_view(Screen::Notes);
+	assert_ne!(home, notes, "another tab gets a scroll view of its own");
+	assert_eq!(
+		notes,
+		scroll_view(Screen::Note(NoteRoute { note: 1 })),
+		"a screen inside the same tab keeps the layout around it"
+	);
+}
+
+#[test]
 fn stack_draws_a_custom_surface_for_sheets() {
 	let stack = Stack::new()
 		.present(Presentation::Sheet, |route| {
@@ -282,6 +357,53 @@ fn drawer_opens_navigates_and_closes() {
 	surface.dispatch_event(settings, &NativeEvent::Press);
 	assert_eq!(router.current(), Screen::Settings);
 	assert!(!router.drawer_open().get_untracked());
+}
+
+#[test]
+fn a_drawer_says_whether_it_is_open_and_which_row_is_current() {
+	let drawer = Drawer::new([
+		DrawerItem::root(Screen::Home).title("Accueil"),
+		DrawerItem::root(Screen::Settings).title("Réglages"),
+	])
+	.menu_title("Menu principal");
+	let router = Router::<Screen>::new(Screen::Settings);
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+
+	for open in [false, true] {
+		router.set_drawer_open(open);
+		surface.set_root(&drawer.shell(View(), &router, &Screen::Settings));
+		let toggle = find_test_id(&surface, surface.root().unwrap(), "drawer-toggle").unwrap();
+		assert_eq!(
+			surface.props(toggle).accessibility_label.as_deref(),
+			Some("Menu principal")
+		);
+		assert_eq!(surface.props(toggle).aria().expanded, Some(open));
+	}
+
+	assert_eq!(current(&surface, "drawer-accueil"), None);
+	assert_eq!(current(&surface, "drawer-réglages"), Some(Current::Page));
+}
+
+#[test]
+fn the_edge_target_is_on_the_side_reading_starts_from() {
+	let stack = Stack::new()
+		.gesture(StackGesture::EdgeSwipe)
+		.back_title("رجوع");
+	let router = Router::<Screen>::new(Screen::Home);
+	router.navigate(Screen::Notes);
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	surface.set_viewport(320.0, 480.0);
+
+	for (direction, x) in [(Direction::Ltr, 0.0), (Direction::Rtl, 304.0)] {
+		let shell = stack.shell(View(), &router, &Screen::Notes);
+		surface.set_root(&View().class("flex-1").direction(direction).child(shell));
+		let hit = find_test_id(&surface, surface.root().unwrap(), "stack-edge-hit").unwrap();
+		assert_eq!(
+			surface.props(hit).accessibility_label.as_deref(),
+			Some("رجوع")
+		);
+		assert_eq!(surface.layout(hit).x, x, "{direction:?}");
+	}
 }
 
 #[test]
@@ -485,6 +607,13 @@ fn href_root_matches_query_only_home() {
 		&Screen::parse("/?x=1").unwrap().href(),
 		&Screen::Home.href()
 	));
+}
+
+/// What the element with this test id says it currently represents.
+fn current(surface: &NativeSurface<HeadlessBackend>, id: &str) -> Option<Current> {
+	let node = find_test_id(surface, surface.root()?, id).expect("the element is drawn");
+
+	surface.props(node).aria().current
 }
 
 fn find_test_id(
