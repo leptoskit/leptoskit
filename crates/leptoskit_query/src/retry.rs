@@ -136,6 +136,36 @@ impl RetryPolicy {
 
 type RetryDecideFn<E> = Arc<dyn Fn(u32, &E) -> bool + Send + Sync>;
 
+/// Which errors no retry changes, for a scope whose error type can tell a
+/// refusal from a failure: see
+/// [`QueryScope::with_final_errors`](crate::QueryScope::with_final_errors).
+pub struct FinalErrors<E>(Arc<dyn Fn(&E) -> bool + Send + Sync>);
+
+impl<E> FinalErrors<E> {
+	/// The errors `is_final` answers `true` for.
+	pub fn new(is_final: impl Fn(&E) -> bool + Send + Sync + 'static) -> Self {
+		Self(Arc::new(is_final))
+	}
+
+	/// Whether `error` is one of them.
+	#[must_use]
+	pub fn contains(&self, error: &E) -> bool {
+		(self.0)(error)
+	}
+}
+
+impl<E> Clone for FinalErrors<E> {
+	fn clone(&self) -> Self {
+		Self(Arc::clone(&self.0))
+	}
+}
+
+impl<E> fmt::Debug for FinalErrors<E> {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		f.write_str("FinalErrors(..)")
+	}
+}
+
 /// The retry decision for an error type.
 pub enum Retry<E> {
 	/// A fixed policy that ignores the error.
@@ -176,6 +206,25 @@ impl<E> Retry<E> {
 	/// error that just occurred.
 	pub fn decide(decide: impl Fn(u32, &E) -> bool + Send + Sync + 'static) -> Self {
 		Self::Decide(Arc::new(decide))
+	}
+
+	/// This decision, except that a policy that only counts gives up at once
+	/// on one of `errors`. [`Retry::decide`] has read the error already, so
+	/// what it decides stands.
+	#[must_use]
+	pub(crate) fn giving_up_on(self, errors: &FinalErrors<E>) -> Self
+	where
+		E: 'static,
+	{
+		match self {
+			Self::Policy(RetryPolicy::Never) | Self::Decide(_) => self,
+			Self::Policy(policy) => {
+				let errors = errors.clone();
+				Self::decide(move |failures, error| {
+					!errors.contains(error) && policy.should_retry(failures)
+				})
+			}
+		}
 	}
 
 	/// Whether another attempt should follow `failure_count` failures.
