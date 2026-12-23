@@ -80,8 +80,8 @@ internal class NativeOverlayView(
     /** The view joined a window, so an open overlay may now have somewhere to show. */
     var onWindowChange: (() -> Unit)? = null
 
-    /** A dialog's content view, as large as what the modal holds. */
-    private val holder = FrameLayout(context).apply { addView(content) }
+    /** A dialog's content view, as large as what the modal holds. A popup window takes [content] itself. */
+    private val holder by lazy { FrameLayout(context).apply { addView(content) } }
 
     /** The overlay's frame, in pixels from the viewport's corner. */
     private val frame = Rect()
