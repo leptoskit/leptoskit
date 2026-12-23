@@ -481,7 +481,21 @@ impl Yoga {
 		let mut lines = collect_flex_lines(&items, &container);
 		// §9.7 resolves flexible lengths line by line, against a definite main
 		// size only.
-		if let Some(limit) = axes.main(inner_available).definite() {
+		let mut limit = axes.main(inner_available).definite();
+
+		// A column takes its content's height unless something decides another,
+		// so its items have no more than that to grow into. The space it is
+		// given still makes them shrink. A root fills its window.
+		if !axes.is_row && child_basis.height.is_none() && self.nodes[node.index()].parent.is_some()
+		{
+			let least = (metrics.min.height - inner_padding.vertical()).max(0.0);
+			let content = lines.iter().fold(least, |tallest, line| {
+				tallest.max(line_outer_main(line, &items, container.item_gap, false))
+			});
+			limit = limit.map(|limit| limit.min(content));
+		}
+
+		if let Some(limit) = limit {
 			for line in lines.iter() {
 				let gaps = container.item_gap * line.len().saturating_sub(1) as f32;
 				resolve_flexible_lengths(&mut items, line, limit - gaps, axes.is_row);

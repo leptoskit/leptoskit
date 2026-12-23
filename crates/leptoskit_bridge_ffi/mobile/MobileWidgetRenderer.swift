@@ -186,6 +186,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
         updateScrollSizes()
         scrollToTargets()
+        speakForHiddenParts()
         updateCanvas(transaction.root)
         let requests = focusRequests
         focusRequests.removeAll()
@@ -646,7 +647,47 @@ extension MobileWidgetRenderer {
                     height: max(size.height, child.frame.maxY))
             }
 
-            if scroll.contentSize != size { scroll.contentSize = size }
+            if scroll.contentSize != size {
+                scroll.contentSize = size
+                staysInside(scroll)
+            }
+        }
+    }
+
+    /// Moves a scroll view back when what it holds got shorter than where it had scrolled to, which UIKit
+    /// leaves until the next touch. A scroll view someone is moving springs back by itself.
+    private func staysInside(_ scroll: UIScrollView) {
+        guard !scroll.isTracking, !scroll.isDecelerating else { return }
+        let inset = scroll.adjustedContentInset
+        let most = CGPoint(
+            x: max(-inset.left, scroll.contentSize.width + inset.right - scroll.bounds.width),
+            y: max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height))
+        let offset = CGPoint(x: min(scroll.contentOffset.x, most.x), y: min(scroll.contentOffset.y, most.y))
+
+        if scroll.contentOffset != offset { scroll.contentOffset = offset }
+    }
+
+    /// Has VoiceOver read a view by its own label when nothing in it can be read, as for a row of figures
+    /// said in one sentence. A labelled view with parts to read stays the group they are in.
+    fileprivate func speakForHiddenParts() {
+        for widget in widgets.values where type(of: widget) == UIView.self {
+            guard widget.accessibilityLabel?.isEmpty == false else { continue }
+            let speaks = !widget.accessibilityElementsHidden && !Self.hasReadableParts(widget)
+
+            if widget.isAccessibilityElement != speaks { widget.isAccessibilityElement = speaks }
+        }
+    }
+
+    private static func hasReadableParts(_ widget: UIView) -> Bool {
+        widget.subviews.contains { part in
+            guard !part.isHidden, !part.accessibilityElementsHidden else { return false }
+
+            if type(of: part) == UIView.self {
+                return part.accessibilityLabel?.isEmpty == false || hasReadableParts(part)
+            }
+
+            // A picture says itself whether it can be read. Everything else is there to be read or used.
+            return part is VectorView || part is UIImageView ? part.isAccessibilityElement : true
         }
     }
 

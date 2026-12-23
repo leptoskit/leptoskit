@@ -21,3 +21,5 @@ Overlay controls present a `Modal` as a form sheet and a `Popover` from its anch
 Box controls render labels, fields, a text area and a switch into fixed frames and read the pixels back. They check that a reused label draws its whole line, that text and placeholders start inside `content_insets`, and that a switch stays inside the box layout gave it.
 
 Press controls read what VoiceOver finds of a pressable: one enabled or disabled button named by its label, nothing while the app hides it, and a toggle that is on or off when its role is a switch. A `UISwitch` is the reference where the simulator runs its accessibility service; elsewhere it reports nothing to compare with. Activating the pressable presses it.
+
+Row controls render a labelled row in a scroll view. They check that VoiceOver reads the row by its label while its parts are hidden, opens it up once a part can be read, and that the scroll view moves back when the row gets shorter.
