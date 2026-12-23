@@ -40,6 +40,8 @@ pub mod console {
 			}
 			#[path = "index.rs"]
 			pub mod index;
+			#[path = "settings.rs"]
+			pub mod settings;
 		}
 		#[path = "settings"]
 		pub mod settings {
@@ -89,6 +91,7 @@ pub use console::org::project::env::organizations::organization::EnvOrganization
 pub use console::org::project::env::users::index::EnvUsers;
 pub use console::org::project::env::users::user::EnvUser;
 pub use console::org::project::index::OrgProject;
+pub use console::org::project::settings::OrgProjectSettings;
 pub use console::org::settings::billing::OrgBilling;
 pub use console::org::settings::organization::OrgSettings;
 pub use index::Home;
@@ -135,6 +138,8 @@ pub enum Route {
 	OrgSettings(OrgSettings),
 	/// `/:org/:project`
 	OrgProject(OrgProject),
+	/// `/:org/:project/settings`
+	OrgProjectSettings(OrgProjectSettings),
 	/// `/:org/:project/:env`
 	OrgProjectEnv(OrgProjectEnv),
 	/// `/:org/:project/:env/organizations`
@@ -208,6 +213,11 @@ impl ::core::convert::From<OrgProject> for Route {
 		Self::OrgProject(route)
 	}
 }
+impl ::core::convert::From<OrgProjectSettings> for Route {
+	fn from(route: OrgProjectSettings) -> Self {
+		Self::OrgProjectSettings(route)
+	}
+}
 impl ::core::convert::From<OrgProjectEnv> for Route {
 	fn from(route: OrgProjectEnv) -> Self {
 		Self::OrgProjectEnv(route)
@@ -262,6 +272,16 @@ const _: () = ::leptoskit_router::__private::require_field(
 	<OrgProject as ::leptoskit_router::RouteParams>::FIELDS,
 	"project",
 	"`OrgProject` needs a field named `project`",
+);
+const _: () = ::leptoskit_router::__private::require_field(
+	<OrgProjectSettings as ::leptoskit_router::RouteParams>::FIELDS,
+	"org",
+	"`OrgProjectSettings` needs a field named `org`",
+);
+const _: () = ::leptoskit_router::__private::require_field(
+	<OrgProjectSettings as ::leptoskit_router::RouteParams>::FIELDS,
+	"project",
+	"`OrgProjectSettings` needs a field named `project`",
 );
 const _: () = ::leptoskit_router::__private::require_field(
 	<OrgProjectEnv as ::leptoskit_router::RouteParams>::FIELDS,
@@ -350,7 +370,7 @@ const _: () = ::leptoskit_router::__private::require_field(
 );
 /// Each route's pattern, in the order of the variants: what its href
 /// writes.
-const PATTERNS: [::leptoskit_router::Pattern; 22] = [
+const PATTERNS: [::leptoskit_router::Pattern; 23] = [
 	::leptoskit_router::Pattern::new(&[]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("account")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("device")]),
@@ -393,6 +413,11 @@ const PATTERNS: [::leptoskit_router::Pattern; 22] = [
 	::leptoskit_router::Pattern::new(&[
 		::leptoskit_router::Segment::Param("org"),
 		::leptoskit_router::Segment::Param("project"),
+		::leptoskit_router::Segment::Static("settings"),
+	]),
+	::leptoskit_router::Pattern::new(&[
+		::leptoskit_router::Segment::Param("org"),
+		::leptoskit_router::Segment::Param("project"),
 		::leptoskit_router::Segment::Param("env"),
 	]),
 	::leptoskit_router::Pattern::new(&[
@@ -429,7 +454,7 @@ const PATTERNS: [::leptoskit_router::Pattern; 22] = [
 const ROUTES: [(
 	::leptoskit_router::__private::Shape,
 	::leptoskit_router::__private::ReadRoute<Route>,
-); 22] = [
+); 23] = [
 	(
 		::leptoskit_router::__private::Shape::new(&[], &[]),
 		|_, _| ::core::option::Option::Some(Route::Home),
@@ -611,6 +636,21 @@ const ROUTES: [(
 			&[
 				::leptoskit_router::Segment::Param("org"),
 				::leptoskit_router::Segment::Param("project"),
+				::leptoskit_router::Segment::Static("settings"),
+			],
+			&[],
+		),
+		|captures, url| {
+			::leptoskit_router::__private::decode(captures, url)
+				.ok()
+				.map(Route::OrgProjectSettings)
+		},
+	),
+	(
+		::leptoskit_router::__private::Shape::new(
+			&[
+				::leptoskit_router::Segment::Param("org"),
+				::leptoskit_router::Segment::Param("project"),
 				::leptoskit_router::Segment::Param("env"),
 			],
 			&[],
@@ -726,12 +766,13 @@ impl ::leptoskit_router::Routable for Route {
 			Self::OrgBilling(route) => PATTERNS[13].href(route),
 			Self::OrgSettings(route) => PATTERNS[14].href(route),
 			Self::OrgProject(route) => PATTERNS[15].href(route),
-			Self::OrgProjectEnv(route) => PATTERNS[16].href(route),
-			Self::EnvOrganizations(route) => PATTERNS[17].href(route),
-			Self::EnvUsers(route) => PATTERNS[18].href(route),
-			Self::EnvOrganization(route) => PATTERNS[19].href(route),
-			Self::EnvUser(route) => PATTERNS[20].href(route),
-			Self::NotFound(route) => PATTERNS[21].href(route),
+			Self::OrgProjectSettings(route) => PATTERNS[16].href(route),
+			Self::OrgProjectEnv(route) => PATTERNS[17].href(route),
+			Self::EnvOrganizations(route) => PATTERNS[18].href(route),
+			Self::EnvUsers(route) => PATTERNS[19].href(route),
+			Self::EnvOrganization(route) => PATTERNS[20].href(route),
+			Self::EnvUser(route) => PATTERNS[21].href(route),
+			Self::NotFound(route) => PATTERNS[22].href(route),
 		}
 	}
 }
@@ -793,6 +834,12 @@ pub fn axum_route_list() -> ::std::vec::Vec<::std::string::String> {
 		::leptoskit_router::Pattern::new(&[
 			::leptoskit_router::Segment::Param("org"),
 			::leptoskit_router::Segment::Param("project")
+		])
+		.axum_path(),
+		::leptoskit_router::Pattern::new(&[
+			::leptoskit_router::Segment::Param("org"),
+			::leptoskit_router::Segment::Param("project"),
+			::leptoskit_router::Segment::Static("settings")
 		])
 		.axum_path(),
 		::leptoskit_router::Pattern::new(&[
@@ -974,6 +1021,16 @@ impl ::leptoskit_router::Render for Route {
 			Self::OrgProject(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
 					console::org::project::index::Page(route, navigation),
+				);
+				::leptoskit_router::__private::IntoView::into_view(console::layout::Layout(
+					::leptoskit_router::__private::Fragment::new().with(view),
+					self,
+					navigation,
+				))
+			}
+			Self::OrgProjectSettings(route) => {
+				let view = ::leptoskit_router::__private::IntoView::into_view(
+					console::org::project::settings::Page(route, navigation),
 				);
 				::leptoskit_router::__private::IntoView::into_view(console::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),

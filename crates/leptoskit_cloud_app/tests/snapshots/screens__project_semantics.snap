@@ -35,6 +35,9 @@ main
       text "eu-central"
     listitem
       text "Created 2\u{a0}November\u{a0}2026"
+  navigation "In notes"
+    button "Overview" [current=page]
+    button "Settings"
   heading(2) "Environments"
   list "Environments, with their scale"
     listitem

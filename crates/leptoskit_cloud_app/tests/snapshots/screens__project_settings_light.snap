@@ -1,0 +1,107 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: "readable(desktop.palette(Appearance::Light))"
+---
+"Skip to the page"                           #2a1a40 on #fef0fc 14.45
+"Acme"                                       #2a1a40 on #fef0fc 14.45
+"/"                                          #4f4264 on #fef0fc  8.31
+"Storefront"                                 #2a1a40 on #fef0fc 14.45
+"Pro"                                        #4f4264 on #fef0fc  8.31
+"Docs"                                       #2a1a40 on #fef0fc 14.45
+"A"                                          #2a1a40 on #ffddef 12.76
+"Acme"                                       #2a1a40 on #fef0fc 14.45
+"Your organisations"                         #4f4264 on #fef0fc  8.31
+"Projects"                                   #4f4264 on #fef0fc  8.31
+"S"                                          #2a1a40 on #ffddef 12.76
+"Storefront"                                 #2a1a40 on #ffddef 12.76
+"New project"                                #4f4264 on #fef0fc  8.31
+"Organisation"                               #4f4264 on #fef0fc  8.31
+"Billing"                                    #4f4264 on #fef0fc  8.31
+"Settings"                                   #4f4264 on #fef0fc  8.31
+"Storefront"                                 #2a1a40 on #ffffff 15.91
+"·"                                          #6c5984 on #ffffff  6.18
+"Address: "                                  #2a1a40 on #ffffff 15.91
+"/acme/storefront"                           #4f4264 on #ffffff  9.15
+"·"                                          #6c5984 on #ffffff  6.18
+"Region"                                     #6c5984 on #ffffff  6.18
+"eu-central"                                 #4f4264 on #ffffff  9.15
+"·"                                          #6c5984 on #ffffff  6.18
+"Created 2\u{a0}November\u{a0}2026"          #6c5984 on #ffffff  6.18
+"Overview"                                   #6c5984 on #ffffff  6.18
+"Settings"                                   #2a1a40 on #ffffff 15.91
+"People"                                     #2a1a40 on #fef0fc 14.45
+"Give someone a role on Storefront alone."   #4f4264 on #fef0fc  8.31
+"cy@agency.example"                          #2a1a40 on #fef0fc 14.45
+"Contributor in Acme, so sees only the pr"   #6c5984 on #fef0fc  5.61
+"Developer"                                  #4f4264 on #fef0fc  8.31
+"Change role"                                #2a1a40 on #fef0fc 14.45
+"dee@example.com"                            #2a1a40 on #fef0fc 14.45
+"Viewer in Acme"                             #6c5984 on #fef0fc  5.61
+"Admin"                                      #4f4264 on #fef0fc  8.31
+"Change role"                                #2a1a40 on #fef0fc 14.45
+"eve@agency.example"                         #2a1a40 on #fef0fc 14.45
+"Invited to Acme as a contributor, until "   #6c5984 on #fef0fc  5.61
+"Viewer"                                     #4f4264 on #fef0fc  8.31
+"Their email address"                        #2a1a40 on #fef0fc 14.45
+"Role"                                       #2a1a40 on #fef0fc 14.45
+"Admin"                                      #4f4264 on #fef0fc  8.31
+"Developer"                                  #2a1a40 on #ffddef 12.76
+"Viewer"                                     #4f4264 on #fef0fc  8.31
+"Ships it, and changes its environments, "   #6c5984 on #fef0fc  5.61
+"Give role"                                  #2a1a40 on #fadb2c 11.54
+"Through Acme"                               #2a1a40 on #fef0fc 14.45
+"What someone is in the organisation coun"   #4f4264 on #fef0fc  8.31
+"Admins here ana@example.com (you), owner"   #4f4264 on #fef0fc  8.31
+"Viewers here bo@example.com, billing"       #4f4264 on #fef0fc  8.31
+"Change their roles in "                     #2a1a40 on #fef0fc 14.45
+"Organisation\u{a0}settings"                 #2a1a40 on #fef0fc 14.45
+"Move to another organisation"               #2a1a40 on #fef0fc 14.45
+"Storefront moves with everything in it a"   #4f4264 on #fef0fc  8.31
+"Organisation"                               #2a1a40 on #fef0fc 14.45
+"ana"                                        #4f4264 on #fef0fc  8.31
+"Labs"                                       #4f4264 on #fef0fc  8.31
+"Slug"                                       #2a1a40 on #fef0fc 14.45
+"3"                                          #6c5984 on #fef0fc  5.61
+"to"                                         #6c5984 on #fef0fc  5.61
+"40"                                         #6c5984 on #fef0fc  5.61
+"lower-case letters, digits and hyphens; "   #6c5984 on #fef0fc  5.61
+"/<organisation>/storefront"                 #2a1a40 on #ffddef 12.76
+"."                                          #6c5984 on #fef0fc  5.61
+"Type storefront to confirm"                 #2a1a40 on #fef0fc 14.45
+"Move project"                               #ba3535 on #fef0fc  5.23
+"From your terminal"                         #2a1a40 on #fef0fc 14.45
+"These work from any folder. An API token"   #4f4264 on #fef0fc  8.31
+"See who can see the project, and\u{a0}why"  #4f4264 on #fef0fc  8.31
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud project access"                    #2a1a40 on #ffddef 12.76
+"--org acme --project storefront --url ht"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Give someone a role, or change the one t"   #4f4264 on #fef0fc  8.31
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud project grant <email> --role de"   #2a1a40 on #ffddef 12.76
+"--org acme --project storefront --url ht"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Take their role\u{a0}back"                  #4f4264 on #fef0fc  8.31
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud project revoke <email>"            #2a1a40 on #ffddef 12.76
+"--org acme --project storefront --url ht"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Invite someone who isn't in Acme yet, to"   #4f4264 on #fef0fc  8.31
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud org invite acme <email> --role "   #2a1a40 on #ffddef 12.76
+"--url https://cloud.example.test"           #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Move it to another organisation: its slu"   #4f4264 on #fef0fc  8.31
+"<organisation>"                             #2a1a40 on #ffddef 12.76
+","                                          #4f4264 on #fef0fc  8.31
+"and"                                        #4f4264 on #fef0fc  8.31
+"storefront"                                 #2a1a40 on #ffddef 12.76
+"in place"                                   #4f4264 on #fef0fc  8.31
+"of\u{a0}"                                   #4f4264 on #fef0fc  8.31
+"<project>"                                  #2a1a40 on #ffddef 12.76
+"$"                                          #4f4264 on #ffddef  7.34
+"lk cloud project transfer storefront --t"   #2a1a40 on #ffddef 12.76
+"--org acme --url https://cloud.example.t"   #4f4264 on #ffddef  7.34
+"Copy"                                       #2a1a40 on #ffffff 15.91
+"Day-to-day "                                #2a1a40 on #fef0fc 14.45
+"commands"                                   #2a1a40 on #fef0fc 14.45

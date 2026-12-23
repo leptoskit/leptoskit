@@ -284,20 +284,22 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 				),
 				View()
 					.class("flex-col xl:flex-row gap-4 w-full")
-					.child(View().class("flex-col w-full xl:flex-1").child(
-						crate::components::plan_terms_and(
-							&terms,
-							vec![
-								Text(who).class(style::MUTED),
-								// Who sees Billing is on the organisation's
-								// Members tab, as every role-bound page says.
-								crate::components::link(
-									"See the members and their roles in Organisation settings →",
-									format!("/{}/settings/organization", organization.slug),
-								),
-							],
+					.child(
+						View().class("flex-col w-full xl:flex-1").child(
+							crate::components::plan_terms_and(
+								&terms,
+								std::iter::once(Text(who).class(style::MUTED))
+									// Who sees Billing is on the organisation's
+									// Members tab, as every role-bound page says.
+									.chain(
+										super::members_link(organization).map(|(words, href)| {
+											crate::components::link(words, href)
+										}),
+									)
+									.collect(),
+							),
 						),
-					))
+					)
 					// The second column's room, left empty, so the card is
 					// one of Billing's two.
 					.child(View().class("hidden xl:flex xl:flex-1").aria_hidden(true)),

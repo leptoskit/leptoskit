@@ -28,6 +28,8 @@ expression: "readable(desktop.palette(Appearance::Light))"
 "eu-central"                                 #4f4264 on #ffffff  9.15
 "·"                                          #6c5984 on #ffffff  6.18
 "Created 2\u{a0}November\u{a0}2026"          #6c5984 on #ffffff  6.18
+"Overview"                                   #2a1a40 on #ffffff 15.91
+"Settings"                                   #6c5984 on #ffffff  6.18
 "Environments"                               #4f4264 on #ffffff  9.15
 "production"                                 #2a1a40 on #fef0fc 14.45
 "Workings"                                   #4f4264 on #fef0fc  8.31

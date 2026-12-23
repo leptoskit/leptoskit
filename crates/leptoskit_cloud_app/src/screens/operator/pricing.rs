@@ -19,7 +19,6 @@ use leptoskit_cloud::pricing::Catalogue;
 use serde_json::Value;
 
 use super::named;
-use super::text_input;
 use crate::components::Kind;
 use crate::components::button;
 use crate::components::choice_mark;
@@ -33,6 +32,7 @@ use crate::components::problem;
 use crate::components::prose;
 use crate::components::radio_step;
 use crate::components::raised;
+use crate::components::text_input;
 use crate::console::Console;
 use crate::console::LimitDraft;
 use crate::console::Load;

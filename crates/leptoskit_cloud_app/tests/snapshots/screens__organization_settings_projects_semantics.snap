@@ -1,0 +1,53 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: page
+---
+button "Skip to the page"
+banner
+  button "LeptosKit Cloud: your projects"
+  text "ana"
+  navigation "Where you are"
+    button "ana: projects"
+  status "" live=polite atomic
+  button "Hobby plan" description="Billing shows this month's spend."
+  button "Docs" description="On leptoskit.dev"
+  button "Switch to dark appearance"
+  button "Your account"
+navigation "Console: ana"
+  button "Projects"
+  list "Projects"
+    listitem
+      button "Notes"
+    listitem
+      button "Blog"
+  status "" live=polite atomic
+  button "New project"
+  group "Organisation"
+    button "Billing"
+    button "Settings for ana" [current=page]
+main
+  heading(1) "Organisation settings"
+  text "ana"
+  tablist "Organisation settings"
+    tab "General"
+    tab "Members"
+    tab "Projects" [selected=true]
+  tabpanel "Projects"
+    heading(2) "Projects"
+    heading(2) "Roles on single projects"
+    text "Someone can have a role on one project, beside their role here: the stronger of the two counts. Give a contributor one to let them see that project and nothing else."
+    list "Projects"
+      listitem
+        heading(3) "Notes"
+        text "cy@agency.example, developer"
+        button "People on Notes"
+      listitem
+        heading(3) "Blog"
+        text "Nobody has a role on it alone."
+        button "People on Blog"
+  dialog "Confirm it's you"
+navigation "Sections"
+  button "Projects"
+  button "Billing"
+  button "Settings for ana" [current=page]
+  button "Account"

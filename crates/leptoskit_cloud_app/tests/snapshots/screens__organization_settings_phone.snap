@@ -85,6 +85,7 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
                   view text=None label=Some("Organisation settings") value=None frame=(16.0,195.0,368.0,44.0) visible=true enabled=true
                     button text=Some("General") label=None value=None frame=(16.0,195.0,76.0,44.0) visible=true enabled=true
                     button text=Some("Members") label=None value=None frame=(96.0,195.0,76.0,44.0) visible=true enabled=true
+                    button text=Some("Projects") label=None value=None frame=(176.0,195.0,84.6,44.0) visible=true enabled=true
                 view text=None label=Some("General") value=None frame=(16.0,263.0,368.0,3474.2) visible=true enabled=true
                   text text=Some("General") label=None value=None frame=(16.0,263.0,368.0,26.0) visible=true enabled=true
                   view text=None label=None value=None frame=(16.0,305.0,368.0,613.8) visible=true enabled=true
