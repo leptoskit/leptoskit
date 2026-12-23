@@ -184,6 +184,7 @@ const HANDLE_METHODS: &[&str] = &[
 	"messages",
 	"provide",
 	"set_locale",
+	"set_preferred_locales",
 	"supported_locales",
 	// `Clone`, and `ToOwned` for every `Clone` type.
 	"clone",

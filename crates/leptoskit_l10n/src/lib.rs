@@ -127,8 +127,10 @@
 //! - On the server, [`accept_language`] reads the request's `Accept-Language`
 //!   header, so the page renders in the language the browser will hydrate it
 //!   in.
-//! - In a native app, the `localization` runtime plugin reports the device's
-//!   locales; parse their tags with [`Locale::new`].
+//! - In a native app, [`native_locales`] asks the device through the
+//!   `localization` runtime plugin, with the `native` feature on. The answer
+//!   comes after the app starts, so pass it to
+//!   [`L10n::set_preferred_locales`].
 //! - An empty list starts on the template locale, and [`L10n::set_locale`]
 //!   switches later, from a language menu or a saved preference.
 //!
@@ -166,6 +168,7 @@ mod date;
 mod direction;
 mod handle;
 mod locale;
+mod native;
 mod negotiate;
 mod number;
 mod plural;
@@ -180,6 +183,7 @@ pub use handle::use_l10n;
 pub use locale::Locale;
 pub use locale::LocaleError;
 pub use locale::accept_language;
+pub use native::native_locales;
 pub use negotiate::negotiate;
 pub use number::CompactPattern;
 pub use number::CompactStep;

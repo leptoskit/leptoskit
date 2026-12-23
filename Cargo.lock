@@ -6526,6 +6526,7 @@ dependencies = [
  "chrono",
  "js-sys",
  "leptoskit_l10n_codegen",
+ "leptoskit_plugin_localization",
  "leptoskit_reactive",
  "leptoskit_yoga",
  "thiserror 2.0.21",

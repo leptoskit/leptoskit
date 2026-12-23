@@ -157,19 +157,29 @@ let preferred = use_context::<http::request::Parts>()
 </Tab>
 <Tab label="Native">
 
-The `localization` runtime plugin reports the user's languages in preference order in every generated app: iOS, Android, macOS, Windows, Linux, the terminal, and HarmonyOS. Grant it in `leptoskit.toml` as described in [runtime plugins](../platforms/plugins.md), then parse the tags it returns. In a host you wrote yourself, `Localization::new()` returns `Unavailable` until you register the plugin; fall back to your default locale there.
+Turn on `leptoskit_l10n`'s `native` feature, which `leptoskit`'s `guest` feature does for you, and select the `localization` plugin as described in [runtime plugins](../platforms/plugins.md). Every generated app registers it: iOS, Android, macOS, Windows, Linux, the terminal, and HarmonyOS.
+
+`native_locales` then asks the device, best first. The answer comes just after the app starts, so start on the template locale and switch when it arrives:
 
 ```rust
-use leptoskit_l10n::Locale;
-use leptoskit_plugin_localization::guest::Localization;
+use leptoskit_l10n::native_locales;
 
-let snapshot = Localization::new()?.snapshot().await?;
-let preferred: Vec<Locale> = snapshot
-	.locales
-	.iter()
-	.filter_map(|locale| Locale::new(&locale.tag).ok())
-	.collect();
+use crate::l10n::L10n;
+
+#[unsafe(no_mangle)]
+pub extern "C" fn leptoskit_main() {
+	let l10n = L10n::new(&[]);
+	leptoskit::guest::mount(move || {
+		l10n.provide();
+		Home::builder().build()
+	});
+	leptoskit::guest::spawn(async move {
+		l10n.set_preferred_locales(&native_locales().await);
+	});
+}
 ```
+
+The list is empty in a host you wrote yourself that doesn't register the plugin, and an empty list changes nothing. For the time zone, 24-hour clock, and first day of the week, read `leptoskit_plugin_localization::guest::Localization` yourself.
 
 </Tab>
 </Tabs>
@@ -204,7 +214,7 @@ A message without placeholders returns `&'static str`; one with placeholders ret
 
 ### Let the user switch
 
-`set_locale` switches to the supported locale that best serves the one given, and `supported_locales` lists every locale with a file, the template first: everything a language menu needs.
+`set_locale` switches to the supported locale that best serves the one given, `set_preferred_locales` does the same for a whole list, and `supported_locales` lists every locale with a file, the template first: everything a language menu needs.
 
 ```rust
 use leptoskit::prelude::*;
@@ -420,7 +430,7 @@ A key is an error, reported with its file and line, when its method would be:
 
 - a Rust keyword, such as `type` or `gen`, or not a Rust name at all, such as `x²`;
 - the same method as another key's, such as `helloWorld` and `hello_world`;
-- a method the handle has itself: `locale`, `set_locale`, `supported_locales`, `messages`, and `provide`, and the `clone`, `clone_from`, `clone_into`, `to_owned`, `into`, and `try_into` every type has. `l10n.locale()` calls the handle's method, so a message named `locale` could never be read.
+- a method the handle has itself: `locale`, `set_locale`, `set_preferred_locales`, `supported_locales`, `messages`, and `provide`, and the `clone`, `clone_from`, `clone_into`, `to_owned`, `into`, and `try_into` every type has. `l10n.locale()` calls the handle's method, so a message named `locale` could never be read.
 
 ## Adding a language
 
