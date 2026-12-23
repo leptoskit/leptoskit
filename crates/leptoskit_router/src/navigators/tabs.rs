@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
+use leptoskit_native::Current;
 use leptoskit_native::Element;
+use leptoskit_native::Role;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 
@@ -63,6 +65,7 @@ type BarRenderer<R> = Arc<dyn Fn(&TabBar<'_, R>) -> Element + Send + Sync>;
 pub struct Tabs<R: 'static> {
 	entries: Vec<Tab<R>>,
 	placement: TabPlacement,
+	class: String,
 	bar: Option<BarRenderer<R>>,
 }
 
@@ -72,6 +75,7 @@ impl<R: std::fmt::Debug + 'static> std::fmt::Debug for Tabs<R> {
 			.debug_struct("Tabs")
 			.field("tabs", &self.entries)
 			.field("placement", &self.placement)
+			.field("class", &self.class)
 			.field("bar", &self.bar.is_some())
 			.finish()
 	}
@@ -127,6 +131,7 @@ where
 		Self {
 			entries: items.into_iter().collect(),
 			placement: TabPlacement::Bottom,
+			class: String::new(),
 			bar: None,
 		}
 	}
@@ -135,6 +140,17 @@ where
 	#[must_use]
 	pub fn placement(mut self, placement: TabPlacement) -> Self {
 		self.placement = placement;
+		self
+	}
+
+	/// Adds Tailwind classes to the element around the screen and the bar,
+	/// such as a background and a text color for both.
+	///
+	/// When the tabs are the outermost part of an app, a phone also paints
+	/// a solid background from here behind its status bar and home indicator.
+	#[must_use]
+	pub fn class(mut self, class: impl Into<String>) -> Self {
+		self.class = class.into();
 		self
 	}
 
@@ -164,18 +180,25 @@ where
 
 	/// Wraps `children` with a tab bar of links. Selecting another tab
 	/// [`replace`](Router::replace)s to that tab's root so nested history
-	/// under the previous tab is not left on the stack.
+	/// under the previous tab is not left on the stack. The screen gets the
+	/// room the bar leaves, so a screen that is taller scrolls when it, or the
+	/// layout around it, is a `ScrollView`. Each tab has its own, so one opens
+	/// at the top wherever the last one was scrolled to.
 	pub fn shell(&self, children: Element, navigation: &Router<R>, route: &R) -> Element {
 		let bar = tab_bar(self, navigation, route);
-		let column = View().class("flex-1").test_id("tabs-shell");
+		let tab = self.selected(route).map(|tab| tab.root.href());
+		let screen = View()
+			.class("flex-1 min-h-0")
+			.key(tab.as_ref().map(crate::Href::as_str))
+			.child(children);
+		let column = View()
+			.class("flex-1")
+			.class(self.class.as_str())
+			.test_id("tabs-shell");
 
 		match self.placement {
-			TabPlacement::Bottom => column
-				.child(View().class("flex-1").child(children))
-				.child(bar),
-			TabPlacement::Top => column
-				.child(bar)
-				.child(View().class("flex-1").child(children)),
+			TabPlacement::Bottom => column.child(screen).child(bar),
+			TabPlacement::Top => column.child(bar).child(screen),
 		}
 	}
 }
@@ -196,17 +219,22 @@ where
 		let label = tab.title.clone();
 		let root = tab.root.clone();
 		let router = navigation.clone();
-		let class = if selected {
-			"flex-1 items-center p-3 opacity-100"
-		} else {
-			"flex-1 items-center p-3 opacity-60"
-		};
-		router
+		let link = router
 			.link_replace(root, label.clone())
-			.class(class)
+			.class("flex-1 items-center justify-center min-h-12 px-1 py-3")
 			.test_id(format!("tab-{}", tab.title.to_ascii_lowercase()))
-			.child(Text(label))
+			.child(Text(label).class("text-center"));
+
+		if selected {
+			link.class("font-semibold").aria_current(Current::Page)
+		} else {
+			link.class("opacity-60")
+		}
 	});
 
-	View().class("flex-row").test_id("tabs-bar").children(links)
+	View()
+		.role(Role::Navigation)
+		.class("flex-row")
+		.test_id("tabs-bar")
+		.children(links)
 }
