@@ -355,6 +355,7 @@ internal class NativeWidgetRenderer(
         }
         props.apply(view.content, item)
         view.state = item.overlay
+        view.rtl = item.isRtl
         view.hint = item.aria?.role == "tooltip"
         view.styled()
     }

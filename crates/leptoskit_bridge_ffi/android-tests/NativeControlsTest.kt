@@ -1,5 +1,6 @@
 package dev.leptoskit.mobile
 
+import android.graphics.Rect
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -683,6 +684,36 @@ class NativeControlsTest {
             assertEquals(2, content.childCount)
             assertTrue(events.isEmpty())
         }
+
+    @Test
+    fun aPopoverOpensWhereThePersonCanSeeIt() {
+        val page = Rect(0, 80, 400, 380)
+        val anchor = Rect(100, 200, 180, 220)
+
+        fun OverlayPlacement.at(
+            anchor: Rect,
+            height: Int = 30,
+            visible: Rect = page,
+            rtl: Boolean = false,
+        ) = corner(anchor, 40, height, visible, rtl).let { it.x to it.y }
+
+        assertEquals(100 to 220, OverlayPlacement.BELOW_START.at(anchor))
+        assertEquals(120 to 220, OverlayPlacement.BELOW.at(anchor))
+        assertEquals(140 to 220, OverlayPlacement.BELOW_END.at(anchor))
+        assertEquals(100 to 170, OverlayPlacement.ABOVE_START.at(anchor))
+        assertEquals(140 to 170, OverlayPlacement.ABOVE_START.at(anchor, rtl = true))
+        assertEquals(120 to 170, OverlayPlacement.ABOVE.at(anchor, rtl = true))
+
+        // The on-screen keyboard covers what is below 260: the list opens above its field.
+        val typing = Rect(0, 80, 400, 260)
+        assertEquals(100 to 100, OverlayPlacement.BELOW_START.at(anchor, height = 100, visible = typing))
+        // There is no room above either, so it is moved up until all of it shows.
+        assertEquals(100 to 120, OverlayPlacement.BELOW_START.at(anchor, height = 140, visible = typing))
+        assertEquals(360 to 120, OverlayPlacement.BELOW_START.at(Rect(380, 100, 420, 120), visible = typing))
+
+        assertEquals(OverlayPlacement.ABOVE_END, props("""{"overlay":{"open":true,"placement":"above_end"}}""").overlay?.placement)
+        assertEquals(OverlayPlacement.BELOW_START, props("""{"overlay":{"open":true}}""").overlay?.placement)
+    }
 
     private fun props(json: String) = WidgetProps.fromJson(JSONObject(json))
 }
