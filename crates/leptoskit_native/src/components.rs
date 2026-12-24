@@ -66,7 +66,7 @@ pub mod toast;
 pub use controls::*;
 pub use kit::*;
 pub use labels::ComponentLabels;
-pub(crate) use labels::labels;
+pub use labels::component_labels;
 pub use labels::provide_component_labels;
 pub(crate) use labels::provided_labels;
 pub use toast::Toast;

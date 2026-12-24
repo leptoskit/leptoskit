@@ -183,6 +183,7 @@ fn built_in_words_follow_the_apps_language() {
 		partially_checked: format!("{language} partially"),
 		tab: format!("{language} tab"),
 		link: format!("{language} link"),
+		..ComponentLabels::default()
 	};
 	let expect = |shown: &[String], labels: ComponentLabels| {
 		for word in [
