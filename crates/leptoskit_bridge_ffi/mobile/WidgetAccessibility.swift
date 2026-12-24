@@ -226,9 +226,15 @@ enum WidgetAccessibility {
 
         // One that has just appeared speaks only when it is urgent, as on the web, so a status line doesn't read
         // itself out as a screen opens.
-        guard !text.isEmpty, before != nil || aria.ariaLive == "assertive" else { return }
+        guard before != nil || aria.ariaLive == "assertive" else { return }
+        say(text, from: widget, isUrgent: aria.ariaLive == "assertive")
+    }
+
+    /// Has VoiceOver say `text`, in the language `widget` is in, and stay where it is.
+    static func say(_ text: String, from widget: UIView, isUrgent: Bool = false) {
+        guard !text.isEmpty else { return }
         // Low waits for what VoiceOver is saying, and high interrupts it.
-        let priority: UIAccessibilityPriority = aria.ariaLive == "assertive" ? .high : .low
+        let priority: UIAccessibilityPriority = isUrgent ? .high : .low
         var attributes: [NSAttributedString.Key: Any] = [.accessibilitySpeechAnnouncementPriority: priority]
         attributes[.accessibilitySpeechLanguage] = widget.accessibilityLanguage
         UIAccessibility.post(

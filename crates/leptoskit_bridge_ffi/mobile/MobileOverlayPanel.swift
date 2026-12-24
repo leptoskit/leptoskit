@@ -1,7 +1,7 @@
 import UIKit
 
-/// Lays a popover on the page beside its anchor, for a list of suggestions under a field that goes on being
-/// typed in.
+/// Lays a popover on the page beside its anchor: a hint, or a list of suggestions under a field that goes on
+/// being typed in.
 ///
 /// What UIKit presents takes over the screen. VoiceOver leaves the keyboard for it after every letter that
 /// opens it, and can't go back to the field while it is there. A list on the page leaves both alone, and is
@@ -47,9 +47,8 @@ final class MobileOverlayPanel: UIView {
     /// Whether VoiceOver's cursor is on something in the list, which leaves with it.
     var hasCursor: Bool {
         guard isShown else { return false }
-        let cursor = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView
 
-        return cursor?.isDescendant(of: self) ?? false
+        return UIAccessibility.cursor?.isDescendant(of: self) ?? false
     }
 
     /// Shows `content` on `page`, beside `anchor`.
@@ -143,6 +142,8 @@ final class MobileOverlayPanel: UIView {
         let own = content?.layer.cornerRadius ?? 0
         let radius = min(own > 0 ? own : Self.radius, bounds.height / 2)
         layer.cornerRadius = radius
+        // A hint has a color of its own, and nothing of the page's behind its edges.
+        backgroundColor = content?.backgroundColor ?? .systemBackground
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: radius).cgPath
         scroll.frame = bounds
         scroll.layer.cornerRadius = radius
