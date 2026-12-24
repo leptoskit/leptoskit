@@ -31,6 +31,7 @@ use leptoskit_native::Role;
 use leptoskit_native::Tristate;
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Foundation::E_NOINTERFACE;
+use windows::Win32::Foundation::E_OUTOFMEMORY;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
@@ -46,6 +47,8 @@ use windows::core::implement;
 use crate::backend::Accessibility;
 use crate::backend::Widget;
 use crate::backend::is_picture;
+
+mod table;
 
 /// The UIA control type an explicitly declared ARIA role maps onto; `None`
 /// leaves the widget kind's own.
@@ -188,6 +191,10 @@ impl IRawElementProviderSimple_Impl for DecorativeProvider_Impl {
 	IToggleProvider,
 	IExpandCollapseProvider,
 	ISelectionItemProvider,
+	IGridProvider,
+	ITableProvider,
+	IGridItemProvider,
+	ITableItemProvider,
 	Agile = false
 )]
 pub(crate) struct ElementProvider {
@@ -407,6 +414,18 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
 			UIA_InvokePatternId if presses(widget.kind) && toggle_state(aria).is_none() => {
 				self.to_interface::<IInvokeProvider>().cast()
 			}
+			UIA_GridPatternId if table::is_table(aria.role) => {
+				self.to_interface::<IGridProvider>().cast()
+			}
+			UIA_TablePatternId if table::is_table(aria.role) => {
+				self.to_interface::<ITableProvider>().cast()
+			}
+			UIA_GridItemPatternId if table::is_in_table(&widget) => {
+				self.to_interface::<IGridItemProvider>().cast()
+			}
+			UIA_TableItemPatternId if table::is_in_table(&widget) => {
+				self.to_interface::<ITableItemProvider>().cast()
+			}
 			_ => Err(E_NOINTERFACE.into()),
 		}
 	}
@@ -431,8 +450,15 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
 					.accessibility_label
 					.as_deref()
 					.or(props.text.as_deref());
-				// Without one here, the window's own text is the name.
-				name.map_or_else(VARIANT::default, VARIANT::from)
+
+				match name {
+					Some(name) => VARIANT::from(name),
+					None if table::is_cell(aria.role) => {
+						VARIANT::from(table::words(&widget).as_str())
+					}
+					// The window's own text is the name.
+					None => VARIANT::default(),
+				}
 			}
 			UIA_IsKeyboardFocusablePropertyId => {
 				VARIANT::from(presses(widget.kind) && widget.interactive())
