@@ -419,11 +419,19 @@ struct RecycledViews {
     @MainActor
     mutating func keep(_ widget: UIView) {
         if labels.count < Self.limit, let label = widget as? MobileLabel {
-            label.frame = .zero
+            Self.reset(label)
             labels.append(label)
         } else if views.count < Self.limit, let view = widget as? ContainerView {
-            view.frame = .zero
+            Self.reset(view)
             views.append(view)
         }
+    }
+
+    /// The next element to get `widget` starts still. An animation that repeats, such as `animate-pulse`,
+    /// stays on the layer until it is removed, and would go on in whatever that element draws.
+    @MainActor
+    private static func reset(_ widget: UIView) {
+        widget.layer.removeAllAnimations()
+        widget.frame = .zero
     }
 }
