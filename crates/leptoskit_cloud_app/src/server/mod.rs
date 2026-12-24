@@ -1,14 +1,16 @@
 //! `leptoskit-cloud-control`'s commands.
 //!
 //! `serve` runs the control plane, `migrate` brings its database up to
-//! date, and `operator` grants, revokes, and lists the people who run the
-//! cloud. Every command reads its configuration from the environment
+//! date, `relay` gives the reviews people share their public addresses, and
+//! `operator` grants, revokes, and lists the people who run the cloud. Every
+//! command reads its configuration from the environment
 //! ([`config`]), and refuses to start when it is incomplete or unsafe.
 
 pub mod config;
 #[cfg(feature = "ssr")]
 pub mod console;
 mod pages;
+mod relay;
 
 use std::net::SocketAddr;
 
@@ -44,6 +46,9 @@ pub enum Command {
 	},
 	/// Applies the database's pending migrations.
 	Migrate,
+	/// Serves the relay, which gives the reviews people share their public
+	/// addresses. It needs no database and no secret.
+	Relay,
 	/// Manages operators: the people who run the cloud.
 	#[command(subcommand)]
 	Operator(OperatorCommand),
@@ -156,6 +161,7 @@ pub async fn run_with_extra_env(
 
 			Ok(())
 		}
+		Command::Relay => relay::serve(config::RelayConfig::from_vars(vars)?).await,
 		Command::Operator(command) => {
 			let database = DatabaseUrl::from_vars(vars)?;
 			let max_connections = config::db_max_connections(vars, &database)?;

@@ -17580,7 +17580,7 @@
           "canonical_name": "--share",
           "hidden": false,
           "global": false,
-          "summary": "Give the review a link that opens anywhere, through a relay. Whoever has the link can use both versions and comment while this runs",
+          "summary": "Give the review a link that opens anywhere, through LeptosKit Cloud (`leptoskit cloud login`), or the relay `LEPTOSKIT_RELAY` names. Whoever has the link can use both versions and comment while this runs",
           "value": {
             "kind": "flag",
             "required": false,
@@ -17923,7 +17923,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Runs a relay, which gives reviews that are started with `--share` their public addresses",
+          "summary": "Runs a relay of your own, which gives reviews that are started with `--share` their public addresses",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,

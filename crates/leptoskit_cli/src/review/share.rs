@@ -1,7 +1,7 @@
 //! `leptoskit review --share`: a link that opens anywhere.
 //!
-//! The review calls a relay and gets an address there for its page and for
-//! each version. This computer listens on nothing new. The address and the
+//! The review calls a relay, `LeptosKit` Cloud's or one of your own, and gets
+//! an address there for its page and for each version. This computer listens on nothing new. The address and the
 //! link's token are kept beside the review, so the link in a pull request
 //! still works after the command, or the computer, starts again.
 
@@ -83,48 +83,83 @@ impl Link {
 	}
 }
 
-/// How to get in at the relay that the environment names.
-fn pass() -> Result<Pass> {
-	let set = |name: &str| {
-		std::env::var(name)
-			.ok()
-			.filter(|value| !value.trim().is_empty())
-	};
-	let (Some(relay), Some(token)) = (set(RELAY), set(RELAY_TOKEN)) else {
-		anyhow::bail!(
-			"--share needs a relay: set {RELAY} to its address and {RELAY_TOKEN} to its secret. \
-			 Run one with `lk review relay`"
-		);
-	};
-	let relay: url::Url = relay
-		.parse()
-		.ok()
-		.filter(|url: &url::Url| {
-			let is_here = matches!(url.host_str(), Some("localhost" | "127.0.0.1"));
-			url.scheme() == "https" || (url.scheme() == "http" && is_here)
-		})
-		.with_context(|| {
-			format!("{RELAY} has to be an https address, such as https://reviews.example.com")
-		})?;
-	Ok(Pass {
-		relay,
-		token: Token::new(token),
+/// Whose relay to use.
+#[derive(Clone)]
+enum Via {
+	/// The one the environment names.
+	Own(Pass),
+	/// The cloud's, with what `leptoskit cloud login` keeps.
+	Cloud,
+}
+
+impl Via {
+	/// Reads the environment through `vars`.
+	fn from_vars(vars: impl Fn(&str) -> Option<String>) -> Result<Self> {
+		let set = |name: &str| vars(name).filter(|value| !value.trim().is_empty());
+
+		match (set(RELAY), set(RELAY_TOKEN)) {
+			(Some(relay), Some(token)) => {
+				let relay = secure(&relay).with_context(|| {
+					format!(
+						"{RELAY} has to be an https address, such as https://reviews.example.com"
+					)
+				})?;
+				Ok(Self::Own(Pass {
+					relay,
+					token: Token::new(token),
+				}))
+			}
+			(None, None) => Ok(Self::Cloud),
+			(Some(_), None) => anyhow::bail!("set {RELAY_TOKEN} to the secret of {RELAY}"),
+			(None, Some(_)) => anyhow::bail!("set {RELAY} to the relay {RELAY_TOKEN} is for"),
+		}
+	}
+
+	/// What the next call takes with it.
+	async fn pass(self) -> Result<Pass, String> {
+		match self {
+			Self::Own(pass) => Ok(pass),
+			Self::Cloud => {
+				let ticket = tokio::task::spawn_blocking(crate::cloud::share_review)
+					.await
+					.map_err(|error| error.to_string())?
+					.map_err(|error| {
+						format!(
+							"{error:#} (--share uses LeptosKit Cloud's relay. To use your own, set \
+							 {RELAY} and {RELAY_TOKEN})"
+						)
+					})?;
+				let relay = secure(&ticket.relay)
+					.ok_or("LeptosKit Cloud named a relay without a secure address")?;
+				Ok(Pass {
+					relay,
+					token: Token::new(ticket.ticket),
+				})
+			}
+		}
+	}
+}
+
+/// `address`, when what goes there can't be read on the way.
+fn secure(address: &str) -> Option<url::Url> {
+	address.parse().ok().filter(|url: &url::Url| {
+		let is_here = url.host_str().is_some_and(|host| {
+			matches!(host, "localhost" | "127.0.0.1") || host.ends_with(".localhost")
+		});
+		url.scheme() == "https" || (url.scheme() == "http" && is_here)
 	})
 }
 
 /// Gets the review its public addresses.
 pub(super) async fn open(link: &Link, addresses: &mut Addresses) -> Result<Tunnel> {
-	let pass = pass()?;
+	let via = Via::from_vars(|name| std::env::var(name).ok())?;
 	let origin = |name: &str, address: SocketAddr| Origin {
 		name: name.to_owned(),
 		// It may listen on every address of this computer.
 		address: SocketAddr::new(std::net::Ipv4Addr::LOCALHOST.into(), address.port()),
 	};
 	let tunnel = client::open(client::Options {
-		passes: Arc::new(move || {
-			let pass = pass.clone();
-			Box::pin(async move { Ok(pass) })
-		}),
+		passes: Arc::new(move || Box::pin(via.clone().pass())),
 		key: link.key.clone(),
 		origins: vec![
 			origin("", addresses.page),
@@ -220,5 +255,38 @@ mod tests {
 
 		std::fs::write(&file, "{}").unwrap();
 		assert_ne!(Link::kept(&file).unwrap().token, first.token);
+	}
+
+	#[test]
+	fn the_environments_relay_goes_before_the_clouds() {
+		let via = |relay: &'static str, token: &'static str| {
+			Via::from_vars(move |name| {
+				let value = if name == RELAY { relay } else { token };
+				(!value.is_empty()).then(|| value.to_owned())
+			})
+		};
+		assert!(matches!(via("", "").unwrap(), Via::Cloud));
+		assert!(matches!(
+			via("https://reviews.example.com", "secret").unwrap(),
+			Via::Own(pass) if pass.relay.as_str() == "https://reviews.example.com/"
+		));
+
+		for (relay, token, named) in [
+			("https://reviews.example.com", "", RELAY_TOKEN),
+			("", "secret", RELAY),
+			("http://reviews.example.com", "secret", RELAY),
+			("reviews.example.com", "secret", RELAY),
+		] {
+			let error = via(relay, token).err().expect(relay).to_string();
+			assert!(error.contains(named), "{error}");
+		}
+	}
+
+	#[test]
+	fn a_ticket_only_goes_where_nobody_can_read_it() {
+		assert!(secure("https://relay.apps.example.com").is_some());
+		assert!(secure("http://relay.apps.localhost:7360").is_some());
+		assert!(secure("http://relay.apps.example.com").is_none());
+		assert!(secure("http://notlocalhost").is_none());
 	}
 }

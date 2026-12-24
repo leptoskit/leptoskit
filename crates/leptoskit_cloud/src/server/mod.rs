@@ -50,6 +50,7 @@ pub(crate) mod pricing;
 pub(crate) mod project_access;
 pub mod projects;
 pub(crate) mod publishing;
+pub(crate) mod reviews;
 mod secret;
 mod seen;
 pub mod solana_payments;
@@ -115,6 +116,7 @@ pub use payments::Subscription;
 pub use payments::is_meter_event_name;
 pub use payments::signature_header;
 pub use plans::Trial;
+pub use reviews::Tickets;
 pub use solana_payments::CollectionRate;
 pub use solana_payments::FakeSolanaRpc;
 pub use solana_payments::HttpSolanaRpc;
@@ -183,6 +185,8 @@ struct ServicesInner {
 pub(crate) struct Shipping {
 	pub(crate) store: ObjectStore,
 	pub(crate) apps_domain: String,
+	/// The origin of the relay reviews are shared through, when there is one.
+	pub(crate) relay: Option<String>,
 	/// Where builds' images go, and who may pull the ones kept here.
 	pub(crate) images: images::Images,
 	pub(crate) catalogue: Option<Catalogue>,

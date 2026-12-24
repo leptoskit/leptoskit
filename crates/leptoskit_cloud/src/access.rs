@@ -706,6 +706,9 @@ pub enum Requirement {
 	/// A person, never a token: creating an organisation and accepting an
 	/// invitation act for someone, not for an organisation.
 	Person,
+	/// A person, or a token with a scope that gives `permission`. It reaches
+	/// no organisation, so nobody's role comes into it.
+	Scope(Permission),
 	/// `permission` in the organisation the arguments name.
 	Organization(Permission),
 	/// `permission` in the project the arguments name.
@@ -934,6 +937,7 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		Requirement::Project(Permission::ManageTestMcp),
 	),
 	("plans", Requirement::SignedIn),
+	("share_review", Requirement::Scope(Permission::Deploy)),
 	("usage", Requirement::Organization(Permission::ViewBilling)),
 	(
 		"estimate",

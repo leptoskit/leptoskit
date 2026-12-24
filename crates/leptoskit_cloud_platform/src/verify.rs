@@ -346,6 +346,16 @@ fn verify_cluster(
 			kc,
 			runner,
 		));
+		checks.push(check_workload_ready(
+			"relay",
+			CONTROL_NAMESPACE,
+			"deployment",
+			"relay",
+			1,
+			options.dry_run,
+			kc,
+			runner,
+		));
 	}
 
 	// 9. Workers (cluster-worker, optional build-worker, optional notifications

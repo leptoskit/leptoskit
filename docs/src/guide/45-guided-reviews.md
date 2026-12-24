@@ -67,13 +67,16 @@ The link carries a token, and nothing answers without it. Anyone with the link c
 
 ### A link that opens anywhere
 
-An agent often works on a computer that you can't reach, such as a container in the cloud. `--share` gives its review a public address:
+An agent often works on a computer that you can't reach, such as a container in the cloud. `--share` gives its review a public address, through [LeptosKit Cloud](41-leptoskit-cloud.md):
 
 ```sh
+leptoskit cloud login
 leptoskit review --share
 ```
 
-The computer that runs the review calls a relay, and the relay passes on what people do at the public address. So there is no port to open, and no network to join. It works from behind a proxy too. The page and both versions get an address each, such as `https://r-….example.com` and `https://r-…-after.example.com`.
+On a computer where nobody can sign in, set `LEPTOSKIT_CLOUD_TOKEN` to an API token with the `deploy` scope instead.
+
+The computer that runs the review calls a relay in LeptosKit Cloud, and the relay passes on what people do at the public address. So there is no port to open, and no network to join. It works from behind a proxy too. The page and both versions get an address each, such as `https://r-….example.com` and `https://r-…-after.example.com`.
 
 The link stays the same when you start the review of that branch or pull request again, so it can go in the pull request's description. While nothing runs, it says so, and opens the review once it is back. To get a new link and end the old one, delete the branch's file in `.leptoskit/review/links`.
 
@@ -83,7 +86,7 @@ They can use both versions and comment for as long as the command runs. The app 
 
 </Callout>
 
-Point `leptoskit review` at a relay with two environment variables:
+To use a relay of your own instead of LeptosKit Cloud's, name it in two environment variables:
 
 | Variable                | What it holds                                              |
 | ----------------------- | ---------------------------------------------------------- |
