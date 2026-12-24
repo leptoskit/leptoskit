@@ -73,10 +73,12 @@ View()
 
 Two things tell someone who doesn't see the page where they are and let them skip what repeats:
 
-- One `Role::Main` around the screen, and `Role::Navigation` around the links that are the same everywhere. Screen readers list them and jump from one to the next. The router's tab bar is a navigation landmark already.
+- One `Role::Main` around the screen, and `Role::Navigation` around the links that are the same everywhere. Screen readers list them and jump from one to the next. The router's tab bar is a navigation landmark already, and a tab bar in a native app.
 - A title for each screen, which [`leptoskit_router::set_title`](10-file-routes.md#the-tabs-title) sets.
 
-A project from `leptoskit new` has both: the main landmark is in `src/routes/_layout.rs`, and the titles are in `src/lib.rs`. Add your own screens to the latter.
+Give each screen one level 1 heading as well: in a native app, that is what a screen reader is [led to](10-file-routes.md#say-which-screen-it-is) when someone comes to the screen.
+
+A project from `leptoskit new` has all of these: the main landmark is in `src/routes/_layout.rs`, the titles are in `src/lib.rs`, where you add your own screens, and every screen starts with a heading.
 
 On native platforms, the same declarations map onto VoiceOver traits, TalkBack class names, NSAccessibility roles, UIA control types, and GTK accessible roles. Unmapped roles read as a group with the ARIA name as the role description.
 
@@ -154,10 +156,10 @@ Each call to `request()` moves focus once, after the screen next updates. The pe
 The handle is `Copy`, so any number of handlers can capture it. Give one handle to one widget; when two requests arrive in the same update, the newest wins. A widget that leaves the screen and comes back does not take focus again until `request()` is called again.
 
 - **Web:** the element is focused with `focus()`. A `Text`, a heading or a container takes focus too: it gets `tabindex="-1"`, so it can be focused from code without joining the Tab order.
-- **Terminal:** focus moves to any widget in the focus ring, and `on_focus` hears it as it would from Tab. The terminal's cursor goes along, so a screen reader that follows it reads the widget. It shows only in a text field.
-- **Linux (GTK):** the widget grabs focus if GTK lets it take focus.
-- **macOS:** text fields and text areas become first responder. Buttons, pressables, switches, checkboxes and sliders take focus only while Keyboard Navigation is turned on in System Settings, which is how macOS treats them everywhere. Text and containers are left alone.
-- **Windows:** buttons, toggles, sliders and text fields take focus. Text and containers are left alone.
+- **Terminal:** focus moves to any widget in the focus ring, and `on_focus` hears it as it would from Tab. The terminal's cursor goes along, so a screen reader that follows it reads the widget. It shows only in a text field. Text takes no focus, but the cursor waits on it until the next key.
+- **Linux (GTK):** the widget grabs focus if GTK lets it take focus. A screen reader says a text instead.
+- **macOS:** text fields and text areas become first responder. Buttons, pressables, switches, checkboxes and sliders take focus only while Keyboard Navigation is turned on in System Settings, which is how macOS treats them everywhere. VoiceOver says a text instead, and containers are left alone.
+- **Windows:** buttons, toggles, sliders and text fields take focus. A screen reader says a text instead, and containers are left alone.
 - **iOS:** a text field or text area takes the keyboard. Any other widget takes the VoiceOver cursor. While a hardware keyboard is connected, a pressable takes its keys as well, and shows a ring.
 - **Android:** a text field takes input focus. Other widgets take focus when the device is driven by a keyboard or remote, and take the TalkBack cursor either way. The on-screen keyboard is not raised for you.
 
@@ -207,6 +209,8 @@ Live regions announce their changing text: politely once the reader is idle, ass
 Status("3 items in your cart") // role=status: polite, atomic
 Alert("Connection lost") // role=alert: assertive
 ```
+
+A `Status` speaks when its text changes, and not when it first appears, so a screen doesn't read out its status line as it opens. To announce something new, keep the region on the screen and change its text. An `Alert` also speaks as soon as it appears.
 
 The web emits the attributes and the browser announces changes. Android uses its native live region. iOS, macOS, Windows, and Linux announce when the resolved region text changes, at high priority for assertive regions. Linux needs GTK 4.14 or newer for this; on an older GTK, a screen reader still reads the region's text when it gets there.
 

@@ -51,6 +51,7 @@ use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
 
+use super::address::Addresses;
 use super::phone::Guests;
 use super::report;
 use crate::devtools::sessions::Sessions;
@@ -121,6 +122,8 @@ pub(super) struct Shared {
 	/// host's cookies to every port.
 	pub(super) cookie: String,
 	links: Links,
+	/// Every way to reach the review.
+	pub(super) addresses: Addresses,
 	before: Served,
 	after: Served,
 	room: Mutex<Room>,
@@ -143,9 +146,9 @@ pub(super) struct Start {
 	pub(super) token: String,
 	/// What the agent carries.
 	pub(super) agent_key: String,
-	/// The port of the review's page.
-	pub(super) port: u16,
-	/// How to reach the review.
+	/// Every way to reach the review.
+	pub(super) addresses: Addresses,
+	/// What to open, and to scan.
 	pub(super) links: Links,
 	/// The room, with what was said before a restart.
 	pub(super) room: Room,
@@ -166,8 +169,9 @@ impl Shared {
 		let shared = Self {
 			token: start.token,
 			agent_key: start.agent_key,
-			cookie: format!("leptoskit_review_{}", start.port),
+			cookie: format!("leptoskit_review_{}", start.addresses.page.port()),
 			links: start.links,
+			addresses: start.addresses,
 			before: Served::new(),
 			after: Served::new(),
 			room: Mutex::new(start.room),
@@ -283,10 +287,18 @@ impl Shared {
 			.then_some(By::Reviewer)
 	}
 
-	/// The header that lets a browser in.
-	pub(super) fn let_in(&self) -> String {
+	/// The header that lets the browser that sent a request in.
+	pub(super) fn let_in(&self, headers: &HeaderMap) -> String {
+		// The versions of a shared review are on hosts of their own, and may
+		// be other sites to the browser. It then keeps a cookie in a frame
+		// only when it is partitioned.
+		let kind = if self.addresses.is_secure(headers) {
+			"SameSite=None; Secure; Partitioned"
+		} else {
+			"SameSite=Lax"
+		};
 		format!(
-			"{}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800",
+			"{}={}; Path=/; HttpOnly; {kind}; Max-Age=604800",
 			self.cookie, self.token
 		)
 	}
@@ -325,13 +337,17 @@ pub(super) fn router(shared: Arc<Shared>) -> Router {
 }
 
 /// Trades the token in a link for the cookie.
-async fn join(State(shared): State<Arc<Shared>>, AxumPath(token): AxumPath<String>) -> Response {
+async fn join(
+	State(shared): State<Arc<Shared>>,
+	AxumPath(token): AxumPath<String>,
+	headers: HeaderMap,
+) -> Response {
 	if !token_matches(&token, &shared.token) {
 		return refuse();
 	}
 
 	(
-		[(header::SET_COOKIE, shared.let_in())],
+		[(header::SET_COOKIE, shared.let_in(&headers))],
 		Redirect::to("/review"),
 	)
 		.into_response()
@@ -347,19 +363,10 @@ async fn join_app(
 	let (Some(side), true) = (side, token_matches(&token, &shared.token)) else {
 		return refuse();
 	};
-	let Some(host) = headers
-		.get(header::HOST)
-		.and_then(|host| host.to_str().ok())
-		.and_then(|host| url::Url::parse(&format!("http://{host}")).ok())
-		.and_then(|url| url.host_str().map(str::to_owned))
-	else {
+	let Some(frames) = shared.addresses.frames(&headers, &token) else {
 		return StatusCode::BAD_REQUEST.into_response();
 	};
-	(
-		[(header::SET_COOKIE, shared.let_in())],
-		Redirect::to(&format!("http://{host}:{}/", shared.links.ports.of(side))),
-	)
-		.into_response()
+	Redirect::to(&format!("{}/", frames.of(side))).into_response()
 }
 
 pub(super) fn refuse() -> Response {
@@ -405,15 +412,12 @@ fn known(shared: &Shared, headers: &HeaderMap) -> Result<By, Refusal> {
 /// has to be on the review's own page.
 fn known_page(shared: &Shared, headers: &HeaderMap) -> Result<By, Refusal> {
 	let by = known(shared, headers)?;
-	let host = headers
-		.get(header::HOST)
-		.and_then(|host| host.to_str().ok());
 	let origin = headers
 		.get(header::ORIGIN)
 		.map(|origin| origin.to_str().unwrap_or_default());
 
 	if let Some(origin) = origin
-		&& origin.strip_prefix("http://") != host
+		&& shared.addresses.page(headers).as_deref() != Some(origin)
 	{
 		return Err(Refusal(
 			StatusCode::FORBIDDEN,
@@ -429,10 +433,15 @@ async fn opening(
 	headers: HeaderMap,
 ) -> Result<Json<Opening>, Refusal> {
 	known(&shared, &headers)?;
+	let mut links = shared.links.clone();
+	links.frames = shared
+		.addresses
+		.frames(&headers, &shared.token)
+		.unwrap_or_default();
 	let opening = Opening {
 		room: shared.room().clone(),
 		live: shared.live(),
-		links: shared.links.clone(),
+		links,
 	};
 	Ok(Json(opening))
 }

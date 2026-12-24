@@ -3,7 +3,7 @@
 //! Add `leptoskit_plugin_dev_client` as a direct dependency and select the
 //! `dev-client` plugin in
 //! `native.plugins`. Connects a development phone to a local `leptoskit dev` session via
-//! the run's scoped QR-code capability URL, restricting connections to local network hosts.
+//! the run's scoped QR-code capability URL, on the local network or over `https`.
 //!
 //! <!-- {/p_dev_clientSummary} -->
 //!
@@ -13,14 +13,17 @@
 //! `http://<host>:<port>/_leptoskit/dev/<token>`, where the token is the
 //! run's capability, which the server requires of every request.
 //! [`guest_url`] turns that, or the same address pasted by hand, into the
-//! platform's guest URL. Only a local network host is accepted.
+//! platform's guest URL. The host is on the local network, or it is a public
+//! name with `https`, as `leptoskit review --share` gives a review.
+//! [`public_host`] tells them apart, so an app can ask before it opens one
+//! from the internet.
 
 use std::net::IpAddr;
 use std::net::Ipv4Addr;
 use std::net::Ipv6Addr;
 
 use leptoskit_bridge::Bytes;
-use leptoskit_bridge::Error;
+pub use leptoskit_bridge::Error;
 use leptoskit_bridge::MethodId;
 use leptoskit_bridge::codec::Decoder;
 use leptoskit_bridge::codec::Encoder;
@@ -52,7 +55,7 @@ pub enum SessionError {
 	Credentials,
 	/// A query or fragment was included.
 	Query,
-	/// The host is not on the local network.
+	/// The host is not on the local network, nor a public name with `https`.
 	Host,
 	/// The path is not the development guest.
 	Path,
@@ -68,7 +71,7 @@ impl std::fmt::Display for SessionError {
 			Self::Scheme => "The address must start with http:// or https://",
 			Self::Credentials => "The address cannot include a username or password",
 			Self::Query => "The address cannot include a query or a fragment",
-			Self::Host => "The address must be on this network",
+			Self::Host => "The address must be on this network, or start with https://",
 			Self::Path => "The address is not a leptoskit dev server",
 			Self::Port => "The address needs a valid port",
 		})
@@ -103,7 +106,7 @@ pub fn session_link(host: IpAddr, port: u16, token: &str) -> Option<String> {
 /// # Errors
 ///
 /// Returns [`SessionError`] when the address is empty, not a local `http` or
-/// `https` URL, or not this platform's development guest under its session
+/// `https` URL or a public `https` one, or not this platform's development guest under its session
 /// token.
 pub fn guest_url(scanned: &str, platform: &str) -> Result<String, SessionError> {
 	if platform != "android" && platform != "ios" {
@@ -209,7 +212,7 @@ fn split_host(authority: &str, scheme: &str) -> Result<(String, u16), SessionErr
 		(authority, None)
 	};
 
-	if host.is_empty() || !dev_host(host) {
+	if !(dev_host(host) || (scheme == "https" && is_public_name(host))) {
 		return Err(SessionError::Host);
 	}
 
@@ -246,18 +249,44 @@ fn dev_host(host: &str) -> bool {
 		.strip_suffix(".local")
 		.or_else(|| lower.strip_suffix(".ts.net"))
 	{
-		return !name.is_empty()
-			&& name.split('.').all(|label| {
-				(1..=63).contains(&label.len())
-					&& !label.starts_with('-')
-					&& !label.ends_with('-')
-					&& label
-						.chars()
-						.all(|letter| letter.is_ascii_alphanumeric() || letter == '-')
-			});
+		return is_name(name);
 	}
 
 	host.parse::<IpAddr>().is_ok_and(dev_ip)
+}
+
+fn is_name(name: &str) -> bool {
+	name.split('.').all(|label| {
+		(1..=63).contains(&label.len())
+			&& !label.starts_with('-')
+			&& !label.ends_with('-')
+			&& label
+				.chars()
+				.all(|letter| letter.is_ascii_alphanumeric() || letter == '-')
+	})
+}
+
+/// A name on the internet: an address there has no certificate that says
+/// whose it is.
+fn is_public_name(host: &str) -> bool {
+	!dev_host(host)
+		&& is_name(host)
+		&& host
+			.rsplit_once('.')
+			.is_some_and(|(_, last)| last.starts_with(|letter: char| letter.is_ascii_alphabetic()))
+}
+
+/// The host of a URL from [`guest_url`] when it is on the internet, and not
+/// on the network at hand. Ask before you open it: whoever has that host
+/// decides what the app runs.
+#[must_use]
+pub fn public_host(guest: &str) -> Option<&str> {
+	let (_, rest) = guest.split_once("://")?;
+	let authority = rest.split('/').next()?;
+	let host = authority
+		.rsplit_once(':')
+		.map_or(authority, |(host, _)| host);
+	is_public_name(host).then_some(host)
 }
 
 /// Whether `ip` is a loopback, private, link-local, or unique-local address,
@@ -477,11 +506,13 @@ pub mod guest {
 			Decoder::new(&bytes).finish()
 		}
 
-		/// Reads one QR code.
+		/// Opens the camera and reads one QR code.
 		///
 		/// # Errors
 		///
-		/// Returns an error when the host has no reader, or the person cancels.
+		/// [`Error::Unavailable`] when the host has no reader or the device no
+		/// camera, [`Error::PermissionDenied`] when the person said no to the
+		/// camera, and [`Error::Cancelled`] when they went back.
 		pub async fn scan(self) -> Result<String, Error> {
 			let bytes = self.0.call(SCAN, &[])?.await?;
 			let mut input = Decoder::new(&bytes);
@@ -661,6 +692,43 @@ mod tests {
 			SessionError::Port,
 		] {
 			assert_ne!(error.to_string(), "");
+		}
+	}
+
+	#[test]
+	fn an_address_on_the_internet_needs_a_name_and_a_certificate() {
+		let shared = address(
+			"https://r-a.example.com/_leptoskit/dev/run-token",
+			"android",
+		);
+		assert_eq!(
+			shared,
+			"https://r-a.example.com:443/_leptoskit/dev/run-token/android/guest"
+		);
+		assert_eq!(public_host(&shared), Some("r-a.example.com"));
+
+		for near in [
+			"https://dev.local/_leptoskit/dev/run-token",
+			"https://mac.tail1234.ts.net/_leptoskit/dev/run-token",
+			"http://[fd7a::1]:7350/_leptoskit/dev/run-token",
+			"http://192.168.1.20:7350/_leptoskit/dev/run-token",
+		] {
+			assert_eq!(public_host(&address(near, "ios")), None, "{near}");
+		}
+
+		for refused in [
+			"http://r-a.example.com/_leptoskit/dev/run-token",
+			"https://8.8.8.8/_leptoskit/dev/run-token",
+			"https://[2606:4700::1]/_leptoskit/dev/run-token",
+			"https://example/_leptoskit/dev/run-token",
+			"https://a..example.com/_leptoskit/dev/run-token",
+			"https://-a.example.com/_leptoskit/dev/run-token",
+		] {
+			assert_eq!(
+				guest_url(refused, "ios"),
+				Err(SessionError::Host),
+				"{refused}"
+			);
 		}
 	}
 

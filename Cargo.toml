@@ -420,6 +420,7 @@ leptoskit_plugin_window_state = { path = "crates/leptoskit_plugin_window_state",
 # Wasm guests, neither on servers.
 leptoskit_query = { path = "crates/leptoskit_query", version = "0.5.1", default-features = false }
 leptoskit_reactive = { path = "crates/leptoskit_reactive", version = "0.5.1" }
+leptoskit_relay = { path = "crates/leptoskit_relay", version = "0.5.1" }
 leptoskit_review = { path = "crates/leptoskit_review", version = "0.5.1" }
 leptoskit_rive = { path = "crates/leptoskit_rive", version = "0.5.1" }
 leptoskit_rive_runtime = { path = "crates/leptoskit_rive_runtime", version = "0.5.1" }

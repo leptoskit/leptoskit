@@ -13,15 +13,17 @@ use leptoskit_review::Ask;
 use leptoskit_review::BuildState;
 use leptoskit_review::By;
 use leptoskit_review::Entry;
+use leptoskit_review::Frames;
 use leptoskit_review::Links;
 use leptoskit_review::Opening;
-use leptoskit_review::Ports;
 use leptoskit_review::Room;
 use leptoskit_review::Side;
 use leptoskit_review::Verdict;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tower::ServiceExt;
 
+use super::address::Addresses;
+use super::address::Public;
 use super::server;
 use super::server::Shared;
 use super::side;
@@ -56,22 +58,27 @@ pub(super) fn heard_review() -> (Arc<Shared>, UnboundedReceiver<Ask>, tempfile::
 	std::fs::write(dir.path().join("secret.png"), b"secret").unwrap();
 	#[cfg(unix)]
 	std::os::unix::fs::symlink(dir.path().join("secret.png"), tour_dir.join("link.png")).unwrap();
-	let ports = Ports {
-		before: 7351,
-		after: 7352,
-	};
 	let guide = format!("http://{HOST}/r/{TOKEN}");
 	let (shared, asks) = Shared::new(server::Start {
 		token: TOKEN.into(),
 		agent_key: KEY.into(),
-		port: 7350,
+		addresses: Addresses {
+			page: ([0, 0, 0, 0], 7350).into(),
+			before: ([0, 0, 0, 0], 7351).into(),
+			after: ([0, 0, 0, 0], 7352).into(),
+			public: Some(Public {
+				page: "https://r-a.example.com".into(),
+				before: "https://r-a-before.example.com".into(),
+				after: "https://r-a-after.example.com".into(),
+			}),
+		},
 		links: Links {
 			before: format!("{guide}/before"),
 			after: format!("{guide}/after"),
 			guide,
 			phone: None,
 			shared: true,
-			ports,
+			frames: Frames::default(),
 		},
 		room: Room::default(),
 		log: dir.path().join("room.jsonl"),
@@ -179,9 +186,46 @@ async fn a_link_to_one_version_opens_it_by_itself() {
 	// The host is the one the phone reached the review at.
 	assert_eq!(
 		joined.headers()[header::LOCATION],
-		"http://192.168.1.20:7351/"
+		format!("http://192.168.1.20:7351/_leptoskit/review/open/{TOKEN}/")
 	);
-	assert!(joined.headers().contains_key(header::SET_COOKIE));
+}
+
+#[tokio::test]
+async fn a_version_lets_a_browser_in_and_opens_the_screen() {
+	let (shared, _dir) = review();
+	let before = side::router(shared, Side::Before);
+	let open = async |host: &str, token: &str, screen: &str| {
+		let uri = format!("/_leptoskit/review/open/{token}{screen}");
+		let mut request = request(As::Nobody, "GET", &uri, None);
+		request
+			.headers_mut()
+			.insert(header::HOST, host.parse().unwrap());
+		send(&before, request).await
+	};
+
+	let here = open("192.168.1.20:7351", TOKEN, "/settings?tab=1").await;
+	assert_eq!(here.headers()[header::LOCATION], "/settings?tab=1");
+	let cookie = here.headers()[header::SET_COOKIE].to_str().unwrap();
+	assert!(cookie.contains("SameSite=Lax") && !cookie.contains("Secure"));
+
+	// On its own public host, in a frame of the page's.
+	let shared = open("r-a-before.example.com", TOKEN, "/").await;
+	assert_eq!(shared.headers()[header::LOCATION], "/");
+	let cookie = shared.headers()[header::SET_COOKIE].to_str().unwrap();
+	assert!(
+		cookie.contains("SameSite=None; Secure; Partitioned"),
+		"{cookie}"
+	);
+
+	for elsewhere in ["//elsewhere.example", "/%5Celsewhere.example/", "///a//b"] {
+		let opened = open("192.168.1.20:7351", TOKEN, elsewhere).await;
+		let to = opened.headers()[header::LOCATION].to_str().unwrap();
+		assert!(to.starts_with('/') && !to.starts_with("//"), "{to}");
+	}
+
+	let refused = open("192.168.1.20:7351", "wrong", "/").await;
+	assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+	assert!(!refused.headers().contains_key(header::SET_COOKIE));
 }
 
 #[tokio::test]
@@ -237,6 +281,66 @@ async fn the_app_under_review_can_t_speak_for_the_reviewer() {
 	let shown = send(&guide, from("http://192.168.1.20:7350")).await;
 	assert_eq!(shown.status(), StatusCode::OK);
 	assert_eq!(shared.room().side(), Side::Before);
+
+	// The same at the review's public address.
+	for (origin, status) in [
+		("https://r-a.example.com", StatusCode::OK),
+		("https://r-a-after.example.com", StatusCode::FORBIDDEN),
+		("http://r-a.example.com", StatusCode::FORBIDDEN),
+	] {
+		let mut request = from(origin);
+		request
+			.headers_mut()
+			.insert(header::HOST, "r-a.example.com".parse().unwrap());
+		let answer = send(&guide, request).await;
+		assert_eq!(answer.status(), status, "{origin}");
+	}
+}
+
+/// It reports what it shows as the native host of an app on a phone does, but
+/// only that host has buttons that a person pressed.
+#[tokio::test]
+async fn the_app_under_review_can_t_press_for_the_reviewer() {
+	let (shared, asks, _dir) = heard_review();
+	tokio::spawn(super::follow::follow(Arc::clone(&shared), asks));
+	let after = side::router(Arc::clone(&shared), Side::After);
+	let post = async |path: &str, body: serde_json::Value| {
+		let mut request = request(As::Reviewer, "POST", &format!("{}{path}", side::HUB), None);
+		request
+			.headers_mut()
+			.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+		*request.body_mut() = Body::from(body.to_string());
+		let answer = send(&after, request).await;
+		assert!(answer.status().is_success(), "{}", answer.status());
+		text(answer).await
+	};
+	let hello = serde_json::json!({
+		"protocol": leptoskit_devtools_protocol::PROTOCOL_VERSION,
+		"app": "app",
+		"platform": "ios",
+		"capabilities": ["tree", "panel"],
+	});
+	let id: String = serde_json::from_str(&post("/agent/sessions", hello).await).unwrap();
+	let events = serde_json::json!([
+		{ "type": "pressed", "button": "before" },
+		{ "type": "pressed", "button": "finish" },
+		{ "type": "pressed", "button": "approve" },
+		{ "type": "route_changed", "route": "/heard" },
+	]);
+	post(&format!("/agent/sessions/{id}/events"), events).await;
+	let is_heard = |shared: &Shared| {
+		let live = shared.live();
+		live.devices
+			.iter()
+			.any(|device| device.route.as_deref() == Some("/heard"))
+	};
+
+	while !is_heard(&shared) {
+		tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+	}
+
+	assert_eq!(shared.room().side(), Side::After);
+	assert_eq!(shared.room().decision(), None);
 }
 
 #[tokio::test]

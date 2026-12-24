@@ -18,6 +18,7 @@ use super::remote;
 use super::remote::Remote;
 use super::snapshot;
 use super::tools;
+use crate::capture::Screenshot;
 
 fn device_id(target: &Target) -> Result<&str, Error> {
 	target
@@ -539,23 +540,69 @@ pub fn screenshot(
 /// Builds the remote POSIX script for capturing an iOS simulator screenshot to
 /// a temporary file, streaming it back on stdout, and deleting it on exit or
 /// hang-up.
-fn simctl_screenshot_script(extra_paths: &[String], udid: &str) -> Result<String, Error> {
+fn simctl_screenshot_script(
+	extra_paths: &[String],
+	udid: &str,
+	display: Option<&str>,
+) -> Result<String, Error> {
 	remote::validate_no_nul(udid, "simulator UDID")?;
 	let quoted_udid = remote::posix_quote(udid);
+	let display = display.map_or_else(String::new, |display| {
+		format!(" {}", remote::posix_quote(&format!("--display={display}")))
+	});
 	Ok(format!(
 		"{}\
 		tmpbase=\"${{TMPDIR:-/tmp}}\"\n\
 		case \"$tmpbase\" in -*) tmpbase=\"./$tmpbase\" ;; esac\n\
 		tmp=$(mktemp -- \"$tmpbase/leptoskit-shot.XXXXXX\") || exit 1\n\
 		trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM\n\
-		xcrun simctl io {quoted_udid} screenshot --type=png \"$tmp\" >/dev/null && cat -- \"$tmp\"\n",
+		xcrun simctl io {quoted_udid} screenshot --type=png{display} \"$tmp\" >/dev/null && cat -- \"$tmp\"\n",
 		remote::path_preamble(extra_paths)
 	))
 }
 
+/// The two displays of an iPhone that folds, by the names `simctl` has for
+/// them: the outer one, and the one inside.
+const FOLDING_DISPLAYS: [&str; 2] = ["primary", "primary-1"];
+
 fn simctl_screenshot(
 	remote: Option<&Remote>,
 	udid: &str,
+	timeout: Duration,
+) -> Result<Vec<u8>, Error> {
+	match simctl_picture(remote, udid, None, timeout) {
+		Err(Error::Tool { detail, .. }) if detail.contains("--display") => {}
+		picture => return picture,
+	}
+
+	// `simctl` doesn't tell which of them is on, and takes a picture of
+	// either.
+	let pictures = FOLDING_DISPLAYS
+		.map(|display| simctl_picture(remote, udid, Some(display), timeout))
+		.into_iter()
+		.collect::<Result<Vec<_>, _>>()?;
+
+	Ok(lit(pictures))
+}
+
+/// The first picture that shows something, else the first. A display that is
+/// off is one colour from edge to edge.
+fn lit(mut pictures: Vec<Vec<u8>>) -> Vec<u8> {
+	let shows_something = |picture: &Vec<u8>| {
+		Screenshot::from_png(picture.clone())
+			.and_then(|picture| picture.distinct_colors(1))
+			.is_ok_and(|colors| colors > 1)
+	};
+	let index = pictures.iter().position(shows_something).unwrap_or(0);
+
+	pictures.swap_remove(index)
+}
+
+/// A picture of one display of a simulator, or of its only one.
+fn simctl_picture(
+	remote: Option<&Remote>,
+	udid: &str,
+	display: Option<&str>,
 	timeout: Duration,
 ) -> Result<Vec<u8>, Error> {
 	let Some(remote) = remote else {
@@ -568,7 +615,13 @@ fn simctl_screenshot(
 				.as_nanos()
 		));
 		let mut command = tools::simctl();
-		command.args(["io", udid, "screenshot"]).arg(&path);
+		command.args(["io", udid, "screenshot"]);
+
+		if let Some(display) = display {
+			command.arg(format!("--display={display}"));
+		}
+
+		command.arg(&path);
 
 		let bytes = match super::tool(&mut command, timeout) {
 			Ok(_) => std::fs::read(&path),
@@ -590,7 +643,7 @@ fn simctl_screenshot(
 		)));
 	}
 
-	let script = simctl_screenshot_script(&remote.path, udid)?;
+	let script = simctl_screenshot_script(&remote.path, udid, display)?;
 	let mut command = remote::ssh_command(remote, &script)?;
 	Ok(tools::run_checked(Some(remote), "simctl", &mut command, timeout)?.raw)
 }
@@ -2302,10 +2355,38 @@ mod plan_tests {
 		);
 	}
 
+	#[test]
+	fn an_iphone_that_folds_gives_the_picture_of_the_display_that_is_on() {
+		let picture = |colors: [u8; 2]| {
+			let mut bytes = Vec::new();
+			let mut encoder = png::Encoder::new(&mut bytes, 2, 1);
+			encoder.set_color(png::ColorType::Grayscale);
+			let mut writer = encoder.write_header().unwrap();
+			writer.write_image_data(&colors).unwrap();
+			writer.finish().unwrap();
+			bytes
+		};
+		let (off, app) = (picture([0, 0]), picture([0, 255]));
+
+		assert_eq!(super::lit(vec![app.clone(), off.clone()]), app);
+		assert_eq!(super::lit(vec![off.clone(), app.clone()]), app);
+		// An app that fills the screen with black looks the same.
+		assert_eq!(super::lit(vec![off.clone(), off.clone()]), off);
+
+		let script = |display| super::simctl_screenshot_script(&[], "UDID-1", display).unwrap();
+		assert!(script(None).contains("screenshot --type=png \"$tmp\""));
+		assert!(
+			script(Some("primary-1"))
+				.contains("screenshot --type=png '--display=primary-1' \"$tmp\""),
+			"{}",
+			script(Some("primary-1"))
+		);
+	}
+
 	#[cfg(unix)]
 	#[test]
 	fn remote_temp_scripts_trap_hup_and_clean_up_on_sighup() {
-		let shot = super::simctl_screenshot_script(&[], "UDID-1").unwrap();
+		let shot = super::simctl_screenshot_script(&[], "UDID-1", None).unwrap();
 		assert!(
 			shot.contains("trap 'rm -f -- \"$tmp\"' EXIT HUP INT TERM"),
 			"{shot}"

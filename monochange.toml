@@ -237,6 +237,7 @@ packages = [
 	"leptoskit_plugin_devtools",
 	"leptoskit_devtools",
 	"leptoskit_trace",
+	"leptoskit_relay",
 	"leptoskit_review",
 	"leptoskit_l10n",
 	"leptoskit_l10n_codegen",
@@ -821,6 +822,10 @@ type = "cargo"
 
 [package.leptoskit_trace]
 path = "crates/leptoskit_trace"
+type = "cargo"
+
+[package.leptoskit_relay]
+path = "crates/leptoskit_relay"
 type = "cargo"
 
 [package.leptoskit_review]

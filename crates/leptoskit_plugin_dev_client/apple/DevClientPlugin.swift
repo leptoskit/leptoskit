@@ -2,15 +2,22 @@ import Darwin
 import Foundation
 import LeptosKitBridge
 
-/// Follows a development guest. Scanning a code is the Android host's reader;
-/// on Apple the person pastes the address, and `scan` stays unavailable.
+/// Follows a development guest, and on iOS reads one QR code. A Mac has the
+/// address in its terminal, so `scan` stays unavailable there.
 @MainActor
 public final class DevClientPlugin: NativePlugin {
     public let name = "dev-client"
     public let methods: [UInt32] = [0, 1, 2]
     private var closed = false
+    #if os(iOS)
+    private let scanner: DevClientScanner
+    #endif
 
-    public init(context: NativePluginContext) {}
+    public init(context: NativePluginContext) {
+        #if os(iOS)
+        scanner = DevClientScanner(context: context)
+        #endif
+    }
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
@@ -25,13 +32,22 @@ public final class DevClientPlugin: NativePlugin {
             return Data()
         case 2:
             guard payload.count == 0 else { throw PluginError.invalidArgument }
+            #if os(iOS)
+            return try await DevClientWire.encode(scanner.scan())
+            #else
             throw PluginError.unavailable
+            #endif
         default:
             throw PluginError.unavailable
         }
     }
 
-    public func close() { closed = true }
+    public func close() {
+        closed = true
+        #if os(iOS)
+        scanner.cancel()
+        #endif
+    }
 
     private func status(_ value: UInt32) -> Data {
         var little = value.littleEndian
@@ -40,6 +56,13 @@ public final class DevClientPlugin: NativePlugin {
 }
 
 enum DevClientWire {
+    static func encode(_ text: String) -> Data {
+        let body = Data(text.utf8)
+        var length = UInt32(body.count).littleEndian
+
+        return Data(bytes: &length, count: 4) + body
+    }
+
     static func canonical(_ payload: NativeBuffer) throws -> String {
         let text = try text(payload)
         if let android = one(text, platform: "android") { return android }
@@ -129,7 +152,7 @@ enum DevClientWire {
             host = authority
             explicit = nil
         }
-        guard !host.isEmpty, devHost(host) else { return nil }
+        guard devHost(host) || (scheme == "https" && publicName(host)) else { return nil }
         let rendered = host.contains(":") ? "[\(host)]" : host
         return (rendered, explicit ?? (scheme == "https" ? 443 : 80))
     }
@@ -139,15 +162,25 @@ enum DevClientWire {
         return value
     }
 
+    private static func isName(_ name: some StringProtocol) -> Bool {
+        name.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { label in
+            (1...63).contains(label.count) && !label.hasPrefix("-") && !label.hasSuffix("-")
+                && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        }
+    }
+
+    /// A name on the internet, whose certificate says that it is the one.
+    private static func publicName(_ host: String) -> Bool {
+        guard let dot = host.lastIndex(of: "."), isName(host),
+            let first = host[host.index(after: dot)...].first
+        else { return false }
+        return first.isASCII && first.isLetter
+    }
+
     private static func devHost(_ host: String) -> Bool {
         if host.lowercased() == "localhost" { return true }
-        if host.lowercased().hasSuffix(".local") {
-            let name = String(host.dropLast(6))
-            guard !name.isEmpty else { return false }
-            return name.split(separator: ".").allSatisfy { label in
-                (1...63).contains(label.count) && !label.hasPrefix("-") && !label.hasSuffix("-")
-                    && label.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
-            }
+        for suffix in [".local", ".ts.net"] where host.lowercased().hasSuffix(suffix) {
+            return isName(host.dropLast(suffix.count))
         }
         var v4 = in_addr()
         if host.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 {
@@ -156,6 +189,8 @@ enum DevClientWire {
             let secondOctet = Int(bytes[1])
             if firstOctet == 0 || firstOctet == 255 || (224...239).contains(firstOctet) { return false }
             return firstOctet == 127 || firstOctet == 10 || (firstOctet == 169 && secondOctet == 254)
+                // Shared addresses, which Tailscale gives its devices.
+                || (firstOctet == 100 && (64...127).contains(secondOctet))
                 || (firstOctet == 172 && (16...31).contains(secondOctet))
                 || (firstOctet == 192 && secondOctet == 168)
         }

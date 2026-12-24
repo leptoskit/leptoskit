@@ -15,6 +15,7 @@ name = "dev-client"
 apple-module = "LeptosKitDevClient"
 apple-type = "DevClientPlugin"
 apple-context = true
+apple-usage-descriptions = ["NSCameraUsageDescription"]
 android-type = "dev.leptoskit.plugins.devclient.DevClientPlugin"
 android-context = true
 android-dependencies = ["com.journeyapps:zxing-android-embedded:4.3.0"]

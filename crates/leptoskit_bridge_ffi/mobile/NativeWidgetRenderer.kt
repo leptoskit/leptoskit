@@ -24,6 +24,8 @@ import android.text.Editable
 import android.text.InputType
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.TextPaint
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.StyleSpan
 import android.util.TypedValue
@@ -33,6 +35,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
@@ -43,6 +46,7 @@ import android.widget.CheckBox
 import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.RadioButton
@@ -50,12 +54,15 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal class NativeRiveImage(
@@ -112,6 +119,10 @@ internal class NativeWidgetRenderer(
     /** The widget this batch asks to focus once, through `Element::focus_on`. */
     private var focusTarget: Long? = null
 
+    /** Where TalkBack's cursor is as a batch starts. */
+    private var cursor: View? = null
+    private val screenReaders = context.getSystemService(AccessibilityManager::class.java)
+
     /** The control TalkBack goes back to once the menu that hung from it is gone. */
     private var returning: View? = null
     var onRiveViewportChange: (() -> Unit)? = null
@@ -132,12 +143,34 @@ internal class NativeWidgetRenderer(
     /** The DevTools highlight and picking, in apps `leptoskit dev` reports to a hub. */
     private var devtools: NativeDevtoolsOverlay? = null
 
+    /** What a guided review says, while there is one. */
+    private var panel: NativeDevtoolsPanel? = null
+
     /** Adds the DevTools overlay above the app, once the first app reports to a hub. */
     fun attachDevtools() {
         if (devtools != null || !NativeDevtools.active()) return
-        val overlay = NativeDevtoolsOverlay(context, widgets::get, ::nodeOf) { density }
+        val overlay = NativeDevtoolsOverlay(context, widgets::get, ::nodeOf, { density }, ::guide)
         root.addView(overlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         devtools = overlay
+    }
+
+    /** Shows what a guided review says above everything else, or nothing. */
+    private fun guide(says: NativePanel?) {
+        if (says == null) {
+            panel?.let(root::removeView)
+            panel = null
+
+            return
+        }
+
+        val shown =
+            panel ?: NativeDevtoolsPanel(context) { button, written ->
+                NativeDevtools.press(button.toByteArray(Charsets.UTF_8), written.toByteArray(Charsets.UTF_8))
+            }.also {
+                it.attach(root)
+                panel = it
+            }
+        shown.show(says)
     }
 
     /** The node `view` draws, when the renderer made it. */
@@ -146,6 +179,7 @@ internal class NativeWidgetRenderer(
     fun clear() {
         devtools?.let(root::removeView)
         devtools = null
+        guide(null)
         onRiveViewportChange = null
         widgets.values.forEach {
             (it as? NativeOverlayView)?.hide()
@@ -217,6 +251,7 @@ internal class NativeWidgetRenderer(
 
     fun render(batch: RenderBatch) {
         applying = true
+        cursor = widgets.values.takeIf { screenReaders?.isTouchExplorationEnabled == true }?.firstOrNull { it.isAccessibilityFocused }
         try {
             for (mutation in batch.mutations) applyMutation(mutation)
             installRoot(batch.root)
@@ -231,6 +266,7 @@ internal class NativeWidgetRenderer(
         } finally {
             retargeted.clear()
             focusTarget = null
+            cursor = null
 
             applying = false
         }
@@ -270,15 +306,35 @@ internal class NativeWidgetRenderer(
 
     /**
      * Carries out a one-shot focus request. A text field takes input focus.
-     * Other views take it only outside touch mode, as with a keyboard or a
-     * remote, so TalkBack's cursor is moved to them as well.
+     * Other views take it only outside touch mode, as with a keyboard, a
+     * braille display or a remote, so TalkBack's cursor is moved to them as well.
      */
     private fun moveFocus() {
         val view = focusTarget?.let { widgets[it] } ?: return
 
         returning = null
-        view.requestFocus()
+        if (!view.requestFocus()) holdFocus(view)
         focusScreenReader(view)
+    }
+
+    /**
+     * Gives input focus to a view that nobody can press, such as the heading of a new screen, until the person
+     * moves on. Outside touch mode something always has it: with the last screen gone Android would pick a
+     * control, and TalkBack would leave the heading for it. The next Tab goes on from here.
+     */
+    private fun holdFocus(view: View) {
+        if (view.isInTouchMode || view.isFocusable) return
+        val highlight = view.defaultFocusHighlightEnabled
+        view.isFocusable = true
+        view.defaultFocusHighlightEnabled = false
+        view.setOnFocusChangeListener { _, focused ->
+            if (!focused) {
+                view.onFocusChangeListener = null
+                view.isFocusable = false
+                view.defaultFocusHighlightEnabled = highlight
+            }
+        }
+        view.requestFocus()
     }
 
     /**
@@ -510,8 +566,13 @@ internal class NativeWidgetRenderer(
         }
     }
 
-    /** Keeps a plain container or label, by exact class, for a later create. */
+    /**
+     * Keeps a plain container or label, by exact class, for a later create. TalkBack says nothing of a view
+     * that gets its cursor back within a second, so the one that had it doesn't become the next heading.
+     */
     private fun recycle(view: View) {
+        if (view === cursor) return
+
         if (view.javaClass == NativeLabel::class.java && recycledTexts.size < RECYCLE_LIMIT) {
             recycledTexts.add(view as NativeLabel)
         } else if (view.javaClass == FrameLayout::class.java &&
@@ -1549,20 +1610,56 @@ internal class NativeVectorFrame(
     }
 }
 
+/** An element a review outlines, with a few words about it, as the runtime places it. */
+private class NativeOutline(
+    val node: Long,
+    val anchor: Long,
+    val frame: FloatArray,
+    val label: String,
+    val color: Int,
+) {
+    companion object {
+        fun read(outlines: JSONArray?): List<NativeOutline> =
+            List(outlines?.length() ?: 0) { index ->
+                val outline = outlines!!.getJSONObject(index)
+                NativeOutline(
+                    outline.getLong("node"),
+                    outline.getLong("anchor"),
+                    FloatArray(FRAME.size) { outline.getDouble(FRAME[it]).toFloat() },
+                    outline.getString("label"),
+                    COLORS[outline.getString("tone")] ?: LOOK,
+                )
+            }
+
+        private val FRAME = arrayOf("left", "top", "width", "height")
+        private const val LOOK = 0xFFC2410C.toInt()
+        private val COLORS =
+            mapOf(
+                "look" to LOOK,
+                "added" to 0xFF15803D.toInt(),
+                "removed" to 0xFFB91C1C.toInt(),
+                "changed" to 0xFF1D4ED8.toInt(),
+            )
+    }
+}
+
 /**
  * Lies over everything the renderer draws: it outlines the node the DevTools
- * hub highlights, as the web agent does, and while the hub picks a node it
- * takes the next tap instead of the app. Otherwise no touch reaches it.
+ * hub highlights and the elements a review points out, as the web agent does,
+ * and while the hub picks a node it takes the next tap instead of the app.
+ * Otherwise no touch reaches it.
  *
  * The highlight changes on the runtime's reporting thread, so the overlay
  * reads it ten times a second, the rate the runtime reports layout at,
- * rather than having that thread call into the JVM.
+ * rather than having that thread call into the JVM. What the hub says in a
+ * panel comes along, and goes to [onPanel].
  */
 internal class NativeDevtoolsOverlay(
     context: Context,
     private val widget: (Long) -> View?,
     private val node: (View) -> Long?,
     private val density: () -> Float,
+    private val onPanel: (NativePanel?) -> Unit,
 ) : View(context) {
     private val ids = LongArray(2)
     private val frame = FloatArray(4)
@@ -1570,6 +1667,17 @@ internal class NativeDevtoolsOverlay(
     private val origin = IntArray(2)
     private val outline = RectF()
     private var shown = false
+
+    /** What a review outlines, and where in this view. Empty for one that is off the screen. */
+    private var marks: List<Pair<NativeOutline, RectF>> = emptyList()
+    private val box = RectF()
+    private val mark = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val words =
+
+        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            isFakeBoldText = true
+        }
     private val fill = Paint().apply { color = FILL }
     private val stroke =
 
@@ -1600,20 +1708,60 @@ internal class NativeDevtoolsOverlay(
         super.onDetachedFromWindow()
     }
 
-    /** Moves the outline over the highlighted node, wherever its views have scrolled to, or hides it. */
+    /** Moves the outlines over their elements, wherever their views have scrolled to, or hides them. */
     fun refresh() {
-        val placed = NativeDevtools.highlight(ids, frame) && place()
+        val drawing =
+            NativeDevtools.overlay()?.takeIf { it.isNotEmpty() }?.let { JSONObject(String(it, Charsets.UTF_8)) }
+        onPanel(drawing?.optJSONObject("panel")?.let(NativePanel::read))
+        val placed = NativeDevtools.highlight(ids, frame) && place(ids[0], ids[1], frame, outline)
+        val outlines =
+            NativeOutline.read(drawing?.optJSONArray("outlines")).map { mark ->
+                val rect = RectF()
+                if (!place(mark.node, mark.anchor, mark.frame, rect) || !isOnScreen(rect, mark.anchor)) rect.setEmpty()
+                mark to rect
+            }
 
-        if (placed || shown) invalidate()
+        if (placed || shown || outlines.isNotEmpty() || marks.isNotEmpty()) invalidate()
         shown = placed
+        marks = outlines
     }
 
-    /** Sets [outline] in this view's pixels; false when the anchor is not on screen. */
-    private fun place(): Boolean {
-        val anchor = widget(ids[1])?.takeIf { it.isAttachedToWindow } ?: return false
+    /**
+     * Whether the scroll views around [id] show some of [rect], so that an
+     * element scrolled away isn't outlined over a header or a tab bar.
+     */
+    private fun isOnScreen(
+        rect: RectF,
+        id: Long,
+    ): Boolean {
+        var view = widget(id)
+
+        while (view != null && view !== parent) {
+            if (view is ScrollView || view is HorizontalScrollView) {
+                view.getLocationInWindow(location)
+                val left = (location[0] - origin[0]).toFloat()
+                val top = (location[1] - origin[1]).toFloat()
+
+                if (!rect.intersects(left, top, left + view.width, top + view.height)) return false
+            }
+
+            view = view.parent as? View
+        }
+
+        return rect.intersects(0f, 0f, width.toFloat(), height.toFloat())
+    }
+
+    /** Sets [outline] to a node's place in this view's pixels; false when the anchor is not on screen. */
+    private fun place(
+        node: Long,
+        anchorId: Long,
+        frame: FloatArray,
+        outline: RectF,
+    ): Boolean {
+        val anchor = widget(anchorId)?.takeIf { it.isAttachedToWindow } ?: return false
         getLocationInWindow(origin)
 
-        if (ids[0] == ids[1]) {
+        if (node == anchorId) {
             anchor.getLocationInWindow(location)
             val left = (location[0] - origin[0]).toFloat()
             val top = (location[1] - origin[1]).toFloat()
@@ -1631,6 +1779,8 @@ internal class NativeDevtoolsOverlay(
     }
 
     override fun onDraw(canvas: Canvas) {
+        marks.forEach { (outline, rect) -> if (!rect.isEmpty) draw(canvas, outline, rect) }
+
         if (!shown) return
         val width = 2 * density()
         stroke.strokeWidth = width
@@ -1638,6 +1788,40 @@ internal class NativeDevtoolsOverlay(
         // A stroke is centred on its path; this one lies just outside the frame.
         val half = width / 2
         canvas.drawRect(outline.left - half, outline.top - half, outline.right + half, outline.bottom + half, stroke)
+    }
+
+    /**
+     * Draws a review's outline around [rect]. Its words sit on the top edge, at
+     * the end where there is mostly no text, or inside it at the top of the
+     * screen. They can be wider than a small element, but stay on the screen.
+     */
+    private fun draw(
+        canvas: Canvas,
+        outline: NativeOutline,
+        rect: RectF,
+    ) {
+        val unit = density()
+        box.set(rect.left - 2 * unit, rect.top - 2 * unit, rect.right + 2 * unit, rect.bottom + 2 * unit)
+        mark.color = outline.color
+        mark.alpha = FILL_ALPHA
+        mark.style = Paint.Style.FILL
+        canvas.drawRoundRect(box, 5 * unit, 5 * unit, mark)
+        mark.color = outline.color
+        mark.style = Paint.Style.STROKE
+        mark.strokeWidth = 2 * unit
+        canvas.drawRoundRect(box, 5 * unit, 5 * unit, mark)
+
+        if (outline.label.isEmpty()) return
+        words.textSize = 11 * unit
+        val text = TextUtils.ellipsize(outline.label, words, width - 22 * unit, TextUtils.TruncateAt.END).toString()
+        val wide = words.measureText(text) + 14 * unit
+        val tall = words.descent() - words.ascent() + 4 * unit
+        val left = max(4 * unit, min(rect.right - 3 * unit - wide, width - 4 * unit - wide))
+        val top = (rect.top - 13 * unit).takeIf { it >= 0 } ?: rect.top
+        box.set(left, top, left + wide, top + tall)
+        mark.style = Paint.Style.FILL
+        canvas.drawRoundRect(box, 5 * unit, 5 * unit, mark)
+        canvas.drawText(text, left + 7 * unit, top + 2 * unit - words.ascent(), words)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -1711,6 +1895,7 @@ internal class NativeDevtoolsOverlay(
         const val INTERVAL_MS = 100L
         const val STROKE = 0xFFE500FF.toInt()
         const val FILL = 0x22E500FF
+        const val FILL_ALPHA = 0x14
     }
 }
 
@@ -1811,8 +1996,10 @@ internal fun dismissEditorOutside(
     if (event.actionMasked != MotionEvent.ACTION_DOWN) return
     val editor = root.findFocus() as? EditText ?: return
     val bounds = Rect()
+    // Putting the keyboard away moves a review's panel, which would take its button from under the finger.
+    val panel = generateSequence(editor.parent) { it.parent }.firstOrNull { it is NativeDevtoolsPanel } as? View
 
-    if (!editor.getGlobalVisibleRect(bounds) || !bounds.contains(event.rawX.toInt(), event.rawY.toInt())) {
+    if (!(panel ?: editor).getGlobalVisibleRect(bounds) || !bounds.contains(event.rawX.toInt(), event.rawY.toInt())) {
         dismissEditor(root, editor)
     }
 }

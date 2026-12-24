@@ -781,6 +781,23 @@ Java_dev_leptoskit_mobile_NativeDevtools_highlight(JNIEnv* env, jclass, jlongArr
     return JNI_TRUE;
 }
 
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_dev_leptoskit_mobile_NativeDevtools_overlay(JNIEnv* env, jclass) {
+    return array(env, lk_devtools_overlay());
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_leptoskit_mobile_NativeDevtools_press(JNIEnv* env, jclass, jbyteArray button,
+    jbyteArray written) {
+    BorrowedArray name(env, button);
+    BorrowedArray text(env, written);
+
+    if (!name.valid() || !text.valid()) return JNI_FALSE;
+
+    return lk_devtools_press(name.data(), name.size(), text.data(), text.size()) == 1 ? JNI_TRUE
+                                                                                      : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_leptoskit_mobile_NativeDevtools_pick(JNIEnv*, jclass, jlong view, jfloat x, jfloat y) {
     if (view < 0) return JNI_FALSE;

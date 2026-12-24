@@ -10,6 +10,7 @@ use std::sync::atomic::Ordering;
 use leptoskit_yoga::Align;
 use leptoskit_yoga::AvailableSpace;
 use leptoskit_yoga::Dimension;
+use leptoskit_yoga::Direction;
 use leptoskit_yoga::Display;
 use leptoskit_yoga::GridAutoFlow;
 use leptoskit_yoga::GridLine;
@@ -17,6 +18,7 @@ use leptoskit_yoga::GridPlacement;
 use leptoskit_yoga::GridStyle;
 use leptoskit_yoga::NodeId;
 use leptoskit_yoga::PositionType;
+use leptoskit_yoga::Rect;
 use leptoskit_yoga::Size;
 use leptoskit_yoga::Style;
 use leptoskit_yoga::TrackSizing;
@@ -400,6 +402,105 @@ fn absolute_child_with_both_insets_stretches() {
 
 	let layout = tree.layout(child);
 	assert_eq!(layout.height, 70.0);
+}
+
+/// The place of an absolute child of a 200 by 100 box.
+fn absolute_frame(direction: Direction, style: Style) -> (f32, f32, f32, f32) {
+	let mut tree = Yoga::new();
+	let root = tree.create_node();
+	tree.set_style(
+		root,
+		Style {
+			direction,
+			width: points(200.0),
+			height: points(100.0),
+			..Style::default()
+		},
+	);
+	let child = tree.create_node();
+	tree.set_style(
+		child,
+		Style {
+			position: PositionType::Absolute,
+			..style
+		},
+	);
+	tree.insert_child(root, child, 0);
+	tree.calculate_layout(root, definite(200.0, 100.0));
+	let layout = tree.layout(child);
+
+	(layout.x, layout.y, layout.width, layout.height)
+}
+
+#[test]
+fn auto_margins_center_an_absolute_child_between_its_insets() {
+	let auto = Dimension::Auto;
+	let zero = points(0.0);
+
+	for direction in [Direction::Ltr, Direction::Rtl] {
+		let centered = Style {
+			inset: Rect::all_edges(zero, zero, zero, zero),
+			margin: Rect::all_edges(auto, auto, auto, auto),
+			width: points(50.0),
+			height: points(20.0),
+			..Style::default()
+		};
+		assert_eq!(
+			absolute_frame(direction, centered),
+			(75.0, 40.0, 50.0, 20.0)
+		);
+
+		// A largest width leaves space too.
+		let bounded = Style {
+			inset: Rect::all_edges(points(10.0), points(20.0), auto, zero),
+			margin: Rect::all_edges(zero, auto, zero, auto),
+			max_width: points(100.0),
+			height: points(20.0),
+			..Style::default()
+		};
+		assert_eq!(
+			absolute_frame(direction, bounded),
+			(40.0, 10.0, 100.0, 20.0)
+		);
+
+		// One auto margin takes all of it.
+		let pushed = Style {
+			inset: Rect::all_edges(zero, zero, zero, zero),
+			margin: Rect::all_edges(auto, points(8.0), zero, auto),
+			width: points(50.0),
+			height: points(20.0),
+			..Style::default()
+		};
+		assert_eq!(absolute_frame(direction, pushed), (142.0, 80.0, 50.0, 20.0));
+	}
+}
+
+#[test]
+fn auto_margins_add_nothing_without_room_or_a_second_inset() {
+	let auto = Dimension::Auto;
+	let zero = points(0.0);
+	let wide = Style {
+		inset: Rect::all_edges(zero, zero, auto, zero),
+		margin: Rect::all_edges(zero, auto, zero, auto),
+		width: points(300.0),
+		height: points(20.0),
+		..Style::default()
+	};
+	assert_eq!(
+		absolute_frame(Direction::Ltr, wide),
+		(0.0, 0.0, 300.0, 20.0)
+	);
+	let loose = Style {
+		inset: Rect::all_edges(zero, auto, auto, points(30.0)),
+		margin: Rect::all_edges(zero, auto, zero, auto),
+		width: points(50.0),
+		height: points(20.0),
+		..Style::default()
+	};
+	assert_eq!(
+		absolute_frame(Direction::Ltr, loose),
+		(30.0, 0.0, 50.0, 20.0)
+	);
 }
 
 #[test]

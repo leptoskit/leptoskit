@@ -104,6 +104,12 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var focusRequests: [Int: Bool] = [:]
     /// The widget this transaction asks to focus once, through `Element::focus_on`.
     private var focusTarget: Int?
+    /// Whether this transaction made something appear or go away.
+    private var rearranged = false
+    /// The widgets this transaction chose or let go of among others: tabs, segments and radio buttons.
+    private var rechosen: [UIView] = []
+    /// The list of suggestions VoiceOver's cursor was on before this transaction.
+    private var listRead: Int?
     private var dismissTap: UITapGestureRecognizer?
     /// Requested corner radii, fitted to each frame as layout changes it.
     private var radii: [Int: CGFloat] = [:]
@@ -148,6 +154,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var root: Int?
     /// The DevTools highlight and picking, in apps `leptoskit dev` reports to a hub.
     private(set) var devtools: DevtoolsOverlay?
+    /// What a guided review says, while there is one.
+    private(set) var guide: DevtoolsPanel?
     init(view: UIView, devtools link: DevtoolsLink? = DevtoolsLink.live()) {
         self.view = view
         super.init()
@@ -165,8 +173,28 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         let overlay = DevtoolsOverlay(
             link: link, widget: { [weak self] in self?.widgets[$0] },
             node: { [weak self] view in self?.widgets[view.tag] === view ? view.tag : nil })
+        overlay.onGuide = { [weak self] in self?.show($0, press: link.press) }
         overlay.attach(to: view)
         devtools = overlay
+    }
+
+    /// Shows what a guided review says above everything else, or nothing.
+    private func show(_ says: DevtoolsGuide?, press: @escaping (String, String) -> Void) {
+        guard let says else {
+            guide?.removeFromSuperview()
+            guide = nil
+
+            return
+        }
+
+        let panel = guide ?? DevtoolsPanel(press: press)
+
+        if guide == nil {
+            panel.attach(to: view)
+            guide = panel
+        }
+
+        panel.show(says)
     }
     func close() {
         open = false
@@ -180,6 +208,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         focusTarget = nil
         devtools?.close()
         devtools = nil
+        guide?.removeFromSuperview()
+        guide = nil
 
         onRiveViewportChange = nil
 
@@ -212,6 +242,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         // A text area scrolls its own text and reports no offsets.
         guard widgets[scrollView.tag] === scrollView, !(scrollView is UITextView) else { return }
 
+        for id in overlayIds { (widgets[id] as? MobileOverlayView)?.panel.place() }
+
         if applying { scrolls.movedWhileApplying(scrollView.tag) } else { reportScroll(scrollView.tag) }
     }
 
@@ -223,6 +255,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     func render(_ transaction: Transaction) throws {
         guard transaction.version == 1 else { throw PluginError.unavailable }
         applying = true
+        listRead = UIAccessibility.isVoiceOverRunning
+            ? overlayIds.first { (widgets[$0] as? MobileOverlayView)?.panel.hasCursor == true } : nil
         defer {
             applying = false
             scrolls.transactionApplied { [weak self] id in self?.reportScroll(id) }
@@ -253,7 +287,12 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         focusRequests.removeAll()
 
         for (id, focused) in requests {
-            if focused { widgets[id]?.becomeFirstResponder() } else { widgets[id]?.resignFirstResponder() }
+            if !focused {
+                widgets[id]?.resignFirstResponder()
+            } else if widgets[id]?.becomeFirstResponder() == true, focusTarget.flatMap({ widgets[$0] }) is MobileLabel {
+                // VoiceOver follows the keyboard to the field a screen opens with, and not to its heading.
+                focusTarget = nil
+            }
         }
 
         presentOverlays()
@@ -287,20 +326,29 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         for (overlay, state) in overlays where !state.open {
             overlay.hide()
             returnKeyboard(from: overlay)
+
+            // A suggestion that was picked is gone, and its field has it.
+            if overlay.tag == listRead, focusTarget == nil {
+                focusTarget = state.anchor.flatMap(named)?.tag
+            }
         }
 
         for (overlay, state) in overlays where state.open {
             let anchor = state.anchor.flatMap(named)
             let first = overlay.isShown ? nil : firstResponder
+            let target = state.initialFocus.flatMap(named)
+            let isInside = target?.isDescendant(of: overlay.content) ?? true
             // UIKit presents it over the app's view, not inside it.
             overlay.controller.overrideUserInterfaceStyle = view.overrideUserInterfaceStyle
 
-            guard overlay.present(anchor: anchor, placement: state.placement),
-                  let target = state.initialFocus.flatMap(named)
+            guard overlay.present(anchor: anchor, placement: state.placement, onPage: !isInside),
+                  let target
             else { continue }
-            focus(target)
 
-            if target.isDescendant(of: overlay.content) { overlay.opener = first ?? anchor }
+            if isInside { overlay.opener = first ?? anchor }
+
+            // Someone who types is on the keyboard with VoiceOver, and stays there.
+            if isInside || !target.isFirstResponder { focus(target) }
         }
     }
 
@@ -356,17 +404,28 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         overlay.styled()
     }
 
-    /// Carries out a one-shot focus request.
+    /// Carries out a one-shot focus request. Without one VoiceOver stays where it is, but it has to be told
+    /// what came and went, or the next swipe passes over what a press just opened. And it says that a control
+    /// is the selected one now only when it is sent there again.
     private func moveFocus() {
-        defer { focusTarget = nil }
-        guard let widget = focusTarget.flatMap({ widgets[$0] }) else { return }
-        focus(widget)
+        defer { (focusTarget, rearranged, rechosen) = (nil, false, []) }
+
+        if let widget = focusTarget.flatMap({ widgets[$0] }) {
+            focus(widget)
+        } else if !rechosen.isEmpty,
+                  let cursor = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView,
+                  rechosen.contains(cursor) {
+            UIAccessibility.post(notification: .layoutChanged, argument: cursor)
+        } else if rearranged {
+            UIAccessibility.post(notification: .layoutChanged, argument: nil)
+        }
     }
 
-    /// Moves focus to a widget. A text field or text area takes the keyboard. Anything else takes the
-    /// VoiceOver cursor, and a pressable also takes the keys of a hardware keyboard, when there is one.
+    /// Moves focus to a widget. A text field or text area takes the keyboard, and a pressable the keys of a
+    /// hardware keyboard, when there is one. VoiceOver goes along only when the keyboard comes up for it, which
+    /// it doesn't for a field that lets go of it while a button is pressed, so it is sent there too.
     private func focus(_ widget: UIView) {
-        if widget.becomeFirstResponder(), !(widget is PressView) { return }
+        widget.becomeFirstResponder()
         let spoken = (widget as? MobileSwitch)?.control ?? widget
         UIAccessibility.post(notification: .layoutChanged, argument: spoken)
     }
@@ -413,7 +472,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             widget = makeTextField(item.id, secure: ["password_input", "PasswordInput"].contains(item.kind))
         case "text_area", "TextArea": widget = makeTextArea()
         case "scroll_view", "ScrollView":
-            let scroll = UIScrollView()
+            let scroll = MobileScrollView()
             scroll.delegate = self
             scroll.keyboardDismissMode = .interactive
             widget = scroll
@@ -471,6 +530,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
             if item.props.focusRequest != nil { focusTarget = item.id }
 
+            if item.props.hidden != properties[item.id]?.hidden { rearranged = true }
+
             motion.willChange(item.id, widget.layer, from: properties[item.id], to: item.props)
             // A field without a value keeps what the person typed, whatever else changes.
             let keepsText = item.props.value == nil && properties[item.id]?.value == nil
@@ -478,7 +539,10 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             radii[item.id] = item.props.cornerRadius
             var shown = item.props
             if keepsText || edited.contains(item.id) { shown.value = typedText(in: widget) }
+            let isHeard = UIAccessibility.isVoiceOverRunning
+            let wasChosen = isHeard && widget.accessibilityTraits.contains(.selected)
             try style(shown, on: widget)
+            if isHeard, widget.accessibilityTraits.contains(.selected) != wasChosen { rechosen.append(widget) }
             scrolls.receive(item.props.scrollOffset, for: item.id)
             dialogs.receive(item.props, for: item.id)
 
@@ -514,11 +578,13 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             let container = (parent as? MobileOverlayView)?.content ?? parent
             container.insertSubview(child, at: min(edge.index ?? count, count))
             WidgetAccessibility.joined(child)
+            rearranged = true
             childCounts[edge.parent] = count + 1
         }
 
         if let edge = change.removeChild, let child = widgets[edge.child] {
             detach(child, exiting: properties[edge.child])
+            rearranged = true
         }
 
         if let item = change.delete {

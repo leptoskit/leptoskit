@@ -25,7 +25,10 @@ use objc2_ui_kit::NSObjectUIAccessibilityContainer;
 use objc2_ui_kit::UIAccessibilityAnnouncementNotification;
 use objc2_ui_kit::UIAccessibilityContainerType;
 use objc2_ui_kit::UIAccessibilityExpandedStatus;
+use objc2_ui_kit::UIAccessibilityFocusedElement;
+use objc2_ui_kit::UIAccessibilityIsVoiceOverRunning;
 use objc2_ui_kit::UIAccessibilityLayoutChangedNotification;
+use objc2_ui_kit::UIAccessibilityNotificationVoiceOverIdentifier;
 use objc2_ui_kit::UIAccessibilityPostNotification;
 use objc2_ui_kit::UIAccessibilityTraitAdjustable;
 use objc2_ui_kit::UIAccessibilityTraitButton;
@@ -266,7 +269,34 @@ pub(crate) fn apply_container(
 	mtm: MainThreadMarker,
 ) {
 	view.setIsAccessibilityElement(is_element(props, holds_elements), mtm);
-	view.setAccessibilityContainerType(container(props), mtm);
+	// VoiceOver stops at an empty landmark and finds none of what it lies over.
+	let in_the_way = !holds_elements && props.aria().role.is_some_and(Role::is_landmark);
+	view.setAccessibilityContainerType(
+		if in_the_way {
+			UIAccessibilityContainerType::None
+		} else {
+			container(props)
+		},
+		mtm,
+	);
+}
+
+/// Whether the view under the `VoiceOver` cursor is the selected one of its
+/// group, or `None` for any other view.
+pub(crate) fn selected_under_cursor(view: &UIView, mtm: MainThreadMarker) -> Option<bool> {
+	if !UIAccessibilityIsVoiceOverRunning() {
+		return None;
+	}
+
+	// SAFETY: UIKit exports this immutable identifier.
+	let focused = UIAccessibilityFocusedElement(Some(unsafe {
+		UIAccessibilityNotificationVoiceOverIdentifier
+	}))?;
+	let view_object: &AnyObject = view;
+
+	// SAFETY: UIKit exports this immutable trait bit flag.
+	std::ptr::eq(&raw const *focused, view_object)
+		.then(|| view.accessibilityTraits(mtm) & unsafe { UIAccessibilityTraitSelected } != 0)
 }
 
 /// Moves the `VoiceOver` cursor to a view, as after a change of screen.
@@ -276,6 +306,16 @@ pub(crate) fn move_cursor(view: &UIView) {
 	// and UIKit exports this immutable notification constant.
 	unsafe {
 		UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, Some(argument));
+	}
+}
+
+/// Tells `VoiceOver` that things came or went, or its next swipe passes over
+/// what a press just opened. Its cursor stays where it is.
+pub(crate) fn rearranged() {
+	// SAFETY: the layout-changed notification takes no element, and UIKit
+	// exports this immutable notification constant.
+	unsafe {
+		UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, None);
 	}
 }
 

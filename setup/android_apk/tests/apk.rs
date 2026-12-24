@@ -280,7 +280,7 @@ mod fake {
 			[
 				"curl --fail --silent --show-error --location \
 			 https://example.invalid/kotlin/kotlin-stdlib-test.jar -o <tmp>/out/kotlin-stdlib-test.jar",
-				"kotlinc android/Host.kt android/ProbeActivity.kt -language-version 2.1 -api-version 2.1 \
+				"kotlinc android/Host.kt android/ProbeActivity.kt -language-version 2.2 -api-version 2.2 \
 			 -no-stdlib -classpath \
 			 <tmp>/sdk/platforms/android-35/android.jar:<tmp>/out/kotlin-stdlib-test.jar -d \
 			 <tmp>/out/probe.jar",

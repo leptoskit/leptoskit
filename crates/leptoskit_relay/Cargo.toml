@@ -1,0 +1,55 @@
+[package]
+name = "leptoskit_relay"
+version = "0.5.1"
+authors.workspace = true
+categories = ["development-tools", "web-programming::http-server"]
+edition.workspace = true
+homepage.workspace = true
+keywords = ["tunnel", "preview", "review", "leptoskit"]
+license.workspace = true
+readme = "readme.md"
+repository.workspace = true
+rust-version.workspace = true
+description = "Public addresses for servers on a computer nobody can reach: the relay behind `leptoskit review --share`."
+
+[features]
+default = []
+# The side that has the public addresses.
+server = ["dep:axum", "dep:subtle"]
+
+[dependencies]
+axum = { workspace = true, optional = true }
+base64 = { workspace = true }
+bytes = { workspace = true }
+futures = { workspace = true }
+getrandom = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true, features = ["client", "http1", "http2", "server"] }
+hyper-util = { workspace = true, features = ["client-legacy", "http1", "tokio"] }
+# One HTTP/1.1 request that becomes a WebSocket. It also brings the proxy
+# settings of the environment, which agents in a container need.
+reqwest = { workspace = true, features = ["rustls-tls"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true, optional = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+url = { workspace = true }
+
+[dev-dependencies]
+axum = { workspace = true, features = ["ws"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
+
+[[test]]
+name = "relay"
+required-features = ["server"]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

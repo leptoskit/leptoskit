@@ -39,26 +39,29 @@ pub struct Links {
 	pub phone: Option<String>,
 	/// Whether other devices on the network can open these.
 	pub shared: bool,
-	/// The port each version is served on, at the page's own host.
-	pub ports: Ports,
+	/// Where the page loads each version. It depends on the address the page
+	/// itself is at, so each page gets its own.
+	#[serde(default)]
+	pub frames: Frames,
 }
 
-/// The port each version is served on.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Ports {
+/// Where a page loads each version. Each has an origin of its own. A route of
+/// the app after one of these, such as `/settings`, opens that screen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Frames {
 	/// The version without the change.
-	pub before: u16,
+	pub before: String,
 	/// The version with the change.
-	pub after: u16,
+	pub after: String,
 }
 
-impl Ports {
-	/// The port of one version.
+impl Frames {
+	/// Where one version is.
 	#[must_use]
-	pub const fn of(self, side: Side) -> u16 {
+	pub fn of(&self, side: Side) -> &str {
 		match side {
-			Side::Before => self.before,
-			Side::After => self.after,
+			Side::Before => &self.before,
+			Side::After => &self.after,
 		}
 	}
 }

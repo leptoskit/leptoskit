@@ -49,7 +49,11 @@ pub struct ComponentLabels {
 	pub suggestions: String,
 	/// What the list of a `ComboBox` says when no option matches.
 	pub no_matches: String,
-	/// What the list of a `ComboBox` says while its options arrive.
+	/// What the list of a `ComboBox` says while its options arrive, and what
+	/// screen readers say of an [`ActivityIndicator`](super::ActivityIndicator)
+	/// without a label and of a
+	/// [`LinearProgressIndicator`](super::LinearProgressIndicator) without a
+	/// fraction.
 	pub loading: String,
 	/// What comes after the name of an option of a `ComboBox` that can't be
 	/// picked, when a screen reader says it: "Atlantis, Unavailable".
