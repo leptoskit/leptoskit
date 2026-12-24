@@ -39,6 +39,7 @@ div [composer-audience]
           button role=option label="news.product"
             "news.product"
             "4 subscribers"
+        div role=status
         button [remove-clause] label="Remove this clause"
           "×"
       button [alternative] label="Add another clause to this part, joined by “or”"
@@ -53,6 +54,7 @@ div [composer-audience]
           button role=option label="plan"
             "plan"
             "3 people"
+        div role=status
         input role=combobox label="Comparison" placeholder="comparison"
         div role=listbox
           button role=option label="is"
@@ -71,10 +73,11 @@ div [composer-audience]
             "is more than"
           button role=option label="is at least"
             "is at least"
+        div role=status
         input role=combobox label="Value" placeholder="value"
         div role=listbox
+        "No one holds a value like this yet"
         div role=status
-          "No one holds a value like this yet"
         button [remove-clause] label="Remove this clause"
           "×"
       "or"
@@ -85,6 +88,7 @@ div [composer-audience]
           button role=option label="plan"
             "plan"
             "3 people"
+        div role=status
         input role=combobox label="Comparison" placeholder="comparison"
         div role=listbox
           button role=option label="is"
@@ -103,10 +107,11 @@ div [composer-audience]
             "is more than"
           button role=option label="is at least"
             "is at least"
+        div role=status
         input role=combobox label="Value" placeholder="value"
         div role=listbox
+        "No one holds a value like this yet"
         div role=status
-          "No one holds a value like this yet"
         button [remove-clause] label="Remove this clause"
           "×"
       button [alternative] label="Add another clause to this part, joined by “or”"
@@ -124,6 +129,7 @@ div [composer-audience]
         div role=listbox
           button role=option label="platform"
             "platform"
+        div role=status
         input role=combobox label="Comparison" placeholder="comparison"
         div role=listbox
           button role=option label="is"
@@ -142,10 +148,12 @@ div [composer-audience]
             "is more than"
           button role=option label="is at least"
             "is at least"
+        div role=status
         input role=combobox label="Value" placeholder="value"
         div role=listbox
           button role=option label="web_push"
             "web_push"
+        div role=status
         button [remove-clause] label="Remove this clause"
           "×"
     div [add-unless]
