@@ -1140,10 +1140,6 @@ async fn uploaded(tx: &Tx, organization: &Org, source: &Source) -> rpc::Result<S
 	}
 }
 
-#[expect(
-	clippy::too_many_lines,
-	reason = "validates deployment permissions, config, test_mcp rules, and enqueues the release in one transaction"
-)]
 pub(crate) async fn deploy(
 	cx: &rpc::MutationCx,
 	organization: &str,
