@@ -84,12 +84,12 @@ fn control_type(role: Role) -> Option<UIA_CONTROLTYPE_ID> {
 		Role::Tooltip => UIA_ToolTipControlTypeId,
 		Role::Menu => UIA_MenuControlTypeId,
 		Role::MenuBar => UIA_MenuBarControlTypeId,
-		Role::Status => UIA_StatusBarControlTypeId,
 		Role::Separator => UIA_SeparatorControlTypeId,
 		Role::Document => UIA_DocumentControlTypeId,
 		Role::Group
 		| Role::Alert
 		| Role::Log
+		| Role::Status
 		| Role::RadioGroup
 		| Role::Region
 		| Role::Form
@@ -540,8 +540,10 @@ impl ISelectionItemProvider_Impl for ElementProvider_Impl {
 
 /// The ARIA facts a standard control can't know, added to what it already
 /// tells Windows.
-const ANNOTATIONS: [(GUID, UIA_PROPERTY_ID); 6] = [
+const ANNOTATIONS: [(GUID, UIA_PROPERTY_ID); 7] = [
 	(HelpText_Property_GUID, UIA_HelpTextPropertyId),
+	// The same words for NVDA, which reads these controls through MSAA.
+	(PROPID_ACC_DESCRIPTION, UIA_HelpTextPropertyId),
 	(ItemStatus_Property_GUID, UIA_ItemStatusPropertyId),
 	(LiveSetting_Property_GUID, UIA_LiveSettingPropertyId),
 	(
@@ -559,10 +561,11 @@ const ANNOTATIONS: [(GUID, UIA_PROPERTY_ID); 6] = [
 ];
 
 /// Every fact a control may have been given, to take back with the control.
-pub(crate) const CONTROL_FACTS: [GUID; 9] = [
+pub(crate) const CONTROL_FACTS: [GUID; 10] = [
 	PROPID_ACC_NAME,
 	PROPID_ACC_STATE,
 	PROPID_ACC_VALUE,
+	PROPID_ACC_DESCRIPTION,
 	HelpText_Property_GUID,
 	ItemStatus_Property_GUID,
 	LiveSetting_Property_GUID,

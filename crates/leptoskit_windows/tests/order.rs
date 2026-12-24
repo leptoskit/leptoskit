@@ -173,7 +173,8 @@ fn button(window: HWND) -> Option<HWND> {
 		// SAFETY: Every window here belongs to this thread.
 		let child = unsafe { FindWindowExW(Some(window), last, None, None) }.ok()?;
 		// SAFETY: As above.
-		let found = unsafe { FindWindowExW(Some(window), last, w!("BUTTON"), None) }.ok();
+		let found =
+			unsafe { FindWindowExW(Some(window), last, w!("Leptoskit.NativeButton"), None) }.ok();
 
 		if let Some(found) = found.or_else(|| button(child)) {
 			return Some(found);
