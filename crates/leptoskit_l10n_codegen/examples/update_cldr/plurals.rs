@@ -24,21 +24,32 @@ const CATEGORIES: [(&str, &str); 5] = [
 	("many", "Many"),
 ];
 
+/// One condition and the category it returns when it holds.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Branch {
+	condition: String,
+	category: &'static str,
+}
+
+/// The conditions of one shared rule set, in the order they are checked.
+type Branches = Vec<Branch>;
+
 /// Writes the rules and their samples into `folder`.
 pub fn write(core: &Path, version: &str, folder: &Path) -> Result<()> {
 	let mut module = format!(
-		"//! The plural rules of CLDR {version}, one arm for each rule and the\n\
-		 //! languages that share it.\n\
+		"//! The plural rules of CLDR {version}, one function for each shared\n\
+		 //! rule and a table from the languages that use it.\n\
 		 //!\n\
 		 //! `cargo run -p leptoskit_l10n_codegen --example update_cldr` writes this.\n\
 		 #![allow(\n\
 		 clippy::manual_range_patterns,\n\
 		 clippy::nonminimal_bool,\n\
-		 clippy::too_many_lines,\n\
 		 clippy::unreadable_literal,\n\
 		 reason = \"the conditions are written the way CLDR writes them\"\n\
 		 )]\n\
 		 \n\
+		 use super::Operands;\n\
+		 use super::PluralCategory;\n\
 		 use super::PluralCategory::Few;\n\
 		 use super::PluralCategory::Many;\n\
 		 use super::PluralCategory::One;\n\
@@ -59,11 +70,11 @@ pub fn write(core: &Path, version: &str, folder: &Path) -> Result<()> {
 	] {
 		let file = read_json(&core.join("supplemental").join(file))?;
 		let languages = object(&file, &format!("/supplemental/plurals-type-{kind}"))?;
-		let mut shared: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+		let mut shared: BTreeMap<Branches, Vec<&str>> = BTreeMap::new();
 
 		for (tag, rules) in languages {
 			let rules = rules.as_object().context("a rule set is not an object")?;
-			let rule = rule(rules)?;
+			let branches = rule(rules)?;
 			let language = tag.split('-').next().unwrap_or(tag);
 			// A script or region with the rule of its language needs no arm,
 			// and the root's is what an unknown language gets anyway.
@@ -74,26 +85,71 @@ pub fn write(core: &Path, version: &str, folder: &Path) -> Result<()> {
 			if repeats || tag == "und" {
 				continue;
 			}
-			shared.entry(rule).or_default().push(tag);
+			shared.entry(branches).or_default().push(tag);
 			write_samples(&mut samples, kind, tag, rules)?;
 		}
+
+		let mut arms: Vec<_> = shared.into_iter().collect();
+		arms.sort_by_key(|(_, tags)| tags[0]);
 
 		let _ = write!(
 			module,
 			"\n/// {documentation}\npub(super) fn {kind}(tag: &str) -> Option<Rule> {{\n\tSome(match tag {{\n"
 		);
-		let mut arms: Vec<_> = shared.into_iter().collect();
-		arms.sort_by_key(|(_, tags)| tags[0]);
-		for (rule, tags) in arms {
-			let _ = writeln!(module, "\t\t\"{}\" => {rule},", tags.join("\" | \""));
+		for (_, tags) in &arms {
+			let _ = writeln!(
+				module,
+				"\t\t\"{}\" => {},",
+				tags.join("\" | \""),
+				function(kind, tags[0])
+			);
 		}
 		module.push_str("\t\t_ => return None,\n\t})\n}\n");
+
+		for (branches, tags) in &arms {
+			let name = function(kind, tags[0]);
+			let parameter = if branches.is_empty() { "_" } else { "number" };
+			let _ = write!(
+				module,
+				"\nfn {name}({parameter}: &Operands) -> PluralCategory {{\n"
+			);
+			for (index, branch) in branches.iter().enumerate() {
+				if index > 0 {
+					module.push('\n');
+				}
+				let _ = write!(
+					module,
+					"\tif {} {{\n\t\treturn {};\n\t}}\n",
+					branch.condition, branch.category
+				);
+			}
+			if !branches.is_empty() {
+				module.push('\n');
+			}
+			module.push_str("\tOther\n}\n");
+		}
 	}
 
 	std::fs::create_dir_all(folder)?;
 	std::fs::write(folder.join("cldr.rs"), module)?;
 	std::fs::write(folder.join("samples.txt"), samples)?;
 	Ok(())
+}
+
+/// The function that holds one set of rules, named for the first language
+/// that uses it.
+fn function(kind: &str, tag: &str) -> String {
+	let language = tag
+		.chars()
+		.map(|character| {
+			if character.is_ascii_alphanumeric() {
+				character.to_ascii_lowercase()
+			} else {
+				'_'
+			}
+		})
+		.collect::<String>();
+	format!("{kind}_{language}")
 }
 
 /// The numbers CLDR lists for every category of one language: `cardinal pl
@@ -125,23 +181,22 @@ fn write_samples(
 	Ok(())
 }
 
-/// One language's rules as a closure from a number's operands to a category.
-fn rule(rules: &Map<String, Value>) -> Result<String> {
-	let mut body = String::new();
+/// One language's rules as the conditions they check, in order.
+fn rule(rules: &Map<String, Value>) -> Result<Branches> {
+	let mut branches = Vec::new();
 	for (keyword, variant) in CATEGORIES {
 		let Some(rule) = rules.get(&format!("pluralRule-count-{keyword}")) else {
 			continue;
 		};
 		let rule = rule.as_str().context("a rule is not text")?;
 		let condition = rule.split('@').next().unwrap_or(rule).trim();
-		let _ = write!(body, "if {} {{ {variant} }} else ", any(condition)?);
+		branches.push(Branch {
+			condition: any(condition)?,
+			category: variant,
+		});
 	}
 
-	Ok(if body.is_empty() {
-		"|_| Other".to_owned()
-	} else {
-		format!("|number| {{ {body}{{ Other }} }}")
-	})
+	Ok(branches)
 }
 
 /// `a and b or c` in Rust. Alternatives that can never hold are left out.
@@ -193,12 +248,26 @@ fn relation(relation: &str) -> Result<Relation> {
 		});
 	}
 
+	if !matches!(operand, "n" | "i" | "v" | "f" | "t") {
+		bail!("`{relation}` asks for `{operand}`, which no rule did before");
+	}
+
+	if let Some(modulus) = modulus
+		&& right == "0"
+	{
+		let asks = match operand {
+			"n" => format!("number.n.is_some_and(|n| n.is_multiple_of({modulus}))"),
+			_ => format!("number.{operand}.is_multiple_of({modulus})"),
+		};
+		let asks = if equal { asks } else { format!("!{asks}") };
+		return Ok(Relation::Asks(asks));
+	}
+
 	let asked = match (operand, modulus) {
 		("n", None) => "number.n".to_owned(),
 		("n", Some(modulus)) => format!("number.n.map(|n| n % {modulus})"),
-		("i" | "v" | "f" | "t", None) => format!("number.{operand}"),
-		("i" | "v" | "f" | "t", Some(modulus)) => format!("number.{operand} % {modulus}"),
-		_ => bail!("`{relation}` asks for `{operand}`, which no rule did before"),
+		(_, None) => format!("number.{operand}"),
+		(_, Some(modulus)) => format!("number.{operand} % {modulus}"),
 	};
 	let wrap = |pattern: String| {
 		if operand == "n" {

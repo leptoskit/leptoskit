@@ -276,6 +276,7 @@ impl Reader<'_> {
 				1 => json!({ "fixed": self.f32() }),
 				tag => panic!("unknown line_height {tag}"),
 			};
+
 			props.insert("line_height".into(), height);
 		}
 
@@ -285,6 +286,7 @@ impl Reader<'_> {
 				1 => json!({ "declared": self.u32() }),
 				tag => panic!("unknown font_family {tag}"),
 			};
+
 			props.insert("font_family".into(), family);
 		}
 
@@ -320,9 +322,11 @@ impl Reader<'_> {
 			let mut offset = Map::new();
 			offset.insert("x".into(), self.f32().into());
 			offset.insert("y".into(), self.f32().into());
+
 			if self.u8() != 0 {
 				offset.insert("animated".into(), true.into());
 			}
+
 			props.insert("scroll_offset".into(), Value::Object(offset));
 		}
 
@@ -357,9 +361,11 @@ impl Reader<'_> {
 			let mut overlay = Map::new();
 			overlay.insert("open".into(), (self.u8() != 0).into());
 			let flags = self.u8();
+
 			if flags & 1 != 0 {
 				overlay.insert("anchor".into(), self.string().into());
 			}
+
 			if flags & 2 != 0 {
 				let placement = [
 					"below_start",
@@ -369,11 +375,14 @@ impl Reader<'_> {
 					"above",
 					"above_end",
 				][self.u8() as usize];
+
 				overlay.insert("placement".into(), placement.into());
 			}
+
 			if flags & 4 != 0 {
 				overlay.insert("initial_focus".into(), self.string().into());
 			}
+
 			props.insert("overlay".into(), Value::Object(overlay));
 		}
 
@@ -382,9 +391,11 @@ impl Reader<'_> {
 			slider.insert("min".into(), self.f64().into());
 			slider.insert("max".into(), self.f64().into());
 			slider.insert("value".into(), self.f64().into());
+
 			if self.u8() != 0 {
 				slider.insert("step".into(), self.f64().into());
 			}
+
 			props.insert("slider".into(), Value::Object(slider));
 		}
 
@@ -394,6 +405,7 @@ impl Reader<'_> {
 				1 => json!({ "determinate": self.f64() }),
 				tag => panic!("unknown progress {tag}"),
 			};
+
 			props.insert("progress".into(), progress);
 		}
 
@@ -464,69 +476,90 @@ impl Reader<'_> {
 		if has(0) {
 			aria.insert("role".into(), self.str8().into());
 		}
+
 		if has(1) {
 			aria.insert("aria_level".into(), self.u32().into());
 		}
+
 		if has(2) {
 			aria.insert("aria_hidden".into(), (self.u8() != 0).into());
 		}
+
 		if has(3) {
 			let live = ["off", "polite", "assertive"][self.u8() as usize];
+
 			aria.insert("aria_live".into(), live.into());
 		}
+
 		if has(4) {
 			aria.insert("aria_live_text".into(), self.string().into());
 		}
+
 		if has(5) {
 			aria.insert("aria_expanded".into(), (self.u8() != 0).into());
 		}
+
 		if has(6) {
 			aria.insert("aria_selected".into(), (self.u8() != 0).into());
 		}
+
 		if has(7) {
 			let checked = ["false", "true", "mixed"][self.u8() as usize];
 			aria.insert("aria_checked".into(), checked.into());
 		}
+
 		if has(8) {
 			let pressed = ["false", "true", "mixed"][self.u8() as usize];
 			aria.insert("aria_pressed".into(), pressed.into());
 		}
+
 		if has(9) {
 			aria.insert("aria_busy".into(), (self.u8() != 0).into());
 		}
+
 		if has(10) {
 			let invalid = ["false", "true", "grammar", "spelling"][self.u8() as usize];
 			aria.insert("aria_invalid".into(), invalid.into());
 		}
+
 		if has(11) {
 			aria.insert("aria_required".into(), (self.u8() != 0).into());
 		}
+
 		if has(12) {
 			aria.insert("aria_read_only".into(), (self.u8() != 0).into());
 		}
+
 		if has(13) {
 			aria.insert("aria_modal".into(), (self.u8() != 0).into());
 		}
+
 		if has(14) {
 			let current =
 				["false", "true", "page", "step", "location", "date", "time"][self.u8() as usize];
 			aria.insert("aria_current".into(), current.into());
 		}
+
 		if has(15) {
 			aria.insert("aria_pos_in_set".into(), self.u32().into());
 		}
+
 		if has(16) {
 			aria.insert("aria_set_size".into(), self.u32().into());
 		}
+
 		if has(17) {
 			aria.insert("aria_description".into(), self.string().into());
 		}
+
 		if has(18) {
 			aria.insert("aria_role_description".into(), self.string().into());
 		}
+
 		if has(19) {
 			aria.insert("aria_value_text".into(), self.string().into());
 		}
+
 		if has(20) {
 			aria.insert("tab_index".into(), self.i32().into());
 		}
@@ -819,6 +852,7 @@ fn virtual_list_rows_with_id_aria_and_scroll_offset_avoid_rest_json() {
 			..NativeProps::default()
 		}),
 	});
+
 	for i in 0..1_000_u32 {
 		mutations.push(Mutation::Create {
 			id: yoga.create_node(),

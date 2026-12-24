@@ -28,6 +28,7 @@ use leptoskit_native::remember::ScreenState;
 #[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_reactive::MemorySharedContext;
 use leptoskit_reactive::Owner;
+
 #[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use leptoskit_reactive::RenderEffect;
 #[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
@@ -55,6 +56,7 @@ use crate::styles::color_css;
 use crate::sync::Mutex;
 #[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::vdom::AttrPatch;
+
 #[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
 use crate::vdom::ChildOp;
 #[cfg(any(test, not(target_arch = "wasm32"), feature = "memory-dom"))]
@@ -129,25 +131,32 @@ pub fn parse_hydration_payload(json: &str) -> HashMap<u64, String> {
 fn parse_hydration_payload_inner(json: &str) -> Option<HashMap<u64, String>> {
 	let bytes = json.as_bytes();
 	let mut pos = skip_json_ws(bytes, 0);
+
 	if bytes.get(pos) != Some(&b'{') {
 		return None;
 	}
+
 	pos = skip_json_ws(bytes, pos + 1);
 	let mut map = HashMap::new();
+
 	if bytes.get(pos) == Some(&b'}') {
 		return (skip_json_ws(bytes, pos + 1) == bytes.len()).then_some(map);
 	}
+
 	loop {
 		let (key_str, next) = parse_json_string(json, pos)?;
 		let key: u64 = key_str.parse().ok()?;
 		pos = skip_json_ws(bytes, next);
+
 		if bytes.get(pos) != Some(&b':') {
 			return None;
 		}
+
 		pos = skip_json_ws(bytes, pos + 1);
 		let (value, next) = parse_json_string(json, pos)?;
 		map.insert(key, value);
 		pos = skip_json_ws(bytes, next);
+
 		match bytes.get(pos) {
 			Some(&b',') => pos = skip_json_ws(bytes, pos + 1),
 			Some(&b'}') => {
@@ -162,12 +171,14 @@ fn skip_json_ws(bytes: &[u8], mut pos: usize) -> usize {
 	while matches!(bytes.get(pos), Some(b' ' | b'\t' | b'\r' | b'\n')) {
 		pos += 1;
 	}
+
 	pos
 }
 
 fn parse_hex4(bytes: &[u8], pos: usize) -> Option<u16> {
 	let slice = bytes.get(pos..pos + 4)?;
 	let mut val = 0_u16;
+
 	for &b in slice {
 		let digit = match b {
 			b'0'..=b'9' => u16::from(b - b'0'),
@@ -175,19 +186,24 @@ fn parse_hex4(bytes: &[u8], pos: usize) -> Option<u16> {
 			b'A'..=b'F' => u16::from(b - b'A' + 10),
 			_ => return None,
 		};
+
 		val = (val << 4) | digit;
 	}
+
 	Some(val)
 }
 
 fn parse_json_string(input: &str, start: usize) -> Option<(String, usize)> {
 	let bytes = input.as_bytes();
+
 	if bytes.get(start) != Some(&b'"') {
 		return None;
 	}
+
 	let mut pos = start + 1;
 	let mut out = String::new();
 	let mut chunk_start = pos;
+
 	while pos < bytes.len() {
 		match bytes[pos] {
 			b'"' => {
@@ -215,10 +231,13 @@ fn parse_json_string(input: &str, start: usize) -> Option<(String, usize)> {
 							if bytes.get(pos..pos + 2) != Some(b"\\u") {
 								return None;
 							}
+
 							let low = parse_hex4(bytes, pos + 2)?;
+
 							if !(0xDC00..=0xDFFF).contains(&low) {
 								return None;
 							}
+
 							pos += 6;
 							let scalar = 0x10000
 								+ ((u32::from(code - 0xD800) << 10) | u32::from(low - 0xDC00));
@@ -226,16 +245,19 @@ fn parse_json_string(input: &str, start: usize) -> Option<(String, usize)> {
 						} else {
 							char::from_u32(u32::from(code))?
 						};
+
 						out.push(ch);
 					}
 					_ => return None,
 				}
+
 				chunk_start = pos;
 			}
 			0x00..=0x1F => return None,
 			_ => pos += 1,
 		}
 	}
+
 	None
 }
 
@@ -350,6 +372,7 @@ impl MemoryDomState {
 			if let Some(owner) = entry.binding_owner.take() {
 				retired.push(owner);
 			}
+
 			if let Some(owner) = entry.region_owner.take() {
 				retired.push(owner);
 			}
@@ -432,6 +455,7 @@ impl MemoryDomState {
 						.iter()
 						.map(|c| self.create_vnode(c, Some(id)))
 						.collect();
+
 					if let Some(MemNode::Element(slot)) = &mut self.entries[id.0].node {
 						slot.children = child_ids;
 					}
@@ -449,9 +473,11 @@ impl MemoryDomState {
 		if let Some(owner) = self.entries[id.0].binding_owner.take() {
 			self.retired_owners.push(owner);
 		}
+
 		if let Some(owner) = self.entries[id.0].region_owner.take() {
 			self.retired_owners.push(owner);
 		}
+
 		self.entries[id.0].region_vnodes.clear();
 
 		let children = match self.entries[id.0].node.take() {
@@ -573,6 +599,7 @@ impl MemoryDomState {
 					if let Some(owner) = self.entries[existing_id.0].binding_owner.take() {
 						self.retired_owners.push(owner);
 					}
+
 					if let Some(owner) = self.entries[existing_id.0].region_owner.take() {
 						self.retired_owners.push(owner);
 					}
@@ -580,6 +607,7 @@ impl MemoryDomState {
 					if let Some(bindings) = &expected.bindings {
 						self.pending_bindings.push((existing_id, bindings.clone()));
 					}
+
 					if let Some(region) = &expected.region {
 						self.pending_regions.push((existing_id, region.clone()));
 					}
@@ -662,6 +690,7 @@ impl MemoryDomState {
 					Some(VNode::Fragment(c)) => Some(c.as_slice()),
 					_ => None,
 				};
+
 				let new_children = self.apply_child_ops(id, &old_children, ops, new_c);
 				if let Some(MemNode::Fragment(slot)) = &mut self.entries[id.0].node {
 					*slot = new_children;
@@ -685,6 +714,7 @@ impl MemoryDomState {
 					Some(VNode::Island(island)) => Some(island.children.as_slice()),
 					_ => None,
 				};
+
 				let new_children = self.apply_child_ops(id, &old_children, ops, new_c);
 				if let Some(MemNode::Island {
 					props_json: slot_props,
@@ -745,6 +775,7 @@ impl MemoryDomState {
 						if let Some(owner) = self.entries[id.0].region_owner.take() {
 							self.retired_owners.push(owner);
 						}
+
 						self.pending_regions.push((id, region));
 						true
 					}
@@ -752,12 +783,14 @@ impl MemoryDomState {
 						if let Some(owner) = self.entries[id.0].region_owner.take() {
 							self.retired_owners.push(owner);
 						}
+
 						let prev_region_vnodes =
 							std::mem::take(&mut self.entries[id.0].region_vnodes);
 						let new_c = match new_vnode {
 							Some(VNode::Element(ve)) => ve.children.as_slice(),
 							_ => &[],
 						};
+
 						let transition_ops = diff_children(&prev_region_vnodes, new_c);
 						let new_children =
 							self.apply_child_ops(id, &old_children, transition_ops, Some(new_c));
@@ -774,7 +807,9 @@ impl MemoryDomState {
 						Some(VNode::Element(ve)) => Some(ve.children.as_slice()),
 						_ => None,
 					};
+
 					let new_children = self.apply_child_ops(id, &old_children, ops, new_c);
+
 					if let Some(MemNode::Element(el)) = &mut self.entries[id.0].node {
 						el.children = new_children;
 					}
@@ -1035,6 +1070,7 @@ impl MemoryDom {
 					Some(owner)
 				}
 			};
+
 			drop(stale);
 		}
 
@@ -1080,17 +1116,20 @@ impl MemoryDom {
 					state.stylesheet.push_str(&css);
 				}
 			}
+
 			state.last_scan.merge(scan);
 			let old_vnodes = std::mem::take(&mut state.entries[id.0].region_vnodes);
 			let new_children = if old_vnodes.is_empty() && !old_children.is_empty() {
 				state.hydrate_children(id, &old_children, &next_vnodes)
 			} else {
 				let ops = diff_children(&old_vnodes, &next_vnodes);
+
 				state.apply_child_ops(id, &old_children, ops, Some(&next_vnodes))
 			};
 			if let Some(MemNode::Element(el)) = &mut state.entries[id.0].node {
 				el.children = new_children;
 			}
+
 			state.entries[id.0].region_vnodes = next_vnodes;
 			state.take_effect_work()
 		};
@@ -1764,6 +1803,7 @@ fn install_memory_content_bindings(dom: &MemoryDom, id: DomNodeId, bindings: &Bi
 			if first.is_none() {
 				return;
 			}
+
 			let mut state = dom.inner.lock();
 			let text_child = match state.entries.get(id.0).and_then(|e| e.node.as_ref()) {
 				Some(MemNode::Element(el)) => el
@@ -2204,6 +2244,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 			if text_node.data() != next {
 				text_node.set_data(next);
 			}
+
 			return;
 		}
 
@@ -2215,10 +2256,12 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				text_node.set_data(next);
 			}
 			*cached.borrow_mut() = Some(text_node);
+
 			return;
 		}
 
 		let children = el.child_nodes();
+
 		for i in 0..children.length() {
 			if let Some(child) = children.item(i)
 				&& child.node_type() == web_sys::Node::TEXT_NODE
@@ -2228,6 +2271,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 					text_node.set_data(next);
 				}
 				*cached.borrow_mut() = Some(text_node);
+
 				return;
 			}
 		}
@@ -2505,13 +2549,16 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		if ve.namespace.is_some() {
 			return None;
 		}
+
 		let tag_kind = styled_tag_kind(&ve.tag)?;
+
 		match ve.attrs.as_slice() {
 			[(k0, None), (k1, Some(cls))]
 				if k0.as_ref() == "data-lk-style" && k1.as_ref() == "class" =>
 			{
 				Some((tag_kind, cls.as_str()))
 			}
+
 			[(k0, None)] if k0.as_ref() == "data-lk-style" => Some((tag_kind, "")),
 			_ => None,
 		}
@@ -2529,6 +2576,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				if let Some(p) = parent {
 					fast_dom::ap(p, &node);
 				}
+
 				BrowserNode::leaf(node)
 			}
 			VNode::RawHtml(raw) => {
@@ -2538,6 +2586,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				if let Some(p) = parent {
 					fast_dom::ap(p, &node);
 				}
+
 				BrowserNode::leaf(node)
 			}
 			VNode::Fragment(children) => {
@@ -2574,6 +2623,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				if island.lazy {
 					let _ = el.set_attribute("data-lk-lazy", "true");
 				}
+
 				let el_node: web_sys::Node = el.into();
 				let mut child_nodes = Vec::with_capacity(island.children.len());
 				for child in &island.children {
@@ -2624,6 +2674,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		if is_plain_interactive && let Some((tag_kind, cls)) = plain_styled_class(ve) {
 			if let [VNode::Text(text)] = ve.children.as_slice() {
 				let el = fast_dom::mk(parent, tag_kind, cls, Some(text));
+
 				return BrowserNode {
 					dom: el.into(),
 					listeners: Listeners::default(),
@@ -2638,9 +2689,11 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 			let el = fast_dom::mk(parent, tag_kind, cls, None);
 			let el_node: web_sys::Node = el.into();
 			let mut child_nodes = Vec::with_capacity(ve.children.len());
+
 			for child in &ve.children {
 				child_nodes.push(create_dom_node_into(doc, child, Some(&el_node), styles));
 			}
+
 			return BrowserNode {
 				dom: el_node,
 				listeners: Listeners::default(),
@@ -2661,6 +2714,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				.attrs
 				.iter()
 				.any(|(k, v)| k.as_ref() == "data-lk-style" && v.is_none());
+
 			if has_lk_style && let Some(tag_kind) = styled_tag_kind(&ve.tag) {
 				cloned_styled = true;
 				fast_dom::mk(None, tag_kind, "", None)
@@ -2668,10 +2722,12 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				doc.create_element(&ve.tag).expect("create html element")
 			}
 		};
+
 		for (name, value) in &ve.attrs {
 			if cloned_styled && name.as_ref() == "data-lk-style" && value.is_none() {
 				continue;
 			}
+
 			set_element_attr(&el, name, value.as_deref());
 		}
 
@@ -2699,17 +2755,21 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		} else {
 			let mut child_nodes = Vec::with_capacity(ve.children.len());
 			let el_ref: &web_sys::Node = el.as_ref();
+
 			for child in &ve.children {
 				child_nodes.push(create_dom_node_into(doc, child, Some(el_ref), styles));
 			}
+
 			(child_nodes, false, None)
 		};
 
 		let binding_owner = attach_browser_bindings(doc, &el, ve.bindings.as_deref());
 		let dom: web_sys::Node = el.into();
+
 		if let Some(p) = parent {
 			fast_dom::ap(p, &dom);
 		}
+
 		BrowserNode {
 			dom,
 			listeners,
@@ -3545,6 +3605,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				return true;
 			}
 		}
+
 		false
 	}
 
@@ -3553,11 +3614,13 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		let is_composing = ev
 			.dyn_ref::<web_sys::InputEvent>()
 			.is_some_and(web_sys::InputEvent::is_composing);
+
 		if let Ok(area) = target.clone().dyn_into::<web_sys::HtmlTextAreaElement>() {
 			let native = NativeEvent::Change {
 				value: area.value(),
 			};
 			let handled = dispatch_control_chain(control_chain, &native, ev);
+
 			if handled
 				&& !is_composing
 				&& let Some(committed) = area.get_attribute("data-lk-value")
@@ -3569,6 +3632,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				value: input.value(),
 			};
 			let handled = dispatch_control_chain(control_chain, &native, ev);
+
 			if handled
 				&& !is_composing
 				&& let Some(committed) = input.get_attribute("data-lk-value")
@@ -3709,14 +3773,17 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 	fn set_inline_text(node: &mut BrowserNode, next: &str) {
 		if let Some(text_node) = &node.inline_text_node {
 			text_node.set_data(next);
+
 			return;
 		}
+
 		if let Some(first) = node.dom.first_child()
 			&& first.node_type() == web_sys::Node::TEXT_NODE
 		{
 			let text_node: web_sys::Text = first.unchecked_into();
 			text_node.set_data(next);
 			node.inline_text_node = Some(text_node);
+
 			return;
 		}
 		node.dom.set_text_content(Some(next));
@@ -3726,12 +3793,14 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		if !node.inline_text {
 			return;
 		}
+
 		node.inline_text = false;
 		let dom_child = node
 			.inline_text_node
 			.take()
 			.map(Into::into)
 			.or_else(|| node.dom.first_child());
+
 		if let Some(dom_child) = dom_child {
 			node.children.push(BrowserNode::leaf(dom_child));
 		}
@@ -3748,6 +3817,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 					set_element_attr(el, name, new_val.as_deref());
 				}
 			}
+
 			return;
 		}
 
@@ -3756,9 +3826,11 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				None => {
 					let _ = el.remove_attribute(name);
 				}
+
 				Some((_, new_val)) if new_val != old_val => {
 					set_element_attr(el, name, new_val.as_deref());
 				}
+
 				Some(_) => {}
 			}
 		}
@@ -3807,6 +3879,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 						.unchecked_ref::<web_sys::Element>()
 						.set_attribute("data-lk-props", &new_i.props_json);
 				}
+
 				patch_browser_children(
 					doc,
 					&node.dom,
@@ -3861,9 +3934,11 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 			|| has_region
 		{
 			let el = node.dom.unchecked_ref::<web_sys::Element>();
+
 			if attrs_changed {
 				patch_browser_attrs(el, &old_e.attrs, &new_e.attrs);
 			}
+
 			if props_changed {
 				sync_element_props(el, &new_e.props);
 			}
@@ -3880,13 +3955,16 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 					new_e.is_custom_control,
 				);
 			}
+
 			if bindings_changed {
 				node.binding_owner = None;
 				node.binding_owner = attach_browser_bindings(doc, el, new_e.bindings.as_deref());
 			}
+
 			if has_region {
 				let el = el.clone();
 				patch_browser_region_slot(doc, &el, node, old_e, new_e, styles);
+
 				return;
 			}
 		}
@@ -3897,17 +3975,23 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 					old_e.children.as_slice(),
 					[VNode::Text(old_text)] if old_text == new_text
 				);
+
 				if !unchanged {
 					set_inline_text(node, new_text);
 				}
+
 				return;
 			}
+
 			if new_e.children.is_empty() {
 				node.dom.set_text_content(Some(""));
+
 				node.inline_text = false;
 				node.inline_text_node = None;
+
 				return;
 			}
+
 			materialize_inline_text(node);
 		} else if node.children.is_empty()
 			&& old_e.children.is_empty()
@@ -3916,6 +4000,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 			node.dom.set_text_content(Some(new_text));
 			node.inline_text = true;
 			node.inline_text_node = None;
+
 			return;
 		}
 
@@ -3957,9 +4042,11 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		let Some((_, value)) = props.iter().find(|(name, _)| name == "value") else {
 			return;
 		};
+
 		if select.multiple() || select.value() == *value {
 			return;
 		}
+
 		let shown = select.selected_index();
 		select.set_value(value);
 		// No option has this value. What was showing stays.
@@ -3981,6 +4068,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				if old_r.same(new_r) {
 					return;
 				}
+
 				let prev_state = node.region_slot.take().map(|slot| slot.state);
 				node.region_slot = Some(attach_browser_region::<false>(
 					doc, el, new_r, styles, prev_state,
@@ -4035,7 +4123,9 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		if new_vnodes.is_empty() {
 			return;
 		}
+
 		children.reserve(new_vnodes.len());
+
 		if new_vnodes.len() == 1 {
 			children.push(create_dom_node_into(
 				doc,
@@ -4043,13 +4133,17 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				Some(parent_dom),
 				styles,
 			));
+
 			return;
 		}
+
 		let fragment = doc.create_document_fragment();
 		let frag_node: &web_sys::Node = fragment.as_ref();
+
 		for vnode in new_vnodes {
 			children.push(create_dom_node_into(doc, vnode, Some(frag_node), styles));
 		}
+
 		fast_dom::ap(parent_dom, frag_node);
 	}
 
@@ -4064,20 +4158,26 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		if old_vnodes.is_empty() && new_vnodes.is_empty() {
 			return;
 		}
+
 		if new_vnodes.is_empty() {
 			children.clear();
 			parent_dom.set_text_content(Some(""));
+
 			return;
 		}
+
 		if old_vnodes.is_empty() && children.is_empty() {
 			append_browser_nodes(doc, parent_dom, children, new_vnodes, styles);
+
 			return;
 		}
 
 		let has_keys = old_vnodes.iter().any(|n| n.key().is_some())
 			|| new_vnodes.iter().any(|n| n.key().is_some());
+
 		if !has_keys {
 			let shared = old_vnodes.len().min(new_vnodes.len()).min(children.len());
+
 			for i in 0..shared {
 				patch_browser_node(
 					doc,
@@ -4088,14 +4188,17 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 					styles,
 				);
 			}
+
 			if children.len() > shared {
 				for removed in children.drain(shared..) {
 					fast_dom::rm(parent_dom, &removed.dom);
 				}
 			}
+
 			if new_vnodes.len() > shared {
 				append_browser_nodes(doc, parent_dom, children, &new_vnodes[shared..], styles);
 			}
+
 			return;
 		}
 
@@ -4112,6 +4215,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 	) {
 		let mut old_by_key: HashMap<&str, usize, BuildHasherDefault<KeyHasher>> =
 			HashMap::with_capacity_and_hasher(old_vnodes.len(), BuildHasherDefault::default());
+
 		for (idx, node) in old_vnodes.iter().enumerate() {
 			if let Some(key) = node.key() {
 				old_by_key.insert(key, idx);
@@ -4145,9 +4249,11 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				new_to_old[new_idx] = Some(old_idx);
 				matched_count += 1;
 				last_matched_new = Some(new_idx);
+
 				if prev_old_idx.is_some_and(|prev| old_idx <= prev) {
 					has_move = true;
 				}
+
 				prev_old_idx = Some(old_idx);
 			}
 		}
@@ -4156,10 +4262,12 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 			children.clear();
 			parent_dom.set_text_content(Some(""));
 			append_browser_nodes(doc, parent_dom, children, new_vnodes, styles);
+
 			return;
 		}
 
 		let mut pool: Vec<Option<BrowserNode>> = children.drain(..).map(Some).collect();
+
 		for (old_idx, used) in matched_old.iter().enumerate() {
 			if !used && let Some(removed) = pool.get_mut(old_idx).and_then(Option::take) {
 				fast_dom::rm(parent_dom, &removed.dom);
@@ -4194,6 +4302,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				} else {
 					create_dom_node_into(doc, new_node, Some(parent_dom), styles)
 				};
+
 				ordered.push(fresh);
 			} else {
 				ordered.push(create_dom_node(doc, new_node, styles));
@@ -4204,14 +4313,17 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 			fast_dom::ap(parent_dom, frag.as_ref());
 		} else if needs_reorder {
 			let mut after: Option<web_sys::Node> = None;
+
 			for child in ordered.iter().rev() {
 				// A new last child has nothing after it either, so ask whether it
 				// is on the page at all.
 				let placed = child.dom.next_sibling() == after
 					&& (after.is_some() || child.dom.parent_node().is_some());
+
 				if !placed {
 					fast_dom::ib(parent_dom, &child.dom, after.as_ref());
 				}
+
 				after = Some(child.dom.clone());
 			}
 		}
@@ -4227,6 +4339,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 	) -> Vec<BrowserNode> {
 		let mut hydrated_children = Vec::with_capacity(expected.len());
 		let mut cursor = container.first_child();
+
 		for child in expected {
 			let existing = cursor.take();
 			cursor = existing.as_ref().and_then(web_sys::Node::next_sibling);
@@ -4234,6 +4347,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 				doc, container, existing, child, styles,
 			));
 		}
+
 		while let Some(extra) = cursor {
 			cursor = extra.next_sibling();
 			let _ = container.remove_child(&extra);
@@ -4251,6 +4365,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 			if text_node.data() != expected {
 				text_node.set_data(expected);
 			}
+
 			return Some(text_node);
 		}
 		el.set_text_content(Some(expected));
@@ -4332,9 +4447,11 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 							.is_some_and(|el| el.tag_name().eq_ignore_ascii_case(&ve.tag)) =>
 				{
 					let el = existing.unchecked_into::<web_sys::Element>();
+
 					if !ve.props.is_empty() {
 						sync_element_props(&el, &ve.props);
 					}
+
 					let listeners = attach_element_listeners(
 						&el,
 						listening(ve),
@@ -4351,6 +4468,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 							if el.inner_html() != raw.as_str() {
 								el.set_inner_html(raw.as_str());
 							}
+
 							(Vec::new(), false, None, None)
 						} else if let [VNode::Text(expected)] = ve.children.as_slice() {
 							(Vec::new(), true, hydrate_inline_text(&el, expected), None)
@@ -4362,6 +4480,7 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 								None,
 							)
 						};
+
 					let binding_owner = attach_browser_bindings(doc, &el, ve.bindings.as_deref());
 					return BrowserNode {
 						dom: el.into(),

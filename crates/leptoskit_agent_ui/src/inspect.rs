@@ -83,6 +83,7 @@ pub(crate) fn document(ui: &Inner, source: &str) -> Inspection {
 				ui.limits.max_source_bytes
 			),
 		);
+
 		return reader.found;
 	}
 
@@ -171,6 +172,7 @@ impl Reader<'_> {
 	fn declare_one(&mut self, node: &Node, tag: &Tag<'_>, element: &str) {
 		let Some(name) = literal(tag.attributes, "name") else {
 			self.note(Some(node), format!("<{element}> needs a `name`"));
+
 			return;
 		};
 
@@ -182,6 +184,7 @@ impl Reader<'_> {
 					 starting with a letter"
 				),
 			);
+
 			return;
 		}
 
@@ -190,6 +193,7 @@ impl Reader<'_> {
 				Some(node),
 				format!("`{name}` is the application's data and cannot be redeclared"),
 			);
+
 			return;
 		}
 
@@ -210,6 +214,7 @@ impl Reader<'_> {
 		if let Some(tag) = as_tag(node) {
 			self.found.blocks += 1;
 			self.tag(node, &tag);
+
 			return;
 		}
 
@@ -319,6 +324,7 @@ impl Reader<'_> {
 	fn tag(&mut self, node: &Node, tag: &Tag<'_>) {
 		let Some(name) = tag.name else {
 			self.nodes(tag.children);
+
 			return;
 		};
 
@@ -326,6 +332,7 @@ impl Reader<'_> {
 			self.note(Some(node), format!("there is no component <{name}>"));
 			self.attributes(node, tag, None);
 			self.nodes(tag.children);
+
 			return;
 		};
 
@@ -338,6 +345,7 @@ impl Reader<'_> {
 				Some(node),
 				format!("components nest more than {limit} deep"),
 			);
+
 			return;
 		}
 
@@ -387,6 +395,7 @@ impl Reader<'_> {
 					}
 					None => {}
 				}
+
 				continue;
 			}
 
@@ -414,6 +423,7 @@ impl Reader<'_> {
 					if spec.is_none_or(|spec| spec.kind != PropKind::Variable) {
 						self.says(text);
 					}
+
 					Expr::Literal(Value::Text(text.clone()))
 				}
 				Some(AttributeValue::Expression(expression)) => {
@@ -471,6 +481,7 @@ impl Reader<'_> {
 	fn bound(&mut self, node: &Node, place: &str, expr: &Expr) {
 		let (Expr::Literal(Value::Text(named)) | Expr::Variable(named)) = expr else {
 			self.note(Some(node), format!("{place} names a variable"));
+
 			return;
 		};
 
@@ -489,6 +500,7 @@ impl Reader<'_> {
 				 value={{…}} />"
 			)
 		};
+
 		self.note(Some(node), message);
 	}
 
@@ -503,6 +515,7 @@ impl Reader<'_> {
 					format!("<{tag}> `action` must be written out, not computed"),
 				);
 			}
+
 			return;
 		};
 		self.found.actions.insert(name.clone());
@@ -514,6 +527,7 @@ impl Reader<'_> {
 		let Some(spec) = self.ui.actions.get(&name).cloned() else {
 			let message = unknown_action(self.ui, &name);
 			self.note(Some(node), format!("<{tag}> {message}"));
+
 			return;
 		};
 
@@ -538,6 +552,7 @@ impl Reader<'_> {
 					problems.push(message);
 				}
 			}
+
 			Expr::Record(fields) if spec.single().is_none() => {
 				for (name, _) in fields {
 					if !spec.fields().iter().any(|field| field.name() == name) {
@@ -547,6 +562,7 @@ impl Reader<'_> {
 
 				for field in spec.fields() {
 					let given = fields.iter().find(|(name, _)| name == field.name());
+
 					let checked = match given {
 						Some((_, expr)) => expr.as_literal().map(|value| field.check(value)),
 						None => Some(field.check(&Value::Null)),
@@ -557,6 +573,7 @@ impl Reader<'_> {
 					}
 				}
 			}
+
 			_ => {}
 		}
 

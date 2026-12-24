@@ -132,6 +132,7 @@ impl NumberFormat {
 				"unit-width-short" => shown = Some(Symbol::Short),
 				"unit-width-narrow" => shown = Some(Symbol::Narrow),
 				"unit-width-iso-code" => shown = Some(Symbol::Code),
+
 				_ if token.starts_with('.') => format.fraction = Some(precision(token)?),
 				_ => {
 					let Some(code) = token.strip_prefix("currency/") else {
@@ -173,6 +174,7 @@ impl NumberFormat {
 		let exactly = digits.map(|digits| [digits, digits]);
 		let currency = |short: Symbol| -> Result<NumberStyle, String> {
 			let code = text("name")?;
+
 			let shown = match (text("symbol")?, &code) {
 				(Some(symbol), _) => Symbol::Text(symbol),
 				(None, Some(_)) => short,
@@ -183,6 +185,7 @@ impl NumberFormat {
 					));
 				}
 			};
+
 			Ok(NumberStyle::Currency {
 				// Without a code there is still a symbol, and two digits.
 				code: code.unwrap_or_default(),
@@ -213,6 +216,7 @@ impl NumberFormat {
 				} else {
 					Symbol::Narrow
 				})?;
+
 				format.fraction = exactly;
 			}
 			"compact" => format.notation = Notation::CompactShort,
@@ -225,6 +229,7 @@ impl NumberFormat {
 				} else {
 					Symbol::Narrow
 				})?;
+
 				format.fraction = exactly;
 			}
 			_ => {
@@ -339,6 +344,7 @@ impl DateFormat {
 	fn from_arb(format: &str, custom: bool) -> Result<Self, String> {
 		if custom {
 			crate::cldr::check_date_pattern(format)?;
+
 			return Ok(Self::Pattern(format.to_owned()));
 		}
 
@@ -354,6 +360,7 @@ impl DateFormat {
 		for one in &fields {
 			crate::cldr::check_date_fields(one)?;
 		}
+
 		Ok(Self::Fields(fields))
 	}
 }
@@ -386,18 +393,22 @@ impl Format {
 				Some(Value::Bool(custom)) => *custom,
 				// Flutter writes it as a string.
 				Some(Value::String(custom)) if custom == "true" => true,
+
 				Some(Value::String(custom)) if custom == "false" => false,
 				Some(_) => return Err("its `isCustomDateFormat` must be true or false".to_owned()),
 			};
+
 			return DateFormat::from_arb(name, custom).map(|format| Some(Self::Date(format)));
 		}
 
 		let none = Map::new();
+
 		let parameters = match spec.get("optionalParameters") {
 			None => &none,
 			Some(Value::Object(parameters)) => parameters,
 			Some(_) => return Err("its `optionalParameters` must be an object".to_owned()),
 		};
+
 		NumberFormat::from_arb(name, parameters).map(|format| Some(Self::Number(format)))
 	}
 
@@ -416,9 +427,11 @@ impl Format {
 					NumberStyle::Decimal if words.is_empty() => words.push("NUMBER".to_owned()),
 					NumberStyle::Decimal => {}
 					NumberStyle::Percent => words.push("PERCENT".to_owned()),
+
 					NumberStyle::Currency { code, .. } if code.is_empty() => {
 						words.push("CURRENCY".to_owned());
 					}
+
 					NumberStyle::Currency { code, .. } => words.push(code.to_ascii_uppercase()),
 				}
 			}
@@ -463,11 +476,13 @@ impl fmt::Display for NumberFormat {
 		}
 
 		let mut tokens = Vec::new();
+
 		match self.notation {
 			Notation::Plain => {}
 			Notation::CompactShort => tokens.push("compact-short".to_owned()),
 			Notation::CompactLong => tokens.push("compact-long".to_owned()),
 		}
+
 		match &self.style {
 			NumberStyle::Decimal => {}
 			NumberStyle::Percent => tokens.push("percent".to_owned()),
@@ -481,12 +496,15 @@ impl fmt::Display for NumberFormat {
 				}
 			}
 		}
+
 		if self.scale > 0 {
 			tokens.push("scale/100".to_owned());
 		}
+
 		if !self.grouped {
 			tokens.push("group-off".to_owned());
 		}
+
 		if let Some([fewest, most]) = self.fraction {
 			tokens.push(format!(
 				".{}{}",
@@ -494,6 +512,7 @@ impl fmt::Display for NumberFormat {
 				"#".repeat(usize::from(most.saturating_sub(fewest)))
 			));
 		}
+
 		write!(formatter, "number, ::{}", tokens.join(" "))
 	}
 }
