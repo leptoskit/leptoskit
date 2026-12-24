@@ -330,12 +330,26 @@ fn postgres_pooler_shards_and_storage_limit_validation() {
 		parsed.postgres.tenant_storage_limit_mib
 	);
 
+	let digest = "18ab".repeat(16);
 	for image in [
-		"ghcr.io/cloudnative-pg/postgis:18.7-3.7.0-system-trixie",
-		"registry.example.com:5000/postgis:18-3.7-system-trixie@sha256:18ab",
+		"ghcr.io/cloudnative-pg/postgis:18.7-3.7.0-system-trixie".to_owned(),
+		format!("registry.example.com:5000/postgis:18-3.7-system-trixie@sha256:{digest}"),
 	] {
-		config.postgres.image = Some(image.into());
+		config.postgres.image = Some(image);
 		config.validate().unwrap();
+	}
+
+	for pin in [
+		"sha256:18ab".to_owned(),
+		format!("sha256:{}", digest.to_uppercase()),
+		format!("sha256:{digest}@sha256:{digest}"),
+		format!("sha512:{digest}"),
+		digest.clone(),
+		String::new(),
+	] {
+		let mut bad = config.clone();
+		bad.postgres.image = Some(format!("ghcr.io/cloudnative-pg/postgis:18@{pin}"));
+		assert!(bad.validate().is_err(), "{pin}");
 	}
 
 	config.postgres.shards = 64;
@@ -347,7 +361,12 @@ fn postgres_pooler_shards_and_storage_limit_validation() {
 		|c| c.postgres.image = Some("ghcr.io/cloudnative-pg/postgis".into()),
 		|c| c.postgres.image = Some("ghcr.io/cloudnative-pg/postgis:latest".into()),
 		|c| c.postgres.image = Some("registry.example.com:5000/postgis".into()),
-		|c| c.postgres.image = Some("ghcr.io/cloudnative-pg/postgis@sha256:18ab".into()),
+		|c| {
+			c.postgres.image = Some(format!(
+				"ghcr.io/cloudnative-pg/postgis@sha256:{}",
+				"18ab".repeat(16)
+			));
+		},
 		|c| c.postgres.shards = 0,
 		|c| c.postgres.shards = 65,
 		|c| c.postgres.pooler.instances = 0,
