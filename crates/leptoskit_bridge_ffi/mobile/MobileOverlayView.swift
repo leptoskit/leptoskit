@@ -59,22 +59,34 @@ final class MobileOverlayController: UIViewController {
 
 /// Notes a finger put down outside a popover. It recognizes nothing, so it delays and cancels no touch.
 final class OutsideTouch: UIGestureRecognizer {
-    /// What the popover shows.
-    weak var inside: UIView?
+    /// What the popover shows, and the field a list of suggestions belongs to.
+    var inside: [Weak] = []
     /// Whether a finger has come down outside since UIKit last asked to close the popover.
     var happened = false
+    /// Hears of it at once. UIKit asks by itself about what it presents.
+    var onTouch: (() -> Void)?
+
+    struct Weak { weak var view: UIView? }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let inside, touches.contains(where: { $0.view?.isDescendant(of: inside) != true }) { happened = true }
+        if touches.contains(where: { isOutside($0.view) }) {
+            happened = true
+            onTouch?()
+        }
         state = .failed
+    }
+
+    func isOutside(_ touched: UIView?) -> Bool {
+        !inside.compactMap(\.view).contains { touched?.isDescendant(of: $0) == true }
     }
 }
 
 /// A `Modal` or `Popover`'s place in the tree.
 ///
 /// The view itself is hidden and holds nothing. What the overlay holds goes into `content`, which UIKit
-/// presents over the screen: a modal's as a form sheet, and a popover's hanging from its anchor. Keeping
-/// a view in the tree keeps every sibling at the index the transaction gives it, and tells the overlay
+/// presents over the screen: a modal's as a form sheet, and a popover's hanging from its anchor. A popover
+/// that leaves the keyboard where it is lies on the page in a `MobileOverlayPanel` instead. Keeping a view
+/// in the tree keeps every sibling at the index the transaction gives it, and tells the overlay
 /// which view controller to present over.
 final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     enum Presentation { case sheet, popover }
@@ -94,6 +106,7 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     /// What gets the keyboard back when the overlay closes, once opening it has moved the keyboard inside.
     weak var opener: UIView?
     let controller = MobileOverlayController()
+    let panel = MobileOverlayPanel()
     let outside = OutsideTouch()
 
     init(_ presentation: Presentation) {
@@ -104,8 +117,8 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
         controller.hangs = presentation == .popover
         controller.modalPresentationStyle = presentation == .popover ? .popover : .formSheet
         controller.holder.addSubview(content)
-        outside.inside = controller.view
         controller.onDismiss = { [weak self] in self?.onDismiss?() }
+        panel.onDismiss = { [weak self] in self?.onDismiss?() }
         controller.onPresses = { [weak self] in self?.onPresses?($0) ?? $0 }
 
         if presentation == .sheet { controller.view.backgroundColor = .systemBackground }
@@ -119,14 +132,16 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
         onReady?()
     }
 
-    /// Whether UIKit is presenting the overlay.
-    var isShown: Bool { controller.presentingViewController != nil && !controller.isBeingDismissed }
+    /// Whether the overlay is on screen, or UIKit is about to put it there.
+    var isShown: Bool {
+        panel.isShown || controller.presentingViewController != nil && !controller.isBeingDismissed
+    }
 
     /// Sets how large the overlay is. A sheet shows only what the modal holds; a popover is this large.
     func resize(_ size: CGSize) {
         content.frame.size = size
 
-        if presentation == .popover { fit(size) }
+        if panel.isShown { panel.place() } else if presentation == .popover { fit(size) }
     }
 
     /// A sheet dims the screen behind it, so the backdrop a modal draws on the web has nothing to cover.
@@ -135,14 +150,43 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     }
 
     /// Shows the overlay, unless it has nowhere to show or has to wait for another to leave the screen.
-    /// Returns whether this call showed it.
-    func present(anchor: UIView?, placement: String?) -> Bool {
+    /// `onPage` is for a popover that leaves the keyboard with the field it belongs to. Returns whether
+    /// this call showed it.
+    func present(anchor: UIView?, placement: String?, onPage: Bool = false) -> Bool {
         controller.wanted = true
 
         switch presentation {
         case .sheet: return showSheet()
+        case .popover where panel.isShown || onPage && !isShown: return showPanel(anchor, placement)
         case .popover: return showPopover(anchor, placement)
         }
+    }
+
+    private func showPanel(_ anchor: UIView?, _ placement: String?) -> Bool {
+        guard let anchor, let page = holder(of: anchor)?.view else {
+            hide()
+
+            return false
+        }
+        guard !panel.isShown else {
+            panel.place()
+
+            return false
+        }
+        panel.show(content, on: page, beside: anchor, placement)
+        panel.overrideUserInterfaceStyle = controller.overrideUserInterfaceStyle
+        watch(for: [panel, anchor], in: anchor.window)
+        outside.onTouch = { [weak self] in self?.onDismiss?() }
+
+        return true
+    }
+
+    /// Notes presses anywhere in the window but on `views`.
+    private func watch(for views: [UIView], in window: UIWindow?) {
+        outside.inside = views.map { OutsideTouch.Weak(view: $0) }
+        outside.happened = false
+        outside.onTouch = nil
+        window?.addGestureRecognizer(outside)
     }
 
     private func fit(_ size: CGSize) {
@@ -193,8 +237,7 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
             popover.permittedArrowDirections = opensAbove(anchor, above, in: below.view) ? .down : .up
             popover.delegate = self
         }
-        outside.happened = false
-        anchor.window?.addGestureRecognizer(outside)
+        watch(for: [controller.view], in: anchor.window)
         below.present(controller, animated: UIView.areAnimationsEnabled)
 
         return isShown
@@ -216,16 +259,21 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     /// The controller to present over: the one holding `view`, once it is in a window, or whatever that
     /// one has already presented.
     private func presenter(from view: UIView) -> UIViewController? {
+        guard var found = holder(of: view) else { return nil }
+
+        while let above = found.presentedViewController, above !== controller { found = above }
+
+        return found
+    }
+
+    /// The controller holding `view`, once it is in a window.
+    private func holder(of view: UIView) -> UIViewController? {
         guard view.window != nil else { return nil }
         var responder = view.next
 
         while let current = responder, !(current is UIViewController) { responder = current.next }
 
-        guard var found = responder as? UIViewController else { return nil }
-
-        while let above = found.presentedViewController, above !== controller { found = above }
-
-        return found
+        return responder as? UIViewController
     }
 
     /// Whether `top`, or something under it, is on its way off screen. UIKit would take down what is shown
@@ -245,6 +293,11 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     func hide() {
         controller.wanted = false
         outside.view?.removeGestureRecognizer(outside)
+
+        if panel.isShown {
+            panel.hide()
+            controller.holder.addSubview(content)
+        }
 
         guard !controller.isBeingDismissed else { return }
         // UIKit ignores a dismissal while the presentation is still finishing, which can last until a

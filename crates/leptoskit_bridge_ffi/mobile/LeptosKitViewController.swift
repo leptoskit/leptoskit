@@ -54,7 +54,7 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
     }
 
     public override func loadView() {
-        view = UIView()
+        view = MobilePageView()
         view.backgroundColor = .systemBackground
         let renderer = MobileWidgetRenderer(view: view)
         renderer.answersLater = true

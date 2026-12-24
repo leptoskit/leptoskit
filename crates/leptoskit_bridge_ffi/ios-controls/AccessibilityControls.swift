@@ -10,6 +10,7 @@ extension UIKitControls {
         try images()
         try nativeControls()
         try chosenOption()
+        try namedFields()
         try languages()
     }
 
@@ -43,6 +44,19 @@ extension UIKitControls {
             return
         }
         try body(outer, child) { try render("{\"UpdateProps\":{\"id\":1,\"props\":\($0)}}") }
+    }
+
+    private func namedFields() throws {
+        try containing("text", "color_picker", ##"{"accessibility_label":"Colour","value":"#2563eb"}"##) { well, _, _ in
+            record(well.accessibilityLabel == "Colour", "a color well has the app's name")
+        }
+        try containing("text", "text_area", #"{"placeholder":"Anything else?"}"#) { view, _, update in
+            let area = view as? MobileTextArea
+            record(area?.accessibilityValue == "Anything else?", "an empty text area is read with its placeholder")
+            record(area?.hint.isAccessibilityElement == false, "which is not found by itself")
+            try update(#"{"placeholder":"Anything else?","value":"No"}"#)
+            record(area?.accessibilityValue != "Anything else?", "and not read once there is text")
+        }
     }
 
     private func chosenOption() throws {
@@ -112,6 +126,14 @@ extension UIKitControls {
         try containing("view", "view", #"{"accessibility_label":"Online"}"#) { view, child, _ in
             record(child.isAccessibilityElement, "a named view that holds nothing is an element")
             record(!view.isAccessibilityElement, "and the named view around it is not")
+        }
+        let landmark = #"{"accessibility_label":"Notifications","aria":{"role":"region"}}"#
+        try containing("text", "view", landmark) { region, text, _ in
+            record(region.accessibilityContainerType == .landmark, "a named region is a landmark")
+            text.isHidden = true
+            record(
+                !region.isAccessibilityElement && region.accessibilityContainerType == .none,
+                "an empty one is not in the way of what it lies over")
         }
     }
 
