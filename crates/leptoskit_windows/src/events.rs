@@ -400,6 +400,13 @@ fn control_message(
 			};
 		} else {
 			widget.sink.emit(widget, focus_event(focused));
+
+			// A control that is pressed stays under the pointer, and one that
+			// has focus again with its window stays where the person left it.
+			// SAFETY: The query has no arguments that can be invalid.
+			if focused && wparam.0 != 0 && unsafe { GetKeyState(i32::from(VK_LBUTTON.0)) } >= 0 {
+				reveal(widget);
+			}
 		}
 
 		return Some(result);
@@ -411,6 +418,10 @@ fn control_message(
 		// SAFETY: The query has no arguments.
 		if (unsafe { GetFocus() } == hwnd) == focused {
 			widget.sink.emit(widget, focus_event(focused));
+
+			if focused {
+				reveal(widget);
+			}
 		}
 
 		return Some(LRESULT(0));
@@ -786,7 +797,6 @@ fn scroll(widget: &Rc<Widget>, message: u32, wparam: WPARAM) {
 	let horizontal = message == WM_HSCROLL || message == WM_MOUSEHWHEEL;
 	let axis = usize::from(!horizontal);
 	let mut offset = widget.scroll.get();
-	let previous = offset;
 	let client = widget.viewport();
 	let viewport = if horizontal {
 		client.right - client.left
@@ -841,8 +851,74 @@ fn scroll(widget: &Rc<Widget>, message: u32, wparam: WPARAM) {
 	}
 
 	offset[axis] = offset[axis].clamp(0, maximum);
-	widget.scroll.set(offset);
+	scroll_to(widget, offset);
+}
+
+/// Scrolls the pages around a widget as little as it takes to show it.
+fn reveal(widget: &Rc<Widget>) {
+	let mut around = widget.parent.borrow().upgrade();
+
+	while let Some(page) = around {
+		// What a dialog or a popover holds is in no page behind it.
+		if !widget.interactive() || page.shell.is_some() {
+			return;
+		}
+
+		if page.document.is_some() {
+			let view = page.viewport();
+			let mut corners = [POINT::default(); 2];
+			let mut bounds = RECT::default();
+
+			// SAFETY: Both frames are live windows of this thread, and the
+			// calls fill locals.
+			unsafe {
+				if GetWindowRect(widget.frame, &raw mut bounds).is_err() {
+					return;
+				}
+
+				corners[0] = POINT {
+					x: bounds.left,
+					y: bounds.top,
+				};
+				corners[1] = POINT {
+					x: bounds.right,
+					y: bounds.bottom,
+				};
+				MapWindowPoints(None, Some(page.frame), &mut corners);
+			}
+
+			let [start, end] = corners;
+			let offset = page.scroll.get();
+			scroll_to(
+				&page,
+				[
+					offset[0] + distance([start.x, end.x], [view.left, view.right]),
+					offset[1] + distance([start.y, end.y], [view.top, view.bottom]),
+				],
+			);
+		}
+
+		around = page.parent.borrow().upgrade();
+	}
+}
+
+/// How far to scroll for `item` to be in `view`. The start of an item that is
+/// longer than the view matters most.
+fn distance(item: [i32; 2], view: [i32; 2]) -> i32 {
+	let [before, after] = [item[0] - view[0], item[1] - view[1]];
+
+	if before < 0 {
+		before
+	} else {
+		after.clamp(0, before)
+	}
+}
+
+/// Moves a page, and tells the application if it did move.
+fn scroll_to(widget: &Rc<Widget>, offset: [i32; 2]) {
+	let previous = widget.scroll.replace(offset);
 	widget.refresh_scroll();
+	let offset = widget.scroll.get();
 
 	if offset != previous {
 		widget.sink.emit(
