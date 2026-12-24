@@ -312,6 +312,11 @@ impl Auth {
 			router = operator_routes(router);
 		}
 
+		#[cfg(feature = "platform")]
+		if self.has_platform() {
+			router = test_account_routes(router);
+		}
+
 		// Whether passwords and wallets work here, and which bot check runs,
 		// is always answered, so the pages and clients can ask first.
 		router = router
@@ -399,6 +404,15 @@ impl Auth {
 			.route("/auth/identities/unlink", post(unlink_identity));
 
 		if cfg!(debug_assertions) {
+			#[cfg(feature = "platform")]
+			if !self.has_platform() {
+				router = router.route("/auth/test-sign-in", get(test_sign_in));
+			}
+			#[cfg(not(feature = "platform"))]
+			{
+				router = router.route("/auth/test-sign-in", get(test_sign_in));
+			}
+
 			if self.inner.dev_mailbox.is_some() {
 				router = router.route("/_leptoskit/mail", get(mailbox));
 			}
@@ -963,6 +977,8 @@ impl AuthError {
 			Self::UnavailableFactor(_) => (StatusCode::CONFLICT, "unavailable_factor"),
 			Self::OperatorRefused(_) => (StatusCode::FORBIDDEN, "operator_refused"),
 			Self::PlatformToken(_) => (StatusCode::UNAUTHORIZED, "platform_token"),
+			Self::TestRefused(_) => (StatusCode::FORBIDDEN, "test_refused"),
+			Self::TestAccountConflict(_) => (StatusCode::CONFLICT, "real_account_exists"),
 			Self::OrganizationRefused(_) => (StatusCode::FORBIDDEN, "organization_refused"),
 			Self::OrganizationPolicy(_) => (StatusCode::FORBIDDEN, "organization_policy"),
 			Self::SlugTaken => (StatusCode::CONFLICT, "slug_taken"),
@@ -3045,6 +3061,209 @@ fn operator_routes(router: Router<Auth>) -> Router<Auth> {
 			post(operator_impersonate),
 		)
 		.route("/auth/impersonate", get(impersonate))
+}
+
+/// Platform-authenticated synthetic test account routes, plus the one-time
+/// browser sign-in link endpoint. Mounted only when a platform is configured
+/// (with `/auth/test-sign-in` also available in debug builds).
+#[cfg(feature = "platform")]
+fn test_account_routes(router: Router<Auth>) -> Router<Auth> {
+	router
+		.route("/auth/test/capabilities", get(test_capabilities))
+		.route(
+			"/auth/test/users",
+			get(test_list_users).post(test_create_user),
+		)
+		.route("/auth/test/users/{id}/sign-in", post(test_sign_in_user))
+		.route("/auth/test/users/{id}/inbox", get(test_user_inbox))
+		.route("/auth/test/users/{id}/delete", post(test_delete_user))
+		.route("/auth/test/runs/{run_id}/cleanup", post(test_cleanup_run))
+		.route("/auth/test-sign-in", get(test_sign_in))
+}
+
+#[cfg(feature = "platform")]
+fn extract_platform_header(headers: &HeaderMap) -> Result<&str, AuthError> {
+	let value = headers
+		.get(crate::PLATFORM_HEADER)
+		.ok_or(AuthError::PlatformToken("missing platform token"))?;
+	let text = value
+		.to_str()
+		.map_err(|_| AuthError::PlatformToken("the platform's token isn't one it signed"))?
+		.trim();
+	if text.is_empty() {
+		return Err(AuthError::PlatformToken("missing platform token"));
+	}
+	Ok(text)
+}
+
+#[cfg(feature = "platform")]
+async fn test_capabilities(
+	State(auth): State<Auth>,
+	headers: HeaderMap,
+) -> Result<Json<crate::TestAuthCapabilities>, AuthError> {
+	let token = extract_platform_header(&headers)?;
+	let _ = auth.verify_test_probe_token(token).await?;
+	Ok(Json(auth.test_capabilities().await?))
+}
+
+#[cfg(feature = "platform")]
+async fn test_list_users(
+	State(auth): State<Auth>,
+	headers: HeaderMap,
+	Query(query): Query<crate::ListTestAccountsQuery>,
+) -> Result<Json<Vec<crate::TestAccountInfo>>, AuthError> {
+	let token = extract_platform_header(&headers)?;
+	let _ = auth
+		.verify_test_platform_token(token, crate::PlatformOperation::TestRead)
+		.await?;
+	Ok(Json(
+		auth.list_test_accounts(query.run_id.as_deref()).await?,
+	))
+}
+
+#[cfg(feature = "platform")]
+async fn test_create_user(
+	State(auth): State<Auth>,
+	headers: HeaderMap,
+	request: RequestInfo,
+	Json(mut body): Json<crate::CreateTestAccountRequest>,
+) -> Result<(StatusCode, Json<crate::CreatedTestAccount>), AuthError> {
+	let token = extract_platform_header(&headers)?;
+	let actor = auth
+		.verify_test_platform_token(token, crate::PlatformOperation::TestCreateUser)
+		.await?;
+	if body
+		.reason
+		.as_deref()
+		.is_none_or(|reason| reason.trim().is_empty())
+	{
+		body.reason.clone_from(&actor.reason);
+	}
+	let created = auth
+		.create_test_account(body, &actor.name, actor.test_policy.as_ref(), &request)
+		.await?;
+	Ok((StatusCode::CREATED, Json(created)))
+}
+
+#[cfg(feature = "platform")]
+async fn test_sign_in_user(
+	State(auth): State<Auth>,
+	headers: HeaderMap,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+	Json(mut body): Json<crate::SignInTestAccountRequest>,
+) -> Result<Json<crate::TestSignInResult>, AuthError> {
+	let token = extract_platform_header(&headers)?;
+	let actor = auth
+		.verify_test_platform_token(token, crate::PlatformOperation::TestSignInUser)
+		.await?;
+	if body
+		.reason
+		.as_deref()
+		.is_none_or(|reason| reason.trim().is_empty())
+	{
+		body.reason.clone_from(&actor.reason);
+	}
+	let result = auth
+		.sign_in_test_account(account, body, &actor.name, &request)
+		.await?;
+	Ok(Json(result))
+}
+
+#[cfg(feature = "platform")]
+async fn test_user_inbox(
+	State(auth): State<Auth>,
+	headers: HeaderMap,
+	Path(account): Path<Id<Account>>,
+) -> Result<Json<Vec<crate::TestInboxMessage>>, AuthError> {
+	let token = extract_platform_header(&headers)?;
+	let _ = auth
+		.verify_test_platform_token(token, crate::PlatformOperation::TestRead)
+		.await?;
+	Ok(Json(auth.read_test_inbox(account).await?))
+}
+
+#[cfg(feature = "platform")]
+async fn test_delete_user(
+	State(auth): State<Auth>,
+	headers: HeaderMap,
+	Path(account): Path<Id<Account>>,
+	request: RequestInfo,
+) -> Result<StatusCode, AuthError> {
+	let token = extract_platform_header(&headers)?;
+	let actor = auth
+		.verify_test_platform_token(token, crate::PlatformOperation::TestDeleteUser)
+		.await?;
+	auth.delete_test_account(account, &actor.name, actor.reason.as_deref(), &request)
+		.await?;
+	Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(feature = "platform")]
+async fn test_cleanup_run(
+	State(auth): State<Auth>,
+	headers: HeaderMap,
+	Path(run_id): Path<String>,
+	request: RequestInfo,
+) -> Result<Json<crate::CleanupRunResult>, AuthError> {
+	let token = extract_platform_header(&headers)?;
+	let actor = auth
+		.verify_test_platform_token(token, crate::PlatformOperation::TestCleanupRun)
+		.await?;
+	let cleaned = auth
+		.cleanup_test_run(&run_id, &actor.name, actor.reason.as_deref(), &request)
+		.await?;
+	Ok(Json(cleaned))
+}
+
+/// Redeems a one-time browser sign-in link for a synthetic test account, sets
+/// a strictly bounded `HttpOnly` session cookie, and redirects to a validated
+/// relative path on this site.
+async fn test_sign_in(
+	State(auth): State<Auth>,
+	me: Option<SignedIn>,
+	request: RequestInfo,
+	Query(query): Query<crate::TestSignInQuery>,
+) -> Result<Response, AuthError> {
+	let location = safe_return_to(query.return_to.as_deref())?;
+	let token = SessionToken::new(query.token);
+	let sign_in = auth
+		.redeem_test_sign_in(&token, me.as_ref(), &request)
+		.await?;
+	let max_age = (sign_in.session.expires_at - leptoskit_db::now())
+		.num_seconds()
+		.max(1)
+		.unsigned_abs();
+	let mut response = StatusCode::SEE_OTHER.into_response();
+	let headers = response.headers_mut();
+	headers.insert(header::LOCATION, location);
+	headers.insert(
+		header::SET_COOKIE,
+		auth.cookie(sign_in.token.expose(), max_age),
+	);
+	headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+	headers.insert(
+		header::REFERRER_POLICY,
+		HeaderValue::from_static("no-referrer"),
+	);
+	Ok(response)
+}
+
+/// Validates a relative redirect path on this origin, rejecting external URLs,
+/// protocol-relative paths, backslashes, and header-injection characters.
+fn safe_return_to(raw: Option<&str>) -> Result<HeaderValue, AuthError> {
+	let Some(path) = raw.map(str::trim).filter(|value| !value.is_empty()) else {
+		return Ok(HeaderValue::from_static("/"));
+	};
+	if !path.starts_with('/')
+		|| path.starts_with("//")
+		|| path.starts_with("/\\")
+		|| path.contains('\\')
+		|| path.bytes().any(|b| b < 0x20 || b == 0x7f)
+	{
+		return Err(AuthError::InvalidRedirect);
+	}
+	HeaderValue::from_str(path).map_err(|_| AuthError::InvalidRedirect)
 }
 
 /// What operators do to organizations, which answer as unsupported when

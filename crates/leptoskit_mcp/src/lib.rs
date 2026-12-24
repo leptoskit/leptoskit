@@ -56,6 +56,7 @@ mod stdio;
 pub mod tables;
 #[cfg(feature = "server")]
 pub mod tasks;
+pub mod test_harness;
 #[cfg(feature = "server")]
 pub mod testing;
 
@@ -130,6 +131,10 @@ pub use guide::GuideSection;
 pub use http::McpLayer;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use http::McpService;
+#[cfg(feature = "server")]
+pub use leptoskit_auth::CreateTestAccountRequest;
+#[cfg(feature = "server")]
+pub use leptoskit_auth::CreatedTestAccount;
 /// `[mcp]` settings that [`ServerBuilder`] takes, re-exported so a server
 /// built in code needs no direct `leptoskit_config` dependency.
 #[cfg(feature = "server")]
@@ -142,6 +147,8 @@ pub use leptoskit_config::McpScopeVisibility;
 pub use leptoskit_mcp_macros::app;
 #[cfg(feature = "macros")]
 pub use leptoskit_mcp_macros::event;
+#[cfg(feature = "macros")]
+pub use leptoskit_mcp_macros::fixture;
 #[cfg(feature = "macros")]
 pub use leptoskit_mcp_macros::hidden;
 #[cfg(feature = "macros")]
@@ -235,6 +242,23 @@ pub use tasks::TaskOutcome;
 pub use tasks::TaskRecord;
 #[cfg(feature = "server")]
 pub use tasks::TaskStatus;
+pub use test_harness::CallTestRpcRequest;
+pub use test_harness::CallTestRpcResponse;
+#[cfg(feature = "server")]
+pub use test_harness::DynamicFixture;
+#[cfg(feature = "server")]
+pub use test_harness::FixtureCx;
+pub use test_harness::FixtureInfo;
+pub use test_harness::RunFixtureRequest;
+pub use test_harness::RunFixtureResponse;
+pub use test_harness::TEST_HARNESS_MANIFEST_VERSION;
+pub use test_harness::TestCleanupResponse;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use test_harness::TestHarness;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use test_harness::TestHarnessBuilder;
+pub use test_harness::TestHarnessManifest;
+pub use test_harness::TestRpcOperationInfo;
 
 /// Support items referenced by `leptoskit_mcp_macros` and [`levels!`]. Not public API.
 #[doc(hidden)]
@@ -263,6 +287,10 @@ pub mod __private {
 	pub use crate::registry::parse_uri_param;
 	#[cfg(feature = "server")]
 	pub use crate::registry::schema_for;
+	#[cfg(feature = "server")]
+	pub use crate::test_harness::FixtureDescriptor;
+	#[cfg(feature = "server")]
+	pub use crate::test_harness::encode_fixture_output;
 	#[cfg(feature = "server")]
 	pub use inventory;
 }

@@ -1140,6 +1140,10 @@ async fn uploaded(tx: &Tx, organization: &Org, source: &Source) -> rpc::Result<S
 	}
 }
 
+#[expect(
+	clippy::too_many_lines,
+	reason = "validates deployment permissions, config, test_mcp rules, and enqueues the release in one transaction"
+)]
 pub(crate) async fn deploy(
 	cx: &rpc::MutationCx,
 	organization: &str,
@@ -1171,6 +1175,13 @@ pub(crate) async fn deploy(
 	super::billing::refuse_over_cap(cx.tx(), shipping, &access).await?;
 	check_config(&config, &organization, &project)?;
 	let resolved = resolve(&config, &environment)?;
+	if resolved.test_mcp && environment.kind == EnvironmentKind::Production {
+		return Err(rpc::Error::invalid(format!(
+			"invalid_config: environment `{}` has kind `production`, so `test_mcp = true` cannot \
+			 enable it from `leptoskit.toml`; use `lk cloud test enable --window` or `--canary`",
+			environment.name
+		)));
+	}
 	let requested = requested_scale(&resolved, stored_scale(&environment));
 	super::billing::refuse_scale_above_plan(
 		shipping,
@@ -1193,6 +1204,11 @@ pub(crate) async fn deploy(
 		&cluster.facts.0,
 	)
 	.map_err(|error| rpc::Error::invalid(error.to_string()))?;
+
+	if resolved.test_mcp && environment.kind != EnvironmentKind::Production {
+		super::test_mcp::ensure_enabled_from_deploy(cx.tx(), &environment, access.caller.account())
+			.await?;
+	}
 
 	let planned_database = plan.postgres.clone();
 	let planned_notifications = plan.notifications.is_some();
@@ -3106,6 +3122,10 @@ fn stamp_built(changing: &mut Changing, output: &BuildServerOutput) {
 /// A build that succeeded: its spec is made, the schema checked, and its
 /// release queued. The release trusts `issuer`, the cloud's, on its
 /// `/auth/operator` routes.
+#[expect(
+	clippy::too_many_lines,
+	reason = "stamps build output, resolves release spec and environment kind, and enqueues rollout atomically"
+)]
 async fn built(
 	tx: &Tx,
 	mut changing: Changing,
@@ -3139,6 +3159,7 @@ async fn built(
 
 	let target = SpecTarget {
 		environment: environment_ref(&organization, &project, &environment),
+		environment_kind: environment.kind,
 		deployment: number(changing.row.number),
 		hostname: &hostname,
 		cluster: &cluster.facts.0,

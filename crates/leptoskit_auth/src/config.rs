@@ -111,6 +111,14 @@ impl Auth {
 			builder = builder.platform(platform);
 		}
 
+		if let Some(test_mcp) = config
+			.cloud
+			.as_ref()
+			.and_then(|cloud| cloud.test_mcp.as_ref())
+		{
+			builder = builder.test_accounts(crate::TestAccountOptions::from_cloud_config(test_mcp));
+		}
+
 		builder = providers(builder, auth)?;
 		mailer(builder, auth)
 	}

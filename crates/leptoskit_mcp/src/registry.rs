@@ -845,7 +845,7 @@ pub(crate) fn build_security_schemes(
 	}
 }
 
-fn build_rpc_input_schema(descriptor: &ApiFnDescriptor) -> Value {
+pub(crate) fn build_rpc_input_schema(descriptor: &ApiFnDescriptor) -> Value {
 	let mut generator = SchemaGenerator::new(SchemaSettings::draft2020_12());
 	let mut properties = Map::new();
 	let mut required = Vec::new();

@@ -19,9 +19,14 @@ use super::identity::client;
 use super::secret;
 use crate::access::Permission;
 use crate::access::TokenScope;
+use crate::projects::EnvironmentKind;
 use crate::tables::ApiToken;
+use crate::tables::Environment;
 use crate::tables::NewApiToken;
 use crate::tables::Project;
+use crate::test_mcp::DEFAULT_TEST_CANARY_TOKEN_HOURS;
+use crate::test_mcp::DEFAULT_TEST_DATA_TOKEN_HOURS;
+use crate::test_mcp::MAX_TEST_TOKEN_HOURS;
 use crate::tokens::CreatedToken;
 use crate::tokens::DEFAULT_LIFETIME_DAYS;
 use crate::tokens::LIFETIMES_DAYS;
@@ -65,8 +70,11 @@ pub(crate) async fn tokens(
 	Ok(out)
 }
 
-/// A token as managers see it, with its project's slug.
-async fn summary(db: &impl leptoskit_db::Read, row: &ApiToken) -> rpc::Result<TokenSummary> {
+/// A token as managers see it, with its project's slug and environment's name.
+pub(crate) async fn summary(
+	db: &impl leptoskit_db::Read,
+	row: &ApiToken,
+) -> rpc::Result<TokenSummary> {
 	let project = match row.project_id {
 		Some(project) => Some(
 			Project::query()
@@ -77,6 +85,16 @@ async fn summary(db: &impl leptoskit_db::Read, row: &ApiToken) -> rpc::Result<To
 		),
 		None => None,
 	};
+	let environment = match row.environment_id {
+		Some(environment) => Some(
+			Environment::query()
+				.filter(|row| row.id.eq(environment))
+				.one(db)
+				.await?
+				.name,
+		),
+		None => None,
+	};
 
 	Ok(TokenSummary {
 		id: row.id.uuid(),
@@ -84,6 +102,7 @@ async fn summary(db: &impl leptoskit_db::Read, row: &ApiToken) -> rpc::Result<To
 		prefix: row.prefix.clone(),
 		scopes: row.scopes.0.clone(),
 		project,
+		environment,
 		expires_at: row.expires_at,
 		last_used_at: row.last_used_at,
 		created_by: row.created_by.uuid(),
@@ -102,20 +121,30 @@ fn too_strong(why: &str) -> rpc::Error {
 /// happen in one serializable transaction, with the mutation runner's
 /// retries, through [`MintToken`], which is never registered and so never
 /// runs with a request ID.
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn create_token(
 	cx: &rpc::ActionCx,
 	organization: String,
 	name: String,
 	scopes: Vec<TokenScope>,
 	project: Option<String>,
+	environment: Option<String>,
 	expires_in_days: Option<u32>,
+	expires_in_hours: Option<u32>,
 ) -> rpc::Result<CreatedToken> {
+	if scopes.contains(&TokenScope::TestCanary) {
+		super::test_mcp::require_fresh_sign_in(cx.context(), "mint a production test_canary token")
+			.await?;
+	}
+
 	cx.mutate(MintToken {
 		organization,
 		name,
 		scopes,
 		project,
+		environment,
 		expires_in_days,
+		expires_in_hours,
 	})
 	.await
 }
@@ -129,7 +158,9 @@ pub(crate) struct MintToken {
 	name: String,
 	scopes: Vec<TokenScope>,
 	project: Option<String>,
+	environment: Option<String>,
 	expires_in_days: Option<u32>,
+	expires_in_hours: Option<u32>,
 }
 
 impl rpc::Operation for MintToken {
@@ -151,7 +182,9 @@ async fn mint(cx: &rpc::MutationCx, args: MintToken) -> rpc::Result<CreatedToken
 		name,
 		scopes,
 		project,
+		environment,
 		expires_in_days,
+		expires_in_hours,
 	} = args;
 	// Managing tokens takes a person, so no token gets past this to make
 	// another: a token it made would outlive its own revocation.
@@ -162,15 +195,6 @@ async fn mint(cx: &rpc::MutationCx, args: MintToken) -> rpc::Result<CreatedToken
 		Permission::ManageTokens,
 	)
 	.await?;
-	let name = name.trim().to_owned();
-
-	if name.is_empty() || name.chars().count() > MAX_NAME_LEN || name.chars().any(char::is_control)
-	{
-		return Err(rpc::Error::invalid(format!(
-			"invalid_name: a token's name has 1 to {MAX_NAME_LEN} characters and no control \
-			 characters"
-		)));
-	}
 
 	let mut scopes = scopes;
 	scopes.sort_unstable();
@@ -182,17 +206,19 @@ async fn mint(cx: &rpc::MutationCx, args: MintToken) -> rpc::Result<CreatedToken
 		));
 	}
 
-	let days = expires_in_days.unwrap_or(DEFAULT_LIFETIME_DAYS);
+	let has_test_scope = scopes.iter().any(|scope| scope.requires_environment());
 
-	if !LIFETIMES_DAYS.contains(&days) {
-		let (last, rest) = LIFETIMES_DAYS.split_last().unwrap_or((&0, &[]));
-		return Err(rpc::Error::invalid(format!(
-			"invalid_lifetime: a token lives {} or {last} days",
-			rest.iter()
-				.map(ToString::to_string)
-				.collect::<Vec<_>>()
-				.join(", ")
-		)));
+	if has_test_scope && scopes.len() > 1 {
+		return Err(rpc::Error::invalid(
+			"invalid_scopes: `test_data` and `test_canary` tokens cannot be combined with other \
+			 scopes",
+		));
+	}
+
+	if !has_test_scope && environment.is_some() {
+		return Err(rpc::Error::invalid(
+			"invalid_environment: only `test_data` and `test_canary` tokens bind to an environment",
+		));
 	}
 
 	// What the person may give, by role.
@@ -222,8 +248,133 @@ async fn mint(cx: &rpc::MutationCx, args: MintToken) -> rpc::Result<CreatedToken
 		None => None,
 	};
 
+	let env_row = if has_test_scope {
+		let Some(project_row) = &project else {
+			return Err(rpc::Error::invalid(
+				"project_required: `test_data` and `test_canary` tokens must name both `project` \
+				 and `environment`",
+			));
+		};
+		let Some(env_name) = environment else {
+			return Err(rpc::Error::invalid(
+				"environment_required: `test_data` and `test_canary` tokens must bind to one \
+				 `environment`",
+			));
+		};
+		let env_row = super::projects::environment(cx.tx(), project_row, &env_name).await?;
+
+		if scopes.contains(&TokenScope::TestData) && env_row.kind == EnvironmentKind::Production {
+			return Err(rpc::Error::invalid(
+				"invalid_scope: `test_data` cannot bind to a production environment; use \
+				 `test_canary`",
+			));
+		}
+
+		if scopes.contains(&TokenScope::TestCanary) {
+			if env_row.kind != EnvironmentKind::Production {
+				return Err(rpc::Error::invalid(
+					"invalid_scope: `test_canary` is only for production environments; use \
+					 `test_data`",
+				));
+			}
+
+			super::test_mcp::require_fresh_in_memory(
+				cx.context(),
+				"mint a production test_canary token",
+			)?;
+		}
+
+		Some(env_row)
+	} else {
+		None
+	};
+
 	let now = leptoskit_db::now();
-	let expires_at = now + chrono::TimeDelta::days(i64::from(days));
+	let expires_at = if has_test_scope {
+		if expires_in_days.is_some() {
+			return Err(rpc::Error::invalid(
+				"invalid_lifetime: test MCP tokens use `expires_in_hours` (1..=720)",
+			));
+		}
+
+		let default_hours = if scopes.contains(&TokenScope::TestCanary) {
+			DEFAULT_TEST_CANARY_TOKEN_HOURS
+		} else {
+			DEFAULT_TEST_DATA_TOKEN_HOURS
+		};
+		let hours = expires_in_hours.unwrap_or(default_hours);
+
+		if !(1..=MAX_TEST_TOKEN_HOURS).contains(&hours) {
+			return Err(rpc::Error::invalid(format!(
+				"invalid_lifetime: a test MCP token lives 1 to {MAX_TEST_TOKEN_HOURS} hours"
+			)));
+		}
+
+		now + chrono::TimeDelta::hours(i64::from(hours))
+	} else {
+		if expires_in_hours.is_some() {
+			return Err(rpc::Error::invalid(
+				"invalid_lifetime: `expires_in_hours` is only for `test_data` and `test_canary` \
+				 tokens",
+			));
+		}
+
+		let days = expires_in_days.unwrap_or(DEFAULT_LIFETIME_DAYS);
+
+		if !LIFETIMES_DAYS.contains(&days) {
+			let (last, rest) = LIFETIMES_DAYS.split_last().unwrap_or((&0, &[]));
+			return Err(rpc::Error::invalid(format!(
+				"invalid_lifetime: a token lives {} or {last} days",
+				rest.iter()
+					.map(ToString::to_string)
+					.collect::<Vec<_>>()
+					.join(", ")
+			)));
+		}
+
+		now + chrono::TimeDelta::days(i64::from(days))
+	};
+
+	mint_token_row(
+		cx,
+		&access,
+		&organization,
+		name,
+		scopes,
+		project.as_ref().map(|project| project.id),
+		env_row.as_ref().map(|env| env.id),
+		expires_at,
+		"token.create",
+	)
+	.await
+}
+
+/// Shared serializable insertion + audit log writer used by both `create_token`
+/// and `create_test_mcp_token`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn mint_token_row(
+	cx: &rpc::MutationCx,
+	access: &authorize::Access,
+	organization: &str,
+	name: String,
+	scopes: Vec<TokenScope>,
+	project_id: Option<Id<Project>>,
+	environment_id: Option<Id<Environment>>,
+	expires_at: leptoskit_db::Timestamp,
+	audit_action: &str,
+) -> rpc::Result<CreatedToken> {
+	let name = name.trim().to_owned();
+
+	if name.is_empty() || name.chars().count() > MAX_NAME_LEN || name.chars().any(char::is_control)
+	{
+		return Err(rpc::Error::invalid(format!(
+			"invalid_name: a token's name has 1 to {MAX_NAME_LEN} characters and no control \
+			 characters"
+		)));
+	}
+
+	let organization_id = access.organization.id;
+	let now = leptoskit_db::now();
 
 	// A live token's name is unique in its organisation, so a request sent
 	// again after its answer was lost can't quietly make a second token the
@@ -268,7 +419,8 @@ async fn mint(cx: &rpc::MutationCx, args: MintToken) -> rpc::Result<CreatedToken
 		.map_err(|_| rpc::Error::server("the server has no randomness to make a token with"))?;
 	let row = NewApiToken {
 		organization_id,
-		project_id: project.as_ref().map(|project| project.id),
+		project_id,
+		environment_id,
 		name,
 		scopes: leptoskit_db::Json(scopes),
 		prefix: generated.lookup.clone(),
@@ -283,7 +435,7 @@ async fn mint(cx: &rpc::MutationCx, args: MintToken) -> rpc::Result<CreatedToken
 	audit::record(
 		cx.tx(),
 		&Actor::from(&access.caller),
-		"token.create",
+		audit_action,
 		Some(organization_id),
 		row.project_id,
 		Some(format!(
