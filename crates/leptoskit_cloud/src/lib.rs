@@ -89,6 +89,7 @@ pub mod solana;
 // would otherwise compile rows it can't. Clients see view types instead.
 #[cfg(feature = "server")]
 pub mod tables;
+pub mod test_mcp;
 pub mod tokens;
 pub mod users;
 pub mod workers;

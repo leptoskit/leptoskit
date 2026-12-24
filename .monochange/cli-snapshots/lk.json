@@ -4436,6 +4436,317 @@
         {
           "path": [
             "cloud",
+            "test"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Configures an environment's Test & Seeding MCP, mints short-lived environment-bound test tokens, and prints MCP client config snippets",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "commands": [
+            {
+              "path": [
+                "cloud",
+                "test",
+                "status"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Shows the environment's Test & Seeding MCP mode, limits, expiry, and Streamable HTTP endpoint URL",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              }
+            },
+            {
+              "path": [
+                "cloud",
+                "test",
+                "enable"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Enables Test & Seeding MCP on a non-production environment, or opens a time-boxed break-glass window (`--window`) or bounded Canary Mode (`--canary`) on production",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--window"
+                  ],
+                  "canonical_name": "--window",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Open a time-boxed break-glass window (e.g. `30m`, `2h`, `4h`; max `4h`)",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--canary"
+                  ],
+                  "canonical_name": "--canary",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Enable bounded Canary Mode (`canary = true` fixtures only, strict caps)",
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                },
+                {
+                  "names": [
+                    "--reason"
+                  ],
+                  "canonical_name": "--reason",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Audit reason (mandatory for break-glass windows and production Canary Mode)",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--domain"
+                  ],
+                  "canonical_name": "--domain",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Allowed synthetic email domain (repeatable; must be `*.invalid` or `*.example`)",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--max-users"
+                  ],
+                  "canonical_name": "--max-users",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Maximum active synthetic test accounts permitted by Cloud",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--max-ttl-minutes"
+                  ],
+                  "canonical_name": "--max-ttl-minutes",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Maximum synthetic test account TTL in minutes permitted by Cloud",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--allow-rpc-bridge"
+                  ],
+                  "canonical_name": "--allow-rpc-bridge",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Whether to expose `test_call_rpc` (`true` or `false`; refused in production Canary Mode)",
+                  "value": {
+                    "kind": "enum",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cloud",
+                "test",
+                "disable"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Immediately disables Test & Seeding MCP on the environment (kill switch). Pass `--cleanup` to also sweep active synthetic test accounts",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--cleanup"
+                  ],
+                  "canonical_name": "--cleanup",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Sweep all active synthetic test accounts in the running app after disabling",
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                },
+                {
+                  "names": [
+                    "--reason"
+                  ],
+                  "canonical_name": "--reason",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Optional audit reason recorded alongside the disable event",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cloud",
+                "test",
+                "token"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Mints a short-lived, environment-bound test token (`test_data` on non-prod, `test_canary` on production)",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "commands": [
+                {
+                  "path": [
+                    "cloud",
+                    "test",
+                    "token",
+                    "create"
+                  ],
+                  "hidden": false,
+                  "max_bump": "major",
+                  "summary": "Creates a new environment-bound `test_data` or `test_canary` token",
+                  "parser": {
+                    "flags_are_posix_noncompliant": false,
+                    "options_must_precede_arguments": false,
+                    "option_arg_separators": [
+                      " ",
+                      "="
+                    ]
+                  },
+                  "options": [
+                    {
+                      "names": [
+                        "--expires-hours"
+                      ],
+                      "canonical_name": "--expires-hours",
+                      "hidden": false,
+                      "global": false,
+                      "summary": "Token lifetime in hours (1..=720; defaults to 168h non-prod, 24h production)",
+                      "value": {
+                        "kind": "string",
+                        "required": false,
+                        "repeatable": true,
+                        "variadic": false
+                      }
+                    }
+                  ],
+                  "positionals": [
+                    {
+                      "name": "name",
+                      "hidden": false,
+                      "summary": "Human-readable token name (e.g. `staging-uat-agent`)",
+                      "value": {
+                        "kind": "string",
+                        "required": true,
+                        "repeatable": true,
+                        "variadic": false
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "path": [
+                "cloud",
+                "test",
+                "mcp-config"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Prints a ready-to-paste MCP client configuration JSON snippet using an environment variable placeholder (`${LEPTOSKIT_CLOUD_TEST_TOKEN}`)",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "cloud",
             "operator"
           ],
           "hidden": false,

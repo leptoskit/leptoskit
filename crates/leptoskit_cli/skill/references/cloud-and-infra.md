@@ -38,26 +38,27 @@ lk cloud logs --follow
 
 <!-- {=cloudCommands} -->
 
-| Command                                                         | What it does                                                                                              |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `lk cloud login` / `logout` / `whoami`                          | Authenticate with the control plane (device code) and inspect current identity and organizations          |
-| `lk cloud launch`                                               | Create, link, preview cost, and ship the first deployment in one step                                     |
-| `lk cloud project ...` / `lk cloud link <slug>`                 | Manage projects or bind `leptoskit.toml` to an existing cloud project                                     |
-| `lk deploy` / `lk cloud deploy` / `status` / `logs --follow`    | Ship a release, inspect readiness/URL/metrics, and stream runtime logs                                    |
-| `lk cloud deployments` / `rollback` / `cancel`                  | List recent deployments, roll back to an earlier one, or stop one that is still queued or building        |
-| `lk cloud env ...`                                              | Manage production and preview environments (`create`, `update`, `wake`, `list`, `delete`)                 |
-| `lk cloud var ...` / `lk cloud secret ...`                      | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`) |
-| `lk cloud domain ...`                                           | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS                                |
-| `lk cloud db ...`                                               | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`)   |
-| `lk cloud notifications` / `lk cloud users ...`                 | Inspect hosted notifications and manage hosted app users                                                  |
-| `lk cloud publish` / `lk cloud publications`                    | Build and upload store artifacts on a remote build worker using environment secrets                       |
-| `lk cloud billing ...` / `lk cloud usage` / `lk cloud estimate` | Preview plan cost, inspect monthly usage, and manage Stripe or Solana Subscriptions billing               |
-| `lk cloud invite redeem <code>` / `lk cloud waitlist join`      | Redeem an operator invite code or join an invite-only cloud's waitlist                                    |
-| `lk cloud token ...` / `lk cloud org ...` / `lk cloud open`     | Create scoped CI tokens, manage organizations, or open the live HTTPS URL in a browser                    |
+| Command                                                         | What it does                                                                                                  |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `lk cloud login` / `logout` / `whoami`                          | Authenticate with the control plane (device code) and inspect current identity and organizations              |
+| `lk cloud launch`                                               | Create, link, preview cost, and ship the first deployment in one step                                         |
+| `lk cloud project ...` / `lk cloud link <slug>`                 | Manage projects or bind `leptoskit.toml` to an existing cloud project                                         |
+| `lk deploy` / `lk cloud deploy` / `status` / `logs --follow`    | Ship a release, inspect readiness/URL/metrics, and stream runtime logs                                        |
+| `lk cloud deployments` / `rollback` / `cancel`                  | List recent deployments, roll back to an earlier one, or stop one that is still queued or building            |
+| `lk cloud env ...`                                              | Manage production and preview environments (`create`, `update`, `wake`, `list`, `delete`)                     |
+| `lk cloud var ...` / `lk cloud secret ...`                      | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`)     |
+| `lk cloud domain ...`                                           | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS                                    |
+| `lk cloud db ...`                                               | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`)       |
+| `lk cloud notifications` / `lk cloud users ...`                 | Inspect hosted notifications and manage hosted app users                                                      |
+| `lk cloud test ...`                                             | Configure per-environment Test & Seeding MCP, mint environment-bound test tokens, and print MCP client config |
+| `lk cloud publish` / `lk cloud publications`                    | Build and upload store artifacts on a remote build worker using environment secrets                           |
+| `lk cloud billing ...` / `lk cloud usage` / `lk cloud estimate` | Preview plan cost, inspect monthly usage, and manage Stripe or Solana Subscriptions billing                   |
+| `lk cloud invite redeem <code>` / `lk cloud waitlist join`      | Redeem an operator invite code or join an invite-only cloud's waitlist                                        |
+| `lk cloud token ...` / `lk cloud org ...` / `lk cloud open`     | Create scoped CI tokens, manage organizations, or open the live HTTPS URL in a browser                        |
 
 <!-- {/cloudCommands} -->
 
-Every `lk cloud` command accepts `--json`, `--url`, `--org`, `--project`, and `-e / --environment`. Operator binaries installed on `PATH` (`leptoskit-cloud-<name>`) dispatch Cargo-style via `lk cloud <name>`.
+Every `lk cloud` command accepts `--json`, `--url`, `--org`, `--project`, and `-e / --environment` (alias `--env`). Operator binaries installed on `PATH` (`leptoskit-cloud-<name>`) dispatch Cargo-style via `lk cloud <name>`.
 
 ### Configuration (`[cloud]` in `leptoskit.toml`)
 
@@ -73,31 +74,67 @@ backups = "daily" # "daily" or "continuous"
 [cloud.storage.buckets.uploads]
 public = false
 max_size_gb = 10
+
+[cloud.test_mcp]
+allowed_domains = ["test.invalid"]
+max_active_users = 200
+max_ttl_minutes = 4320
+allow_rpc_bridge = true
+
+[cloud.test_mcp.production]
+allow_canary = false # set true ONLY if this app intentionally exposes `#[mcp::fixture(canary = true)]` checks in production
+
+[cloud.environments.staging]
+test_mcp = true # non-production environments only; refused on any EnvironmentKind::Production environment
 ```
 
 - When `[cloud].project` is configured, plain `lk deploy` deploys directly to LeptosKit Cloud.
 - Set secrets only via stdin or `--from-env`: `lk cloud secret set DATABASE_KEY --from-env DATABASE_KEY` (never pass secret values as positional arguments).
 - Autonomous billing: `lk cloud billing status` and `lk cloud billing solana prepare|verify|cancel|resume`. Over MCP, Solana tools return unsigned instructions for external signing; on CLI with a `billing`-scoped token you can pass `--keypair <path> --submit`.
 
+### Per-environment Test & Seeding MCP (`lk cloud test`)
+
+Every environment defaults to **disabled** (`403 test_mcp_disabled`). Environment classification is structural (`EnvironmentKind::Production | Staging | Preview` via `LEPTOSKIT_ENVIRONMENT_KIND` + JWT `env_kind`), never inferred from environment name.
+
+```sh
+# Non-production (staging / preview): developers, admins, and owners
+lk cloud test enable -e staging
+lk cloud test token create uat-agent -e staging --expires-hours 24
+lk cloud test mcp-config -e staging
+
+# Production (Owner/Admin + fresh 5-minute sign-in/MFA + mandatory --reason)
+lk cloud test enable -e production --window 60m --reason "Verify fix INC-412"
+lk cloud test enable -e production --canary --reason "Post-deploy synthetic check"
+lk cloud test token create prod-canary -e production --expires-hours 12
+
+# Kill switch (immediately disables endpoint; --cleanup sweeps all active synthetic accounts)
+lk cloud test disable -e staging --cleanup
+lk cloud test disable -e production --cleanup --reason "Done"
+```
+
+- `test_data` (non-prod) and `test_canary` (prod) tokens are bound to one `(project, environment)` and grant **zero** regular Cloud RPC permissions.
+- Production requires **three independent locks**: (1) app opt-in (`[cloud.test_mcp.production] allow_canary = true` + `#[mcp::fixture(canary = true)]`), (2) Owner/Admin fresh-MFA `Window` (<= 4h) or `Canary` activation with `--reason`, and (3) runtime `auth.test_accounts` isolation (real customer accounts are always refused with `403 not_synthetic_account`).
+
 ### Cloud MCP tools & security rules
 
 <!-- {=mcpCloudTools} -->
 
-| Tool                                  | What it does                                                                |
-| ------------------------------------- | --------------------------------------------------------------------------- |
-| `cloud_estimate`                      | Estimates monthly cost from `[cloud]` in `leptoskit.toml` without deploying |
-| `cloud_deploy`                        | Archives source and triggers a rolling deployment to LeptosKit Cloud        |
-| `cloud_status`                        | Reads environment state, readiness, live URL, and replica health            |
-| `cloud_logs`                          | Fetches recent runtime logs for an environment                              |
-| `cloud_secrets_list`                  | Lists secret **names** only (never reveals secret values)                   |
-| `cloud_invite_redeem`                 | Redeems an operator invite code for invite-only clouds                      |
-| `cloud_env_wake`                      | Wakes a hibernated preview or scale-to-zero environment                     |
-| `cloud_billing_status`                | Checks current plan, usage metering, and payment status                     |
-| `cloud_billing_solana_prepare`        | Builds an unsigned Solana Subscriptions transaction for wallet approval     |
-| `cloud_billing_solana_verify`         | Verifies a signed Solana billing transaction on-chain                       |
-| `cloud_billing_solana_cancel_prepare` | Builds an unsigned Solana subscription cancellation transaction             |
-| `cloud_billing_solana_resume_prepare` | Builds an unsigned Solana subscription resume transaction                   |
-| `db_check`                            | Validates Rust database schemas and migration drift before deploying        |
+| Tool                                  | What it does                                                                           |
+| ------------------------------------- | -------------------------------------------------------------------------------------- |
+| `cloud_estimate`                      | Estimates monthly cost from `[cloud]` in `leptoskit.toml` without deploying            |
+| `cloud_deploy`                        | Archives source and triggers a rolling deployment to LeptosKit Cloud                   |
+| `cloud_status`                        | Reads environment state, readiness, live URL, and replica health                       |
+| `cloud_logs`                          | Fetches recent runtime logs for an environment                                         |
+| `cloud_secrets_list`                  | Lists secret **names** only (never reveals secret values)                              |
+| `cloud_test_status`                   | Reads an environment's Test & Seeding MCP policy, limits, and endpoint URL (read-only) |
+| `cloud_invite_redeem`                 | Redeems an operator invite code for invite-only clouds                                 |
+| `cloud_env_wake`                      | Wakes a hibernated preview or scale-to-zero environment                                |
+| `cloud_billing_status`                | Checks current plan, usage metering, and payment status                                |
+| `cloud_billing_solana_prepare`        | Builds an unsigned Solana Subscriptions transaction for wallet approval                |
+| `cloud_billing_solana_verify`         | Verifies a signed Solana billing transaction on-chain                                  |
+| `cloud_billing_solana_cancel_prepare` | Builds an unsigned Solana subscription cancellation transaction                        |
+| `cloud_billing_solana_resume_prepare` | Builds an unsigned Solana subscription resume transaction                              |
+| `db_check`                            | Validates Rust database schemas and migration drift before deploying                   |
 
 <!-- {/mcpCloudTools} -->
 

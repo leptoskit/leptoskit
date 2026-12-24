@@ -48,11 +48,12 @@ uuid = { workspace = true, optional = true }
 axum = { workspace = true, features = ["tokio"] }
 http = { workspace = true }
 http-body-util = "0.1"
-leptoskit_auth = { workspace = true, features = ["sqlite", "axum", "rpc"] }
+leptoskit_auth = { workspace = true, features = ["sqlite", "axum", "platform", "rpc"] }
 leptoskit_db = { workspace = true, features = ["sqlite"] }
 leptoskit_idp = { workspace = true, features = ["sqlite", "axum"] }
 leptoskit_rpc = { workspace = true, features = ["sqlite", "server", "ssr"] }
 leptoskit_rpc_codegen = { workspace = true, features = ["generators"] }
+ring = "0.17"
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tower = { workspace = true, features = ["util"] }
@@ -88,6 +89,7 @@ server = [
 	"dep:uuid",
 	"leptoskit_auth/server",
 	"leptoskit_auth/axum",
+	"leptoskit_auth/platform",
 	"leptoskit_auth/rpc",
 	"leptoskit_db/server",
 	"leptoskit_idp/server",

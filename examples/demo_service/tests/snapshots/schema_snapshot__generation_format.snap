@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "04dcbff7230009cc3078a1852a1ac705f57f777391bd7ab4803ea22e81155795",
+  "admin_schema_json": "a6859201a1b0041c48ed5e88a870f6a4a9370d935e2d1c25cd6e5b5ac79fd64d",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -52,6 +52,9 @@ expression: snapshot
       "auth_setup_links_organization_id_key",
       "auth_setup_links_token_hash_key",
       "auth_sso_connections_organization_id_key",
+      "auth_test_accounts_account_id_key",
+      "auth_test_accounts_expires_at_idx",
+      "auth_test_accounts_run_id_idx",
       "auth_totp_account_id_key",
       "auth_wallets_account_id_idx",
       "auth_wallets_chain_address_key",
@@ -90,6 +93,7 @@ expression: snapshot
       "environment_placements_environment_id_key",
       "environment_placements_hostname_key",
       "environment_statuses_environment_id_key",
+      "environment_test_policies_environment_id_key",
       "environments_project_id_name_key",
       "event_schemas_name_idx",
       "events_distinct_id_timestamp_idx",
@@ -231,6 +235,7 @@ expression: snapshot
       "auth_sessions",
       "auth_setup_links",
       "auth_sso_connections",
+      "auth_test_accounts",
       "auth_totp",
       "auth_wallets",
       "billing_accounts",
@@ -253,6 +258,7 @@ expression: snapshot
       "domains",
       "environment_placements",
       "environment_statuses",
+      "environment_test_policies",
       "environments",
       "event_definitions",
       "event_schemas",
@@ -365,8 +371,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 358,
-    "sql_sha256": "ff3e230c6162cc72ebf9da7b04640f6b1613ad669436501095ee97ec01efbb07"
+    "objects": 364,
+    "sql_sha256": "02879ff45922ac59e2906a602f9b0be18cf2a0a94782782fab26d3dca3124655"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -447,8 +453,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "c2ff115dd397d4b37716b8cf7d58841659a8992d3762628986a05e26fc04a8a1",
-  "format": 31,
+  "fingerprint": "5fd5a4e73016e58251274892258a4e3fbc1540bb5b652b3f3c7957e156eb0a5c",
+  "format": 32,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -497,6 +503,9 @@ expression: snapshot
       "auth_setup_links_organization_id_key",
       "auth_setup_links_token_hash_key",
       "auth_sso_connections_organization_id_key",
+      "auth_test_accounts_account_id_key",
+      "auth_test_accounts_expires_at_idx",
+      "auth_test_accounts_run_id_idx",
       "auth_totp_account_id_key",
       "auth_wallets_account_id_idx",
       "auth_wallets_chain_address_key",
@@ -535,6 +544,7 @@ expression: snapshot
       "environment_placements_environment_id_key",
       "environment_placements_hostname_key",
       "environment_statuses_environment_id_key",
+      "environment_test_policies_environment_id_key",
       "environments_project_id_name_key",
       "event_schemas_name_idx",
       "events_distinct_id_timestamp_idx",
@@ -676,6 +686,7 @@ expression: snapshot
       "auth_sessions",
       "auth_setup_links",
       "auth_sso_connections",
+      "auth_test_accounts",
       "auth_totp",
       "auth_wallets",
       "billing_accounts",
@@ -698,6 +709,7 @@ expression: snapshot
       "domains",
       "environment_placements",
       "environment_statuses",
+      "environment_test_policies",
       "environments",
       "event_definitions",
       "event_schemas",
@@ -810,7 +822,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 358,
-    "sql_sha256": "ff3e230c6162cc72ebf9da7b04640f6b1613ad669436501095ee97ec01efbb07"
+    "objects": 364,
+    "sql_sha256": "02879ff45922ac59e2906a602f9b0be18cf2a0a94782782fab26d3dca3124655"
   }
 }

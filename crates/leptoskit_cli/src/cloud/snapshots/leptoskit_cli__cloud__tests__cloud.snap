@@ -36,6 +36,7 @@ Commands:
   token          Manages scoped API tokens for CI
   link           Links leptoskit.toml to an existing cloud project
   users          Finds and helps an environment's app's users: lists them, shows one, disables, unlocks or signs them out, and signs in as them
+  test           Configures an environment's Test & Seeding MCP, mints short-lived environment-bound test tokens, and prints MCP client config snippets
   operator       Operator-only cloud administration (invites and Solana collection)
   help           Print this message or the help of the given subcommand(s)
 

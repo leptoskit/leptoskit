@@ -91,6 +91,7 @@ impl Locale {
 		} else {
 			quote!(None)
 		};
+
 		let number = pattern.tokens(runtime);
 		let steps = steps.iter().map(|step| step.tokens(runtime));
 
@@ -114,6 +115,7 @@ impl Locale {
 			NumberStyle::Percent => "percentPattern",
 			NumberStyle::Currency { .. } => "currencyPattern",
 		};
+
 		let written = self.text(key);
 		let (positive, negative) = split_signs(written);
 		let layout = Layout::parse(positive);
@@ -134,6 +136,7 @@ impl Locale {
 			NumberStyle::Currency { code, shown } => self.symbol(code, shown),
 			NumberStyle::Decimal | NumberStyle::Percent => String::new(),
 		};
+
 		let around = |written: &str, sign: &str| {
 			let (before, after) = split_number(written);
 			[
@@ -145,11 +148,13 @@ impl Locale {
 		Pattern {
 			zero: self.zero(),
 			decimal: separator("decimal", "currencyDecimal"),
+
 			group: if format.grouped && grouping[0] > 0 {
 				separator("group", "currencyGroup")
 			} else {
 				String::new()
 			},
+
 			grouping,
 			fraction: format.fraction.unwrap_or_else(|| match &format.style {
 				NumberStyle::Currency { code, .. } => {
@@ -158,8 +163,10 @@ impl Locale {
 				}
 				_ => layout.fraction,
 			}),
+
 			scale: format.scale,
 			positive: around(positive, ""),
+
 			negative: match negative {
 				// The pattern says where its sign goes.
 				Some(negative) => around(negative, ""),
@@ -189,11 +196,13 @@ impl Locale {
 						Side::Before => symbol.chars().next_back(),
 						Side::After => symbol.chars().next(),
 					};
+
 					let space = touches && edge.is_some_and(|edge| !is_currency_sign(edge));
 
 					if space && side == Side::After {
 						affix.push('\u{a0}');
 					}
+
 					affix.push_str(symbol);
 					if space && side == Side::Before {
 						affix.push('\u{a0}');
@@ -207,6 +216,7 @@ impl Locale {
 
 	fn symbol(&self, code: &str, shown: &Symbol) -> String {
 		let short = || self.get_text(&format!("${code}")).unwrap_or(code);
+
 		match shown {
 			Symbol::Text(symbol) => symbol.clone(),
 			Symbol::Code => code.to_owned(),
@@ -226,6 +236,7 @@ impl Locale {
 		} else {
 			"compact-short"
 		};
+
 		let patterns = self.values[key]
 			.as_array()
 			.expect("every locale has compact patterns");
@@ -234,11 +245,13 @@ impl Locale {
 		for (index, pattern) in patterns.iter().enumerate() {
 			let digits = index as u8 + 4;
 			let step = self.step(digits, pattern);
+
 			let unchanged = match steps.last() {
 				Some(last) => last.shift == step.shift && last.forms == step.forms,
 				// Numbers no word shortens are written whole.
 				None => step.shift == 0 && step.forms.iter().all(|(_, unit)| is_empty(unit)),
 			};
+
 			if !unchanged {
 				steps.push(step);
 			}
@@ -270,6 +283,7 @@ impl Locale {
 				self.affix(after, "", Side::After),
 			]
 		};
+
 		let other = unit(other);
 		// `0` alone means the number is not shortened at this size.
 		let shift = if is_empty(&other) { 0 } else { digits - zeros };
@@ -281,8 +295,10 @@ impl Locale {
 					forms.push((variant, unit(form)));
 				}
 			}
+
 			forms.retain(|(_, form)| *form != other);
 		}
+
 		forms.push(("Other", other));
 
 		Step {

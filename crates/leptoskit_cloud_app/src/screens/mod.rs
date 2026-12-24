@@ -20,6 +20,7 @@ pub mod project;
 pub mod project_settings;
 pub mod projects;
 pub mod sign_in;
+pub mod test_mcp;
 pub mod username;
 pub mod users;
 pub mod welcome;

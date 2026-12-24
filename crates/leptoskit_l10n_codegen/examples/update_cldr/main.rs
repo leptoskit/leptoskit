@@ -52,12 +52,14 @@ fn main() -> Result<()> {
 	let dates = release.join("cldr-dates-full/package/main");
 
 	let mut tags = BTreeSet::new();
+
 	for entry in std::fs::read_dir(&numbers).context("cldr-numbers-full is not unpacked there")? {
 		tags.insert(entry?.file_name().to_string_lossy().into_owned());
 	}
 
 	let shared = shared(&core, &tags)?;
 	let mut locales = BTreeMap::new();
+
 	for tag in &tags {
 		let mut locale = Map::new();
 		read_numbers(
@@ -72,11 +74,13 @@ fn main() -> Result<()> {
 	}
 
 	let mut lines = format!("{}\n", Value::Object(shared.clone()));
+
 	for (tag, locale) in &locales {
 		let own = match parent(tag, &shared, &tags) {
 			Some(parent) => differences(locale, &locales[&parent]),
 			None => locale.clone(),
 		};
+
 		let _ = writeln!(lines, "{}", json!({ tag: own }));
 	}
 
@@ -137,12 +141,14 @@ fn shared(core: &Path, tags: &BTreeSet<String>) -> Result<Map<String, Value>> {
 
 	let currency = read("currencyData.json")?;
 	let mut digits = Map::new();
+
 	for (code, fraction) in object(&currency, "/supplemental/currencyData/fractions")? {
 		let count: u8 = fraction
 			.get("_digits")
 			.and_then(Value::as_str)
 			.context("a currency has no digits")?
 			.parse()?;
+
 		if count != 2 {
 			digits.insert(code.clone(), count.into());
 		}
@@ -150,6 +156,7 @@ fn shared(core: &Path, tags: &BTreeSet<String>) -> Result<Map<String, Value>> {
 
 	let systems = read("numberingSystems.json")?;
 	let mut zeros = Map::new();
+
 	for (system, spec) in object(&systems, "/supplemental/numberingSystems")? {
 		if let Some(all) = spec.get("_digits").and_then(Value::as_str) {
 			let zero = all
@@ -168,17 +175,20 @@ fn shared(core: &Path, tags: &BTreeSet<String>) -> Result<Map<String, Value>> {
 	let mut twelve_hours = Vec::new();
 	let mut exceptions = Map::new();
 	let clocks = object(&clocks, "/supplemental/timeData")?;
+
 	for (place, clock) in clocks {
 		let preferred = text(
 			clock.as_object().context("a clock is not an object")?,
 			"_preferred",
 		)?;
+
 		if place.contains('-') {
 			exceptions.insert(place.clone(), preferred.into());
 		} else if preferred == "h" {
 			twelve_hours.push(place.clone());
 		}
 	}
+
 	twelve_hours.sort_unstable();
 
 	Ok(Map::from_iter([
@@ -218,6 +228,7 @@ fn likely_subtags(
 
 	for tag in tags {
 		let language = tag.split('-').next().unwrap_or_default();
+
 		if let Some([_, _, region]) = likely.get(tag).and_then(split)
 			&& tag != ROOT
 		{
@@ -227,10 +238,12 @@ fn likely_subtags(
 		let Some([_, usual, _]) = likely.get(language).and_then(split) else {
 			continue;
 		};
+
 		for (key, value) in likely {
 			let Some((written, region)) = key.split_once('-') else {
 				continue;
 			};
+
 			if written == language
 				&& region.len() == 2
 				&& let Some([_, script, _]) = split(value)
@@ -240,6 +253,7 @@ fn likely_subtags(
 				scripts.insert(key.clone(), script.into());
 			}
 		}
+
 		if let Some(region) = tag.strip_prefix(&format!("{language}-{usual}-")) {
 			scripts.insert(format!("{language}-{region}"), usual.into());
 		}
@@ -255,6 +269,7 @@ fn day_periods(data: &Value) -> Result<Map<String, Value>> {
 
 	for (language, rules) in object(data, "/supplemental/dayPeriodRuleSet")? {
 		let mut hours = vec![""; 24];
+
 		for (period, rule) in rules
 			.as_object()
 			.context("a day period rule is not an object")?
@@ -262,8 +277,10 @@ fn day_periods(data: &Value) -> Result<Map<String, Value>> {
 			let hour = |key: &str| -> Option<usize> {
 				rule.get(key)?.as_str()?.split(':').next()?.parse().ok()
 			};
+
 			if let (Some(from), Some(before)) = (hour("_from"), hour("_before")) {
 				let mut at = from % 24;
+
 				while at != before % 24 {
 					hours[at] = period;
 					at = (at + 1) % 24;
@@ -288,10 +305,12 @@ fn parent(tag: &str, shared: &Map<String, Value>, tags: &BTreeSet<String>) -> Op
 	}
 
 	let mut shorter = tag;
+
 	while let Some((rest, _)) = shorter.rsplit_once('-') {
 		if tags.contains(rest) {
 			return Some(rest.to_owned());
 		}
+
 		shorter = rest;
 	}
 
@@ -306,9 +325,11 @@ fn differences(locale: &Map<String, Value>, parent: &Map<String, Value>) -> Map<
 		.filter(|(key, value)| parent.get(*key) != Some(value))
 		.map(|(key, value)| (key.clone(), value.clone()))
 		.collect();
+
 	for key in parent.keys().filter(|key| !locale.contains_key(*key)) {
 		own.insert(key.clone(), Value::Null);
 	}
+
 	own
 }
 
@@ -360,6 +381,7 @@ fn read_numbers(
 		text(section("percentFormats")?, "standard")?.into(),
 	);
 	set("currencyPattern", text(currency, "standard")?.into());
+
 	for width in ["short", "long"] {
 		let formats = decimals
 			.get(width)
@@ -418,6 +440,7 @@ fn read_currencies(path: &Path, tag: &str, locale: &mut Map<String, Value>) -> R
 			.unwrap_or(symbol);
 		// Even one written as its own code, so the data lists every currency.
 		locale.insert(format!("${code}"), symbol.into());
+
 		if narrow != symbol {
 			locale.insert(format!("${code}-narrow"), narrow.into());
 		}
@@ -473,17 +496,22 @@ fn read_dates(path: &Path, tag: &str, locale: &mut Map<String, Value>) -> Result
 	locale.insert("G".to_owned(), text(eras, "1")?.into());
 
 	let dates = object(&file, &format!("{calendar}/dateFormats"))?;
+
 	for width in ["full", "long", "medium", "short"] {
 		locale.insert(format!("date-{width}"), pattern(&dates[width])?.into());
 	}
+
 	let times = object(&file, &format!("{calendar}/timeFormats"))?;
+
 	for width in ["medium", "short"] {
 		locale.insert(format!("time-{width}"), pattern(&times[width])?.into());
 	}
+
 	let both = object(
 		&file,
 		&format!("{calendar}/dateTimeFormats-atTime/standard"),
 	)?;
+
 	for width in ["full", "long", "medium", "short"] {
 		locale.insert(format!("both-{width}"), text(both, width)?.into());
 	}

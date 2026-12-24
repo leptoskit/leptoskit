@@ -127,13 +127,19 @@ impl Caller {
 	}
 
 	/// Every token the matrix calls with: each role, with each scope, bound
-	/// and unbound.
+	/// and unbound (environment-bound scopes `test_data` and `test_canary`
+	/// are always bound to a project and environment).
 	fn tokens() -> Vec<Self> {
 		let mut tokens = Vec::new();
 
 		for maker in Role::ALL {
 			for scope in TokenScope::ALL {
-				for bound in [false, true] {
+				let bounds: &[bool] = if scope.requires_environment() {
+					&[true]
+				} else {
+					&[false, true]
+				};
+				for &bound in bounds {
 					tokens.push(Self::Token {
 						maker,
 						scope,
@@ -539,15 +545,42 @@ impl Arranging<'_> {
 				.await
 		};
 
-		let (value, _) = self
-			.app
-			.token(
-				As::Session(&session),
-				self.organization,
-				&[scope.name()],
-				bound.then_some("web"),
+		let (value, _) = if scope.requires_environment() {
+			let env_name = if scope == TokenScope::TestCanary {
+				"production"
+			} else {
+				"staging"
+			};
+			let created = self
+				.app
+				.call(
+					"create_test_mcp_token",
+					json!({
+						"organization": self.organization,
+						"project": "web",
+						"environment": env_name,
+						"name": format!("matrix-{}-{env_name}", scope.name()),
+						"expires_in_hours": 24,
+					}),
+					As::Session(&session),
+				)
+				.await
+				.expect(200)
+				.json();
+			(
+				created["value"].as_str().expect("a value").to_owned(),
+				created["token"]["id"].as_str().expect("an id").to_owned(),
 			)
-			.await;
+		} else {
+			self.app
+				.token(
+					As::Session(&session),
+					self.organization,
+					&[scope.name()],
+					bound.then_some("web"),
+				)
+				.await
+		};
 
 		if maker != Role::Owner {
 			let account = self.app.account(As::Session(&session)).await;
@@ -896,6 +929,30 @@ impl Fixture {
 					"hostname": "matrix.example.org",
 				})
 			}
+			"test_mcp_policy" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"environment": "staging",
+				})
+			}
+			"configure_test_mcp" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"environment": "staging",
+					"input": { "mode": "enabled" },
+				})
+			}
+			"create_test_mcp_token" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"environment": "staging",
+					"name": "matrix-test-token",
+					"expires_in_hours": 24,
+				})
+			}
 			"pair" => json!({ "code": self.pairing_code, "name": "matrix-worker" }),
 			"renew" => json!({ "job": nothing }),
 			"append_log" => json!({ "job": nothing, "attempt": 1, "seq": 0, "lines": ["hi"] }),
@@ -1057,8 +1114,8 @@ async fn every_token_is_allowed_what_its_maker_and_scope_both_are() {
 	let tokens = Caller::tokens();
 	assert_eq!(
 		tokens.len(),
-		84,
-		"every role, with every scope, bound or not"
+		96,
+		"every role, with every scope (bound or not, environment-bound for test scopes)"
 	);
 	run_all(tokens).await;
 }

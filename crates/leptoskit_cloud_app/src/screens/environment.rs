@@ -21,6 +21,7 @@ use leptoskit_cloud::deployments::ProcessCondition;
 use leptoskit_cloud::deployments::ProcessStatus;
 use leptoskit_cloud::projects::EnvironmentSummary;
 use leptoskit_cloud::projects::ProjectSummary;
+use leptoskit_cloud::test_mcp::TestMcpPolicyView;
 use leptoskit_cloud::workers::SuspendReason;
 
 use super::TerminalRow;
@@ -308,6 +309,10 @@ pub struct EnvironmentPage {
 	/// The app's users in sum, for those who see them, once something has
 	/// shipped.
 	pub users: Option<AppUsers>,
+	/// The environment's Test & Seeding MCP policy once the page is live.
+	pub test_mcp: Option<Load<TestMcpPolicyView>>,
+	/// The project's slug, for policy mutations.
+	pub project_slug: String,
 	/// Its organisation, which a stopped environment's words name.
 	pub organization: OrganizationSummary,
 	/// What the person is on its project.
@@ -362,11 +367,22 @@ impl EnvironmentPage {
 			// cluster: no app to ask.
 			Load::Ready(_) | Load::Failed(_) => None,
 		};
+		let test_mcp = match &status {
+			_ if !console.mounted.get() => None,
+			Load::Ready(status) if answers(status) => {
+				Some(match Load::of(&console.test_mcp.policy, rpc_problem) {
+					Load::Ready(policy) if policy.environment != route.env => Load::Loading,
+					policy => policy,
+				})
+			}
+			Load::Loading | Load::Ready(_) | Load::Failed(_) => None,
+		};
 
 		let free = nothing_pays(console, &place.organization.plan);
 
 		Some(Self {
 			role: place.project.role,
+			project_slug: place.project.slug,
 			organization: place.organization,
 			free,
 			sells: console.billing.plans.data().map(|plans| plans.sells),
@@ -377,6 +393,7 @@ impl EnvironmentPage {
 				href: format!("/{}/{}/{}/users", route.org, route.project, route.env),
 				summary,
 			}),
+			test_mcp,
 		})
 	}
 }
@@ -528,6 +545,16 @@ pub fn view(
 		.users
 		.as_ref()
 		.map(|users| app_users(&console, environment, users));
+	let test_mcp = page.test_mcp.as_ref().map(|policy| {
+		super::test_mcp::card(
+			&console,
+			&page.organization.slug,
+			&page.project_slug,
+			environment,
+			page.role,
+			policy,
+		)
+	});
 
 	// One column of cards, each across the page: what's running first, then
 	// its scale as facts, so no short card sits beside a tall one.
@@ -537,6 +564,7 @@ pub fn view(
 		.child(running)
 		.child(scale)
 		.children(users)
+		.children(test_mcp)
 		.child(in_the_terminal(
 			&console,
 			page,

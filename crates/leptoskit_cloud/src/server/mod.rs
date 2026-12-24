@@ -56,6 +56,7 @@ pub mod solana_payments;
 pub(crate) mod status;
 mod storage;
 pub(crate) mod subscriptions;
+pub(crate) mod test_mcp;
 mod throttle;
 pub mod tokens;
 pub(crate) mod transfers;
@@ -166,6 +167,9 @@ struct ServicesInner {
 	default_region: String,
 	invite_only: bool,
 	shipping: Shipping,
+	/// Optional control-plane-to-app bridge (`Idp` + `SharedAppRoutes`) used
+	/// by `configure_test_mcp(..., cleanup = true)` to sweep synthetic accounts.
+	app_bridge: Option<(leptoskit_idp::Idp, SharedAppRoutes)>,
 	/// Set once the provider has been asked about every running Stripe
 	/// subscription in this process (`subscriptions::reconcile_at_start`).
 	reconciled_at_start: tokio::sync::OnceCell<()>,
@@ -361,6 +365,7 @@ impl Shipping {
 
 impl Services {
 	/// The services over `db`, sending mail with `mailer`, at `origin`.
+	#[cfg(test)]
 	pub(crate) fn new(
 		db: &Db,
 		mailer: SharedMailer,
@@ -368,6 +373,26 @@ impl Services {
 		default_region: impl Into<String>,
 		invite_only: bool,
 		shipping: Shipping,
+	) -> Self {
+		Self::with_app_bridge(
+			db,
+			mailer,
+			origin,
+			default_region,
+			invite_only,
+			shipping,
+			None,
+		)
+	}
+
+	pub(crate) fn with_app_bridge(
+		db: &Db,
+		mailer: SharedMailer,
+		origin: impl Into<String>,
+		default_region: impl Into<String>,
+		invite_only: bool,
+		shipping: Shipping,
+		app_bridge: Option<(leptoskit_idp::Idp, SharedAppRoutes)>,
 	) -> Self {
 		Self {
 			priced: None,
@@ -378,9 +403,16 @@ impl Services {
 				default_region: default_region.into(),
 				invite_only,
 				shipping,
+				app_bridge,
 				reconciled_at_start: tokio::sync::OnceCell::new(),
 			}),
 		}
+	}
+
+	/// Control-plane-to-app bridge (`Idp` + `SharedAppRoutes`) when started via
+	/// [`Control::start`].
+	pub(crate) fn app_bridge(&self) -> Option<&(leptoskit_idp::Idp, SharedAppRoutes)> {
+		self.inner.app_bridge.as_ref()
 	}
 
 	/// Whether, and once, the provider has been asked about every running

@@ -155,6 +155,8 @@ mod secrets;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod sessions;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+mod test_accounts;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod totp;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod user_agent;
@@ -364,6 +366,8 @@ pub use platform::PLATFORM_ISSUER_ENV;
 pub use platform::PLATFORM_NAME_ENV;
 #[cfg(all(feature = "platform", any(feature = "postgres", feature = "sqlite")))]
 pub use platform::Platform;
+#[cfg(all(feature = "platform", any(feature = "postgres", feature = "sqlite")))]
+pub use platform::PlatformActor;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use provider_tokens::ProviderAccess;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -394,6 +398,26 @@ pub use siws::SiwsError;
 pub use siws::SiwsInput;
 pub use siws::SiwsMessage;
 pub use tables::*;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use test_accounts::ENVIRONMENT_KIND_ENV;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use test_accounts::ENVIRONMENT_NAME_ENV;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use test_accounts::NON_PROD_MAX_ACTIVE_USERS_CAP;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use test_accounts::NON_PROD_MAX_TTL_MINUTES_CAP;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use test_accounts::PRODUCTION_MAX_ACTIVE_USERS_CAP;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use test_accounts::PRODUCTION_MAX_TTL_MINUTES_CAP;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use test_accounts::ProductionTestOptions;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use test_accounts::TEST_SESSION_LIFETIME;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use test_accounts::TestAccountOptions;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use test_accounts::TestRoles;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use wallets::SolanaOptions;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]

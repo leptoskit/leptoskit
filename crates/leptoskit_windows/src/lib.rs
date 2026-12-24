@@ -17,6 +17,8 @@ mod accessibility;
 #[cfg(target_os = "windows")]
 mod backend;
 #[cfg(target_os = "windows")]
+mod color;
+#[cfg(target_os = "windows")]
 mod drawing;
 #[cfg(target_os = "windows")]
 mod events;
@@ -31,6 +33,8 @@ mod overlay;
 mod pointer;
 #[cfg(target_os = "windows")]
 mod rive;
+#[cfg(target_os = "windows")]
+mod select;
 #[cfg(any(target_os = "windows", test))]
 mod stacking;
 #[cfg(target_os = "windows")]
