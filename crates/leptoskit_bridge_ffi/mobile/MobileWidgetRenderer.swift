@@ -110,6 +110,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var rechosen: [UIView] = []
     /// The list of suggestions VoiceOver's cursor was on before this transaction.
     private var listRead: Int?
+    /// Where VoiceOver goes once the overlay that is closing has left the screen, unless another opens.
+    private weak var wayBack: UIView?
     private var dismissTap: UITapGestureRecognizer?
     /// Requested corner radii, fitted to each frame as layout changes it.
     private var radii: [Int: CGFloat] = [:]
@@ -257,7 +259,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
         updateScrollSizes()
         scrollToTargets()
-        dialogs.mark(widgets, in: view)
+        let left = dialogs.mark(widgets, in: view)
         updateCanvas(transaction.root)
         let requests = focusRequests
         focusRequests.removeAll()
@@ -272,7 +274,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         }
 
         presentOverlays()
-        moveFocus()
+        moveFocus(orBackTo: left)
         revealEditorAfterResize()
     }
 
@@ -300,7 +302,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         // The closed ones go first, so one that opens in their place, as a question does after a press in a
         // menu, sees that it has to wait for them.
         for (overlay, state) in overlays where !state.open {
-            overlay.hide()
+            close(overlay)
             returnKeyboard(from: overlay)
 
             // A suggestion that was picked is gone, and its field has it.
@@ -314,18 +316,41 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             let first = overlay.isShown ? nil : firstResponder
             let target = state.initialFocus.flatMap(named)
             let isInside = target?.isDescendant(of: overlay.content) ?? true
+            let isHint = properties[overlay.tag]?.aria?.role == "tooltip"
+            let cursor = overlay.isShown ? nil : wayBack ?? UIAccessibility.cursor
             // UIKit presents it over the app's view, not inside it.
             overlay.controller.overrideUserInterfaceStyle = view.overrideUserInterfaceStyle
+            overlay.content.starts(at: target)
 
-            guard overlay.present(anchor: anchor, placement: state.placement, onPage: !isInside),
-                  let target
+            guard overlay.present(anchor: anchor, placement: state.placement, onPage: !isInside || isHint)
             else { continue }
+
+            if overlay.panel.isShown {
+                if isHint { WidgetAccessibility.say(overlay.content.spokenWords, from: overlay.content) }
+            } else {
+                (overlay.origin, wayBack) = (cursor, nil)
+            }
+
+            guard let target else { continue }
 
             if isInside { overlay.opener = first ?? anchor }
 
             // Someone who types is on the keyboard with VoiceOver, and stays there.
             if isInside || !target.isFirstResponder { focus(target) }
         }
+    }
+
+    /// Takes an overlay down. VoiceOver would start at the top of the page, so it goes back to where it was.
+    private func close(_ overlay: MobileOverlayView) {
+        // One in another closes after it, and was opened from what is gone too.
+        wayBack = wayBack ?? overlay.origin
+        overlay.origin = nil
+        overlay.hide()
+    }
+
+    private func goBack() {
+        if let wayBack, wayBack.window != nil { UIAccessibility.post(notification: .layoutChanged, argument: wayBack) }
+        wayBack = nil
     }
 
     /// Gives the keyboard back to what had it before an overlay took it, or to the control the overlay
@@ -363,6 +388,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             defer { self.applying = false }
             self.presentOverlays()
         }
+        overlay.onGone = { [weak self] in self?.goBack() }
 
         return overlay
     }
@@ -382,18 +408,22 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
     /// Carries out a one-shot focus request. Without one VoiceOver stays where it is, but it has to be told
     /// what came and went, or the next swipe passes over what a press just opened. And it says that a control
-    /// is the selected one now only when it is sent there again.
-    private func moveFocus() {
+    /// is the selected one now only when it is sent there again. It goes back to `left` when a dialog has closed.
+    private func moveFocus(orBackTo left: UIView?) {
         defer { (focusTarget, rearranged, rechosen) = (nil, false, []) }
 
         if let widget = focusTarget.flatMap({ widgets[$0] }) {
-            focus(widget)
-        } else if !rechosen.isEmpty,
-                  let cursor = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView,
-                  rechosen.contains(cursor) {
+            // What is still closing would take VoiceOver away again.
+            if wayBack == nil {
+                focus(widget)
+            } else {
+                widget.becomeFirstResponder()
+                wayBack = widget
+            }
+        } else if !rechosen.isEmpty, let cursor = UIAccessibility.cursor, rechosen.contains(cursor) {
             UIAccessibility.post(notification: .layoutChanged, argument: cursor)
-        } else if rearranged {
-            UIAccessibility.post(notification: .layoutChanged, argument: nil)
+        } else if rearranged || left != nil {
+            UIAccessibility.post(notification: .layoutChanged, argument: left)
         }
     }
 
@@ -601,7 +631,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
         // An overlay off the tree has nothing to show over. One that is only moving shows again when
         // the transaction ends.
-        (child as? MobileOverlayView)?.hide()
+        (child as? MobileOverlayView).map(close)
 
         guard let container = child.superview else { return }
         // An overlay's children sit in its content view, and count as the overlay's.

@@ -57,6 +57,8 @@ use objc2_ui_kit::UIUserInterfaceStyle;
 use objc2_ui_kit::UIView;
 use objc2_ui_kit::UIViewController;
 
+use crate::accessibility::cursor;
+use crate::accessibility::move_cursor;
 use crate::events::EventSink;
 
 /// Which node an overlay speaks for, and where its request to close goes.
@@ -79,27 +81,53 @@ impl Dismissal {
 /// already, or no longer wanted.
 type Turn = Box<dyn Fn() -> bool>;
 
-/// The overlays of one backend that wait for another to leave the screen.
+/// What of one backend waits for an overlay to leave the screen.
 #[derive(Default)]
-pub(crate) struct Turns(RefCell<Vec<Turn>>);
+pub(crate) struct Turns {
+	/// The overlays to show.
+	overlays: RefCell<Vec<Turn>>,
+	/// Where `VoiceOver` goes, unless another overlay shows first.
+	way_back: RefCell<Option<Weak<UIView>>>,
+}
 
 impl Turns {
 	/// Tries `turn` now, and again after each overlay that leaves the screen
 	/// until it is done.
 	pub(crate) fn take(&self, turn: Turn) {
 		if !turn() {
-			self.0.borrow_mut().push(turn);
+			self.overlays.borrow_mut().push(turn);
 		}
 	}
 
 	/// Forgets every overlay that waits.
 	pub(crate) fn clear(&self) {
-		drop(self.0.take());
+		drop(self.overlays.take());
 	}
 
 	fn next(&self) {
-		for turn in self.0.take() {
+		for turn in self.overlays.take() {
 			self.take(turn);
+		}
+	}
+
+	/// Sends `VoiceOver` to `view` after the overlay that is closing, which
+	/// would take it away again. Returns whether there is one.
+	pub(crate) fn lead(&self, view: &UIView) -> bool {
+		let mut way_back = self.way_back.borrow_mut();
+
+		if way_back.is_some() {
+			*way_back = Some(Weak::from_retained(&view.retain()));
+		}
+
+		way_back.is_some()
+	}
+
+	/// Sends `VoiceOver` back, or it would start at the top of the page.
+	fn go_back(&self) {
+		let view = self.way_back.take().and_then(|view| view.load());
+
+		if let Some(view) = view.filter(|view| view.window().is_some()) {
+			move_cursor(&view);
 		}
 	}
 }
@@ -115,6 +143,8 @@ pub(crate) struct OverlayState {
 	animated: Cell<bool>,
 	/// The text field to give focus back to when the overlay closes.
 	opener: RefCell<Option<Weak<UIView>>>,
+	/// Where `VoiceOver` was when the overlay opened.
+	origin: RefCell<Option<Weak<UIView>>>,
 }
 
 define_class!(
@@ -150,7 +180,8 @@ define_class!(
 				let x = if self.ivars().dismissal.popover {
 					insets.left
 				} else {
-					((bounds.width - size.width) / 2.0).max(insets.left)
+					let room = bounds.width - insets.left - insets.right;
+					insets.left + ((room - size.width) / 2.0).max(0.0)
 				};
 				holder.setFrame(CGRect::new(CGPoint::new(x, insets.top), size));
 			}
@@ -182,6 +213,10 @@ define_class!(
 			}
 
 			self.ivars().turns.next();
+
+			if self.presentingViewController().is_none() {
+				self.ivars().turns.go_back();
+			}
 		}
 
 		#[unsafe(method(accessibilityPerformEscape))]
@@ -222,6 +257,7 @@ impl OverlayController {
 			wanted: Cell::new(false),
 			animated: Cell::new(false),
 			opener: RefCell::new(None),
+			origin: RefCell::new(None),
 		});
 		// SAFETY: A nil nib name and bundle initialize a programmatically
 		// built `UIViewController` through its designated initializer.
@@ -483,13 +519,16 @@ pub(crate) struct FocusTarget {
 
 impl FocusTarget {
 	/// Moves the keyboard to a text field, and the `VoiceOver` cursor, which
-	/// goes along only when the keyboard comes up for it.
-	pub(crate) fn take(&self) {
+	/// goes along only when the keyboard comes up for it. The cursor follows
+	/// once an overlay that is closing has gone.
+	pub(crate) fn take(&self, turns: &Turns) {
 		if self.text {
 			self.view.becomeFirstResponder();
 		}
 
-		crate::accessibility::move_cursor(&self.view);
+		if !turns.lead(&self.view) {
+			move_cursor(&self.view);
+		}
 	}
 }
 
@@ -644,11 +683,15 @@ impl Presented {
 			return true;
 		}
 
+		let origin = cursor().as_ref().map(Weak::from_retained);
 		self.present(from, placement, &below, animated);
 
 		if !self.is_shown() {
 			return false;
 		}
+
+		// One that opens in the place of another was opened from what is gone.
+		state.origin.replace(state.turns.way_back.take().or(origin));
 
 		if let Some(focus) = focus {
 			let inside = self
@@ -665,7 +708,7 @@ impl Presented {
 
 			// Someone who types in the field of a list goes on typing.
 			if inside || !focus.view.isFirstResponder() {
-				focus.take();
+				focus.take(&state.turns);
 			}
 		}
 
@@ -729,6 +772,12 @@ impl Presented {
 
 		if let Some(window) = self.outside().view() {
 			window.removeGestureRecognizer(self.outside());
+		}
+
+		if let Some(origin) = state.origin.take() {
+			// One in another closes after it, and was opened from what is gone
+			// too.
+			state.turns.way_back.borrow_mut().get_or_insert(origin);
 		}
 
 		self.controller.take_down();

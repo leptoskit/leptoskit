@@ -65,6 +65,8 @@ extension UIKitControls {
             try await turnControls(page, sheet, hanging, render: render)
         }
         UIView.setAnimationsEnabled(false)
+        try await introductionControls(page, sheet, render: render)
+        try hintControls(page, hanging, render: render)
         dismissed.removeAll()
         try await popoverControls(page, hanging, anchor: root.subviews[0], render: render) { dismissed }
     }
@@ -101,6 +103,70 @@ extension UIKitControls {
         record(!sheet.isShown, "closing the modal takes the sheet down")
         record(page.presentedViewController == nil, "the page presents nothing after the modal closes")
     }
+
+    /// VoiceOver starts at the control the app names, and has to hear what the question was.
+    private func introductionControls(
+        _ page: UIViewController, _ sheet: MobileOverlayView, render: (String) throws -> Void
+    ) async throws {
+        func question(startsAt target: String) -> String {
+            """
+            {"UpdateProps":{"id":3,"props":{
+              "accessibility_label":"Discard the draft?",
+              "aria":{"role":"dialog","aria_description":"This cannot be undone."},
+              "overlay":{"open":true,"initial_focus":"\(target)"}}}}
+            """
+        }
+        try render(
+            #"{"Create":{"id":7,"kind":"text","props":{"id":"title","text":"Discard the draft?"}}},"#
+                + #"{"Create":{"id":8,"kind":"button","props":{"id":"keep","label":"Keep writing"}}},"#
+                + #"{"InsertChild":{"parent":4,"child":7,"index":0}},"#
+                + #"{"InsertChild":{"parent":4,"child":8,"index":1}},"#
+                + question(startsAt: "keep"))
+        record(
+            sheet.content.accessibilityContainerType == .semanticGroup
+                && sheet.content.accessibilityLabel == "Discard the draft?, This cannot be undone.",
+            "a dialog that starts at a button says its question first")
+        try render(question(startsAt: "title"))
+        record(sheet.content.accessibilityContainerType == .none, "one that starts at its title says it once")
+
+        let edge = sheet.controller.view.safeAreaInsets
+        sheet.controller.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 84)
+        sheet.controller.view.layoutIfNeeded()
+        sheet.controller.viewDidLayoutSubviews()
+        let room = sheet.controller.view.bounds.inset(by: sheet.controller.view.safeAreaInsets)
+        record(
+            sheet.controller.view.safeAreaInsets.right == edge.right + 84
+                && isClose(sheet.controller.holder.frame.midX, max(room.midX, room.minX + 128)),
+            "a sheet keeps clear of a camera on one side")
+        sheet.controller.additionalSafeAreaInsets = .zero
+
+        try render(
+            #"{"UpdateProps":{"id":3,"props":{"overlay":{"open":false}}}},"#
+                + #"{"RemoveChild":{"parent":4,"child":7}},{"Delete":{"id":7}},"#
+                + #"{"RemoveChild":{"parent":4,"child":8}},{"Delete":{"id":8}}"#)
+        await settle { page.presentedViewController == nil }
+    }
+
+    /// A hint leaves VoiceOver on its control and the page within reach.
+    private func hintControls(
+        _ page: UIViewController, _ hint: MobileOverlayView, render: (String) throws -> Void
+    ) throws {
+        func shown(_ open: Bool) -> String {
+            """
+            {"UpdateProps":{"id":5,"props":{
+              "background":255,"aria":{"role":"tooltip"},
+              "overlay":{"open":\(open),"anchor":"menu","placement":"above"}}}}
+            """
+        }
+        try render(shown(true))
+        record(hint.panel.isShown && page.presentedViewController == nil, "a hint lies on the page")
+        hint.panel.layoutIfNeeded()
+        record(hint.panel.backgroundColor == hint.content.backgroundColor, "and is all of its own color")
+        try render(shown(false))
+        record(!hint.isShown, "until it is closed")
+    }
+
+    private func isClose(_ one: CGFloat, _ other: CGFloat) -> Bool { abs(one - other) < 1 }
 
     /// UIKit shows nothing over a presentation that is leaving the screen, so what opens meanwhile waits.
     private func turnControls(

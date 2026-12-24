@@ -1670,7 +1670,7 @@ impl UIKitBackend {
 			return;
 		};
 
-		widget.focus_target().take();
+		widget.focus_target().take(&self.turns);
 	}
 }
 

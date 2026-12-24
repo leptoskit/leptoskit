@@ -220,9 +220,14 @@ enum WidgetAccessibility {
         guard announced.object(forKey: widget) as String? != text else { return }
         announced.setObject(text as NSString, forKey: widget)
 
+        say(text, from: widget, isUrgent: aria.ariaLive == "assertive")
+    }
+
+    /// Has VoiceOver say `text`, in the language `widget` is in, and stay where it is.
+    static func say(_ text: String, from widget: UIView, isUrgent: Bool = false) {
         guard !text.isEmpty else { return }
         // Low waits for what VoiceOver is saying, and high interrupts it.
-        let priority: UIAccessibilityPriority = aria.ariaLive == "assertive" ? .high : .low
+        let priority: UIAccessibilityPriority = isUrgent ? .high : .low
         var attributes: [NSAttributedString.Key: Any] = [.accessibilitySpeechAnnouncementPriority: priority]
         attributes[.accessibilitySpeechLanguage] = widget.accessibilityLanguage
         UIAccessibility.post(

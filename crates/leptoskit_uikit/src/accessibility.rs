@@ -281,9 +281,8 @@ pub(crate) fn apply_container(
 	);
 }
 
-/// Whether the view under the `VoiceOver` cursor is the selected one of its
-/// group, or `None` for any other view.
-pub(crate) fn selected_under_cursor(view: &UIView, mtm: MainThreadMarker) -> Option<bool> {
+/// The view under the `VoiceOver` cursor.
+pub(crate) fn cursor() -> Option<Retained<UIView>> {
 	if !UIAccessibilityIsVoiceOverRunning() {
 		return None;
 	}
@@ -292,10 +291,16 @@ pub(crate) fn selected_under_cursor(view: &UIView, mtm: MainThreadMarker) -> Opt
 	let focused = UIAccessibilityFocusedElement(Some(unsafe {
 		UIAccessibilityNotificationVoiceOverIdentifier
 	}))?;
-	let view_object: &AnyObject = view;
 
+	focused.downcast().ok()
+}
+
+/// Whether the view under the `VoiceOver` cursor is the selected one of its
+/// group, or `None` for any other view.
+pub(crate) fn selected_under_cursor(view: &UIView, mtm: MainThreadMarker) -> Option<bool> {
 	// SAFETY: UIKit exports this immutable trait bit flag.
-	std::ptr::eq(&raw const *focused, view_object)
+	cursor()
+		.is_some_and(|focused| std::ptr::eq(&raw const *focused, view))
 		.then(|| view.accessibilityTraits(mtm) & unsafe { UIAccessibilityTraitSelected } != 0)
 }
 

@@ -4,6 +4,30 @@ import UIKit
 /// can count the children of the widget and not of this view.
 final class MobileOverlayContent: UIView {
     weak var owner: MobileOverlayView?
+    /// Whether VoiceOver starts past the words that say what the overlay is. It says the name of a group on the
+    /// way in, and never what describes one.
+    private var introduces = false
+
+    /// VoiceOver goes to `target` when the overlay opens, which can be the overlay's title itself.
+    func starts(at target: UIView?) {
+        introduces = target.map { $0.isDescendant(of: self) && $0.spokenWords != spokenWords } ?? false
+    }
+
+    override var accessibilityContainerType: UIAccessibilityContainerType {
+        get { introduces ? .semanticGroup : super.accessibilityContainerType }
+        set { super.accessibilityContainerType = newValue }
+    }
+
+    override var accessibilityLabel: String? {
+        get {
+            guard introduces, let name = super.accessibilityLabel, let hint = accessibilityHint else {
+                return super.accessibilityLabel
+            }
+
+            return "\(name), \(hint)"
+        }
+        set { super.accessibilityLabel = newValue }
+    }
 }
 
 /// The controller UIKit presents for one overlay. It keeps what the overlay holds inside the safe area,
@@ -29,8 +53,9 @@ final class MobileOverlayController: UIViewController {
         super.viewDidLayoutSubviews()
         let insets = view.safeAreaInsets
         let size = holder.frame.size
+        let room = view.bounds.width - insets.left - insets.right
         // A sheet can be wider than what it holds.
-        let offsetX = hangs ? insets.left : max((view.bounds.width - size.width) / 2, insets.left)
+        let offsetX = insets.left + (hangs ? 0 : max((room - size.width) / 2, 0))
         holder.frame = CGRect(origin: CGPoint(x: offsetX, y: insets.top), size: size)
     }
 
@@ -84,8 +109,8 @@ final class OutsideTouch: UIGestureRecognizer {
 /// A `Modal` or `Popover`'s place in the tree.
 ///
 /// The view itself is hidden and holds nothing. What the overlay holds goes into `content`, which UIKit
-/// presents over the screen: a modal's as a form sheet, and a popover's hanging from its anchor. A popover
-/// that leaves the keyboard where it is lies on the page in a `MobileOverlayPanel` instead. Keeping a view
+/// presents over the screen: a modal's as a form sheet, and a popover's hanging from its anchor. A hint, or a
+/// popover that leaves the keyboard where it is, lies on the page in a `MobileOverlayPanel` instead. Keeping a view
 /// in the tree keeps every sibling at the index the transaction gives it, and tells the overlay
 /// which view controller to present over.
 final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
@@ -101,6 +126,10 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     /// An open overlay may now have somewhere to show: the view joined or left a window, or UIKit finished
     /// taking this overlay down.
     var onReady: (() -> Void)?
+    /// UIKit has taken the overlay down.
+    var onGone: (() -> Void)?
+    /// Where VoiceOver was when UIKit presented the overlay.
+    weak var origin: UIView?
     /// What UIKit adds to a popover's height: its arrow, and the gap it keeps to the edge of the screen.
     private static let arrowAndMargin: CGFloat = 24
     /// What gets the keyboard back when the overlay closes, once opening it has moved the keyboard inside.
@@ -150,8 +179,8 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     }
 
     /// Shows the overlay, unless it has nowhere to show or has to wait for another to leave the screen.
-    /// `onPage` is for a popover that leaves the keyboard with the field it belongs to. Returns whether
-    /// this call showed it.
+    /// `onPage` is for a popover that leaves the keyboard with the field it belongs to, and VoiceOver with the
+    /// control. Returns whether this call showed it.
     func present(anchor: UIView?, placement: String?, onPage: Bool = false) -> Bool {
         controller.wanted = true
 
@@ -314,8 +343,11 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
         }
         // Asking the presenter, not the controller itself, takes this one down even when it has
         // presented something of its own.
-        let ready = onReady
-        controller.presentingViewController?.dismiss(animated: UIView.areAnimationsEnabled) { ready?() }
+        let (ready, gone) = (onReady, onGone)
+        controller.presentingViewController?.dismiss(animated: UIView.areAnimationsEnabled) {
+            ready?()
+            gone?()
+        }
     }
 
     private func hideIfClosed() {
@@ -351,12 +383,28 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     ) -> UIModalPresentationStyle { .none }
 }
 
+extension UIAccessibility {
+    /// The view VoiceOver is on.
+    static var cursor: UIView? { focusedElement(using: .notificationVoiceOver) as? UIView }
+}
+
+extension UIView {
+    /// What VoiceOver has to read here: the view's name, or the texts in it.
+    var spokenWords: String {
+        if let own = accessibilityLabel ?? (self as? UILabel)?.text, !own.isEmpty { return own }
+
+        return subviews.filter { !$0.isHidden }.map(\.spokenWords).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
+
 /// Keeps VoiceOver inside an open dialog that the app draws in its own page, as `aria_modal` asks. UIKit
 /// passes over only the views beside one that is modal, so each view around the dialog is marked with it.
 @MainActor
 final class DrawnDialogs {
     private var nodes: Set<Int> = []
     private var marked: Set<UIView> = []
+    /// Where VoiceOver was when the first one opened, for it to go back to after the last.
+    private weak var origin: UIView?
 
     func receive(_ props: WidgetProps, for node: Int) {
         if props.aria?.ariaModal == true { nodes.insert(node) } else { nodes.remove(node) }
@@ -365,9 +413,9 @@ final class DrawnDialogs {
     func forget(_ node: Int) { nodes.remove(node) }
 
     /// Marks the dialogs in sight within `app`, the view that holds everything the app draws, and has
-    /// VoiceOver go to one that just opened.
-    func mark(_ widgets: [Int: UIView], in app: UIView) {
-        guard !nodes.isEmpty || !marked.isEmpty else { return }
+    /// VoiceOver go to one that just opened. Returns where it was before that once the last one has closed.
+    func mark(_ widgets: [Int: UIView], in app: UIView) -> UIView? {
+        guard !nodes.isEmpty || !marked.isEmpty else { return nil }
         var around: Set<UIView> = []
         var opened: UIView?
 
@@ -380,11 +428,17 @@ final class DrawnDialogs {
             if !marked.contains(dialog) { opened = dialog }
         }
 
+        if marked.isEmpty { origin = opened.flatMap { _ in UIAccessibility.cursor } }
+        let left = around.isEmpty && origin?.window != nil ? origin : nil
         marked.subtracting(around).forEach { $0.accessibilityViewIsModal = false }
         // Setting a view's own accessibility properties takes the mark off again.
         around.forEach { if !$0.accessibilityViewIsModal { $0.accessibilityViewIsModal = true } }
         marked = around
 
-        if let opened { UIAccessibility.post(notification: .screenChanged, argument: opened) }
+        if let opened {
+            UIAccessibility.post(notification: .screenChanged, argument: opened)
+        }
+
+        return left
     }
 }
