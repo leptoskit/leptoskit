@@ -361,3 +361,7 @@ jobs:
           done
           cargo check --locked --manifest-path examples/file_routes/Cargo.toml \
             --target wasm32-unknown-unknown --lib --features web
+          # `leptoskit dev` adds the reporter to a web app, and no example does.
+          cargo check --locked --target wasm32-unknown-unknown \
+            --package leptoskit_devtools --no-default-features \
+            --features web,form,query,rpc

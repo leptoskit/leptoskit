@@ -325,7 +325,11 @@ impl Agent {
 					web_sys::console::warn_1(&format!("[devtools] {message}").into());
 				}
 			}
-			Command::SetClasses { .. } | Command::StartProfiling | Command::StopProfiling => {}
+			// A review draws its panel around a web app, not over it.
+			Command::SetClasses { .. }
+			| Command::StartProfiling
+			| Command::StopProfiling
+			| Command::Panel { .. } => {}
 		}
 	}
 
