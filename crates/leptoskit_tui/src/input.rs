@@ -816,6 +816,7 @@ fn click(backend: &mut TuiBackend, hit: NodeId, x: f32, y: f32) -> Vec<Dispatch>
 	}
 
 	let mut events = backend.set_focus(nearest_focusable(backend, hit));
+	backend.keep_page();
 	let Some(node) = backend.node(hit) else {
 		return events;
 	};

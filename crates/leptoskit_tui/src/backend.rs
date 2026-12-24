@@ -108,6 +108,9 @@ pub struct TuiBackend {
 	/// came to. It takes no focus, but the terminal's cursor waits there until
 	/// the next key, so a screen reader reads it.
 	read: Option<NodeId>,
+	/// The widget that the cursor came to, for the pages around it to scroll
+	/// to once frames are in.
+	reveal: Option<NodeId>,
 	pub(crate) drafts: Vec<Option<Draft>>,
 	scrolls: Vec<Option<Scroll>>,
 	/// The scroll views given a new offset, to scroll once frames are in.
@@ -494,9 +497,60 @@ impl TuiBackend {
 
 	/// The events the backend raised on its own since the last call, such as
 	/// the `Blur` and `Focus` of a widget that asked for focus. Hosts
-	/// dispatch them after each commit.
+	/// dispatch them after each commit. The page also scrolls here to a
+	/// widget that focus came to, since its frame is known by then.
 	pub fn take_events(&mut self) -> Vec<Dispatch> {
+		if let Some(id) = self.reveal.take() {
+			self.bring_into_view(id);
+		}
+
 		std::mem::take(&mut self.pending)
+	}
+
+	/// Leaves the page where it is for the focus that just moved, which a
+	/// click does: what it lands on is on screen.
+	pub(crate) fn keep_page(&mut self) {
+		self.reveal = None;
+	}
+
+	/// Scrolls every page around a widget as little as it takes to show it.
+	fn bring_into_view(&mut self, id: NodeId) {
+		let Some(mut item) = self.node(id).map(|node| node.frame) else {
+			return;
+		};
+		let mut inside = id;
+
+		// An open overlay lies over the page, so the page stays.
+		while let Some(node) = self.node(inside).filter(|node| !node.is_open_overlay())
+			&& let Some(around) = node.parent
+			&& let Some(page) = self.node(around)
+		{
+			let (view, scrolls) = (page.frame, page.kind == NativeKind::ScrollView);
+
+			if scrolls {
+				let scroll = self.scroll(around).unwrap_or_default();
+				item.x -= scroll.x;
+				item.y -= scroll.y;
+				let [dx, dy] = [
+					distance([item.x, item.right()], view.width),
+					distance([item.y, item.bottom()], view.height),
+				];
+
+				if let Some(event) = self.scroll_by(around, dx, dy) {
+					let moved = self.scroll(around).unwrap_or_default();
+					item.x -= moved.x - scroll.x;
+					item.y -= moved.y - scroll.y;
+					self.pending.push(Dispatch {
+						node: around,
+						event,
+					});
+				}
+			}
+
+			item.x += view.x;
+			item.y += view.y;
+			inside = around;
+		}
 	}
 
 	/// Focuses a node, returning the `Blur` and `Focus` events the change
@@ -515,6 +569,7 @@ impl TuiBackend {
 
 			if let Some(id) = id.filter(|&id| self.alive(id)) {
 				self.focus = Some(id);
+				self.reveal = Some(id);
 				events.push(Dispatch {
 					node: id,
 					event: NativeEvent::Focus,
@@ -681,6 +736,7 @@ impl NativeBackend for TuiBackend {
 				self.pending.extend(events);
 			} else {
 				self.read = Some(node);
+				self.reveal = Some(node);
 			}
 		}
 
@@ -801,6 +857,16 @@ impl NativeBackend for TuiBackend {
 #[must_use]
 pub const fn viewport(cols: u16, rows: u16) -> (f32, f32) {
 	(cols as f32 * CELL_WIDTH, rows as f32 * CELL_HEIGHT)
+}
+
+/// How far to scroll for an item to be in a view of some length. The start of
+/// an item that is longer than the view matters most.
+fn distance([start, end]: [f32; 2], view: f32) -> f32 {
+	if start < 0.0 {
+		start
+	} else {
+		(end - view).clamp(0.0, start)
+	}
 }
 
 #[cfg(test)]
