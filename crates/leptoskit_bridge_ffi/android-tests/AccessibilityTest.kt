@@ -187,6 +187,42 @@ class AccessibilityTest {
             assertEquals(listOf(NativeAccessibility.CHANGE_PAUSE, NativeAccessibility.CHANGE_PAUSE, 0L), pauses)
         }
 
+    /** As on the web: a screen that opens with a status line doesn't read it out. */
+    @Test
+    fun aStatusIsNewsOnceItsTextChanges() =
+        scene {
+            fun live(id: Int) = info(root.getChildAt(id)).liveRegion
+
+            fun status(text: String) = """{"text":"$text","aria":{"role":"status","aria_live":"polite"}}"""
+            create(1, "text", status("Saving"))
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, live(0))
+            update(1, status("Saved"))
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, live(0))
+            update(1, status("Saving"))
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, live(0))
+
+            val text = root.getChildAt(0)
+            delete(1)
+            create(2, "text", status("Saving"))
+            assertSame("made from the last page's text", text, root.getChildAt(0))
+            assertEquals("another page opens with it", View.ACCESSIBILITY_LIVE_REGION_NONE, live(0))
+
+            create(3, "text", """{"text":"Payment failed","aria":{"role":"alert","aria_live":"assertive"}}""")
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE, live(1))
+        }
+
+    /** A box that suggests has the count inside, and the suggestion the arrow keys are on as its name. */
+    @Test
+    fun aRegionWithANameSaysThat() =
+        scene {
+            val region = """"aria":{"role":"status","aria_live":"polite"}"""
+            create(1, "view", "{$region}")
+            create(2, "text", """{"text":"Suggestions: 3"}""", 1)
+            assertNull(info(root.getChildAt(0)).contentDescription)
+            update(1, """{"accessibility_label":"Copenhagen, Capital",$region}""")
+            assertEquals("Copenhagen, Capital", info(root.getChildAt(0)).contentDescription)
+        }
+
     private fun pause(info: AccessibilityNodeInfo): Long =
         if (Build.VERSION.SDK_INT >= 34) {
             info.minDurationBetweenContentChanges.toMillis()
