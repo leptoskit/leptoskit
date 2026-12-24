@@ -318,6 +318,20 @@ class AccessibilityTest {
         }
 
     @Test
+    fun aLinkAndATabHaveAWord() =
+        scene {
+            fun word(view: View) = info(view).extras.getCharSequence(NativeAccessibility.ROLE_DESCRIPTION)?.toString()
+
+            create(1, "pressable", """{"accessibility_label":"Docs","aria":{"role":"link"}}""")
+            val press = root.getChildAt(0)
+            assertEquals("Link", word(press))
+            update(1, """{"accessibility_label":"Docs","aria":{"role":"tab"},"extra":{"role_label":{"Str":"Onglet"}}}""")
+            assertEquals("Onglet", word(press))
+            update(1, """{"accessibility_label":"Docs","aria":{"role":"button"}}""")
+            assertNull(word(press))
+        }
+
+    @Test
     fun aListCountsItsItems() =
         scene {
             create(1, "view", """{"aria":{"role":"tablist"}}""")
