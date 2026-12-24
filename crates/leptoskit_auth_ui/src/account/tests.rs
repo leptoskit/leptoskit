@@ -10,8 +10,10 @@ use leptoskit_auth::ActivityQuery;
 use leptoskit_auth::ErrorResponse;
 use leptoskit_auth::ProviderOutcome;
 use leptoskit_auth::client;
+use leptoskit_native::Element;
 use leptoskit_native::NativeKind;
 use leptoskit_native::components::Text;
+use leptoskit_native::remember::ScreenState;
 use leptoskit_query::QueryClient;
 use leptoskit_reactive::Owner;
 use leptoskit_reactive::Set;
@@ -433,6 +435,27 @@ fn the_profile_page_lists_the_addresses() {
 	let screen = Screen::open(&World::default(), Account::new);
 
 	assert_snapshot!(screen.tester.semantics());
+}
+
+/// The first time a page shows the account it makes the state, in the middle
+/// of being built. Each build after that finds the state again, with the
+/// focus requests it was made with.
+#[test]
+fn the_account_outlives_the_build_that_first_showed_it() {
+	let screen = Screen::open(&World::default(), Account::new);
+	screen.owner.with(|| {
+		let fresh = Owner::new();
+		fresh.with(|| {
+			screens::provide(Appearance::default());
+			let page = ScreenState::new();
+			page.provide();
+
+			for _ in 0..3 {
+				let _: Element = page.build(|| untrack(|| Account::new().into()));
+			}
+		});
+		fresh.dispose();
+	});
 }
 
 #[test]

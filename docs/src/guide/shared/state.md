@@ -68,7 +68,7 @@ pub fn Tasks() -> Element {
 
 This works the same on the web and on every native platform. Each `remember` call is named by where it is in your code and by how many times that line already ran in the build, so a component used twice keeps two values. Inside `For` the row's key counts too, so a value follows its row when rows move. Rows you build with a loop name their value with `remember_keyed(&task.id, || …)` instead.
 
-A value lives as long as the screen keeps asking for it. When a whole rebuild finishes without reaching a `remember` call — you navigated to another route, or a branch stopped rendering — its value is released, and coming back starts from the closure again. State that must outlive a screen, such as a signed-in user, still goes in a signal you create before mounting the app.
+A value lives as long as the screen keeps asking for it. When a whole rebuild finishes without reaching a `remember` call — you navigated to another route, or a branch stopped rendering — its value is released, and coming back starts from the closure again. State that must outlive a screen, such as a signed-in user, still goes in a signal you create before mounting the app. A state that you make the first time a screen is shown, and then keep yourself, goes in `leptoskit::remember::apart(|| …)`: what it remembers, such as a `FocusRequest`, then lives as long as the current owner.
 
 The same goes for what you remember inside `Show`, `For`, `Suspense` or `ErrorBoundary`. Each of them keeps its values while it updates on its own and while the screen around it is rebuilt, and releases the ones it stops asking for: a panel that `Show` hides starts over when it opens again.
 

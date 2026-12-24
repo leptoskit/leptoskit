@@ -6,6 +6,7 @@
 //! screen makes its state under that owner the first time it's shown, then
 //! keeps it.
 
+use leptoskit_native::remember::apart;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::Owner;
 use leptoskit_reactive::RwSignal;
@@ -50,6 +51,15 @@ struct Screens {
 	consent: RwSignal<Option<ConsentState>>,
 	#[cfg(feature = "idp")]
 	device: RwSignal<Option<DeviceState>>,
+}
+
+impl Screens {
+	/// A screen's state, which lives as long as the app does. The screen is
+	/// being built, and lets go of what its next build doesn't ask for again:
+	/// the state is made apart from it, so it keeps what it remembers.
+	fn make<T>(&self, state: impl FnOnce() -> T) -> T {
+		self.owner.with(|| apart(state))
+	}
 }
 
 /// Gets the screens ready, in the reactive owner that holds the app's
@@ -102,7 +112,7 @@ pub(crate) fn account() -> AccountState {
 		return state;
 	}
 
-	let state = screens.owner.with(AccountState::new);
+	let state = screens.make(AccountState::new);
 	screens.account.update_untracked(|slot| *slot = Some(state));
 	state
 }
@@ -115,7 +125,7 @@ pub(crate) fn sign_in() -> SignInState {
 		return state;
 	}
 
-	let state = screens.owner.with(SignInState::new);
+	let state = screens.make(SignInState::new);
 	screens.sign_in.update_untracked(|slot| *slot = Some(state));
 	state
 }
@@ -128,7 +138,7 @@ pub(crate) fn user_button() -> UserButtonState {
 		return state;
 	}
 
-	let state = screens.owner.with(UserButtonState::new);
+	let state = screens.make(UserButtonState::new);
 	screens
 		.user_button
 		.update_untracked(|slot| *slot = Some(state));
@@ -143,7 +153,7 @@ pub(crate) fn organization_switcher() -> SwitcherState {
 		return state;
 	}
 
-	let state = screens.owner.with(SwitcherState::new);
+	let state = screens.make(SwitcherState::new);
 	screens
 		.organization_switcher
 		.update_untracked(|slot| *slot = Some(state));
@@ -158,7 +168,7 @@ pub(crate) fn organization_profile() -> ProfileState {
 		return state;
 	}
 
-	let state = screens.owner.with(ProfileState::new);
+	let state = screens.make(ProfileState::new);
 	screens
 		.organization_profile
 		.update_untracked(|slot| *slot = Some(state));
@@ -173,7 +183,7 @@ pub(crate) fn join_organization() -> JoinState {
 		return state;
 	}
 
-	let state = screens.owner.with(JoinState::new);
+	let state = screens.make(JoinState::new);
 	screens
 		.join_organization
 		.update_untracked(|slot| *slot = Some(state));
@@ -188,7 +198,7 @@ pub(crate) fn organization_setup() -> SetupState {
 		return state;
 	}
 
-	let state = screens.owner.with(SetupState::new);
+	let state = screens.make(SetupState::new);
 	screens
 		.organization_setup
 		.update_untracked(|slot| *slot = Some(state));
@@ -203,7 +213,7 @@ pub(crate) fn operator_users() -> UsersState {
 		return state;
 	}
 
-	let state = screens.owner.with(UsersState::new);
+	let state = screens.make(UsersState::new);
 	screens
 		.operator_users
 		.update_untracked(|slot| *slot = Some(state));
@@ -218,7 +228,7 @@ pub(crate) fn operator_user() -> UserState {
 		return state;
 	}
 
-	let state = screens.owner.with(UserState::new);
+	let state = screens.make(UserState::new);
 	screens
 		.operator_user
 		.update_untracked(|slot| *slot = Some(state));
@@ -234,7 +244,7 @@ pub(crate) fn operator_organizations() -> OrganizationsState {
 		return state;
 	}
 
-	let state = screens.owner.with(OrganizationsState::new);
+	let state = screens.make(OrganizationsState::new);
 	screens
 		.operator_organizations
 		.update_untracked(|slot| *slot = Some(state));
@@ -250,7 +260,7 @@ pub(crate) fn operator_organization() -> OrganizationState {
 		return state;
 	}
 
-	let state = screens.owner.with(OrganizationState::new);
+	let state = screens.make(OrganizationState::new);
 	screens
 		.operator_organization
 		.update_untracked(|slot| *slot = Some(state));
@@ -266,7 +276,7 @@ pub(crate) fn consent() -> ConsentState {
 		return state;
 	}
 
-	let state = screens.owner.with(ConsentState::new);
+	let state = screens.make(ConsentState::new);
 	screens.consent.update_untracked(|slot| *slot = Some(state));
 	state
 }
@@ -280,7 +290,7 @@ pub(crate) fn device() -> DeviceState {
 		return state;
 	}
 
-	let state = screens.owner.with(DeviceState::new);
+	let state = screens.make(DeviceState::new);
 	screens.device.update_untracked(|slot| *slot = Some(state));
 	state
 }

@@ -4,4 +4,4 @@
 
 # Keep the Cloud console running in the browser
 
-The redesigned Cloud console stopped as soon as its sign-in page loaded in a browser, so nothing on the page answered. The page let go of where the console moves focus the first time it was built again. The console now keeps that for as long as it runs.
+The redesigned Cloud console stopped as soon as its sign-in page loaded in a browser, so nothing on the page answered. The account page did the same. Both now work: the console keeps where it moves focus for as long as it runs, not only until the page is drawn again.

@@ -11,6 +11,7 @@ All reactive primitives are built directly into `leptoskit` (`leptoskit_reactive
 | `Effect::new(move \|\| ...)`                            | Side effect re-running when tracked signals change (disposed with `Owner`)                                                         |
 | `StoredValue::new(val)`                                 | Non-reactive owned handle (clients, channels, timers) stored on the current `Owner`                                                |
 | `remember(\|\| init)` / `remember_keyed(&k, \|\| init)` | **Screen-local state** that persists across element-tree rebuilds—use this inside component bodies instead of bare `RwSignal::new` |
+| `leptoskit::remember::apart(\|\| State::new())`         | Makes state that outlives the screen building it, so the `FocusRequest`s and other remembered values in it are kept                |
 | `provide_context(v)` / `use_context::<T>()`             | Scoped dependency injection down the reactive owner tree                                                                           |
 | `leptoskit::reactive::spawn(fut)` / `spawn_local(fut)`  | Portable async task spawners across Tokio servers, browser Wasm, and native guests                                                 |
 

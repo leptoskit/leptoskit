@@ -377,8 +377,9 @@ fn dispose<T: Send + Sync + 'static>(signal: &(dyn Any + Send + Sync)) {
 
 crate::local::local! {
 	/// What is being built: the screen, then each part of it that updates on
-	/// its own, innermost last.
-	static BUILDING: RefCell<Vec<Building>> = RefCell::new(Vec::new());
+	/// its own, innermost last. `None` is what [`apart`] runs, which is no
+	/// part of the screen around it.
+	static BUILDING: RefCell<Vec<Option<Building>>> = RefCell::new(Vec::new());
 }
 
 struct Building {
@@ -401,13 +402,19 @@ impl Frame {
 		Self::enter(state, None)
 	}
 
+	/// No scope at all.
+	fn apart() -> Self {
+		BUILDING.with_borrow_mut(|building| building.push(None));
+		Self
+	}
+
 	fn enter(state: ScreenState, place: Option<Slot>) -> Self {
 		BUILDING.with_borrow_mut(|building| {
-			building.push(Building {
+			building.push(Some(Building {
 				state,
 				place,
 				row: 0,
-			});
+			}));
 		});
 		Self
 	}
@@ -417,9 +424,9 @@ impl Drop for Frame {
 	fn drop(&mut self) {
 		let built = BUILDING.with_borrow_mut(Vec::pop);
 
-		if let Some(Building {
+		if let Some(Some(Building {
 			state, place: None, ..
-		}) = built
+		})) = built
 		{
 			state.end();
 		}
@@ -428,13 +435,16 @@ impl Drop for Frame {
 
 /// The scope that remembers for the caller, and the key of the row it is in.
 fn current() -> Option<(ScreenState, u64)> {
-	let Some((state, place, row)) = BUILDING.with_borrow(|building| {
-		building
-			.last()
-			.map(|building| (building.state.clone(), building.place, building.row))
+	let Some(building) = BUILDING.with_borrow(|building| {
+		building.last().map(|building| {
+			building
+				.as_ref()
+				.map(|building| (building.state.clone(), building.place, building.row))
+		})
 	}) else {
 		return use_context::<ScreenState>().map(|state| (state, 0));
 	};
+	let (state, place, row) = building?;
 	let Some(place) = place else {
 		return Some((state, row));
 	};
@@ -444,7 +454,7 @@ fn current() -> Option<(ScreenState, u64)> {
 	own.begin();
 	state.hold(place, Kept::Region(own.clone()));
 	BUILDING.with_borrow_mut(|building| {
-		if let Some(building) = building.last_mut() {
+		if let Some(Some(building)) = building.last_mut() {
 			building.state = own.clone();
 			building.place = None;
 		}
@@ -514,12 +524,47 @@ pub(crate) fn in_row<T>(key: u64, build: impl FnOnce() -> T) -> T {
 		BUILDING.with_borrow_mut(|building| {
 			building
 				.last_mut()
+				.and_then(Option::as_mut)
 				.map_or(0, |building| std::mem::replace(&mut building.row, row))
 		})
 	}
 
 	let _row = Row(replace(key));
 	build()
+}
+
+/// Runs `make` apart from the screen being built, for state that is made once
+/// and kept for longer than the screen's next build.
+///
+/// A screen lets go of whatever its next build doesn't ask for again. A state
+/// that a screen makes the first time it's shown, and then finds where it put
+/// it, would lose what it remembers, such as a
+/// [`FocusRequest`](crate::FocusRequest). In here [`remember`] is
+/// `RwSignal::new(init())`, which lives as long as the current owner:
+///
+/// ```
+/// use leptoskit_native::FocusRequest;
+/// use leptoskit_native::reactive::Owner;
+/// use leptoskit_native::remember::apart;
+///
+/// #[derive(Clone, Copy)]
+/// struct Form {
+/// 	focus: FocusRequest,
+/// }
+///
+/// let app = Owner::new();
+/// let form = app.with(|| {
+/// 	apart(|| {
+/// 		Form {
+/// 			focus: FocusRequest::new(),
+/// 		}
+/// 	})
+/// });
+/// # form.focus.request();
+/// ```
+pub fn apart<T>(make: impl FnOnce() -> T) -> T {
+	let _frame = Frame::apart();
+	make()
 }
 
 /// The signal this call site holds on the current screen, created from `init`
@@ -936,6 +981,41 @@ mod tests {
 			assert!(panicked.is_err());
 			state.build(|| ());
 			assert!(state.is_empty(), "the next build is a whole build again");
+		});
+	}
+
+	#[test]
+	fn what_is_made_apart_outlives_the_build_it_was_made_in() {
+		let (owner, state) = screen();
+		owner.with(|| {
+			let (kept, on_screen) = state.build(|| {
+				let made = || (remember(|| 0), remember_keyed("filter", || 0));
+				(apart(made), remember(|| 1))
+			});
+			assert_eq!(state.len(), 1, "only the screen's own");
+			kept.0.set(3);
+			kept.1.set(4);
+
+			state.build(|| ());
+			assert_eq!((kept.0.get(), kept.1.get()), (3, 4));
+			assert!(
+				on_screen.try_get_untracked().is_none(),
+				"the screen let go of its own"
+			);
+		});
+		owner.dispose();
+	}
+
+	#[test]
+	fn a_part_or_a_row_made_apart_remembers_nothing_of_the_screen() {
+		let (owner, state) = screen();
+		owner.with(|| {
+			let kept = state
+				.build(|| apart(|| RegionPlace::here().build(|| in_row(1, || remember(|| 0)))));
+			kept.set(2);
+			state.build(|| ());
+			assert_eq!(kept.get(), 2);
+			assert!(state.is_empty());
 		});
 	}
 
