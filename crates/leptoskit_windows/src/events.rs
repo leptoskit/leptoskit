@@ -352,6 +352,13 @@ fn control_message(
 	}
 
 	if widget.kind == NativeKind::Select
+		&& std::env::var_os("LK_TRACE").is_some()
+		&& !matches!(message, 0x157 | 0x147 | 0x82 | 0x20 | 0x84)
+	{
+		eprintln!("  combo {message:#x} {:#x} {:#x} open {}", wparam.0, lparam.0, crate::select::is_open(hwnd));
+	}
+
+	if widget.kind == NativeKind::Select
 		&& let Some(result) = select_message(widget, hwnd, message, wparam, lparam)
 	{
 		return Some(result);

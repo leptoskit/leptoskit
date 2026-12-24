@@ -25,22 +25,10 @@ jobs:
         with:
           prefix-key: main-windows-tests
           save-if: false
-      - name: look
+      - name: trace
         shell: bash
-        run: |
-          mkdir -p shots
-          for which in a b c; do
-            for rtl in "" 1; do
-              if [ -n "$rtl" ]; then export RTL=1; else unset RTL; fi
-              WHICH=$which SHOT="$(cygpath -w "$PWD/shots/$which$rtl.png")" cargo test --locked -p leptoskit_windows --test look -- --nocapture --test-threads=1 || true
-            done
-          done
+        run: LK_TRACE=1 cargo test --locked --package leptoskit_windows --test select -- --nocapture --test-threads=1 an_open_list || true
       - name: test
         if: always()
         shell: bash
-        run: rm crates/leptoskit_windows/tests/look.rs; cargo test --locked --no-fail-fast --package leptoskit_windows -- --nocapture --test-threads=1
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: shots
-          path: shots
+        run: cargo test --locked --no-fail-fast --package leptoskit_windows -- --nocapture --test-threads=1
