@@ -5,6 +5,14 @@ import AppKit
 ///
 /// It also shows the control that the keyboard comes to, which AppKit leaves out of sight.
 final class MacScrollView: NSScrollView {
+    /// What the bar beside the content takes from it: nothing while bars float over the content, as they do
+    /// without a mouse unless the person wants them always shown.
+    static var barWidth: CGFloat {
+        guard NSScroller.preferredScrollerStyle == .legacy else { return 0 }
+
+        return NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+    }
+
     var onScroll: (() -> Void)?
     private var reported: CGPoint?
     private var focus: NSKeyValueObservation?
@@ -40,6 +48,23 @@ final class MacScrollView: NSScrollView {
 
     private static func around(_ view: NSView) -> MacScrollView? {
         sequence(first: view, next: \.superview).dropFirst().lazy.compactMap { $0 as? MacScrollView }.first
+    }
+
+    /// Sizes the document to content that reaches this far, and to at least what is visible.
+    func fit(_ content: CGSize) {
+        guard let document = documentView else { return }
+
+        var fitted: CGSize {
+            CGSize(width: max(contentSize.width, content.width), height: max(contentSize.height, content.height))
+        }
+
+        guard document.frame.size != fitted else { return }
+
+        // The bars that the content needs come up first. A document as wide as the view was without them would
+        // bring up a second one below, only for the room that the first one takes.
+        document.setFrameSize(content)
+        reflectScrolledClipView(contentView)
+        document.setFrameSize(fitted)
     }
 
     override func reflectScrolledClipView(_ clipView: NSClipView) {

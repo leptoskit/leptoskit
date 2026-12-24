@@ -99,3 +99,19 @@ fn a_bar_can_bring_another_one_up() {
 		300.0 - BAR * 2.0
 	);
 }
+
+/// A mouse that is plugged in while the app runs brings bars that take room,
+/// also in a scroll view from before.
+#[test]
+fn the_room_follows_the_bars() {
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	surface.set_viewport(300.0, 200.0);
+	surface.set_root(&page(400.0));
+	assert_eq!(content(&surface), 276.0, "the bars float");
+
+	for (bar, width) in [(BAR, 276.0 - BAR), (15.0, 261.0), (0.0, 276.0)] {
+		surface.backend_mut().set_scroll_bar_width(bar);
+		surface.scroll_bars_changed();
+		assert_eq!(content(&surface), width, "bars of {bar}");
+	}
+}
