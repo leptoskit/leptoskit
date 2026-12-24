@@ -760,10 +760,10 @@ internal class RenderBatch(
             val open = get().toInt() != 0
             val flags = get().toInt() and 0xff
             val anchor = if (flags and 1 != 0) string(bytes) else null
-            if (flags and 2 != 0) get()
+            val placement = if (flags and 2 != 0) OverlayPlacement.entries[get().toInt()] else OverlayPlacement.BELOW_START
             val initialFocus = if (flags and 4 != 0) string(bytes) else null
 
-            return OverlayState(open, initialFocus, anchor)
+            return OverlayState(open, initialFocus, anchor, placement)
         }
 
         private fun ByteBuffer.slider(): SliderProps {
