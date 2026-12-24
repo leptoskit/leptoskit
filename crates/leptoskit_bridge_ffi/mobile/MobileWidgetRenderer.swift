@@ -106,8 +106,9 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var focusTarget: Int?
     /// Whether this transaction made something appear or go away.
     private var rearranged = false
-    /// The widgets this transaction chose or let go of among others: tabs, segments and radio buttons.
-    private var rechosen: [UIView] = []
+    /// The widgets that say something else of themselves since this transaction: a tab is the selected one now, or
+    /// the header of a table's column tells that the table is sorted by it.
+    private var retold: [UIView] = []
     /// The list of suggestions VoiceOver's cursor was on before this transaction.
     private var listRead: Int?
     /// Where VoiceOver goes once the overlay that is closing has left the screen, unless another opens.
@@ -435,10 +436,10 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     }
 
     /// Carries out a one-shot focus request. Without one VoiceOver stays where it is, but it has to be told
-    /// what came and went, or the next swipe passes over what a press just opened. And it says that a control
-    /// is the selected one now only when it is sent there again. It goes back to `left` when a dialog has closed.
+    /// what came and went, or the next swipe passes over what a press just opened. And it says what a press did
+    /// to the control itself only when it is sent there again. It goes back to `left` when a dialog has closed.
     private func moveFocus(orBackTo left: UIView?) {
-        defer { (focusTarget, rearranged, rechosen) = (nil, false, []) }
+        defer { (focusTarget, rearranged, retold) = (nil, false, []) }
 
         if let widget = focusTarget.flatMap({ widgets[$0] }) {
             let opening = overlayIds.lazy.compactMap { self.widgets[$0] as? MobileOverlayView }
@@ -454,11 +455,19 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
                 widget.becomeFirstResponder()
                 wayBack = widget
             }
-        } else if !rechosen.isEmpty, let cursor = UIAccessibility.cursor, rechosen.contains(cursor) {
+        } else if !retold.isEmpty, let cursor = UIAccessibility.cursor, retold.contains(cursor) {
             UIAccessibility.post(notification: .layoutChanged, argument: cursor)
         } else if rearranged || left != nil {
             UIAccessibility.post(notification: .layoutChanged, argument: left)
         }
+    }
+
+    /// What a widget says of itself besides its name and value. A field's description can change with every letter.
+    private static func telling(_ widget: UIView) -> [String] {
+        let isSelected = widget.accessibilityTraits.contains(.selected)
+        let hint = widget is UITextInput ? nil : widget.accessibilityHint
+
+        return [isSelected ? "selected" : "", hint ?? ""]
     }
 
     /// Moves focus to a widget. A text field or text area takes the keyboard, and a pressable the keys of a
@@ -582,9 +591,9 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             var shown = item.props
             if keepsText || edited.contains(item.id) { shown.value = typedText(in: widget) }
             let isHeard = UIAccessibility.isVoiceOverRunning
-            let wasChosen = isHeard && widget.accessibilityTraits.contains(.selected)
+            let before = isHeard ? Self.telling(widget) : nil
             try style(shown, on: widget)
-            if isHeard, widget.accessibilityTraits.contains(.selected) != wasChosen { rechosen.append(widget) }
+            if isHeard, Self.telling(widget) != before { retold.append(widget) }
             scrolls.receive(item.props.scrollOffset, for: item.id)
             dialogs.receive(item.props, for: item.id)
 
