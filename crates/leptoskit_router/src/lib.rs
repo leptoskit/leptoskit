@@ -39,6 +39,8 @@
 	html_favicon_url = "https://raw.githubusercontent.com/leptoskit/leptoskit/main/docs/src/assets/mark.svg"
 )]
 
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+mod announcer;
 mod linking;
 pub mod navigators;
 mod params;

@@ -7968,6 +7968,7 @@ name = "leptoskit_router"
 version = "0.5.1"
 dependencies = [
  "http",
+ "js-sys",
  "leptoskit_native",
  "leptoskit_reactive",
  "leptoskit_router_macros",
@@ -7975,6 +7976,7 @@ dependencies = [
  "send_wrapper",
  "thiserror 2.0.21",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
 ]

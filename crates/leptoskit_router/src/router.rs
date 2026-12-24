@@ -152,7 +152,7 @@ where
 					.push(current);
 			}
 			#[cfg(all(feature = "web", target_arch = "wasm32"))]
-			History::Browser(browser) => browser.push(&to.href()),
+			History::Browser(browser) => browser.push(&current.href(), &to.href()),
 		}
 
 		#[cfg(debug_assertions)]
@@ -178,7 +178,7 @@ where
 
 		#[cfg(all(feature = "web", target_arch = "wasm32"))]
 		if let History::Browser(browser) = &self.inner.history {
-			browser.replace(&to.href());
+			browser.replace(&self.inner.current.get_untracked().href(), &to.href());
 		}
 
 		#[cfg(debug_assertions)]
