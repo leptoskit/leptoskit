@@ -12,6 +12,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,6 +38,8 @@ class AccessibilityTest {
             val changes = if (parent == null) listOf(create) else listOf(create, RenderMutation.InsertChild(parent, id, Int.MAX_VALUE))
             renderer.render(RenderBatch(if (parent == null) id else null, changes))
         }
+
+        fun delete(id: Long) = renderer.render(RenderBatch(null, listOf(RenderMutation.Delete(id))))
 
         fun update(
             id: Long,
@@ -188,6 +191,33 @@ class AccessibilityTest {
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, list.importantForAccessibility)
             update(2, "{}")
             assertFalse("a plain container is looked past", list.isImportantForAccessibility)
+        }
+
+    /** The renderer keeps the texts of a page that goes for the next one. */
+    @Test
+    fun aReusedTextIsWhatItsNewPageSays() =
+        scene {
+            val heading = """{"text":"Settings","aria":{"role":"heading"}}"""
+            create(1, "text", heading)
+            val text = root.getChildAt(0)
+
+            fun next(
+                id: Long,
+                props: String,
+            ) {
+                delete(id - 1)
+                create(id, "text", props)
+                assertSame("made from the last page's text", text, root.getChildAt(0))
+            }
+
+            next(2, heading)
+            assertTrue(info(text).isHeading)
+            next(3, """{"text":"3","aria":{"role":"img","aria_label":"Unread"}}""")
+            assertEquals("android.widget.ImageView", info(text).className)
+            next(4, """{"text":"3"}""")
+            assertFalse(info(text).className == "android.widget.ImageView")
+            next(5, heading)
+            assertTrue(info(text).isHeading)
         }
 
     @Test

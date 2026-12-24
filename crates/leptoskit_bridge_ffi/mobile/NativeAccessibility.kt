@@ -83,9 +83,9 @@ internal class NativeAccessibility {
         announceState(widget, before, aria)
     }
 
-    /** Prepares a view the renderer has just made. */
+    /** Prepares a view the renderer has just made, or takes up again: that one keeps its delegate for [apply]. */
     fun adopt(widget: View) {
-        if (!isLayout(widget)) widget.accessibilityDelegate = plain
+        if (!isLayout(widget) && widget !in delegates) widget.accessibilityDelegate = plain
 
         when (widget) {
             is NativeSelectSpinner -> widget.spoken = { spoken(widget, it) }
