@@ -131,7 +131,25 @@ pub fn App() -> leptoskit::web::HtmlNode {
 			navigation
 		});
 
-	leptoskit::web::render(auth::screens().gate(|| navigation.render()))
+	leptoskit_router::set_title("Sign in · __NAME__");
+	leptoskit::web::render(auth::screens().gate(|| {
+		leptoskit_router::set_title(title(&navigation.current()));
+		navigation.render()
+	}))
+}
+
+/// What the browser calls the page: on its tab, in its history, and to a
+/// screen reader when someone comes to the screen.
+#[cfg(feature = "web")]
+fn title(route: &routes::Route) -> &'static str {
+	match route {
+		routes::Route::Account => "Account · __NAME__",
+		routes::Route::SignIn => "Sign in · __NAME__",
+		routes::Route::Kit => "Kit · __NAME__",
+		routes::Route::Platforms => "Platforms · __NAME__",
+		routes::Route::NotFound(_) => "Not found · __NAME__",
+		_ => "__NAME__",
+	}
 }
 
 /// Document `<head>` metadata and application body sent by the SSR server.
