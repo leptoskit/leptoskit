@@ -29,6 +29,15 @@ Edit these blocks, then run `mdt update` (`devenv shell docs:update`).
 | `trace_inspect` | `lk debug replay <trace> --until <step>` | Replays up to before a tape step and prints the committed element tree at that moment |
 <!-- {/mcpTraceTools} -->
 
+<!-- {@mcpReviewTools} -->
+| Tool | CLI equivalent | What it does |
+| --- | --- | --- |
+| `review_plan` | `lk review plan <file>` | Writes the tour the reviewer follows, or replaces it |
+| `review_status` | `lk review status` | Says where the review stands: both builds, the screen the reviewer is on, what is different there, and what they asked for |
+| `review_wait` | `lk review wait --after <entry>` | Waits until the reviewer comments, marks a step, or gives a verdict, and says what they did |
+| `review_act` | `lk review say`, `go`, `show`, and `answer` | Speaks to the reviewer, takes them to a step or a version, or answers a comment |
+<!-- {/mcpReviewTools} -->
+
 <!-- {@mcpCloudTools} -->
 | Tool | What it does |
 | --- | --- |

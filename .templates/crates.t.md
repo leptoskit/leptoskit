@@ -1561,6 +1561,12 @@ deterministic record-and-replay of native Wasm guests. It has no platform code, 
 hosts, replayers, CLI commands, and debugger front ends share one format.
 <!-- {/traceSummary} -->
 
+<!-- {@reviewSummary} -->
+Guided reviews for leptoskit apps: the tour of a change, the room that the reviewer
+and the agent share while they walk through it, and what changed on screen between the
+version before the change and the one after it.
+<!-- {/reviewSummary} -->
+
 <!-- {@adminSummary} -->
 Deployable admin web application for a leptoskit site covering product analytics,
 messaging, infrastructure status, accounts, organizations, and interactive guides,

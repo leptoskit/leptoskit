@@ -5982,6 +5982,7 @@ dependencies = [
  "leptoskit_plugin_dev_client",
  "leptoskit_plugin_http",
  "leptoskit_plugin_router",
+ "leptoskit_review",
  "leptoskit_router_codegen",
  "leptoskit_rpc",
  "leptoskit_rpc_codegen",
@@ -7931,6 +7932,16 @@ dependencies = [
  "serde",
  "tokio",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "leptoskit_review"
+version = "0.5.1"
+dependencies = [
+ "leptoskit_devtools_protocol",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

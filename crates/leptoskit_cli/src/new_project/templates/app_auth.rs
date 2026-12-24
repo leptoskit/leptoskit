@@ -127,6 +127,8 @@ pub fn App() -> leptoskit::web::HtmlNode {
 					}
 				}
 			};
+			#[cfg(feature = "devtools")]
+			leptoskit::devtools::track_router(&navigation);
 			leptoskit::reactive::provide_context(navigation.clone());
 			navigation
 		});
@@ -211,6 +213,8 @@ pub extern "C" fn leptoskit_main() {
 	let shell = owner.with(provide);
 	let navigation = routes::Navigation::new(routes::Route::Home);
 	navigation.bind_system_back();
+	#[cfg(feature = "devtools")]
+	leptoskit::devtools::track_router(&navigation);
 	leptoskit::guest::mount(move || {
 		owner.with(|| {
 			leptoskit::reactive::provide_context(shell);
