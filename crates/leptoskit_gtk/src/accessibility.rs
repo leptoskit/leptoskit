@@ -268,26 +268,6 @@ fn take_back(control: &gtk::Widget, before: &Aria, aria: &Aria) {
 	}
 }
 
-/// What a live region says when it changes from `before` to `props`, and how
-/// urgently. A region that has just appeared speaks only when it is urgent, as
-/// on the web, so a status line doesn't read itself out as a screen opens.
-fn announcement(
-	before: Option<&NativeProps>,
-	props: &NativeProps,
-	kind: NativeKind,
-) -> Option<(String, Live)> {
-	let live = props.aria().effective_live(kind);
-
-	if live == Live::Off || before.is_none() && live != Live::Assertive {
-		return None;
-	}
-
-	let text = props.aria().live_text.as_deref()?;
-	let said = before.and_then(|before| before.aria().live_text.as_deref());
-
-	(!text.is_empty() && said != Some(text)).then(|| (text.to_owned(), live))
-}
-
 /// Has a screen reader say what a live region has to say, once the change from
 /// `before` to `props` is on screen.
 pub(crate) fn announce(
@@ -296,10 +276,12 @@ pub(crate) fn announce(
 	props: &NativeProps,
 	kind: NativeKind,
 ) {
-	let Some((text, live)) = announcement(before, props, kind) else {
+	let absent = NativeProps::default();
+	let before = before.unwrap_or(&absent).aria();
+	let Some((text, live)) = props.aria().news(before, kind) else {
 		return;
 	};
-	let control = control.downgrade();
+	let (control, text) = (control.downgrade(), text.to_owned());
 
 	// A new alert is shown when the frame it arrives in is.
 	glib::idle_add_local_once(move || {
@@ -494,42 +476,6 @@ fn apply_relations(control: &gtk::Widget, aria: &Aria) {
 mod tests {
 	use super::*;
 
-	fn region(role: Role, text: &str) -> NativeProps {
-		let mut props = NativeProps::default();
-		props.aria_mut().role = Some(role);
-		props.aria_mut().live_text = Some(text.to_owned());
-		props
-	}
-
-	fn hears(before: Option<&NativeProps>, props: &NativeProps) -> Option<(String, Live)> {
-		announcement(before, props, NativeKind::View)
-	}
-
-	#[test]
-	fn a_status_speaks_when_its_text_changes() {
-		let saving = region(Role::Status, "Saving");
-		let saved = region(Role::Status, "Saved");
-
-		assert_eq!(hears(None, &saving), None);
-		assert_eq!(
-			hears(Some(&saving), &saved),
-			Some(("Saved".to_owned(), Live::Polite))
-		);
-		assert_eq!(hears(Some(&saved), &saved), None);
-		assert_eq!(hears(Some(&saved), &region(Role::Status, "")), None);
-	}
-
-	#[test]
-	fn an_alert_speaks_as_soon_as_it_appears() {
-		let failed = region(Role::Alert, "Payment failed");
-
-		assert_eq!(
-			hears(None, &failed),
-			Some(("Payment failed".to_owned(), Live::Assertive))
-		);
-		assert_eq!(hears(Some(&failed), &failed), None);
-	}
-
 	#[test]
 	fn the_current_page_reads_as_the_selected_one() {
 		let says = |chosen: Option<bool>, current: Option<Current>| {
@@ -544,13 +490,5 @@ mod tests {
 		assert_eq!(says(Some(true), None), Some(true));
 		assert_eq!(says(None, Some(Current::False)), None);
 		assert_eq!(says(None, None), None);
-	}
-
-	#[test]
-	fn a_region_that_is_not_live_stays_quiet() {
-		let before = region(Role::Group, "One");
-		let after = region(Role::Group, "Two");
-
-		assert_eq!(hears(Some(&before), &after), None);
 	}
 }

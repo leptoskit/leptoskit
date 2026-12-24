@@ -159,10 +159,14 @@ enum MacWidgetAccessibility {
             return
         }
         let text = aria.ariaLiveText ?? ""
+        let before = announced.object(forKey: widget) as String?
 
-        guard announced.object(forKey: widget) as String? != text else { return }
+        guard before != text else { return }
         announced.setObject(text as NSString, forKey: widget)
 
+        // One that has just appeared speaks only when it is urgent, as on the web, so a status line doesn't read
+        // itself out as a screen opens.
+        guard before != nil || aria.ariaLive == "assertive" else { return }
         say(text, aria.ariaLive == "assertive" ? .high : .medium, for: widget)
     }
 

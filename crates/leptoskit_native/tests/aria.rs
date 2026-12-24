@@ -903,3 +903,48 @@ fn many_references_to_a_long_text_stay_bounded() {
 	assert!(copied > 8 * 1024 * 1024, "{copied} bytes");
 	assert!(copied < 17 * 1024 * 1024, "{copied} bytes");
 }
+
+/// A region as the resolver leaves it, with the text inside it.
+fn region(role: Role, text: &str) -> Aria {
+	Aria {
+		role: Some(role),
+		live_text: Some(text.to_owned()),
+		..Aria::default()
+	}
+}
+
+#[test]
+fn a_status_speaks_when_its_text_changes_and_not_when_it_appears() {
+	let [none, empty] = [Aria::default(), region(Role::Status, "")];
+	let [saving, saved] = ["Saving", "Saved"].map(|text| region(Role::Status, text));
+
+	assert_eq!(saving.news(&none, NativeKind::View), None);
+	assert_eq!(
+		saved.news(&saving, NativeKind::View),
+		Some(("Saved", Live::Polite))
+	);
+	assert_eq!(
+		saved.news(&empty, NativeKind::View),
+		Some(("Saved", Live::Polite))
+	);
+	assert_eq!(saved.news(&saved, NativeKind::View), None);
+	assert_eq!(empty.news(&saved, NativeKind::View), None);
+}
+
+#[test]
+fn an_alert_speaks_as_soon_as_it_appears() {
+	let failed = region(Role::Alert, "Payment failed");
+
+	assert_eq!(
+		failed.news(&Aria::default(), NativeKind::View),
+		Some(("Payment failed", Live::Assertive))
+	);
+	assert_eq!(failed.news(&failed, NativeKind::View), None);
+}
+
+#[test]
+fn a_region_that_is_not_live_has_no_news() {
+	let [before, after] = ["One", "Two"].map(|text| region(Role::Group, text));
+
+	assert_eq!(after.news(&before, NativeKind::View), None);
+}

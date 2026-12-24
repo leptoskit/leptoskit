@@ -1142,6 +1142,25 @@ impl Aria {
 			.unwrap_or_default()
 	}
 
+	/// What a live region has to say once it has changed from `before`, and how
+	/// urgently, from the text the resolver gave it.
+	///
+	/// A region that has just appeared speaks only when it is urgent, as on the
+	/// web, so a status line doesn't read itself out as a screen opens.
+	#[must_use]
+	pub fn news(&self, before: &Self, kind: NativeKind) -> Option<(&str, Live)> {
+		let live = self.effective_live(kind);
+
+		if live == Live::Off || before.effective_live(kind) == Live::Off && live != Live::Assertive
+		{
+			return None;
+		}
+
+		let text = self.live_text.as_deref().filter(|text| !text.is_empty())?;
+
+		(before.live_text.as_deref() != Some(text)).then_some((text, live))
+	}
+
 	/// Whether this is the chosen or current one among its neighbours: selected,
 	/// the current page or step, or the checked choice of a radio group.
 	/// Platforms without a state for each of these have one that says so.
