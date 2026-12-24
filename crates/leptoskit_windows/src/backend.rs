@@ -2168,6 +2168,16 @@ impl NativeBackend for WindowsBackend {
 		true
 	}
 
+	fn scroll_bar_width(&self) -> f32 {
+		let dpi = self.dpi.get();
+		// SAFETY: A query that takes two numbers.
+		let width = unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) };
+
+		// Whole units: a part of one could round to a pixel more than there is
+		// beside the bar, and bring up the one below the content.
+		(width as f32 * 96.0 / dpi as f32).ceil()
+	}
+
 	fn text_measurer(&self) -> SharedTextMeasurer {
 		Arc::new(WindowsTextMeasurer::new(self.dpi.get()))
 	}

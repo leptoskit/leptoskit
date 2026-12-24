@@ -481,6 +481,9 @@ pub struct NativeSurface<B: NativeBackend> {
 	rtl_scrolls: std::collections::HashMap<NodeId, SidewaysScroll>,
 	/// The entries of `rtl_scrolls` this layout pass changed.
 	rtl_scroll_changes: Vec<(NodeId, SidewaysScroll)>,
+	/// The room each scroll view leaves for the bar beside its content. Empty
+	/// on a backend whose bars take none.
+	scroll_bar_rooms: std::collections::HashMap<NodeId, f32>,
 	/// The committed nodes that the patch being reconciled keeps as they are
 	/// ([`Element::kept`]), with everything below them. Empty outside a patch.
 	kept: std::collections::HashSet<NodeId, crate::hash::FastHash>,
@@ -538,6 +541,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			scrolled: RefCell::default(),
 			rtl_scrolls: std::collections::HashMap::new(),
 			rtl_scroll_changes: Vec::new(),
+			scroll_bar_rooms: std::collections::HashMap::new(),
 			kept: std::collections::HashSet::default(),
 			pending_free: Vec::new(),
 			layout_changes: Vec::new(),

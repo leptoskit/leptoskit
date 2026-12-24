@@ -437,6 +437,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 	) -> NodeId {
 		let id = self.allocate(resolved.kind);
 		let kind = resolved.kind;
+
+		if kind == NativeKind::ScrollView && self.backend.scroll_bar_width() > 0.0 {
+			self.scroll_bar_rooms.insert(id, 0.0);
+		}
+
 		self.yoga.set_style(id, resolved.style);
 
 		if measured_content(kind, &resolved.props).is_some() {
@@ -731,7 +736,13 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 			self.shadows[idx].classes = classes.split_whitespace().map(str::to_owned).collect();
 		}
-		self.yoga.set_style(id, resolved.style);
+		let mut style = resolved.style;
+
+		if let Some(room) = self.scroll_bar_rooms.get(&id) {
+			style.border.right += room;
+		}
+
+		self.yoga.set_style(id, style);
 	}
 
 	/// How `id`'s children map onto `children` when any of them is keyed:
@@ -903,6 +914,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 		self.subtree_has_overlay[id.index()] = false;
 		self.scrolled.borrow_mut().remove(&id);
 		self.rtl_scrolls.remove(&id);
+		self.scroll_bar_rooms.remove(&id);
 		out.push(Mutation::Delete { id });
 		self.pending_free.push(id);
 	}
