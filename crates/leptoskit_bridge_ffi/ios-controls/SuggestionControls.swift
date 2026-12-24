@@ -76,7 +76,8 @@ extension UIKitControls {
         scroll.setContentOffset(.zero, animated: false)
         record(!list.panel.isHidden && isBelow(), "until it comes back")
 
-        let room = MobileOverlayPanel.room(on: page.view)
+        record(list.panel.superview === scroll, "VoiceOver finds it with what scrolls its field")
+        let room = MobileOverlayPanel.room(in: scroll, of: page.view)
         try scene.render(#"{"UpdateLayout":{"id":4,"x":16,"y":248,"width":200,"height":3000}}"#)
         record(
             isBelow() && isNear(place(list.panel).maxY, room.maxY),
