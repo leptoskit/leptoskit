@@ -123,6 +123,9 @@ pub struct UIKitBackend {
 	/// The scroll views given a new offset, scrolled once the batch's
 	/// layout says how far each one can go.
 	scrolls: Vec<NodeId>,
+	/// The control under the `VoiceOver` cursor that became the selected one
+	/// of its group in this batch, or stopped being it.
+	rechosen: Option<Retained<UIView>>,
 }
 
 impl std::fmt::Debug for UIKitBackend {
@@ -289,6 +292,7 @@ impl UIKitBackend {
 			overlays: Vec::new(),
 			turns: Rc::default(),
 			scrolls: Vec::new(),
+			rechosen: None,
 		}
 	}
 
@@ -1633,8 +1637,17 @@ impl UIKitBackend {
 	/// keyboard. iOS has no keyboard focus for anything else without a
 	/// hardware keyboard. The `VoiceOver` cursor goes to any widget. Events
 	/// stay held back as for the rest of the batch.
-	fn focus_requested(&self, mutations: &MutationList) {
+	fn focus_requested(&mut self, mutations: &MutationList) {
+		let rechosen = self.rechosen.take();
 		let Some(id) = mutations.focus_target() else {
+			// `VoiceOver` says that a control is the selected one now only
+			// when it is sent there again.
+			if let Some(view) = rechosen {
+				crate::accessibility::move_cursor(&view);
+
+				return;
+			}
+
 			let rearranged = mutations.mutations().iter().any(|mutation| {
 				matches!(
 					mutation,
@@ -1770,7 +1783,14 @@ impl NativeBackend for UIKitBackend {
 		let scrolls = widget.kind == NativeKind::ScrollView
 			&& props.scroll_offset.is_some()
 			&& props.scroll_offset != widget.props.scroll_offset;
+		let was_selected = crate::accessibility::selected_under_cursor(&widget.view, mtm);
 		apply_props(widget, props, mtm);
+		let is_selected = crate::accessibility::selected_under_cursor(&widget.view, mtm);
+		let rechosen = (is_selected != was_selected).then(|| widget.view.clone());
+
+		if rechosen.is_some() {
+			self.rechosen = rechosen;
+		}
 
 		if scrolls {
 			self.scrolls.push(id);
