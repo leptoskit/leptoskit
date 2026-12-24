@@ -70,7 +70,20 @@ This works the same on the web and on every native platform. Each `remember` cal
 
 A value lives as long as the screen keeps asking for it. When a whole rebuild finishes without reaching a `remember` call — you navigated to another route, or a branch stopped rendering — its value is released, and coming back starts from the closure again. State that must outlive a screen, such as a signed-in user, still goes in a signal you create before mounting the app.
 
-An app that hydrates a page from the server may have to create that state while its first screen builds, where the server's answers are at hand. Wrap it in `leptoskit::remember::outside(|| …)`, so nothing in it, such as a `FocusRequest`, belongs to that screen and is released with it.
+An app that hydrates a page from the server may have to create that state while its first screen builds, where the server's answers are at hand. Two things keep it: an owner of its own, which lives as long as the app, and `leptoskit::remember::outside`, so that nothing in it, such as a `FocusRequest`, belongs to the screen and is released with it:
+
+```rust
+let app = std::sync::OnceLock::new();
+leptoskit::web::hydrate_element_body(move || {
+	let (owner, state) = app.get_or_init(|| {
+		let owner = Owner::new_root(Owner::current_shared_context());
+		let state = owner.with(|| leptoskit::remember::outside(AppState::new));
+		(owner, state)
+	});
+	owner.with(|| screen(state))
+})
+.forget();
+```
 
 The same goes for what you remember inside `Show`, `For`, `Suspense` or `ErrorBoundary`. Each of them keeps its values while it updates on its own and while the screen around it is rebuilt, and releases the ones it stops asking for: a panel that `Show` hides starts over when it opens again.
 
