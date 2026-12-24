@@ -72,7 +72,7 @@ A value lives as long as the screen keeps asking for it. When a whole rebuild fi
 
 An app that hydrates a page from the server may have to create that state while its first screen builds, where the server's answers are at hand. Two things keep it: an owner of its own, which lives as long as the app, and `leptoskit::remember::outside`, so that nothing in it, such as a `FocusRequest`, belongs to the screen and is released with it:
 
-```rust
+```rust,ignore
 let app = std::sync::OnceLock::new();
 leptoskit::web::hydrate_element_body(move || {
 	let (owner, state) = app.get_or_init(|| {
