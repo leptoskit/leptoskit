@@ -51,8 +51,19 @@ pub fn Slider(state: SliderState) -> Element {
 /// A horizontal progress bar, including genuine indeterminate animation.
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn LinearProgressIndicator(progress: Progress) -> Element {
-	sized(NativeKind::LinearProgressIndicator, 180.0, 8.0)
-		.with_props(|props| props.progress = Some(progress))
+	let bar = sized(NativeKind::LinearProgressIndicator, 180.0, 8.0)
+		.with_props(|props| props.progress = Some(progress));
+
+	match busy_words() {
+		Some(words) if progress == Progress::Indeterminate => bar.aria_value_text(words),
+		_ => bar,
+	}
+}
+
+/// What a screen reader says of something that is busy, in the app's words. A
+/// platform has English ones.
+fn busy_words() -> Option<String> {
+	super::labels::provided_labels().map(|labels| labels.loading)
 }
 
 /// An animated platform loading spinner. Stopped indicators hide while keeping
@@ -61,8 +72,10 @@ pub fn LinearProgressIndicator(progress: Progress) -> Element {
 /// fractions.
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn ActivityIndicator(running: bool) -> Element {
-	sized(NativeKind::ActivityIndicator, 20.0, 20.0)
-		.with_props(|props| props.running = Some(running))
+	sized(NativeKind::ActivityIndicator, 20.0, 20.0).with_props(|props| {
+		props.running = Some(running);
+		props.accessibility_label = busy_words();
+	})
 }
 
 /// An editable single-line password field backed by a secure native text field.

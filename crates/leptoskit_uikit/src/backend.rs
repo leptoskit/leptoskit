@@ -1467,19 +1467,14 @@ fn apply_progress_props(
 	progress.setTrackTintColor(props.background.map(color).as_deref());
 	fill.setBackgroundColor(Some(foreground));
 
-	if let Progress::Determinate(value) = props.progress.unwrap_or_default() {
+	let words = if let Progress::Determinate(value) = props.progress.unwrap_or_default() {
 		progress.setProgress(value.get() as f32);
-		view.setAccessibilityValue(
-			Some(&NSString::from_str(&format!(
-				"{}%",
-				(value.get() * 100.0).round()
-			))),
-			mtm,
-		);
+		format!("{}%", (value.get() * 100.0).round())
 	} else {
-		view.setAccessibilityValue(Some(&NSString::from_str("Loading")), mtm);
-	}
-
+		"Loading".to_owned()
+	};
+	let words = props.aria().value_text.as_ref().unwrap_or(&words);
+	view.setAccessibilityValue(Some(&NSString::from_str(words)), mtm);
 	view.setIsAccessibilityElement(true, mtm);
 }
 
