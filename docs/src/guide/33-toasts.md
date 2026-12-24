@@ -80,4 +80,8 @@ Returning a patch from an action morphs the pill; returning `None` dismisses it.
 
 ## Platforms
 
-The toast tree is ordinary `View`, `Text`, `Button`, and `Vector` builders, so every backend that draws those kinds can show a toast. Spring enter, morph, and stack motion run where [animations](32-animations.md) already run: strongest on the generated iOS, Android, and macOS apps. The web plays entering springs as CSS `linear()` easings; `layout_transition` and `exiting` are not wired in the browser yet, so size morph and leave may jump there. Windows, Linux, the terminal, and HarmonyOS show the correct resting phase without interpolating. Pair the viewport with the polite and assertive live regions it already mounts for screen readers.
+The toast tree is ordinary `View`, `Text`, `Button`, and `Vector` builders, so every backend that draws those kinds can show a toast. Spring enter, morph, and stack motion run where [animations](32-animations.md) already run: strongest on the generated iOS, Android, and macOS apps. The web plays entering springs as CSS `linear()` easings; `layout_transition` and `exiting` are not wired in the browser yet, so size morph and leave may jump there. Windows, Linux, the terminal, and HarmonyOS show the correct resting phase without interpolating.
+
+## Screen readers
+
+`ToastViewport` has a polite and an assertive live region that nobody sees. A new toast's words go there, so a screen reader says them at once: errors right away, everything else once it has finished its sentence. `poll` empties the regions a second later. After that the words are only on the toast itself, where a user finds them for as long as it is open.
