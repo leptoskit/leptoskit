@@ -200,7 +200,14 @@ pub async fn configure_test_mcp(
 	environment: String,
 	input: TestMcpConfigInput,
 ) -> rpc::Result<TestMcpPolicyView> {
-	crate::server::test_mcp::configure(cx, organization, project, environment, input).await
+	Box::pin(crate::server::test_mcp::configure(
+		cx,
+		organization,
+		project,
+		environment,
+		input,
+	))
+	.await
 }
 
 /// Mints a short-lived, environment-bound API token scoped strictly to one
@@ -222,13 +229,13 @@ pub async fn create_test_mcp_token(
 	name: String,
 	#[serde(default)] expires_in_hours: Option<u32>,
 ) -> rpc::Result<CreatedToken> {
-	crate::server::test_mcp::create_token(
+	Box::pin(crate::server::test_mcp::create_token(
 		cx,
 		organization,
 		project,
 		environment,
 		name,
 		expires_in_hours,
-	)
+	))
 	.await
 }

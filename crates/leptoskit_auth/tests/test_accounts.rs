@@ -20,7 +20,6 @@ use axum::http::StatusCode;
 use axum::http::header;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use chrono::TimeDelta;
 use http_body_util::BodyExt;
 use leptoskit_auth::Account;
 use leptoskit_auth::Auth;
@@ -44,7 +43,6 @@ use leptoskit_auth::ProviderResponse;
 use leptoskit_auth::RequestInfo;
 use leptoskit_auth::Roles;
 use leptoskit_auth::SessionToken;
-use leptoskit_auth::TestAccount;
 use leptoskit_auth::TestAccountInfo;
 use leptoskit_auth::TestAccountOptions;
 use leptoskit_auth::TestAuthCapabilities;
@@ -76,43 +74,49 @@ static DELETED_SEEN: std::sync::LazyLock<Mutex<Vec<Id<Account>>>> =
 struct TestHooks;
 
 impl OnSignUp for TestHooks {
-	async fn on_sign_up(
+	fn on_sign_up(
 		_tx: &Tx,
 		account: Id<Account>,
 		_profile: &Profile,
-	) -> leptoskit_auth::Result<()> {
+	) -> impl Future<Output = leptoskit_auth::Result<()>> {
 		SIGN_UP_SEEN.lock().unwrap().push(account);
-		Ok(())
+		std::future::ready(Ok(()))
 	}
 }
 
 impl OnDeleteAccount for TestHooks {
-	async fn on_delete_account(_tx: &Tx, account: Id<Account>) -> leptoskit_auth::Result<()> {
+	fn on_delete_account(
+		_tx: &Tx,
+		account: Id<Account>,
+	) -> impl Future<Output = leptoskit_auth::Result<()>> {
 		DELETED_SEEN.lock().unwrap().push(account);
 		ROLE_STORE.lock().unwrap().remove(&account);
-		Ok(())
+		std::future::ready(Ok(()))
 	}
 }
 
 impl Roles for TestHooks {
-	async fn roles(_db: &Db, account: Id<Account>) -> leptoskit_auth::Result<Vec<String>> {
-		Ok(ROLE_STORE
+	fn roles(
+		_db: &Db,
+		account: Id<Account>,
+	) -> impl Future<Output = leptoskit_auth::Result<Vec<String>>> {
+		std::future::ready(Ok(ROLE_STORE
 			.lock()
 			.unwrap()
 			.get(&account)
 			.cloned()
-			.unwrap_or_default())
+			.unwrap_or_default()))
 	}
 }
 
 impl TestRoles for TestHooks {
-	async fn assign_test_roles(
+	fn assign_test_roles(
 		_tx: &Tx,
 		account: Id<Account>,
 		roles: &[String],
-	) -> leptoskit_auth::Result<()> {
+	) -> impl Future<Output = leptoskit_auth::Result<()>> {
 		ROLE_STORE.lock().unwrap().insert(account, roles.to_vec());
-		Ok(())
+		std::future::ready(Ok(()))
 	}
 }
 
@@ -261,6 +265,10 @@ fn platform_get(path: &str, token: &str) -> Request<Body> {
 		.unwrap()
 }
 
+#[expect(
+	clippy::needless_pass_by_value,
+	reason = "ergonomic test helper accepting json!(...) literals directly"
+)]
 fn platform_post(path: &str, token: &str, body: Json) -> Request<Body> {
 	Request::builder()
 		.method("POST")
@@ -272,6 +280,10 @@ fn platform_post(path: &str, token: &str, body: Json) -> Request<Body> {
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "end-to-end lifecycle test covering real user isolation, mailbox capture, sign-in, and cleanup"
+)]
 async fn staging_lifecycle_mailbox_capture_and_real_user_isolation() {
 	let (db, auth, router, cloud, real_mailbox) = setup(
 		TestEnvironmentKind::Staging,
@@ -548,6 +560,10 @@ async fn staging_lifecycle_mailbox_capture_and_real_user_isolation() {
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "end-to-end production test covering default lock, canary opt-in, bounds, and single-use jti replay"
+)]
 async fn production_is_locked_by_default_and_enforces_canary_bounds_when_opted_in() {
 	// A. Default production config (allow_canary = false) refuses all operations
 	//    while still allowing read-only capabilities probe.
@@ -591,7 +607,7 @@ async fn production_is_locked_by_default_and_enforces_canary_bounds_when_opted_i
 	// B. Opted-in production (allow_canary = true) enforces env_kind match,
 	//    reason requirement, domain intersection, allowed_roles, active user cap,
 	//    and single-use jti replay protection.
-	let (db, auth, router, cloud, _) = setup(
+	let (_db, auth, router, cloud, _) = setup(
 		TestEnvironmentKind::Production,
 		"live",
 		TestAccountOptions {

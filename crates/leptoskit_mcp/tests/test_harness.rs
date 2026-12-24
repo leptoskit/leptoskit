@@ -149,21 +149,18 @@ async fn seed_historical_entries(
 	if days == 0 || days > 30 {
 		return Err(McpError::invalid_params("days must be between 1 and 30"));
 	}
-	let (account_id, email) = match account_id {
-		Some(id) => {
-			let _ = cx.require_synthetic(id).await?;
-			(id, "existing@test.invalid".to_owned())
-		}
-		None => {
-			let created = cx
-				.create_user(CreateTestAccountRequest {
-					tag: Some("history".into()),
-					sign_in: TestSignInMode::None,
-					..CreateTestAccountRequest::default()
-				})
-				.await?;
-			(created.account.account_id, created.account.email)
-		}
+	let (account_id, email) = if let Some(id) = account_id {
+		let _ = cx.require_synthetic(id).await?;
+		(id, "existing@test.invalid".to_owned())
+	} else {
+		let created = cx
+			.create_user(CreateTestAccountRequest {
+				tag: Some("history".into()),
+				sign_in: TestSignInMode::None,
+				..CreateTestAccountRequest::default()
+			})
+			.await?;
+		(created.account.account_id, created.account.email)
 	};
 
 	let mut ids = Vec::new();
@@ -374,6 +371,10 @@ fn p_get(path: &str, token: &str) -> Request<Body> {
 		.unwrap()
 }
 
+#[expect(
+	clippy::needless_pass_by_value,
+	reason = "ergonomic test helper accepting json!(...) literals directly"
+)]
 fn p_post(path: &str, token: &str, body: Json) -> Request<Body> {
 	Request::builder()
 		.method("POST")
@@ -385,6 +386,10 @@ fn p_post(path: &str, token: &str, body: Json) -> Request<Body> {
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "end-to-end harness test covering manifest discovery, historical seeding, RLS RPC bridge, and cleanup"
+)]
 async fn staging_manifest_historical_seeding_rls_rpc_and_cleanup() {
 	let (db, auth, router, cloud, cleaned_runs) = setup_app(
 		TestEnvironmentKind::Staging,

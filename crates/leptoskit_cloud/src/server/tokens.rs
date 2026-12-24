@@ -137,7 +137,7 @@ pub(crate) async fn create_token(
 			.await?;
 	}
 
-	cx.mutate(MintToken {
+	Box::pin(cx.mutate(MintToken {
 		organization,
 		name,
 		scopes,
@@ -145,7 +145,7 @@ pub(crate) async fn create_token(
 		environment,
 		expires_in_days,
 		expires_in_hours,
-	})
+	}))
 	.await
 }
 

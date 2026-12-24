@@ -338,6 +338,10 @@ impl World {
 		}
 	}
 
+	#[expect(
+		clippy::too_many_lines,
+		reason = "populates every Console screen query cache entry for headless snapshot tests"
+	)]
 	fn fill(&self, client: &QueryClient) {
 		use leptoskit::auth::client;
 

@@ -752,13 +752,13 @@ pub(crate) async fn create_token(
 		require_fresh_sign_in(cx.context(), "mint a production test_canary token").await?;
 	}
 
-	cx.mutate(MintTestMcpToken {
+	Box::pin(cx.mutate(MintTestMcpToken {
 		organization,
 		project,
 		environment,
 		name,
 		expires_in_hours,
-	})
+	}))
 	.await
 }
 

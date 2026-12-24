@@ -475,6 +475,10 @@ impl CloudRig {
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "end-to-end staging MCP lifecycle test covering auth, seeding, RLS RPC, sign-in, inbox, cleanup, and audit"
+)]
 async fn staging_full_lifecycle_and_historical_seeding_with_cleanup() {
 	let rig = CloudRig::start(false).await;
 
@@ -970,6 +974,10 @@ async fn real_user_isolation_and_adversarial_defenses() {
 }
 
 #[tokio::test]
+#[expect(
+	clippy::too_many_lines,
+	reason = "end-to-end production test covering three-key lock, fresh MFA, window expiry, canary mode, and kill switch"
+)]
 async fn production_three_key_lock_window_expiry_canary_and_kill_switch() {
 	// Part A: Production app with default allow_canary = false.
 	let rig = CloudRig::start(false).await;

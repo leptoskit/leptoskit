@@ -171,7 +171,7 @@ pub async fn create_token(
 	#[serde(default)] expires_in_days: Option<u32>,
 	#[serde(default)] expires_in_hours: Option<u32>,
 ) -> rpc::Result<CreatedToken> {
-	crate::server::tokens::create_token(
+	Box::pin(crate::server::tokens::create_token(
 		cx,
 		organization,
 		name,
@@ -180,7 +180,7 @@ pub async fn create_token(
 		environment,
 		expires_in_days,
 		expires_in_hours,
-	)
+	))
 	.await
 }
 
