@@ -59,6 +59,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.ToggleButton
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
@@ -1110,10 +1111,23 @@ class WidgetHost(
     ) {
         // The properties travel together, inside one nested object.
         val aria = props.optJSONObject("aria") ?: JSONObject()
-        if (aria.optBoolean("aria_hidden")) {
-            target.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        } else if (target.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
-            target.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        val label = props.string("accessibility_label")
+        val role = aria.string("role")
+        val ignored = role == "none" || role == "presentation"
+        // Left to choose, Android before 16 drops a view that only the app
+        // calls a heading or a list. Its own texts and pictures say so
+        // themselves.
+        target.importantForAccessibility =
+            when {
+                aria.optBoolean("aria_hidden") -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                ignored && target is ImageView -> View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                target is TextView || target is ImageView -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                label != null || (role != null && !ignored) -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                else -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            }
+        // One stop instead of a stop for each part.
+        if (Build.VERSION.SDK_INT >= 28) {
+            target.isScreenReaderFocusable = (label != null && role in READ_AS_ONE) || role in ITEMS
         }
 
         when (aria.string("aria_live")) {
@@ -1122,7 +1136,6 @@ class WidgetHost(
             else -> target.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE)
         }
 
-        val role = aria.string("role")
         val heading = role == "heading"
         val described = aria.string("aria_description")
         val valueText = aria.string("aria_value_text")
@@ -1137,7 +1150,11 @@ class WidgetHost(
         val position = aria.number("aria_pos_in_set", -1.0).toInt()
 
         val setSize = aria.number("aria_set_size", -1.0).toInt()
-        if (role == null && described == null && valueText == null && checked == null && !selected &&
+        // A container whose name goes with what is inside it, rather than
+        // standing for it.
+        val group = label != null && target is ViewGroup && !target.isClickable && role !in READ_AS_ONE
+        val named = group || (label != null && target is EditText)
+        if (!named && role == null && described == null && valueText == null && checked == null && !selected &&
             pressed == null && roleDescription == null && expanded == null && position <= 0 && setSize <= 0
         ) {
             target.accessibilityDelegate = null
@@ -1151,6 +1168,23 @@ class WidgetHost(
                     info: AccessibilityNodeInfo,
                 ) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
+                    if (host is EditText && label != null) {
+                        // TalkBack reads what a field holds and then its hint,
+                        // and never its content description.
+                        info.contentDescription = null
+                        info.hintText = label
+
+                        if (host.text.isEmpty()) {
+                            info.text = listOfNotNull(label, host.hint).distinct().joinToString(", ")
+                            info.isShowingHintText = true
+                        }
+                    } else if (group && holdsParts(host as ViewGroup)) {
+                        // A view that has a content description is read as that
+                        // alone, whatever is inside.
+                        info.contentDescription = null
+
+                        if (Build.VERSION.SDK_INT >= 34 && role !in CELLS) info.containerTitle = label
+                    }
                     // TalkBack announces the class name as the control's
                     // kind; the shared resolver already folded labels and
                     // relationships into contentDescription.
@@ -1216,11 +1250,19 @@ class WidgetHost(
                         "true" -> {
                             info.isCheckable = true
                             info.isChecked = true
+
+                            if (Build.VERSION.SDK_INT >= 30 && valueText == null && info.className in TOGGLES) {
+                                info.stateDescription = ToggleButton(host.context).textOn
+                            }
                         }
 
                         "false" -> {
                             info.isCheckable = true
                             info.isChecked = false
+
+                            if (Build.VERSION.SDK_INT >= 30 && valueText == null && info.className in TOGGLES) {
+                                info.stateDescription = ToggleButton(host.context).textOff
+                            }
                         }
 
                         // TalkBack would call this state "not checked", so the
@@ -1274,6 +1316,13 @@ class WidgetHost(
                 }
             }
     }
+
+    private fun holdsParts(group: ViewGroup): Boolean =
+        (0 until group.childCount).map(group::getChildAt).any { child ->
+            child.visibility == View.VISIBLE &&
+                child.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS &&
+                (child.isImportantForAccessibility || (child is ViewGroup && holdsParts(child)))
+        }
 
     private fun update(node: Node) {
         val props = node.props
@@ -2327,6 +2376,41 @@ class WidgetHost(
 
         /** A `Modal` or `Popover` asks to be closed. */
         private const val DISMISS = 12
+
+        /** The classes TalkBack reads as on or off, from their state in words. */
+        private val TOGGLES = setOf("android.widget.Switch", "android.widget.ToggleButton")
+
+        private val CELLS = setOf("cell", "gridcell", "columnheader", "rowheader")
+
+        /** Parts of a list or a table that TalkBack stops at once, for all the text in them. */
+        private val ITEMS = CELLS + setOf("listitem", "treeitem")
+
+        /** Roles read as one thing. The same list as `Role::reads_as_one` in `leptoskit_native`. */
+        private val READ_AS_ONE =
+            setOf(
+                "button",
+                "checkbox",
+                "heading",
+                "img",
+                "link",
+                "math",
+                "menuitem",
+                "menuitemcheckbox",
+                "menuitemradio",
+                "meter",
+                "option",
+                "paragraph",
+                "progressbar",
+                "radio",
+                "scrollbar",
+                "separator",
+                "slider",
+                "switch",
+                "tab",
+                "term",
+                "time",
+                "tooltip",
+            )
 
         private val RADIO_KEYS =
             setOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
