@@ -323,7 +323,16 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         scrollToTargets()
         applyAppearance()
         presentOverlays()
+        refreshTabOrder()
         moveFocus()
+    }
+
+    /// AppKit works out where the Tab key goes as a window opens, and leaves out every view that comes later.
+    /// Asked again, it does so at the next press.
+    private func refreshTabOrder() {
+        view.window?.recalculateKeyViewLoop()
+
+        for id in overlayIds { (widgets[id] as? MacOverlayView)?.presentedWindow?.recalculateKeyViewLoop() }
     }
 
     /// Gives native controls the light or dark look the app chose for itself, whatever the Mac shows. It goes
