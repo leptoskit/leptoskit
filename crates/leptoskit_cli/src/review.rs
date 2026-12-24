@@ -541,11 +541,13 @@ impl Doors {
 			|public| public.page.clone(),
 		);
 		let guide = format!("{page}/r/{token}");
+		let phone = phone.then(|| format!("{page}{}", phone::address(token)));
 		Links {
 			before: format!("{guide}/before"),
 			after: format!("{guide}/after"),
 			guide,
-			phone: phone.then(|| format!("{page}{}", phone::address(token))),
+			app: phone.as_deref().map(phone::link),
+			phone,
 			shared: addresses.public.is_some() || self.host != Ipv4Addr::LOCALHOST.to_string(),
 			frames: Frames::default(),
 		}

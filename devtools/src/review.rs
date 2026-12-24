@@ -98,6 +98,8 @@ pub struct Model {
 	pub unfolded: bool,
 	/// Whether the codes to scan are shown.
 	pub sharing: bool,
+	/// Whether this page is on a phone, where the LeptosKit app may be too.
+	pub on_phone: bool,
 	/// Whether the reviewer is saying what has to change before it can go in.
 	pub deciding: bool,
 	/// The words for the next note.
@@ -315,6 +317,13 @@ pub fn unfold(open: bool) {
 /// Opens or closes the codes to scan.
 pub fn share(open: bool) {
 	update(|model| model.sharing = open);
+}
+
+/// Leaves for the LeptosKit app, which takes the review from here.
+pub fn open_app() {
+	if let Some(link) = peek(|model| model.links.app.clone()) {
+		browser::leave(&link);
+	}
 }
 
 /// Waits for a tap on an element in the app, or stops waiting.

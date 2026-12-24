@@ -24,4 +24,6 @@ The LeptosKit phone app uses this plugin to follow the unsigned guest `leptoskit
 
 `public_host` says when the guest comes from the internet. Whoever has that host decides what the app runs, so ask before you connect to one that came from a code. The LeptosKit app names the host and waits for a press on **Connect**.
 
+`DevClientLink` opens a link such as `leptoskit://open?url=<address>` on Android and iOS, after asking. Pass it what the app was opened with: `DevClientLink.open(this, intent)` in the activity, and `DevClientLink.open(url, over: window)` in the scene's delegate. The app declares the scheme itself, as `examples/dev_client` does.
+
 On Android and iOS, `scan` opens the camera and returns the text of the first QR code. It asks for the camera the first time, so an iOS app needs `NSCameraUsageDescription` in its `Info.plist`; a build without it stops and says so. `connect` asks the running app to follow that guest, on Apple platforms and Android. Other platforms leave the plugin out.

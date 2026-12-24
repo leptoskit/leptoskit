@@ -34,8 +34,20 @@ pub fn address(frame: &str, route: Option<&str>) -> String {
 	format!("{frame}{route}")
 }
 
+/// Whether a browser that calls itself this is on a phone or a tablet that
+/// the LeptosKit app runs on. An iPad says it is a Mac, but a Mac has no
+/// touch screen.
+#[must_use]
+pub fn is_phone(user_agent: &str, has_touch: bool) -> bool {
+	["Android", "iPhone", "iPad"]
+		.iter()
+		.any(|name| user_agent.contains(name))
+		|| (has_touch && user_agent.contains("Macintosh"))
+}
+
 pub use imp::ask;
 pub use imp::copy;
+pub use imp::leave;
 pub use imp::settle;
 pub use imp::start;
 
@@ -58,6 +70,7 @@ mod imp {
 	use super::super as review;
 	use super::super::Phase;
 	use super::address;
+	use super::is_phone;
 	use super::path;
 	use super::slot;
 	use crate::hub;
@@ -83,9 +96,39 @@ mod imp {
 		static LOADING: Cell<bool> = const { Cell::new(false) };
 	}
 
+	/// How long a phone gets to open an app from a link.
+	const LEAVING_MS: i32 = 2_000;
+
 	/// Asks for the review, and follows it.
 	pub fn start() {
+		let on_phone = web_sys::window().is_some_and(|window| {
+			let navigator = window.navigator();
+			let name = navigator.user_agent().unwrap_or_default();
+			is_phone(&name, navigator.max_touch_points() > 1)
+		});
+		review::update(|model| model.on_phone = on_phone);
 		load();
+	}
+
+	/// Opens a link that another app takes. The browser doesn't say when none
+	/// does, but then this page stays in sight.
+	pub fn leave(link: &str) {
+		let Some(window) = web_sys::window() else {
+			return;
+		};
+		let _ = window.location().set_href(link);
+		later(LEAVING_MS, || {
+			let is_here = web_sys::window()
+				.and_then(|window| window.document())
+				.is_some_and(|document| !document.hidden());
+
+			if is_here {
+				review::problem(
+					"The LeptosKit app didn't open. It has to be on this phone, and up to date: \
+					 github.com/leptoskit/leptoskit/tree/main/examples/dev_client",
+				);
+			}
+		});
 	}
 
 	fn load() {
@@ -373,6 +416,9 @@ mod imp {
 	pub fn copy(_text: &str) {}
 
 	/// Does nothing outside a browser.
+	pub fn leave(_link: &str) {}
+
+	/// Does nothing outside a browser.
 	pub fn settle() {}
 
 	/// What the page asked of the review since the last call.
@@ -401,6 +447,22 @@ mod tests {
 			address(frame, Some("//elsewhere.example")),
 			"http://192.168.1.20:7351/open/"
 		);
+	}
+
+	#[test]
+	fn a_phone_is_told_from_a_computer() {
+		let mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15";
+		assert!(is_phone(
+			"Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X)",
+			true
+		));
+		assert!(is_phone(
+			"Mozilla/5.0 (Linux; Android 16; K) Chrome/143.0 Mobile",
+			true
+		));
+		assert!(is_phone(mac, true));
+		assert!(!is_phone(mac, false));
+		assert!(!is_phone("Mozilla/5.0 (Windows NT 10.0; Win64; x64)", true));
 	}
 
 	#[test]

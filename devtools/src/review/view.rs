@@ -222,6 +222,13 @@ fn header(model: &Model) -> Element {
 				.class("shrink-0 max-[800px]:hidden")
 				.on_press(|| super::share(true)),
 		)
+		.children((model.on_phone && model.links.app.is_some()).then(|| {
+			Button("Open in the app")
+				.class(BUTTON)
+				.class("min-h-10 shrink-0")
+				.accessibility_label("Open the review in the LeptosKit app")
+				.on_press(super::open_app)
+		}))
 }
 
 /// Every other device that has the app open, and where it is.
