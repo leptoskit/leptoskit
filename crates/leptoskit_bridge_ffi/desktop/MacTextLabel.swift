@@ -12,7 +12,7 @@ import AppKit
 /// It inks exactly the pixels an `NSTextField` label inks. AppKit's own label
 /// also darkens glyph edges with private font dilation, which no public drawing
 /// API offers, so edges here are a shade lighter.
-final class TextLabel: NSView {
+final class TextLabel: TablePartView {
     /// The horizontal inset a label cell draws its text with, on each side;
     /// a centered paragraph reserves it twice.
     private static let inset: CGFloat = 2

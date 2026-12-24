@@ -40,6 +40,7 @@ let controllerTargets: [Target] = [
             "desktop/MacWidgetControls.swift",
             "desktop/MacTextLabel.swift", "desktop/MacScrollView.swift", "desktop/MacPointer.swift",
             "desktop/MacOverlayView.swift", "desktop/MacStatusPanel.swift",
+            "desktop/MacTablePart.swift", "mobile/TableParts.swift",
             "mobile/RenderTransaction.swift", "mobile/BinaryTransaction.swift",
             "mobile/WidgetProps.swift", "mobile/NativeFonts.swift", "mobile/WidgetMotion.swift",
             "mobile/LayerMotion.swift",

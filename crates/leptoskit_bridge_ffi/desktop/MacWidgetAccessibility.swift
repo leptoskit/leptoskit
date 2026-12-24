@@ -26,6 +26,8 @@ enum MacWidgetAccessibility {
     private static let announced = NSMapTable<NSView, NSString>.weakToStrongObjects()
 
     static func apply(_ props: WidgetProps, to widget: NSView) {
+        TableParts.apply(props.aria, to: widget)
+
         let known = natives.count > 0 ? natives.object(forKey: widget) : nil
         let isNamed = !(props.accessibilityLabel ?? "").isEmpty
         let isNamedView = isNamed && widget is FlippedView
@@ -134,11 +136,12 @@ enum MacWidgetAccessibility {
 
     static func role(_ name: String?) -> NSAccessibility.Role? { name.flatMap { roles[$0] } }
 
-    /// The same mapping as `ns_role` in `leptoskit_appkit`.
+    /// The same mapping as `ns_role` in `leptoskit_appkit`, whose views can't say where a cell of a table is.
     private static let roles: [String: NSAccessibility.Role] = [
         "alertdialog": .sheet, "banner": .group, "button": .button, "cell": .cell, "checkbox": .checkBox,
         "columnheader": .cell, "combobox": .comboBox, "contentinfo": .group, "dialog": .sheet, "form": .group,
-        "grid": .grid, "gridcell": .cell, "group": .group,
+        // `.grid` is for pictures side by side; a browser makes a table of this too.
+        "grid": .table, "gridcell": .cell, "group": .group,
         // `NSAccessibility.Role.heading` only exists from macOS 26. VoiceOver has long understood this
         // value from web content.
         "heading": NSAccessibility.Role(rawValue: "AXHeading"),
@@ -149,7 +152,7 @@ enum MacWidgetAccessibility {
         "row": .row, "rowheader": .cell, "scrollbar": .scrollBar, "searchbox": .textField,
         "separator": .splitter, "slider": .slider, "spinbutton": .incrementor, "switch": .button,
         "tab": .radioButton, "table": .table, "tablist": .tabGroup, "textbox": .textField,
-        "toolbar": .toolbar, "tooltip": .helpTag, "tree": .outline, "treegrid": .outline
+        "toolbar": .toolbar, "tooltip": .helpTag, "tree": .outline, "treegrid": .table
     ]
 
     private static func announce(_ aria: WidgetAria, from widget: NSView) {
