@@ -272,6 +272,8 @@ mod tests {
 		let app = dir.path().join("apps/shop");
 		std::fs::create_dir_all(&app).unwrap();
 		git(dir.path(), &["init", "--quiet"]);
+		// Git for Windows would write its own line ends into a checkout.
+		git(dir.path(), &["config", "core.autocrlf", "false"]);
 		std::fs::write(app.join("leptoskit.toml"), "# app\n").unwrap();
 		std::fs::write(app.join("home.rs"), "old\n").unwrap();
 		std::fs::write(dir.path().join(".gitignore"), ".leptoskit/\n").unwrap();
