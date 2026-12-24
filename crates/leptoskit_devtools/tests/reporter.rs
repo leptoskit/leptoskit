@@ -14,6 +14,7 @@ use leptoskit_devtools::Change;
 use leptoskit_devtools::CommitRecord;
 use leptoskit_devtools::Guest;
 use leptoskit_devtools::Reporter;
+use leptoskit_devtools_protocol::Annotation;
 use leptoskit_devtools_protocol::Capability;
 use leptoskit_devtools_protocol::Command;
 use leptoskit_devtools_protocol::Event;
@@ -23,6 +24,7 @@ use leptoskit_devtools_protocol::MatchKey;
 use leptoskit_devtools_protocol::NodeRef;
 use leptoskit_devtools_protocol::Platform;
 use leptoskit_devtools_protocol::SourceLocation;
+use leptoskit_devtools_protocol::Tone;
 use leptoskit_devtools_protocol::TreeOp;
 use leptoskit_devtools_protocol::Value;
 use leptoskit_native::NativeKind;
@@ -260,6 +262,38 @@ fn commands_snapshot_highlight_pick_and_profile() {
 		},
 	);
 	eventually("the highlight to clear", || reporter.highlight().is_none());
+
+	// A review outlines several elements at once, apart from the highlight.
+	let annotation = |key: &MatchKey, label: &str, tone| Annotation {
+		key: key.clone(),
+		label: label.to_owned(),
+		tone,
+	};
+	hub.send(
+		&session,
+		Command::Annotate {
+			annotations: vec![
+				annotation(&heading.key, "Changed text", Tone::Changed),
+				annotation(&MatchKey::new("elsewhere"), "New", Tone::Added),
+			],
+		},
+	);
+	eventually("the outlines", || reporter.outlines().len() == 2);
+	let outlines = reporter.outlines();
+	assert_eq!(
+		outlines[0].at.node,
+		Some((2, frame(16.0, 24.0, 100.0, 20.0)))
+	);
+	assert_eq!(outlines[0].label, "Changed text");
+	assert_eq!(outlines[1].at.node, None, "it isn't on this screen");
+	assert!(reporter.highlight().is_none());
+	hub.send(
+		&session,
+		Command::Annotate {
+			annotations: Vec::new(),
+		},
+	);
+	eventually("the outlines to clear", || reporter.outlines().is_empty());
 
 	assert!(!source.pick(2), "a tap is the app's until the hub picks");
 	hub.send(&session, Command::Pick { on: true });
