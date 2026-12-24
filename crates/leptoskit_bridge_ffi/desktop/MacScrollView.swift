@@ -90,3 +90,15 @@ final class MacScrollView: NSScrollView {
         }
     }
 }
+
+extension NSScrollView {
+    /// Shows bars while there is something to scroll. They refuse the keyboard: while Keyboard Navigation is on,
+    /// AppKit counts them among the controls that Tab goes to.
+    func showBars(horizontal: Bool) {
+        hasVerticalScroller = true
+        hasHorizontalScroller = horizontal
+        autohidesScrollers = true
+        verticalScroller?.refusesFirstResponder = true
+        horizontalScroller?.refusesFirstResponder = true
+    }
+}

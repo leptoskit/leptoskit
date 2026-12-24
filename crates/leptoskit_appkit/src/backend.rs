@@ -1130,9 +1130,7 @@ fn build_area(
 	target: Retained<ActionTarget>,
 ) -> (Retained<NSView>, Control) {
 	let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), NSRect::ZERO);
-	scroll.setHasVerticalScroller(true);
-	scroll.setHasHorizontalScroller(false);
-	scroll.setAutohidesScrollers(true);
+	show_bars(&scroll, false);
 
 	let text = AreaTextView::new(mtm);
 	text.setRichText(false);
@@ -1197,6 +1195,22 @@ fn build_image(mtm: MainThreadMarker) -> (Retained<NSView>, Control) {
 	)
 }
 
+/// Shows bars while there is something to scroll. They refuse the keyboard:
+/// while Keyboard Navigation is on, AppKit counts them among the controls that
+/// Tab goes to.
+fn show_bars(scroll: &NSScrollView, horizontal: bool) {
+	scroll.setHasVerticalScroller(true);
+	scroll.setHasHorizontalScroller(horizontal);
+	scroll.setAutohidesScrollers(true);
+
+	for bar in [scroll.verticalScroller(), scroll.horizontalScroller()]
+		.into_iter()
+		.flatten()
+	{
+		bar.setRefusesFirstResponder(true);
+	}
+}
+
 /// A scroll view over a flipped document view, reporting its scrolling to
 /// `target`.
 fn build_scroll(
@@ -1204,9 +1218,7 @@ fn build_scroll(
 	target: Retained<ActionTarget>,
 ) -> (Retained<NSView>, Control) {
 	let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), NSRect::ZERO);
-	scroll.setHasVerticalScroller(true);
-	scroll.setHasHorizontalScroller(true);
-	scroll.setAutohidesScrollers(true);
+	show_bars(&scroll, true);
 	scroll.setDrawsBackground(false);
 	let document = FlippedView::new(mtm);
 	scroll.setDocumentView(Some(&document));

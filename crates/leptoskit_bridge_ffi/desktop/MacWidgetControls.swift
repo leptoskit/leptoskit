@@ -236,8 +236,7 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        hasVerticalScroller = true
-        autohidesScrollers = true
+        showBars(horizontal: false)
         drawsBackground = false
         text.isRichText = false
         text.allowsUndo = true

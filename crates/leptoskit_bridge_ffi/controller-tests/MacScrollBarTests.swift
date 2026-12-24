@@ -61,4 +61,16 @@ struct MacScrollBarTests {
         #expect(scroll.horizontalScroller?.isHidden == false)
         #expect(scroll.documentView?.frame.size == CGSize(width: 500, height: 400))
     }
+
+    @Test func theKeyboardPassesOverTheBars() throws {
+        let scene = try Scene()
+        let scroll = try scene.scroll()
+        try scene.showContent(width: 500, height: 400)
+
+        for bar in [scroll.verticalScroller, scroll.horizontalScroller, MacTextArea().verticalScroller] {
+            let bar = try #require(bar)
+            #expect(!bar.acceptsFirstResponder)
+            #expect(!bar.canBecomeKeyView)
+        }
+    }
 }
