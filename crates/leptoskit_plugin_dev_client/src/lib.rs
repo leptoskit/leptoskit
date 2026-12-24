@@ -23,7 +23,7 @@ use std::net::Ipv4Addr;
 use std::net::Ipv6Addr;
 
 use leptoskit_bridge::Bytes;
-use leptoskit_bridge::Error;
+pub use leptoskit_bridge::Error;
 use leptoskit_bridge::MethodId;
 use leptoskit_bridge::codec::Decoder;
 use leptoskit_bridge::codec::Encoder;
@@ -506,11 +506,13 @@ pub mod guest {
 			Decoder::new(&bytes).finish()
 		}
 
-		/// Reads one QR code.
+		/// Opens the camera and reads one QR code.
 		///
 		/// # Errors
 		///
-		/// Returns an error when the host has no reader, or the person cancels.
+		/// [`Error::Unavailable`] when the host has no reader or the device no
+		/// camera, [`Error::PermissionDenied`] when the person said no to the
+		/// camera, and [`Error::Cancelled`] when they went back.
 		pub async fn scan(self) -> Result<String, Error> {
 			let bytes = self.0.call(SCAN, &[])?.await?;
 			let mut input = Decoder::new(&bytes);

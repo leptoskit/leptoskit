@@ -2,15 +2,22 @@ import Darwin
 import Foundation
 import LeptosKitBridge
 
-/// Follows a development guest. Scanning a code is the Android host's reader;
-/// on Apple the person pastes the address, and `scan` stays unavailable.
+/// Follows a development guest, and on iOS reads one QR code. A Mac has the
+/// address in its terminal, so `scan` stays unavailable there.
 @MainActor
 public final class DevClientPlugin: NativePlugin {
     public let name = "dev-client"
     public let methods: [UInt32] = [0, 1, 2]
     private var closed = false
+    #if os(iOS)
+    private let scanner: DevClientScanner
+    #endif
 
-    public init(context: NativePluginContext) {}
+    public init(context: NativePluginContext) {
+        #if os(iOS)
+        scanner = DevClientScanner(context: context)
+        #endif
+    }
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
@@ -25,13 +32,22 @@ public final class DevClientPlugin: NativePlugin {
             return Data()
         case 2:
             guard payload.count == 0 else { throw PluginError.invalidArgument }
+            #if os(iOS)
+            return try await DevClientWire.encode(scanner.scan())
+            #else
             throw PluginError.unavailable
+            #endif
         default:
             throw PluginError.unavailable
         }
     }
 
-    public func close() { closed = true }
+    public func close() {
+        closed = true
+        #if os(iOS)
+        scanner.cancel()
+        #endif
+    }
 
     private func status(_ value: UInt32) -> Data {
         var little = value.littleEndian
@@ -40,6 +56,13 @@ public final class DevClientPlugin: NativePlugin {
 }
 
 enum DevClientWire {
+    static func encode(_ text: String) -> Data {
+        let body = Data(text.utf8)
+        var length = UInt32(body.count).littleEndian
+
+        return Data(bytes: &length, count: 4) + body
+    }
+
     static func canonical(_ payload: NativeBuffer) throws -> String {
         let text = try text(payload)
         if let android = one(text, platform: "android") { return android }

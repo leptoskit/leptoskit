@@ -22,6 +22,7 @@ use leptoskit::prelude::Text;
 use leptoskit::prelude::TextInput;
 use leptoskit::prelude::Vector;
 use leptoskit::prelude::View;
+use leptoskit_plugin_dev_client::Error;
 use leptoskit_plugin_dev_client::guest_url;
 use leptoskit_plugin_dev_client::public_host;
 
@@ -37,8 +38,8 @@ pub struct Session {
 	pub status: RwSignal<String>,
 	/// Called with the canonical guest URL.
 	pub connect: Arc<dyn Fn(String) + Send + Sync>,
-	/// Reads one code, when the phone has a reader.
-	pub scan: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+	/// Reads one code with the camera.
+	pub scan: Arc<dyn Fn() -> Result<String, Error> + Send + Sync>,
 }
 
 /// A terminal prompt inside the four corners of a scanner.
@@ -103,20 +104,19 @@ pub fn home(session: Session) -> Element {
 						typed.set(text.clone());
 						scanned(platform, &text, message, &connect);
 					}
-					Err(_) => {
-						message.set("Paste the address from the terminal.".to_owned());
-					}
+					Err(error) => message.set(unscanned(error).to_owned()),
 				}
 			});
 		}
 		#[cfg(not(all(target_arch = "wasm32", feature = "native")))]
 		{
-			let Some(text) = scan() else {
-				message.set("Paste the address from the terminal.".to_owned());
-				return;
-			};
-			typed.set(text.clone());
-			scanned(platform, &text, message, &connect_scan);
+			match scan() {
+				Ok(text) => {
+					typed.set(text.clone());
+					scanned(platform, &text, message, &connect_scan);
+				}
+				Err(error) => message.set(unscanned(error).to_owned()),
+			}
 		}
 	};
 	let introduction = View()
@@ -172,6 +172,18 @@ pub fn home(session: Session) -> Element {
 		)
 		.child(Status(move || message.get()).class("min-h-12 text-base leading-6 text-teal-100"));
 	screen(View().class("gap-6").child(introduction).child(controls))
+}
+
+/// What to do when there is no code.
+fn unscanned(error: Error) -> &'static str {
+	match error {
+		// They went back, so there is nothing to tell them.
+		Error::Cancelled => "",
+		Error::PermissionDenied => {
+			"LeptosKit can't use the camera. Allow it in the Settings app, or paste the address."
+		}
+		_ => "Paste the address from the terminal.",
+	}
 }
 
 /// Opens the address of a code. One from the internet waits for the person,

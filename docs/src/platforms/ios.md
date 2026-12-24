@@ -283,7 +283,7 @@ These OS frameworks do not have a built-in leptoskit runtime plugin yet (`Capabi
 | In-App Purchases & Subscriptions  | `StoreKit` 2                                            | Not wired; implement in a host Swift plugin                                              |
 | Apple Pay & Apple Wallet passes   | `PassKit`                                               | Not wired; implement in a host Swift plugin                                              |
 | System VoIP calling UI            | `CallKit` / `PushKit`                                   | Not wired; implement in a host Swift plugin                                              |
-| Camera document & barcode scanner | `VisionKit` (`DataScannerViewController`)               | Not wired (`camera` captures still images only)                                          |
+| Camera document & barcode scanner | `VisionKit` (`DataScannerViewController`)               | Not wired (`dev-client` only scans dev URLs; `camera` captures still images only)        |
 | Live speech-to-text recognition   | `Speech` (`SFSpeechRecognizer`)                         | Not wired (`speech` is text-to-speech via `AVSpeechSynthesizer`)                         |
 | Lock Screen Now Playing controls  | `MediaPlayer` (`MPNowPlayingInfoCenter`)                | Not wired (`audio` and `video` handle playback without remote transport controls)        |
 | On-device AI / Core ML            | Foundation Models / `CoreML`                            | Not wired; call from a host Swift plugin                                                 |
