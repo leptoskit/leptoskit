@@ -1282,7 +1282,7 @@ in
     "test:plugins:apple" = {
       exec = ''
         set -euo pipefail
-        cargo test --locked --package leptoskit_bridge_ffi --features async-host \
+        cargo test --locked --package leptoskit_bridge_ffi --features app,async-host \
           --test apple_async_lifecycle
         cargo build --locked --package leptoskit_bridge_ffi --features async-host
         rust_lib="$(pwd)/target/debug"
@@ -1306,7 +1306,7 @@ in
       exec = ''
         set -euo pipefail
         LEPTOSKIT_REQUIRE_JNI_TESTS=1 \
-          cargo test --locked --package leptoskit_bridge_ffi --features async-host \
+          cargo test --locked --package leptoskit_bridge_ffi --features app,async-host \
             --test jni_async_lifecycle
         cargo build --locked --package leptoskit_bridge_ffi
         mkdir -p target/plugin-jni
