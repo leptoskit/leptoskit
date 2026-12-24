@@ -14,10 +14,18 @@ enum MacWidgetAccessibility {
 
         @MainActor
         init(_ widget: NSView) {
-            role = widget is PressView ? .button : widget is FlippedView ? .group : widget.accessibilityRole()
-            subrole = widget.accessibilitySubrole()
-            isElement = widget is PressView || widget.isAccessibilityElement()
+            let speaker = MacWidgetAccessibility.speaker(of: widget)
+            role = widget is PressView ? .button : widget is FlippedView ? .group : speaker.accessibilityRole()
+            subrole = speaker.accessibilitySubrole()
+            isElement = widget is PressView || speaker.isAccessibilityElement()
         }
+    }
+
+    /// What VoiceOver finds of a widget. Most of AppKit's controls leave that to their cell, and say of
+    /// themselves that they are nothing. What is set on such a control still counts for its cell, except for
+    /// whether it is found at all.
+    private static func speaker(of widget: NSView) -> any NSAccessibilityProtocol {
+        widget is TextLabel ? widget : (widget as? NSControl)?.cell ?? widget
     }
 
     private static let natives = NSMapTable<NSView, Native>.weakToStrongObjects()
@@ -25,7 +33,8 @@ enum MacWidgetAccessibility {
     /// The text each live region announced last: only a change is news.
     private static let announced = NSMapTable<NSView, NSString>.weakToStrongObjects()
 
-    static func apply(_ props: WidgetProps, to widget: NSView) {
+    static func apply(_ props: WidgetProps, to view: NSView) {
+        let widget = view.keyboardTarget
         TableParts.apply(props.aria, to: widget)
 
         let known = natives.count > 0 ? natives.object(forKey: widget) : nil
@@ -73,7 +82,7 @@ enum MacWidgetAccessibility {
 
             return
         }
-        widget.setAccessibilityElement(native.isElement)
+        setFound(native.isElement, widget)
         widget.setAccessibilityRole(native.role)
         widget.setAccessibilitySubrole(native.subrole)
 
@@ -85,9 +94,17 @@ enum MacWidgetAccessibility {
         if widget is PressView { widget.setAccessibilityChildren([]) }
     }
 
+    /// Whether VoiceOver finds a widget. The app says itself what becomes of the widgets inside another.
+    private static func setFound(_ isFound: Bool, _ widget: NSView) {
+        speaker(of: widget).setAccessibilityElement(isFound)
+
+        // The text would come up in the place of the scroll view, and the other way around.
+        if widget is MacAreaTextView { widget.enclosingScrollView?.setAccessibilityElement(isFound) }
+    }
+
     private static func describe(_ aria: WidgetAria, on widget: NSView) {
         if aria.ariaHidden == true || aria.role == "none" || aria.role == "presentation" {
-            widget.setAccessibilityElement(false)
+            setFound(false, widget)
         }
         widget.setAccessibilityHelp(aria.ariaDescription)
 

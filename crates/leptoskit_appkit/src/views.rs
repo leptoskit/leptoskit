@@ -10,6 +10,7 @@ use leptoskit_native::NativeProps;
 use leptoskit_native::RadioGroup;
 use leptoskit_native::SliderState;
 use leptoskit_yoga::NodeId;
+use objc2::ClassType;
 use objc2::DefinedClass;
 use objc2::MainThreadMarker;
 use objc2::MainThreadOnly;
@@ -18,10 +19,14 @@ use objc2::define_class;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::rc::Weak;
+use objc2::runtime::AnyClass;
 use objc2::runtime::AnyObject;
 use objc2::runtime::NSObject;
 use objc2::runtime::NSObjectProtocol;
+use objc2_app_kit::NSAccessibility;
+use objc2_app_kit::NSActionCell;
 use objc2_app_kit::NSButton;
+use objc2_app_kit::NSCell;
 use objc2_app_kit::NSClipView;
 use objc2_app_kit::NSControl;
 use objc2_app_kit::NSControlStateValue;
@@ -30,6 +35,7 @@ use objc2_app_kit::NSControlTextEditingDelegate;
 use objc2_app_kit::NSEvent;
 use objc2_app_kit::NSResponder;
 use objc2_app_kit::NSSlider;
+use objc2_app_kit::NSSliderCell;
 use objc2_app_kit::NSSwitch;
 use objc2_app_kit::NSText;
 use objc2_app_kit::NSTextDelegate;
@@ -38,6 +44,7 @@ use objc2_app_kit::NSTextFieldDelegate;
 use objc2_app_kit::NSTextView;
 use objc2_app_kit::NSTextViewDelegate;
 use objc2_app_kit::NSView;
+use objc2_foundation::NSArray;
 use objc2_foundation::NSNotification;
 use objc2_foundation::NSPoint;
 use objc2_foundation::NSRect;
@@ -218,6 +225,31 @@ pub(crate) fn track_press(
 }
 
 define_class!(
+	// SAFETY:
+	// - `NSSliderCell` has no subclassing requirements beyond being initialized
+	//   as AppKit does it when a slider makes its cell.
+	// - The class has no ivars and does not implement `Drop`.
+	#[unsafe(super(NSSliderCell, NSActionCell, NSCell, NSObject))]
+	#[thread_kind = MainThreadOnly]
+	/// A slider's cell, whose knob `VoiceOver` would find in the place of a
+	/// slider that the app hides from it.
+	struct SliderCell;
+
+	impl SliderCell {
+		#[unsafe(method_id(accessibilityChildren))]
+		fn accessibility_children(&self) -> Option<Retained<NSArray>> {
+			if self.isAccessibilityElement() {
+				// SAFETY: every cell answers this method of the
+				// `NSAccessibility` protocol with an array or nil.
+				unsafe { msg_send![super(self), accessibilityChildren] }
+			} else {
+				None
+			}
+		}
+	}
+);
+
+define_class!(
 	// SAFETY: NSSlider is initialized through its designated initializer;
 	// non-arrow keys retain the native slider's keyboard implementation.
 	#[unsafe(super(NSSlider, NSControl, NSView, NSResponder, NSObject))]
@@ -227,6 +259,11 @@ define_class!(
 	pub(crate) struct ControlledSlider;
 
 	impl ControlledSlider {
+		#[unsafe(method(cellClass))]
+		fn cell_class() -> &'static AnyClass {
+			SliderCell::class()
+		}
+
 		#[unsafe(method(keyDown:))]
 		fn key_down(&self, event: &NSEvent) {
 			let _keep_alive = self.retain();
