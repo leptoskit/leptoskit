@@ -95,6 +95,9 @@ internal class WidgetProps(
     /** The app's words for a mixed state, for the versions of Android that have none. */
     val mixedLabel: String? = extra?.optJSONObject("mixed_label")?.optString("Str")
 
+    /** The app's word for a role that Android has none for. */
+    val roleLabel: String? = extra?.optJSONObject("role_label")?.optString("Str")
+
     /** The language tag of what the element holds: `Element::language`. */
     val language: String? = extra?.optJSONObject("lang")?.optString("Str")
 

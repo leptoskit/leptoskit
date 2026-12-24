@@ -1330,6 +1330,9 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that holds the sanitized HTML
 	/// fragment of a [`RichText`](crate::components::RichText) element.
 	pub const RICH_HTML: &'static str = "rich_html";
+	/// The key in [`extra`](RareProps::extra) that holds the app's word for the
+	/// element's role, for a screen reader without one.
+	pub const ROLE_LABEL: &'static str = "role_label";
 	/// The key in [`extra`](RareProps::extra) that holds a numeric or date/time
 	/// field's step increment (such as `"0.5"`, `"1"`, or `"any"`).
 	pub const STEP: &'static str = "step";
