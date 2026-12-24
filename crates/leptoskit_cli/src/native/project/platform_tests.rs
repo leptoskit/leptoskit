@@ -69,6 +69,7 @@ fn assert_ios_sources(
 		"MobileWidgetRenderer.swift",
 		"MobileWidgetControls.swift",
 		"MobileOverlayView.swift",
+		"MobileOverlayPanel.swift",
 		"DevtoolsOverlay.swift",
 		"MobileApplicationChrome.swift",
 		"MobileApplicationTeardown.swift",

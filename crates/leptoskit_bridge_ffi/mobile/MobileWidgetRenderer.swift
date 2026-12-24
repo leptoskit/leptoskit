@@ -214,6 +214,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         // A text area scrolls its own text and reports no offsets.
         guard widgets[scrollView.tag] === scrollView, !(scrollView is UITextView) else { return }
 
+        for id in overlayIds { (widgets[id] as? MobileOverlayView)?.panel.place() }
+
         if applying { scrolls.movedWhileApplying(scrollView.tag) } else { reportScroll(scrollView.tag) }
     }
 
@@ -255,11 +257,14 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         focusRequests.removeAll()
 
         for (id, focused) in requests {
+            guard let widget = widgets[id] else { continue }
+
             if !focused {
-                widgets[id]?.resignFirstResponder()
-            } else if widgets[id]?.becomeFirstResponder() == true, focusTarget.map({ widgets[$0] }) is MobileLabel {
-                // VoiceOver follows the keyboard to the field a screen opens with, and not to its heading.
-                focusTarget = nil
+                widget.resignFirstResponder()
+            } else if !widget.isFirstResponder, widget.becomeFirstResponder(),
+                      focusTarget.map({ widgets[$0] is MobileLabel }) ?? true {
+                // VoiceOver goes to the field a screen opens with, and not to its heading.
+                focusTarget = id
             }
         }
 
@@ -299,15 +304,19 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         for (overlay, state) in overlays where state.open {
             let anchor = state.anchor.flatMap(named)
             let first = overlay.isShown ? nil : firstResponder
+            let target = state.initialFocus.flatMap(named)
+            let isInside = target?.isDescendant(of: overlay.content) ?? true
             // UIKit presents it over the app's view, not inside it.
             overlay.controller.overrideUserInterfaceStyle = view.overrideUserInterfaceStyle
 
-            guard overlay.present(anchor: anchor, placement: state.placement),
-                  let target = state.initialFocus.flatMap(named)
+            guard overlay.present(anchor: anchor, placement: state.placement, onPage: !isInside),
+                  let target
             else { continue }
-            focus(target)
 
-            if target.isDescendant(of: overlay.content) { overlay.opener = first ?? anchor }
+            if isInside { overlay.opener = first ?? anchor }
+
+            // Someone who types is on the keyboard with VoiceOver, and stays there.
+            if isInside || !target.isFirstResponder { focus(target) }
         }
     }
 
@@ -375,10 +384,10 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         }
     }
 
-    /// Moves focus to a widget. A text field or text area takes the keyboard. Anything else takes the
-    /// VoiceOver cursor, and a pressable also takes the keys of a hardware keyboard, when there is one.
+    /// Moves focus to a widget. A text field or text area takes the keyboard, and a pressable the keys of a
+    /// hardware keyboard, when there is one. VoiceOver doesn't follow the keyboard, so it is sent there too.
     private func focus(_ widget: UIView) {
-        if widget.becomeFirstResponder(), !(widget is PressView) { return }
+        widget.becomeFirstResponder()
         let spoken = (widget as? MobileSwitch)?.control ?? widget
         UIAccessibility.post(notification: .layoutChanged, argument: spoken)
     }

@@ -10,6 +10,7 @@ extension UIKitControls {
         try images()
         try nativeControls()
         try chosenOption()
+        try namedFields()
         try languages()
     }
 
@@ -43,6 +44,19 @@ extension UIKitControls {
             return
         }
         try body(outer, child) { try render("{\"UpdateProps\":{\"id\":1,\"props\":\($0)}}") }
+    }
+
+    private func namedFields() throws {
+        try containing("text", "color_picker", ##"{"accessibility_label":"Colour","value":"#2563eb"}"##) { well, _, _ in
+            record(well.accessibilityLabel == "Colour", "a color well has the app's name")
+        }
+        try containing("text", "text_area", #"{"placeholder":"Anything else?"}"#) { view, _, update in
+            let area = view as? MobileTextArea
+            record(area?.accessibilityValue == "Anything else?", "an empty text area is read with its placeholder")
+            record(area?.hint.isAccessibilityElement == false, "which is not found by itself")
+            try update(#"{"placeholder":"Anything else?","value":"No"}"#)
+            record(area?.accessibilityValue != "Anything else?", "and not read once there is text")
+        }
     }
 
     private func chosenOption() throws {

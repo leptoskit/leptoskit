@@ -296,6 +296,7 @@ final class UIKitControls: UIResponder, UIApplicationDelegate {
             try recyclingControls()
             try accessibilityControls()
             try await keyControls()
+            try await suggestionControls()
             try await nativeRiveImage()
             try await coldCandidate()
             try await replacement()

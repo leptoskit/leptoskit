@@ -1631,8 +1631,8 @@ impl UIKitBackend {
 	///
 	/// A text field or text area becomes first responder, which raises the
 	/// keyboard. iOS has no keyboard focus for anything else without a
-	/// hardware keyboard, so every other widget takes the `VoiceOver` cursor
-	/// instead. Events stay held back as for the rest of the batch.
+	/// hardware keyboard. The `VoiceOver` cursor goes to any widget. Events
+	/// stay held back as for the rest of the batch.
 	fn focus_requested(&self, mutations: &MutationList) {
 		let Some(id) = mutations.focus_target() else {
 			let rearranged = mutations.mutations().iter().any(|mutation| {
