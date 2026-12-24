@@ -1824,6 +1824,17 @@ impl<B: NativeBackend> WasmHost<B> {
 			_ => {}
 		}
 
+		// The surface lays out by how far a view is scrolled, also when the
+		// guest does not listen.
+		let scrolled;
+		let event = if let NativeEvent::Scroll { offset_x, offset_y } = *event {
+			let (offset_x, offset_y) = self.surface.note_scroll(target, offset_x, offset_y);
+			scrolled = NativeEvent::Scroll { offset_x, offset_y };
+			&scrolled
+		} else {
+			event
+		};
+
 		let Some(wire_id) = self.runtime.state().wire_for_node(target.index()) else {
 			return Ok(EventOutcome::Unhandled);
 		};
