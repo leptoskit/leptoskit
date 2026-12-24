@@ -33,6 +33,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
@@ -111,6 +112,10 @@ internal class NativeWidgetRenderer(
 
     /** The widget this batch asks to focus once, through `Element::focus_on`. */
     private var focusTarget: Long? = null
+
+    /** Where TalkBack's cursor is as a batch starts. */
+    private var cursor: View? = null
+    private val screenReaders = context.getSystemService(AccessibilityManager::class.java)
 
     /** The control TalkBack goes back to once the menu that hung from it is gone. */
     private var returning: View? = null
@@ -217,6 +222,7 @@ internal class NativeWidgetRenderer(
 
     fun render(batch: RenderBatch) {
         applying = true
+        cursor = widgets.values.takeIf { screenReaders?.isTouchExplorationEnabled == true }?.firstOrNull { it.isAccessibilityFocused }
         try {
             for (mutation in batch.mutations) applyMutation(mutation)
             installRoot(batch.root)
@@ -231,6 +237,7 @@ internal class NativeWidgetRenderer(
         } finally {
             retargeted.clear()
             focusTarget = null
+            cursor = null
 
             applying = false
         }
@@ -510,8 +517,13 @@ internal class NativeWidgetRenderer(
         }
     }
 
-    /** Keeps a plain container or label, by exact class, for a later create. */
+    /**
+     * Keeps a plain container or label, by exact class, for a later create. TalkBack says nothing of a view
+     * that gets its cursor back within a second, so the one that had it doesn't become the next heading.
+     */
     private fun recycle(view: View) {
+        if (view === cursor) return
+
         if (view.javaClass == NativeLabel::class.java && recycledTexts.size < RECYCLE_LIMIT) {
             recycledTexts.add(view as NativeLabel)
         } else if (view.javaClass == FrameLayout::class.java &&
