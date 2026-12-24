@@ -2190,6 +2190,7 @@ dependencies = [
  "leptoskit_extension",
  "leptoskit_plugin_http",
  "leptoskit_plugin_store",
+ "leptoskit_review",
  "leptoskit_testing",
  "leptoskit_web",
  "serde",
@@ -2514,6 +2515,15 @@ dependencies = [
  "parking_lot",
  "tokio",
  "wasm-bindgen-futures",
+]
+
+[[package]]
+name = "leptoskit_review"
+version = "0.5.1"
+dependencies = [
+ "leptoskit_devtools_protocol",
+ "serde",
+ "thiserror",
 ]
 
 [[package]]

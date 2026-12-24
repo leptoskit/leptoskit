@@ -1,0 +1,137 @@
+# Guided reviews
+
+An agent says it fixed the reading list. The diff is 14 files long, the screenshots in the pull request are of yesterday's version, and to see the change yourself you have to check out the branch, build it, and work out which screen to open. By then you no longer remember how the list looked before.
+
+`leptoskit review` gives you the app instead. It runs the version before the change and the version after it, side by side, and walks you through what is different. You use both, tap whatever you don't like, and say so. The agent hears it, fixes it, and the app in front of you updates.
+
+## Starting one
+
+On a branch with a change, committed or not:
+
+```sh
+leptoskit review --open
+```
+
+It checks out the commit your branch started from in `.leptoskit/review/before`, builds both versions with `leptoskit dev`, and opens one page with the two apps running in it. The first build of the version before takes as long as any first build. Later reviews build only what differs.
+
+To review somebody else's pull request, or the one an agent opened, give its number. Your own files stay as they are:
+
+```sh
+leptoskit review --pr 42 --open
+```
+
+<Callout kind="warning" title="This runs the pull request's code">
+
+A review builds and runs the change on your computer, as `leptoskit dev` would after checking out the branch. Only review pull requests from people you would run code from.
+
+</Callout>
+
+| Flag              | What it does                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------- |
+| `--base <commit>` | Compares with another branch or commit than the one your branch started from.               |
+| `--pr <number>`   | Reviews a pull request instead of your working directory.                                   |
+| `--tour <file>`   | Follows a tour you or an agent wrote.                                                       |
+| `--expose`        | Lets other devices on your network open the review with its link, and shows a code to scan. |
+| `--open`          | Opens the review in your browser.                                                           |
+| `--port <port>`   | Puts the page on another port than 7350. The two versions take the ports after it.          |
+| `--no-secrets`    | Uses the environment as it is instead of resolving `monosecret.toml`.                       |
+
+A review runs the web version of your app, so the app has to have one. Both versions use the environment you start the review in, so if your app writes to a database, they write to the same one.
+
+## Looking around
+
+The page has the tour on one side and the apps on the other.
+
+- **Before, After, and Side by side** choose what you see. Both versions keep running while one is hidden, so switching keeps your place in each.
+- **Phone size** shows the apps as wide as a phone.
+- **Different on this screen** lists what is new, gone, moved, or changed on the screen you have open, in words: `corners: lg → full`. The list comes from the two running apps, not from the diff, so it follows you to any screen, including the ones the change wasn't supposed to touch. Press an entry to point at it in both versions.
+- **Outline what's different** draws those differences over the apps.
+- **Keep both on the same screen** takes the other version along when you open a screen in one.
+
+Press **Comment** and tap an element to say something about it. The agent gets your words with the element, the screen, and the line of code that built it. When you have seen enough, press **Approve** or **Ask for changes**.
+
+## Opening it on your phone
+
+With `--expose`, the page's **Open on a phone** button shows a code to scan. Your phone opens the same review: when you go to a step on either one, both follow, and what you do on the phone shows on the computer. There is also a link to each version alone, for when you want the app without anything around it.
+
+Your phone has to be on the same network. The link carries a token, and nothing answers without it. Anyone with the link can use both versions and comment, so share it as you would the app itself.
+
+This opens the web version of your app in the phone's browser. For the native app, [`leptoskit dev`](02-creating.md) runs a change on a phone or a simulator.
+
+## Writing the tour
+
+Without a tour, the review makes one step for each screen whose route file changed. A tour says more: what changed, why, and what to try. It is a small TOML or JSON file:
+
+```toml title="review.toml"
+title = "Pin articles to the top of your reading list"
+summary = "People lost long reads under newer ones."
+
+[[stops]]
+title = "Pin from the list"
+changed = "Every row has a pin. Pinned articles stay first."
+try = ["Pin the third article", "Reload the page"]
+route = "/reading"
+look_at = [{ text = "Pin", kind = "Button" }]
+
+[[stops]]
+title = "Nothing pinned yet"
+changed = "An empty list explains what pins are for."
+route = "/reading?filter=pinned"
+media = [{ file = "review/empty.mp4", caption = "The empty list, on iOS" }]
+```
+
+| Field     | What it holds                                                                                               |
+| --------- | ----------------------------------------------------------------------------------------------------------- |
+| `title`   | What the step shows. The only field a step needs.                                                           |
+| `changed` | What changed here, and why.                                                                                 |
+| `try`     | What to do, one action each.                                                                                |
+| `route`   | The screen to open. Both versions go there when the reviewer reaches the step.                              |
+| `look_at` | Elements to outline, by their `text`, `kind`, and the `component` that made them. All given must match.     |
+| `media`   | Pictures and videos for what can't be tried here, such as another platform. Paths start at the tour's file. |
+
+Put the tour in the pull request's description, in a code block marked `leptoskit-review`, and everyone who runs `leptoskit review --pr 42` follows it:
+
+````markdown
+```toml leptoskit-review
+title = "Pin articles to the top of your reading list"
+
+[[stops]]
+title = "Pin from the list"
+route = "/reading"
+```
+````
+
+Reading it takes the [GitHub command line tool](https://cli.github.com), signed in.
+
+## Letting an agent lead
+
+An agent can run the whole review: write the tour, notice where you are, answer what you ask, and fix what you dislike while you keep using the app. Ask for it in your own words, such as "show me what you changed". Agents connected to [`leptoskit mcp`](43-mcp.md) have these tools, and the commands do the same from a terminal:
+
+<!-- {=mcpReviewTools} -->
+
+| Tool            | CLI equivalent                              | What it does                                                                                                               |
+| --------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `review_plan`   | `lk review plan <file>`                     | Writes the tour the reviewer follows, or replaces it                                                                       |
+| `review_status` | `lk review status`                          | Says where the review stands: both builds, the screen the reviewer is on, what is different there, and what they asked for |
+| `review_wait`   | `lk review wait --after <entry>`            | Waits until the reviewer comments, marks a step, or gives a verdict, and says what they did                                |
+| `review_act`    | `lk review say`, `go`, `show`, and `answer` | Speaks to the reviewer, takes them to a step or a version, or answers a comment                                            |
+
+<!-- {/mcpReviewTools} -->
+
+`leptoskit review wait` returns as soon as you comment, with everything the agent needs to act on it:
+
+```text
+note 28: “I hate this green. Use the indigo from before, and keep the rounder shape.”
+  about “Water a plant” button in the after version, on /, made by Page,
+  at garden_app/src/routes/index.rs:42
+```
+
+The agent edits the file, `leptoskit dev` rebuilds the version after, and the open page loads it on the screen you were on. Then `leptoskit review answer 28 "It's the indigo from before now." --done` closes your comment.
+
+You can join late or leave and come back. The review keeps what was said in `.leptoskit/review`, next to the project, and starting it again on the same branch goes on where you stopped.
+
+## When something isn't listed
+
+- **A version says it reports nothing.** The review learns what is on screen from the app's DevTools reporter, which a generated app installs when `leptoskit dev` builds it. An older version of your app may not have it. You can still use that version and comment on the screen, without outlines.
+- **Screens don't follow each other.** In an app without `leptoskit::devtools::track_router`, the page loads the address again instead of navigating, which starts that version over. See [Debugging with DevTools](26-devtools.md).
+- **A picture looks different, and the list is empty.** The list compares elements, their text, and their classes. A new image at the same address, or a changed stylesheet, shows only in the apps.

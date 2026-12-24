@@ -757,7 +757,8 @@ impl Worker {
 			| Command::SetQueryData { .. }
 			| Command::SetState { .. }
 			| Command::InspectReactiveGraph) => self.to_guest(command),
-			Command::SetClasses { .. } => {}
+			// This host doesn't say it has `Capability::Annotations`.
+			Command::SetClasses { .. } | Command::Annotate { .. } => {}
 		}
 	}
 

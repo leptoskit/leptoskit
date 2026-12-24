@@ -417,6 +417,8 @@ pub enum Command {
 		/// The port the `DevTools` hub binds; defaults to 7340.
 		#[arg(long, value_name = "PORT")]
 		devtools_port: Option<u16>,
+		#[command(flatten)]
+		led: dev::Led,
 		/// Serve the database studio beside the app, as `leptoskit db studio`
 		/// does.
 		#[arg(long)]
@@ -431,6 +433,12 @@ pub enum Command {
 		#[arg(long)]
 		expose_guests: bool,
 	},
+	/// Runs the app before and after a change, side by side, with a guided
+	/// tour that an agent leads and a person answers.
+	///
+	/// Open the printed link, or scan its code with `--expose`. The other
+	/// subcommands are for the agent: they follow the review that is running.
+	Review(crate::review::ReviewArgs),
 	/// Builds or runs a game: Rust gameplay, leptoskit menus, a wgpu picture.
 	Game {
 		#[command(subcommand)]
@@ -1058,6 +1066,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			devices,
 			no_devtools,
 			devtools_port,
+			led,
 			studio,
 			timings,
 			expose_guests,
@@ -1070,11 +1079,13 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 				devices: &devices,
 				no_devtools,
 				devtools_port,
+				led: &led,
 				studio,
 				expose_guests,
 				browser,
 			})
 		}
+		Command::Review(arguments) => crate::review::run(&arguments),
 		Command::Game { command } => crate::game::run(command),
 		Command::Build {
 			release,
@@ -1101,22 +1112,25 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		Command::Budgets => crate::budgets::run(),
 		Command::Workspace { command } => crate::workspace::run(command),
 
-		Command::Format(args) => match leptoskit_fmt::cli::execute(&args) {
-			Outcome::Formatted => Ok(()),
-			Outcome::WouldFormat(files) => {
-				anyhow::bail!(
-					"{files} file(s) would be reformatted; run `{} format`",
-					invoked_name()
-				)
-			}
-			Outcome::Failed => anyhow::bail!("formatting failed"),
-		},
-
+		Command::Format(args) => format(&args),
 		Command::Lint(args) => crate::lint::run(&args),
 		Command::Completions { shell } => {
 			completions(shell);
 			Ok(())
 		}
+	}
+}
+
+fn format(args: &leptoskit_fmt::cli::FormatArgs) -> anyhow::Result<()> {
+	match leptoskit_fmt::cli::execute(args) {
+		Outcome::Formatted => Ok(()),
+		Outcome::WouldFormat(files) => {
+			anyhow::bail!(
+				"{files} file(s) would be reformatted; run `{} format`",
+				invoked_name()
+			)
+		}
+		Outcome::Failed => anyhow::bail!("formatting failed"),
 	}
 }
 

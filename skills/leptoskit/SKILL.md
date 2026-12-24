@@ -213,6 +213,10 @@ Prefer `snapshot` over `screenshot` when driving simulators, emulators, or deskt
 
 <!-- {/deviceSnapshotLoop} -->
 
+## Showing a change to a person (`lk review`)
+
+After a change to the interface, offer the person a guided review instead of screenshots: `lk review` runs the app before and after the change side by side, and they use both. See [references/mcp-and-agents.md](references/mcp-and-agents.md) for how to lead one.
+
 ## Topic references (read with `lk skill show <topic>`)
 
 Every capability in leptoskit has a dedicated reference file embedded in the CLI:

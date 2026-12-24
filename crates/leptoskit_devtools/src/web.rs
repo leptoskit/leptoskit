@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use gloo_net::http::Request;
+use leptoskit_devtools_protocol::Annotation;
 use leptoskit_devtools_protocol::Capability;
 use leptoskit_devtools_protocol::Command;
 use leptoskit_devtools_protocol::Event;
@@ -26,6 +27,7 @@ use leptoskit_devtools_protocol::NodeRef;
 use leptoskit_devtools_protocol::Platform;
 use leptoskit_devtools_protocol::SessionId;
 use leptoskit_devtools_protocol::SourceLocation;
+use leptoskit_devtools_protocol::Tone;
 use leptoskit_devtools_protocol::Tree;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -35,6 +37,7 @@ use wasm_bindgen_futures::spawn_local;
 
 use crate::registry;
 use crate::registry::Sink;
+use crate::registry::Slot;
 use crate::report::Outbox;
 
 /// How long the page must be quiet before a snapshot is sent.
@@ -45,6 +48,13 @@ const RETRY_MS: u32 = 2_000;
 
 /// The id of the highlight rectangle the agent draws.
 const OVERLAY: &str = "leptoskit-devtools-overlay";
+
+/// The id of the element that holds the outlines the agent draws. It is
+/// outside `<body>`, so drawing them doesn't count as a change to the page.
+const ANNOTATIONS: &str = "leptoskit-devtools-annotations";
+
+/// The longest text reported for an element that isn't text, in characters.
+const MAX_LABEL: usize = 200;
 
 /// The global the `DevTools` panel reads to find this page's session.
 const SESSION_GLOBAL: &str = "__LEPTOSKIT_DEVTOOLS_SESSION__";
@@ -66,6 +76,7 @@ pub(crate) fn install(hub: &str, app: &str) {
 	spawn_local(async move {
 		agent.connect().await;
 		agent.observe();
+		agent.end_with_the_page();
 		agent.schedule_flush();
 		agent.poll_commands().await;
 	});
@@ -99,7 +110,11 @@ impl Sink for Wake {
 impl Agent {
 	/// Open a session, retrying until the hub answers.
 	async fn connect(&self) {
-		let mut capabilities = vec![Capability::Tree, Capability::Picking];
+		let mut capabilities = vec![
+			Capability::Tree,
+			Capability::Picking,
+			Capability::Annotations,
+		];
 		capabilities.extend(registry::capabilities());
 		let hello = Hello::new(self.app.clone(), Platform::Web, None, capabilities);
 
@@ -137,6 +152,7 @@ impl Agent {
 		let callback = Closure::<dyn FnMut()>::new(move || {
 			agent.dom_changed.set(true);
 			agent.schedule_flush();
+			draw_annotations();
 		});
 		let Ok(observer) = web_sys::MutationObserver::new(callback.as_ref().unchecked_ref()) else {
 			return;
@@ -153,6 +169,39 @@ impl Agent {
 		if let Some(body) = document().and_then(|document| document.body()) {
 			let _ = observer.observe_with_options(&body, &options);
 		}
+
+		follow_elements();
+	}
+
+	/// Tell the hub when the page goes away, so a reload doesn't leave its
+	/// old session listed until that expires. A page the browser brings back
+	/// finds its session gone, and opens a new one.
+	fn end_with_the_page(self: &Rc<Self>) {
+		let agent = Rc::clone(self);
+		let ended = Closure::<dyn FnMut()>::new(move || {
+			if let (Some(window), Some(session)) = (web_sys::window(), agent.session()) {
+				let url = format!("{}/agent/sessions/{session}/end", agent.hub);
+				// The hub only takes JSON, which a page of another site
+				// can't send it without asking.
+				let kind = web_sys::BlobPropertyBag::new();
+				kind.set_type("application/json");
+				let body = web_sys::Blob::new_with_str_sequence_and_options(
+					&js_sys::Array::of1(&"{}".into()),
+					&kind,
+				);
+				let _ = window
+					.navigator()
+					.send_beacon_with_opt_blob(&url, body.ok().as_ref());
+			}
+		});
+
+		if let Some(window) = web_sys::window() {
+			let _ =
+				window.add_event_listener_with_callback("pagehide", ended.as_ref().unchecked_ref());
+		}
+
+		// The listener lives as long as the page.
+		ended.forget();
 	}
 
 	fn schedule_flush(self: &Rc<Self>) {
@@ -251,11 +300,21 @@ impl Agent {
 		match command {
 			Command::Highlight { key } | Command::Select { key, .. } => highlight(&key.0),
 
+			Command::Annotate { annotations } => annotate(annotations),
 			Command::Pick { on } if on => self.start_picking(),
 			Command::Pick { .. } => stop_picking(),
 			Command::RequestSnapshot | Command::InspectReactiveGraph => {
 				self.outbox.borrow_mut().reset();
 				self.schedule_flush();
+			}
+			// Without a tracked router the page can still open an address, as
+			// typing it would.
+			Command::Navigate { href } if !registry::reports(&Slot::Route) => {
+				let is_here = href.starts_with('/') && !href.starts_with("//");
+
+				if let Some(window) = web_sys::window().filter(|_| is_here) {
+					let _ = window.location().set_href(&href);
+				}
 			}
 			Command::Navigate { .. }
 			| Command::InvalidateQuery { .. }
@@ -324,6 +383,7 @@ type PickListener = RefCell<Option<Closure<dyn FnMut(web_sys::MouseEvent)>>>;
 thread_local! {
 	static PICKING: Cell<bool> = const { Cell::new(false) };
 	static PICK_LISTENER: PickListener = const { RefCell::new(None) };
+	static ANNOTATED: RefCell<Vec<Annotation>> = const { RefCell::new(Vec::new()) };
 }
 
 fn document() -> Option<web_sys::Document> {
@@ -387,6 +447,196 @@ fn highlight(key: &str) {
 		rect.height()
 	);
 	let _ = overlay.set_attribute("style", &style);
+}
+
+/// The element with `key`.
+fn element_with_key(document: &web_sys::Document, key: &str) -> Option<web_sys::Element> {
+	// A key is written into a selector, so one that could end the string is
+	// no key of ours.
+	if key.is_empty() || key.contains(['"', '\\']) {
+		return None;
+	}
+
+	document
+		.query_selector(&format!("[data-lk-key=\"{key}\"]"))
+		.ok()
+		.flatten()
+}
+
+/// Outlines elements in place of the ones outlined before, and brings the
+/// first one to look at into view.
+fn annotate(annotations: Vec<Annotation>) {
+	let first = annotations
+		.iter()
+		.find(|annotation| annotation.tone == Tone::Look)
+		.map(|annotation| annotation.key.clone());
+	ANNOTATED.with(|annotated| *annotated.borrow_mut() = annotations);
+
+	if let Some(element) = first
+		.zip(document())
+		.and_then(|(key, document)| element_with_key(&document, key.as_str()))
+		&& !is_in_view(&element.get_bounding_client_rect())
+	{
+		element.scroll_into_view_with_bool(false);
+	}
+
+	draw_annotations();
+}
+
+fn is_in_view(rect: &web_sys::DomRect) -> bool {
+	let size = |value: Result<wasm_bindgen::JsValue, _>| {
+		value.ok().and_then(|value| value.as_f64()).unwrap_or(0.0)
+	};
+	let Some(window) = web_sys::window() else {
+		return true;
+	};
+	rect.bottom() > 0.0
+		&& rect.right() > 0.0
+		&& rect.top() < size(window.inner_height())
+		&& rect.left() < size(window.inner_width())
+}
+
+/// Keeps the outlines on their elements while the page scrolls and resizes.
+fn follow_elements() {
+	let Some(window) = web_sys::window() else {
+		return;
+	};
+	let redraw = Closure::<dyn FnMut()>::new(draw_annotations);
+	let listener = redraw.as_ref().unchecked_ref();
+	// Capture, since a scroll inside the page doesn't bubble.
+	let _ = window.add_event_listener_with_callback_and_bool("scroll", listener, true);
+	let _ = window.add_event_listener_with_callback("resize", listener);
+	// The listeners live as long as the page.
+	redraw.forget();
+}
+
+/// Draws the outlines where their elements are now.
+fn draw_annotations() {
+	let Some(document) = document() else {
+		return;
+	};
+	let annotations = ANNOTATED.with(|annotated| annotated.borrow().clone());
+	let holder = document.get_element_by_id(ANNOTATIONS);
+
+	if annotations.is_empty() {
+		if let Some(holder) = holder {
+			holder.remove();
+		}
+
+		return;
+	}
+
+	let holder = holder.or_else(|| {
+		let holder = document.create_element("div").ok()?;
+		holder.set_id(ANNOTATIONS);
+		let _ = holder.set_attribute("aria-hidden", "true");
+		let _ = holder.set_attribute(
+			"style",
+			"position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:2147483646",
+		);
+		document.document_element()?.append_child(&holder).ok()?;
+		Some(holder)
+	});
+	let Some(holder) = holder else {
+		return;
+	};
+	holder.set_text_content(None);
+
+	for annotation in annotations {
+		let Some(target) = element_with_key(&document, annotation.key.as_str()) else {
+			continue;
+		};
+		let rect = target.get_bounding_client_rect();
+
+		if rect.width() > 0.0 && rect.height() > 0.0 && is_in_view(&rect) {
+			let _ = outline(&document, &holder, &annotation, &rect);
+		}
+	}
+}
+
+/// Adds one outline and its label. The label sits on the outline's top edge,
+/// at the end where there is mostly no text, or inside it at the top of the
+/// page.
+fn outline(
+	document: &web_sys::Document,
+	holder: &web_sys::Element,
+	annotation: &Annotation,
+	rect: &web_sys::DomRect,
+) -> Option<()> {
+	let color = match annotation.tone {
+		Tone::Look => "#c2410c",
+		Tone::Added => "#15803d",
+		Tone::Removed => "#b91c1c",
+		Tone::Changed => "#1d4ed8",
+	};
+	let line = if annotation.tone == Tone::Removed {
+		"dashed"
+	} else {
+		"solid"
+	};
+	let frame = document.create_element("div").ok()?;
+	frame
+		.set_attribute(
+			"style",
+			&format!(
+				"position:absolute;left:{}px;top:{}px;width:{}px;height:{}px;box-sizing:border-box;\
+				 border:2px {line} {color};border-radius:6px;background:{color}14",
+				rect.x() - 3.0,
+				rect.y() - 3.0,
+				rect.width() + 6.0,
+				rect.height() + 6.0
+			),
+		)
+		.ok()?;
+
+	if !annotation.label.is_empty() {
+		let label = document.create_element("div").ok()?;
+		let top = if rect.y() < 14.0 { 0.0 } else { -12.0 };
+		label
+			.set_attribute(
+				"style",
+				&format!(
+					"position:absolute;right:6px;top:{top}px;max-width:calc(100% - 12px);overflow:hidden;\
+					 text-overflow:ellipsis;white-space:nowrap;padding:2px 7px;border-radius:5px;\
+					 background:{color};color:#fff;font:600 11px/16px system-ui,sans-serif"
+				),
+			)
+			.ok()?;
+		label.set_text_content(Some(&annotation.label));
+		frame.append_child(&label).ok()?;
+	}
+
+	holder.append_child(&frame).ok()?;
+	Some(())
+}
+
+/// The words an element shows: its text when nothing inside it is an element
+/// of its own, or the name it has for assistive technology.
+fn words(element: &web_sys::Element) -> Option<String> {
+	let is_text = element.get_attribute("data-lk-kind").as_deref() == Some("Text");
+
+	if is_text {
+		return element.text_content();
+	}
+
+	let holds_others = element
+		.query_selector("[data-lk-node]")
+		.ok()
+		.flatten()
+		.is_some();
+	let shown = (!holds_others)
+		.then(|| element.text_content())
+		.flatten()
+		.filter(|text| !text.trim().is_empty());
+	let named = || {
+		["aria-label", "placeholder", "alt", "title"]
+			.into_iter()
+			.find_map(|name| element.get_attribute(name))
+			.filter(|name| !name.trim().is_empty())
+	};
+	shown
+		.or_else(named)
+		.map(|text| text.trim().chars().take(MAX_LABEL).collect())
 }
 
 /// The tree the renderer marked up.
@@ -460,10 +710,6 @@ fn source(text: &str) -> Option<SourceLocation> {
 
 fn node_for(element: &web_sys::Element, path: &str) -> Node {
 	let rect = element.get_bounding_client_rect();
-	let text = (element.get_attribute("data-lk-kind").as_deref() == Some("Text"))
-		.then(|| element.text_content())
-		.flatten();
-
 	Node {
 		id: NodeRef::Web(path.to_owned()),
 		key: MatchKey::new(
@@ -490,7 +736,7 @@ fn node_for(element: &web_sys::Element, path: &str) -> Node {
 			.split_whitespace()
 			.map(str::to_owned)
 			.collect(),
-		text,
+		text: words(element),
 		children: Vec::new(),
 		component: element.get_attribute("data-lk-component"),
 		styles: Vec::new(),
