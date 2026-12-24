@@ -19,7 +19,7 @@ A Cursor cloud agent prepares the same shell with `.cursor/install.sh`: single-u
 | ---------------------- | ------------------------------------------------------------------------------ |
 | `lint:clippy`          | clippy on this machine's target, failing on any warning, cargo's own included. |
 | `lint:clippy:wasm`     | clippy for the browser and guest code, which only compiles for wasm.           |
-| `lint:monostyle`       | Holds the tree to monostyle's 80 floor and `devenv.nix` to 100.                |
+| `lint:monostyle`       | Holds the tree to 80 (both scores) and `devenv.nix` to 100.                    |
 | `test:sdk`             | Runs all generated clients against the live server; missing toolchains fail.   |
 | `test:projects`        | Runs generated DB, auth and universal apps; missing tools or journeys fail.    |
 | `test:browser`         | Runs the `leptoskit_testing_library` suite in Chrome.                          |
@@ -38,6 +38,10 @@ A Cursor cloud agent prepares the same shell with `.cursor/install.sh`: single-u
 Editor settings live in `setup/editors`. Run `setup:vscode` or `setup:helix` to copy them into place.
 
 Depend on a local checkout from a generated app with `--sdk-path`: `leptoskit new my_app --sdk-path /path/to/leptoskit`. The plugin generator takes `--bridge-path /path/to/crates/leptoskit_bridge` for the same purpose.
+
+## Monostyle
+
+Thresholds live in [`monostyle.toml`](monostyle.toml), with the tree held to `80` on both readability and complexity and `devenv.nix` held to `100` in [`setup/scripts/monostyle_check.sh`](setup/scripts/monostyle_check.sh). Scores are checked from raw unrounded JSON via `jq`. `devenv shell lint:monostyle` checks the working tree. Entering `devenv shell` installs a `pre-push` hook that captures git's raw ref list and runs Monostyle first against exact `git archive` snapshots of every unique non-deletion commit, failing on floor violations or readability drops relative to the local merge-base with `refs/remotes/origin/main` (falling back to floors with a diagnostic when that ref or merge-base is absent). The always-running `monostyle` job in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) verifies the pinned `v0.3.29` Linux binary checksum before running, compares the pull request merge checkout (`HEAD`) against `HEAD^1` for any readability drop alongside the floors, and checks `HEAD` on pushes to `main`.
 
 ## Generated client acceptance
 

@@ -56,6 +56,45 @@ jobs:
         with:
           on-error: run-all
 
+  monostyle:
+    name: monostyle
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: install monostyle
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/monostyle"
+          url="https://github.com/ifiokjr/monostyle/releases/download/v0.3.29/monostyle-x86_64-unknown-linux-musl"
+          expected_sha256="d27f03c2981cfeef225f867196186af8bb7bd6045ee48df3c83f3099284098af"
+          curl -fsSL --retry 5 --retry-delay 2 --proto '=https' --tlsv1.2 "$url" -o "$bin"
+          printf '%s  %s\n' "$expected_sha256" "$bin" | sha256sum -c -
+          chmod 0755 "$bin"
+          echo "MONOSTYLE_BIN=$bin" >>"$GITHUB_ENV"
+
+      - name: check monostyle scores
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            git rev-parse --verify HEAD^2 >/dev/null || {
+              echo "error: expected pull_request checkout to be a merge commit" >&2
+              exit 1
+            }
+            bash setup/scripts/monostyle_check.sh compare HEAD HEAD^1
+          else
+            bash setup/scripts/monostyle_check.sh ref HEAD
+          fi
+
   fmt:
     name: fmt
     needs: gate
@@ -113,6 +152,9 @@ jobs:
 
       - name: test WebDriverAgent destination handling
         run: bash setup/scripts/native_wda_build_test.sh
+
+      - name: test monostyle enforcement helper
+        run: bash setup/scripts/monostyle_check_test.sh
 
       - name: test the scripts that roll LeptosKit Cloud out
         run: |
