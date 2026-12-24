@@ -1224,11 +1224,15 @@ impl Widget {
 					SendMessageW(
 						control,
 						BM_SETCHECK,
-						Some(WPARAM(if props.checked.unwrap_or(false) {
-							BST_CHECKED.0
-						} else {
-							BST_UNCHECKED.0
-						} as usize)),
+						Some(WPARAM(
+							if self.kind == NativeKind::Checkbox && props.indeterminate() {
+								BST_INDETERMINATE.0
+							} else if props.checked.unwrap_or(false) {
+								BST_CHECKED.0
+							} else {
+								BST_UNCHECKED.0
+							} as usize,
+						)),
 						None,
 					);
 				}
@@ -1371,19 +1375,16 @@ impl Widget {
 			} else {
 				WS_EX_RTLREADING.0
 			};
-			SetWindowLongW(
-				control,
-				GWL_EXSTYLE,
-				if rtl {
-					exstyle | mirrored
-				} else {
-					exstyle & !mirrored
-				} as i32,
-			);
 
-			if bar && rtl != (exstyle & mirrored != 0) {
-				let _ = InvalidateRect(Some(control), None, true);
+			// A combo box is laid out anew for a style it already has as well.
+			if rtl != (exstyle & mirrored != 0) {
+				SetWindowLongW(control, GWL_EXSTYLE, (exstyle ^ mirrored) as i32);
+
+				if bar {
+					let _ = InvalidateRect(Some(control), None, true);
+				}
 			}
+
 			let label = if self.decorative() {
 				""
 			} else {
@@ -2220,7 +2221,9 @@ fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>,
 			NativeKind::Button | NativeKind::Pressable => {
 				Some((w!("BUTTON"), BS_PUSHBUTTON as u32))
 			}
-			NativeKind::Switch | NativeKind::Checkbox => Some((w!("BUTTON"), BS_CHECKBOX as u32)),
+			NativeKind::Switch => Some((w!("BUTTON"), BS_CHECKBOX as u32)),
+			// The one that can also be half ticked.
+			NativeKind::Checkbox => Some((w!("BUTTON"), BS_3STATE as u32)),
 			NativeKind::Radio => Some((w!("BUTTON"), BS_RADIOBUTTON as u32)),
 			NativeKind::ColorPicker => Some((w!("BUTTON"), BS_OWNERDRAW as u32)),
 			NativeKind::TextInput | NativeKind::NumberInput => {

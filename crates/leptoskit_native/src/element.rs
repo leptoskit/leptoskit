@@ -2142,6 +2142,16 @@ impl Element {
 		}
 	}
 
+	/// Carries the app's words for a mixed state to the screen reader that has
+	/// none.
+	#[inline(never)]
+	fn name_mixed(&mut self, mixed: bool) {
+		if mixed {
+			let words = crate::components::labels().partially_checked;
+			self.set_extra_nonempty_str(NativeProps::MIXED_LABEL, words);
+		}
+	}
+
 	#[inline(never)]
 	fn set_extra_bool(&mut self, key: &'static str, value: bool) {
 		if value {
@@ -2883,6 +2893,7 @@ impl Element {
 	#[inline(never)]
 	fn set_aria_checked(&mut self, checked: Tristate) {
 		self.props.aria_mut().checked = Some(checked);
+		self.name_mixed(checked == Tristate::Mixed);
 	}
 
 	/// Sets the pressed state (`aria-pressed`) of a toggle button.
@@ -2896,6 +2907,7 @@ impl Element {
 	#[inline(never)]
 	fn set_aria_pressed(&mut self, pressed: Tristate) {
 		self.props.aria_mut().pressed = Some(pressed);
+		self.name_mixed(pressed == Tristate::Mixed);
 	}
 
 	/// Sets whether the element is selected (`aria-selected`).
@@ -3132,12 +3144,19 @@ impl Element {
 		self
 	}
 
-	/// Sets a `Checkbox`'s mixed / indeterminate state (`aria-checked="mixed"`
-	/// and DOM `.indeterminate = true` on web).
+	/// Shows a `Checkbox` half ticked, as one that stands for several others
+	/// of which some are ticked.
+	///
+	/// A press still proposes the opposite of `checked`. Screen readers say
+	/// that the box is mixed; [`ComponentLabels::partially_checked`] holds the
+	/// words for the one that has none of its own.
+	///
+	/// [`ComponentLabels::partially_checked`]: crate::components::ComponentLabels::partially_checked
 	#[inline]
 	#[must_use]
 	pub fn indeterminate(mut self, indeterminate: bool) -> Self {
 		self.set_extra_bool(NativeProps::INDETERMINATE, indeterminate);
+		self.name_mixed(indeterminate);
 		self
 	}
 
