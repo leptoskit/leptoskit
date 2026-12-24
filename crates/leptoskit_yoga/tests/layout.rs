@@ -241,7 +241,7 @@ fn gap_separates_items() {
 		root,
 		Style {
 			flex_direction: leptoskit_yoga::FlexDirection::Row,
-			gap: leptoskit_yoga::Rect {
+			gap: Rect {
 				left: Dimension::Points(10.0),
 				..Default::default()
 			},
@@ -315,8 +315,8 @@ fn padding_and_border_offset_children() {
 	tree.set_style(
 		root,
 		Style {
-			padding: leptoskit_yoga::Rect::new(|| Dimension::Points(10.0)),
-			border: leptoskit_yoga::Rect {
+			padding: Rect::new(|| Dimension::Points(10.0)),
+			border: Rect {
 				top: 5.0,
 				right: 5.0,
 				bottom: 5.0,
@@ -341,7 +341,7 @@ fn absolute_child_positions_against_padding_box() {
 		Style {
 			width: points(200.0),
 			height: points(200.0),
-			border: leptoskit_yoga::Rect {
+			border: Rect {
 				top: 2.0,
 				right: 2.0,
 				bottom: 2.0,
@@ -355,7 +355,7 @@ fn absolute_child_positions_against_padding_box() {
 		child,
 		Style {
 			position: PositionType::Absolute,
-			inset: leptoskit_yoga::Rect {
+			inset: Rect {
 				top: Dimension::Points(8.0),
 				left: Dimension::Points(12.0),
 				..Default::default()
@@ -389,7 +389,7 @@ fn absolute_child_with_both_insets_stretches() {
 		child,
 		Style {
 			position: PositionType::Absolute,
-			inset: leptoskit_yoga::Rect {
+			inset: Rect {
 				top: Dimension::Points(10.0),
 				bottom: Dimension::Points(20.0),
 				..Default::default()
@@ -618,12 +618,7 @@ fn max_width_bounds_the_space_content_wraps_in() {
 		root,
 		Style {
 			max_width: Dimension::Percent(0.5),
-			padding: leptoskit_yoga::Rect::all_edges(
-				points(5.0),
-				points(10.0),
-				points(5.0),
-				points(10.0),
-			),
+			padding: Rect::all_edges(points(5.0), points(10.0), points(5.0), points(10.0)),
 			..Style::default()
 		},
 	);
@@ -782,7 +777,7 @@ fn auto_margins_absorb_free_space() {
 		pushed,
 		Style {
 			width: points(20.0),
-			margin: leptoskit_yoga::Rect {
+			margin: Rect {
 				left: Dimension::Auto,
 				top: Dimension::Points(0.0),
 				right: Dimension::Points(0.0),
@@ -838,7 +833,7 @@ fn rtl_row_lays_out_from_the_right_edge() {
 		root,
 		Style {
 			flex_direction: leptoskit_yoga::FlexDirection::Row,
-			direction: leptoskit_yoga::Direction::Rtl,
+			direction: Direction::Rtl,
 			width: points(100.0),
 			..Style::default()
 		},
@@ -970,7 +965,7 @@ fn grid_gap_separates_cells() {
 		vec![TrackSizing::Points(100.0), TrackSizing::Points(100.0)],
 		vec![TrackSizing::Points(100.0)],
 	);
-	style.gap = leptoskit_yoga::Rect {
+	style.gap = Rect {
 		top: Dimension::Points(10.0),
 		left: Dimension::Points(10.0),
 		..Default::default()
@@ -1328,7 +1323,7 @@ fn flex_free_space_subtracts_padding_once() {
 		root,
 		Style {
 			width: points(200.0),
-			padding: leptoskit_yoga::Rect::new(|| points(10.0)),
+			padding: Rect::new(|| points(10.0)),
 			..Style::row()
 		},
 	);
@@ -1361,7 +1356,7 @@ fn flex_free_space_uses_the_container_own_size() {
 		root,
 		Style {
 			width: points(100.0),
-			padding: leptoskit_yoga::Rect::new(|| points(5.0)),
+			padding: Rect::new(|| points(5.0)),
 			align_self: Align::FlexStart,
 			..Style::row()
 		},
@@ -1462,7 +1457,7 @@ fn nowrap_line_fills_the_container_and_ignores_align_content() {
 
 #[test]
 fn reversed_main_axes_lead_with_the_main_start_margin() {
-	let fixed = |margin: leptoskit_yoga::Rect<Dimension>| Style {
+	let fixed = |margin: Rect<Dimension>| Style {
 		width: points(10.0),
 		height: points(10.0),
 		margin,
@@ -1485,12 +1480,7 @@ fn reversed_main_axes_lead_with_the_main_start_margin() {
 	let child = simple_child(
 		&mut tree,
 		root,
-		fixed(leptoskit_yoga::Rect::all_edges(
-			zero,
-			zero,
-			zero,
-			points(5.0),
-		)),
+		fixed(Rect::all_edges(zero, zero, zero, points(5.0))),
 	);
 	tree.calculate_layout(root, definite(100.0, 100.0));
 	assert_eq!(tree.layout(child).x, 90.0);
@@ -1502,21 +1492,16 @@ fn reversed_main_axes_lead_with_the_main_start_margin() {
 		root,
 		Style {
 			width: points(100.0),
-			direction: leptoskit_yoga::Direction::Rtl,
+			direction: Direction::Rtl,
 			..Style::row()
 		},
 	);
 	let first = simple_child(
 		&mut tree,
 		root,
-		fixed(leptoskit_yoga::Rect::all_edges(
-			zero,
-			points(5.0),
-			zero,
-			points(3.0),
-		)),
+		fixed(Rect::all_edges(zero, points(5.0), zero, points(3.0))),
 	);
-	let second = simple_child(&mut tree, root, fixed(leptoskit_yoga::Rect::new(|| zero)));
+	let second = simple_child(&mut tree, root, fixed(Rect::new(|| zero)));
 	tree.calculate_layout(root, definite(100.0, 100.0));
 	assert_eq!(tree.layout(first).x, 85.0);
 	assert_eq!(tree.layout(second).x, 72.0);
@@ -1536,12 +1521,7 @@ fn reversed_main_axes_lead_with_the_main_start_margin() {
 	let child = simple_child(
 		&mut tree,
 		root,
-		fixed(leptoskit_yoga::Rect::all_edges(
-			points(5.0),
-			zero,
-			zero,
-			zero,
-		)),
+		fixed(Rect::all_edges(points(5.0), zero, zero, zero)),
 	);
 	tree.calculate_layout(root, definite(100.0, 100.0));
 	assert_eq!(tree.layout(child).y, 90.0);
@@ -1896,7 +1876,7 @@ fn a_filling_root_takes_the_available_width_within_its_constraints() {
 	tree.set_style(
 		root,
 		Style {
-			margin: leptoskit_yoga::Rect {
+			margin: Rect {
 				top: points(0.0),
 				right: points(10.0),
 				bottom: points(0.0),
@@ -1943,7 +1923,7 @@ fn sticky_child_participates_in_flow_and_overflow_axes_resolve() {
 		root,
 		Style {
 			position: PositionType::Sticky,
-			inset: leptoskit_yoga::Rect {
+			inset: Rect {
 				top: points(0.0),
 				..Default::default()
 			},
