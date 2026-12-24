@@ -36,7 +36,10 @@ enum WidgetStyle {
         if let direction = props.direction {
             let attr: UISemanticContentAttribute = direction == "Rtl" ? .forceRightToLeft : .forceLeftToRight
 
-            if widget.semanticContentAttribute != attr { widget.semanticContentAttribute = attr }
+            if widget.semanticContentAttribute != attr {
+                widget.semanticContentAttribute = attr
+                (widget as? UISlider)?.fillAgain()
+            }
         }
 
         let background = props.background.map(color) ?? .clear
@@ -393,6 +396,16 @@ final class LinearProgressView: UIView {
         setNeedsLayout()
 
         if window == nil { sweep.removeAllAnimations() }
+    }
+}
+
+private extension UISlider {
+    /// UIKit moves the thumb to the other side with the direction of the text, and leaves the filled part of the
+    /// track where it was until the value changes.
+    func fillAgain() {
+        let shown = value
+        value = shown == minimumValue ? maximumValue : minimumValue
+        value = shown
     }
 }
 

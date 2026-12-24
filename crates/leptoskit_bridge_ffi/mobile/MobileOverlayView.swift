@@ -397,7 +397,14 @@ extension UIView {
     var spokenWords: String {
         if let own = accessibilityLabel ?? (self as? UILabel)?.text, !own.isEmpty { return own }
 
-        return subviews.filter { !$0.isHidden }.map(\.spokenWords).filter { !$0.isEmpty }.joined(separator: " ")
+        return subviews.spokenWords
+    }
+}
+
+extension [UIView] {
+    var spokenWords: String {
+        filter { !$0.isHidden && !$0.accessibilityElementsHidden }
+            .map(\.spokenWords).filter { !$0.isEmpty }.joined(separator: " ")
     }
 }
 
