@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use leptoskit_cloud_platform::addons;
@@ -957,6 +958,41 @@ fn every_control_plane_replica_runs_the_sweeper() {
 	);
 }
 
+/// The control plane keeps its own database apart from the apps', on the
+/// image `CloudNativePG` chooses.
+#[test]
+fn the_postgres_image_reaches_every_shared_cluster_and_no_other() {
+	const IMAGE: &str = "ghcr.io/cloudnative-pg/postgis:18-3.7-system-trixie";
+
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.postgres.shards = 2;
+	config.postgres.image = Some(IMAGE.into());
+	let images: BTreeMap<String, Option<String>> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str::<Value>(content).unwrap())
+		.filter(|doc| doc["kind"] == "Cluster")
+		.map(|doc| {
+			(
+				format!(
+					"{}/{}",
+					doc["metadata"]["namespace"].as_str().unwrap(),
+					doc["metadata"]["name"].as_str().unwrap()
+				),
+				doc["spec"]["imageName"].as_str().map(str::to_owned),
+			)
+		})
+		.collect();
+	assert_eq!(
+		images,
+		BTreeMap::from([
+			("database/shared".to_owned(), Some(IMAGE.to_owned())),
+			("database/shared-2".to_owned(), Some(IMAGE.to_owned())),
+			("leptoskit-cloud-control/control".to_owned(), None),
+		])
+	);
+}
+
 #[test]
 fn shared_postgres_pooler_and_multi_shard_generation() {
 	use leptoskit_cloud_platform::config::PoolMode;
@@ -1004,7 +1040,6 @@ fn shared_postgres_pooler_and_multi_shard_generation() {
 	// Enabling 3 shards with session mode emits shared, shared-2, shared-3 and
 	// matching poolers.
 	config.postgres.shards = 3;
-	config.postgres.image = Some("ghcr.io/cloudnative-pg/postgis:18-3.7-system-trixie".into());
 	config.postgres.pooler.pool_mode = PoolMode::Session;
 	config.postgres.pooler.instances = 3;
 	let sharded: Vec<Value> = addons::generate(&config)
@@ -1018,16 +1053,6 @@ fn shared_postgres_pooler_and_multi_shard_generation() {
 		.map(|d| d["metadata"]["name"].as_str().unwrap())
 		.collect();
 	assert_eq!(clusters, ["shared", "shared-2", "shared-3"]);
-
-	// `[postgres].image` reaches every shared cluster and no other one.
-	for cluster in sharded.iter().filter(|d| d["kind"] == "Cluster") {
-		let image = &cluster["spec"]["imageName"];
-		if cluster["metadata"]["namespace"] == "database" {
-			assert_eq!(image, "ghcr.io/cloudnative-pg/postgis:18-3.7-system-trixie");
-		} else {
-			assert!(image.is_null());
-		}
-	}
 
 	let poolers: Vec<(&str, &str)> = sharded
 		.iter()
