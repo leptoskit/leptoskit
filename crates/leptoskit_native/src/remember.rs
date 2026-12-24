@@ -44,6 +44,12 @@
 //! that outlives a screen belongs in a signal created before the app mounts,
 //! as before.
 //!
+//! An app that hydrates can only make such state inside its first build. It
+//! makes it under a root [`Owner`] of its own ([`Owner::new_root`]), and a
+//! signal remembered there is never disposed by a later build: the app may
+//! still hold it, as it holds a [`FocusRequest`](crate::FocusRequest) kept
+//! with the rest of its state.
+//!
 //! A part of the screen that updates on its own, such as
 //! [`Show`](crate::reactive::Show) or [`For`](crate::reactive::For), keeps
 //! what was remembered inside it in the same way: it holds a value from one of
@@ -96,6 +102,8 @@ impl std::fmt::Debug for ScreenState {
 /// What the screen, or one part of it that updates on its own, remembers.
 struct Scope {
 	screen: Arc<Screen>,
+	/// Whether this is a part of the screen that updates on its own.
+	part: bool,
 	inner: Mutex<Inner>,
 }
 
@@ -159,12 +167,16 @@ enum Kept {
 /// A remembered signal, disposed once no scope holds it.
 struct Remembered {
 	signal: Box<dyn Any + Send + Sync>,
-	dispose: fn(&(dyn Any + Send + Sync)),
+	/// `None` for a signal the app may hold itself, which lives as long as the
+	/// screen does.
+	dispose: Option<fn(&(dyn Any + Send + Sync))>,
 }
 
 impl Drop for Remembered {
 	fn drop(&mut self) {
-		(self.dispose)(self.signal.as_ref());
+		if let Some(dispose) = self.dispose {
+			dispose(self.signal.as_ref());
+		}
 	}
 }
 
@@ -172,19 +184,43 @@ impl ScreenState {
 	/// An empty state whose signals belong to an owner below the current one.
 	#[must_use]
 	pub fn new() -> Self {
-		Self::on(Arc::new(Screen {
+		let screen = Screen {
 			owner: Owner::new(),
 			keyed: Mutex::default(),
-		}))
-	}
+		};
 
-	fn on(screen: Arc<Screen>) -> Self {
 		Self {
 			scope: Arc::new(Scope {
-				screen,
+				screen: Arc::new(screen),
+				part: false,
 				inner: Mutex::default(),
 			}),
 		}
+	}
+
+	/// An empty state for a part of this screen that updates on its own.
+	fn part(&self) -> Self {
+		Self {
+			scope: Arc::new(Scope {
+				screen: Arc::clone(&self.scope.screen),
+				part: true,
+				inner: Mutex::default(),
+			}),
+		}
+	}
+
+	/// Whether the caller runs under a root owner the app made for itself,
+	/// where this screen's state is not in context.
+	///
+	/// The app keeps such a root from one build to the next, along with what
+	/// it made under it in the first. Those calls look the same as the ones
+	/// that build the screen under that root, so neither may be disposed. What
+	/// a part of the screen makes never outlives the part.
+	fn in_the_apps_own_root(&self) -> bool {
+		!self.scope.part
+			&& Owner::current().is_some()
+			&& !use_context::<Self>()
+				.is_some_and(|state| Arc::ptr_eq(&state.scope.screen, &self.scope.screen))
 	}
 
 	/// Makes this state the one [`remember`] uses below the current owner.
@@ -351,7 +387,7 @@ impl ScreenState {
 		let signal = self.scope.screen.owner.with(|| RwSignal::new(initial));
 		let remembered = Arc::new(Remembered {
 			signal: Box::new(signal),
-			dispose: dispose::<T>,
+			dispose: (!self.in_the_apps_own_root()).then_some(dispose::<T>),
 		});
 
 		if named {
@@ -440,7 +476,7 @@ fn current() -> Option<(ScreenState, u64)> {
 	};
 
 	// The part remembers something for the first time.
-	let own = ScreenState::on(Arc::clone(&state.scope.screen));
+	let own = state.part();
 	own.begin();
 	state.hold(place, Kept::Region(own.clone()));
 	BUILDING.with_borrow_mut(|building| {
@@ -920,6 +956,52 @@ mod tests {
 		owner.with(|| {
 			build().set(2);
 			assert_eq!(build().get(), 2);
+		});
+	}
+
+	/// What an app does that hydrates: its first build makes a root owner of
+	/// its own with the app's state under it, and every build runs under it.
+	#[test]
+	fn what_an_app_makes_in_its_own_root_outlives_the_build() {
+		let (owner, state) = screen();
+		let root = std::sync::OnceLock::new();
+		let build = |open: bool| {
+			state.build(|| {
+				let (root, made) = root.get_or_init(|| {
+					let root = Owner::new_root(None);
+					let made = root.with(|| remember(|| 0));
+					(root, made)
+				});
+				(*made, root.with(|| open.then(|| remember(|| 0))))
+			})
+		};
+		owner.with(|| {
+			let (made, shown) = build(true);
+			made.set(1);
+			shown.unwrap().set(2);
+			let (made, shown) = build(true);
+			assert_eq!((made.get(), shown.unwrap().get()), (1, 2));
+
+			build(false);
+			assert!(state.is_empty());
+			let (made, shown) = build(true);
+			assert_eq!(made.get(), 1, "the app still holds it");
+			assert_eq!(shown.unwrap().get(), 0, "the screen starts over");
+		});
+	}
+
+	#[test]
+	fn a_part_in_an_apps_own_root_still_releases_its_values() {
+		let (owner, state) = screen();
+		let root = Owner::new_root(None);
+		owner.with(|| {
+			let place = state.build(|| root.with(RegionPlace::here));
+			let shown = |open: bool| root.with(|| place.build(|| open.then(|| remember(|| 0))));
+			let value = shown(true).unwrap();
+			value.set(3);
+			assert_eq!(shown(true).unwrap().get(), 3);
+			shown(false);
+			assert!(value.try_get_untracked().is_none());
 		});
 	}
 
