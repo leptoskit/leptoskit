@@ -2148,7 +2148,32 @@ impl Element {
 	#[must_use]
 	pub fn href(mut self, href: impl Into<String>) -> Self {
 		self.set_extra_str(NativeProps::HREF, href.into());
+
+		if self.props.aria().role.is_none() {
+			self.name_role(Role::Link);
+		}
+
 		self
+	}
+
+	/// Carries the app's word for a role that Android has none for. Without
+	/// one, the host has an English word.
+	#[inline(never)]
+	fn name_role(&mut self, role: Role) {
+		let words = matches!(role, Role::Link | Role::Tab)
+			.then(crate::components::provided_labels)
+			.flatten()
+			.map(|labels| {
+				if role == Role::Tab {
+					labels.tab
+				} else {
+					labels.link
+				}
+			});
+
+		if words.is_some() || self.props.extra.contains_key(NativeProps::ROLE_LABEL) {
+			self.set_extra_nonempty_str(NativeProps::ROLE_LABEL, words.unwrap_or_default());
+		}
 	}
 
 	#[inline(never)]
@@ -2798,6 +2823,7 @@ impl Element {
 	#[must_use]
 	pub fn role(mut self, role: Role) -> Self {
 		self.props.aria_mut().role = Some(role);
+		self.name_role(role);
 		self
 	}
 
