@@ -1038,7 +1038,7 @@ fn hostname(value: &str) -> bool {
 }
 
 /// `CloudNativePG` reads the major version from the tag, so a digest needs one
-/// beside it.
+/// beside it. One on its own reads like an image named `sha256`.
 fn postgres_image(value: &str) -> bool {
 	let (name, digest) = value
 		.split_once('@')
@@ -1048,6 +1048,7 @@ fn postgres_image(value: &str) -> bool {
 		&& !name.contains(char::is_whitespace)
 		&& name.rsplit_once(':').is_some_and(|(repository, tag)| {
 			!repository.is_empty()
+				&& repository != "sha256"
 				&& tag.starts_with(|first: char| first.is_ascii_digit())
 				&& !tag.contains('/')
 		})
