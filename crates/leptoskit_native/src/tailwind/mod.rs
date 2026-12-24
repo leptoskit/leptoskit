@@ -56,6 +56,11 @@
 //! keeps proportional digits, wrapping, and normal spacing, and native hosts
 //! draw their own pointer.
 //!
+//! `sr-only` takes words out of sight and leaves them to screen readers, on
+//! every platform; `not-sr-only` shows them again, as in `sr-only
+//! md:not-sr-only` for a label that a phone has no room for. Use `hidden` for
+//! what nobody should get.
+//!
 //! Classes have deterministic stylesheet precedence, independent of their
 //! input order: base rules precede conditional rules, larger minimum widths
 //! override smaller ones, broad spacing precedes axes and individual edges,

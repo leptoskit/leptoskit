@@ -217,6 +217,18 @@ accessibility.announce("Link copied", Urgency::Polite).await?;
 
 Prefer a live region for anything that is also on the screen. It reaches people who read, people who listen, and people who come back a minute later.
 
+### Words only screen readers get
+
+What the eye takes from a picture, a colour or a place on the screen, a screen reader needs in words. The class `sr-only` keeps an element out of sight and out of the layout, and leaves it to screen readers, on every platform:
+
+```rust,ignore
+Row()
+	.child(Text("1,204").class("text-red-600"))
+	.child(Text("over the limit").class("sr-only"))
+```
+
+`not-sr-only` shows it again, as in `sr-only md:not-sr-only` for a word that a phone has no room for. Use `hidden` for what nobody should get, and `aria_label` when a control only needs a name.
+
 ## What the person chose
 
 People tell their device once that they want less motion, bolder text, or more contrast. LeptosKit follows two of these choices by itself: animations written as classes stop for people who ask for [less motion](32-motion.md), and text grows with the [text size](#larger-text) they chose. For your own code, the same plugin reads them. Start `watch` once, beside the state your app creates when it starts, and read the signal wherever you need it:

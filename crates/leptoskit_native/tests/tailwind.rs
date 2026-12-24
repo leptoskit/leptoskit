@@ -1,10 +1,14 @@
 use leptoskit_native::Color;
 use leptoskit_native::FontWeight;
+use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeProps;
+use leptoskit_native::NativeSurface;
 use leptoskit_native::StyleContext;
 use leptoskit_native::Tailwind;
 use leptoskit_native::TextAlign;
 use leptoskit_native::Theme;
+use leptoskit_native::components::Status;
+use leptoskit_native::components::View;
 use leptoskit_yoga::Align;
 use leptoskit_yoga::AvailableSpace;
 use leptoskit_yoga::BoxSizing;
@@ -1745,4 +1749,26 @@ fn text_span_builders_enforce_safe_hrefs() {
 
 	let unsafe_data = TextSpan::new("Data").href("data:text/html,<script>alert(1)</script>");
 	assert_eq!(unsafe_data.href, None, "data: scheme must be stripped");
+}
+
+#[test]
+fn words_for_screen_readers_only_are_out_of_sight_and_out_of_the_way() {
+	let screen = View()
+		.child(View().class("h-10"))
+		.child(Status("3 suggestions").id("said").class("sr-only"))
+		.child(View().id("next").class("h-10"));
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	surface.set_viewport(200.0, 100.0);
+	surface.set_root(&screen);
+
+	let children = surface.children(surface.root().unwrap()).to_vec();
+	let said = surface.frame(children[1]).unwrap();
+	assert_eq!((said.width, said.height), (1.0, 1.0));
+	assert_eq!(surface.frame(children[2]).unwrap().y, 40.0);
+	let aria = surface.props(children[1]).aria();
+	assert_eq!(aria.live_text.as_deref(), Some("3 suggestions"));
+	assert!(!aria.is_hidden());
+
+	let (style, _) = resolve_at("sr-only md:not-sr-only", 800.0, 600.0, false);
+	assert_eq!(style.overflow, Overflow::Visible);
 }
