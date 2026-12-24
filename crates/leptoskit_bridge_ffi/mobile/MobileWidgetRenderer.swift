@@ -450,7 +450,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             widget = makeTextField(item.id, secure: ["password_input", "PasswordInput"].contains(item.kind))
         case "text_area", "TextArea": widget = makeTextArea()
         case "scroll_view", "ScrollView":
-            let scroll = UIScrollView()
+            let scroll = MobileScrollView()
             scroll.delegate = self
             scroll.keyboardDismissMode = .interactive
             widget = scroll
