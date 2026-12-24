@@ -1,8 +1,11 @@
 //! Components that show things: lists, badges, and small graphics.
 
+use std::fmt::Write as _;
+
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 
+use crate::builtins::amount_of;
 use crate::builtins::label;
 use crate::builtins::meter;
 use crate::builtins::quiet;
@@ -22,7 +25,8 @@ const MAX_CELLS: usize = 420;
 /// How strongly a `<Heatmap>` cell shows, from the smallest value to the
 /// largest.
 const STRENGTHS: [&str; 5] = [
-	"bg-line",
+	// Fainter than the first step on a light ground and on a dark one.
+	"bg-line/40",
 	"bg-accent/25",
 	"bg-accent/50",
 	"bg-accent/75",
@@ -51,7 +55,7 @@ pub(crate) fn each() -> Component {
 
 			Ok(View()
 				.class(if props.bool_or("wrap", false) {
-					"flex-row flex-wrap gap-2 min-w-0"
+					"flex-row flex-wrap gap-2 min-w-0 max-w-full"
 				} else {
 					"flex-col gap-2 min-w-0"
 				})
@@ -292,15 +296,22 @@ pub(crate) fn gauge() -> Component {
 			let role = tone(&props.text_or("tone", "accent"));
 			let fraction = share.clamp(0.0, 1.0) as f32;
 			let percent = format!("{}%", (share * 100.0).round());
-			let amounts = format!("{} of {}", format.shown(value), format.shown(max));
+			let amounts = amount_of(&format, value, max);
+			// The ring has the percentage in it already.
+			let repeats = matches!(format, Format::Percent);
 			let mut words = View().class("flex-col gap-0.5 min-w-0");
 
 			if props.has("label") {
 				words = words.child(Text(props.text("label")?).class("font-semibold"));
 			}
 
-			words = words.child(label(&theme, amounts.clone()));
-			let name = format!("{}: {percent}, {amounts}", props.text_or("label", "Gauge"));
+			if !repeats || !cx.widgets().vectors() {
+				words = words.child(label(&theme, amounts.clone()));
+			}
+			let mut name = format!("{}: {percent}", props.text_or("label", "Gauge"));
+			if !repeats {
+				let _ = write!(name, ", {amounts}");
+			}
 
 			if !cx.widgets().vectors() {
 				return Ok(View()
@@ -343,8 +354,9 @@ pub(crate) fn heatmap() -> Component {
 	Component::new(
 		"Heatmap",
 		doc_str!(
-			"A grid of squares, darker where the number is larger, such as spending on each day \
-			 of a month: seven columns, one row a week."
+			"A grid of squares, stronger where the number is larger than the others, such as \
+			 spending on each day of a month: seven columns, one row a week. In dark mode a \
+			 stronger square is a lighter one, so never write that darker means more."
 		),
 		|props, cx| {
 			let values = props.numbers("values")?;
@@ -375,12 +387,17 @@ pub(crate) fn heatmap() -> Component {
 			let largest = values.iter().copied().fold(0.0, f64::max);
 			let smallest = values.iter().copied().fold(f64::INFINITY, f64::min);
 			let styles = STRENGTHS.map(|classes| cx.style(classes));
+			// A square's step is its place among the others, so that one very
+			// large number does not leave all the rest looking the same.
+			let mut above: Vec<f64> = values
+				.iter()
+				.copied()
+				.filter(|value| *value > 0.0)
+				.collect();
+			above.sort_by(f64::total_cmp);
 			let strength = |value: f64| {
-				if value <= 0.0 || largest <= 0.0 {
-					0
-				} else {
-					((value / largest * 4.0).ceil() as usize).clamp(1, 4)
-				}
+				let place = above.partition_point(|other| *other <= value);
+				(place * 4).div_ceil(above.len().max(1))
 			};
 			let mut grid = View().class("flex-col gap-1 min-w-0").aria_label(format!(
 				"{}: from {} to {}",

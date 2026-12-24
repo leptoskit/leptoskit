@@ -23,6 +23,7 @@ use leptoskit_yoga::Dimension;
 
 use crate::Theme;
 use crate::builtins::meter;
+use crate::builtins::parts_of_row;
 use crate::format::Format;
 use crate::format::symbol_prop;
 use crate::registry::Component;
@@ -32,6 +33,10 @@ use crate::registry::Props;
 
 /// The most bars before labels thin out to every few.
 const MAX_LABELLED_BARS: usize = 12;
+/// The longest label, in characters, that counts as a short one.
+const SHORT_LABEL: usize = 6;
+/// The characters that fit side by side under a chart on a phone.
+const CHARACTERS_ACROSS: usize = 40;
 /// The most bars that carry their value at the tip.
 const MAX_VALUE_LABELS: usize = 8;
 
@@ -397,27 +402,62 @@ fn domain(series: &[Series], options: &Options) -> (f64, f64) {
 	}
 }
 
-/// The labels under a plot, thinned to every few when there are many.
-fn axis_labels(theme: &Theme, labels: &[String], count: usize, align: &'static str) -> Element {
-	let every = count.div_ceil(MAX_LABELLED_BARS).max(1);
+/// How many bars share one label.
+///
+/// Names each stand for one bar, so they thin out only when there are a great
+/// many. Short labels, such as months and days, are steps the eye fills in
+/// between, so they thin out as soon as they would not all fit on a phone.
+fn bars_per_label(labels: &[String], count: usize) -> usize {
+	let crowded = count.div_ceil(MAX_LABELLED_BARS).max(1);
+	let longest = labels
+		.iter()
+		.map(|label| label.chars().count())
+		.max()
+		.unwrap_or_default();
+
+	if longest > SHORT_LABEL {
+		crowded
+	} else {
+		crowded.max((count * (longest + 1)).div_ceil(CHARACTERS_ACROSS))
+	}
+}
+
+/// The labels under a plot. One that stands for several bars starts under the
+/// first of them and has the room of them all.
+///
+/// The last one may stand for fewer bars than the others. Where those are too
+/// narrow for it on a phone, it is left out rather than cut to a letter.
+fn axis_labels(theme: &Theme, labels: &[String], count: usize) -> Element {
+	let every = bars_per_label(labels, count);
+	let fits = |index: usize| {
+		let bars = count - index;
+		let length = labels.get(index).map_or(0, |label| label.chars().count());
+		bars >= every || bars * CHARACTERS_ACROSS >= length * count
+	};
 	View()
 		.class("flex-row gap-1 min-w-0")
 		.aria_hidden(true)
-		.children((0..count).map(|index| {
-			let text = if index % every == 0 {
-				labels.get(index).cloned().unwrap_or_default()
-			} else {
-				String::new()
-			};
+		.children((0..count).step_by(every).map(|index| {
+			let bars = every.min(count - index);
 
-			View().class("flex-1 min-w-0").child(
-				Text(text)
-					// A long name is cut to its bar's width rather than
-					// running into the next one. The chart's description
-					// says each in full.
-					.class("text-xs w-full truncate")
-					.class(theme.class("text", "muted"))
-					.class(align),
+			parts_of_row(View(), bars as f32).child(
+				Text(
+					labels
+						.get(index)
+						.filter(|_| fits(index))
+						.cloned()
+						.unwrap_or_default(),
+				)
+				// A long name is cut to its bar's width rather than
+				// running into the next one. The chart's description
+				// says each in full.
+				.class("text-xs w-full truncate")
+				.class(theme.class("text", "muted"))
+				.class(if every == 1 {
+					"text-center"
+				} else {
+					"text-start"
+				}),
 			)
 		}))
 }
@@ -530,9 +570,14 @@ fn rows(
 		let bars = series.iter().enumerate().map(|(position, series)| {
 			let value = series.values[index];
 			let bar = track(
-				View()
-					.class("rounded-[3px]")
-					.class(theme.class("bg", &series_role(position))),
+				View().class("rounded-[3px]").class(theme.class(
+					"bg",
+					&if single && value < 0.0 {
+						"negative".to_owned()
+					} else {
+						series_role(position)
+					},
+				)),
 				value,
 			);
 			if single {
@@ -676,7 +721,8 @@ fn bars(
 
 	let (low, high) = domain(series, options);
 	let range = high - low;
-	let tips = series.len() == 1 && count <= MAX_VALUE_LABELS;
+	// A target's line would run through the values.
+	let tips = series.len() == 1 && count <= MAX_VALUE_LABELS && options.target.is_none();
 	// Leaves room above the tallest bar for its value.
 	let headroom = if tips { 0.82 } else { 1.0 };
 	// A bar below the line has its value above it, where there is room.
@@ -769,7 +815,7 @@ fn bars(
 			View()
 				.class("flex-col flex-1 gap-1 min-w-0")
 				.child(plot)
-				.child(axis_labels(theme, labels, count, "text-center")),
+				.child(axis_labels(theme, labels, count)),
 		))
 }
 
@@ -984,11 +1030,7 @@ fn pie(
 			.child(swatch(theme, index))
 			.child(Text(label).class("text-sm flex-1 min-w-0"))
 			.child(Text(format.shown(*value)).class("text-sm font-semibold"))
-			.child(
-				Text(format!("{:.0}%", value / total * 100.0))
-					.class("text-xs min-w-[36px] text-end")
-					.class(&muted),
-			)
+			.children(share(format, value / total).map(|share| share.class(&muted)))
 	});
 
 	Ok(View()
@@ -999,6 +1041,13 @@ fn pie(
 				.class("flex-col gap-1.5 grow shrink basis-40 min-w-0")
 				.children(rows),
 		))
+}
+
+/// The share a part has of its whole, beside its amount. An amount that is a
+/// percentage already says it.
+fn share(format: &Format, part: f64) -> Option<Element> {
+	(!matches!(format, Format::Percent))
+		.then(|| Text(format!("{:.0}%", part * 100.0)).class("text-xs min-w-[36px] text-end"))
 }
 
 /// The total of a series a pie shows, or why a pie cannot show it.
@@ -1040,7 +1089,7 @@ fn parts(
 			.get(index)
 			.cloned()
 			.unwrap_or_else(|| format!("Slice {}", index + 1));
-		let share = (value / total) as f32;
+		let part = value / total;
 		View()
 			.class("flex-col gap-1 min-w-0")
 			.child(
@@ -1049,13 +1098,9 @@ fn parts(
 					.child(swatch(theme, index))
 					.child(Text(label).class("text-sm flex-1 min-w-0"))
 					.child(Text(format.shown(*value)).class("text-sm font-semibold"))
-					.child(
-						Text(format!("{:.0}%", share * 100.0))
-							.class("text-xs min-w-[36px] text-end")
-							.class(&muted),
-					),
+					.children(share(format, part).map(|share| share.class(&muted))),
 			)
-			.child(meter(theme, share, &series_role(index), "h-1.5"))
+			.child(meter(theme, part as f32, &series_role(index), "h-1.5"))
 	});
 
 	Ok(View().class("flex-col gap-2 min-w-0").children(rows))

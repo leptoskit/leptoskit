@@ -186,6 +186,53 @@ pub(crate) fn document(ui: &Arc<Inner>, source: &str) -> Rendered {
 	}
 }
 
+/// The classes that say how much room an item takes among the items beside it.
+/// They have to be on the item itself, also where that is the region around a
+/// component that follows a variable.
+fn room_classes(classes: &str) -> String {
+	let mut room = String::new();
+
+	for class in classes.split_whitespace() {
+		let utility = class.rsplit(':').next().unwrap_or(class);
+		let takes_room = matches!(utility, "grow" | "shrink" | "w-full")
+			|| ["flex-1", "grow-", "shrink-", "basis-", "self-"]
+				.iter()
+				.any(|prefix| utility.starts_with(prefix));
+		if takes_room {
+			room.push_str(class);
+			room.push(' ');
+		}
+	}
+
+	room
+}
+
+fn is_blank(node: &Node) -> bool {
+	matches!(node, Node::Text(text) if text.value.trim().is_empty())
+}
+
+/// Whether the components in a paragraph are items of their own rather than
+/// parts of one line. A component that lays its children out takes each as an
+/// item. Elsewhere one to a line is one below the other, except buttons and
+/// badges, which sit side by side.
+fn stand_apart(parent: Option<&str>, children: &[Node]) -> bool {
+	let mut names = Vec::new();
+	let mut own_lines = true;
+
+	for child in children {
+		if let Some(tag) = as_tag(child) {
+			names.push(tag.name.unwrap_or_default());
+		} else if is_blank(child) {
+			own_lines &= matches!(child, Node::Text(text) if text.value.contains('\n'));
+		} else {
+			return false;
+		}
+	}
+
+	matches!(parent, Some("Row" | "Stack" | "View"))
+		|| own_lines && !names.iter().all(|name| matches!(*name, "Button" | "Badge"))
+}
+
 /// The text of an attribute written in quotes.
 pub(crate) fn literal<'a>(attributes: &'a [AttributeContent], name: &str) -> Option<&'a str> {
 	attributes.iter().find_map(|attribute| match attribute {
@@ -618,10 +665,31 @@ impl Pass {
 	/// Renders block content. Inline content among it, as inside a component
 	/// written on one line, becomes a paragraph.
 	fn blocks(&mut self, nodes: &[Node]) -> Vec<Element> {
+		self.blocks_in(None, nodes)
+	}
+
+	/// Renders the block content of the component `parent`.
+	fn blocks_in(&mut self, parent: Option<&str>, nodes: &[Node]) -> Vec<Element> {
 		let mut elements = Vec::new();
 		let mut run: Vec<Node> = Vec::new();
 
 		for node in nodes {
+			// Components with only words in them, one to a line, parse as one
+			// paragraph.
+			if let Node::Paragraph(paragraph) = node
+				&& stand_apart(parent, &paragraph.children)
+			{
+				self.flush(&mut run, &mut elements);
+				for child in &paragraph.children {
+					if let Some(tag) = as_tag(child)
+						&& let Some(element) = self.component(child, &tag)
+					{
+						elements.push(element);
+					}
+				}
+				continue;
+			}
+
 			if is_inline(node) {
 				run.push(node.clone());
 				continue;
@@ -831,10 +899,17 @@ impl Pass {
 
 		let mut parts = Vec::new();
 		let mut run: Vec<Node> = Vec::new();
+		// The gap stands for a space between two components. A text of its own
+		// for it would push the next line of them in.
+		let words = children
+			.iter()
+			.any(|child| as_tag(child).is_none() && !is_blank(child));
 
 		for child in children {
 			if as_tag(child).is_some() {
-				if !run.is_empty() {
+				if run.iter().all(is_blank) {
+					run.clear();
+				} else {
 					let text = std::mem::take(&mut run);
 					parts.push(self.text(&text, |spans| Text(String::new()).spans(spans)));
 				}
@@ -847,13 +922,20 @@ impl Pass {
 			}
 		}
 
-		if !run.is_empty() {
+		if !run.iter().all(is_blank) {
 			parts.push(self.text(&run, |spans| Text(String::new()).spans(spans)));
 		}
 
+		// A part longer than the line takes a line of its own and wraps in it,
+		// as `<Text>` with a sentence on one line does.
 		View()
-			.class("flex-row flex-wrap items-center gap-x-1 gap-y-1 min-w-0")
-			.children(parts)
+			.class("flex-row flex-wrap items-center min-w-0 max-w-full")
+			.class(if words { "gap-1" } else { "gap-2" })
+			.children(
+				parts
+					.into_iter()
+					.map(|part| part.class("shrink min-w-0 max-w-full")),
+			)
 	}
 
 	fn image(&mut self, image: &mdast::Image) -> Element {
@@ -983,7 +1065,7 @@ impl Pass {
 			return Some(View().class("flex-col gap-3 min-w-0").children(children));
 		};
 
-		let plan = match self.plan(node, tag, &component) {
+		let mut plan = match self.plan(node, tag, &component) {
 			Ok(plan) => plan,
 			Err(error) => return Some(self.failure(Some(node), error)),
 		};
@@ -1034,7 +1116,6 @@ impl Pass {
 			Vec::new()
 		};
 
-		let mut plan = plan;
 		let text = if component.content == Content::Label {
 			let mut pieces = Vec::new();
 			if let Err((node, error)) = label_pieces(&content, &mut pieces) {
@@ -1084,6 +1165,7 @@ impl Pass {
 		let key_ui = Arc::clone(&ui);
 		let key_body = Arc::clone(&body);
 		let key_locals = Arc::clone(&locals);
+		let room = room_classes(body.plan.class.as_deref().unwrap_or_default());
 		Some(
 			For(
 				move || vec![key_body.plan.evaluate(&key_ui, &key_locals)],
@@ -1109,7 +1191,10 @@ impl Pass {
 					}
 				},
 			)
-			.class("min-w-0"),
+			// Among items side by side it is never wider than all of them, so
+			// what it holds can wrap.
+			.class("min-w-0 max-w-full")
+			.class(room),
 		)
 	}
 
@@ -1402,7 +1487,9 @@ impl Pass {
 			Content::Open if !props.get("bind.value").truthy() => Ok(Vec::new()),
 			Content::When if !props.get("when").truthy() => Ok(Vec::new()),
 			Content::Label => Ok(Vec::new()),
-			_ if component.accepts_children() => Ok(self.blocks(&body.content)),
+			_ if component.accepts_children() => {
+				Ok(self.blocks_in(Some(&component.name), &body.content))
+			}
 			_ => Ok(Vec::new()),
 		};
 		self.depth -= 1;
