@@ -15,6 +15,9 @@ examples/harbor/clients/** text eol=lf
 # endings become generated client bytes. Keep them LF on Windows too.
 crates/leptoskit_rpc_codegen/src/templates/** text eol=lf
 
+# `lk cloud preview setup` writes this workflow as it is embedded.
+crates/leptoskit_cli/src/cloud/preview.yml text eol=lf
+
 # The bridge's tests compare the shared render transaction fixtures with what
 # the encoder writes, byte for byte: the binary form stays as written and the
 # Kotlin and JSON forms stay LF.
