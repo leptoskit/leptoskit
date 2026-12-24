@@ -39,7 +39,7 @@ struct MacTabKeyTests {
             let focused = editor?.isFieldEditor == true ? editor?.delegate as? NSView : window.firstResponder as? NSView
             guard let view = focused else { return nil }
 
-            return renderer.widgets.first { $0.value === view }?.key
+            return renderer.widgets.first { $0.value === view || ($0.value as? MacTextArea)?.text === view }?.key
         }
     }
 
@@ -109,6 +109,29 @@ struct MacTabKeyTests {
         {"UpdateLayout":{"id":7,"x":0,"y":100,"width":200,"height":40}}
         """)
         #expect(tab(3, in: sheet) == [6, 7, 5])
+    }
+
+    @Test func tabLeavesATextArea() throws {
+        defer { window.close() }
+        try render("""
+        {"Create":{"id":1,"kind":"view","props":{}}},
+        {"Create":{"id":2,"kind":"text_input","props":{}}},
+        {"Create":{"id":3,"kind":"text_area","props":{"value":"One line"}}},
+        {"Create":{"id":4,"kind":"text_input","props":{}}},
+        {"InsertChild":{"parent":1,"child":2,"index":0}},
+        {"InsertChild":{"parent":1,"child":3,"index":1}},
+        {"InsertChild":{"parent":1,"child":4,"index":2}},
+        {"UpdateLayout":{"id":1,"x":0,"y":0,"width":300,"height":300}},
+        {"UpdateLayout":{"id":2,"x":0,"y":0,"width":300,"height":40}},
+        {"UpdateLayout":{"id":3,"x":0,"y":50,"width":300,"height":100}},
+        {"UpdateLayout":{"id":4,"x":0,"y":200,"width":300,"height":40}}
+        """, root: 1)
+        // This time the page is there before its window is on screen, which then focuses the first field.
+        window.orderFront(nil)
+        window.makeFirstResponder(nil)
+        #expect(tab(3) == [2, 3, 4])
+        #expect(tab(2, back: true) == [3, 2])
+        #expect((renderer.widgets[3] as? MacTextArea)?.text.string == "One line")
     }
 
     private func render(_ mutations: String, root: Int? = nil) throws {
