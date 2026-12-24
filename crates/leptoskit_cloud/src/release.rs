@@ -18,7 +18,9 @@
 //! whole label ([`hostname_label`]). Slugs have hyphens of their own, so two
 //! environments can still want the same label (`notes-app` in `acme` and
 //! `notes` in `app-acme`); the control plane keeps hostnames unique, and the
-//! second gets [`fallback_label`] instead, from its environment's ID.
+//! second gets [`fallback_label`] instead, from its environment's ID. A label
+//! that could be the address of a shared review ([`crate::reviews`]) gets
+//! `app-` in front.
 
 use std::collections::BTreeMap;
 
@@ -112,6 +114,11 @@ pub fn hostname_label(
 	} else {
 		format!("{environment}-{project}-{organization}")
 	};
+
+	// Those names are the relay's, for reviews.
+	if crate::reviews::is_relay_label(&label) {
+		return format!("app-{label}");
+	}
 
 	shorten(&label)
 }
@@ -2346,6 +2353,11 @@ mod tests {
 		assert_eq!(
 			hostname_label("acme", "notes", "staging", false),
 			"staging-notes-acme"
+		);
+		// The address of a shared review is the relay's.
+		assert_eq!(
+			hostname_label("after", "abcdefghijklmnopqrst", "r", false),
+			"app-r-abcdefghijklmnopqrst-after"
 		);
 
 		let organization = "o".repeat(40);

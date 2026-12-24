@@ -3,8 +3,10 @@
 
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
+use leptoskit_relay::client;
 use serde_json::Value;
 use serde_json::json;
 use tokio::io::AsyncBufReadExt as _;
@@ -134,6 +136,60 @@ async fn start(mut command: Command) -> Running {
 	Running {
 		_child: child,
 		origin: format!("http://{address}"),
+	}
+}
+
+/// Someone signed in to a server that runs with `--dev`.
+struct Person<'a> {
+	server: &'a Running,
+	client: reqwest::Client,
+	cookie: String,
+}
+
+async fn sign_in(server: &Running) -> Person<'_> {
+	let client = reqwest::Client::builder()
+		.no_proxy()
+		.build()
+		.expect("client");
+	let signed_in = client
+		.post(format!("{}/auth/dev/sign-in", server.origin))
+		.header("origin", &server.origin)
+		.json(&json!({ "email": "ana@example.com" }))
+		.send()
+		.await
+		.expect("dev sign-in");
+	assert!(signed_in.status().is_success(), "{}", signed_in.status());
+	let cookie = signed_in
+		.headers()
+		.get("set-cookie")
+		.expect("a session")
+		.to_str()
+		.expect("text")
+		.split(';')
+		.next()
+		.expect("a cookie")
+		.to_owned();
+	Person {
+		server,
+		client,
+		cookie,
+	}
+}
+
+impl Person<'_> {
+	/// Calls an operation that takes no input.
+	async fn call(&self, operation: &str) -> Value {
+		self.client
+			.post(format!("{}/rpc/{operation}", self.server.origin))
+			.header("origin", &self.server.origin)
+			.header("cookie", &self.cookie)
+			.json(&json!({}))
+			.send()
+			.await
+			.expect(operation)
+			.json()
+			.await
+			.expect("JSON")
 	}
 }
 
@@ -450,38 +506,8 @@ async fn operators_are_granted_on_the_command_line() {
 		("LEPTOSKIT_CLOUD_ALLOW_UNPRICED", "true"),
 	];
 	let server = start(control(&vars, &["serve", "--dev"])).await;
-	let client = reqwest::Client::new();
-	let signed_in = client
-		.post(format!("{}/auth/dev/sign-in", server.origin))
-		.header("origin", &server.origin)
-		.json(&json!({ "email": "ana@example.com" }))
-		.send()
-		.await
-		.expect("dev sign-in");
-	assert!(signed_in.status().is_success(), "{}", signed_in.status());
-	let cookie = signed_in
-		.headers()
-		.get("set-cookie")
-		.expect("a session")
-		.to_str()
-		.expect("text")
-		.split(';')
-		.next()
-		.expect("a cookie")
-		.to_owned();
-	let whoami = async || -> Value {
-		client
-			.post(format!("{}/rpc/whoami", server.origin))
-			.header("origin", &server.origin)
-			.header("cookie", &cookie)
-			.json(&json!({}))
-			.send()
-			.await
-			.expect("whoami")
-			.json()
-			.await
-			.expect("JSON")
-	};
+	let ana = sign_in(&server).await;
+	let whoami = async || ana.call("whoami").await;
 	assert_eq!(whoami().await["operator"], false);
 
 	let (ok, _, stderr) =
@@ -559,4 +585,106 @@ async fn a_revoked_bootstrap_operator_is_not_promoted_again() {
 		"",
 		"the revoked address is an operator again"
 	);
+}
+
+/// Someone who is signed in shares a server of their own computer through the
+/// relay, which knows nothing but the control plane's published keys.
+#[tokio::test]
+async fn a_signed_in_computer_gets_a_public_address() {
+	// The two name each other, so the relay's port is chosen first.
+	let port = std::net::TcpListener::bind("127.0.0.1:0")
+		.and_then(|listener| listener.local_addr())
+		.expect("a free port")
+		.port();
+	let relay = format!("http://relay.apps.localhost:{port}");
+	let server = start(control(
+		&[
+			("LEPTOSKIT_CLOUD_DATABASE_URL", "sqlite::memory:"),
+			("LEPTOSKIT_CLOUD_BIND", "127.0.0.1:0"),
+			("LEPTOSKIT_CLOUD_ALLOW_UNPRICED", "true"),
+			("LEPTOSKIT_CLOUD_RELAY", &relay),
+		],
+		&["serve", "--dev"],
+	))
+	.await;
+	let bind = format!("127.0.0.1:{port}");
+	let running = start(control(
+		&[
+			("LEPTOSKIT_CLOUD_ORIGIN", server.origin.as_str()),
+			("LEPTOSKIT_CLOUD_APPS_DOMAIN", "apps.localhost"),
+			("LEPTOSKIT_CLOUD_RELAY", &relay),
+			("LEPTOSKIT_CLOUD_BIND", &bind),
+		],
+		&["relay"],
+	))
+	.await;
+	let ana = sign_in(&server).await;
+	let shared = ana.call("share_review").await;
+	assert_eq!(shared["relay"], *relay);
+
+	let open = async |token: &str| {
+		let pass = client::Pass {
+			relay: running.origin.parse().expect("the relay's address"),
+			token: client::Token::new(token),
+		};
+		client::open(client::Options {
+			passes: Arc::new(move || {
+				let pass = pass.clone();
+				Box::pin(async move { Ok(pass) })
+			}),
+			key: leptoskit_relay::Key::fresh().expect("a key"),
+			origins: vec![client::Origin {
+				name: "after".to_owned(),
+				address: server
+					.origin
+					.strip_prefix("http://")
+					.and_then(|address| address.parse().ok())
+					.expect("the server's address"),
+			}],
+		})
+		.await
+	};
+	let refused = open("made up").await.expect_err("no ticket").to_string();
+	assert!(refused.contains("isn't a ticket"), "{refused}");
+
+	let tunnel = open(shared["ticket"].as_str().expect("a ticket"))
+		.await
+		.expect("let in");
+	let host = tunnel
+		.origin("after")
+		.and_then(|origin| origin.strip_prefix("http://"))
+		.expect("a public address")
+		.to_owned();
+	assert!(
+		host.starts_with("r-") && host.ends_with(&format!("-after.apps.localhost:{port}")),
+		"{host}"
+	);
+	let serving = tokio::spawn(tunnel.serve(|_| {}));
+	let get = async |host: &str, path: &str| {
+		ana.client
+			.get(format!("{}{path}", running.origin))
+			.header("host", host)
+			.send()
+			.await
+			.expect("the relay answers")
+	};
+	let through = get(&host, "/.well-known/leptoskit-cloud").await;
+	assert_eq!(through.status().as_u16(), 200);
+	assert!(
+		through
+			.text()
+			.await
+			.expect("text")
+			.contains("cli_client_id")
+	);
+	// The kubelet asks by address, and gets the relay's own answer.
+	assert_eq!(get(&bind, "/healthz").await.status().as_u16(), 200);
+	assert_eq!(
+		get(&bind, "/.well-known/leptoskit-cloud")
+			.await
+			.status()
+			.as_u16(),
+		404
+	);
+	serving.abort();
 }

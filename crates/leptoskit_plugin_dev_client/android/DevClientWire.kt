@@ -4,6 +4,7 @@ import dev.leptoskit.bridge.PluginException
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
+import java.net.URLDecoder
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
@@ -52,6 +53,22 @@ internal object DevClientWire {
      * either phone. A base address becomes the Android guest.
      */
     fun canonical(text: String): String = tryPlatform(text, "android") ?: tryPlatform(text, "ios") ?: throw invalid()
+
+    /**
+     * The guest that a link to the app names: `leptoskit://open?url=` and the
+     * address, percent-encoded.
+     */
+    fun linked(link: String): String? {
+        val start = "leptoskit://open?url="
+        if (!link.startsWith(start, ignoreCase = true)) return null
+        val named = link.substring(start.length)
+        if (named.contains('&')) return null
+        return try {
+            tryPlatform(URLDecoder.decode(named, "UTF-8"), "android")
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
 
     private fun tryPlatform(
         text: String,

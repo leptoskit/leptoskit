@@ -3103,6 +3103,7 @@ mod tests {
 			)
 			.expect("local store"),
 			apps_domain: "apps.example.test".to_owned(),
+			relay: None,
 			images: super::super::images::Images::new(
 				"http://127.0.0.1:0",
 				Some("registry.example.test"),

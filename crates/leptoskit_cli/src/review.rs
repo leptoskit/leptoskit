@@ -95,8 +95,9 @@ struct StartArgs {
 	/// unless the review is shared.
 	#[arg(long)]
 	phone: bool,
-	/// Give the review a link that opens anywhere, through a relay. Whoever has
-	/// the link can use both versions and comment while this runs.
+	/// Give the review a link that opens anywhere, through LeptosKit Cloud
+	/// (`leptoskit cloud login`), or the relay `LEPTOSKIT_RELAY` names. Whoever
+	/// has the link can use both versions and comment while this runs.
 	#[arg(long)]
 	share: bool,
 	/// Open the review in the browser.
@@ -159,8 +160,8 @@ pub enum ReviewCommand {
 		/// The tour, as TOML or JSON.
 		file: PathBuf,
 	},
-	/// Runs a relay, which gives reviews that are started with `--share` their
-	/// public addresses.
+	/// Runs a relay of your own, which gives reviews that are started with
+	/// `--share` their public addresses.
 	Relay {
 		/// The address people use, such as `https://reviews.example.com`. Each
 		/// review gets names right under it.
@@ -541,11 +542,13 @@ impl Doors {
 			|public| public.page.clone(),
 		);
 		let guide = format!("{page}/r/{token}");
+		let phone = phone.then(|| format!("{page}{}", phone::address(token)));
 		Links {
 			before: format!("{guide}/before"),
 			after: format!("{guide}/after"),
 			guide,
-			phone: phone.then(|| format!("{page}{}", phone::address(token))),
+			app: phone.as_deref().map(phone::link),
+			phone,
 			shared: addresses.public.is_some() || self.host != Ipv4Addr::LOCALHOST.to_string(),
 			frames: Frames::default(),
 		}

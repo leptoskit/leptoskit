@@ -43,6 +43,11 @@ pub const GUEST_EXTRA: &str = "leptoskit.dev_guest";
 /// it runs the guest it came with: a path on the same server.
 pub const HUB_HEADER: &str = "leptoskit-devtools";
 
+/// What a link to the `LeptosKit` app starts with. The address of a
+/// development server follows, percent-encoded, and the app asks before it
+/// runs what is there.
+pub const APP_LINK: &str = "leptoskit://open?url=";
+
 /// How long the server holds a request with no newer guest to send.
 pub const WAIT: Duration = Duration::from_secs(25);
 

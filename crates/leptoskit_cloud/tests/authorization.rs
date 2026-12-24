@@ -223,6 +223,16 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 		Requirement::Pairing | Requirement::SignedIn | Requirement::Person => {
 			return Outcome::Answered(200);
 		}
+		// The matrix's control plane has no relay: a caller who may share a
+		// review gets as far as finding that out.
+		Requirement::Scope(permission) => {
+			return match token {
+				Some((scope, _)) if !scope.allows(permission) => {
+					Outcome::Refused(403, "insufficient_scope")
+				}
+				_ => Outcome::Refused(409, "reviews_unavailable"),
+			};
+		}
 		Requirement::Organization(permission) | Requirement::Project(permission) => permission,
 	};
 
@@ -709,6 +719,7 @@ impl Fixture {
 			| "set_price_catalogue"
 			| "waitlist"
 			| "join_waitlist"
+			| "share_review"
 			| "cluster_environments"
 			| "notification_tenants"
 			| "report_notifications"

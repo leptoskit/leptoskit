@@ -13,6 +13,7 @@ use crate::PlatformError;
 use crate::config::BuildSandboxProfile;
 use crate::config::Cluster;
 use crate::config::ControlPlaneConfig;
+use crate::config::EdgeMode;
 use crate::config::PlatformConfig;
 use crate::config::Pool;
 use crate::config::Registry;
@@ -50,6 +51,121 @@ const POSTGRES_CA_MOUNT: &str = "/etc/leptoskit-postgres";
 /// one that is its own: it makes this one.
 fn state_in(mount: &str) -> String {
 	format!("{mount}/state")
+}
+
+/// The origin of the relay that gives shared reviews their addresses. Every
+/// environment's name has a hyphen, so none can be at it.
+fn relay_origin(config: &PlatformConfig) -> String {
+	format!("https://relay.{}", config.apps_domain)
+}
+
+/// The relay: one replica, since a computer that shares a review is connected
+/// to one, and the requests for that review have to reach the same. It runs
+/// the control plane's image with no secret and no access to the database,
+/// and may only reach the control plane's published keys.
+fn relay_documents(
+	config: &PlatformConfig,
+	cp: &ControlPlaneConfig,
+	platform: &Value,
+	pod_security: &Value,
+	security_context: &Value,
+) -> Documents {
+	const NAME: &str = "relay";
+	let app = json!({"app": "leptoskit-cloud-relay"});
+	let mut pod = platform.clone();
+	pull_with(config, &mut pod);
+	pod["automountServiceAccountToken"] = json!(false);
+	pod["securityContext"] = pod_security.clone();
+	pod["containers"] = json!([{
+		"name": NAME,
+		"image": cp.image,
+		"args": ["relay"],
+		"ports": [{"name": "http", "containerPort": 8080}],
+		"env": [
+			{"name": "LEPTOSKIT_CLOUD_ORIGIN", "value": config.control_origin},
+			{"name": "LEPTOSKIT_CLOUD_APPS_DOMAIN", "value": config.apps_domain},
+			{"name": "LEPTOSKIT_CLOUD_RELAY", "value": relay_origin(config)},
+			{"name": "LEPTOSKIT_CLOUD_RELAY_KEYS", "value": format!("http://control.{CONTROL_NAMESPACE}.svc.cluster.local/oauth/jwks")},
+			{"name": "LEPTOSKIT_CLOUD_BIND", "value": "0.0.0.0:8080"}
+		],
+		"readinessProbe": {"httpGet": {"path": "/healthz", "port": 8080}, "periodSeconds": 5},
+		"livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}, "initialDelaySeconds": 15, "periodSeconds": 20},
+		"resources": {
+			"requests": {"cpu": "25m", "memory": "32Mi"},
+			"limits": {"cpu": "1", "memory": "512Mi"}
+		},
+		"securityContext": security_context
+	}]);
+	let own = |api: &str, kind: &str, rest: Value| {
+		(
+			"50-control-plane",
+			object(api, kind, NAME, Some(CONTROL_NAMESPACE), rest),
+		)
+	};
+	// Exactly the names `leptoskit_relay` gives out, and its own.
+	let domain = config.apps_domain.replace('.', "\\.");
+	let names = format!("HostRegexp(`^(relay|r-[a-z2-7]{{20}}(-before|-after)?)\\.{domain}$`)");
+
+	vec![
+		own(
+			"apps/v1",
+			"Deployment",
+			json!({"spec": {
+				"replicas": 1,
+				"strategy": {"type": "Recreate"},
+				"selector": {"matchLabels": app},
+				"template": {"metadata": {"labels": app}, "spec": pod}
+			}}),
+		),
+		own(
+			"v1",
+			"Service",
+			json!({"spec": {
+				"selector": app,
+				"ports": [{"name": "http", "port": 80, "targetPort": 8080}]
+			}}),
+		),
+		own(
+			"networking.k8s.io/v1",
+			"NetworkPolicy",
+			json!({"spec": {
+				"podSelector": {"matchLabels": app},
+				"policyTypes": ["Egress"],
+				"egress": [
+					{
+						"to": [{
+							"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "kube-system"}},
+							"podSelector": {"matchLabels": {"k8s-app": "kube-dns"}}
+						}],
+						"ports": [{"protocol": "UDP", "port": 53}, {"protocol": "TCP", "port": 53}]
+					},
+					{
+						"to": [{"podSelector": {"matchLabels": {"app": "leptoskit-cloud-control"}}}],
+						"ports": [{"protocol": "TCP", "port": 8080}]
+					}
+				]
+			}}),
+		),
+		own(
+			"traefik.io/v1alpha1",
+			"IngressRoute",
+			json!({"spec": {
+				// The tunnel comes in without TLS, which ended at the edge.
+				"entryPoints": if config.edge.mode == EdgeMode::Tunnel {
+					json!(["web", "websecure"])
+				} else {
+					json!(["websecure"])
+				},
+				"routes": [{
+					"kind": "Rule",
+					"match": names,
+					"priority": 1000,
+					"services": [{"name": NAME, "port": 80}]
+				}],
+				"tls": {}
+			}}),
+		),
+	]
 }
 
 /// Lets a pod pull the platform's own images.
@@ -144,6 +260,7 @@ pub(super) fn control_plane_documents(
 	let mut env = vec![
 		json!({"name": "LEPTOSKIT_CLOUD_ORIGIN", "value": config.control_origin}),
 		json!({"name": "LEPTOSKIT_CLOUD_APPS_DOMAIN", "value": config.apps_domain}),
+		json!({"name": "LEPTOSKIT_CLOUD_RELAY", "value": relay_origin(config)}),
 		json!({"name": "LEPTOSKIT_CLOUD_DEFAULT_REGION", "value": config.default_region}),
 		json!({"name": "LEPTOSKIT_CLOUD_BIND", "value": "0.0.0.0:8080"}),
 		json!({"name": "LEPTOSKIT_CLOUD_SITE", "value": "/srv/site"}),
@@ -289,7 +406,7 @@ pub(super) fn control_plane_documents(
 	let mut serve_pod = platform.clone();
 	pull_with(config, &mut serve_pod);
 	serve_pod["automountServiceAccountToken"] = json!(false);
-	serve_pod["securityContext"] = pod_security;
+	serve_pod["securityContext"] = pod_security.clone();
 	serve_pod["volumes"] = json!([
 		{"name": "price-catalogue", "configMap": {"name": PRICE_CATALOGUE_CONFIG_MAP}},
 		postgres_ca
@@ -373,6 +490,14 @@ pub(super) fn control_plane_documents(
 				}
 			}),
 		),
+	));
+
+	documents.extend(relay_documents(
+		config,
+		cp,
+		platform,
+		&pod_security,
+		&security_context,
 	));
 
 	// Secret inventory entries (must match every secret referenced above).

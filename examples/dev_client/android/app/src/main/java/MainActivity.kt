@@ -10,6 +10,7 @@ import dev.leptoskit.bridge.NativePermissionBroker
 import dev.leptoskit.bridge.NativePermissionHost
 import dev.leptoskit.mobile.GeneratedPlugins
 import dev.leptoskit.mobile.LeptosKitApplicationView
+import dev.leptoskit.plugins.devclient.DevClientLink
 
 class MainActivity :
     Activity(),
@@ -47,6 +48,7 @@ class MainActivity :
         content = applicationView(this)
         setContentView(content)
         noteDeepLink(intent)
+        if (state == null) DevClientLink.open(this, intent)
     }
 
     @Deprecated("Android platform callback; routed through the file router when possible")
@@ -62,6 +64,7 @@ class MainActivity :
         super.onNewIntent(intent)
         setIntent(intent)
         noteDeepLink(intent)
+        DevClientLink.open(this, intent)
     }
 
     override fun onSaveInstanceState(state: Bundle) {

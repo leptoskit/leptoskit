@@ -61,6 +61,23 @@ fun main() {
             assertEquals(PluginException.INVALID_ARGUMENT, error.code)
         }
     }
+    val address = "https%3A%2F%2Fr-a.example.com%2F_leptoskit%2Fdev%2Frun-token"
+    assertEquals(
+        "https://r-a.example.com:443/_leptoskit/dev/run-token/android/guest",
+        DevClientWire.linked("leptoskit://open?url=$address"),
+    )
+    for (refused in listOf(
+        "leptoskit://open",
+        "leptoskit://open?url=",
+        "leptoskit://close?url=$address",
+        "leptoskit://open?url=$address&url=$address",
+        "leptoskit://open?url=$address%3Fx%3D1",
+        "leptoskit://open?url=https%3A%2F%2Fexample.com%2F",
+        "leptoskit://open?url=%",
+        "https://example.com/open?url=$address",
+    )) {
+        assertEquals(null, DevClientWire.linked(refused))
+    }
     val encoded = DevClientWire.encode("ok")
     assertEquals("ok", DevClientWire.text(ByteBuffer.wrap(encoded)))
     assertEquals(4, DevClientWire.status(true).size)

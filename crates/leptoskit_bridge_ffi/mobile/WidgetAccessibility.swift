@@ -23,6 +23,8 @@ enum WidgetAccessibility {
     static func apply(_ props: WidgetProps, to widget: UIView) {
         applyLanguage(props.language, to: widget)
 
+        TableParts.apply(props.aria, to: widget)
+
         if let container = widget as? ContainerView {
             container.reads = reading(props)
             let type = containerType(props)
@@ -158,7 +160,9 @@ enum WidgetAccessibility {
     /// as a row of a list that says itself in one sentence, has only its name to read. A landmark names what is
     /// in it, and is nothing to read while that is nothing: an empty place for messages can lie over a whole page.
     private static func reading(_ props: WidgetProps) -> ContainerView.Reading {
-        guard !(props.accessibilityLabel ?? "").isEmpty, containerType(props) != .landmark else { return .contents }
+        guard !(props.accessibilityLabel ?? "").isEmpty, containerType(props) != .landmark else {
+            return TableParts.cells.contains(props.aria?.role ?? "") ? .texts : .contents
+        }
 
         return props.aria?.role.map(WidgetAria.readAsOne.contains) == true ? .name : .nameUnlessItHoldsElements
     }
@@ -168,6 +172,7 @@ enum WidgetAccessibility {
         switch props.aria?.role {
         case "feed", "list", "listbox", "menu", "menubar", "tablist", "tree": .list
         case "banner", "complementary", "contentinfo", "form", "main", "navigation", "region", "search": .landmark
+        case "table", "grid", "treegrid": .dataTable
         default: (props.accessibilityLabel ?? "").isEmpty ? .none : .semanticGroup
         }
     }
@@ -226,9 +231,15 @@ enum WidgetAccessibility {
 
         // One that has just appeared speaks only when it is urgent, as on the web, so a status line doesn't read
         // itself out as a screen opens.
-        guard !text.isEmpty, before != nil || aria.ariaLive == "assertive" else { return }
+        guard before != nil || aria.ariaLive == "assertive" else { return }
+        say(text, from: widget, isUrgent: aria.ariaLive == "assertive")
+    }
+
+    /// Has VoiceOver say `text`, in the language `widget` is in, and stay where it is.
+    static func say(_ text: String, from widget: UIView, isUrgent: Bool = false) {
+        guard !text.isEmpty else { return }
         // Low waits for what VoiceOver is saying, and high interrupts it.
-        let priority: UIAccessibilityPriority = aria.ariaLive == "assertive" ? .high : .low
+        let priority: UIAccessibilityPriority = isUrgent ? .high : .low
         var attributes: [NSAttributedString.Key: Any] = [.accessibilitySpeechAnnouncementPriority: priority]
         attributes[.accessibilitySpeechLanguage] = widget.accessibilityLanguage
         UIAccessibility.post(
@@ -238,7 +249,7 @@ enum WidgetAccessibility {
 
 /// A plain view of the shared tree, which VoiceOver looks into unless it reads as one thing.
 final class ContainerView: UIView {
-    enum Reading { case contents, name, nameUnlessItHoldsElements }
+    enum Reading { case contents, texts, name, nameUnlessItHoldsElements }
 
     var reads = Reading.contents
 
@@ -248,11 +259,18 @@ final class ContainerView: UIView {
 
             return switch reads {
             case .contents: false
+            case .texts: Self.holdsElements(self) && !Self.holdsControls(self)
             case .name: true
             case .nameUnlessItHoldsElements: !Self.holdsElements(self)
             }
         }
         set { if !newValue { reads = .contents } }
+    }
+
+    /// A cell is one stop for all the text in it.
+    override var accessibilityLabel: String? {
+        get { super.accessibilityLabel ?? (reads == .texts ? subviews.spokenWords : nil) }
+        set { super.accessibilityLabel = newValue }
     }
 
     /// VoiceOver stops at a landmark that has nothing to read, and finds none of what it lies over.
@@ -269,5 +287,163 @@ final class ContainerView: UIView {
         view.subviews.contains {
             !$0.isHidden && !$0.accessibilityElementsHidden && ($0.isAccessibilityElement || holdsElements($0))
         }
+    }
+
+    /// Whether there is more in a view than texts and pictures.
+    private static func holdsControls(_ view: UIView) -> Bool {
+        view.subviews.contains {
+            guard !$0.isHidden, !$0.accessibilityElementsHidden else { return false }
+
+            return $0.isAccessibilityElement && !($0 is UILabel || $0 is UIImageView || $0 is VectorView)
+                || holdsControls($0)
+        }
+    }
+}
+
+/// What VoiceOver asks of a table: where a cell is, and which header stands over it.
+@MainActor
+enum TableParts {
+    static let tables: Set = ["table", "grid", "treegrid"]
+    static let headers: Set = ["columnheader", "rowheader"]
+    static let cells: Set = ["cell", "gridcell", "columnheader", "rowheader"]
+
+    /// The roles of the parts, and the places the app names, by the view.
+    private static let parts = NSMapTable<UIView, Part>.weakToStrongObjects()
+
+    /// Counted from 0.
+    struct Place: Equatable {
+        let row: Int
+        let column: Int
+    }
+
+    private final class Part {
+        let role: String
+        let rowCount, rowIndex, columnCount, columnIndex: Int?
+
+        init(_ role: String, _ aria: WidgetAria) {
+            func number(_ name: String) -> Int? {
+                guard let text = aria.ariaExtra?[name], let number = Int(text), number > 0 else { return nil }
+
+                return number
+            }
+            self.role = role
+            (rowCount, rowIndex) = (number("aria-rowcount"), number("aria-rowindex"))
+            (columnCount, columnIndex) = (number("aria-colcount"), number("aria-colindex"))
+        }
+    }
+
+    static func apply(_ aria: WidgetAria?, to widget: UIView) {
+        if let aria, let role = aria.role, role == "row" || tables.contains(role) || cells.contains(role) {
+            parts.setObject(Part(role, aria), forKey: widget)
+        } else if parts.count > 0 {
+            parts.removeObject(forKey: widget)
+        }
+    }
+
+    static func rows(of table: UIView) -> [UIView] { inside(table, ["row"]) }
+
+    static func cells(of row: UIView) -> [UIView] { inside(row, cells) }
+
+    static func rowCount(of table: UIView) -> Int {
+        parts.object(forKey: table)?.rowCount ?? rows(of: table).count
+    }
+
+    static func columnCount(of table: UIView) -> Int {
+        parts.object(forKey: table)?.columnCount ?? rows(of: table).map { cells(of: $0).count }.max() ?? 0
+    }
+
+    static func place(of cell: UIView) -> Place? {
+        guard let row = around(cell, ["row"]), let table = around(row, tables),
+              let rowIndex = parts.object(forKey: row)?.rowIndex.map({ $0 - 1 }) ?? rows(of: table).firstIndex(of: row),
+              let columnIndex = parts.object(forKey: cell)?.columnIndex.map({ $0 - 1 })
+                  ?? cells(of: row).firstIndex(of: cell)
+        else { return nil }
+
+        return Place(row: rowIndex, column: columnIndex)
+    }
+
+    static func cell(in table: UIView, at wanted: Place) -> UIView? {
+        rows(of: table).lazy.flatMap { cells(of: $0) }.first { place(of: $0) == wanted }
+    }
+
+    static func headers(of table: UIView, role: String, where isHere: (Place) -> Bool) -> [UIView] {
+        rows(of: table).flatMap { cells(of: $0) }
+            .filter { parts.object(forKey: $0)?.role == role && place(of: $0).map(isHere) == true }
+    }
+
+    /// The views inside `view` with one of the `wanted` roles, without those inside one of them, in order.
+    private static func inside(_ view: UIView, _ wanted: Set<String>) -> [UIView] {
+        view.subviews.flatMap { part in
+            parts.object(forKey: part).map { wanted.contains($0.role) } == true ? [part] : inside(part, wanted)
+        }
+    }
+
+    /// The view itself or the nearest one around it with one of the `wanted` roles.
+    private static func around(_ view: UIView, _ wanted: Set<String>) -> UIView? {
+        sequence(first: view, next: \.superview)
+            .first { parts.object(forKey: $0).map { wanted.contains($0.role) } == true }
+    }
+
+    /// The table a view is or is in. Every plain view is a table by type, so VoiceOver asks the nearest one around a
+    /// cell, which is its row.
+    static func table(of view: UIView) -> UIView { around(view, tables) ?? view }
+
+    static func cell(of view: UIView) -> UIView { around(view, cells) ?? view }
+
+    /// What VoiceOver stops at in a header: the cell, or the button in it. Told that the button is the header, it says
+    /// the name once there.
+    static func stop(in header: UIView) -> UIAccessibilityContainerDataTableCell? {
+        let stop = header.isAccessibilityElement ? header : header.stop { $0 is UIAccessibilityContainerDataTableCell }
+
+        return (stop ?? header) as? UIAccessibilityContainerDataTableCell
+    }
+}
+
+extension ContainerView: UIAccessibilityContainerDataTable {
+    private var table: UIView { TableParts.table(of: self) }
+
+    func accessibilityDataTableCellElement(forRow row: Int, column: Int) -> UIAccessibilityContainerDataTableCell? {
+        TableParts.cell(in: table, at: .init(row: row, column: column)) as? UIAccessibilityContainerDataTableCell
+    }
+
+    func accessibilityRowCount() -> Int { TableParts.rowCount(of: table) }
+
+    func accessibilityColumnCount() -> Int { TableParts.columnCount(of: table) }
+
+    func accessibilityHeaderElements(forColumn column: Int) -> [UIAccessibilityContainerDataTableCell]? {
+        TableParts.headers(of: table, role: "columnheader") { $0.column == column }.compactMap(TableParts.stop)
+    }
+
+    func accessibilityHeaderElements(forRow row: Int) -> [UIAccessibilityContainerDataTableCell]? {
+        TableParts.headers(of: table, role: "rowheader") { $0.row == row }.compactMap(TableParts.stop)
+    }
+}
+
+extension ContainerView: UIAccessibilityContainerDataTableCell {
+    func accessibilityRowRange() -> NSRange { range(\.row) }
+    func accessibilityColumnRange() -> NSRange { range(\.column) }
+}
+
+extension MobileLabel: UIAccessibilityContainerDataTableCell {
+    func accessibilityRowRange() -> NSRange { range(\.row) }
+    func accessibilityColumnRange() -> NSRange { range(\.column) }
+}
+
+// A cell with a control in it leaves the stop to that, so the control is asked for its place.
+
+extension MobileButton: UIAccessibilityContainerDataTableCell {
+    func accessibilityRowRange() -> NSRange { TableParts.cell(of: self).range(\.row) }
+    func accessibilityColumnRange() -> NSRange { TableParts.cell(of: self).range(\.column) }
+}
+
+extension PressView: UIAccessibilityContainerDataTableCell {
+    func accessibilityRowRange() -> NSRange { TableParts.cell(of: self).range(\.row) }
+    func accessibilityColumnRange() -> NSRange { TableParts.cell(of: self).range(\.column) }
+}
+
+private extension UIView {
+    func range(_ side: KeyPath<TableParts.Place, Int>) -> NSRange {
+        TableParts.place(of: self).map { NSRange(location: $0[keyPath: side], length: 1) }
+            ?? NSRange(location: NSNotFound, length: 0)
     }
 }

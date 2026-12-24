@@ -144,6 +144,11 @@ pub struct ControlConfig {
 	/// `apps.leptoskit.dev`: a production environment at
 	/// `<project>-<organization>.<domain>`.
 	pub apps_domain: String,
+	/// The origin of the relay that gives reviews their public addresses, such
+	/// as `https://relay.apps.leptoskit.dev`: a name under the domain the
+	/// addresses are under. Without one nobody can share a review through this
+	/// cloud.
+	pub relay: Option<String>,
 	/// A registry of the operator's to push built images to, such as
 	/// `registry.example.com/leptoskit`: each project's under
 	/// `<registry>/<organization id>/<project id>`. `None`, and the control
@@ -343,6 +348,10 @@ impl Control {
 				resolver: config.resolver.clone(),
 				store: store.clone(),
 				apps_domain: config.apps_domain.clone(),
+				relay: config
+					.relay
+					.as_deref()
+					.map(|relay| relay.trim_end_matches('/').to_owned()),
 				images: Images::new(&origin, config.registry.as_deref(), &config.vault),
 				catalogue: config.catalogue.clone(),
 				trial: config.trial.clone(),

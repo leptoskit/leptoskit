@@ -521,18 +521,21 @@ pub(crate) fn wait_after_phase(
 					"--timeout=300s".into(),
 				],
 			)?;
-			kubectl(
-				runner,
-				kubeconfig,
-				&[
-					"-n".into(),
-					"leptoskit-cloud-control".into(),
-					"rollout".into(),
-					"status".into(),
-					"deployment/control".into(),
-					"--timeout=300s".into(),
-				],
-			)?;
+
+			for deployment in ["deployment/control", "deployment/relay"] {
+				kubectl(
+					runner,
+					kubeconfig,
+					&[
+						"-n".into(),
+						"leptoskit-cloud-control".into(),
+						"rollout".into(),
+						"status".into(),
+						deployment.into(),
+						"--timeout=300s".into(),
+					],
+				)?;
+			}
 		}
 		"60-workers" => {
 			let cluster_kind = worker_workload_kind(config.scaling.cluster_worker_replicas);

@@ -1,6 +1,9 @@
 import LeptosKitBridge
 import UIKit
 
+/// The app's button, which a header of a table can hold.
+final class MobileButton: UIButton {}
+
 /// A label that draws its text inside its padding.
 final class MobileLabel: UILabel {
     var insets = WidgetInsets.zero {
@@ -154,7 +157,7 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
     /// Press in and out follow the events on which UIKit sets and clears the
     /// button's highlight, so `active:` styles track it.
     func makeButton(_ id: Int) -> UIButton {
-        let button = UIButton(type: .system)
+        let button = MobileButton(type: .system)
         button.addAction(UIAction { [weak self] _ in self?.event(id, 0) }, for: .touchUpInside)
         button.addAction(
             UIAction { [weak self] _ in self?.event(id, Self.pressIn) }, for: [.touchDown, .touchDragEnter])

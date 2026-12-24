@@ -65,6 +65,7 @@ import org.json.JSONObject
 import java.io.Closeable
 import java.nio.ByteBuffer
 import java.time.Duration
+import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -87,6 +88,16 @@ class WidgetHost(
     /** The roles the app gives its views, and how many there are of an item in all. */
     private val roles = WeakHashMap<View, String>()
     private val setSizes = WeakHashMap<View, Int>()
+
+    /** What each live region says, or `null` for one that has just come. */
+    private val regions = WeakHashMap<View, String?>()
+
+    /**
+     * The polite regions whose words are still those they came with. That is no
+     * news, so TalkBack takes them for plain text, and a screen that opens with
+     * a status line doesn't read it out.
+     */
+    private val quiet = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private var handle = 0L
     private var applying = 0
     private var dark = false
@@ -513,7 +524,32 @@ class WidgetHost(
             refreshMountedRoot()
             refreshOverlays()
             focus?.let { nodes[it] }?.let(::moveFocus)
+            findNews()
         }
+    }
+
+    /** Finds out which live regions have news. */
+    private fun findNews() {
+        for (entry in regions) {
+            val words = words(entry.key)
+            val before = entry.setValue(words)
+
+            if (before == null) {
+                quiet += entry.key
+            } else if (before != words) {
+                quiet -= entry.key
+            }
+        }
+    }
+
+    /** What a view says: its name, or the texts in it. */
+    private fun words(view: View): String {
+        val name = view.contentDescription ?: (view as? TextView)?.text
+
+        if (name != null) return name.toString()
+        val parts = (view as? ViewGroup)?.let { group -> (0 until group.childCount).map { words(group.getChildAt(it)) } }
+
+        return parts.orEmpty().filter(String::isNotBlank).joinToString(" ")
     }
 
     /**
@@ -1189,6 +1225,12 @@ class WidgetHost(
         // TalkBack may leave out what a view has to say for half a minute after it
         // last spoke, unless the view asks for more: the news in it does.
         val live = target.accessibilityLiveRegion != View.ACCESSIBILITY_LIVE_REGION_NONE
+
+        if (!live) {
+            regions.remove(target)
+        } else if (target !in regions) {
+            regions[target] = null
+        }
         if (!live && !named && role == null && described == null && valueText == null && checked == null && !selected &&
             pressed == null && roleDescription == null && expanded == null && position <= 0 && setSize <= 0
         ) {
@@ -1205,6 +1247,10 @@ class WidgetHost(
                     super.onInitializeAccessibilityNodeInfo(host, info)
                     if (live || host.isClickable) sayEveryChange(info)
 
+                    if (host in quiet && host.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE) {
+                        info.liveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
+                    }
+
                     if (host is EditText && label != null) {
                         // TalkBack reads what a field holds and then its hint,
                         // and never its content description.
@@ -1215,9 +1261,10 @@ class WidgetHost(
                             info.text = listOfNotNull(label, host.hint).distinct().joinToString(", ")
                             info.isShowingHintText = true
                         }
-                    } else if (group && holdsParts(host as ViewGroup)) {
+                    } else if (group && !live && holdsParts(host as ViewGroup)) {
                         // A view that has a content description is read as that
-                        // alone, whatever is inside.
+                        // alone, whatever is inside. The name of a live region
+                        // is its news.
                         info.contentDescription = null
 
                         if (Build.VERSION.SDK_INT >= 34 && role !in CELLS) info.containerTitle = label
