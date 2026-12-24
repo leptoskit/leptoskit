@@ -95,7 +95,7 @@ fn looking(room: &Room, live: &Live) -> Panel {
 	Panel {
 		caption: caption(room),
 		title: match (step, room.review()) {
-			(Some(stop), _) => stop.title.clone(),
+			(Some(here), _) => here.title.clone(),
 			(None, Some(review)) if !review.title.is_empty() => review.title.clone(),
 			_ => "Use the app before and after the change".to_owned(),
 		},
@@ -476,17 +476,17 @@ mod tests {
 			pointing: true,
 			..Live::default()
 		};
-		let waiting = panel(&room, &live, doing, None);
-		assert_eq!(waiting.title, "Tap what it's about");
-		assert_eq!(labels(&waiting.buttons), ["Cancel", "The whole step"]);
+		let tap = panel(&room, &live, doing, None);
+		assert_eq!(tap.title, "Tap what it's about");
+		assert_eq!(labels(&tap.buttons), ["Cancel", "The whole step"]);
 		// The computer asked for this one, and its page has the field.
 		assert_eq!(labels(&panel(&room, &live, None, None).buttons), ["Cancel"]);
 
 		live.pointing = false;
 		live.picked = Some(pin());
-		let writing = panel(&room, &live, doing, None);
-		assert_eq!(writing.title, "About the “Save” button");
-		assert_eq!(writing.field.as_deref(), Some("What should be different?"));
+		let write = panel(&room, &live, doing, None);
+		assert_eq!(write.title, "About the “Save” button");
+		assert_eq!(write.field.as_deref(), Some("What should be different?"));
 
 		assert!(missing(&room, "send", " ").is_some());
 		assert_eq!(missing(&room, "send", "Larger"), None);

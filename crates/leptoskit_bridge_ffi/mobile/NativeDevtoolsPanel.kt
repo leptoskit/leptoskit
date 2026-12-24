@@ -221,10 +221,13 @@ internal class NativeDevtoolsPanel(
         val panel = shown
         // What asks for words can't be answered folded away.
         val isFolded = folded && panel?.field == null
+        // Above the keyboard of a phone held sideways there is room for the field and the buttons.
+        val isTight = panel?.field != null && resources.configuration.screenHeightDp < COMPACT_HEIGHT_DP
+        header.visibility = visible(!isTight)
         fold.text = if (isFolded) "Show" else "Hide"
         fold.visibility = if (panel?.field == null) VISIBLE else GONE
-        body.visibility = visible(!isFolded && panel != null && (panel.title.isNotEmpty() || panel.text.isNotEmpty()))
-        choices.visibility = visible(!isFolded && choices.childCount > 0)
+        body.visibility = visible(!isFolded && !isTight && panel != null && (panel.title.isNotEmpty() || panel.text.isNotEmpty()))
+        choices.visibility = visible(!isFolded && !isTight && choices.childCount > 0)
         field.visibility = visible(panel?.field != null)
         buttons.visibility = visible(!isFolded && buttons.childCount > 0)
         setPadding(0, 0, 0, if (isFolded) 0 else dp(16))
@@ -241,6 +244,11 @@ internal class NativeDevtoolsPanel(
         layout.gravity = Gravity.CENTER_HORIZONTAL or if (atTop) Gravity.TOP else Gravity.BOTTOM
         layout.setMargins(margin, margin, margin, margin + covered)
         layoutParams = layout
+    }
+
+    override fun onConfigurationChanged(configuration: Configuration) {
+        super.onConfigurationChanged(configuration)
+        arrange()
     }
 
     private fun visible(yes: Boolean) = if (yes) VISIBLE else GONE
@@ -526,6 +534,7 @@ internal class NativeDevtoolsPanel(
         private const val ELEVATION_DP = 10
         private const val MARGIN_DP = 12
         private const val MAXIMUM_WIDTH_DP = 440
+        private const val COMPACT_HEIGHT_DP = 480
         private const val TOUCH_DP = 48
 
         /** How long the hub has to answer a button before it can be pressed again. */

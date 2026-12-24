@@ -71,6 +71,10 @@ final class DevtoolsPanel: UIView {
         choices.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 3, leading: 3, bottom: 3, trailing: 3)
         arrangeField()
         arrangeParts()
+        registerForTraitChanges([UITraitVerticalSizeClass.self]) { (panel: DevtoolsPanel, _) in panel.arrange() }
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (panel: DevtoolsPanel, _) in
+            panel.showButtons()
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -107,8 +111,7 @@ final class DevtoolsPanel: UIView {
         header.caption.text = guide.caption
         title.text = guide.title
         text.text = guide.text
-        choices.show(guide.choices, as: .choice) { [weak self] in self?.pressed($0) }
-        buttons.show(guide.buttons, as: .action) { [weak self] in self?.pressed($0) }
+        showButtons()
         hint.text = guide.field
         field.accessibilityLabel = guide.field
 
@@ -124,6 +127,12 @@ final class DevtoolsPanel: UIView {
             let words = [guide.title, guide.text].filter { !$0.isEmpty }.joined(separator: ". ")
             UIAccessibility.post(notification: .announcement, argument: words)
         }
+    }
+
+    private func showButtons() {
+        guard let shown else { return }
+        choices.show(shown.choices, as: .choice) { [weak self] in self?.pressed($0) }
+        buttons.show(shown.buttons, as: .action) { [weak self] in self?.pressed($0) }
     }
 
     private func pressed(_ button: String) {
@@ -150,10 +159,13 @@ final class DevtoolsPanel: UIView {
     private func arrange() {
         let isAsking = shown?.field != nil
         let isFolded = Self.folded && !isAsking
+        // Above the keyboard of a phone held sideways there is room for the field and the buttons.
+        let isTight = isAsking && traitCollection.verticalSizeClass == .compact
+        header.isHidden = isTight
         title.isHidden = title.text?.isEmpty != false
         text.isHidden = text.text?.isEmpty != false
-        body.superview?.isHidden = isFolded || (title.isHidden && text.isHidden)
-        choices.superview?.isHidden = isFolded || choices.arrangedSubviews.isEmpty
+        body.superview?.isHidden = isFolded || isTight || (title.isHidden && text.isHidden)
+        choices.superview?.isHidden = isFolded || isTight || choices.arrangedSubviews.isEmpty
         field.superview?.isHidden = !isAsking
         buttons.superview?.isHidden = isFolded || buttons.arrangedSubviews.isEmpty
         stack.directionalLayoutMargins.bottom = isFolded ? 0 : 16
@@ -203,8 +215,11 @@ final class DevtoolsPanel: UIView {
         hint.isAccessibilityElement = false
         hint.translatesAutoresizingMaskIntoConstraints = false
         field.addSubview(hint)
+        let roomy = field.heightAnchor.constraint(equalToConstant: 88)
+        roomy.priority = .defaultHigh
         NSLayoutConstraint.activate([
-            field.heightAnchor.constraint(equalToConstant: 88),
+            roomy,
+            field.heightAnchor.constraint(greaterThanOrEqualToConstant: Self.touch),
             hint.topAnchor.constraint(equalTo: field.topAnchor, constant: 10),
             // Where the text starts: the inset and the text container's own padding.
             hint.leadingAnchor.constraint(equalTo: field.leadingAnchor, constant: 13),
@@ -345,14 +360,13 @@ final class DevtoolsPanelHeader: UIControl {
     }
 }
 
-/// Buttons side by side. With large text they don't fit, and are below each
-/// other instead.
+/// Buttons side by side, sharing the width that is left. With large text they
+/// don't fit, and are below each other instead.
 @MainActor
 final class DevtoolsPanelRow: UIStackView {
     init(gap: CGFloat) {
         super.init(frame: .zero)
         spacing = gap
-        distribution = .fillProportionally
     }
 
     required init(coder: NSCoder) { fatalError("the panel is made in code") }
@@ -381,13 +395,16 @@ final class DevtoolsPanelRow: UIStackView {
     override func layoutSubviews() {
         let margins = isLayoutMarginsRelativeArrangement
             ? directionalLayoutMargins.leading + directionalLayoutMargins.trailing : 0
-        let needed = arrangedSubviews.reduce(margins) { $0 + $1.intrinsicContentSize.width }
-            + spacing * CGFloat(max(0, arrangedSubviews.count - 1))
-        let fitting: NSLayoutConstraint.Axis = needed > bounds.width ? .vertical : .horizontal
+        let views = arrangedSubviews.compactMap { $0 as? DevtoolsPanelButton }
+        let gaps = spacing * CGFloat(max(0, views.count - 1))
+        let left = bounds.width - views.reduce(margins + gaps) { $0 + $1.oneLine }
 
-        if axis != fitting, bounds.width > 0 {
-            axis = fitting
-            distribution = fitting == .vertical ? .fill : .fillProportionally
+        if bounds.width > 0, !views.isEmpty {
+            let fitting: NSLayoutConstraint.Axis = left < 0 ? .vertical : .horizontal
+
+            if axis != fitting { axis = fitting }
+
+            for view in views { view.share(left < 0 ? nil : left / CGFloat(views.count)) }
         }
 
         super.layoutSubviews()
@@ -407,6 +424,15 @@ final class DevtoolsPanelButton: UIButton {
     private let kind: Kind
     /// The name the runtime knows it by.
     private var name = ""
+    /// How wide it is with its words on one line. Its own size says how wide it is with the lines it has.
+    private(set) var oneLine: CGFloat = 0
+    /// Gives way to the panel's width, so buttons that are folded away don't hold it.
+    private lazy var width: NSLayoutConstraint = {
+        let width = widthAnchor.constraint(equalToConstant: 0)
+        width.priority = UILayoutPriority(700)
+
+        return width
+    }()
 
     init(_ kind: Kind, press: @escaping (String) -> Void) {
         self.kind = kind
@@ -430,6 +456,20 @@ final class DevtoolsPanelButton: UIButton {
         look.attributedTitle = AttributedString(button.label, attributes: AttributeContainer([.font: font]))
         configuration = look
         accessibilityTraits = kind == .choice && button.strong ? [.button, .selected] : .button
+        let line = (button.label as NSString).size(withAttributes: [.font: font])
+        oneLine = ceil(line.width) + look.contentInsets.leading + look.contentInsets.trailing
+    }
+
+    /// Is `extra` wider than its words, or as wide as the row without one.
+    func share(_ extra: CGFloat?) {
+        guard let extra else {
+            if width.isActive { width.isActive = false }
+
+            return
+        }
+
+        if abs(width.constant - oneLine - extra) > 0.5 { width.constant = oneLine + extra }
+        if !width.isActive { width.isActive = true }
     }
 
     private func colors(isStrong: Bool) -> (UIColor, UIColor) {
