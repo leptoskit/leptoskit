@@ -452,6 +452,22 @@ async fn a_schema_the_tenant_made_is_never_installed_into() {
 		.await
 		.expect_err("refused");
 	assert!(refused.contains("rename it"), "{refused}");
+
+	// One the administrator made is no better while the tenant may create
+	// in it.
+	administrator_inside(&address, NAME)
+		.await
+		.batch_execute(&format!(
+			"DROP SCHEMA extensions; CREATE SCHEMA extensions; GRANT CREATE ON SCHEMA extensions \
+			 TO {NAME}"
+		))
+		.await
+		.expect("a schema");
+	let refused = postgres
+		.ensure(&with_postgis(NAME), "pw")
+		.await
+		.expect_err("refused");
+	assert!(refused.contains("rename it"), "{refused}");
 }
 
 #[tokio::test]

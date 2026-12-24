@@ -197,11 +197,14 @@ async fn create(
 }
 
 /// Makes [`SCHEMA`], unless the administrator already did. One that somebody
-/// else owns is refused, since its owner could have put anything in it.
+/// else owns or may create in is refused, since they could have put anything
+/// in it.
 async fn make_schema(client: &tokio_postgres::Client) -> Result<(), String> {
 	let ours: Option<bool> = client
 		.query_opt(
-			"SELECT pg_get_userbyid(nspowner) = current_user FROM pg_namespace WHERE nspname = $1",
+			"SELECT pg_get_userbyid(nspowner) = current_user AND NOT EXISTS (SELECT FROM \
+			 aclexplode(nspacl) WHERE privilege_type = 'CREATE' AND grantee <> nspowner) FROM \
+			 pg_namespace WHERE nspname = $1",
 			&[&SCHEMA],
 		)
 		.await
@@ -211,8 +214,8 @@ async fn make_schema(client: &tokio_postgres::Client) -> Result<(), String> {
 	match ours {
 		Some(true) => Ok(()),
 		Some(false) => Err(format!(
-			"its database has a schema named `{SCHEMA}` already, which the cloud keeps extensions \
-			 in: rename it"
+			"its database has a schema named `{SCHEMA}` already that the app can create objects \
+			 in, and the cloud keeps extensions in one of that name: rename it"
 		)),
 		None => client
 			.batch_execute(&format!(
@@ -296,15 +299,21 @@ fn names_extension(line: &str, extensions: &BTreeMap<DatabaseExtension, String>)
 	})
 }
 
-/// Whether an entry, after its two numbers, begins with `words`. A schema's
-/// name may hold spaces, so the entry isn't split at them.
+/// Whether an entry, after its two numbers, is `words` and then its owner. A
+/// name may hold spaces, so the entry isn't split at them, and more than one
+/// word after `words` belongs to a longer name.
 fn about(entry: &str, words: &[&str]) -> bool {
 	let Some(entry) = entry.splitn(3, ' ').nth(2) else {
 		return false;
 	};
 	entry
 		.strip_prefix(words.join(" ").as_str())
-		.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+		.is_some_and(|rest| {
+			rest.is_empty()
+				|| rest
+					.strip_prefix(' ')
+					.is_some_and(|owner| !owner.contains(' '))
+		})
 }
 
 #[cfg(test)]
@@ -317,8 +326,9 @@ mod tests {
 	                        postgis \n3; 3079 16393 EXTENSION - pg_trgm \n220; 1259 17480 TABLE \
 	                        public places env_1\n4400; 0 16710 TABLE DATA extensions \
 	                        spatial_ref_sys postgres\n4401; 0 17490 TABLE DATA app \
-	                        spatial_ref_sys env_1\n4403; 0 17480 TABLE DATA public places \
-	                        env_1\n";
+	                        spatial_ref_sys env_1\n4402; 0 17500 TABLE DATA extensions \
+	                        spatial_ref_sys history env_1\n9; 2615 16411 SCHEMA - extensions \
+	                        of ours env_1\n4403; 0 17480 TABLE DATA public places env_1\n";
 
 	fn left_out(schema: &str) -> Vec<String> {
 		let extensions = BTreeMap::from([(DatabaseExtension::Postgis, schema.to_owned())]);
