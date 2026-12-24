@@ -145,4 +145,3 @@ For deployed staging, preview, or bounded production canary environments on Lept
 5. **Clean up:** always call `test_cleanup_run` with your `run_id` and verify `test_list_users` has zero remaining accounts for the run.
 
 See `references/mcp-and-agents.md` and `references/cloud-and-infra.md` for `#[mcp::fixture]`, `TestHarness`, `lk cloud test`, and three-key production Canary/Window controls.
-

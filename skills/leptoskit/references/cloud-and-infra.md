@@ -119,22 +119,22 @@ lk cloud test disable -e production --cleanup --reason "Done"
 
 <!-- {=mcpCloudTools} -->
 
-| Tool                                  | What it does                                                                       |
-| ------------------------------------- | ---------------------------------------------------------------------------------- |
-| `cloud_estimate`                      | Estimates monthly cost from `[cloud]` in `leptoskit.toml` without deploying        |
-| `cloud_deploy`                        | Archives source and triggers a rolling deployment to LeptosKit Cloud               |
-| `cloud_status`                        | Reads environment state, readiness, live URL, and replica health                   |
-| `cloud_logs`                          | Fetches recent runtime logs for an environment                                     |
-| `cloud_secrets_list`                  | Lists secret **names** only (never reveals secret values)                          |
+| Tool                                  | What it does                                                                           |
+| ------------------------------------- | -------------------------------------------------------------------------------------- |
+| `cloud_estimate`                      | Estimates monthly cost from `[cloud]` in `leptoskit.toml` without deploying            |
+| `cloud_deploy`                        | Archives source and triggers a rolling deployment to LeptosKit Cloud                   |
+| `cloud_status`                        | Reads environment state, readiness, live URL, and replica health                       |
+| `cloud_logs`                          | Fetches recent runtime logs for an environment                                         |
+| `cloud_secrets_list`                  | Lists secret **names** only (never reveals secret values)                              |
 | `cloud_test_status`                   | Reads an environment's Test & Seeding MCP policy, limits, and endpoint URL (read-only) |
-| `cloud_invite_redeem`                 | Redeems an operator invite code for invite-only clouds                             |
-| `cloud_env_wake`                      | Wakes a hibernated preview or scale-to-zero environment                            |
-| `cloud_billing_status`                | Checks current plan, usage metering, and payment status                            |
-| `cloud_billing_solana_prepare`        | Builds an unsigned Solana Subscriptions transaction for wallet approval            |
-| `cloud_billing_solana_verify`         | Verifies a signed Solana billing transaction on-chain                              |
-| `cloud_billing_solana_cancel_prepare` | Builds an unsigned Solana subscription cancellation transaction                    |
-| `cloud_billing_solana_resume_prepare` | Builds an unsigned Solana subscription resume transaction                          |
-| `db_check`                            | Validates Rust database schemas and migration drift before deploying               |
+| `cloud_invite_redeem`                 | Redeems an operator invite code for invite-only clouds                                 |
+| `cloud_env_wake`                      | Wakes a hibernated preview or scale-to-zero environment                                |
+| `cloud_billing_status`                | Checks current plan, usage metering, and payment status                                |
+| `cloud_billing_solana_prepare`        | Builds an unsigned Solana Subscriptions transaction for wallet approval                |
+| `cloud_billing_solana_verify`         | Verifies a signed Solana billing transaction on-chain                                  |
+| `cloud_billing_solana_cancel_prepare` | Builds an unsigned Solana subscription cancellation transaction                        |
+| `cloud_billing_solana_resume_prepare` | Builds an unsigned Solana subscription resume transaction                              |
+| `db_check`                            | Validates Rust database schemas and migration drift before deploying                   |
 
 <!-- {/mcpCloudTools} -->
 

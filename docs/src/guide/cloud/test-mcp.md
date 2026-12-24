@@ -143,18 +143,18 @@ LeptosKit Cloud classifies every environment structurally as `production`, `stag
 
 When an agent connects to `/api/{org}/{project}/{env}/test-mcp`, the server exposes:
 
-| Tool / Resource                 | What it does                                                                                                                     |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `test://guide` / `test://policy` | Live workflow instructions, available fixtures, active limits, and cleanup rules                                                |
-| `test_policy`                   | Inspects the effective intersection of Cloud and App caps, allowed domains, and fixture list                                     |
-| `test_create_user`              | Creates a synthetic account in `auth.test_accounts` under an allowed `*.invalid` / `*.example` domain with a `run_id` and TTL    |
-| `test_sign_in_user`             | Mints a one-time 2-minute browser sign-in link (`/auth/test-sign-in?token=...`) and/or a short-lived bearer token                |
-| `test_list_users`               | Lists active synthetic accounts (optionally filtered by `run_id` or `tag`); never lists real accounts                            |
-| `test_inbox`                    | Reads intercepted verification emails and OTP codes sent to a synthetic account                                                  |
-| `fixture_<name>`                | Runs each registered `#[mcp::fixture]` allowed in the current environment                                                        |
-| `test_call_rpc`                 | Calls an app RPC operation as a synthetic user under real RLS (when enabled by both Cloud and App; disabled in Canary Mode)      |
-| `test_delete_user`              | Deletes one synthetic account and cascades its rows                                                                              |
-| `test_cleanup_run`              | Runs optional `on_cleanup_run` hooks and deletes every synthetic account tagged with `run_id`                                    |
+| Tool / Resource                  | What it does                                                                                                                  |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `test://guide` / `test://policy` | Live workflow instructions, available fixtures, active limits, and cleanup rules                                              |
+| `test_policy`                    | Inspects the effective intersection of Cloud and App caps, allowed domains, and fixture list                                  |
+| `test_create_user`               | Creates a synthetic account in `auth.test_accounts` under an allowed `*.invalid` / `*.example` domain with a `run_id` and TTL |
+| `test_sign_in_user`              | Mints a one-time 2-minute browser sign-in link (`/auth/test-sign-in?token=...`) and/or a short-lived bearer token             |
+| `test_list_users`                | Lists active synthetic accounts (optionally filtered by `run_id` or `tag`); never lists real accounts                         |
+| `test_inbox`                     | Reads intercepted verification emails and OTP codes sent to a synthetic account                                               |
+| `fixture_<name>`                 | Runs each registered `#[mcp::fixture]` allowed in the current environment                                                     |
+| `test_call_rpc`                  | Calls an app RPC operation as a synthetic user under real RLS (when enabled by both Cloud and App; disabled in Canary Mode)   |
+| `test_delete_user`               | Deletes one synthetic account and cascades its rows                                                                           |
+| `test_cleanup_run`               | Runs optional `on_cleanup_run` hooks and deletes every synthetic account tagged with `run_id`                                 |
 
 ## Safe verification in production
 

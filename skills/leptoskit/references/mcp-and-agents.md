@@ -163,22 +163,22 @@ Start the CLI's built-in MCP server for coding agents:
 
 <!-- {=mcpCloudTools} -->
 
-| Tool                                  | What it does                                                                       |
-| ------------------------------------- | ---------------------------------------------------------------------------------- |
-| `cloud_estimate`                      | Estimates monthly cost from `[cloud]` in `leptoskit.toml` without deploying        |
-| `cloud_deploy`                        | Archives source and triggers a rolling deployment to LeptosKit Cloud               |
-| `cloud_status`                        | Reads environment state, readiness, live URL, and replica health                   |
-| `cloud_logs`                          | Fetches recent runtime logs for an environment                                     |
-| `cloud_secrets_list`                  | Lists secret **names** only (never reveals secret values)                          |
+| Tool                                  | What it does                                                                           |
+| ------------------------------------- | -------------------------------------------------------------------------------------- |
+| `cloud_estimate`                      | Estimates monthly cost from `[cloud]` in `leptoskit.toml` without deploying            |
+| `cloud_deploy`                        | Archives source and triggers a rolling deployment to LeptosKit Cloud                   |
+| `cloud_status`                        | Reads environment state, readiness, live URL, and replica health                       |
+| `cloud_logs`                          | Fetches recent runtime logs for an environment                                         |
+| `cloud_secrets_list`                  | Lists secret **names** only (never reveals secret values)                              |
 | `cloud_test_status`                   | Reads an environment's Test & Seeding MCP policy, limits, and endpoint URL (read-only) |
-| `cloud_invite_redeem`                 | Redeems an operator invite code for invite-only clouds                             |
-| `cloud_env_wake`                      | Wakes a hibernated preview or scale-to-zero environment                            |
-| `cloud_billing_status`                | Checks current plan, usage metering, and payment status                            |
-| `cloud_billing_solana_prepare`        | Builds an unsigned Solana Subscriptions transaction for wallet approval            |
-| `cloud_billing_solana_verify`         | Verifies a signed Solana billing transaction on-chain                              |
-| `cloud_billing_solana_cancel_prepare` | Builds an unsigned Solana subscription cancellation transaction                    |
-| `cloud_billing_solana_resume_prepare` | Builds an unsigned Solana subscription resume transaction                          |
-| `db_check`                            | Validates Rust database schemas and migration drift before deploying               |
+| `cloud_invite_redeem`                 | Redeems an operator invite code for invite-only clouds                                 |
+| `cloud_env_wake`                      | Wakes a hibernated preview or scale-to-zero environment                                |
+| `cloud_billing_status`                | Checks current plan, usage metering, and payment status                                |
+| `cloud_billing_solana_prepare`        | Builds an unsigned Solana Subscriptions transaction for wallet approval                |
+| `cloud_billing_solana_verify`         | Verifies a signed Solana billing transaction on-chain                                  |
+| `cloud_billing_solana_cancel_prepare` | Builds an unsigned Solana subscription cancellation transaction                        |
+| `cloud_billing_solana_resume_prepare` | Builds an unsigned Solana subscription resume transaction                              |
+| `db_check`                            | Validates Rust database schemas and migration drift before deploying                   |
 
 <!-- {/mcpCloudTools} -->
 
@@ -316,4 +316,3 @@ Connect over Streamable HTTP MCP `2026-07-28` (`POST {cloud_origin}/api/{org}/{p
 4. Call `fixture_<name>` to seed historical or multi-tenant test data for that `account_id`.
 5. Verify behavior via `test_call_rpc` (runs under real RLS as `account_id`), `test_sign_in_user` (`mode: "link" | "bearer" | "both"` for browser or API login), and `test_inbox` (reads intercepted verification emails/OTPs).
 6. **Always clean up:** call `test_cleanup_run` with `{ "run_id": "..." }` and confirm `test_list_users` returns empty for your run. Real customer accounts are strictly invisible and always refused (`403 not_synthetic_account`, surfaced over MCP as `isError: true` with `test_refused: not_synthetic_account`).
-
