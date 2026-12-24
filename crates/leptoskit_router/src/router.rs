@@ -12,6 +12,7 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 
+use leptoskit_native::Arrival;
 use leptoskit_native::Element;
 use leptoskit_native::components::Pressable;
 use leptoskit_reactive::ArcRwSignal;
@@ -19,6 +20,7 @@ use leptoskit_reactive::Executor;
 use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::provide_context;
 
 use crate::Routable;
 
@@ -57,6 +59,9 @@ struct Inner<R: 'static> {
 	/// Incremented on every navigation so stale lazy page completions are
 	/// discarded instead of overwriting the current route.
 	navigation_epoch: AtomicU64,
+	/// How someone came to the current route, for the heading of its screen.
+	/// In a browser the page's title is said instead.
+	arrival: Mutex<Arrival>,
 	/// Bumped whenever an async/lazy page finishes loading so reactive
 	/// renderers re-render the resolved screen automatically.
 	lazy_revision: ArcRwSignal<u64>,
@@ -109,6 +114,7 @@ where
 				history: History::Browser(browser),
 				drawer_open: ArcRwSignal::new(false),
 				navigation_epoch: AtomicU64::new(0),
+				arrival: Mutex::default(),
 				lazy_revision: ArcRwSignal::new(0),
 			}),
 		}
@@ -122,6 +128,7 @@ where
 				history,
 				drawer_open: ArcRwSignal::new(false),
 				navigation_epoch: AtomicU64::new(0),
+				arrival: Mutex::default(),
 				lazy_revision: ArcRwSignal::new(0),
 			}),
 		}
@@ -143,6 +150,8 @@ where
 		if to == current {
 			return;
 		}
+
+		self.arrive(&to);
 
 		match &self.inner.history {
 			History::Memory(earlier) => {
@@ -175,7 +184,20 @@ where
 	#[cfg_attr(debug_assertions, track_caller)]
 	pub fn replace(&self, to: impl Into<R>) {
 		let to = to.into();
+		self.arrive(&to);
+		self.put(to);
+	}
 
+	/// Goes to a tab's root in place of the current route. A screen reader
+	/// stays on the tab, which is still there, as in a phone's own tab bars.
+	#[cfg_attr(debug_assertions, track_caller)]
+	fn switch(&self, to: R) {
+		self.set_arrival(Arrival::default());
+		self.put(to);
+	}
+
+	#[cfg_attr(debug_assertions, track_caller)]
+	fn put(&self, to: R) {
 		#[cfg(all(feature = "web", target_arch = "wasm32"))]
 		if let History::Browser(browser) = &self.inner.history {
 			browser.replace(&self.inner.current.get_untracked().href(), &to.href());
@@ -194,6 +216,22 @@ where
 		);
 		self.inner.navigation_epoch.fetch_add(1, Ordering::AcqRel);
 		self.inner.current.set(to);
+	}
+
+	/// Has a screen reader read where someone is once the screen at `to`
+	/// shows. A change of the query alone, such as a filter, stays there.
+	fn arrive(&self, to: &R) {
+		if self.inner.current.get_untracked().href().path() != to.href().path() {
+			self.set_arrival(Arrival::now());
+		}
+	}
+
+	fn set_arrival(&self, arrival: Arrival) {
+		*self
+			.inner
+			.arrival
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner) = arrival;
 	}
 
 	/// Whether [`back`](Self::back) has a route to return to.
@@ -222,6 +260,7 @@ where
 			History::Memory(earlier) => {
 				let previous = earlier.lock().unwrap_or_else(PoisonError::into_inner).pop();
 				previous.is_some_and(|previous| {
+					self.arrive(&previous);
 					leptoskit_reactive::flight_recorder::record(
 						leptoskit_reactive::flight_recorder::FlightEventKind::RouteChange,
 						leptoskit_reactive::graph::current_tx(),
@@ -289,8 +328,8 @@ where
 			.on_press(move || router.navigate(to.clone()))
 	}
 
-	/// Like [`link`](Self::link), but [`replace`](Self::replace)s. Tab and
-	/// drawer roots use this so switching sections does not stack roots.
+	/// Like [`link`](Self::link), but [`replace`](Self::replace)s, so
+	/// switching sections does not stack their roots.
 	pub fn link_replace(&self, to: impl Into<R>, label: impl Into<String>) -> Element {
 		let to = to.into();
 		let href = self.page_url(&to.href());
@@ -298,6 +337,15 @@ where
 		Pressable(label)
 			.href(href)
 			.on_press(move || router.replace(to.clone()))
+	}
+
+	/// A link to the root of a tab, for a tab bar.
+	pub(crate) fn link_tab(&self, root: R, label: impl Into<String>) -> Element {
+		let href = self.page_url(&root.href());
+		let router = self.clone();
+		Pressable(label)
+			.href(href)
+			.on_press(move || router.switch(root.clone()))
 	}
 
 	/// Where `href` is on the page: under the browser's base path, or as it
@@ -315,7 +363,18 @@ where
 	where
 		R: Render,
 	{
-		self.current().render(self)
+		let route = self.current();
+
+		if matches!(self.inner.history, History::Memory(_)) {
+			let arrival = *self
+				.inner
+				.arrival
+				.lock()
+				.unwrap_or_else(PoisonError::into_inner);
+			provide_context(arrival);
+		}
+
+		route.render(self)
 	}
 
 	fn id(&self) -> u64 {
