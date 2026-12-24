@@ -499,8 +499,17 @@ internal class NativeWidgetRenderer(
         val id = item.id
         val widget =
             when (val kind = item.kind) {
-                "view", "View", "form", "Form", "hidden_input", "HiddenInput", "file_input", "FileInput", "color_picker", "ColorPicker" -> {
+                "view", "View", "form", "Form", "hidden_input", "HiddenInput", "file_input", "FileInput" -> {
                     recycledViews.removeLastOrNull() ?: container()
+                }
+
+                "color_picker", "ColorPicker" -> {
+                    NativeColorButton(context) { value ->
+                        if (!applying) {
+                            event(id, CHANGE, value)
+                            restoreControl(id, widget(id))
+                        }
+                    }
                 }
 
                 "select", "Select" -> {
@@ -676,7 +685,9 @@ internal class NativeWidgetRenderer(
         view: View,
         value: WidgetProps,
     ) {
-        if (view is CompoundButton || view is NativeSlider || view is EditText || view is NativeSelectSpinner) {
+        if (view is CompoundButton || view is NativeSlider || view is EditText || view is NativeSelectSpinner ||
+            view is NativeColorButton
+        ) {
             controlProps[id] = value
         }
     }

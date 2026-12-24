@@ -245,6 +245,27 @@ class NativeControlsTest {
         }
 
     @Test
+    fun aColorPickerShowsAndProposesAColor() =
+        onMain {
+            val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
+            val events = mutableListOf<String>()
+            val renderer = NativeWidgetRenderer(root, { _, _, payload -> events.add(payload) })
+            val ink = props("""{"accessibility_label":"Ink","value":"#2563EB"}""")
+            renderer.render(RenderBatch(1, listOf(RenderMutation.Create(1, "color_picker", ink))))
+            val button = root.getChildAt(0) as NativeColorButton
+            assertEquals("#2563eb", button.value)
+            assertEquals("Ink", button.contentDescription)
+            assertEquals("the color is not written on it", "", button.text.toString())
+            if (android.os.Build.VERSION.SDK_INT >= 30) assertEquals("#2563eb", button.stateDescription)
+            assertTrue("$events", events.isEmpty())
+
+            assertEquals("#aabbcc", NativeColorButton.normalize(" abc "))
+            assertNull(NativeColorButton.normalize("#12345"))
+            assertNull(NativeColorButton.normalize("red123"))
+            for (color in NativeColorButton.PALETTE) assertEquals(color, NativeColorButton.normalize(color))
+        }
+
+    @Test
     fun aLowFieldStillShowsItsText() =
         onMain {
             val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
