@@ -13,7 +13,7 @@ pub(super) fn is_table(role: Option<Role>) -> bool {
 	matches!(role, Some(Role::Table | Role::Grid | Role::TreeGrid))
 }
 
-pub(super) fn is_cell(role: Option<Role>) -> bool {
+pub(crate) fn is_cell(role: Option<Role>) -> bool {
 	matches!(
 		role,
 		Some(Role::Cell | Role::GridCell | Role::ColumnHeader | Role::RowHeader)
@@ -22,6 +22,14 @@ pub(super) fn is_cell(role: Option<Role>) -> bool {
 
 fn is_row(role: Option<Role>) -> bool {
 	role == Some(Role::Row)
+}
+
+/// Whether this is a row with nothing to say but its cells. As a data item, it
+/// would be one more stop on the way to them, without a word.
+pub(super) fn is_plain_row(props: &NativeProps) -> bool {
+	let aria = props.aria();
+
+	is_row(aria.role) && aria.selected.is_none() && !props.names_itself()
 }
 
 fn role(widget: &Widget) -> Option<Role> {

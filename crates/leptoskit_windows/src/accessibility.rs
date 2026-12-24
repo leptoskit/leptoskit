@@ -51,6 +51,8 @@ use crate::backend::is_picture;
 mod set;
 mod table;
 
+pub(crate) use table::is_cell;
+
 /// The UIA control type an explicitly declared ARIA role maps onto; `None`
 /// leaves the widget kind's own.
 fn control_type(role: Role) -> Option<UIA_CONTROLTYPE_ID> {
@@ -442,6 +444,7 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
 			}
 			UIA_ControlTypePropertyId => VARIANT::from(
 				aria.role
+					.filter(|_| !table::is_plain_row(&props))
 					.and_then(control_type)
 					.unwrap_or_else(|| kind_control_type(widget.kind))
 					.0,
@@ -454,7 +457,7 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
 
 				match name {
 					Some(name) => VARIANT::from(name),
-					None if table::is_cell(aria.role) || widget.is_named_by_text() => {
+					None if is_cell(aria.role) || widget.is_named_by_text() => {
 						VARIANT::from(words(&widget).as_str())
 					}
 					// The window's own text is the name.
