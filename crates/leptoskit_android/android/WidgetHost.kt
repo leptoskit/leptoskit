@@ -64,6 +64,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
 import java.nio.ByteBuffer
+import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -81,6 +82,10 @@ class WidgetHost(
     val textScale: Float
         get() = TextLayout.scale(context.resources.displayMetrics)
     private val nodes = linkedMapOf<Long, Node>()
+
+    /** The roles the app gives its views, and how many there are of an item in all. */
+    private val roles = WeakHashMap<View, String>()
+    private val setSizes = WeakHashMap<View, Int>()
     private var handle = 0L
     private var applying = 0
     private var dark = false
@@ -1174,6 +1179,8 @@ class WidgetHost(
         val position = aria.number("aria_pos_in_set", -1.0).toInt()
 
         val setSize = aria.number("aria_set_size", -1.0).toInt()
+        if (role == null) roles.remove(target) else roles[target] = role
+        if (setSize <= 0) setSizes.remove(target) else setSizes[target] = setSize
         // A container whose name goes with what is inside it, rather than
         // standing for it.
         val group = label != null && target is ViewGroup && !target.isClickable && role !in READ_AS_ONE
@@ -1253,8 +1260,10 @@ class WidgetHost(
                             info.className = "android.widget.Spinner"
                         }
 
+                        // What Material's tabs say they are. TalkBack doesn't
+                        // count the tabs of a `TabWidget`.
                         "tablist" -> {
-                            info.className = "android.widget.TabWidget"
+                            info.className = "android.widget.HorizontalScrollView"
                         }
                     }
 
@@ -1312,16 +1321,7 @@ class WidgetHost(
                         )
                     }
 
-                    if (position > 0 && setSize > 0) {
-                        info.collectionItemInfo =
-                            AccessibilityNodeInfo.CollectionItemInfo.obtain(
-                                0,
-                                1,
-                                position - 1,
-                                1,
-                                heading,
-                            )
-                    }
+                    count(host, info, position, setSize)
                 }
 
                 override fun performAccessibilityAction(
@@ -1340,6 +1340,66 @@ class WidgetHost(
                 }
             }
     }
+
+    /** Says how many items or cells there are, and which of them this is. */
+    private fun count(
+        host: View,
+        info: AccessibilityNodeInfo,
+        position: Int,
+        setSize: Int,
+    ) {
+        val role = roles[host]
+
+        if (role in TABLES) {
+            val rows = inside(host, ROW).map { inside(it, CELLS).size }
+            info.collectionInfo = AccessibilityNodeInfo.CollectionInfo.obtain(rows.size, rows.maxOrNull() ?: 0, false)
+        } else if (role in LISTS) {
+            val across = role == "tablist"
+            val items = inside(host, LISTED)
+            val size = items.firstNotNullOfOrNull(setSizes::get) ?: items.size
+            info.collectionInfo =
+                AccessibilityNodeInfo.CollectionInfo.obtain(if (across) 1 else size, if (across) size else 1, false)
+        }
+
+        if (role in CELLS) {
+            val row = around(host, ROW) ?: return
+            val table = around(row, TABLES) ?: return
+            info.place(inside(table, ROW).indexOf(row), inside(row, CELLS).indexOf(host), role in HEADERS)
+        } else {
+            val list = if (role in LISTED) around(host, LISTS) else null
+
+            if (list == null && (position <= 0 || setSize <= 0)) return
+            val index = if (position > 0) position - 1 else inside(checkNotNull(list), LISTED).indexOf(host)
+
+            if (roles[list] == "tablist") info.place(0, index, false) else info.place(index, 0, false)
+        }
+    }
+
+    private fun AccessibilityNodeInfo.place(
+        row: Int,
+        column: Int,
+        heading: Boolean,
+    ) {
+        collectionItemInfo = AccessibilityNodeInfo.CollectionItemInfo.obtain(row, 1, column, 1, heading, isSelected)
+    }
+
+    /** The views inside [view] with one of [wanted] roles, without those inside one of them, in order. */
+    private fun inside(
+        view: View,
+        wanted: Set<String>,
+    ): List<View> {
+        val group = view as? ViewGroup ?: return emptyList()
+
+        return (0 until group.childCount).map(group::getChildAt).flatMap { child ->
+            if (roles[child] in wanted) listOf(child) else inside(child, wanted)
+        }
+    }
+
+    /** The nearest view around [view] with one of [wanted] roles. */
+    private fun around(
+        view: View,
+        wanted: Set<String>,
+    ): View? = generateSequence(view.parent as? View) { it.parent as? View }.firstOrNull { roles[it] in wanted }
 
     private fun holdsParts(group: ViewGroup): Boolean =
         (0 until group.childCount).map(group::getChildAt).any { child ->
@@ -2358,7 +2418,6 @@ class WidgetHost(
 
         override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(info)
-            info.className = Button::class.java.name
             info.isClickable = isEnabled
 
             if (isEnabled) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
@@ -2407,7 +2466,19 @@ class WidgetHost(
         /** The classes TalkBack reads as on or off, from their state in words. */
         private val TOGGLES = setOf("android.widget.Switch", "android.widget.ToggleButton")
 
-        private val CELLS = setOf("cell", "gridcell", "columnheader", "rowheader")
+        private val HEADERS = setOf("columnheader", "rowheader")
+
+        private val CELLS = HEADERS + setOf("cell", "gridcell")
+
+        private val ROW = setOf("row")
+
+        private val TABLES = setOf("table", "grid", "treegrid")
+
+        /** Roles whose items TalkBack counts, and those of the items. */
+        private val LISTS = setOf("list", "listbox", "menu", "menubar", "radiogroup", "tablist", "tree", "feed")
+
+        private val LISTED =
+            setOf("listitem", "option", "menuitem", "menuitemcheckbox", "menuitemradio", "radio", "tab", "treeitem", "article")
 
         /** Parts of a list or a table that TalkBack stops at once, for all the text in them. */
         private val ITEMS = CELLS + setOf("listitem", "treeitem")
