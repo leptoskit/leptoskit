@@ -1237,6 +1237,7 @@ fn nested_workspace_generation_uses_custom_targets_and_the_app_config() {
 	fs::create_dir_all(&app).unwrap();
 	fs::rename(workspace.join("leptoskit.toml"), app.join("leptoskit.toml")).unwrap();
 	let report = run(&app, false);
+
 	assert!(
 		workspace
 			.join("crates/client/interface/auth/mod.rs")

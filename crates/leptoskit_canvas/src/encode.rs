@@ -1664,6 +1664,7 @@ impl Encoder<'_> {
 				let Some(entry) = self.atlas.get_or_rasterize(key, glyph.ch, size_px, face) else {
 					continue;
 				};
+
 				let inv_px = 1.0 / px;
 				self.frame.glyphs.push(GlyphInstance {
 					rect: [

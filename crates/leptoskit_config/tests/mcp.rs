@@ -21,6 +21,7 @@ fn minimal_mcp_table_uses_secure_defaults() {
 	assert_eq!(mcp.max_body_bytes, 1_048_576);
 	assert_eq!(mcp.rate_limit_per_minute, 120);
 	assert!(mcp.apps);
+
 	assert!(mcp.tasks);
 	assert!(!mcp.events);
 	assert!(mcp.serve_connect_metadata);

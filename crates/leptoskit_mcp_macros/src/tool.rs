@@ -129,6 +129,7 @@ pub(crate) fn expand_tool(args: TokenStream, item: TokenStream) -> syn::Result<T
 				"put shared scopes, effects and confirmation on #[api(agent, ...)] so direct RPC enforces them too",
 			));
 		}
+
 		return Ok(expand_rpc_overlay(&func, &opts, &crate_path, false));
 	}
 

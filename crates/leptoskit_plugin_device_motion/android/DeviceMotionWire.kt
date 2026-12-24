@@ -17,6 +17,7 @@ internal object DeviceMotionWire {
         if (payload.remaining() != 4) throw PluginException(PluginException.INVALID_ARGUMENT)
 
         val interval = payload.order(ByteOrder.LITTLE_ENDIAN).int
+
         if (interval !in MIN_INTERVAL_MS..MAX_INTERVAL_MS) {
             throw PluginException(PluginException.INVALID_ARGUMENT)
         }
@@ -74,6 +75,7 @@ internal object DeviceMotionWire {
 
         val bytes = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
         val values = DoubleArray(13) { bytes.double }
+
         if (values[0] < 0.0 || values.any { !it.isFinite() }) {
             throw PluginException(PluginException.INVALID_ARGUMENT)
         }

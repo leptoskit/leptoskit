@@ -1167,6 +1167,7 @@ mod tests {
 		);
 		assert!(!path.exists());
 		assert!(listing_body(true, &directory.join("missing.json")).is_none());
+
 		let _ = std::fs::remove_dir_all(&directory);
 	}
 

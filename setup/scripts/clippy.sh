@@ -110,6 +110,7 @@ workspace_packages() {
 resolve_shard_packages() {
 	local shard="$1"
 	local all_plugins=()
+
 	while IFS= read -r package; do
 		[ -n "$package" ] && all_plugins+=("$package")
 	done < <(workspace_packages | grep '^leptoskit_plugin_' || true)
@@ -138,9 +139,11 @@ clippy_shard_args() {
 	local shard="$1"
 	local package
 	shard_package_args=()
+
 	while IFS= read -r package; do
 		[ -n "$package" ] && shard_package_args+=(--package "$package")
 	done < <(resolve_shard_packages "$shard")
+
 	if [ "${#shard_package_args[@]}" -eq 0 ]; then
 		echo "clippy: shard '$shard' resolved to zero packages" >&2
 		exit 1
@@ -161,9 +164,11 @@ host() {
 		clippy_shard_args "$clippy_shard"
 		echo "clippy: host (shard: $clippy_shard)"
 		cargo clippy "${deny[@]}" "${shard_package_args[@]}" --all-features --all-targets
+
 		if [ "$clippy_shard" = "core-and-examples" ]; then
 			host_standalone
 		fi
+
 		return
 	fi
 	echo "clippy: host"
@@ -338,6 +343,7 @@ run_target_clippy() {
 for target in "$@"; do
 	case "$target" in
 	wasm32-unknown-unknown)
+
 		if [ -n "$clippy_shard" ]; then
 			echo "clippy: --shard is not supported with wasm32-unknown-unknown" >&2
 			exit 2
@@ -349,6 +355,7 @@ for target in "$@"; do
 		run_target_clippy "$target"
 		;;
 	*)
+
 		run_target_clippy "$target"
 		;;
 	esac

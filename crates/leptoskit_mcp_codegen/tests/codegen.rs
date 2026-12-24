@@ -171,6 +171,7 @@ fn builtins_generate_unified_bundle_and_marketplaces_snapshot() {
 				FileScope::Bundle => "bundle:",
 				FileScope::RepoRoot => "root:",
 			};
+
 			format!("{prefix}{}", file.path.display())
 		})
 		.collect();
@@ -183,6 +184,7 @@ fn builtins_generate_unified_bundle_and_marketplaces_snapshot() {
 				FileScope::Bundle => "bundle:",
 				FileScope::RepoRoot => "root:",
 			};
+
 			(format!("{prefix}{}", file.path.display()), file)
 		})
 		.collect();
@@ -449,6 +451,7 @@ fn deeplinks_and_install_targets_work_for_every_supported_client() {
 		let target = provider
 			.install_target(&ctx, Some(home.path()), Some(home.path()), false)
 			.unwrap_or_else(|| panic!("provider `{id}` should provide an InstallTarget"));
+
 		match target {
 			InstallTarget::JsonConfigMerge {
 				config_path,

@@ -215,6 +215,7 @@ mod tests {
 		assert_eq!(delta(Some(0.124)).as_deref(), Some("▲ 12.4%"));
 		assert_eq!(delta(Some(-0.03)).as_deref(), Some("▼ 3.0%"));
 		assert_eq!(bucket_label("2026-11-12T00:00:00", false), "12 Nov");
+
 		assert_eq!(struct_name("checkout_started"), "CheckoutStarted");
 		assert_eq!(snake_case("CheckoutStarted"), "checkout_started");
 		assert_eq!(encode("a b/$c"), "a%20b%2F%24c");

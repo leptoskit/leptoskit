@@ -45,6 +45,7 @@ impl Mac {
 impl Runner for Mac {
 	fn run(&self, tool: &Tool) -> Result<()> {
 		self.record(tool)?;
+
 		match tool.program.as_str() {
 			"/usr/bin/productbuild" if self.write_pkg => {
 				fs::write(tool.args.last().unwrap(), "signed package")?;
@@ -52,11 +53,13 @@ impl Runner for Mac {
 			"/usr/bin/codesign" | "/usr/bin/productbuild" => {}
 			_ => panic!("unexpected tool {tool:?}"),
 		}
+
 		Ok(())
 	}
 
 	fn output(&self, tool: &Tool) -> Result<String> {
 		self.record(tool)?;
+
 		match tool.program.as_str() {
 			"/usr/bin/security" => {
 				assert_eq!(fs::read(tool.args.last().unwrap())?, b"profile");
@@ -98,6 +101,7 @@ impl Fixture {
 			out: dir.join("My Notes.pkg"),
 		};
 		let contents = opts.app.join("Contents");
+
 		fs::create_dir_all(contents.join("MacOS")).unwrap();
 		fs::create_dir_all(contents.join("Resources")).unwrap();
 		let binary = contents.join("MacOS/App");
@@ -217,12 +221,15 @@ fn command_requires_every_input_and_a_fixed_positive_build() {
 			command: NativeCommand::PackageMacAppStore(_)
 		}
 	));
+
 	for i in (3..args.len()).step_by(2) {
 		let mut missing = args.clone();
 		missing.drain(i..i + 2);
 		assert!(Cli::try_parse_from(missing).is_err());
 	}
+
 	args.pop();
+
 	for invalid in ["0", "auto", "-1", "1.2"] {
 		assert!(Cli::try_parse_from(args.iter().copied().chain([invalid])).is_err());
 	}
@@ -241,6 +248,7 @@ fn signs_a_copy_and_verifies_the_app_and_package_before_delivery() {
 	);
 	f.package().unwrap();
 	assert_eq!(fs::read(path).unwrap(), before);
+
 	assert!(
 		!f.opts
 			.app
@@ -294,6 +302,7 @@ fn rejects_incompatible_config_and_identity_names_before_running_tools() {
 	f.rejected("CodePush");
 	let widgets = f.opts.app.join("Contents/PlugIns/Widgets.appex");
 	fs::create_dir_all(&widgets).unwrap();
+
 	f.rejected("--without-widgets");
 	fs::remove_dir_all(widgets.parent().unwrap()).unwrap();
 	f.config.native.apple_team_id = Some("AAAAA11111".into());
@@ -332,6 +341,7 @@ fn requires_the_declared_encryption_answer_and_exact_mac_platform() {
 	f.rejected("ITSAppUsesNonExemptEncryption");
 	f.change_info("ITSAppUsesNonExemptEncryption", "false".into());
 	f.rejected("ITSAppUsesNonExemptEncryption");
+
 	f.change_info("ITSAppUsesNonExemptEncryption", false.into());
 	f.change_info(
 		"CFBundleSupportedPlatforms",
@@ -363,6 +373,7 @@ fn rejects_stale_metadata_and_daemon_declarations() {
 		} else {
 			key
 		});
+
 		assert!(f.mac.seen.borrow().is_empty());
 	}
 	let f = Fixture::new();
@@ -404,6 +415,7 @@ fn rejects_nested_code_even_when_disguised_as_a_resource() {
 		} else {
 			"unsupported"
 		});
+
 		assert!(f.mac.seen.borrow().is_empty());
 	}
 	#[cfg(unix)]
@@ -469,6 +481,7 @@ fn rejects_wrong_platform_team_expiration_devices_and_profile_grants_before_sign
 		} else {
 			data
 		};
+
 		dict.insert(key.into(), value);
 		assert!(f.package().is_err(), "{key}");
 		assert_eq!(f.mac.seen.borrow().len(), 2, "{key}");
@@ -485,6 +498,7 @@ fn never_delivers_stale_missing_or_unverified_output() {
 	fs::remove_file(&f.opts.out).unwrap();
 	f.mac.write_pkg = false;
 	f.rejected("did not write");
+
 	f.mac.write_pkg = true;
 	f.mac.report = format!("{TRUSTED}\n1. wrong\n2. {INSTALLER}");
 	f.rejected("installer identity");
@@ -497,6 +511,7 @@ fn never_delivers_stale_missing_or_unverified_output() {
 	f.rejected("app signer");
 	f.mac.signed.as_dictionary_mut().unwrap().remove(SANDBOX);
 	f.rejected("differ from approval");
+
 	for step in 1..=7 {
 		let mut f = Fixture::new();
 		f.mac.fail = Some(step);

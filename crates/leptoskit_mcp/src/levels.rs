@@ -115,6 +115,7 @@ impl LevelSet {
 	#[must_use]
 	pub fn from_enum<L: AccessLevels>() -> Self {
 		let mut levels = Vec::with_capacity(L::LEVELS.len());
+
 		for info in L::LEVELS {
 			let cumulative_scopes = L::LEVELS
 				.iter()
@@ -130,6 +131,7 @@ impl LevelSet {
 				cumulative_scopes,
 			});
 		}
+
 		Self { levels }
 	}
 
@@ -168,6 +170,7 @@ impl LevelSet {
 		if granted_scopes.iter().any(|scope| scope == required_scope) {
 			return true;
 		}
+
 		let Some(required) = self.by_scope(required_scope) else {
 			return false;
 		};
@@ -180,6 +183,7 @@ impl LevelSet {
 	#[must_use]
 	pub fn expand_scopes(&self, scopes: &[String]) -> Vec<String> {
 		let mut expanded = Vec::new();
+
 		for scope in scopes {
 			if let Some(level) = self.by_scope(scope) {
 				for implied in &level.cumulative_scopes {
@@ -191,6 +195,7 @@ impl LevelSet {
 				expanded.push(scope.clone());
 			}
 		}
+
 		expanded
 	}
 }

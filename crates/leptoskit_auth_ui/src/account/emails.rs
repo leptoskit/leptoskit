@@ -174,12 +174,14 @@ impl EmailsState {
 			Some(Added::Removed(email)) => Some(messages.email_removed(&email)),
 			None => None,
 		};
+
 		body.push(notice(said).id(NOTICE_ID));
 		// With a form open, what went wrong is said in it (`adding`);
 		// otherwise here.
 		if matches!(self.adding.get(), Adding::Closed) {
 			body.extend(problem(self.problem.get()));
 		}
+
 		body.push(self.adding());
 
 		section(messages.emails_title(), messages.emails_description(), body)
@@ -395,12 +397,14 @@ impl EmailsState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		self.address.set(String::new());
 		self.code.set(String::new());
 		self.notice.set(None);
 		self.problem.set(None);
 		self.sends.set(0);
 		self.adding.set(Adding::Address);
+
 		self.field_focus.request();
 	}
 
@@ -423,6 +427,7 @@ impl EmailsState {
 	/// Sends a code to the address typed.
 	fn send(&self) {
 		let email = self.address.get_untracked().trim().to_owned();
+
 		if email.is_empty() || untrack(|| self.is_busy()) {
 			return;
 		}
@@ -478,6 +483,7 @@ impl EmailsState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		let this = *self;
 		self.notice.set(None);
 		self.problem.set(None);
@@ -502,6 +508,7 @@ impl EmailsState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		let this = *self;
 		self.notice.set(None);
 		self.problem.set(None);
@@ -544,6 +551,7 @@ impl EmailsState {
 		let typed = !matches!(self.adding.get_untracked(), Adding::Closed)
 			&& refuses(Some(&error), self.field_refusals());
 		self.problem.set(Some(error));
+
 		if typed {
 			self.field_focus.request();
 		}

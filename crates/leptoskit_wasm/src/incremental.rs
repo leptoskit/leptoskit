@@ -228,6 +228,7 @@ impl HostState {
 			} else {
 				self.charge_node(id)?;
 				let wire_node = self.nodes.get(&id);
+
 				let kind = wire_node.and_then(|node| node.kind);
 				patches.sources.push(SourcePatch::Node {
 					node,
@@ -240,6 +241,7 @@ impl HostState {
 					};
 					Self::fill_element(element, id, wire_node, &self.gesture_events)?;
 				}
+
 				patches.regions.push(WireRegion {
 					wire: id,
 					structure: None,
@@ -300,6 +302,7 @@ impl HostState {
 		let mut walked = std::mem::take(&mut self.walked);
 		walked.clear();
 		let reached = self.climb(id, root, stamp, &mut walked);
+
 		let answer = match reached {
 			// Levels from the node to the root, and whether the node or one
 			// above it changed its structure.
@@ -329,6 +332,7 @@ impl HostState {
 			Ok(None) => Ok(None),
 			Err(error) => Err(error),
 		};
+
 		self.walked = walked;
 		answer
 	}
@@ -552,6 +556,7 @@ impl HostState {
 					committed,
 				));
 				let (element, ..) = open.last_mut().expect("the node was just opened");
+
 				element.children.reserve_exact(count);
 
 				if let Some(node) = node {
@@ -624,6 +629,7 @@ pub(super) fn apply<B: NativeBackend>(
 			Some(structure) if !kept.is_empty() => {
 				remap_patched(surface, state, wire, after, structure, &kept);
 			}
+
 			Some(structure) => {
 				for old in state.committed.pre_order(wire) {
 					state.committed.children.remove(&old);

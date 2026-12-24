@@ -19,20 +19,25 @@ internal object AgeRangeWire {
     fun capability(value: Capability): ByteArray {
         val buffer = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(value.code)
+
         return buffer.array()
     }
 
     fun responseUnavailable(): ByteArray {
         val buffer = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(1)
+
         return buffer.array()
     }
 
     fun threshold(payload: ByteBuffer): Int {
         val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+
         if (bytes.remaining() != 4) throw invalid()
         val value = bytes.int
+
         if (value < MIN_THRESHOLD || value > MAX_THRESHOLD) throw invalid()
+
         return value
     }
 }

@@ -241,6 +241,7 @@ kind = "server"
 	assert!(!ApplicationKind::Landing.includes_native());
 	assert!(!ApplicationKind::Admin.includes_native());
 	assert!(!ApplicationKind::Server.includes_native());
+
 	assert_eq!(ApplicationKind::Landing.default_port(), 3000);
 	assert_eq!(ApplicationKind::Product.default_port(), 3001);
 	assert_eq!(ApplicationKind::Admin.default_port(), 3002);

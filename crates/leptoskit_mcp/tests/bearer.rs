@@ -76,9 +76,11 @@ fn server() -> Server {
 
 fn call(token: Option<&str>) -> Request<Body> {
 	let mut request = Request::post("/mcp").header(header::CONTENT_TYPE, "application/json");
+
 	if let Some(token) = token {
 		request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
 	}
+
 	request
 		.body(Body::from(
 			json!({

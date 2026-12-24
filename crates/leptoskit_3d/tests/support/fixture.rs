@@ -587,6 +587,7 @@ pub fn open_sheet() -> Vec<u8> {
 "meshes":[{{"name":"sheet","primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal}}},"indices":{index},"material":0}}]}}],
 "materials":[{{"name":"cloth","pbrMetallicRoughness":{{"baseColorFactor":[0.2,0.4,0.8,1]}},"doubleSided":true}}]"#
 	);
+
 	builder.glb(&json)
 }
 
@@ -609,6 +610,7 @@ pub fn masked_quads() -> Vec<u8> {
 	let position = builder.floats(&positions, 3, true);
 	let normal = builder.floats(&normals, 3, false);
 	let color = builder.floats(&colors, 4, false);
+
 	let index = builder.u16s(&indices, 1);
 	let json = format!(
 		r#""asset":{{"version":"2.0"}},
@@ -681,6 +683,7 @@ pub fn png_rgba(width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
 	zlib.extend_from_slice(&((b << 16) | a).to_be_bytes());
 	let mut header = Vec::new();
 	header.extend_from_slice(&width.to_be_bytes());
+
 	header.extend_from_slice(&height.to_be_bytes());
 	header.extend_from_slice(&[8, 6, 0, 0, 0]);
 	let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
@@ -732,6 +735,7 @@ pub fn blended_textured_quad() -> Vec<u8> {
 	let position = builder.floats(&positions, 3, true);
 	let normal = builder.floats(&normals, 3, false);
 	let uv = builder.floats(&uvs, 2, false);
+
 	let index = builder.u16s(&indices, 1);
 	let png = png_rgba(2, 1, &[255, 255, 255, 255, 255, 255, 255, 0]);
 	let uri = format!("data:image/png;base64,{}", base64(&png));

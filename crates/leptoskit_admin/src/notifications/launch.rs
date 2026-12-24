@@ -64,6 +64,7 @@ fn outcome_of(outcome: &TestSendOutcome, devices: &[EndpointSummary]) -> TestOut
 	let reason = outcome
 		.reason
 		.map(|reason| super::results::reason_words(reason).0);
+
 	let (tone, word, words) = match outcome.state {
 		DeliveryState::Accepted => (
 			Tone::Good,
@@ -261,6 +262,7 @@ impl Composing {
 		let person = self
 			.person
 			.ok_or_else(|| rpc::Error::invalid("nobody to test on"))?;
+
 		let endpoint = match device {
 			None => None,
 			Some(device) => {
@@ -278,6 +280,7 @@ impl Composing {
 				})?)
 			}
 		};
+
 		let outcomes = self
 			.connection
 			.call(leptoskit_notifications::campaign::TestCampaign {
@@ -393,6 +396,7 @@ impl Composing {
 			} else {
 				format!("Send to {people}")
 			},
+
 			broadcast,
 			confirm: broadcast.then(|| super::thousands(u64::from(counted.targeted))),
 		})
@@ -502,6 +506,7 @@ impl Composing {
 				FnError::Network(_) => self.failed(&error),
 				error => rpc::Error::conflict(format!("It wasn't sent: {}", error.message())),
 			})?;
+
 		let spec = &launched.campaign.draft.spec;
 		let scheduled = super::first_shows(spec.visible_at, spec.local_time.as_ref())
 			.is_some_and(|at| at > Utc::now());
@@ -540,6 +545,7 @@ impl Composing {
 				FnError::Server(message) if message.ends_with(" exists") => {
 					rpc::Error::not_found("This campaign no longer exists.")
 				}
+
 				error => rpc::Error::conflict(format!("It wasn't cancelled: {}", error.message())),
 			})?;
 

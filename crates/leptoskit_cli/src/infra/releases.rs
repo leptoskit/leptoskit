@@ -450,9 +450,11 @@ fn secrets(config: &LeptoskitConfig, private: &str) -> Result<BTreeMap<String, S
 			(32..=256).contains(&key.len()) && key.bytes().all(|b| (33..127).contains(&b)),
 			"{read} needs 32..=256 printable non-space ASCII characters"
 		);
+
 		for name in super::apm::names(read) {
 			values.insert(name, key.clone());
 		}
+
 		if let Some(key) = super::apm::from_env(super::apm::WRITE_KEY) {
 			for name in super::apm::names(super::apm::WRITE_KEY) {
 				values.insert(name, key.clone());
@@ -1035,6 +1037,7 @@ pub(super) fn run(args: &ReleaseArgs) -> Result<()> {
 	let reservation = Reservation::acquire(ip, &c.name)?;
 	ensure_restore_ready(ip, &c.name)?;
 	let history = history(ip, c)?;
+
 	let local_schema = schema(&root, &config)?;
 	let local_hash = history_fingerprint(local_schema.clone())?;
 
@@ -1074,6 +1077,7 @@ pub(super) fn run(args: &ReleaseArgs) -> Result<()> {
 	proposed.evidence = evidence;
 	proposed.authorization = authorization;
 	let (env, project) = runtime_files(&dir, c, &root, &config, &hosts, &private)?;
+
 	let local_services =
 		release_services(args, &history, target.as_ref(), &project, &mut proposed)?;
 	encoded_history(&history, &proposed)?;
@@ -1274,6 +1278,7 @@ pub(super) fn prepare() -> Result<()> {
 		finished: false,
 	};
 	bootstrap(&dir, c, &hosts, &env, &reservation)?;
+
 	super::services::prepare(ip, c, &project)?;
 	execute(&dir, &["proxy", "boot"], &env, &reservation)?;
 

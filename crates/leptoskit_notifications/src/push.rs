@@ -677,11 +677,13 @@ pub fn canonical_locale(tag: &str) -> Result<String, String> {
 
 		match subtag.len() {
 			2 if letters && !extension => canonical.push_str(&subtag.to_ascii_uppercase()),
+
 			4 if letters && !extension => {
 				let lower = subtag.to_ascii_lowercase();
 				canonical.push_str(&lower[..1].to_ascii_uppercase());
 				canonical.push_str(&lower[1..]);
 			}
+
 			_ => canonical.push_str(&subtag.to_ascii_lowercase()),
 		}
 	}

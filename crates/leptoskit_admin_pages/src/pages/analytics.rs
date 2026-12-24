@@ -75,6 +75,7 @@ fn card(card: &Card) -> Element {
 		Ok(_) => Text("This kind of insight has no card yet.").class(style::MUTED),
 		Err(failure) => components::status_word(Tone::Bad, failure.clone()),
 	};
+
 	let built = components::card(card.name.clone())
 		.aside(card.kind.clone())
 		.test_id("dashboard-tile")
@@ -155,6 +156,7 @@ fn actor(actor: &Actor) -> Element {
 /// The people behind one point of a chart.
 pub(crate) fn actors(actors: &Actors) -> Element {
 	let mut list = View().class("flex-col").test_id("actors");
+
 	let count = match &actors.people {
 		Ok(people) => {
 			list = list.children(people.iter().map(actor));
@@ -170,6 +172,7 @@ pub(crate) fn actors(actors: &Actors) -> Element {
 			0
 		}
 	};
+
 	let footer = View().class("flex-row gap-3").children(
 		actors
 			.next

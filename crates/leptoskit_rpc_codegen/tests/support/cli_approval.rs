@@ -110,6 +110,7 @@ impl Rpc {
 		let mut stream = loop {
 			match self.listener.accept() {
 				Ok((socket, _)) => break socket,
+
 				Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
 					assert!(
 						Instant::now() < deadline && child.try_wait().unwrap().is_none(),
@@ -164,6 +165,7 @@ impl Rpc {
 			serde_json::from_slice::<Value>(&input).unwrap(),
 			json!({"approval": SECRET})
 		);
+
 		write!(
 			stream,
 			"HTTP/1.1 {status} RPC\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}"
@@ -269,6 +271,7 @@ fn generated_cli_requires_explicit_approval() {
 	assert_eq!(human.status.code(), Some(7));
 	assert!(human.stdout.is_empty());
 	let text = String::from_utf8(human.stderr).unwrap();
+
 	assert!(text.contains(&format!("{origin}{path}")));
 	assert!(text.contains("300 seconds"));
 	assert!(text.contains(&format!("--approval {ID}")));

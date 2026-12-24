@@ -206,6 +206,7 @@ impl World {
 			])),
 		);
 		cache.set_query_data(&client::merge_offer(), (), from(self.merge.clone()));
+
 		cache.set_query_data(
 			&client::wallet_settings(),
 			(),

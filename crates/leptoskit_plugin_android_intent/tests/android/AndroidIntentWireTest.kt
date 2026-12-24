@@ -141,6 +141,7 @@ private fun goldenChecks() {
     check(full.packageName == "com.example.app")
     check(full.component == ".ShareActivity")
     check(full.categories == listOf("android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"))
+
     val extras = full.extras.toMap()
     check(full.extras.map { it.first }.first() == "bool")
     check(extras["bool"] == ExtraValue.Bool(true))
@@ -312,6 +313,7 @@ private fun extraBoundChecks() {
     expectCode(PluginException.TOO_LARGE, "deep") { decode(intentBytes(extras = nested(IntentWire.MAX_DEPTH + 1))) }
 
     val total = { last: Int ->
+
         bundleBytes(List(4) { Entry("b$it", 6, wide(if (it == 3) last else IntentWire.MAX_EXTRAS - 1)) })
     }
     decode(intentBytes(extras = total(IntentWire.MAX_EXTRAS - 1)))

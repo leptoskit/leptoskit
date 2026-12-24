@@ -178,6 +178,7 @@ mod tests {
 		assert_eq!(files[0].size, 14);
 		assert_eq!(files[1].info.mime_type, None);
 		assert_eq!(files[1].size, 1 << 32);
+
 		assert_eq!((files[1].batch, files[1].index), (17, 1));
 
 		for end in 0..wire.len() {

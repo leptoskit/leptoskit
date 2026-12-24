@@ -322,7 +322,6 @@ pub unsafe extern "C" fn lkw_json_to_wire(ptr: *const u8, len: usize, compressio
 // ===========================================================================
 // PART 1: Direct streaming LKW v1 -> UTF-8 JSON decoder (zero Column tree!)
 // ===========================================================================
-
 fn wire_to_json(bytes: &[u8]) -> Result<Vec<u8>> {
 	let limits = Limits::default();
 	Limits::check("max_frame_bytes", bytes.len(), limits.max_frame_bytes)?;
@@ -1258,7 +1257,6 @@ fn decode_col_json(
 // ===========================================================================
 // PART 2: Compact JSON -> columnar LKW v1 encoder
 // ===========================================================================
-
 fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>) -> TypeId {
 	if vals.is_empty() {
 		return builtin::UNIT;
@@ -1416,6 +1414,7 @@ fn encode_dyn_col(vals: &[&DynValue], table: &mut SchemaTable, out: &mut Vec<u8>
 				} else {
 					if names.len() >= MAX_JSON_STRUCT_FIELDS {
 						too_many = true;
+
 						break;
 					}
 
@@ -1611,7 +1610,6 @@ fn json_to_wire(input: &[u8], compression: u32) -> core::result::Result<Vec<u8>,
 // ---------------------------------------------------------------------------
 // Direct zero-serde_json JSON -> DynValue parser
 // ---------------------------------------------------------------------------
-
 const MAX_JSON_DEPTH: usize = 64;
 const MAX_JSON_STRUCT_FIELDS: usize = 256;
 const MAX_SAFE_F64_INT: i64 = (1i64 << 53) - 1;
@@ -1968,7 +1966,6 @@ enum JsonNum {
 // ===========================================================================
 // PART 3: Zero-core::fmt JSON primitive writers
 // ===========================================================================
-
 fn write_u64_dec(out: &mut Vec<u8>, mut v: u64) {
 	if v == 0 {
 		out.push(b'0');
@@ -2034,6 +2031,7 @@ fn write_u128_dec(out: &mut Vec<u8>, v: u128) {
 		} else {
 			while rem > 0 {
 				i -= 1;
+
 				buf[i] = b'0' + (rem % 10) as u8;
 				rem /= 10;
 			}

@@ -184,6 +184,7 @@ impl OrganizationProfile {
 			.chain(self.pages.iter().map(|page| page.label.clone()))
 			.collect();
 		let showing = state.showing.get().min(labels.len() - 1);
+
 		let page = match showing {
 			GENERAL => state.general.view(
 				&organization,
@@ -200,6 +201,7 @@ impl OrganizationProfile {
 					})
 					.as_deref(),
 			),
+
 			MEMBERS if sees_members => state.members.view(&organization),
 			other => vec![(self.pages[other - before].render)(&organization)],
 		};
@@ -283,6 +285,7 @@ impl ProfileState {
 		let proof = Proof::new(mfa);
 		let general = GeneralState::new(proof);
 		let working_in = Signal::derive(move || active.data().flatten());
+
 		let on_general = move || signed_in() && showing.get() == GENERAL;
 		let domains = DomainsState::new(working_in, on_general);
 		let sso = SsoState::new(proof, working_in, on_general);

@@ -57,6 +57,7 @@ async fn the_server_s_events_are_stored_as_the_server_s() {
 			props! { "amount_cents" => n * 100, "currency" => "GBP" },
 		);
 	}
+
 	analytics.identify("user-1", "anon-1", props! { "email" => "ada@example.com" });
 	analytics.group_identify("company", "acme", props! { "name" => "Acme" });
 	analytics.flush().await.unwrap();
@@ -98,12 +99,15 @@ async fn the_background_task_sends_without_a_flush() {
 		},
 	);
 	analytics.capture("someone", "signed_up", props! {});
+
 	for _ in 0..200 {
 		if scalar(&db, "SELECT COUNT(*) FROM events").await == "Int(1)" {
 			return;
 		}
+
 		tokio::time::sleep(std::time::Duration::from_millis(10)).await;
 	}
+
 	panic!("the event wasn't sent");
 }
 

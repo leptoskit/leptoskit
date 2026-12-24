@@ -24,6 +24,7 @@ private fun wire(
 
     fun putList(values: List<ByteArray>) {
         result.putInt(values.size)
+
         for (bytes in values) result.putInt(bytes.size).put(bytes)
     }
     putList(toBytes)

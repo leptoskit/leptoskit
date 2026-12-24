@@ -1192,9 +1192,11 @@ fn studio() -> Element {
 fn figure(id: &str, value: &str) -> Element {
 	let (number, unit) = value.split_once(' ').unwrap_or((value, ""));
 	let mut element = View().id(id).child(Text(number));
+
 	if !unit.is_empty() {
 		element = element.child(Text(format!(" {unit}")).data("unit", ""));
 	}
+
 	element
 }
 

@@ -297,9 +297,11 @@ impl ObserverRegistry {
 		for list in self.by_type.values_mut() {
 			if let Some(pos) = list.iter().position(|entry| entry.id == id) {
 				let _ = list.swap_remove(pos);
+
 				return true;
 			}
 		}
+
 		false
 	}
 
@@ -324,6 +326,7 @@ impl ObserverRegistry {
 		if let Some(added) = self.by_type.remove(&TypeId::of::<E>()) {
 			entries.extend(added);
 		}
+
 		if !entries.is_empty() {
 			self.by_type.insert(TypeId::of::<E>(), entries);
 		}
@@ -343,6 +346,7 @@ pub(crate) fn run_observer_entries<E: 'static>(
 			(Some(bound), Some(actual)) => bound == actual,
 			(Some(_), None) => false,
 		};
+
 		if matches {
 			(entry.callback)(event, target, world);
 		}

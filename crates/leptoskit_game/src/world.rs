@@ -152,7 +152,6 @@ impl World {
 	// -------------------------------------------------------------------------
 	// High-performance Archetype ECS API
 	// -------------------------------------------------------------------------
-
 	/// Spawns a new entity with `bundle` and returns its generational
 	/// [`Entity`] handle.
 	#[inline]
@@ -249,7 +248,6 @@ impl World {
 	// -------------------------------------------------------------------------
 	// Godot-style Names & Groups
 	// -------------------------------------------------------------------------
-
 	/// Assigns or replaces the unique name for `entity`.
 	pub fn set_name(&mut self, entity: Entity, name: impl Into<String>) -> bool {
 		self.ecs.set_name(entity, name)
@@ -286,7 +284,6 @@ impl World {
 	// -------------------------------------------------------------------------
 	// Queries & SIMD-friendly Chunk Iteration
 	// -------------------------------------------------------------------------
-
 	/// Visits every entity matching read-only query `Q`.
 	#[inline]
 	pub fn for_each_read<Q: ReadQuery>(&self, f: impl FnMut(Q::Item<'_>)) {
@@ -382,7 +379,6 @@ impl World {
 	// -------------------------------------------------------------------------
 	// Deferred Commands
 	// -------------------------------------------------------------------------
-
 	/// Borrows the world's deferred [`Commands`] buffer.
 	#[inline]
 	pub fn commands(&mut self) -> &mut Commands {
@@ -402,7 +398,6 @@ impl World {
 	// -------------------------------------------------------------------------
 	// Double-Buffered Events & Godot-style Signal Observers
 	// -------------------------------------------------------------------------
-
 	/// Registers a double-buffered event channel for `E`.
 	pub fn register_event<E: 'static>(&mut self) {
 		let _ = self.events.get_or_insert_mut::<E>();
@@ -480,7 +475,6 @@ impl World {
 	// -------------------------------------------------------------------------
 	// Legacy & Quick-Start Ergonomic API (100% backwards-compatible)
 	// -------------------------------------------------------------------------
-
 	/// Spawns a unit white cube, or returns the one already named `name`.
 	pub fn cube(&mut self, name: impl Into<String>) -> Prop<'_> {
 		let name = name.into();

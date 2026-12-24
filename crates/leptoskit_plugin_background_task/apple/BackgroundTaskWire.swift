@@ -15,6 +15,7 @@ enum BackgroundTaskWire {
     static func status(_ value: Status) -> Data {
         var data = Data(capacity: 4)
         appendU32(&data, value.rawValue)
+
         return data
     }
 
@@ -24,8 +25,10 @@ enum BackgroundTaskWire {
             let interval = try reader.u32()
             let name = try reader.string()
             try reader.finish()
+
             guard (minInterval...maxInterval).contains(interval) else { throw PluginError.invalidArgument }
             try validateName(name)
+
             return (name, interval)
         }
     }
@@ -36,6 +39,7 @@ enum BackgroundTaskWire {
             let name = try reader.string()
             try reader.finish()
             try validateName(name)
+
             return name
         }
     }
@@ -62,15 +66,19 @@ private struct WireReader {
         withUnsafeMutableBytes(of: &value) { destination in
             destination.copyBytes(from: UnsafeRawBufferPointer(rebasing: bytes[offset ..< offset + 4]))
         }
+
         return UInt32(littleEndian: value)
     }
 
     mutating func string() throws -> String {
         let count = Int(try u32())
+
         guard count >= 0, offset + count <= bytes.count else { throw PluginError.invalidArgument }
         let slice = UnsafeRawBufferPointer(rebasing: bytes[offset ..< offset + count])
         offset += count
+
         guard let value = String(bytes: slice, encoding: .utf8) else { throw PluginError.invalidArgument }
+
         return value
     }
 

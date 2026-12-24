@@ -72,6 +72,7 @@ pub(super) fn snapshot() -> Settings {
 /// for less motion or more contrast.
 fn from_portal(portal: &Portal) -> Settings {
 	let asks = |key| portal_value::<u32>(portal, APPEARANCE, key).map(|value| *value == 1);
+
 	let either = |left: Option<bool>, right: Option<bool>| match (left, right) {
 		(Some(left), Some(right)) => Some(left || right),
 		(one, other) => one.or(other),

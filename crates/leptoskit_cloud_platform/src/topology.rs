@@ -23,9 +23,11 @@ pub(crate) fn machines<'a>(
 		.any(|n| n.cloud() && n.role() == crate::config::Role::Server);
 	let mut result = Vec::new();
 	let mut index = 10_u32;
+
 	for (group, node) in &cluster.nodes {
 		for number in 0..node.count() {
 			let id = format!("{group}-{number}");
+
 			let (public, private) = match node {
 				Node::Existing {
 					public_address,
@@ -69,15 +71,18 @@ pub(crate) fn machines<'a>(
 					} else {
 						None
 					};
+
 					(public, private)
 				}
 			};
+
 			if outputs.is_some() {
 				require(
 					public.parse::<std::net::Ipv4Addr>().is_ok(),
 					"node output must be an IPv4 address",
 				)?;
 			}
+
 			result.push(Machine {
 				id,
 				node,
@@ -87,5 +92,6 @@ pub(crate) fn machines<'a>(
 			index += 1;
 		}
 	}
+
 	Ok(result)
 }

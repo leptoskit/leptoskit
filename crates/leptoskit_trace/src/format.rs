@@ -356,6 +356,7 @@ impl ObservationEntry {
 	#[must_use]
 	pub fn estimated_bytes(&self) -> usize {
 		const BASE: usize = 48;
+
 		BASE + match &self.observation {
 			Observation::Commit { tree_sha256, .. } => tree_sha256.len(),
 			Observation::PluginRequest {

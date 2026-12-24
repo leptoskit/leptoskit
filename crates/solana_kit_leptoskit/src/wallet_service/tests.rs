@@ -376,6 +376,7 @@ async fn public_load_rejects_malformed_truncated_and_oversized_private_files() {
 			reply(&mut host, &mut service, load).await,
 			Err(Error::Native)
 		);
+
 		assert!(matches!(
 			failures.take().unwrap(),
 			Some(WalletFailure::Storage(_))

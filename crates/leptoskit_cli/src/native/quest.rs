@@ -337,6 +337,7 @@ fn horizon_sdk(root: roxmltree::Node<'_, '_>) -> Vec<Edit> {
 			vec![(at..at, format!(" xmlns:horizonos=\"{HORIZONOS}\""))],
 		)
 	};
+
 	let at = root
 		.children()
 		.find(|node| node.has_tag_name("application"))
@@ -428,6 +429,7 @@ mod tests {
 				"android.intent.category.DEFAULT"
 			]
 		);
+
 		assert!(manifest.contains("horizonos:minSdkVersion=\"69\""));
 		assert!(!manifest.contains("HAND_TRACKING"));
 		assert!(!manifest.contains("PASSTHROUGH"));

@@ -38,6 +38,7 @@ private func payload(_ bytes: [UInt8]) throws -> NativeBuffer {
     #expect(plugin == 0)
     #expect(lk_bridge_grant(bridge, 0, 0, true) == 0)
     let call = bytes.withUnsafeBufferPointer { lk_bridge_submit(bridge, 0, 0, $0.baseAddress, $0.count) }
+
     #expect(call > 0)
     var request = lk_request()
     #expect(lk_bridge_next_request(bridge, &request) == 1)
@@ -77,6 +78,7 @@ func readinessAndInjectedPrinterNeverClaimPaper() async throws {
     let task = Task {
         try await plugin.invoke(method: 1, payload: payload(jobBytes(kind: 0, body: "<p>hi</p>")))
     }
+
     try await Task.yield()
     #expect(spy.presented == [.html("<p>hi</p>")])
     spy.finish()

@@ -291,6 +291,7 @@ mod tests {
 				"{provider}"
 			);
 		}
+
 		assert_eq!(MARKS.len(), BUILT_IN.len());
 	}
 }

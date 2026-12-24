@@ -86,6 +86,7 @@ udid="${SIMULATOR_UDID:-}"
 if [ -z "$udid" ]; then
 	udid="$(xcrun simctl list devices available | grep -m1 -oE '[0-9A-F-]{36}.*(Booted)' | grep -oE '[0-9A-F-]{36}' || true)"
 fi
+
 if [ -z "$udid" ]; then
 	udid="$(xcrun simctl list devices available | grep -m1 -oE '[0-9A-F-]{36}')"
 	xcrun simctl boot "$udid"

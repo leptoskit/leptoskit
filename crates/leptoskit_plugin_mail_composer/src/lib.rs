@@ -285,6 +285,7 @@ impl leptoskit_bridge::Plugin for Unsupported {
 
 	fn invoke(&mut self, method: MethodId, payload: Bytes) -> Result<Bytes, Error> {
 		validate(method, &payload)?;
+
 		if method == AVAILABILITY {
 			Ok(Bytes::copy_from_slice(&Availability::Unsupported.encode()))
 		} else {
@@ -431,9 +432,11 @@ mod tests {
 		);
 
 		let bytes = compose.encode().unwrap();
+
 		for end in 0..bytes.len() {
 			assert!(Compose::decode(&bytes[..end]).is_err());
 		}
+
 		let mut trailing = bytes.to_vec();
 		trailing.push(0);
 		assert!(Compose::decode(&trailing).is_err());

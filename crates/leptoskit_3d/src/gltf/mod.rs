@@ -3159,6 +3159,7 @@ mod tests {
 		glb.extend_from_slice(&json_bytes);
 		glb.extend_from_slice(&(bin.len() as u32).to_le_bytes());
 		glb.extend_from_slice(&0x004E_4942_u32.to_le_bytes());
+
 		glb.extend_from_slice(&bin);
 		glb
 	}

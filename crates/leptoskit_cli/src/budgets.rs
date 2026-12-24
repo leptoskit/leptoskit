@@ -87,6 +87,7 @@ pub fn classify_config_change(
 	let mut next = current.clone();
 	prev.theme = None;
 	next.theme = None;
+
 	if prev == next {
 		Rebuild::Theme
 	} else {
@@ -313,6 +314,7 @@ const SHELLS: &[(&str, &str)] = &[
 /// glue script and names one wasm module.
 pub(crate) fn boot_document(name: &str, html: &str) -> Vec<String> {
 	let mut problems = Vec::new();
+
 	let tags = match script_tags(html) {
 		Ok(tags) => tags,
 		Err(error) => {
@@ -442,6 +444,7 @@ fn attribute(open: &str, name: &str) -> Option<String> {
 
 	if quote == '"' || quote == '\'' {
 		let value = rest[1..].split(quote).next()?;
+
 		return Some(value.to_owned());
 	}
 
@@ -536,6 +539,7 @@ fn render(problems: &[String], elapsed: Duration) -> String {
 			"caps" | "boot" => "ok",
 			_ => "ci",
 		};
+
 		let _ = writeln!(report, "{name}\t{state}\t{command}");
 	}
 
@@ -731,6 +735,7 @@ mod tests {
 		} else {
 			std::ffi::OsString::from("bash")
 		};
+
 		let output = std::process::Command::new(bash)
 			.arg(&script)
 			.output()

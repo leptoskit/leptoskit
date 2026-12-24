@@ -433,6 +433,7 @@ impl Toolchain {
 			.args(["-f", "-P", "16", "4"])
 			.arg(&unsigned)
 			.arg(&aligned))?;
+
 		let keystore = output.join("debug.keystore");
 
 		if !keystore.exists() {

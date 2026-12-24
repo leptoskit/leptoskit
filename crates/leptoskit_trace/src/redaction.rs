@@ -51,6 +51,7 @@ pub fn redact_text(input: &str) -> String {
 		} else {
 			ch
 		};
+
 		out.push(mapped);
 	}
 

@@ -60,6 +60,7 @@ pub(super) fn press(host: &Rc<Host>, event: &PointerEvent, point: (f32, f32)) ->
 pub(super) fn moved(host: &Rc<Host>, event: &PointerEvent) -> bool {
 	if !host.pressed.get() {
 		hover(host, event);
+
 		return false;
 	}
 

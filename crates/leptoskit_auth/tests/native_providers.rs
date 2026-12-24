@@ -516,6 +516,7 @@ async fn refusals_second_factors_and_taken_addresses_reach_the_app() {
 		let finished = rival.finish(&app, "google", &token, &returned).await;
 		let finished = rival.signed_in(finished).await;
 		assert_eq!(finished.outcome, ProviderOutcome::EmailInUse);
+
 		let wrong = rival
 			.post(&app, "/auth/oauth/continue", json!({ "token": "nope" }))
 			.await;

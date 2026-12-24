@@ -44,6 +44,7 @@ fn shared(name: &str) -> &'static Map<String, Value> {
 fn own(tag: &str) -> Option<Map<String, Value>> {
 	let start = format!("{{\"{tag}\":");
 	let line = DATA.lines().skip(1).find(|line| line.starts_with(&start))?;
+
 	match parse(line).remove(tag) {
 		Some(Value::Object(own)) => Some(own),
 		_ => unreachable!("`update_cldr` writes an object for every locale"),
@@ -72,6 +73,7 @@ impl Locale {
 	/// a language CLDR has no data for.
 	pub(crate) fn find(tag: &str) -> Option<Self> {
 		let id: LanguageIdentifier = tag.parse().ok()?;
+
 		let language = match id.language.as_str() {
 			// Codes that were replaced, which platforms still report.
 			"iw" => "he",
@@ -81,6 +83,7 @@ impl Locale {
 			"tl" => "fil",
 			language => language,
 		};
+
 		let region = id.region.as_ref().map(unic_langid::subtags::Region::as_str);
 		let script = id
 			.script
@@ -94,10 +97,12 @@ impl Locale {
 			});
 
 		let mut candidates = Vec::new();
+
 		if let Some(script) = script {
 			candidates.extend(region.map(|region| format!("{language}-{script}-{region}")));
 			candidates.push(format!("{language}-{script}"));
 		}
+
 		candidates.extend(region.map(|region| format!("{language}-{region}")));
 		candidates.push(language.to_owned());
 
@@ -157,6 +162,7 @@ fn inherit(tag: &str, own_values: Map<String, Value>) -> Map<String, Value> {
 	}
 
 	let mut merged = Map::new();
+
 	for values in chain.into_iter().rev() {
 		for (key, value) in values {
 			if value.is_null() {
@@ -166,6 +172,7 @@ fn inherit(tag: &str, own_values: Map<String, Value>) -> Map<String, Value> {
 			}
 		}
 	}
+
 	merged
 }
 
@@ -179,10 +186,12 @@ fn above(tag: &str) -> (String, Map<String, Value>) {
 	}
 
 	let mut shorter = tag;
+
 	while let Some((rest, _)) = shorter.rsplit_once('-') {
 		if let Some(values) = own(rest) {
 			return (rest.to_owned(), values);
 		}
+
 		shorter = rest;
 	}
 
@@ -271,6 +280,7 @@ mod tests {
 		assert_eq!(decimal("de-US"), (",".to_owned(), true));
 		assert_eq!(decimal("es"), (",".to_owned(), false));
 		assert_eq!(decimal("es-MX"), (".".to_owned(), true));
+
 		assert_eq!(decimal("pt-BR"), decimal("pt"));
 		assert!(Locale::find("xx").is_none());
 		assert_eq!(decimal("iw"), decimal("he"));

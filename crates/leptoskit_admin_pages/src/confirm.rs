@@ -239,6 +239,7 @@ impl Confirm {
 				} else {
 					String::new()
 				},
+
 				choice: ask.choices.get(chosen).map(|(value, _)| value.clone()),
 			})
 		});
@@ -366,6 +367,7 @@ impl Confirm {
 		} else {
 			style::BUTTON_PRIMARY
 		};
+
 		let yes = match &ask.download {
 			// A download is the browser's own: the link is followed, and the
 			// sheet closes once it has been.
@@ -383,6 +385,7 @@ impl Confirm {
 				.enabled(ready)
 				.on_press(move || confirm.confirm()),
 		};
+
 		let yes = yes
 			.id("confirm-yes")
 			.class(yes_class)

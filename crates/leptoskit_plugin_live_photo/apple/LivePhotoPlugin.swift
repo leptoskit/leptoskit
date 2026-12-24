@@ -41,6 +41,7 @@ public final class LivePhotoPlugin: NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
+
         guard let method = Method(rawValue: method) else { throw PluginError.unavailable }
 
         switch method {
@@ -63,9 +64,11 @@ public final class LivePhotoPlugin: NativePlugin {
 
     public func close() {
         closed = true
+
         for id in Array(sessions.keys) {
             try? release(id)
         }
+
         NativeLivePhotoBinding.view = nil
     }
 
@@ -75,8 +78,10 @@ public final class LivePhotoPlugin: NativePlugin {
         view.livePhoto = livePhoto
         let id = nextId
         nextId = nextId &+ 1
+
         if nextId == 0 { nextId = 1 }
         sessions[id] = Session(view: view)
+
         return LivePhotoWire.sessionId(id)
     }
 
@@ -84,6 +89,7 @@ public final class LivePhotoPlugin: NativePlugin {
         guard let session = sessions[id], session.view.livePhoto != nil else {
             throw PluginError.invalidArgument
         }
+
         let playbackStyle: PHLivePhotoViewPlaybackStyle = style == 0 ? .hint : .full
         session.view.startPlayback(with: playbackStyle)
         session.playing = true
@@ -97,6 +103,7 @@ public final class LivePhotoPlugin: NativePlugin {
 
     private func status(_ id: UInt32) throws -> Data {
         guard let session = sessions[id] else { throw PluginError.invalidArgument }
+
         return LivePhotoWire.status(active: true, playing: session.playing)
     }
 
@@ -104,6 +111,7 @@ public final class LivePhotoPlugin: NativePlugin {
         guard let session = sessions.removeValue(forKey: id) else {
             throw PluginError.invalidArgument
         }
+
         session.view.stopPlayback()
         session.view.livePhoto = nil
         session.view.removeFromSuperview()
@@ -112,9 +120,12 @@ public final class LivePhotoPlugin: NativePlugin {
     private func loadLivePhoto(uri: String) async throws -> PHLivePhoto {
         if uri.hasPrefix("ph://") {
             let identifier = String(uri.dropFirst("ph://".count))
+
             guard !identifier.isEmpty else { throw PluginError.invalidArgument }
             let assets = PHAsset.fetchAssets(withLocalIdentifiers: [identifier], options: nil)
+
             guard let asset = assets.firstObject else { throw PluginError.unavailable }
+
             return try await withCheckedThrowingContinuation { continuation in
                 PHImageManager.default().requestLivePhoto(
                     for: asset,
@@ -122,8 +133,10 @@ public final class LivePhotoPlugin: NativePlugin {
                     contentMode: .aspectFit,
                     options: nil
                 ) { livePhoto, info in
+
                     if let cancelled = info?[PHImageCancelledKey] as? Bool, cancelled {
                         continuation.resume(throwing: PluginError.cancelled)
+
                     } else if let livePhoto {
                         continuation.resume(returning: livePhoto)
                     } else {
@@ -136,6 +149,7 @@ public final class LivePhotoPlugin: NativePlugin {
         guard let url = URL(string: uri), url.isFileURL else {
             throw PluginError.invalidArgument
         }
+
         // File-based Live Photos need paired resources; without them the host
         // reports Unavailable rather than inventing motion.
         throw PluginError.unavailable

@@ -77,6 +77,7 @@ mod tests {
 			let error = validate(&BTreeMap::from([("VALUE".into(), value.into())])).unwrap_err();
 			assert!(!error.to_string().contains(value));
 		}
+
 		assert!(validate(&BTreeMap::from([("BAD-NAME".into(), "x".into())])).is_err());
 		assert!(validate(&BTreeMap::from([("VALUE".into(), "x".repeat(8193))])).is_err());
 		let many = (0..129).map(|i| (format!("V{i}"), String::new())).collect();
@@ -84,6 +85,7 @@ mod tests {
 		let large = (0..5)
 			.map(|i| (format!("V{i}"), "x".repeat(8192)))
 			.collect();
+
 		assert!(validate(&large).is_err());
 	}
 

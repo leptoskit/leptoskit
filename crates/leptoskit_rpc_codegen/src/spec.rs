@@ -434,6 +434,7 @@ impl ApiSpec {
 		}
 
 		let mut spec = ApiSpecWire::deserialize(value).map_err(CodegenError::Deserialize)?;
+
 		if found < 4 {
 			// Earlier servers marked `Option` arguments required, and clients
 			// treated every nullable argument as optional.
@@ -445,6 +446,7 @@ impl ApiSpec {
 				param.required &= !schema_is_nullable(&param.schema);
 			}
 		}
+
 		spec.leptoskit_rpc_spec = SPEC_VERSION;
 		Ok(spec)
 	}
@@ -900,10 +902,12 @@ mod tests {
 		let mut spec = ApiSpec::empty("demo", "1.2.3");
 		spec.functions = vec![list];
 		let mut document = serde_json::to_value(spec).expect("spec JSON");
+
 		for version in OLDEST_SPEC_VERSION..=SPEC_VERSION {
 			document[SPEC_MARKER] = Value::from(version);
 			let json = document.to_string();
 			let expected = ApiSpec::from_json(&json).expect("supported version");
+
 			assert_eq!(expected.leptoskit_rpc_spec, SPEC_VERSION);
 			assert_eq!(expected.functions[0].params[0].required, version >= 4);
 			assert_eq!(expected.rpc_path, DEFAULT_RPC_PATH);
@@ -939,6 +943,7 @@ mod tests {
 		assert_eq!(legacy.channels, []);
 		document["unknown"] = Value::Bool(true);
 		assert!(serde_json::from_value::<ApiSpec>(document.clone()).is_err());
+
 		document.as_object_mut().unwrap().remove("unknown");
 		document["functions"] = Value::Bool(false);
 		assert!(matches!(

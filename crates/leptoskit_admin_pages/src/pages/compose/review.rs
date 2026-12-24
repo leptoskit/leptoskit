@@ -79,6 +79,7 @@ impl Writing {
 				Tone::Warn,
 				"Wait for the draft to save: what's sent is what's saved.".to_owned(),
 			)));
+
 			return;
 		}
 
@@ -284,6 +285,7 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 	} else {
 		message.title.clone()
 	};
+
 	let mut who = audience::words(target.as_ref());
 
 	if let Estimate::Counted(reach) = &estimate {
@@ -294,6 +296,7 @@ pub(super) fn card(draft: &Draft, writing: Option<Writing>) -> Element {
 		When::Now if fields.expires.trim().is_empty() => "Now, as soon as it's sent".to_owned(),
 		_ => draft.delivery.words.clone(),
 	};
+
 	let mut card = components::card("4 · Review")
 		.station(crate::send_workings::DRAWER, "Check", "check_send")
 		.test_id("composer-review")

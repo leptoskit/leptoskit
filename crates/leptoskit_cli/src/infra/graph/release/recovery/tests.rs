@@ -45,6 +45,7 @@ fn recovery_cannot_change_artifact_version_selection_host_or_provider_intent() {
 		"extra",
 	] {
 		let (mut current, old) = plans();
+
 		match field {
 			"version" | "manifest" | "trust" => current[field] = json!("changed"),
 			"configuration" | "files" => current["inputs"][field] = json!("changed"),
@@ -54,6 +55,7 @@ fn recovery_cannot_change_artifact_version_selection_host_or_provider_intent() {
 			"extra" => current["new_field"] = json!(true),
 			_ => unreachable!(),
 		}
+
 		assert!(select(current, &old).is_err(), "{field}");
 	}
 }
@@ -113,6 +115,7 @@ fn historical_plan_bytes_require_an_independent_pin() {
 	};
 	assert_eq!(load(&args).unwrap(), Some(old));
 	std::fs::write(&path, b"{}").unwrap();
+
 	assert!(load(&args).is_err());
 	args.recover_plan_sha256 = Some("invalid".into());
 	assert!(load(&args).is_err());

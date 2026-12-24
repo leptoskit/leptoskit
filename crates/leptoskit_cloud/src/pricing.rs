@@ -255,6 +255,7 @@ impl UnitPrice {
 		} else {
 			whole
 		};
+
 		saturate(rounded)
 	}
 }
@@ -736,6 +737,7 @@ impl EstimateInput {
 			} else {
 				String::new()
 			};
+
 			self.say(format!(
 				"{environment}: {what} runs {min} `{size}` replica{} all month{scaling}.",
 				plural(u64::from(min))

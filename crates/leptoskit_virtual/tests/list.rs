@@ -490,6 +490,7 @@ fn dynamic_virtual_list_reports_measured_heights_via_on_layout() -> Result<(), T
 					2 => "h-[64px]",
 					_ => "h-[40px]",
 				};
+
 				View()
 					.class(height)
 					.child(Text(format!("Dynamic {}", item.index)))
@@ -568,6 +569,7 @@ fn virtual_grid_materializes_only_visible_cells_of_one_million_cell_grid() {
 			.as_deref(),
 		Some("R5000C20")
 	);
+
 	assert!(
 		elapsed.as_millis() < 100,
 		"1M-cell VirtualGrid viewport build took {elapsed:?}"
@@ -638,6 +640,7 @@ fn a_measured_sideways_list_reports_widths_in_either_direction() -> Result<(), T
 				} else {
 					"w-[60px] h-[40px]"
 				};
+
 				View()
 					.class(width)
 					.aria_label(format!("Card {}", item.index))

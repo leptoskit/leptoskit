@@ -53,17 +53,21 @@ class WatchSyncPlugin(
 
     private val dataListener =
         DataClient.OnDataChangedListener { buffer: DataEventBuffer ->
+
             for (event in buffer) {
                 if (event.type == DataEvent.TYPE_CHANGED) {
                     val uri = event.dataItem.uri
                     val selfId = localNodeId
+
                     if (selfId != null && uri.host == selfId) continue
                     val map = DataMapItem.fromDataItem(event.dataItem).dataMap
                     val id = map.getString("id") ?: ""
                     val topic = map.getString("topic") ?: uri.path ?: "/transfer"
                     val inline = map.getByteArray("payload")
                     val asset = if (inline == null) map.getAsset("payload_asset") else null
+
                     if (id.isNotEmpty()) pendingUris[id] = uri
+
                     if (inline != null) {
                         enqueue(encodeEnvelope(id, topic, System.currentTimeMillis(), inline))
                     } else if (asset != null) {
@@ -90,6 +94,7 @@ class WatchSyncPlugin(
         payload: ByteBuffer,
     ): ByteArray {
         if (closed) throw PluginException(PluginException.CANCELLED)
+
         return when (method) {
             0 -> status()
             1 -> sendMessage(payload)
@@ -135,6 +140,7 @@ class WatchSyncPlugin(
             .getDataClient(context)
             .getFdForAsset(asset)
             .addOnSuccessListener(assetExecutor) { result ->
+
                 if (closed) return@addOnSuccessListener
                 val bytes =
                     runCatching { result.inputStream.use { stream -> stream.readBytes() } }
@@ -152,21 +158,27 @@ class WatchSyncPlugin(
                 }
         val peer = nodes.firstOrNull()
         var flags = 1 // supported
+
         if (peer != null) {
             flags = flags or 2 or 8 // paired + installed
+
             if (peer.isNearby) flags = flags or 4 // reachable
         }
+
         return encodeStatus(2, flags, peer?.displayName)
     }
 
     private suspend fun watchStatus(payload: ByteBuffer): ByteArray {
         val last = ByteArray(payload.remaining())
         payload.duplicate().get(last)
+
         while (!closed) {
             val current = status()
+
             if (!current.contentEquals(last)) return current
             delay(1_500L)
         }
+
         throw PluginException(PluginException.CANCELLED)
     }
 
@@ -176,11 +188,14 @@ class WatchSyncPlugin(
         val data = reader.bytes()
         reader.finished()
         val nodes = Wearable.getNodeClient(context).connectedNodes.awaitResult()
+
         if (nodes.isEmpty()) throw PluginException(PluginException.UNAVAILABLE)
         val client = Wearable.getMessageClient(context)
+
         for (node in nodes) {
             client.sendMessage(node.id, topic, data).awaitResult()
         }
+
         return ByteArray(0)
     }
 
@@ -193,20 +208,24 @@ class WatchSyncPlugin(
         reader.finished()
         val safeId = Uri.encode(id)
         val request =
+
             PutDataMapRequest.create("/leptoskit/transfer/$safeId").apply {
                 dataMap.putString("id", id)
                 dataMap.putString("topic", topic)
+
                 if (data.size > INLINE_DATA_LIMIT) {
                     dataMap.putAsset("payload_asset", Asset.createFromBytes(data))
                 } else {
                     dataMap.putByteArray("payload", data)
                 }
+
                 dataMap.putLong("ts", System.currentTimeMillis())
             }
         Wearable
             .getDataClient(context)
             .putDataItem(request.asPutDataRequest().setUrgent())
             .awaitResult()
+
         return ByteArray(0)
     }
 
@@ -215,9 +234,11 @@ class WatchSyncPlugin(
         val id = reader.string()
         reader.finished()
         val uri = pendingUris.remove(id)
+
         if (uri != null) {
             runCatching { Wearable.getDataClient(context).deleteDataItems(uri).awaitResult() }
         }
+
         return ByteArray(0)
     }
 
@@ -225,15 +246,18 @@ class WatchSyncPlugin(
         val deferred =
             synchronized(lock) {
                 val existing = incoming.pollFirst()
+
                 if (existing != null) return existing
                 CompletableDeferred<ByteArray>().also { incomingWaiter = it }
             }
+
         return deferred.await()
     }
 
     private fun enqueue(envelope: ByteArray) {
         synchronized(lock) {
             val waiter = incomingWaiter
+
             if (waiter != null) {
                 incomingWaiter = null
                 waiter.complete(envelope)
@@ -252,9 +276,11 @@ class WatchSyncPlugin(
 private suspend fun <T> Task<T>.awaitResult(): T =
     suspendCancellableCoroutine { cont ->
         addOnSuccessListener { result ->
+
             if (cont.isActive) cont.resume(result)
         }
         addOnFailureListener { error ->
+
             if (cont.isActive) cont.resumeWithException(error)
         }
         addOnCanceledListener {
@@ -271,14 +297,17 @@ private class WireReader(
 
     fun u32(): Int {
         if (buf.remaining() < 4) throw PluginException(PluginException.INVALID_ARGUMENT)
+
         return buf.int
     }
 
     fun bytes(): ByteArray {
         val len = u32()
+
         if (len < 0 || len > buf.remaining()) throw PluginException(PluginException.INVALID_ARGUMENT)
         val out = ByteArray(len)
         buf.get(out)
+
         return out
     }
 
@@ -297,6 +326,7 @@ private fun encodeStatus(
     val out = ByteArrayOutputStream()
     writeU32(out, transport)
     writeU32(out, flags)
+
     if (peerName == null) {
         writeU32(out, ABSENT)
     } else {
@@ -304,6 +334,7 @@ private fun encodeStatus(
         writeU32(out, bytes.size)
         out.write(bytes)
     }
+
     return out.toByteArray()
 }
 
@@ -318,6 +349,7 @@ private fun encodeEnvelope(
     writeBytes(out, topic.toByteArray(Charsets.UTF_8))
     writeI64(out, receivedMs)
     writeBytes(out, payload)
+
     return out.toByteArray()
 }
 

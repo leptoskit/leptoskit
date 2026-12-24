@@ -134,6 +134,7 @@ impl OrganizationSetup {
 
 		let invitation = match (state.invitation.data(), state.invitation.error()) {
 			(Some(invitation), _) => invitation,
+
 			(None, Some(error)) if error.error == "not_found" => {
 				return root.child(card(
 					messages.setup_title(None),
@@ -141,6 +142,7 @@ impl OrganizationSetup {
 					Alert(messages.setup_ended()).class(appearance.class(Part::Alert)),
 				));
 			}
+
 			(None, error) => {
 				let query = state.invitation;
 				return root.child(card(
@@ -150,6 +152,7 @@ impl OrganizationSetup {
 				));
 			}
 		};
+
 		let title = messages.setup_title(Some(&invitation.organization));
 
 		match state.session.data() {
@@ -266,6 +269,7 @@ impl SetupState {
 		);
 		let proof = Proof::new(mfa);
 		let setting_up = move || signed_in() && access.get().is_some();
+
 		let parts = move || invitation.data().map(|link| link.parts).unwrap_or_default();
 		let domains = DomainsState::new(access, move || setting_up() && parts().domains);
 		let sso = SsoState::new(proof, access, move || setting_up() && parts().sso);

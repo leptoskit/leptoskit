@@ -25,6 +25,7 @@ class LivePhotoPlugin(
             2, 3, 4 -> LivePhotoWire.session(payload)
             else -> throw PluginException(PluginException.UNAVAILABLE)
         }
+
         throw PluginException(PluginException.UNAVAILABLE)
     }
 

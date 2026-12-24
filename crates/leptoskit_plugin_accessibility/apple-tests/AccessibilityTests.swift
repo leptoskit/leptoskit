@@ -69,6 +69,7 @@ func announcementsRefuseWhatRustRefuses() throws {
     for bytes in invalid {
         #expect(throws: PluginError.invalidArgument) { try Announcement(Data(bytes)) }
     }
+
     let long = Data([0, 0, 0, 0, 1, 0x10, 0, 0]) + Data(repeating: 0x61, count: 4097)
     #expect(throws: PluginError.tooLarge) { try Announcement(long) }
 }

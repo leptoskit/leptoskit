@@ -371,6 +371,7 @@ fn web_renderer_never_uses_tachys_custom_elements() {
 		("html.rs", include_str!("../src/html.rs")),
 		("styles.rs", include_str!("../src/styles.rs")),
 	];
+
 	for (name, source) in sources {
 		assert!(
 			!source.contains("element::custom")

@@ -91,6 +91,7 @@ pub(super) fn kamal(
 			clear.push(("LEPTOSKIT_APM_EXPORT_ENDPOINT", endpoint));
 			clear.push(("LEPTOSKIT_APM_EXPORT_PROTOCOL", protocol.to_owned()));
 		}
+
 		for (name, value) in clear {
 			for name in super::apm::names(name) {
 				config["env"]["clear"][name] = json!(value);

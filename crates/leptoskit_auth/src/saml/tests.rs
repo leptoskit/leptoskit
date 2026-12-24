@@ -18,6 +18,7 @@ const PREFIX_LIST_SIGNED: &str = include_str!("../../tests/data/saml/prefix-list
 const SHA1_SIGNED: &str = include_str!("../../tests/data/saml/sha1-signed.xml");
 const OTHER_KEY_SIGNED: &str = include_str!("../../tests/data/saml/other-key-signed.xml");
 const UNSIGNED: &str = include_str!("../../tests/data/saml/unsigned.xml");
+
 const EC_CERTIFICATE: &str = include_str!("../../tests/data/saml/idp-ec.pem");
 
 const ISSUER: &str = "https://idp.example/metadata";
@@ -437,6 +438,7 @@ fn a_request_asks_for_a_posted_response_here() {
 		root.attribute("Destination"),
 		Some("https://idp.example/sso?x=1")
 	);
+
 	assert_eq!(root.attribute("AssertionConsumerServiceURL"), Some(ACS));
 	assert_eq!(root.attribute("ProtocolBinding"), Some(HTTP_POST));
 	assert_eq!(root.attribute("ForceAuthn"), Some("true"));
@@ -472,10 +474,12 @@ fn inflate_stored(mut bytes: &[u8]) -> Vec<u8> {
 		assert_eq!(length, !check);
 		let end = 5 + usize::from(length);
 		out.extend_from_slice(&bytes[5..end]);
+
 		bytes = &bytes[end..];
 
 		if header & 1 == 1 {
 			assert!(bytes.is_empty(), "nothing after the last block");
+
 			return out;
 		}
 	}
@@ -500,6 +504,7 @@ fn the_request_rides_in_the_redirect_deflated() {
 	let deflated = base64::engine::general_purpose::STANDARD
 		.decode(&pairs["SAMLRequest"])
 		.expect("base64");
+
 	assert_eq!(inflate_stored(&deflated), request.as_bytes());
 
 	for size in [0, 1, 0xFFFF, 0x1_0000, 0x2_0003] {

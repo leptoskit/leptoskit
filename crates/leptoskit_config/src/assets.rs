@@ -116,6 +116,7 @@ impl IconsConfig {
 			IconPlatform::Web => self.web.as_ref().and_then(|p| p.image.as_ref()),
 			IconPlatform::Extension => self.extension.as_ref().and_then(|p| p.image.as_ref()),
 		};
+
 		override_path.or(self.image.as_ref())
 	}
 

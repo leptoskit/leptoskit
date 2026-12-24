@@ -39,6 +39,7 @@ pub(crate) fn portable(mut settings: ResolvedService) -> Result<ResolvedService>
 		"service secret delivery is unsupported; secret values must not enter receipts"
 	);
 	environment::validate(&settings.env)?;
+
 	match &mut settings.source {
 		ServiceSource::Package { .. } => {}
 		ServiceSource::Path { path } => *path = "source".into(),
@@ -49,6 +50,7 @@ pub(crate) fn portable(mut settings: ResolvedService) -> Result<ResolvedService>
 			)
 		}
 	}
+
 	Ok(settings)
 }
 
@@ -112,6 +114,7 @@ pub(crate) fn version(package: &toml::Value, workspace: &toml::Value) -> Result<
 	} else {
 		value.as_str()
 	};
+
 	Ok(version
 		.context("resolved package version missing")?
 		.to_owned())

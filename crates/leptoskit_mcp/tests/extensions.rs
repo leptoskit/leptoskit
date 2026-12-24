@@ -83,6 +83,7 @@ impl BearerVerifier for StaticTokenVerifier {
 			"tok-bob" => Ok(Caller::with_scopes("bob", ["read", "write"])),
 			_ => Err(McpError::Unauthorized("unknown token".to_owned())),
 		};
+
 		Box::pin(async move { caller })
 	}
 }
@@ -429,9 +430,11 @@ async fn mcp_tasks_lifecycle_cancel_and_tenant_isolation() {
 		else {
 			panic!("expected response");
 		};
+
 		if poll.result.as_ref().and_then(|v| v["status"].as_str()) == Some("completed") {
 			break;
 		}
+
 		tokio::time::sleep(Duration::from_millis(10)).await;
 	}
 

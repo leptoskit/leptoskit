@@ -70,6 +70,7 @@ fn folder() -> Result<std::path::PathBuf, String> {
 		Some(contents) if cfg!(target_os = "macos") && directory.ends_with("Contents/MacOS") => {
 			contents.join("Resources/assets")
 		}
+
 		_ => directory.join("assets"),
 	})
 }

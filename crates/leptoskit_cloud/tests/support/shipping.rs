@@ -1349,6 +1349,7 @@ pub async fn a_lapsed_release_waits_for_reconciliation(app: &App) {
 	shop.cluster.finish(&release, applied()).await.expect(200);
 	let sheet = shop.sheet("production", 1).await;
 	assert_eq!(sheet["deployment"]["state"], json!({ "state": "live" }));
+
 	assert_eq!(sheet["deployment"]["unknown"], false);
 
 	// An operator finds the release didn't apply.
@@ -1397,6 +1398,7 @@ pub async fn a_lapsed_release_waits_for_reconciliation(app: &App) {
 		shop.state("production", 1).await,
 		json!({ "state": "live" })
 	);
+
 	// The worker's late finish can't contradict the operator.
 	shop.cluster
 		.finish(&release, applied())

@@ -201,8 +201,10 @@ impl UsersState {
 				} else {
 					messages.operator_no_matches()
 				};
+
 				body.push(Status(empty).class(use_appearance().class(Part::Empty)));
 			}
+
 			Some(accounts) => {
 				body.extend(accounts.iter().map(|account| summary(account, open)));
 				let last = (accounts.len() >= PAGE)

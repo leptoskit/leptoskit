@@ -65,7 +65,6 @@ use support::wait_ready;
 use support::worker_owner;
 
 // ─── (1) cold start ──────────────────────────────────────────────────
-
 #[test]
 fn cold_start_builds_one_generation_with_private_modes() {
 	let root = volume();
@@ -140,7 +139,6 @@ fn bad_roots_are_refused_with_a_nonzero_exit() {
 }
 
 // ─── (2) same-day restart ────────────────────────────────────────────
-
 #[test]
 fn a_killed_process_reopens_the_same_generation_without_reseeding() -> Result<()> {
 	let root = volume();
@@ -198,7 +196,6 @@ fn count_events_in_db(root: &Path) -> Result<i64> {
 }
 
 // ─── (2b) a mutable day ──────────────────────────────────────────────
-
 /// How long the visit may go unanswered, across attempts, before the
 /// proof fails. The same patience as readiness: a batch is answered only
 /// after its rows commit, so a busy runner delays both.
@@ -387,7 +384,6 @@ fn a_published_generation_survives_visitor_changes_and_deletions_across_restarts
 }
 
 // ─── (3) reset ───────────────────────────────────────────────────────
-
 #[test]
 fn a_reset_replaces_the_image_and_collects_what_nobody_holds() -> Result<()> {
 	let root = volume();
@@ -543,7 +539,6 @@ fn assert_no_descriptors_into(old_generation: &Path, pid: u32) {
 }
 
 // ─── (4) SIGTERM ─────────────────────────────────────────────────────
-
 #[test]
 fn a_sigterm_with_a_stream_open_exits_zero_within_eight_seconds() {
 	let root = volume();
@@ -576,7 +571,6 @@ fn a_sigterm_with_a_stream_open_exits_zero_within_eight_seconds() {
 }
 
 // ─── (5) overlap and handoff ─────────────────────────────────────────
-
 #[test]
 fn an_overlap_hands_the_worker_over_and_completes_operations() -> Result<()> {
 	let root = volume();
@@ -726,7 +720,6 @@ fn an_overlap_hands_the_worker_over_and_completes_operations() -> Result<()> {
 }
 
 // ─── (6) midnight during an overlap ──────────────────────────────────
-
 #[test]
 fn a_simultaneous_midnight_builds_exactly_one_new_generation() -> Result<()> {
 	let root = volume();
@@ -782,7 +775,6 @@ fn a_simultaneous_midnight_builds_exactly_one_new_generation() -> Result<()> {
 }
 
 // ─── (7) crash during a build ────────────────────────────────────────
-
 #[test]
 fn a_crash_during_a_build_publishes_nothing_and_the_next_image_recovers() -> Result<()> {
 	let root = volume();
@@ -855,7 +847,6 @@ fn a_crash_during_a_build_publishes_nothing_and_the_next_image_recovers() -> Res
 }
 
 // ─── (8) failed initialization ───────────────────────────────────────
-
 #[test]
 fn a_failed_initialization_stays_unready_and_retries_in_a_fresh_image() {
 	let root = volume();
@@ -923,7 +914,6 @@ fn a_failed_initialization_stays_unready_and_retries_in_a_fresh_image() {
 }
 
 // ─── (9) dispatch boundaries ─────────────────────────────────────────
-
 /// A request that names two authorities — the site's host and a
 /// stranger's, here — must not be resolved by taking one of its Host
 /// values. The HTTP server may refuse the wire syntax itself (400); the
@@ -1237,7 +1227,6 @@ fn ipv6_loopback_authorities_route_and_foreign_hosts_are_refused() {
 }
 
 // ─── (10) schema drift ───────────────────────────────────────────────
-
 #[test]
 fn schema_drift_is_refused_before_any_database_changes() -> Result<()> {
 	let root = volume();
@@ -1313,7 +1302,6 @@ fn file_hash(path: &Path) -> [u8; 32] {
 }
 
 // ─── (10b) a corrupt published marker ────────────────────────────────
-
 /// A published generation whose marker cannot be read back — truncated
 /// JSON here — is a fail-closed fault: the process stays unready and
 /// reports it, and no database, credential, or marker byte is touched.
@@ -1438,7 +1426,6 @@ fn current_format_starts_beside_same_day_previous_format() -> Result<()> {
 }
 
 // ─── (11) cleanup and budget ─────────────────────────────────────────
-
 /// Retention recognizes a published generation structurally — a marker
 /// that names its own directory with seed evidence — regardless of the
 /// format or fingerprint this binary serves. A recent foreign-format

@@ -63,16 +63,19 @@ fn properties(css: &str) -> BTreeSet<String> {
 	// Declarations sit between a `{` and the next `}` with no `{` between.
 	while let Some(close) = rest.find('}') {
 		let block = &rest[..close];
+
 		if let Some(open) = block.rfind('{') {
 			for declaration in block[open + 1..].split(';') {
 				if let Some((property, _)) = declaration.split_once(':') {
 					let property = property.trim();
+
 					if !property.is_empty() {
 						found.insert(property.to_owned());
 					}
 				}
 			}
 		}
+
 		rest = &rest[close + 1..];
 	}
 
@@ -86,6 +89,7 @@ pub(crate) fn merge(defaults: &str, extra: &str) -> String {
 
 	for class in defaults.split_whitespace() {
 		let default = Utility::new(class);
+
 		if !extra.iter().any(|utility| utility.covers(&default)) && !out.contains(&class) {
 			out.push(class);
 		}

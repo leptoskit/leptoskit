@@ -29,9 +29,11 @@ pub(super) fn matches_offer(
 		let merchant = SolanaAddress::parse(&subscribe.accounts.get(1)?.pubkey).ok()?;
 		let program = SolanaAddress::parse(&prepared.program_id).ok()?;
 		let plan = find_plan(&program, &merchant, offer.plan_id)?;
+
 		if plan.address.to_string() != offer.plan_pda || prepared.plan_slug != offer.plan {
 			return Some(false);
 		}
+
 		let mint = SolanaAddress::parse(&offer.mint).ok()?;
 		let authority = find_subscription_authority(&program, payer, &mint)?.address;
 		let bytes = subscribe.data_bytes().ok()?;
@@ -56,26 +58,32 @@ pub(super) fn matches_offer(
 			None,
 		)
 		.ok()?;
+
 		for token in [spl_token_program_id(), token_2022_program_id()] {
 			let mut expected = Vec::new();
 			let ata = find_associated_token_address(payer, &mint, &token)?.address;
+
 			if prepared.needs_ata_create {
 				expected.push(
 					create_associated_token_account_idempotent_ix(payer, payer, &mint, &token)
 						.ok()?,
 				);
 			}
+
 			if prepared.needs_authority_init {
 				expected.push(
 					init_subscription_authority_ix(&program, payer, &mint, &ata, &token, None)
 						.ok()?,
 				);
 			}
+
 			expected.push(last.clone());
+
 			if expected == prepared.instructions {
 				return Some(true);
 			}
 		}
+
 		Some(false)
 	};
 	matches().unwrap_or(false)
@@ -108,8 +116,10 @@ pub(super) fn matches_subscription(
 		.ok()?;
 		Some(expected == *instruction)
 	};
+
 	matches().unwrap_or(false)
 }
+
 #[cfg(test)]
 mod tests {
 	use leptoskit_cloud::solana::PreparedSolanaAction;
@@ -144,6 +154,7 @@ mod tests {
 		};
 		assert!(matches_subscription(&payer, &info, &action, false));
 		assert!(!matches_subscription(&payer, &info, &action, true));
+
 		assert!(!matches_subscription(&plan, &info, &action, false));
 		action.instructions.push(action.instructions[0].clone());
 		assert!(!matches_subscription(&payer, &info, &action, false));

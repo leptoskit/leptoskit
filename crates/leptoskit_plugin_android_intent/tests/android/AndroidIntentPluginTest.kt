@@ -224,6 +224,7 @@ class AndroidIntentPluginTest {
         assertEquals(1, checkNotNull(extras.getBundle("bundle")).getInt("inner"))
         assertArrayEquals(byteArrayOf(0, -1), extras.getByteArray("bytes"))
         assertArrayEquals(booleanArrayOf(true, false), extras.getBooleanArray("bools"))
+
         assertArrayEquals(intArrayOf(1, -1), extras.getIntArray("ints"))
         assertArrayEquals(longArrayOf(Long.MAX_VALUE), extras.getLongArray("longs"))
         assertArrayEquals(doubleArrayOf(-0.5), extras.getDoubleArray("doubles"), 0.0)

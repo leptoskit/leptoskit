@@ -45,6 +45,7 @@ internal sealed class PrintJob {
             requireEscapes(value)
 
             val separator = value.indexOf("://")
+
             if (separator < 0) throw invalid()
 
             val scheme = value.substring(0, separator)
@@ -53,6 +54,7 @@ internal sealed class PrintJob {
             when (scheme) {
                 "https", "http" -> {
                     val authority = rest.split('/', '?', '#').firstOrNull().orEmpty()
+
                     if (authority.isEmpty() || '@' in authority) throw invalid()
                 }
 

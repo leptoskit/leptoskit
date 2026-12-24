@@ -30,6 +30,7 @@ pub(super) fn release(
 	distribution: &str,
 ) -> Value {
 	write(root, ".gitignore", ".leptoskit/\n");
+
 	if platform == "android" {
 		write(
 			root,
@@ -37,6 +38,7 @@ pub(super) fn release(
 			"applicationId = \"example.app\"",
 		);
 	}
+
 	write(
 		root,
 		&format!("platforms/{platform}/Cargo.toml"),
@@ -108,6 +110,7 @@ fn generated(dir: &Path, request: &Request) {
 	let size = u8::try_from(8 + version.len()).unwrap();
 	assert!(size < 128);
 	let mut wasm = b"\0asm\x01\0\0\0\0".to_vec();
+
 	wasm.push(size);
 	wasm.extend_from_slice(b"\x07version");
 	wasm.extend_from_slice(version.as_bytes());
@@ -121,6 +124,7 @@ fn generated(dir: &Path, request: &Request) {
 	] {
 		write(dir, path, "generated");
 	}
+
 	if platform == "ios" {
 		for path in [
 			"Info.plist",
@@ -199,9 +203,11 @@ pub(super) fn capture(
 			Ok(())
 		},
 	);
+
 	if generated_dir.is_dir() {
 		fs::remove_dir_all(generated_dir).unwrap();
 	}
+
 	Ok(serde_json::to_value(pin?)?)
 }
 
@@ -351,6 +357,7 @@ fn strict_pins_cannot_cross_requests_or_native_tracks() {
 			"{pointer}"
 		);
 	}
+
 	let mut third = strict_next(root, dir, &input);
 	assert_eq!(decide(&third).unwrap().route, Route::Ota);
 	third["previous"] = Value::Null;
@@ -391,6 +398,7 @@ fn incomplete_stale_or_ambiguous_builds_leave_no_receipt() {
 	let rejected = || panic!("must reject before invoking native tools");
 	write(dir, "data.json", "{}");
 	assert!(capture(root, dir, &input, "bad", |_| rejected()).is_err());
+
 	write(dir, "data.json", r#"{"schema":1}"#);
 	assert!(capture(root, dir, &input, "../escape", |_| rejected()).is_err());
 	write(root, ".leptoskit/ios/old", "stale");

@@ -3,7 +3,6 @@ package dev.leptoskit.plugins.background
 // Pure JVM tests for foreground-service type mapping, configuration encoding,
 // fallback/timeout policy, and service/worker/boot restart decisions. Run with
 // `kotlinc` against `BackgroundConfig.kt` with no Android runtime.
-
 fun main() {
     maskMappingChecks()
     configRoundTripChecks()
@@ -154,6 +153,7 @@ private fun configRoundTripChecks() {
             unicode.copy(intervalSecs = 0),
             unicode.copy(intervalSecs = MAX_INTERVAL_SECS + 1),
         )
+
     for (bad in invalidConfigs) {
         check(!bad.isValid()) { "Expected invalid config: $bad" }
         check(BackgroundConfigCodec.decode(BackgroundConfigCodec.encode(bad)) == null)

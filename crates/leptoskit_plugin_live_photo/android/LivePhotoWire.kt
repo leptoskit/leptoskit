@@ -16,13 +16,16 @@ internal object LivePhotoWire {
         if (uri.isEmpty() || '\u0000' in uri || uri.toByteArray(Charsets.UTF_8).size > MAX_URI_BYTES) {
             throw invalid()
         }
+
         return uri
     }
 
     fun session(payload: ByteBuffer): Int {
         val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val id = readU32(bytes)
+
         if (bytes.hasRemaining()) throw invalid()
+
         return id
     }
 
@@ -30,14 +33,18 @@ internal object LivePhotoWire {
         val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val id = readU32(bytes)
         val style = readU32(bytes)
+
         if (bytes.hasRemaining()) throw invalid()
+
         if (style > 1) throw invalid()
+
         return id to style
     }
 
     fun sessionId(id: Int): ByteArray {
         val buffer = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(id)
+
         return buffer.array()
     }
 
@@ -47,8 +54,11 @@ internal object LivePhotoWire {
     ): ByteArray {
         val buffer = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(WIRE_VERSION)
+
         buffer.putInt(if (active) 1 else 0)
+
         buffer.putInt(if (playing) 1 else 0)
+
         return buffer.array()
     }
 }
@@ -56,15 +66,19 @@ internal object LivePhotoWire {
 private fun readU32(bytes: ByteBuffer): Int {
     if (bytes.remaining() < 4) throw invalid()
     val value = bytes.int
+
     if (value < 0) throw invalid()
+
     return value
 }
 
 private fun readString(bytes: ByteBuffer): String {
     val length = readU32(bytes)
+
     if (bytes.remaining() < length) throw invalid()
     val slice = ByteArray(length)
     bytes.get(slice)
+
     return try {
         Charsets.UTF_8
             .newDecoder()

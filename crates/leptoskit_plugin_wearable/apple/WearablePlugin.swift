@@ -95,6 +95,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         closed = true
         stopPassive()
         stopLive()
+
         for waiter in waiters { waiter.resume(throwing: PluginError.cancelled) }
         waiters.removeAll()
     }
@@ -106,35 +107,43 @@ public final class WearablePlugin: NSObject, NativePlugin {
         appendU32(&out, 2) // PlatformKind::WatchOs
         appendU32(&out, mask)
         appendU32(&out, flags)
+
         return out
     }
 
     private func requestPermissions(mask: UInt32) async throws {
         var readTypes = Set<HKObjectType>()
+
         if mask & (1 << 0) != 0,
            let heartRate = HKObjectType.quantityType(forIdentifier: .heartRate) {
             readTypes.insert(heartRate)
         }
+
         if mask & (1 << 2) != 0,
            let spo2 = HKObjectType.quantityType(forIdentifier: .oxygenSaturation) {
             readTypes.insert(spo2)
         }
+
         if mask & (1 << 3) != 0,
            let skinTemp = HKObjectType.quantityType(forIdentifier: .appleSleepingWristTemperature) {
             readTypes.insert(skinTemp)
         }
+
         if mask & (1 << 4) != 0,
            let steps = HKObjectType.quantityType(forIdentifier: .stepCount) {
             readTypes.insert(steps)
         }
+
         if mask & (1 << 5) != 0,
            let floors = HKObjectType.quantityType(forIdentifier: .flightsClimbed) {
             readTypes.insert(floors)
         }
+
         if mask & (1 << 6) != 0,
            let cal = HKObjectType.quantityType(forIdentifier: .activeEnergyBurned) {
             readTypes.insert(cal)
         }
+
         if mask & (1 << 7) != 0,
            let dist = HKObjectType.quantityType(forIdentifier: .distanceWalkingRunning) {
             readTypes.insert(dist)
@@ -156,12 +165,14 @@ public final class WearablePlugin: NSObject, NativePlugin {
         ]
         let run = Passive()
         passive = run
+
         for (bit, identifier) in ids where mask & bit != 0 {
             guard let sampleType = HKObjectType.quantityType(forIdentifier: identifier) else { continue }
             let query = HKObserverQuery(
                 sampleType: sampleType, predicate: nil
             ) { @Sendable [weak self] _, completion, _ in
                 let delivery = Delivery(answer: completion)
+
                 Task { @MainActor in
                     await self?.readNew(sampleType, run)
                     delivery.answer()
@@ -178,6 +189,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
                     "wearable: no background updates for \(identifier.rawValue): \(error.localizedDescription)"
                 )
             }
+
             guard passive === run else { return }
         }
     }
@@ -186,6 +198,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         for query in observerQueries {
             healthStore.stop(query)
         }
+
         observerQueries.removeAll()
         passive = nil
     }
@@ -206,6 +219,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         let activityCode = data.withUnsafeBytes {
             UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self))
         }
+
         guard mask != 0, intervalMs >= 200 else { throw PluginError.invalidArgument }
 
         stopLive()
@@ -216,6 +230,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         let builder = session.associatedWorkoutBuilder()
         builder.dataSource = HKLiveWorkoutDataSource(healthStore: healthStore, workoutConfiguration: config)
         builder.delegate = self
+
         workoutSession = session
         workoutBuilder = builder
         let now = Date()
@@ -223,10 +238,12 @@ public final class WearablePlugin: NSObject, NativePlugin {
         live = run
         session.startActivity(with: now)
         try await builder.beginCollection(at: now)
+
         guard live === run else { return }
 
         if (mask & ((1 << 4) | (1 << 5))) != 0, CMPedometer.isStepCountingAvailable() {
             pedometer.startUpdates(from: now) { @Sendable [weak self] data, _ in
+
                 guard let data else { return }
                 let endMs = Int64(data.endDate.timeIntervalSince1970 * 1000)
                 let steps = data.numberOfSteps.doubleValue
@@ -247,6 +264,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         workoutBuilder = nil
         live = nil
         activeSession?.end()
+
         if let activeBuilder {
             activeBuilder.endCollection(withEnd: Date()) { _, _ in
                 activeBuilder.discardWorkout()
@@ -257,7 +275,9 @@ public final class WearablePlugin: NSObject, NativePlugin {
     /// Passes on a live session's running total as what it adds.
     private func enqueueTotal(_ run: Live, kind: UInt32, total: Double, endMs: Int64) {
         guard live === run, run.mask & (1 << kind) != 0,
+
               let added = run.totals.added(kind: kind, total: total, endMs: endMs) else { return }
+
         if kind == 4 {
             enqueue(Self.encodeSteps(startMs: added.startMs, endMs: endMs, count: Int64(added.amount)))
         } else {
@@ -268,12 +288,16 @@ public final class WearablePlugin: NSObject, NativePlugin {
     /// Passes on every sample written since the last read of this type.
     private func readNew(_ type: HKQuantityType, _ run: Passive) async {
         let name = type.identifier
+
         guard run.reading[name] == nil else {
             run.reading[name] = true
+
             return
         }
+
         defer { run.reading[name] = nil }
         var more = true
+
         while more, passive === run {
             run.reading[name] = false
             // The app takes a full buffer in one batch; wait for it to.
@@ -281,11 +305,14 @@ public final class WearablePlugin: NSObject, NativePlugin {
                 try? await Task.sleep(for: .milliseconds(200))
                 continue
             }
+
             guard let page = await newSamples(type, run) else { return }
             run.anchors[name] = page.anchor
+
             for reading in page.readings {
                 enqueue(reading)
             }
+
             more = page.isFull || run.reading[name] == true
         }
     }
@@ -304,10 +331,13 @@ public final class WearablePlugin: NSObject, NativePlugin {
                 anchor: run.anchors[type.identifier],
                 limit: Self.pageSize
             ) { @Sendable _, samples, _, anchor, error in
+
                 guard error == nil, let samples else {
                     continuation.resume(returning: nil)
+
                     return
                 }
+
                 continuation.resume(returning: Page(
                     anchor: anchor,
                     readings: samples.compactMap { ($0 as? HKQuantitySample).flatMap(Self.encodeQuantitySample) },
@@ -373,7 +403,9 @@ public final class WearablePlugin: NSObject, NativePlugin {
             buffer.removeFirst()
             dropped &+= 1
         }
+
         buffer.append(reading)
+
         if !waiters.isEmpty {
             let pending = waiters.removeFirst()
             pending.resume(returning: drainBatch())
@@ -384,6 +416,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         if !buffer.isEmpty || dropped > 0 {
             return drainBatch()
         }
+
         return try await withCheckedThrowingContinuation { continuation in
             waiters.append(continuation)
         }
@@ -394,17 +427,22 @@ public final class WearablePlugin: NSObject, NativePlugin {
         appendU32(&out, dropped)
         appendU32(&out, UInt32(buffer.count))
         dropped = 0
+
         for item in buffer {
             out.append(item)
         }
+
         buffer.removeAll()
+
         return out
     }
 
     private func readMask(_ data: Data) throws -> UInt32 {
         guard data.count == 4 else { throw PluginError.invalidArgument }
         let mask = data.withUnsafeBytes { UInt32(littleEndian: $0.loadUnaligned(as: UInt32.self)) }
+
         guard mask != 0 else { throw PluginError.invalidArgument }
+
         return mask
     }
 
@@ -414,6 +452,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         appendI64(&out, timeMs)
         appendF64(&out, bpm)
         appendU32(&out, accuracy)
+
         return out
     }
 
@@ -422,6 +461,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         appendU32(&out, kind)
         appendI64(&out, timeMs)
         appendF64(&out, value)
+
         return out
     }
 
@@ -431,6 +471,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         appendI64(&out, startMs)
         appendI64(&out, endMs)
         appendI64(&out, count)
+
         return out
     }
 
@@ -442,6 +483,7 @@ public final class WearablePlugin: NSObject, NativePlugin {
         appendI64(&out, startMs)
         appendI64(&out, endMs)
         appendF64(&out, value)
+
         return out
     }
     #else
@@ -451,16 +493,21 @@ public final class WearablePlugin: NSObject, NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         _ = payload.withUnsafeBytes { $0.count }
+
         if method == 0 {
             var out = Data()
             appendU32(&out, 0) // Unsupported on non-watchOS Apple hosts
             appendU32(&out, 0)
             appendU32(&out, 0)
+
             return out
         }
+
         if method == 1 {
+
             return encodeU32(4) // Unsupported
         }
+
         throw PluginError.unavailable
     }
     #endif
@@ -474,6 +521,7 @@ extension WearablePlugin: @preconcurrency HKLiveWorkoutBuilderDelegate {
     ) {
         guard let live, workoutBuilder === self.workoutBuilder else { return }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+
         for sampleType in collectedTypes {
             guard let quantityType = sampleType as? HKQuantityType,
                   let stats = workoutBuilder.statistics(for: quantityType) else { continue }
@@ -502,6 +550,7 @@ extension WearablePlugin: @preconcurrency HKLiveWorkoutBuilderDelegate {
 private func encodeU32(_ value: UInt32) -> Data {
     var out = Data()
     appendU32(&out, value)
+
     return out
 }
 

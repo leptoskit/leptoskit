@@ -54,6 +54,7 @@ impl Guard for McpCounterGuard {
 			if via == Via::Mcp {
 				seen.fetch_add(1, Ordering::SeqCst);
 			}
+
 			Ok(())
 		})
 	}

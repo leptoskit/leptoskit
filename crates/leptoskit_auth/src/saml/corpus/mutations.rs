@@ -180,6 +180,7 @@ fn mutate(bytes: &mut Vec<u8>, random: &mut Random) {
 				} else {
 					place(bytes, random)
 				};
+
 				bytes.splice(at..at, piece);
 			}
 		}

@@ -134,6 +134,7 @@ pub(crate) fn expand(input: &DeriveInput, krate: &TokenStream) -> syn::Result<To
 		Normalize::Lowercase => quote! { value = value.to_lowercase(); },
 		Normalize::Uppercase => quote! { value = value.to_uppercase(); },
 	});
+
 	let checks = checks(krate, &label, &args);
 	let rules = rules(krate, &args);
 	let schema = schema_rules(&args);

@@ -587,6 +587,7 @@ fn signing_in_as_them_asks_why_where_the_routes_keep_it() {
 	assert_eq!(screen.button("Sign in as them").props.enabled, Some(false));
 	screen.type_in(reason, "Ticket 4512: checkout fails for them");
 	assert_eq!(screen.button("Sign in as them").props.enabled, Some(true));
+
 	screen.tap(NativeKind::Button, "Sign in as them");
 	assert!(screen.has_button("Working…"), "the request is on its way");
 

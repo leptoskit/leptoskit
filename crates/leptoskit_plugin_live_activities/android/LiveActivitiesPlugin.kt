@@ -71,6 +71,7 @@ class LiveActivitiesPlugin(
             10 -> {
                 val request = AndroidLiveUpdateMessage.decode(payload)
                 postAndroidLiveUpdate(request)
+
                 return encodeIdentifier(request.id)
             }
 
@@ -79,6 +80,7 @@ class LiveActivitiesPlugin(
                 val id = reader.identifier()
                 reader.finish()
                 endAndroidLiveUpdate(id)
+
                 return byteArrayOf()
             }
 
@@ -128,6 +130,7 @@ class LiveActivitiesPlugin(
             } else {
                 android.R.drawable.ic_dialog_info
             }
+
         val scaledMax = 1000
         val scaledProgress = (request.progress * scaledMax).toInt().coerceIn(0, scaledMax)
 
@@ -181,11 +184,13 @@ class LiveActivitiesPlugin(
                 for (entry in request.segments) {
                     val segment =
                         segmentClass.getConstructor(Int::class.javaPrimitiveType).newInstance(entry.length)
+
                     if (entry.colorHex != null) {
                         segmentClass
                             .getMethod("setColor", Int::class.javaPrimitiveType)
                             .invoke(segment, Color.parseColor(entry.colorHex))
                     }
+
                     addSegment.invoke(style, segment)
                     totalLength += entry.length
                 }
@@ -200,6 +205,7 @@ class LiveActivitiesPlugin(
                     .getMethod("setShortCriticalText", CharSequence::class.java)
                     .invoke(builder, request.shortCriticalText)
             }
+
             Notification.Builder::class.java
                 .getMethod("setRequestPromotedOngoing", Boolean::class.javaPrimitiveType)
                 .invoke(builder, true)
@@ -212,6 +218,7 @@ class LiveActivitiesPlugin(
 
     private fun encodeIdentifier(id: String): ByteArray {
         val utf8 = id.toByteArray(StandardCharsets.UTF_8)
+
         return ByteBuffer
             .allocate(4 + utf8.size)
             .order(ByteOrder.LITTLE_ENDIAN)
@@ -274,7 +281,9 @@ private object ScheduleMessage {
             1 -> if (seconds !in 1..86_400) throw PluginException(PluginException.INVALID_ARGUMENT)
             else -> throw PluginException(PluginException.INVALID_ARGUMENT)
         }
+
         val relevance = java.lang.Float.intBitsToFloat(reader.u32())
+
         if (!relevance.isFinite() || relevance < 0.0f || relevance > 1.0f) {
             throw PluginException(PluginException.INVALID_ARGUMENT)
         }
@@ -320,19 +329,25 @@ private data class AndroidLiveUpdateMessage(
         fun decode(payload: ByteBuffer): AndroidLiveUpdateMessage {
             val reader = Reader(payload, 4096)
             val id = reader.identifier()
+
             if (reader.u32() != 1) throw PluginException(PluginException.INVALID_ARGUMENT)
             val title = reader.text(128, required = true)
             val body = reader.text(256, required = false)
             val shortCriticalText = reader.text(32, required = false)
+
             val progress = java.lang.Float.intBitsToFloat(reader.u32())
+
             if (!progress.isFinite() || progress < 0.0f || progress > 1.0f) {
                 throw PluginException(PluginException.INVALID_ARGUMENT)
             }
+
             val count = reader.u32()
+
             if (count < 0 || count > 8) throw PluginException(PluginException.TOO_LARGE)
             val segments = ArrayList<ProgressSegment>(count)
             repeat(count) {
                 val length = reader.u32()
+
                 if (length !in 1..10_000) throw PluginException(PluginException.INVALID_ARGUMENT)
                 val colorHex =
                     when (reader.u32()) {
@@ -342,6 +357,7 @@ private data class AndroidLiveUpdateMessage(
 
                         1 -> {
                             val hex = reader.text(7, required = true)
+
                             if (!isValidHexColor(hex)) throw PluginException(PluginException.INVALID_ARGUMENT)
                             hex
                         }
@@ -352,7 +368,9 @@ private data class AndroidLiveUpdateMessage(
                     }
                 segments.add(ProgressSegment(length, colorHex))
             }
+
             reader.finish()
+
             return AndroidLiveUpdateMessage(id, title, body, shortCriticalText, progress, segments)
         }
 

@@ -99,6 +99,7 @@ fn firefox_session_installs_retries_and_tears_down() {
 	// After uninstall succeeds and installation fails, the next rebuild can
 	// retry installation rather than trying to uninstall a missing add-on.
 	driver.reinstall(extension.path()).unwrap();
+
 	drop(driver);
 	requests.join().unwrap();
 	web_socket.join().unwrap();

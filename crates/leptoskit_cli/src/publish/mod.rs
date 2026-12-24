@@ -15,6 +15,7 @@ pub mod firefox;
 pub mod google;
 pub mod http;
 pub mod images;
+
 pub mod listing;
 
 pub mod macos;
@@ -25,6 +26,7 @@ pub mod quest;
 pub mod screenshots;
 pub mod secrets;
 pub mod solana;
+
 pub mod solana_artifact;
 pub mod steps;
 pub mod tools;
@@ -378,6 +380,7 @@ pub fn run(args: &PublishArgs) -> Result<()> {
 	}
 
 	let (config, root) = LeptoskitConfig::load()?;
+
 	for store in &args.stores {
 		anyhow::ensure!(
 			!PREFLIGHT_ONLY_STORES.contains(&store.as_str()),
@@ -385,6 +388,7 @@ pub fn run(args: &PublishArgs) -> Result<()> {
 			 `lk publish {store}` does not upload packages."
 		);
 	}
+
 	let credentials = Credentials::load(args.credentials.as_deref(), &root)?;
 
 	if args.stores.iter().any(|store| store == "screenshots") {
@@ -1023,6 +1027,7 @@ impl Session<'_> {
 			} else {
 				crate::native::safari::ENTITLEMENTS.to_owned()
 			};
+
 			std::fs::write(path, entitlements)?;
 		}
 
@@ -1630,6 +1635,7 @@ fn solana_steps(run: &SolanaRun<'_>) -> Vec<Step> {
 			"the rejection email names the cause, and only a new submission clears it",
 			"the release shows as published in the portal",
 		));
+
 		return steps;
 	}
 

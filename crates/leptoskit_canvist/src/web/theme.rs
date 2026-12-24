@@ -377,6 +377,7 @@ fn parse_rgb(css: &str) -> Option<Color> {
 	let mut parts = numbers.split(',').map(|part| part.trim().parse::<f32>());
 	let mut channel = || Some(parts.next()?.ok()?.round().clamp(0.0, 255.0) as u8);
 	let (r, g, b) = (channel()?, channel()?, channel()?);
+
 	let alpha = match parts.next() {
 		Some(alpha) => (alpha.ok()?.clamp(0.0, 1.0) * 255.0).round() as u8,
 		None => u8::MAX,

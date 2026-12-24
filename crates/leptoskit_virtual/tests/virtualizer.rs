@@ -611,10 +611,12 @@ fn a_uniform_list_matches_the_table_it_skips() {
 
 			for step in -4..(4 * 210) {
 				let offset = f64::from(step) * size / 4.0 + padding_start;
+
 				for _ in 0..2 {
 					uniform.scroll_to(offset);
 					table.scroll_to(offset);
 				}
+
 				assert_eq!(
 					uniform.items(),
 					table.items(),

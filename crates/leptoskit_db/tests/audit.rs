@@ -483,6 +483,7 @@ async fn reading_the_log_fails_closed() {
 			Some(actor) => entry.actor.eq(actor.uuid()),
 			None => Expr::never(),
 		});
+
 		let as_ada_reader = reading(Context::new().with(Actor::from_uuid(ada)).with(own));
 		let mine = AuditEntry::query().all(&as_ada_reader).await.unwrap();
 		assert_eq!(mine.len(), 1);

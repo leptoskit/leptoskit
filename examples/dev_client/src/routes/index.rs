@@ -23,6 +23,7 @@ pub fn session() -> Session {
 		} else {
 			"android"
 		},
+
 		address: RwSignal::new(String::new()),
 		status: RwSignal::new(String::new()),
 		connect: Arc::new(follow),

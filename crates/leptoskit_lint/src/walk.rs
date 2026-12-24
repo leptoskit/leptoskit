@@ -351,6 +351,7 @@ pub fn discover_projects(paths: &[PathBuf]) -> Result<Vec<PathBuf>, LintError> {
 				path: path.clone(),
 				source,
 			})?;
+
 			if entry.file_type().is_some_and(|kind| kind.is_file())
 				&& entry.file_name() == leptoskit_config::CONFIG_FILE
 				&& let Some(parent) = entry.path().parent()
@@ -386,6 +387,7 @@ pub fn suggest_components(paths: &[PathBuf]) -> Result<Vec<ComponentSuggestion>,
 			if scope.excludes(&path) {
 				return Ok(Vec::new());
 			}
+
 			let source = std::fs::read_to_string(&path).map_err(|source| LintError::Read {
 				path: path.clone(),
 				source,
@@ -393,6 +395,7 @@ pub fn suggest_components(paths: &[PathBuf]) -> Result<Vec<ComponentSuggestion>,
 			if is_generated(&source) {
 				return Ok(Vec::new());
 			}
+
 			let Ok(parsed) = syn::parse_file(&source) else {
 				return Ok(Vec::new());
 			};

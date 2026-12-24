@@ -151,6 +151,7 @@ class NetworkPluginTest {
         assertEquals(NetworkTransports.OTHER, NetworkTransports.bits(emptyList(), PRIMARY_OTHER))
         assertEquals(NetworkTransports.WIFI, NetworkTransports.bits(emptyList(), PRIMARY_WIFI))
         assertEquals(0, NetworkTransports.bits(emptyList(), PRIMARY_NONE))
+
         assertEquals(NetworkTransports.MASK, NetworkTransports.bits(NetworkTransports.CODES, PRIMARY_OTHER))
     }
 
@@ -161,6 +162,7 @@ class NetworkPluginTest {
                 withPlugin { plugin ->
                     val unknownBit = VPN_OVER_WIFI.copyOf()
                     unknownBit[TRANSPORTS_OFFSET] = 0x80.toByte()
+
                     for (payload in listOf(unknownBit, VPN_OVER_WIFI.copyOf(LEGACY_SNAPSHOT_BYTES))) {
                         val error =
                             runCatching { plugin.invoke(WAIT_FOR_CHANGE, ByteBuffer.wrap(payload)) }
@@ -209,6 +211,7 @@ class NetworkPluginTest {
         assertTrue(input.int in 0..4)
         val transports = input.int
         assertEquals(0, transports and NetworkTransports.MASK.inv())
+
         if (bytes[0].toInt() == PRIMARY_NONE) assertEquals(0, transports)
     }
 }

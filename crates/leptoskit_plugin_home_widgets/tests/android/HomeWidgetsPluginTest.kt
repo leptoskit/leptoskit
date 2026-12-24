@@ -187,6 +187,7 @@ class HomeWidgetsPluginTest {
                 // The first button has an icon and an edge, and the second neither.
                 for (part in listOf("icon", "edge")) {
                     val shown =
+
                         drawn
                             .descendants()
                             .filter { it.id == id(context, part) }
@@ -209,6 +210,7 @@ class HomeWidgetsPluginTest {
                 val column = WidgetNode.Stack(false, false, 0, 0, listOf(save, open))
                 val drawn = inflate(context, views.root(column), width = 160, height = 160)
                 val (wide, narrow) =
+
                     drawn.descendants().filter { it.id == id(context, "button") }.toList()
 
                 assertEquals(narrow.height, wide.height)
@@ -291,6 +293,7 @@ class HomeWidgetsPluginTest {
             View.MeasureSpec.makeMeasureSpec(down, View.MeasureSpec.EXACTLY),
         )
         parent.layout(0, 0, across, down)
+
         return drawn
     }
 
@@ -298,6 +301,7 @@ class HomeWidgetsPluginTest {
         sequence {
             yield(this@descendants)
             val group = this@descendants as? ViewGroup ?: return@sequence
+
             for (index in 0 until group.childCount) yieldAll(group.getChildAt(index).descendants())
         }
 
@@ -383,6 +387,7 @@ class HomeWidgetsPluginTest {
             append(iconName)
             appendU32(state)
             append(actionId)
+
             return out.toByteArray()
         }
 

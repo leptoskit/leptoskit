@@ -327,6 +327,7 @@ impl ClusterPostgres {
 		]);
 		let total = 1_u64.saturating_add(self.shards.len() as u64);
 		let bucket = usize::try_from(hash % total).unwrap_or(0);
+
 		if bucket == 0 {
 			None
 		} else {
@@ -1037,6 +1038,7 @@ pub async fn solana_collectible_subscriptions(
 		Some(slug) => crate::server::operator::Collectible::Slug(slug),
 		None => crate::server::operator::Collectible::All,
 	};
+
 	crate::server::operator::solana_collectible_subscriptions(cx, organization).await
 }
 

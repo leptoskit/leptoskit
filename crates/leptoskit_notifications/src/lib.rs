@@ -1375,6 +1375,7 @@ pub async fn send(
 				SendTarget::Recipients(_) => SendState::Complete,
 				_ => SendState::FanningOut,
 			},
+
 			targeted: audience.targeted,
 		});
 	}

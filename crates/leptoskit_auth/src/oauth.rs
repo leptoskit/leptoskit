@@ -1062,6 +1062,7 @@ impl Providers {
 			} else {
 				builder
 			};
+
 			let client = builder.build().unwrap_or_default();
 			Arc::new(Network { client, strict })
 		});
@@ -1252,8 +1253,10 @@ impl Providers {
 		let Some(uri) = endpoints.jwks_uri.as_deref() else {
 			return Ok(None);
 		};
+
 		let key = match self.key(uri, jws.header.kid.as_deref()).await {
 			Ok(key) => key,
+
 			Err(AuthError::Provider(_)) if jws.header.kid.is_some() => return Ok(None),
 			Err(error) => return Err(error),
 		};
@@ -2374,6 +2377,7 @@ impl Auth {
 		request: &RequestInfo,
 	) -> Result<ProviderStart> {
 		let resolved = self.flow_provider(provider, starting.tests()).await?;
+
 		let me = match starting {
 			Starting::Link(me) => Some(me),
 			_ => None,
@@ -2391,6 +2395,7 @@ impl Auth {
 				Starting::Test(intent) => intent,
 				_ => Intent::SignIn,
 			};
+
 			return self
 				.begin_saml(provider, idp, redirect_to, native, options, intent, request)
 				.await;
@@ -2404,6 +2409,7 @@ impl Auth {
 		} else {
 			options
 		};
+
 		let max_age = options.max_age.map(|max_age| max_age.as_secs());
 
 		if max_age.is_some() && provider.id_token_rules().is_none() {
@@ -2865,6 +2871,7 @@ impl Auth {
 				} else {
 					"email_verified"
 				};
+
 				let claimed = merged.get(flag).is_some_and(|value| {
 					value
 						.as_bool()

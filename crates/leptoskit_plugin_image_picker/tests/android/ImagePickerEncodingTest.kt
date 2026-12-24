@@ -31,6 +31,7 @@ object ImagePickerEncodingTest {
         require(uriBytes.decodeToString() == "file:///data/cache/photo.jpg")
         val mimeLength = buffer.int
         val mimeBytes = ByteArray(mimeLength)
+
         buffer.get(mimeBytes)
         require(mimeBytes.decodeToString() == "image/jpeg")
         require(buffer.int == 100)

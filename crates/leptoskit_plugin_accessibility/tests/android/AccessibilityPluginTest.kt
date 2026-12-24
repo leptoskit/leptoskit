@@ -77,10 +77,12 @@ class AccessibilityPluginTest {
                 val fields = ByteBuffer.wrap(plugin.invoke(0, direct(byteArrayOf()))).order(ByteOrder.LITTLE_ENDIAN)
                 val animations = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
                 assertTrue(fields.int in 1..2)
+
                 assertEquals(if (animations == 0f) 2 else 1, fields.int)
                 assertTrue(fields.int in 0..2)
                 assertTrue(fields.int in 0..2)
                 assertEquals(0, fields.int)
+
                 assertEquals(context.resources.configuration.fontScale, fields.float)
                 assertFalse(fields.hasRemaining())
 
@@ -106,12 +108,15 @@ class AccessibilityPluginTest {
 
                 coroutineScope {
                     val cancelled = async { plugin.invoke(1, direct(current)) }
+
                     yield()
                     assertCode(PluginException.BUSY) { plugin.invoke(1, direct(current)) }
                     cancelled.cancel()
+
                     yield()
 
                     val pending = async { plugin.invoke(1, direct(current)) }
+
                     yield()
                     assertTrue(pending.isActive)
                     plugin.close()

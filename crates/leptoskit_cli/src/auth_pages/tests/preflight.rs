@@ -70,6 +70,7 @@ fn a_directory_server_module_is_not_shadowed_by_a_generated_file() {
 	.unwrap_err();
 	// With the host's separator: Windows joins onto a verbatim path with `\\`.
 	let module = Path::new("sign_in").join("mod.rs");
+
 	assert!(
 		error.to_string().contains(&module.display().to_string()),
 		"{error}"
@@ -87,6 +88,7 @@ fn commented_module_declarations_are_not_duplicated_on_generation_or_rerun() {
 	fs::write(path.join("src/main.rs"), server).unwrap();
 	run(path, false);
 	let again = run(path, false);
+
 	assert!(again.changed.is_empty(), "{:?}", again.changed);
 	assert_eq!(read(path, "app_app/src/lib.rs"), client);
 	assert_eq!(read(path, "src/main.rs"), server);

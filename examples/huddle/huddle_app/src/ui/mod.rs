@@ -165,6 +165,7 @@ fn ChannelHeader(huddle: &Huddle) -> Element {
 			.aria_pressed(tab == which)
 			.on_press(move || huddle.tab.set(which))
 	};
+
 	let summarizing = huddle.summarize.is_pending();
 
 	View()

@@ -351,6 +351,7 @@ fn tracking(state: i32, reason: i32) -> TrackingState {
 			ffi::FAILURE_CAMERA_UNAVAILABLE => LimitedReason::CameraUnavailable,
 			_ => LimitedReason::Unknown,
 		}),
+
 		_ => TrackingState::NotAvailable,
 	}
 }

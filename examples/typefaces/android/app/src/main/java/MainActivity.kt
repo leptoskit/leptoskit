@@ -166,6 +166,7 @@ private fun noteDeepLink(intent: Intent?) {
     if (intent == null) {
         return
     }
+
     try {
         val plugin = Class.forName("dev.leptoskit.plugins.deeplink.DeepLinkPlugin")
         plugin.getMethod("noteIntentIfPresent", Intent::class.java).invoke(null, intent)

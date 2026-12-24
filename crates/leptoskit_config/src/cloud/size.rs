@@ -295,6 +295,7 @@ pub const fn check_sleep(sleep: Sleep, scale: Scale) -> Result<(), SleepError> {
 		Sleep::WhenIdle if scale.min > 0 => {
 			Err(SleepError::WhenIdleNeedsZeroMin { min: scale.min })
 		}
+
 		Sleep::Never if scale.min == 0 => Err(SleepError::NeverNeedsReplica),
 		Sleep::WhenIdle | Sleep::Never => Ok(()),
 	}

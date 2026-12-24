@@ -273,6 +273,7 @@ impl DirectoryState {
 			return row(title, [], details, self.actions(busy));
 		};
 		let this = *self;
+
 		let (warning, label, working): (String, String, bool) = match asking {
 			Asking::NewToken => (
 				messages.directory_new_token_warning(),
@@ -285,6 +286,7 @@ impl DirectoryState {
 				self.remove.is_pending(),
 			),
 		};
+
 		let asked = self.asking;
 
 		// The question goes under the token, where there's room for it.
@@ -312,6 +314,7 @@ impl DirectoryState {
 								if untrack(|| this.is_busy()) {
 									return;
 								}
+
 								asked.set(None);
 								this.back_focus.request();
 							})
@@ -329,6 +332,7 @@ impl DirectoryState {
 			if untrack(|| this.is_busy()) {
 				return;
 			}
+
 			this.problem.set(None);
 			this.turned_off.set(false);
 			this.asked.set(Some(asking));

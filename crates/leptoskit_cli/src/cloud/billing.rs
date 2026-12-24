@@ -501,6 +501,7 @@ pub(super) fn send_transaction(rpc_url: &url::Url, tx_base64: &str) -> Result<St
 		leptoskit_db::base58::decode_exact::<64>(signature).is_some(),
 		"Solana RPC returned an invalid transaction signature."
 	);
+
 	Ok(signature.to_owned())
 }
 

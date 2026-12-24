@@ -184,6 +184,7 @@ async fn service() -> Service {
 		push.clone(),
 	);
 	live.start().await.expect("live starts");
+
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
 	let address = listener.local_addr().unwrap();
 	tokio::spawn(async move {
@@ -291,9 +292,11 @@ async fn send_condition(
 	validate_only: bool,
 ) -> (u16, String) {
 	let mut spec = json!({ "category": "updates", "title": "Please update" });
+
 	if let (Some(spec), Some(extra)) = (spec.as_object_mut(), extra.as_object()) {
 		spec.extend(extra.clone());
 	}
+
 	post(
 		service,
 		"send",
@@ -406,9 +409,11 @@ fn blob(id: Uuid) -> String {
 	use std::fmt::Write as _;
 
 	let mut hex = String::from("x'");
+
 	for byte in id.as_bytes() {
 		let _ = write!(hex, "{byte:02x}");
 	}
+
 	hex.push('\'');
 	hex
 }
@@ -921,6 +926,7 @@ async fn only_live_matching_endpoints_bring_a_person_in() {
 	// Alice's Canadian phone matches the language.
 	let alice_phone =
 		id_of(&enroll(&service, ALICE, &apns(32), reports("fr-CA", "UTC", "1")).await);
+
 	enroll(&service, ALICE, &fcm(32), reports("en-CA", "UTC", "1")).await;
 
 	let (status, body) = send_condition(
@@ -976,6 +982,7 @@ async fn only_live_matching_endpoints_bring_a_person_in() {
 		2,
 		"Bob's en-GB phone and Alice's en-CA one: {rows:?}"
 	);
+
 	assert!(
 		rows.iter()
 			.any(|row| row["person"] == json!(BOB) && row["platform"] == "apns")

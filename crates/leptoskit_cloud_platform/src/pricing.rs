@@ -283,6 +283,7 @@ pub fn cost_model(scale: ScaleTier) -> CostModel {
 		0.0
 	} else {
 		let raw = (monthly_gross_profit_cents as f64 / monthly_revenue_cents as f64) * 100.0;
+
 		(raw * 10.0).round() / 10.0
 	};
 
@@ -314,12 +315,15 @@ fn format_usd(cents: i64) -> String {
 	let rem = abs % 100;
 	let digits = dollars.to_string();
 	let mut grouped = String::with_capacity(digits.len() + digits.len() / 3);
+
 	for (idx, ch) in digits.chars().enumerate() {
 		if idx > 0 && (digits.len() - idx).is_multiple_of(3) {
 			grouped.push(',');
 		}
+
 		grouped.push(ch);
 	}
+
 	format!("{sign}${grouped}.{rem:02}")
 }
 
@@ -352,8 +356,10 @@ pub fn render_cost_model_table() -> String {
 	}
 
 	let _ = writeln!(out);
+
 	for model in &models {
 		let _ = writeln!(out, "=== {} ===", model.label);
+
 		for item in &model.bom {
 			let unit = i64::try_from(item.unit_monthly_cents).unwrap_or(i64::MAX);
 			let total = i64::try_from(item.total_monthly_cents).unwrap_or(i64::MAX);

@@ -39,6 +39,7 @@ public final class ContactsPlugin: NSObject, NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
+
         guard let method = ContactsMethod(rawValue: method) else { throw PluginError.unavailable }
 
         switch method {
@@ -75,6 +76,7 @@ public final class ContactsPlugin: NSObject, NativePlugin {
     private func requestAccess() async throws -> Data {
         try requireUsageDescription()
         let current = CNContactStore.authorizationStatus(for: .contacts)
+
         if current != .notDetermined {
             return encode(status())
         }
@@ -84,6 +86,7 @@ public final class ContactsPlugin: NSObject, NativePlugin {
         busy = true
         defer { busy = false }
         _ = try await store.requestAccess(for: .contacts)
+
         guard !closed else { throw PluginError.cancelled }
 
         return encode(status())
@@ -104,6 +107,7 @@ public final class ContactsPlugin: NSObject, NativePlugin {
 
         let contact = try await choose(identifier: identifier)
         try Task.checkCancellation()
+
         guard !closed else { throw PluginError.cancelled }
 
         return try contact.encode()
@@ -113,6 +117,7 @@ public final class ContactsPlugin: NSObject, NativePlugin {
         guard status() == .granted else { throw PluginError.permissionDenied }
 
         try requireUsageDescription()
+
         if busy { throw PluginError.busy }
 
         busy = true
@@ -130,6 +135,7 @@ public final class ContactsPlugin: NSObject, NativePlugin {
 
         var contacts: [ContactsRecord] = []
         try store.enumerateContacts(with: request) { contact, stop in
+
             if contacts.count >= limit {
                 stop.pointee = true
 
@@ -160,6 +166,7 @@ public final class ContactsPlugin: NSObject, NativePlugin {
         let owner = try context.requirePresentationOwner()
 
         #if canImport(UIKit)
+
         guard owner.presentedViewController == nil else { throw PluginError.busy }
 
         let picker = CNContactPickerViewController()
@@ -229,6 +236,7 @@ public final class ContactsPlugin: NSObject, NativePlugin {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let organization = contact.organizationName.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName: String
+
         if let formatted, !formatted.isEmpty {
             displayName = formatted
         } else if !organization.isEmpty {

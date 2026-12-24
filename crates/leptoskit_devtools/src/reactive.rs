@@ -111,6 +111,7 @@ fn from_graph_snapshot(snapshot: &GraphSnapshot) -> ReactiveGraphSnapshot {
 	// Map each transaction id to its root signal write (id + caller site) so
 	// downstream memo/effect runs carry direct causal provenance.
 	let mut root_writes: BTreeMap<TxId, (u64, Option<SourceLocation>)> = BTreeMap::new();
+
 	for entry in &snapshot.history {
 		if entry.is_write {
 			root_writes

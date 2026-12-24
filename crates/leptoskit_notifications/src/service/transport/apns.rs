@@ -302,6 +302,7 @@ fn headers(message: &Message) -> Vec<(String, String)> {
 			Some(crate::options::SendPriority::High) | None => "10",
 		}
 	};
+
 	let mut headers = vec![
 		(
 			"apns-push-type".to_owned(),
@@ -572,6 +573,7 @@ fn classify(response: &WireResponse) -> Outcome {
 				_ => rejected,
 			}
 		}
+
 		403 => match reason.as_deref() {
 			Some(
 				"ExpiredProviderToken"
@@ -581,6 +583,7 @@ fn classify(response: &WireResponse) -> Outcome {
 			) => Outcome::AuthRejected { after: None },
 			_ => operator,
 		},
+
 		410 => Outcome::Ended {
 			reason: DeliveryReason::Unregistered,
 			invalidate: true,
@@ -619,6 +622,7 @@ mod tests {
 		WireResponse {
 			status,
 			headers: Vec::new(),
+
 			body: if reason.is_empty() {
 				Vec::new()
 			} else {

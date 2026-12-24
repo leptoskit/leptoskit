@@ -45,6 +45,7 @@ internal class WidgetViews(
     ): RemoteViews {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val sizes = picture.sizes().associate { SIZES[it] to root(picture.layoutAt(it)!!) }
+
             if (sizes.isNotEmpty()) return RemoteViews(sizes)
         }
 
@@ -54,6 +55,7 @@ internal class WidgetViews(
         val size =
             sizes.lastOrNull { SIZES[it].width <= width && SIZES[it].height <= height }
                 ?: sizes.firstOrNull()
+
         return size?.let { root(picture.layoutAt(it)!!) } ?: empty(context, content.kind)
     }
 
@@ -62,6 +64,7 @@ internal class WidgetViews(
         content.background?.let { views.tint("background", it) }
         views.addView(id("content"), node(node, "mm"))
         views.setOnClickPendingIntent(android.R.id.background, open(content.link))
+
         return views
     }
 
@@ -95,6 +98,7 @@ internal class WidgetViews(
         )
 
         stack.children.forEachIndexed { index, child ->
+
             if (index > 0 && stack.gap > 0) views.addView(view, gap(stack))
             views.addView(view, node(child, size(child, stack.row)))
         }
@@ -136,6 +140,7 @@ internal class WidgetViews(
             0,
             0,
         )
+
         return views
     }
 
@@ -149,12 +154,14 @@ internal class WidgetViews(
         views.setTextViewTextSize(view, TypedValue.COMPLEX_UNIT_SP, text.style.sp)
         views.setInt(view, "setMaxLines", text.lines)
         views.color(view, "setTextColor", text.paint ?: ink(text.style))
+
         return views
     }
 
     private fun symbol(symbol: WidgetNode.Symbol): RemoteViews {
         val views = views("symbol")
         views.icon("symbol", symbol.icon, symbol.style, symbol.paint ?: ink(symbol.style))
+
         return views
     }
 
@@ -199,6 +206,7 @@ internal class WidgetViews(
             id("button"),
             if (button.opens) open(button.link) else press(button.id),
         )
+
         return views
     }
 
@@ -220,8 +228,10 @@ internal class WidgetViews(
             } else {
                 Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+
         // An app's own link stays in the app even when another one claims it.
         if (link.isNotEmpty() && !link.startsWith("http")) intent?.setPackage(context.packageName)
+
         return intent?.let {
             PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE)
         }

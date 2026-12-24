@@ -174,6 +174,7 @@ mod tests {
 			while reader.read_line(&mut line).unwrap() > 0 && line != "\r\n" {
 				line.clear();
 			}
+
 			write!(stream, "{status_line}\r\nContent-Length: 0\r\n\r\n").unwrap();
 		});
 		format!("http://{address}/")
@@ -262,6 +263,7 @@ mod tests {
 				"{path}"
 			);
 		}
+
 		std::fs::remove_dir_all(volume).unwrap();
 	}
 

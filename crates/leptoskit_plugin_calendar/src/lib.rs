@@ -944,6 +944,7 @@ mod tests {
 		write_i64(&mut inverted, 1);
 		inverted.bytes(b"").unwrap();
 		inverted.bytes(b"").unwrap();
+
 		assert_eq!(
 			CreateEvent::decode(&inverted.finish()),
 			Err(Error::InvalidArgument)
@@ -1021,6 +1022,7 @@ mod tests {
 		over_count = 1u32.to_le_bytes().to_vec();
 		over_count.extend_from_slice(&sample_calendar().encode().unwrap());
 		over_count.push(0);
+
 		assert!(decode_calendars(&over_count).is_err());
 
 		let events = vec![

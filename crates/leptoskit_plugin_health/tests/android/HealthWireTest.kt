@@ -54,6 +54,7 @@ class HealthWireTest {
         assertEquals(ABSENT_LENGTH, input.int)
         assertEquals("Google Pixel Watch", input.stringField())
         assertEquals(2, input.int)
+
         assertEquals(1_000L, input.long)
         assertEquals(62.0, input.double, 0.0)
         assertEquals(31_000L, input.long)
@@ -104,6 +105,7 @@ class HealthWireTest {
         ) {
             assertEquals(start, input.long)
             assertEquals(end, input.long)
+
             assertEquals(stage, input.int)
         }
         assertFalse(input.hasRemaining())
@@ -287,6 +289,7 @@ private fun ByteBuffer.stringField(): String {
     val length = int
     val bytes = ByteArray(length)
     get(bytes)
+
     return String(bytes, Charsets.UTF_8)
 }
 

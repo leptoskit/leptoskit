@@ -521,6 +521,7 @@ fn inner_line_is_only_called_when_facing_is_enabled() {
 		),
 		"inner_line must sit directly inside `if (globals.ink.y > 0.0)`, not an outer `||` guard"
 	);
+
 	if let Some(result) = call.result {
 		let discarded_by_select = fs_mesh.function.expressions.iter().any(|(_, expr)| {
 			matches!(

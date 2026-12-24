@@ -20,6 +20,7 @@ class BlobPlugin(
         payload: ByteBuffer,
     ): ByteArray {
         if (closed) throw PluginException(PluginException.CANCELLED)
+
         return when (method) {
             0 -> {
                 BlobWire.empty(payload)
@@ -28,7 +29,9 @@ class BlobPlugin(
 
             1 -> {
                 val bytes = BlobWire.create(payload)
+
                 if (entries.size >= maxLive) throw PluginException(PluginException.BUSY)
+
                 if (nextId == Int.MAX_VALUE) throw PluginException(PluginException.EXHAUSTED)
                 nextId += 1
                 entries[nextId] = bytes
@@ -38,6 +41,7 @@ class BlobPlugin(
             2 -> {
                 val (id, offset, length) = BlobWire.read(payload)
                 val entry = entries[id] ?: throw PluginException(PluginException.INVALID_ARGUMENT)
+
                 if (offset < 0 || offset >= entry.size) {
                     BlobWire.encodeSlice(ByteArray(0))
                 } else {
@@ -48,6 +52,7 @@ class BlobPlugin(
 
             3 -> {
                 val id = BlobWire.id(payload)
+
                 if (entries.remove(id) == null) throw PluginException(PluginException.INVALID_ARGUMENT)
                 ByteArray(0)
             }

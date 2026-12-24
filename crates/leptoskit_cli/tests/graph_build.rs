@@ -100,6 +100,7 @@ fn graph_receipt_verification_stages_exact_bytes_and_rejects_later_changes() {
 			.unwrap()
 	};
 	let checked = verify();
+
 	assert!(
 		checked.status.success(),
 		"{}",
@@ -154,6 +155,7 @@ blue = []
 "#,
 	)
 	.unwrap();
+
 	fs::write(
 		root.path().join("src/main.rs"),
 		r#"#[cfg(all(feature = "red", feature = "blue"))]

@@ -1032,6 +1032,7 @@ mod tests {
 		assert_eq!(options.distance_filter_m(), 0.0);
 		assert_eq!(options.interval_ms(), 1000);
 		assert!(!options.background());
+
 		assert!(options.pauses_automatically());
 		assert!(!options.show_background_indicator());
 

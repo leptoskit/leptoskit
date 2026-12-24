@@ -169,7 +169,6 @@ public final class SensorChannel {
     }
 
     // MARK: One-shot reads
-
     /// Waits for one fresh sample, then releases the hardware.
     private func next(_ payload: Data) async throws -> Data {
         guard payload.count == 4 else { throw PluginError.invalidArgument }
@@ -228,7 +227,6 @@ public final class SensorChannel {
     }
 
     // MARK: Streams
-
     /// Answers with every sample after the cursor, waiting for one if needed.
     private func watch(_ payload: Data) async throws -> Data {
         guard payload.count == 12 else { throw PluginError.invalidArgument }

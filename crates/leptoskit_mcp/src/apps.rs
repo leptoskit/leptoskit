@@ -178,6 +178,7 @@ impl McpApp {
 
 		let mut ui_meta = Map::new();
 		ui_meta.insert("prefersBorder".to_owned(), Value::Bool(self.prefers_border));
+
 		if !self.csp.connect_domains.is_empty()
 			|| !self.csp.resource_domains.is_empty()
 			|| !self.csp.frame_domains.is_empty()
@@ -187,9 +188,11 @@ impl McpApp {
 				serde_json::to_value(&self.csp).unwrap_or_else(|_| json!({})),
 			);
 		}
+
 		if let Some(obj) = content.as_object_mut() {
 			obj.insert("_meta".to_owned(), json!({ "ui": ui_meta }));
 		}
+
 		content
 	}
 }

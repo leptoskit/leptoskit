@@ -38,7 +38,6 @@ use crate::varint::Cursor;
 // ---------------------------------------------------------------------------
 // Zero-String-allocation borrowed schema table
 // ---------------------------------------------------------------------------
-
 mod tag {
 	pub const FIXED_BYTES: u8 = 0x11;
 	pub const OPTION: u8 = 0x12;
@@ -315,7 +314,6 @@ fn decode_typedef_ref<'a>(cur: &mut Cursor<'a>, limits: &Limits) -> Result<TypeD
 // ---------------------------------------------------------------------------
 // Unified view over Borrowed SchemaTableRef and Owned SchemaTable
 // ---------------------------------------------------------------------------
-
 #[derive(Clone, Copy)]
 pub(crate) enum SchemaView<'a> {
 	Borrowed(&'a SchemaTableRef<'a>),
@@ -549,7 +547,6 @@ impl<'a> SchemaView<'a> {
 // ---------------------------------------------------------------------------
 // Direct streaming entry point
 // ---------------------------------------------------------------------------
-
 pub(crate) fn deserialize_direct<T: de::DeserializeOwned>(
 	schema: SchemaView<'_>,
 	root: TypeId,
@@ -1261,7 +1258,6 @@ impl<'de> de::Deserializer<'de> for DirectDeserializer<'_, '_, '_> {
 // ---------------------------------------------------------------------------
 // Absorbed struct-field deserializers (Bool & Option stored in struct bitmask)
 // ---------------------------------------------------------------------------
-
 struct AbsorbedBoolDe(bool);
 
 impl<'de> de::Deserializer<'de> for AbsorbedBoolDe {
@@ -1346,7 +1342,6 @@ impl<'de> de::Deserializer<'de> for AbsorbedOptionDe<'_, '_, '_> {
 // ---------------------------------------------------------------------------
 // Access adapters
 // ---------------------------------------------------------------------------
-
 #[derive(Clone, Copy)]
 enum CurrentField {
 	AbsorbedBool(bool),
@@ -1944,7 +1939,6 @@ impl<'de> de::Deserializer<'de> for DirectStructDeserializer<'_, '_, '_> {
 // ---------------------------------------------------------------------------
 // Zero-allocation wire skipper for unknown/ignored fields (schema evolution)
 // ---------------------------------------------------------------------------
-
 fn skip_row(
 	schema: SchemaView<'_>,
 	ty: TypeId,

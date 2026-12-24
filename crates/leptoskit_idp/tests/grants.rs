@@ -454,6 +454,7 @@ async fn a_device_that_asks_for_a_recent_sign_in_waits_for_one() {
 			"reauthenticate"
 		);
 		let pending = app.poll(&client_id, &device.device_code).await;
+
 		assert_eq!(
 			App::error(pending, StatusCode::BAD_REQUEST).await,
 			"authorization_pending"
@@ -1896,6 +1897,7 @@ async fn narrowing_keeps_removed_scopes_out_of_families_minted_afterwards() {
 			leptoskit_db::Dialect::Postgres => "idp.authorizations",
 			leptoskit_db::Dialect::Sqlite => "idp_authorizations",
 		};
+
 		app.db
 			.run_script(&format!(
 				"UPDATE {table} SET used_at = NULL WHERE used_at IS NOT NULL"

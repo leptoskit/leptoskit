@@ -69,9 +69,11 @@ impl TableState {
 	pub fn active_sorts(&self) -> Vec<&SortSpec> {
 		let mut sorts =
 			Vec::with_capacity(usize::from(self.sorting.is_some()) + self.extra_sorts.len());
+
 		if let Some(primary) = &self.sorting {
 			sorts.push(primary);
 		}
+
 		sorts.extend(self.extra_sorts.iter());
 		sorts
 	}
@@ -284,6 +286,7 @@ pub fn rows<'a, T>(data: &'a [T], columns: &[Column<T>], state: &TableState) -> 
 							return ord;
 						}
 					}
+
 					Ordering::Equal
 				});
 				kept = order.into_iter().map(|idx| kept[idx]).collect();

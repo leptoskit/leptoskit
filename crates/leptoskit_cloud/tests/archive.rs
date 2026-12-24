@@ -59,6 +59,7 @@ fn project() -> TempDir {
 		fs::Permissions::from_mode(0o750),
 	)
 	.unwrap();
+
 	symlink("src/lib.rs", path.join("lib.rs")).unwrap();
 	root
 }

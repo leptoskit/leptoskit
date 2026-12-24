@@ -82,6 +82,7 @@ pub enum TerminalColor {
 pub fn encode(color: TuiColor, depth: ColorDepth) -> TerminalColor {
 	match color {
 		TuiColor::Default => TerminalColor::Default,
+
 		TuiColor::Rgb(red, green, blue) => match depth {
 			ColorDepth::TrueColor | ColorDepth::Mono => TerminalColor::TrueColor(red, green, blue),
 			ColorDepth::Indexed256 => TerminalColor::Indexed(nearest_256(red, green, blue)),

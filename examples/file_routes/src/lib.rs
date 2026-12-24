@@ -15,7 +15,6 @@
 //! let screen = navigation.render();
 //! assert!(!screen.children.is_empty());
 //! ```
-
 pub mod routes;
 
 /// An application-owned draft survives leaving and returning to the editor.

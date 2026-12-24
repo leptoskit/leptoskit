@@ -238,6 +238,7 @@ impl Registration {
 				let has_candidate = self.installing()?.is_some() || self.waiting()?.is_some();
 
 				quiet_ms = if has_candidate { 0 } else { quiet_ms + POLL_MS };
+
 				if quiet_ms > CANDIDATE_GRACE_MS {
 					return Err(Error::Browser(
 						"the service worker was replaced or failed without activating".into(),
@@ -454,6 +455,7 @@ mod tests {
 			registration.waiting(),
 			Err(error) if error == unavailable("ServiceWorkerRegistration.waiting")
 		));
+
 		assert!(matches!(
 			registration.push_manager(),
 			Err(error) if error == unavailable("PushManager")

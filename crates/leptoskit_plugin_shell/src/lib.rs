@@ -385,6 +385,7 @@ mod tests {
 			command: "tool".into(),
 			arguments: vec!["x".repeat(MAX_REQUEST_BYTES)],
 		};
+
 		assert_eq!(too_long.encode().unwrap_err(), BridgeError::TooLarge);
 
 		for command in ["", "rm -rf", "../tool", &"a".repeat(129)] {

@@ -160,6 +160,7 @@ async fn record_done(db: &Db, job: &JobRow) {
 		leptoskit_db::Dialect::Postgres => ("\"rpc\".\"jobs\"", "$1"),
 		leptoskit_db::Dialect::Sqlite => ("\"rpc_jobs\"", "?1"),
 	};
+
 	db.fetch(Statement {
 		sql: format!(
 			"UPDATE {jobs} SET \"state\" = 'done', \"locked_until\" = NULL WHERE \"key\" = \

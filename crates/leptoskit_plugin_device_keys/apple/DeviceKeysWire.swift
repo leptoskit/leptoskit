@@ -70,6 +70,7 @@ func deviceKeysFields(_ fields: [UInt32]) -> Data {
 func lengthPrefixed(_ value: Data) -> Data {
     var output = deviceKeysFields([UInt32(value.count)])
     output.append(value)
+
     return output
 }
 
@@ -202,6 +203,7 @@ struct DeviceKeysGenerateRequest {
             guard policy == PolicyKind.biometry || policy == PolicyKind.biometryOrPasscode else {
                 throw PluginError.invalidArgument
             }
+
             let alias = try input.alias()
 
             guard input.finished else { throw PluginError.invalidArgument }

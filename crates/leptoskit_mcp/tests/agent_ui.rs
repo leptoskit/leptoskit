@@ -95,6 +95,7 @@ async fn the_widget_speaks_mcp_apps_and_names_the_render_tool() {
 	assert!(html.contains("\"renderTool\":\"agent_ui_render\""));
 	assert!(html.contains("\"protocolVersion\":\"2026-01-26\""));
 	assert!(html.contains("ui/notifications/initialized"));
+
 	assert!(!html.contains("__CONFIG__"));
 }
 
@@ -117,6 +118,7 @@ async fn a_tool_result_carries_the_rendered_view_outside_the_models_context() {
 	assert!(html.contains("£1,081.60"), "{html}");
 	assert!(html.contains(r#"data-agent-bind="rate""#));
 	assert!(html.contains(r#"data-agent-kind="number""#));
+
 	assert!(html.contains(r#"data-agent-set="count""#));
 	assert!(html.contains(r#"data-agent-to="4""#));
 	assert!(html.contains(r#"data-agent-to="2""#));
@@ -148,6 +150,7 @@ async fn the_render_tool_applies_the_users_inputs() {
 	assert!(view["inputs"].get("gone").is_none());
 	let html = view["html"].as_str().unwrap();
 	assert!(html.contains("£1,210"), "{html}");
+
 	assert!(html.contains(r#"data-agent-to="8""#));
 }
 

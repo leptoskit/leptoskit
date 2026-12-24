@@ -40,7 +40,9 @@ class MediaLibraryPlugin(
         payload: ByteBuffer,
     ): ByteArray {
         checkMain()
+
         if (closed) throw PluginException(PluginException.CANCELLED)
+
         if (method !in methods) throw PluginException(PluginException.UNAVAILABLE)
 
         return when (method) {
@@ -75,13 +77,17 @@ class MediaLibraryPlugin(
         val host = permissions ?: throw PluginException(PluginException.UNAVAILABLE)
         val needed = readPermissions()
         val result = host.requestNativePermissions(needed)
+
         if (result.size != needed.size) throw PluginException(PluginException.NATIVE)
+
         if (closed) throw PluginException(PluginException.CANCELLED)
+
         return if (hasReadPermission()) GRANTED else DENIED
     }
 
     private suspend fun list(options: ListOptions): ByteArray {
         currentCoroutineContext().ensureActive()
+
         if (!hasReadPermission()) throw PluginException(PluginException.PERMISSION_DENIED)
         val collection =
             when (options.kind) {
@@ -90,6 +96,7 @@ class MediaLibraryPlugin(
                 MediaKind.All -> MediaStore.Files.getContentUri("external")
             }
         val projection =
+
             arrayOf(
                 MediaStore.MediaColumns._ID,
                 MediaStore.MediaColumns.WIDTH,
@@ -136,6 +143,7 @@ class MediaLibraryPlugin(
                 val heightIndex = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT)
                 val dateIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
                 val typeIndex = cursor.getColumnIndex(MediaStore.Files.FileColumns.MEDIA_TYPE)
+
                 while (cursor.moveToNext() && assets.size < options.limit) {
                     val id = cursor.getLong(idIndex)
                     val kind =
@@ -188,11 +196,13 @@ class MediaLibraryPlugin(
                     )
                 }
             }
+
         return encodeAssets(assets)
     }
 
     private suspend fun save(request: SaveRequest): ByteArray {
         currentCoroutineContext().ensureActive()
+
         if (!hasReadPermission()) throw PluginException(PluginException.PERMISSION_DENIED)
         val source = Uri.parse(request.uri)
         val values =

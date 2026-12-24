@@ -355,6 +355,7 @@ pub(crate) async fn migrate(db: &Db, snapshot: &Path) -> Result<(), AdminError> 
 	let target = leptoskit_db::schema(dialect)
 		.map_err(|error| AdminError::Database(error.to_string()))?
 		.without_rename_hints();
+
 	let previous = match std::fs::read(snapshot) {
 		Ok(bytes) => serde_json::from_slice::<Schema>(&bytes).map_err(|error| {
 			AdminError::Database(format!(
@@ -363,9 +364,11 @@ pub(crate) async fn migrate(db: &Db, snapshot: &Path) -> Result<(), AdminError> 
 				snapshot.display()
 			))
 		})?,
+
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Schema::empty(dialect),
 		Err(error) => return Err(AdminError::Io(error.to_string())),
 	};
+
 	let plan =
 		leptoskit_db_schema::diff(&previous, &target, &mut RequireHints).map_err(|error| {
 			AdminError::Database(format!(

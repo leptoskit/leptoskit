@@ -198,6 +198,7 @@ pub(crate) fn page(users: &Users) -> Element {
 			Vec::new(),
 		),
 	};
+
 	let mut page = View()
 		.class("flex-col gap-5")
 		.test_id("users")

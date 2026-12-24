@@ -131,9 +131,11 @@ impl ApplicationKind {
 
 		for entry in entries {
 			let kind = Self::parse_frontend(entry)?;
+
 			if !seen.insert(kind.application_id()) {
 				return Err(format!("duplicate frontend `{}`", kind.application_id()));
 			}
+
 			kinds.push(kind);
 		}
 

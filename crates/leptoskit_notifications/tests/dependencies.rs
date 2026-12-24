@@ -102,9 +102,11 @@ fn tree(extra: &[&str], format: &str) -> String {
 	let read = |offline: bool| {
 		let mut command = Command::new(env!("CARGO"));
 		command.arg("tree");
+
 		if offline {
 			command.arg("--offline");
 		}
+
 		command
 			.args(extra)
 			.args(TREE_ARGS)
@@ -115,9 +117,11 @@ fn tree(extra: &[&str], format: &str) -> String {
 	};
 
 	let mut output = read(true);
+
 	if !output.status.success() && String::from_utf8_lossy(&output.stderr).contains("--offline") {
 		output = read(false);
 	}
+
 	assert!(
 		output.status.success(),
 		"{}",

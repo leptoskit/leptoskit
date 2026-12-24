@@ -219,6 +219,7 @@ impl OrganizationOptions {
 				READ_MEMBERS,
 				MANAGE_DOMAINS,
 			],
+
 			own if own != MEMBER_ROLE && self.roles.contains_key(own) => &[],
 			_ => &[READ_MEMBERS],
 		};
@@ -2310,6 +2311,7 @@ mod tests {
 		assert!(options.allows(OWNER_ROLE, "anything:at-all"));
 		assert!(options.allows(ADMIN_ROLE, MANAGE_MEMBERS));
 		assert!(options.allows(ADMIN_ROLE, MANAGE_DOMAINS));
+
 		assert!(!options.allows(ADMIN_ROLE, "billing:manage"));
 		assert!(options.allows(MEMBER_ROLE, "projects:read"));
 

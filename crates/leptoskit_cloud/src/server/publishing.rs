@@ -162,6 +162,7 @@ fn view(job: &Job, environment: &Environment) -> rpc::Result<PublicationSummary>
 			Some(JobOutcome::Publish(outcome)) => Some(outcome.clone()),
 			_ => None,
 		},
+
 		created_at: job.created_at,
 		updated_at: job.updated_at,
 	})

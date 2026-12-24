@@ -430,6 +430,7 @@ pub async fn enroll(options: &EnrollOptions) -> Result<Enrollment, EnrollError> 
 	#[cfg(target_arch = "wasm32")]
 	{
 		let (registration, held) = held_subscription(options).await?;
+
 		let subscription = match held {
 			Held::Subscription(existing) => existing,
 			Held::Absent => registration
@@ -508,6 +509,7 @@ pub async fn reconcile(
 					Err(EnrollError::Enroll(cause)) if crate::push::enrollment_gone(&cause) => {
 						Ok(None)
 					}
+
 					Err(error) => Err(error),
 				}
 			}

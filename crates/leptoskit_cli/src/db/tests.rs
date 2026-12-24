@@ -1148,6 +1148,7 @@ fn postgres_live_check_reports_changed_and_missing_catalog_objects() {
 			.to_string()
 			.contains("missing live sequences")
 	);
+
 	execute("CREATE SEQUENCE live.fixture_sequence;");
 	check(&schema).unwrap();
 }
@@ -3393,6 +3394,7 @@ fn pushes_refuse_a_missing_pack_and_keep_its_pushed_state() {
 						 'users' AND column_name = 'bio'",
 			),
 		};
+
 		assert_eq!(count(), 1);
 
 		let without = Schema::new(dialect, Vec::new());
@@ -3586,6 +3588,7 @@ fn consolidating_reports_lost_pack_before_table_drift_without_writes() {
 	let error = super::consolidate(&project, &removed, &[], &[], &mut RequireHints)
 		.unwrap_err()
 		.to_string();
+
 	assert!(error.contains("--drop-pack sample"), "{error}");
 	assert_eq!(
 		std::fs::read(project.migrations_dir().join("registry.txt")).unwrap(),
@@ -3704,6 +3707,7 @@ mod services {
 			 \"2021\"\n\n[package.metadata.leptoskit.service]\nname = \"cards\"\nport = 3200\n",
 		);
 		write(root, "cards/src/main.rs", "fn main() {}\n");
+
 		let db = dialect.map_or_else(String::new, |dialect| {
 			format!("[db]\ndialect = \"{dialect}\"\ncrate = \"app\"\n\n")
 		});

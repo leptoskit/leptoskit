@@ -113,6 +113,7 @@ fn cloud_deploy_packs_only_verified_downloads_for_nested_app_with_custom_assets(
 			.all(|file| file == "apps/notes/leptoskit.toml"
 				|| file.starts_with("apps/notes/static/files/cli/"))
 	);
+
 	assert!(!app.join("static").exists());
 	let unpacked = tempfile::tempdir().unwrap();
 	archive::unpack(&packed.bytes[..], unpacked.path(), &Limits::DEFAULT).unwrap();
@@ -217,6 +218,7 @@ fn cloud_deploy_rejects_tampered_files_and_untrusted_key() {
 		serde_json::from_slice(&fs::read(&signed_path).unwrap()).unwrap();
 	signed.signature = "00".repeat(64);
 	fs::write(signed_path, serde_json::to_vec(&signed).unwrap()).unwrap();
+
 	assert!(pack(root, &config).is_err());
 }
 

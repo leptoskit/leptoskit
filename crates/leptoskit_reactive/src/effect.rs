@@ -98,6 +98,7 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 			if rt.sources.is_empty() {
 				return;
 			}
+
 			rt.sources.take()
 		};
 
@@ -121,12 +122,14 @@ impl<T: Send + Sync + 'static> EffectInner<T> {
 
 		if let Some(sources) = check_sources {
 			let any_changed = sources.into_iter().any(|src| src.update_if_necessary());
+
 			if !any_changed {
 				let mut rt = self.runtime.lock();
 
 				if rt.state != EffectState::Dirty {
 					rt.state = EffectState::Clean;
 					rt.queued = false;
+
 					return;
 				}
 			}
@@ -311,6 +314,7 @@ impl<T: Send + Sync + 'static> Effect<T> {
 	#[cfg_attr(any(test, feature = "diagnostics"), track_caller)]
 	pub fn new(fun: impl Fn(Option<T>) -> T + Send + Sync + 'static) -> Self {
 		let loc = caller_location();
+
 		if let Some(shared) = Owner::current_shared_context() {
 			if !shared.is_browser() {
 				return Self::create_inert(NodeKind::Effect, loc, fun);

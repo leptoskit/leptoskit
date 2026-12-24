@@ -104,6 +104,7 @@ enum ApsEnvironment: UInt32 {
     /// the App Store, which strip the profile and sign for production.
     static func current(bundle: Bundle = .main) -> ApsEnvironment {
         #if targetEnvironment(simulator)
+
         return .development
         #elseif os(macOS)
         let url = bundle.bundleURL.appendingPathComponent("Contents/embedded.provisionprofile")
@@ -127,6 +128,7 @@ private struct SystemRemoteRegistrar: RemoteRegistrar {
         #if canImport(UIKit) && os(iOS)
         UIApplication.shared.registerForRemoteNotifications()
         #endif
+
         #if os(macOS)
         NSApplication.shared.registerForRemoteNotifications()
         #endif
@@ -191,6 +193,7 @@ public enum RemoteRegistration {
 
         guard hex.count >= minTokenCharacters, hex.count <= maxTokenCharacters else {
             note(failure: FailureCode.tokenShape)
+
             return
         }
 
@@ -212,9 +215,11 @@ public enum RemoteRegistration {
     /// error's text.
     private static func failureCode(for error: any Error) -> String {
         let native = error as NSError
+
         if native.domain == NSCocoaErrorDomain, native.code == 3000 {
             return FailureCode.apsEnvironment
         }
+
         return FailureCode.osRefused
     }
 
@@ -233,6 +238,7 @@ public enum RemoteRegistration {
     /// ever reach the top.
     private static func nextRevision() -> UInt64 {
         let next = snapshot.revision &+ 1
+
         return next == 0 ? .max : next
     }
 
@@ -348,6 +354,7 @@ public enum ReceivedNotifications {
         lock.withLock { () -> [Item] in
             let taken = items
             items = []
+
             return taken
         }
     }
@@ -384,6 +391,7 @@ public enum ReceivedNotifications {
         guard !object.isEmpty, JSONSerialization.isValidJSONObject(object),
               let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
               data.count <= maxPayloadBytes,
+
               let text = String(data: data, encoding: .utf8) else { return "" }
 
         return text
@@ -665,6 +673,7 @@ public final class NotificationsPlugin: NativePlugin {
     /// never answers.
     private func received(payload: NativeBuffer) async throws -> Data {
         let limitNanos = try payload.withUnsafeBytes { bytes -> UInt64 in
+
             guard bytes.count == 4 else { throw PluginError.invalidArgument }
             let millis = UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: 0, as: UInt32.self))
 
@@ -734,6 +743,7 @@ public final class NotificationsPlugin: NativePlugin {
     /// hosts dispatch this: `methods` advertises 8 there alone.
     private func registerRemote(payload: NativeBuffer) async throws -> Data {
         guard payload.count == 0 else { throw PluginError.invalidArgument }
+
         guard !closed else { throw PluginError.cancelled }
         try Task.checkCancellation()
 
@@ -742,7 +752,9 @@ public final class NotificationsPlugin: NativePlugin {
         // Bound the OS requests at one: the first caller asks, the rest wait
         // for whatever answer its registration produces.
         let asking = !registering
+
         if asking { registering = true }
+
         defer { if asking { registering = false } }
 
         if asking { await registrar.register() }
@@ -763,6 +775,7 @@ public final class NotificationsPlugin: NativePlugin {
                 RemoteRegistration.Snapshot(revision: 0, state: .unconfirmed)
             )
         }
+
         return try Self.encodeSnapshot(snapshot)
     }
 
@@ -779,6 +792,7 @@ public final class NotificationsPlugin: NativePlugin {
             let snapshot = RemoteRegistration.current()
 
             if snapshot.revision != since { return snapshot }
+
             if waited >= limitNanos { return snapshot }
 
             try await Task.sleep(nanoseconds: Self.remoteWaitSliceNanos)
@@ -796,9 +810,11 @@ public final class NotificationsPlugin: NativePlugin {
         }
         func append(_ text: String) throws {
             let bytes = Array(text.utf8)
+
             guard bytes.count <= RemoteRegistration.maxFailureBytes else {
                 throw PluginError.tooLarge
             }
+
             append(UInt32(bytes.count))
             data.append(contentsOf: bytes)
         }

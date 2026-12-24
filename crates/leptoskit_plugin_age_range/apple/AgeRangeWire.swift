@@ -20,12 +20,14 @@ enum AgeRangeWire {
     static func capability(_ value: Capability) -> Data {
         var data = Data(capacity: 4)
         appendU32(&data, value.rawValue)
+
         return data
     }
 
     static func responseUnavailable() -> Data {
         var data = Data(capacity: 4)
         appendU32(&data, ResponseKind.unavailable.rawValue)
+
         return data
     }
 
@@ -34,9 +36,11 @@ enum AgeRangeWire {
             var reader = WireReader(bytes)
             let threshold = try reader.u32()
             try reader.finish()
+
             guard (minThreshold...maxThreshold).contains(threshold) else {
                 throw PluginError.invalidArgument
             }
+
             return threshold
         }
     }
@@ -57,6 +61,7 @@ private struct WireReader {
         withUnsafeMutableBytes(of: &value) { destination in
             destination.copyBytes(from: UnsafeRawBufferPointer(rebasing: bytes[offset ..< offset + 4]))
         }
+
         return UInt32(littleEndian: value)
     }
 

@@ -325,16 +325,19 @@ pub(crate) fn resolve_transports(
 		config.rpc.transports.clone()
 	} else {
 		let mut list = Vec::with_capacity(cli_transports.len());
+
 		for raw in cli_transports {
 			let normalized = raw.trim().to_ascii_lowercase();
 			anyhow::ensure!(
 				KNOWN.contains(&normalized.as_str()),
 				"unknown `--transport` `{raw}`; supported transports are `json` and `wire`"
 			);
+
 			if !list.contains(&normalized) {
 				list.push(normalized);
 			}
 		}
+
 		list
 	};
 

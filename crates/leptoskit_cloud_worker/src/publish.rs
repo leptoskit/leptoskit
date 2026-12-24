@@ -172,6 +172,7 @@ impl CommandPublisher {
 				.iter()
 				.map(|(name, value)| (name.as_str(), value.as_str())),
 		));
+
 		let mut env = vec![
 			("LEPTOSKIT_PUBLISH_SOURCE".to_owned(), source.into()),
 			("LEPTOSKIT_PUBLISH_INPUT".to_owned(), request.into()),
@@ -205,6 +206,7 @@ impl CommandPublisher {
 		}
 		.execute()
 		.await;
+
 		let status = match exit {
 			Exit::Exited(status) => status,
 			Exit::Stopped => return PublishOutcome::Stopped,
@@ -228,6 +230,7 @@ impl CommandPublisher {
 				}
 				None => "the publish command was killed".to_owned(),
 			}),
+
 			Err(_) => failed("the worker lost track of its publish command"),
 		}
 	}
@@ -370,6 +373,7 @@ mod tests {
 		assert_eq!(log, ["signing with [redacted]"]);
 		assert_eq!(report.stores.len(), 1, "only the stores it was asked for");
 		assert_eq!(report.stores[0].summary, "uploaded with [redacted]");
+
 		assert_eq!(report.steps[0].what, "Accept");
 	}
 

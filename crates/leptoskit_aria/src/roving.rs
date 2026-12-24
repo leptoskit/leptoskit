@@ -70,6 +70,7 @@ mod tests {
 		assert_eq!(press("ArrowRight", down), None);
 		assert_eq!(press("ArrowDown", None), Some(0));
 		assert_eq!(press("ArrowLeft", None), Some(1));
+
 		assert_eq!(press("Home", across), Some(0));
 		assert_eq!(press("End", down), Some(2));
 		assert_eq!(press("Enter", None), None);
@@ -87,6 +88,7 @@ mod tests {
 		assert_eq!(press("End"), Some(2));
 		assert_eq!(press("a"), None);
 		assert_eq!(entry(&KeyPress::new("ArrowLeft"), 1), Some(0));
+
 		assert_eq!(entry(&KeyPress::new("ArrowUp"), 2), Some(1));
 		assert_eq!(entry(&KeyPress::new("ArrowDown"), 2), Some(0));
 		assert_eq!(entry(&KeyPress::new("ArrowDown"), 0), None);

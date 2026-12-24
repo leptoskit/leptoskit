@@ -20,13 +20,16 @@ public final class DiagnosticsPlugin: NativePlugin {
             return DiagnosticsWire.capability(.available)
         case 1:
             _ = try DiagnosticsWire.name(payload)
+
             guard open.count < maxOpen else { throw PluginError.busy }
+
             guard nextId < UInt32.max else { throw PluginError.exhausted }
             nextId += 1
             open.insert(nextId)
             return DiagnosticsWire.encodeId(nextId)
         case 2:
             let id = try DiagnosticsWire.id(payload)
+
             guard open.remove(id) != nil else { throw PluginError.invalidArgument }
             return Data()
         case 3:

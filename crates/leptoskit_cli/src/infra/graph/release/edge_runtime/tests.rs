@@ -74,6 +74,7 @@ fn private_host_needs_no_edge_file_binary_or_tls_but_rejects_prerequisites() {
 	assert!(edge.sha256.is_none());
 	assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
 	assert!(bind(directory.path(), "public", true, &args, &host, None).is_err());
+
 	host.prerequisites
 		.insert("/etc/leptoskit/certificate.crt".into(), "pin".into());
 	assert!(bind(directory.path(), "worker", false, &args, &host, None).is_err());
@@ -89,6 +90,7 @@ fn mixed_hosts_send_caddy_only_to_public_hosts() {
 	assert!(payload(&public, None).is_err());
 	assert_eq!(payload(&public, Some(bytes)).unwrap(), Some(bytes));
 	let mut hosts = Map::new();
+
 	hosts.insert("private".into(), private);
 	assert!(check_usage(&hosts, None).is_ok());
 	assert!(check_usage(&hosts, Some(bytes)).is_err());

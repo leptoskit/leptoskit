@@ -173,25 +173,30 @@ private fun Reader.count(
 ): Int {
     val value = u32()
     valid(value >= minimum)
+
     if (value > maximum) throw PluginException(PluginException.TOO_LARGE)
+
     return value
 }
 
 private fun Reader.flag(): Boolean {
     val value = u32()
     valid(value == 0 || value == 1)
+
     return value == 1
 }
 
 private fun <T> Reader.choice(choices: List<T>): T {
     val value = u32()
     valid(value in choices.indices)
+
     return choices[value]
 }
 
 private fun Reader.link(): String {
     val link = text(2048, multiline = false, required = false)
     valid(link.isEmpty() || isAllowedUrl(link))
+
     return link
 }
 

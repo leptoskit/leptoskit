@@ -789,6 +789,7 @@ async fn a_tenant_is_served_from_the_database_the_cluster_worker_made() {
 		more: false,
 		paused: Vec::new(),
 	});
+
 	let round = hub.round(&plane, now).await;
 	assert_eq!(round.failed, Vec::new());
 	assert_eq!(round.opened, vec![A]);

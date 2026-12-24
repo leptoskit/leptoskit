@@ -307,6 +307,7 @@ impl Style {
 				}),
 				Shading::Print(print) => Shading::Print(print.sanitized()),
 			},
+
 			ink: self.ink.map(|ink| Ink {
 				color: color(ink.color),
 				width: bounded(ink.width, 0.0, MAX_INK_WIDTH),
@@ -439,6 +440,7 @@ impl Op {
 						PrintTarget::Material(name(material, MAX_NAME_BYTES))
 					}
 				},
+
 				print: print.sanitized(),
 			},
 			Self::Attach { node, target, bone } => Self::Attach {
@@ -502,6 +504,7 @@ impl Op {
 				for light in &mut lights {
 					*light = light.sanitized();
 				}
+
 				Self::SetPunctualLights(lights)
 			}
 			Self::SetShadows(cfg) => Self::SetShadows(cfg.sanitized()),
@@ -572,6 +575,7 @@ impl PunctualLight {
 				height: bounded(height, 0.01, 1000.0),
 			},
 		};
+
 		Self {
 			kind,
 			position: coordinates(self.position),
@@ -612,9 +616,11 @@ impl EnvironmentProbe {
 	#[must_use]
 	pub fn sanitized(self) -> Self {
 		let mut sh = [[0.0_f32; 3]; 9];
+
 		for (dst, src) in sh.iter_mut().zip(self.sh.iter()) {
 			*dst = src.map(|c| bounded(c, -MAX_INTENSITY, MAX_INTENSITY));
 		}
+
 		Self {
 			sh,
 			intensity: bounded(self.intensity, 0.0, MAX_EXPOSURE),

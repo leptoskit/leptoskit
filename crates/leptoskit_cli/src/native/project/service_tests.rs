@@ -25,6 +25,7 @@ fn generated_service_registration_is_inert_and_skips_platform_dispatchers() {
 	));
 	assert!(!registrant.contains("app.install"));
 	assert!(installs_only_named_plugins(&registrant), "{registrant}");
+
 	let kotlin =
 		std::fs::read_to_string(root.join(".leptoskit/android/sources/GeneratedPlugins.kt"))
 			.unwrap();

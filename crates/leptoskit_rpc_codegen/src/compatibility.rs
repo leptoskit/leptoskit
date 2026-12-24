@@ -310,6 +310,7 @@ fn resolve<'a>(reference: &str, root: &'a Value, spec: &'a ApiSpec) -> Option<&'
 				'1' => '/',
 				_ => return None,
 			},
+
 			_ => character,
 		});
 	}

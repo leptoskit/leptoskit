@@ -316,6 +316,7 @@ fn native_inputs(dir: &Path, request: &Request) -> Result<BTreeMap<String, Strin
 						.count() == 2,
 				"unexpected generated iOS identity or version"
 			);
+
 			ensure!(
 				!project.contains("CODE_SIGN_ENTITLEMENTS")
 					|| dir

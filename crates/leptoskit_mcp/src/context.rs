@@ -108,6 +108,7 @@ impl ToolCx {
 		if !is_stateless_v2026(&self.protocol_version) {
 			return Ok(());
 		}
+
 		if let Some(verified) = &self.elicitation
 			&& verified.prompt_id == prompt_id
 		{
@@ -118,6 +119,7 @@ impl ToolCx {
 					.and_then(|val| val.get("confirmed"))
 					.and_then(Value::as_bool)
 					== Some(true);
+
 			if approved {
 				return Ok(());
 			}
@@ -152,10 +154,12 @@ impl ToolCx {
 					"Input request was cancelled by the user.".to_owned(),
 				));
 			}
+
 			let content = verified
 				.content
 				.clone()
 				.unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+
 			return serde_json::from_value(content)
 				.map_err(|err| McpError::invalid_params(format!("invalid elicited input: {err}")));
 		}

@@ -74,6 +74,7 @@ class ThermalPluginTest {
         assertArrayEquals(current, plugin.invoke(1, direct(encodeSnapshot(NO_STATUS))))
 
         val pending = async { plugin.invoke(1, direct(current)) }
+
         yield()
         assertCode(PluginException.BUSY) { plugin.invoke(1, direct(current)) }
         plugin.close()

@@ -502,6 +502,7 @@ fn central_directory(file: &mut std::fs::File) -> Result<(u64, u64)> {
 		.filter(|at| at + 22 <= buffer.len())
 		.context("not a ZIP archive")?;
 	let record = &buffer[at..at + 22];
+
 	let size = u32::from_le_bytes([record[12], record[13], record[14], record[15]]);
 	let offset = u32::from_le_bytes([record[16], record[17], record[18], record[19]]);
 	anyhow::ensure!(
@@ -662,6 +663,7 @@ impl IosSigning {
 					.all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit()),
 			"the Apple team ID must be 10 uppercase letters or digits, such as ABCDE12345"
 		);
+
 		let style = match env(IOS_SIGNING_STYLE) {
 			Some(style) => style
 				.trim()
@@ -669,6 +671,7 @@ impl IosSigning {
 				.with_context(|| format!("{IOS_SIGNING_STYLE} isn't automatic or manual"))?,
 			None => config.native.ios.signing_style,
 		};
+
 		let method = options
 			.export_method
 			.unwrap_or(config.native.ios.export_method);

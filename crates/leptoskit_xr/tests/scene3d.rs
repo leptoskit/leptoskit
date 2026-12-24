@@ -77,12 +77,15 @@ impl CameraSource for Green {
 fn a_running_session_paints_its_camera_behind_the_scene() {
 	let gpu = match Gpu::headless() {
 		Ok(gpu) => gpu,
+
 		Err(error) if error.is_unavailable() => {
 			eprintln!("skipping: {error}");
 			return;
 		}
+
 		Err(error) => panic!("{error}"),
 	};
+
 	let mut renderer = Renderer::new(&gpu);
 	let texture = renderer.offscreen(SIZE, SIZE).unwrap();
 	let color = texture.create_view(&wgpu::TextureViewDescriptor::default());

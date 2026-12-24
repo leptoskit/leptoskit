@@ -66,11 +66,13 @@ impl SignInState {
 
 		if !looks_like_email(&email) {
 			self.problem.set(Some(Problem::EmailMissing));
+
 			return;
 		}
 
 		if self.sso_off.get_untracked() {
 			self.send_code();
+
 			return;
 		}
 
@@ -98,6 +100,7 @@ impl SignInState {
 					if failed.error.error == "not_found" {
 						this.sso_off.set(true);
 					}
+
 					this.send_code();
 				}),
 		);

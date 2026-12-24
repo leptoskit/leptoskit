@@ -210,6 +210,7 @@ impl<I: Identify> ServiceCallers<I> {
 			if let Some(name) = lookup(SERVICE_NAME) {
 				callers = callers.forwarded_identity(name.trim(), &token);
 			}
+
 			callers = callers.caller(token, APP_CALLER);
 		}
 
@@ -339,6 +340,7 @@ impl<I: Identify> Identify for ServiceCallers<I> {
 			Some(forwarded) if !self.identity.is_empty() => {
 				Box::pin(std::future::ready(Ok(forwarded.lease())))
 			}
+
 			_ => self.inner.lease(identity),
 		}
 	}
@@ -895,6 +897,7 @@ mod tests {
 			"LEPTOSKIT_SERVICE_NAME" => Some("echo".to_owned()),
 			_ => None,
 		});
+
 		let token = key().mint(PERSON, SystemTime::now(), IDENTITY_LIFETIME);
 		let identity = callers
 			.identify(&request(Some(&format!("Bearer {token}"))))
@@ -1029,6 +1032,7 @@ mod tests {
 				"{name}"
 			);
 		}
+
 		assert_eq!(
 			callers
 				.identify(&named("session-1"))

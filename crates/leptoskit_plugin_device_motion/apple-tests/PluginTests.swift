@@ -27,6 +27,7 @@ private func payload(_ bytes: [UInt8]) throws -> NativeBuffer {
 
 private func intervalBytes(_ milliseconds: UInt32) -> [UInt8] {
     var little = milliseconds.littleEndian
+
     return withUnsafeBytes(of: &little) { Array($0) }
 }
 

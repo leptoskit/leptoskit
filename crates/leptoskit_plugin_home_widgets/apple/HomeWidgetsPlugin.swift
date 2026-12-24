@@ -92,10 +92,13 @@ public enum LeptosKitWidgetStore {
         if let explicit, !explicit.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return explicit
         }
+
         guard let raw = Bundle.main.object(forInfoDictionaryKey: "LeptosKitAppGroup") as? String else {
             return nil
         }
+
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+
         return trimmed.isEmpty ? nil : trimmed
     }
 
@@ -103,6 +106,7 @@ public enum LeptosKitWidgetStore {
     /// (falling back to `.standard` if no App Group is configured).
     public static func readSnapshot(kind: String, appGroup: String? = nil) -> LeptosKitWidgetSnapshot? {
         let defaults = sharedDefaults(appGroup: appGroup)
+
         guard let data = defaults.data(forKey: storagePrefix + kind) else { return nil }
         return decodeSnapshot(data)
     }
@@ -110,15 +114,18 @@ public enum LeptosKitWidgetStore {
     /// Reads the latest iOS 18+ Control Center descriptor published for `id`.
     public static func readControl(id: String, appGroup: String? = nil) -> LeptosKitControlState? {
         let defaults = sharedDefaults(appGroup: appGroup)
+
         guard let data = defaults.data(forKey: storagePrefix + controlKeyPrefix + id) else {
             return nil
         }
+
         return decodeControl(data)
     }
 
     /// Decodes raw snapshot wire bytes written by `HomeWidgetsPlugin`.
     public static func decodeSnapshot(_ data: Data) -> LeptosKitWidgetSnapshot? {
         data.withUnsafeBytes { bytes in
+
             guard let snapshot = try? Snapshot(bytes) else { return nil }
             return LeptosKitWidgetSnapshot(
                 kind: snapshot.kind,
@@ -133,6 +140,7 @@ public enum LeptosKitWidgetStore {
     /// Decodes raw Control Center wire bytes written by `HomeWidgetsPlugin`.
     public static func decodeControl(_ data: Data) -> LeptosKitControlState? {
         data.withUnsafeBytes { bytes in
+
             guard let control = try? ControlPayload(bytes) else { return nil }
             return LeptosKitControlState(
                 id: control.id,
@@ -149,6 +157,7 @@ public enum LeptosKitWidgetStore {
         if let group = resolvedAppGroup(appGroup), let suite = UserDefaults(suiteName: group) {
             return suite
         }
+
         return .standard
     }
 }
@@ -203,6 +212,7 @@ private final class SystemHomeWidgetService: HomeWidgetService {
 
     func reloadControls(kind: String?) {
         #if os(iOS)
+
         if #available(iOS 18.0, *) {
             if let kind {
                 ControlCenter.shared.reloadControls(ofKind: kind)
@@ -210,8 +220,10 @@ private final class SystemHomeWidgetService: HomeWidgetService {
                 ControlCenter.shared.reloadAllControls()
             }
         }
+
         #else
         _ = kind
+
         #endif
     }
 
@@ -226,6 +238,7 @@ private final class SystemHomeWidgetService: HomeWidgetService {
 
     func nextPress() async throws -> WidgetStore.Press {
         guard let host else { throw PluginError.unavailable }
+
         return try await host.nextPress()
     }
 }
@@ -246,6 +259,7 @@ public final class LeptosKitWidgetHost {
     /// have no folder to share: on iOS, that is without an App Group.
     public init?(appGroup: String? = nil) {
         let extensions = Bundle.main.builtInPlugInsURL
+
         guard let widgets = extensions?.appendingPathComponent("Widgets.appex"),
               FileManager.default.fileExists(atPath: widgets.path),
               let store = WidgetStore.current(appGroup: appGroup)
@@ -254,6 +268,7 @@ public final class LeptosKitWidgetHost {
         signal = WidgetPressSignal(store) { [weak self] in
             MainActor.assumeIsolated { self?.wake() }
         }
+
         #if os(iOS)
         // A suspended app isn't told about a press until it is in front again.
         NotificationCenter.default.addObserver(
@@ -301,6 +316,7 @@ public final class LeptosKitWidgetHost {
                 try await withCheckedThrowingContinuation { waiting = $0 }
             } onCancel: {
                 Task { @MainActor in
+
                     if self.call == current { self.finish(throwing: PluginError.cancelled) }
                 }
             }
@@ -384,6 +400,7 @@ public final class HomeWidgetsPlugin: NativePlugin {
             return Data()
         case 7:
             let kind = try payload.withUnsafeBytes { try KindReader($0).kind }
+
             guard let bytes = service.read(kind: LeptosKitWidgetStore.timelineKeyPrefix + kind) else {
                 throw PluginError.unavailable
             }
@@ -395,6 +412,7 @@ public final class HomeWidgetsPlugin: NativePlugin {
             return Data()
         case 9:
             let id = try payload.withUnsafeBytes { try KindReader($0).kind }
+
             guard let bytes = service.read(kind: LeptosKitWidgetStore.controlKeyPrefix + id) else {
                 throw PluginError.unavailable
             }
@@ -411,9 +429,11 @@ public final class HomeWidgetsPlugin: NativePlugin {
             throw PluginError.unavailable
         case 13:
             let content = payload.withUnsafeBytes { Data($0) }
+
             guard let kind = try? WidgetContent(content).kind else {
                 throw PluginError.invalidArgument
             }
+
             try service.publish(content, kind: kind)
             return Data()
         case 14:
@@ -451,6 +471,7 @@ private func encode(_ press: WidgetStore.Press) -> Data {
     }
 
     append(UInt32(clamping: Int(max(0, Date.now.timeIntervalSince(press.at)))))
+
     return data
 }
 
@@ -498,8 +519,10 @@ private struct TimelinePayload {
 
     init(_ bytes: UnsafeRawBufferPointer) throws {
         var reader = try Reader(bytes, maximum: 32 * 4096)
+
         guard try reader.u32() == 1 else { throw PluginError.invalidArgument }
         let surface = try reader.u32()
+
         guard (0...6).contains(surface) else { throw PluginError.invalidArgument }
         let policyTag = try reader.u32()
         let policySeconds = try reader.u32()
@@ -512,26 +535,33 @@ private struct TimelinePayload {
             throw PluginError.invalidArgument
         }
         let count = Int(try reader.u32())
+
         guard count > 0 else { throw PluginError.invalidArgument }
+
         guard count <= 32 else { throw PluginError.tooLarge }
         var expectedKind: String?
         var previousEpoch: UInt64 = 0
+
         for index in 0..<count {
             let lo = UInt64(try reader.u32())
             let hi = UInt64(try reader.u32())
             let epoch = lo | (hi << 32)
+
             if index > 0 && epoch < previousEpoch {
                 throw PluginError.invalidArgument
             }
+
             previousEpoch = epoch
             let snapshotData = try reader.rawBytes(maximum: 16 + 64 + 256 + 1024 + 2048)
             let snapshot = try snapshotData.withUnsafeBytes { try Snapshot($0) }
+
             if let expectedKind {
                 guard snapshot.kind == expectedKind else { throw PluginError.invalidArgument }
             } else {
                 expectedKind = snapshot.kind
             }
         }
+
         try reader.finish()
         kind = expectedKind!
     }
@@ -547,12 +577,14 @@ private struct ControlPayload {
 
     init(_ bytes: UnsafeRawBufferPointer) throws {
         var reader = try Reader(bytes, maximum: 2048)
+
         guard try reader.u32() == 1 else { throw PluginError.invalidArgument }
         id = try reader.identifier()
         title = try reader.text(maximum: 128, multiline: false, required: true)
         valueLabel = try reader.text(maximum: 128, multiline: false, required: false)
         symbolName = try reader.identifier()
         kindTag = try reader.u32()
+
         guard (0...2).contains(kindTag) else { throw PluginError.invalidArgument }
         actionId = try reader.identifier()
         try reader.finish()
@@ -564,12 +596,14 @@ private struct QuickTilePayload {
 
     init(_ bytes: UnsafeRawBufferPointer) throws {
         var reader = try Reader(bytes, maximum: 2048)
+
         guard try reader.u32() == 1 else { throw PluginError.invalidArgument }
         id = try reader.identifier()
         _ = try reader.text(maximum: 128, multiline: false, required: true)
         _ = try reader.text(maximum: 128, multiline: false, required: false)
         _ = try reader.identifier()
         let state = try reader.u32()
+
         guard (0...2).contains(state) else { throw PluginError.invalidArgument }
         _ = try reader.identifier()
         try reader.finish()
@@ -595,11 +629,14 @@ private struct Reader {
 
     mutating func rawBytes(maximum: Int) throws -> Data {
         let length = Int(try u32())
+
         guard length <= maximum, length <= bytes.count - offset else {
             throw PluginError.invalidArgument
         }
+
         let slice = Data(bytes[offset..<(offset + length)])
         offset += length
+
         return slice
     }
 

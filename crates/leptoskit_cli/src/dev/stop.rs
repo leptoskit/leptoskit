@@ -256,6 +256,7 @@ mod tests {
 	fn only_the_named_programs_under_the_root_are_stopped() {
 		if std::env::var_os(INNER).is_some() {
 			below_private_root();
+
 			return;
 		}
 

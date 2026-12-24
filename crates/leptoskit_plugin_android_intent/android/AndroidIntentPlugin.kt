@@ -72,6 +72,7 @@ class AndroidIntentPlugin(
         if (intent.data?.scheme.isNullOrEmpty()) throw PluginException(PluginException.UNAVAILABLE)
 
         val info = resolve(intent) ?: throw PluginException(PluginException.UNAVAILABLE)
+
         if (info.filter?.hasCategory(Intent.CATEGORY_BROWSABLE) != true) {
             throw PluginException(PluginException.UNAVAILABLE)
         }

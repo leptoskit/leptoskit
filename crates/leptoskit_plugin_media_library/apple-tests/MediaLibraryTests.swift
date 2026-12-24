@@ -59,9 +59,11 @@ private func payload(_ bytes: [UInt8]) throws -> NativeBuffer {
     #expect(plugin == 0)
     #expect(lk_bridge_grant(bridge, 0, 0, true) == 0)
     let call = bytes.withUnsafeBufferPointer { lk_bridge_submit(bridge, 0, 0, $0.baseAddress, $0.count) }
+
     #expect(call > 0)
     var request = lk_request()
     #expect(lk_bridge_next_request(bridge, &request) == 1)
+
     return NativeBuffer(taking: request.payload)
 }
 
@@ -73,6 +75,7 @@ private func listBytes(kind: UInt32, limit: UInt32) -> [UInt8] {
     }
     appendU32(kind)
     appendU32(limit)
+
     return bytes
 }
 
@@ -80,6 +83,7 @@ private func listBytes(kind: UInt32, limit: UInt32) -> [UInt8] {
 @MainActor
 func injectedLibraryNeverInventsDeniedAssets() async throws {
     let spy = MediaLibrarySpy()
+
     #if canImport(AppKit)
     let owner = NSViewController()
     #elseif canImport(UIKit)

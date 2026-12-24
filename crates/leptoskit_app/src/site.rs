@@ -231,6 +231,7 @@ async fn played_example_headers(
 					} else {
 						"https"
 					};
+
 					format!("{scheme}://{host}")
 				})
 		})
@@ -242,10 +243,13 @@ async fn played_example_headers(
 			Some(host) if host != origin.as_ref() => format!("{origin} {host}"),
 			_ => origin.to_string(),
 		};
+
 		let headers = response.headers_mut();
+
 		if let Ok(policy) = HeaderValue::from_str(&played_example_policy(&allowed)) {
 			headers.insert(CONTENT_SECURITY_POLICY, policy);
 		}
+
 		headers.insert(ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
 	}
 

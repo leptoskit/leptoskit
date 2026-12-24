@@ -66,6 +66,7 @@ fn a_loaded_effect_plays_and_reports_its_end_once() {
 		Event::Ended(voice) => voice.0,
 		_ => 0,
 	});
+
 	assert_eq!(ended, [Event::Ended(first), Event::Ended(second)]);
 	assert_eq!(events(&mut audio), []);
 

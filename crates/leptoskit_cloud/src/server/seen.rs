@@ -183,6 +183,7 @@ pub(crate) async fn projects(
 	} else {
 		"JOIN"
 	};
+
 	let rows = binds
 		.statement(format!(
 			"SELECT {select}, a.role FROM {projects} AS p {join} {access} AS a ON a.project_id = \
@@ -356,10 +357,12 @@ impl Binds {
 
 	fn bind(&mut self, value: Value) -> String {
 		self.values.push(value);
+
 		let mark = match self.dialect {
 			Dialect::Postgres => '$',
 			Dialect::Sqlite => '?',
 		};
+
 		format!("{mark}{}", self.values.len())
 	}
 

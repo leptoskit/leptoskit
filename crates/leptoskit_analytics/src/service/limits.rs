@@ -59,15 +59,18 @@ impl Limiter {
 	/// and returns how many it removed.
 	pub fn admit(&self, rows: &mut Vec<Row>, now: Instant) -> u32 {
 		let mut buckets = self.buckets.lock().unwrap_or_else(PoisonError::into_inner);
+
 		if buckets.len() > SWEEP_AT {
 			let full = self.rate.burst / self.rate.per_second.max(f64::MIN_POSITIVE);
 			buckets.retain(|_, bucket| now.duration_since(bucket.at).as_secs_f64() < full);
 		}
+
 		let before = rows.len();
 		rows.retain(|row| {
 			if row.source == Source::Server {
 				return true;
 			}
+
 			let bucket = buckets.entry(row.distinct_id.clone()).or_insert(Bucket {
 				tokens: self.rate.burst,
 				at: now,

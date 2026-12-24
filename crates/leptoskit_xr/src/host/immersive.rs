@@ -251,6 +251,7 @@ impl Run {
 		// own driver can reach the headset.
 		runtime.set_external_driver(true);
 		self.pending().headset = Some(headset);
+
 		let gpu = leptoskit_3d::Gpu::from_parts(gpu.instance, gpu.adapter, gpu.device, gpu.queue);
 		let result = self.frames(&runtime, &gpu, vulkan);
 		// The scenes drawn here move back to a view's device; the session

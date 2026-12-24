@@ -231,6 +231,7 @@ fn the_apps_entries_come_after_manage_account() {
 	};
 	assert!(at("Manage account") < at("Billing"));
 	assert!(at("Billing") < at("Help"));
+
 	assert!(at("Help") < at("Sign out"));
 
 	screen.tap(NativeKind::Button, "Billing");

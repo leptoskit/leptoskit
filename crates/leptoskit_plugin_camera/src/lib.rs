@@ -551,6 +551,7 @@ mod tests {
 		let mut bad_active = status.encode().to_vec();
 		bad_active[16] = 4;
 		assert_eq!(Status::decode(&bad_active), Err(Error::InvalidArgument));
+
 		let mut trailing = status.encode().to_vec();
 		trailing.push(0);
 		assert_eq!(Status::decode(&trailing), Err(Error::InvalidArgument));

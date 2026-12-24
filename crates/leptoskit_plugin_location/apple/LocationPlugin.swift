@@ -10,7 +10,6 @@ import AppKit
 // swiftlint:disable file_length
 // The plugin keeps its location manager delegate, bridge methods, and wire
 // validation in one file because the bridge resolves the plugin by name.
-
 /// Bounds the wire record enforces.
 private enum Wire {
     /// One record is five u32 fields and eight doubles.
@@ -158,22 +157,27 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
         let options = try payload.withUnsafeBytes { try UpdateOptions(bytes: $0) }
 
         #if os(iOS)
+
         if options.background {
             try requireBackgroundUpdates()
         }
+
         #endif
 
         guard pending == nil else { throw PluginError.busy }
+
         guard isAuthorized else { throw PluginError.permissionDenied }
 
         try requireUsageDescription()
 
         #if os(iOS)
+
         if options.background {
             // Background updates need the "Always" grant and the location
             // background mode, which the plugin registry adds.
             guard manager.authorizationStatus == .authorizedAlways else { throw PluginError.permissionDenied }
         }
+
         #endif
 
         switch options.accuracy {
@@ -187,11 +191,13 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
 
         #if os(iOS)
         manager.pausesLocationUpdatesAutomatically = options.pausesAutomatically
+
         if options.background {
             manager.allowsBackgroundLocationUpdates = true
         } else if manager.allowsBackgroundLocationUpdates {
             manager.allowsBackgroundLocationUpdates = false
         }
+
         manager.showsBackgroundLocationIndicator = options.showBackgroundIndicator
         #endif
 
@@ -211,6 +217,7 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
         }
 
         #if os(iOS)
+
         if visiting {
             manager.stopMonitoringVisits()
             visiting = false
@@ -220,6 +227,7 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
             manager.stopMonitoringSignificantLocationChanges()
             significant = false
         }
+
         #endif
 
         // A waiter that can never see another fix gets what is buffered, or
@@ -234,6 +242,7 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
         guard payload.count == 0 else { throw PluginError.invalidArgument }
 
         guard updateBuffer.isEmpty && sourceRunning else { return deliverBatch() }
+
         guard updateWaiter == nil else { throw PluginError.busy }
 
         try Task.checkCancellation()
@@ -253,6 +262,7 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
     /// Starts one of the iOS-only monitoring sources that feed the buffer.
     private func startMonitoringCall(_ method: UInt32, payload: NativeBuffer) throws -> Data {
         guard payload.count == 0 else { throw PluginError.invalidArgument }
+
         guard isAuthorized else { throw PluginError.permissionDenied }
 
         try requireUsageDescription()
@@ -372,6 +382,7 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
         }
 
         #if os(iOS)
+
         if visiting {
             manager.stopMonitoringVisits()
             visiting = false
@@ -381,6 +392,7 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
             manager.stopMonitoringSignificantLocationChanges()
             significant = false
         }
+
         #endif
 
         if let waiter = updateWaiter {
@@ -418,9 +430,11 @@ public final class LocationPlugin: NSObject, NativePlugin, @preconcurrency CLLoc
         try requireUsageDescription()
         #else
         let key = "NSLocationAlwaysAndWhenInUseUsageDescription"
+
         guard hasUsageDescription(key, in: Bundle.main.infoDictionary ?? [:]) else {
             throw PluginError.invalidArgument
         }
+
         #endif
     }
 
@@ -972,6 +986,7 @@ struct UpdateOptions {
 
     init(bytes: UnsafeRawBufferPointer) throws {
         guard bytes.count == Bound.bytes else { throw PluginError.invalidArgument }
+
         guard let accuracy = Accuracy(rawValue: UInt32(littleEndian: bytes.loadUnaligned(as: UInt32.self))) else {
             throw PluginError.invalidArgument
         }
@@ -984,12 +999,14 @@ struct UpdateOptions {
         guard distance.isFinite, (0...Bound.maxDistance).contains(distance) else { throw PluginError.invalidArgument }
 
         let interval = UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: Field.interval, as: UInt32.self))
+
         guard (1...Bound.maxInterval).contains(interval) else { throw PluginError.invalidArgument }
 
         var flags: [UInt32] = []
 
         for offset in [Field.background, Field.pauses, Field.indicator] {
             let flag = UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
+
             guard flag <= 1 else { throw PluginError.invalidArgument }
             flags.append(flag)
         }

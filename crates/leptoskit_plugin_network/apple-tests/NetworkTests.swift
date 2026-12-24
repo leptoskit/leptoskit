@@ -31,6 +31,7 @@ private func payload(_ data: Data = Data()) throws -> NativeBuffer {
     let call = data.withUnsafeBytes {
         lk_bridge_submit(bridge, 0, 0, $0.baseAddress?.assumingMemoryBound(to: UInt8.self), $0.count)
     }
+
     #expect(call > 0)
     var request = lk_request()
     #expect(lk_bridge_next_request(bridge, &request) == 1)

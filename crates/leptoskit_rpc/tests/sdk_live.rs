@@ -896,6 +896,7 @@ fn cli_sign_in(dir: &Path, server: &str) -> PathBuf {
 		}),
 	)
 	.unwrap();
+
 	config
 }
 
@@ -930,9 +931,11 @@ async fn cli_watch_streams_ndjson() {
 	let spawn = |args: &[&str], token: Option<&str>| {
 		let mut command = Command::new(&cli);
 		command.env_remove("SDK_LIVE_CLI_TOKEN");
+
 		if let Some(token) = token {
 			command.env("SDK_LIVE_CLI_TOKEN", token);
 		}
+
 		let mut child = command
 			.args(["--server-url", &harness.url])
 			.args(args)
@@ -1008,9 +1011,11 @@ async fn cli_watch_streams_ndjson() {
 	// must be refused before the CLI sees even its own presence.
 	let (mut denied, mut lines) = spawn(&room, Some("pat_automation"));
 	let first = tokio::time::timeout(std::time::Duration::from_secs(20), lines.recv()).await;
+
 	if !matches!(first, Ok(None)) {
 		let _ = denied.kill();
 	}
+
 	assert_eq!(denied.wait().unwrap().code(), Some(5));
 	assert_eq!(first.unwrap(), None);
 

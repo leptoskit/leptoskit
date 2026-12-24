@@ -157,6 +157,7 @@ fn environment_rustflags_must_carry_the_relocations_flag() {
 		"CARGO_ENCODED_RUSTFLAGS" => Some(format!("-Dwarnings\x1f{}", split::EMIT_RELOCS).into()),
 		_ => Some("-Dwarnings".into()),
 	};
+
 	split::ensure_relocs_reach_cargo(&both).expect("the encoded flags carry relocations");
 }
 

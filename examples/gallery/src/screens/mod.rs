@@ -8,6 +8,7 @@ pub mod dashboard;
 pub mod forms;
 pub mod navigation;
 pub mod overlays;
+
 pub mod photos;
 pub mod profile;
 pub mod settings;

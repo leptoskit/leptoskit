@@ -906,6 +906,7 @@ async fn the_routes_serve_domains_suggestions_and_requests() {
 	.await;
 	assert_eq!(status, 200, "{requests}");
 	assert_eq!(requests[0]["email"], "carol@acme.com");
+
 	let asked = requests[0]["id"].as_str().unwrap();
 	let (status, _) = call(
 		&router,

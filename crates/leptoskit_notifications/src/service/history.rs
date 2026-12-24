@@ -99,6 +99,7 @@ pub(crate) fn count_read(dialect: leptoskit_db::Dialect, filter: &SendFilter) ->
 			leptoskit_db::Dialect::Postgres => "ILIKE",
 			leptoskit_db::Dialect::Sqlite => "LIKE",
 		};
+
 		args.push(leptoskit_db::Value::Text(campaign_pattern()));
 		let matches = format!(
 			"\"idempotency_key\" {like} {}",
@@ -344,6 +345,7 @@ pub(crate) async fn push_counts(
 				counts.len() - 1
 			});
 		let held = &mut counts[index];
+
 		let slot = match state {
 			DeliveryState::Enqueued => &mut held.enqueued,
 			DeliveryState::Retrying => &mut held.retrying,

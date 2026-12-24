@@ -146,6 +146,7 @@ impl Links {
 	/// which a `GET` form drops from its action.
 	fn hidden(&self, with_token: bool) -> HtmlNode {
 		let mut nodes: Vec<HtmlNode> = Vec::new();
+
 		if with_token {
 			nodes.push(
 				html::input()
@@ -155,6 +156,7 @@ impl Links {
 					.into(),
 			);
 		}
+
 		for (name, value) in self.viewer.params() {
 			nodes.push(
 				html::input()
@@ -164,6 +166,7 @@ impl Links {
 					.into(),
 			);
 		}
+
 		HtmlNode::Fragment(nodes)
 	}
 }
@@ -633,6 +636,7 @@ fn confirm_edit_view(links: &Links, table: &str, change: &Edit) -> HtmlNode {
 	let key = serde_json::to_string(&change.key).unwrap_or_default();
 	let value = change.value.clone();
 	let shown = value.clone().unwrap_or_else(|| "NULL".into());
+
 	let value_field = match value {
 		Some(value) => html::input()
 			.attr("type", "hidden")
@@ -822,6 +826,7 @@ fn migrations_view(links: &Links, migrations: &[MigrationRow]) -> HtmlNode {
 			if let Some(sql) = sql {
 				items.push(sql.into());
 			}
+
 			HtmlNode::Fragment(items)
 		})
 		.collect();
@@ -851,6 +856,7 @@ fn policies_view(tables: &[(String, Result<Rules, String>)]) -> HtmlNode {
 								Some(statement) if statement.args.is_empty() => {
 									statement.sql.clone()
 								}
+
 								Some(statement) => {
 									format!("{}\n-- with {:?}", statement.sql, statement.args)
 								}

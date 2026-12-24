@@ -145,6 +145,7 @@ async fn providers_and_the_mfa_policy_come_from_leptoskit_toml() {
 		("name", "Company SSO"),
 	]);
 	company.scopes = Some(vec!["email".into()]);
+
 	company.email_trust = Some(AuthEmailTrust::Verified);
 
 	providers.insert("company".to_owned(), company);
@@ -218,6 +219,7 @@ async fn providers_and_the_mfa_policy_come_from_leptoskit_toml() {
 		document["redirect_uris"],
 		serde_json::json!(["https://notes.example/auth/callback/main"])
 	);
+
 	assert!(auth.client_document("company").is_none(), "registered");
 	let settings = auth.password_settings();
 	assert!(settings.enabled);

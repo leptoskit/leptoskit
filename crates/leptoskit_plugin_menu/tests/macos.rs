@@ -98,6 +98,7 @@ fn application_menu_events_updates_and_lease_restoration() {
 	assert_eq!(command.text(), "Save Document");
 	// Toggles and submenus update in place too; separators have no identity.
 	menu.set_label("toggle", "Toggle option").unwrap();
+
 	menu.set_label("file", "Document").unwrap();
 	assert_eq!(submenu.text(), "Document");
 	menu.set_enabled("toggle", false).unwrap();

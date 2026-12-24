@@ -208,6 +208,7 @@ fn announcer(document: &web_sys::Document) -> Option<web_sys::Element> {
 	if let Some(region) = document.get_element_by_id(ANNOUNCER) {
 		return Some(region);
 	}
+
 	let region = document.create_element("div").ok()?;
 	let _ = region.set_attribute("id", ANNOUNCER);
 	let _ = region.set_attribute("role", "alert");

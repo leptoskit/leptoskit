@@ -71,6 +71,7 @@ impl ProviderPlugin for GrokProvider {
 			}),
 		);
 		plugin.insert("skills".to_owned(), Value::String("./skills/".to_owned()));
+
 		if !tools.is_empty() {
 			plugin.insert("tools".to_owned(), Value::Array(tools));
 		}
@@ -115,6 +116,7 @@ impl ProviderPlugin for GrokProvider {
 		} else {
 			""
 		};
+
 		Some(InstallTarget::Instructions {
 			steps: format!(
 				"Connect {} to Grok / Grok Bot / xAI API:\n\n\

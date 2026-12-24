@@ -51,6 +51,7 @@ fn stand_in() -> Router {
 			if id == "denied" {
 				return StatusCode::UNAUTHORIZED.into_response();
 			}
+
 			let stream = futures::stream::unfold(0_u32, |tick| async move {
 				tokio::time::sleep(Duration::from_millis(50)).await;
 				Some((
@@ -192,12 +193,15 @@ async fn other_bodies_pass_through_untouched() {
 async fn count_events_until_closed(stream: axum::body::BodyDataStream) -> usize {
 	let mut events = 0;
 	let mut pinned = std::pin::pin!(stream);
+
 	while let Some(frame) = pinned.next().await {
 		let bytes = frame.expect("the stream's frames are readable");
+
 		if String::from_utf8_lossy(&bytes).contains("event: progress") {
 			events += 1;
 		}
 	}
+
 	events
 }
 
@@ -205,8 +209,10 @@ async fn count_events_until_closed(stream: axum::body::BodyDataStream) -> usize 
 async fn collect_all(stream: axum::body::BodyDataStream) -> usize {
 	let mut pinned = std::pin::pin!(stream);
 	let mut total = 0;
+
 	while let Some(frame) = pinned.next().await {
 		total += frame.expect("the stream's frames are readable").len();
 	}
+
 	total
 }

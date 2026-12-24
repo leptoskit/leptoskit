@@ -185,6 +185,7 @@ mod tests {
 		tap(&surface, "Hi").unwrap();
 		surface.set_owned_root(Button("Gone").class("w-0 h-0"));
 		assert!(matches!(tap(&surface, "Gone"), Err(Error::Frame(_))));
+
 		clear_posts();
 	}
 

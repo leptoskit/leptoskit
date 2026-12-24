@@ -215,9 +215,11 @@ async fn a_stream_runs_as_the_caller_at_the_clients_pace() {
 
 	// A stream with no context argument opens too.
 	send(&mut socket, open(2, "three", json!({}), 10)).await;
+
 	for n in 1..=3 {
 		assert_eq!(item(&mut socket, 2).await, json!(n));
 	}
+
 	assert_eq!(end(&mut socket, 2).await.0, "done");
 	assert_eq!(server.live.connections(), 1);
 }
@@ -274,9 +276,11 @@ async fn opening_streams_is_rate_limited() {
 	let mut socket = connect(&server, Some("ada")).await;
 
 	send(&mut socket, open(1, "three", json!({}), 10)).await;
+
 	for n in 1..=3 {
 		assert_eq!(item(&mut socket, 1).await, json!(n));
 	}
+
 	assert_eq!(end(&mut socket, 1).await.0, "done");
 
 	send(&mut socket, open(2, "three", json!({}), 10)).await;
@@ -542,6 +546,7 @@ mod with_a_database {
 			.headers_mut()
 			.insert("x-caller", "ada".parse().unwrap());
 		let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+
 		assert!(matches!(
 			next(&mut socket).await,
 			ServerFrame::Welcome { .. }

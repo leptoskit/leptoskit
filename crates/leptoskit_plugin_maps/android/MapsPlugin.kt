@@ -51,6 +51,7 @@ class MapsPlugin(
         payload: ByteBuffer,
     ): ByteArray {
         if (closed) throw PluginException(PluginException.CANCELLED)
+
         return when (method) {
             0 -> {
                 MapsWire.create(payload)
@@ -86,9 +87,11 @@ class MapsPlugin(
 
     override fun close() {
         closed = true
+
         for (id in sessions.keys.toList()) {
             runCatching { release(id) }
         }
+
         if (NativeMapBinding.attach != null) {
             NativeMapBinding.attach = null
             NativeMapBinding.detach = null
@@ -103,6 +106,7 @@ class MapsPlugin(
         val googleMap =
             suspendCancellableCoroutine { continuation ->
                 mapView.getMapAsync { map ->
+
                     if (continuation.isActive) continuation.resume(map)
                 }
             }
@@ -113,9 +117,11 @@ class MapsPlugin(
                 camera.zoom.toFloat(),
             ),
         )
+
         val id = nextId
         nextId = if (nextId == Int.MAX_VALUE) 1 else nextId + 1
         sessions[id] = Session(mapView, googleMap, camera)
+
         return MapsWire.sessionId(id)
     }
 
@@ -139,21 +145,26 @@ class MapsPlugin(
     ) {
         val session = sessions[id] ?: throw PluginException(PluginException.INVALID_ARGUMENT)
         session.markers = markers
+
         val map = session.map ?: return
         map.clear()
+
         for (marker in markers) {
             val options =
                 MarkerOptions()
                     .position(LatLng(marker.latitude, marker.longitude))
+
             if (marker.title.isNotEmpty()) {
                 options.title(marker.title)
             }
+
             map.addMarker(options)
         }
     }
 
     private fun status(id: Int): ByteArray {
         val session = sessions[id] ?: throw PluginException(PluginException.INVALID_ARGUMENT)
+
         return MapsWire.status(session.camera, session.markers.size, active = true)
     }
 
@@ -170,10 +181,12 @@ class MapsPlugin(
 
     private fun lifecycleOwner(): LifecycleOwner {
         var current: Context? = hostContext
+
         while (current is ContextWrapper) {
             if (current is LifecycleOwner) return current
             current = current.baseContext
         }
+
         throw PluginException(PluginException.UNAVAILABLE)
     }
 
@@ -184,6 +197,7 @@ class MapsPlugin(
         val session = sessions[id] ?: return
         handler.post {
             val existing = surfaces[id]
+
             if (existing?.parent === frame) return@post
             (existing?.parent as? ViewGroup)?.removeView(existing)
             val view = session.mapView
@@ -204,6 +218,7 @@ class MapsPlugin(
             val child = frame.getChildAt(0) as? MapView ?: return@post
             val id = surfaces.entries.firstOrNull { it.value === child }?.key
             frame.removeAllViews()
+
             if (id != null) {
                 surfaces.remove(id)
             }

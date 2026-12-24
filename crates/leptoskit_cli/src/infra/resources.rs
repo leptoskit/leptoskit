@@ -39,6 +39,7 @@ fn external(value: &mut Value, c: &InfraConfig) {
 		.unwrap()
 		.as_object_mut()
 		.unwrap();
+
 	buckets.remove("updates");
 
 	if c.backup_bucket.is_empty() {
@@ -95,6 +96,7 @@ fn extend(value: &mut Value, c: &InfraConfig) {
 		replica["for_each"] = json!(replicas);
 		replica["name"] = json!(format!("{}-${{each.key}}", c.name));
 		replica["network"][0]["ip"] = json!("${each.value}");
+
 		replica
 			.as_object_mut()
 			.expect("replica")
@@ -159,6 +161,7 @@ fn extend(value: &mut Value, c: &InfraConfig) {
 			"days_from_starting_to_canceling_unfinished_large_files": 7
 		}]);
 		value["output"]["backup_bucket"] = json!({"value": "${b2_bucket.backups.bucket_name}"});
+
 		value["output"]["backup_endpoint"] =
 			json!({"value": format!("https://s3.{}.backblazeb2.com", b2.region)});
 	} else {

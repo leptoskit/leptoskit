@@ -293,6 +293,7 @@ impl ShaderRegistry {
 				out.push_str(target);
 				out.push('\n');
 				import_stack.pop();
+
 				continue;
 			}
 

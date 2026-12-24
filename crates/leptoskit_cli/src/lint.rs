@@ -106,6 +106,7 @@ pub fn run(args: &LintArgs) -> anyhow::Result<()> {
 	} else {
 		args.paths.clone()
 	};
+
 	run_single(&root, &paths, &cwd, args)
 }
 
@@ -115,6 +116,7 @@ fn run_workspaces(cwd: &Path, args: &LintArgs) -> anyhow::Result<()> {
 	} else {
 		args.paths.clone()
 	};
+
 	let projects = leptoskit_lint::discover_projects(&search_roots)?;
 	anyhow::ensure!(
 		!projects.is_empty(),
@@ -133,6 +135,7 @@ fn run_workspaces(cwd: &Path, args: &LintArgs) -> anyhow::Result<()> {
 	);
 
 	let mut summary = ui::Summary::default();
+
 	for project_root in &projects {
 		let label = project_root
 			.strip_prefix(cwd)
@@ -190,6 +193,7 @@ fn run_workspaces(cwd: &Path, args: &LintArgs) -> anyhow::Result<()> {
 		} else {
 			outcome(total_errors, total_warnings, args.deny_warnings)
 		};
+
 		summary.row(row_outcome, label, detail.join(" · "), Some(rules_elapsed));
 	}
 
@@ -600,6 +604,7 @@ mod tests {
 	#[test]
 	fn lint_runs_clippy_in_a_fresh_workspace() {
 		const CHILD_ROOT: &str = "LEPTOSKIT_TEST_LINT_WORKSPACE";
+
 		if let Some(root) = std::env::var_os(CHILD_ROOT) {
 			// Change the working directory only in this isolated child.
 			std::env::set_current_dir(root).expect("fixture directory");
@@ -612,8 +617,10 @@ mod tests {
 				clippy_args: Vec::new(),
 			})
 			.expect("fresh workspace passes both lint stages");
+
 			return;
 		}
+
 		let dir = lint_fixture("pub fn ready() {}\n");
 		std::fs::write(
 			dir.path().join("leptoskit.toml"),
@@ -630,6 +637,7 @@ mod tests {
 			.env(CHILD_ROOT, dir.path())
 			.output()
 			.expect("isolated lint process");
+
 		assert!(
 			result.status.success(),
 			"{}\n{}",

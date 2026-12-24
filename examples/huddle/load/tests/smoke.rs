@@ -61,6 +61,7 @@ async fn simulated_clients_receive_every_committed_message() {
 			.unwrap()
 	};
 	let sent = metric("messages sent");
+
 	let expected = metric("updates expected");
 	assert!(sent >= 4, "{report}");
 	assert!(

@@ -78,6 +78,7 @@ fn full_document_renders_cross_client_html_and_plain_text() {
 	assert!(rendered.html.contains("@font-face"));
 	assert!(rendered.html.contains("mso-font-alt:'Arial'"));
 	assert!(rendered.html.contains("data-skip-in-text=\"true\""));
+
 	assert!(
 		rendered
 			.html

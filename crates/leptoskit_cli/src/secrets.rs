@@ -20,6 +20,7 @@ pub(crate) fn development(arguments: &[String], disabled: bool) -> anyhow::Resul
 	}
 
 	let executable = std::env::current_exe().context("locate the leptoskit executable")?;
+
 	let status = match Command::new("monosecret")
 		.arg("--file")
 		.arg(root.join("monosecret.toml"))
@@ -36,6 +37,7 @@ pub(crate) fn development(arguments: &[String], disabled: bool) -> anyhow::Resul
 		.status()
 	{
 		Ok(status) => status,
+
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
 			crate::ui::warning(
 				"monosecret.toml is present, but `monosecret` is not installed; continuing with \
@@ -43,6 +45,7 @@ pub(crate) fn development(arguments: &[String], disabled: bool) -> anyhow::Resul
 			);
 			return Ok(None);
 		}
+
 		Err(error) => {
 			return Err(error).context(
 				"run monosecret to resolve monosecret.toml, or use `leptoskit dev --no-secrets` \
@@ -50,6 +53,7 @@ pub(crate) fn development(arguments: &[String], disabled: bool) -> anyhow::Resul
 			);
 		}
 	};
+
 	Ok(Some(status.code().unwrap_or(1)))
 }
 

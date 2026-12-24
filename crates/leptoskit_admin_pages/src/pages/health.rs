@@ -382,6 +382,7 @@ pub(crate) fn section(fleet: &Fleet, slo_ms: u64) -> Vec<Element> {
 							&format!("{} of {}", charts::bytes(used), charts::bytes(limit)),
 						));
 					}
+
 					(Some(used), _) => {
 						card = card.child(components::fact(
 							"Memory",

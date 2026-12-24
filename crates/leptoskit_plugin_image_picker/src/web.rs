@@ -173,6 +173,7 @@ async fn image_size(uri: &str, mime: &str) -> (Option<u32>, Option<u32>) {
 	}) as Box<dyn FnMut(web_sys::Event)>);
 	image.set_onload(Some(load.as_ref().unchecked_ref()));
 	image.set_onerror(Some(error.as_ref().unchecked_ref()));
+
 	image.set_src(uri);
 	let _keep = (load, error);
 

@@ -211,6 +211,7 @@ impl EventHub {
 		topics: Vec<String>,
 	) -> Result<(WebhookSubscription, String)> {
 		validate_webhook_url(&url)?;
+
 		if topics.is_empty() {
 			return Err(McpError::invalid_params(
 				"subscriptions/create requires at least one topic",
@@ -253,11 +254,13 @@ impl EventHub {
 	#[must_use]
 	pub fn delete_subscription(&self, caller_key: &str, id: &str) -> bool {
 		let mut guard = self.subscriptions.lock();
+
 		if guard
 			.get(id)
 			.is_some_and(|entry| entry.owner_key == caller_key)
 		{
 			guard.remove(id);
+
 			return true;
 		}
 		false
@@ -299,10 +302,12 @@ impl EventHub {
 			.collect();
 
 		let mut out = Vec::with_capacity(matched.len());
+
 		for (url, secret) in matched {
 			let headers = sign_standard_webhook(secret.as_bytes(), &envelope.id, now, &body)?;
 			out.push((url, headers, body.clone()));
 		}
+
 		Ok(out)
 	}
 }
@@ -310,6 +315,7 @@ impl EventHub {
 fn validate_webhook_url(raw: &str) -> Result<()> {
 	let parsed = url::Url::parse(raw)
 		.map_err(|err| McpError::invalid_params(format!("invalid webhook URL: {err}")))?;
+
 	match parsed.scheme() {
 		"https" => Ok(()),
 		"http" if matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "::1")) => Ok(()),

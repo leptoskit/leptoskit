@@ -443,6 +443,7 @@ impl OrganizationState {
 							if untrack(|| this.is_busy()) {
 								return;
 							}
+
 							this.change(
 								OrganizationAction::Delete,
 								Spot::Organization,
@@ -747,6 +748,7 @@ impl OrganizationState {
 				if untrack(|| this.is_busy()) {
 					return;
 				}
+
 				this.change(
 					OrganizationAction::RevokeSetupLink,
 					Spot::SetupLink,
@@ -848,6 +850,7 @@ impl OrganizationState {
 				if untrack(|| this.is_busy()) {
 					return;
 				}
+
 				this.close();
 				this.back_focus.request();
 			})

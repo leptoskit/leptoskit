@@ -147,6 +147,7 @@ impl DevelopersState {
 					.get()
 					.map(|name| messages.developer_app_deleted(&name)),
 			));
+
 			if apps.is_empty() {
 				body.push(
 					Status(messages.no_developer_apps()).class(appearance.class(Part::Empty)),
@@ -404,11 +405,13 @@ impl DevelopersState {
 
 		if name.is_empty() {
 			self.problem.set(Some(Problem::NameMissing));
+
 			return;
 		}
 
 		if redirect_uri.is_empty() {
 			self.problem.set(Some(Problem::RedirectMissing));
+
 			return;
 		}
 
@@ -454,6 +457,7 @@ impl DevelopersState {
 		if untrack(|| self.rotate.is_pending() || self.delete.is_pending()) {
 			return;
 		}
+
 		self.deleted.set(None);
 		self.asked.set(Some(question.clone()));
 		self.asking.set(Some(question));
@@ -465,6 +469,7 @@ impl DevelopersState {
 		if untrack(|| self.rotate.is_pending() || self.delete.is_pending()) {
 			return;
 		}
+
 		self.asking.set(None);
 		self.back_focus.request();
 	}
@@ -473,6 +478,7 @@ impl DevelopersState {
 		if untrack(|| self.rotate.is_pending() || self.delete.is_pending()) {
 			return;
 		}
+
 		let this = *self;
 		self.failed.set(None);
 		self.made.set(None);
@@ -494,6 +500,7 @@ impl DevelopersState {
 		if untrack(|| self.rotate.is_pending() || self.delete.is_pending()) {
 			return;
 		}
+
 		let this = *self;
 		self.failed.set(None);
 		let name = self

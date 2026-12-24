@@ -92,6 +92,7 @@ fn named(character: char) -> String {
 	let symbol = match character {
 		' ' => return "a space".to_owned(),
 		'\t' => return "a tab".to_owned(),
+
 		letter if letter.is_uppercase() => return "capitals".to_owned(),
 		'_' => "an underscore",
 		'.' => "a full stop",
@@ -115,6 +116,7 @@ fn named(character: char) -> String {
 		'(' | ')' => "a bracket",
 		other => return format!("`{other}`"),
 	};
+
 	format!("{symbol} (`{character}`)")
 }
 
@@ -124,6 +126,7 @@ fn named(character: char) -> String {
 fn named_all(slug: &str) -> String {
 	let mut kinds: Vec<String> = Vec::new();
 	let spaces = slug.chars().filter(|character| *character == ' ').count();
+
 	for character in slug
 		.chars()
 		.filter(|character| !matches!(character, 'a'..='z' | '0'..='9' | '-'))
@@ -133,10 +136,12 @@ fn named_all(slug: &str) -> String {
 		} else {
 			named(character)
 		};
+
 		if !kinds.contains(&kind) {
 			kinds.push(kind);
 		}
 	}
+
 	match kinds.as_slice() {
 		[] => String::new(),
 		[one] => one.clone(),

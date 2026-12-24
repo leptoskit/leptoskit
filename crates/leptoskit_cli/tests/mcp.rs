@@ -250,6 +250,7 @@ fn mcp_plugin_generate_drift_check_doctor_and_install_e2e() {
 		merged["mcpServers"]["sibling"]["url"],
 		"https://other.example/mcp"
 	);
+
 	assert_eq!(
 		merged["mcpServers"]["demo"]["url"],
 		"https://demo.example/mcp"

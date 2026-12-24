@@ -12,6 +12,7 @@ enum DiagnosticsWire {
 
     static func capability(_ value: DiagnosticsCapability) -> Data {
         var little = value.rawValue.littleEndian
+
         return withUnsafeBytes(of: &little) { Data($0) }
     }
 
@@ -27,9 +28,11 @@ enum DiagnosticsWire {
             var reader = WireReader(bytes)
             let name = try reader.string()
             try reader.finish()
+
             guard !name.isEmpty, !name.contains("\0"), name.utf8.count <= maxName else {
                 throw PluginError.invalidArgument
             }
+
             return name
         }
     }
@@ -39,12 +42,14 @@ enum DiagnosticsWire {
             var reader = WireReader(bytes)
             let id = try reader.u32()
             try reader.finish()
+
             return id
         }
     }
 
     static func encodeId(_ id: UInt32) -> Data {
         var little = id.littleEndian
+
         return withUnsafeBytes(of: &little) { Data($0) }
     }
 }
@@ -60,14 +65,18 @@ private struct WireReader {
         withUnsafeMutableBytes(of: &value) { destination in
             destination.copyBytes(from: UnsafeRawBufferPointer(rebasing: bytes[offset ..< offset + 4]))
         }
+
         return UInt32(littleEndian: value)
     }
     mutating func string() throws -> String {
         let count = Int(try u32())
+
         guard count >= 0, offset + count <= bytes.count else { throw PluginError.invalidArgument }
         let slice = UnsafeRawBufferPointer(rebasing: bytes[offset ..< offset + count])
         offset += count
+
         guard let value = String(bytes: slice, encoding: .utf8) else { throw PluginError.invalidArgument }
+
         return value
     }
     mutating func finish() throws {

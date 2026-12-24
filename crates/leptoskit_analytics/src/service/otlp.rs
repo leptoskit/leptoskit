@@ -92,6 +92,7 @@ pub fn parse(body: &Json) -> Parsed {
 					parsed.reject(points, "only histograms are stored");
 					continue;
 				};
+
 				let points = array(&histogram["dataPoints"]);
 
 				if integer(&histogram["aggregationTemporality"]) != Some(DELTA) {

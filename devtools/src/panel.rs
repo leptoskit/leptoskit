@@ -198,6 +198,7 @@ pub fn screen(shell: &Shell) -> Element {
 
 fn bar(shell: &Shell) -> Element {
 	let typed = devtools::parse_port(&shell.draft);
+
 	let (icon, tone) = match shell.hub {
 		Hub::Looking => ("•", "text-[var(--dt-quiet)]"),
 		Hub::Found(_) => ("✓", "text-[var(--dt-good)]"),

@@ -1174,6 +1174,7 @@ mod tests {
 		assert!(forwards("crate = 'a'\ntrust = 'first-party'"));
 		assert!(forwards("crate = 'a'\nforward_identity = true"));
 		assert!(!forwards("package = 'a'\nforward_identity = false"));
+
 		assert!(forwards(
 			"url = 'https://a.example'\nforward_identity = true"
 		));

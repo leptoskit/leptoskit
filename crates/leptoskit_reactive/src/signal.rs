@@ -46,7 +46,6 @@ use crate::traits::WithUntracked;
 // ---------------------------------------------------------------------------
 // Shared non-generic signal/trigger subscriber graph
 // ---------------------------------------------------------------------------
-
 /// Non-generic subscriber bookkeeping shared by [`TriggerInner`] and every
 /// `SignalInner<T>` so graph notifications and subscription updates compile
 /// once rather than once per signal value type `T`.
@@ -71,11 +70,13 @@ impl SignalGraph {
 		let (tx, should_flush) = graph::begin_write_tx();
 		observer::emit_set(self.id, tx, caller);
 		flight_recorder::record(FlightEventKind::SignalSet, tx, Some(self.id), caller, None);
+
 		if !self
 			.has_subscribers
 			.load(std::sync::atomic::Ordering::Acquire)
 		{
 			graph::finish_write_tx(should_flush);
+
 			return;
 		}
 		let subs = {
@@ -85,6 +86,7 @@ impl SignalGraph {
 				self.has_subscribers
 					.store(false, std::sync::atomic::Ordering::Release);
 			}
+
 			subs
 		};
 
@@ -109,6 +111,7 @@ impl SignalGraph {
 				self.has_subscribers
 					.store(false, std::sync::atomic::Ordering::Release);
 			}
+
 			subs
 		};
 
@@ -127,6 +130,7 @@ impl SignalGraph {
 	fn remove_subscriber(&self, subscriber: &AnySubscriber) {
 		let mut guard = self.subscribers.lock();
 		guard.remove(self.id, subscriber);
+
 		if guard.is_empty() {
 			self.has_subscribers
 				.store(false, std::sync::atomic::Ordering::Release);
@@ -144,7 +148,6 @@ impl SignalGraph {
 // ---------------------------------------------------------------------------
 // Trigger / ArcTrigger
 // ---------------------------------------------------------------------------
-
 struct TriggerInner {
 	graph: SignalGraph,
 }
@@ -338,7 +341,6 @@ impl Dispose for Trigger {
 // ---------------------------------------------------------------------------
 // ArcRwSignal / ArcReadSignal / ArcWriteSignal
 // ---------------------------------------------------------------------------
-
 pub(crate) struct SignalInner<T> {
 	graph: SignalGraph,
 	value: RwLock<T>,
@@ -832,7 +834,6 @@ impl<T: Send + Sync + 'static> Update for ArcWriteSignal<T> {
 // ---------------------------------------------------------------------------
 // Arena-owned Copy handles: RwSignal / ReadSignal / WriteSignal
 // ---------------------------------------------------------------------------
-
 /// Arena-owned `Copy` read-write signal tied to the current [`crate::Owner`].
 pub struct RwSignal<T> {
 	key: ArenaKey,
@@ -1436,7 +1437,6 @@ pub fn signal<T: Send + Sync + 'static>(value: T) -> (ReadSignal<T>, WriteSignal
 // ---------------------------------------------------------------------------
 // Type-erased read Signal<T>
 // ---------------------------------------------------------------------------
-
 type DerivedFn<T> = dyn Fn() -> T + Send + Sync;
 
 /// A type-erased, `Copy`, read-only reactive signal that can wrap a static

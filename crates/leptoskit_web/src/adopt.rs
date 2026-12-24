@@ -144,17 +144,22 @@ impl RootStyles {
 
 		if let Target::Adopted { base, chunks } = &mut self.target {
 			let gone: Vec<CssStyleSheet> = chunks.drain(..).map(|chunk| chunk.css).collect();
+
 			if !gone.is_empty() {
 				replace(doc, &gone, None);
 			}
+
 			if let Some(ssr) = self.ssr_style.take() {
 				ssr.remove();
+
 				if base.is_none() {
 					self.base.clear();
+
 					self.base_generation = None;
 				}
 			}
 		}
+
 		self.scopes.clear();
 	}
 
@@ -240,6 +245,7 @@ impl RootStyles {
 				for (scope, css) in sheets {
 					if !self.scopes.contains(scope) {
 						self.scopes.insert(scope.clone());
+
 						if !css.is_empty() {
 							self.base.push_str(css);
 							added = true;
@@ -272,9 +278,11 @@ impl RootStyles {
 				}
 			}
 		}
+
 		if let Some(ssr) = self.ssr_style.take() {
 			ssr.remove();
 		}
+
 		self.scopes.clear();
 		self.base.clear();
 		self.base_generation = None;
@@ -293,11 +301,13 @@ fn sync_adopted_base(
 	base: &mut Option<CssStyleSheet>,
 ) -> bool {
 	let generation = leptoskit_native::Theme::generation();
+
 	if *cached_generation == Some(generation) && (base.is_some() || has_ssr_style) {
 		return true;
 	}
 
 	let text = styles::base_stylesheet(scope, 0);
+
 	if text != *cached_base || (base.is_none() && !has_ssr_style) {
 		if let Some(sheet) = base {
 			let _ = sheet.replace_sync(&text);
@@ -322,9 +332,11 @@ fn adopt_new_scopes(
 ) {
 	let mut text = String::new();
 	let mut added = 0;
+
 	for (scope, css) in sheets {
 		if !scopes.contains(scope) {
 			scopes.insert(scope.clone());
+
 			if !css.is_empty() {
 				text.push_str(css);
 				added += 1;
@@ -357,6 +369,7 @@ fn write_style_element(
 	if let Some(style) = style {
 		style.set_text_content(Some(text));
 	}
+
 	true
 }
 
@@ -393,6 +406,7 @@ fn add(doc: &web_sys::Document, chunks: &mut Vec<Chunk>, text: String, scopes: u
 				text: joined,
 				scopes: merged,
 			});
+
 			return;
 		}
 	}

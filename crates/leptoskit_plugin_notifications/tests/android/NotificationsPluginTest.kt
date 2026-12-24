@@ -371,6 +371,7 @@ class NotificationsPluginTest {
                     assertEquals(4, reply.state)
                     assertEquals(token, reply.text)
                 }
+
                 assertEquals(1, asks.get())
             } finally {
                 withContext(Dispatchers.Main) { plugin.close() }
@@ -504,6 +505,7 @@ class NotificationsPluginTest {
             val payload = JSONObject(items[0].payload)
             assertEquals(id, payload.getString("lkn"))
             assertEquals("/invoice/42", payload.getString("lklink"))
+
             assertEquals("42", payload.getString("invoice"))
             assertEquals("0:1", payload.getString("google.message_id"))
             assertFalse("only string extras are data", payload.has("google.sent_time"))

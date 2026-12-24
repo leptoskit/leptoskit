@@ -164,6 +164,7 @@ pub(super) fn host_features(
 			}),
 		None => plugin.declares_async(),
 	};
+
 	let mut features = Vec::new();
 
 	for plugin in plugins.iter().filter(|plugin| runs_async(plugin)) {

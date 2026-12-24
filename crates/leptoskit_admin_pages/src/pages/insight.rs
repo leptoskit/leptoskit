@@ -207,11 +207,13 @@ pub(crate) fn page(insight: &Insight, actions: Option<Actions>) -> Element {
 		definitions: &insight.definitions,
 		notes: &insight.notes,
 	};
+
 	let builder = match insight.kind {
 		Kind::Trends => insights::trends_builder(&insight.path, &params, &insight.query, &cx),
 		Kind::Funnels => insights::funnels_builder(&insight.path, &params, &insight.query, &cx),
 		Kind::Retention => insights::retention_builder(&insight.path, &params, &insight.query, &cx),
 	};
+
 	let (body, _, aside) = insights::answered(
 		insight.kind,
 		&insight.query,

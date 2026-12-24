@@ -98,11 +98,13 @@ class RecorderPlugin(
     /** Shows the system permission screen once, then reports what it left. */
     private suspend fun requestPermission(payload: ByteBuffer): ByteArray {
         if (payload.hasRemaining()) throw PluginException(PluginException.INVALID_ARGUMENT)
+
         if (granted()) return permissionReply()
 
         val host = permissionHost ?: throw PluginException(PluginException.UNAVAILABLE)
         requireDeclared()
         host.requestNativePermissions(arrayOf(Manifest.permission.RECORD_AUDIO))
+
         return permissionReply()
     }
 
@@ -146,6 +148,7 @@ class RecorderPlugin(
             state = STATE_RECORDING
             reason = null
         }
+
         return encodeRecovery(recovered.first, recovered.second)
     }
 
@@ -155,6 +158,7 @@ class RecorderPlugin(
 
         val running = synchronized(lock) { engine }
         running?.stop()
+
         if (running != null) {
             withContext(Dispatchers.Default) { running.join(5_000) }
         }
@@ -165,6 +169,7 @@ class RecorderPlugin(
             segmentStartMs = 0
             engine = null
         }
+
         return byteArrayOf()
     }
 
@@ -189,8 +194,10 @@ class RecorderPlugin(
 
         while (true) {
             val ready = synchronized(lock) { undelivered.removeFirstOrNull() }
+
             if (ready != null) {
                 markDelivered(ready)
+
                 return ready.encode()
             }
 
@@ -198,6 +205,7 @@ class RecorderPlugin(
                 synchronized(lock) {
                     state == STATE_RECORDING || state == STATE_SILENCED || state == STATE_INTERRUPTED
                 }
+
             if (!waiting) return encodeAbsentSegment()
 
             suspendCancellableCoroutine { continuation ->
@@ -229,9 +237,11 @@ class RecorderPlugin(
 
         val remembered = preferences.getString(DIRECTORY_KEY, null) ?: return encodeRecovery(0, 0)
         val resolved = File(remembered)
+
         if (!resolved.isDirectory) return encodeRecovery(0, 0)
 
         val recovered = recoverInto(resolved)
+
         return encodeRecovery(recovered.first, recovered.second)
     }
 
@@ -289,6 +299,7 @@ class RecorderPlugin(
         }
 
         journal.compact(plan.deliverable)
+
         return plan.deliverable.size to plan.discardable.size
     }
 
@@ -345,8 +356,11 @@ class RecorderPlugin(
             }
 
         val inside = roots.any { root -> resolved == root || resolved.path.startsWith(root.path + "/") }
+
         if (!inside) throw PluginException(PluginException.INVALID_ARGUMENT)
+
         if (!resolved.exists() && !resolved.mkdirs()) throw PluginException(PluginException.INVALID_ARGUMENT)
+
         if (resolved.exists() && !resolved.isDirectory) throw PluginException(PluginException.INVALID_ARGUMENT)
 
         return resolved

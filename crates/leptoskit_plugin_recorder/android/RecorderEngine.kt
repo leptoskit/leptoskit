@@ -73,8 +73,10 @@ internal class RecorderEngine(
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
             )
+
         if (bufferSize <= 0) {
             listener.onFailure("no microphone input available")
+
             return
         }
 
@@ -89,18 +91,23 @@ internal class RecorderEngine(
                 )
             } catch (error: Exception) {
                 listener.onFailure("opening the microphone failed: ${error.message ?: error.javaClass.simpleName}")
+
                 return
             }
+
         if (audioRecord.state != AudioRecord.STATE_INITIALIZED) {
             audioRecord.release()
             listener.onFailure("initialising the microphone failed")
+
             return
         }
 
         try {
             audioRecord.startRecording()
+
             if (audioRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                 listener.onFailure("the microphone did not start")
+
                 return
             }
 
@@ -109,21 +116,27 @@ internal class RecorderEngine(
 
             while (!stopping) {
                 val read = audioRecord.read(chunk, 0, chunk.size)
+
                 if (read < 0) {
                     listener.onFailure("reading the microphone failed")
                     break
                 }
+
                 if (read == 0) continue
 
                 if (segment == null) segment = openSegment() ?: return
                 var offset = 0
+
                 while (offset < read) {
                     val writer = segment
+
                     if (writer == null) return
 
                     offset += writer.feed(chunk, offset, read - offset)
+
                     if (writer.isComplete()) {
                         writer.finish(ENDED_ROTATION)
+
                         segment = openSegment() ?: return
                     }
                 }
@@ -148,6 +161,7 @@ internal class RecorderEngine(
         var name = "seg-$startedMs.m4a"
         var file = File(directory, name)
         var attempt = 1
+
         while (file.exists()) {
             attempt += 1
             name = "seg-$startedMs-$attempt.m4a"
@@ -182,6 +196,7 @@ internal class RecorderEngine(
         private var outputDone = false
         private var samplesWritten = 0L
         private val levels = SegmentLevels(thresholdDbfs)
+
         private val frameBuffer = ShortArray(RecorderLevels.frameSamples(sampleRate))
         private var frameFill = 0
         private val info = MediaCodec.BufferInfo()
@@ -217,12 +232,14 @@ internal class RecorderEngine(
 
             var position = offset
             var remaining = take
+
             while (remaining > 0) {
                 val copy = minOf(frameBuffer.size - frameFill, remaining)
                 System.arraycopy(chunk, position, frameBuffer, frameFill, copy)
                 frameFill += copy
                 position += copy
                 remaining -= copy
+
                 if (frameFill == frameBuffer.size) {
                     levels.add(RecorderLevels.measure(frameBuffer))
                     frameFill = 0
@@ -234,6 +251,7 @@ internal class RecorderEngine(
             } catch (error: Exception) {
                 fail("encoding audio failed: ${error.message ?: error.javaClass.simpleName}")
             }
+
             return take
         }
 
@@ -242,6 +260,7 @@ internal class RecorderEngine(
             try {
                 if (!inputEnded) {
                     val index = encoder.dequeueInputBuffer(50_000)
+
                     if (index >= 0) {
                         encoder.queueInputBuffer(
                             index,
@@ -252,6 +271,7 @@ internal class RecorderEngine(
                         )
                         inputEnded = true
                     }
+
                     drain(endOfStream = true)
                 }
             } catch (error: Exception) {
@@ -271,6 +291,7 @@ internal class RecorderEngine(
                 encoder.release()
 
                 val size = if (file.exists()) file.length() else 0L
+
                 if (muxerStarted && size > 0) {
                     index.recordFinalised(file.name, levels.durationMs, size, levels.peakDbfs, levels.activeMs, endedBy)
                     listener.onSegment(
@@ -302,12 +323,15 @@ internal class RecorderEngine(
 
             while (remaining > 0) {
                 val index = encoder.dequeueInputBuffer(10_000)
+
                 if (index < 0) {
                     attempts += 1
+
                     if (attempts > 50) throw IllegalStateException("the encoder stopped accepting audio")
                     drain(endOfStream = false)
                     continue
                 }
+
                 attempts = 0
 
                 val input = encoder.getInputBuffer(index) ?: throw IllegalStateException("no input buffer")
@@ -324,6 +348,7 @@ internal class RecorderEngine(
                     samplesWritten * 1_000_000 / sampleRate,
                     0,
                 )
+
                 samplesWritten += take
                 position += take
                 remaining -= take
@@ -354,11 +379,13 @@ internal class RecorderEngine(
                     index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                         if (!endOfStream) return
                         attempts += 1
+
                         if (attempts > 100) throw IllegalStateException("the encoder never finished")
                     }
 
                     index >= 0 -> {
                         val output = encoder.getOutputBuffer(index)
+
                         if (output != null) {
                             if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
                                 info.size = 0
@@ -368,7 +395,9 @@ internal class RecorderEngine(
                                 muxer?.writeSampleData(track, output, info)
                             }
                         }
+
                         encoder.releaseOutputBuffer(index, false)
+
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
                     }
                 }

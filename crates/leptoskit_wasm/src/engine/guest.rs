@@ -120,6 +120,7 @@ impl Guest {
 					"leptoskit_viewport must take (f32, f32) and return nothing".to_owned(),
 				)
 			})?;
+
 		let clock = optional_func(instance, &mut store, "leptoskit_clock")
 			.map(|func| func.typed(&store))
 			.transpose()
@@ -524,6 +525,7 @@ fn link_plugins(linker: &mut Linker<StoreData>) -> Result<(), LinkError> {
 			plugins::event_info(&mut caller, ptr).map_err(super::fault)
 		},
 	)?;
+
 	linker.func_wrap(
 		module,
 		"take_event",
@@ -629,6 +631,7 @@ fn validate_abi(instance: Instance, store: &mut Store<StoreData>) -> Result<(), 
 			});
 		}
 	}
+
 	Ok(())
 }
 

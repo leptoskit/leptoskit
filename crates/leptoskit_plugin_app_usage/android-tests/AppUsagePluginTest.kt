@@ -77,6 +77,7 @@ class AppUsagePluginTest {
         assertEquals(KIND_KEYGUARD_HIDDEN, typedKind(UsageEvents.Event.KEYGUARD_HIDDEN))
         assertEquals(KIND_DEVICE_STARTUP, typedKind(UsageEvents.Event.DEVICE_STARTUP))
         assertEquals(KIND_DEVICE_SHUTDOWN, typedKind(UsageEvents.Event.DEVICE_SHUTDOWN))
+
         assertNull(typedKind(UsageEvents.Event.CONFIGURATION_CHANGE))
     }
 

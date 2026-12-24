@@ -226,6 +226,7 @@ pub(crate) fn parse_value(ty: &ColumnType, text: &str) -> std::result::Result<Va
 			"false" => Ok(Value::Bool(false)),
 			other => Err(format!("`{other}` isn't `true` or `false`")),
 		},
+
 		ColumnType::Int16 => integer(i16::MIN.into(), i16::MAX.into()),
 		ColumnType::Int32 => integer(i32::MIN.into(), i32::MAX.into()),
 		ColumnType::Int64 | ColumnType::Sequence => integer(i64::MIN, i64::MAX),

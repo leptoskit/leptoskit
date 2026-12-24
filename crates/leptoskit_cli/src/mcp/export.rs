@@ -51,6 +51,7 @@ pub(super) fn acquire_manifest(
 			McpManifest::from_json(&body)
 				.with_context(|| format!("parsing MCP spec JSON from {source}"))
 		}
+
 		Some(file) => {
 			let path = root.join(file);
 			let text = std::fs::read_to_string(&path)
@@ -165,10 +166,12 @@ fn wait_for_export(child: &mut Child, binary: &Utf8PathBuf) -> Result<ExitStatus
 
 fn read_stderr(child: &mut Child) -> Result<String> {
 	let mut text = String::new();
+
 	if let Some(mut stderr) = child.stderr.take() {
 		stderr
 			.read_to_string(&mut text)
 			.context("reading server diagnostics")?;
 	}
+
 	Ok(text)
 }

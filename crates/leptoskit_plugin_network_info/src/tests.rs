@@ -247,6 +247,7 @@ fn decoding_rejects_every_malformed_field() {
 		Err(Error::InvalidArgument),
 		"huge SSID length"
 	);
+
 	assert_eq!(
 		edit(&|bytes| bytes[12] = b'!'),
 		Err(Error::InvalidArgument),
@@ -462,6 +463,7 @@ mod desktop {
 		} else {
 			Ipv4Addr::new(1, 0, 0, 10)
 		};
+
 		assert_eq!(route.gateway, expected);
 
 		assert_eq!(parse_proc_route(""), None);
@@ -502,6 +504,7 @@ mod desktop {
 			} else {
 				mask.len().next_multiple_of(4)
 			};
+
 			let start = body.len();
 			addresses |= 0b100;
 			body.extend_from_slice(mask);

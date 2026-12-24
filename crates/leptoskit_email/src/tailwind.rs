@@ -449,6 +449,7 @@ fn resolve_colors(token: &str, out: &mut StyleMap) -> bool {
 		&& let Some(color) = parse_color(rest)
 	{
 		out.set("text-decoration-color", color);
+
 		return true;
 	}
 	// How far under the baseline an underline sits.
@@ -456,6 +457,7 @@ fn resolve_colors(token: &str, out: &mut StyleMap) -> bool {
 		&& let Some(length) = parse_arbitrary(rest).filter(|value| looks_like_length(value))
 	{
 		out.set("text-underline-offset", length.to_owned());
+
 		return true;
 	}
 	// A hard or soft shadow, its parts joined by underscores
@@ -465,6 +467,7 @@ fn resolve_colors(token: &str, out: &mut StyleMap) -> bool {
 		&& let Some(shadow) = parse_arbitrary(rest)
 	{
 		out.set("box-shadow", shadow.replace('_', " "));
+
 		return true;
 	}
 	false

@@ -264,6 +264,7 @@ mod tests {
 			Err(Error::InvalidArgument)
 		);
 		let mut empty_uri = Encoder::with_capacity(8);
+
 		empty_uri.u32(1);
 		empty_uri.bytes(&[]).unwrap();
 		assert_eq!(

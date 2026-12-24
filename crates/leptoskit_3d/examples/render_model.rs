@@ -214,6 +214,7 @@ mod native {
 				print.side_heavy = self.number("side-heavy")?.unwrap_or(print.side_heavy);
 				print.side_drop = self.number("side-drop")?.unwrap_or(print.side_drop);
 				print.side_from = self.number("side-from")?.unwrap_or(print.side_from);
+
 				print.side_to = self.number("side-to")?.unwrap_or(print.side_to);
 				print.wobble_frequency = self
 					.number("wobble-frequency")?

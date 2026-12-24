@@ -27,6 +27,7 @@ struct SignedUp;
 #[derive(Event)]
 struct Searched {
 	r#type: String,
+
 	r#match: bool,
 }
 
@@ -79,6 +80,7 @@ fn raw_field_names_are_their_logical_names() {
 	assert_eq!(Searched::SCHEMA_ID, 0x8702_2740_26e5_46fc);
 	let properties = Searched {
 		r#type: "notes".into(),
+
 		r#match: true,
 	}
 	.into_properties();
@@ -112,6 +114,7 @@ fn a_typed_event_is_recorded_like_any_other() {
 		},
 		"by position, with registered properties keyed"
 	);
+
 	#[cfg(not(feature = "typed"))]
 	assert_eq!(
 		batch.entries[0].body,

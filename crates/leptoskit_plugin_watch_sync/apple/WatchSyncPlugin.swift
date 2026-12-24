@@ -20,6 +20,7 @@ public final class WatchSyncPlugin: NSObject, NativePlugin {
 
     public override init() {
         super.init()
+
         if WCSession.isSupported() {
             let session = WCSession.default
             session.delegate = self
@@ -52,8 +53,10 @@ public final class WatchSyncPlugin: NSObject, NativePlugin {
 
     public func close() {
         closed = true
+
         for waiter in incomingWaiters { waiter.resume(throwing: PluginError.cancelled) }
         incomingWaiters.removeAll()
+
         for waiter in statusWaiters { waiter.resume(throwing: PluginError.cancelled) }
         statusWaiters.removeAll()
     }
@@ -61,17 +64,25 @@ public final class WatchSyncPlugin: NSObject, NativePlugin {
     private func encodeCurrentStatus() -> Data {
         let supported = WCSession.isSupported()
         var flags: UInt32 = supported ? 1 : 0
+
         if supported {
             let session = WCSession.default
+
             #if os(iOS)
+
             if session.isPaired { flags |= 2 }
+
             if session.isWatchAppInstalled { flags |= 8 }
             #else
+
             flags |= 2
+
             if session.isCompanionAppInstalled { flags |= 8 }
             #endif
+
             if session.isReachable { flags |= 4 }
         }
+
         return encodeStatus(transport: supported ? 1 : 0, flags: flags, peerName: nil)
     }
 
@@ -85,6 +96,7 @@ public final class WatchSyncPlugin: NSObject, NativePlugin {
         var reader = WireReader(data)
         let topic = try reader.string()
         let payload = try reader.bytes()
+
         try reader.finished()
         let message: [String: Any] = ["topic": topic, "payload": payload]
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -100,6 +112,7 @@ public final class WatchSyncPlugin: NSObject, NativePlugin {
         guard WCSession.isSupported(), WCSession.default.activationState == .activated else {
             throw PluginError.unavailable
         }
+
         var reader = WireReader(data)
         let id = try reader.string()
         let topic = try reader.string()
@@ -123,6 +136,7 @@ public final class WatchSyncPlugin: NSObject, NativePlugin {
         if !incoming.isEmpty {
             return incoming.removeFirst()
         }
+
         return try await withCheckedThrowingContinuation { continuation in
             incomingWaiters.append(continuation)
         }
@@ -130,6 +144,7 @@ public final class WatchSyncPlugin: NSObject, NativePlugin {
 
     private func watchStatus(last: Data) async throws -> Data {
         let now = encodeCurrentStatus()
+
         if now != last { return now }
         return try await withCheckedThrowingContinuation { continuation in
             statusWaiters.append(continuation)
@@ -139,12 +154,15 @@ public final class WatchSyncPlugin: NSObject, NativePlugin {
     private func deliver(id: String, topic: String, payload: Data) {
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
         let encoded = encodeEnvelope(id: id, topic: topic, receivedMs: nowMs, payload: payload)
+
         if !id.isEmpty { unackedIds.insert(id) }
+
         if !incomingWaiters.isEmpty {
             let waiter = incomingWaiters.removeFirst()
             waiter.resume(returning: encoded)
         } else {
             if incoming.count >= 64 { incoming.removeFirst() }
+
             incoming.append(encoded)
         }
     }
@@ -154,6 +172,7 @@ public final class WatchSyncPlugin: NSObject, NativePlugin {
         let current = encodeCurrentStatus()
         let waiters = statusWaiters
         statusWaiters.removeAll()
+
         for waiter in waiters {
             waiter.resume(returning: current)
         }
@@ -163,9 +182,11 @@ public final class WatchSyncPlugin: NSObject, NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         _ = payload.withUnsafeBytes { $0.count }
+
         if method == 0 {
             return encodeStatus(transport: 0, flags: 0, peerName: nil)
         }
+
         throw PluginError.unavailable
     }
     #endif
@@ -235,6 +256,7 @@ private struct WireReader {
         guard buffer.count - pos >= 4 else { throw PluginError.invalidArgument }
         let offset = pos
         pos += 4
+
         return buffer.withUnsafeBytes {
             UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
         }
@@ -242,15 +264,19 @@ private struct WireReader {
 
     mutating func bytes() throws -> Data {
         let len = Int(try u32())
+
         guard len >= 0, buffer.count - pos >= len else { throw PluginError.invalidArgument }
         let start = pos
         pos += len
+
         return Data(buffer[start..<(start + len)])
     }
 
     mutating func string() throws -> String {
         let data = try bytes()
+
         guard let text = String(data: data, encoding: .utf8) else { throw PluginError.invalidArgument }
+
         return text
     }
 
@@ -263,11 +289,13 @@ private func encodeStatus(transport: UInt32, flags: UInt32, peerName: String?) -
     var out = Data()
     appendU32(&out, transport)
     appendU32(&out, flags)
+
     if let peerName {
         appendBytes(&out, Data(peerName.utf8))
     } else {
         appendU32(&out, UInt32.max)
     }
+
     return out
 }
 
@@ -277,6 +305,7 @@ private func encodeEnvelope(id: String, topic: String, receivedMs: Int64, payloa
     appendBytes(&out, Data(topic.utf8))
     appendI64(&out, receivedMs)
     appendBytes(&out, payload)
+
     return out
 }
 

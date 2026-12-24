@@ -59,6 +59,7 @@ class AppShortcutsPlugin(
             } else {
                 null
             }
+
         if (rawText == null && rawSubject == null && url == null) return
         pendingShare = IncomingShareData(text = rawText, url = url, subject = rawSubject)
     }
@@ -209,23 +210,29 @@ class AppShortcutsPlugin(
         val buffer = payload.order(ByteOrder.LITTLE_ENDIAN)
         val id = readString(buffer, 64)
         validateId(id)
+
         if (buffer.hasRemaining()) throw PluginException(PluginException.INVALID_ARGUMENT)
     }
 
     private fun validateSpotlight(payload: ByteBuffer) {
         val buffer = payload.order(ByteOrder.LITTLE_ENDIAN)
+
         if (buffer.remaining() < 4 || buffer.int != 1) throw PluginException(PluginException.INVALID_ARGUMENT)
         validateId(readString(buffer, 64))
         validateId(readString(buffer, 64))
         validateText(readString(buffer, 128), max = 128, allowEmpty = false)
         validateText(readString(buffer, 1024), max = 1024, allowEmpty = true)
         validateSafeUrl(readString(buffer, 2048))
+
         if (buffer.remaining() < 4) throw PluginException(PluginException.INVALID_ARGUMENT)
+
         val keywords = buffer.int
+
         if (keywords !in 0..16) throw PluginException(PluginException.TOO_LARGE)
         repeat(keywords) {
             validateText(readString(buffer, 64), max = 64, allowEmpty = false)
         }
+
         if (buffer.remaining() < 12) throw PluginException(PluginException.INVALID_ARGUMENT)
         val hasExp = buffer.int
         val lo = buffer.int
@@ -235,20 +242,24 @@ class AppShortcutsPlugin(
             1 -> Unit
             else -> throw PluginException(PluginException.INVALID_ARGUMENT)
         }
+
         if (buffer.hasRemaining()) throw PluginException(PluginException.INVALID_ARGUMENT)
     }
 
     private fun validateUserActivity(payload: ByteBuffer) {
         val buffer = payload.order(ByteOrder.LITTLE_ENDIAN)
+
         if (buffer.remaining() < 4 || buffer.int != 1) throw PluginException(PluginException.INVALID_ARGUMENT)
         validateId(readString(buffer, 64))
         validateText(readString(buffer, 128), max = 128, allowEmpty = false)
+
         if (buffer.remaining() < 4) throw PluginException(PluginException.INVALID_ARGUMENT)
         when (buffer.int) {
             0 -> {}
 
             1 -> {
                 val url = readString(buffer, 2048)
+
                 if (!url.startsWith("https://") || url.any { Character.isISOControl(it) }) {
                     throw PluginException(PluginException.INVALID_ARGUMENT)
                 }
@@ -258,9 +269,12 @@ class AppShortcutsPlugin(
                 throw PluginException(PluginException.INVALID_ARGUMENT)
             }
         }
+
         if (buffer.remaining() < 4) throw PluginException(PluginException.INVALID_ARGUMENT)
         val flags = buffer.int
+
         if ((flags and 0b111.inv()) != 0) throw PluginException(PluginException.INVALID_ARGUMENT)
+
         if (buffer.hasRemaining()) throw PluginException(PluginException.INVALID_ARGUMENT)
     }
 
@@ -298,16 +312,20 @@ class AppShortcutsPlugin(
                 out.write(bytes)
             }
         }
+
         if (share == null) {
             writeU32(0)
+
             return out.toByteArray()
         }
+
         writeU32(1) // Some
         writeU32(1) // version
         writeOptString(share.text)
         writeOptString(share.url)
         writeOptString(share.subject)
         writeU32(0) // attachments
+
         return out.toByteArray()
     }
 
@@ -363,7 +381,9 @@ class AppShortcutsPlugin(
         if (url.isEmpty() || url.length > 2048 || url.any { Character.isISOControl(it) } || !url.contains("://")) {
             throw PluginException(PluginException.INVALID_ARGUMENT)
         }
+
         val lower = url.lowercase()
+
         for (blocked in listOf("javascript:", "data:", "file:", "blob:", "vbscript:")) {
             if (lower.startsWith(blocked)) throw PluginException(PluginException.INVALID_ARGUMENT)
         }
@@ -394,6 +414,7 @@ class AppShortcutsPlugin(
         @JvmStatic
         fun noteLaunchIfPresent(intent: Intent?) {
             noteIncomingShareIfPresent(intent)
+
             val id = intent?.getStringExtra(EXTRA_ID) ?: return
             try {
                 shared?.noteLaunch(id)

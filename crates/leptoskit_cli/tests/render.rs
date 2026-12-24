@@ -224,6 +224,7 @@ fn site_env_points_leptos_at_the_built_site() {
 	assert_eq!(vars["LEPTOSKIT_SITE_ADDR"], "127.0.0.1:3000");
 	assert_eq!(vars["LEPTOSKIT_ENV"], "PROD");
 	assert_eq!(vars["LEPTOS_OUTPUT_NAME"], "app");
+
 	assert_eq!(vars["LEPTOS_SITE_ROOT"], "/project/dist");
 	assert_eq!(vars["LEPTOS_SITE_PKG_DIR"], "pkg");
 	assert_eq!(vars["LEPTOS_SITE_ADDR"], "127.0.0.1:3000");

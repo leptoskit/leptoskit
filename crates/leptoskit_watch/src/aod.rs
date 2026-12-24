@@ -96,11 +96,13 @@ impl RelevanceHint {
 			));
 		}
 		let reason = reason.into();
+
 		if reason.len() > 128 || reason.chars().any(char::is_control) {
 			return Err(WatchError::InvalidState(
 				"relevance hint reason must be <= 128 non-control bytes".into(),
 			));
 		}
+
 		Ok(Self {
 			score,
 			valid_from_epoch_secs,

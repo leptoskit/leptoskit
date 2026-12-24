@@ -11,6 +11,7 @@ const CONFIGURATIONS: usize = 4;
 const DEBUG: usize = 5;
 const RELEASE: usize = 6;
 const EMBED: usize = 7;
+
 const DEPENDENCY: usize = 8;
 const PROXY: usize = 9;
 
@@ -70,6 +71,7 @@ impl AppExtension<'_> {
 				} else {
 					"file"
 				};
+
 				writeln!(
 					objects,
 					"{reference} = {{isa = PBXFileReference; lastKnownFileType = {kind}; path = \
@@ -101,6 +103,7 @@ impl AppExtension<'_> {
 			own(SOURCE_PHASE),
 			own(RESOURCE_PHASE)
 		)?;
+
 		let entitlements = match &self.entitlements {
 			Some(path) => format!(" CODE_SIGN_ENTITLEMENTS = {};", quote(path)?),
 			None => String::new(),

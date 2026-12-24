@@ -285,6 +285,7 @@ fn default_route() -> Option<DefaultRoute> {
 
 		if read == 0 {
 			buffer.truncate(length);
+
 			return parse_route_dump(&buffer);
 		}
 

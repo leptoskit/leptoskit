@@ -57,6 +57,7 @@ pub(crate) async fn work(
 				if store.finish(&operation.id, &result).is_err() {
 					return;
 				}
+
 				publish(&store, &events, &operation.id, true);
 			}
 			Ok(None) => {

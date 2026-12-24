@@ -77,6 +77,7 @@ async fn a_screen_rebuilt_by_its_own_data_fetches_once() {
 		client.get_query_data(&doubler(Counter::new()), &21) == Some(42)
 	})
 	.await;
+
 	for _ in 0..5 {
 		settle().await;
 	}
@@ -118,6 +119,7 @@ async fn a_failed_query_is_not_retried_by_the_rebuild_its_error_caused() {
 	);
 
 	wait_for("the error", || builds.get() >= 2).await;
+
 	for _ in 0..5 {
 		settle().await;
 	}

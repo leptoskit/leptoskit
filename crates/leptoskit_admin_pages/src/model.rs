@@ -20,6 +20,7 @@ pub mod notifications;
 pub mod people;
 pub mod project;
 pub mod signin;
+
 pub mod users;
 
 /// Which environment the admin acts on, shown as the pill in the top bar.
@@ -374,6 +375,7 @@ impl Page {
 			Self::Audiences(_) => "Audiences",
 			Self::Composer(composer) => &composer.title,
 			Self::Users(users) => users.title(),
+
 			Self::SignIn(sign_in) => match sign_in.outcome {
 				signin::Outcome::Refused(_) => "Not an admin",
 				_ => "Sign in",
@@ -428,13 +430,16 @@ impl Page {
 				Section::Notifications
 			}
 			Self::Audiences(_) => Section::Audiences,
+
 			Self::Users(users) => match users.screen {
 				users::Screen::Users | users::Screen::User(_) => Section::Users,
 				users::Screen::Organizations | users::Screen::Organization(_) => {
 					Section::Organizations
 				}
 			},
+
 			Self::Operation(operation) => Section::ProjectOperations(operation.project.clone()),
+
 			Self::Project(project) => match project.tab {
 				project::Tab::Health => Section::ProjectHealth(project.id.clone()),
 				project::Tab::Operations => Section::ProjectOperations(project.id.clone()),

@@ -36,6 +36,7 @@
             let refusedEnter = try await drops.next()
             let refusedLeave = try await drops.next()
             XCTAssertEqual(word(refusedEnter, 0), 0)
+
             XCTAssertEqual(word(refusedLeave, 0), 1)
 
             view.acceptsFileDrop = true
@@ -54,6 +55,7 @@
             let noteReply = try await drops.read(batch: batch, index: 1, limit: 5)
             XCTAssertEqual(csvReply.suffix(3), Data("a,b".utf8))
             XCTAssertEqual(noteReply.suffix(5), Data("hello".utf8))
+
             do {
                 _ = try await drops.read(batch: batch, index: 0, limit: 2)
                 XCTFail("The app's byte limit was ignored")

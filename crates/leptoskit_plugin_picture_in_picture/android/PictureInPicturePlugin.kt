@@ -309,6 +309,7 @@ class PictureInPicturePlugin(
 
         val listener =
             Consumer<PictureInPictureModeChangedInfo> { info ->
+
                 if (!info.isInPictureInPictureMode) {
                     finishPip(PluginException.CANCELLED)
                     clearPipModeListener(activity)

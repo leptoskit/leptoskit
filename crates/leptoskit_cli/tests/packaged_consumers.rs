@@ -16,6 +16,7 @@ fn packaged_consumer_harness_rejects_incomplete_evidence() {
 	} else {
 		std::ffi::OsString::from("bash")
 	};
+
 	let output = std::process::Command::new(bash)
 		.arg("setup/scripts/consumer_acceptance/test_acceptance.sh")
 		.current_dir(root)

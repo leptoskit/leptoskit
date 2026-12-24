@@ -11,6 +11,7 @@ use leptoskit_rpc_codegen::TargetLanguage;
 fn stalled_typescript_connections_retry_without_losing_work() {
 	let dir = tempfile::tempdir().unwrap();
 	let spec = ApiSpec::empty("Live", "1.0.0");
+
 	for file in spec
 		.generate(&GenerateOptions::new(
 			TargetLanguage::TypeScript,

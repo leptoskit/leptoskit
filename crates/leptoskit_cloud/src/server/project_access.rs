@@ -191,6 +191,7 @@ async fn member_named(
 		.first(&tx.directory()?)
 		.await?
 		.map(|row| row.account_id);
+
 	let member = match account {
 		Some(account) => membership_of(tx, access.organization.id, account).await?,
 		None => None,
@@ -246,6 +247,7 @@ pub(crate) async fn set_project_access(
 		.filter(|row| row.membership_id.eq(membership_id) & row.project_id.eq(project_id))
 		.first(cx.tx())
 		.await?;
+
 	let changed = match had {
 		Some(had) if had.role == role => None,
 		Some(mut had) => {
@@ -310,6 +312,7 @@ fn already_reaches(
 			role.in_a_sentence()
 		)
 	};
+
 	format!(
 		"already_reaches: {} in `{organization}` is {already}; make them a contributor there for \
 		 their role on each project to decide",
@@ -458,6 +461,7 @@ pub(super) fn listed(grants: &[ProjectGrant], most: usize) -> Option<String> {
 	} else {
 		String::new()
 	};
+
 	Some(format!("{}{rest}", named.join(", ")))
 }
 

@@ -214,6 +214,7 @@ impl FromStr for Capabilities {
 				.map(name)
 				.collect::<Result<BTreeSet<_>, _>>()
 		};
+
 		let mut known = BTreeMap::new();
 
 		for component in components.split_terminator(')') {

@@ -57,6 +57,7 @@ internal class WireWriter {
         output.write(value shr 8 and 0xFF)
         output.write(value shr 16 and 0xFF)
         output.write(value shr 24 and 0xFF)
+
         return this
     }
 
@@ -64,20 +65,24 @@ internal class WireWriter {
         for (shift in 0 until 64 step 8) {
             output.write((value shr shift and 0xFF).toInt())
         }
+
         return this
     }
 
     fun f64(value: Double): WireWriter {
         if (!value.isFinite()) throw PluginException(PluginException.NATIVE)
         i64(value.toRawBits())
+
         return this
     }
 
     fun string(value: String): WireWriter {
         val bytes = value.toByteArray(Charsets.UTF_8)
+
         if (bytes.size > MAX_STRING_BYTES) throw PluginException(PluginException.NATIVE)
         u32(bytes.size)
         output.write(bytes)
+
         return this
     }
 
@@ -87,6 +92,7 @@ internal class WireWriter {
         } else {
             string(value)
         }
+
         return this
     }
 
@@ -101,36 +107,44 @@ internal class WireReader(
 
     fun u32(): Int {
         requireAtLeast(4)
+
         return input.int
     }
 
     fun i64(): Long {
         requireAtLeast(8)
+
         return input.long
     }
 
     fun f64(): Double {
         requireAtLeast(8)
+
         return Double.fromBits(input.long)
     }
 
     fun string(): String {
         val length = u32()
+
         if (length < 0 || length > input.remaining()) throw PluginException(PluginException.INVALID_ARGUMENT)
         val bytes = ByteArray(length)
         input.get(bytes)
         val text = String(bytes, Charsets.UTF_8)
+
         if (text.toByteArray(Charsets.UTF_8).size != length) {
             throw PluginException(PluginException.INVALID_ARGUMENT)
         }
+
         return text
     }
 
     fun optional(): String? {
         requireAtLeast(4)
         val mark = input.position()
+
         if (input.int == ABSENT_LENGTH) return null
         input.position(mark)
+
         return string()
     }
 

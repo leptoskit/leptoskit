@@ -166,6 +166,7 @@ impl Hosted {
 			params![account, project, version.saturating_sub(20)],
 		)?;
 		tx.commit()?;
+
 		Ok(())
 	}
 }

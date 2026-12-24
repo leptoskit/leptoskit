@@ -641,6 +641,7 @@ impl Auth {
 			.ok_or(AuthError::organization_refused(
 				"you can join this organization only with an invitation",
 			))?;
+
 		if suggestion.enrollment == DomainEnrollment::AutomaticInvitation {
 			let tx = self.inner.db.begin().await?;
 			let result = async {

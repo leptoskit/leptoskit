@@ -234,9 +234,11 @@ fn android_source_dependencies_use_resolved_normal_cargo_aliases() {
 				"android-type": "dev.example.Echo", "android-source-dependencies": [alias]
 			}}
 		});
+
 		for package in &mut metadata.packages[4..] {
 			package.metadata = json!({});
 		}
+
 		metadata.resolve.nodes[1].deps[0].name = "shared_sources".into();
 
 		let result = resolve_for_target(metadata, &config, Some(Target::Android));
@@ -249,6 +251,7 @@ fn android_source_dependencies_use_resolved_normal_cargo_aliases() {
 			assert!(registry.support[0].apple_module.is_none());
 		} else {
 			let message = result.err().unwrap().to_string();
+
 			assert!(message.contains(&format!("Android source dependency `{alias}`")));
 		}
 	}
@@ -376,6 +379,7 @@ fn apple_context_matches_the_swift_initialiser() {
 			.get("apple-context")
 			.and_then(toml::Value::as_bool)
 			.unwrap_or(false);
+
 		let Some((path, source)) = swift_type(&directory.join("apple"), ty) else {
 			mismatches.push(format!(
 				"{name}: `apple-type = {ty}` has no Swift declaration"
@@ -437,6 +441,7 @@ fn swift_files(directory: &Path, files: &mut Vec<PathBuf>) {
 
 	for entry in entries.flatten() {
 		let path = entry.path();
+
 		if path.is_dir() {
 			swift_files(&path, files);
 		} else if path
@@ -926,9 +931,11 @@ fn validates_entitlements_query_packages_and_activities_before_generation() {
 			"exported": true,
 			"intent-filters": [{"actions": ["androidx.health.ACTION_SHOW_PERMISSIONS_RATIONALE"]}]
 		});
+
 		for (key, value) in extra.as_object().unwrap() {
 			activity[key] = value.clone();
 		}
+
 		json!([activity])
 	};
 

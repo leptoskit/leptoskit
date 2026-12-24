@@ -53,6 +53,7 @@ pub(crate) async fn run(site_key: &str, action: &str) -> Option<String> {
 		.ok()?;
 	let slot = document.create_element("div").ok()?;
 	overlay.append_child(&slot).ok()?;
+
 	document
 		.query_selector("body")
 		.ok()??
@@ -146,6 +147,7 @@ async fn load(window: &web_sys::Window, document: &web_sys::Document) -> Option<
 	if JsFuture::from(loading).await.is_err() {
 		// Let a later check try again.
 		LOADING.with(|loading| loading.borrow_mut().take());
+
 		return None;
 	}
 

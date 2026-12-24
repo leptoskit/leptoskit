@@ -77,6 +77,7 @@ mod application {
 			frame: RefCell::new(None),
 		});
 		PLUGIN_WAKE.with(|plugin_wake| plugin_wake.replace(Rc::downgrade(&wake)));
+
 		install_events(&host, &window, &failure, &frames, &wake);
 
 		install_viewport(&host, &window, &frames, &wake);

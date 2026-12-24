@@ -641,6 +641,7 @@ async fn a_resume_pays_an_admission_for_every_query_it_names() {
 		panic!("the refused query answers in one transition");
 	};
 	assert_eq!(transition.updates.len(), 1);
+
 	match &transition.updates[0].update {
 		Update::Err(error) => {
 			assert_eq!(error.status, 429);
@@ -703,6 +704,7 @@ async fn a_refused_resume_query_answers_alone_and_the_rest_resume() {
 		"{:?}",
 		transition.updates
 	);
+
 	match &transition.updates[3].update {
 		Update::Err(error) => {
 			assert_eq!(error.status, 429);
@@ -710,6 +712,7 @@ async fn a_refused_resume_query_answers_alone_and_the_rest_resume() {
 		}
 		other => panic!("expected the rate limit for query 4, got {other:?}"),
 	}
+
 	still_open(&mut socket).await;
 }
 
@@ -1389,6 +1392,7 @@ async fn an_operation_the_identity_may_not_send_is_answered() {
 		},
 	)
 	.await;
+
 	assert_eq!(answer(&mut socket, 5).await.unwrap_err().status, 429);
 	send(
 		&mut socket,

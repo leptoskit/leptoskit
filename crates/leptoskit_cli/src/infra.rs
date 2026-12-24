@@ -39,6 +39,7 @@ mod schema_window;
 #[cfg(test)]
 mod schema_window_fixture;
 mod services;
+
 mod verified;
 use resources::resources;
 
@@ -271,9 +272,11 @@ pub fn run(command: InfraCommand) -> Result<()> {
 	}
 
 	let (config, root) = LeptoskitConfig::load()?;
+
 	if let InfraCommand::Release { command } = &command {
 		return graph::release::run(&root, &config, command);
 	}
+
 	if let InfraCommand::Graph { unit } = &command {
 		return graph::print(&config, unit);
 	}
@@ -286,6 +289,7 @@ pub fn run(command: InfraCommand) -> Result<()> {
 	{
 		return graph::generate(&root, &config, *force);
 	}
+
 	if config
 		.infra
 		.as_ref()
@@ -987,6 +991,7 @@ fn service_schemas(
 				.collect(),
 			_ => Vec::new(),
 		};
+
 		schemas.insert(service.name.clone(), ServiceSchema::of(schema)?);
 	}
 

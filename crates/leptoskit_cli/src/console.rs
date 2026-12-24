@@ -151,6 +151,7 @@ pub fn run(command: ConsoleCommand) -> Result<()> {
 			let data = data_directory(data)?;
 			Store::open(&data.join("console.sqlite3"))?.backup(&out)
 		}
+
 		ConsoleCommand::Restore {
 			data,
 			from,
@@ -190,6 +191,7 @@ pub fn deploy(args: &crate::infra::ReleaseArgs) -> Result<()> {
 			"`lk deploy` targets LeptosKit Cloud because [cloud].project is set; use `lk cloud \
 			 rollback <number>` for rollbacks"
 		);
+
 		return crate::cloud::deploy_from_cli(None, false);
 	}
 

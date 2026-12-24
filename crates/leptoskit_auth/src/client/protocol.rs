@@ -635,6 +635,7 @@ impl<H: Http, C: Credentials> Remote<H, C> {
 
 		if let Some(challenge) = known {
 			let proof = self.platform.prove_human(challenge, action).await;
+
 			return self
 				.send_with(Method::Post, path, None, proof, Some(body))
 				.await;
@@ -1107,6 +1108,7 @@ impl<H: Http, C: Credentials> Api for Remote<H, C> {
 				Some(before) => format!("/auth/activity?before={before}"),
 				None => "/auth/activity".to_owned(),
 			};
+
 			let response = self.call(Method::Get, &path, None, unauthorized).await?;
 			decode(&response)
 		})

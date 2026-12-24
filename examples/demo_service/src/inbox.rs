@@ -279,6 +279,7 @@ fn open_address(state: &mut State, address: &str, now: Timestamp) {
 	if let Some(entry) = state.addresses.get_mut(address) {
 		entry.opened = tick;
 		entry.opened_at = now;
+
 		return;
 	}
 
@@ -444,6 +445,7 @@ mod tests {
 			.await
 			.expect("read")
 			.expect("person");
+
 		assert_eq!(inbox.dropped(), 1);
 		assert!(inbox.messages_for(address).is_empty());
 		assert_eq!(
@@ -510,12 +512,15 @@ mod tests {
 		{
 			let mut state = inbox.lock();
 			let horizon = aged - TTL;
+
 			if let Some(entry) = state.addresses.get_mut(address) {
 				entry.opened_at = horizon;
+
 				for stored in &mut entry.messages {
 					stored.sent_at = horizon;
 				}
 			}
+
 			prune(&mut state, aged);
 		}
 

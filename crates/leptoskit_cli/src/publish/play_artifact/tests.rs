@@ -499,14 +499,20 @@ impl Scenario {
 
 		match (request.method.as_str(), request.path.as_str()) {
 			("POST", "/token") => reply(json!({"access_token":"mock-token"})),
+
 			("POST", "/androidpublisher/v3/applications/com.example.notes/edits") => match self {
 				Self::NoApp => StatusCode::NOT_FOUND.into_response(),
 				_ => reply(json!({"id":"1"})),
 			},
+
 			("GET", path) if path.ends_with("/tracks") => draft_tracks(present),
+
 			("GET", path) if path.ends_with("/bundles") => draft_bundles(present),
+
 			("POST", path) if path.ends_with("/bundles") => self.upload(),
+
 			("PUT", path) if path.ends_with("/tracks/internal") => self.update_track(&request.body),
+
 			("POST", path) if path.ends_with(":commit") => self.commit(committed),
 			("DELETE", _) => StatusCode::NO_CONTENT.into_response(),
 			_ => StatusCode::NOT_FOUND.into_response(),

@@ -45,6 +45,7 @@ impl ResolvedActivity {
 
 		let Some(activity) = activity else {
 			output.u32(0);
+
 			return Ok(output.finish());
 		};
 
@@ -64,6 +65,7 @@ impl ResolvedActivity {
 
 		if !input.bool()? {
 			input.finish()?;
+
 			return Ok(None);
 		}
 

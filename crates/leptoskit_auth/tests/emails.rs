@@ -262,6 +262,7 @@ async fn the_primary_address_changes_and_the_old_one_hears() {
 		let notice = mailbox.latest_to(ADA).unwrap();
 		assert_eq!(notice.subject, "Notes: Your primary email address changed");
 		assert!(notice.text.contains(WORK));
+
 		assert!(
 			events(&db, me.account)
 				.await

@@ -29,6 +29,7 @@ fn actual_action_queue_prioritizes_user_cancel_and_wakes_idle_owner() {
 	commands.refresh().unwrap();
 	commands.refresh().unwrap();
 	commands.send(PanelAction::Cancel).unwrap();
+
 	assert_eq!(
 		commands.send(PanelAction::Disconnect),
 		Err(PanelQueueError::Capacity)
@@ -74,6 +75,7 @@ fn disconnected_and_busy_views_have_accessible_status_and_cancel_controls() {
 			.iter()
 			.any(|child| child.props.id.as_deref() == Some("wallet_ui.cancel"))
 	);
+
 	assert!(
 		!view
 			.children

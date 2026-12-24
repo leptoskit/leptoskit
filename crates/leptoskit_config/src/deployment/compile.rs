@@ -181,6 +181,7 @@ impl<'a> Builder<'a> {
 				.as_ref()
 				.and_then(|serve| serve.address_env.as_deref()),
 		)?;
+
 		if let Some(domain) = &deploy.domain {
 			self.route(&unit, &deploy.host, domain, &deploy.mount)?;
 		} else if deploy.mount != "/" || deploy.ingress.is_some() {
@@ -326,6 +327,7 @@ fn listen_variable(unit: &Unit, value: Option<&str>) -> Result<(), String> {
 			"{unit}.serve.address-env must be an uppercase environment variable"
 		));
 	}
+
 	Ok(())
 }
 

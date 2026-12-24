@@ -92,7 +92,9 @@ impl Recording {
 		if reader.u32()? != u32::from_le_bytes(MAGIC) {
 			return Err(Error::InvalidArgument);
 		}
+
 		let version = reader.u32()?;
+
 		if !matches!(version, 1 | VERSION) {
 			return Err(Error::InvalidArgument);
 		}

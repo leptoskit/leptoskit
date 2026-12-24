@@ -119,4 +119,5 @@ impl_callable_get!(Signal);
 impl_callable_get!(Memo where T: PartialEq);
 impl_callable_get!(ArcMemo where T: PartialEq);
 impl_callable_set!(WriteSignal);
+
 impl_callable_set!(ArcWriteSignal);

@@ -280,9 +280,11 @@ fn flight_recorder_and_site_registry_capture_bounded_trail() {
 #[test]
 fn panic_trail_formats_the_newest_events_oldest_first_after_the_ring_wraps() {
 	flight_recorder::clear();
+
 	for _ in 0..flight_recorder::CAPACITY {
 		flight_recorder::breadcrumb(FlightEventKind::Operation, "filler");
 	}
+
 	for tag in ["first", "second", "third"] {
 		flight_recorder::breadcrumb(FlightEventKind::Action, tag);
 	}
@@ -297,6 +299,7 @@ fn panic_trail_formats_the_newest_events_oldest_first_after_the_ring_wraps() {
 	// The same text the snapshot's owned events describe.
 	let events = flight_recorder::snapshot();
 	let mut expected = String::from("recent causal trail:\n");
+
 	for event in &events[events.len() - 2..] {
 		let location = event
 			.location
@@ -312,6 +315,7 @@ fn panic_trail_formats_the_newest_events_oldest_first_after_the_ring_wraps() {
 		)
 		.expect("writing to a String");
 	}
+
 	assert_eq!(trail, expected);
 
 	flight_recorder::clear();
@@ -454,6 +458,7 @@ fn memo_cycle_is_detected_with_source_locations() {
 	let err = result.expect_err("memo evaluation cycle must panic");
 	let msg = err.downcast_ref::<String>().map_or("", String::as_str);
 	assert!(msg.contains("reactive dependency cycle"), "got: {msg}");
+
 	assert!(msg.contains("tests.rs:"), "got: {msg}");
 	let snap = recorder.snapshot();
 	assert!(!snap.cycles.is_empty(), "observer must record cycle chain");
@@ -564,6 +569,7 @@ fn effect_reruns_reuse_child_owner_without_leaking_zombies() {
 			if value == 0 {
 				provide_context(99_u64);
 			}
+
 			let cc = Arc::clone(&cleanups_c);
 			on_cleanup(move || {
 				cc.fetch_add(1, Ordering::SeqCst);
@@ -573,9 +579,11 @@ fn effect_reruns_reuse_child_owner_without_leaking_zombies() {
 	});
 
 	assert_eq!(parent.child_count(), 1);
+
 	for step in 1..=250 {
 		source.set(step);
 	}
+
 	assert_eq!(
 		parent.child_count(),
 		1,
@@ -608,6 +616,7 @@ fn batch_flushes_more_than_100_distinct_effects_without_false_cycle_panic() {
 				runs_c.fetch_add(1, Ordering::SeqCst);
 			}));
 		}
+
 		assert_eq!(runs.load(Ordering::SeqCst), 200);
 
 		batch(|| {
@@ -636,6 +645,7 @@ fn small_list_spills_past_inline_capacity_for_many_subscribers_and_sources() {
 				hits_c.fetch_add(1, Ordering::SeqCst);
 			}));
 		}
+
 		assert_eq!(sum.get(), 28);
 		assert_eq!(hits.load(Ordering::SeqCst), 10);
 
@@ -647,6 +657,7 @@ fn small_list_spills_past_inline_capacity_for_many_subscribers_and_sources() {
 		for effect in effects.drain(..5) {
 			effect.dispose();
 		}
+
 		signals[0].set(10);
 		assert_eq!(sum.get(), 48);
 		assert_eq!(hits.load(Ordering::SeqCst), 25);

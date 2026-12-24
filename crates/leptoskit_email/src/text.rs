@@ -136,6 +136,7 @@ fn write_anchor(el: &Element, out: &mut String) {
 	} else if is_button {
 		out.push_str(label);
 		out.push_str(": ");
+
 		out.push_str(href);
 	} else {
 		out.push_str(label);

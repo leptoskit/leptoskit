@@ -8,6 +8,7 @@ mod infra;
 mod insight;
 mod learn;
 mod library;
+
 mod live;
 mod notifications;
 mod people;
@@ -46,6 +47,7 @@ pub(crate) fn screen_of(shell: &Shell) -> Box<dyn Fn() -> Element + Send + Sync>
 				shell.frame(infra::operation(operation, Some(follow)))
 			})
 		}
+
 		Page::Project(project) => {
 			let actions = project::Actions::new(&project.id, shell.confirm, shell.notice);
 
@@ -153,6 +155,7 @@ pub(crate) fn screen_of(shell: &Shell) -> Box<dyn Fn() -> Element + Send + Sync>
 				}
 				_ => None,
 			};
+
 			Box::new(move || {
 				let Page::Composer(composer) = &shell.model.page else {
 					return shell.frame(content(&shell.model.page));

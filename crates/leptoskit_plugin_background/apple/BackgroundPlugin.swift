@@ -57,6 +57,7 @@ public final class BackgroundPlugin: NativePlugin {
     /// Does nothing off iOS.
     public nonisolated static func registerLaunchHandlers() {
         #if os(iOS)
+
         guard state.beginRegistration() else { return }
         let info = Bundle.main.infoDictionary ?? [:]
         let permitted = info["BGTaskSchedulerPermittedIdentifiers"] as? [String] ?? []
@@ -88,6 +89,7 @@ public final class BackgroundPlugin: NativePlugin {
                 "background: \(refreshIdentifier) is not registered; check the app's Info.plist"
             )
         }
+
         #endif
     }
 
@@ -117,6 +119,7 @@ public final class BackgroundPlugin: NativePlugin {
 
     public func close() {
         closed = true
+
         #if os(iOS)
         Self.cancelTasks()
         #endif
@@ -199,8 +202,10 @@ private final class BackgroundState: @unchecked Sendable {
     func beginRegistration() -> Bool {
         lock.lock()
         defer { lock.unlock() }
+
         guard !registrationStarted else { return false }
         registrationStarted = true
+
         return true
     }
 
@@ -213,6 +218,7 @@ private final class BackgroundState: @unchecked Sendable {
     func isRegistered() -> Bool {
         lock.lock()
         defer { lock.unlock() }
+
         return registered
     }
 
@@ -225,6 +231,7 @@ private final class BackgroundState: @unchecked Sendable {
     func isScheduled() -> Bool {
         lock.lock()
         defer { lock.unlock() }
+
         return scheduled
     }
 
@@ -237,6 +244,7 @@ private final class BackgroundState: @unchecked Sendable {
     func lastWake() -> UInt32 {
         lock.lock()
         defer { lock.unlock() }
+
         return lastWakeSecs
     }
 }

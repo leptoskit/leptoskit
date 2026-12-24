@@ -19,6 +19,7 @@ internal object BlobWire {
     fun capability(value: Capability): ByteArray {
         val buffer = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(value.code)
+
         return buffer.array()
     }
 
@@ -28,33 +29,42 @@ internal object BlobWire {
 
     fun create(payload: ByteBuffer): ByteArray {
         val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+
         if (bytes.remaining() < 4) throw invalid()
         val length = bytes.int
+
         if (length <= 0 || length > MAX_CREATE || bytes.remaining() != length) throw invalid()
         val data = ByteArray(length)
         bytes.get(data)
+
         return data
     }
 
     fun read(payload: ByteBuffer): Triple<Int, Int, Int> {
         val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+
         if (bytes.remaining() != 12) throw invalid()
         val id = bytes.int
         val offset = bytes.int
         val length = bytes.int
+
         if (length <= 0 || length > MAX_READ) throw invalid()
+
         return Triple(id, offset, length)
     }
 
     fun id(payload: ByteBuffer): Int {
         val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+
         if (bytes.remaining() != 4) throw invalid()
+
         return bytes.int
     }
 
     fun encodeId(id: Int): ByteArray {
         val buffer = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(id)
+
         return buffer.array()
     }
 
@@ -63,6 +73,7 @@ internal object BlobWire {
         val buffer = ByteBuffer.allocate(4 + data.size).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(data.size)
         buffer.put(data)
+
         return buffer.array()
     }
 }

@@ -206,6 +206,7 @@ impl Idp {
 		} else {
 			return None;
 		};
+
 		let scopes: Vec<&str> = self
 			.inner
 			.scopes
@@ -213,6 +214,7 @@ impl Idp {
 			.map(|scope| scope.name.as_str())
 			.filter(|scope| !crate::tokens::PERSON_SCOPES.contains(scope))
 			.collect();
+
 		let mut document = json!({
 			"resource": resource,
 			"authorization_servers": [self.inner.issuer],
@@ -250,6 +252,7 @@ impl Idp {
 		} else {
 			resource.to_owned()
 		};
+
 		let metadata = self.metadata_url(&absolute);
 		let mut params = Vec::new();
 

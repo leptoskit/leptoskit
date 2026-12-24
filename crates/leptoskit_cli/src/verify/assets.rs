@@ -104,6 +104,7 @@ impl Root {
 			safe_path(relative) && limit <= 64 * 1024 * 1024,
 			"invalid release transport bound"
 		);
+
 		#[cfg(unix)]
 		return unix::read_file(self, relative, limit);
 		#[cfg(not(unix))]
@@ -114,6 +115,7 @@ impl Root {
 	/// inspection.
 	pub(crate) fn open_executable(&self, relative: &str) -> Result<std::fs::File> {
 		ensure!(safe_path(relative), "invalid executable path");
+
 		#[cfg(unix)]
 		return unix::open_executable(self, relative);
 		#[cfg(not(unix))]
@@ -123,6 +125,7 @@ impl Root {
 	/// Read pinned artifact metadata with a separate bounded document budget.
 	pub(crate) fn metadata(&self, relative: &str) -> Result<Vec<u8>> {
 		ensure!(safe_path(relative), "invalid artifact metadata path");
+
 		#[cfg(unix)]
 		return unix::read_file(self, relative, MAX_METADATA_BYTES);
 		#[cfg(not(unix))]
@@ -140,6 +143,7 @@ impl Root {
 	/// Check executable bytes and mode without executing them.
 	pub(crate) fn executable(&self, relative: &str) -> Result<Member> {
 		ensure!(safe_path(relative), "invalid executable path");
+
 		#[cfg(unix)]
 		return unix::executable(self, relative);
 		#[cfg(not(unix))]

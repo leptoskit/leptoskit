@@ -232,6 +232,7 @@ impl ProjectSettings {
 		self.stranger.set(None);
 		self.invite.reset();
 		self.edit.set(PersonEdit::Idle);
+
 		self.back.set(None);
 		self.change.reset();
 		self.remove.reset();

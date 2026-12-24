@@ -266,17 +266,20 @@ fn generated_accounts_match_release_identity_and_stay_on_their_host() {
 	assert!(data("compiler").contains(&compiler));
 	assert!(!data("web").contains(&compiler));
 	assert!(data("web").contains(&site));
+
 	assert!(!data("compiler").contains(&site));
 	assert!(data("compiler").contains("leptoskit-edge"));
 	let users: Value =
 		serde_json::from_str(data("compiler").split_once("users: ").unwrap().1.trim()).unwrap();
 	assert_eq!(users[0], "default");
+
 	for user in users.as_array().unwrap().iter().skip(1) {
 		assert_eq!(user["system"], true);
 		assert_eq!(user["lock_passwd"], true);
 		assert_eq!(user["no_create_home"], true);
 		assert_eq!(user["shell"], "/usr/sbin/nologin");
 	}
+
 	assert_eq!(
 		output["resource"]["hcloud_server"]["host"]["user_data"],
 		"${each.value.user_data}"

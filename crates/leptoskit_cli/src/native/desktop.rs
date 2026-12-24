@@ -59,10 +59,13 @@ pub fn generate(root: &Path, config: &LeptoskitConfig, registry: &Registry) -> R
 	)?;
 	let app_source = super::host_dir(root, Target::Macos).join("App.swift");
 	let app = std::fs::read_to_string(&app_source)?;
+
 	if let Some(warning) = unused_panel_warning(&config.native, &app, &app_source) {
 		crate::ui::warning(warning);
 	}
+
 	let app = resident_host(&config.native, &app).map_or(app, Cow::into_owned);
+
 	write(&directory.join("Sources/App.swift"), &app)?;
 	write_macos_entitlements(root, config)?;
 	super::widgets::apple::generate_macos(root, config, registry)?;
@@ -430,6 +433,7 @@ fn write_macos_entitlements(root: &Path, config: &LeptoskitConfig) -> Result<()>
 		if std::fs::symlink_metadata(&path).is_ok() {
 			std::fs::remove_file(&path)?;
 		}
+
 		return Ok(());
 	};
 
@@ -465,9 +469,11 @@ fn assemble(
 		&bundle.join("Resources/fonts.json"),
 	)?;
 	let theme_manifest = super::generated_dir(root, Target::Macos).join("mobile/theme.json");
+
 	if theme_manifest.is_file() {
 		copy(&theme_manifest, &bundle.join("Resources/theme.json"))?;
 	}
+
 	// The app's `assets/`, staged for the bundle, where `asset://` images,
 	// 3D models, and sounds read it.
 	super::sync_folder(
@@ -504,12 +510,15 @@ fn assemble(
 		let entries = plist
 			.as_dictionary_mut()
 			.context("hosts/macos/Info.plist must contain a dictionary")?;
+
 		if icon {
 			entries.insert("CFBundleIconFile".into(), "AppIcon".into());
 		}
+
 		if unsigned_release {
 			super::mac_app_store::mark_release(entries, config, build_number)?;
 		}
+
 		let mut xml = Vec::new();
 		plist.to_writer_xml(&mut xml)?;
 

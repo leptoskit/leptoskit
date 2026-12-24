@@ -41,6 +41,7 @@ fn permissions(scopes: &[ScopeDescription]) -> Option<Element> {
 				} else {
 					scope.description.clone()
 				};
+
 				Text(text).class(appearance.class(Part::Permission))
 			})),
 	)

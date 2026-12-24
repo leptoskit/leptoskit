@@ -186,6 +186,7 @@ fn exercise() {
 	host.set_menu_on_left_click(id, false).unwrap();
 	host.set_menu_on_left_click(id, true).unwrap();
 	host.refresh_menu(id).unwrap();
+
 	host.bounds(id).unwrap();
 	host.remove(id).unwrap();
 

@@ -322,6 +322,7 @@ impl ScreenState {
 				.switches
 				.write()
 				.unwrap_or_else(PoisonError::into_inner);
+
 			for key in ["repo_core", "repo_web"] {
 				if checked {
 					switches.insert(key);
@@ -329,6 +330,7 @@ impl ScreenState {
 					switches.remove(key);
 				}
 			}
+
 			drop(switches);
 			state.notify();
 		}

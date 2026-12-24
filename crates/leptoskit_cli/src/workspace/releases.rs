@@ -208,6 +208,7 @@ fn deploy_with(args: &DeployArgs, executable: &Path) -> Result<()> {
 	// mutable source paths after a previous application's traffic changed.
 	let staging = tempfile::tempdir_in(&state)?;
 	plan::stage(root, &plan, staging.path())?;
+
 	save(&journal_path, &journal)?;
 
 	for name in &plan.startup_order {
@@ -224,6 +225,7 @@ fn deploy_with(args: &DeployArgs, executable: &Path) -> Result<()> {
 		progress.state = State::Running;
 		save(&journal_path, &journal)?;
 		println!("Workspace release: {name}");
+
 		let outcome = execute(
 			executable,
 			root,

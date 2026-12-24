@@ -113,6 +113,7 @@ private final class FakeLiveActivities: LiveActivityService {
 
     func waitPushToStartToken() async throws -> Data {
         guard let token = pushToStartToken else { throw PluginError.unavailable }
+
         return token
     }
 
@@ -181,6 +182,7 @@ final class LiveActivitiesTests: XCTestCase {
         append(UInt32(1), to: &scheduledStart)
         try append("_lk_di_cl", to: &scheduledStart)
         try append("Courier", to: &scheduledStart)
+
         // Schedule version=1, hasStale=1, stale=120s, relevance=0.75, allowPushToStart=1
         append(UInt32(1), to: &scheduledStart)
         append(UInt32(1), to: &scheduledStart)
@@ -201,6 +203,7 @@ final class LiveActivitiesTests: XCTestCase {
         append(UInt32(1), to: &scheduledUpdate)
         append(UInt32(0), to: &scheduledUpdate)
         append(UInt32(0), to: &scheduledUpdate)
+
         append(Float(1.0).bitPattern, to: &scheduledUpdate)
         append(UInt32(0), to: &scheduledUpdate)
 

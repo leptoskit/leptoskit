@@ -122,6 +122,7 @@ impl PasskeysState {
 			if list.is_empty() {
 				body.push(Status(messages.no_passkeys()).class(appearance.class(Part::Empty)));
 			}
+
 			let renaming = self.renaming.get();
 			body.extend(list.iter().map(|passkey| {
 				if renaming == Some(passkey.id) {
@@ -184,9 +185,11 @@ impl PasskeysState {
 			.aria_busy(busy)
 			.on_press(move || this.start_renaming(id, &name))
 			.class(appearance.class(Part::LinkButton));
+
 		if self.renamed.get() == Some(id) {
 			rename = rename.focus_on(self.rename_focus);
 		}
+
 		let removed = passkey.name.clone();
 
 		row(
@@ -256,6 +259,7 @@ impl PasskeysState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.done.set(None);
@@ -280,6 +284,7 @@ impl PasskeysState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		self.problem.set(None);
 		self.done.set(None);
 		self.name.set(name.to_owned());
@@ -296,9 +301,11 @@ impl PasskeysState {
 
 	fn save_name(&self, id: Id<Passkey>) {
 		let name = self.name.get_untracked().trim().to_owned();
+
 		if name.is_empty() || self.rename.is_pending() {
 			return;
 		}
+
 		let this = *self;
 		self.problem.set(None);
 		let named = name.clone();
@@ -319,6 +326,7 @@ impl PasskeysState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.done.set(None);

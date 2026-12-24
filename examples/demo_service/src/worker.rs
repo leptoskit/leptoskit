@@ -79,10 +79,12 @@ pub async fn run(generation: Generation, terminated: Terminated) {
 			eprintln!("the demo's worker lock failed: {error:#}");
 			std::process::exit(1);
 		}
+
 		return;
 	}
 
 	announce_worker(dir);
+
 	let executor = match executor_for(&generation) {
 		Ok(executor) => executor,
 		Err(error) => {
@@ -119,6 +121,7 @@ pub async fn run(generation: Generation, terminated: Terminated) {
 fn announce_worker(dir: &Path) {
 	let owner = dir.join("worker.owner");
 	let pid = std::process::id().to_string();
+
 	if let Err(error) = std::fs::write(&owner, pid.clone()) {
 		eprintln!("couldn't write {}: {error}", owner.display());
 	}
@@ -152,12 +155,14 @@ impl Executor for PauseForTests {
 		if let Some(started) = &self.started {
 			let _ = std::fs::write(started, operation.id.as_bytes());
 		}
+
 		let paused = self.paused.clone();
 		let inner = self.inner.clone();
 		Box::pin(async move {
 			while paused.exists() {
 				tokio::time::sleep(std::time::Duration::from_millis(20)).await;
 			}
+
 			Executor::run(&*inner, project, operation).await
 		})
 	}

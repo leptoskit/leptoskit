@@ -169,6 +169,7 @@ impl<'a> Project<'a> {
 		serde_json::to_writer(&mut record, &receipt)?;
 		record.persist(metadata)?;
 		println!("Built {}", binary.display());
+
 		Ok(bytes)
 	}
 

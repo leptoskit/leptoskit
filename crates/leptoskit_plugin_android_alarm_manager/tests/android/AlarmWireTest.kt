@@ -179,6 +179,7 @@ private fun goldenBytes() {
     check(periodic.id == -1 && periodic.kind == KIND_PERIODIC && periodic.flags == RESCHEDULE_ON_REBOOT or HEADLESS)
     check(periodic.interval == MIN_PERIOD_MS && periodic.params.isEmpty())
     check(periodic.firstFire(10_000) == 10_000 + MIN_PERIOD_MS)
+
     check(decodeRequest(buffer(ONE_SHOT_REQUEST.with(4, bytes(1)))).firstFire(99) == 1500L)
 
     check(encodeFired(record(3)).contentEquals(FIRED))
@@ -189,6 +190,7 @@ private fun goldenBytes() {
     check(encodePage(emptyList()).contentEquals(bytes(0, 0, 0, 0)))
     check(encodePage(listOf(record(3))).contentEquals(bytes(1, 0, 0, 0) + FIRED))
     check(encodeFlag(true).contentEquals(bytes(1)) && encodeFlag(false).contentEquals(bytes(0)))
+
     val list = encodeList(listOf(StoredAlarm(1, 0, 5, EXACT or WAKEUP, TIMING_EXACT, byteArrayOf())))
     check(list.contentEquals(bytes(1, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0) + ByteArray(8) + bytes(3, 0, 0, 0, 0, 0, 0, 0, 0)))
     val two =

@@ -113,6 +113,7 @@ pub fn window_event_listener(
 			return;
 		};
 		let closure = Closure::<dyn Fn(web_sys::Event)>::new(cb);
+
 		if window
 			.add_event_listener_with_callback(event_name, closure.as_ref().unchecked_ref())
 			.is_ok()
@@ -167,11 +168,13 @@ pub mod shortcuts {
 			if LISTENING.with(|listening| listening.replace(true)) {
 				return;
 			}
+
 			let Some(window) = web_sys::window() else {
 				return;
 			};
 			let listener =
 				Closure::<dyn Fn(web_sys::KeyboardEvent)>::new(|event| on_keydown(&event));
+
 			if window
 				.add_event_listener_with_callback("keydown", listener.as_ref().unchecked_ref())
 				.is_ok()
@@ -275,7 +278,9 @@ pub mod splash {
 			if SPLASH_LIFTED.get() {
 				return;
 			}
+
 			SPLASH_LIFTED.set(true);
+
 			if dismiss_html_splash().is_err()
 				&& let Some(splash) = splash_element()
 			{
@@ -287,10 +292,13 @@ pub mod splash {
 			if SPLASH_LIFTED.get() || leptoskit_native::splash::is_held() {
 				return;
 			}
+
 			if splash_element().is_none() {
 				SPLASH_LIFTED.set(true);
+
 				return;
 			}
+
 			let Some(window) = web_sys::window() else {
 				return;
 			};
@@ -299,6 +307,7 @@ pub mod splash {
 					lift_splash();
 				}
 			});
+
 			let _ = window.request_animation_frame(cb.unchecked_ref());
 		}
 	}

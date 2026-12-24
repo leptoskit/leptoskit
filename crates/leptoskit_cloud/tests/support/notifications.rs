@@ -252,6 +252,7 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 			"LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN"
 		]
 	);
+
 	let token = secrets["LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN"]
 		.as_str()
 		.expect("a token")
@@ -307,6 +308,7 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 		})
 	);
 	let version = given["version"].as_i64().expect("a version");
+
 	let given_leases = NotificationLease::query()
 		.all(&system)
 		.await
@@ -694,6 +696,7 @@ pub async fn revoking_a_worker_gives_its_tenants_new_values(app: &App) {
 		next_address.starts_with(&format!("postgres://{database}:")),
 		"{next_address}"
 	);
+
 	let leases = NotificationLease::query()
 		.all(&app.system())
 		.await

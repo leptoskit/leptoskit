@@ -242,6 +242,7 @@ impl<E: fmt::Display> ServerFnError<E> {
 			Self::MissingArg(msg) => format!("MissingArg|{msg}"),
 			Self::MiddlewareError(msg) => format!("MiddlewareError|{msg}"),
 		};
+
 		SerializedServerFnError { body }
 	}
 }
@@ -255,6 +256,7 @@ impl ServerFnError<NoCustomError> {
 			return Self::ServerError(text.to_owned());
 		};
 		let msg = msg.to_owned();
+
 		match kind {
 			"Registration" => Self::Registration(msg),
 			"Request" => Self::Request(msg),

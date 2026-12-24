@@ -718,6 +718,7 @@ fn sent_cards(sent: &Sent) -> Element {
 	} else {
 		1.0
 	};
+
 	let fanout = components::card("Fanout")
 		.test_id("results-fanout")
 		.child(
@@ -825,6 +826,7 @@ fn sent_cards(sent: &Sent) -> Element {
 	let mut reads = components::card("Reads over time")
 		.aside("by the hour after it was made")
 		.test_id("results-reads");
+
 	reads = match sent.reads.len() {
 		0 => reads.child(Text("Nobody has read it yet.").class(style::MUTED)),
 		1 => reads.child(

@@ -61,11 +61,13 @@ struct Start {
 /// proof to hand to the helper shell as the handle to inherit.
 fn plant(root: &Path, name: &str, directory: bool) -> PathBuf {
 	let handle = root.join(name);
+
 	if directory {
 		std::fs::create_dir(&handle).expect("the directory is created");
 	} else {
 		std::fs::write(&handle, b"not a descriptor exemption").expect("the file is written");
 	}
+
 	handle
 }
 
@@ -82,6 +84,7 @@ fn held_bind() -> (TcpListener, SocketAddr) {
 /// dies before it.
 fn exec_with_descriptor(root: &Path, address: SocketAddr, inherited: Option<&Path>) -> Start {
 	let variables = support::env(root, address, &[]);
+
 	let mut command = match inherited {
 		Some(inherited) => {
 			let mut command = Command::new("sh");
@@ -95,6 +98,7 @@ fn exec_with_descriptor(root: &Path, address: SocketAddr, inherited: Option<&Pat
 		}
 		None => support::command_with_clean_fds(env!("CARGO_BIN_EXE_demo_service")),
 	};
+
 	command.envs(variables).stderr(Stdio::piped());
 	let mut child = command.spawn().expect("the child process spawns");
 	let stderr = child.stderr.take().expect("the child's stderr is piped");
@@ -110,9 +114,11 @@ fn exec_with_descriptor(root: &Path, address: SocketAddr, inherited: Option<&Pat
 /// wait forever.
 fn wait_within(child: &mut Child) -> ExitStatus {
 	let deadline = Instant::now() + START;
+
 	loop {
 		match child.try_wait().expect("the child's status is readable") {
 			Some(status) => return status,
+
 			None if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
 			None => {
 				let _ = child.kill();

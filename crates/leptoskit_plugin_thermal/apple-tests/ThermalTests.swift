@@ -101,11 +101,13 @@ func thermalCancellationAndCloseReleaseWaiters() async throws {
         try await Task.sleep(for: .milliseconds(10))
         // While the first waiter is still pending, a second one is refused.
         let now = try await plugin.invoke(method: 0, payload: payload())
+
         if now == snapshot {
             await #expect(throws: PluginError.busy) {
                 try await plugin.invoke(method: 1, payload: payload(snapshot))
             }
         }
+
         pending.cancel()
         switch await pending.result {
         case .success(let value): #expect(value != snapshot)

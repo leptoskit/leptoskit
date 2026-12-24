@@ -41,6 +41,7 @@ internal object RecorderLevels {
         }
 
         val rms = sqrt(sum / frame.size)
+
         return Frame(dbfs(rms), dbfs(peak))
     }
 
@@ -86,6 +87,7 @@ internal class SegmentLevels(
     fun add(frame: RecorderLevels.Frame) {
         peakDbfs = max(peakDbfs, frame.peakDbfs)
         durationMs += RecorderLevels.FRAME_MS
+
         if (frame.isActive(thresholdDbfs)) {
             activeMs += RecorderLevels.FRAME_MS
         }

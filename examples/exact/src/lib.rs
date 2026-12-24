@@ -52,6 +52,7 @@ fn picker() -> leptoskit::prelude::Element {
 		} else {
 			"text-slate-700"
 		};
+
 		Button(entry.title)
 			.class(format!(
 				"min-h-11 rounded-lg px-3 text-start text-sm {colors}"

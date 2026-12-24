@@ -41,6 +41,7 @@ impl DashboardState {
 		if let Some(existing) = use_context::<Self>() {
 			return existing;
 		}
+
 		QueryClient::new().provide();
 		let state = Self {
 			// The service runs `summary`; this watches it over the service's
@@ -65,6 +66,7 @@ pub fn render() -> HtmlNode {
 				.attr("href", "/style.css"),
 		);
 	}
+
 	let state = DashboardState::provide();
 	dashboard_view(state)
 }

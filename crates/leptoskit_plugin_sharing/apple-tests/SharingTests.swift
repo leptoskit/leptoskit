@@ -147,6 +147,7 @@ final class SharingWireTests: XCTestCase {
         subject.string("")
         subject.u32(0)
         subject.u32(0)
+
         subject.u32(0)
         assertRejects(subject.bytes)
     }

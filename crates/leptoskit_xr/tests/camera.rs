@@ -294,6 +294,7 @@ impl Backend for Retreat {
 		} else {
 			Features::NONE
 		};
+
 		Capabilities::NONE.with(
 			Mode::PhoneAr,
 			Features::CAMERA_IMAGE | Features::HIT_TEST | depth,
@@ -374,6 +375,7 @@ fn hit_tests_cast_against_estimated_depth_from_where_it_was_seen() {
 	let hit = ahead(&runtime)[0];
 	assert!((hit.distance - 3.0).abs() < 0.03, "{}", hit.distance);
 	assert!((hit.pose.position.z + 2.0).abs() < 0.03);
+
 	// Only having moved, not turned, the old depth lines up with the view.
 	assert_eq!(
 		third.depth_transform(),
@@ -420,5 +422,6 @@ fn a_platform_that_measures_depth_keeps_its_own() {
 	// Measured this frame, so cast from where the viewer is now.
 	let hit = ahead(&runtime)[0];
 	assert_eq!(hit.kind, HitKind::Depth);
+
 	assert!((hit.distance - 1.0).abs() < 0.03, "{}", hit.distance);
 }

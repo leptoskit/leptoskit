@@ -199,6 +199,7 @@ async fn load(
 			else {
 				continue;
 			};
+
 			edits.insert(
 				*id,
 				GroupEdit {

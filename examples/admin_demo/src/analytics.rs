@@ -246,9 +246,11 @@ fn weighted<'a, T>(dice: &mut Dice, items: &'a [T], weight: impl Fn(&T) -> u64) 
 
 	for item in items {
 		let weight = weight(item);
+
 		if roll < weight {
 			return item;
 		}
+
 		roll -= weight;
 	}
 
@@ -347,6 +349,7 @@ impl Month {
 			} else {
 				*self.dice.pick(PAGES)
 			};
+
 			let mut properties = vec![
 				(
 					"$current_url".to_owned(),
@@ -487,6 +490,7 @@ fn month(now_millis: i64) -> Vec<wire::Batch> {
 					words: u32::try_from(20 + month.dice.below(400)).unwrap_or(20),
 					shared: month.dice.chance(0.2),
 				};
+
 				month.typed(end + 30_000, &email, session, context, note);
 				members.push((email, end, device_index, plan));
 			}
@@ -503,6 +507,7 @@ fn month(now_millis: i64) -> Vec<wire::Batch> {
 
 		for (email, joined, device_index, plan) in returning {
 			let weeks = (today - joined) / (7 * DAY);
+
 			let p = match weeks {
 				0 => 0.082,
 				1 => 0.054,
@@ -836,6 +841,7 @@ mod tests {
 		assert!(count("signed_up") > 200, "{}", count("signed_up"));
 		assert!(count("checkout_started") > count("payment_submitted"));
 		assert!(count("payment_submitted") > count("checkout_completed"));
+
 		assert!(
 			count("checkout_completed") > 5,
 			"{}",
@@ -898,6 +904,7 @@ mod tests {
 			.filter_map(|definition| definition["volume"].as_i64())
 			.sum();
 		assert!(volume > 1_000, "{summary:?}");
+
 		assert_eq!(
 			volume,
 			i64::try_from(receipt.entries).expect("a month fits"),

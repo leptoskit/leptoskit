@@ -49,6 +49,7 @@ internal data class CalendarRecord(
             val size = 4 + encoded.sumOf { it.size }
             val result = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
             result.putInt(calendars.size)
+
             for (bytes in encoded) {
                 result.put(bytes)
             }
@@ -62,7 +63,9 @@ internal data class CalendarRecord(
             val id = required(readString(bytes), MAX_ID_BYTES)
             val title = required(readString(bytes), MAX_TITLE_BYTES)
             val flag = bytes.int
+
             if (flag != 0 && flag != 1) throw invalid()
+
             if (bytes.hasRemaining()) throw invalid()
 
             return CalendarRecord(id, title, flag == 1)
@@ -157,6 +160,7 @@ internal data class CalendarEventRecord(
             val size = 4 + encoded.sumOf { it.size }
             val result = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
             result.putInt(events.size)
+
             for (bytes in encoded) {
                 result.put(bytes)
             }
@@ -169,12 +173,14 @@ internal data class CalendarEventRecord(
             val id = required(readString(bytes), MAX_ID_BYTES)
             val calendarId = required(readString(bytes), MAX_ID_BYTES)
             val title = required(readString(bytes), MAX_TITLE_BYTES)
+
             if (bytes.remaining() < 16) throw invalid()
 
             val startMs = bytes.long
             val endMs = bytes.long
             val notes = optional(readString(bytes).ifEmpty { null }, MAX_NOTES_BYTES)
             val location = optional(readString(bytes).ifEmpty { null }, MAX_LOCATION_BYTES)
+
             if (bytes.hasRemaining()) throw invalid()
 
             return create(id, calendarId, title, startMs, endMs, notes, location)
@@ -184,14 +190,17 @@ internal data class CalendarEventRecord(
             val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
             val calendarId = required(readString(bytes), MAX_ID_BYTES)
             val title = required(readString(bytes), MAX_TITLE_BYTES)
+
             if (bytes.remaining() < 16) throw invalid()
 
             val startMs = bytes.long
             val endMs = bytes.long
+
             if (endMs < startMs) throw invalid()
 
             val notes = optional(readString(bytes).ifEmpty { null }, MAX_NOTES_BYTES)
             val location = optional(readString(bytes).ifEmpty { null }, MAX_LOCATION_BYTES)
+
             if (bytes.hasRemaining()) throw invalid()
 
             return CreateRequest(calendarId, title, startMs, endMs, notes, location)
@@ -200,6 +209,7 @@ internal data class CalendarEventRecord(
         fun decodeEventId(payload: ByteBuffer): String {
             val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
             val id = required(readString(bytes), MAX_ID_BYTES)
+
             if (bytes.hasRemaining()) throw invalid()
 
             return id
@@ -218,15 +228,19 @@ internal data class CalendarEventRecord(
 
         fun decodeListQuery(payload: ByteBuffer): ListQuery {
             val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+
             if (bytes.remaining() != 20) throw invalid()
 
             val startMs = bytes.long
             val endMs = bytes.long
             val limit = bytes.int
+
             if (endMs < startMs) throw invalid()
 
             val span = endMs - startMs
+
             if (span < 0 || span > MAX_WINDOW_MS) throw invalid()
+
             if (limit < 1 || limit > MAX_EVENTS) throw invalid()
 
             return ListQuery(startMs, endMs, limit)
@@ -236,6 +250,7 @@ internal data class CalendarEventRecord(
             if (bytes.remaining() < 4) throw invalid()
 
             val size = bytes.int
+
             if (size < 0 || bytes.remaining() < size) throw invalid()
 
             // Android's ByteBuffer.limit returns Buffer, which has no order().
@@ -272,6 +287,7 @@ internal data class CalendarEventRecord(
             max: Int,
         ): String? {
             if (value == null) return null
+
             if (value.isEmpty() || value.length > max || '\u0000' in value) throw invalid()
 
             return value

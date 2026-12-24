@@ -524,6 +524,7 @@ fn the_management_service_runs_existing_releases_after_the_request_client_discon
 			root.path().join("private-config").to_str().unwrap(),
 		)],
 	);
+
 	succeeds(&status);
 	assert!(!String::from_utf8(status.stdout).unwrap().contains(owner));
 	let version = "0123456789012345678901234567890123456789";
@@ -1226,6 +1227,7 @@ async fn a_paired_outbound_worker_executes_a_hosted_plan_with_private_state_bind
 	)
 	.unwrap();
 	assert_eq!(resources["terraform"]["backend"]["http"], json!({}));
+
 	let credential = fs::read_to_string(data.join("worker.json")).unwrap();
 	assert!(credential.contains("pilot."));
 	assert_eq!(
@@ -2495,6 +2497,7 @@ fn verified_release_lifecycle(website: bool) {
 	assert_eq!(release_count(root.path()), 1);
 	let calls = fs::read_to_string(root.path().join("remote/ssh-calls")).unwrap();
 	assert!(calls.contains("docker stop"));
+
 	succeeds(&cli(
 		root.path(),
 		&["deploy", "--recover", "--version", "v1"],

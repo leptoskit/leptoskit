@@ -36,6 +36,7 @@ impl Crop {
 		} else {
 			upright_width
 		};
+
 		let step = crop_width / width as f32;
 
 		Self {
@@ -220,6 +221,7 @@ mod tests {
 		assert!((green(0, 0) * 255.0 - 7.0).abs() < 1e-3);
 		// Down the upright picture runs along the sensor's columns.
 		assert!((red(0, 15) * 255.0 - 15.0).abs() < 1e-3);
+
 		// Across it runs up the sensor's rows.
 		assert!((green(7, 0) * 255.0).abs() < 1e-3);
 	}
@@ -244,6 +246,7 @@ mod tests {
 		let crop = Crop::centred((8, 8), 2, 4);
 		let (width, height, depths) = depth_grid(&output, crop, (8, 8), Orientation::Upright, 2.0);
 		assert_eq!((width, height), (4, 4));
+
 		for row in depths.chunks(4) {
 			assert_eq!(row, [0.0, 1.0, 1.0, 0.0]);
 		}

@@ -281,7 +281,9 @@ const fn batch_chunk_size(dialect: crate::Dialect, non_generated_columns: usize)
 	} else {
 		non_generated_columns
 	};
+
 	let rows = limit / cols;
+
 	if rows == 0 { 1 } else { rows }
 }
 
@@ -390,9 +392,11 @@ async fn write_insert_chunks<T: Table>(
 
 	loop {
 		let chunk: Vec<Vec<Value>> = iter.by_ref().take(chunk_size).collect();
+
 		if chunk.is_empty() {
 			break;
 		}
+
 		stored.extend(write_insert_chunk::<T>(connection, columns, chunk).await?);
 	}
 

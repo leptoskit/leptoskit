@@ -12,6 +12,7 @@
 set -euo pipefail
 
 config=()
+
 if [ ! -f /etc/dbus-1/session.conf ]; then
 	config=(--config-file "$(dirname "$(command -v dbus-daemon)")/../share/dbus-1/session.conf")
 fi

@@ -88,6 +88,7 @@ impl DevicesState {
 				SignedOut::Device(name) => messages.device_signed_out(&name),
 				SignedOut::Others => messages.other_devices_signed_out(),
 			})));
+
 			body.extend(devices.iter().map(|device| self.row(device, busy)));
 			body.extend(problem(self.problem.get()));
 
@@ -155,6 +156,7 @@ impl DevicesState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.signed_out.set(None);
@@ -177,6 +179,7 @@ impl DevicesState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.signed_out.set(None);
@@ -241,6 +244,7 @@ pub(crate) fn whereabouts(place: Option<&Place>, ip_address: Option<&str>) -> Op
 				.join(", ")
 		})
 		.filter(|place| !place.is_empty());
+
 	match (place, ip_address) {
 		(Some(place), Some(address)) => Some(format!("{place} ({address})")),
 		(Some(place), None) => Some(place),

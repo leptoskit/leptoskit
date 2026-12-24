@@ -30,6 +30,7 @@ fn mac_app_store_build_stamps_only_the_assembled_plist() {
 	let root = dir.path().canonicalize().unwrap();
 	let source = root.join("hosts/macos/Info.plist");
 	let template = include_str!("../templates/MacInfo.plist").replace("__VERSION__", "0.1.0");
+
 	write(&source, &template).unwrap();
 	write(&root.join("binary"), "host").unwrap();
 	write(&root.join(".leptoskit/assets/app.wasm"), "guest").unwrap();
@@ -349,6 +350,7 @@ fn a_menu_bar_panel_is_written_into_the_stock_host() {
 		symbol: Some("waveform.circle".into()),
 	});
 	generate(&root, &config, &registry).unwrap();
+
 	let sources = root.join(".leptoskit/macos/Sources");
 	let app = std::fs::read_to_string(sources.join("App.swift")).unwrap();
 

@@ -154,12 +154,14 @@ fn a_batch_round_trips() {
 #[test]
 fn truncated_batches_are_refused_not_misread() {
 	let bytes = wire::encode(&sample());
+
 	for len in 0..bytes.len() {
 		assert!(
 			wire::decode(&bytes[..len], &wire::Limits::default()).is_err(),
 			"{len} bytes decoded"
 		);
 	}
+
 	let mut longer = bytes.clone();
 	longer.push(0);
 	assert_eq!(
@@ -180,9 +182,11 @@ fn limits_bound_what_a_batch_can_hold() {
 	assert_eq!(error.reason, "too many entries");
 
 	let mut nested = Value::Null;
+
 	for _ in 0..12 {
 		nested = Value::List(vec![nested]);
 	}
+
 	let mut batch = sample();
 	batch.entries.truncate(1);
 	batch.entries[0].body = Body::Event {
@@ -253,9 +257,11 @@ proptest! {
 	#[test]
 	fn any_bytes_decode_or_fail_without_panicking(mut bytes in prop::collection::vec(any::<u8>(), 0..256)) {
 		let _ = wire::decode(&bytes, &wire::Limits::default());
+
 		if bytes.len() >= 4 {
 			bytes[..4].copy_from_slice(b"LKE\x01");
 		}
+
 		let _ = wire::decode(&bytes, &wire::Limits::default());
 	}
 }

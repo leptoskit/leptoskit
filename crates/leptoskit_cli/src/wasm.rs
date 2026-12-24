@@ -902,9 +902,11 @@ pub fn optimize_with(wasm_path: &Path, converge: bool) -> Result<()> {
 		.arg("--strip-debug")
 		.arg("--strip-producers")
 		.arg("--low-memory-unused");
+
 	if converge {
 		command.arg("--converge");
 	}
+
 	let status = command
 		.arg(wasm_path)
 		.arg("-o")
@@ -1115,6 +1117,7 @@ pub fn optimize_guest_cached(wasm_path: &Path, target_dir: &Path) -> Result<bool
 	{
 		std::fs::write(wasm_path, &bytes)
 			.with_context(|| format!("could not write cached guest {}", wasm_path.display()))?;
+
 		return Ok(true);
 	}
 
@@ -1785,6 +1788,7 @@ mod tests {
 		custom.extend_from_slice(&[1, 2, 3, 4]);
 		module.push(0);
 		module.push(custom.len() as u8);
+
 		module.extend_from_slice(&custom);
 
 		let stripped = strip_guest_metadata_bytes(&module).expect("strip succeeds");

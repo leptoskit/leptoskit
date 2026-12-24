@@ -37,6 +37,7 @@ private func generateRequest() -> Data {
     let alias = Data("payout.v2".utf8)
     bytes.append(deviceKeysFields([UInt32(alias.count)]))
     bytes.append(alias)
+
     return bytes
 }
 
@@ -50,8 +51,10 @@ private func signRequest() -> Data {
     bytes.append(deviceKeysFields([UInt32(message.count)]))
     bytes.append(message)
     let reason = Data("Approve transfer".utf8)
+
     bytes.append(deviceKeysFields([UInt32(reason.count)]))
     bytes.append(reason)
+
     return bytes
 }
 

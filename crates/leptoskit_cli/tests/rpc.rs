@@ -470,6 +470,7 @@ fn dart_strict_accepts_presence_in_every_http_encoding() {
 			],
 		);
 		assert!(output.status.success(), "{}", stderr(&output));
+
 		assert!(scratch.path.join("clients/dart").exists());
 	}
 }

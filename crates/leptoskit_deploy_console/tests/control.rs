@@ -200,6 +200,7 @@ fn fleet_history_survives_restarts_and_repeated_snapshots_do_not_double_count() 
 	updated.series[0].windows[0].duration_sum_ms = 40.0;
 	store.ingest("notes", &updated).unwrap();
 	store.ingest("notes", &first).unwrap(); // Out-of-order old update cannot regress counts.
+
 	drop(store);
 	let reopened = Store::open(&root.path().join("console.sqlite3")).unwrap();
 	assert_eq!(
@@ -267,6 +268,7 @@ async fn restoring_preserves_previous_history_and_never_revives_scoped_credentia
 		2
 	);
 	let service = Service::new(restored, OWNER, "https://deploy.example.com").unwrap();
+
 	assert_eq!(
 		service
 			.router()
@@ -386,6 +388,7 @@ async fn scoped_api_and_browser_sessions_enforce_the_same_project_permissions() 
 			&& cookie.contains("Secure")
 			&& cookie.contains("SameSite=Strict")
 	);
+
 	let cookie = cookie.split(';').next().unwrap();
 	let mut denied = request(
 		"POST",

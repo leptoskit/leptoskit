@@ -49,6 +49,7 @@ private final class FakeSystem: NetworkInfoSystem {
 
     func association() async -> WifiAssociation {
         associationReads += 1
+
         return current
     }
 
@@ -90,6 +91,7 @@ private func route(
     header[5] = UInt8(index >> 8)
     header.replaceSubrange(8..<12, with: little(flags))
     header.replaceSubrange(12..<16, with: little(addresses))
+
     return header + body
 }
 
@@ -114,6 +116,7 @@ private func payload(_ data: Data = Data()) throws -> NativeBuffer {
     let call = data.withUnsafeBytes {
         lk_bridge_submit(bridge, 0, 0, $0.baseAddress?.assumingMemoryBound(to: UInt8.self), $0.count)
     }
+
     #expect(call > 0)
     var request = lk_request()
     #expect(lk_bridge_next_request(bridge, &request) == 1)

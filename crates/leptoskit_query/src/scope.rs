@@ -69,6 +69,7 @@ where
 {
 	type Data = T;
 	type Error = E;
+
 	type Key = K;
 
 	fn scope_id(&self) -> ScopeId {

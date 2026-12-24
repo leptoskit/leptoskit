@@ -62,7 +62,6 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
 
 // ---- the app -------------------------------------------------------------
-
 /// A post in a channel's history.
 #[table(name = "l6_posts", live)]
 pub struct Post {
@@ -324,7 +323,6 @@ impl rpc::server::Identify for Header {
 }
 
 // ---- the server, over a WebSocket ------------------------------------------
-
 struct Server {
 	db: Db,
 	app: Router,
@@ -426,7 +424,6 @@ fn run_name(what: &str) -> String {
 }
 
 // ---- streams -------------------------------------------------------------
-
 /// A slow consumer: the server reads only as many items as it was granted,
 /// however long the client waits, and more only once it grants more.
 async fn streams_wait_for_credits(db: Db) {
@@ -645,7 +642,6 @@ impl Events {
 }
 
 // ---- pages ---------------------------------------------------------------
-
 async fn post(db: &Db, channel: &str, body: &str) -> Id<Post> {
 	NewPost {
 		channel: channel.into(),
@@ -821,7 +817,6 @@ async fn pages_stay_put(db: Db) {
 }
 
 // ---- the client ----------------------------------------------------------
-
 static START: Once = Once::new();
 
 fn start() {
@@ -1434,5 +1429,6 @@ async fn on_postgres() {
 	replaying_after_a_restart(fresh().await).await;
 	a_queued_mutation_stays_with_its_identity(fresh().await).await;
 	reauthenticating(fresh().await).await;
+
 	streams_through_the_client(fresh().await).await;
 }

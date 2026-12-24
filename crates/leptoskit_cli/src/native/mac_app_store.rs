@@ -115,6 +115,7 @@ impl Options {
 					.and_then(|s| s.strip_suffix(&format!(" ({team})")))
 					.is_some_and(|holder| !holder.trim().is_empty())
 		};
+
 		ensure!(
 			matches(&self.app_identity, "Apple Distribution: ")
 				|| matches(&self.app_identity, "3rd Party Mac Developer Application: "),
@@ -129,6 +130,7 @@ impl Options {
 		);
 
 		let counter = root.join("build.json");
+
 		if counter.try_exists()? {
 			let data: serde_json::Value =
 				serde_json::from_slice(&fs::read(counter)?).context("invalid build.json")?;
@@ -137,6 +139,7 @@ impl Options {
 				"--build-number must match the positive build in build.json"
 			);
 		}
+
 		ensure!(
 			self.out.extension().is_some_and(|ext| ext == "pkg"),
 			"--out must name a .pkg"
@@ -169,6 +172,7 @@ impl Options {
 		);
 		ensure!(app.to_str().is_some(), "expected a UTF-8 output path");
 		let id = &config.native.package_id;
+
 		let approved = Value::from_file(&self.approved_entitlements)
 			.context("read --approved-entitlements")?;
 		let entitlements = approved
@@ -179,6 +183,7 @@ impl Options {
 			entitlements.get(SANDBOX) == Some(&Value::Boolean(true)),
 			"App Sandbox must be enabled"
 		);
+
 		for (key, value) in entitlements {
 			ensure!(
 				matches!(key.as_str(), APP_ID | TEAM | SANDBOX)
@@ -186,6 +191,7 @@ impl Options {
 				"unapproved entitlement: {key}"
 			);
 		}
+
 		let plist = dir.join("approved.plist");
 		approved.to_file_xml(&plist)?;
 
@@ -319,6 +325,7 @@ fn profile_certificates<'a>(profile: &'a Value, team: &str, id: &str) -> Result<
 		.and_then(Value::as_dictionary)
 		.context("missing profile entitlements")?;
 	check_ids(entries, team, id)?;
+
 	for key in ["get-task-allow", "com.apple.security.get-task-allow"] {
 		ensure!(
 			entries
@@ -327,6 +334,7 @@ fn profile_certificates<'a>(profile: &'a Value, team: &str, id: &str) -> Result<
 			"debug profile is unsupported"
 		);
 	}
+
 	let certs = data
 		.get("DeveloperCertificates")
 		.and_then(Value::as_array)

@@ -44,6 +44,7 @@ for pair in managed_kamal:managed_secret_references managed_services:managed_ser
 	body "$snapshots/leptoskit_cli__infra__tests__$name.snap" >"$dir/release.yml"
 	body "$snapshots/leptoskit_cli__infra__tests__$secrets.snap" >"$dir/.kamal/secrets"
 	[ -s "$dir/release.yml" ] && [ -s "$dir/.kamal/secrets" ] || fail "$name: empty snapshot"
+
 	grep -q '^{' "$dir/release.yml" || fail "$name: release.yml isn't the configuration"
 	grep -q '^[A-Z_][A-Z0-9_]*=' "$dir/.kamal/secrets" || fail "$name: .kamal/secrets isn't a secrets file"
 	printf '#!/bin/bash\n' >"$dir/db-init.sh"
@@ -133,6 +134,7 @@ for pair in \
 	[[ "$run_cmd" == *"--network kamal"* ]] && ok=1 || ok=0
 	check "$ok" "${name} runs on the kamal network"
 	[[ "$run_cmd" == *"--network-alias ${alias}"* ]] && ok=1 || ok=0
+
 	check "$ok" "${name} gets the network alias ${alias}"
 	[[ "$run_cmd" == *"--read-only"* ]] && ok=1 || ok=0
 	check "$ok" "${name} runs read-only"
@@ -181,6 +183,7 @@ for prefix in "/_leptoskit/services/analytics" "/_analytics"; do
 	check "$ok" "service-analytics routes ${prefix}"
 done
 [[ "$web_proxy" != *"--path-prefix"* ]] && ok=1 || ok=0
+
 check "$ok" "the app takes every other path on the host"
 [[ "$analytics_proxy" == *"--strip-path-prefix=false"* ]] && ok=1 || ok=0
 check "$ok" "service-analytics keeps the prefix on its paths"

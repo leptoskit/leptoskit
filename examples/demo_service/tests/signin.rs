@@ -506,7 +506,6 @@ async fn a_generation(root: &Path, day: &str) -> Result<generation::Generation> 
 }
 
 // ─── Minting: cookies, origins, reuse ─────────────────────────────────
-
 /// The `__Host-` cookie rules on an HTTPS origin, the same-origin
 /// refusal, Fetch Metadata never excusing a contradictory Origin, the
 /// validated `return_to`, and the unknown-cookie states the inbox names.
@@ -813,7 +812,6 @@ async fn two_jars_get_distinct_people_and_accounts() -> Result<()> {
 }
 
 // ─── The gate: ownership, isolation, and no side effects ──────────────
-
 /// A missing or foreign identity is refused before Auth writes a
 /// challenge, mails, or counts a rate-limit hit; a query parameter
 /// cannot change whose mail the inbox shows; bounded bodies only.
@@ -943,7 +941,6 @@ async fn the_gate_refuses_foreign_identities_with_no_auth_effects() -> Result<()
 }
 
 // ─── Reopen: shared state, unavailable receipts ───────────────────────
-
 /// Fresh mail is never marked lost; a same-day reopen shares the passes,
 /// people, and keys but loses the inbox memory, which reports
 /// unavailable; a send through the reopened instance marks the older
@@ -1127,7 +1124,6 @@ async fn an_unminted_address_creates_no_account() -> Result<()> {
 }
 
 // ─── Caps: atomic across two instances, honest when full ──────────────
-
 /// The per-IP hourly cap and the day cap hold under concurrent mints
 /// against two independently opened site instances on one file
 /// database, existing passes keep signing in when the day is full, and
@@ -1391,7 +1387,6 @@ async fn a_configured_ip_header_gates_send_and_verify() -> Result<()> {
 }
 
 // ─── The admin: real OIDC, roles, and no secret surface ───────────────
-
 /// Ada reaches the admin's overview through the real OIDC flow; Grace is
 /// refused there and on its analytics and infra routes; the registered
 /// client carries the `roles` scope; nothing the visitors did emitted an

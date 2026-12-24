@@ -10,6 +10,7 @@ mod delete;
 #[cfg(feature = "idp")]
 mod developers;
 pub(crate) mod devices;
+
 mod emails;
 pub(crate) mod merge;
 mod passkeys;
@@ -223,9 +224,11 @@ impl Account {
 			.chain(self.pages.iter().map(|page| page.label.clone()))
 			.collect();
 		let showing = state.showing.get().min(labels.len() - 1);
+
 		let page = match showing {
 			PROFILE => state.profile(self.details.as_ref()),
 			SECURITY => state.security(self.delete, self.deleted.as_ref()),
+
 			#[cfg(feature = "idp")]
 			DEVELOPERS if developers => state.developers.view(),
 			other => vec![(self.pages[other - 2 - usize::from(developers)].render)()],

@@ -253,13 +253,16 @@ impl Affine {
 	pub fn inverse(self) -> Option<Self> {
 		let Self(m) = self;
 		let det = m[0] * m[3] - m[1] * m[2];
+
 		if !det.is_finite() || det.abs() <= 1e-12 {
 			return None;
 		}
+
 		let inv = 1.0 / det;
 		let ia = m[3] * inv;
 		let ib = -m[1] * inv;
 		let ic = -m[2] * inv;
+
 		let id = m[0] * inv;
 		let ie = -(ia * m[4] + ic * m[5]);
 		let if_ = -(ib * m[4] + id * m[5]);
@@ -736,9 +739,11 @@ impl ImageData {
 		let expected = (width as usize)
 			.checked_mul(height as usize)?
 			.checked_mul(4)?;
+
 		if pixels.len() != expected {
 			return None;
 		}
+
 		Some(Self {
 			width,
 			height,

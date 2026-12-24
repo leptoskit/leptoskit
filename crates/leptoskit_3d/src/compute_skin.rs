@@ -56,6 +56,7 @@ impl ComputeSkinner {
 		if !gpu.capabilities().supports_compute {
 			return None;
 		}
+
 		let device = gpu.device();
 		let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 			label: Some("leptoskit_3d compute skin"),
@@ -145,6 +146,7 @@ impl ComputeSkinner {
 			usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
 			mapped_at_creation: false,
 		});
+
 		Some(Self {
 			pipeline,
 			bind_group_layout,
@@ -162,6 +164,7 @@ impl ComputeSkinner {
 		required_vertices: u32,
 	) -> &wgpu::Buffer {
 		let needed = required_vertices.max(64);
+
 		if self.output_capacity_verts < needed || self.output_buf.is_none() {
 			let capacity = needed.next_power_of_two();
 			let buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -175,6 +178,7 @@ impl ComputeSkinner {
 			self.output_buf = Some(buf);
 			self.output_capacity_verts = capacity;
 		}
+
 		self.output_buf.as_ref().expect("allocated above")
 	}
 
@@ -287,6 +291,7 @@ impl ComputeSkinner {
 		let texel_count = (joint_matrices.len() * 3).max(1);
 		let rows = (texel_count as u32).div_ceil(width);
 		let mut texels = vec![[0.0_f32; 4]; (rows * width) as usize];
+
 		for (i, mat) in joint_matrices.iter().enumerate() {
 			let cols = mat.to_cols_array_2d();
 			// Store the three affine rows, matching `joint_mat()` in `compute_skin.wgsl`.
@@ -294,6 +299,7 @@ impl ComputeSkinner {
 			texels[i * 3 + 1] = [cols[0][1], cols[1][1], cols[2][1], cols[3][1]];
 			texels[i * 3 + 2] = [cols[0][2], cols[1][2], cols[2][2], cols[3][2]];
 		}
+
 		let data_tex = gpu.device().create_texture(&wgpu::TextureDescriptor {
 			label: Some("leptoskit_3d compute skin joints"),
 			size: wgpu::Extent3d {

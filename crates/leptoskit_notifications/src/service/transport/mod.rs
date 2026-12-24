@@ -280,6 +280,7 @@ impl Boundary for HttpBoundary {
 				Some(pinned) => self.pinned_client(pinned)?,
 				None => self.client.clone(),
 			};
+
 			let mut built = client.post(&request.url);
 
 			for (name, value) in &request.headers {

@@ -225,6 +225,7 @@ impl Store {
 				Variable::Input { signal, .. } if !hidden(name) => {
 					Some((name.clone(), signal.get_untracked()))
 				}
+
 				_ => None,
 			})
 			.collect()

@@ -36,6 +36,7 @@ fn cli_help_metadata_cannot_add_commands() {
 			})
 			.expect("commands")
 	};
+
 	let mut hostile_docs = spec();
 	hostile_docs.functions[0].params[0].docs = "List mode.\nInjected,".to_owned();
 	let mut hostile_name = spec();
@@ -1317,6 +1318,7 @@ fn clis_whose_functions_need_scopes_can_sign_in() {
 	);
 	assert!(login.contains("const TOKEN_ENV: &str = \"TODOS_CLI_TOKEN\";"));
 	assert!(login.contains("const DEFAULT_SCOPES: &str = \"todos:read\";"));
+
 	for (path, source) in &generated {
 		if std::path::Path::new(path)
 			.extension()
@@ -1325,7 +1327,9 @@ fn clis_whose_functions_need_scopes_can_sign_in() {
 			syn::parse_file(source).unwrap_or_else(|error| panic!("{path}: {error}"));
 		}
 	}
+
 	let main = &generated["src/main.rs"];
+
 	assert!(main.contains("mod login;"), "{main}");
 	assert!(main.contains("#[command(name = \"login\")]"), "{main}");
 	assert!(
@@ -1351,6 +1355,7 @@ fn clis_whose_functions_need_scopes_can_sign_in() {
 	assert!(main.contains("#[command(name = \"logout\")]"), "{main}");
 	scoped.functions[0].name = "auth_login".to_owned();
 	scoped.functions[1].name = "status".to_owned();
+
 	scoped.functions[1].params[0].name = "profile".to_owned();
 	let generated = files(&scoped, "todos-cli");
 	let main = &generated["src/main.rs"];
@@ -1388,6 +1393,7 @@ fn cli_snapshot_keeps_existing_rpc_commands_and_flags() {
 	assert!(main.contains("#[command(name = \"snapshot2\")]"));
 	assert!(main.contains("snapshot: Option<Json<TodoFilter>>"));
 	assert!(main.contains("const SNAPSHOT: &str = \"snapshot3\""));
+
 	assert!(file("README.md").contains("todos-cli snapshot3"));
 }
 
@@ -1431,6 +1437,7 @@ fn a_signing_in_cli_compiles() {
 	let subtree = snapshot(&["snapshot", "--snapshot"]);
 	assert_eq!(subtree, snapshot(&["snapshot3", "snapshot"]));
 	assert_eq!(subtree["commands"][0]["path"], json!(["snapshot"]));
+
 	assert_eq!(
 		subtree["commands"][0]["options"][0]["canonical_name"],
 		"--snapshot"

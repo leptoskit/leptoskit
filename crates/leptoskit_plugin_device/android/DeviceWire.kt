@@ -130,6 +130,7 @@ internal object DeviceWire {
         output.optionalU64(facts.availableMemory)
         output.u64(facts.totalDisk)
         output.optionalU64(facts.freeDisk)
+
         output.u32(facts.cpuCount)
 
         for (text in listOf(

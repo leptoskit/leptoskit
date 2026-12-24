@@ -146,6 +146,7 @@ class AndroidAlarmManagerPlugin(
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || AlarmScheduler.canScheduleExact(application)) {
             return encodeFlag(true)
         }
+
         val host = context as? NativeActivityResultHost ?: throw PluginException(PluginException.UNAVAILABLE)
         val intent =
             Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${application.packageName}"))
@@ -165,6 +166,7 @@ class AndroidAlarmManagerPlugin(
         return suspendCancellableCoroutine { continuation ->
             val waiter = Waiter(cursor, continuation)
             waiting = waiter
+
             continuation.invokeOnCancellation { AlarmRegistry.onMain { if (waiting === waiter) waiting = null } }
         }
     }
@@ -239,6 +241,7 @@ internal object AlarmRegistry {
 
     fun state(context: Context): AlarmState {
         checkMain()
+
         state?.let { return it }
         val store = AlarmFile(storeFile(context))
         file = store
@@ -340,6 +343,7 @@ internal object AlarmRegistry {
         now: Long,
     ): Pair<FiredRecord, Int>? {
         val current = state(context)
+
         val alarm = current.alarm(id) ?: return null
         val record = current.fire(id, now) ?: return null
         current.alarm(id)?.let { next -> rearm(context, current, next) }
@@ -515,11 +519,13 @@ internal object AlarmHeadless {
                 null
             } ?: return done(null)
         val launch = AlarmLaunchContext(context, record)
+
         val guest =
             try {
                 NativeHeadlessGuest(launch, wasm) { bridge, dispatcher -> GeneratedPlugins.register(launch, bridge, dispatcher) }
             } catch (error: Exception) {
                 Log.e(TAG, "Cannot start a headless guest for alarm ${record.id}", error)
+
                 return done(NativeHeadlessOutcome.FAILED)
             }
         running = true
@@ -539,6 +545,7 @@ class AlarmReceiver : BroadcastReceiver() {
     ) {
         if (intent.action != ACTION_FIRE || !intent.hasExtra(EXTRA_ID)) return
         val application = context.applicationContext ?: context
+
         val (record, flags) = AlarmRegistry.fire(application, intent.getIntExtra(EXTRA_ID, 0), System.currentTimeMillis()) ?: return
 
         if (flags and HEADLESS == 0) return

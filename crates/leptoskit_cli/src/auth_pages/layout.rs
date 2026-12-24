@@ -187,6 +187,7 @@ impl Metadata {
 				backend != Some(true),
 				"backend package `{server_package}` could not be found"
 			);
+
 			None
 		};
 

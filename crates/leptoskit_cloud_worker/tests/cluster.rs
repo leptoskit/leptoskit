@@ -278,6 +278,7 @@ async fn a_release_outside_the_operators_bounds_is_refused() {
 		.as_u64()
 		.expect("a number");
 	let build = shop.build.take().await;
+
 	shop.build
 		.finish(&build, support::shipping::built(&build, b"image", &[]))
 		.await
@@ -325,6 +326,7 @@ async fn a_deleted_environment_is_removed_from_the_cluster() {
 	.expect(200);
 	let digest = shop.upload(b"short-lived").await;
 	shop.deploy("staging", &digest, json!({})).await.expect(200);
+
 	let build = shop.build.take().await;
 	shop.build
 		.finish(&build, support::shipping::built(&build, b"image", &[]))

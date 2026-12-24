@@ -69,6 +69,7 @@ impl SignInState {
 		let looking = self.sso.is_pending();
 		let label = messages.email_label();
 		let hint = messages.email_hint();
+
 		let send = if looking {
 			messages.continue_button()
 		} else {
@@ -140,6 +141,7 @@ impl SignInState {
 		} else {
 			Vec::new()
 		};
+
 		let problems: Vec<Element> = self
 			.provider
 			.error()
@@ -193,9 +195,11 @@ impl SignInState {
 			} else {
 				messages.sign_in_with_wallet(&app.name)
 			};
+
 			// A wallet app brings its own icon, as a data URL.
 			let icon = (!app.icon.is_empty())
 				.then(|| Image(app.icon.clone()).class(appearance.class(Part::ProviderIcon)));
+
 			buttons.push((
 				used,
 				provider_button(
@@ -322,6 +326,7 @@ impl SignInState {
 
 		if !looks_like_email(&email) {
 			self.problem.set(Some(Problem::EmailMissing));
+
 			return;
 		}
 

@@ -108,6 +108,7 @@ fn auth_generation_writes_only_the_selected_server_package() {
 	);
 	let config = leptoskit_config::LeptoskitConfig::load_from(&app).unwrap();
 	let before_manifest = std::fs::read(root.path().join("packages/identity/Cargo.toml")).unwrap();
+
 	super::super::generate(
 		&app,
 		&config,
@@ -170,6 +171,7 @@ fn missing_selected_backend_refuses_before_generator_writes() {
 			.join("packages/frontend/interface/auth")
 			.exists()
 	);
+
 	assert_eq!(std::fs::read(&manifest).unwrap(), before);
 	assert_eq!(
 		std::fs::read_to_string(app.join("leptoskit.toml")).unwrap(),
@@ -193,6 +195,7 @@ fn graph_roots_refuse_auth_generation_without_changing_application_files() {
 	let original = toml::to_string(&config).unwrap();
 	write(&app, "leptoskit.toml", &original);
 	let manifest = root.path().join("packages/frontend/Cargo.toml");
+
 	let before = std::fs::read(&manifest).unwrap();
 	let error = super::super::generate(
 		&app,
@@ -255,6 +258,7 @@ fn nested_app_globs_inheritance_and_custom_targets_resolve_without_building() {
 		),
 		Path::new("../../apps/website")
 	);
+
 	assert!(!root.path().join("Cargo.lock").exists());
 	assert!(!root.path().join("target").exists());
 }
@@ -292,6 +296,7 @@ fn ambiguous_clients_and_binaries_fail_before_any_write() {
 		format!("{source}\n[[bin]]\nname = \"maintenance\"\npath = \"backend/maintenance.rs\"\n"),
 	)
 	.unwrap();
+
 	write(
 		root.path(),
 		"packages/backend/backend/maintenance.rs",
@@ -327,6 +332,7 @@ fn missing_and_renamed_dependencies_are_rejected_before_generation() {
 	)
 	.unwrap();
 	let error = read_layout(root.path(), "api", Some("ui"), None).unwrap_err();
+
 	assert!(
 		error.to_string().contains("keep that dependency name"),
 		"{error:#}"

@@ -76,6 +76,7 @@ impl Actions {
 			self.notice
 				.set("Type an image tag or a git commit first.".to_owned());
 			self.version_field.request();
+
 			return;
 		}
 
@@ -106,6 +107,7 @@ impl Actions {
 				if matches!(request, Request::Plan | Request::Apply { .. }) {
 					crate::shell::preference(r#"{"kind":"use_note","note":"plan-review"}"#);
 				}
+
 				crate::go(&href);
 				return;
 			}
@@ -135,6 +137,7 @@ fn action_button(actions: Option<Actions>, action: &Action) -> Element {
 	} else {
 		action.label.clone()
 	};
+
 	let mut button = Button(label)
 		.class(action.kind.class_name())
 		.test_id(id)

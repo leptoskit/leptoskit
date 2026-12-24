@@ -72,16 +72,19 @@ EOF
 packages=(emulator "ndk;27.1.12297006" "platforms;android-35")
 
 fake_sdk "$tmp/classic" "$tmp/classic.txt"
+
 if ! run_install "$tmp/classic" "${packages[@]}" >"$tmp/classic.out" 2>"$tmp/classic.err"; then
 	fail "classic pipe table should count the packages as installed: $(cat "$tmp/classic.err")"
 fi
 
 fake_sdk "$tmp/cli" "$tmp/android-cli.txt"
+
 if ! run_install "$tmp/cli" "${packages[@]}" >"$tmp/cli.out" 2>"$tmp/cli.err"; then
 	fail "Android CLI slash table should count the packages as installed: $(cat "$tmp/cli.err")"
 fi
 
 fake_sdk "$tmp/partial" "$tmp/missing-ndk.txt"
+
 if run_install "$tmp/partial" "${packages[@]}" >"$tmp/partial.out" 2>"$tmp/partial.err"; then
 	fail "a package absent from the listing must fail the install"
 fi

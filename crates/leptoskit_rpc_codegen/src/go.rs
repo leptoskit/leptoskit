@@ -67,6 +67,7 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 		GeneratedFile::code("client.go", client),
 		GeneratedFile::code("live.go", live),
 	];
+
 	if context.options.wire {
 		let mut wire = context.banner("//");
 		wire.push_str(&format!(
@@ -75,6 +76,7 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 		));
 		files.push(GeneratedFile::code("wire.go", wire));
 	}
+
 	files.push(GeneratedFile::scaffold(
 		"README.md",
 		readme(context, &package, &names),
@@ -1002,6 +1004,7 @@ fn go_runtime(wire: bool, default_wire: bool) -> String {
 		} else {
 			"TransportJSON"
 		};
+
 		let client = RUNTIME_CLIENT_WIRE.replace(
 			"return &Client{ServerURL: strings.TrimRight(serverURL, \"/\")}",
 			&format!(

@@ -204,6 +204,7 @@ async fn mcp_requires_every_scope_and_verified_approval_before_execution() {
 			}}
 		})
 	};
+
 	assert!(
 		matches!(client.send("tools/call",Some(respond(2))).await, DispatchOutcome::Response(r) if r.error.is_some())
 	);
@@ -266,6 +267,7 @@ async fn app_sessions_keep_direct_access_without_granting_mcp_or_confirmation_au
 			Err(rpc::Error::Forbidden(_))
 		));
 	}
+
 	let server = rpc::server::Server::new(db).identify(auth.clone());
 	assert!(
 		server

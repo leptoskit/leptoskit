@@ -67,6 +67,7 @@ impl TriggerBatch {
 				if deduplicate && first.id() == trigger.id() {
 					return;
 				}
+
 				let first = first.clone();
 				*self = Self::Many(vec![first, trigger.clone()]);
 			}
@@ -74,6 +75,7 @@ impl TriggerBatch {
 				if deduplicate && list.iter().any(|existing| existing.id() == trigger.id()) {
 					return;
 				}
+
 				list.push(trigger.clone());
 			}
 		}
@@ -106,6 +108,7 @@ impl TriggerNode {
 		if let Some(pos) = self.children.iter().position(|(key, _)| *key == segment) {
 			return &mut self.children[pos].1;
 		}
+
 		self.children.push((segment, Self::default()));
 		&mut self
 			.children
@@ -793,6 +796,7 @@ impl<T: Send + Sync + 'static> StoreAccess for Store<T> {
 		if !graph::has_active_observer() {
 			return;
 		}
+
 		if let Some(inner) = arena_get::<StoreInner<T>>(self.key) {
 			inner.triggers.track(path);
 		}
@@ -1058,14 +1062,18 @@ where
 	#[inline]
 	fn with_path<R>(&self, fun: impl FnOnce(&[usize]) -> R) -> R {
 		let depth = self.path_depth();
+
 		if depth == 1 {
 			return fun(&[self.index]);
 		}
+
 		if depth <= 8 {
 			let mut buf = [0_usize; 8];
 			let len = self.fill_path(&mut buf);
+
 			return fun(&buf[..len]);
 		}
+
 		let path = self.full_path();
 		fun(&path)
 	}
@@ -1171,6 +1179,7 @@ where
 
 	fn fill_path(&self, out: &mut [usize]) -> usize {
 		let written = self.inner.fill_path(out);
+
 		if written < out.len() {
 			out[written] = self.index;
 			written + 1
@@ -1193,6 +1202,7 @@ where
 		if !graph::has_active_observer() {
 			return;
 		}
+
 		self.with_path(|path| self.inner.track_path(path));
 	}
 }
@@ -1249,6 +1259,7 @@ where
 		if !graph::has_active_observer() {
 			return self.try_read_level(fun);
 		}
+
 		self.with_path(|path| self.try_track_and_read_level(path, fun))
 	}
 

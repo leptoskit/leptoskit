@@ -80,6 +80,7 @@ impl ProviderPlugin for CursorProvider {
 			"mcpServers".to_owned(),
 			Value::String("./.cursor/mcp.json".to_owned()),
 		);
+
 		plugin.insert("skills".to_owned(), Value::String("./skills/".to_owned()));
 
 		let mcp_json = json!({
@@ -111,6 +112,7 @@ impl ProviderPlugin for CursorProvider {
 		} else {
 			home_dir?.join(".cursor/mcp.json")
 		};
+
 		Some(InstallTarget::JsonConfigMerge {
 			config_path,
 			root_key: "mcpServers".to_owned(),
@@ -170,6 +172,7 @@ impl ProviderPlugin for VsCodeProvider {
 		} else {
 			vscode_user_mcp_path(home_dir)?
 		};
+
 		Some(InstallTarget::JsonConfigMerge {
 			config_path,
 			root_key: "servers".to_owned(),
@@ -185,6 +188,7 @@ impl ProviderPlugin for VsCodeProvider {
 
 fn vscode_user_mcp_path(home_dir: Option<&Path>) -> Option<std::path::PathBuf> {
 	let home = home_dir?;
+
 	if cfg!(target_os = "macos") {
 		Some(home.join("Library/Application Support/Code/User/mcp.json"))
 	} else if cfg!(target_os = "windows") {
@@ -196,6 +200,7 @@ fn vscode_user_mcp_path(home_dir: Option<&Path>) -> Option<std::path::PathBuf> {
 
 fn percent_encode_uri_component(input: &str) -> String {
 	let mut out = String::with_capacity(input.len() * 2);
+
 	for byte in input.bytes() {
 		if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
 			out.push(char::from(byte));
@@ -204,5 +209,6 @@ fn percent_encode_uri_component(input: &str) -> String {
 			let _ = write!(out, "%{byte:02X}");
 		}
 	}
+
 	out
 }

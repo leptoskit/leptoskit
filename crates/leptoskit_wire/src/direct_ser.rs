@@ -52,7 +52,6 @@ pub(crate) fn serialize_direct<T: Serialize + ?Sized>(
 // ---------------------------------------------------------------------------
 // Stack-allocated struct header bitmask (0 heap allocs for <= 64 flag bits)
 // ---------------------------------------------------------------------------
-
 enum MaskBits {
 	Inline { bits: u64, count: usize },
 	Heap { bytes: Vec<u8>, count: usize },
@@ -127,7 +126,6 @@ impl MaskBits {
 // ---------------------------------------------------------------------------
 // Direct row-mode serializer
 // ---------------------------------------------------------------------------
-
 struct DirectSerializer<'a> {
 	table: &'a mut SchemaTable,
 	out: &'a mut Vec<u8>,
@@ -441,7 +439,6 @@ impl<'a> ser::Serializer for DirectSerializer<'a> {
 // ---------------------------------------------------------------------------
 // Struct field serializer (absorbs Bool and Option flags into MaskBits)
 // ---------------------------------------------------------------------------
-
 struct StructFieldDirectSer<'a> {
 	table: &'a mut SchemaTable,
 	out: &'a mut Vec<u8>,
@@ -708,7 +705,6 @@ impl<'a> ser::Serializer for StructFieldDirectSer<'a> {
 // ---------------------------------------------------------------------------
 // Struct & StructVariant serializers
 // ---------------------------------------------------------------------------
-
 struct DirectStructSer<'a> {
 	table: &'a mut SchemaTable,
 	out: &'a mut Vec<u8>,
@@ -817,7 +813,6 @@ impl ser::SerializeStructVariant for DirectStructVariantSer<'_> {
 // ---------------------------------------------------------------------------
 // Tuple & TupleVariant serializers
 // ---------------------------------------------------------------------------
-
 struct DirectTupleSer<'a> {
 	table: &'a mut SchemaTable,
 	out: &'a mut Vec<u8>,
@@ -893,7 +888,6 @@ impl ser::SerializeTupleVariant for DirectTupleVariantSer<'_> {
 // ---------------------------------------------------------------------------
 // Sequence serializer (zero-alloc small seqs, ultra-fast Vec<u8>, SoA >= 4)
 // ---------------------------------------------------------------------------
-
 enum SeqState {
 	Empty,
 	Single {
@@ -1645,7 +1639,6 @@ impl ser::SerializeSeq for DirectSeqSer<'_> {
 // ---------------------------------------------------------------------------
 // Map serializer
 // ---------------------------------------------------------------------------
-
 enum MapState {
 	Empty,
 	Single {

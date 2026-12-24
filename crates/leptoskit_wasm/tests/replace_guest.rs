@@ -159,6 +159,7 @@ fn a_launch_checks_only_the_functions_it_calls() {
 	if std::env::var_os("LEPTOSKIT_WASM_ENGINE").is_some_and(|engine| engine == "compiled") {
 		let error = launched.err().expect("compiling checks every function");
 		assert!(matches!(error, WasmError::Compile(_)), "{error:?}");
+
 		return;
 	}
 

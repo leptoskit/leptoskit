@@ -77,6 +77,7 @@ impl SettingsPage {
 			org: route.org.clone(),
 			project: route.project.clone(),
 		};
+
 		let (organization, project) = match ProjectPage::read(console, &overview) {
 			ProjectPage::Loading => return Self::Loading,
 			ProjectPage::Failed(error) => return Self::Failed(error),
@@ -138,6 +139,7 @@ pub fn page(route: &OrgProjectSettings, navigation: &Navigation) -> Element {
 /// The page.
 pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> Element {
 	let console = *console;
+
 	let body = match page {
 		SettingsPage::Loading => vec![super::loading(
 			"Loading the project's settings",

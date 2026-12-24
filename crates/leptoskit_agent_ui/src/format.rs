@@ -41,6 +41,7 @@ impl Format {
 				} else {
 					2
 				};
+
 				grouped(number, places)
 			}
 		}
@@ -128,6 +129,7 @@ mod tests {
 		assert_eq!(money("$").compact(2_500_000.0), "$2.5M");
 		assert_eq!(money("$").compact(-1500.0), "-$1.5K");
 		assert_eq!(money("£").compact(2_500_000.0), "£2.5M");
+
 		assert_eq!(money("€").compact(-1500.0), "-€1.5K");
 		assert_eq!(Format::Percent.compact(0.25), "25%");
 	}

@@ -338,6 +338,7 @@ impl Parser {
 			self.position += 1;
 			self.skip_whitespace();
 			start = self.position;
+
 			while let Some(next) = self.peek().filter(|next| *next != '}') {
 				style.push(next);
 				self.position += 1;

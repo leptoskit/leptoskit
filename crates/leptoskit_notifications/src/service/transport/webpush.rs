@@ -335,6 +335,7 @@ impl Transport for WebPush {
 				Ok(request) if shaped.fits && request.body.len() <= BODY_LIMIT => {
 					self.post(request, pinned).await
 				}
+
 				Ok(_) => Outcome::Ended {
 					reason: DeliveryReason::Oversized,
 					invalidate: false,
@@ -520,6 +521,7 @@ pub(crate) fn shape(message: &Message, now: leptoskit_db::Timestamp) -> Shaped {
 		Some(crate::options::SendPriority::High) => "high",
 		Some(crate::options::SendPriority::Normal) | None => "normal",
 	};
+
 	let headers = vec![
 		("ttl".to_owned(), ttl.clamp(0, DEFAULT_TTL_SECS).to_string()),
 		("urgency".to_owned(), urgency.to_owned()),

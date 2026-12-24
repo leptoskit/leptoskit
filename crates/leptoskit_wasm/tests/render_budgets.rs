@@ -86,6 +86,7 @@ fn repeated_accessibility_references_stay_bounded_without_stopping_the_app() {
 	host.start(320.0, 480.0).unwrap();
 	let surface = host.surface();
 	let labelled = surface.children(surface.root().unwrap())[0];
+
 	let label = surface
 		.props(labelled)
 		.accessibility_label

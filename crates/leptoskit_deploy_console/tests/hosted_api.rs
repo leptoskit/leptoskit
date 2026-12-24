@@ -277,6 +277,7 @@ async fn accounts_install_plans_only_after_entitlement_and_within_plan_limits() 
 		.0,
 		StatusCode::FORBIDDEN
 	);
+
 	assert_eq!(
 		call(
 			&app,
@@ -457,6 +458,7 @@ async fn pairing_is_single_use_and_workers_only_finish_their_own_project() {
 	);
 	let other = pair(&app, &host, "alice", "other").await;
 	let operation = enqueue(&app, &alice, "notes", 0, "first", Action::Status).await;
+
 	assert_eq!(
 		call(
 			&app,
@@ -926,6 +928,7 @@ async fn state_endpoint_accepts_basic_and_bearer_credentials() {
 		.0,
 		StatusCode::LOCKED
 	);
+
 	let state = json!({"version":4,"serial":1,"lineage":"fixture","secret":"value"});
 	assert_eq!(
 		call(&app, "POST", path, Some(&worker), Some(state.clone()))
@@ -1217,6 +1220,7 @@ async fn proxy_enforces_tenant_tokens_and_operation_policy() {
 		"/api/v1/projects/notes/operations",
 		Some(br#"{"expected_revision":1}"#.to_vec()),
 	);
+
 	missing
 		.headers_mut()
 		.insert("authorization", format!("Bearer {alice}").parse().unwrap());
@@ -1457,6 +1461,7 @@ async fn claims_finish_operations_when_the_subscription_or_capacity_changed() {
 	)
 	.await;
 	assert_eq!(finished["result"]["code"], "policy_changed");
+
 	host.accounts().enable_managed("alice", true).unwrap();
 	enqueue(
 		&app,

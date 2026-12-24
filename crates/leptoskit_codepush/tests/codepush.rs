@@ -2032,7 +2032,6 @@ fn pulling_rejects_an_oversized_index_before_deserializing() {
 }
 
 // Source approvals in the store, the bucket, and the client.
-
 const REPOSITORY: &str = "https://github.com/example/app";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -2303,6 +2302,7 @@ mod rollout_transport {
 			revision,
 			status,
 			expires_unix: EXPIRY,
+
 			basis_points: if revision < 3 { 500 } else { 10_000 },
 			requirement: Requirement::Optional,
 		}
@@ -2366,6 +2366,7 @@ mod rollout_transport {
 				.1
 				.is_some()
 		);
+
 		assert!(matches!(
 			read(vec![0; ObjectKind::Index.max_bytes() as usize + 1]),
 			Err(CodePushError::Malformed(_))
@@ -2427,6 +2428,7 @@ mod rollout_transport {
 			);
 			assert!(client.check().is_err());
 			assert!(client.latest_with_rollout(EXPIRY).is_err());
+
 			for object in &objects {
 				assert_eq!(
 					store.read_object(&object.key).unwrap().as_ref(),
@@ -2468,6 +2470,7 @@ mod rollout_transport {
 		set(&store, 2, Status::Paused);
 		let paused = std::fs::read(store.root().join(INDEX)).unwrap();
 		set(&store, 3, Status::Running);
+
 		let mut bucket = RacingBucket {
 			initial: Some(initial),
 			paused,
@@ -2489,6 +2492,7 @@ mod rollout_transport {
 			|bucket: &mut MemoryBucket| pull_channel(&runner, "app", "staging", bucket, &trusted());
 		let publish = |bucket: &mut MemoryBucket| publish_channel(&store, "app", "staging", bucket);
 		set(&store, 1, Status::Running);
+
 		bucket.puts.clear();
 		bucket.fail_after = Some(0);
 		assert!(publish(&mut bucket).is_err());
@@ -2510,6 +2514,7 @@ mod rollout_transport {
 		set(&store, 3, Status::Running);
 		publish(&mut bucket).unwrap();
 		let latest = bucket.objects[INDEX].clone();
+
 		for _ in 0..2 {
 			assert!(matches!(
 				pull(&mut bucket).unwrap(),
@@ -2519,6 +2524,7 @@ mod rollout_transport {
 				}
 			));
 		}
+
 		for stale in [first, second, legacy] {
 			bucket.objects.insert(INDEX.into(), stale);
 			assert!(pull(&mut bucket).is_err());
@@ -2539,6 +2545,7 @@ mod rollout_transport {
 		let mut value: serde_json::Value = serde_json::from_slice(&original).unwrap();
 		value["rollout"]["signature"] = "00".repeat(64).into();
 		let forged = serde_json::to_vec(&value).unwrap();
+
 		bucket.objects.get_mut(INDEX).unwrap().bytes = forged.clone();
 		assert!(
 			staging_client(bucket.responses(), Vec::new())
@@ -2576,6 +2583,7 @@ mod rollout_transport {
 		let before = std::fs::read(store.root().join(INDEX)).unwrap();
 		let mut bucket = MemoryBucket::default();
 		assert!(publish_channel(&store, "app", "staging", &mut bucket).is_err());
+
 		store
 			.ingest_directory(
 				&publisher(),
@@ -2590,6 +2598,7 @@ mod rollout_transport {
 		assert_eq!(std::fs::read(store.root().join(INDEX)).unwrap(), before);
 		assert!(publish_channel(&store, "app", "staging", &mut bucket).is_err());
 		assert!(bucket.puts.is_empty());
+
 		for invalid in [old, policy(3, Status::Running), policy(4, Status::Running)] {
 			assert!(
 				store
@@ -2597,12 +2606,14 @@ mod rollout_transport {
 					.is_err()
 			);
 		}
+
 		set(&store, 5, Status::Running);
 		set(&store, 5, Status::Running);
 		publish_channel(&store, "app", "staging", &mut bucket).unwrap();
 		let mut value: serde_json::Value =
 			serde_json::from_slice(&bucket.objects[INDEX].bytes).unwrap();
 		let previous: serde_json::Value = serde_json::from_slice(&before).unwrap();
+
 		for control in [previous["rollout"].clone(), serde_json::Value::Null] {
 			value["rollout"] = control;
 			bucket.objects.get_mut(INDEX).unwrap().bytes = serde_json::to_vec(&value).unwrap();

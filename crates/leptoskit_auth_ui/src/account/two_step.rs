@@ -132,6 +132,7 @@ impl TwoStepState {
 			},
 			|_| Some(messages.save_codes()),
 		)));
+
 		if let Some(codes) = codes {
 			body.push(self.codes(&codes));
 		} else if let Some(setup) = self.setup.get() {
@@ -409,6 +410,7 @@ impl TwoStepState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.turned.set(None);
@@ -439,9 +441,11 @@ impl TwoStepState {
 	/// Turns the app on with a code from it.
 	fn turn_on(&self) {
 		let code = self.code.get_untracked().trim().to_owned();
+
 		if code.is_empty() || self.confirm.is_pending() {
 			return;
 		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.confirm.mutate_with(
@@ -467,6 +471,7 @@ impl TwoStepState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.disable.mutate_with(
@@ -485,6 +490,7 @@ impl TwoStepState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.turned.set(None);
@@ -504,6 +510,7 @@ impl TwoStepState {
 			let typed =
 				self.setup.get_untracked().is_some() && refuses(Some(&error), CODE_REFUSALS);
 			self.problem.set(Some(error));
+
 			if typed {
 				self.field_focus.request();
 			}

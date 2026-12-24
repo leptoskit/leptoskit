@@ -98,6 +98,7 @@ enum NetworkInfoWire {
 
         write(presence, into: &output, at: 0)
         write(UInt32(fields.ssid?.count ?? 0), into: &output, at: Offset.ssidLength)
+
         return output
     }
 

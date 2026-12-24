@@ -34,6 +34,7 @@ async fn until_refused(app: &App, caller: As<'_>, most: u32) -> u32 {
 
 		if answer.status == 429 {
 			assert!(answer.text.contains("rate_limited"), "{}", answer.text);
+
 			return answered;
 		}
 	}
@@ -153,6 +154,7 @@ pub async fn payment_pages_are_handed_out_slowly(app: &App, till: &Till) {
 		.await
 		.refused(429, "rate_limited");
 	assert_eq!(till.checkouts().len(), 2);
+
 	assert_eq!(till.portals().len(), 0);
 
 	// Another organisation's pages are its own.

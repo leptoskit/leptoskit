@@ -55,6 +55,7 @@ pub(crate) fn page(library: &Library) -> Element {
 	} else {
 		"library-insight"
 	};
+
 	let mut list = View()
 		.class("flex-col")
 		.test_id("library")

@@ -106,12 +106,14 @@ impl MemoGraph {
 			if meta.sources.is_empty() && meta.prev_sources.is_empty() {
 				return;
 			}
+
 			(meta.sources.take(), meta.prev_sources.take())
 		};
 
 		for source in old_sources {
 			source.remove_subscriber(&self.self_sub);
 		}
+
 		for source in prev_sources {
 			source.remove_subscriber(&self.self_sub);
 		}
@@ -151,6 +153,7 @@ impl MemoGraph {
 			} else {
 				SmallList::new()
 			};
+
 			(subs, stale)
 		};
 
@@ -230,6 +233,7 @@ impl MemoGraph {
 		};
 
 		let mut any_changed = false;
+
 		for source in sources {
 			if source.update_if_necessary() {
 				any_changed = true;
@@ -241,10 +245,12 @@ impl MemoGraph {
 			true
 		} else {
 			let mut meta = self.meta.lock();
+
 			if meta.state == MemoState::Dirty {
 				true
 			} else {
 				self.set_state(&mut meta, MemoState::Clean);
+
 				false
 			}
 		}

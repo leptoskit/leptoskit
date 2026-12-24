@@ -88,6 +88,7 @@ impl Secrets {
 			.open(&path)
 			.with_context(|| format!("creating {}", path.display()))?;
 		serde_json::to_writer_pretty(&mut file, self).context("writing the credentials")?;
+
 		file.flush().context("flushing the credentials")?;
 		file.sync_all()
 			.with_context(|| format!("syncing {}", path.display()))?;

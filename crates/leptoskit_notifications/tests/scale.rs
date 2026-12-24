@@ -184,7 +184,6 @@ fn assert_reads_in_index_order(what: &str, plan: &str, index: &str) {
 }
 
 // ── Plans ─────────────────────────────────────────────────────────────
-
 /// What the plan checks read: one send of 3,000 deliveries, all but a
 /// hundred of them finished, among 300 small sends; one person with 2,000
 /// notifications, most of them read, among 400 people; two overlapping topics
@@ -1334,7 +1333,6 @@ async fn a_walk_over_several_topics_reads_each_in_index_order(db: &Db) {
 }
 
 // ── Pruning ───────────────────────────────────────────────────────────
-
 /// Seeds rows at chosen ages, counted back from `now`.
 struct Seeds<'a> {
 	db: &'a Db,
@@ -1991,7 +1989,6 @@ async fn a_key_is_remembered_until_its_send_is_gone(db: &Db) {
 }
 
 // ── SQLite ────────────────────────────────────────────────────────────
-
 #[tokio::test(flavor = "multi_thread")]
 async fn sqlite_the_reads_that_grew_use_their_indexes() {
 	the_reads_that_grew_use_their_indexes(&on_sqlite().await).await;
@@ -2078,7 +2075,6 @@ async fn sqlite_the_hourly_job_prunes_with_the_default_retention() {
 }
 
 // ── Postgres ──────────────────────────────────────────────────────────
-
 #[cfg(feature = "postgres")]
 mod on_postgres {
 	use super::*;

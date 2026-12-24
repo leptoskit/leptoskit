@@ -83,6 +83,7 @@ pub(crate) async fn page(cx: &Context<'_>) -> Shown {
 			.run(Query::Trends(daily(&params, Math::UniqueSessions))),
 		insights::sample(cx.connection, Some("$pageview".to_owned())),
 	);
+
 	let overview_result: Option<&WebOverviewResult> = match &overview {
 		Ok(Answer {
 			result: QueryResult::WebOverview(result),
@@ -90,13 +91,16 @@ pub(crate) async fn page(cx: &Context<'_>) -> Shown {
 		}) => Some(result),
 		_ => None,
 	};
+
 	let Some(result) = overview_result else {
 		let failure = match &overview {
 			Err(failure) => failure.clone(),
 			Ok(_) => super::Failure("The service answered a different kind of query.".into()),
 		};
+
 		return super::unreachable("Web analytics", Section::Overview, &failure).into();
 	};
+
 	let visitors_drawn = match &visitors {
 		Ok(Answer {
 			result: QueryResult::Trends(trend),
@@ -107,6 +111,7 @@ pub(crate) async fn page(cx: &Context<'_>) -> Shown {
 			rows: Vec::new(),
 		},
 	};
+
 	let web_rows = {
 		let mut table = vec![vec![
 			"metric".to_owned(),

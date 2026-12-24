@@ -152,7 +152,6 @@ func malformedMessagesNeverReachTheNotificationService() async throws {
 }
 
 // MARK: Remote registration (APNs)
-
 /// Decodes a snapshot reply the way the Rust contract does: revision `u64`,
 /// state `u32`, then a length-prefixed string.
 private func snapshot(_ data: Data) -> (revision: UInt64, state: UInt32, text: String) {
@@ -162,6 +161,7 @@ private func snapshot(_ data: Data) -> (revision: UInt64, state: UInt32, text: S
             $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self).littleEndian
         }
         offset += 4
+
         return value
     }
     let revision = UInt64(u32()) << 32 | UInt64(u32())
@@ -171,6 +171,7 @@ private func snapshot(_ data: Data) -> (revision: UInt64, state: UInt32, text: S
     offset += length
 
     #expect(offset == data.count, "the reply carries no trailing bytes")
+
     return (revision, state, text)
 }
 
@@ -267,6 +268,7 @@ struct RemoteNotifications {
             #expect(snapshot.revision == 1)
             #expect(snapshot.state == .token(oddToken.map { String(format: "%02x", $0) }.joined()))
         }
+
         RemoteRegistration.reset()
     }
 
@@ -290,6 +292,7 @@ struct RemoteNotifications {
         NotificationsPlugin.noteDeviceToken(oddToken)
 
         let hex = oddToken.map { String(format: "%02x", $0) }.joined()
+
         for answered in [try await first.value, try await second.value] {
             let reply = try snapshot(answered)
             #expect(reply.revision == 1)
@@ -299,6 +302,7 @@ struct RemoteNotifications {
 
         // A refresh answers again through the delegate with a new revision.
         let refresh = Task { try await plugin.invoke(method: 8, payload: payload([])) }
+
         for _ in 0..<100 { await Task.yield() }
         #expect(registrar.calls == 2, "a later call asks the OS boundary again")
         NotificationsPlugin.noteDeviceToken(Data(repeating: 0x5a, count: 40))
@@ -320,6 +324,7 @@ struct RemoteNotifications {
         let plugin = NotificationsPlugin(service: Service(), registrar: registrar, remoteWaitLimitNanos: 5_000_000_000)
 
         let task = Task { try await plugin.invoke(method: 8, payload: payload([])) }
+
         for _ in 0..<100 { await Task.yield() }
         NotificationsPlugin.noteRegistrationFailure(Refused())
 
@@ -498,6 +503,7 @@ struct RemoteNotifications {
             remoteWaitLimitNanos: 5_000_000_000
         )
         let task = Task { try await asking.invoke(method: 8, payload: payload([])) }
+
         for _ in 0..<100 { await Task.yield() }
         #expect(registrar.calls == 1)
         NotificationsPlugin.noteDeviceToken(Data(repeating: 0x5a, count: 40))
@@ -542,6 +548,7 @@ private func deviceFields(_ data: Data) -> [String] {
     }
 
     #expect(offset == bytes.count, "no trailing bytes")
+
     return fields
 }
 
@@ -601,6 +608,7 @@ func theDeviceMethodAnswersWhatTheOSReports() async throws {
 /// A `RECEIVED` request: the wait bound in milliseconds, little-endian.
 private func waitBytes(_ millis: UInt32) -> [UInt8] {
     var little = millis.littleEndian
+
     return withUnsafeBytes(of: &little) { Array($0) }
 }
 
@@ -613,12 +621,14 @@ private func receivedItems(_ data: Data) -> [ReceivedNotifications.Item] {
         let value = UInt32(bytes[offset]) | UInt32(bytes[offset + 1]) << 8 |
             UInt32(bytes[offset + 2]) << 16 | UInt32(bytes[offset + 3]) << 24
         offset += 4
+
         return value
     }
     func text() -> String {
         let length = Int(u32())
         let value = String(bytes: bytes[offset..<(offset + length)], encoding: .utf8) ?? ""
         offset += length
+
         return value
     }
 
@@ -638,6 +648,7 @@ private func receivedItems(_ data: Data) -> [ReceivedNotifications.Item] {
     }
 
     #expect(offset == bytes.count, "the reply carries no trailing bytes")
+
     return items
 }
 
@@ -810,6 +821,7 @@ struct ReceivedNotificationTests {
         #expect(ReceivedNotifications.foregroundPresentation == [.banner, .list, .sound, .badge])
         let delegate: any UNUserNotificationCenterDelegate = NotificationCenterDelegate.shared
         #expect(delegate === NotificationCenterDelegate.shared)
+
         plugin.close()
     }
 

@@ -808,6 +808,7 @@ impl Turn<'_> {
 			|recurrence| recurrence.skipped,
 			self.found.skipped + i64::from(owed.skipped()),
 		);
+
 		let more = match schedule.rule.ends {
 			Some(RecurrenceEnd::After(count)) => sent < i64::from(count),
 			_ => true,
@@ -824,6 +825,7 @@ impl Turn<'_> {
 					Some(due),
 				)
 			}
+
 			_ => (
 				update
 					.set(
@@ -934,6 +936,7 @@ async fn occur(cx: &rpc::MutationCx, id: Uuid, now: Timestamp) -> rpc::Result<Ra
 			};
 		}
 	};
+
 	let Some(owed) = Owed::of(&schedule, date_of(&turn.next_on)?, now)? else {
 		return Ok(Ran::default());
 	};

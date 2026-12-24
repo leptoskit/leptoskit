@@ -117,6 +117,7 @@ impl SolanaStore {
 					.unwrap_or_default()
 					.is_empty()
 			});
+
 			if !addressed {
 				return Some(format!(
 					"publish.solana.rpc_url `{url}` must be an HTTPS address, such as \
@@ -362,6 +363,7 @@ fn is_clean_relative_path(path: &str) -> bool {
 	if path.trim().is_empty() || path.starts_with('/') || path.starts_with('\\') {
 		return false;
 	}
+
 	std::path::Path::new(path).components().all(|component| {
 		!matches!(
 			component,
@@ -1058,6 +1060,7 @@ panel = "/devtools/panel"
 		assert_eq!(mac.app_id, "1234567890");
 		assert_eq!(mac.team_id.as_deref(), Some("ABCDE12345"));
 		assert_eq!(mac.category, "public.app-category.productivity");
+
 		let microsoft = config.publish.microsoft_store.unwrap();
 		assert_eq!(microsoft.package, super::MicrosoftPackage::Msix);
 		assert_eq!(microsoft.identity_name.as_deref(), Some("Notes"));
@@ -1081,6 +1084,7 @@ panel = "/devtools/panel"
 		let microsoft = config.publish.microsoft_store.unwrap();
 		assert_eq!(microsoft.package, super::MicrosoftPackage::Msix);
 		assert_eq!(microsoft.identity_name, None);
+
 		assert_eq!(microsoft.publisher, None);
 		assert_eq!(microsoft.publisher_display_name, None);
 

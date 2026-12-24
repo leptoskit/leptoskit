@@ -84,6 +84,7 @@ fn record_and_check_use_an_independent_pin_and_make_no_runtime_claim() {
 		digest.as_ref(),
 	];
 	let checked = cli(scratch.path(), &args);
+
 	assert!(
 		checked.status.success(),
 		"{}",

@@ -887,6 +887,7 @@ async fn real_cluster_apply_status_logs_prune_destroy() {
 	let mut spec = fixture();
 	spec.environment.environment.id = uuid::Uuid::now_v7();
 	let app = &mut spec.processes[0];
+
 	run_http_echo(app);
 	let mut service = app.clone();
 	service.name = "removed".into();

@@ -433,6 +433,7 @@ pub fn check_draft(draft: &CampaignDraft) -> Result<(), String> {
 				crate::MAX_RECIPIENTS
 			))
 		}
+
 		Some(
 			target @ (SendTarget::Topic(_)
 			| SendTarget::Condition(_)

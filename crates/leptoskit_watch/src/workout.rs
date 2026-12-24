@@ -124,6 +124,7 @@ impl WorkoutSession {
 				"workout can only start from Prepared state".into(),
 			));
 		}
+
 		self.state = WorkoutState::Running;
 		Ok(())
 	}
@@ -139,6 +140,7 @@ impl WorkoutSession {
 				"workout can only pause while Running".into(),
 			));
 		}
+
 		self.state = WorkoutState::Paused;
 		Ok(())
 	}
@@ -154,6 +156,7 @@ impl WorkoutSession {
 				"workout can only resume while Paused".into(),
 			));
 		}
+
 		self.state = WorkoutState::Running;
 		Ok(())
 	}
@@ -167,6 +170,7 @@ impl WorkoutSession {
 		if self.state == WorkoutState::Ended {
 			return Err(WatchError::InvalidState("workout already ended".into()));
 		}
+
 		self.state = WorkoutState::Ended;
 		Ok(())
 	}
@@ -183,11 +187,13 @@ impl WorkoutSession {
 				"metrics can only be recorded while Running".into(),
 			));
 		}
+
 		if !metrics.elapsed_secs.is_finite() || metrics.elapsed_secs < 0.0 {
 			return Err(WatchError::InvalidState(
 				"elapsed_secs must be finite and nonnegative".into(),
 			));
 		}
+
 		self.metrics = metrics;
 		Ok(())
 	}

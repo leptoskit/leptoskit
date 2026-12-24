@@ -39,8 +39,10 @@ impl Game for Lantern {
 			} else {
 				position[0] += step;
 			}
+
 			f64::from(position[0])
 		};
+
 		world.publish("x", x);
 	}
 }
@@ -91,6 +93,7 @@ mod tests {
 		post("restart");
 		sim.step();
 		assert_eq!(sim.world().number("x"), Some(0.0));
+
 		sim.hold("move");
 		sim.step();
 		assert!(sim.world().number("x").unwrap() > moved);

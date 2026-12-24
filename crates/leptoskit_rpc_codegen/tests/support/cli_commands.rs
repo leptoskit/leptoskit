@@ -107,6 +107,7 @@ fn only_selected_operations_and_reachable_schemas_ship() {
 	assert_eq!(operations[1]["scopes"], json!(["notes:write"]));
 	assert!(main.contains("todos-cli notes find --title='example'"));
 	assert!(main.contains("api.search_notes(title, max_results)"));
+
 	assert!(main.contains("api.with_idempotency_key(key)"));
 	assert!(main.contains("notes:write"));
 	assert!(!main.contains("list-todos"));
@@ -365,6 +366,7 @@ fn offline(cli: &Cli<'_>) {
 		"todos-cli notes find --title='example'"
 	);
 	assert_eq!(cli.json(&["describe", "notes", "find"])["operation"], *read);
+
 	assert_eq!(cli.json(&["describe", "search_notes"])["operation"], *read);
 	let full = cli.json(&["snapshot", "notes", "find"]);
 	assert_eq!(full["commands"][0]["path"], json!(["notes", "find"]));

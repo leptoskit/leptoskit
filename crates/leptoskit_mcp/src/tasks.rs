@@ -191,6 +191,7 @@ impl TaskBackend for InMemoryTaskBackend {
 			if entry.record.status == TaskStatus::Cancelled {
 				return;
 			}
+
 			entry.record.last_updated_at = finished_at;
 			entry.abort = None;
 			match outcome {
@@ -246,18 +247,22 @@ impl TaskBackend for InMemoryTaskBackend {
 	fn cancel(&self, caller_key: &str, task_id: &str) -> Option<TaskRecord> {
 		let mut guard = self.entries.lock();
 		let entry = guard.get_mut(task_id)?;
+
 		if entry.owner != caller_key {
 			return None;
 		}
+
 		if !entry.record.status.is_terminal() {
 			if let Some(abort) = entry.abort.take() {
 				abort.abort();
 			}
+
 			entry.record.status = TaskStatus::Cancelled;
 			entry.record.status_message = Some("Cancelled by caller".to_owned());
 			entry.record.last_updated_at = Utc::now().to_rfc3339();
 			entry.outcome = TaskOutcome::Cancelled;
 		}
+
 		Some(entry.record.clone())
 	}
 }

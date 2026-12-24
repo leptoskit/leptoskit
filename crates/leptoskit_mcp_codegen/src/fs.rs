@@ -66,22 +66,26 @@ pub fn write_generated(
 
 	for file in files {
 		let target = resolve_output_path(project_root, bundle_dir, file);
+
 		if let Ok(existing) = std::fs::read(&target)
 			&& existing == file.contents
 		{
 			report.unchanged.push(target);
 			continue;
 		}
+
 		if let Some(parent) = target.parent() {
 			std::fs::create_dir_all(parent).map_err(|source| CodegenError::Io {
 				path: parent.to_path_buf(),
 				source,
 			})?;
 		}
+
 		std::fs::write(&target, &file.contents).map_err(|source| CodegenError::Io {
 			path: target.clone(),
 			source,
 		})?;
+
 		report.written.push(target);
 	}
 
@@ -104,9 +108,11 @@ pub fn check_generated(
 
 	for file in files {
 		let target = resolve_output_path(project_root, bundle_dir, file);
+
 		match std::fs::read(&target) {
 			Ok(existing) if existing == file.contents => report.in_sync.push(target),
 			Ok(_) => report.drifted.push(target),
+
 			Err(err) if err.kind() == std::io::ErrorKind::NotFound => report.missing.push(target),
 			Err(source) => {
 				return Err(CodegenError::Io {

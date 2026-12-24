@@ -52,6 +52,7 @@ public final class RecorderIndex: @unchecked Sendable {
     /// The journal for `url`, created empty when missing.
     public init(url: URL) throws {
         self.url = url
+
         if !FileManager.default.fileExists(atPath: url.path) {
             FileManager.default.createFile(atPath: url.path, contents: nil)
         }
@@ -81,6 +82,7 @@ public final class RecorderIndex: @unchecked Sendable {
     /// it without bound. Everything else is settled history.
     public func compact(keeping: [Finalised]) throws {
         var text = ""
+
         for record in keeping {
             text += "F\t\(record.filename)\t\(record.startedAtMs)\t\(record.durationMs)\n"
             text += "C\t\(record.filename)\t\(record.durationMs)\t\(record.bytes)\t\(record.peakDbfs)"
@@ -167,6 +169,7 @@ public final class RecorderIndex: @unchecked Sendable {
         // Segment files the journal never opened: orphans from a torn first
         // line or an older run of the directory.
         let known = Set(opened.keys)
+
         for file in existingFiles
         where file.hasPrefix(segmentPrefix) && file.hasSuffix(segmentSuffix) && !known.contains(file) {
             discardable.append(file)

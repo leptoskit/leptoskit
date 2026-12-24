@@ -71,6 +71,7 @@ fn photograph(quarter: u32, frame: &str) -> Element {
 		"Wide" => "w-64 h-36",
 		_ => "w-64 h-52",
 	};
+
 	let angle = quarter * 90;
 	let print = Vector(ViewBox::new(0., 0., 256., 256.).expect("square print"))
 		.class(format!("size-64 shrink-0 rotate-{angle}"))
@@ -163,6 +164,7 @@ fn night_sail(play: bool, keys: bool) -> Element {
 	} else {
 		"M69 93L98 51V93ZM103 65L118 93H103ZM64 96H123L113 104H73Z"
 	};
+
 	Vector(ViewBox::new(0., 0., 288., 144.).expect("widescreen frame"))
 		.class(size)
 		.aria_hidden(true)

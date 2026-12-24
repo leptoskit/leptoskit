@@ -19,8 +19,11 @@ internal data class MapCamera(
             zoom: Double,
         ): MapCamera {
             if (!latitude.isFinite() || latitude !in -90.0..90.0) throw invalid()
+
             if (!longitude.isFinite() || longitude !in -180.0..180.0) throw invalid()
+
             if (!zoom.isFinite() || zoom !in 0.0..22.0) throw invalid()
+
             return MapCamera(latitude, longitude, zoom)
         }
     }
@@ -39,13 +42,16 @@ internal object MapsWire {
 
     fun create(payload: ByteBuffer) {
         val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+
         if (bytes.hasRemaining()) throw invalid()
     }
 
     fun session(payload: ByteBuffer): Int {
         val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val id = readU32(bytes)
+
         if (bytes.hasRemaining()) throw invalid()
+
         return id
     }
 
@@ -53,7 +59,9 @@ internal object MapsWire {
         val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val id = readU32(bytes)
         val camera = readCamera(bytes)
+
         if (bytes.hasRemaining()) throw invalid()
+
         return id to camera
     }
 
@@ -61,9 +69,12 @@ internal object MapsWire {
         val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
         val id = readU32(bytes)
         val count = readU32(bytes)
+
         if (count > MAX_MARKERS) throw PluginException(PluginException.TOO_LARGE)
         val markers = List(count) { readMarker(bytes) }
+
         if (bytes.hasRemaining()) throw invalid()
+
         return id to markers
     }
 
@@ -78,13 +89,16 @@ internal object MapsWire {
         putF64(buffer, camera.longitude)
         putF64(buffer, camera.zoom)
         buffer.putInt(markerCount)
+
         buffer.putInt(if (active) 1 else 0)
+
         return buffer.array()
     }
 
     fun sessionId(id: Int): ByteArray {
         val buffer = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(id)
+
         return buffer.array()
     }
 
@@ -94,11 +108,15 @@ internal object MapsWire {
         val latitude = readF64(bytes)
         val longitude = readF64(bytes)
         val title = readString(bytes)
+
         if (!latitude.isFinite() || latitude !in -90.0..90.0) throw invalid()
+
         if (!longitude.isFinite() || longitude !in -180.0..180.0) throw invalid()
+
         if ('\u0000' in title || title.toByteArray(Charsets.UTF_8).size > MAX_TITLE_BYTES) {
             throw invalid()
         }
+
         return MapMarker(latitude, longitude, title)
     }
 }
@@ -106,12 +124,15 @@ internal object MapsWire {
 private fun readU32(bytes: ByteBuffer): Int {
     if (bytes.remaining() < 4) throw invalid()
     val value = bytes.int
+
     if (value < 0) throw invalid()
+
     return value
 }
 
 private fun readF64(bytes: ByteBuffer): Double {
     if (bytes.remaining() < 8) throw invalid()
+
     return bytes.double
 }
 
@@ -124,9 +145,11 @@ private fun putF64(
 
 private fun readString(bytes: ByteBuffer): String {
     val length = readU32(bytes)
+
     if (bytes.remaining() < length) throw invalid()
     val slice = ByteArray(length)
     bytes.get(slice)
+
     return try {
         Charsets.UTF_8
             .newDecoder()

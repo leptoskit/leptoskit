@@ -166,6 +166,7 @@ pub(super) fn run(
 			result.status.success() && String::from_utf8_lossy(&result.stdout).trim() == schema,
 			"existing artifact has different migration metadata; refusing reuse"
 		);
+
 		if let Some(services) = &services {
 			let result = docker(root, private.as_ref())
 				.args([
@@ -182,6 +183,7 @@ pub(super) fn run(
 				"existing artifact has different service migration metadata; refusing reuse"
 			);
 		}
+
 		println!("Reused existing artifact {tag}; no image was rebuilt or overwritten");
 
 		return Ok(());
@@ -191,11 +193,13 @@ pub(super) fn run(
 	let project = crate::deploy::Project::read(root, config)?;
 	let mut build = docker(project.build_context(), private.as_ref());
 	build.args(["build", "--platform", "linux/amd64", "--label", &label]);
+
 	if let Some(services) = &services {
 		build
 			.arg("--label")
 			.arg(format!("{SERVICES_SCHEMA_LABEL}={services}"));
 	}
+
 	let status = build
 		.args(["--tag", &tag, "--file", project.dockerfile_path(), "."])
 		.status()

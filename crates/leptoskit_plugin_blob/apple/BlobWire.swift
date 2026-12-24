@@ -13,6 +13,7 @@ enum BlobWire {
 
     static func capability(_ value: BlobCapability) -> Data {
         var little = value.rawValue.littleEndian
+
         return withUnsafeBytes(of: &little) { Data($0) }
     }
 
@@ -28,7 +29,9 @@ enum BlobWire {
             var reader = WireReader(bytes)
             let data = try reader.readBytes()
             try reader.finish()
+
             guard !data.isEmpty, data.count <= maxCreate else { throw PluginError.invalidArgument }
+
             return data
         }
     }
@@ -40,7 +43,9 @@ enum BlobWire {
             let offset = try reader.u32()
             let length = try reader.u32()
             try reader.finish()
+
             guard length > 0, length <= maxRead else { throw PluginError.invalidArgument }
+
             return (id, offset, length)
         }
     }
@@ -50,12 +55,14 @@ enum BlobWire {
             var reader = WireReader(bytes)
             let id = try reader.u32()
             try reader.finish()
+
             return id
         }
     }
 
     static func encodeId(_ id: UInt32) -> Data {
         var little = id.littleEndian
+
         return withUnsafeBytes(of: &little) { Data($0) }
     }
 
@@ -65,6 +72,7 @@ enum BlobWire {
         var count = UInt32(data.count).littleEndian
         withUnsafeBytes(of: &count) { output.append(contentsOf: $0) }
         output.append(data)
+
         return output
     }
 }
@@ -80,13 +88,16 @@ private struct WireReader {
         withUnsafeMutableBytes(of: &value) { destination in
             destination.copyBytes(from: UnsafeRawBufferPointer(rebasing: bytes[offset ..< offset + 4]))
         }
+
         return UInt32(littleEndian: value)
     }
     mutating func readBytes() throws -> Data {
         let count = Int(try u32())
+
         guard count >= 0, offset + count <= bytes.count else { throw PluginError.invalidArgument }
         let data = Data(bytes[offset ..< offset + count])
         offset += count
+
         return data
     }
     mutating func finish() throws {

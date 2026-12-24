@@ -70,6 +70,7 @@ impl AppsState {
 					.get()
 					.map(|name| messages.app_disconnected(&name)),
 			));
+
 			if apps.is_empty() {
 				body.push(
 					Status(messages.no_connected_apps()).class(appearance.class(Part::Empty)),
@@ -108,10 +109,12 @@ impl AppsState {
 				}
 			})
 			.collect();
+
 		let used = match app.last_used_at {
 			Some(used) => messages.connected_app_used(&messages.date(used)),
 			None => messages.connected_app_since(&messages.date(app.connected_at)),
 		};
+
 		let details = app
 			.app
 			.site
@@ -143,6 +146,7 @@ impl AppsState {
 		if untrack(|| self.disconnect.is_pending()) {
 			return;
 		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.disconnected.set(None);

@@ -1113,6 +1113,7 @@ pub(crate) fn doc_comment(attrs: &[Attribute]) -> Option<String> {
 				}) => Some(text.value().trim().to_string()),
 				_ => None,
 			},
+
 			_ => None,
 		})
 		.collect();

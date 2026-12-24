@@ -44,6 +44,7 @@ mod platform {
 			Level::Debug => 3,
 			Level::Trace => 2,
 		};
+
 		let tag = c_string(tag);
 
 		for entry in super::entries(message, MAX_ENTRY_BYTES) {
@@ -110,6 +111,7 @@ mod platform {
 			Level::Info => 0x01,
 			Level::Debug | Level::Trace => 0x02,
 		};
+
 		let text = c_string(message);
 		// SAFETY: The log object lives for the process and the message is a
 		// NUL-terminated string that outlives the call.

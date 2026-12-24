@@ -17,7 +17,6 @@ pub const fn particles_shader_source() -> &'static str {
 // =============================================================================
 // 1. Hybrid Global Illumination: DDGI Probe Volume + Analytic SDF Scene Tracer
 // =============================================================================
-
 /// Signed-distance primitive for analytic SDFGI ray-marching bounce lighting.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SdfPrimitive {
@@ -336,6 +335,7 @@ impl IrradianceVolume {
 			} else {
 				1.0 - frac.x
 			};
+
 			let wy = if (corner & 2) != 0 {
 				frac.y
 			} else {
@@ -435,7 +435,6 @@ fn trace_probe(
 // =============================================================================
 // 2. Physical Atmosphere Sky (Rayleigh + Mie + Ozone) & Froxel Volumetric Fog
 // =============================================================================
-
 /// Physical atmospheric scattering parameters (Bruneton / Hillaire sky model).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PhysicalSky {
@@ -594,7 +593,6 @@ impl FroxelFogConfig {
 // =============================================================================
 // 3. GPU Compute Particle System (`particles.wgsl`)
 // =============================================================================
-
 /// Single GPU particle record (64 bytes, 16-byte aligned).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]

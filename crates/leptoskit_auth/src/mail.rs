@@ -240,12 +240,14 @@ impl CodeWords {
 			..
 		} = info.code;
 		let device = info.device;
+
 		let from = match (info.place, info.ip) {
 			(Some(place), Some(ip)) => format!(" near {place} ({ip})"),
 			(Some(place), None) => format!(" near {place}"),
 			(None, Some(ip)) => format!(" at IP address {ip}"),
 			(None, None) => String::new(),
 		};
+
 		Self {
 			subject: format!("Confirm it's you signing in to {app}: {code}"),
 			text: format!(

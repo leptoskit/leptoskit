@@ -172,6 +172,7 @@ impl Response {
 		} else {
 			String::new()
 		};
+
 		format!("{open}{issuer}{signature}{body}{close}")
 	}
 
@@ -202,6 +203,7 @@ impl Response {
 		} else {
 			String::new()
 		};
+
 		let body = format!(
 			"<samlp:Status><samlp:StatusCode Value=\"{}\"></samlp:StatusCode></samlp:Status>{}{}",
 			attribute(&self.status),
@@ -214,6 +216,7 @@ impl Response {
 		} else {
 			String::new()
 		};
+
 		format!("{open}{issuer}{signature}{body}{close}")
 	}
 

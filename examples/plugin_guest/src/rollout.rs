@@ -10,9 +10,11 @@ use super::*;
 
 pub(super) async fn run(probe: Client) {
 	let start = || begin(Work::InFlight, true, Online);
+
 	if Client::new("leptoskit.rollout").is_err() {
 		assert_eq!(start().await, Err(Error::Unavailable));
 		probe.call(MethodId(0), b"missing").unwrap().await.unwrap();
+
 		return;
 	}
 

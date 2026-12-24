@@ -111,6 +111,7 @@ impl Tree {
 					}
 					_ => calls.push(Call::Child(Child::Other)),
 				},
+
 				_ => {
 					calls.push(Call::Attribute(Attribute {
 						name,
@@ -151,6 +152,7 @@ impl Tree {
 					let _ = iter.next();
 					continue;
 				}
+
 				Some(TokenTree::Ident(_)) => {}
 				_ => continue,
 			}
@@ -272,11 +274,14 @@ fn string_literal(expr: &Expr) -> Option<String> {
 			Lit::Str(text) => Some(text.value()),
 			_ => None,
 		},
+
 		Expr::Paren(inner) => string_literal(&inner.expr),
+
 		Expr::Block(block) => match block.block.stmts.as_slice() {
 			[syn::Stmt::Expr(inner, None)] => string_literal(inner),
 			_ => None,
 		},
+
 		_ => None,
 	}
 }

@@ -123,6 +123,7 @@ async fn send(
 
 		match control.append_log(job, attempt, seq, lines.to_vec()).await {
 			Ok(()) => return Ok(()),
+
 			Err(error) if error.is_transient() && tries < TRIES => {
 				tokio::time::sleep(wait).await;
 				wait = (wait * 2).min(Duration::from_secs(8));
@@ -177,6 +178,7 @@ pub(crate) fn ship(
 						}
 						None => open = false,
 					},
+
 					() = &mut gathered => break,
 				}
 			}

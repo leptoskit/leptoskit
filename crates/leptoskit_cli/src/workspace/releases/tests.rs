@@ -274,6 +274,7 @@ fn batch_stops_after_failure_and_retry_rechecks_completed_apps() {
 	fs::remove_file(root.join("fail-api")).unwrap();
 	fs::write(root.join("fail-web"), "").unwrap();
 	assert!(deploy_with(&args, &script).is_err());
+
 	let journal_path = root.join(format!(".leptoskit/workspace/{pin}.json"));
 	let state = journal(&journal_path, &plan, &pin).unwrap();
 	assert!(matches!(

@@ -78,6 +78,7 @@ internal data class GenerateRequest(
             if (policy != POLICY_BIOMETRY && policy != POLICY_BIOMETRY_OR_PASSCODE) {
                 throw PluginException(PluginException.INVALID_ARGUMENT)
             }
+
             val alias = alias(input)
 
             if (input.hasRemaining()) throw PluginException(PluginException.INVALID_ARGUMENT)
@@ -100,6 +101,7 @@ internal data class SignRequest(
             if (input.remaining() < FIELD_BYTES || input.int != WIRE_VERSION) {
                 throw PluginException(PluginException.INVALID_ARGUMENT)
             }
+
             val alias = alias(input)
             val message = data(input, MAX_MESSAGE_BYTES, nonEmpty = true)
             val reason = text(input, MAX_REASON_BYTES)

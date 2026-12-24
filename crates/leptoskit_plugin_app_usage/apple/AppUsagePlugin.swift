@@ -135,6 +135,7 @@ public final class AppUsagePlugin: NativePlugin {
         ]
         #else
         let center = NotificationCenter.default
+
         let transitions: [(Notification.Name, UInt32)] = []
         #endif
 

@@ -149,6 +149,7 @@ impl Backend for RequestBackend {
 				model::Persona::Ada => Persona::Ada,
 				model::Persona::Grace => Persona::Grace,
 			};
+
 			// Never trusted: anything but one of this site's own paths
 			// becomes the fallback.
 			let return_to = return_to::local_return_to(&return_to);
@@ -186,6 +187,7 @@ impl Backend for RequestBackend {
 				model::Persona::Ada => Persona::Ada,
 				model::Persona::Grace => Persona::Grace,
 			};
+
 			let visitors = &self.shared.visitors;
 			let failed = |error: anyhow::Error| {
 				eprintln!("the demo site's request failed: {error:#}");
@@ -210,6 +212,7 @@ impl Backend for RequestBackend {
 					});
 				}
 			};
+
 			let people = visitors.people(&pass).await.map_err(failed)?;
 			let Some(person) = people.into_iter().find(|person| person.persona == persona) else {
 				// The pass never minted this person, so there is no mail.
@@ -276,6 +279,7 @@ impl Backend for RequestBackend {
 					TextError::Empty => (ops::EMPTY_NOTE, "write something first"),
 					TextError::TooLong => (ops::NOTE_TOO_LONG, "that note is over the limit"),
 				};
+
 				rpc::Error::Refused {
 					code: code.to_owned(),
 					message: message.to_owned(),

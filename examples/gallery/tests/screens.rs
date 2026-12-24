@@ -342,6 +342,7 @@ fn component_studio_commits_controlled_values_and_custom_activation() {
 	tester.set_slider_value(&label("Volume"), 83.0).unwrap();
 	assert!((state.volume() - 83.0).abs() < f64::EPSILON);
 	tester.find(&Finder::text("83%")).unwrap();
+
 	tester
 		.enter_text(&label("Demo password"), "local-demo-value")
 		.unwrap();

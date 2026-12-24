@@ -632,7 +632,6 @@ fn parse_rpc_account(value: &Value) -> Result<Option<RpcAccount>, SolanaRpcError
 // ---------------------------------------------------------------------------
 // In-memory FakeSolanaRpc for unit & integration tests
 // ---------------------------------------------------------------------------
-
 #[derive(Debug)]
 struct FakeSolanaState {
 	finalized: BTreeMap<String, FinalizedTransaction>,
@@ -907,7 +906,6 @@ impl SolanaRpc for FakeSolanaRpc {
 // ---------------------------------------------------------------------------
 // Configuration & Verification / Preparation API
 // ---------------------------------------------------------------------------
-
 /// Configured on-chain Solana Subscriptions plan pinned by the operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SolanaPlanSpec {
@@ -3497,6 +3495,7 @@ mod tests {
 			.unwrap()
 			.atomic_per_minor = 20.try_into().unwrap();
 		env.config.allow_overages = false;
+
 		let repriced = inspect_collectible_subscriptions(&env.config, &[partially_paid], now)
 			.await
 			.unwrap();

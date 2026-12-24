@@ -158,13 +158,17 @@ impl<T: Clone + Send + Sync + 'static> Future for AsyncDerivedFuture<T> {
 		if let Some(value) = self.inner.value.get_untracked() {
 			return Poll::Ready(value);
 		}
+
 		let mut waiters = self.inner.waiters.lock();
+
 		if let Some(value) = self.inner.value.get_untracked() {
 			return Poll::Ready(value);
 		}
+
 		if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
 			waiters.push(cx.waker().clone());
 		}
+
 		Poll::Pending
 	}
 }

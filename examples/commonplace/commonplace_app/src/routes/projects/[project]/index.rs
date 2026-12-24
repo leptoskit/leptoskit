@@ -129,6 +129,7 @@ fn ProjectView(detail: &ProjectDetail, navigation: &Navigation) -> Element {
 									),
 							)
 					});
+
 					ui::PanelCard::builder()
 						.build()
 						.child(Heading(3, source.title.clone()).class("text-lg font-semibold"))

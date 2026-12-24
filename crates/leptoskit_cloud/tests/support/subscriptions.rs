@@ -2078,6 +2078,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 	assert_eq!(item["overage_amount_minor"], 30);
 	assert_eq!(item["total_due_atomic"], 20_300);
 	assert_eq!(item["spend_cap_minor"], 100);
+
 	assert_eq!(item["billing_period"], period);
 	assert!(item["next_pull_at"].is_string());
 	assert!(item["last_pulled_at"].is_null());
@@ -2415,6 +2416,7 @@ pub async fn solana_collector_and_metered_overages_with_spend_cap_enforcement(
 		.expect(200)
 		.json();
 	assert_eq!(outstanding[0]["overage_amount_minor"], 85, "{outstanding}");
+
 	assert_eq!(outstanding[0]["total_due_atomic"], 850);
 	pending["attempt"]["tx_signature"] = json!(leptoskit_db::base58::encode(&[60; 64]));
 	app.call("reserve_solana_collection", pending, as_ops)

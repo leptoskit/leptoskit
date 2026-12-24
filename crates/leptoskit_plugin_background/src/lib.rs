@@ -237,11 +237,13 @@ impl Status {
 		}
 
 		let mut input = Decoder::new(payload);
+
 		let running = match input.u32()? {
 			0 => false,
 			1 => true,
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		let last_wake_secs = input.u32()?;
 		let battery_optimization = BatteryOptimization::decode(&input.u32()?.to_le_bytes())?;
 		input.finish()?;

@@ -76,6 +76,7 @@ async fn calls(client: Client) {
 	let reply = (&mut echo).await.unwrap();
 	assert_eq!(echo.id(), None);
 	assert_eq!(reply.as_ref(), b"echo");
+
 	drop(running);
 }
 
@@ -88,6 +89,7 @@ pub extern "C" fn leptoskit_main() {
 				rollout::run(probe).await;
 				return;
 			}
+
 			let client = Client::new("echo").unwrap();
 			calls(client).await;
 			let mut events = Events::take().unwrap();

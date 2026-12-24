@@ -88,10 +88,12 @@ impl SessionView {
 			Event::StateChanged { name, value } => {
 				self.state.insert(name.clone(), value.clone());
 			}
+
 			Event::Call { call } => match self.calls.iter_mut().find(|item| item.id == call.id) {
 				Some(item) => *item = call.clone(),
 				None => push(&mut self.calls, call.clone()),
 			},
+
 			Event::RpcAttempt { attempt } => {
 				match self.rpc.iter_mut().find(|item| item.id == attempt.id) {
 					Some(item) => *item = attempt.clone(),

@@ -96,6 +96,7 @@ pub fn run(command: AuthCommand) -> Result<()> {
 				Some(app) => add_app_provider(&root, &config, &id, &app)?,
 				None => add_provider(&root, &config, &id, issuer.as_deref())?,
 			};
+
 			print!("{output}");
 			Ok(())
 		}
@@ -321,6 +322,7 @@ fn providers(config: &LeptoskitConfig, env: &impl Fn(&str) -> Option<String>) ->
 		if kind == "leptoskit" {
 			findings.push(app_document(id, provider, auth.origin.as_deref()));
 		}
+
 		let verified = leptoskit_auth::PROVIDERS_VERIFIED
 			.iter()
 			.find(|(provider, _)| *provider == kind)
@@ -1368,6 +1370,7 @@ mod tests {
 			 = \"verified\"\n",
 		);
 		let trust = super::report(&doctor(&trusting, env(&[]), false));
+
 		assert!(
 			trust.contains("google: google vouches only for the addresses it hosts"),
 			"{trust}"

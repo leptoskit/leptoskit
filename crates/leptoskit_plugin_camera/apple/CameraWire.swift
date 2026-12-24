@@ -13,6 +13,7 @@ enum CameraWire {
             let facing = try reader.u32()
             guard facing <= 1 else { throw PluginError.invalidArgument }
             try reader.finish()
+
             return facing
         }
     }
@@ -22,6 +23,7 @@ enum CameraWire {
             var reader = WireReader(bytes)
             let id = try reader.u32()
             try reader.finish()
+
             return id
         }
     }
@@ -31,8 +33,10 @@ enum CameraWire {
             var reader = WireReader(bytes)
             let id = try reader.u32()
             let flag = try reader.u32()
+
             guard flag <= 1 else { throw PluginError.invalidArgument }
             try reader.finish()
+
             return (id, flag == 1)
         }
     }
@@ -42,8 +46,10 @@ enum CameraWire {
             var reader = WireReader(bytes)
             let id = try reader.u32()
             let max = try reader.u32()
+
             guard max <= maxBytes else { throw PluginError.tooLarge }
             try reader.finish()
+
             return (id, max)
         }
     }
@@ -70,9 +76,11 @@ enum CameraWire {
     ) throws -> Data {
         guard !uri.isEmpty, uri.utf8.count <= maxUriBytes else { throw PluginError.invalidArgument }
         let mimeText = mime ?? ""
+
         guard mimeText.utf8.count <= maxMimeBytes, mime.map({ !$0.isEmpty }) ?? true else {
             throw PluginError.invalidArgument
         }
+
         var data = Data()
         appendString(&data, uri)
         appendString(&data, mimeText)
@@ -81,14 +89,17 @@ enum CameraWire {
         let sizeValue = size ?? .max
         append(&data, UInt32(truncatingIfNeeded: sizeValue))
         append(&data, UInt32(truncatingIfNeeded: sizeValue >> 32))
+
         return data
     }
 
     private static func words(_ values: UInt32...) -> Data {
         var data = Data(capacity: values.count * 4)
+
         for value in values {
             append(&data, value)
         }
+
         return data
     }
 
@@ -119,6 +130,7 @@ private struct WireReader {
         withUnsafeMutableBytes(of: &value) { destination in
             destination.copyBytes(from: UnsafeRawBufferPointer(rebasing: bytes[offset ..< offset + 4]))
         }
+
         return UInt32(littleEndian: value)
     }
 

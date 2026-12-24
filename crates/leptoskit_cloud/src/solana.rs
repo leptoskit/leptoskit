@@ -575,6 +575,7 @@ mod ed25519_curve {
 			t[3] &= MASK51;
 			t[4] += c3;
 			let carry = t[4] >> 51;
+
 			t[4] &= MASK51;
 
 			if carry != 0 { t } else { l }
@@ -782,7 +783,6 @@ pub fn find_associated_token_address(
 // ---------------------------------------------------------------------------
 // Binary reading / writing helpers
 // ---------------------------------------------------------------------------
-
 struct BinaryReader<'a> {
 	bytes: &'a [u8],
 	offset: usize,
@@ -836,7 +836,6 @@ impl<'a> BinaryReader<'a> {
 // ---------------------------------------------------------------------------
 // On-chain account layouts & codecs
 // ---------------------------------------------------------------------------
-
 /// First-byte discriminator identifying every Subscriptions program account.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -1383,7 +1382,6 @@ impl SplTokenAccountSummary {
 		let _is_native = reader.read_u64_le()?; // 113..121
 		let delegated_amount = reader.read_u64_le()?; // 121..129
 		// Bytes 129..165 hold `close_authority` (`COption<Pubkey>`).
-
 		Ok(Self {
 			mint,
 			owner,
@@ -1416,7 +1414,6 @@ impl SplTokenAccountSummary {
 // ---------------------------------------------------------------------------
 // Wire instruction DTOs & builders
 // ---------------------------------------------------------------------------
-
 /// One account entry in a [`PreparedSolanaInstruction`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 pub struct SolanaAccountMeta {
@@ -1804,7 +1801,6 @@ pub fn create_associated_token_account_idempotent_ix(
 // ---------------------------------------------------------------------------
 // Schedule math (mirrors `solana_kit_subscriptions::schedule`)
 // ---------------------------------------------------------------------------
-
 /// Hard expiry predicate: equality (`now == expiry`) is still billable, and
 /// `expiry == 0` means unbounded (never expires).
 pub const fn is_expired(expiry: i64, now: i64) -> bool {
@@ -2008,7 +2004,6 @@ impl RecurringAllowance {
 // ---------------------------------------------------------------------------
 // Solana legacy message compiler & wire transaction serializer
 // ---------------------------------------------------------------------------
-
 /// Encodes a `u16` in Solana's `short_vec` (compact-u16) format.
 pub fn encode_short_u16(mut value: u16, out: &mut Vec<u8>) {
 	loop {

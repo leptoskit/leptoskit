@@ -643,8 +643,10 @@ impl IdpBuilder {
 		}
 
 		let mut redirect_schemes = Vec::with_capacity(self.redirect_schemes.len());
+
 		for scheme in &self.redirect_schemes {
 			let normalized = crate::clients::normalize_redirect_scheme(scheme)?;
+
 			if !redirect_schemes.contains(&normalized) {
 				redirect_schemes.push(normalized);
 			}
@@ -702,6 +704,7 @@ fn resources(issuer: &str, audience: Option<&str>, configured: &[String]) -> Res
 		} else {
 			resource.clone()
 		};
+
 		let canonical = crate::resource::canonical(&absolute)
 			.filter(|canonical| crate::resource::is_secure(canonical) && canonical.len() <= 2048)
 			.ok_or_else(|| {

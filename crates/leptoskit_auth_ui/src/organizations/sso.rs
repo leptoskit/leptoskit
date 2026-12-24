@@ -390,6 +390,7 @@ impl SsoState {
 		} else {
 			messages.sso_off_badge()
 		};
+
 		let certificates = connection.certificates.iter().map(|certificate| {
 			messages.sso_certificate(
 				&certificate.subject,
@@ -478,6 +479,7 @@ impl SsoState {
 									if untrack(|| this.is_busy()) {
 										return;
 									}
+
 									this.removing.set(false);
 									this.remove_opener.request();
 								})
@@ -492,6 +494,7 @@ impl SsoState {
 					if untrack(|| this.is_busy()) {
 						return;
 					}
+
 					this.problem.set(None);
 					this.saved.set(None);
 					this.removing.set(true);
@@ -585,6 +588,7 @@ impl SsoState {
 								if untrack(|| this.is_busy()) {
 									return;
 								}
+
 								this.editing.set(None);
 								this.save.reset();
 								this.edit_opener.request();
@@ -778,6 +782,7 @@ impl SsoState {
 		} else {
 			Done::TurnedOff
 		};
+
 		self.saved.set(None);
 		self.problem.set(None);
 		self.save.mutate_with(

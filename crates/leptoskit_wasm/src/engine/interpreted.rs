@@ -38,6 +38,7 @@ impl Guest {
 			Validation::OnFirstCall => rt::CompilationMode::Lazy,
 			Validation::UpFront => rt::CompilationMode::LazyTranslation,
 		});
+
 		let engine = rt::Engine::new(&config);
 		let module = rt::Module::new(&engine, wasm)
 			.map_err(|error| WasmError::Compile(error.to_string()))?;

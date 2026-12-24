@@ -96,6 +96,7 @@ fn brands(value: &JsValue) -> Vec<Brand> {
 pub fn snapshot() -> Result<Snapshot, Error> {
 	let navigator = web_sys::window().ok_or(Error::Unavailable)?.navigator();
 	let hints = hints()?;
+
 	let (os_name, mobile, brands) = match &hints {
 		Some(hints) => (
 			text(&property(hints, "platform"), MAX_TEXT_BYTES),

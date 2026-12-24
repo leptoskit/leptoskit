@@ -111,6 +111,7 @@ impl Connection {
 					 has."
 				)
 			}
+
 			_ => format!("The notifications service answered with an error: {message}"),
 		})
 	}

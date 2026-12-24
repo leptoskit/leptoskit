@@ -519,6 +519,7 @@ impl QueryClient {
 				.collect();
 			refetch_all(&queries, options.cancel_refetch)
 		});
+
 		Refetches::new(Box::pin(join_all(fetches).map(|_| ())))
 	}
 

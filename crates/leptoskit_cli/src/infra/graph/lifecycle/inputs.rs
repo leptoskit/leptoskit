@@ -98,12 +98,14 @@ pub(super) fn historical(
 	);
 	let root = Root::open(dir)?;
 	no_extra_inputs(&root)?;
+
 	for (name, pin) in &pins {
 		ensure!(
 			crate::verify::digest_is_valid(pin) && hash(&root.metadata(name)?) == *pin,
 			"historical input {name} differs from independently pinned recovery plan"
 		);
 	}
+
 	Ok(pins)
 }
 

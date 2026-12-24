@@ -298,6 +298,7 @@ impl GpuAsset {
 		} else {
 			wgpu::BufferUsages::VERTEX
 		};
+
 		let vertices = buffer(
 			"leptoskit_3d vertices",
 			bytemuck::cast_slice(&asset.vertices),
@@ -365,11 +366,13 @@ impl GpuAsset {
 				.enumerate()
 				.filter(|(_, slot)| slot.is_some())
 				.fold(0_u32, |acc, (index, _)| acc | (1 << index));
+
 			for (index, slot) in slots.iter().enumerate() {
 				if slot.is_some_and(|s| s.tex_coord == 1) {
 					mask |= 1 << (8 + index);
 				}
 			}
+
 			if material.has_extended_pbr() {
 				mask |= 1 << 16;
 			}

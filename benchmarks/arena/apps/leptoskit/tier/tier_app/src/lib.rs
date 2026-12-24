@@ -15,6 +15,7 @@ pub fn screen(app: &Store) -> leptoskit::prelude::Element {
 #[cfg(feature = "web")]
 pub fn shell() -> leptoskit::web::HtmlNode {
 	leptoskit::web::set_title("tier");
+
 	if let Some(meta) = leptoskit::web::MetaContext::current() {
 		meta.add_link(
 			leptoskit::web::html::link()
@@ -25,6 +26,7 @@ pub fn shell() -> leptoskit::web::HtmlNode {
 			leptoskit::web::RawHtml::trusted(include_str!("../../assets/app.css")),
 		));
 	}
+
 	let app = Store::default();
 	leptoskit::web::render(screen(&app))
 }

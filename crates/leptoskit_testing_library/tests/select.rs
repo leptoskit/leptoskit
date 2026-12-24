@@ -49,9 +49,11 @@ fn pick(select: &JsValue, value: &str) {
 fn picker(chosen: RwSignal<String>) -> leptoskit_native::Element {
 	let now = chosen.get();
 	let mut options = Vec::new();
+
 	if now.is_empty() {
 		options.push(SelectOption::new("", "Choose").disabled(true));
 	}
+
 	options.extend(["one", "two", "three"].map(|name| SelectOption::new(name, name)));
 	View().child(
 		Select()

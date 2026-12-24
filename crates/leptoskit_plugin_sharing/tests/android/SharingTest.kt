@@ -220,6 +220,7 @@ class SharingTest {
         rejects(negative)
         rejects(GOLDEN_REQUEST.copyOf().also { it[24] = 2 })
         rejects(request(text = "t", excluded = listOf(20)))
+
         rejects(request(text = "t", excluded = listOf(4, 4)))
         rejects(request(text = "t", excluded = List(21) { 0 }), PluginException.TOO_LARGE)
         assertEquals((0 until 20).toList(), ShareContent.decode(request(text = "t", excluded = (0 until 20).toList())).excluded)
@@ -367,6 +368,7 @@ class SharingTest {
         assertEquals("image/*", many.type)
         assertEquals("caption", many.getStringExtra(Intent.EXTRA_TEXT))
         assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, many.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION)
+
         assertEquals(0, many.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         val clip: ClipData = many.clipData!!
         assertEquals(listOf(first, second), (0 until clip.itemCount).map { clip.getItemAt(it).uri })

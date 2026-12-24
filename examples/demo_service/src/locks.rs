@@ -95,6 +95,7 @@ pub async fn build_lock(root: &Path, mut cancelled: Cancel) -> Result<File> {
 	loop {
 		match flock(&file, FlockOperation::NonBlockingLockExclusive) {
 			Ok(()) => return Ok(file),
+
 			Err(error) if would_block(&error) => {}
 			Err(error) => {
 				return Err(anyhow::Error::new(error)
@@ -138,6 +139,7 @@ pub async fn lifetime_shared(dir: &Path, mut cancelled: Cancel) -> Result<()> {
 				retain("generation lifetime", file);
 				return Ok(());
 			}
+
 			Err(error) if would_block(&error) => {}
 			Err(error) => {
 				return Err(anyhow::Error::new(error).context(format!(
@@ -168,10 +170,12 @@ pub fn try_lifetime_exclusive(dir: &Path) -> Result<Option<File>> {
 	if !dir.is_dir() {
 		return Ok(None);
 	}
+
 	let file = open_lifetime(dir)?;
 
 	match flock(&file, FlockOperation::NonBlockingLockExclusive) {
 		Ok(()) => Ok(Some(file)),
+
 		Err(error) if would_block(&error) => Ok(None),
 		Err(error) => Err(anyhow::Error::new(error).context(format!(
 			"taking {} exclusively",
@@ -220,6 +224,7 @@ pub async fn worker_lock(dir: &Path, mut cancelled: Cancel) -> Result<()> {
 				retain("worker", file);
 				return Ok(());
 			}
+
 			Err(error) if would_block(&error) => {}
 			Err(error) => {
 				return Err(anyhow::Error::new(error)
@@ -273,8 +278,10 @@ fn release_retained_early() -> Result<()> {
 #[cfg(test)]
 pub fn try_build_lock(root: &Path) -> Result<Option<File>> {
 	let file = open_lock_file(&root.join("build.lock"))?;
+
 	match flock(&file, FlockOperation::NonBlockingLockExclusive) {
 		Ok(()) => Ok(Some(file)),
+
 		Err(error) if would_block(&error) => Ok(None),
 		Err(error) => Err(anyhow::Error::new(error).context("locking build.lock")),
 	}

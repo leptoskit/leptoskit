@@ -22,6 +22,7 @@ impl UsageAccessStatus {
 	/// Decodes the status reply.
 	pub fn decode(payload: &[u8]) -> Result<Self, Error> {
 		let mut reader = Reader::new(payload);
+
 		let status = match reader.u32()? {
 			0 => Self::Unknown,
 			1 => Self::Granted,
@@ -163,6 +164,7 @@ impl UsageEvent {
 	/// Encodes one event, for handlers and tests.
 	pub fn encode(&self) -> Result<Vec<u8>, Error> {
 		let package = self.package.as_deref();
+
 		if self.kind.carries_package() != package.is_some() {
 			return Err(Error::InvalidArgument);
 		}

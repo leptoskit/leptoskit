@@ -197,6 +197,7 @@ pub fn from_host(source: Source, action: &str, local: &str, payload: &str) -> Op
 				data: data(&object),
 			})
 		}),
+
 		Source::Presented | Source::Message => readable.then(|| {
 			Received::Shown(Shown {
 				notification,

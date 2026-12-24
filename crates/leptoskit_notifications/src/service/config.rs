@@ -466,6 +466,7 @@ impl Retention {
 			else {
 				continue;
 			};
+
 			let (slot, least) = match name {
 				"INBOX_DAYS" => (&mut retention.inbox_days, 1),
 				"ENDED_DAYS" => (&mut retention.ended_days, 1),
@@ -479,6 +480,7 @@ impl Retention {
 					continue;
 				}
 			};
+
 			let value = value.as_ref().trim();
 
 			// Set but empty is unset, as it is for every other variable here.

@@ -71,6 +71,7 @@ fn declared_bindings(
 	host: &str,
 ) -> Result<Bindings> {
 	let mut targets = BTreeMap::new();
+
 	for route in plan
 		.routes()
 		.entries()
@@ -105,6 +106,7 @@ fn declared_bindings(
 				}
 			}
 		};
+
 		targets.insert(route.unit.clone(), target);
 	}
 	Ok(Bindings {
@@ -158,6 +160,7 @@ fn render(
 	} else {
 		vec!["127.0.0.1/32", "::1/128"]
 	};
+
 	let mut server = json!({
 		"listen": [if https {":443"} else {"127.0.0.1:8088"}],
 		"automatic_https": {"disable":true}, "protocols":["h1","h2"],
@@ -167,6 +170,7 @@ fn render(
 		"routes": routes::render(plan, host, bindings)?
 	});
 	let mut result = json!({"admin":{"disabled":true},"apps":{"http":{"servers":{}}}});
+
 	if https {
 		server["strict_sni_host"] = json!(true);
 		server["tls_connection_policies"] = json!([{}]);
@@ -187,8 +191,10 @@ fn render(
 				})
 			})
 			.collect();
+
 		result["apps"]["tls"] = json!({"certificates":{"load_files":files}});
 	}
+
 	result["apps"]["http"]["servers"]["edge"] = server;
 	Ok(result)
 }

@@ -341,6 +341,7 @@ impl Snapshot {
 
 			Some(Ssid::new(name)?)
 		};
+
 		let bssid = field(present::BSSID, offset::BSSID..offset::RESERVED)?
 			.map(|octets| Bssid::new(octets.try_into().map_err(|_| Error::InvalidArgument)?))
 			.transpose()?;

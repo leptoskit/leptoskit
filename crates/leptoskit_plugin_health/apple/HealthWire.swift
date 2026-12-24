@@ -55,6 +55,7 @@ struct WireWriter {
 
     mutating func string(_ value: String) throws {
         let bytes = Data(value.utf8)
+
         guard bytes.count <= 64 * 1024 else { throw PluginError.native }
         u32(UInt32(bytes.count))
         output.append(bytes)
@@ -100,20 +101,25 @@ struct WireReader {
 
     mutating func string() throws -> String {
         let length = try u32()
+
         guard length != HealthWire.absentLength else { throw PluginError.invalidArgument }
 
         let count = Int(length)
+
         guard count >= 0, count <= remaining else { throw PluginError.invalidArgument }
         defer { position += count }
+
         guard let value = String(bytes: bytes[position..<position + count], encoding: .utf8) else {
             throw PluginError.invalidArgument
         }
+
         return value
     }
 
     mutating func optional() throws -> String? {
         if try u32() == HealthWire.absentLength { return nil }
         position -= 4
+
         return try string()
     }
 
@@ -124,6 +130,7 @@ struct WireReader {
     private mutating func load<T>(_ size: Int, _ decode: (UnsafeRawBufferPointer) throws -> T) throws -> T {
         guard remaining >= size else { throw PluginError.invalidArgument }
         defer { position += size }
+
         return try bytes.withUnsafeBytes { raw in
             try decode(UnsafeRawBufferPointer(rebasing: raw[position..<position + size]))
         }
@@ -227,8 +234,10 @@ public func encodeSample(_ sample: HealthSample) throws -> Data {
     writer.i64(sample.endMs)
     try writer.optional(sample.source.appId)
     try writer.optional(sample.source.appName)
+
     try writer.optional(sample.source.device)
     try writer.encode(sample.value)
+
     return writer.bytes()
 }
 
@@ -238,6 +247,7 @@ extension WireWriter {
         switch value {
         case .heartRate(let points):
             u32(UInt32(points.count))
+
             for point in points {
                 i64(point.timeMs)
                 try f64(point.bpm)
@@ -250,6 +260,7 @@ extension WireWriter {
             i64(count)
         case .sleep(let stages):
             u32(UInt32(stages.count))
+
             for stage in stages {
                 i64(stage.startMs)
                 i64(stage.endMs)
@@ -279,10 +290,13 @@ extension WireWriter {
 public func encodePage(_ samples: [HealthSample], token: String?) throws -> Data {
     var writer = WireWriter()
     writer.u32(UInt32(samples.count))
+
     for sample in samples {
         try writer.raw(encodeSample(sample))
     }
+
     try writer.optional(token)
+
     return writer.bytes()
 }
 
@@ -291,6 +305,7 @@ public func encodeMask(_ mask: UInt32, flags: UInt32) -> Data {
     var writer = WireWriter()
     writer.u32(mask)
     writer.u32(flags)
+
     return writer.bytes()
 }
 
@@ -305,6 +320,7 @@ func encodeUnknownReadGrants() -> Data {
 public func encodeAvailability(_ code: Int) -> Data {
     var writer = WireWriter()
     writer.u32(UInt32(code))
+
     return writer.bytes()
 }
 
@@ -342,6 +358,7 @@ public struct ReadRequest: Equatable {
             HealthWire.sleep, HealthWire.oxygenSaturation, HealthWire.respiratoryRate, HealthWire.exercise,
             HealthWire.skinTemperature, HealthWire.activeCalories, HealthWire.distance, HealthWire.floorsClimbed
         ]
+
         guard supported.contains(Int(type)), start < end,
             size >= 1 && size <= UInt32(ReadRequest.maxPageSize), token != ""
         else { throw PluginError.invalidArgument }
@@ -368,9 +385,11 @@ public struct TypesRequest: Equatable {
         let flags = try reader.u32()
         try reader.finished()
         let mask = requested & HealthWire.appleTypes
+
         guard requested != 0, mask != 0, flags & ~3 == 0 else {
             throw PluginError.invalidArgument
         }
+
         self.init(mask: mask, flags: flags)
     }
 
@@ -394,23 +413,31 @@ public struct ChangesReply {
     /// token carries no continuation, and a live one always does.
     public func encode() throws -> Data {
         var writer = WireWriter()
+
         if expired {
             writer.u32(0)
             writer.u32(0)
             try writer.optional(nil)
             writer.u32(HealthWire.flagExpired)
+
             return writer.bytes()
         }
+
         writer.u32(UInt32(upserted.count))
+
         for sample in upserted {
             writer.raw(try encodeSample(sample))
         }
+
         writer.u32(UInt32(deleted.count))
+
         for id in deleted {
             try writer.string(id)
         }
+
         try writer.optional(nextToken)
         writer.u32(hasMore ? HealthWire.flagHasMore : 0)
+
         return writer.bytes()
     }
 }

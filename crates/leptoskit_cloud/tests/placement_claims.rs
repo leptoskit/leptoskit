@@ -447,6 +447,7 @@ async fn a_removed_placement_loads_no_cluster(app: &App) {
 			.await
 			.expect(200);
 	}
+
 	shop.ship("preview", b"staying", &[]).await;
 	let digest = shop.upload(b"leaving").await;
 	shop.deploy("staging", &digest, json!({ "database": "sqlite" }))

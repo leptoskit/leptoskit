@@ -337,6 +337,7 @@ mod tests {
 	fn a_view_maps_onto_itself_and_onto_a_turned_one() {
 		let view = camera();
 		let same = view_to_view(&view, &view).unwrap();
+
 		for (x, y) in [(0.0, 0.0), (0.5, 0.5), (1.0, 0.25)] {
 			let (u, v) = crate::image::apply_affine(&same, x, y);
 			assert!((u - x).abs() < 1e-5 && (v - y).abs() < 1e-5);
@@ -353,6 +354,7 @@ mod tests {
 		};
 		let expected = (0.2_f32.tan() - fov.left.tan()) / (fov.right.tan() - fov.left.tan());
 		assert!((u - expected).abs() < 1e-4, "{u} vs {expected}");
+
 		assert!((v - 0.5).abs() < 1e-5);
 		// The middle row stays on the middle row.
 		let (_, v) = crate::image::apply_affine(&map, 0.0, 0.5);

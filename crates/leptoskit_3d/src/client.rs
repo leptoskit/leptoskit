@@ -95,9 +95,11 @@ mod transport {
 			.map_err(error)?
 			.await
 			.map_err(error)?;
+
 		if reply.is_empty() {
 			return Ok(None);
 		}
+
 		crate::PointerInput::decode(&reply)
 			.map(Some)
 			.map_err(|_| ClientError::Failed)
@@ -516,6 +518,7 @@ mod tests {
 		scene.set_light(light);
 		scene.set_print(node, PrintTarget::Material("robe".into()), print);
 		let ops = scene.take_ops();
+
 		assert_eq!(ops[2], Op::SetStyle(Style::print()));
 		assert_eq!(ops[3], Op::SetLight(light));
 		assert_eq!(

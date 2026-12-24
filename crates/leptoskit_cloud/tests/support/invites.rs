@@ -113,6 +113,7 @@ pub async fn single_use_and_cohort_invites_with_secret_hygiene(app: &App) {
 	assert_eq!(issued["invite"]["max_uses"], 1);
 	assert_eq!(issued["invite"]["uses"], 0);
 	assert_eq!(issued["invite"]["note"], "early access");
+
 	assert_eq!(
 		app.find_in_every_table(&code).await,
 		Vec::<String>::new(),

@@ -564,6 +564,7 @@ impl<E> ResolvedQueryOptions<E> {
 			} else {
 				Retry::count(3)
 			});
+
 		let retry = match &options.final_errors {
 			Some(errors) => retry.giving_up_on(errors),
 			None => retry,

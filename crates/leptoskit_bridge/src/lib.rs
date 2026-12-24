@@ -358,6 +358,7 @@ impl Bridge {
 				target: &leptoskit_log::target::plugin(name),
 				"cannot register plugin `{name}`: {reason}"
 			);
+
 			return Err(Error::InvalidArgument);
 		}
 

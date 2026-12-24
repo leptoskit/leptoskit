@@ -110,9 +110,11 @@ pub fn beside(person: &ProjectPerson, organization: &str) -> String {
 
 	match (person.organization_role.in_projects(), person.given) {
 		(None, _) => format!("{role} in {organization}, so sees only the projects they're given"),
+
 		(Some(everywhere), Some(given)) if everywhere.covers(given) => {
 			format!("{role} in {organization}, which gives them as much on every project")
 		}
+
 		_ => format!("{role} in {organization}"),
 	}
 }
@@ -265,6 +267,7 @@ fn close(state: &ProjectSettings) -> bool {
 		PersonEdit::Removing(account) => PersonControl::Remove(account),
 		PersonEdit::Revoking(invitation) => PersonControl::Revoke(invitation),
 	};
+
 	turn_to(state, PersonEdit::Idle, Some(back));
 	true
 }
@@ -340,6 +343,7 @@ fn person_row(
 				state.change.error().map(|error| rpc_refusal(&error)),
 			);
 		}
+
 		PersonEdit::Removing(open) if open == account => {
 			return row(
 				&row_id,
@@ -347,6 +351,7 @@ fn person_row(
 				state.remove.error().map(|error| rpc_refusal(&error)),
 			);
 		}
+
 		_ => {}
 	}
 
@@ -366,10 +371,12 @@ fn person_row(
 			turn_to(&state, PersonEdit::Changing(account, given), None);
 		})
 		.accessibility_label(format!("Change role: {whose}"));
+
 		let change = match returning(&state, edit, PersonControl::Change(account)) {
 			Some(request) => change.focus_on(request),
 			None => change,
 		};
+
 		buttons.push(focus_ring(
 			console.focus,
 			&format!("project-person-change-{account}"),
@@ -417,6 +424,7 @@ fn changing(
 
 		if before == Some(role) {
 			close(&state);
+
 			return;
 		}
 
@@ -513,19 +521,24 @@ fn removing(console: &Console, settings: &Settings, person: &ProjectPerson) -> E
 
 	RowQuestion {
 		id: &format!("project-person-remove-{account}"),
+
 		asked: if own {
 			format!("Give up your role on {}?", settings.project.name)
 		} else {
 			format!("Take back the role of {whose}?")
 		},
+
 		consequence: &consequence,
 		kind: Kind::Danger,
+
 		answer: if own { "Give up" } else { "Take back" },
+
 		busy_answer: if own {
 			"Giving up…"
 		} else {
 			"Taking back…"
 		},
+
 		busy: state.remove.is_pending(),
 		cancel_focus: state.row_focus,
 	}
@@ -664,6 +677,7 @@ fn now_is(whose: &str, own: bool, role: ProjectRole, project: &str) -> String {
 	} else {
 		format!("{whose} is")
 	};
+
 	format!("{subject} {} on {project} now.", role.in_a_sentence())
 }
 
@@ -715,6 +729,7 @@ fn form(console: &Console, settings: &Settings) -> Element {
 		let settings = settings.clone();
 		std::sync::Arc::new(move || give(&state, &settings))
 	};
+
 	// Whatever's typed or chosen next, what was said about the last try is
 	// about something else.
 	let start_again = move || {
@@ -761,6 +776,7 @@ fn form(console: &Console, settings: &Settings) -> Element {
 		None,
 		state.role_focus,
 	);
+
 	let answer = match &stranger {
 		Some(email) => vec![invite_question(&console, settings, email, role)],
 		None => vec![
@@ -778,6 +794,7 @@ fn form(console: &Console, settings: &Settings) -> Element {
 				} else {
 					button
 				};
+
 				crate::components::raised(button)
 			}),
 		],
@@ -854,6 +871,7 @@ fn give(state: &ProjectSettings, settings: &Settings) {
 						state.stranger.set(Some(email));
 						state.invite_focus.request();
 					}
+
 					Some("member_not_found") => wrong(format!(
 						"Nobody in {organization} has that address. Its {} can invite them.",
 						leptoskit_cloud::access::who_may(Permission::ManageMembers)

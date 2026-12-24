@@ -619,6 +619,7 @@ fn every_component_example_renders_cleanly_on_every_host() {
 			// Mounting commits the tree, which the host checks for widgets it
 			// cannot nest.
 			let tester = mount(&ui, source);
+
 			let kinds = kinds(&tester);
 			let native_controls = [
 				NativeKind::Slider,

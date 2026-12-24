@@ -195,6 +195,7 @@ impl Operands {
 		} else {
 			digits(fraction)?
 		};
+
 		let t = digits(fraction.trim_end_matches('0')).unwrap_or(0);
 
 		Some(Self {
@@ -220,6 +221,7 @@ fn digits(run: &str) -> Option<u64> {
 	let cut = run.len().saturating_sub(KEPT);
 	let value: u64 = run[cut..].parse().ok()?;
 	let longer = run[..cut].bytes().any(|digit| digit != b'0');
+
 	Some(value + if longer { 10_u64.pow(KEPT as u32) } else { 0 })
 }
 
@@ -360,6 +362,7 @@ mod tests {
 
 			for sample in words.filter(|word| !word.is_empty()) {
 				let (first, last) = sample.split_once('~').unwrap_or((sample, sample));
+
 				for number in [first, last] {
 					let found = rules.select(Operands::read(number));
 					assert_eq!(found.as_str(), category, "{number} as a {kind} in {tag}");
@@ -422,6 +425,7 @@ mod tests {
 		assert_eq!(places.category(11), PluralCategory::Other);
 		assert_eq!(places.category(121), PluralCategory::One);
 		let german = PluralRules::for_ordinals(&Locale::new("de").unwrap());
+
 		assert_eq!(german.category(1), PluralCategory::Other);
 	}
 
@@ -435,6 +439,7 @@ mod tests {
 		assert_eq!(rules("ru-Cyrl-RU").category(1), PluralCategory::One);
 		let unknown = rules("xx");
 		assert_eq!(unknown.category(1), PluralCategory::Other);
+
 		assert_eq!(unknown.locale(), &Locale::new("xx").unwrap());
 
 		assert_eq!(

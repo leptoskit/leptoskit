@@ -104,6 +104,7 @@ struct LiveNetworkInfoSystem: NetworkInfoSystem {
             let monitor = NWPathMonitor(requiredInterfaceType: .wifi)
             let once = Once()
             monitor.pathUpdateHandler = { path in
+
                 guard once.claim() else { return }
 
                 monitor.cancel()
@@ -189,6 +190,7 @@ extension InterfaceAddress {
             guard let sockaddr, Int(sockaddr.pointee.sa_len) >= offset + length else { return nil }
 
             let raw = UnsafeRawPointer(sockaddr) + offset
+
             return Array(UnsafeRawBufferPointer(start: raw, count: length))
         }
 
@@ -221,6 +223,7 @@ private func currentAssociation() async -> WifiAssociation {
 @MainActor
 private func currentAssociation() async -> WifiAssociation {
     let interface = CWWiFiClient.shared().interface()
+
     return WifiAssociation(ssid: interface?.ssidData(), bssid: interface?.bssid())
 }
 #else

@@ -24,6 +24,7 @@ const FOCAL: f32 = 300.0;
 fn model() -> Option<DepthModel> {
 	let Some(path) = std::env::var_os("LEPTOSKIT_DEPTH_MODEL") else {
 		eprintln!("LEPTOSKIT_DEPTH_MODEL is not set: the model was not run");
+
 		return None;
 	};
 	let bytes = std::fs::read(&path).expect("LEPTOSKIT_DEPTH_MODEL names a readable file");
@@ -161,11 +162,14 @@ fn a_phone_without_depth_reaches_the_room_through_the_model() {
 	assert!(info.features.contains(Features::DEPTH));
 
 	let started = Instant::now();
+
 	let frame = loop {
 		let frame = runtime.update(0.0).unwrap().unwrap();
+
 		if frame.depth.is_some() {
 			break frame;
 		}
+
 		assert!(
 			started.elapsed() < Duration::from_secs(120),
 			"no depth within two minutes: {:?}",
@@ -173,7 +177,9 @@ fn a_phone_without_depth_reaches_the_room_through_the_model() {
 		);
 		std::thread::sleep(Duration::from_millis(20));
 	};
+
 	eprintln!("depth after {:?}", started.elapsed());
+
 	assert_eq!(frame.depth_view, Some(frame.views[0]));
 	assert_eq!(
 		frame.to_guest(frame.time as u64, false).depth,

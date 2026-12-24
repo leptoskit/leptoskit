@@ -123,6 +123,7 @@ impl Auth {
 		} else {
 			words.sign_in_code(&info)
 		};
+
 		self.inner
 			.mailer
 			.send(Mail {
@@ -512,6 +513,7 @@ pub async fn ensure_verified_email_account(
 			existing.verified_at = Some(leptoskit_db::now());
 			existing.save(db).await?;
 		}
+
 		return Ok(existing.account_id);
 	}
 	let tx = db.begin().await?;
@@ -532,6 +534,7 @@ pub async fn ensure_verified_email_account(
 	}
 	.insert(&tx)
 	.await;
+
 	match inserted {
 		Ok(_) => {
 			tx.commit().await?;
@@ -547,6 +550,7 @@ pub async fn ensure_verified_email_account(
 				existing.verified_at = Some(leptoskit_db::now());
 				existing.save(db).await?;
 			}
+
 			Ok(existing.account_id)
 		}
 		Err(error) => {

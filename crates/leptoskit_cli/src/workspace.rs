@@ -167,6 +167,7 @@ pub fn inspect(manifest: &Path) -> Result<Report> {
 			.managed_infra()
 			.map(|infra| infra.image.clone())
 			.filter(|image| !image.is_empty());
+
 		let cloud_project = config
 			.cloud
 			.as_ref()

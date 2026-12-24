@@ -87,6 +87,7 @@ impl LocalWalletCommands {
 		if let Some(waker) = waker {
 			waker.wake();
 		}
+
 		Ok(())
 	}
 }
@@ -185,6 +186,7 @@ pub fn local_wallet_panel(
 			commands,
 		));
 	}
+
 	view
 }
 

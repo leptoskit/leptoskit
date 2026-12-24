@@ -70,6 +70,7 @@ public final class DeviceKeysPlugin: NSObject, NativePlugin {
             kSecAttrAccessControl as String: access,
             kSecAttrIsPermanent as String: true
         ]
+
         guard let privateKey = SecKeyCreateRandomKey(attributes as CFDictionary, &error) else {
             return deviceKeysFields([1, Self.generateStatus(for: error)])
         }
@@ -127,6 +128,7 @@ public final class DeviceKeysPlugin: NSObject, NativePlugin {
         ) as Data? else {
             let failure = error?.takeRetainedValue()
             let status = keyStatus(for: failure.map { $0 as Error as NSError })
+
             return deviceKeysFields([1, status])
         }
 
@@ -155,7 +157,9 @@ public final class DeviceKeysPlugin: NSObject, NativePlugin {
         guard let publicKey = SecKeyCopyPublicKey(privateKey) else {
             return deviceKeysFields([1, KeyStatus.failed])
         }
+
         var error: Unmanaged<CFError>?
+
         guard let sec1 = SecKeyCopyExternalRepresentation(publicKey, &error) as Data? else {
             return deviceKeysFields([1, KeyStatus.failed])
         }

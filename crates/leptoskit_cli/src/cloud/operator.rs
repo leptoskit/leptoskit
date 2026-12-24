@@ -991,6 +991,7 @@ fn format_invite(command: &OperatorInviteCommand, value: &Value) -> String {
 /// it's revoked`.
 fn granted_for(plan: &str, days: &Value) -> String {
 	let plan = printable(&super::plan_word(plan));
+
 	match days.as_u64() {
 		Some(1) => format!("{plan} for 1 day"),
 		Some(days) => format!("{plan} for {days} days"),
@@ -1009,6 +1010,7 @@ fn grant_line(grant: &Value) -> String {
 	} else {
 		"grant"
 	};
+
 	let ends = grant["expires_at"]
 		.as_str()
 		.map_or_else(|| "never".to_owned(), super::deploy::when);

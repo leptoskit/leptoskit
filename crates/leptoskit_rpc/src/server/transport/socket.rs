@@ -53,6 +53,7 @@ pub(crate) async fn upgrade<H: Host>(
 	}
 
 	let address = live.guards().address(&parts);
+
 	let websocket = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
 		Ok(websocket) => websocket,
 		Err(rejection) => return rejection.into_response(),
@@ -119,6 +120,7 @@ async fn run<H: Host>(
 					Ok(text) => read(text),
 					Err(_) => continue,
 				},
+
 				Message::Close(_) => break,
 				Message::Ping(_) | Message::Pong(_) => continue,
 			};

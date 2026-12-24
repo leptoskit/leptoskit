@@ -664,6 +664,7 @@ fn the_keys_sheet_lists_every_key() {
 	} else {
 		"Control plus right bracket: "
 	};
+
 	tester.find(&Finder::text(shortcut)).unwrap();
 	tester.find(&Finder::text("The view after")).unwrap();
 
@@ -764,6 +765,7 @@ fn calls_and_commits_show_guest_reloads() {
 			"web, same as here, ok, 60\u{a0}ms. Show it there",
 		))
 		.unwrap();
+
 	tester_calls
 		.find(&Finder::text("1\u{a0}ms after the answer"))
 		.unwrap();

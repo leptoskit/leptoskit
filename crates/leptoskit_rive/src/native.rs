@@ -272,6 +272,7 @@ impl Player {
 		} else {
 			FrameState::Settled
 		};
+
 		self.size = (width, height);
 		Ok(Some(scene))
 	}

@@ -79,6 +79,7 @@ class SmsPlugin(
             val intent =
                 Intent(Intent.ACTION_SENDTO).apply {
                     data = Uri.parse(smsUri(compose.recipients))
+
                     if (compose.body.isNotEmpty()) putExtra("sms_body", compose.body)
                 }
             val result = host.launchPluginActivity(intent)

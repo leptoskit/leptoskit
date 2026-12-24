@@ -530,6 +530,7 @@ mod tests {
 			.expect("lists")
 			.map(|entry| entry.expect("an entry").file_name())
 			.collect();
+
 		assert_eq!(left, [LOCK]);
 	}
 

@@ -287,7 +287,6 @@ fn each_capability_can_be_given_its_own_roles() {
 }
 
 // ── The send list, results, and audiences ─────────────────────────────
-
 /// The world with a connected service holding the A1 seed, and three
 /// campaigns: a draft, a scheduled one, and a sent one.
 async fn seeded() -> (NotificationsFixture, World, [uuid::Uuid; 3]) {
@@ -563,7 +562,6 @@ async fn every_page_refuses_who_may_not_read_before_the_service_is_asked() {
 // The composer: a new draft, the composer page, and the operations its
 // page calls from the browser. Each acts as the signed-in admin, and only
 // for one who may write.
-
 /// Where the browser sends the composer's operation `name`.
 fn op_path(name: &str) -> String {
 	format!("{BASE}/rpc/{name}")
@@ -1316,7 +1314,6 @@ async fn who_may_only_read_is_refused_every_change_before_the_service_is_asked()
 //
 // Card 2 of the composer: who a draft goes to, saved with the rest of it,
 // and how many people that is, counted by the service as the app.
-
 /// The service's own estimate of `target`, with `category`'s opt-outs.
 async fn estimated(
 	notifications: &NotificationsFixture,
@@ -1865,7 +1862,6 @@ async fn who_may_only_read_sees_the_audience_and_isnt_counted_for() {
 // own devices, the whole count before sending, the launch with its
 // safeguards, and cancelling a scheduled send. Every one is checked on the
 // admin's server, whatever the page offers.
-
 /// When a draft goes, as the delivery card sends it.
 fn delivery(when: &str, at: &str, zone: &str, expires: &str) -> serde_json::Value {
 	serde_json::json!({ "when": when, "at": at, "zone": zone, "expires": expires })
@@ -2691,7 +2687,6 @@ async fn a_scheduled_launch_is_cancelled_through_the_admin() {
 // holds and what the admin did; the glossary has the words; a row of
 // Audiences starts a draft already addressed; and the delivery card and
 // the test send carry the safeguards A5 left.
-
 fn learn_path() -> String {
 	format!("{BASE}/learn")
 }

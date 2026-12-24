@@ -305,10 +305,12 @@ fn prepare(destination: &Path) -> Result<(), UnpackError> {
 
 			Ok(())
 		}
+
 		Err(error) if error.kind() == io::ErrorKind::NotFound => {
 			std::fs::create_dir_all(destination)?;
 			Ok(())
 		}
+
 		Err(error) => Err(error.into()),
 	}
 }

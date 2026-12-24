@@ -23,6 +23,7 @@ public enum RecorderLevels {
         }
 
         let rms = sqrt(sum / Double(samples.count))
+
         return LevelFrame(rmsDbfs: dbfs(rms), peakDbfs: dbfs(peak))
     }
 
@@ -79,6 +80,7 @@ public struct SegmentLevels {
     public mutating func add(_ frame: LevelFrame) {
         peakDbfs = max(peakDbfs, frame.peakDbfs)
         durationMs += Int64(RecorderLevels.frameMilliseconds)
+
         if frame.isActive(thresholdDbfs: thresholdDbfs) {
             activeMs += Int64(RecorderLevels.frameMilliseconds)
         }

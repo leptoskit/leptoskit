@@ -59,6 +59,7 @@ x86_64-linux-android)
 esac
 
 target_libdir="$("$RUSTC" --print target-libdir --target "$target")"
+
 if ! compgen -G "$target_libdir/libcore-*.rlib" >/dev/null; then
 	echo "Android probe requires the installed $target Rust target" >&2
 	exit 1

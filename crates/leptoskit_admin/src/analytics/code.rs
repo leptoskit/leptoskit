@@ -66,6 +66,7 @@ fn operator(operator: Operator) -> &'static str {
 fn breakdown(breakdown: Option<&Breakdown>) -> String {
 	match breakdown {
 		None => "None".to_owned(),
+
 		Some(breakdown) if breakdown.source == FilterSource::Event => {
 			format!(
 				"Some(Breakdown {{ limit: {}, ..Breakdown::event({}) }})",
@@ -73,6 +74,7 @@ fn breakdown(breakdown: Option<&Breakdown>) -> String {
 				string(&breakdown.key)
 			)
 		}
+
 		Some(breakdown) => {
 			format!(
 				"Some(Breakdown {{ source: {}, key: {}.into(), limit: {} }})",
@@ -87,6 +89,7 @@ fn breakdown(breakdown: Option<&Breakdown>) -> String {
 fn filters(lines: &mut Vec<String>, filters: &[PropertyFilter]) {
 	if filters.is_empty() {
 		lines.push("    filters: Vec::new(),".into());
+
 		return;
 	}
 
@@ -156,6 +159,7 @@ pub(crate) fn rust(query: &Query) -> Vec<String> {
 			lines.push(format!("    compare: {},", trends.compare));
 			lines.push("    test_accounts: None,".into());
 		}
+
 		Query::Funnels(funnels) => {
 			lines.push("let query = Query::Funnels(FunnelsQuery {".into());
 			lines.push(format!("    range: {},", range(&funnels.range)));
@@ -181,6 +185,7 @@ pub(crate) fn rust(query: &Query) -> Vec<String> {
 			));
 			lines.push("    test_accounts: None,".into());
 		}
+
 		Query::Retention(retention) => {
 			lines.push("let query = Query::Retention(RetentionQuery {".into());
 			lines.push(format!("    range: {},", range(&retention.range)));
@@ -209,6 +214,7 @@ pub(crate) fn rust(query: &Query) -> Vec<String> {
 			filters(&mut lines, &retention.filters);
 			lines.push("    test_accounts: None,".into());
 		}
+
 		Query::WebOverview(web) => {
 			lines.push("let query = Query::WebOverview(WebQuery {".into());
 			lines.push(format!("    range: {},", range(&web.range)));

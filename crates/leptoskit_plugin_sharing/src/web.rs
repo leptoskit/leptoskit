@@ -98,6 +98,7 @@ fn begin(target: &JsValue, content: &Content) -> Result<ShareRequest, Error> {
 				return Err(Error::Unavailable);
 			}
 		}
+
 		None if !content.shared_files().is_empty() => return Err(Error::Unavailable),
 		None => {}
 	}
@@ -116,8 +117,10 @@ fn begin(target: &JsValue, content: &Content) -> Result<ShareRequest, Error> {
 			Err(error) if dom_name(&error).as_deref() == Some("AbortError") => {
 				Ok(ShareResult::Dismissed)
 			}
+
 			Err(error) => Err(failure(&error)),
 		};
+
 		drop(admission);
 		let _ = sender.send(result);
 	});
@@ -264,6 +267,7 @@ mod tests {
 		);
 		assert!(matches!(begin(&fake, &content), Err(Error::Busy)));
 		resolve.unwrap().call0(&JsValue::NULL).unwrap();
+
 		settle().await;
 		assert!(!BUSY.get());
 	}
@@ -316,6 +320,7 @@ mod tests {
 		assert_eq!(field(&data, "title").as_string().unwrap(), "subject");
 		assert!(field(&data, "url").is_undefined());
 		let files: Array = field(&data, "files").dyn_into().unwrap();
+
 		assert_eq!(files.length(), 1);
 		let file: web_sys::File = files.get(0).dyn_into().unwrap();
 		assert_eq!(file.name(), "photo.png");
@@ -333,6 +338,7 @@ mod tests {
 		let app = Content::files([File::app("a.txt").unwrap()]).unwrap();
 		let (accepting, _) = navigator(Promise::resolve(&JsValue::UNDEFINED), Some(true));
 		assert!(matches!(begin(&accepting, &app), Err(Error::Unavailable)));
+
 		assert!(seen.borrow().is_none());
 		assert!(!BUSY.get());
 	}

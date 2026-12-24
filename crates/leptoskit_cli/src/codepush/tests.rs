@@ -344,13 +344,16 @@ fn run_scenario(scenario: &str) {
 			};
 			if scenario == "release-strict" {
 				let mut command = release_command();
+
 				if let crate::cli::CodepushCommand::Release { platform, .. } = &mut command {
 					*platform = Some(Platform::Ios);
 				}
+
 				super::run(command).unwrap();
 				run("1", "running", "publisher.key").unwrap();
 				return;
 			}
+
 			assert!(run("1", "running", "other.key").is_err());
 			run("1", "running", "publisher.key").unwrap();
 			assert!(run("1", "paused", "publisher.key").is_err());
@@ -361,6 +364,7 @@ fn run_scenario(scenario: &str) {
 			if let crate::cli::CodepushCommand::Release { platform, .. } = &mut command {
 				*platform = Some(Platform::Ios);
 			}
+
 			assert!(
 				super::run(command)
 					.unwrap_err()
@@ -447,6 +451,7 @@ fn rollout_targets_the_resolved_platform_and_uses_the_publisher_key() {
 	std::fs::write(root.join("leptoskit.toml"), format!(
 		"[app]\nname = \"Notes\"\nversion = \"1.0.0\"\nplatforms = [\"web\", \"ios\"]\n[codepush]\npublic_keys = [\"{}\"]\n", key.public_key().to_hex()
 	)).unwrap();
+
 	let store = ReleaseStore::open(root.join("store")).unwrap();
 	let channel = "production-ios";
 	store

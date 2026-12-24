@@ -117,13 +117,16 @@ fn release(case: &str, key: &Ed25519KeyPair) -> (Vec<u8>, Vec<u8>, String) {
 	let target = crate::wasm::host_target_triple().unwrap();
 	let mut manifest = release::Manifest {
 		schema_version: 1,
+
 		app: if case == "app" { "other" } else { "notes" }.into(),
+
 		name: if case == "binary" {
 			"other"
 		} else {
 			"note_book"
 		}
 		.into(),
+
 		version: match case {
 			"older" => "1.2.3-rc.1",
 			"equal" => "1.2.3+build",
@@ -266,6 +269,7 @@ async fn generated_cli_verifies_downloads() {
 	assert_eq!(check["result"]["version"], "1.10.0");
 	assert_eq!(check["result"]["available"], true);
 	let (path, headers) = received.try_recv().unwrap();
+
 	assert_eq!(path, "/assets/cli/manifest.json");
 	assert!(!headers.contains_key("authorization"));
 	assert!(received.try_recv().is_err());
@@ -304,6 +308,7 @@ async fn generated_cli_verifies_downloads() {
 	update(&["--download", "archive"], 0);
 	update(&["--download", "archive"], 2);
 	assert_eq!(fs::read(dir.join("archive")).unwrap(), expected);
+
 	let requests = received.try_iter().collect::<Vec<_>>();
 	assert!(
 		requests

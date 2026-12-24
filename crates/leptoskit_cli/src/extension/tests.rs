@@ -466,6 +466,7 @@ fn firefox_source_archives_keep_rebuild_inputs_and_exclude_even_tracked_secrets(
 			root.path().join("notes.md"),
 		)
 		.unwrap();
+
 		#[cfg(not(unix))]
 		write("notes.md", "notes");
 		write("target/cache", "BUILD_OUTPUT_MARKER");
@@ -631,6 +632,7 @@ fn extension_package_writes_and_links_declared_fonts() {
 	let assets = temp.path().join("assets");
 	let out = temp.path().join("out");
 	std::fs::create_dir_all(&pkg).unwrap();
+
 	std::fs::create_dir_all(assets.join("fonts")).unwrap();
 	std::fs::write(pkg.join("commonplace_app.js"), "// wasm glue").unwrap();
 	std::fs::write(assets.join("app.css"), "body {}").unwrap();

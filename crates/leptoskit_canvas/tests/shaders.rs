@@ -110,6 +110,7 @@ fn verify_all_backends(name: &str, source: &str, expected_vertex_stages: usize) 
 	}
 
 	let mut vertex_stages = 0;
+
 	for entry in module
 		.entry_points
 		.iter()

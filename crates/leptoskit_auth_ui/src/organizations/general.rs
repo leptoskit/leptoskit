@@ -132,6 +132,7 @@ impl GeneralState {
 		self.slug_unshaped.set(None);
 		self.leaving.set(false);
 		self.deleting.set(false);
+
 		self.typed.set(String::new());
 		self.refused.set(None);
 		self.update.reset();
@@ -225,12 +226,14 @@ impl GeneralState {
 		// What went wrong: a name or a short name refused is said under its
 		// field, which is marked invalid; anything else, with the button.
 		let refused = self.problem.get();
+
 		let wrong_name = FieldRefusal::of(refused.as_ref(), NAME_REFUSALS, NAME_PROBLEM_ID);
 		let wrong_slug = if let Some(words) = self.slug_unshaped.get() {
 			FieldRefusal::saying(Some(words), SLUG_PROBLEM_ID)
 		} else {
 			FieldRefusal::of(refused.as_ref(), SLUG_REFUSALS, SLUG_PROBLEM_ID)
 		};
+
 		let no_refusal = FieldRefusal::saying(None, "");
 		// The hint is the field's description, so it's heard on reaching
 		// the field, not only when reading on. What went wrong goes right
@@ -362,10 +365,13 @@ impl GeneralState {
 			.and_then(|slug| messages.organization_slug_problem(slug));
 		let refuse = unshaped.is_some();
 		self.slug_unshaped.set(unshaped);
+
 		if refuse {
 			self.slug_focus.request();
+
 			return;
 		}
+
 		self.update.mutate_with(
 			OrganizationChanges {
 				organization,
@@ -384,6 +390,7 @@ impl GeneralState {
 					} else if refuses(Some(&args.error), SLUG_REFUSALS) {
 						this.slug_focus.request();
 					}
+
 					this.problem.set(Some(args.error));
 				}),
 		);
@@ -524,6 +531,7 @@ impl GeneralState {
 		}
 
 		self.close();
+
 		if leave {
 			self.leaving.set(true);
 			self.leave_focus.request();
@@ -541,6 +549,7 @@ impl GeneralState {
 
 		let leaving = self.leaving.get_untracked();
 		self.close();
+
 		if leaving {
 			self.leave_opener.request();
 		} else {

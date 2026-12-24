@@ -67,14 +67,17 @@ fn command(root: &Path, args: &[&str]) -> Command {
 		&std::env::var_os("PATH").unwrap_or_default(),
 	));
 	command.env("PATH", std::env::join_paths(paths).unwrap());
+
 	for (key, _) in std::env::vars_os() {
 		let text = key.to_string_lossy();
+
 		if text.starts_with("TF_CLI_ARGS")
 			|| matches!(text.as_ref(), "TF_DATA_DIR" | "TF_WORKSPACE")
 		{
 			command.env_remove(key);
 		}
 	}
+
 	command
 }
 
@@ -97,6 +100,7 @@ fn graph_commands_plan_apply_once_and_return_only_public_observations() {
 	success(command(root, &["apply"]).output().unwrap());
 	assert!(!dir.join("plan.sha256").exists());
 	assert!(!command(root, &["apply"]).output().unwrap().status.success());
+
 	let output = success(command(root, &["output"]).output().unwrap());
 	let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
 	assert_eq!(value["evidence"]["application_runtime"], "not_checked");
@@ -121,6 +125,7 @@ fn substitutions_and_failed_replanning_never_reuse_a_saved_plan() {
 			.contains("apply ")
 	);
 	success(command(root, &["plan"]).output().unwrap());
+
 	assert!(
 		!command(root, &["plan"])
 			.env("MOCK_FAIL", "init")

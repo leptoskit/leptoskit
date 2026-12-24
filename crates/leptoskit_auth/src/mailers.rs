@@ -101,9 +101,11 @@ mod webhook {
 				"subject": mail.subject,
 				"text": mail.text,
 			});
+
 			if let Some(html) = mail.html {
 				payload["html"] = serde_json::Value::String(html);
 			}
+
 			let body = payload.to_string();
 			let response = self
 				.client
@@ -226,6 +228,7 @@ mod smtp {
 				.from(self.from.clone())
 				.to(to)
 				.subject(mail.subject);
+
 			match mail.html {
 				Some(html) => builder
 					.multipart(MultiPart::alternative_plain_html(mail.text, html))

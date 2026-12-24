@@ -287,6 +287,7 @@ impl WalletService {
 	fn invalidate(&mut self, host: &mut WasmHost<HeadlessBackend>) -> Result<(), Error> {
 		self.mailbox.clear();
 		self.shared.cancel();
+
 		#[cfg(feature = "wallet-verification")]
 		if self.lease.is_some() {
 			self.trace(WalletTrace::LeaseEnded);

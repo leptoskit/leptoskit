@@ -266,6 +266,7 @@ async fn unauthenticated_requests_receive_security_headers_and_json_errors() {
 			.contains("frame-ancestors 'none'")
 	);
 	let (status, headers, _) = send(&app, request("GET", "/console.mjs", None)).await;
+
 	assert_eq!(status, StatusCode::OK);
 	assert!(
 		headers["content-type"]
@@ -310,6 +311,7 @@ async fn login_issues_origin_bound_sessions_and_logout_revokes_them() {
 		.insert("origin", ORIGIN.parse().unwrap());
 	assert_eq!(send(&app, scoped).await.0, StatusCode::FORBIDDEN);
 	let mut login = request("POST", "/api/v1/login", Some(json!({"key":OWNER})));
+
 	login
 		.headers_mut()
 		.insert("origin", ORIGIN.parse().unwrap());
@@ -447,6 +449,7 @@ async fn issued_tokens_are_scoped_to_projects_and_cannot_escalate() {
 	)
 	.await;
 	assert_eq!(status, StatusCode::OK);
+
 	let deploy = deploy["key"].as_str().unwrap();
 	assert_eq!(
 		call(
@@ -628,6 +631,7 @@ async fn operation_errors_are_reported_with_stable_codes() {
 	.await;
 	assert_eq!(status, StatusCode::CONFLICT);
 	assert_eq!(value["error"], "idempotency_conflict");
+
 	let (status, value) = call(
 		&app,
 		"POST",
@@ -792,6 +796,7 @@ async fn analytics_ingest_and_fleet_queries_enforce_scopes_and_ranges() {
 		StatusCode::BAD_REQUEST
 	);
 	let mut mismatch = snapshot;
+
 	mismatch.resource.environment = "another".into();
 	assert_eq!(
 		call(
@@ -975,6 +980,7 @@ async fn dashboard_assembles_history_plans_and_measurements() {
 			..HostSample::default()
 		},
 	);
+
 	// The dashboard's range ends exclusively at now. Use a completed minute
 	// so this assertion also holds at the exact start of a wall-clock minute.
 	for window in &mut recent.series[0].windows {
@@ -1016,6 +1022,7 @@ async fn dashboard_assembles_history_plans_and_measurements() {
 	.unwrap();
 	assert!(login_page.contains("Connect to your deployment service"));
 	let mut page = request("GET", "/", None);
+
 	page.headers_mut()
 		.insert("authorization", format!("Bearer {OWNER}").parse().unwrap());
 	let response = app.clone().oneshot(page).await.unwrap();

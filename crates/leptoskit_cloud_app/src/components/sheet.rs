@@ -66,6 +66,7 @@ impl Stamp {
 	pub fn build(&self) -> Element {
 		let rotation = style::stamp_rotation(&self.seed);
 		let resting = style::stamp_degrees(rotation);
+
 		let (frame, words) = match self.size {
 			StampSize::Line => (style::STAMP, style::STAMP_TEXT),
 			StampSize::Sheet => (style::STAMP_LARGE, style::STAMP_TEXT_LARGE),

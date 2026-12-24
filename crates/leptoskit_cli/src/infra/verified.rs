@@ -449,6 +449,7 @@ pub(super) fn run(args: &Args) -> Result<()> {
 	// this context.
 	let context = tempfile::tempdir()?;
 	let entries = crate::verify::walk(bundle.root())?;
+
 	ensure!(
 		matches!(
 			entries.get("artifacts/backend"),

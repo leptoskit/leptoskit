@@ -838,6 +838,7 @@ async fn a_test_sign_in_says_how_it_went_and_signs_no_one_in() {
 		assert!(test.domain_verified);
 		assert_eq!(test.subject.as_deref(), Some("okta-bob"));
 		assert!(!test.mfa);
+
 		assert_eq!(
 			test.claims,
 			["email", "email_verified", "groups", "name"],
@@ -1569,6 +1570,7 @@ mod saml {
 			let root = document.root_element();
 			assert_eq!(root.tag_name().name(), "AuthnRequest");
 			assert_eq!(root.attribute("Destination"), Some(SSO_URL));
+
 			assert_eq!(
 				root.attribute("AssertionConsumerServiceURL"),
 				Some(format!("{ORIGIN}/auth/callback/{provider}").as_str())
@@ -2590,6 +2592,7 @@ mod saml {
 		assert_eq!(test.error, None, "{:?}", posted.saml_response);
 		assert_eq!(test.email, Some(Email::parse("carol@acme.com").unwrap()));
 		assert_eq!(test.subject.as_deref(), Some("carol@acme.com"));
+
 		assert!(test.domain_verified);
 
 		// On, Carol signs in, and joins Acme.

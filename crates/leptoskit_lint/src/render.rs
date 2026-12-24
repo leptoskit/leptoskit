@@ -144,6 +144,7 @@ pub fn render_suggestion(suggestion: &crate::ComponentSuggestion, base: &Path) -
 			.join("/"),
 		Err(_) => suggestion.path.display().to_string(),
 	};
+
 	let candidate = &suggestion.candidate;
 	let borrowed = if candidate.borrowed_params.is_empty() {
 		String::new()
@@ -153,6 +154,7 @@ pub fn render_suggestion(suggestion: &crate::ComponentSuggestion, base: &Path) -
 			candidate.borrowed_params.join(", ")
 		)
 	};
+
 	format!(
 		"note[component-migration]: {path}:{}:{} `fn {}` -> `#[component] fn {}`{borrowed}",
 		candidate.start.line,

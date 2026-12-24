@@ -266,6 +266,7 @@ fn polling_loads_sessions_caches_hub_info_and_refreshes_only_selected_and_new() 
 				"http://127.0.0.1:7340/api/sessions/linux-1" => json_response(200, &linux_state),
 				other => panic!("unexpected url {other}"),
 			};
+
 			async move { Ok(response) }
 		},
 	))
@@ -315,6 +316,7 @@ fn polling_loads_sessions_caches_hub_info_and_refreshes_only_selected_and_new() 
 				"http://127.0.0.1:7340/api/sessions/web-1" => json_response(200, &web_state_v2),
 				other => panic!("unexpected url on steady-state poll: {other}"),
 			};
+
 			async move { Ok(response) }
 		},
 	))
@@ -441,6 +443,7 @@ fn connect_screen_shows_connecting_missing_validation_and_live_transitions() {
 	tester
 		.find(&Finder::label("App, Text, p-4, “Live widget”"))
 		.unwrap();
+
 	tester.find(&Finder::text("http://127.0.0.1:7341")).unwrap();
 
 	// 6. Clicking "Change hub" re-opens the connect screen with a "Back" button.

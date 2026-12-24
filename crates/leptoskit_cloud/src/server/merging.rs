@@ -71,6 +71,7 @@ impl OnMerge for Merging {
 			.filter(|row| row.invited_by.eq(Some(absorbed)) & row.closed_at.is_null())
 			.all(&directory)
 			.await?;
+
 		for invitation in sent {
 			rows.close_invitation(invitation.id, InvitationOutcome::Revoked)
 				.await?;
@@ -107,6 +108,7 @@ impl OnMerge for Merging {
 					.await?
 					.id
 			};
+
 			// Its roles on projects go with the membership, so they move
 			// before it ends.
 			super::project_access::hand_over(tx, membership.id, kept).await?;
@@ -186,6 +188,7 @@ async fn move_alone(
 				.run(tx)
 				.await?;
 		}
+
 		audit::record_system(tx, "operator.merge", Some(absorbed.to_string())).await?;
 	}
 
@@ -207,6 +210,7 @@ async fn move_alone(
 				theirs.admitted_by = admission.admitted_by;
 				theirs.save(tx).await?;
 			}
+
 			admission.destroy(tx).await?;
 		} else {
 			CloudAdmission::update()

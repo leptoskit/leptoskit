@@ -861,6 +861,7 @@ mod tests {
 		state.set_placeholder("ignored");
 		state.focus();
 		state.on_change(|_| {}).cancel();
+
 		state.dispose();
 
 		assert_ne!(state, other);

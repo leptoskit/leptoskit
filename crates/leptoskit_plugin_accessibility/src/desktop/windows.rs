@@ -177,10 +177,12 @@ impl IRawElementProviderSimple_Impl for Speaker_Impl {
 pub(super) fn announce(announcement: &Announcement) -> Result<(), Error> {
 	let window = window().ok_or(Error::Unavailable)?;
 	let speaker: IRawElementProviderSimple = Speaker(window).into();
+
 	let processing = match announcement.urgency {
 		Urgency::Polite => NotificationProcessing_All,
 		Urgency::Assertive => NotificationProcessing_ImportantAll,
 	};
+
 	let text = BSTR::from(announcement.text.as_str());
 	let activity = BSTR::from("leptoskit announcement");
 

@@ -209,6 +209,7 @@ impl Cluster {
 					.copied()
 					.find(|resource| resource.kind == object.kind())
 					.ok_or_else(|| RuntimeError::Other("unsupported manifest kind".to_owned()))?;
+
 				if resource.kind == "Deployment" {
 					self.apply_deployment(
 						&namespace,
@@ -227,6 +228,7 @@ impl Cluster {
 						.await
 						.map_err(api_error)?;
 				}
+
 				desired.insert((resource.kind.to_owned(), name.to_owned()));
 
 				if resource.kind == SCALED_OBJECT.kind {
@@ -310,6 +312,7 @@ impl Cluster {
 
 						continue;
 					}
+
 					Ok(Err(error)) => return Err(error),
 					Err(_) => {
 						return Err(RuntimeError::NotReady {
@@ -953,6 +956,7 @@ fn prune_set(
 				Some(types) if types.kind != resource_kind => return None,
 				_ => resource_kind,
 			};
+
 			let name = object.name_any();
 			(!matches!(kind, "PersistentVolumeClaim" | "Cluster")
 				&& !desired.contains(&(kind.to_owned(), name.clone())))

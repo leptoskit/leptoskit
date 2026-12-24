@@ -167,8 +167,10 @@ extension SleepStage.Stage {
     init(_ value: Int) {
         guard let analysis = HKCategoryValueSleepAnalysis(rawValue: value) else {
             self = .unknown
+
             return
         }
+
         switch analysis {
         case .inBed: self = .inBed
         case .asleepUnspecified, .asleep: self = .asleep

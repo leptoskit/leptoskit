@@ -35,6 +35,7 @@ fn the_tables_follow_the_declarations() {
 	for (index, element) in Element::ALL.iter().enumerate() {
 		assert_eq!(*element as usize, index, "{element:?}");
 	}
+
 	for (index, role) in Role::ALL.into_iter().enumerate() {
 		assert_eq!(role as usize, index, "{role:?}");
 		assert_eq!(Role::from_name(role.name()), Some(role));
@@ -58,6 +59,7 @@ fn every_default_class_renders_on_every_platform() {
 	for appearance in looks {
 		for &element in Element::ALL {
 			let classes = appearance.class(element);
+
 			if let Err(error) = Tailwind::parse(classes) {
 				panic!("{element:?}: {error}");
 			}
@@ -198,6 +200,7 @@ fn contrast(one: Color, two: Color) -> f64 {
 	fn luminance(color: Color) -> f64 {
 		let channel = |value: u8| {
 			let value = f64::from(value) / 255.0;
+
 			if value <= 0.039_28 {
 				value / 12.92
 			} else {

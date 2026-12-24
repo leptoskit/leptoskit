@@ -61,6 +61,7 @@ mod device;
 mod documents;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod dpop;
+
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod error;
 
@@ -81,6 +82,7 @@ mod par;
 mod portal;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod registration;
+
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod resource;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
@@ -105,6 +107,7 @@ pub use documents::FetchDocument;
 pub use documents::Fetched;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use error::IdpError;
+
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use error::Result;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]

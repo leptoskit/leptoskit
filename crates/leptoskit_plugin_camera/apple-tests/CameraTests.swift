@@ -22,6 +22,7 @@ private func buffer(_ bytes: Data = Data()) throws -> NativeBuffer {
     #expect(call > 0)
     var request = lk_request()
     #expect(lk_bridge_next_request(bridge, &request) == 1)
+
     return NativeBuffer(taking: request.payload)
 }
 
@@ -36,6 +37,7 @@ struct CameraTests {
         let take = try CameraWire.takePicture(buffer(words(4, 1024)))
         #expect(take.id == 4)
         #expect(take.maxBytes == 1024)
+
         let status = CameraWire.status(facing: 0, torchOn: true, torchAvailable: false, active: true)
         #expect(status.count == 20)
         let asset = try CameraWire.asset(
@@ -63,10 +65,12 @@ struct CameraTests {
 
     private func words(_ values: UInt32...) -> Data {
         var data = Data(capacity: values.count * 4)
+
         for value in values {
             var little = value.littleEndian
             withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
         }
+
         return data
     }
 }

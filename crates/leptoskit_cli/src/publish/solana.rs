@@ -346,6 +346,7 @@ fn keystore_bytes(
 			 absolute path"
 		);
 		crate::native::signing::outside_repository(root, &path, name, base64_name)?;
+
 		return std::fs::read(&path)
 			.map(Some)
 			.with_context(|| format!("could not read {name}'s keystore"));
@@ -380,8 +381,10 @@ fn keystore_bytes(
 /// When `abi.txt` names an ABI other than [`REQUIRED_ABI`].
 pub fn check_abis(root: &Path) -> Result<()> {
 	let path = root.join(".leptoskit/android/abi.txt");
+
 	let abi = match std::fs::read_to_string(&path) {
 		Ok(abi) => Some(abi.trim().to_owned()),
+
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
 		Err(error) => {
 			return Err(error).with_context(|| format!("could not read {}", path.display()));
@@ -463,6 +466,7 @@ mod tests {
 			"3ARMH9zfVCnU2TKiphU4xcEyWdA45fc1sjKEtYMdf3gr",
 			"the address is the public half, in base58"
 		);
+
 		drop(keypair);
 	}
 

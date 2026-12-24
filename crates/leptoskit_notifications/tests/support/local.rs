@@ -185,6 +185,7 @@ pub async fn serve(db: &Db, workers: bool) -> Service {
 	);
 	live.start().await.expect("live starts");
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+
 	let address = listener.local_addr().unwrap();
 	tokio::spawn(async move {
 		leptoskit_axum::axum::serve(listener, router).await.unwrap();
@@ -420,6 +421,7 @@ async fn pass_time(db: &Db, send_key: &str, by: chrono::Duration) {
 			leptoskit_db::Dialect::Postgres => ("\"rpc\".\"jobs\"", "$1", "$2", "$3"),
 			leptoskit_db::Dialect::Sqlite => ("\"rpc_jobs\"", "?1", "?2", "?3"),
 		};
+
 		db.fetch(Statement {
 			sql: format!(
 				"UPDATE {jobs} SET \"run_at\" = {first}, \"arguments\" = {second} WHERE \"id\" = \
@@ -494,6 +496,7 @@ pub async fn each_person_reads_their_own_language(service: &Service) {
 	let cai = person(3);
 	enroll(service, cai, 3, json!({ "locale": "de" })).await;
 	tokio::time::sleep(Duration::from_millis(20)).await;
+
 	enroll(service, cai, 4, json!({ "locale": "es-MX" })).await;
 	// Nobody knows.
 	let dee = person(4);
@@ -871,6 +874,7 @@ pub async fn each_person_gets_it_at_their_own_nine_o_clock(service: &Service) {
 	enroll(service, tomo, 12, json!({ "time_zone": TOKYO })).await;
 	let taro = person(13);
 	enroll(service, taro, 13, json!({ "time_zone": TOKYO })).await;
+
 	// Nobody knows where: the send's default zone.
 	let bo = person(14);
 	enroll(service, bo, 14, json!({})).await;
@@ -910,6 +914,7 @@ pub async fn each_person_gets_it_at_their_own_nine_o_clock(service: &Service) {
 	)
 	.await;
 	let after = chrono::Utc::now();
+
 	assert_eq!(sent["delivered"], 6, "one row per person: {sent}");
 	assert_eq!(sent["state"], "complete");
 

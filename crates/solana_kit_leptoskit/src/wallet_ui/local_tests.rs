@@ -30,6 +30,7 @@ fn local_action_mailbox_wakes_and_refuses_excess_or_closed_admission() {
 		.send(LocalWalletAction::Approve(APPROVAL_GENERATION))
 		.unwrap();
 	assert_eq!(signals.0.load(Ordering::SeqCst), 1);
+
 	assert_eq!(
 		next.as_mut().poll(&mut context),
 		Poll::Ready(Ok(LocalWalletAction::Approve(APPROVAL_GENERATION)))

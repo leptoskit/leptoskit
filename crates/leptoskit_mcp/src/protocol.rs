@@ -406,10 +406,12 @@ pub fn sha256_digest(bytes: &[u8]) -> String {
 	let hash = Sha256::digest(bytes);
 	let mut out = String::with_capacity("sha256:".len() + 64);
 	out.push_str("sha256:");
+
 	for byte in hash {
 		use std::fmt::Write;
 		let _ = write!(&mut out, "{byte:02x}");
 	}
+
 	out
 }
 
@@ -633,6 +635,7 @@ impl CallToolResult {
 				Value::Object(map)
 			}
 		};
+
 		Self {
 			result_type: None,
 			content: vec![Content::text(fallback)],

@@ -60,6 +60,7 @@ impl Mailbox {
 			std::task::Poll::Pending => return Ok(()),
 			std::task::Poll::Ready(permit) => permit,
 		};
+
 		let queued = self.queued.take().ok_or(Error::Native)?;
 		drop(permit.map_err(|_| Error::Native)?.send(queued.command));
 		Ok(())

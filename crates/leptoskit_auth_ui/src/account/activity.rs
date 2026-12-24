@@ -64,6 +64,7 @@ impl ActivityState {
 			Some(entries) if entries.is_empty() && before.get().is_none() => {
 				body.push(Status(messages.no_activity()).class(appearance.class(Part::Empty)));
 			}
+
 			Some(entries) => {
 				body.extend(entries.iter().map(entry));
 
@@ -122,6 +123,7 @@ pub(crate) fn entry(activity: &Activity) -> Element {
 		Some(name) => Some(messages.by_named(name)),
 		None => activity.by_operator.then(|| messages.by_operator()),
 	};
+
 	let detail =
 		messages.activity_detail(&when, by.as_deref(), browser.as_deref(), from.as_deref());
 

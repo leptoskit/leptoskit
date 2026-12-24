@@ -107,6 +107,7 @@ pub(crate) fn call(
 				state.reported_shims = reported + 1;
 				eprintln!("guest called {name}; the value lives in the browser-only ABI");
 			}
+
 			Ok(None)
 		}
 		Behavior::Grow => {

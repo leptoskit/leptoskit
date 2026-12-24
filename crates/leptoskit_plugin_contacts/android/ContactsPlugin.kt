@@ -95,6 +95,7 @@ class ContactsPlugin(
         if (granted()) return GRANTED
 
         val activity = activity
+
         return if (activity?.shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS) == true) {
             DENIED
         } else {
@@ -117,7 +118,9 @@ class ContactsPlugin(
 
         val host = permissionHost ?: throw PluginException(PluginException.UNAVAILABLE)
         val result = host.requestNativePermissions(arrayOf(Manifest.permission.READ_CONTACTS))
+
         if (result.size != 1) throw PluginException(PluginException.NATIVE)
+
         if (closed) throw PluginException(PluginException.CANCELLED)
 
         return encode(if (granted()) GRANTED else DENIED)
@@ -125,6 +128,7 @@ class ContactsPlugin(
 
     private suspend fun pick(): ByteArray {
         val host = resultHost ?: throw PluginException(PluginException.UNAVAILABLE)
+
         if (activeOwner() == null) throw PluginException(PluginException.UNAVAILABLE)
 
         currentCoroutineContext().ensureActive()
@@ -185,6 +189,7 @@ class ContactsPlugin(
                 null,
                 "${ContactsContract.Contacts.DISPLAY_NAME_PRIMARY} ASC",
             )?.use { cursor ->
+
                 while (cursor.moveToNext() && contacts.size < limit) {
                     currentCoroutineContext().ensureActive()
                     val id = cursor.string(ContactsContract.Contacts._ID) ?: continue
@@ -192,6 +197,7 @@ class ContactsPlugin(
                         cursor.string(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)?.ifBlank { null }
                             ?: continue
                     val hasPhone =
+
                         cursor.getInt(cursor.getColumnIndexOrThrow(ContactsContract.Contacts.HAS_PHONE_NUMBER)) > 0
                     val phone = if (hasPhone) primaryPhone(id) else null
                     val email = primaryEmail(id)
@@ -206,6 +212,7 @@ class ContactsPlugin(
         val resolver = context.contentResolver
         val projection = arrayOf(ContactsContract.Contacts._ID, ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)
         resolver.query(uri, projection, null, null, null)?.use { cursor ->
+
             if (!cursor.moveToFirst()) throw PluginException(PluginException.CANCELLED)
 
             val id =
@@ -214,6 +221,7 @@ class ContactsPlugin(
             val name =
                 cursor.string(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY)?.ifBlank { null }
                     ?: id
+
             return ContactsRecord.create(id, name, primaryPhone(id), primaryEmail(id))
         } ?: throw PluginException(PluginException.NATIVE)
     }
@@ -227,6 +235,7 @@ class ContactsPlugin(
                 arrayOf(contactId),
                 null,
             )?.use { cursor ->
+
                 if (cursor.moveToFirst()) {
                     cursor.string(ContactsContract.CommonDataKinds.Phone.NUMBER)?.ifBlank { null }
                 } else {
@@ -243,6 +252,7 @@ class ContactsPlugin(
                 arrayOf(contactId),
                 null,
             )?.use { cursor ->
+
                 if (cursor.moveToFirst()) {
                     cursor.string(ContactsContract.CommonDataKinds.Email.ADDRESS)?.ifBlank { null }
                 } else {
@@ -252,6 +262,7 @@ class ContactsPlugin(
 
     private fun Cursor.string(column: String): String? {
         val index = getColumnIndex(column)
+
         if (index < 0 || isNull(index)) return null
 
         return getString(index)

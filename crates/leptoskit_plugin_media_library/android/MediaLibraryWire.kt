@@ -30,8 +30,11 @@ internal data class ListOptions(
             val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
             val kind = MediaKind.from(readU32(bytes))
             val limit = readU32(bytes)
+
             if (bytes.hasRemaining()) throw invalid()
+
             if (limit <= 0 || limit > MAX_LIST) throw invalid()
+
             return ListOptions(kind, limit)
         }
 
@@ -48,9 +51,13 @@ internal data class SaveRequest(
             val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
             val kind = MediaKind.from(readU32(bytes))
             val uri = readString(bytes)
+
             if (bytes.hasRemaining()) throw invalid()
+
             if (kind == MediaKind.All) throw invalid()
+
             if (uri.isEmpty() || uri.length > MAX_URI || '\u0000' in uri) throw invalid()
+
             return SaveRequest(uri, kind)
         }
 
@@ -77,10 +84,12 @@ internal data class Asset(
         buffer.putInt(kind.code)
         buffer.putInt(uriBytes.size).put(uriBytes)
         buffer.putInt(width ?: -1)
+
         buffer.putInt(height ?: -1)
         val creation = creationTimeMs ?: -1L
         buffer.putInt((creation and 0xffffffffL).toInt())
         buffer.putInt(((creation ushr 32) and 0xffffffffL).toInt())
+
         return buffer.array()
     }
 }
@@ -90,21 +99,26 @@ internal fun encodeAssets(assets: List<Asset>): ByteArray {
     val size = 4 + frames.sumOf { 4 + it.size }
     val buffer = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
     buffer.putInt(frames.size)
+
     for (frame in frames) {
         buffer.putInt(frame.size).put(frame)
     }
+
     return buffer.array()
 }
 
 private fun readU32(bytes: ByteBuffer): Int {
     if (bytes.remaining() < 4) throw invalid()
     val value = bytes.int
+
     if (value < 0) throw invalid()
+
     return value
 }
 
 private fun readString(bytes: ByteBuffer): String {
     val size = readU32(bytes)
+
     if (bytes.remaining() < size) throw invalid()
     // Android's ByteBuffer.limit returns Buffer, which has no order().
     val slice =
@@ -113,6 +127,7 @@ private fun readString(bytes: ByteBuffer): String {
             order(ByteOrder.LITTLE_ENDIAN)
         }
     bytes.position(bytes.position() + size)
+
     return try {
         Charsets.UTF_8
             .newDecoder()

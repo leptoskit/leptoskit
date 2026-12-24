@@ -308,6 +308,7 @@ fn size_value(value: &syn::Expr) -> syn::Result<u64> {
 		return Err(error());
 	};
 	let amount: u64 = literal.base10_parse().map_err(|_| error())?;
+
 	let bytes = match literal.suffix() {
 		"B" => Some(amount),
 		"KiB" => amount.checked_mul(1024),
@@ -693,10 +694,12 @@ pub(crate) fn signature(kind: OperationKind, function: &ItemFn) -> syn::Result<S
 	check_signature(kind, function)?;
 
 	let mut inputs = function.sig.inputs.iter().peekable();
+
 	let takes_context = match inputs.peek() {
 		Some(first) => takes_context_arg(kind, first)?,
 		None => false,
 	};
+
 	let caller_context = takes_context
 		&& matches!(
 			inputs.peek(),
@@ -1601,6 +1604,7 @@ fn stream_items(
 			#fn_ident(#(#bindings),*)
 		}
 	};
+
 	function
 		.attrs
 		.push(syn::parse_quote!(#[allow(clippy::unused_async)]));
@@ -1648,6 +1652,7 @@ fn stream_items(
 						return;
 					}
 				};
+
 				let cx: &#krate::QueryCx = &scope;
 				let Self { #(#bindings),* } = self;
 
@@ -1775,6 +1780,7 @@ fn gate_for_service(
 			stub(Some(&feature)),
 			&quote!(not(feature = #feature)),
 		)?);
+
 		return Ok(gated);
 	}
 
@@ -1940,6 +1946,7 @@ fn server_items(
 			#fn_ident(#(#bindings),*)
 		}
 	};
+
 	// Every operation is async, whether or not its body awaits.
 	function
 		.attrs

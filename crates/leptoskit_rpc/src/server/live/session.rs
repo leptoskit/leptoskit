@@ -527,6 +527,7 @@ impl Session {
 			ClientFrame::Stream { name, .. } => (name, Kind::Stream),
 			_ => return None,
 		};
+
 		let error = self.admit(name, kind).await?;
 
 		Some(match frame {
@@ -570,6 +571,7 @@ impl Session {
 				Some(resume) => self.resume(resume).await,
 				None => true,
 			},
+
 			ClientFrame::Unknown => true,
 			ClientFrame::Ping => self.send(ServerFrame::Pong).await,
 			ClientFrame::Sub { id, query, args } => self.subscribe(id, query, args).await,
@@ -997,6 +999,7 @@ impl Session {
 		let guards = self.live.inner.guards.clone();
 		let finished = self.acts.clone();
 		let epoch = self.epoch;
+
 		tokio::spawn(async move {
 			let (result, version) =
 				recording_commits(guards.within(&limits, handler(invocation))).await;
@@ -1018,6 +1021,7 @@ impl Session {
 				})
 				.await;
 		});
+
 		true
 	}
 

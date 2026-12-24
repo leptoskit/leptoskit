@@ -61,6 +61,7 @@ struct WireWriter {
 
     mutating func string(_ value: String) throws {
         let bytes = Data(value.utf8)
+
         guard bytes.count <= 64 * 1024 else { throw PluginError.native }
         u32(UInt32(bytes.count))
         output.append(bytes)
@@ -106,20 +107,25 @@ struct WireReader {
 
     mutating func string() throws -> String {
         let length = try u32()
+
         guard length != RecorderWire.absentLength else { throw PluginError.invalidArgument }
 
         let count = Int(length)
+
         guard count >= 0, count <= remaining else { throw PluginError.invalidArgument }
         defer { position += count }
+
         guard let value = String(bytes: bytes[position..<position + count], encoding: .utf8) else {
             throw PluginError.invalidArgument
         }
+
         return value
     }
 
     mutating func optional() throws -> String? {
         if try u32() == RecorderWire.absentLength { return nil }
         position -= 4
+
         return try string()
     }
 
@@ -130,6 +136,7 @@ struct WireReader {
     private mutating func load<T>(_ size: Int, _ decode: (UnsafeRawBufferPointer) throws -> T) throws -> T {
         guard remaining >= size else { throw PluginError.invalidArgument }
         defer { position += size }
+
         return try bytes.withUnsafeBytes { raw in
             try decode(UnsafeRawBufferPointer(rebasing: raw[position..<position + size]))
         }
@@ -199,6 +206,7 @@ public struct StartRequest: Equatable {
 public func encodePermission(_ code: UInt32) -> Data {
     var writer = WireWriter()
     writer.u32(code)
+
     return writer.bytes()
 }
 
@@ -208,6 +216,7 @@ public func encodeRecovery(recovered: UInt32, discarded: UInt32) -> Data {
     var writer = WireWriter()
     writer.u32(recovered)
     writer.u32(discarded)
+
     return writer.bytes()
 }
 
@@ -226,8 +235,10 @@ public struct StatusReply {
             guard !reason.isEmpty, reason.utf8.count <= RecorderWire.maxReasonBytes else {
                 throw PluginError.native
             }
+
             guard state == RecorderWire.stateFailed else { throw PluginError.native }
         }
+
         if currentSegmentStartedAtMs > 0 {
             guard state == RecorderWire.stateRecording || state == RecorderWire.stateSilenced else {
                 throw PluginError.native
@@ -238,6 +249,7 @@ public struct StatusReply {
         writer.u32(state)
         writer.i64(currentSegmentStartedAtMs)
         try writer.optional(reason)
+
         return writer.bytes()
     }
 }
@@ -291,7 +303,9 @@ public struct SegmentReply: Equatable, Sendable {
         writer.i64(bytes)
         try writer.f64(peakDbfs)
         writer.i64(activeMs)
+
         writer.u32(endedBy)
+
         return writer.bytes()
     }
 }
@@ -301,5 +315,6 @@ public struct SegmentReply: Equatable, Sendable {
 public func encodeAbsentSegment() -> Data {
     var writer = WireWriter()
     writer.u32(0)
+
     return writer.bytes()
 }

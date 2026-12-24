@@ -277,6 +277,7 @@ fn values_convert_from_the_types_applications_hold() {
 	assert!(!Value::Null.truthy());
 	assert!(!Value::from("").truthy());
 	assert!(!Value::List(Vec::new()).truthy());
+
 	assert!(!Value::Record(BTreeMap::new()).truthy());
 	assert_eq!(Value::Null.kind(), "null");
 	assert_eq!(Value::Bool(true).kind(), "boolean");

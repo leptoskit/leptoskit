@@ -1177,7 +1177,6 @@ impl<'de> de::Deserializer<'de> for ColStructDeserializer<'_, '_> {
 // ---------------------------------------------------------------------------
 // DynValue deserializer (for serde_json::Value, untagged enums, mixed Vecs)
 // ---------------------------------------------------------------------------
-
 pub(crate) struct DynDeserializer<'a> {
 	pub(crate) val: &'a DynValue,
 	pub(crate) human_readable: bool,

@@ -31,6 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 	let runs: usize = arguments.next().map_or(Ok(10), |runs| runs.parse())?;
 
 	let bytes = std::fs::read(&path)?;
+
 	match MODEL.verify(&bytes) {
 		Ok(()) => println!("model: {} (pinned)", MODEL.name),
 		Err(error) => println!("model: {path} ({error})"),

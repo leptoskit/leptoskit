@@ -160,17 +160,21 @@ private final class SystemShortcutPublisher: ShortcutPublisher {
         attributes.contentDescription = item.description.isEmpty ? nil : item.description
         attributes.keywords = item.keywords.isEmpty ? nil : item.keywords
         attributes.relatedUniqueIdentifier = item.deepLink
+
         if let url = URL(string: item.deepLink) {
             attributes.contentURL = url
         }
+
         let searchable = CSSearchableItem(
             uniqueIdentifier: item.id,
             domainIdentifier: item.domain,
             attributeSet: attributes
         )
+
         if let expiration = item.expirationEpochSecs {
             searchable.expirationDate = Date(timeIntervalSince1970: TimeInterval(expiration))
         }
+
         do {
             try await CSSearchableIndex.default().indexSearchableItems([searchable])
         } catch {
@@ -199,12 +203,16 @@ private final class SystemShortcutPublisher: ShortcutPublisher {
         activeUserActivity?.invalidate()
         let activity = NSUserActivity(activityType: request.activityType)
         activity.title = request.title
+
         if let webpageUrl = request.webpageUrl, let url = URL(string: webpageUrl) {
             activity.webpageURL = url
         }
+
         activity.isEligibleForHandoff = request.eligibleForHandoff
         activity.isEligibleForSearch = request.eligibleForSearch
+
         #if os(iOS)
+
         activity.isEligibleForPrediction = request.eligibleForPrediction
         #endif
         activity.becomeCurrent()
@@ -256,6 +264,7 @@ public final class AppShortcutsPlugin: NativePlugin {
     /// delegate so the guest can consume it once via `consume_incoming_share`.
     public func noteIncomingShare(text: String? = nil, url: String? = nil, subject: String? = nil) throws {
         guard !closed else { throw PluginError.cancelled }
+
         if let text {
             guard text.utf8.count <= 4096,
                   text.unicodeScalars.allSatisfy({
@@ -263,12 +272,16 @@ public final class AppShortcutsPlugin: NativePlugin {
                   })
             else { throw PluginError.invalidArgument }
         }
+
         if let url {
             try Self.validateSafeUrl(url)
         }
+
         if let subject {
+
             try Self.validateText(subject, max: 256, allowEmpty: true)
         }
+
         pendingShare = IncomingSharePayload(text: text, url: url, subject: subject)
     }
 
@@ -339,7 +352,9 @@ public final class AppShortcutsPlugin: NativePlugin {
             var offset = 0
             let id = try readString(bytes, &offset, max: 64)
             try validateId(id)
+
             guard offset == bytes.count else { throw PluginError.invalidArgument }
+
             return id
         }
     }
@@ -376,6 +391,7 @@ public final class AppShortcutsPlugin: NativePlugin {
     private static func decodeSpotlightItem(_ payload: NativeBuffer) throws -> SpotlightItemPayload {
         try payload.withUnsafeBytes { bytes in
             var offset = 0
+
             guard try readU32(bytes, &offset) == 1 else { throw PluginError.invalidArgument }
             let id = try readString(bytes, &offset, max: 64)
             let domain = try readString(bytes, &offset, max: 64)
@@ -388,14 +404,17 @@ public final class AppShortcutsPlugin: NativePlugin {
             try validateText(description, max: 1024, allowEmpty: true)
             try validateSafeUrl(deepLink)
             let keywordCount = try readU32(bytes, &offset)
+
             guard keywordCount <= 16 else { throw PluginError.tooLarge }
             var keywords: [String] = []
             keywords.reserveCapacity(Int(keywordCount))
+
             for _ in 0..<keywordCount {
                 let kw = try readString(bytes, &offset, max: 64)
                 try validateText(kw, max: 64, allowEmpty: false)
                 keywords.append(kw)
             }
+
             let hasExp = try readU32(bytes, &offset)
             let expLo = try readU32(bytes, &offset)
             let expHi = try readU32(bytes, &offset)
@@ -409,6 +428,7 @@ public final class AppShortcutsPlugin: NativePlugin {
             default:
                 throw PluginError.invalidArgument
             }
+
             guard offset == bytes.count else { throw PluginError.invalidArgument }
             return SpotlightItemPayload(
                 id: id,
@@ -425,6 +445,7 @@ public final class AppShortcutsPlugin: NativePlugin {
     private static func decodeUserActivity(_ payload: NativeBuffer) throws -> UserActivityPayload {
         try payload.withUnsafeBytes { bytes in
             var offset = 0
+
             guard try readU32(bytes, &offset) == 1 else { throw PluginError.invalidArgument }
             let activityType = try readString(bytes, &offset, max: 64)
             let title = try readString(bytes, &offset, max: 128)
@@ -436,6 +457,7 @@ public final class AppShortcutsPlugin: NativePlugin {
                 webpageUrl = nil
             case 1:
                 let url = try readString(bytes, &offset, max: 2048)
+
                 guard url.hasPrefix("https://"),
                       url.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) })
                 else { throw PluginError.invalidArgument }
@@ -444,7 +466,9 @@ public final class AppShortcutsPlugin: NativePlugin {
                 throw PluginError.invalidArgument
             }
             let flags = try readU32(bytes, &offset)
+
             guard (flags & ~0b111) == 0 else { throw PluginError.invalidArgument }
+
             guard offset == bytes.count else { throw PluginError.invalidArgument }
             return UserActivityPayload(
                 activityType: activityType,
@@ -462,21 +486,27 @@ public final class AppShortcutsPlugin: NativePlugin {
         if !value.isEmpty { try validateId(value) }
         var data = Data()
         appendString(value, to: &data)
+
         return data
     }
 
     private static func encodeOptionalShare(_ share: IncomingSharePayload?) -> Data {
         var data = Data()
+
         guard let share else {
             appendU32(0, to: &data)
+
             return data
         }
+
         appendU32(1, to: &data) // Some
         appendU32(1, to: &data) // version
         appendOptString(share.text, to: &data)
         appendOptString(share.url, to: &data)
+
         appendOptString(share.subject, to: &data)
         appendU32(0, to: &data) // attachments
+
         return data
     }
 
@@ -527,6 +557,7 @@ public final class AppShortcutsPlugin: NativePlugin {
               url.contains("://")
         else { throw PluginError.invalidArgument }
         let lower = url.lowercased()
+
         for blocked in ["javascript:", "data:", "file:", "blob:", "vbscript:"] where lower.hasPrefix(blocked) {
             throw PluginError.invalidArgument
         }

@@ -273,6 +273,7 @@ mod tests {
 		assert!(super::super::validate(&changed).is_err());
 		changed = recipe.clone();
 		changed.website.as_mut().unwrap().toolchain_sha256.clear();
+
 		assert!(super::super::validate(&changed).is_err());
 		let mut configuration = config.clone();
 		configuration.bundle.split = true;

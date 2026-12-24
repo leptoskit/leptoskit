@@ -324,6 +324,7 @@ fn spec_options_read_the_configured_paths_from_the_environment() {
 		spec::SPEC_LIVE_PATH_ENV => Some("/rt".to_owned()),
 		_ => None,
 	};
+
 	let options = SpecOptions::from_lookup(lookup);
 	assert_eq!(options.path, "/gateway");
 	assert_eq!(options.live_path, "/rt");
@@ -594,6 +595,7 @@ fn options_come_from_the_environment_the_cli_sets() {
 		spec::SPEC_SERVERS_ENV => Some(" https://a , ,https://b".to_owned()),
 		_ => None,
 	};
+
 	let options = SpecOptions::from_lookup(lookup);
 	assert_eq!(options.title, "Todos");
 	assert_eq!(options.version, "2.0.0");

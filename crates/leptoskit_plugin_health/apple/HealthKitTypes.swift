@@ -13,6 +13,7 @@ enum HealthKitTypes {
         guard let type = HKObjectType.quantityType(forIdentifier: quantityIdentifier(code)) else {
             preconditionFailure("unsupported health type code \(code)")
         }
+
         return type
     }
 
@@ -21,6 +22,7 @@ enum HealthKitTypes {
         guard let type = object(code) as? HKSampleType else {
             preconditionFailure("unsupported health type code \(code)")
         }
+
         return type
     }
 

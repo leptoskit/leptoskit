@@ -134,6 +134,7 @@ pub(super) async fn count_down(
 				let _ = wait.left.try_set(0);
 				let _ = wait.manual.try_set(true);
 			}
+
 			return;
 		}
 

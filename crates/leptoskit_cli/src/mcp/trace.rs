@@ -179,9 +179,11 @@ fn trace_list(start: &Path, arguments: &Value) -> Result<String, String> {
 	let capped = requested.min(MAX_LIST_LIMIT);
 	let report = list_traces_report(start, Some(capped)).map_err(|err| err.to_string())?;
 	let mut text = format_traces_text(&report, Some(MAX_TEXT));
+
 	if requested > MAX_LIST_LIMIT && !report.truncated {
 		let _ = write!(text, "\n(limit capped at {MAX_LIST_LIMIT})");
 	}
+
 	Ok(text)
 }
 
@@ -196,6 +198,7 @@ fn trace_show(start: &Path, arguments: &Value) -> Result<String, String> {
 	let report = show_trace_report(start, trace_ref, capped, Some(MAX_TEXT))
 		.map_err(|err| err.to_string())?;
 	let mut text = format_trace_show_text(&report, Some(MAX_MESSAGE_TEXT));
+
 	if requested > MAX_INPUTS {
 		let _ = write!(
 			text,
@@ -209,6 +212,7 @@ fn trace_show(start: &Path, arguments: &Value) -> Result<String, String> {
 			report.shown_inputs, report.total_inputs
 		);
 	}
+
 	Ok(text)
 }
 
@@ -248,9 +252,11 @@ fn trace_inspect(start: &Path, arguments: &Value) -> Result<String, String> {
 		Some(MAX_TREE_NODES),
 		true,
 	);
+
 	if requested_depth > MAX_DEPTH {
 		let _ = write!(text, "\n(depth capped at {MAX_DEPTH})");
 	}
+
 	Ok(text)
 }
 
@@ -300,6 +306,7 @@ mod tests {
 		host.start_recording(opts);
 		host.start(390.0, 844.0).unwrap();
 		let _ = host.dispatch_wire(2, EventKind::Press, None);
+
 		let trace = host.take_trace().unwrap();
 
 		let event_seq = trace

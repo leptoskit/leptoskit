@@ -20,11 +20,13 @@ public struct WidgetContent: Equatable, Sendable {
     public init(_ data: Data) throws {
         guard data.count <= Self.maximumBytes else { throw WidgetContentError.tooLarge }
         var reader = WidgetReader(data)
+
         guard try reader.u32() == 1 else { throw WidgetContentError.malformed }
         kind = try reader.identifier()
         link = try reader.link()
         background = try reader.paint()
         let count = try reader.count(maximum: 9)
+
         guard count > 0 else { throw WidgetContentError.malformed }
         var pictures: [WidgetPicture] = []
 
@@ -47,6 +49,7 @@ public struct WidgetContent: Equatable, Sendable {
     /// What shows at `date` and every later change, in order.
     public func pictures(from date: Date) -> [WidgetPicture] {
         let current = pictures.lastIndex { $0.from <= date } ?? 0
+
         return Array(pictures[current...])
     }
 }
@@ -61,6 +64,7 @@ public struct WidgetPicture: Equatable, Sendable {
     /// stands in for it.
     public func layout(at size: WidgetSize) -> WidgetNode? {
         if let exact = layouts[size] { return exact }
+
         guard size.rawValue <= WidgetSize.extraLarge.rawValue else { return nil }
         return (0..<size.rawValue).reversed().lazy
             .compactMap { WidgetSize(rawValue: $0).flatMap { layouts[$0] } }
@@ -200,17 +204,21 @@ private struct WidgetReader {
     mutating func u32() throws -> UInt32 {
         guard bytes.endIndex - offset >= 4 else { throw WidgetContentError.malformed }
         defer { offset += 4 }
+
         return (0..<4).reduce(0) { $0 | UInt32(bytes[offset + $1]) << (8 * UInt32($1)) }
     }
 
     mutating func count(maximum: Int) throws -> Int {
         let value = Int(try u32())
+
         guard value <= maximum else { throw WidgetContentError.tooLarge }
+
         return value
     }
 
     mutating func choice<T: RawRepresentable>() throws -> T where T.RawValue == UInt32 {
         guard let value = T(rawValue: try u32()) else { throw WidgetContentError.malformed }
+
         return value
     }
 
@@ -224,6 +232,7 @@ private struct WidgetReader {
 
     mutating func text(maximum: Int = WidgetReader.maximumText) throws -> String {
         let length = Int(try u32())
+
         guard length <= maximum, length <= bytes.endIndex - offset,
               let value = String(data: bytes[offset..<offset + length], encoding: .utf8),
               !value.unicodeScalars.contains(where: {
@@ -231,21 +240,27 @@ private struct WidgetReader {
               })
         else { throw WidgetContentError.malformed }
         offset += length
+
         return value
     }
 
     mutating func identifier() throws -> String {
         let value = try text(maximum: 64)
+
         guard widgetIdentifierIsAllowed(value) else { throw WidgetContentError.malformed }
+
         return value
     }
 
     mutating func link() throws -> URL? {
         let value = try text(maximum: 2048)
+
         if value.isEmpty { return nil }
+
         guard widgetLinkIsAllowed(value), let link = URL(string: value) else {
             throw WidgetContentError.malformed
         }
+
         return link
     }
 
@@ -257,26 +272,31 @@ private struct WidgetReader {
     mutating func picture() throws -> WidgetPicture {
         let seconds = UInt64(try u32()) | UInt64(try u32()) << 32
         let count = try count(maximum: 7)
+
         guard count > 0 else { throw WidgetContentError.malformed }
         var layouts: [WidgetSize: WidgetNode] = [:]
 
         for _ in 0..<count {
             let size: WidgetSize = try choice()
             nodes = 0
+
             guard layouts.updateValue(try node(depth: 1), forKey: size) == nil else {
                 throw WidgetContentError.malformed
             }
         }
 
         let from = seconds == 0 ? .distantPast : Date(timeIntervalSince1970: Double(seconds))
+
         return WidgetPicture(from: from, layouts: layouts)
     }
 
     mutating func node(depth: Int) throws -> WidgetNode {
         nodes += 1
+
         guard nodes <= Self.maximumNodes, depth <= Self.maximumDepth else {
             throw WidgetContentError.tooLarge
         }
+
         let tag = try u32()
         let fill = try flag()
         let kind: WidgetNode.Kind
@@ -300,6 +320,7 @@ private struct WidgetReader {
             let style: WidgetTextStyle = try choice()
             let paint = try paint()
             let lines = Int(try u32())
+
             guard (1...6).contains(lines) else { throw WidgetContentError.malformed }
             kind = .text(
                 WidgetText(
@@ -310,6 +331,7 @@ private struct WidgetReader {
             kind = .symbol(try choice(), try choice(), try paint())
         case 4:
             let permille = try u32()
+
             guard permille <= 1000 else { throw WidgetContentError.malformed }
             kind = .progress(Double(permille) / 1000, try paint())
         case 5:
@@ -318,11 +340,14 @@ private struct WidgetReader {
             let spoken = try text()
             let icon = try u32()
             let known = icon == 0 ? nil : WidgetIcon(rawValue: icon - 1)
+
             guard icon == 0 || known != nil, !label.allSatisfy(\.isWhitespace) else {
                 throw WidgetContentError.malformed
             }
+
             let opens = try flag()
             let link = try link()
+
             guard opens || link == nil else { throw WidgetContentError.malformed }
             kind = .button(
                 WidgetButton(

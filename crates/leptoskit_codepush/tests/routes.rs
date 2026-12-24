@@ -533,6 +533,7 @@ async fn a_governed_channel_serves_the_whole_policy_and_refuses_legacy_plans() {
 		channel: "production",
 		keys: &keys,
 	};
+
 	for (revision, status) in [(1, Status::Running), (2, Status::Paused)] {
 		let policy = Rollout {
 			revision,
@@ -541,6 +542,7 @@ async fn a_governed_channel_serves_the_whole_policy_and_refuses_legacy_plans() {
 			basis_points: 500,
 			requirement: Requirement::Optional,
 		};
+
 		store.set_rollout(track, &signer, policy, 1).unwrap();
 		let response = request(&router, "/app/production/index.json").await;
 		assert_eq!(response.status(), StatusCode::OK);

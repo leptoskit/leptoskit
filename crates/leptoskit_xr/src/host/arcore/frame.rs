@@ -38,6 +38,7 @@ impl ArCoreBackend {
 			.contains(Features::LIGHT_ESTIMATION)
 			.then(|| light(session))
 			.flatten();
+
 		let anchors = self.anchors_of();
 
 		let planes = self.planes_of();

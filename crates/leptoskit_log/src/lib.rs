@@ -181,6 +181,7 @@ mod tests {
 		} else {
 			LevelFilter::Warn
 		};
+
 		assert_eq!(DEFAULT_LEVEL, expected);
 	}
 }

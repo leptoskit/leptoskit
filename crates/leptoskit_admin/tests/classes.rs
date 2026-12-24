@@ -27,6 +27,7 @@ fn literal(text: &str) -> Option<String> {
 				}
 				other => value.push(other),
 			},
+
 			other => value.push(other),
 		}
 	}

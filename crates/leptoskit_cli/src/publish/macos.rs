@@ -356,6 +356,7 @@ mod tests {
 		let widgets = root.path().join("Widgets.entitlements");
 		let app_entitlements = root.path().join("App.entitlements");
 		let profile = root.path().join("push.provisionprofile");
+
 		std::fs::write(&profile, "developer id profile").unwrap();
 		let recorder = Recorder {
 			seen: std::cell::RefCell::default(),

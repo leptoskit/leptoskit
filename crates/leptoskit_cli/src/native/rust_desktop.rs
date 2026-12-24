@@ -173,9 +173,11 @@ pub fn build(
 	anyhow::ensure!(status.success(), "desktop runner compilation failed");
 	let executable = executable?.context("Cargo produced no desktop executable")?;
 	let bundle = assemble(root, config, target, &executable, direct)?;
+
 	if !direct {
 		package_machine_code(&bundle, target, compiled)?;
 	}
+
 	println!("built application at {}", bundle.display());
 
 	Ok(())
@@ -263,20 +265,24 @@ fn assemble(
 	let generated = generated_dir(root, target);
 	let bundle = generated.join("app");
 	copy(executable, &application(root, config, target))?;
+
 	if !direct {
 		copy(
 			&generated.join("assets/app.wasm"),
 			&bundle.join("assets/app.wasm"),
 		)?;
 	}
+
 	let icon_platform = match target {
 		Target::Windows => Some(crate::icons::Platform::Windows),
 		Target::Linux => Some(crate::icons::Platform::Linux),
 		_ => None,
 	};
+
 	if let Some(platform) = icon_platform {
 		crate::icons::write(root, config, platform, &bundle)?;
 	}
+
 	Ok(bundle)
 }
 
@@ -470,6 +476,7 @@ mod tests {
 			config.app.name = "field".into();
 			config.native.package_id = "dev.example.field".into();
 			let mut localization = plugin(serde_json::to_value(runtime).unwrap());
+
 			localization.crate_name = "leptoskit_plugin_localization".into();
 			let mut registry = registry(&root, &format!("field_{platform}"));
 			registry.plugins = vec![localization];

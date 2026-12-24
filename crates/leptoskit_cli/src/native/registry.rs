@@ -1078,6 +1078,7 @@ fn validate_android_paths(plugin: &Plugin) -> Result<()> {
 		plugin.android_source_dependencies.is_empty() || plugin.android_type.is_some(),
 		"android-source-dependencies requires android-type"
 	);
+
 	for alias in &plugin.android_source_dependencies {
 		anyhow::ensure!(
 			identifier(alias, "_"),

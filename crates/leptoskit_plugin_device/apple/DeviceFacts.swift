@@ -26,11 +26,13 @@ extension DeviceFacts {
         facts.modelIdentifier = modelIdentifier(environment: process.environment)
         facts.architecture = architecture
         facts.kernelVersion = kernelRelease()
+
         facts.iosAppOnMac = process.isiOSAppOnMac
         facts.macCatalyst = process.isMacCatalystApp
         facts.iosAppOnVision = iosAppOnVision(process)
         facts.cpuFrequency = sysctlNumber("hw.cpufrequency") ?? 0
         facts.osBuild = sysctlString("kern.osversion")
+
         #if os(iOS)
         let device = UIDevice.current
         facts.model = device.model
@@ -42,16 +44,20 @@ extension DeviceFacts {
         facts.osName = "macOS"
         facts.osVersion = "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)"
         #endif
+
         return facts
     }
 
     /// `ProcessInfo.isiOSAppOnVision` exists from the iOS 26.1 SDK.
     private static func iosAppOnVision(_ process: ProcessInfo) -> Bool? {
         #if compiler(>=6.2.1)
+
         if #available(iOS 26.1, macOS 26.1, *) {
             return process.isiOSAppOnVision
         }
+
         #endif
+
         return nil
     }
 
@@ -96,10 +102,13 @@ extension DeviceFacts {
     /// `Mac14,2` on macOS.
     static func modelIdentifier(environment: [String: String]) -> String? {
         #if targetEnvironment(simulator)
+
         return environment["SIMULATOR_MODEL_IDENTIFIER"]
         #elseif os(iOS)
+
         return sysctlString("hw.machine")
         #else
+
         return sysctlString("hw.model")
         #endif
     }
@@ -112,6 +121,7 @@ extension DeviceFacts {
 
         return withUnsafeBytes(of: &names.release) { bytes in
             let text = bytes.prefix { $0 != 0 }
+
             return text.isEmpty ? nil : String(bytes: text, encoding: .utf8)
         }
     }

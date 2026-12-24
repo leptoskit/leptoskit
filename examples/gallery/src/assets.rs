@@ -190,6 +190,7 @@ impl Image {
 		bytes.extend_from_slice(&2835i32.to_le_bytes());
 		bytes.extend_from_slice(&0u32.to_le_bytes());
 		bytes.extend_from_slice(&0u32.to_le_bytes());
+
 		let to_byte = |channel: f32| (channel.clamp(0.0, 1.0) * 255.0).round() as u8;
 
 		for row in self.pixels.chunks(self.width).rev() {

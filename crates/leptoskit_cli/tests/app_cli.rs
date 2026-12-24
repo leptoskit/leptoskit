@@ -162,6 +162,7 @@ fn inspect(bin: &Path, dir: &Path) {
 	assert_eq!(ops.len(), 2);
 	let read = ops.iter().find(|op| op["id"] == "find_notes").unwrap();
 	assert_eq!(read["path"], json!(["notes", "find"]));
+
 	assert_eq!(read["scopes"], json!(["notes:read"]));
 	assert_eq!(read["input_schema"]["required"], json!(["title"]));
 	assert_eq!(json(&["describe", "notes", "find"])["operation"], *read);

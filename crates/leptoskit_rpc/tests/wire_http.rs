@@ -97,6 +97,7 @@ async fn wire_http_echo_event(
 			_ => Err(rpc::Error::server("internal boom")),
 		};
 	}
+
 	Ok(event)
 }
 
@@ -292,6 +293,7 @@ async fn wire_adts_errors_idempotency_and_corrupt_frames() {
 	let ingest_body =
 		leptoskit_wire::to_bytes_with(&ingest_args, Options::lz4().human_readable(true)).unwrap();
 	let mut first_res = None;
+
 	for _ in 0..2 {
 		let resp = http
 			.post(format!("{origin}/rpc/wire_http_ingest"))
@@ -302,6 +304,7 @@ async fn wire_adts_errors_idempotency_and_corrupt_frames() {
 			.send()
 			.await
 			.unwrap();
+
 		assert_eq!(resp.status(), 200);
 		let res: BatchResult = leptoskit_wire::from_bytes_with(
 			&resp.bytes().await.unwrap(),
@@ -311,11 +314,14 @@ async fn wire_adts_errors_idempotency_and_corrupt_frames() {
 		)
 		.unwrap();
 		assert_eq!(res.accepted, 100);
+
 		if let Some(prev) = &first_res {
 			assert_eq!(&res, prev);
 		}
+
 		first_res = Some(res);
 	}
+
 	assert_eq!(MUTATION_CALLS.load(Ordering::SeqCst), before + 1);
 
 	// 7. Corrupt / truncated LKW frame returns 400 Invalid, never 500.

@@ -50,6 +50,7 @@ fn capture_takes_under_two_microseconds() {
 	client.register(props! { "flavour" => "beta" });
 
 	let started = Instant::now();
+
 	for n in 0..EVENTS {
 		client.capture(
 			"checkout_step",
@@ -62,14 +63,17 @@ fn capture_takes_under_two_microseconds() {
 			},
 		);
 	}
+
 	let per_capture = started.elapsed() / EVENTS;
 
 	let started = Instant::now();
 	let mut encoded = 0;
+
 	while let Some(pending) = client.queue().take(0, [0; 10]) {
 		encoded += pending.body.len();
 		client.queue().settle(Outcome::Stored, 0, 0.0);
 	}
+
 	let per_event_encoded = started.elapsed() / EVENTS;
 
 	println!(

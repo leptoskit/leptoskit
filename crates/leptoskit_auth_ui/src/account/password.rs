@@ -277,13 +277,18 @@ impl PasswordState {
 		if self.set.is_pending() {
 			return;
 		}
+
 		let password = self.typed.get_untracked();
+
 		if let Some(problem) = check(&password, settings) {
 			self.problem.set(Some(problem));
 			self.field_focus.request();
+
 			return;
 		}
+
 		let this = *self;
+
 		let changed = self.mfa.data().is_some_and(|status| status.password);
 		self.problem.set(None);
 		self.set.mutate_with(
@@ -316,6 +321,7 @@ impl PasswordState {
 		if !self.proof.refused(&error, retry) {
 			let typed = self.editing.get_untracked() && refuses(Some(&error), PASSWORD_REFUSALS);
 			self.problem.set(Some(Problem::Refused(error)));
+
 			if typed {
 				self.field_focus.request();
 			}

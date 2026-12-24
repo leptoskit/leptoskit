@@ -60,6 +60,7 @@ major="${BASH_REMATCH[1]}"
 minor="${BASH_REMATCH[2]}"
 patch="${BASH_REMATCH[3]}"
 if ((major == 0 && (minor < 5 || (minor == 5 && patch < 4)))); then
+
 	fail "monosecret $version is older than $minimum_monosecret; upgrade before releasing"
 fi
 
@@ -74,6 +75,7 @@ unset MONOSECRET_FILE MONOSECRET_PROFILE MONOSECRET_PROVIDER MONOSECRET_SCOPE
 unset SECRETSPEC_FILE SECRETSPEC_PROFILE SECRETSPEC_PROVIDER SECRETSPEC_SCOPE
 
 arguments=(--file "$config" --reason "$reason" run --profile "$profile")
+
 for name in "${release_variables[@]}"; do
 	arguments+=(--include "$name")
 done

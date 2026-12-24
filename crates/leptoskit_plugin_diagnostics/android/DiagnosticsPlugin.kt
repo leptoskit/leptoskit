@@ -20,6 +20,7 @@ class DiagnosticsPlugin(
         payload: ByteBuffer,
     ): ByteArray {
         if (closed) throw PluginException(PluginException.CANCELLED)
+
         return when (method) {
             0 -> {
                 DiagnosticsWire.empty(payload)
@@ -28,7 +29,9 @@ class DiagnosticsPlugin(
 
             1 -> {
                 DiagnosticsWire.name(payload)
+
                 if (open.size >= maxOpen) throw PluginException(PluginException.BUSY)
+
                 if (nextId == Int.MAX_VALUE) throw PluginException(PluginException.EXHAUSTED)
                 nextId += 1
                 open.add(nextId)
@@ -37,6 +40,7 @@ class DiagnosticsPlugin(
 
             2 -> {
                 val id = DiagnosticsWire.id(payload)
+
                 if (!open.remove(id)) throw PluginException(PluginException.INVALID_ARGUMENT)
                 ByteArray(0)
             }

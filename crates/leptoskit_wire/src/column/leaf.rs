@@ -219,7 +219,6 @@ fn read_framed<'a>(cur: &mut Cursor<'a>, limits: &Limits) -> Result<(u8, Cursor<
 // ---------------------------------------------------------------------------
 // Boolean columns
 // ---------------------------------------------------------------------------
-
 /// Encodes `values` (`len >= 1`) as the smallest boolean column codec.
 pub fn encode_bool_col(out: &mut Vec<u8>, values: &[bool]) {
 	let n = values.len();
@@ -353,7 +352,6 @@ pub fn decode_bool_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> R
 // ---------------------------------------------------------------------------
 // Byte (u8 / i8) columns
 // ---------------------------------------------------------------------------
-
 /// Encodes a `u8` slice using RAW, CONST, or RLE.
 pub fn encode_u8_col(out: &mut Vec<u8>, values: &[u8]) {
 	let n = values.len();
@@ -482,7 +480,6 @@ pub fn decode_u8_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Res
 // ---------------------------------------------------------------------------
 // Unsigned integer (u16 / u32 / u64 / char) columns
 // ---------------------------------------------------------------------------
-
 struct U64Stats {
 	min_val: u64,
 	runs: usize,
@@ -869,7 +866,6 @@ pub fn decode_u64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 // ---------------------------------------------------------------------------
 // Signed integer (i16 / i32 / i64) columns
 // ---------------------------------------------------------------------------
-
 struct I64Stats {
 	min_val: i64,
 	runs: usize,
@@ -1281,7 +1277,6 @@ fn decode_i64_col_map<T: Clone>(
 // ---------------------------------------------------------------------------
 // 128-bit integer columns
 // ---------------------------------------------------------------------------
-
 /// Encodes `u128` values using RAW or CONST.
 pub fn encode_u128_col(out: &mut Vec<u8>, values: &[u128]) {
 	if values.is_empty() {
@@ -1391,7 +1386,6 @@ pub fn decode_i128_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> R
 // ---------------------------------------------------------------------------
 // Float (f32 / f64) columns: RAW_LE, CONST, RLE, XOR_BYTE, DICT, SCALED_INT
 // ---------------------------------------------------------------------------
-
 #[inline]
 const fn nonzero_bytes_u32(x: u32) -> usize {
 	((x & 0x0000_00FF) != 0) as usize
@@ -2183,7 +2177,6 @@ pub fn decode_f64_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> Re
 // ---------------------------------------------------------------------------
 // String columns (flat arena: data + offsets) — RAW, CONST, DICT, PREFIX
 // ---------------------------------------------------------------------------
-
 /// Contiguous string arena storing `n` UTF-8 strings with zero per-string allocations.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StrArena {
@@ -2602,6 +2595,7 @@ fn decode_str_prefix(p: &mut Cursor<'_>, count: usize, limits: &Limits) -> Resul
 		prev.truncate(pre);
 		prev.push_str(&suf_str[suf_pos..suf_end]);
 		arena.push(&prev);
+
 		suf_pos = suf_end;
 	}
 
@@ -2646,7 +2640,6 @@ fn decode_str_raw(p: &mut Cursor<'_>, count: usize, limits: &Limits) -> Result<S
 // ---------------------------------------------------------------------------
 // Bytes columns (flat arena: data + offsets) — RAW, CONST, DICT
 // ---------------------------------------------------------------------------
-
 /// Contiguous byte-blob arena storing `n` byte slices.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BytesArena {
@@ -2907,7 +2900,6 @@ pub fn decode_bytes_col(cur: &mut Cursor<'_>, count: usize, limits: &Limits) -> 
 // ---------------------------------------------------------------------------
 // FixedBytes columns (e.g., UUID = 16 bytes) — RAW, CONST, DICT
 // ---------------------------------------------------------------------------
-
 /// Encodes `count` fixed-width byte chunks of size `width`.
 pub fn encode_fixed_bytes_col(out: &mut Vec<u8>, data: &[u8], width: usize, count: usize) {
 	if count == 0 || width == 0 {

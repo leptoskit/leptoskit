@@ -435,6 +435,7 @@ impl Virtualizer {
 		} else {
 			0.0
 		};
+
 		self.scroll_offset = offset;
 		self.scrolled = true;
 	}
@@ -546,10 +547,12 @@ impl Virtualizer {
 		} else {
 			0.0
 		};
+
 		// The viewport stretched over where the next move would take it.
 		let start = (offset + lead.min(0.0)).max(0.0);
 		let end = offset + self.viewport + lead.max(0.0);
 		let (first, last) = Self::visible_range(layout, start, end - start)?;
+
 		// Items of one size cross a span in one of two counts, depending
 		// on where their edges fall. While the list moves, building the
 		// larger count keeps the window one size, so a recycling list
@@ -560,6 +563,7 @@ impl Virtualizer {
 				let most = ((end - start) / size).ceil() as usize + 1;
 				last.max(first.saturating_add(most - 1))
 			}
+
 			Layout::Uniform { .. } | Layout::Table(_) => last,
 		};
 
@@ -573,7 +577,9 @@ impl Virtualizer {
 		} else {
 			(self.overscan, self.overscan)
 		};
+
 		let first = first.saturating_sub(before);
+
 		let last = last.saturating_add(after).min(layout.len() - 1);
 
 		Some((first, last))

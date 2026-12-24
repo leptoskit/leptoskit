@@ -603,6 +603,7 @@ impl Project {
 			.into_iter()
 			.find(|service| service.name() == name)
 			.with_context(|| format!("[services.{name}] didn't resolve"))?;
+
 		let (package, external) = match &service.code {
 			crate::services::Code::Workspace { package, .. } => (package.clone(), None),
 			crate::services::Code::External { package, manifest } => {
@@ -620,6 +621,7 @@ impl Project {
 				)
 			}
 		};
+
 		ensure!(
 			service.settings.database,
 			"[services.{name}] has no database of its own; set `database = true` in it, or in its \
@@ -644,6 +646,7 @@ impl Project {
 			branch_databases: app.as_ref().is_some_and(|app| app.config.branch_databases),
 			..defaults
 		};
+
 		let installed = match &service.settings.source {
 			leptoskit_config::ServiceSource::Crate { .. } => Some("a registry"),
 			leptoskit_config::ServiceSource::Git { .. } => Some("git"),
@@ -759,6 +762,7 @@ impl Project {
 		else {
 			let url = crate::services::database::sqlite_url(&self.root, &self.name)?;
 			println!("using the development database {url}");
+
 			return Ok((url, None));
 		};
 		// Only on the development Postgres does leptoskit create, drop, or

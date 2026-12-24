@@ -361,10 +361,12 @@ async fn a_server_the_provider_doesnt_know_is_refused() {
 					Some(&cookie),
 				)
 				.await;
+
 			body::<ConsentRedirect>(decided).await.redirect_to
 		} else {
 			to
 		};
+
 		let code = param(&to, "code").unwrap();
 		let tokens: TokenResponse = body(app.trade(&client_id, &secret, &code, &[]).await).await;
 		assert_eq!(claims(&tokens.access_token)["aud"], FILES);
@@ -451,6 +453,7 @@ async fn devices_and_apps_acting_as_themselves_name_a_server_too() {
 			pairs.extend(resource.map(|resource| ("resource", resource)));
 			app.post_form("/oauth/token", &pairs, None).await
 		};
+
 		assert_eq!(
 			App::error(poll(Some(FILES)).await, StatusCode::BAD_REQUEST).await,
 			"invalid_target"
@@ -614,6 +617,7 @@ async fn the_mcp_server_is_guarded_and_tells_clients_where_to_sign_in() {
 		);
 		let session = app.post_json("/mcp", json!({}), Some(&cookie)).await;
 		assert_eq!(session.status(), StatusCode::UNAUTHORIZED);
+
 		let wrong = app
 			.with_bearer("POST", "/api/list_notes", &mcp.access_token)
 			.await;

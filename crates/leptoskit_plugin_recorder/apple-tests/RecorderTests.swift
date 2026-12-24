@@ -6,7 +6,6 @@ import XCTest
 /// and temporary directories; these never open the microphone or prompt.
 final class RecorderTests: XCTestCase {
     // MARK: Wire framing
-
     func testPermissionAndRecoveryRepliesMatchTheRustFraming() {
         XCTAssertEqual(encodePermission(RecorderWire.permissionDenied), Data([2, 0, 0, 0]))
         XCTAssertEqual(
@@ -92,6 +91,7 @@ final class RecorderTests: XCTestCase {
         XCTAssertEqual(try reader.i64(), 300_000)
         XCTAssertEqual(try reader.i64(), 900_000)
         XCTAssertEqual(try reader.f64(), -12.5, accuracy: 0)
+
         XCTAssertEqual(try reader.i64(), 42_000)
         XCTAssertEqual(try reader.u32(), RecorderWire.endedRotation)
         try reader.finished()
@@ -121,7 +121,6 @@ final class RecorderTests: XCTestCase {
     }
 
     // MARK: Level math
-
     func testFrameLevelsMeasureRmsAndPeakAgainstFullScale() {
         // A full-scale sine: RMS −3.01 dBFS, peak 0 dBFS.
         let loud = RecorderLevels.measure(sine(amplitude: 1, count: 480)[...])
@@ -149,19 +148,21 @@ final class RecorderTests: XCTestCase {
 
     func testSegmentTotalsAccumulateActiveAndQuietFrames() {
         var levels = SegmentLevels(thresholdDbfs: -45)
+
         for _ in 0..<10 {
             levels.add(RecorderLevels.measure(sine(amplitude: 1, count: 480)[...]))
         }
+
         for _ in 0..<5 {
             levels.add(RecorderLevels.measure([Float](repeating: 0, count: 480)[...]))
         }
+
         XCTAssertEqual(levels.durationMs, 450)
         XCTAssertEqual(levels.activeMs, 300)
         XCTAssertEqual(levels.peakDbfs, 0, accuracy: 0.001)
     }
 
     // MARK: Rotation timing
-
     func testSegmentsRotateExactlyAtTheBoundary() {
         // 5 seconds at 16 kHz: 80_000 samples per segment.
         XCTAssertEqual(RecorderLevels.frameSamples(sampleRate: 16_000), 480)
@@ -179,17 +180,18 @@ final class RecorderTests: XCTestCase {
         // Rotation lands on the boundary after a whole number of frames.
         let frames = 80_000 / 480
         var written = 0
+
         for _ in 0..<frames {
             XCTAssertNil(RecorderLevels.split(written: written, count: 480, segmentFrames: 80_000))
             written += 480
         }
+
         XCTAssertEqual(written, 79_680)
         // The last partial frame fills the segment and splits.
         XCTAssertEqual(RecorderLevels.split(written: written, count: 480, segmentFrames: 80_000), 320)
     }
 
     // MARK: Index journal and recovery
-
     func testJournalRoundTripsAndSkipsTornLines() throws {
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("recorder-tests-\(UUID().uuidString)")
@@ -261,6 +263,7 @@ final class RecorderTests: XCTestCase {
         let url = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("recorder-tests-\(UUID().uuidString)")
         let index = try RecorderIndex(url: url)
+
         for number in 1...3 {
             try index.recordOpen(filename: "seg-\(number).m4a", startedMs: Int64(100 * number), plannedMs: 1)
             try index.recordFinalised(
@@ -269,6 +272,7 @@ final class RecorderTests: XCTestCase {
             )
             try index.recordDelivered(filename: "seg-\(number).m4a")
         }
+
         XCTAssertEqual(try index.read().count, 9)
 
         let keeping = [
@@ -310,6 +314,7 @@ private func start(
     writer.u32(sampleRate)
     writer.u32(bitrate)
     try writer.f64(threshold)
+
     return writer.bytes()
 }
 
@@ -343,22 +348,27 @@ private struct Reader {
 
     mutating func string() throws -> String {
         let length = try u32()
+
         guard length != RecorderWire.absentLength else {
             struct Absent: Error {}
             throw Absent()
         }
+
         let count = Int(length)
         position += count
+
         guard let value = String(bytes: bytes[position - count..<position], encoding: .utf8) else {
             struct Invalid: Error {}
             throw Invalid()
         }
+
         return value
     }
 
     mutating func optional() throws -> String? {
         if try u32() == RecorderWire.absentLength { return nil }
         position -= 4
+
         return try string()
     }
 
@@ -371,6 +381,7 @@ private struct Reader {
 
     private mutating func load<T>(_ size: Int, _ decode: (UnsafeRawBufferPointer) throws -> T) throws -> T {
         defer { position += size }
+
         return try bytes.withUnsafeBytes { raw in
             try decode(UnsafeRawBufferPointer(rebasing: raw[position..<position + size]))
         }

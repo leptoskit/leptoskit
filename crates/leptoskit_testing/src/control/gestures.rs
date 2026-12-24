@@ -1549,6 +1549,7 @@ mod tests {
 			MOVE_MS,
 		)
 		.unwrap();
+
 		assert_eq!(pan[0]["actions"][2]["x"], 10 + PAN_DISTANCE);
 		const _: () = assert!(PAN_DISTANCE > 18);
 		const _: () = assert!(HOLD_MS > 500);
@@ -1629,6 +1630,7 @@ mod tests {
 		assert!(injects.len() >= 2, "down and the later positions");
 		let down = injects[0]["events"].as_array().expect("events");
 		assert!(event_has(down, "ABS_MT_SLOT", 0));
+
 		assert!(event_has(down, "ABS_MT_SLOT", 1));
 		assert!(event_has(down, "ABS_MT_POSITION_X", 160));
 		assert!(event_has(down, "ABS_MT_POSITION_X", 240));

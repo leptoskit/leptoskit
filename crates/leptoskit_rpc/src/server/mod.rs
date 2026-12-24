@@ -21,6 +21,7 @@ mod ambient;
 mod approval;
 #[cfg(feature = "live")]
 pub mod channel;
+
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod cx;
 #[cfg(any(feature = "live-streams", feature = "postgres", feature = "sqlite"))]
@@ -45,6 +46,7 @@ pub(crate) mod respond;
 mod roles;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod run;
+
 #[cfg(feature = "db")]
 mod services;
 #[cfg(any(feature = "live-streams", feature = "postgres", feature = "sqlite"))]
@@ -58,6 +60,7 @@ pub(crate) mod transport;
 #[cfg(any(feature = "live-streams", feature = "postgres", feature = "sqlite"))]
 pub(crate) fn mount_path(path: &str) -> String {
 	let trimmed = path.trim_matches('/');
+
 	if trimmed.is_empty() {
 		crate::live::LIVE_PATH.to_owned()
 	} else {
@@ -79,6 +82,7 @@ pub use channel::ChannelRegistration;
 pub use cx::MutationCx;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use cx::QueryCx;
+
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use cx::ReadSink;
 #[cfg(any(feature = "live-streams", feature = "postgres", feature = "sqlite"))]

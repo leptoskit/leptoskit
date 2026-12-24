@@ -197,6 +197,7 @@ pub(super) fn run(
 
 				offers.clone()
 			};
+
 			let mut body = json!({ "parts": parts });
 
 			if let Some(email) = email {
@@ -377,6 +378,7 @@ fn list_text(search: Option<&str>, organisations: &Value) -> String {
 			Some(search) if !search.trim().is_empty() => {
 				format!("No organisation matches {}.", printable(search))
 			}
+
 			_ => "No organisations yet.".to_owned(),
 		};
 	}

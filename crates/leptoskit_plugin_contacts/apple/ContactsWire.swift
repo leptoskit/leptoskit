@@ -48,7 +48,9 @@ struct ContactsRecord: Equatable {
     static func decodeQueryLimit(_ bytes: UnsafeRawBufferPointer) throws -> Int {
         var cursor = 0
         let limit = Int(try readU32(bytes, cursor: &cursor))
+
         guard cursor == bytes.count else { throw PluginError.invalidArgument }
+
         guard limit > 0, limit <= maxQuery else { throw PluginError.invalidArgument }
 
         return limit
@@ -59,6 +61,7 @@ struct ContactsRecord: Equatable {
 
         var result = Data(capacity: 4 + contacts.count * 32)
         write(&result, UInt32(contacts.count))
+
         for contact in contacts {
             result.append(try contact.encode())
         }
@@ -76,6 +79,7 @@ struct ContactsRecord: Equatable {
 
     private static func optional(_ value: String?, max: Int) throws -> String? {
         guard let value else { return nil }
+
         guard !value.isEmpty, value.utf8.count <= max, !value.contains("\0") else {
             throw PluginError.invalidArgument
         }

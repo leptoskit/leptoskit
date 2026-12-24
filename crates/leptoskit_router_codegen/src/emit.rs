@@ -204,11 +204,13 @@ fn html_shell_code(table: &Table) -> Result<Option<TokenStream>, String> {
 	} else {
 		quote!(_view)
 	};
+
 	let route_binding = if uses_route {
 		quote!(let route = navigation.current();)
 	} else {
 		quote!()
 	};
+
 	let html_call = call(html, |by_ref| {
 		if by_ref {
 			quote!(&route)
@@ -459,6 +461,7 @@ fn render_code(table: &Table) -> Result<TokenStream, String> {
 				} else {
 					quote!()
 				};
+
 			let lazy_nav_let = if page_uses_nav {
 				quote!(let lazy_navigation = ::core::clone::Clone::clone(navigation);)
 			} else {
@@ -470,10 +473,12 @@ fn render_code(table: &Table) -> Result<TokenStream, String> {
 					(Target::Struct { unit: true, .. }, false) | (_, true) => quote!(#page_route),
 					(_, false) => quote!(::core::clone::Clone::clone(#page_route)),
 				})?;
+
 				quote!(#private::IntoView::into_view(#loading_expr))
 			} else {
 				quote!(#private::View())
 			};
+
 			let async_page = call_lazy(&route.page_call, &route.target, &page_route)?;
 			let render_call = quote! {
 				#private::render_lazy(
@@ -483,6 +488,7 @@ fn render_code(table: &Table) -> Result<TokenStream, String> {
 					move || async move { #private::IntoView::into_view(#async_page.await) },
 				)
 			};
+
 			if lazy_route_let.is_empty() && lazy_nav_let.is_empty() {
 				render_call
 			} else {
@@ -548,10 +554,12 @@ fn async_render_code(table: &Table) -> Result<TokenStream, String> {
 	for route in &table.routes {
 		let variant = ident(&route.variant)?;
 		let is_lazy = route.page_call.is_lazy;
+
 		let lazy_pattern = match &route.target {
 			Target::Unit | Target::Struct { unit: true, .. } => quote!(Self::#variant),
 			Target::Struct { .. } | Target::NotFound => quote!(Self::#variant(_)),
 		};
+
 		lazy_arms.push(quote!(#lazy_pattern => #is_lazy));
 
 		let calls = std::iter::once(&route.page_call).chain(route.layouts.iter().rev());
@@ -568,9 +576,11 @@ fn async_render_code(table: &Table) -> Result<TokenStream, String> {
 
 		let pattern = match &route.target {
 			Target::Unit | Target::Struct { unit: true, .. } => quote!(Self::#variant),
+
 			Target::Struct { .. } | Target::NotFound if page_takes_route => {
 				quote!(Self::#variant(route))
 			}
+
 			Target::Struct { .. } | Target::NotFound => quote!(Self::#variant(_)),
 		};
 
@@ -670,6 +680,7 @@ fn wrap_layouts(
 		} else {
 			layout_call
 		};
+
 		inner.push(std::mem::replace(&mut outermost, wrapped));
 	}
 
@@ -694,6 +705,7 @@ fn call_lazy(
 		Prop::Navigation { .. } => quote!(lazy_navigation),
 		Prop::Children => unreachable!("a page never takes children"),
 	});
+
 	Ok(quote!(#(#modules)::*::#function(#(#arguments),*)))
 }
 
@@ -709,6 +721,7 @@ fn call(call: &Call, route: impl Fn(bool) -> TokenStream) -> Result<TokenStream,
 		Prop::Navigation { by_ref: false } => quote!(::core::clone::Clone::clone(navigation)),
 		Prop::Children => quote!(#private::Fragment::new().with(view)),
 	});
+
 	Ok(quote!(#(#modules)::*::#function(#(#arguments),*)))
 }
 

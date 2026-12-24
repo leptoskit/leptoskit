@@ -15,6 +15,7 @@ pub fn suspense(
 	children: impl FnOnce() -> HtmlNode,
 ) -> HtmlNode {
 	let rendered = children();
+
 	if let Some(ctx) = SuspenseContext::current()
 		&& ctx.pending() > 0
 	{
@@ -31,6 +32,7 @@ pub fn suspense_element(
 	children: impl FnOnce() -> Element,
 ) -> Element {
 	let rendered = children();
+
 	if let Some(ctx) = SuspenseContext::current()
 		&& ctx.pending() > 0
 	{
@@ -68,6 +70,7 @@ pub fn error_boundary_catching(
 			} else {
 				"unexpected panic inside ErrorBoundary".to_owned()
 			};
+
 			fallback(message)
 		}
 	}

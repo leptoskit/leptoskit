@@ -54,9 +54,11 @@ internal data class ContactsRecord(
 
         fun decodeQueryLimit(payload: ByteBuffer): Int {
             val bytes = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+
             if (bytes.remaining() != 4) throw invalid()
 
             val limit = bytes.int
+
             if (limit < 1 || limit > MAX_QUERY) throw invalid()
 
             return limit
@@ -69,6 +71,7 @@ internal data class ContactsRecord(
             val size = 4 + encoded.sumOf { it.size }
             val result = ByteBuffer.allocate(size).order(ByteOrder.LITTLE_ENDIAN)
             result.putInt(contacts.size)
+
             for (bytes in encoded) {
                 result.put(bytes)
             }
@@ -83,6 +86,7 @@ internal data class ContactsRecord(
             val name = required(readString(bytes), MAX_NAME_BYTES)
             val phone = optional(readString(bytes).ifEmpty { null }, MAX_PHONE_BYTES)
             val email = optional(readString(bytes).ifEmpty { null }, MAX_EMAIL_BYTES)
+
             if (bytes.hasRemaining()) throw invalid()
 
             return ContactsRecord(id, name, phone, email)
@@ -102,6 +106,7 @@ internal data class ContactsRecord(
             max: Int,
         ): String? {
             if (value == null) return null
+
             if (value.isEmpty() || value.length > max || '\u0000' in value) throw invalid()
 
             return value
@@ -111,6 +116,7 @@ internal data class ContactsRecord(
             if (bytes.remaining() < 4) throw invalid()
 
             val size = bytes.int
+
             if (size < 0 || bytes.remaining() < size) throw invalid()
 
             // Android's ByteBuffer.limit returns Buffer, which has no order().

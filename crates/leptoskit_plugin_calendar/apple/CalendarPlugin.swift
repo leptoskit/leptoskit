@@ -24,6 +24,7 @@ public final class CalendarPlugin: NSObject, NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
+
         guard let method = CalendarMethod(rawValue: method) else { throw PluginError.unavailable }
 
         switch method {
@@ -69,6 +70,7 @@ public final class CalendarPlugin: NSObject, NativePlugin {
 
     private func requestAccess() async throws -> Data {
         try requireUsageDescription()
+
         if EKEventStore.authorizationStatus(for: .event) != .notDetermined {
             return encode(status())
         }
@@ -77,11 +79,13 @@ public final class CalendarPlugin: NSObject, NativePlugin {
 
         busy = true
         defer { busy = false }
+
         if #available(iOS 17.0, macOS 14.0, *) {
             _ = try await store.requestFullAccessToEvents()
         } else {
             _ = try await store.requestAccess(to: .event)
         }
+
         guard !closed else { throw PluginError.cancelled }
 
         return encode(status())
@@ -95,12 +99,14 @@ public final class CalendarPlugin: NSObject, NativePlugin {
 
     private func listCalendars() throws -> Data {
         try requireGranted()
+
         if busy { throw PluginError.busy }
 
         busy = true
         defer { busy = false }
 
         var calendars: [CalendarRecord] = []
+
         for calendar in store.calendars(for: .event) {
             if calendars.count >= CalendarRecord.maxCalendars { break }
 
@@ -131,6 +137,7 @@ public final class CalendarPlugin: NSObject, NativePlugin {
         )
     ) throws -> Data {
         try requireGranted()
+
         if busy { throw PluginError.busy }
 
         busy = true
@@ -139,6 +146,7 @@ public final class CalendarPlugin: NSObject, NativePlugin {
         guard let calendar = store.calendar(withIdentifier: request.calendarID) else {
             throw PluginError.invalidArgument
         }
+
         guard calendar.allowsContentModifications else { throw PluginError.permissionDenied }
 
         let event = EKEvent(eventStore: store)
@@ -149,6 +157,7 @@ public final class CalendarPlugin: NSObject, NativePlugin {
         event.notes = request.notes
         event.location = request.location
         try store.save(event, span: .thisEvent, commit: true)
+
         guard !closed else { throw PluginError.cancelled }
 
         return try CalendarEventRecord.encodeEventID(event.eventIdentifier)
@@ -156,12 +165,14 @@ public final class CalendarPlugin: NSObject, NativePlugin {
 
     private func getEvent(id: String) throws -> Data {
         try requireGranted()
+
         if busy { throw PluginError.busy }
 
         busy = true
         defer { busy = false }
 
         guard let event = store.event(withIdentifier: id) else { throw PluginError.invalidArgument }
+
         guard !closed else { throw PluginError.cancelled }
 
         return try Self.record(from: event).encode()
@@ -171,6 +182,7 @@ public final class CalendarPlugin: NSObject, NativePlugin {
         _ query: (startMs: Int64, endMs: Int64, limit: Int)
     ) throws -> Data {
         try requireGranted()
+
         if busy { throw PluginError.busy }
 
         busy = true
@@ -182,6 +194,7 @@ public final class CalendarPlugin: NSObject, NativePlugin {
             calendars: nil
         )
         var events: [CalendarEventRecord] = []
+
         for event in store.events(matching: predicate) {
             if events.count >= query.limit { break }
 
@@ -201,6 +214,7 @@ public final class CalendarPlugin: NSObject, NativePlugin {
         let description = [full, legacy]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty }
+
         guard description != nil else { throw PluginError.invalidArgument }
 
         // Keep the context reference live so generated hosts that require a

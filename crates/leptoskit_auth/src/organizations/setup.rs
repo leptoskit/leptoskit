@@ -160,14 +160,17 @@ impl Auth {
 		part: Option<Part>,
 	) -> Result<Organization> {
 		let options = self.organization_options()?;
+
 		let refused = match self.membership_for(me, organization).await {
 			Ok((row, mine)) => match permit(options, &mine, permission) {
 				Ok(()) => return Ok(row),
 				Err(refused) => refused,
 			},
+
 			Err(refused @ (AuthError::NotFound | AuthError::OrganizationPolicy(_))) => refused,
 			Err(other) => return Err(other),
 		};
+
 		let Some(part) = part else {
 			return Err(refused);
 		};
@@ -380,6 +383,7 @@ impl Auth {
 				Some(account) => crate::mfa::primary_email(db, account).await?,
 				None => None,
 			};
+
 			let rendered = self
 				.inner
 				.email_renderer
@@ -453,6 +457,7 @@ impl Auth {
 		let row = Organization::find(db, link.organization_id)
 			.await?
 			.ok_or(AuthError::NotFound)?;
+
 		let invited_by = match link.created_by {
 			Some(account) => crate::mfa::primary_email(db, account)
 				.await?

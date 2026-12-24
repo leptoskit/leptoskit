@@ -253,6 +253,7 @@ impl MembersState {
 	/// verified domains doesn't show an empty list.
 	fn requests(&self, organization: Id<Organization>) -> Option<Element> {
 		let messages = use_messages();
+
 		let body = match self.requests.data() {
 			Some(requests) if requests.is_empty() => return None,
 			Some(requests) => {
@@ -350,6 +351,7 @@ impl MembersState {
 					} else {
 						Done::Declined(who.clone())
 					}));
+
 					this.members_focus.request();
 				})
 				.on_error(move |args| this.answer_problem.set(Some(args.error))),
@@ -375,6 +377,7 @@ impl MembersState {
 	fn members(&self, organization: &ActiveOrganization, manages: bool) -> Vec<Element> {
 		let Some(people) = self.list.data() else {
 			let list = self.list;
+
 			return vec![unloaded(self.list.error(), move || drop(list.refetch()))];
 		};
 		let appearance = use_appearance();
@@ -386,6 +389,7 @@ impl MembersState {
 		let said = self
 			.done_words()
 			.filter(|_| !matches!(self.done.get(), Some(Done::Revoked(_))));
+
 		// Only an owner gives or changes the owner role.
 		let roles: Vec<RoleInfo> = self
 			.roles
@@ -485,6 +489,7 @@ impl MembersState {
 				.find(|role| role.default)
 				.map(|role| role.name.clone())
 		});
+
 		let send = move || this.send(organization);
 		let chooser = role.map(|role| {
 			let choices = role_menu(
@@ -696,6 +701,7 @@ impl MembersState {
 					if refuses(Some(&args.error), EMAIL_REFUSALS) {
 						this.email_focus.request();
 					}
+
 					this.invite_problem.set(Some(args.error));
 				}),
 		);

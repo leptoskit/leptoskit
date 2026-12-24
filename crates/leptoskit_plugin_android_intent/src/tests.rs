@@ -203,6 +203,7 @@ fn conversions_pick_the_matching_bundle_type() {
 	assert_eq!(Extra::from(String::from("a")), Extra::String("a".into()));
 	assert_eq!(Extra::from(&[1_u8][..]), Extra::Bytes(vec![1]));
 	assert_eq!(Extra::from(vec![1_u8]), Extra::Bytes(vec![1]));
+
 	assert_eq!(Extra::from(vec![true]), Extra::BoolArray(vec![true]));
 	assert_eq!(Extra::from(vec![1_i32]), Extra::IntArray(vec![1]));
 	assert_eq!(Extra::from(vec![1_i64]), Extra::LongArray(vec![1]));
@@ -227,6 +228,7 @@ fn extras_replace_duplicate_keys_like_a_bundle() {
 	assert_eq!(keys, ["a", "b"]);
 	let intent = view().extras(extras.clone()).extra("b", 4);
 	assert_eq!(intent.extras.get("b"), Some(&Extra::Int(4)));
+
 	assert_eq!((&extras).into_iter().count(), 2);
 }
 
@@ -544,6 +546,7 @@ fn string_fields_are_bounded_exactly() {
 		Err(Error::TooLarge)
 	);
 	let packaged = || view().package("com.example");
+
 	assert!(packaged().component(name(MAX_NAME_BYTES)).encode().is_ok());
 	assert_eq!(
 		packaged().component(name(MAX_NAME_BYTES + 1)).encode(),
@@ -967,6 +970,7 @@ fn resolved_activity_replies_are_strict() {
 	string(&mut expected, b"Settings");
 	assert_eq!(bytes, expected);
 	assert_eq!(ResolvedActivity::decode(&bytes), Ok(Some(settings.clone())));
+
 	assert_eq!(ResolvedActivity::encode(None).unwrap(), [0, 0, 0, 0]);
 	assert_eq!(ResolvedActivity::decode(&[0, 0, 0, 0]), Ok(None));
 
@@ -996,6 +1000,7 @@ fn resolved_activity_replies_are_strict() {
 		ResolvedActivity::encode(Some(&relative)),
 		Err(Error::InvalidArgument)
 	);
+
 	let bad_package = ResolvedActivity {
 		package_name: "com..settings".into(),
 		..settings
@@ -1051,6 +1056,7 @@ fn requests_decode_per_method() {
 		Ok(Request::LaunchChooser(_))
 	));
 	let uri = b"intent:#Intent;action=a;end";
+
 	assert!(matches!(
 		decode_request(PARSE_AND_LAUNCH, uri),
 		Ok(Request::ParseAndLaunch(_))

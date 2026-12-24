@@ -15,7 +15,6 @@
 //! let page = typefaces_example::Page();
 //! assert!(!page.children.is_empty());
 //! ```
-
 use leptoskit::prelude::*;
 
 /// The line every sample sets.

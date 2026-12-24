@@ -209,6 +209,7 @@ mod tests {
 		);
 		// A broken escape is kept as it came.
 		assert_eq!(percent_decoded("100%"), "100%");
+
 		assert_eq!(percent_decoded("%FF%FE"), "%FF%FE");
 	}
 

@@ -211,6 +211,7 @@ fn everything() -> Lab {
 		"if [ \"$1\" = simctl ]; then printf '%s\\n' '-- iOS 18.0 (22A3351) --'; fi",
 	);
 	lab.reports("pkg-config", "4.10.0");
+
 	lab.tool(
 		"java",
 		"printf '%s\\n' 'openjdk version \"21.0.2\" 2024-01-16' >&2",
@@ -302,6 +303,7 @@ fn optional_tools_warn_without_failing_the_run() {
 	let output = lab.doctor(&[], &[]);
 	succeeds(&output);
 	carries(&output, "▲ wasm-opt");
+
 	carries(&output, "▲ esbuild");
 
 	carries(
@@ -336,6 +338,7 @@ fn android_reports_missing_sdk_platform_ndk_and_cmake_before_any_build() {
 	carries(&output, "install it with `sdkmanager \"cmake;3.31.11\"`");
 	carries(&output, "▲ Android: x86_64-linux-android");
 	carries(&output, "▲ Android: platform tools");
+
 	complains(&output, "4 required checks failed");
 }
 
@@ -358,6 +361,7 @@ fn an_android_sdk_without_a_platform_or_cmake_versions_is_reported() {
 	fails(&output);
 	carries(&output, "the SDK's cmake directory is empty");
 	carries(&output, "missing android-36");
+
 	carries(
 		&output,
 		"missing; `leptoskit dev` needs adb from platform-tools",

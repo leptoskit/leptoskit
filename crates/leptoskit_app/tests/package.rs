@@ -69,6 +69,7 @@ fn a_complete_artifact_can_be_repackaged_for_the_public_domain() {
 	for example in leptoskit_docs_site::play::EXAMPLES {
 		let page = out.join("docs/play").join(example.name).join("index.html");
 		let framed = std::fs::read_to_string(&page).unwrap();
+
 		assert!(
 			framed.contains(&format!(r#"<base href="/docs/play/{}/" />"#, example.name)),
 			"{}",

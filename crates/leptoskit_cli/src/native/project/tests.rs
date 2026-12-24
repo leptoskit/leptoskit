@@ -403,6 +403,7 @@ fn the_camera_plugin_registers_without_a_presentation_context() {
 		!source.contains("CameraPlugin(context: context)"),
 		"{source}"
 	);
+
 	std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -1079,6 +1080,7 @@ fn ios_signs_with_selected_plugin_entitlements_and_drops_them_when_deselected() 
 		"CODE_SIGN_ENTITLEMENTS = {};",
 		serde_json::to_string(path.to_str().unwrap()).unwrap()
 	);
+
 	assert_eq!(
 		std::fs::read_to_string(&project)
 			.unwrap()
@@ -1309,6 +1311,7 @@ fn the_android_push_configuration_comes_and_goes_with_the_setting() {
 		&root.join("hosts/android/app/src/main/AndroidManifest.xml"),
 		"<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"><application/></manifest>",
 	);
+
 	fixture(&app_script, include_str!("../templates/build.gradle.kts"));
 	fixture(&configuration, "{}");
 	let bytes = |path: &Path| std::fs::read(path).unwrap();

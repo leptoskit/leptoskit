@@ -382,6 +382,7 @@ impl Fcm {
 			// Refresh once, but send again only through the durable queue:
 			// every push request must consume the eight-request budget.
 			let _refresh = self.access_token().await;
+
 			return Outcome::AuthRejected {
 				after: Some(Duration::from_secs(1)),
 			};

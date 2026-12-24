@@ -211,6 +211,7 @@ pub fn validate_mime(mime: &str) -> Result<(), Error> {
 	let Some((kind, subtype)) = mime.split_once('/') else {
 		return Err(Error::InvalidArgument);
 	};
+
 	let valid = match (kind, subtype) {
 		("*", "*") => true,
 		("*", _) => false,

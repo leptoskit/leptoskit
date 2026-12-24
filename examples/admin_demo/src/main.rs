@@ -81,6 +81,7 @@ fn main() -> Result<()> {
 		.is_some_and(|argument| !argument.starts_with("--"))
 	{
 		leptoskit_cli::cli::main();
+
 		return Ok(());
 	}
 
@@ -175,6 +176,7 @@ async fn run(real: bool, seed: bool) -> Result<()> {
 	} else {
 		Arc::new(executor::Simulated::new(service.clone(), COMMITTED))
 	};
+
 	let worker = service.worker(executor)?;
 
 	let main_listener = tokio::net::TcpListener::bind("127.0.0.1:4800").await?;
@@ -227,6 +229,7 @@ async fn run(real: bool, seed: bool) -> Result<()> {
 					Err(error) => Err(error),
 				}
 			}
+
 			Ok(()) => Ok(None),
 			Err(error) => Err(error),
 		};

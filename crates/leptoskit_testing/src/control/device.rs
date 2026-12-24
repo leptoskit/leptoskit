@@ -2166,6 +2166,7 @@ mod plan_tests {
 			.is_err()
 		);
 		assert!(inject_pinch(&android, None, 40, 40, 20, 40, 300, timeout).is_err());
+
 		assert!(inject_tap(&target(TargetKind::Android, None), None, 1, 1, timeout).is_err());
 		assert!(inject_tap(&linux, None, -1, 1, timeout).is_err());
 

@@ -410,6 +410,7 @@ pub fn flush_effects() {
 
 		if total_runs > MAX_FLUSH_PASSES {
 			let node_id = effect.node_id();
+
 			let node_runs = match per_node_runs.binary_search_by_key(&node_id, |(id, _)| *id) {
 				Ok(index) => {
 					per_node_runs[index].1 += 1;
@@ -523,6 +524,7 @@ pub(crate) fn track_source(source: &dyn Source, any_source: &dyn Fn() -> AnySour
 
 		if observer::has_observer() {
 			let src_id = source.node_id();
+
 			if let Some(sub_id) = subscriber.node_id() {
 				observer::emit_subscribed(src_id, sub_id);
 			}
@@ -633,6 +635,7 @@ impl<T> SmallList<T> {
 	#[inline(never)]
 	fn spill_and_push(&mut self, value: T) {
 		let prev = std::mem::replace(self, Self::Empty);
+
 		if let Self::One(first) = prev {
 			*self = Self::Many(vec![first, value]);
 		}
@@ -738,6 +741,7 @@ impl SubscriberSet {
 		if self.subscribers.is_empty() {
 			return SmallList::Empty;
 		}
+
 		self.subscribers.retain(|sub| sub.1.strong_count() > 0);
 		self.subscribers.snapshot()
 	}

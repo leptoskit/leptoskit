@@ -676,6 +676,7 @@ fn gesture_steps_reach_the_driver_as_pointer_actions() {
 	let actions = &requests[4]["actions"];
 	assert_eq!(actions[0]["id"], "leptoskit-tap");
 	assert_eq!(requests[5]["actions"][0]["actions"][2]["duration"], 600);
+
 	assert_eq!(requests[6]["actions"][0]["actions"][2]["x"], 280);
 	assert_eq!(requests[7]["actions"].as_array().unwrap().len(), 2);
 	assert_eq!(actions[0]["parameters"]["pointerType"], "touch");
@@ -732,12 +733,15 @@ fn macos_pointer_actions_use_a_mouse_not_touch() {
 	};
 	let outcome = leptoskit_testing::control::run(&document);
 	assert!(outcome.passed, "{:?}", outcome.error);
+
 	let requests = server.join().unwrap();
+
 	for request in &requests[3..=7] {
 		for source in request["actions"].as_array().unwrap() {
 			assert_eq!(source["parameters"]["pointerType"], "mouse", "{source}");
 		}
 	}
+
 	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
 }
 
@@ -823,6 +827,7 @@ fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
 		outcome.steps[2].value.as_ref().and_then(Value::as_str),
 		Some(r#"typed into e2 textfield "Search" at 300,320"#)
 	);
+
 	let snap_artifact = outcome.steps[0].artifact.as_ref().unwrap();
 	assert!(
 		snap_artifact
@@ -914,6 +919,7 @@ fn driver_snapshot_unchanged_and_pinned_ref_enforcement() {
 		Some(format!("unchanged hash={hash}").as_str())
 	);
 	assert!(outcome2.steps[0].artifact.is_none());
+
 	assert!(
 		!ref_file.exists(),
 		"unchanged snapshot must not rewrite the ref file"
@@ -967,6 +973,7 @@ fn driver_snapshot_unchanged_and_pinned_ref_enforcement() {
 		"{:?}",
 		outcome4.error
 	);
+
 	server4.join().unwrap();
 	let _ = std::fs::remove_dir_all(&artifacts_root);
 }

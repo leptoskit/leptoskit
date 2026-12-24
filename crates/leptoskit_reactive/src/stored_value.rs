@@ -208,7 +208,6 @@ impl<T: 'static> Dispose for StoredValue<T> {
 // ---------------------------------------------------------------------------
 // Thread-local storage for !Send values (e.g. browser DOM handles / Closures)
 // ---------------------------------------------------------------------------
-
 struct LocalEntry {
 	generation: u32,
 	value: Option<Box<dyn Any>>,
@@ -233,6 +232,7 @@ impl LocalArena {
 
 	fn drain_pending(&mut self) {
 		let pending = mem::take(&mut *self.pending_dispose.lock());
+
 		for (slot, generation) in pending {
 			self.remove(slot, generation);
 		}
@@ -241,13 +241,17 @@ impl LocalArena {
 	fn insert(&mut self, value: Box<dyn Any>) -> (u32, u32, PendingDispose) {
 		self.drain_pending();
 		let pending = Arc::clone(&self.pending_dispose);
+
 		if let Some(slot) = self.free.pop() {
 			let entry = &mut self.entries[slot as usize];
 			entry.generation = entry.generation.wrapping_add(1).max(1);
 			entry.value = Some(value);
+
 			return (slot, entry.generation, pending);
 		}
+
 		let slot = u32::try_from(self.entries.len()).expect("local arena slot capacity");
+
 		self.entries.push(LocalEntry {
 			generation: 1,
 			value: Some(value),
@@ -312,6 +316,7 @@ impl<T: 'static> LocalStoredValue<T> {
 			if entry.generation != self.generation {
 				return None;
 			}
+
 			let typed = entry.value.as_ref()?.downcast_ref::<T>()?;
 			Some(fun(typed))
 		})
@@ -325,6 +330,7 @@ impl<T: 'static> LocalStoredValue<T> {
 			if entry.generation != self.generation {
 				return None;
 			}
+
 			let typed = entry.value.as_mut()?.downcast_mut::<T>()?;
 			Some(fun(typed))
 		})

@@ -35,6 +35,7 @@ mod asset;
 mod bvh;
 #[cfg(feature = "renderer")]
 pub mod compute_skin;
+
 #[cfg(feature = "renderer")]
 mod environment;
 #[cfg(feature = "renderer")]
@@ -50,6 +51,7 @@ pub mod graph;
 pub mod host;
 #[cfg(feature = "renderer")]
 pub mod ibl;
+
 #[cfg(feature = "renderer")]
 mod image;
 #[cfg(feature = "renderer")]
@@ -76,6 +78,7 @@ pub mod screen_space;
 mod tangent;
 #[cfg(feature = "renderer")]
 mod upload;
+
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub mod web;
 #[cfg(feature = "renderer")]
@@ -99,6 +102,7 @@ pub use gi_sky::GpuParticle;
 pub use gi_sky::GpuParticleSystem;
 #[cfg(feature = "renderer")]
 pub use gi_sky::IrradianceProbe;
+
 #[cfg(feature = "renderer")]
 pub use gi_sky::IrradianceVolume;
 #[cfg(feature = "renderer")]
@@ -132,6 +136,7 @@ pub use gpu::Error;
 pub use gpu::Gpu;
 #[cfg(feature = "renderer")]
 pub use gpu::GpuDevice;
+
 #[cfg(feature = "renderer")]
 pub use gpu::RenderTier;
 #[cfg(feature = "renderer")]
@@ -255,6 +260,7 @@ pub use world_systems::HeightfieldTerrain;
 pub use world_systems::NavMesh;
 #[cfg(feature = "renderer")]
 pub use world_systems::NavPoly;
+
 #[cfg(feature = "renderer")]
 pub use world_systems::SceneInspectorSnapshot;
 #[cfg(feature = "renderer")]

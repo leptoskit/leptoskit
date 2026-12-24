@@ -54,6 +54,7 @@ fn generate_locked(root: &std::path::Path, config: &LeptoskitConfig, force: bool
 	} else {
 		None
 	};
+
 	let files = rendered(config, &plan, ranges.as_ref())?;
 	let files: Vec<_> = files
 		.iter()
@@ -102,12 +103,14 @@ fn rendered(
 			serde_json::to_string_pretty(&declaration)? + "\n",
 		),
 	];
+
 	for (host, edge) in edges {
 		files.push((
 			format!("edge-{host}.json"),
 			serde_json::to_string_pretty(&edge)? + "\n",
 		));
 	}
+
 	Ok(files)
 }
 
@@ -216,6 +219,7 @@ fn hosts(
 				ContainerRuntime::RootlessDocker => "rootless-docker",
 				ContainerRuntime::RootlessPodman => "rootless-podman",
 			});
+
 			json!({"name": host.name, "compute": declared.compute, "location": declared.location,
 			"server_type": declared.server_type, "exclusive": host.exclusive,
 			"requested_container_runtime": runtime})
@@ -271,6 +275,7 @@ mod tests {
 		let edge = directory.join("edge-web.json");
 		let edge_original = std::fs::read(&edge).unwrap();
 		assert!(directory.join("edge-compiler.json").is_file());
+
 		let original = std::fs::read(&main).unwrap();
 		let report: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
 		assert_eq!(report["provisioning"]["origin_tls"], "not_applicable");

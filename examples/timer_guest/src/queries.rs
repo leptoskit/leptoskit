@@ -121,6 +121,7 @@ async fn intervals(client: &QueryClient) {
 	// polls; `is_fetching` turns true as soon as the tick requests it. Settle
 	// a refetch requested while still mounted so the baseline includes it.
 	settle_fetch(&query).await;
+
 	owner.cleanup();
 	let unmounted = calls.load(Ordering::SeqCst);
 	try_sleep(Duration::from_millis(35))

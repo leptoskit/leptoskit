@@ -61,6 +61,7 @@ internal const val ACTIVITY_HIKING = 5
 internal const val ACTIVITY_STRENGTH = 6
 internal const val ACTIVITY_YOGA = 7
 internal const val ACTIVITY_HIGH_INTENSITY_INTERVAL_TRAINING = 8
+
 internal const val ACTIVITY_ROWING = 9
 internal const val ACTIVITY_ELLIPTICAL = 10
 internal const val ACTIVITY_STAIR_CLIMBING = 11
@@ -83,6 +84,7 @@ internal class WireWriter {
         output.write(value shr 8 and 0xFF)
         output.write(value shr 16 and 0xFF)
         output.write(value shr 24 and 0xFF)
+
         return this
     }
 
@@ -90,20 +92,24 @@ internal class WireWriter {
         for (shift in 0 until 64 step 8) {
             output.write((value shr shift and 0xFF).toInt())
         }
+
         return this
     }
 
     fun f64(value: Double): WireWriter {
         if (!value.isFinite()) throw PluginException(PluginException.NATIVE)
         i64(value.toRawBits())
+
         return this
     }
 
     fun string(value: String): WireWriter {
         val bytes = value.toByteArray(Charsets.UTF_8)
+
         if (bytes.size > MAX_STRING_BYTES) throw PluginException(PluginException.NATIVE)
         u32(bytes.size)
         output.write(bytes)
+
         return this
     }
 
@@ -113,11 +119,13 @@ internal class WireWriter {
         } else {
             string(value)
         }
+
         return this
     }
 
     fun raw(bytes: ByteArray): WireWriter {
         output.write(bytes)
+
         return this
     }
 
@@ -132,29 +140,35 @@ internal class WireReader(
 
     fun u32(): Int {
         requireAtLeast(4)
+
         return input.int
     }
 
     fun i64(): Long {
         requireAtLeast(8)
+
         return input.long
     }
 
     fun string(): String {
         val length = u32()
+
         if (length < 0 || length > input.remaining()) throw PluginException(PluginException.INVALID_ARGUMENT)
         val bytes = ByteArray(length)
         input.get(bytes)
         val text = String(bytes, Charsets.UTF_8)
+
         if (text.toByteArray(Charsets.UTF_8).size != length) {
             throw PluginException(PluginException.INVALID_ARGUMENT)
         }
+
         return text
     }
 
     fun optional(): String? =
         if (input.remaining() >= 4) {
             val mark = input.position()
+
             if (input.int == ABSENT_LENGTH) {
                 null
             } else {
@@ -194,6 +208,7 @@ internal class ReadRequest(
         pageSize = reader.u32()
         token = reader.optional()
         reader.finished()
+
         if (type !in SUPPORTED_TYPES || startMs >= endMs || pageSize !in 1..MAX_PAGE_SIZE || token == "") {
             throw PluginException(PluginException.INVALID_ARGUMENT)
         }
@@ -236,6 +251,7 @@ internal class TypesRequest(
         flags = reader.u32()
         reader.finished()
         mask = requested and ANDROID_TYPES
+
         if (requested == 0 || mask == 0 || (flags and 0b11.inv()) != 0) {
             throw PluginException(PluginException.INVALID_ARGUMENT)
         }
@@ -247,6 +263,7 @@ internal fun encodeRecord(record: Record): ByteArray {
     val writer = WireWriter()
     val (start, end) = intervalOf(record)
     val metadata = record.metadata
+
     if (metadata.id.isEmpty()) throw PluginException(PluginException.NATIVE)
     writer.string(metadata.id)
     writer.u32(typeCodeOf(record))
@@ -258,6 +275,7 @@ internal fun encodeRecord(record: Record): ByteArray {
     when (record) {
         is HeartRateRecord -> {
             writer.u32(record.samples.size)
+
             for (sample in record.samples) {
                 writer.i64(sample.time.toEpochMilli())
                 writer.f64(sample.beatsPerMinute.toDouble())
@@ -278,6 +296,7 @@ internal fun encodeRecord(record: Record): ByteArray {
 
         is SleepSessionRecord -> {
             writer.u32(record.stages.size)
+
             for (stage in record.stages) {
                 writer.i64(stage.startTime.toEpochMilli())
                 writer.i64(stage.endTime.toEpochMilli())
@@ -325,6 +344,7 @@ internal fun encodeRecord(record: Record): ByteArray {
             throw PluginException(PluginException.NATIVE)
         }
     }
+
     return writer.bytes()
 }
 
@@ -335,10 +355,13 @@ internal fun encodePage(
 ): ByteArray {
     val writer = WireWriter()
     writer.u32(records.size)
+
     for (record in records) {
         writer.raw(encodeRecord(record))
     }
+
     writer.optional(token)
+
     return writer.bytes()
 }
 

@@ -34,9 +34,11 @@ fn has_wasm32_target() -> bool {
 	else {
 		return false;
 	};
+
 	if !output.status.success() {
 		return false;
 	}
+
 	let libdir = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
 	std::fs::read_dir(&libdir).is_ok_and(|mut entries| {
 		entries.any(|entry| {
@@ -74,6 +76,7 @@ fn load_trace_guest_fixture() -> Option<Vec<u8>> {
 			"skipping `trace_guest_fixture` end-to-end test: rustc target `wasm32-unknown-unknown` \
 			 is not installed"
 		);
+
 		return None;
 	}
 
@@ -125,12 +128,15 @@ fn find_node_by_text(
 ) -> Option<NodeId> {
 	let surface = host.surface();
 	let mut stack: Vec<NodeId> = surface.root().into_iter().collect();
+
 	while let Some(id) = stack.pop() {
 		if surface.kind(id) == kind && surface.props(id).text.as_deref() == Some(text) {
 			return Some(id);
 		}
+
 		stack.extend(surface.children(id).iter().rev().copied());
 	}
+
 	None
 }
 
@@ -284,6 +290,7 @@ fn end_to_end_fixture_crash_saved_and_replayed_with_lk_debug() {
 	let json_file = json_val["outcome"]["detail"]["outcome"]["data"]["panic"]["location"]["file"]
 		.as_str()
 		.unwrap();
+
 	let json_line = json_val["outcome"]["detail"]["outcome"]["data"]["panic"]["location"]["line"]
 		.as_u64()
 		.unwrap();

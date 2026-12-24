@@ -224,6 +224,7 @@ impl FrameTextures {
 			{
 				Some((false, image.display_transform))
 			}
+
 			CameraPixels::YCbCr { y, cbcr } if y.is_complete(1) && cbcr.is_complete(2) => {
 				self.camera_pixels = Some(Arc::clone(&y.data));
 				let size = (y.width, y.height);
@@ -319,6 +320,7 @@ impl FrameTextures {
 				self.depth_scratch.reserve(total_bytes);
 				for row in 0..depth.height as usize {
 					let start = row * depth.row_stride as usize;
+
 					for raw in depth.data[start..start + depth.width as usize * 2]
 						.as_chunks::<2>()
 						.0
@@ -327,6 +329,7 @@ impl FrameTextures {
 						self.depth_scratch.extend_from_slice(&meters.to_le_bytes());
 					}
 				}
+
 				slot.write(queue, &self.depth_scratch, depth.width * 4);
 			}
 		}

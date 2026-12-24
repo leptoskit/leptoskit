@@ -196,6 +196,7 @@ impl Hosted {
 				source.join(&account).join("journal.sqlite3"),
 				dir.join("journal.sqlite3"),
 			)?;
+
 			let (store, _) = host.tenant(&account)?;
 			verify_store(&store)?;
 			store.interrupt_running()?;

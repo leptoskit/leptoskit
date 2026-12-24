@@ -30,6 +30,7 @@ private final class SystemPrintService: PrintService {
 
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             controller.present(animated: true) { _, _, error in
+
                 if let error {
                     continuation.resume(throwing: error)
                 } else {
@@ -48,6 +49,7 @@ private final class SystemPrintService: PrintService {
         switch job {
         case let .html(html):
             let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 612, height: 792))
+
             if let data = html.data(using: .utf8),
                let attributed = try? NSAttributedString(
                    data: data,
@@ -77,9 +79,11 @@ private final class SystemPrintService: PrintService {
         operation.showsProgressPanel = true
 
         let ok = operation.run()
+
         if !ok {
             // User cancelled or the panel failed; still a completed dialog callback.
         }
+
         _ = owner
     }
 }
@@ -105,6 +109,7 @@ public final class PrintPlugin: NativePlugin {
 
     public init(context: NativePluginContext) {
         self.context = context
+
         #if canImport(UIKit) || canImport(AppKit)
         service = SystemPrintService()
         #else

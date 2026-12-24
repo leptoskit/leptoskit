@@ -110,6 +110,7 @@ mod tests {
 			},
 			ReplayOutcome::NotReproduced,
 		];
+
 		for outcome in outcomes {
 			let json = serde_json::to_string(&outcome).unwrap();
 			assert_eq!(

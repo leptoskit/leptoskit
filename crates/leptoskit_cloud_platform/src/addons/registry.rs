@@ -23,9 +23,11 @@ pub(super) fn documents(
 	else {
 		return Ok(Vec::new());
 	};
+
 	if !edge {
 		return Ok(Vec::new());
 	}
+
 	let (secret, access, key) = credential_keys(&config.object_storage.credentials, false);
 	let host = format!("registry.{}", config.apps_domain);
 	// A persistent BoltDB cache is needed even with remote blob storage.
@@ -55,6 +57,7 @@ pub(super) fn documents(
 			&values,
 		)?,
 	)];
+
 	if *expose_ingress {
 		docs.push((
 			"30-registry",
@@ -77,5 +80,6 @@ pub(super) fn documents(
 			),
 		));
 	}
+
 	Ok(docs)
 }

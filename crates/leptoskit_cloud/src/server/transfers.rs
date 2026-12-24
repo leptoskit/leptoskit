@@ -99,6 +99,7 @@ pub(crate) async fn transfer_project(
 	}
 
 	projects::confirmed(confirm, &project.slug, "transfer the project", "slug")?;
+
 	let slug = match slug {
 		Some(slug) => {
 			projects::check_project_slug(&slug)?;
@@ -106,6 +107,7 @@ pub(crate) async fn transfer_project(
 		}
 		None => project.slug.clone(),
 	};
+
 	let project_id = project.id;
 	let environments = Environment::query()
 		.filter(|row| row.project_id.eq(project_id))
@@ -487,6 +489,7 @@ async fn write_sealed(tx: &Tx, sealed: &[(Id<Secret>, Vec<u8>)]) -> rpc::Result<
 		leptoskit_db::Dialect::Postgres => "bytea",
 		leptoskit_db::Dialect::Sqlite => "blob",
 	};
+
 	let mut binds = Vec::with_capacity(sealed.len() * 2);
 	let mut cases = String::new();
 	let mut ids = Vec::with_capacity(sealed.len());
@@ -518,5 +521,6 @@ fn bound(tx: &Tx, first: usize) -> [String; 2] {
 		leptoskit_db::Dialect::Postgres => '$',
 		leptoskit_db::Dialect::Sqlite => '?',
 	};
+
 	[first, first + 1].map(|at| format!("{mark}{at}"))
 }

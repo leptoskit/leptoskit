@@ -115,18 +115,23 @@ impl Manifest {
 				expected: PROTOCOL,
 			});
 		}
+
 		if self.id.is_empty() {
 			return Err(ManifestError::EmptyId);
 		}
+
 		if self.id.chars().any(|c| !c.is_ascii_lowercase() && c != '-') {
 			return Err(ManifestError::InvalidId(self.id.clone()));
 		}
+
 		if self.display_name.is_empty() {
 			return Err(ManifestError::EmptyDisplayName);
 		}
+
 		if self.version.is_empty() {
 			return Err(ManifestError::EmptyVersion);
 		}
+
 		Ok(())
 	}
 }
@@ -275,6 +280,7 @@ mod tests {
 		assert_eq!(manifest.validate(), Err(ManifestError::EmptyDisplayName));
 		manifest = sample_manifest();
 		manifest.version.clear();
+
 		assert_eq!(manifest.validate(), Err(ManifestError::EmptyVersion));
 	}
 

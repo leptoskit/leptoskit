@@ -1186,6 +1186,7 @@ const WORKSPACE_DOCKERIGNORE: &str = "\
 /// binaryen, selecting the npm platform package by architecture.
 fn esbuild_install_block() -> String {
 	let mut archives = String::new();
+
 	for (machine, package, checksum) in ESBUILD_ARCHIVES {
 		let _ = writeln!(
 			archives,
@@ -1221,6 +1222,7 @@ RUN case \"$(uname -m)\" in \\
 /// The `ARG` and `RUN` block that installs the pinned binaryen archive.
 fn binaryen_install_block() -> String {
 	let mut archives = String::new();
+
 	for (machine, checksum) in BINARYEN_ARCHIVES {
 		let _ = writeln!(archives, "      {machine}) checksum={checksum} ;; \\");
 	}

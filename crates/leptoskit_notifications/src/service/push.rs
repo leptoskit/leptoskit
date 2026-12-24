@@ -1539,7 +1539,6 @@ async fn attempt(
 	// The attempt boundary is here: everything after this line is the
 	// send itself, and a revocation that commits after this point may
 	// still see this attempt.
-
 	let Some(transport) = runtime
 		.transport(PushPlatform::from_str_value(&delivery.platform).unwrap_or(PushPlatform::Apns))
 	else {
@@ -1831,7 +1830,6 @@ async fn apply_outcome(
 				// together — and the siblings' own writes stay fenced on
 				// still being in the queue, so a sibling whose attempt
 				// answered first keeps its answer.
-
 				PushEndpoint::update()
 					.filter(|endpoint| {
 						endpoint.id.eq(delivery.endpoint)

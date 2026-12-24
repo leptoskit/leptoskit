@@ -645,6 +645,7 @@ mod tests {
 		assert_eq!(macos["appium:automationName"], "Mac2");
 		assert_eq!(macos["appium:appPath"], "/tmp/Lab.app");
 		assert!(macos.get("appium:app").is_none());
+
 		assert!(macos.get("appium:udid").is_none());
 		let installed = identity(
 			Platform::Macos,

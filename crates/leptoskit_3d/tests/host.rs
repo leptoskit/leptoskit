@@ -281,6 +281,7 @@ fn backends_parse_from_configuration_names() {
 fn scenes_draw_on_another_device_and_move_back() {
 	let (Ok(first), Ok(second)) = (Gpu::headless(), Gpu::headless()) else {
 		eprintln!("skipping: no GPU adapter");
+
 		return;
 	};
 	let hub: &'static Hub = Box::leak(Box::new(Hub::new()));
@@ -333,6 +334,7 @@ fn pointers_wake_independently_of_asset_events_and_end_on_close_or_cancel() {
 	let token = CancellationToken::new();
 	let mut call = plugin.invoke(NEXT_POINTER, payload(), token.clone());
 	let notifications = Arc::new(Counter(AtomicUsize::new(0)));
+
 	let waker = Waker::from(notifications.clone());
 	let mut context = Context::from_waker(&waker);
 	assert!(call.as_mut().poll(&mut context).is_pending());

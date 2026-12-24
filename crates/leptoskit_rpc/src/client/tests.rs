@@ -90,6 +90,7 @@ mod configured_roundtrip {
 				for (name, value) in request.headers() {
 					builder = builder.header(name, value);
 				}
+
 				let response = router
 					.oneshot(builder.body(axum::body::Body::from(request.body)).unwrap())
 					.await

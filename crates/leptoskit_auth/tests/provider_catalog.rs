@@ -57,10 +57,12 @@ fn app(db: &Db) -> App {
 /// given, and each one's own default otherwise.
 fn app_trusting(db: &Db, trust: Option<EmailTrust>) -> App {
 	let idp = FakeIdp::new();
+
 	let trusting = |provider: Provider| match trust {
 		Some(trust) => provider.email_trust(trust),
 		None => provider,
 	};
+
 	let auth = Auth::builder(db, Keys::single("test", [5; 32]))
 		.app_name("Notes")
 		.origin(ORIGIN)
@@ -447,6 +449,7 @@ async fn signs_up_each(db: &Db, trust: Option<EmailTrust>) {
 			.await
 			.unwrap()
 			.unwrap();
+
 		assert_eq!(identity.provider, provider);
 
 		assert_eq!(identity.subject, fixture.subject, "{provider}");

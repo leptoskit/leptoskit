@@ -185,6 +185,7 @@ max = 2
 	);
 	let search = production.services["search"];
 	assert_eq!(search.process.size, Size::M);
+
 	assert_eq!(
 		(search.process.scale.min(), search.process.scale.max()),
 		(1, 2)
@@ -228,6 +229,7 @@ min = 2
 	assert_eq!(staging.app.scale.max(), 2);
 	let preview = environment(&cloud, "preview");
 	assert_eq!(preview.app.sleep, Sleep::Never);
+
 	assert_eq!(preview.app.scale.max(), 2, "max defaults to min");
 }
 

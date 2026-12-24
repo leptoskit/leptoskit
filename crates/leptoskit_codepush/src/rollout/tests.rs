@@ -95,9 +95,11 @@ fn both_signatures_are_required_and_domain_separated() {
 		.clone_from(&release.signature.as_ref().unwrap().signature);
 	let other = ReleaseSigningKey::from_seed(&[8; 32]);
 	let untrusted = policy(1).sign(&release.manifest, &other).unwrap();
+
 	for invalid in [tampered, swapped, untrusted] {
 		assert!(state.accept(track, &release, &invalid, 10).is_err());
 	}
+
 	release
 		.signature
 		.as_mut()
@@ -147,6 +149,7 @@ fn signed_wrong_track_or_other_bundle_is_rejected_even_after_restart() {
 	}
 	let other = offer(2);
 	let control = policy(2).sign(&other.manifest, &key()).unwrap();
+
 	assert!(state.accept(track, &release, &control, 10).is_err());
 	assert!(state.decide(track, &other, &host(&version(0))).is_err());
 	let rotated = TrustedKeys::new([ReleaseSigningKey::from_seed(&[8; 32]).public_key()]).unwrap();
@@ -254,6 +257,7 @@ fn replay_equivocation_and_expiry_never_replace_the_high_water_mark() {
 		assert!(restored.accept(track, &release, &signed, 10).is_err());
 	}
 	let next = offer(2);
+
 	let same = policy(3).sign(&next.manifest, &key()).unwrap();
 	assert!(restored.accept(track, &next, &same, 10).is_err());
 	let expired = policy(4).sign(&next.manifest, &key()).unwrap();
@@ -339,6 +343,7 @@ fn coverage_has_stable_exclusive_boundaries_and_pause_requires_signed_resume() {
 			expected
 		);
 	}
+
 	let hash = release.manifest.bundle_hash();
 	host.staged_hash = Some(&hash);
 	accept(
@@ -377,6 +382,7 @@ fn withdrawal_and_roll_forward_preserve_the_confirmed_floor() {
 	};
 	let bad = offer(3);
 	let hash = bad.manifest.bundle_hash();
+
 	host.staged_hash = Some(&hash);
 	accept(
 		&mut state,
@@ -391,6 +397,7 @@ fn withdrawal_and_roll_forward_preserve_the_confirmed_floor() {
 		state.decide(track, &bad, &host).unwrap().action,
 		Action::WithdrawStaged
 	);
+
 	for patch in [1, 2] {
 		let old = offer(patch);
 		accept(&mut state, track, &old, policy(patch + 1));
@@ -409,6 +416,7 @@ fn withdrawal_and_roll_forward_preserve_the_confirmed_floor() {
 			Action::Defer
 		);
 	}
+
 	let fixed = offer(4);
 	accept(&mut state, track, &fixed, policy(4));
 	let hash = bad.manifest.bundle_hash();
@@ -435,6 +443,7 @@ fn optional_stages_during_work_but_never_interrupts_or_repeats_a_prompt() {
 	let mut state = RolloutState::default();
 	accept(&mut state, track, &release, policy(1));
 	host.work = Work::Unsaved;
+
 	assert_eq!(
 		state.decide(track, &release, &host).unwrap(),
 		Decision {
@@ -487,6 +496,7 @@ fn deadline_ends_grace_and_snooze_but_never_interrupts_a_transaction() {
 	let hash = release.manifest.bundle_hash();
 	host.staged_hash = Some(&hash);
 	let mut state = RolloutState::default();
+
 	accept(
 		&mut state,
 		track,
@@ -545,6 +555,7 @@ fn offline_and_unavailable_store_keep_recovery_open_until_an_upgrade_is_safe() {
 	let mut state = RolloutState::default();
 	host.connectivity = Connectivity::Offline;
 	accept(&mut state, track, &release, policy(1));
+
 	assert_eq!(
 		state.decide(track, &release, &host).unwrap().action,
 		Action::Recovery
@@ -568,6 +579,7 @@ fn offline_and_unavailable_store_keep_recovery_open_until_an_upgrade_is_safe() {
 			..policy(2)
 		},
 	);
+
 	for connection in [Connectivity::Offline, Connectivity::Online] {
 		host.connectivity = connection;
 		assert_eq!(
@@ -579,6 +591,7 @@ fn offline_and_unavailable_store_keep_recovery_open_until_an_upgrade_is_safe() {
 			}
 		);
 	}
+
 	host.connectivity = Connectivity::StoreAvailable;
 	host.work = Work::InFlight;
 	assert_eq!(
@@ -614,6 +627,7 @@ fn a_deadline_never_restricts_or_activates_outside_the_running_cohort() {
 		..host(&current)
 	};
 	let mut state = RolloutState::default();
+
 	for (revision, basis_points, status) in [(1, 0, Status::Running), (2, 10_000, Status::Paused)] {
 		accept(
 			&mut state,

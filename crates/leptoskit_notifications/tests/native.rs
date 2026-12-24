@@ -171,6 +171,7 @@ async fn start(mock: &Arc<Mock>) -> Service {
 	let (router, live) = routes_with_push(db, Some(ORIGIN), callers, push);
 	live.start().await.expect("live starts");
 	let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+
 	let address = listener.local_addr().unwrap();
 	tokio::spawn(async move {
 		leptoskit_axum::axum::serve(listener, router).await.unwrap();

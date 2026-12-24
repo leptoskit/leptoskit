@@ -171,6 +171,7 @@ pub mod desktop {
 					report(lines);
 					Ok(Bytes::new())
 				}
+
 				ECHO_NONE if payload.is_empty() => Ok(Bytes::new()),
 				ADD_ONE => {
 					let value: [u8; 4] = payload
@@ -265,6 +266,7 @@ pub mod desktop {
 				Ok(br#"{"id":7,"tags":["a"]}"#.to_vec())
 			);
 			assert_eq!(call(ECHO_OBJECT, b"[1]"), Err(Error::InvalidArgument));
+
 			assert_eq!(call(NEXT_FRAME, b""), Err(Error::Unavailable));
 		}
 	}

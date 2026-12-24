@@ -45,30 +45,38 @@ test_waits_for_delayed_service_routes_even_when_the_app_is_ready() {
 			case "$analytics_calls" in
 			1)
 				SDC_ERROR="not listening"
+
 				return 1
 				;;
 			2)
 				SDC_STATUS="503"
+
 				return 0
 				;;
 			*)
 				SDC_STATUS="200"
+
 				return 0
 				;;
 			esac
 		elif [[ "$path" == "${ECHO}/headers" ]]; then
 			echo_calls=$((echo_calls + 1))
+
 			if [[ "$echo_calls" -eq 1 ]]; then
 				SDC_STATUS="503"
 			else
 				SDC_STATUS="200"
 			fi
+
 			return 0
 		else
+
 			if [[ "$path" != "/readyz" ]]; then
 				fail "unexpected probe path: ${path}"
 			fi
+
 			SDC_STATUS="200"
+
 			return 0
 		fi
 	}
@@ -78,9 +86,11 @@ test_waits_for_delayed_service_routes_even_when_the_app_is_ready() {
 	if [[ "$clock" -ne 4 ]]; then
 		fail "expected clock=4, got ${clock}"
 	fi
+
 	if [[ "$analytics_calls" -ne 3 ]]; then
 		fail "expected 3 analytics calls, got ${analytics_calls}"
 	fi
+
 	if [[ "$echo_calls" -ne 3 ]]; then
 		fail "expected 3 echo calls, got ${echo_calls}"
 	fi
@@ -109,14 +119,17 @@ test_a_persistently_unavailable_service_fails_with_its_route() {
 		else
 			SDC_STATUS="200"
 		fi
+
 		return 0
 	}
 
 	local err="" rc=0
 	err="$( (wait_until_ready "http://edge" 1) 2>&1)" || rc=$?
+
 	if [[ "$rc" -eq 0 ]]; then
 		fail "expected persistent 503 to fail"
 	fi
+
 	if [[ "$err" != *"analytics/api/summary answered 503"* ]]; then
 		fail "expected error mentioning 'analytics/api/summary answered 503', got: ${err}"
 	fi

@@ -39,9 +39,11 @@ test_missing_database_fails_without_creating_it() {
 	new_scratch
 	local rc=0
 	bash "$SCRIPT" "$DB_PATH" >/dev/null 2>&1 || rc=$?
+
 	if [[ "$rc" -eq 0 ]]; then
 		fail "missing database unexpectedly succeeded"
 	fi
+
 	if [[ -e "$DB_PATH" ]]; then
 		fail "missing database file was created"
 	fi
@@ -63,6 +65,7 @@ test_snapshot_reads_real_rows_and_leaves_file_unchanged() {
 	cmp -s "$SCRATCH/before.sqlite3" "$DB_PATH" || fail "snapshot modified database file"
 
 	second="$(bash "$SCRIPT" "$DB_PATH")"
+
 	if [[ "$first" != "$second" ]]; then
 		fail "snapshot output was not deterministic"
 	fi
@@ -82,9 +85,11 @@ test_same_schema_with_changed_data_is_distinguishable() {
 	after_schema="$(jq -c '.schema' <<<"$after")"
 	before_rows="$(jq -c '.rows' <<<"$before")"
 	after_rows="$(jq -c '.rows' <<<"$after")"
+
 	if [[ "$before_schema" != "$after_schema" ]]; then
 		fail "expected identical schema"
 	fi
+
 	if [[ "$before_rows" == "$after_rows" ]]; then
 		fail "expected rows to differ after UPDATE"
 	fi

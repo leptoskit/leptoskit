@@ -231,6 +231,7 @@ mod tests {
 				let characters = random.below(2_000);
 				text(&mut random, characters).into_bytes()
 			};
+
 			let at = random.below(payload.len() + 64);
 			let excerpt = Excerpt::around(&payload, at);
 

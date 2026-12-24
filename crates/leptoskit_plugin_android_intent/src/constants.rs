@@ -8,7 +8,6 @@ pub mod action {
 	//! `action_location_source_settings` is [`LOCATION_SOURCE_SETTINGS`] and
 	//! `action_application_details_settings` is
 	//! [`APPLICATION_DETAILS_SETTINGS`].
-
 	/// `Intent.ACTION_VIEW`.
 	pub const VIEW: &str = "android.intent.action.VIEW";
 	/// `Intent.ACTION_SEND`.

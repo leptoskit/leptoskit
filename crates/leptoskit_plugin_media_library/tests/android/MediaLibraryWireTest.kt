@@ -22,6 +22,7 @@ private fun saveWire(
     val result = ByteBuffer.allocate(8 + bytes.size).order(ByteOrder.LITTLE_ENDIAN)
     result.putInt(kind).putInt(bytes.size).put(bytes)
     result.flip()
+
     return result
 }
 

@@ -170,6 +170,7 @@ pub async fn start(data: &Path, origin: &str, token: &str) -> Result<(Router, Jo
 	);
 	live.start().await?;
 	let workers = leptoskit_notifications::service::workers_with_push(db, push).start();
+
 	Ok((router, workers))
 }
 

@@ -43,6 +43,7 @@ struct WidgetPictureView: View {
         case .systemMedium: .medium
         case .systemLarge: .large
         case .systemExtraLarge: .extraLarge
+
         #if os(iOS)
         case .accessoryInline: .lockInline
         case .accessoryCircular: .lockCircular
@@ -70,6 +71,7 @@ extension WidgetPaint {
     func color(_ scheme: ColorScheme) -> Color {
         let value = scheme == .dark ? dark : light
         let part = { (shift: UInt32) in Double((value >> shift) & 0xFF) / 255 }
+
         return Color(.sRGB, red: part(16), green: part(8), blue: part(0), opacity: part(24))
     }
 }

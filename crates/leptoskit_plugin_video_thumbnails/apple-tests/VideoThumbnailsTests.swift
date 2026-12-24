@@ -22,6 +22,7 @@ private func buffer(_ bytes: Data = Data()) throws -> NativeBuffer {
     #expect(call > 0)
     var request = lk_request()
     #expect(lk_bridge_next_request(bridge, &request) == 1)
+
     return NativeBuffer(taking: request.payload)
 }
 
@@ -36,6 +37,7 @@ struct VideoThumbnailsTests {
         #expect(decoded.uri == "file:///tmp/a.mp4")
         #expect(decoded.timeMs == 1500)
         #expect(decoded.quality == 80)
+
         let reply = try VideoThumbnailsWire.thumbnail(uri: "file:///tmp/t.jpg", width: 320, height: 180)
         #expect(!reply.isEmpty)
     }

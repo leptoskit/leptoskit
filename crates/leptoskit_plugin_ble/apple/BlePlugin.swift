@@ -30,6 +30,7 @@ public final class BlePlugin: NSObject, NativePlugin {
         if let central { return central }
         let manager = CBCentralManager(delegate: self, queue: .main)
         central = manager
+
         return manager
     }
 
@@ -37,13 +38,16 @@ public final class BlePlugin: NSObject, NativePlugin {
         if manager.state != .unknown && manager.state != .resetting {
             return manager.state
         }
+
         return try await withCheckedThrowingContinuation { continuation in
             stateWaiters.append(continuation)
             Task { @MainActor [weak self] in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
+
                 guard let self else { return }
                 let pending = self.stateWaiters
                 self.stateWaiters.removeAll()
+
                 for waiter in pending {
                     waiter.resume(returning: manager.state)
                 }
@@ -82,18 +86,25 @@ public final class BlePlugin: NSObject, NativePlugin {
 
     public func close() {
         closed = true
+
         if let central {
             central.stopScan()
+
             for peripheral in connected.values {
                 central.cancelPeripheralConnection(peripheral)
             }
         }
+
         connected.removeAll()
         pendingCharacteristics.removeAll()
+
         for waiter in stateWaiters { waiter.resume(throwing: PluginError.cancelled) }
+
         stateWaiters.removeAll()
+
         for waiter in connectWaiters.values { waiter.resume(throwing: PluginError.cancelled) }
         connectWaiters.removeAll()
+
         for waiter in waiters { waiter.resume(throwing: PluginError.cancelled) }
         waiters.removeAll()
     }
@@ -111,33 +122,42 @@ public final class BlePlugin: NSObject, NativePlugin {
     private func scan(_ data: Data) async throws -> Data {
         let manager = ensureCentral()
         let state = try await waitForReadyState(manager)
+
         guard state == .poweredOn else { throw PluginError.unavailable }
         var reader = WireReader(data)
         let timeoutMs = min(max(try reader.u32(), 500), 30_000)
         let count = Int(try reader.u32())
         var filters: [CBUUID] = []
+
         for _ in 0..<count {
+
             filters.append(try parseCbuuid(try reader.string()))
         }
+
         try reader.finished()
 
         discovered.removeAll()
         manager.scanForPeripherals(withServices: filters.isEmpty ? nil : filters, options: nil)
         defer { manager.stopScan() }
         try await Task.sleep(nanoseconds: UInt64(timeoutMs) * 1_000_000)
+
         return encodeDevices()
     }
 
     private func connect(id: String) async throws {
         let manager = ensureCentral()
         let state = try await waitForReadyState(manager)
+
         guard state == .poweredOn else { throw PluginError.unavailable }
+
         guard let uuid = UUID(uuidString: id),
               let peripheral = discovered[uuid]?.0 ?? manager.retrievePeripherals(withIdentifiers: [uuid]).first
         else { throw PluginError.invalidArgument }
+
         if connected[uuid] != nil, peripheral.state == .connected {
             return
         }
+
         peripheral.delegate = self
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             connectWaiters.removeValue(forKey: uuid)?.resume(throwing: PluginError.cancelled)
@@ -150,6 +170,7 @@ public final class BlePlugin: NSObject, NativePlugin {
         guard let uuid = UUID(uuidString: id) else { return }
         pendingCharacteristics.removeValue(forKey: uuid)
         connectWaiters.removeValue(forKey: uuid)?.resume(throwing: PluginError.cancelled)
+
         if let peripheral = connected.removeValue(forKey: uuid) {
             central?.cancelPeripheralConnection(peripheral)
         }
@@ -161,9 +182,11 @@ public final class BlePlugin: NSObject, NativePlugin {
         let serviceId = try parseCbuuid(try reader.string())
         let charId = try parseCbuuid(try reader.string())
         try reader.finished()
+
         guard let uuid = UUID(uuidString: id),
               let peripheral = connected[uuid],
               let service = peripheral.services?.first(where: { $0.uuid == serviceId }),
+
               let characteristic = service.characteristics?.first(where: { $0.uuid == charId })
         else { throw PluginError.unavailable }
         peripheral.setNotifyValue(enabled, for: characteristic)
@@ -183,11 +206,15 @@ public final class BlePlugin: NSObject, NativePlugin {
         appendBytes(&out, Data(charUuid.utf8))
         appendI64(&out, Int64(Date().timeIntervalSince1970 * 1000))
         appendBytes(&out, value)
+
         if notifications.count >= 128 {
             notifications.removeFirst()
+
             dropped &+= 1
         }
+
         notifications.append(out)
+
         if !waiters.isEmpty {
             let pending = waiters.removeFirst()
             pending.resume(returning: drain())
@@ -199,8 +226,10 @@ public final class BlePlugin: NSObject, NativePlugin {
         appendU32(&out, dropped)
         appendU32(&out, UInt32(notifications.count))
         dropped = 0
+
         for item in notifications { out.append(item) }
         notifications.removeAll()
+
         return out
     }
 
@@ -208,17 +237,23 @@ public final class BlePlugin: NSObject, NativePlugin {
         let entries = Array(discovered.prefix(256))
         var out = Data()
         appendU32(&out, UInt32(entries.count))
+
         for (uuid, (peripheral, rssi, services)) in entries {
             appendBytes(&out, Data(uuid.uuidString.utf8))
+
             if let name = peripheral.name {
                 appendBytes(&out, Data(name.utf8))
             } else {
+
                 appendU32(&out, UInt32.max)
             }
+
             appendI32(&out, Int32(rssi))
             appendU32(&out, UInt32(services.count))
+
             for service in services { appendBytes(&out, Data(service.utf8)) }
         }
+
         return out
     }
 
@@ -226,6 +261,7 @@ public final class BlePlugin: NSObject, NativePlugin {
         var reader = WireReader(data)
         let text = try reader.string()
         try reader.finished()
+
         return text
     }
 
@@ -233,20 +269,25 @@ public final class BlePlugin: NSObject, NativePlugin {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let isShort = (trimmed.count == 4 || trimmed.count == 8)
             && trimmed.unicodeScalars.allSatisfy { CharacterSet(charactersIn: "0123456789abcdefABCDEF").contains($0) }
+
         if isShort || UUID(uuidString: trimmed) != nil {
             return CBUUID(string: trimmed)
         }
+
         throw PluginError.invalidArgument
     }
 
     private func expandUuid(_ uuid: CBUUID) -> String {
         let raw = uuid.uuidString.lowercased()
+
         if raw.count == 4 {
             return "0000\(raw)-0000-1000-8000-00805f9b34fb"
         }
+
         if raw.count == 8 {
             return "\(raw)-0000-1000-8000-00805f9b34fb"
         }
+
         return raw
     }
     #else
@@ -254,6 +295,7 @@ public final class BlePlugin: NSObject, NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         _ = payload.withUnsafeBytes { $0.count }
+
         if method == 0 { return encodeU32(3) }
         throw PluginError.unavailable
     }
@@ -266,6 +308,7 @@ extension BlePlugin: @preconcurrency CBCentralManagerDelegate, @preconcurrency C
         guard central.state != .unknown && central.state != .resetting else { return }
         let pending = stateWaiters
         stateWaiters.removeAll()
+
         for waiter in pending {
             waiter.resume(returning: central.state)
         }
@@ -310,17 +353,24 @@ extension BlePlugin: @preconcurrency CBCentralManagerDelegate, @preconcurrency C
 
     public func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         let id = peripheral.identifier
+
         if error != nil {
             connectWaiters.removeValue(forKey: id)?.resume(throwing: PluginError.native)
+
             return
         }
+
         let services = peripheral.services ?? []
+
         if services.isEmpty {
             connected[id] = peripheral
             connectWaiters.removeValue(forKey: id)?.resume()
+
             return
         }
+
         pendingCharacteristics[id] = services.count
+
         for service in services {
             peripheral.discoverCharacteristics(nil, for: service)
         }
@@ -332,7 +382,9 @@ extension BlePlugin: @preconcurrency CBCentralManagerDelegate, @preconcurrency C
         error: Error?
     ) {
         let id = peripheral.identifier
+
         guard let remaining = pendingCharacteristics[id] else { return }
+
         if remaining <= 1 {
             pendingCharacteristics.removeValue(forKey: id)
             connected[id] = peripheral
@@ -366,6 +418,7 @@ private struct WireReader {
         guard bytes.count - pos >= 4 else { throw PluginError.invalidArgument }
         let offset = pos
         pos += 4
+
         return bytes.withUnsafeBytes {
             UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: offset, as: UInt32.self))
         }
@@ -373,12 +426,15 @@ private struct WireReader {
 
     mutating func string() throws -> String {
         let len = Int(try u32())
+
         guard len >= 0, bytes.count - pos >= len else { throw PluginError.invalidArgument }
         let start = pos
         pos += len
+
         guard let text = String(bytes: bytes[start..<(start + len)], encoding: .utf8) else {
             throw PluginError.invalidArgument
         }
+
         return text
     }
 
@@ -390,6 +446,7 @@ private struct WireReader {
 private func encodeU32(_ value: UInt32) -> Data {
     var out = Data()
     appendU32(&out, value)
+
     return out
 }
 

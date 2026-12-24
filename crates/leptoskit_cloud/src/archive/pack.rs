@@ -230,6 +230,7 @@ pub fn pack_with_app_assets(
 	}
 
 	let ignore = leptoskit_ignore(root)?;
+
 	let app_ignore = match app_prefix {
 		Some(dir) => Some((dir, leptoskit_ignore(&root.join(dir))?)),
 		None => None,
@@ -239,10 +240,12 @@ pub fn pack_with_app_assets(
 	} else {
 		None
 	};
+
 	let mut listed = match from_git {
 		Some(listed) => listed,
 		None => walked_files(root)?,
 	};
+
 	listed.retain(|path| {
 		!paths::always_excluded(path)
 			&& !ignored(&ignore, path)
@@ -510,6 +513,7 @@ fn git_files(root: &Path) -> Result<Option<Vec<String>>, PackError> {
 		.output()
 	{
 		Ok(output) => output,
+
 		Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
 		Err(source) => {
 			return Err(PackError::Io {
@@ -640,6 +644,7 @@ fn present_files(
 
 		match std::fs::symlink_metadata(&full) {
 			Ok(metadata) => present.push((path, metadata)),
+
 			Err(error) if error.kind() == io::ErrorKind::NotFound => {}
 			Err(source) => return Err(PackError::Io { path: full, source }),
 		}

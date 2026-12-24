@@ -60,9 +60,11 @@ class ApplicationPluginTest {
             fun time(): Long? {
                 val present = bytes.int
                 val millis = bytes.long
+
                 if (present == 1) return millis
                 assertEquals(0, present)
                 assertEquals(0L, millis)
+
                 return null
             }
 
@@ -77,6 +79,7 @@ class ApplicationPluginTest {
                     @Suppress("DEPRECATION")
                     installed.versionCode.toLong()
                 }
+
             assertEquals(build.toString(), text())
             val signature = text()
             assertTrue("a 64-digit uppercase SHA-256: $signature", signature.matches(Regex("[0-9A-F]{64}")))
@@ -104,8 +107,10 @@ class ApplicationPluginTest {
                     .signatures
                     ?.first()
             }
+
         assertNotNull(certificate)
         assertEquals(ApplicationWire.sha256(certificate!!.toByteArray()), buildSignature(context))
+
         // SHA-256 of the empty input, a fixed reference value.
         assertEquals(
             "E3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855",

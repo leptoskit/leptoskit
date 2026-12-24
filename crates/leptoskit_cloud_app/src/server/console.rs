@@ -212,6 +212,7 @@ mod tests {
 	#[test]
 	fn copies_match_the_website() {
 		let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/src/assets");
+
 		if !docs.is_dir() {
 			return;
 		}

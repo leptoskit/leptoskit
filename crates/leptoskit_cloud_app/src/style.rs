@@ -697,7 +697,6 @@ pub fn install(appearance: Appearance) {
 }
 
 // Carried over from the admin, renamed.
-
 /// The page behind everything.
 pub const PAGE: &str = "bg-[var(--cloud-paper)] text-[var(--cloud-ink)]";
 /// A card: surface, the surface pen's edge, rounded, padded.
@@ -1043,7 +1042,6 @@ pub const CHIP_FACE_CURRENT: &str = "flex-row items-center gap-1.5 rounded-full 
                                      py-[1.5px] text-[var(--cloud-ink)]";
 
 // New in the cloud.
-
 /// The whole console: the top bar, the rail and content, the tab bar.
 pub const SHELL: &str = "h-screen flex-col bg-[var(--cloud-paper)] text-[var(--cloud-ink)] \
                          font-[var(--cloud-font-text)]";
@@ -1321,7 +1319,6 @@ pub const AVATAR_INITIAL_CURRENT: &str = AVATAR_INITIAL;
 pub const WORDMARK: &str = "text-lg leading-none text-[var(--cloud-ink)]";
 
 // The sheet (§9.2).
-
 /// The page a sheet sits on: the paper, centred.
 pub const DESK: &str = "min-h-screen w-full items-center bg-[var(--cloud-desk)] \
                         px-safe-offset-3 pt-8 pb-safe-offset-8 sm:pt-16 sm:pb-safe-offset-16 \

@@ -34,11 +34,13 @@ fn halton(mut index: u64, base: u64) -> f32 {
 	let mut f = 1.0_f32;
 	let mut r = 0.0_f32;
 	let b = base as f32;
+
 	while index > 0 {
 		f /= b;
 		r += f * (index % base) as f32;
 		index /= base;
 	}
+
 	r
 }
 
@@ -289,6 +291,7 @@ impl ScreenSpacePipelines {
 		});
 		pass.set_pipeline(pipeline);
 		pass.set_bind_group(0, &bg, &[]);
+
 		pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
 	}
 
@@ -403,6 +406,7 @@ mod tests {
 		let j2 = halton_jitter_ndc(2, 1280, 720);
 		assert_ne!(j0, j1);
 		assert_ne!(j1, j2);
+
 		for j in [j0, j1, j2] {
 			assert!(j[0].abs() <= 1.0 / 1280.0 + 1.0e-6);
 			assert!(j[1].abs() <= 1.0 / 720.0 + 1.0e-6);

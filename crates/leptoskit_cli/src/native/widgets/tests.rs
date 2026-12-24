@@ -146,6 +146,7 @@ fn the_ios_app_and_its_widgets_share_an_app_group() {
 	let text = |key: &str| info[key].as_string().unwrap().to_owned();
 	assert_eq!(text("CFBundleIdentifier"), "com.example.notes.widgets");
 	assert_eq!(text("LeptosKitWidgetApp"), "com.example.notes");
+
 	assert_eq!(text("LeptosKitAppGroup"), "group.com.example.notes");
 	assert_eq!(
 		read("Widgets.entitlements")[apple::APP_GROUPS],
@@ -197,6 +198,7 @@ fn the_extension_goes_by_the_name_the_app_shows() {
 		]),
 		"Notes"
 	);
+
 	assert_eq!(shown(&[]), "notes");
 }
 

@@ -79,6 +79,7 @@ impl Components {
 					}
 					None => None,
 				};
+
 				let body = html::span().class("lk-card-body").child(children());
 				// A linked card's link is its title, stretched over the whole
 				// card (site.css), so a screen reader's list of links reads
@@ -94,6 +95,7 @@ impl Components {
 					Some(Err(error)) => return Err(error),
 					None => (html::span().class("lk-card-title").text(title), false),
 				};
+
 				// The heading is a role on a wrapper rather than an `<h3>`, so
 				// the article's heading styles and the page's contents leave
 				// it alone.
@@ -105,6 +107,7 @@ impl Components {
 						.child(title),
 					None => title,
 				};
+
 				Ok(html::div()
 					.class("lk-card")
 					.bool_attr("data-link", linked)

@@ -502,6 +502,7 @@ async fn a_data_send_pushes_without_surfacing() {
 	// worker makes the attempt and records the provider's acceptance after
 	// `send` has answered, so wait for it, bounded, before asking.
 	let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+
 	let page = loop {
 		let (status, body) = post(
 			&service,
@@ -526,6 +527,7 @@ async fn a_data_send_pushes_without_surfacing() {
 		);
 		tokio::time::sleep(Duration::from_millis(50)).await;
 	};
+
 	assert_eq!(page["items"].as_array().map(Vec::len), Some(1));
 	assert_eq!(page["items"][0]["state"], "accepted", "{page}");
 

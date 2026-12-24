@@ -498,9 +498,11 @@ fn compiled_rust_guest_rollout_requires_one_fresh_admission_per_operation() {
 		.plugins()
 		.register("leptoskit.rollout", methods)
 		.unwrap();
+
 	for method in methods {
 		host.plugins().grant(rollout, method, true).unwrap();
 	}
+
 	host.start(100.0, 100.0).unwrap();
 	let resume = |host: &mut WasmHost<HeadlessBackend>, id, reply| {
 		host.plugins().complete(id, reply).unwrap();
@@ -530,6 +532,7 @@ fn compiled_rust_guest_rollout_requires_one_fresh_admission_per_operation() {
 	let cancelled = next(&mut host, rollout, 1, &[1, 1, 1]);
 	let barrier = next(&mut host, probe, 0, b"cancel");
 	resume(&mut host, barrier, Ok(Bytes::new()));
+
 	assert_eq!(host.plugins().next_cancelled(), Some(cancelled));
 	let empty = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 	let granted = Bytes::from([empty.as_slice(), b"old"].concat());

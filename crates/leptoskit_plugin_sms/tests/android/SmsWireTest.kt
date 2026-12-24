@@ -16,6 +16,7 @@ private fun wire(
     for (bytes in recipientBytes) {
         result.putInt(bytes.size).put(bytes)
     }
+
     result.putInt(bodyBytes.size).put(bodyBytes)
     result.flip()
 

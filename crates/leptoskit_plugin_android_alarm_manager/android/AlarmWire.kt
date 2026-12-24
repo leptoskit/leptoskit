@@ -12,7 +12,6 @@ import java.nio.file.StandardCopyOption
 
 // The wire format, the alarm store and the timing rules. Nothing here touches
 // Android, so `kotlinc` can run `AlarmWireTest.kt` against it on a desktop JVM.
-
 internal const val STATUS = 0
 internal const val SCHEDULE = 1
 internal const val CANCEL = 2
@@ -135,6 +134,7 @@ internal fun decodeRequest(payload: ByteBuffer): AlarmRequest {
     val interval = input.long()
     val params = input.bytes(MAX_PARAMS_BYTES)
     input.finish()
+
     validFlags(flags)
     val valid =
         when (kind) {

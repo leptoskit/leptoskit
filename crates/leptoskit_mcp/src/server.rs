@@ -696,6 +696,7 @@ impl ServerBuilder {
 		self.allowed_origins.clone_from(&mcp.allowed_origins);
 		self.max_body_bytes = mcp.max_body_bytes;
 		self.rate_limit_per_minute = mcp.rate_limit_per_minute;
+
 		self.apps_enabled = mcp.apps;
 		self.tasks_enabled = mcp.tasks;
 		self.events_enabled = mcp.events;

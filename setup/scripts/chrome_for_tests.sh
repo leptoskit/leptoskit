@@ -14,6 +14,7 @@ driver="${CHROMEDRIVER:-}"
 if [ -z "$driver" ] && [ -n "${DEVENV_PROFILE:-}" ] && [ -x "$DEVENV_PROFILE/bin/chromedriver" ]; then
 	driver="$DEVENV_PROFILE/bin/chromedriver"
 fi
+
 if [ -z "$driver" ]; then
 	driver="$(command -v chromedriver)"
 fi

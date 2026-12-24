@@ -48,6 +48,7 @@ struct VelX(f32);
 struct Health(f32);
 #[derive(Clone, Copy)]
 struct Regen(f32);
+
 #[derive(Clone, Copy)]
 struct Shield(f32);
 
@@ -232,6 +233,7 @@ fn unified_3d_game_session_renders_pbr_physics_world_ui_and_hud_on_gpu() {
 	// Step several frames so physics drops the sphere, hierarchy moves its child orb,
 	// and spatial audio syncs positions.
 	let mut last_frame = None;
+
 	for _ in 0..8 {
 		match session.step_and_render(1.0 / 60.0, hud_fn) {
 			Ok(rgba) => last_frame = Some(rgba),

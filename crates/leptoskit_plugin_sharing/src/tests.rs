@@ -83,6 +83,7 @@ fn golden_request_matches_the_native_suites() {
 	assert_eq!(app.source(), &FileSource::App("a.txt".into()));
 	assert_eq!((app.mime(), app.name()), (Some("text/plain"), None));
 	assert_eq!(bytes.source(), &FileSource::Bytes(vec![1, 2, 3]));
+
 	assert_eq!((bytes.mime(), bytes.name()), (None, Some("b.bin")));
 }
 

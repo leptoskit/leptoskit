@@ -88,6 +88,7 @@ fn example_config_is_valid_and_manifest_exports_all_primitives() {
 	);
 	assert!(manifest.extensions.contains(&UI_EXTENSION_ID.to_owned()));
 	assert!(manifest.extensions.contains(&TASKS_EXTENSION_ID.to_owned()));
+
 	assert!(
 		manifest
 			.resources
@@ -200,6 +201,7 @@ async fn mcp_server_e2e_access_levels_mrtr_tasks_apps_and_events() {
 		.as_str()
 		.expect("taskId")
 		.to_owned();
+
 	for _ in 0..40 {
 		let DispatchOutcome::Response(poll) = writer
 			.send("tasks/get", Some(json!({ "taskId": task_id })))
@@ -207,11 +209,14 @@ async fn mcp_server_e2e_access_levels_mrtr_tasks_apps_and_events() {
 		else {
 			panic!("expected response");
 		};
+
 		if poll.result.as_ref().and_then(|v| v["status"].as_str()) == Some("completed") {
 			break;
 		}
+
 		tokio::time::sleep(Duration::from_millis(10)).await;
 	}
+
 	let DispatchOutcome::Response(task_res) = writer
 		.send("tasks/result", Some(json!({ "taskId": task_id })))
 		.await

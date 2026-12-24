@@ -17,8 +17,10 @@ struct RunningTotals {
     /// when it adds nothing, or came after a later one.
     mutating func added(kind: UInt32, total: Double, endMs: Int64) -> Added? {
         let before = last[kind] ?? (0, startMs)
+
         guard total > before.total, endMs >= before.endMs else { return nil }
         last[kind] = (total, endMs)
+
         return Added(startMs: before.endMs, amount: total - before.total)
     }
 }

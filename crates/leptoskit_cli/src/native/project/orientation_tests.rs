@@ -18,6 +18,7 @@ fn android_portrait_applies_to_the_launchers_in_the_checked_in_wrapper() {
 	let owned = root.join("android/app/src/main/AndroidManifest.xml");
 	let generated = root.join(".leptoskit/android/AndroidManifest.xml");
 	fixture(&root.join("android/Cargo.toml"), "");
+
 	for source in [
 		"android/proguard-rules.pro",
 		"android/NativePlugin.kt",
@@ -70,6 +71,7 @@ fn android_portrait_applies_to_the_launchers_in_the_checked_in_wrapper() {
 			Some("portrait")
 		);
 		assert_eq!(orientation(".AlternateActivity"), Some("portrait"));
+
 		assert_eq!(orientation(".SettingsActivity"), Some("landscape"));
 		assert_eq!(orientation(".Alternate"), None);
 
@@ -119,6 +121,7 @@ fn ios_portrait_applies_to_the_plist_used_by_the_universal_app() {
 	let registry = metadata_registry(&root, &[]);
 	let mut config = config();
 	let portrait = config.native.orientation.take();
+
 	let owned = root.join("ios/Info.plist");
 	let generated = root.join(".leptoskit/ios/Info.plist");
 	fixture(&root.join("ios/Cargo.toml"), "");
@@ -174,6 +177,7 @@ fn ios_portrait_applies_to_the_plist_used_by_the_universal_app() {
 				]))
 			);
 		}
+
 		assert_eq!(
 			plist.get("NSCameraUsageDescription"),
 			source.get("NSCameraUsageDescription")

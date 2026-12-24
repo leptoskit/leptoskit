@@ -55,7 +55,6 @@ const TEST_SITE_KEY: [u8; 32] = [7; 32];
 const TOKEN: &str = "notes-proof-analytics-token";
 
 // ─── A cookie-jar browser and the real sign-in ───────────────────────
-
 /// One browser: one cookie jar for the site's origin.
 #[derive(Clone, Default)]
 struct Browser {
@@ -246,7 +245,6 @@ async fn sign_in(browser: &mut Browser, router: &Router, persona: &str) -> Strin
 }
 
 // ─── The analytics service, asked through its own routes ─────────────
-
 /// Puts the typed events in the service's catalogue through its own
 /// `register_events` route, as the generation's seed does.
 async fn register_events(router: &Router) {
@@ -323,7 +321,6 @@ async fn note_events(router: &Router, token: &str) -> Vec<EventRow> {
 }
 
 // ─── A site over a file database ─────────────────────────────────────
-
 /// The `note_created` events a visitor caused, not the seeded month's: a
 /// visitor's actor is `v-` and a hash.
 async fn visitor_events(router: &Router, token: &str) -> Vec<EventRow> {
@@ -427,7 +424,6 @@ impl Harness {
 }
 
 // ─── The page's operations ───────────────────────────────────────────
-
 /// What an operation answered: the status, and its JSON answer or, for a
 /// refusal, the code it named.
 async fn operation(
@@ -577,7 +573,6 @@ async fn the_pages_operations_answer_only_for_the_sessions_own_account() -> Resu
 }
 
 // ─── Ownership ───────────────────────────────────────────────────────
-
 /// Two signed-in browsers each write and read only their own notes, the
 /// newest first, with no cache and an analytics actor of their own.
 #[tokio::test]
@@ -789,7 +784,6 @@ async fn only_a_same_origin_post_is_accepted() -> Result<()> {
 }
 
 // ─── Validation ──────────────────────────────────────────────────────
-
 /// Every refusal has a stable code and no note or event; the limits count
 /// Unicode scalar values after trimming, and the body and type are
 /// bounded.
@@ -999,7 +993,6 @@ async fn the_cap_holds_across_two_handles_racing() -> Result<()> {
 }
 
 // ─── The event ───────────────────────────────────────────────────────
-
 /// A saved note is one real typed `NoteCreated` event in the real
 /// service, from a stable pseudonymous actor, with the word count and the
 /// persona and nothing a visitor typed or an address revealed; reading
@@ -1193,7 +1186,6 @@ async fn an_unconfirmed_event_still_saves_the_note_and_is_never_retried() -> Res
 }
 
 // ─── Reopening, and a new day ────────────────────────────────────────
-
 /// A same-day reopen keeps the notes and sessions and sends no event
 /// again; the next day starts with an empty notebook, and yesterday's
 /// session cannot read yesterday's notes.

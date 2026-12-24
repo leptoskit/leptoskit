@@ -127,6 +127,7 @@ pub(crate) fn reach_of(
 	// platform's count is a count of people.
 	// An audience counted whole and empty is nobody, opted out or not.
 	let nobody = estimate.exact && estimate.targeted == 0;
+
 	let devices = match estimate.reach.as_slice() {
 		_ if nobody => None,
 		[] => Some("Nobody with a device".to_owned()),
@@ -145,6 +146,7 @@ pub(crate) fn reach_of(
 		} else {
 			format!("At least {people}")
 		},
+
 		matched: estimate.targeted,
 		after_opt_outs: (!nobody && !category.trim().is_empty()).then(|| {
 			format!(
@@ -216,6 +218,7 @@ pub(crate) async fn choices(
 ) -> rpc::Result<Vec<Choice>> {
 	let page = PageArgs::first(leptoskit_notifications::catalogue::MAX_CATALOGUE_PAGE);
 	let prefix = (!prefix.is_empty()).then_some(prefix);
+
 	let failed = |error: FnError| match error {
 		FnError::Invalid(message) => rpc::Error::invalid(message),
 		error => rpc::Error::server(connection.explain(&error).0),

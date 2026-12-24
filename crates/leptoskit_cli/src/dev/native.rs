@@ -123,6 +123,7 @@ fn select_with(
 						.to_owned(),
 				));
 			}
+
 			Platform::Extension => match support(platform) {
 				Ok(()) => selection.extension = true,
 
@@ -866,6 +867,7 @@ impl NativeDev {
 		} else {
 			Ipv4Addr::LOCALHOST
 		};
+
 		let listener = std::net::TcpListener::bind((bind, 0))
 			.or_else(|_| std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)))
 			.context("could not bind the development guest server")?;
@@ -944,6 +946,7 @@ impl NativeDev {
 			Platform::Ios => Target::Ios,
 			other => anyhow::bail!("{other} is not a phone guest"),
 		};
+
 		let wasm = (self.tools.rebuild_guest)(&self.root, config, target)?;
 		self.guests.publish(&platform.to_string(), wasm);
 
@@ -2221,6 +2224,7 @@ esac"#,
 		assert!(native.serves(Platform::Android));
 		let token = native.token();
 		assert_eq!(token.len(), 32, "128 bits as lowercase hex: {token}");
+
 		let url = format!(
 			"http://127.0.0.1:{}{}",
 			native.port(),

@@ -63,6 +63,7 @@ async fn subscribe(db: &Db, slug: &str) {
 		bill.status = active;
 		bill.cancel_at_period_end = Some(false);
 		bill.save(db).await.expect("subscribed");
+
 		return;
 	}
 
@@ -112,6 +113,7 @@ async fn ana_in_bobs_organization(app: &App) -> Ana {
 	)
 	.await
 	.expect(200);
+
 	let (token, _) = app
 		.token(As::Session(&cookie), &bobs, &["read"], None)
 		.await;
@@ -184,6 +186,7 @@ async fn left(app: &App, db: &Db, ana: &Ana) {
 			.status,
 		401
 	);
+
 	let pat = leptoskit_db::Email::parse("pat@example.com").expect("an address");
 	let to_pat = Invitation::query()
 		.filter(|row| row.organization_id.eq(id) & row.email.eq(pat.clone()))

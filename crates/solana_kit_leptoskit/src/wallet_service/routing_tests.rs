@@ -91,6 +91,7 @@ async fn completion_routes_real_guest_authorize_and_retains_quantum_overflow() {
 	let wake_count = Arc::new(Wakes::default());
 	let waker = Waker::from(wake_count.clone());
 	let mut context = Context::from_waker(&waker);
+
 	let mut requests = Vec::new();
 
 	for turn in 0..8 {

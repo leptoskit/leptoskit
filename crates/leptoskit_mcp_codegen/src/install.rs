@@ -102,6 +102,7 @@ fn read_existing_object(path: &Path) -> Result<ExistingConfig, CodegenError> {
 					created: false,
 				});
 			}
+
 			let parsed: Value =
 				serde_json::from_str(&raw).map_err(|err| CodegenError::InstallConfig {
 					path: path.to_path_buf(),
@@ -124,6 +125,7 @@ fn read_existing_object(path: &Path) -> Result<ExistingConfig, CodegenError> {
 			root_obj: Map::new(),
 			created: true,
 		}),
+
 		Err(source) => Err(CodegenError::Io {
 			path: path.to_path_buf(),
 			source,

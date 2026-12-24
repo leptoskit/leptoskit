@@ -117,6 +117,7 @@ impl Body {
 				})
 				.collect::<String>()
 		};
+
 		let bytes = fields
 			.iter()
 			.map(|(key, value)| format!("{}={}", encode(key), encode(value)))

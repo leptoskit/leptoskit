@@ -65,6 +65,7 @@ mod tests {
 			read_text(small.to_str().unwrap()).as_deref(),
 			Some("ID=test\n")
 		);
+
 		assert_eq!(read_text(large.to_str().unwrap()), None);
 		assert_eq!(read_text("/leptoskit/missing/file"), None);
 		std::fs::remove_dir_all(directory).unwrap();

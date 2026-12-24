@@ -699,9 +699,11 @@ impl<'a> Leader<'a> {
 			)
 			.await
 			.map_err(driver_error)?;
+
 		if !position.get::<_, bool>(0) {
 			return Ok(None);
 		}
+
 		let target = u64::try_from(position.get::<_, i64>(1)).unwrap_or(0);
 		let limit = i32::try_from(self.settings.changes_per_read).unwrap_or(i32::MAX);
 		let rows = self
@@ -718,6 +720,7 @@ impl<'a> Leader<'a> {
 			.iter()
 			.map(|row| pgoutput::decode(row.get::<_, &[u8]>(0)))
 			.collect::<Result<Vec<_>>>()?;
+
 		let transactions = self.transactions(messages)?;
 		let mut end = transactions
 			.last()

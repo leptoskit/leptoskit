@@ -543,6 +543,7 @@ fn read_subject(subject: Node<'_, '_>, expected: &Expected<'_>) -> Result<Assert
 					confirmed = confirm(child, expected);
 				}
 			}
+
 			_ => return Err(Refused("the subject has parts this app doesn't understand")),
 		}
 	}
@@ -682,6 +683,7 @@ fn not_after(node: Node<'_, '_>, attribute: &str, now: Timestamp) -> Result<(), 
 		Some(at) if at > now + chrono::TimeDelta::seconds(SKEW) => {
 			Err(Refused("the response isn't valid yet; check the clocks"))
 		}
+
 		_ => Ok(()),
 	}
 }
@@ -692,6 +694,7 @@ fn not_before(node: Node<'_, '_>, attribute: &str, now: Timestamp) -> Result<(),
 		Some(at) if at <= now - chrono::TimeDelta::seconds(SKEW) => {
 			Err(Refused("the response has expired"))
 		}
+
 		_ => Ok(()),
 	}
 }
@@ -881,7 +884,6 @@ pub(crate) fn read_metadata(xml: &str) -> Result<IdentityProviderMetadata, Refus
 	// `WantAuthnRequestsSigned` is no reason to refuse: Keycloak says it of
 	// every realm, whatever each client needs. An identity provider that
 	// does insist on signed requests shows its own error at the test sign-in.
-
 	let services: Vec<_> = descriptor
 		.children()
 		.filter(|node| xmldsig::is(*node, METADATA, "SingleSignOnService"))
@@ -903,6 +905,7 @@ pub(crate) fn read_metadata(xml: &str) -> Result<IdentityProviderMetadata, Refus
 				 POST",
 			)
 		})?;
+
 	let mut certificates = String::new();
 
 	for key in descriptor

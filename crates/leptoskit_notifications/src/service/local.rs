@@ -299,6 +299,7 @@ pub(crate) async fn resolve(
 		} else {
 			None
 		};
+
 		let arrives = arrivals
 			.as_mut()
 			.map(|arrivals| arrivals.for_person(attribute(TIME_ZONE_ATTRIBUTE), &devices));

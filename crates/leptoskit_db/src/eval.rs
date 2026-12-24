@@ -184,10 +184,12 @@ impl Expr {
 			// A regular expression can be run by neither this matcher nor
 			// SQLite, and the linked row's own condition isn't at hand.
 			Self::Regex { .. } | Self::Exists { .. } => Tri::Unknown,
+
 			Self::SettingPresent { setting } => match &setting.value {
 				Some(_) => Tri::True,
 				None => Tri::False,
 			},
+
 			Self::InSetting { .. }
 			| Self::Contains { .. }
 			| Self::Like { .. }
@@ -266,6 +268,7 @@ fn compare(left: &Value, comparison: Comparison, right: &Value) -> Tri {
 			Comparison::NotEqual => return Tri::True,
 			_ => return Tri::Unknown,
 		},
+
 		// `NULL`, JSON, which Postgres's `json` can't compare, and values of
 		// different kinds, which one database would convert and the other
 		// refuse.

@@ -1365,6 +1365,7 @@ fn migration_schema_tracks_the_registry_and_only_its_final_snapshot() {
 		quote!(#path).to_string()
 	};
 	assert!(text.contains(&literal("registry.txt")), "{text}");
+
 	assert!(text.contains(&literal("second/schema.json")), "{text}");
 	assert!(!text.contains(&literal("first/schema.json")), "{text}");
 	assert!(text.contains("Option :: Some"));

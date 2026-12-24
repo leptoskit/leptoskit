@@ -414,6 +414,7 @@ impl Snapshot {
 		output.opt_u64(self.available_memory);
 		output.u64(self.total_disk.map_or(0, NonZeroU64::get));
 		output.opt_u64(self.free_disk);
+
 		output.u32(self.cpu_count.map_or(0, NonZeroU32::get));
 
 		for value in [

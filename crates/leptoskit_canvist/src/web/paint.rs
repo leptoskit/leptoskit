@@ -448,6 +448,7 @@ impl Painter {
 			);
 			self.fill_color(color);
 			context.fill();
+
 			return;
 		}
 

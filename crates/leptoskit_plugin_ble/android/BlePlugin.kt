@@ -59,6 +59,7 @@ class BlePlugin(
         payload: ByteBuffer,
     ): ByteArray {
         if (closed) throw PluginException(PluginException.CANCELLED)
+
         return when (method) {
             0 -> encodeU32(availabilityCode())
             1 -> requestPermission()
@@ -74,17 +75,23 @@ class BlePlugin(
 
     override fun close() {
         closed = true
+
         for (pending in pendingConnects.values) {
             pending.completeExceptionally(PluginException(PluginException.CANCELLED))
         }
+
         pendingConnects.clear()
+
         for (pending in descriptorWaiters.values) {
             pending.completeExceptionally(PluginException(PluginException.CANCELLED))
         }
+
         descriptorWaiters.clear()
+
         for (gatt in connections.values) {
             runCatching { gatt.close() }
         }
+
         connections.clear()
         descriptorLocks.clear()
         synchronized(lock) {
@@ -95,7 +102,9 @@ class BlePlugin(
 
     private fun availabilityCode(): Int {
         val adapter: BluetoothAdapter = manager?.adapter ?: return 3
+
         if (!hasPermissions()) return 2
+
         return if (adapter.isEnabled) 0 else 1
     }
 
@@ -113,11 +122,14 @@ class BlePlugin(
 
     private suspend fun requestPermission(): ByteArray {
         if (manager?.adapter == null) return encodeU32(3)
+
         if (!hasPermissions()) {
             val host = permissionHost ?: return encodeU32(availabilityCode())
             host.requestNativePermissions(requiredPermissions())
+
             if (closed) throw PluginException(PluginException.CANCELLED)
         }
+
         return encodeU32(availabilityCode())
     }
 
@@ -151,6 +163,7 @@ class BlePlugin(
         } finally {
             runCatching { scanner.stopScan(callback) }
         }
+
         return encodeDevices(found.values.take(MAX_SCAN_DEVICES))
     }
 
@@ -252,6 +265,7 @@ class BlePlugin(
             pendingConnects.remove(deviceId, ready)
             throw error
         }
+
         return ByteArray(0)
     }
 
@@ -260,6 +274,7 @@ class BlePlugin(
         descriptorWaiters.remove(deviceId)?.completeExceptionally(PluginException(PluginException.CANCELLED))
         descriptorLocks.remove(deviceId)
         connections.remove(deviceId)?.let { gatt -> runCatching { gatt.close() } }
+
         return ByteArray(0)
     }
 
@@ -280,6 +295,7 @@ class BlePlugin(
         val writeLock = descriptorLocks.computeIfAbsent(deviceId) { Mutex() }
         writeLock.withLock {
             gatt.setCharacteristicNotification(characteristic, enable)
+
             val cccd = characteristic.getDescriptor(CCCD_UUID) ?: return@withLock
             val props = characteristic.properties
             val value =
@@ -311,27 +327,34 @@ class BlePlugin(
                     @Suppress("DEPRECATION")
                     gatt.writeDescriptor(cccd)
                 }
+
             if (!started) {
                 descriptorWaiters.remove(deviceId, written)
                 throw PluginException(PluginException.NATIVE)
             }
+
             val status = written.await()
+
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 throw PluginException(PluginException.NATIVE)
             }
         }
+
         return ByteArray(0)
     }
 
     private suspend fun nextNotifications(): ByteArray {
         val ready = drainLocked()
+
         if (ready != null) return ready
         val pending = CompletableDeferred<ByteArray>()
         synchronized(lock) {
             val again = drainLocked()
+
             if (again != null) return again
             waiter = pending
         }
+
         return pending.await()
     }
 
@@ -353,11 +376,14 @@ class BlePlugin(
                 notifications.removeFirst()
                 dropped += 1
             }
+
             notifications.addLast(encoded)
             val w = waiter
+
             if (w != null) {
                 waiter = null
                 val batch = drainLocked()
+
                 if (batch != null) w.complete(batch)
             }
         }
@@ -370,6 +396,7 @@ class BlePlugin(
             writeU32(out, dropped)
             writeU32(out, notifications.size)
             dropped = 0
+
             while (notifications.isNotEmpty()) out.write(notifications.removeFirst())
             out.toByteArray()
         }
@@ -378,6 +405,7 @@ class BlePlugin(
         val reader = WireReader(payload)
         val value = reader.string()
         reader.finished()
+
         return value
     }
 
@@ -395,6 +423,7 @@ private fun parseBleUuid(raw: String): UUID {
             8 -> "$trimmed-0000-1000-8000-00805f9b34fb"
             else -> trimmed
         }
+
     return runCatching { UUID.fromString(expanded) }
         .getOrElse { throw PluginException(PluginException.INVALID_ARGUMENT) }
 }
@@ -406,14 +435,17 @@ private class WireReader(
 
     fun u32(): Int {
         if (buf.remaining() < 4) throw PluginException(PluginException.INVALID_ARGUMENT)
+
         return buf.int
     }
 
     fun string(): String {
         val len = u32()
+
         if (len < 0 || len > buf.remaining()) throw PluginException(PluginException.INVALID_ARGUMENT)
         val bytes = ByteArray(len)
         buf.get(bytes)
+
         return String(bytes, Charsets.UTF_8)
     }
 
@@ -425,17 +457,21 @@ private class WireReader(
 private fun encodeDevices(results: List<ScanResult>): ByteArray {
     val out = ByteArrayOutputStream()
     writeU32(out, results.size)
+
     for (r in results) {
         writeBytes(out, r.device.address.toByteArray(Charsets.UTF_8))
         val name = r.device.name ?: r.scanRecord?.deviceName
+
         if (name == null) {
             writeU32(out, -1)
         } else {
             writeBytes(out, name.toByteArray(Charsets.UTF_8))
         }
+
         writeU32(out, r.rssi)
         val uuids = r.scanRecord?.serviceUuids.orEmpty()
         writeU32(out, uuids.size)
+
         for (u in uuids) {
             writeBytes(
                 out,
@@ -446,6 +482,7 @@ private fun encodeDevices(results: List<ScanResult>): ByteArray {
             )
         }
     }
+
     return out.toByteArray()
 }
 

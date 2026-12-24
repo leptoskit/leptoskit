@@ -71,6 +71,7 @@ class CameraPluginTest {
         val buffer = ByteBuffer.allocate(values.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         values.forEach { buffer.putInt(it) }
         buffer.flip()
+
         return buffer
     }
 }

@@ -61,6 +61,7 @@ mod router;
 mod state;
 #[cfg(test)]
 mod tests;
+
 mod value;
 
 #[cfg(feature = "form")]
@@ -79,6 +80,7 @@ pub use host::Highlight;
 pub use host::HostAgent;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use host::Mirror;
+
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use host::Outline;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
@@ -129,5 +131,6 @@ pub fn install(app: &str) {
 	if guest::start() {
 		let _ = install_reactive_observer();
 	}
+
 	let _ = app;
 }
