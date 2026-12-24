@@ -89,6 +89,7 @@ extension UIKitControls {
         {"UpdateLayout":{"id":4,"x":16,"y":248,"width":200,"height":96}}
         """)
         record(isNear(place(list.panel).maxY, place(field).minY - 4), "a field near the bottom has its list above")
+        orderControls(scroll, field, list)
     }
 
     private func orderControls(_ scroll: UIScrollView, _ field: UITextField, _ list: MobileOverlayView) {
@@ -100,6 +101,7 @@ extension UIKitControls {
             found.prefix(3).map(ObjectIdentifier.init) == [field, list.panel, next].map(ObjectIdentifier.init),
             "VoiceOver finds it between its field and what follows")
         record(found.filter { $0 === list.panel }.count == 1, "and only there")
+        record((scroll as? MobileScrollView)?.list === list.panel, "a finger finds it before what it covers")
     }
 
     private func pressControls(

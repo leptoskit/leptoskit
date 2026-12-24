@@ -85,6 +85,7 @@ final class MobileOverlayPanel: UIView {
 
     func hide() {
         superview?.accessibilityElements = nil
+        (superview as? ListHolder)?.list = nil
         removeFromSuperview()
         content?.removeFromSuperview()
         (content, anchor) = (nil, nil)
@@ -94,7 +95,10 @@ final class MobileOverlayPanel: UIView {
     /// room, and no taller than the room there is. It is out of sight for as long as its anchor is.
     @objc func place() {
         guard let holder = superview, let page, let content, let anchor, anchor.window != nil else { return }
-        defer { holder.accessibilityElements = isHidden ? nil : order(in: holder, after: anchor) }
+        defer {
+            holder.accessibilityElements = isHidden ? nil : order(in: holder, after: anchor)
+            (holder as? ListHolder)?.list = isHidden ? nil : self
+        }
         let room = Self.room(in: holder, of: page)
         let place = anchor.convert(anchor.bounds, to: holder)
         isHidden = room.isEmpty || !room.intersects(place)
@@ -161,5 +165,47 @@ final class MobileOverlayPanel: UIView {
         let free = CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: max(bottom - safe.minY, 0))
 
         return holder.convert(free, from: page).intersection(holder.bounds).insetBy(dx: gap, dy: gap)
+    }
+}
+
+/// A view that a list of suggestions can lie on.
+protocol ListHolder: UIView {
+    /// The list that lies on it now, held weakly.
+    var list: MobileOverlayPanel? { get set }
+}
+
+extension ListHolder {
+    /// What of the list is under a finger. VoiceOver takes the first view in its order that is there, and that
+    /// can be one the list covers.
+    @available(iOS 18.0, *)
+    func suggestion(at point: CGPoint, _ event: UIEvent?) -> Any? {
+        guard let list, list.window != nil else { return nil }
+        let place = convert(point, to: list)
+
+        return list.bounds.contains(place) ? list.accessibilityHitTest(place, event: event) : nil
+    }
+}
+
+/// The view a screen of the app is drawn in.
+final class MobilePageView: UIView, ListHolder {
+    weak var list: MobileOverlayPanel?
+
+    @available(iOS 18.0, *)
+    override func accessibilityHitTest(_ point: CGPoint, event: UIEvent?) -> Any? {
+        if let found = suggestion(at: point, event) { return found }
+
+        return super.accessibilityHitTest(point, event: event)
+    }
+}
+
+/// A `ScrollView`.
+final class MobileScrollView: UIScrollView, ListHolder {
+    weak var list: MobileOverlayPanel?
+
+    @available(iOS 18.0, *)
+    override func accessibilityHitTest(_ point: CGPoint, event: UIEvent?) -> Any? {
+        if let found = suggestion(at: point, event) { return found }
+
+        return super.accessibilityHitTest(point, event: event)
     }
 }
