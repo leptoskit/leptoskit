@@ -130,6 +130,8 @@ struct WidgetSelectOption: Decodable, Equatable {
     let value: String
     let label: String
     let disabled: Bool?
+    /// The heading this option and its neighbours with the same one are under.
+    let group: String?
 }
 
 /// The named properties of `NativeProps::extra` that hosts act on. Each value
