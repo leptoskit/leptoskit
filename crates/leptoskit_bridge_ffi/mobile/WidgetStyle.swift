@@ -173,11 +173,13 @@ enum WidgetStyle {
             button.isSelected = props.checked ?? false
             button.tintColor = tint
 
-            button.setImage(UIImage(systemName: button.radio ? "circle" : "square"), for: .normal)
-            button.setImage(UIImage(systemName: button.radio ? "largecircle.fill.circle" : "checkmark.square.fill"),
-                for: .selected)
+            let mixed = !button.radio && props.isMixed
+            let off = button.radio ? "circle" : mixed ? "minus.square.fill" : "square"
+            let on = button.radio ? "largecircle.fill.circle" : mixed ? off : "checkmark.square.fill"
+            button.setImage(UIImage(systemName: off), for: .normal)
+            button.setImage(UIImage(systemName: on), for: .selected)
             // A radio button is the selected one of its group, and a checkbox is on or off as a switch is.
-            button.accessibilityValue = button.radio ? nil : button.isSelected ? "1" : "0"
+            button.accessibilityValue = button.radio ? nil : mixed ? "2" : button.isSelected ? "1" : "0"
             button.accessibilityTraits = button.radio ? .button : [.button, .toggleButton]
 
             if button.radio, button.isSelected { button.accessibilityTraits.insert(.selected) }
@@ -302,13 +304,28 @@ final class MobileSelectButton: UIButton {
         let selected = props.value
         let title = options.first { $0.value == selected }?.label ?? props.placeholder ?? selected ?? ""
         setTitle(title, for: .normal)
+        // VoiceOver says the app's name for the button instead of its title.
+        accessibilityValue = props.accessibilityLabel == nil ? nil : title
         showsMenuAsPrimaryAction = true
-        menu = UIMenu(children: options.map { option in
+        var sections: [(group: String?, actions: [UIAction])] = []
+
+        for option in options {
             let state: UIMenuElement.State = option.value == selected ? .on : .off
             let attrs: UIMenuElement.Attributes = option.disabled == true ? .disabled : []
-            return UIAction(title: option.label, attributes: attrs, state: state) { [weak self] _ in
+            let action = UIAction(title: option.label, attributes: attrs, state: state) { [weak self] _ in
                 self?.onSelect?(option.value)
             }
+
+            if let last = sections.last, last.group == option.group {
+                sections[sections.count - 1].actions.append(action)
+            } else {
+                sections.append((option.group, [action]))
+            }
+        }
+        menu = UIMenu(children: sections.flatMap { section -> [UIMenuElement] in
+            guard let group = section.group else { return section.actions }
+
+            return [UIMenu(title: group, options: .displayInline, children: section.actions)]
         })
     }
 }

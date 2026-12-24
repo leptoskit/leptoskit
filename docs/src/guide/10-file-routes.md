@@ -369,20 +369,26 @@ The router then matches the part of the path after it, so `/app/notes/42` is the
 
 ### The tab's title
 
-Name the screen with `leptoskit_router::set_title`, from an effect that reads the current route, so the browser tab and its history entries say where the person is:
+Give every screen a name with `leptoskit_router::set_title`, right where the app renders the current route:
 
 ```rust
-Effect::new(move |_| {
-	let title = match navigation.current() {
-		Route::Notes => "Notes",
-		Route::You => "You",
-		_ => "Notes",
-	};
-	leptoskit_router::set_title(title);
-});
+fn title(route: &Route) -> &'static str {
+	match route {
+		Route::Kit => "Kit · Field",
+		Route::Platforms => "Platforms · Field",
+		_ => "Field",
+	}
+}
+
+leptoskit_router::set_title(title(&navigation.current()));
+leptoskit::web::render(navigation.render())
 ```
 
-A server-rendered page writes its first title in its own `<title>`, and `set_title` keeps it right after that. Native windows keep the title they were opened with for now, and phones show none.
+On the server that is the page's `<title>`, in place of the one the app's shell set before. In the browser it follows the route, so the tab and its history entries say where the person is. Native windows keep the title they were opened with for now, and phones show none.
+
+### Say which screen it is
+
+A browser has a screen reader say the title of each page it loads. Going from one route to another loads nothing, so the router says it: once the new screen shows, screen readers hear its title, or its level 1 heading when the title stays the same. Give every screen both. A change of the query alone, such as a filter, says nothing, and neither does a screen whose heading your app focuses, because that is read out already.
 
 ## Generating `routes.rs`
 

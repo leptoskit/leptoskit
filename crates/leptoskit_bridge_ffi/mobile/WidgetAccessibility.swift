@@ -14,7 +14,12 @@ enum WidgetAccessibility {
     /// The text each live region announced last: only a change is news.
     private static let announced = NSMapTable<UIView, NSString>.weakToStrongObjects()
 
+    /// The languages the app names, by the view that holds what is in them.
+    private static let languages = NSMapTable<UIView, NSString>.weakToStrongObjects()
+
     static func apply(_ props: WidgetProps, to widget: UIView) {
+        applyLanguage(props.language, to: widget)
+
         if let container = widget as? ContainerView {
             container.reads = reading(props)
             let type = containerType(props)
@@ -109,10 +114,10 @@ enum WidgetAccessibility {
         if let value = aria?.resolvedValueText {
             widget.accessibilityValue = value
         } else if let state = toggleState(aria, of: widget) {
-            // As `UISwitch` reports it: VoiceOver reads the value of a toggle as on or off.
-            widget.accessibilityValue = ["true": "1", "false": "0"][state] ?? state
+            // As `UISwitch` and WebKit report it: VoiceOver reads the value of a toggle as on, off or mixed.
+            widget.accessibilityValue = ["true": "1", "mixed": "2"][state] ?? "0"
         } else if !(widget is UILabel || widget is ChoiceButton || widget is UISlider
-            || widget is LinearProgressView) {
+            || widget is LinearProgressView || widget is MobileSelectButton || widget is UIColorWell) {
             // The renderer has just told those theirs.
             widget.accessibilityValue = nil
         }
@@ -163,6 +168,46 @@ enum WidgetAccessibility {
         }
     }
 
+    /// UIKit asks each element for its language by itself, and never the view around it.
+    private static func applyLanguage(_ language: String?, to widget: UIView) {
+        guard languages.object(forKey: widget) as String? != language else { return }
+
+        if let language {
+            languages.setObject(language as NSString, forKey: widget)
+        } else {
+            languages.removeObject(forKey: widget)
+        }
+        spread(language ?? spoken(around: widget), through: widget)
+    }
+
+    /// Tells a view that joined the tree, and everything in it, which language it is in now.
+    static func joined(_ widget: UIView) {
+        guard languages.count > 0 || widget.accessibilityLanguage != nil,
+              languages.object(forKey: widget) == nil
+        else { return }
+        spread(spoken(around: widget), through: widget)
+    }
+
+    /// The language around a view. What an overlay holds is in the language of the overlay's place in the tree.
+    private static func spoken(around widget: UIView) -> String? {
+        var next = (widget as? MobileOverlayContent)?.owner ?? widget.superview
+
+        while let view = next {
+            if let language = languages.object(forKey: view) { return language as String }
+            next = (view as? MobileOverlayContent)?.owner ?? view.superview
+        }
+
+        return nil
+    }
+
+    private static func spread(_ language: String?, through widget: UIView) {
+        guard widget.accessibilityLanguage != language else { return }
+        widget.accessibilityLanguage = language
+        let inside: [UIView] = (widget as? MobileOverlayView).map { [$0.content] } ?? widget.subviews
+
+        for view in inside where languages.object(forKey: view) == nil { spread(language, through: view) }
+    }
+
     private static func announce(_ aria: WidgetAria?, from widget: UIView) {
         guard let aria, aria.ariaLive == "polite" || aria.ariaLive == "assertive" else {
             announced.removeObject(forKey: widget)
@@ -177,10 +222,10 @@ enum WidgetAccessibility {
         guard !text.isEmpty else { return }
         // Low waits for what VoiceOver is saying, and high interrupts it.
         let priority: UIAccessibilityPriority = aria.ariaLive == "assertive" ? .high : .low
+        var attributes: [NSAttributedString.Key: Any] = [.accessibilitySpeechAnnouncementPriority: priority]
+        attributes[.accessibilitySpeechLanguage] = widget.accessibilityLanguage
         UIAccessibility.post(
-            notification: .announcement,
-            argument: NSAttributedString(
-                string: text, attributes: [.accessibilitySpeechAnnouncementPriority: priority]))
+            notification: .announcement, argument: NSAttributedString(string: text, attributes: attributes))
     }
 }
 

@@ -88,9 +88,53 @@ struct MacControlTests {
         check.performClick(nil)
         #expect(check.state == .off)
         #expect(error == nil)
+
+        // Half ticked, a box still proposes the opposite of its own state.
+        for checked in [true, false] {
+            let mixed = "{\"checked\":\(checked),\"extra\":{\"indeterminate\":{\"Bool\":true}}}"
+            try renderer.render(transaction("{\"UpdateProps\":{\"id\":3,\"props\":\(mixed)}}"))
+            #expect(check.state == .mixed)
+            check.performClick(nil)
+            #expect(check.state == (checked ? .off : .on))
+            #expect(!check.allowsMixedState)
+        }
+        #expect(error == nil)
         renderer.close()
         toggle.performClick(nil)
         #expect(error == nil)
+    }
+
+    @Test func aSelectChoosesNothingByItself() throws {
+        let renderer = MacWidgetRenderer(view: NSView(), devtools: nil)
+        let options = """
+        [{"value":"no","label":"Norway","group":"Europe"},{"value":"ng","label":"Nigeria","group":"Africa"},
+        {"value":"ng2","label":"Nigeria","group":"Africa"},
+        {"value":"aq","label":"Antarctica","group":"Africa","disabled":true}]
+        """
+        func props(_ value: String) -> String {
+            "{\(value)\"placeholder\":\"Pick one\",\"select_options\":\(options)}"
+        }
+        try renderer.render(transaction("{\"Create\":{\"id\":1,\"kind\":\"select\",\"props\":\(props(""))}}"))
+        let select = try #require(renderer.widgets[1] as? NSPopUpButton)
+        var events: [String] = []
+        renderer.onEvent = { _, _, payload in events.append(payload) }
+
+        #expect(select.titleOfSelectedItem == "Pick one")
+        #expect(select.itemTitles == ["Pick one", "Europe", "Norway", "Africa", "Nigeria", "Nigeria", "Antarctica"])
+        #expect(select.item(at: 0)?.isHidden == true)
+        #expect(select.item(at: 2)?.isEnabled == true)
+        #expect(select.item(at: 6)?.isEnabled == false)
+
+        select.selectItem(at: 4)
+        select.sendAction(select.action, to: select.target)
+        #expect(events == ["ng"])
+        #expect(select.titleOfSelectedItem == "Pick one", "the app has not taken it yet")
+
+        try renderer.render(transaction(
+            "{\"UpdateProps\":{\"id\":1,\"props\":\(props("\"value\":\"ng2\","))}}"))
+        #expect(select.indexOfSelectedItem == 4)
+        #expect(select.numberOfItems == 6)
+        renderer.close()
     }
 
     @Test func sliderAndProgressApplyGuestValues() throws {

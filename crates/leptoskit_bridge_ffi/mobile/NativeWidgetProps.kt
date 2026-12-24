@@ -141,7 +141,9 @@ internal class NativeWidgetProps(
         val tint = ColorStateList.valueOf(props.color?.let(NativeWidgetColor::argb) ?: 0xff2563eb.toInt())
         when (widget) {
             is CompoundButton -> {
-                widget.isChecked = props.checked ?: false
+                val mixed = widget is NativeCheckBox && props.mixed
+                (widget as? NativeCheckBox)?.mixed = mixed
+                widget.isChecked = props.checked == true && !mixed
                 val dark =
                     widget.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK ==
                         android.content.res.Configuration.UI_MODE_NIGHT_YES
@@ -149,7 +151,7 @@ internal class NativeWidgetProps(
                     ColorStateList(
                         arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
                         intArrayOf(tint.defaultColor, if (dark) 0xffbbbbbb.toInt() else 0xff616161.toInt()),
-                    )
+                    ).takeUnless { mixed } ?: tint
 
                 if (widget is Switch) {
                     widget.thumbTintList = checkedTint
@@ -157,6 +159,10 @@ internal class NativeWidgetProps(
                 } else {
                     widget.buttonTintList = checkedTint
                 }
+            }
+
+            is NativeColorButton -> {
+                widget.show(props.value)
             }
 
             is NativeSelectSpinner -> {

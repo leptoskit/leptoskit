@@ -1,6 +1,8 @@
 package dev.leptoskit.mobile
 
 import android.os.Build
+import android.text.Spanned
+import android.text.style.LocaleSpan
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -18,7 +20,12 @@ class AccessibilityTest {
     private class Scene {
         val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
         val events = mutableListOf<Int>()
-        val renderer = NativeWidgetRenderer(root, { _, kind, _ -> events.add(kind) })
+        val payloads = mutableListOf<String>()
+        val renderer =
+            NativeWidgetRenderer(root, { _, kind, payload ->
+                events.add(kind)
+                payloads.add(payload)
+            })
 
         fun create(
             id: Long,
@@ -119,6 +126,38 @@ class AccessibilityTest {
         scene {
             create(1, "switch", """{"accessibility_label":"Wi-Fi","checked":true,"aria":{"role":"switch","aria_description":"Home"}}""")
             assertTrue(info(root.getChildAt(0)).isChecked)
+        }
+
+    @Test
+    fun aHalfTickedBoxSaysSo() =
+        scene {
+            fun props(
+                checked: Boolean,
+                mixed: Boolean,
+            ) = """{"accessibility_label":"All","checked":$checked,"extra":{"indeterminate":{"Bool":$mixed},""" +
+                """"mixed_label":{"Str":"Partially checked"}}}"""
+            create(1, "checkbox", props(checked = true, mixed = true))
+            val box = root.getChildAt(0) as NativeCheckBox
+            assertTrue(box.mixed)
+            assertFalse(info(box).isChecked)
+
+            if (Build.VERSION.SDK_INT >= 30) assertEquals("Partially checked", info(box).stateDescription)
+            val drawn = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+            box.layout(0, 0, 64, 64)
+            box.draw(android.graphics.Canvas(drawn))
+            box.performClick()
+            assertEquals("it is on under the line, so a press turns it off", """{"checked":false}""", payloads.last())
+
+            update(1, props(checked = true, mixed = false))
+            assertFalse(box.mixed)
+            assertTrue(info(box).isChecked)
+
+            if (Build.VERSION.SDK_INT >= 30) assertFalse(info(box).stateDescription == "Partially checked")
+
+            val words = """"extra":{"mixed_label":{"Str":"Partly"}}"""
+            create(2, "pressable", """{"accessibility_label":"Mute","aria":{"aria_pressed":"mixed"},$words}""")
+
+            if (Build.VERSION.SDK_INT >= 30) assertEquals("Partly", info(root.getChildAt(1)).stateDescription)
         }
 
     @Test
@@ -246,6 +285,50 @@ class AccessibilityTest {
                 assertFalse(it.isShowingHintText)
             }
             assertEquals("typing goes on at the end", 15, (field as android.widget.EditText).selectionStart)
+        }
+
+    @Test
+    fun wordsCarryTheLanguageAroundThem() =
+        scene {
+            fun language(words: CharSequence?) =
+                (words as? Spanned)
+                    ?.getSpans(0, words.length, LocaleSpan::class.java)
+                    ?.singleOrNull()
+                    ?.locale
+                    ?.toLanguageTag()
+
+            create(1, "view", """{"extra":{"lang":{"Str":"ar"}}}""")
+            create(2, "text", """{"text":"مرحبا"}""", 1)
+            create(3, "text_input", """{"accessibility_label":"الاسم"}""", 1)
+            create(4, "text", """{"text":"Per aspera","extra":{"lang":{"Str":"la"}}}""", 1)
+            create(5, "switch", """{"accessibility_label":"صوت","checked":true}""", 1)
+            val page = root.getChildAt(0) as ViewGroup
+            assertEquals("ar", language(info(page.getChildAt(0)).text))
+            // A field's name goes in its hint.
+            assertEquals("ar", language(info(page.getChildAt(1)).hintText))
+            assertEquals("la", language(info(page.getChildAt(2)).text))
+
+            if (Build.VERSION.SDK_INT >= 30) {
+                assertNull("on and off are Android's words", language(info(page.getChildAt(3)).stateDescription))
+            }
+            update(1, """{"extra":{"lang":{"Str":"fa"}}}""")
+            assertEquals("fa", language(info(page.getChildAt(0)).text))
+            update(1, "{}")
+            assertNull(language(info(page.getChildAt(0)).text))
+        }
+
+    @Test
+    fun aLinkAndATabHaveAWord() =
+        scene {
+            fun word(view: View) = info(view).extras.getCharSequence(NativeAccessibility.ROLE_DESCRIPTION)?.toString()
+
+            create(1, "pressable", """{"accessibility_label":"Docs","aria":{"role":"link"}}""")
+            val press = root.getChildAt(0)
+            assertEquals("Link", word(press))
+            update(1, """{"accessibility_label":"Docs","aria":{"role":"tab"},"extra":{"role_label":{"Str":"Onglet"}}}""")
+            assertEquals("Onglet", word(press))
+            update(1, """{"accessibility_label":"Docs","aria":{"role":"button"}}""")
+            assertNull(word(press))
         }
 
     @Test

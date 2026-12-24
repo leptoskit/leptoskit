@@ -100,17 +100,16 @@ impl Routes {
 struct Proxy {
 	routes: Routes,
 	app: SocketAddr,
-	client: Client<HttpConnector, Body>,
+	client: Upstream,
 }
 
 /// The proxy's router: every request goes to a service or to the app at
 /// `app`.
 pub fn router(routes: Routes, app: SocketAddr) -> Router {
-	let client = Client::builder(TokioExecutor::new()).build_http::<Body>();
 	Router::new().fallback(forward).with_state(Arc::new(Proxy {
 		routes,
 		app,
-		client,
+		client: upstream(),
 	}))
 }
 
@@ -144,11 +143,49 @@ fn strip_hop_by_hop(headers: &mut HeaderMap) {
 	headers.remove("keep-alive");
 }
 
+/// The client requests are passed on with.
+pub(crate) type Upstream = Client<HttpConnector, Body>;
+
+/// A client for [`pass`].
+pub(crate) fn upstream() -> Upstream {
+	Client::builder(TokioExecutor::new()).build_http::<Body>()
+}
+
 async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request) -> Response {
 	let route = proxy.routes.route(request.uri().path()).cloned();
 	let (upstream, isolated) = route
 		.as_ref()
 		.map_or((proxy.app, false), |route| (route.address, route.isolated));
+
+	if isolated {
+		request.headers_mut().remove(header::COOKIE);
+	}
+
+	match pass(&proxy.client, upstream, request).await {
+		Ok(mut response) => {
+			if isolated {
+				response.headers_mut().remove(header::SET_COOKIE);
+			}
+
+			response
+		}
+		Err(error) => {
+			let who = route.as_ref().map_or_else(
+				|| "the app".to_owned(),
+				|route| format!("services.{}", route.service),
+			);
+			bad_gateway(&format!("{who} at {upstream} didn't answer: {error}"))
+		}
+	}
+}
+
+/// Passes a request on to `address` and returns its answer, streaming both
+/// bodies and handing an upgraded connection through.
+pub(crate) async fn pass(
+	client: &Upstream,
+	address: SocketAddr,
+	mut request: Request,
+) -> anyhow::Result<Response> {
 	let upgrade = is_upgrade(request.headers());
 	let downstream = upgrade.then(|| hyper::upgrade::on(&mut request));
 	let path = request
@@ -157,18 +194,10 @@ async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request) -> Respo
 		.map_or("/", |path| path.as_str())
 		.to_owned();
 	let (mut parts, body) = request.into_parts();
-
-	parts.uri = match format!("http://{upstream}{path}").parse() {
-		Ok(uri) => uri,
-		Err(error) => return bad_gateway(&format!("couldn't address {upstream}: {error}")),
-	};
+	parts.uri = format!("http://{address}{path}").parse()?;
 
 	if !upgrade {
 		strip_hop_by_hop(&mut parts.headers);
-	}
-
-	if isolated {
-		parts.headers.remove(header::COOKIE);
 	}
 
 	if let Some(host) = parts.headers.get(header::HOST).cloned() {
@@ -178,17 +207,7 @@ async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request) -> Respo
 	parts
 		.headers
 		.insert("x-forwarded-proto", HeaderValue::from_static("http"));
-
-	let mut response = match proxy.client.request(Request::from_parts(parts, body)).await {
-		Ok(response) => response,
-		Err(error) => {
-			let who = route.as_ref().map_or_else(
-				|| "the app".to_owned(),
-				|route| format!("services.{}", route.service),
-			);
-			return bad_gateway(&format!("{who} at {upstream} didn't answer: {error}"));
-		}
-	};
+	let mut response = client.request(Request::from_parts(parts, body)).await?;
 
 	if response.status() == StatusCode::SWITCHING_PROTOCOLS
 		&& let Some(downstream) = downstream
@@ -210,11 +229,7 @@ async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request) -> Respo
 		strip_hop_by_hop(&mut parts.headers);
 	}
 
-	if isolated {
-		parts.headers.remove(header::SET_COOKIE);
-	}
-
-	Response::from_parts(parts, Body::new(body))
+	Ok(Response::from_parts(parts, Body::new(body)))
 }
 
 fn bad_gateway(message: &str) -> Response {

@@ -649,7 +649,19 @@ done
 [ -f "$stable_preflight" ] || fail "cloud_release_preflight.sh is missing"
 pass "Both deploy workflows roll out with release_cloud.sh"
 
-# 6. Static linters: shellcheck, actionlint, zizmor.
+# 6. A release opens its console in a browser before production changes, too.
+grep -Fq '    needs: [preflight, browser-smoke]' "$stable_wf" ||
+	fail "deploy-cloud-release.yml must open the console in a browser before it rolls out"
+# shellcheck disable=SC2016 # GitHub Actions expression syntax is literal.
+grep -Fq '          CONTROL_DIGEST: ${{ needs.digests.outputs.control_digest }}' "$root/.github/workflows/cloud-images.yml" ||
+	fail "cloud-images.yml must open the console it published in a browser"
+for workflow in "$candidate_wf" "$stable_wf" "$root/.github/workflows/cloud-images.yml"; do
+	grep -Fq 'bash setup/scripts/cloud_candidate_browser_smoke.sh' "$workflow" ||
+		fail "$(basename "$workflow") must run the browser smoke"
+done
+pass "Every path to production opens the console in a browser first"
+
+# 7. Static linters: shellcheck, actionlint, zizmor.
 if command -v shellcheck >/dev/null 2>&1; then
 	shellcheck "$preflight" "$browser_smoke" "$root/setup/scripts/deploy_cloud_release.sh" "$root/setup/scripts/tests/test_cloud_candidate_deploy.sh" ||
 		fail "shellcheck rejected candidate deploy scripts"

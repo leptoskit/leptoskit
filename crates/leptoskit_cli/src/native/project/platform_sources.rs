@@ -98,6 +98,7 @@ pub(crate) const ANDROID: &[&str] = &[
 	"mobile/NativePluginJobs.kt",
 	"mobile/NativeWidgetRenderer.kt",
 	"mobile/NativeOverlayView.kt",
+	"mobile/NativeColorButton.kt",
 	"mobile/RenderBatch.kt",
 	"mobile/NativeWidgetProps.kt",
 	"mobile/NativeTextMeasurer.kt",

@@ -498,6 +498,8 @@ jobs:
             --package leptoskit_plugin_speech \
             --package leptoskit_plugin_video \
             --package leptoskit_sensor
+          cargo test --locked --target wasm32-unknown-unknown \
+            --package leptoskit_router --features web --lib
 
   windows-clippy:
     name: Windows Clippy (${{ matrix.shard }})

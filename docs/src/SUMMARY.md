@@ -183,6 +183,7 @@
 - [Testing](guide/08-testing.md)
 - [Controlling devices, apps, and browsers](guide/19-controlling-devices.md)
 - [Debugging with DevTools](guide/26-devtools.md)
+- [Guided reviews](guide/45-guided-reviews.md)
 - [Reading the runtime's log](guide/37-reading-logs.md)
 - [Replaying crashes with traces](guide/43-trace-replay.md)
 - [Linting](guide/23-linting.md)

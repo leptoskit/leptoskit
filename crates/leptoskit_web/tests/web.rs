@@ -1357,6 +1357,22 @@ fn compositions_emit_scoped_grid_clipping_and_scroll_css_on_the_web() {
 }
 
 #[test]
+fn a_page_says_which_language_it_is_in() {
+	let html = render(
+		View()
+			.language("ar")
+			.child(Text("مرحبا"))
+			.child(Text("Per aspera").language("la")),
+	)
+	.to_html();
+	assert!(html.contains(" lang=\"ar\""), "{html}");
+	assert!(html.contains(" lang=\"la\""), "{html}");
+	// A tag is letters, digits and hyphens.
+	let html = render(View().language("\"><b>")).to_html();
+	assert!(!html.contains("lang"), "{html}");
+}
+
+#[test]
 fn a_backdrop_blurs_and_saturates_what_is_behind_on_the_web() {
 	use leptoskit_native::Backdrop;
 

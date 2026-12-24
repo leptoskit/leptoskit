@@ -17,6 +17,10 @@
 //! [`fresh_token`] mints per run, [`guest_path`] puts in the guest path, and
 //! [`token_matches`] checks before anything is served or waited for.
 //!
+//! A server that shows what the app displays names a `DevTools` hub with each
+//! guest, in [`HUB_HEADER`]. It is a path on the server itself, so a guest's
+//! server only ever has the app report to where its code came from.
+//!
 //! Development guests are unsigned, so only debug builds accept them: in a
 //! release build [`DevGuests::new`] fails, however the app was launched.
 
@@ -34,6 +38,10 @@ pub const GUEST_ENV: &str = "LEPTOSKIT_DEV_GUEST";
 
 /// The Android intent extra carrying the guest URL.
 pub const GUEST_EXTRA: &str = "leptoskit.dev_guest";
+
+/// The response header that names the `DevTools` hub an app reports to while
+/// it runs the guest it came with: a path on the same server.
+pub const HUB_HEADER: &str = "leptoskit-devtools";
 
 /// How long the server holds a request with no newer guest to send.
 pub const WAIT: Duration = Duration::from_secs(25);
@@ -85,6 +93,7 @@ mod client {
 	use std::time::Duration;
 
 	use super::GUEST_ENV;
+	use super::HUB_HEADER;
 	use super::WAIT;
 	use crate::CodePushError;
 	use crate::hash_bytes;
@@ -142,6 +151,7 @@ mod client {
 		agent: ureq::Agent,
 		url: String,
 		running: String,
+		hub: Option<String>,
 	}
 
 	impl DevGuests {
@@ -179,6 +189,7 @@ mod client {
 				agent: config.into(),
 				url: url.to_owned(),
 				running: hash_bytes(running),
+				hub: None,
 			})
 		}
 
@@ -186,6 +197,13 @@ mod client {
 		#[must_use]
 		pub fn running(&self) -> &str {
 			&self.running
+		}
+
+		/// The `DevTools` hub that the server of the running guest wants to
+		/// hear from, if it named one.
+		#[must_use]
+		pub fn hub(&self) -> Option<&str> {
+			self.hub.as_deref()
 		}
 
 		/// Waits up to [`WAIT`] for a guest other than the running one. The
@@ -223,6 +241,10 @@ mod client {
 				.ok_or_else(|| {
 					CodePushError::Transport("the development guest has no ETag".to_owned())
 				})?;
+			let hub = response
+				.headers()
+				.get(HUB_HEADER)
+				.and_then(|path| hub_url(&self.url, path.to_str().ok()?));
 			let wasm = response
 				.body_mut()
 				.with_config()
@@ -240,8 +262,23 @@ mod client {
 			}
 
 			self.running = actual;
+			self.hub = hub;
 			Ok(Some(wasm))
 		}
+	}
+
+	/// The hub at `path` on the server of the guest at `guest`. Anything but
+	/// a path would lead to another server, so it is no hub.
+	fn hub_url(guest: &str, path: &str) -> Option<String> {
+		let host = guest.find("://")? + "://".len();
+		let end = guest[host..]
+			.find('/')
+			.map_or(guest.len(), |slash| host + slash);
+		let is_path = path.starts_with('/')
+			&& path
+				.bytes()
+				.all(|byte| byte.is_ascii_alphanumeric() || b"/-_.~".contains(&byte));
+		is_path.then(|| format!("{}{}", &guest[..end], path.trim_end_matches('/')))
 	}
 
 	#[cfg(test)]
@@ -283,9 +320,14 @@ mod client {
 		}
 
 		fn respond(status: &str, etag: Option<&str>, body: &[u8]) -> Vec<u8> {
+			respond_with(status, etag, "", body)
+		}
+
+		fn respond_with(status: &str, etag: Option<&str>, headers: &str, body: &[u8]) -> Vec<u8> {
 			let etag = etag.map_or_else(String::new, |etag| format!("ETag: \"{etag}\"\r\n"));
 			let mut response = format!(
-				"HTTP/1.1 {status}\r\nContent-Length: {}\r\n{etag}Connection: close\r\n\r\n",
+				"HTTP/1.1 {status}\r\nContent-Length: {}\r\n{etag}{headers}Connection: \
+				 close\r\n\r\n",
 				body.len()
 			)
 			.into_bytes();
@@ -323,6 +365,47 @@ mod client {
 			if std::env::var_os(GUEST_ENV).is_none() {
 				assert!(follow_environment(b"").is_none());
 			}
+		}
+
+		#[test]
+		fn a_guest_names_a_hub_on_its_own_server_only() {
+			let (url, server) = serve(vec![
+				respond_with(
+					"200 OK",
+					Some(&hash_bytes(b"first")),
+					"Leptoskit-Devtools: /_leptoskit/dev/token/hub/after\r\n",
+					b"first",
+				),
+				guest(b"second"),
+			]);
+			let mut guests = DevGuests::new(&url, b"running").unwrap();
+			assert_eq!(guests.hub(), None);
+			guests.next_guest().unwrap().unwrap();
+			let server_url = url.strip_suffix("/_leptoskit/dev/linux/guest").unwrap();
+			assert_eq!(
+				guests.hub(),
+				Some(&*format!("{server_url}/_leptoskit/dev/token/hub/after"))
+			);
+			// A guest whose server doesn't ask isn't reported.
+			guests.next_guest().unwrap().unwrap();
+			assert_eq!(guests.hub(), None);
+			server.join().unwrap();
+
+			for elsewhere in [
+				"http://example.com/hub",
+				"@example.com/hub",
+				".example.com",
+				"/hub?to=elsewhere",
+				"/hub#part",
+				"",
+			] {
+				assert_eq!(hub_url("http://127.0.0.1:1/guest", elsewhere), None);
+			}
+
+			assert_eq!(
+				hub_url("http://[::1]:7350", "/hub/").as_deref(),
+				Some("http://[::1]:7350/hub")
+			);
 		}
 
 		#[test]

@@ -7,7 +7,47 @@ final class MacChoiceButton: NSButton {
 
 /// Native macOS pop-up dropdown button for `Select` widgets.
 final class MacSelectButton: NSPopUpButton {
-    var optionValues: [String] = []
+    /// The option each line of the menu stands for. A heading and the placeholder stand for none.
+    private(set) var optionValues: [String?] = []
+
+    func show(_ props: WidgetProps) {
+        let options = props.selectOptions ?? []
+        optionValues = []
+        removeAllItems()
+        // Else AppKit turns every option on that has an action.
+        autoenablesItems = false
+
+        if !options.contains(where: { $0.value == props.value }) {
+            // Without a line for it, AppKit would show the first option as if the app had chosen it.
+            let item = NSMenuItem(title: props.placeholder ?? "", action: nil, keyEquivalent: "")
+            item.isHidden = true
+            add(item, value: nil)
+        }
+        var group: String?
+
+        for option in options {
+            if let next = option.group, next != group { add(heading(next), value: nil) }
+            group = option.group
+            let item = NSMenuItem(title: option.label, action: nil, keyEquivalent: "")
+            item.isEnabled = option.disabled != true
+            add(item, value: option.value)
+        }
+        selectItem(at: optionValues.firstIndex { $0 != nil && $0 == props.value } ?? 0)
+    }
+
+    private func heading(_ title: String) -> NSMenuItem {
+        if #available(macOS 14.0, *) { return .sectionHeader(title: title) }
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+
+        return item
+    }
+
+    /// Adds a line by itself: `addItem(withTitle:)` drops an earlier one of the same name.
+    private func add(_ item: NSMenuItem, value: String?) {
+        menu?.addItem(item)
+        optionValues.append(value)
+    }
 }
 
 /// Keyboard and accessibility increments use the guest's step grid.
@@ -355,8 +395,8 @@ extension MacWidgetRenderer {
         guard let id = node(control) else { return }
         let idx = control.indexOfSelectedItem
 
-        guard idx >= 0, idx < control.optionValues.count else { return }
-        event(id, 1, control.optionValues[idx])
+        guard control.optionValues.indices.contains(idx), let value = control.optionValues[idx] else { return }
+        event(id, 1, value)
 
         if let props = properties[id] { MacControlStyle.apply(props, to: control) }
     }
@@ -371,7 +411,8 @@ extension MacWidgetRenderer {
         let checked: Bool
 
         if let button = control as? MacChoiceButton {
-            checked = button.radio || button.state == .on
+            // AppKit goes from mixed to a state of its own choosing.
+            checked = button.radio || properties[id]?.checked != true
         } else {
             checked = (control as? NSSwitch)?.state == .on
         }
@@ -402,24 +443,12 @@ enum MacControlStyle {
         if let control = widget as? NSSwitch { control.state = props.checked == true ? .on : .off }
 
         if let control = widget as? MacChoiceButton {
-            control.state = props.checked == true ? .on : .off
+            control.allowsMixedState = !control.radio && props.isMixed
+            control.state = control.allowsMixedState ? .mixed : props.checked == true ? .on : .off
             control.isBordered = false
         }
 
-        if let control = widget as? MacSelectButton {
-            let options = props.selectOptions ?? []
-            control.optionValues = options.map(\.value)
-            control.removeAllItems()
-
-            for option in options {
-                control.addItem(withTitle: option.label)
-                control.lastItem?.isEnabled = option.disabled != true
-            }
-
-            if let selected = props.value, let idx = control.optionValues.firstIndex(of: selected) {
-                control.selectItem(at: idx)
-            }
-        }
+        (widget as? MacSelectButton)?.show(props)
 
         if let well = widget as? NSColorWell, let hex = props.value, let parsed = parseHexColor(hex) {
             well.color = parsed

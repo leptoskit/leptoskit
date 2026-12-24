@@ -16,18 +16,23 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
@@ -106,6 +111,9 @@ internal class NativeWidgetRenderer(
 
     /** The widget this batch asks to focus once, through `Element::focus_on`. */
     private var focusTarget: Long? = null
+
+    /** The control TalkBack goes back to once the menu that hung from it is gone. */
+    private var returning: View? = null
     var onRiveViewportChange: (() -> Unit)? = null
     private val props = NativeWidgetProps { density }
     private val motion = NativeMotion { density }
@@ -268,8 +276,34 @@ internal class NativeWidgetRenderer(
     private fun moveFocus() {
         val view = focusTarget?.let { widgets[it] } ?: return
 
+        returning = null
         view.requestFocus()
         focusScreenReader(view)
+    }
+
+    /**
+     * Has TalkBack go back to the control a menu hung from, once that control's window has input again. In the
+     * app's own window it does so itself, but in a dialog it would start from the top. Focus the app asks for
+     * in the meantime wins.
+     */
+    private fun returnTo(anchor: View) {
+        val back =
+            Runnable {
+                if (returning === anchor && anchor.isAttachedToWindow) focusScreenReader(anchor)
+
+                if (returning === anchor) returning = null
+            }
+        returning = anchor
+        val observer = anchor.viewTreeObserver
+        observer.addOnWindowFocusChangeListener(
+            object : ViewTreeObserver.OnWindowFocusChangeListener {
+                override fun onWindowFocusChanged(hasFocus: Boolean) {
+                    if (!hasFocus) return
+                    anchor.viewTreeObserver.removeOnWindowFocusChangeListener(this)
+                    anchor.post(back)
+                }
+            },
+        )
     }
 
     private fun focusScreenReader(view: View) = view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
@@ -324,6 +358,8 @@ internal class NativeWidgetRenderer(
     ): NativeOverlayView =
         NativeOverlayView(context, hangs) { event(id, DISMISS, "") }.apply {
             onKey = ::handleKeyEvent
+            onHint = { below -> props.accessibility.announceHint(content, below) }
+            onReturn = ::returnTo
             onWindowChange = {
                 if (!applying && widgets[id] === this) {
                     applying = true
@@ -355,6 +391,7 @@ internal class NativeWidgetRenderer(
         }
         props.apply(view.content, item)
         view.state = item.overlay
+        view.rtl = item.isRtl
         view.hint = item.aria?.role == "tooltip"
         view.styled()
     }
@@ -499,8 +536,17 @@ internal class NativeWidgetRenderer(
         val id = item.id
         val widget =
             when (val kind = item.kind) {
-                "view", "View", "form", "Form", "hidden_input", "HiddenInput", "file_input", "FileInput", "color_picker", "ColorPicker" -> {
+                "view", "View", "form", "Form", "hidden_input", "HiddenInput", "file_input", "FileInput" -> {
                     recycledViews.removeLastOrNull() ?: container()
+                }
+
+                "color_picker", "ColorPicker" -> {
+                    NativeColorButton(context) { value ->
+                        if (!applying) {
+                            event(id, CHANGE, value)
+                            restoreControl(id, widget(id))
+                        }
+                    }
                 }
 
                 "select", "Select" -> {
@@ -541,7 +587,7 @@ internal class NativeWidgetRenderer(
                 }
 
                 "checkbox", "Checkbox" -> {
-                    toggle(id, CheckBox(context))
+                    toggle(id, NativeCheckBox(context))
                 }
 
                 "radio", "Radio" -> {
@@ -654,6 +700,7 @@ internal class NativeWidgetRenderer(
                 }
             }
         widget.tag = id
+        props.accessibility.adopt(widget)
         widgets[id] = widget
         if (widget is NativeOverlayView) overlayIds.add(id)
         if (widget is EditText) editorIds.add(id)
@@ -676,7 +723,9 @@ internal class NativeWidgetRenderer(
         view: View,
         value: WidgetProps,
     ) {
-        if (view is CompoundButton || view is NativeSlider || view is EditText || view is NativeSelectSpinner) {
+        if (view is CompoundButton || view is NativeSlider || view is EditText || view is NativeSelectSpinner ||
+            view is NativeColorButton
+        ) {
             controlProps[id] = value
         }
     }
@@ -774,7 +823,9 @@ internal class NativeWidgetRenderer(
 
             if (!applying && control.isEnabled && (control !is RadioButton || checked)) {
                 restoreControl(id, control)
-                event(id, 6, "{\"checked\":$checked}")
+                // A half-ticked box shows nothing of its own state, which a press changes.
+                val proposed = if ((control as? NativeCheckBox)?.mixed == true) controlProps[id]?.checked != true else checked
+                event(id, 6, "{\"checked\":$proposed}")
             }
         }
 
@@ -1220,6 +1271,8 @@ internal class NativeSelectSpinner(
         val heading: Boolean = false,
     )
 
+    /** Marks words with the language the control is in. The list has a window of its own, outside the page. */
+    var spoken: (CharSequence) -> CharSequence? = { it }
     private var rows: List<Row> = emptyList()
     private var color: Int? = null
 
@@ -1305,6 +1358,10 @@ internal class NativeSelectSpinner(
             parent: ViewGroup,
         ): View = super.getView(position, convertView, parent).also { view -> color?.let { (view as? TextView)?.setTextColor(it) } }
 
+        /** Heavier in the font the theme gives the line. */
+        private fun bold(words: CharSequence) =
+            SpannableString(words).apply { setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+
         override fun getDropDownView(
             position: Int,
             convertView: View?,
@@ -1313,9 +1370,10 @@ internal class NativeSelectSpinner(
             // A line used for a heading before is made anew rather than put back.
             val view = super.getDropDownView(position, null, parent)
             view.isEnabled = isEnabled(position)
+            (view as? TextView)?.run { text = spoken(text) }
 
             if (rows[position].heading) {
-                (view as? TextView)?.run { setTypeface(typeface, android.graphics.Typeface.BOLD) }
+                (view as? TextView)?.run { text = bold(text) }
                 if (android.os.Build.VERSION.SDK_INT >= 28) view.isAccessibilityHeading = true
             } else if (rows[position].option != null) {
                 // The theme's own lines do not show which of them is chosen.
@@ -1653,6 +1711,30 @@ internal class NativeDevtoolsOverlay(
         const val INTERVAL_MS = 100L
         const val STROKE = 0xFFE500FF.toInt()
         const val FILL = 0x22E500FF
+    }
+}
+
+/** A checkbox that can be half ticked, for which Android has no picture: a line in its empty box. */
+internal class NativeCheckBox(
+    context: Context,
+) : CheckBox(context) {
+    var mixed = false
+        set(value) {
+            if (field != value) invalidate()
+            field = value
+        }
+
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (!mixed) return
+        val box = buttonDrawable?.bounds ?: return
+        // Android draws the box on a grid of 32, 18 wide.
+        val unit = box.width() / 32f
+        line.color = buttonTintList?.getColorForState(drawableState, 0) ?: currentTextColor
+        val x = scrollX + box.exactCenterX()
+        canvas.drawRect(x - 5 * unit, box.exactCenterY() - unit, x + 5 * unit, box.exactCenterY() + unit, line)
     }
 }
 

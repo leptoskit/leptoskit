@@ -9273,7 +9273,7 @@ fn json_editor(
 
 /// The state a status word reports.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tone {
+pub(crate) enum Tone {
 	Good,
 	Warn,
 	Bad,
@@ -9302,7 +9302,7 @@ fn state_text(tone: Tone) -> &'static str {
 /// A line icon in a 24-unit box, drawn with round 2-unit strokes in the
 /// current text colour, so forced colours repaint it; `|` separates
 /// strokes. `fill` paths are filled instead. `class` sizes and colours it.
-fn line_icon(strokes: &str, fill: &str, class: &str) -> Element {
+pub(crate) fn line_icon(strokes: &str, fill: &str, class: &str) -> Element {
 	drawn(strokes, fill, 2.0, class)
 }
 
@@ -9335,13 +9335,13 @@ fn drawn(strokes: &str, fill: &str, width: f32, class: &str) -> Element {
 }
 
 /// A cross: clears what it sits in.
-const CROSS: &str = "M6 6l12 12|M18 6L6 18";
+pub(crate) const CROSS: &str = "M6 6l12 12|M18 6L6 18";
 /// A chevron pointing right: a fold or a step along a path.
 const CHEVRON: &str = "M9 5l7 7-7 7";
 /// An arrow to the right: goes to another view.
-const ARROW: &str = "M4 12h16|M14 6l6 6-6 6";
+pub(crate) const ARROW: &str = "M4 12h16|M14 6l6 6-6 6";
 /// An arrow pointing left.
-const LEFT: &str = "M20 12H4|M10 6l-6 6 6 6";
+pub(crate) const LEFT: &str = "M20 12H4|M10 6l-6 6 6 6";
 /// An arrow up and out: opens outside DevTools.
 const OUT: &str = "M7 17L17 7|M9 7h8v8";
 /// Arrows down and up: a sorted column's order.
@@ -9366,7 +9366,7 @@ fn icon(tone: Tone) -> Element {
 }
 
 /// A state's icon in another colour: paper, on a pressed pill's ink.
-fn icon_in(tone: Tone, colour: &str) -> Element {
+pub(crate) fn icon_in(tone: Tone, colour: &str) -> Element {
 	let class = format!("h-3 w-3 {colour}");
 
 	match tone {

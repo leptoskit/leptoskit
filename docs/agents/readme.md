@@ -64,6 +64,7 @@ Notes for people and coding agents working on leptoskit itself. The public site 
 | File                                                               | What it covers                                                                                                          |
 | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
 | [devtools-plan.md](devtools-plan.md)                               | Architecture for the LeptosKit debugger hub, panel, reactive graph inspection, and MCP tools.                           |
+| [guided-reviews.md](guided-reviews.md)                             | How `leptoskit review` runs two versions, the shared room, what `compare` reports, and what comes next.                 |
 | [debug-replay-plan.md](debug-replay-plan.md)                       | Deterministic Wasm guest trace recording, redaction, sealing, and headless replay.                                      |
 | [device-control-best-in-class.md](device-control-best-in-class.md) | Agent device-control survey, SSH remote execution, and locator snapshot design.                                         |
 | [extension-plan.md](extension-plan.md)                             | Browser extension platform architecture across Chromium, Firefox, and Safari.                                           |

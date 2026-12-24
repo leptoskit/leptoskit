@@ -22,7 +22,7 @@ use super::Text;
 use super::View;
 use super::helpers::Column;
 use super::helpers::Row;
-use super::labels::labels;
+use super::labels::component_labels;
 use crate::Color;
 use crate::Current;
 use crate::Element;
@@ -294,7 +294,7 @@ pub fn Breadcrumb(items: &[BreadcrumbItem]) -> Element {
 
 	View()
 		.role(Role::Navigation)
-		.aria_label(labels().breadcrumb)
+		.aria_label(component_labels().breadcrumb)
 		.child(list)
 }
 
@@ -311,7 +311,7 @@ pub fn Pagination(
 	let current = page.clamp(1, total);
 	let on_page: Arc<dyn Fn(usize) + Send + Sync> = Arc::new(on_page);
 
-	let labels = labels();
+	let labels = component_labels();
 	let mut bar = Row()
 		.role(Role::Navigation)
 		.aria_label(labels.pagination)
@@ -687,7 +687,7 @@ fn sheet_inner(
 								.font(17.0, FontWeight::Semibold),
 						)
 						.child(
-							Button(labels().close)
+							Button(component_labels().close)
 								.class("px-3 py-1 rounded border text-sm")
 								.on_press(move || close_cb()),
 						),

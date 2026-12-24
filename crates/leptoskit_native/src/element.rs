@@ -2094,6 +2094,33 @@ impl Element {
 		self
 	}
 
+	/// Says which language this element and everything inside it are in, as a
+	/// language tag such as `ar` or `pt-BR`. A screen reader then speaks the
+	/// words with a voice for that language, instead of reading Arabic with an
+	/// English one. An element inside can name its own, as a quotation does.
+	///
+	/// Name it on the outermost element, beside [`Self::direction`]. On the web
+	/// this is the HTML `lang` attribute, which also picks the quotation marks,
+	/// the hyphenation and the shapes of Chinese and Japanese characters.
+	/// Generated iOS and Android apps pass it to the screen reader. Those of
+	/// macOS, Windows and Linux choose a voice themselves.
+	///
+	/// ```
+	/// use leptoskit_native::components::Text;
+	/// use leptoskit_native::components::View;
+	///
+	/// let page = View()
+	/// 	.language("en")
+	/// 	.child(Text("Her motto:"))
+	/// 	.child(Text("Per aspera ad astra").language("la"));
+	/// assert_eq!(page.props.language(), Some("en"));
+	/// ```
+	#[must_use]
+	pub fn language(mut self, tag: impl std::fmt::Display) -> Self {
+		self.set_extra_nonempty_str(NativeProps::LANGUAGE, tag.to_string());
+		self
+	}
+
 	/// Edits the props in place.
 	#[must_use]
 	pub fn with_props(mut self, edit: impl FnOnce(&mut NativeProps)) -> Self {
@@ -2121,7 +2148,32 @@ impl Element {
 	#[must_use]
 	pub fn href(mut self, href: impl Into<String>) -> Self {
 		self.set_extra_str(NativeProps::HREF, href.into());
+
+		if self.props.aria().role.is_none() {
+			self.name_role(Role::Link);
+		}
+
 		self
+	}
+
+	/// Carries the app's word for a role that Android has none for. Without
+	/// one, the host has an English word.
+	#[inline(never)]
+	fn name_role(&mut self, role: Role) {
+		let words = matches!(role, Role::Link | Role::Tab)
+			.then(crate::components::provided_labels)
+			.flatten()
+			.map(|labels| {
+				if role == Role::Tab {
+					labels.tab
+				} else {
+					labels.link
+				}
+			});
+
+		if words.is_some() || self.props.extra.contains_key(NativeProps::ROLE_LABEL) {
+			self.set_extra_nonempty_str(NativeProps::ROLE_LABEL, words.unwrap_or_default());
+		}
 	}
 
 	#[inline(never)]
@@ -2139,6 +2191,16 @@ impl Element {
 			self.props
 				.extra
 				.insert(key.to_owned(), PropValue::Str(value));
+		}
+	}
+
+	/// Carries the app's words for a mixed state to the screen reader that has
+	/// none.
+	#[inline(never)]
+	fn name_mixed(&mut self, mixed: bool) {
+		if mixed {
+			let words = crate::components::component_labels().partially_checked;
+			self.set_extra_nonempty_str(NativeProps::MIXED_LABEL, words);
 		}
 	}
 
@@ -2761,6 +2823,7 @@ impl Element {
 	#[must_use]
 	pub fn role(mut self, role: Role) -> Self {
 		self.props.aria_mut().role = Some(role);
+		self.name_role(role);
 		self
 	}
 
@@ -2883,6 +2946,7 @@ impl Element {
 	#[inline(never)]
 	fn set_aria_checked(&mut self, checked: Tristate) {
 		self.props.aria_mut().checked = Some(checked);
+		self.name_mixed(checked == Tristate::Mixed);
 	}
 
 	/// Sets the pressed state (`aria-pressed`) of a toggle button.
@@ -2896,6 +2960,7 @@ impl Element {
 	#[inline(never)]
 	fn set_aria_pressed(&mut self, pressed: Tristate) {
 		self.props.aria_mut().pressed = Some(pressed);
+		self.name_mixed(pressed == Tristate::Mixed);
 	}
 
 	/// Sets whether the element is selected (`aria-selected`).
@@ -3132,12 +3197,19 @@ impl Element {
 		self
 	}
 
-	/// Sets a `Checkbox`'s mixed / indeterminate state (`aria-checked="mixed"`
-	/// and DOM `.indeterminate = true` on web).
+	/// Shows a `Checkbox` half ticked, as one that stands for several others
+	/// of which some are ticked.
+	///
+	/// A press still proposes the opposite of `checked`. Screen readers say
+	/// that the box is mixed; [`ComponentLabels::partially_checked`] holds the
+	/// words for the one that has none of its own.
+	///
+	/// [`ComponentLabels::partially_checked`]: crate::components::ComponentLabels::partially_checked
 	#[inline]
 	#[must_use]
 	pub fn indeterminate(mut self, indeterminate: bool) -> Self {
 		self.set_extra_bool(NativeProps::INDETERMINATE, indeterminate);
+		self.name_mixed(indeterminate);
 		self
 	}
 

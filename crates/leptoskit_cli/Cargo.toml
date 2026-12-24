@@ -88,6 +88,7 @@ leptoskit_platform_oculus = { workspace = true }
 leptoskit_plugin = { workspace = true }
 leptoskit_plugin_dev_client = { workspace = true }
 leptoskit_plugin_router = { workspace = true }
+leptoskit_review = { workspace = true }
 leptoskit_router_codegen = { workspace = true }
 leptoskit_rpc_codegen = { workspace = true, features = ["cli-snapshot", "generators"] }
 leptoskit_testing = { workspace = true, features = ["native-ui", "schema"] }
@@ -126,6 +127,7 @@ tempfile = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "sync", "time", "process", "io-util"] }
 toml = { workspace = true }
 toml_edit = { workspace = true }
+tower = { workspace = true, features = ["util"] }
 ttf2woff2 = { workspace = true }
 # WebDriver BiDi uses a loopback WebSocket; no TLS backend is needed.
 tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
@@ -160,7 +162,6 @@ quote = { workspace = true }
 syn = { workspace = true, features = ["full"] }
 tempfile = "3"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
-tower = { workspace = true, features = ["util"] }
 wasmi = { workspace = true, features = ["wat"] }
 
 [target.'cfg(unix)'.dependencies]

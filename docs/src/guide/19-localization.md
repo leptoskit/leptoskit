@@ -241,7 +241,7 @@ To remember the choice, store the tag with the `store` runtime plugin or `leptos
 
 ### Translate the built-in components
 
-A few components say a word you don't pass them: the buttons of a `Pagination`, the one that closes a `Sheet`, and the names screen readers use for a `Breadcrumb` and for toasts. They are English until the app provides its own, next to its translations:
+A few components say a word you don't pass them: the buttons of a `Pagination`, the one that closes a `Sheet`, the names screen readers use for a `Breadcrumb` and for toasts, what a `ComboBox` says of its list, and what TalkBack calls a link, a tab and a half-ticked `Checkbox`. They are English until the app provides its own, next to its translations:
 
 ```rust
 use leptoskit::prelude::*;
@@ -263,11 +263,11 @@ pub fn Home() -> Element {
 
 The closure runs whenever one of these components is built, so one that sits inside a closure of the view changes with the language.
 
-Other components take their words where you use them: `TableLabels` for a table, `empty_text` and `loading_text` on a `ComboBox`, `back_title` and `menu_title` on the router's navigators, and the `Messages` trait of `leptoskit_auth_ui` for the sign-in screens.
+Other components take their words where you use them: `TableLabels` for a table, `back_title` and `menu_title` on the router's navigators, and the `Messages` trait of `leptoskit_auth_ui` for the sign-in screens.
 
-### Lay out right-to-left languages
+### Say which language the screen is in
 
-Arabic, Hebrew, Persian and Urdu run from right to left: a row starts at the right edge, and so does a line of text. Tell the outermost element which way the locale runs, and everything inside follows:
+A screen reader needs to know the language to pick a voice, or it reads Arabic with an English one. Name it on the outermost element, along with the way it runs:
 
 ```rust
 use leptoskit::prelude::*;
@@ -278,10 +278,19 @@ use crate::l10n::use_l10n;
 pub fn App() -> Element {
 	let l10n = use_l10n();
 	View()
+		.language(l10n.locale())
 		.direction(l10n.locale().direction())
 		.child(Home::builder().build())
 }
 ```
+
+On the web the element gets HTML's `lang` attribute, which also picks the quotation marks, the hyphenation and the shapes of Chinese and Japanese characters. If it is the outermost element of a server-rendered page, `<html>` gets the same language, so set `ShellOptions::lang` only for pages that name none. In generated iOS and Android apps VoiceOver and TalkBack get it, also for what a dialog or a menu holds. The screen readers of macOS, Windows and Linux choose a voice themselves.
+
+Words in another language name their own: `Text("Per aspera ad astra").language("la")`.
+
+### Lay out right-to-left languages
+
+Arabic, Hebrew, Persian and Urdu run from right to left: a row starts at the right edge, and so does a line of text. The `direction` of the outermost element says which way, and everything inside follows.
 
 `Locale::direction` knows every language written right to left, and that a language such as Punjabi changes script with its region. On the web the element gets HTML's `dir` attribute; on native platforms leptoskit passes the direction down to the layout, the text and the platform's own controls.
 

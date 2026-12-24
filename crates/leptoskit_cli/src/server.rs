@@ -200,7 +200,7 @@ pub fn stop_gracefully(children: &mut [&mut Child], grace: Duration) {
 }
 
 /// Asks `child` to stop: `SIGTERM` on Unix, a kill elsewhere.
-fn terminate(child: &mut Child) {
+pub(crate) fn terminate(child: &mut Child) {
 	#[cfg(unix)]
 	{
 		use rustix::process::Pid;

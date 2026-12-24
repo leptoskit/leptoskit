@@ -22,6 +22,7 @@ on:
       - ".github/workflows/cloud-images.yml"
       - "setup/scripts/cloud_images_*.sh"
       - "setup/scripts/cloud_builder_smoke.sh"
+      - "setup/scripts/cloud_candidate_browser_smoke.*"
   pull_request:
     paths:
       - "crates/leptoskit_cloud_app/Dockerfile"
@@ -500,3 +501,39 @@ jobs:
           name: leptoskit-cloud-notifications-digest
           path: published-digests/leptoskit-cloud-notifications.digest.txt
           if-no-files-found: error
+
+  # Main hears about a console that doesn't start before it is released. A
+  # release's own images get the same check from `deploy-cloud-release.yml`.
+  console:
+    name: open the published console in Chrome
+    needs: [guard, digests]
+    if: >-
+      !cancelled() &&
+      needs.digests.result == 'success' &&
+      needs.guard.outputs.mode == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: checkout trusted revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.guard.outputs.checkout_ref || github.sha }}
+          persist-credentials: false
+
+      - name: setup Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.8
+
+      - name: run browser smoke against the published control digest
+        env:
+          CONTROL_DIGEST: ${{ needs.digests.outputs.control_digest }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          bash setup/scripts/cloud_candidate_browser_smoke.sh

@@ -513,6 +513,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             let count = childCounts[edge.parent, default: 0]
             let container = (parent as? MobileOverlayView)?.content ?? parent
             container.insertSubview(child, at: min(edge.index ?? count, count))
+            WidgetAccessibility.joined(child)
             childCounts[edge.parent] = count + 1
         }
 

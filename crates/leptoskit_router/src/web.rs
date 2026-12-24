@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use leptoskit_reactive::ArcRwSignal;
+use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::Set;
 use send_wrapper::SendWrapper;
 use wasm_bindgen::JsCast;
@@ -15,6 +16,7 @@ use crate::Href;
 use crate::NoMatch;
 use crate::Routable;
 use crate::Router;
+use crate::announcer::announce;
 use crate::url::BasePath;
 
 type PopListener = Closure<dyn Fn(web_sys::PopStateEvent)>;
@@ -73,6 +75,7 @@ where
 				// `+not-found.rs` can reach one no route matches; its screen
 				// stays as it was.
 				if let Ok(route) = R::parse(&base.route_url(&location(&window))) {
+					announce(&current.get_untracked().href(), &route.href());
 					current.set(route);
 				}
 			})
@@ -143,14 +146,16 @@ impl Browser {
 		self.base.page_url(href)
 	}
 
-	pub(crate) fn push(&self, href: &Href) {
+	pub(crate) fn push(&self, from: &Href, href: &Href) {
+		announce(from, href);
 		let depth = self.depth.fetch_add(1, Ordering::SeqCst) + 1;
 		history()
 			.push_state_with_url(&JsValue::from(depth as f64), "", Some(&self.page_url(href)))
 			.expect("add a history entry");
 	}
 
-	pub(crate) fn replace(&self, href: &Href) {
+	pub(crate) fn replace(&self, from: &Href, href: &Href) {
+		announce(from, href);
 		let depth = self.depth.load(Ordering::SeqCst);
 		history()
 			.replace_state_with_url(&JsValue::from(depth as f64), "", Some(&self.page_url(href)))

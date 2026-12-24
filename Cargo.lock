@@ -5982,6 +5982,7 @@ dependencies = [
  "leptoskit_plugin_dev_client",
  "leptoskit_plugin_http",
  "leptoskit_plugin_router",
+ "leptoskit_review",
  "leptoskit_router_codegen",
  "leptoskit_rpc",
  "leptoskit_rpc_codegen",
@@ -7934,6 +7935,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_review"
+version = "0.5.1"
+dependencies = [
+ "leptoskit_devtools_protocol",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "leptoskit_rive"
 version = "0.5.1"
 dependencies = [
@@ -7968,13 +7979,16 @@ name = "leptoskit_router"
 version = "0.5.1"
 dependencies = [
  "http",
+ "js-sys",
  "leptoskit_native",
  "leptoskit_reactive",
  "leptoskit_router_macros",
+ "leptoskit_web",
  "leptoskit_yoga",
  "send_wrapper",
  "thiserror 2.0.21",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-test",
  "web-sys",
 ]

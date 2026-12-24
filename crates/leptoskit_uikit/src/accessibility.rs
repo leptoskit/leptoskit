@@ -133,7 +133,8 @@ pub(crate) fn apply(view: &UIView, props: &NativeProps, kind: NativeKind, mtm: M
 				.map(|checked| match checked {
 					Tristate::True => "1",
 					Tristate::False => "0",
-					Tristate::Mixed => "mixed",
+					// As WebKit reports it: `VoiceOver` has the word.
+					Tristate::Mixed => "2",
 				})
 				.map(NSString::from_str)
 		});

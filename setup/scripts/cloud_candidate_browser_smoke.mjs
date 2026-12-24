@@ -394,8 +394,10 @@ Deno.test("packaged control image serves hydrated console assets in headless Chr
 			"sign-in submit button",
 		);
 		await page.click('[data-smoke-btn="1"]');
+		// The console keeps a sentence's last words together with a
+		// no-break space.
 		await page.until(
-			`() => document.body.innerText.includes("That doesn't look like an email address.")`,
+			`() => document.body.innerText.replaceAll("\\u00a0", " ").includes("That doesn't look like an email address.")`,
 			"hydrated invalid-email validation message",
 			15_000,
 		);

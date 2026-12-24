@@ -2,7 +2,7 @@
 
 The app you keep on a phone while you work. `leptoskit dev` prints a QR code for the guest it is serving. Scan it here, or paste the address, and the phone runs that guest. It replaces itself when you save.
 
-The address has to be on the local network: a private IP, `localhost`, or a `.local` name, `http` or `https`, with no username or query. A release build will not run the unsigned guest.
+The address has to be on the local network: a private IP, `localhost`, or a `.local` name, `http` or `https`, with no username or query. A computer in the same [Tailscale](https://tailscale.com/kb/1017/install) network counts too, by its address or its `.ts.net` name. A release build will not run the unsigned guest.
 
 ```sh
 cd examples/dev_client
@@ -11,5 +11,7 @@ cargo test
 leptoskit build --platform android
 leptoskit build --platform ios
 ```
+
+`leptoskit review --phone` prints a code too. The app then runs a change before and after it, switches when you do so on the computer, and tells the review which screen you are on, so it can outline what is different. See [Guided reviews](https://leptoskit.dev/docs/guide/45-guided-reviews.html).
 
 An emulator reaches the computer at `http://10.0.2.2:<port>/_leptoskit/dev/<token>`. A phone on the same Wi-Fi uses the address in the QR code, which `leptoskit dev --expose-guests` prints with the run's token.
