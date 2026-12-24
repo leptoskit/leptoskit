@@ -1764,6 +1764,12 @@ impl Element {
 			props.aria_mut().hidden = Some(true);
 		}
 
+		// The web renders a pressable with a target as `<a href>`. A screen
+		// reader should call it a link on the other platforms too.
+		if kind == NativeKind::Pressable && props.aria().role.is_none() && props.href().is_some() {
+			props.aria_mut().role = Some(Role::Link);
+		}
+
 		// Disabled controls cannot be pressed, even if a hold began before
 		// the application disabled them.
 		let pressed = is_pressable(self.kind)
@@ -2099,7 +2105,8 @@ impl Element {
 	/// The web renders it as an `<a href>`, so the browser can open it in a
 	/// new tab and crawlers can follow it, while a plain click still runs the
 	/// `on_press` handler instead of leaving the page. Native platforms keep
-	/// it a pressable. With the `links` feature, pressing one that has no
+	/// it a pressable that a screen reader calls a link, unless it has a role
+	/// of its own. With the `links` feature, pressing one that has no
 	/// `on_press` handler opens an absolute link in the person's browser,
 	/// mail or phone app, through `leptoskit_plugin_linking`.
 	///

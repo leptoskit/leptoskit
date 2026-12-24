@@ -96,8 +96,8 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
             text text=Some("Settings") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
     view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
     scroll_view text=None label=None value=None frame=(0.0,93.0,400.0,1450.0) visible=true enabled=true
-      view text=None label=None value=None frame=(0.0,93.0,400.0,3272.9) visible=true enabled=true
-        view text=None label=None value=None frame=(16.0,117.0,368.0,6870.7) visible=true enabled=true
+      view text=None label=None value=None frame=(0.0,93.0,400.0,1450.0) visible=true enabled=true
+        view text=None label=None value=None frame=(16.0,117.0,368.0,1094.6) visible=true enabled=true
           view text=None label=None value=None frame=(16.0,117.0,368.0,120.0) visible=true enabled=true
             view text=None label=None value=None frame=(16.0,117.0,368.0,64.0) visible=true enabled=true
               text text=Some("staging") label=Some("staging") value=None frame=(16.0,117.0,120.0,37.5) visible=true enabled=true
@@ -128,10 +128,10 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
               view text=None label=None value=None frame=(201.7,253.0,84.6,43.0) visible=true enabled=true
                 pressable text=None label=Some("App orgs") value=None frame=(201.7,253.0,84.6,44.0) visible=true enabled=true
                   text text=Some("App orgs") label=None value=None frame=(209.7,264.9,68.6,17.1) visible=true enabled=true
-          view text=None label=None value=None frame=(16.0,321.0,368.0,13958.3) visible=true enabled=true
-            view text=None label=None value=None frame=(16.0,321.0,368.0,28133.5) visible=true enabled=true
-              view text=None label=None value=None frame=(16.0,321.0,368.0,28133.5) visible=true enabled=true
-                view text=None label=None value=None frame=(16.0,321.0,368.0,28133.5) visible=true enabled=true
+          view text=None label=None value=None frame=(16.0,321.0,368.0,890.6) visible=true enabled=true
+            view text=None label=None value=None frame=(16.0,321.0,368.0,890.6) visible=true enabled=true
+              view text=None label=None value=None frame=(16.0,321.0,368.0,373.2) visible=true enabled=true
+                view text=None label=None value=None frame=(16.0,321.0,368.0,373.2) visible=true enabled=true
                   view text=None label=None value=None frame=(33.0,338.0,334.0,95.5) visible=true enabled=true
                     view text=None label=None value=None frame=(33.0,338.0,334.0,24.0) visible=true enabled=true
                       view text=None label=None value=None frame=(33.0,338.0,229.6,23.4) visible=true enabled=true
@@ -165,386 +165,345 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
                           text text=Some("lk cloud deploy --environment staging") label=None value=None frame=(60.4,613.8,283.5,21.4) visible=true enabled=true
                     view text=None label=None value=None frame=(33.0,643.2,334.0,24.0) visible=true enabled=true
                       text text=Some("") label=None value=None frame=(33.0,643.2,334.0,16.0) visible=true enabled=true
-              view text=None label=None value=None frame=(16.0,28470.5,368.0,28133.5) visible=false enabled=true
-                view text=None label=None value=None frame=(16.0,28470.5,368.0,28133.5) visible=false enabled=true
-                  view text=None label=None value=None frame=(33.0,28487.5,334.0,24.0) visible=false enabled=true
-                    text text=Some("Scale") label=None value=None frame=(33.0,28487.5,229.6,23.4) visible=false enabled=true
-                    pressable text=None label=Some("Workings: Scale") value=None frame=(270.6,28477.5,96.4,44.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(270.6,28488.6,96.4,21.9) visible=false enabled=true
-                        view text=None label=None value=None frame=(278.1,28493.5,12.0,12.0) visible=false enabled=true
-                        text text=Some("Workings") label=None value=None frame=(296.1,28492.1,59.4,14.9) visible=false enabled=true
-                  view text=None label=None value=None frame=(33.0,28523.5,334.0,83.5) visible=false enabled=true
-                    view text=None label=None value=None frame=(33.0,28523.5,334.0,83.5) visible=false enabled=true
-                      view text=None label=None value=None frame=(33.0,28523.5,334.0,22.5) visible=false enabled=true
-                        text text=Some("Size") label=None value=None frame=(33.0,28525.7,96.0,18.2) visible=false enabled=true
-                        text text=Some("s, 256 MiB") label=None value=None frame=(141.0,28523.5,85.7,22.5) visible=false enabled=true
-                      view text=None label=None value=None frame=(33.0,28554.0,334.0,22.5) visible=false enabled=true
-                        text text=Some("Instances") label=None value=None frame=(33.0,28556.2,96.0,18.2) visible=false enabled=true
-                        view text=None label=None value=None frame=(141.0,28554.0,8.6,22.5) visible=false enabled=true
-                          text text=Some("1") label=None value=None frame=(141.0,28554.0,8.6,22.5) visible=false enabled=true
-                      view text=None label=None value=None frame=(33.0,28584.5,334.0,22.5) visible=false enabled=true
-                        text text=Some("When idle") label=None value=None frame=(33.0,28586.7,96.0,18.2) visible=false enabled=true
-                        text text=Some("Stays on") label=None value=None frame=(141.0,28584.5,68.6,22.5) visible=false enabled=true
-                  view text=None label=None value=None frame=(33.0,28619.0,334.0,135.0) visible=false enabled=true
-                    view text=None label=None value=None frame=(33.0,28619.0,16.0,23.0) visible=false enabled=true
-                      vector text=None label=None value=None frame=(33.0,28622.5,16.0,16.0) visible=false enabled=true
-                    view text=None label=None value=None frame=(55.0,28619.0,310.0,135.0) visible=false enabled=true
-                      text text=Some("Scale changed:") label=None value=None frame=(55.0,28619.0,120.0,22.5) visible=false enabled=true
-                      text text=Some(" ") label=None value=None frame=(179.0,28619.0,0.0,22.5) visible=true enabled=true
-                      view text=None label=None value=None frame=(55.0,28641.5,310.0,112.5) visible=false enabled=true
-                        text text=Some("the") label=None value=None frame=(55.0,28641.5,25.7,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(84.7,28641.5,0.0,22.5) visible=true enabled=true
-                        text text=Some("first") label=None value=None frame=(88.7,28641.5,42.9,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(135.6,28641.5,0.0,22.5) visible=true enabled=true
-                        text text=Some("deployment") label=None value=None frame=(139.6,28641.5,85.7,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(229.3,28641.5,0.0,22.5) visible=true enabled=true
-                        text text=Some("starts") label=None value=None frame=(233.3,28641.5,51.4,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(288.7,28641.5,0.0,22.5) visible=true enabled=true
-                        text text=Some("at") label=None value=None frame=(292.7,28641.5,17.1,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(313.9,28641.5,0.0,22.5) visible=true enabled=true
-                        text text=Some("it;") label=None value=None frame=(317.9,28641.5,25.7,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(347.6,28641.5,0.0,22.5) visible=true enabled=true
-                        text text=Some("after") label=None value=None frame=(55.0,28664.0,42.9,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(101.9,28664.0,0.0,22.5) visible=true enabled=true
-                        text text=Some("that") label=None value=None frame=(105.9,28664.0,34.3,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(144.1,28664.0,0.0,22.5) visible=true enabled=true
-                        text text=Some("leptoskit.toml") label=None value=None frame=(148.1,28664.0,118.0,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(270.1,28664.0,0.0,22.5) visible=true enabled=true
-                        text text=Some("sets") label=None value=None frame=(274.1,28664.0,34.3,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(312.4,28664.0,0.0,22.5) visible=true enabled=true
-                        text text=Some("the") label=None value=None frame=(316.4,28664.0,25.7,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(346.1,28664.0,0.0,22.5) visible=true enabled=true
-                        text text=Some("scale") label=None value=None frame=(55.0,28686.5,42.9,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(101.9,28686.5,0.0,22.5) visible=true enabled=true
-                        text text=Some("again,") label=None value=None frame=(105.9,28686.5,51.4,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(161.3,28686.5,0.0,22.5) visible=true enabled=true
-                        text text=Some("so") label=None value=None frame=(165.3,28686.5,17.1,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(186.4,28686.5,0.0,22.5) visible=true enabled=true
-                        text text=Some("set") label=None value=None frame=(190.4,28686.5,25.7,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(220.1,28686.5,0.0,22.5) visible=true enabled=true
-                        text text=Some("it") label=None value=None frame=(224.1,28686.5,17.1,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(245.3,28686.5,0.0,22.5) visible=true enabled=true
-                        text text=Some("under") label=None value=None frame=(249.3,28686.5,42.9,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(296.1,28686.5,0.0,22.5) visible=true enabled=true
-                        text text=Some("[cloud.environments.staging]") label=None value=None frame=(55.0,28709.0,230.0,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(289.0,28709.0,0.0,22.5) visible=true enabled=true
-                        text text=Some("there") label=None value=None frame=(293.0,28709.0,42.9,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(339.9,28709.0,0.0,22.5) visible=true enabled=true
-                        text text=Some("to") label=None value=None frame=(343.9,28709.0,17.1,22.5) visible=false enabled=true
-                        text text=Some(" ") label=None value=None frame=(365.0,28709.0,0.0,22.5) visible=true enabled=true
-                        text text=Some("keep\u{a0}it.") label=None value=None frame=(55.0,28731.5,68.6,22.5) visible=false enabled=true
-              view text=None label=Some("From your terminal") value=None frame=(16.0,56620.0,368.0,184.9) visible=false enabled=true
-                view text=None label=None value=None frame=(33.0,56637.0,334.0,94.9) visible=false enabled=true
-                  text text=Some("From your terminal") label=None value=None frame=(33.0,56637.0,334.0,23.4) visible=false enabled=true
-                  text text=Some("These work from any folder. Variables, secrets and domains take effect at the first\u{a0}deployment.") label=None value=None frame=(33.0,56664.4,334.0,67.5) visible=false enabled=true
-                view text=None label=None value=None frame=(33.0,56743.9,144.0,44.0) visible=false enabled=true
-                  pressable text=None label=Some("All 6 commands") value=None frame=(33.0,56743.9,144.0,44.0) visible=false enabled=true
-                    view text=None label=None value=None frame=(33.0,56755.8,120.0,20.1) visible=false enabled=true
-                      text text=Some("All 6 commands") label=None value=None frame=(33.0,56755.8,120.0,17.1) visible=false enabled=true
-                      view text=None label=None value=None frame=(33.0,56774.0,120.0,2.0) visible=false enabled=true
-                    vector text=None label=None value=None frame=(161.0,56757.9,16.0,16.0) visible=false enabled=true
-                view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                  view text=None label=Some("Commands") value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                    view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        text text=Some("Set a\u{a0}variable") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              text text=Some("$") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some("lk cloud var set") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("<NAME>") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("<value>") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--org ana") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--project notes") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--environment staging") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--url https://cloud.example.test") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            pressable text=None label=Some("Copy lk cloud var set") value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some("Copy") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some("") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                    view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        text text=Some("Keep a secret, read from a variable in your\u{a0}shell") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              text text=Some("$") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some("lk cloud secret set") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("<NAME>") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--from-env <VARIABLE>") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--org ana") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--project notes") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--environment staging") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--url https://cloud.example.test") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            pressable text=None label=Some("Copy lk cloud secret set") value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some("Copy") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some("") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                    view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        text text=Some("Add a domain: it prints the DNS records to set; once they're up, verify\u{a0}it") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              text text=Some("$") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some("lk cloud domain add") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("<hostname>") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--org ana") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--project notes") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--environment staging") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--url https://cloud.example.test") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            pressable text=None label=Some("Copy lk cloud domain add") value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some("Copy") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some("") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                        view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              text text=Some("$") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some("lk cloud domain verify") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("<hostname>") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--org ana") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--project notes") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--environment staging") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--url https://cloud.example.test") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            pressable text=None label=Some("Copy lk cloud domain verify") value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some("Copy") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some("") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                    view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some("Change") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("its") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("scale,") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("such") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("as") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("to") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("size") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some("xs") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(",") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("smaller") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("than") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("its") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("s") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("now;") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("sizes") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("run") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("from") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("xs") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some("to\u{a0}") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some("xl") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              text text=Some("$") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some("lk cloud env update") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("staging") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--size xs") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--org ana") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--project notes") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                text text=Some("--url https://cloud.example.test") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            pressable text=None label=Some("Copy lk cloud env update staging") value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some("Copy") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some("") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                      view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some("The") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("environment's") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("first") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("deployment") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("starts") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("at") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("this") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("scale;") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("after") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("that") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("leptoskit.toml") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("sets") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("the") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("scale") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("again,") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("so") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("set") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("size = \"xs\"") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("under") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("[cloud.environments.staging]") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("there") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("to") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                          text text=Some("keep\u{a0}it.") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                  view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                    view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                    view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        vector text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                      text text=Some("Can't be undone") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                    view text=None label=Some("Can't be undone") value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some("Delete") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("staging") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("with") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("its") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("database,") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("files") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("and") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("addresses,") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("while") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("production") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("and") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("the") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("other") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("environments") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("stay:") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("type") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              text text=Some("staging") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              text text=Some(",") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("its") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("name,") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("in") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            text text=Some("place") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                            view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              text text=Some("of\u{a0}") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              text text=Some("<environment>") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                text text=Some("$") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                  text text=Some("lk cloud env delete") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                  text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                  text text=Some("staging") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                  text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                  text text=Some("--confirm <environment>") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                  text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                  text text=Some("--org ana") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                  text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                  text text=Some("--project notes") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                  text text=Some(" ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                                  text text=Some("--url https://cloud.example.test") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              pressable text=None label=Some("Copy lk cloud env delete staging") value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                                  text text=Some("Copy") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                            view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                              text text=Some("") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=true enabled=true
-                  pressable text=None label=Some("Day-to-day commands") value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                    view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        text text=Some("Day-to-day ") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          text text=Some("commands") label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                          view text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
-                        vector text=None label=None value=None frame=(16.0,56620.0,0.0,0.0) visible=false enabled=true
+              view text=None label=None value=None frame=(16.0,710.2,368.0,300.5) visible=true enabled=true
+                view text=None label=None value=None frame=(16.0,710.2,368.0,300.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,727.2,334.0,24.0) visible=true enabled=true
+                    text text=Some("Scale") label=None value=None frame=(33.0,727.2,229.6,23.4) visible=true enabled=true
+                    pressable text=None label=Some("Workings: Scale") value=None frame=(270.6,717.2,96.4,44.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(270.6,728.3,96.4,21.9) visible=true enabled=true
+                        view text=None label=None value=None frame=(278.1,733.2,12.0,12.0) visible=true enabled=true
+                        text text=Some("Workings") label=None value=None frame=(296.1,731.8,59.4,14.9) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,763.2,334.0,83.5) visible=true enabled=true
+                    view text=None label=None value=None frame=(33.0,763.2,334.0,83.5) visible=true enabled=true
+                      view text=None label=None value=None frame=(33.0,763.2,334.0,22.5) visible=true enabled=true
+                        text text=Some("Size") label=None value=None frame=(33.0,765.3,96.0,18.2) visible=true enabled=true
+                        text text=Some("s, 256 MiB") label=None value=None frame=(141.0,763.2,85.7,22.5) visible=true enabled=true
+                      view text=None label=None value=None frame=(33.0,793.7,334.0,22.5) visible=true enabled=true
+                        text text=Some("Instances") label=None value=None frame=(33.0,795.8,96.0,18.2) visible=true enabled=true
+                        view text=None label=None value=None frame=(141.0,793.7,8.6,22.5) visible=true enabled=true
+                          text text=Some("1") label=None value=None frame=(141.0,793.7,8.6,22.5) visible=true enabled=true
+                      view text=None label=None value=None frame=(33.0,824.2,334.0,22.5) visible=true enabled=true
+                        text text=Some("When idle") label=None value=None frame=(33.0,826.3,96.0,18.2) visible=true enabled=true
+                        text text=Some("Stays on") label=None value=None frame=(141.0,824.2,68.6,22.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(33.0,858.7,334.0,135.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(33.0,858.7,16.0,23.0) visible=true enabled=true
+                      vector text=None label=None value=None frame=(33.0,862.2,16.0,16.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(55.0,858.7,310.0,135.0) visible=true enabled=true
+                      text text=Some("Scale changed: ") label=None value=None frame=(55.0,858.7,120.0,22.5) visible=true enabled=true
+                      view text=None label=None value=None frame=(55.0,881.2,310.0,112.5) visible=true enabled=true
+                        text text=Some("the first deployment starts at it; after that leptoskit.toml sets the scale again, so set it under [cloud.environments.staging] there to keep\u{a0}it.") label=None value=None frame=(55.0,881.2,306.0,112.5) visible=true enabled=true
+              view text=None label=Some("From your terminal") value=None frame=(16.0,1026.7,368.0,184.9) visible=true enabled=true
+                view text=None label=None value=None frame=(33.0,1043.7,334.0,94.9) visible=true enabled=true
+                  text text=Some("From your terminal") label=None value=None frame=(33.0,1043.7,334.0,23.4) visible=true enabled=true
+                  text text=Some("These work from any folder. Variables, secrets and domains take effect at the first\u{a0}deployment.") label=None value=None frame=(33.0,1071.1,334.0,67.5) visible=true enabled=true
+                view text=None label=None value=None frame=(33.0,1150.6,144.0,44.0) visible=true enabled=true
+                  pressable text=None label=Some("All 6 commands") value=None frame=(33.0,1150.6,144.0,44.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(33.0,1162.5,120.0,20.1) visible=true enabled=true
+                      text text=Some("All 6 commands") label=None value=None frame=(33.0,1162.5,120.0,17.1) visible=true enabled=true
+                      view text=None label=None value=None frame=(33.0,1180.7,120.0,2.0) visible=true enabled=true
+                    vector text=None label=None value=None frame=(161.0,1164.6,16.0,16.0) visible=true enabled=true
+                view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                  view text=None label=Some("Commands") value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                    view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        text text=Some("Set a\u{a0}variable") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              text text=Some("$") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some("lk cloud var set") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("<NAME>") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("<value>") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--org ana") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--project notes") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--environment staging") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--url https://cloud.example.test") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            pressable text=None label=Some("Copy lk cloud var set") value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some("Copy") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some("") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        text text=Some("Keep a secret, read from a variable in your\u{a0}shell") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              text text=Some("$") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some("lk cloud secret set") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("<NAME>") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--from-env <VARIABLE>") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--org ana") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--project notes") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--environment staging") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--url https://cloud.example.test") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            pressable text=None label=Some("Copy lk cloud secret set") value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some("Copy") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some("") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        text text=Some("Add a domain: it prints the DNS records to set; once they're up, verify\u{a0}it") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              text text=Some("$") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some("lk cloud domain add") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("<hostname>") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--org ana") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--project notes") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--environment staging") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--url https://cloud.example.test") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            pressable text=None label=Some("Copy lk cloud domain add") value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some("Copy") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some("") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                        view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              text text=Some("$") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some("lk cloud domain verify") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("<hostname>") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--org ana") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--project notes") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--environment staging") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--url https://cloud.example.test") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            pressable text=None label=Some("Copy lk cloud domain verify") value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some("Copy") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some("") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some("Change") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("its") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("scale,") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("such") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("as") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("to") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("size") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some("xs") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(",") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("smaller") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("than") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("its") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("s") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("now;") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("sizes") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("run") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("from") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("xs") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some("to\u{a0}") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some("xl") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              text text=Some("$") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some("lk cloud env update") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("staging") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--size xs") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--org ana") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--project notes") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                text text=Some("--url https://cloud.example.test") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            pressable text=None label=Some("Copy lk cloud env update staging") value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some("Copy") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some("") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some("The") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("environment's") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("first") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("deployment") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("starts") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("at") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("this") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("scale;") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("after") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("that") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("leptoskit.toml") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("sets") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("the") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("scale") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("again,") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("so") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("set") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("size = \"xs\"") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("under") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("[cloud.environments.staging]") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("there") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("to") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                          text text=Some("keep\u{a0}it.") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                  view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                    view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                    view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        vector text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                      text text=Some("Can't be undone") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                    view text=None label=Some("Can't be undone") value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some("Delete") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("staging") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("with") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("its") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("database,") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("files") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("and") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("addresses,") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("while") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("production") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("and") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("the") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("other") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("environments") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("stay:") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("type") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              text text=Some("staging") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              text text=Some(",") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("its") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("name,") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("in") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            text text=Some("place") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                            view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              text text=Some("of\u{a0}") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              text text=Some("<environment>") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                text text=Some("$") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                  text text=Some("lk cloud env delete") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                  text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                  text text=Some("staging") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                  text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                  text text=Some("--confirm <environment>") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                  text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                  text text=Some("--org ana") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                  text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                  text text=Some("--project notes") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                  text text=Some(" ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                                  text text=Some("--url https://cloud.example.test") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              pressable text=None label=Some("Copy lk cloud env delete staging") value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                                  text text=Some("Copy") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                            view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                              text text=Some("") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=true enabled=true
+                  pressable text=None label=Some("Day-to-day commands") value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                    view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        text text=Some("Day-to-day ") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          text text=Some("commands") label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                          view text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
+                        vector text=None label=None value=None frame=(16.0,1026.7,0.0,0.0) visible=false enabled=true
   view text=None label=None value=None frame=(0.0,1543.0,400.0,1.0) visible=true enabled=true
   view text=None label=Some("Sections") value=None frame=(0.0,1544.0,400.0,56.0) visible=true enabled=true
     pressable text=None label=Some("Projects") value=None frame=(0.0,1544.0,100.0,56.0) visible=true enabled=true

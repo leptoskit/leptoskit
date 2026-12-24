@@ -1311,3 +1311,105 @@ fn fractional_grid(columns: bool) -> (Yoga, NodeId, NodeId, NodeId) {
 
 	(tree, root, first, second)
 }
+
+/// CSS Flexbox §9.2: a column with an `auto` height takes its content's, which
+/// leaves its items nothing to grow into. The height of the window is not its
+/// own.
+#[test]
+fn an_item_of_a_column_without_a_height_does_not_grow_to_the_window() {
+	for (least, expected) in [(0.0, 20.0), (50.0, 50.0)] {
+		let mut tree = Yoga::new();
+		let root = tree.create_node();
+		tree.set_style(
+			root,
+			Style {
+				flex_direction: FlexDirection::Column,
+				height: Dimension::Percent(1.0),
+				..Style::default()
+			},
+		);
+		let card = add(
+			&mut tree,
+			root,
+			Style {
+				flex_direction: FlexDirection::Column,
+				min_height: Dimension::Points(least),
+				..Style::default()
+			},
+		);
+		let body = add(
+			&mut tree,
+			card,
+			Style {
+				flex_grow: 1.0,
+				flex_shrink: 1.0,
+				flex_basis: Dimension::Percent(0.0),
+				..Style::default()
+			},
+		);
+		add(
+			&mut tree,
+			body,
+			Style {
+				width: Dimension::Points(40.0),
+				height: Dimension::Points(20.0),
+				..Style::default()
+			},
+		);
+		let next = add(&mut tree, root, Style::default());
+
+		layout(&mut tree, root, 400.0, 800.0);
+
+		assert_eq!(tree.layout(card).height, expected);
+		assert_eq!(tree.layout(body).height, expected);
+		assert_eq!(tree.layout(next).y, expected);
+	}
+}
+
+/// What does not fit still shrinks, as a scrolling list below a heading does.
+#[test]
+fn an_item_of_a_column_without_a_height_shrinks_to_the_window() {
+	let mut tree = Yoga::new();
+	let root = tree.create_node();
+	tree.set_style(
+		root,
+		Style {
+			flex_direction: FlexDirection::Column,
+			height: Dimension::Percent(1.0),
+			..Style::default()
+		},
+	);
+	let page = add(
+		&mut tree,
+		root,
+		Style {
+			flex_direction: FlexDirection::Column,
+			flex_shrink: 1.0,
+			..Style::default()
+		},
+	);
+	let list = add(
+		&mut tree,
+		page,
+		Style {
+			flex_grow: 1.0,
+			flex_shrink: 1.0,
+			overflow: Overflow::Scroll,
+			..Style::default()
+		},
+	);
+	add(
+		&mut tree,
+		list,
+		Style {
+			height: Dimension::Points(2000.0),
+			flex_shrink: 0.0,
+			..Style::default()
+		},
+	);
+
+	layout(&mut tree, root, 400.0, 800.0);
+
+	assert_eq!(tree.layout(page).height, 800.0);
+	assert_eq!(tree.layout(list).height, 800.0);
+}

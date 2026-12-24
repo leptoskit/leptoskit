@@ -1509,12 +1509,11 @@ class WidgetHost(
                     if (source != null && source.startsWith(ASSET_SCHEME)) {
                         control.setImageBitmap(assetBitmap(source))
                     } else if (source != null) {
-                        val uri = Uri.parse(source)
-                        require(uri.scheme == null || uri.scheme == "file" || uri.scheme == "android.resource") {
-                            "Images require an asset://, local file, or android.resource URI"
-                        }
+                        control.setImageURI(localImage(source))
 
-                        control.setImageURI(if (uri.scheme == null) Uri.fromFile(java.io.File(source)) else uri)
+                        if (control.drawable == null) {
+                            unreadableImage("Image $source is not a picture in a local file or resource")
+                        }
                     }
                 }
             }
@@ -1527,16 +1526,35 @@ class WidgetHost(
         outer.invalidate()
     }
 
-    /**
-     * `asset://<path>`: a file in the app's `assets/` folder, packed under the APK's `assets/`.
-     * A debuggable build stops on a missing asset; a release build logs it and shows nothing.
-     */
+    /** The URI of a `file://` or `android.resource://` source or a file's own path, or null for any other. */
+    private fun localImage(source: String): Uri? {
+        val uri = Uri.parse(source)
+
+        return when (uri.scheme) {
+            null -> Uri.fromFile(java.io.File(source))
+            "file", "android.resource" -> uri
+            else -> null
+        }
+    }
+
+    /** A debuggable build stops on a picture it cannot show; a release build logs it and shows nothing. */
+    private fun unreadableImage(message: String) {
+        check(context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) { message }
+        android.util.Log.e("leptoskit", message)
+    }
+
+    /** `asset://<path>`: a file in the app's `assets/` folder, packed under the APK's `assets/`. */
     private fun assetBitmap(source: String): Bitmap? {
         val relative = source.removePrefix(ASSET_SCHEME)
-        require(
+        val inside =
             relative.isNotEmpty() && '\\' !in relative && '\u0000' !in relative &&
-                relative.split('/').none { it.isEmpty() || it == "." || it == ".." },
-        ) { "$source is not an asset path inside the app's assets folder" }
+                relative.split('/').none { it.isEmpty() || it == "." || it == ".." }
+
+        if (!inside) {
+            unreadableImage("$source is not an asset path inside the app's assets folder")
+            return null
+        }
+
         val path = "assets/$relative"
         val bitmap =
             try {
@@ -1546,9 +1564,7 @@ class WidgetHost(
             }
 
         if (bitmap == null) {
-            val message = "Image $source is not in the app, or is not a PNG, JPEG, or WebP (looked for $path in the APK's assets)"
-            check(context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) { message }
-            android.util.Log.e("leptoskit", message)
+            unreadableImage("Image $source is not in the app, or is not a PNG, JPEG, or WebP (looked for $path in the APK's assets)")
         }
 
         return bitmap
