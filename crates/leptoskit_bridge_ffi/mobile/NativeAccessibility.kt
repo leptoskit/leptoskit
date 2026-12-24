@@ -15,8 +15,10 @@ import android.widget.AdapterView
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.ScrollView
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.ToggleButton
+import java.time.Duration
 import java.util.Locale
 import java.util.WeakHashMap
 
@@ -224,6 +226,10 @@ internal class NativeAccessibility {
                 info.stateDescription = spoken(host, info.stateDescription)
             }
             describe(host, info)
+
+            if (host.isClickable || host is SeekBar || host.accessibilityLiveRegion != View.ACCESSIBILITY_LIVE_REGION_NONE) {
+                sayEveryChange(info)
+            }
 
             if (languages.isEmpty()) return
             info.text = spoken(host, info.text)
@@ -514,6 +520,18 @@ internal class NativeAccessibility {
     }
 
     companion object {
+        /**
+         * Has TalkBack say each change of a view: the news in it, or what a press on it did. TalkBack may leave
+         * out what the same view has to say for half a minute, as it would for a clock.
+         */
+        private fun sayEveryChange(info: AccessibilityNodeInfo) {
+            if (Build.VERSION.SDK_INT >= 34) {
+                info.minDurationBetweenContentChanges = Duration.ofMillis(CHANGE_PAUSE)
+            } else {
+                info.extras.putLong(CHANGE_PAUSE_KEY, CHANGE_PAUSE)
+            }
+        }
+
         /** What a view says: its name, or the texts in it. */
         fun words(view: View): String {
             val name = view.contentDescription ?: (view as? TextView)?.text
@@ -548,6 +566,13 @@ internal class NativeAccessibility {
 
         /** `AccessibilityNodeInfoCompat` stores the role's name here for every version of TalkBack. */
         const val ROLE_DESCRIPTION = "AccessibilityNodeInfo.roleDescription"
+
+        /** In milliseconds. Android sends one change of a view twice within a few of them. */
+        const val CHANGE_PAUSE = 100L
+
+        /** Where Android's support library puts that before Android 14. */
+        const val CHANGE_PAUSE_KEY =
+            "androidx.view.accessibility.AccessibilityNodeInfoCompat.MIN_DURATION_BETWEEN_CONTENT_CHANGES_KEY"
 
         // `AccessibilityNodeInfo.CHECKED_STATE_PARTIAL`, `EXPANDED_STATE_COLLAPSED` and `EXPANDED_STATE_FULL`.
         const val CHECKED_PARTIAL = 2

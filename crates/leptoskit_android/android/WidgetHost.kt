@@ -64,6 +64,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
 import java.nio.ByteBuffer
+import java.time.Duration
 import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -1185,7 +1186,10 @@ class WidgetHost(
         // standing for it.
         val group = label != null && target is ViewGroup && !target.isClickable && role !in READ_AS_ONE
         val named = group || (label != null && target is EditText)
-        if (!named && role == null && described == null && valueText == null && checked == null && !selected &&
+        // TalkBack may leave out what a view has to say for half a minute after it
+        // last spoke, unless the view asks for more: the news in it does.
+        val live = target.accessibilityLiveRegion != View.ACCESSIBILITY_LIVE_REGION_NONE
+        if (!live && !named && role == null && described == null && valueText == null && checked == null && !selected &&
             pressed == null && roleDescription == null && expanded == null && position <= 0 && setSize <= 0
         ) {
             target.accessibilityDelegate = null
@@ -1199,6 +1203,8 @@ class WidgetHost(
                     info: AccessibilityNodeInfo,
                 ) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
+                    if (live || host.isClickable) sayEveryChange(info)
+
                     if (host is EditText && label != null) {
                         // TalkBack reads what a field holds and then its hint,
                         // and never its content description.
@@ -2462,6 +2468,21 @@ class WidgetHost(
 
         /** Words for roles that no class of Android's stands for, for an app without its own. */
         private val ROLE_WORDS = mapOf("link" to "Link", "tab" to "Tab")
+
+        /** In milliseconds. Android sends one change of a view twice within a few of them. */
+        private const val CHANGE_PAUSE = 100L
+
+        /** Has TalkBack say each change of a view, as Android's support library asks for it. */
+        private fun sayEveryChange(info: AccessibilityNodeInfo) {
+            if (Build.VERSION.SDK_INT >= 34) {
+                info.minDurationBetweenContentChanges = Duration.ofMillis(CHANGE_PAUSE)
+            } else {
+                info.extras.putLong(
+                    "androidx.view.accessibility.AccessibilityNodeInfoCompat.MIN_DURATION_BETWEEN_CONTENT_CHANGES_KEY",
+                    CHANGE_PAUSE,
+                )
+            }
+        }
 
         /** The classes TalkBack reads as on or off, from their state in words. */
         private val TOGGLES = setOf("android.widget.Switch", "android.widget.ToggleButton")

@@ -176,6 +176,24 @@ class AccessibilityTest {
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, view.importantForAccessibility)
         }
 
+    /** TalkBack may otherwise leave out what the same view has to say for half a minute. */
+    @Test
+    fun newsAndWhatAPressDidAreSaidEveryTime() =
+        scene {
+            create(1, "text", """{"text":"3 suggestions","aria":{"aria_live":"polite"}}""")
+            create(2, "pressable", """{"accessibility_label":"Mute"}""")
+            create(3, "text", """{"text":"12:04:31"}""")
+            val pauses = (0 until 3).map { info(root.getChildAt(it)) }.map(::pause)
+            assertEquals(listOf(NativeAccessibility.CHANGE_PAUSE, NativeAccessibility.CHANGE_PAUSE, 0L), pauses)
+        }
+
+    private fun pause(info: AccessibilityNodeInfo): Long =
+        if (Build.VERSION.SDK_INT >= 34) {
+            info.minDurationBetweenContentChanges.toMillis()
+        } else {
+            info.extras.getLong(NativeAccessibility.CHANGE_PAUSE_KEY)
+        }
+
     /** Android 14 and older look past a view that is not marked, whatever its role. */
     @Test
     fun whatTheAppDescribesIsAlwaysFound() =
