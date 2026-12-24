@@ -35,7 +35,8 @@ impl Default for WindowsTextMeasurer {
 	}
 }
 
-pub(crate) struct Font(pub HFONT);
+/// A font, and the style and scale it was made for.
+pub(crate) struct Font(pub HFONT, TextStyle, f32);
 
 impl Font {
 	pub fn new(style: TextStyle, scale: f32) -> Self {
@@ -63,7 +64,7 @@ impl Font {
 			)
 		};
 		assert!(!font.is_invalid(), "Windows could not allocate a font");
-		Self(font)
+		Self(font, style, scale)
 	}
 }
 
@@ -104,6 +105,18 @@ pub(crate) fn rgb(color: Color) -> COLORREF {
 	)
 }
 
+/// A placeholder's color: the text's, faded into what is behind it.
+pub(crate) fn faded(text: Color, behind: Color) -> Color {
+	let mix = |text: u8, behind: u8| ((u16::from(text) * 3 + u16::from(behind) * 2) / 5) as u8;
+
+	Color::rgba(
+		mix(text.red(), behind.red()),
+		mix(text.green(), behind.green()),
+		mix(text.blue(), behind.blue()),
+		255,
+	)
+}
+
 /// Draws `text` into `rect` on `dc`, doing nothing for empty text.
 ///
 /// An empty `Vec<u16>` has a dangling, non-null pointer, and `DrawTextW`
@@ -137,6 +150,11 @@ pub(crate) fn text_flags(style: TextStyle) -> DRAW_TEXT_FORMAT {
 }
 
 impl Font {
+	/// Whether it suits `style` at `scale`.
+	pub fn fits(&self, style: TextStyle, scale: f32) -> bool {
+		self.1 == style && self.2.to_bits() == scale.to_bits()
+	}
+
 	/// The height of a line of text, in pixels.
 	pub fn line_height(&self) -> i32 {
 		let mut metrics = TEXTMETRICW::default();

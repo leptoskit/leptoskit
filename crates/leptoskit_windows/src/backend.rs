@@ -123,6 +123,8 @@ pub(crate) struct Widget {
 	/// Set for a `Modal` or `Popover`: its windows show in a popup window
 	/// of their own, not in its parent's.
 	pub shell: Option<Shell>,
+	/// The lines of a `Select`.
+	pub lines: Option<crate::select::Lines>,
 	/// The hint shown while the pointer rests over the widget.
 	pub tooltip: RefCell<Option<Tooltip>>,
 	/// Whether an empty text area last drew its placeholder.
@@ -1242,6 +1244,11 @@ impl Widget {
 						Some(LPARAM(position as isize)),
 					);
 				}
+				NativeKind::Select => {
+					if let Some(lines) = &self.lines {
+						lines.restore(control);
+					}
+				}
 				_ => {}
 			}
 		}
@@ -1271,11 +1278,15 @@ impl Widget {
 
 		let before = self.props.replace(props.clone());
 		sync_tooltip(self);
-		let font = Font::new(props.text_style(), self.scale());
+		let (style, scale) = (props.text_style(), self.scale());
+		let renewed = (!self.font.borrow().fits(style, scale)).then(|| Font::new(style, scale));
 		*self.brush.borrow_mut() = Brush::new(self.fill());
 
 		if let Some(control) = self.control {
-			self.update_control(control, props, &font);
+			let font = renewed
+				.as_ref()
+				.map_or_else(|| self.font.borrow().0, |font| font.0);
+			self.update_control(control, props, font);
 
 			if !crate::accessibility::speaks_for(self, control) && self.kind != NativeKind::Slider {
 				crate::accessibility::annotate_control(
@@ -1294,7 +1305,11 @@ impl Widget {
 		unsafe {
 			let _ = InvalidateRect(Some(self.frame), None, true);
 		}
-		*self.font.borrow_mut() = font;
+
+		if let Some(font) = renewed {
+			*self.font.borrow_mut() = font;
+		}
+
 		self.restore_control();
 
 		// The app took a field's text away, so the field starts empty.
@@ -1328,23 +1343,28 @@ impl Widget {
 
 	/// Applies font, direction, accessible name, and kind-specific content to
 	/// the widget's standard control.
-	fn update_control(&self, control: HWND, props: &NativeProps, font: &Font) {
+	fn update_control(&self, control: HWND, props: &NativeProps, font: HFONT) {
 		let rtl = props.is_rtl();
 		// SAFETY: All message arguments remain alive throughout synchronous
 		// calls.
 		unsafe {
-			SendMessageW(
-				control,
-				WM_SETFONT,
-				Some(WPARAM(font.0.0 as usize)),
-				Some(LPARAM(1)),
-			);
+			// A combo box is laid out anew for every font it gets, which closes
+			// its list.
+			if SendMessageW(control, WM_GETFONT, None, None).0 != font.0 as isize {
+				SendMessageW(
+					control,
+					WM_SETFONT,
+					Some(WPARAM(font.0 as usize)),
+					Some(LPARAM(1)),
+				);
+			}
+
 			let exstyle = GetWindowLongW(control, GWL_EXSTYLE) as u32;
 			// A bar has no text to read: its drawing and its mouse positions
-			// mirror instead.
+			// mirror instead. So does a drop-down list, for its arrow.
 			let bar = matches!(
 				self.kind,
-				NativeKind::Slider | NativeKind::LinearProgressIndicator
+				NativeKind::Slider | NativeKind::LinearProgressIndicator | NativeKind::Select
 			);
 			let mirrored = if bar {
 				WS_EX_LAYOUTRTL.0
@@ -1419,6 +1439,14 @@ impl Widget {
 					&props.slider.unwrap_or_default().value().to_string(),
 				);
 			}
+
+			if self.kind == NativeKind::ColorPicker {
+				self.accessibility.annotate_text(
+					control,
+					PROPID_ACC_VALUE,
+					&crate::color::hex(crate::color::shown(props)),
+				);
+			}
 		}
 
 		if self.kind.is_text_field() {
@@ -1432,6 +1460,10 @@ impl Widget {
 
 		if self.kind == NativeKind::LinearProgressIndicator {
 			self.update_progress(control, props);
+		}
+
+		if let Some(lines) = &self.lines {
+			lines.configure(control, props);
 		}
 	}
 
@@ -1507,11 +1539,12 @@ impl Widget {
 		let [_, _, width, height] = self.layout.get();
 		let scale = self.scale();
 		let props = self.props.borrow();
-		// A text area's scroll bar belongs at its edge, so the control keeps
-		// the padding inside itself.
+		// A text area's scroll bar belongs at its edge, and the list of a
+		// `Select` is as wide as its control, so these keep the padding inside
+		// themselves.
 		let insets = props
 			.content_insets
-			.filter(|_| self.kind != NativeKind::TextArea)
+			.filter(|_| !matches!(self.kind, NativeKind::TextArea | NativeKind::Select))
 			.unwrap_or_else(|| {
 				let border = props
 					.border_width
@@ -1596,6 +1629,13 @@ impl Widget {
 	fn layout_control(&self) {
 		let Some(control) = self.control else { return };
 		let space = self.control_box();
+
+		if self.kind == NativeKind::Select {
+			crate::select::layout(self, control, space);
+
+			return;
+		}
+
 		// SAFETY: The control's client frame stays inside its Yoga-owned outer
 		// box.
 		unsafe {
@@ -1991,6 +2031,7 @@ impl NativeBackend for WindowsBackend {
 			repaint_group: Cell::new(false),
 			accessibility: self.accessibility.clone(),
 			shell: matches!(kind, NativeKind::Modal | NativeKind::Popover).then(Shell::new),
+			lines: (kind == NativeKind::Select).then(crate::select::Lines::default),
 			tooltip: RefCell::default(),
 			hinted: Cell::new(false),
 			this: this.clone(),
@@ -2181,6 +2222,7 @@ fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>,
 			}
 			NativeKind::Switch | NativeKind::Checkbox => Some((w!("BUTTON"), BS_CHECKBOX as u32)),
 			NativeKind::Radio => Some((w!("BUTTON"), BS_RADIOBUTTON as u32)),
+			NativeKind::ColorPicker => Some((w!("BUTTON"), BS_OWNERDRAW as u32)),
 			NativeKind::TextInput | NativeKind::NumberInput => {
 				Some((w!("EDIT"), ES_AUTOHSCROLL as u32))
 			}
@@ -2192,6 +2234,10 @@ fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>,
 				(ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32 | WS_VSCROLL.0,
 			)),
 			NativeKind::Slider => Some((TRACKBAR_CLASSW, TBS_HORZ | TBS_NOTICKS)),
+			NativeKind::Select => Some((
+				w!("COMBOBOX"),
+				(CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32 | WS_VSCROLL.0,
+			)),
 			NativeKind::LinearProgressIndicator => Some((PROGRESS_CLASSW, PBS_SMOOTH)),
 			_ => None,
 		};
