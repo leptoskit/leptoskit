@@ -33,6 +33,7 @@ use super::page;
 use super::server::Shared;
 use super::server::cookies;
 use super::server::refuse;
+use crate::devtools::sessions::Agents;
 use crate::services::proxy::Upstream;
 use crate::services::proxy::pass;
 use crate::services::proxy::upstream;
@@ -48,7 +49,7 @@ struct State_ {
 
 /// One version's origin.
 pub(super) fn router(shared: Arc<Shared>, side: Side) -> Router {
-	let agents = shared.served(side).sessions.agent_routes();
+	let agents = shared.served(side).sessions.agent_routes(Agents::Page);
 	let state = Arc::new(State_ {
 		shared,
 		side,

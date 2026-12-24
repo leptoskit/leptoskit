@@ -14,6 +14,7 @@ mod checkout;
 pub(crate) mod client;
 mod follow;
 mod page;
+mod panel;
 mod phone;
 mod report;
 mod server;

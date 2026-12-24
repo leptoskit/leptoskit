@@ -108,10 +108,11 @@ leptoskit review --phone --open
 
 Scan the code with the LeptosKit app, the development app in [`examples/dev_client`](https://github.com/leptoskit/leptoskit/tree/main/examples/dev_client) that you install once. It runs the change right away, without a build of its own, and follows the review from there:
 
-- **Before and After switch the app itself.** Choose a version on the computer, or let the agent do it, and the phone runs that version, on the screen you were on.
+- **A card over the app leads you through the review.** It says what changed at each step and what to try, and **Next step** opens the right screen. What the agent answers shows there too. **Hide** folds the card away, and you can drag it to the top of the screen when it covers something.
+- **Before and After switch the app itself.** Press one on the card or on the computer, or let the agent do it, and the phone runs that version, on the screen you were on.
 - **The review sees the phone.** The page says which screen it is on. Open a screen on the phone, and the versions on the computer go there too. The differences on that screen are in the list, also when the phone is the only device in use: the review remembers how a screen looked in the other version.
 - **Everything that changed is outlined**, in the native app as in the browser, with a few words on each outline.
-- **Comments start on the phone.** Press **Comment** on the computer, tap an element on the phone, and write what should be different on the computer.
+- **Comments work on the phone alone.** Press **Comment** on the card, tap an element, and write what should be different. The agent gets your words and the line of code that made the element. After the last step, **Finish** asks whether the change can go in.
 
 The same code opens the review in the browser when you scan it with the phone's camera. The codes for **Before** and **After** by themselves work in the LeptosKit app as well, and stay with their version.
 

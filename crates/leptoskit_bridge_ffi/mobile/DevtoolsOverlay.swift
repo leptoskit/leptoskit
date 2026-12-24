@@ -59,14 +59,61 @@ struct DevtoolsOutline: Decodable {
     }
 }
 
+/// A button of a panel.
+struct DevtoolsGuideButton: Decodable, Equatable {
+    /// The name the runtime knows it by.
+    let id: String
+    let label: String
+    /// Whether it is the choice that is on, or the button to press next.
+    let strong: Bool
+
+    private enum CodingKeys: CodingKey { case id, label, strong }
+
+    init(from decoder: any Decoder) throws {
+        let button = try decoder.container(keyedBy: CodingKeys.self)
+        id = try button.decode(String.self, forKey: .id)
+        label = try button.decode(String.self, forKey: .label)
+        strong = try button.decodeIfPresent(Bool.self, forKey: .strong) ?? false
+    }
+}
+
+/// What the hub has to say to whoever holds the phone, for a panel over the app.
+struct DevtoolsGuide: Decodable, Equatable {
+    let caption: String
+    let title: String
+    let text: String
+    let choices: [DevtoolsGuideButton]
+    /// What an empty field shows, when there is something to write.
+    let field: String?
+    let buttons: [DevtoolsGuideButton]
+
+    private enum CodingKeys: CodingKey { case caption, title, text, choices, field, buttons }
+
+    /// Every part can be left out.
+    init(from decoder: any Decoder) throws {
+        let panel = try decoder.container(keyedBy: CodingKeys.self)
+        caption = try panel.decodeIfPresent(String.self, forKey: .caption) ?? ""
+        title = try panel.decodeIfPresent(String.self, forKey: .title) ?? ""
+        text = try panel.decodeIfPresent(String.self, forKey: .text) ?? ""
+        choices = try panel.decodeIfPresent([DevtoolsGuideButton].self, forKey: .choices) ?? []
+        field = try panel.decodeIfPresent(String.self, forKey: .field)
+        buttons = try panel.decodeIfPresent([DevtoolsGuideButton].self, forKey: .buttons) ?? []
+    }
+}
+
 /// What the runtime says to draw besides the highlight.
-private struct DevtoolsDrawing: Decodable {
-    let outlines: [DevtoolsOutline]
+struct DevtoolsDrawing: Decodable {
+    /// What a review outlines, the most important first.
+    var outlines: [DevtoolsOutline] = []
+    /// What a review says. Only a phone asks for it.
+    var panel: DevtoolsGuide?
 
     /// Reads the runtime's answer, which is empty with nothing to draw.
-    static func read() -> DevtoolsDrawing? {
+    static func read() -> DevtoolsDrawing {
         NativeBuffer(taking: lk_devtools_overlay()).withUnsafeBytes { bytes in
-            bytes.isEmpty ? nil : try? JSONDecoder().decode(DevtoolsDrawing.self, from: Data(bytes))
+            let drawing = bytes.isEmpty ? nil : try? JSONDecoder().decode(DevtoolsDrawing.self, from: Data(bytes))
+
+            return drawing ?? DevtoolsDrawing()
         }
     }
 }
@@ -75,8 +122,9 @@ private struct DevtoolsDrawing: Decodable {
 /// runtime answers them on any thread.
 struct DevtoolsLink {
     var highlight: () -> DevtoolsHighlight?
-    /// What a review outlines, the most important first.
-    var outlines: () -> [DevtoolsOutline] = { [] }
+    var drawing: () -> DevtoolsDrawing = { DevtoolsDrawing() }
+    /// Says that a button of the panel was pressed, and what its field had in it.
+    var press: (String, String) -> Void = { _, _ in }
     var picking: () -> Bool
     /// Picks what a tap at a point in a drawn view's child coordinates lands
     /// on; false when the hub is not picking, so the tap is the app's.
@@ -99,7 +147,11 @@ struct DevtoolsLink {
                         x: CGFloat(frame.anchor_x), y: CGFloat(frame.anchor_y),
                         width: CGFloat(frame.width), height: CGFloat(frame.height)))
             },
-            outlines: { DevtoolsDrawing.read()?.outlines ?? [] },
+            drawing: DevtoolsDrawing.read,
+            press: { button, written in
+                let (name, text) = (Array(button.utf8), Array(written.utf8))
+                _ = lk_devtools_press(name, name.count, text, text.count)
+            },
             picking: { lk_devtools_picking() == 1 },
             pick: { view, point in lk_devtools_pick(view, Float(point.x), Float(point.y)) == 1 })
     }
@@ -187,12 +239,14 @@ final class DevtoolsMark {
 }
 
 /// Lies over everything a renderer draws: it outlines the node the hub
-/// highlights and the elements a review points out, as the web agent does, and while the hub picks a node it takes
-/// the next tap or click instead of the app. Otherwise no event reaches it.
+/// highlights and the elements a review points out, as the web agent does, and
+/// while the hub picks a node it takes the next tap or click instead of the
+/// app. Otherwise no event reaches it.
 ///
 /// The highlight changes on the runtime's reporting thread, so the overlay
 /// reads it ten times a second, the rate the runtime reports layout at,
-/// rather than having that thread call into the main thread.
+/// rather than having that thread call into the main thread. What the hub says
+/// in a panel comes along, and goes to `onGuide`.
 @MainActor
 final class DevtoolsOverlay: DevtoolsView {
     static let color = (red: 0xe5 / 255.0, green: 0.0, blue: 1.0)
@@ -203,6 +257,7 @@ final class DevtoolsOverlay: DevtoolsView {
     let outline = DevtoolsView()
     /// What a review outlines, in the order the runtime lists it.
     private(set) var marks: [DevtoolsMark] = []
+    var onGuide: ((DevtoolsGuide?) -> Void)?
     private var timer: Timer?
     /// Set while finding the view under a tap, so the search looks past this overlay.
     private var searching = false
@@ -263,13 +318,13 @@ final class DevtoolsOverlay: DevtoolsView {
     /// Moves the outlines over their elements, wherever their views have
     /// scrolled to, and hides those with nothing to outline.
     func refresh() {
+        let drawing = link.drawing()
         refreshHighlight()
-        refreshMarks()
+        refreshMarks(drawing.outlines)
+        onGuide?(drawing.panel)
     }
 
-    private func refreshMarks() {
-        let outlines = link.outlines()
-
+    private func refreshMarks(_ outlines: [DevtoolsOutline]) {
         while marks.count > outlines.count { marks.removeLast().remove() }
         while marks.count < outlines.count { marks.append(DevtoolsMark(in: self, below: outline)) }
 

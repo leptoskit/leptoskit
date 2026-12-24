@@ -18,6 +18,7 @@ use leptoskit_bridge_ffi::devtools::lk_devtools_hub;
 use leptoskit_bridge_ffi::devtools::lk_devtools_overlay;
 use leptoskit_bridge_ffi::devtools::lk_devtools_pick;
 use leptoskit_bridge_ffi::devtools::lk_devtools_picking;
+use leptoskit_bridge_ffi::devtools::lk_devtools_press;
 use leptoskit_bridge_ffi::lk_buffer_release;
 
 const GUEST: &str = r#"(module
@@ -82,6 +83,9 @@ fn nothing_reports_without_a_hub_or_the_feature() {
 	assert_eq!(overlay.len, 0, "there is nothing to draw");
 	// SAFETY: The buffer is released once.
 	unsafe { lk_buffer_release(overlay) };
+	// SAFETY: Both inputs are static.
+	let told = unsafe { lk_devtools_press(b"send".as_ptr(), 4, std::ptr::null(), 0) };
+	assert_eq!(told, 0, "there is nobody to tell");
 	// SAFETY: Invalid input is refused without being read.
 	assert_eq!(
 		unsafe { lk_devtools_hub(std::ptr::null(), 4, b"app".as_ptr(), 3) },

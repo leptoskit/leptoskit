@@ -54,6 +54,7 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import kotlin.math.abs
@@ -142,12 +143,34 @@ internal class NativeWidgetRenderer(
     /** The DevTools highlight and picking, in apps `leptoskit dev` reports to a hub. */
     private var devtools: NativeDevtoolsOverlay? = null
 
+    /** What a guided review says, while there is one. */
+    private var panel: NativeDevtoolsPanel? = null
+
     /** Adds the DevTools overlay above the app, once the first app reports to a hub. */
     fun attachDevtools() {
         if (devtools != null || !NativeDevtools.active()) return
-        val overlay = NativeDevtoolsOverlay(context, widgets::get, ::nodeOf) { density }
+        val overlay = NativeDevtoolsOverlay(context, widgets::get, ::nodeOf, { density }, ::guide)
         root.addView(overlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         devtools = overlay
+    }
+
+    /** Shows what a guided review says above everything else, or nothing. */
+    private fun guide(says: NativePanel?) {
+        if (says == null) {
+            panel?.let(root::removeView)
+            panel = null
+
+            return
+        }
+
+        val shown =
+            panel ?: NativeDevtoolsPanel(context) { button, written ->
+                NativeDevtools.press(button.toByteArray(Charsets.UTF_8), written.toByteArray(Charsets.UTF_8))
+            }.also {
+                it.attach(root)
+                panel = it
+            }
+        shown.show(says)
     }
 
     /** The node `view` draws, when the renderer made it. */
@@ -156,6 +179,7 @@ internal class NativeWidgetRenderer(
     fun clear() {
         devtools?.let(root::removeView)
         devtools = null
+        guide(null)
         onRiveViewportChange = null
         widgets.values.forEach {
             (it as? NativeOverlayView)?.hide()
@@ -1595,13 +1619,9 @@ private class NativeOutline(
     val color: Int,
 ) {
     companion object {
-        /** Reads what the runtime says to draw, which is empty with nothing to draw. */
-        fun read(): List<NativeOutline> {
-            val text = NativeDevtools.overlay()?.takeIf { it.isNotEmpty() } ?: return emptyList()
-            val outlines = JSONObject(String(text, Charsets.UTF_8)).optJSONArray("outlines") ?: return emptyList()
-
-            return List(outlines.length()) { index ->
-                val outline = outlines.getJSONObject(index)
+        fun read(outlines: JSONArray?): List<NativeOutline> =
+            List(outlines?.length() ?: 0) { index ->
+                val outline = outlines!!.getJSONObject(index)
                 NativeOutline(
                     outline.getLong("node"),
                     outline.getLong("anchor"),
@@ -1610,7 +1630,6 @@ private class NativeOutline(
                     COLORS[outline.getString("tone")] ?: LOOK,
                 )
             }
-        }
 
         private val FRAME = arrayOf("left", "top", "width", "height")
         private const val LOOK = 0xFFC2410C.toInt()
@@ -1632,13 +1651,15 @@ private class NativeOutline(
  *
  * The highlight changes on the runtime's reporting thread, so the overlay
  * reads it ten times a second, the rate the runtime reports layout at,
- * rather than having that thread call into the JVM.
+ * rather than having that thread call into the JVM. What the hub says in a
+ * panel comes along, and goes to [onPanel].
  */
 internal class NativeDevtoolsOverlay(
     context: Context,
     private val widget: (Long) -> View?,
     private val node: (View) -> Long?,
     private val density: () -> Float,
+    private val onPanel: (NativePanel?) -> Unit,
 ) : View(context) {
     private val ids = LongArray(2)
     private val frame = FloatArray(4)
@@ -1689,9 +1710,12 @@ internal class NativeDevtoolsOverlay(
 
     /** Moves the outlines over their elements, wherever their views have scrolled to, or hides them. */
     fun refresh() {
+        val drawing =
+            NativeDevtools.overlay()?.takeIf { it.isNotEmpty() }?.let { JSONObject(String(it, Charsets.UTF_8)) }
+        onPanel(drawing?.optJSONObject("panel")?.let(NativePanel::read))
         val placed = NativeDevtools.highlight(ids, frame) && place(ids[0], ids[1], frame, outline)
         val outlines =
-            NativeOutline.read().map { mark ->
+            NativeOutline.read(drawing?.optJSONArray("outlines")).map { mark ->
                 val rect = RectF()
                 if (!place(mark.node, mark.anchor, mark.frame, rect) || !isOnScreen(rect, mark.anchor)) rect.setEmpty()
                 mark to rect
@@ -1972,8 +1996,10 @@ internal fun dismissEditorOutside(
     if (event.actionMasked != MotionEvent.ACTION_DOWN) return
     val editor = root.findFocus() as? EditText ?: return
     val bounds = Rect()
+    // Putting the keyboard away moves a review's panel, which would take its button from under the finger.
+    val panel = generateSequence(editor.parent) { it.parent }.firstOrNull { it is NativeDevtoolsPanel } as? View
 
-    if (!editor.getGlobalVisibleRect(bounds) || !bounds.contains(event.rawX.toInt(), event.rawY.toInt())) {
+    if (!(panel ?: editor).getGlobalVisibleRect(bounds) || !bounds.contains(event.rawX.toInt(), event.rawY.toInt())) {
         dismissEditor(root, editor)
     }
 }

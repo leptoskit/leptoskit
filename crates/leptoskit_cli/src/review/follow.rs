@@ -18,6 +18,7 @@ use leptoskit_devtools_protocol::Command;
 use leptoskit_devtools_protocol::Event;
 use leptoskit_devtools_protocol::MatchKey;
 use leptoskit_devtools_protocol::NodeRef;
+use leptoskit_devtools_protocol::Panel;
 use leptoskit_devtools_protocol::Platform;
 use leptoskit_devtools_protocol::SessionId;
 use leptoskit_devtools_protocol::SessionState;
@@ -27,6 +28,7 @@ use leptoskit_devtools_protocol::Tree;
 use leptoskit_review::Action;
 use leptoskit_review::Ask;
 use leptoskit_review::BuildState;
+use leptoskit_review::By;
 use leptoskit_review::Device;
 use leptoskit_review::Difference;
 use leptoskit_review::Live;
@@ -39,6 +41,8 @@ use leptoskit_review::compare;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 
+use super::panel;
+use super::panel::Doing;
 use super::server::Shared;
 
 /// How long things have to be quiet before everything is worked out again.
@@ -118,6 +122,14 @@ pub(super) async fn follow(shared: Arc<Shared>, asks: mpsc::UnboundedReceiver<As
 	}
 }
 
+/// What somebody is in the middle of in a phone's panel.
+struct Hand {
+	session: SessionId,
+	doing: Doing,
+	/// Why the last button didn't do what it says.
+	problem: Option<String>,
+}
+
 struct Follower {
 	shared: Arc<Shared>,
 	live: Live,
@@ -131,6 +143,10 @@ struct Follower {
 	sent: HashMap<SessionId, Instant>,
 	/// What is outlined in each session.
 	drawn: HashMap<SessionId, Vec<Annotation>>,
+	/// What each phone's panel says.
+	panels: HashMap<SessionId, Panel>,
+	/// Who is in the middle of something in one.
+	hand: Option<Hand>,
 	/// The one difference to point at, instead of all of them.
 	pointed_at: Option<usize>,
 	/// A phone runs one version at a time, so its screens are compared with
@@ -151,6 +167,8 @@ impl Follower {
 			routes: HashMap::new(),
 			sent: HashMap::new(),
 			drawn: HashMap::new(),
+			panels: HashMap::new(),
+			hand: None,
 			pointed_at: None,
 			remembered: HashMap::new(),
 			left_on: HashMap::new(),
@@ -166,8 +184,10 @@ impl Follower {
 			Heard::Change(side, Change::Event { session, event }) => {
 				self.front.insert(side, session.clone());
 
-				if let Event::Picked { node, .. } = event {
-					self.picked(side, &session, &node).await;
+				match event {
+					Event::Picked { node, .. } => self.picked(side, &session, &node).await,
+					Event::Pressed { button, text } => self.pressed(session, &button, &text).await,
+					_ => {}
 				}
 
 				true
@@ -222,6 +242,46 @@ impl Follower {
 			} => self.remembered.retain(|(of, ..), _| *of != side),
 			_ => {}
 		}
+	}
+
+	/// Does what a button of a phone's panel says.
+	async fn pressed(&mut self, session: SessionId, button: &str, text: &str) {
+		let was = self.doing(&session);
+		let (doing, asks, missing) = {
+			let room = self.shared.room();
+			let picked = self.live.picked.as_ref();
+			let (doing, asks) = panel::press(&room, picked, was, button, text);
+			(doing, asks, panel::missing(&room, button, text))
+		};
+		let mut problem = missing.map(str::to_owned);
+
+		if problem.is_none() {
+			for ask in asks {
+				match ask {
+					Ask::Act { action } => {
+						if let Err(refused) = self.shared.act(By::Reviewer, action) {
+							problem = Some(format!("That didn't work: {refused}."));
+						}
+					}
+					ask => self.asked(ask).await,
+				}
+			}
+		}
+
+		// What didn't work can be tried again.
+		self.hand = if problem.is_some() { was } else { doing }.map(|doing| Hand {
+			session,
+			doing,
+			problem,
+		});
+	}
+
+	/// What somebody is in the middle of in one phone's panel.
+	fn doing(&self, session: &SessionId) -> Option<Doing> {
+		self.hand
+			.as_ref()
+			.filter(|hand| hand.session == *session)
+			.map(|hand| hand.doing)
 	}
 
 	async fn picked(&mut self, side: Side, session: &SessionId, node: &NodeRef) {
@@ -306,6 +366,15 @@ impl Follower {
 		self.routes.retain(|id, _| is_open(id));
 		self.sent.retain(|id, _| is_open(id));
 		self.drawn.retain(|id, _| is_open(id));
+		self.panels.retain(|id, _| is_open(id));
+
+		if self
+			.hand
+			.as_ref()
+			.is_some_and(|hand| !is_open(&hand.session))
+		{
+			self.hand = None;
+		}
 
 		self.live.devices = states
 			.iter()
@@ -334,6 +403,7 @@ impl Follower {
 		}
 
 		self.outline(&states).await;
+		self.guide(&states).await;
 		self.shared.show(&self.live);
 	}
 
@@ -468,6 +538,33 @@ impl Follower {
 				})
 			})
 			.flatten()
+	}
+
+	/// Has every phone say where the review is.
+	async fn guide(&mut self, states: &[(Side, SessionState)]) {
+		for (side, state) in states {
+			let id = &state.info.id;
+
+			if !state.info.hello.has(Capability::Panel) {
+				continue;
+			}
+
+			let hand = self.hand.as_ref().filter(|hand| hand.session == *id);
+			let panel = panel::panel(
+				&self.shared.room(),
+				&self.live,
+				hand.map(|hand| hand.doing),
+				hand.and_then(|hand| hand.problem.as_deref()),
+			);
+
+			if self.panels.get(id) != Some(&panel) {
+				let command = Command::Panel {
+					panel: Some(panel.clone()),
+				};
+				self.tell(*side, id, command).await;
+				self.panels.insert(id.clone(), panel);
+			}
+		}
 	}
 
 	/// Outlines what to look at in every copy.
