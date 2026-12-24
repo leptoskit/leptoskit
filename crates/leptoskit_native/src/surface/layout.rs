@@ -562,6 +562,45 @@ impl<B: NativeBackend> NativeSurface<B> {
 		}
 	}
 
+	/// Moves open popovers along with their anchors, once the platform has
+	/// scrolled `view` and [`Self::note_scroll`] knows how far. Returns
+	/// whether any popover hangs in it.
+	///
+	/// A host calls it after each scroll. It does nothing for a backend whose
+	/// platform moves a popover with its anchor.
+	pub fn follow_scroll(&mut self, view: NodeId) -> bool {
+		if !self.backend.popovers_stay_put()
+			|| !self.overlays.iter().any(|&id| self.hangs_in(id, view))
+		{
+			return false;
+		}
+
+		self.commit_layout();
+
+		true
+	}
+
+	/// Whether an open popover's anchor is inside `view`, which moves it.
+	fn hangs_in(&self, popover: NodeId, view: NodeId) -> bool {
+		let mut next = self.shadows[popover.index()]
+			.props
+			.overlay
+			.as_ref()
+			.and_then(|overlay| overlay.anchor.as_deref())
+			.and_then(|anchor| self.node_with_id(anchor));
+
+		while let Some(id) = next {
+			if id == view {
+				return true;
+			}
+
+			let shadow = &self.shadows[id.index()];
+			next = shadow.parent.filter(|_| !shadow.is_open_overlay());
+		}
+
+		false
+	}
+
 	/// How far the scroll views around a node have moved it from where layout
 	/// put it. A backend that shows overlays as containers moves those along
 	/// with the node.

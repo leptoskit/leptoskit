@@ -171,6 +171,16 @@ pub trait NativeBackend {
 		false
 	}
 
+	/// Whether an open popover stays where it was shown when the page around
+	/// its anchor scrolls. The surface then gives it a new frame at each
+	/// scroll; see [`NativeSurface::follow_scroll`](crate::NativeSurface::follow_scroll).
+	///
+	/// Only a backend that [presents overlays](Self::presents_overlays) is
+	/// asked, and most platforms move a popover with its anchor themselves.
+	fn popovers_stay_put(&self) -> bool {
+		false
+	}
+
 	/// How much of a scroll view's width the bar beside its content takes, in
 	/// layout units. Such a bar shows while there is more content than the
 	/// view is high, and the content is laid out in what is left, as in a
@@ -274,6 +284,7 @@ pub struct HeadlessBackend {
 	log: Vec<Mutation>,
 	measurer: Option<SharedTextMeasurer>,
 	overlays: bool,
+	fixed_popovers: bool,
 	scroll_bar_width: f32,
 	#[cfg(feature = "serde")]
 	log_budget: Option<limits::LogBudget>,
@@ -299,6 +310,15 @@ impl HeadlessBackend {
 	#[must_use]
 	pub fn presenting_overlays(mut self) -> Self {
 		self.overlays = true;
+		self
+	}
+
+	/// Presents overlays, and leaves an open popover where it is when a page
+	/// scrolls; see [`NativeBackend::popovers_stay_put`].
+	#[must_use]
+	pub fn with_popovers_that_stay_put(mut self) -> Self {
+		self.overlays = true;
+		self.fixed_popovers = true;
 		self
 	}
 
@@ -375,6 +395,10 @@ impl NativeBackend for HeadlessBackend {
 
 	fn presents_overlays(&self) -> bool {
 		self.overlays
+	}
+
+	fn popovers_stay_put(&self) -> bool {
+		self.fixed_popovers
 	}
 
 	#[cfg(feature = "serde")]

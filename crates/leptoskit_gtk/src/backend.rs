@@ -1481,6 +1481,10 @@ impl NativeBackend for GtkBackend {
 		true
 	}
 
+	fn popovers_stay_put(&self) -> bool {
+		true
+	}
+
 	fn text_measurer(&self) -> SharedTextMeasurer {
 		// Match the hinting GTK applies on the display that shows the tree,
 		// or on the default display before any host exists.
