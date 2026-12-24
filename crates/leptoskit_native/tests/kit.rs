@@ -5,8 +5,11 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use leptoskit_native::HeadlessBackend;
+use leptoskit_native::NativeProps;
 use leptoskit_native::NativeSurface;
+use leptoskit_native::PropValue;
 use leptoskit_native::Role;
+use leptoskit_native::Tristate;
 use leptoskit_native::components::Accordion;
 use leptoskit_native::components::AccordionItem;
 use leptoskit_native::components::AlertDialog;
@@ -17,6 +20,7 @@ use leptoskit_native::components::BreadcrumbItem;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Callout;
 use leptoskit_native::components::CalloutTone;
+use leptoskit_native::components::Checkbox;
 use leptoskit_native::components::ComponentLabels;
 use leptoskit_native::components::EmptyState;
 use leptoskit_native::components::Pagination;
@@ -174,6 +178,7 @@ fn built_in_words_follow_the_apps_language() {
 		close: format!("{language} close"),
 		notifications: format!("{language} notifications"),
 		dismiss_notification: format!("{language} dismiss"),
+		partially_checked: format!("{language} partially"),
 	};
 	let expect = |shown: &[String], labels: ComponentLabels| {
 		for word in [
@@ -186,6 +191,18 @@ fn built_in_words_follow_the_apps_language() {
 			labels.dismiss_notification,
 		] {
 			assert!(shown.contains(&word), "{word} is missing from {shown:?}");
+		}
+
+		for mixed in [
+			Checkbox(false).indeterminate(true),
+			View().aria_checked(Tristate::Mixed),
+			View().aria_pressed(Tristate::Mixed),
+		] {
+			let words = mixed.props.extra.get(NativeProps::MIXED_LABEL);
+			assert_eq!(
+				words,
+				Some(&PropValue::Str(labels.partially_checked.clone()))
+			);
 		}
 	};
 

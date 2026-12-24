@@ -137,13 +137,19 @@ struct WidgetSelectOption: Decodable, Equatable {
 struct WidgetExtraProps: Decodable, Equatable {
     /// `drawn` when the app draws the control's focus indicator: `Element::draws_own_focus`.
     let focusRing: WidgetTaggedValue?
+    /// Whether a checkbox is half ticked: `Element::indeterminate`.
+    let indeterminate: WidgetTaggedValue?
 }
 
-/// One `PropValue`, tagged with its type. Hosts read only strings so far.
+/// One `PropValue`, tagged with its type. Hosts read only these two so far.
 struct WidgetTaggedValue: Decodable, Equatable {
     let string: String?
+    let bool: Bool?
 
-    enum CodingKeys: String, CodingKey { case string = "Str" }
+    enum CodingKeys: String, CodingKey {
+        case string = "Str"
+        case bool = "Bool"
+    }
 }
 
 /// What a `Modal` or `Popover` shows, as `Element::modal` and `Element::popover` set it.
@@ -161,6 +167,9 @@ extension WidgetProps {
     /// Whether the app draws this control's focus indicator itself, so the
     /// host must not draw a focus ring of its own around it.
     var drawsOwnFocus: Bool { extra?.focusRing?.string == "drawn" }
+
+    /// Whether a checkbox is half ticked, which is shown instead of `checked`.
+    var isMixed: Bool { extra?.indeterminate?.bool == true }
 
     /// Whether the app paints the control's background, border, or corners,
     /// which replace a field's or button's own chrome: `NativeProps::is_custom_drawn`.
