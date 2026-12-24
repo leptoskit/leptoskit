@@ -17,6 +17,20 @@ pub const K3S_VERSION: &str = "v1.35.10+k3s1";
 /// `ConfigMap` value may be 1 MiB, and a catalogue of prices is far under.
 pub const MAX_PRICE_CATALOGUE_BYTES: usize = 1_048_576;
 
+/// The chart versions this release is tested with, used for every add-on whose
+/// version the operator doesn't pin.
+pub const CLOUDNATIVE_PG_CHART: &str = "0.29.2";
+/// See [`CLOUDNATIVE_PG_CHART`].
+pub const KEDA_CHART: &str = "2.21.1";
+/// See [`CLOUDNATIVE_PG_CHART`].
+pub const KEDA_HTTP_CHART: &str = "0.16.0";
+/// See [`CLOUDNATIVE_PG_CHART`].
+pub const CERT_MANAGER_CHART: &str = "v1.21.3";
+/// See [`CLOUDNATIVE_PG_CHART`].
+pub const TRAEFIK_CHART: &str = "42.4.1";
+/// See [`CLOUDNATIVE_PG_CHART`].
+pub const ZOT_CHART: &str = "0.1.134";
+
 /// Verified point release: <https://gvisor.dev/docs/user_guide/install/#point-release>.
 pub const GVISOR_RELEASE: &str = "20261116.0";
 
@@ -87,9 +101,33 @@ pub struct PlatformConfig {
 	/// (`60-workers` manifests).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub workers: Option<WorkersConfig>,
+	/// Kubernetes Secret, in each platform namespace, that pulls the
+	/// platform's own images. Leave it out for images anyone can pull.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub image_pull_secret: Option<String>,
+	/// Lets a release update the cluster's settings and nodes itself
+	/// (`70-updates` manifests).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub updates: Option<UpdatesConfig>,
 	/// Optional high-density and multi-cluster scaling overrides.
 	#[serde(default, skip_serializing_if = "ScalingConfig::is_default")]
 	pub scaling: ScalingConfig,
+}
+
+/// `[updates]`: what a release's own identity may start in the cluster.
+///
+/// It may ask for an update to a release, and nothing else: the job that does
+/// the work, and the access it has, are the cluster's own.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdatesConfig {
+	/// Kubernetes user that rolls out releases.
+	#[serde(default = "default_release_user")]
+	pub release_user: String,
+}
+
+fn default_release_user() -> String {
+	"leptoskit-release".into()
 }
 
 /// `[control_plane]`: in-cluster `leptoskit-cloud-control` deployment,
@@ -886,27 +924,59 @@ pub enum Registry {
 	},
 }
 
-/// Pins are required inputs so the later add-on task can select compatible
-/// charts.
+/// Chart versions and add-on settings.
+///
+/// Leave a version out to follow the ones each release is tested with, which
+/// is what lets a release update them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Addons {
 	/// `CloudNativePG` operator chart.
+	#[serde(default = "cloudnative_pg_chart")]
 	pub cloudnative_pg: String,
 	/// KEDA chart.
+	#[serde(default = "keda_chart")]
 	pub keda: String,
 	/// KEDA HTTP add-on chart.
+	#[serde(default = "keda_http_chart")]
 	pub keda_http: String,
 	/// cert-manager chart.
+	#[serde(default = "cert_manager_chart")]
 	pub cert_manager: String,
 	/// Traefik chart (bundled ingress is disabled).
+	#[serde(default = "traefik_chart")]
 	pub traefik: String,
 	/// Zot chart.
+	#[serde(default = "zot_chart")]
 	pub zot: String,
 	/// ACME account contact supplied by the operator.
 	pub acme_email: String,
 	/// Existing Cloudflare DNS API secret.
 	pub cloudflare_api_secret: String,
+}
+
+fn cloudnative_pg_chart() -> String {
+	CLOUDNATIVE_PG_CHART.into()
+}
+
+fn keda_chart() -> String {
+	KEDA_CHART.into()
+}
+
+fn keda_http_chart() -> String {
+	KEDA_HTTP_CHART.into()
+}
+
+fn cert_manager_chart() -> String {
+	CERT_MANAGER_CHART.into()
+}
+
+fn traefik_chart() -> String {
+	TRAEFIK_CHART.into()
+}
+
+fn zot_chart() -> String {
+	ZOT_CHART.into()
 }
 
 pub(crate) fn require(ok: bool, message: &str) -> Result<(), PlatformError> {
@@ -960,11 +1030,78 @@ fn hostname(value: &str) -> bool {
 	value.contains('.') && value.split('.').all(slug)
 }
 
+/// The digests (`sha256:…`) of the images a release is made of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseImages {
+	/// `leptoskit-cloud-control`.
+	pub control: String,
+	/// `leptoskit-cloud-worker`.
+	pub worker: String,
+	/// `leptoskit-cloud-builder`.
+	pub builder: String,
+	/// `leptoskit-cloud-notifications`.
+	pub notifications: String,
+}
+
+/// `image` at `digest`, in the repository it already names.
+pub(crate) fn at_digest(image: &str, digest: &str) -> String {
+	let named = image.split('@').next().unwrap_or(image);
+	let name = named.rfind('/').map_or(0, |slash| slash + 1);
+	let repository = named
+		.get(name..)
+		.and_then(|last| last.find(':'))
+		.and_then(|colon| named.get(..name + colon))
+		.unwrap_or(named);
+
+	format!("{repository}@{digest}")
+}
+
 impl PlatformConfig {
 	/// Parse and validate without retaining TOML error text that may contain
 	/// secrets.
 	pub fn parse(input: &str) -> Result<Self, PlatformError> {
 		let config: Self = toml::from_str(input).map_err(|_| PlatformError::Toml)?;
+		config.validate()?;
+		Ok(config)
+	}
+
+	/// Parses the declaration a cluster keeps, and moves it to this release:
+	/// its images, and the k3s and gVisor builds this binary installs, which
+	/// are checksums in its code. A cluster whose declaration was written for
+	/// an earlier release is brought along instead of refused.
+	///
+	/// # Errors
+	///
+	/// [`PlatformError`] for a declaration this release doesn't understand.
+	pub fn for_release(input: &str, images: &ReleaseImages) -> Result<Self, PlatformError> {
+		let mut config: Self = toml::from_str(input).map_err(|_| PlatformError::Toml)?;
+		config.isolation.release = gvisor_release();
+		config.isolation.sha512 = gvisor_sha512();
+
+		for cluster in config
+			.regions
+			.values_mut()
+			.flat_map(|region| region.clusters.values_mut())
+		{
+			cluster.version = k3s_version();
+		}
+
+		if let Some(control) = &mut config.control_plane {
+			control.image = at_digest(&control.image, &images.control);
+		}
+
+		if let Some(workers) = &mut config.workers {
+			workers.cluster_image = at_digest(&workers.cluster_image, &images.worker);
+
+			if let Some(image) = &mut workers.build_image {
+				*image = at_digest(image, &images.builder);
+			}
+
+			if let Some(image) = &mut workers.notifications_image {
+				*image = at_digest(image, &images.notifications);
+			}
+		}
+
 		config.validate()?;
 		Ok(config)
 	}
@@ -1122,7 +1259,32 @@ impl PlatformConfig {
 			}
 		}
 		self.scaling.validate()?;
-		self.validate_workloads()
+		self.validate_workloads()?;
+		self.validate_updates()
+	}
+
+	fn validate_updates(&self) -> Result<(), PlatformError> {
+		if let Some(secret) = &self.image_pull_secret {
+			require(
+				slug(secret),
+				"image_pull_secret must be a valid Kubernetes secret slug",
+			)?;
+		}
+
+		if let Some(updates) = &self.updates {
+			require(
+				self.workers.is_some() && self.control_plane.is_some(),
+				"updates needs [control_plane] and [workers]: the cluster worker's image does the \
+				 work",
+			)?;
+			// The name goes into an admission rule and a role binding.
+			require(
+				slug(&updates.release_user),
+				"updates.release_user must be a lowercase slug",
+			)?;
+		}
+
+		Ok(())
 	}
 
 	fn validate_workloads(&self) -> Result<(), PlatformError> {

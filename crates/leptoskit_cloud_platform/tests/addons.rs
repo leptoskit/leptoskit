@@ -490,6 +490,7 @@ fn full_stack_emits_control_plane_workers_and_ordered_up_plan() {
 		skip_apply: false,
 		kubeconfig: None,
 		ssh_user: "root".into(),
+		declaration: String::new(),
 	};
 	leptoskit_cloud_platform::up::execute(&config, &options, &mut runner).unwrap();
 	let kubectl: Vec<String> = runner
@@ -1665,4 +1666,86 @@ fn the_control_plane_is_told_where_images_go() {
 			),
 		]
 	);
+}
+
+#[test]
+fn a_release_may_start_an_update_and_nothing_else() {
+	let declaration = format!(
+		"image_pull_secret = \"platform-pull\"\n{}\n[updates]\n",
+		include_str!("../examples/full-stack.toml")
+	);
+	let config = PlatformConfig::parse(&declaration).unwrap();
+	let documents: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.into_iter()
+		.filter(|(path, _)| path.contains("/70-updates-"))
+		.map(|(_, text)| serde_json::from_str(&text).unwrap())
+		.collect();
+	let place = |kind: &str, name: &str| {
+		documents
+			.iter()
+			.position(|document| document["kind"] == kind && document["metadata"]["name"] == name)
+			.unwrap_or_else(|| panic!("no {kind}/{name}"))
+	};
+
+	// It may only read the template, start Jobs and follow them.
+	let role = &documents[place("Role", "leptoskit-release-updates")];
+	assert_eq!(role["metadata"]["namespace"], "leptoskit-platform");
+	for rule in role["rules"].as_array().unwrap() {
+		for verb in rule["verbs"].as_array().unwrap() {
+			let verb = verb.as_str().unwrap();
+			assert!(
+				matches!(verb, "get" | "list" | "watch" | "create"),
+				"{rule}"
+			);
+			assert!(verb != "create" || rule["resources"] == serde_json::json!(["jobs"]));
+		}
+		assert_ne!(rule["resources"], serde_json::json!(["secrets"]));
+	}
+
+	// And the Jobs are held to the template before that is allowed.
+	let policy = place("ValidatingAdmissionPolicy", "leptoskit-release-updates");
+	let policy_binding = place(
+		"ValidatingAdmissionPolicyBinding",
+		"leptoskit-release-updates",
+	);
+	let binding = place("RoleBinding", "leptoskit-release-updates");
+	assert!(policy < binding && policy_binding < binding);
+	assert_eq!(
+		documents[policy]["spec"]["matchConditions"][0]["expression"],
+		"request.userInfo.username == 'leptoskit-release'"
+	);
+	assert_eq!(
+		documents[policy_binding]["spec"]["validationActions"],
+		serde_json::json!(["Deny"])
+	);
+	assert_eq!(
+		documents[binding]["subjects"][0]["name"],
+		"leptoskit-release"
+	);
+
+	// The template sleeps, and runs the image the cluster has.
+	let template = &documents[place("CronJob", "platform-update")];
+	assert_eq!(template["spec"]["suspend"], true);
+	let pod = &template["spec"]["jobTemplate"]["spec"]["template"]["spec"];
+	assert_eq!(
+		pod["containers"][0]["image"],
+		config.workers.as_ref().unwrap().cluster_image
+	);
+	assert_eq!(pod["imagePullSecrets"][0]["name"], "platform-pull");
+}
+
+#[test]
+fn the_declaration_is_kept_as_written_and_apart_from_the_generated_files() {
+	let declaration = format!(
+		"# A note of the operator's.\n{}\n[updates]\n",
+		include_str!("../examples/full-stack.toml")
+	);
+	let config = PlatformConfig::parse(&declaration).unwrap();
+	let kept = addons::declarations(&config, &declaration).unwrap();
+	assert_eq!(kept.len(), 1);
+	let (path, text) = kept.first_key_value().unwrap();
+	assert!(!addons::generate(&config).unwrap().contains_key(path));
+	let document: Value = serde_json::from_str(text).unwrap();
+	assert_eq!(document["data"]["platform.toml"], declaration);
 }

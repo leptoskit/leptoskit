@@ -1,6 +1,49 @@
 # Cloud release rollouts
 
-[`setup/scripts/deploy_cloud_release.sh`](../../setup/scripts/deploy_cloud_release.sh) rolls an existing LeptosKit Cloud installation onto one released image set. It is for an installed cluster, not first-time provisioning: it never runs `bootstrap`, never applies generated YAML directories, and never writes CNPG's `control-app`, a cold-backup Secret, or the notifications `hub-pairing` Secret.
+Merging a release pull request brings LeptosKit Cloud to that release, with nothing to do by hand. `publish.yml` dispatches [`deploy-cloud-release.yml`](../../.github/workflows/deploy-cloud-release.yml), whose one step with credentials runs [`setup/scripts/release_cloud.sh`](../../setup/scripts/release_cloud.sh):
+
+1. **Checks.** [`deploy_cloud_release.sh`](../../setup/scripts/deploy_cloud_release.sh) with `LK_DEPLOY_PREFLIGHT=1`: the release is newer than what runs, the workloads are the ones it knows, and mail works. Nothing changes before all of that holds.
+2. **The cluster's settings and nodes.** [`update_cloud_platform.sh`](../../setup/scripts/update_cloud_platform.sh) has the cluster [update itself](#the-cluster-updates-itself).
+3. **Images and Secrets.** `deploy_cloud_release.sh` again, for real. The images are what step 2 rolled out, so this syncs the Secrets and checks that everything serves.
+
+An audited rollback is step 3 alone: an older release's settings may not be what the newer database and nodes need.
+
+`deploy_cloud_release.sh` is for an installed cluster, not first-time provisioning: it never applies generated YAML directories, and never writes CNPG's `control-app`, a cold-backup Secret, or the notifications `hub-pairing` Secret.
+
+## The cluster updates itself
+
+The release's identity can't change the cluster's settings, and no copy of the access that can leaves the cluster. A cluster whose [platform declaration](cloud-platform.md) has an `[updates]` section keeps, in the namespace `leptoskit-platform`:
+
+| Resource                                              | What it is for                                                                                                    |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `ConfigMap/platform-config`                           | The declaration, as its author wrote it. A release generates the settings from it.                                |
+| `CronJob/platform-update`                             | A suspended template that never runs by itself. Its Job runs the worker image the cluster has now.                |
+| `ServiceAccount/platform-updater`                     | A cluster administrator. Only pods of this namespace can use it.                                                  |
+| `Role/leptoskit-release-updates`                      | Lets the release's identity read the template, create Jobs, and read them, their pods and their logs.             |
+| `ValidatingAdmissionPolicy/leptoskit-release-updates` | Refuses any Job of the release's identity whose pod isn't an exact copy of the template's, or that runs it twice. |
+
+What a release wants is in its Job's annotations: its name, commit and channel, the four image digests, and `apply` or `check`. `leptoskit-cloud-platform begin-update` checks them, waits for another update to end, and starts a second Job, `<name>-run`, in the release's own worker image. The settings a release needs come with that image, since `leptoskit-cloud-platform` is in it. `leptoskit-cloud-platform update` then:
+
+1. applies everything as a server-side dry run, and looks for the Secrets that only an operator can make. If something is refused or missing it stops here, and names it.
+2. sets up the nodes whose [bootstrap script](cloud-platform.md#generated-files-and-topology) changed since `leptoskit.dev/setup` was last written on them, one at a time. The script runs as a unit of the node's own systemd, because it restarts k3s. If it fails, or k3s isn't healthy within five minutes of it, the files it writes are put back and the update stops. Copies and a log are in `/var/lib/leptoskit/setup/<id>` on the node.
+3. applies the settings in the order `up` does, waiting for charts and operators on the way.
+4. migrates the database, then rolls out the control plane, the workers and the hub. One that doesn't become ready within its deadline goes back to what it ran before, and the update stops.
+
+Running it again for the same release changes nothing. It never deletes a resource that a release stops generating: that needs a migration step of its own. A node that isn't in the cluster yet, or one more than a Kubernetes minor version behind, is refused, and is for `up`.
+
+Its log ends up in this repository's public Actions log. It names objects, and replaces the declaration's addresses, account ids and people with `[private]`.
+
+A cluster without the template keeps getting its images: the run carries a warning, "Cluster settings were not updated".
+
+### Turn it on
+
+Once per cluster, as an administrator of it:
+
+1. Add `[updates]` to the declaration, and `image_pull_secret = "<name>"` if the images are private. Leave the versions in `[addons]` out, so that each release brings the ones it was tested with.
+2. Create the pull Secret in `leptoskit-platform`, `kube-system`, `leptoskit-cloud-control` and `leptoskit-notifications`, and renew it there before its token ends.
+3. Run `leptoskit-cloud-platform up`. On a cluster that has drifted from its declaration, apply the generated files whose names start with `00-namespaces` and `70-updates` instead, and dispatch the deploy workflow with `preflight_only=true` to see what a release would change.
+
+To change the declaration later, edit `ConfigMap/platform-config`; the next release applies it.
 
 ## Targets and image discovery
 
@@ -45,7 +88,7 @@ All inputs come from environment variables, never CLI arguments. Passing argumen
 The reviewed credential wrapper (`setup/scripts/with_cloud_release_secrets.sh`, backed by `deploy/cloud/monosecret.toml`) resolves the seven `LK_*` values in one batch, scrubs `OP_SERVICE_ACCOUNT_TOKEN`, preserves the release variables, and runs:
 
 ```sh
-setup/scripts/with_cloud_release_secrets.sh setup/scripts/deploy_cloud_release.sh
+setup/scripts/with_cloud_release_secrets.sh setup/scripts/release_cloud.sh
 ```
 
 The adapter also works directly from raw `LK_*` environment variables and unsets every `LK_*` credential and `OP_SERVICE_ACCOUNT_TOKEN` before invoking any `kubectl` child. Secret values are written only into mode-`0600` merge-patch files and passed via `--patch-file`, never in argv, stdout, stderr, or logs.
@@ -73,7 +116,7 @@ Secret names and key names are discovered from `Deployment/leptoskit-cloud-contr
 
 Only those discovered fields are merge-patched; unrelated keys are preserved, and `control-app` is explicitly refused. Plain-text SMTP env values, optional `secretKeyRef`s, or mismatched Secret references stop the rollout before mutation.
 
-Because a completed Kubernetes Job is immutable, the adapter clones live `Job/leptoskit-cloud-control/control-migrate` into `control-migrate-<release-sha-12>-<control-digest-12>` before patching any workload. It strips all server-defaulted metadata and controller fields (`status`, `spec.selector`, `spec.manualSelector`, `metadata.uid`, `resourceVersion`, `creationTimestamp`, `generation`, `managedFields`, `kubectl.kubernetes.io/last-applied-configuration`, `spec.template.metadata.creationTimestamp`, and `batch.kubernetes.io/controller-uid`, `batch.kubernetes.io/job-name`, `controller-uid`, `job-name` labels) so the API server assigns a fresh selector, while preserving operator annotations and the full pod/container `securityContext`, `automountServiceAccountToken`, env, volumes, placement, and resources.
+The cluster's own update runs the migration under the same name, and leaves `Job/control-migrate` behind suspended, with the release's image and settings, for the adapter to clone. Because a completed Kubernetes Job is immutable, the adapter clones live `Job/leptoskit-cloud-control/control-migrate` into `control-migrate-<release-sha-12>-<control-digest-12>` before patching any workload. It strips all server-defaulted metadata and controller fields (`status`, `spec.selector`, `spec.manualSelector`, `metadata.uid`, `resourceVersion`, `creationTimestamp`, `generation`, `managedFields`, `kubectl.kubernetes.io/last-applied-configuration`, `spec.template.metadata.creationTimestamp`, and `batch.kubernetes.io/controller-uid`, `batch.kubernetes.io/job-name`, `controller-uid`, `job-name` labels) so the API server assigns a fresh selector, while preserving operator annotations and the full pod/container `securityContext`, `automountServiceAccountToken`, env, volumes, placement, and resources.
 
 Migration Jobs are resumable:
 
@@ -165,6 +208,7 @@ To roll out a verified Cloud change on protected `main` without cutting a full 1
 Run the offline regression suites:
 
 ```sh
+setup/scripts/release_cloud_test.sh
 setup/scripts/deploy_cloud_release_test.sh
 setup/scripts/tests/test_cloud_release.sh
 setup/scripts/tests/test_cloud_images_reuse.sh

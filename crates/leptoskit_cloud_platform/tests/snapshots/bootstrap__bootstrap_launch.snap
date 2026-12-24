@@ -105,6 +105,7 @@ WantedBy=multi-user.target
 LEPTOSKIT_DOCUMENT
 nft -c -f /etc/nftables.conf
 nft -f /etc/nftables.conf
+install -d -m 755 /run/sshd
 sshd -t
 systemctl restart ssh
 systemctl enable nftables

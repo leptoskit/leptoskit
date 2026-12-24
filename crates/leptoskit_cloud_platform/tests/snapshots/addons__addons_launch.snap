@@ -733,7 +733,7 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
     "chart": "traefik",
     "repo": "https://traefik.github.io/charts",
     "targetNamespace": "kube-system",
-    "valuesContent": "{\n  \"fullnameOverride\": \"traefik\",\n  \"nodeSelector\": {\n    \"leptoskit.dev/pool\": \"tenant\"\n  },\n  \"ports\": {\n    \"web\": {\n      \"forwardedHeaders\": {\n        \"trustedIPs\": [\n          \"10.42.0.0/16\"\n        ]\n      }\n    },\n    \"websecure\": {\n      \"forwardedHeaders\": {\n        \"trustedIPs\": []\n      }\n    }\n  },\n  \"providers\": {\n    \"kubernetesIngress\": {\n      \"allowExternalNameServices\": true\n    }\n  },\n  \"service\": {\n    \"type\": \"ClusterIP\"\n  },\n  \"tolerations\": [\n    {\n      \"effect\": \"PreferNoSchedule\",\n      \"key\": \"leptoskit.dev/pool\",\n      \"operator\": \"Equal\",\n      \"value\": \"tenant\"\n    }\n  ]\n}",
+    "valuesContent": "{\n  \"fullnameOverride\": \"traefik\",\n  \"nodeSelector\": {\n    \"leptoskit.dev/pool\": \"tenant\"\n  },\n  \"ports\": {\n    \"web\": {\n      \"forwardedHeaders\": {\n        \"trustedIPs\": [\n          \"10.42.0.0/16\"\n        ]\n      }\n    },\n    \"websecure\": {\n      \"forwardedHeaders\": {\n        \"trustedIPs\": []\n      }\n    }\n  },\n  \"providers\": {\n    \"kubernetesIngress\": {\n      \"allowExternalNameServices\": true\n    }\n  },\n  \"service\": {\n    \"spec\": {\n      \"type\": \"ClusterIP\"\n    }\n  },\n  \"tolerations\": [\n    {\n      \"effect\": \"PreferNoSchedule\",\n      \"key\": \"leptoskit.dev/pool\",\n      \"operator\": \"Equal\",\n      \"value\": \"tenant\"\n    }\n  ]\n}",
     "version": "42.4.1"
   }
 }
@@ -931,6 +931,7 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
     },
     "template": {
       "spec": {
+        "containers": [],
         "nodeSelector": {
           "leptoskit.dev/pool": "tenant"
         },

@@ -27,6 +27,7 @@ clap = { workspace = true, features = ["derive"] }
 leptoskit_cloud_runtime = { workspace = true, features = ["kubernetes"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 thiserror = { workspace = true }
 toml = { workspace = true }
 url = { workspace = true }
