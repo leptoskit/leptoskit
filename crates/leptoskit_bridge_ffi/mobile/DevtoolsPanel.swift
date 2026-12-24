@@ -165,6 +165,7 @@ final class DevtoolsPanel: UIView {
         title.isHidden = title.text?.isEmpty != false
         text.isHidden = text.text?.isEmpty != false
         body.superview?.isHidden = isFolded || isTight || (title.isHidden && text.isHidden)
+        wide?.constant = isTight ? 2 * Self.maximumWidth : Self.maximumWidth
         choices.superview?.isHidden = isFolded || isTight || choices.arrangedSubviews.isEmpty
         field.superview?.isHidden = !isAsking
         buttons.superview?.isHidden = isFolded || buttons.arrangedSubviews.isEmpty
@@ -234,7 +235,8 @@ final class DevtoolsPanel: UIView {
         words.translatesAutoresizingMaskIntoConstraints = false
         body.addSubview(words)
         let natural = body.heightAnchor.constraint(equalTo: words.heightAnchor)
-        natural.priority = .defaultHigh
+        // Less than what the header and the buttons need, so that the words are what scrolls.
+        natural.priority = .defaultHigh - 1
 
         stack.axis = .vertical
         stack.isLayoutMarginsRelativeArrangement = true
@@ -426,6 +428,10 @@ final class DevtoolsPanelButton: UIButton {
     private var name = ""
     /// How wide it is with its words on one line. Its own size says how wide it is with the lines it has.
     private(set) var oneLine: CGFloat = 0
+    /// Whether its words can take more lines, which only buttons below each other need. A stack view
+    /// makes buttons with words that wrap equally wide, over what they ask for.
+    private var wraps = false
+    private var breaking: NSLineBreakMode { wraps ? .byWordWrapping : .byTruncatingTail }
     /// Gives way to the panel's width, so buttons that are folded away don't hold it.
     private lazy var width: NSLayoutConstraint = {
         let width = widthAnchor.constraint(equalToConstant: 0)
@@ -438,6 +444,8 @@ final class DevtoolsPanelButton: UIButton {
         self.kind = kind
         super.init(frame: .zero)
         let height = heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        // Turning the phone leaves too little room for a moment, before the rest of the panel is hidden.
+        height.priority = .required - 1
         height.isActive = true
         addAction(UIAction { [weak self] _ in self.map { press($0.name) } }, for: .touchUpInside)
     }
@@ -454,6 +462,7 @@ final class DevtoolsPanelButton: UIButton {
         look.baseForegroundColor = words
         let font = UIFontMetrics(forTextStyle: .subheadline).scaledFont(for: .systemFont(ofSize: 15, weight: .semibold))
         look.attributedTitle = AttributedString(button.label, attributes: AttributeContainer([.font: font]))
+        look.titleLineBreakMode = breaking
         configuration = look
         accessibilityTraits = kind == .choice && button.strong ? [.button, .selected] : .button
         let line = (button.label as NSString).size(withAttributes: [.font: font])
@@ -462,6 +471,13 @@ final class DevtoolsPanelButton: UIButton {
 
     /// Is `extra` wider than its words, or as wide as the row without one.
     func share(_ extra: CGFloat?) {
+        let isStacked = extra == nil
+
+        if wraps != isStacked {
+            wraps = isStacked
+            configuration?.titleLineBreakMode = breaking
+        }
+
         guard let extra else {
             if width.isActive { width.isActive = false }
 
