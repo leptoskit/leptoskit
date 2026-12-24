@@ -630,7 +630,8 @@ internal class NativeAccessibility {
                 "switch" to "Switch",
                 "tab" to "Button",
                 "table" to "GridView",
-                "tablist" to "TabWidget",
+                // What Material's tabs say they are. TalkBack doesn't count the tabs of a `TabWidget`.
+                "tablist" to "HorizontalScrollView",
                 "textbox" to "EditText",
                 "tree" to "ListView",
                 "treegrid" to "GridView",
