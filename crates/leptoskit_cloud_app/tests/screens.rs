@@ -837,6 +837,7 @@ fn hex(color: Color) -> String {
 fn luminance(color: Color) -> f64 {
 	let channel = |shift: u32| {
 		let value = f64::from((color.0 >> shift) & 0xff) / 255.0;
+
 		if value <= 0.039_28 {
 			value / 12.92
 		} else {
@@ -972,6 +973,7 @@ fn an_address_with_single_sign_on_continues_with_its_organisation() {
 	assert_snapshot!("sign_in_sso_semantics", screen.semantics());
 	let semantics = screen.semantics();
 	assert!(semantics.contains("Acme signs you in with Okta."));
+
 	assert!(!semantics.contains("Continue with GitHub"));
 	let okta = semantics.find("Continue with Okta").expect("Okta");
 	let code = semantics.find("Email me a code instead").expect("a code");
@@ -1171,6 +1173,7 @@ fn projects_are_cards_with_workings() {
 		.tap(&Finder::label("Turn back: Blog"))
 		.expect("the card turns back");
 	screen.tester.pump();
+
 	assert!(
 		!screen.says("heading(2) \"Workings: Blog\""),
 		"the card is on its front again"
@@ -1379,6 +1382,7 @@ fn fill_account(client: &QueryClient) {
 		]))
 		.expect("an account fixture"),
 	);
+
 	let mut browser = serde_json::to_value(session()).expect("a session");
 	browser["current"] = json!(true);
 	browser["browser"] = json!("Firefox");
@@ -1942,6 +1946,7 @@ fn billing_shows_solana_subscription_without_stripe_portal() {
 	screen.shows("Paid with Solana Subscriptions (devnet)");
 	screen.shows("Subscriber");
 	screen.shows("11111111111111111111111111111111");
+
 	screen.shows("7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV");
 	screen.shows("lk cloud billing solana cancel --org acme");
 	assert!(
@@ -2364,12 +2369,14 @@ fn acme_granted(subscription: serde_json::Value) -> World {
 			"projects": [],
 		}),
 	);
+
 	if let Some((_, current, plans, _)) = world.billing.as_mut() {
 		*current = subscription;
 		plans["plans"].as_array_mut().expect("plans").push(json!(
 			{"id": "staff", "name": "Staff", "monthly": null, "included_usage": 0, "allowances": [], "limits": {"organizations": null, "projects": null, "custom_domains": null}, "spend_cap": null}
 		));
 	}
+
 	world
 }
 
@@ -2529,11 +2536,13 @@ fn invite_json(id: &str, prefix: &str, note: &str, rest: serde_json::Value) -> s
 		"plan": null,
 		"plan_days": null,
 	});
+
 	if let serde_json::Value::Object(fields) = rest {
 		for (key, value) in fields {
 			invite[key] = value;
 		}
 	}
+
 	invite
 }
 
@@ -2661,11 +2670,14 @@ fn the_operator_screen_has_invites_the_waitlist_and_plan_grants() {
 				"Leaked on a forum",
 			],
 		);
+
 		for stamp in ["Used up", "Expired", "Revoked"] {
 			assert!(semantics.contains(stamp), "{stamp}");
 		}
+
 		screen.shows("expires 31 January 2099");
 		screen.shows("lki_9f2c41d0…");
+
 		assert!(semantics.contains("Revoke the invite for Beta group"));
 		assert!(semantics.contains("Revoke the invite for Mara at Fjord"));
 		assert!(!semantics.contains("Revoke the invite for Conference"));
@@ -2992,15 +3004,18 @@ fn letting_someone_in_chooses_their_plan_in_their_row() {
 			.tester
 			.tap(&Finder::label("Let early@example.com in"))
 			.expect("Let in");
+
 		if width == DESKTOP {
 			assert_snapshot!("operator_admitting_semantics", screen.semantics());
 			readable(screen.palette(Appearance::Light));
 			readable(screen.palette(Appearance::Dark));
 		}
+
 		screen
 			.tester
 			.tap(&Finder::test_id(format!("operator-admit-{early}-plan-pro")))
 			.expect("choosing Pro");
+
 		screen
 			.tester
 			.enter_text(
@@ -3217,6 +3232,7 @@ fn granting_a_plan_says_why_the_server_refused() {
 			"They pay for the Pro plan; a grant is not given to an organisation that pays.",
 		),
 	];
+
 	for (said, shown) in refusals {
 		screen
 			.console
@@ -3226,6 +3242,7 @@ fn granting_a_plan_says_why_the_server_refused() {
 		screen.tester.pump();
 		screen.shows(shown);
 	}
+
 	assert_snapshot!("operator_grant_refused_semantics", screen.semantics());
 }
 
@@ -3596,6 +3613,7 @@ fn fill_settings(cache: &QueryClient, working: Working) {
 			"connection": null,
 		})),
 	);
+
 	cache.set_query_data(
 		&client::organization_directory(),
 		ana,
@@ -3695,9 +3713,11 @@ fn organisation_settings_are_the_drop_in_page_in_the_console_s_look() {
 		.expect("the Members page");
 	let members = screen.semantics();
 	assert_snapshot!("organization_settings_members_semantics", members);
+
 	for shown in ["ben@example.com", "cara@example.com"] {
 		assert!(members.contains(shown), "{shown} in {members}");
 	}
+
 	assert!(!members.contains("rganization"), "{members}");
 }
 
@@ -4477,6 +4497,7 @@ fn operator_can_remove_only_the_project_limit() {
 			.save_limits
 			.variables()
 			.expect("limits");
+
 		assert_eq!(request.previous.projects, Ceiling::Inherit);
 		assert_eq!(request.overrides.projects, Ceiling::Unlimited);
 		assert_eq!(request.overrides.custom_domains, Ceiling::Set(3));
@@ -4508,6 +4529,7 @@ fn operator_edits_the_deployment_catalogue() {
 	let changed: serde_json::Value = serde_json::from_str(&form.json.expect("JSON")).expect("json");
 	assert_eq!(changed["plans"][0]["limits"]["projects"], 7);
 	assert_eq!(changed["plans"][0]["monthly"], 0);
+
 	let edited = r#"{"currency":"usd","plans":[{"id":"hobby","name":"Free","monthly":0}]}"#;
 	screen
 		.tester

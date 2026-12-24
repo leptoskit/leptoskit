@@ -166,10 +166,12 @@ pub(crate) async fn create_project(
 	let services = &super::plans::settle_for_check(cx, &mut access.organization).await?;
 	check_project_slug(&slug)?;
 	let name = check_name(&name)?;
+
 	let region = match region {
 		Some(region) => region,
 		None => services.default_region().to_owned(),
 	};
+
 	let region = Region::parse(&region)
 		.map_err(|error| rpc::Error::invalid(format!("invalid_region: {error}")))?;
 	let detected = detected
@@ -359,6 +361,7 @@ pub(crate) async fn create_environment(
 		)),
 		other => other.into(),
 	})?;
+
 	audit::record(
 		cx.tx(),
 		&Actor::from(&access.caller),
@@ -414,6 +417,7 @@ pub(crate) async fn update_environment(
 	)?;
 
 	let mut restarts = false;
+
 	if row.scale.0 != scale {
 		row.scale = Json(scale);
 		// The console's scale now differs from the last deployment's

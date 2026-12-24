@@ -95,16 +95,21 @@ impl Scope<'_> {
 	#[must_use]
 	pub fn flags(&self) -> String {
 		let mut flags = String::new();
+
 		if let Some(organization) = self.organization {
 			let _ = write!(flags, " --org {organization}");
 		}
+
 		if let Some(project) = self.project {
 			let _ = write!(flags, " --project {project}");
 		}
+
 		if let Some(environment) = self.environment {
 			let _ = write!(flags, " --environment {environment}");
 		}
+
 		flags.push_str(&url_flag(self.host));
+
 		flags
 	}
 
@@ -122,24 +127,31 @@ impl Scope<'_> {
 pub fn tokens(command: &str) -> Vec<String> {
 	let mut words: Vec<String> = Vec::new();
 	let mut quoted: Option<String> = None;
+
 	for word in command.split(' ').filter(|word| !word.is_empty()) {
 		if let Some(phrase) = quoted.as_mut() {
 			phrase.push(' ');
 			phrase.push_str(word);
+
 			if word.ends_with('"') {
 				words.push(quoted.take().unwrap_or_default());
 			}
+
 			continue;
 		}
+
 		if word.starts_with('"') && !(word.len() > 1 && word.ends_with('"')) {
 			quoted = Some(word.to_owned());
 			continue;
 		}
+
 		words.push(word.to_owned());
 	}
+
 	words.extend(quoted);
 
 	let mut tokens: Vec<String> = Vec::new();
+
 	for word in words {
 		match tokens.last_mut() {
 			Some(flag)
@@ -151,6 +163,7 @@ pub fn tokens(command: &str) -> Vec<String> {
 			_ => tokens.push(word),
 		}
 	}
+
 	tokens
 }
 

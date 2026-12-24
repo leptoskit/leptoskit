@@ -201,6 +201,7 @@ pub(crate) fn verb(command: &str) -> String {
 		.join(" ");
 	// One process's logs aren't another's: their Copy buttons say whose.
 	let mut words = command.split(' ');
+
 	match words
 		.by_ref()
 		.find(|word| *word == "--process")
@@ -312,6 +313,7 @@ pub(crate) fn words_in(command: &str, ink: &'static str, quiet: &'static str) ->
 	let mut tokens = crate::commands::tokens(command);
 	let named = name_of(command);
 	let length = named.split(' ').filter(|word| !word.is_empty()).count();
+
 	if length > 1 && tokens.len() >= length && tokens[..length].join(" ") == named {
 		tokens.drain(..length);
 		tokens.insert(0, named);
@@ -371,6 +373,7 @@ pub(crate) fn copy(text: &str, copied: RwSignal<Option<String>>) {
 			if refused {
 				return;
 			}
+
 			let reset = move || {
 				if latest()
 					&& copied.with_untracked(|copied| copied.as_deref() == Some(said.as_str()))

@@ -138,6 +138,7 @@ impl OrganizationRoom {
 		} else {
 			"organisations"
 		};
+
 		// Where the cloud sells none, every one counts: a subscription isn't
 		// a way past it.
 		let unless = if self.sells {
@@ -145,6 +146,7 @@ impl OrganizationRoom {
 		} else {
 			""
 		};
+
 		format!(
 			"you've made {} of the {} {organizations} one person may make{unless}",
 			self.made, self.limit

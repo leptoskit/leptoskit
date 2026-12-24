@@ -494,6 +494,7 @@ async fn a_trial_needs_a_plan_in_the_catalogue() {
 		};
 		assert!(error.to_string().contains("trial"), "{error}");
 	}
+
 	// Without a catalogue, nothing is a plan.
 	let db = sqlite().await;
 	let mut config = support::config(storage.path());
@@ -604,14 +605,17 @@ async fn concurrent_acceptances_of_an_invitation_answer_alike() {
 fn words_of(html: &str) -> String {
 	let mut words = String::with_capacity(html.len());
 	let mut in_tag = false;
+
 	for character in html.chars() {
 		match character {
 			'<' => in_tag = true,
 			'>' => in_tag = false,
+
 			other if !in_tag => words.push(other),
 			_ => {}
 		}
 	}
+
 	words
 }
 
@@ -719,6 +723,7 @@ async fn environment_variable_changes_email_all_active_admins_with_warning() {
 		assert!(mail.text.contains("Didn't recognise this?"));
 		assert!(!mail.text.contains("SUPER-SECRET-SMTP-PASS"));
 		assert!(!mail.text.contains("new@example.test"));
+
 		assert!(!mail.text.contains("old@example.test"));
 		assert!(!mail.text.contains("SECRET-VAULT-RING-V1"));
 
@@ -735,6 +740,7 @@ async fn environment_variable_changes_email_all_active_admins_with_warning() {
 		assert!(
 			html.contains("Didn&#x27;t recognise this?") || html.contains("Didn't recognise this?")
 		);
+
 		assert!(!html.contains("SUPER-SECRET-SMTP-PASS"));
 		assert!(!html.contains("new@example.test"));
 	}
@@ -800,6 +806,7 @@ async fn vault_key_rotation_and_retirement_env_change_alerts() {
 	let vault_k2_k1 = Keys::parse(&rotated_ring).expect("rotated key ring");
 	let mut rotated_env = base_env;
 	rotated_env.insert("LEPTOSKIT_CLOUD_VAULT_KEYS", &rotated_ring);
+
 	let rotated = support::app_with(db.clone(), |config| {
 		config.vault = vault_k2_k1;
 		config.environment_variables = rotated_env.clone();
@@ -914,6 +921,7 @@ async fn operator_pricing_survives_restart_and_preserves_personal_exceptions() {
 		.await
 		.expect(200)
 		.json();
+
 	assert_eq!(initial["effective"]["projects"], 1);
 	let limits = |overrides: Value| {
 		app.call(
@@ -1037,6 +1045,7 @@ async fn operator_pricing_survives_restart_and_preserves_personal_exceptions() {
 		.expect(200)
 		.json();
 	assert_eq!(reset["plan"], "hobby");
+
 	assert!(reset["effective"]["projects"].is_null());
 	assert_eq!(
 		leptoskit_cloud::tables::AuditEvent::query()
@@ -1090,6 +1099,7 @@ async fn changing_one_organisations_scale_limits_affects_environment_updates() {
 			user,
 		)
 	};
+
 	update().await.refused(403, "quota_exceeded");
 	app.call(
 		"set_organization_limits",

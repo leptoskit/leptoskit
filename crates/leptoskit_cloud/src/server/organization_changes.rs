@@ -174,6 +174,7 @@ async fn rename(
 	if slug != org.slug {
 		super::account::check_organization_slug(slug)
 			.map_err(|error| AuthError::organization_refused(error.to_string()))?;
+
 		if let Some(under_way) = super::deployments::under_way_in(tx, org.id).await? {
 			let super::deployments::UnderWay {
 				number,
@@ -260,11 +261,13 @@ async fn leave(
 		.run(tx)
 		.await?;
 	stop_invitations(tx, org, account, None, actor).await?;
+
 	let action = match how {
 		Leaving::Left => "member.leave",
 		Leaving::Directory => "member.deprovision",
 		_ => "member.remove",
 	};
+
 	log(
 		tx,
 		actor,

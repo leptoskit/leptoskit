@@ -854,6 +854,7 @@ pub(crate) async fn refuse_over_cap(
 	access: &authorize::Access,
 ) -> rpc::Result<()> {
 	let organization = &access.organization;
+
 	if let Some(error) = unpriced_error(shipping, organization) {
 		return Err(error);
 	}
@@ -894,6 +895,7 @@ fn way_to_more(shipping: &Shipping, slug: &str) -> String {
 fn at_the_cap(slug: &str, plan: &Plan, pays_nothing: bool) -> String {
 	let month = month_words(leptoskit_db::now());
 	let name = &plan.name;
+
 	if plan.is_free() {
 		format!("`{slug}` has used everything the {name} plan includes this month ({month})")
 	} else if pays_nothing {
@@ -914,16 +916,19 @@ fn at_the_cap(slug: &str, plan: &Plan, pays_nothing: bool) -> String {
 /// until …", the first day of the next month, as the console dates it.
 fn until_cap_ends(past: crate::billing::PastTheCap, slug: &str, operates: bool) -> String {
 	use crate::billing::PastTheCap;
+
 	let way_on = match past {
 		PastTheCap::CapRaised => "the cap is raised".to_owned(),
 		// Said to one of the operators, as the console's stop card says it.
 		PastTheCap::OperatorsGrant if operates => {
 			format!("you or another operator grants `{slug}` another plan")
 		}
+
 		PastTheCap::OperatorsGrant => format!("this cloud's operators grant `{slug}` another plan"),
 		PastTheCap::PaidPlan => format!("`{slug}` moves to a paid plan"),
 		PastTheCap::Subscription => "a subscription pays for more".to_owned(),
 	};
+
 	format!(
 		"until {} or until {way_on}",
 		next_month(leptoskit_db::now())
@@ -1010,6 +1015,7 @@ async fn at_the_cap_for(
 		&& super::is_operator(db, access.caller.account()).await?;
 	let until = until_cap_ends(past, slug, operates);
 	let reached = cap_reached(db, shipping, organization).await?;
+
 	let step = match past {
 		// The way on is the operators', and `until` already says so.
 		PastTheCap::OperatorsGrant => None,
@@ -1017,6 +1023,7 @@ async fn at_the_cap_for(
 		PastTheCap::PaidPlan => Some("change the plan"),
 		PastTheCap::Subscription => Some("subscribe"),
 	};
+
 	// An operator grants it in the console's Operator or with a command:
 	// said with the usage, in one sentence, where they see that too.
 	let grant = format!(
@@ -1036,6 +1043,7 @@ async fn at_the_cap_for(
 			" You can {step} in the console's Billing, and see the usage there (or with `lk cloud \
 			 usage`)."
 		),
+
 		(_, true, None) if operates => format!(" You can see the usage in {usage}, and {grant}."),
 		(_, true, None) => format!(" You can see the usage in {usage}."),
 		(false, true, Some(step)) => format!(
@@ -1046,6 +1054,7 @@ async fn at_the_cap_for(
 			" The {} of `{slug}` {step} in the console's Billing{listed}.",
 			crate::access::who_may(Permission::ManageBilling)
 		),
+
 		(_, false, None) if operates => format!(" You can {grant}."),
 		(_, false, None) => String::new(),
 	};
@@ -1095,6 +1104,7 @@ pub(crate) fn over_limits(
 			} else {
 				scale.services.get(&process)
 			}?;
+
 			Some(crate::projects::ProcessOver {
 				fits: current.within_plan(
 					limits.max_size,
@@ -1128,9 +1138,11 @@ pub(crate) fn stopped_over_limits(
 		} else {
 			format!(" --process {}", over.process)
 		};
+
 		format!("`lk cloud env update {name}{which} {}`", over.fits.flags())
 	};
 	let over = over_limits(shipping, organization, &environment.scale.0);
+
 	if over.is_empty() {
 		// The plan or the scale changed since it stopped, and nothing has
 		// started it again yet.
@@ -1140,6 +1152,7 @@ pub(crate) fn stopped_over_limits(
 			 it again. Its data, domains and secrets are kept"
 		));
 	}
+
 	let change = match over.as_slice() {
 		[one] => format!(
 			"the `{}` process is over the plan's limits; change its scale with {}",
@@ -1157,6 +1170,7 @@ pub(crate) fn stopped_over_limits(
 			list(&several.iter().map(command).collect::<Vec<_>>())
 		),
 	};
+
 	rpc::Error::conflict(format!(
 		"plan_limit_exceeded: `{name}` asks for more than the {plan} plan of `{slug}` allows: \
 		 {change}. It starts again once every process fits, {}. Its data, domains and secrets \
@@ -1186,12 +1200,14 @@ pub(crate) fn stopped_over_limits_for(
 	{
 		return stopped_over_limits(shipping, organization, environment);
 	}
+
 	let sells = shipping.payments.is_some() || shipping.solana_payments.is_some();
 	let name = &environment.name;
 	let slug = &organization.slug;
 	let plan = plan_called(shipping, organization);
 	let either = |permission| who_may(permission).replace(" and ", " or ");
 	let listed = access.where_members_are();
+
 	if over_limits(shipping, organization, &environment.scale.0).is_empty() {
 		return rpc::Error::conflict(format!(
 			"plan_limit_exceeded: `{name}` stopped for asking more than the {plan} plan of \
@@ -1200,6 +1216,7 @@ pub(crate) fn stopped_over_limits_for(
 			either(Permission::Deploy)
 		));
 	}
+
 	// Someone who may change the plan is told that's their step, and
 	// where, as the console's card links them to Billing.
 	let move_it = if !sells {
@@ -1209,6 +1226,7 @@ pub(crate) fn stopped_over_limits_for(
 	} else {
 		format!("or once `{slug}` moves to a plan that allows this one")
 	};
+
 	rpc::Error::conflict(format!(
 		"plan_limit_exceeded: `{name}` asks for more than the {plan} plan of `{slug}` allows. It \
 		 starts again once one of the {} of `{slug}` changes its scale to one the {plan} plan \
@@ -1280,6 +1298,7 @@ pub(crate) async fn refuse_another_organization(
 				room.way_on(operator)
 			)))
 		}
+
 		_ => Ok(()),
 	}
 }
@@ -1505,6 +1524,7 @@ pub(crate) fn refuse_changed_scale_above_plan(
 	let check_process = |name: &str, process: &crate::projects::ProcessScale| -> rpc::Result<()> {
 		let mut asks = Vec::new();
 		let mut allows = Vec::new();
+
 		if let Some(max_size) = plan_limits.max_size
 			&& process.size > max_size
 		{
@@ -1555,6 +1575,7 @@ pub(crate) fn refuse_changed_scale_above_plan(
 			} else {
 				format!(" --process {name}")
 			};
+
 			format!("`lk cloud env update {environment}{which} {fits}`")
 		};
 		let other = if sells {
@@ -1562,6 +1583,7 @@ pub(crate) fn refuse_changed_scale_above_plan(
 		} else {
 			format!("or this cloud's operators can grant `{slug}` a plan that allows it")
 		};
+
 		let way = match from {
 			ScaleFrom::Release => format!("the scale `{fits}` fits, {other}"),
 			ScaleFrom::Saved(environment) => format!("{} fits, {other}", update(environment)),
@@ -1583,6 +1605,7 @@ pub(crate) fn refuse_changed_scale_above_plan(
 				} else {
 					format!("[cloud.environments.{environment}.services.{name}]")
 				};
+
 				format!(
 					"to fit, set {} under `{table}` in `leptoskit.toml` (for one deployment only, \
 					 {} fits), {other}",
@@ -1591,6 +1614,7 @@ pub(crate) fn refuse_changed_scale_above_plan(
 				)
 			}
 		};
+
 		Err(rpc::Error::forbidden(format!(
 			"quota_exceeded: `{name}` asks for {}, and the {plan} plan of `{slug}` allows {}; {way}",
 			list(&asks),
@@ -1941,6 +1965,7 @@ pub(crate) async fn refuse_plan_limits_for_live(
 		.filter(|row| row.id.eq(cluster_id))
 		.one(tx)
 		.await?;
+
 	if let Some(unpriced) = unpriced_error(shipping, organization) {
 		return Err(unpriced);
 	}
@@ -1965,6 +1990,7 @@ pub(crate) async fn refuse_plan_limits_for_live(
 				organization.slug,
 			)));
 		}
+
 		return Err(stopped_over_limits(shipping, organization, environment));
 	}
 	Ok(())
@@ -2170,6 +2196,7 @@ async fn queue_automatic_resume(
 	else {
 		return Ok(false);
 	};
+
 	if placement.schema_uncertain
 		|| live.unknown
 		|| environment_has_active_job(tx, environment.id).await?
@@ -2184,6 +2211,7 @@ async fn queue_automatic_resume(
 		.limit(2)
 		.all(tx)
 		.await?;
+
 	if let Some(last) = releases.first() {
 		if matches!(
 			last.outcome.0,
@@ -2191,6 +2219,7 @@ async fn queue_automatic_resume(
 		) {
 			return Ok(false);
 		}
+
 		if releases.len() == 2
 			&& last.updated_at > leptoskit_db::now() - RESUME_RETRY_DELAY
 			&& releases.iter().all(|job| {
@@ -2305,6 +2334,7 @@ pub(crate) async fn resume_eligible_for_organization(
 			continue;
 		};
 		let cluster_id = placement.cluster_id;
+
 		let cluster = Cluster::query()
 			.filter(|row| row.id.eq(cluster_id))
 			.one(tx)
@@ -2321,6 +2351,7 @@ pub(crate) async fn resume_eligible_for_organization(
 		let Some(project) = project_map.get(&environment.project_id) else {
 			continue;
 		};
+
 		if queue_automatic_resume(tx, organization, project, &environment, &placement, &live)
 			.await?
 		{

@@ -166,14 +166,17 @@ impl Frame {
 							if let Some(organization) = &organization {
 								console.remember_organization(&organization.slug);
 							}
+
 							organization
 						}
 						None => {
 							crate::console::remembered(me, console.last_organization()).cloned()
 						}
 					},
+
 					_ => None,
 				};
+
 				Self::SignedIn(Box::new(Chrome {
 					me,
 					organization,
@@ -355,6 +358,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		chrome.route,
 		Route::Account | Route::Organizations | Route::Operator
 	);
+
 	// A phone has room for one crumb: the page above this one, so the bar
 	// is the way up rather than the heading again.
 	let crumb: Option<(Option<Element>, Element)> = organization.filter(|_| !own_page).map(|org| {
@@ -422,6 +426,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 					.map_or_else(|| project.to_owned(), |summary| summary.name.clone()),
 				_ => project.to_owned(),
 			};
+
 			// From 640px to 1279px its name takes up to three lines, in
 			// the room the organisation leaves it.
 			let mut link = Pressable(format!("{name}: overview"))
@@ -490,6 +495,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			crumbs
 		})
 		.unwrap_or_default();
+
 	let email = match &chrome.me {
 		Load::Ready(me) => me.email.clone(),
 		_ => None,
@@ -641,6 +647,7 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 		Load::Ready(me) => me.organizations.len(),
 		_ => 0,
 	};
+
 	let operator = operator_item(console, chrome);
 	let Some(organization) = &chrome.organization else {
 		return View()
@@ -988,12 +995,14 @@ fn tab_bar(chrome: &Chrome) -> Element {
 		| Route::EnvOrganization(_) => Some(Current::Location),
 		_ => None,
 	};
+
 	// Your organisations and the operator page sit under Account.
 	let on_account = match chrome.route {
 		Route::Account => Some(Current::Page),
 		Route::Organizations | Route::Operator => Some(Current::Location),
 		_ => None,
 	};
+
 	let page = |current: bool| current.then_some(Current::Page);
 	let organization = chrome.organization.as_ref();
 
@@ -1075,6 +1084,7 @@ fn crumb_words(words: Element, current: bool, alone: bool) -> Element {
 	} else {
 		words.class(style::LINK_HOVER)
 	};
+
 	let words = View()
 		.class("min-w-0 shrink flex-col gap-0.5")
 		// On a phone a long name takes up to three lines rather than an

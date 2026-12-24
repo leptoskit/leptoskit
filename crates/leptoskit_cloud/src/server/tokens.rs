@@ -204,6 +204,7 @@ async fn mint(cx: &rpc::MutationCx, args: MintToken) -> rpc::Result<CreatedToken
 	}
 
 	let organization_id = access.organization.id;
+
 	let project = match project {
 		Some(slug) => {
 			let row = Project::query()
@@ -220,6 +221,7 @@ async fn mint(cx: &rpc::MutationCx, args: MintToken) -> rpc::Result<CreatedToken
 		}
 		None => None,
 	};
+
 	let now = leptoskit_db::now();
 	let expires_at = now + chrono::TimeDelta::days(i64::from(days));
 

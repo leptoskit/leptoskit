@@ -15,6 +15,7 @@ mod mark;
 mod once_value;
 mod plan_choice;
 mod qr;
+
 mod row_question;
 mod sheet;
 pub mod theme_toggle;
@@ -195,6 +196,7 @@ pub fn status_said(tone: Tone, lead: &str, rest: &str) -> Element {
 	} else {
 		figured(rest, style::SECONDARY, style::FIGURE_INLINE)
 	};
+
 	status_lead(
 		tone,
 		vec![Text(lead.to_owned()).class(style::STATE_WORDS)],
@@ -218,10 +220,12 @@ pub fn status_said_ink_with(tone: Tone, lead: &str, rest: &str, rest_id: Option<
 	} else {
 		figured(rest, style::BODY, style::FIGURE_BODY)
 	};
+
 	let rest = match rest_id {
 		Some(id) => rest.id(id),
 		None => rest,
 	};
+
 	status_lead(
 		tone,
 		vec![Text(lead.to_owned()).class(style::STATE_WORDS)],
@@ -464,11 +468,13 @@ fn link_in(label: &str, href: String, words_class: &'static str) -> Element {
 		Some(words) => (words, Some(ICON_BACK)),
 		None => (label, None),
 	};
+
 	let (words, arrow) = split_arrow(words);
 	// The last word and the arrow after it never part, so a label that
 	// wraps never leaves its arrow alone on a line; with three words or
 	// more, the last two hold together too, as a sentence's do.
 	let split = words.split(' ').count();
+
 	let (head, last) = match words
 		.rsplitn(if split >= 3 { 3 } else { 2 }, ' ')
 		.collect::<Vec<_>>()[..]
@@ -476,7 +482,9 @@ fn link_in(label: &str, href: String, words_class: &'static str) -> Element {
 		[last, before, head] if !head.is_empty() => {
 			(Some(format!("{head} ")), format!("{before}\u{a0}{last}"))
 		}
+
 		[last, head] if !head.is_empty() => (Some(format!("{head} ")), last.to_owned()),
+
 		_ => (None, words.to_owned()),
 	};
 	// The drawn ↗ is hidden, so where an outside link goes is said.
@@ -495,6 +503,7 @@ fn link_in(label: &str, href: String, words_class: &'static str) -> Element {
 		Some(site) => Pressable(words).aria_description(site),
 		None => Pressable(words),
 	};
+
 	pressable
 		.href(href)
 		.class("min-h-11 py-[11px] max-w-full self-start justify-center cursor-pointer")
@@ -573,6 +582,7 @@ pub fn plain_button(
 	} else {
 		(text, None)
 	};
+
 	// Busy, it ignores presses but keeps focus, so a keyboard user whose
 	// request fails is still where they were.
 	let busy_now = busy.is_some();
@@ -622,9 +632,11 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 		// Figures in it are set as `figured` sets them, at the sentence's
 		// size in the mono face.
 		let words: Vec<&str> = text.split(' ').collect();
+
 		if (0..words.len()).any(|index| is_figure(&words, index)) {
 			return figured(text, class, style::figure_for(class));
 		}
+
 		return Text(glue_last(text)).class(class).class("max-w-[560px]");
 	}
 
@@ -634,19 +646,24 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 	// An opening bracket or quote right before a chip, held to it.
 	let mut opening: Option<String> = None;
 	let parts: Vec<&str> = text.split('`').collect();
+
 	for (index, part) in parts.iter().enumerate() {
 		if index % 2 == 1 {
 			if let Some((opened, code)) = code.take() {
 				pieces.push(Piece::Chip(opened, code, None));
 			}
+
 			code = Some((opening.take(), (*part).to_owned()));
 			continue;
 		}
+
 		let mut words = part.trim_end();
+
 		if let Some((opened, before)) = code.take() {
 			let glued = words
 				.find(|character: char| !".,;:!?)'’”".contains(character))
 				.unwrap_or(words.len());
+
 			pieces.push(Piece::Chip(
 				opened,
 				before,
@@ -654,22 +671,26 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 			));
 			words = &words[glued..];
 		}
+
 		// "an underscore (" before `_`: the bracket goes with the chip.
 		if index + 1 < parts.len() && !part.ends_with(char::is_whitespace) {
 			let (head, last) = words
 				.rsplit_once(char::is_whitespace)
 				.unwrap_or(("", words));
+
 			if !last.is_empty() && last.chars().all(|character| "(“‘[".contains(character)) {
 				opening = Some(last.to_owned());
 				words = head;
 			}
 		}
+
 		pieces.extend(
 			words
 				.split_whitespace()
 				.map(|word| Piece::Word(word.to_owned())),
 		);
 	}
+
 	if let Some((opened, code)) = code {
 		pieces.push(Piece::Chip(opened, code, None));
 	}
@@ -678,6 +699,7 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 	// never one word or one chip alone.
 	let last = pieces.pop();
 	let before = pieces.pop();
+
 	match (before, last) {
 		(Some(Piece::Word(before)), Some(Piece::Word(last))) => {
 			pieces.push(Piece::Word(format!("{before}\u{a0}{last}")));
@@ -713,6 +735,7 @@ pub(crate) fn prose(text: &str, class: &'static str) -> Element {
 							.child(Text(format!("{word}\u{a0}")).class(class))
 							.child(chip(opened.as_deref(), &code, glued.as_deref(), class)),
 					};
+
 					let space = (index + 1 < count).then(|| Text(" ").class(class));
 					std::iter::once(piece).chain(space)
 				}),
@@ -760,9 +783,11 @@ pub(crate) fn state_title(tone: Tone, title: Element) -> Element {
 /// in `class`, a figure among them in the mono face at the same size.
 fn word_run(word: &str, class: &'static str) -> Element {
 	let parts: Vec<&str> = word.split('\u{a0}').collect();
+
 	if !(0..parts.len()).any(|index| is_figure(&parts, index)) {
 		return Text(word.to_owned()).class(class);
 	}
+
 	let figure = style::figure_for(class);
 	let count = parts.len();
 	let runs: Vec<Element> = parts
@@ -779,6 +804,7 @@ fn word_run(word: &str, class: &'static str) -> Element {
 			} else {
 				vec![Some(Text((*part).to_owned()).class(class))]
 			};
+
 			run.into_iter()
 				.flatten()
 				.chain((index + 1 < count).then(|| Text("\u{a0}").class(class)))
@@ -846,9 +872,11 @@ fn chip(opening: Option<&str>, code: &str, glued: Option<&str>, class: &'static 
 		.class(style::chip_for(class))
 		.class("max-w-full min-w-0 shrink")
 		.test_id(if whole { "chip-whole" } else { "chip" });
+
 	if opening.is_none() && glued.is_none() {
 		return chip;
 	}
+
 	View()
 		.class("flex-row max-w-full min-w-0")
 		.children(opening.map(|opening| Text(opening.to_owned()).class(class)))
@@ -890,6 +918,7 @@ pub(crate) fn choice_mark(chosen: bool) -> Element {
 	if chosen {
 		return glyph(ICON_CHECK);
 	}
+
 	View()
 		.class("h-4 w-4 shrink-0 items-center justify-center")
 		.aria_hidden(true)
@@ -937,6 +966,7 @@ pub(crate) fn figured(text: &str, words: &'static str, figure: &'static str) -> 
 						})
 						.class(words)
 					});
+
 					std::iter::once(word).chain(after).chain(space)
 				}),
 		)
@@ -1005,13 +1035,16 @@ pub(crate) fn plan_terms_and(terms: &crate::data::PlanTerms, more: Vec<Element>)
 	// one.
 	let no_charge = match (terms.sells, &terms.organization) {
 		(Some(true), _) => crate::data::NO_CHARGE.to_owned(),
+
 		(Some(false), Some(organization)) if terms.operator => {
 			crate::data::no_charge_granted_by_you(organization)
 		}
+
 		(Some(false), Some(organization)) => crate::data::no_charge_granted(organization),
 		(Some(false), None) => crate::data::NO_CHARGE_GRANTED.to_owned(),
 		(None, _) => crate::data::NO_CHARGE_PLAIN.to_owned(),
 	};
+
 	let after = terms.included.is_some().then_some(crate::data::USED_UP);
 	// What it costs, and the way to another plan, on its own quiet line, as
 	// Billing sets it.

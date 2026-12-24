@@ -61,6 +61,7 @@ pub(crate) struct Problem {
 pub(crate) fn wait_words(wait: Option<std::time::Duration>) -> String {
 	match wait.map(|wait| wait.as_secs().max(1)) {
 		None => "in a little while".to_owned(),
+
 		Some(seconds) if seconds < 90 => format!("in {seconds} s"),
 		Some(seconds) => format!("in {} min", seconds.div_ceil(60)),
 	}
@@ -88,6 +89,7 @@ pub(crate) fn problem_of(error: &leptoskit::rpc::FnError, seconds_to_reset: i64)
 			),
 			full: false,
 		},
+
 		FnError::Refused { code, .. } if code == crate::ops::FULL => Problem {
 			tone: Tone::Warn,
 			title: "Today's demo is full.",
@@ -97,6 +99,7 @@ pub(crate) fn problem_of(error: &leptoskit::rpc::FnError, seconds_to_reset: i64)
 			),
 			full: true,
 		},
+
 		_ => Problem {
 			tone: Tone::Bad,
 			title: "That choice didn't go through.",
@@ -216,6 +219,7 @@ fn notices(door: &Door, front: Front) -> Vec<Element> {
 		} else {
 			Tone::Info
 		};
+
 		notices.push(chrome::status(
 			tone,
 			"notice-welcome-back",
@@ -293,6 +297,7 @@ fn persona_card(shell: &Shell, front: Front, door: &Door, persona: Persona) -> E
 	} else {
 		"border-[var(--admin-line-strong)] text-[var(--admin-ink-2)] font-medium"
 	};
+
 	let heading_id = format!("persona-{persona}");
 
 	let items = can
@@ -303,6 +308,7 @@ fn persona_card(shell: &Shell, front: Front, door: &Door, persona: Persona) -> E
 			} else {
 				"bg-[var(--admin-line-strong)]"
 			};
+
 			View()
 				.class("flex-row items-start gap-2 py-0.5")
 				.role(Role::ListItem)
@@ -405,6 +411,7 @@ fn route(door: &Door, front: Front) -> Element {
 		"hidden flex-col gap-2 rounded-xl border border-[var(--admin-underside-line)] \
 		 bg-[var(--admin-underside)] p-4"
 	};
+
 	let node = |host: &str, name: &str, what: &str| {
 		View()
 			.class(

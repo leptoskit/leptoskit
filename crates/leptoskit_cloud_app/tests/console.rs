@@ -248,6 +248,7 @@ impl Console {
 		let content_security_policy = header(reqwest::header::CONTENT_SECURITY_POLICY);
 		let x_content_type_options = header(reqwest::header::X_CONTENT_TYPE_OPTIONS);
 		let referrer_policy = header(reqwest::header::REFERRER_POLICY);
+
 		Page {
 			status: response.status().as_u16(),
 			location,
@@ -268,10 +269,12 @@ impl Console {
 			reqwest::header::ACCEPT,
 			"text/html,application/xhtml+xml,*/*;q=0.8",
 		);
+
 		let request = match cookie {
 			Some(cookie) => request.header("cookie", cookie),
 			None => request,
 		};
+
 		self.send(request).await
 	}
 
@@ -281,10 +284,12 @@ impl Console {
 			.post(format!("{}{path}", self.origin))
 			.header("origin", &self.origin)
 			.json(body);
+
 		let request = match cookie {
 			Some(cookie) => request.header("cookie", cookie),
 			None => request,
 		};
+
 		self.send(request).await
 	}
 
@@ -414,6 +419,7 @@ fn only_the_framework_loader(path: &str, html: &str) {
 		"id=\"{}\" type=\"application/json\"",
 		leptoskit::web::HYDRATION_SCRIPT_ID
 	);
+
 	for script in &scripts {
 		let data = script.contains(&hydration_marker);
 		assert!(
@@ -649,6 +655,7 @@ async fn pages_number_their_queries_in_the_order_the_console_makes_them() {
 		.await
 		.expect(200)
 		.json();
+
 	let device = format!(
 		"/device?user_code={}",
 		started["user_code"].as_str().expect("a user code")
@@ -966,12 +973,14 @@ async fn no_site_can_frame_a_console_page() {
 
 	let ana = app.sign_in("ana@example.com").await;
 	let cookie = Some(ana.as_str());
+
 	for path in ["/account", "/device", "/ana/settings/billing"] {
 		app.get(path, cookie)
 			.await
 			.expect(200)
 			.carries_the_page_headers(path);
 	}
+
 	let device = app.device_page().await;
 	app.get(&device, cookie)
 		.await
@@ -1019,6 +1028,7 @@ async fn no_page_the_console_answers_with_can_be_framed() {
 			"/sign-in/email?to=ana%40example.com",
 		] {
 			let page = app.get(path, cookie).await;
+
 			if page.is_html() {
 				page.refuses_to_be_framed(path);
 			}

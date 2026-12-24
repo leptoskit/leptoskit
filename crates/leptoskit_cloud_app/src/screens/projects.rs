@@ -142,9 +142,11 @@ pub fn view(console: &Console, _navigation: &Navigation, page: &ProjectsPage) ->
 					}),
 				]
 			}
+
 			Load::Ready(projects) if projects.is_empty() => {
 				vec![empty(&console, organization, plan)]
 			}
+
 			Load::Ready(projects) => {
 				vec![
 					header(&console, Some(organization)),
@@ -386,6 +388,7 @@ fn empty(console: &Console, organization: &OrganizationSummary, plan: &PlanTerms
 			format!("/{org}/settings/organization"),
 		)
 	});
+
 	let mut lines = lines;
 	// The plan after the steps, on its own card, as on Welcome; an operator
 	// of a cloud that takes no payment is linked to the grant it names, as

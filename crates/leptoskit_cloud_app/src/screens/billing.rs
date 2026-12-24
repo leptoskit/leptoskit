@@ -182,6 +182,7 @@ impl BillingPage {
 					} else {
 						String::new()
 					},
+
 					setting_cap: ours && billing.set_cap.is_pending(),
 					cap_problem: billing
 						.set_cap
@@ -234,6 +235,7 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 			.child(Text(format!("Plan and usage for {name}.")).class(style::SECONDARY))
 	};
 	let title = || Heading(1, "Billing").class(style::PAGE_TITLE);
+
 	let body = match page {
 		BillingPage::Loading => {
 			vec![
@@ -265,6 +267,7 @@ pub fn view(console: &Console, page: &BillingPage) -> Element {
 				 change the plan."
 					.to_owned()
 			};
+
 			// The plan card the first-run pages show, word for word, then
 			// who sees the rest and where they're listed; as wide as one of
 			// Billing's two cards, its note in the quiet ink Billing's own
@@ -373,13 +376,16 @@ fn way_on(billing: &Billing, operator: bool) -> String {
 			.any(|plan| plan.id == billing.organization.plan && plan.monthly == Some(0))
 	);
 	let sells = subscription.payments || subscription.solana_payments;
+
 	match PastTheCap::of(sells, free, nothing_pays(billing)) {
 		PastTheCap::CapRaised => " or until the cap is raised".to_owned(),
 		PastTheCap::PaidPlan => format!(" or until {org} moves to a paid plan"),
 		PastTheCap::Subscription => " or until a subscription pays for more".to_owned(),
+
 		PastTheCap::OperatorsGrant if operator => {
 			format!(" or until you or another operator grants {org} another plan")
 		}
+
 		PastTheCap::OperatorsGrant => {
 			format!(" or until this cloud's operators grant {org} another plan")
 		}
@@ -439,10 +445,12 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 		}
 		Load::Ready(subscription) => subscription,
 	};
+
 	let plans = match &billing.plans {
 		Load::Ready(plans) => Some(plans),
 		_ => None,
 	};
+
 	let offered = plans.and_then(|plans| {
 		plans
 			.plans
@@ -472,6 +480,7 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	// what's included, what the plan allows, then what happens once it's
 	// used up.
 	let mut used_up_line = None;
+
 	if let Some((Some(currency), offered)) = &offered
 		&& offered.included_usage > 0
 	{
@@ -486,6 +495,7 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 			&billing.usage,
 			Load::Ready(UsageReport { cost: UsageCost::Bill(bill), .. }) if bill.cap_reached
 		);
+
 		if offered.monthly == Some(0) && subscription.grant.is_none() && !used_up {
 			used_up_line = Some(Text(crate::data::USED_UP).class(style::SECONDARY));
 		}
@@ -512,9 +522,11 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	}
 
 	let takes_payment = subscription.payments || subscription.solana_payments;
+
 	if !takes_payment {
 		// An operator is who that sentence sends people to: they get the way.
 		let operator = matches!(console.me(), Load::Ready(me) if me.operator);
+
 		return card
 			.child(
 				Text(if operator {
@@ -558,6 +570,7 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 	}
 
 	let mut actions = Vec::new();
+
 	if pays {
 		if is_solana {
 			if let Some(info) = &subscription.solana
@@ -578,6 +591,7 @@ fn plan(console: &Console, billing: &Billing) -> Element {
 			} else {
 				"cancel"
 			};
+
 			card = card
 				.child(Text("Or manage it on chain from your terminal:").class(style::SECONDARY))
 				.child(
@@ -734,10 +748,12 @@ fn stripe_checkout_buttons(
 				} else {
 					Kind::Secondary
 				};
+
 				(kind, format!("Subscribe to {}", plan_name(plan)))
 			} else {
 				(Kind::Secondary, format!("Move to {}", plan_name(plan)))
 			};
+
 			focus_ring(
 				console.focus,
 				&format!("billing-checkout-{plan}"),
@@ -843,6 +859,7 @@ fn solana_details(solana: &leptoskit_cloud::billing::SolanaSubscriptionInfo) -> 
 	} else {
 		format!("Paid with Solana Subscriptions ({})", solana.cluster)
 	};
+
 	// A label in the text face beside its address in mono, as facts are
 	// set; an address breaks anywhere rather than run off a phone.
 	let fact = |label: &str, value: &str| {
@@ -959,6 +976,7 @@ fn solana_manage_controls(
 	} else {
 		("Cancel on Solana", Kind::Danger)
 	};
+
 	let busy_label = wallet_ui
 		.busy
 		.then(|| wallet_ui.status.as_deref().unwrap_or("Working…"));
@@ -1038,6 +1056,7 @@ fn solana_offer(
 		} else {
 			Kind::Primary
 		};
+
 		let multiple_plans = offered.len() > 1;
 		let wallet_buttons: Vec<Element> = offered
 			.iter()
@@ -1047,6 +1066,7 @@ fn solana_offer(
 				} else {
 					format!("Pay with {wallet} (Solana)")
 				};
+
 				let org = organization.to_owned();
 				let offer = (*entry).clone();
 				let wallet_name = wallet.to_owned();
@@ -1102,9 +1122,11 @@ fn compile_unsigned_legacy_tx(
 	let payer = SolanaAddress::from(payer);
 	let compiled = compile_legacy_message(&payer, recent_blockhash, instructions)
 		.map_err(|error| format!("Couldn't build the Solana transaction: {error}."))?;
+
 	if compiled.signer_pubkeys.as_slice() != [payer] {
 		return Err("This transaction requires a different wallet signer.".to_owned());
 	}
+
 	assemble_legacy_transaction(&[[0u8; 64]], &compiled.message_bytes)
 		.map_err(|error| format!("Couldn't encode the Solana transaction: {error}."))
 }
@@ -1156,6 +1178,7 @@ fn run_solana_subscribe(
 	let plan = offer.plan.clone();
 	let console = *console;
 	let billing = console.billing;
+
 	if billing.solana_busy.get_untracked() {
 		return;
 	}
@@ -1190,6 +1213,7 @@ fn run_solana_subscribe(
 			if !wallet::matches_offer(&SolanaAddress::from(&pubkey), &offer, &prepared) {
 				return Err("The prepared payment differs from the selected plan.".to_owned());
 			}
+
 			let tx_bytes = compile_unsigned_legacy_tx(
 				&pubkey,
 				&prepared.recent_blockhash,
@@ -1254,6 +1278,7 @@ fn run_solana_manage(
 ) {
 	let console = *console;
 	let billing = console.billing;
+
 	if billing.solana_busy.get_untracked() {
 		return;
 	}
@@ -1333,6 +1358,7 @@ fn run_solana_manage(
 				drop(billing.usage.refetch());
 				drop(console.whoami.refetch());
 			}
+
 			Err(message) => {
 				billing.solana_problem.set(Some(message));
 			}
@@ -1367,6 +1393,7 @@ fn plan_line(subscription: &SubscriptionSummary, plans: Option<&PlanList>) -> St
 /// simply running.
 fn standing(subscription: &SubscriptionSummary, free: &str) -> Option<(Tone, String)> {
 	let ends = subscription.period_end.as_ref().map(date);
+
 	match subscription.status? {
 		SubscriptionStatus::Active | SubscriptionStatus::Trialing
 			if subscription.cancel_at_period_end =>
@@ -1426,6 +1453,7 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 		.role(Role::Region)
 		.accessibility_label("Spend cap")
 		.child(Heading(2, "Spend cap").class(style::CARD_TITLE));
+
 	let (bill, period) = match &billing.usage {
 		Load::Loading => return card.child(super::loading("Loading the cap", &["h-11 w-full"])),
 		Load::Failed(error) => {
@@ -1449,6 +1477,7 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 			..
 		}) => (bill, period),
 	};
+
 	let mut card = card.child(crate::components::figured(
 		&cap_line(bill),
 		style::BODY,
@@ -1494,6 +1523,7 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 					state.portal.reset();
 					state.owner.set(Some(organization.clone()));
 				}
+
 				state.cap.set(text.to_owned());
 				state.cap_tried.set(false);
 			}
@@ -1527,6 +1557,7 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 			)
 		})
 	};
+
 	let preview = typed.map(|cap| format!("The cap will be {}.", money(&bill.currency, cap)));
 	let organization = billing.organization.slug.clone();
 	let busy = billing.setting_cap.then_some("Saving…");
@@ -1536,6 +1567,7 @@ fn cap(console: &Console, billing: &Billing) -> Element {
 			if typed.is_none() {
 				state.cap_tried.set(true);
 			}
+
 			if let Some(cap) = typed {
 				state.owner.set(Some(organization.clone()));
 				state.set_cap.mutate_with(
@@ -1631,6 +1663,7 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 		.class(style::CARD)
 		.role(Role::Region)
 		.accessibility_label("Usage");
+
 	let report = match &billing.usage {
 		Load::Loading => {
 			return card
@@ -1649,6 +1682,7 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 		}
 		Load::Ready(report) => report,
 	};
+
 	let heading = format!("{} so far", month(&report.period));
 	let card = card
 		.child(eyebrow("Usage"))
@@ -1708,6 +1742,7 @@ fn receipt(console: &Console, billing: &Billing) -> Element {
 					.map_or(0, |plan| plan.included_usage),
 				_ => 0,
 			};
+
 			// Once it's all used, where nothing pays for more, the
 			// environments stop: the state the stopped environment's card
 			// shows, as the plan card says.
@@ -1966,6 +2001,7 @@ fn meter_words(code: &str, quantity: u64, allowance: u64) -> (String, String) {
 	let Ok(meter) = code.parse::<Meter>() else {
 		return (code.to_owned(), quantity_words(quantity, allowance, ""));
 	};
+
 	let (name, unit) = match meter {
 		// A size is a machine word, in mono as the Scale card sets it.
 		Meter::Compute(size) => (format!("Compute `{}`", size.name()), " hours"),
@@ -1982,6 +2018,7 @@ fn meter_words(code: &str, quantity: u64, allowance: u64) -> (String, String) {
 	let words = if matches!(meter, Meter::Compute(_)) {
 		let hours = |seconds: u64| {
 			let tenths = seconds.saturating_mul(10).div_ceil(3600);
+
 			if tenths.is_multiple_of(10) {
 				count(tenths / 10)
 			} else {
@@ -2138,6 +2175,7 @@ mod tests {
 		assert_eq!(parse_major("12,5", "eur"), None);
 		assert_eq!(parse_major("1,0,0", "usd"), None);
 		assert_eq!(parse_major("1000,000", "usd"), None);
+
 		assert_eq!(parse_major("$50", "usd"), None);
 		assert_eq!(parse_major("50.", "usd"), None);
 		assert_eq!(parse_major("1.234", "kwd"), Some(1234));

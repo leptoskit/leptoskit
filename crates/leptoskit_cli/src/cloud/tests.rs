@@ -190,6 +190,7 @@ fn cloud_credentials_are_scoped_per_origin() {
 	assert!(self_hosted.load().unwrap().is_none());
 	self_hosted.save(&session(1)).unwrap();
 	assert_eq!(hosted.load().unwrap().unwrap().expires_at, 0);
+
 	assert_eq!(self_hosted.load().unwrap().unwrap().expires_at, 1);
 }
 
@@ -906,6 +907,7 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 					"processes": [],
 				}));
 			}
+
 			assert_eq!(path, format!("/rpc/{operation}"));
 			assert_eq!(serde_json::from_str::<Value>(body).unwrap(), expected);
 			*count.lock().unwrap() += 1;
@@ -933,6 +935,7 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 			config: leptoskit_config::cloud::CloudConfig::default(),
 			file: None,
 		};
+
 		let output = execute(&args, &context).unwrap();
 		// A scale change also says whether it changed anything and whether
 		// the environment has shipped, from its status.
@@ -944,6 +947,7 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 		} else {
 			response
 		};
+
 		assert_eq!(output, response);
 		assert_eq!(*seen.lock().unwrap(), 1);
 		// What the person reads: each command's own words where it has
@@ -952,6 +956,7 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 			format!("cloud_output_{operation}"),
 			format_human(&args, &output)
 		);
+
 		for secret in ["known-access", "known-refresh", "known-device"] {
 			assert!(!format_human(&args, &output).contains(secret));
 			assert!(!format!("{output:?}").contains(secret));
@@ -3843,9 +3848,11 @@ fn a_scale_change_says_what_it_did() {
 				"services": {"worker": {"size": "xs", "min": 2, "max": 3, "sleep": "never"}},
 			},
 		});
+
 		for (key, value) in extra.as_object().unwrap() {
 			result[key] = value.clone();
 		}
+
 		result
 	};
 	let app = "Saved production's scale: `app` at `s`, one instance, sleeping when idle.";
@@ -3903,6 +3910,7 @@ fn a_scale_change_says_what_it_did() {
 		} else {
 			""
 		};
+
 		assert_eq!(
 			scale_text("production", None, " --org acme", &result(extra)),
 			format!("{app}\n{then}{lasts}")
@@ -3949,9 +3957,11 @@ fn status_and_deployments_read_as_the_console_says() {
 				process("worker", json!({"state": "sleeping"}), 1),
 			],
 		});
+
 		for (key, value) in extra.as_object().unwrap() {
 			status[key] = value.clone();
 		}
+
 		status
 	};
 	let mut out = String::new();
@@ -4060,6 +4070,7 @@ fn status_and_deployments_read_as_the_console_says() {
 		} else {
 			""
 		};
+
 		writeln!(
 			out,
 			"## {name}\n{}\n",
@@ -4132,6 +4143,7 @@ fn status_and_deployments_read_as_the_console_says() {
 		)
 	)
 	.unwrap();
+
 	writeln!(
 		out,
 		"## deployments of staging, in another organisation\n{}\n",
@@ -4346,6 +4358,7 @@ fn status_and_deployments_read_as_the_console_says() {
 		)
 		.unwrap();
 	}
+
 	// The first deployment: nothing ran before it, so nothing keeps serving
 	// and there's nothing to go back to.
 	writeln!(
@@ -4446,6 +4459,7 @@ fn every_quoted_command_parses() {
 	fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 		for entry in std::fs::read_dir(dir).unwrap().flatten() {
 			let path = entry.path();
+
 			if path.is_dir() {
 				if path.file_name().is_some_and(|name| name != "snapshots") {
 					sources(&path, out);
@@ -4470,11 +4484,14 @@ fn every_quoted_command_parses() {
 
 	let mut wrong = Vec::new();
 	let mut seen = 0;
+
 	for file in files {
 		let source = std::fs::read_to_string(&file).unwrap();
+
 		for literal in string_literals(&source) {
 			// Each quoted run, between a backtick and the next.
 			let runs: Vec<&str> = literal.split('`').collect();
+
 			for quoted in runs.iter().take(runs.len() - 1).skip(1).step_by(2) {
 				let Some(command) = quoted.strip_prefix("lk ") else {
 					continue;
@@ -4488,12 +4505,14 @@ fn every_quoted_command_parses() {
 					continue;
 				}
 				seen += 1;
+
 				if let Err(kind) = quoted_command_parses(command) {
 					wrong.push(format!("{}: `lk {command}`: {kind}", file.display()));
 				}
 			}
 		}
 	}
+
 	assert!(seen > 100, "only {seen} commands were read");
 	assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 	// A command the line can't take is caught.
@@ -4508,6 +4527,7 @@ fn string_literals(source: &str) -> Vec<String> {
 	let chars: Vec<char> = source.chars().collect();
 	let mut literals = Vec::new();
 	let mut at = 0;
+
 	while at < chars.len() {
 		match chars[at] {
 			'/' if chars.get(at + 1) == Some(&'/') => {
@@ -4515,20 +4535,24 @@ fn string_literals(source: &str) -> Vec<String> {
 					at += 1;
 				}
 			}
+
 			'/' if chars.get(at + 1) == Some(&'*') => {
 				at += 2;
 				while at + 1 < chars.len() && !(chars[at] == '*' && chars[at + 1] == '/') {
 					at += 1;
 				}
+
 				at += 2;
 			}
 			'\'' => {
 				// A character (`'x'`, `'\''`), or a lifetime (`'a`).
 				if chars.get(at + 1) == Some(&'\\') {
 					at += 3;
+
 					while at < chars.len() && chars[at] != '\'' {
 						at += 1;
 					}
+
 					at += 1;
 				} else if chars.get(at + 2) == Some(&'\'') {
 					at += 3;
@@ -4536,20 +4560,25 @@ fn string_literals(source: &str) -> Vec<String> {
 					at += 1;
 				}
 			}
+
 			'r' if matches!(chars.get(at + 1), Some('"' | '#'))
 				&& (at == 0 || !(chars[at - 1].is_alphanumeric() || chars[at - 1] == '_')) =>
 			{
 				let mut hashes = 0;
 				at += 1;
+
 				while chars.get(at) == Some(&'#') {
 					hashes += 1;
 					at += 1;
 				}
+
 				if chars.get(at) != Some(&'"') {
 					continue;
 				}
+
 				at += 1;
 				let mut literal = String::new();
+
 				while at < chars.len() {
 					if chars[at] == '"'
 						&& (1..=hashes).all(|offset| chars.get(at + offset) == Some(&'#'))
@@ -4560,6 +4589,7 @@ fn string_literals(source: &str) -> Vec<String> {
 					literal.push(chars[at]);
 					at += 1;
 				}
+
 				literals.push(literal);
 			}
 			'"' => {
@@ -4568,6 +4598,7 @@ fn string_literals(source: &str) -> Vec<String> {
 				while at < chars.len() && chars[at] != '"' {
 					if chars[at] == '\\' {
 						at += 1;
+
 						match chars.get(at) {
 							// A continued line: its indent isn't part of the text.
 							Some('\n') => {
@@ -4583,14 +4614,17 @@ fn string_literals(source: &str) -> Vec<String> {
 					} else {
 						literal.push(chars[at]);
 					}
+
 					at += 1;
 				}
+
 				at += 1;
 				literals.push(literal);
 			}
 			_ => at += 1,
 		}
 	}
+
 	literals
 }
 
@@ -4606,6 +4640,7 @@ fn quoted_command_parses(command: &str) -> Result<(), clap::error::ErrorKind> {
 		let mut words = String::new();
 		let mut after_placeholder = false;
 		let mut chars = command.chars();
+
 		while let Some(c) = chars.next() {
 			match c {
 				'{' | '<' => {
@@ -4615,8 +4650,10 @@ fn quoted_command_parses(command: &str) -> Result<(), clap::error::ErrorKind> {
 						if inner == close {
 							break;
 						}
+
 						name.push(inner);
 					}
+
 					let alone = words.is_empty() || words.ends_with([' ', ':']);
 					if alone && !(c == '{' && after_placeholder) {
 						let name = name.to_ascii_lowercase();
@@ -4633,6 +4670,7 @@ fn quoted_command_parses(command: &str) -> Result<(), clap::error::ErrorKind> {
 							"1"
 						});
 					}
+
 					after_placeholder = true;
 				}
 				' ' => words.push(' '),
@@ -4642,6 +4680,7 @@ fn quoted_command_parses(command: &str) -> Result<(), clap::error::ErrorKind> {
 				}
 			}
 		}
+
 		let argv =
 			std::iter::once("lk".to_owned()).chain(words.split_whitespace().map(str::to_owned));
 		crate::cli::Cli::try_parse_from(argv)

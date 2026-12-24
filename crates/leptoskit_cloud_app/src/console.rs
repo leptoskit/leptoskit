@@ -193,6 +193,7 @@ pub fn slug_problem(error: &leptoskit_cloud::slug::SlugError) -> String {
 			return "Choose a slug: 3 to 40 lower-case letters, digits and hyphens.".to_owned();
 		}
 	};
+
 	// The nearest slug that keeps the rules, where there is one.
 	match Slug::suggest(typed)
 		.ok()
@@ -237,6 +238,7 @@ fn rpc_problem_as(error: &FnError, said: fn(&str) -> String) -> String {
 	}
 
 	let message = rpc_message(error);
+
 	let (code, sentence) = match message.split_once(": ") {
 		Some((code, sentence))
 			if !code.is_empty()
@@ -264,8 +266,10 @@ fn plans_named(sentence: &str) -> String {
 	// says its name, as Billing and the plan chip do.
 	let mut named = String::with_capacity(sentence.len());
 	let mut rest = sentence;
+
 	while let Some(start) = rest.find("the `") {
 		let after = &rest[start + 5..];
+
 		match after.find("` plan") {
 			Some(end) if !after[..end].contains([' ', '`']) => {
 				let mut id = after[..end].chars();
@@ -275,12 +279,14 @@ fn plans_named(sentence: &str) -> String {
 				named.extend(id);
 				rest = &after[end + 1..];
 			}
+
 			_ => {
 				named.push_str(&rest[..start + 5]);
 				rest = after;
 			}
 		}
 	}
+
 	named.push_str(rest);
 	named
 }
@@ -649,8 +655,10 @@ impl BillingState {
 									})
 									.map(|organization| organization.slug.clone())
 							})?,
+
 							_ => organization(),
 						};
+
 						organization.map(|organization| Args::new(Subscription { organization }))
 					}
 				},
@@ -1642,6 +1650,7 @@ impl Console {
 			},
 			QueryObserverOptions::default(),
 		);
+
 		let (project, environment) = place(navigation);
 		let project_settings = ProjectSettings::new(navigation);
 		let device = DeviceFlow::new(navigation);

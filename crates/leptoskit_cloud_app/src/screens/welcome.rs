@@ -52,6 +52,7 @@ fn stand_in(state: &WelcomeSheet) -> bool {
 
 fn greeting(state: &WelcomeSheet) -> String {
 	let org = &state.organization;
+
 	if stand_in(state) {
 		format!(
 			"Hello, {name}. Your projects live at `{host}/{org}` for now, since an address needs \
@@ -104,8 +105,10 @@ pub fn page(navigation: &Navigation) -> Element {
 
 	let Some(organization) = first_organization(&me).cloned() else {
 		redirect(navigation, "/organizations");
+
 		return super::loading("Loading your account", &["h-80 w-full max-w-md"]);
 	};
+
 	let not_new = match Load::of(&console.projects, crate::console::rpc_problem) {
 		Load::Ready(projects) => !looks_new(&me, Some(projects.as_slice())),
 		// The projects come only once the page is live (`Console::new`):
@@ -189,6 +192,7 @@ pub fn view(console: &Console, state: &WelcomeSheet) -> Element {
 				} else {
 					[projects, empty, username]
 				};
+
 				View().class("flex-col gap-1").children(links)
 			}),
 		sheet_rule(),
@@ -258,6 +262,7 @@ mod tests {
 		let trial = plan_terms(Some(&plans), "pro", Some(&grant));
 		assert_eq!(trial.headline, "Pro");
 		assert_eq!(trial.lead.as_deref(), Some("A trial, then Hobby."));
+
 		assert!(trial.unpaid);
 		let pro = plan_terms(Some(&plans), "pro", None);
 		assert_eq!(pro.headline, "Pro, $20.00 a month");
