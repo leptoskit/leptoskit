@@ -159,7 +159,10 @@ mod application {
 				host.set_text_scale(WindowsWindow::text_scale());
 			}
 
-			if let Err(error) = host.borrow_mut().pump_timers() {
+			// Closing the window delivers its last events, which borrow the host.
+			let timed = host.borrow_mut().pump_timers();
+
+			if let Err(error) = timed {
 				eprintln!("application timer: {error}");
 				close_failed(window);
 
@@ -167,14 +170,18 @@ mod application {
 			}
 
 			PLUGIN_READY.store(false, Ordering::Release);
-			if let Err(error) = plugins.borrow_mut().pump(&mut host.borrow_mut()) {
+			let pumped = plugins.borrow_mut().pump(&mut host.borrow_mut());
+
+			if let Err(error) = pumped {
 				eprintln!("application plugin: {error}");
 				close_failed(window);
 
 				return Err(error.into());
 			}
 
-			if let Err(error) = remount(window, &host.borrow(), mounted) {
+			let mounting = remount(window, &host.borrow(), mounted);
+
+			if let Err(error) = mounting {
 				eprintln!("application timer: {error}");
 				close_failed(window);
 
@@ -353,9 +360,9 @@ mod application {
 
 			update_viewport(&host, &previous_dpi, (width, height, dpi));
 
-			let result = plugins
-				.borrow_mut()
-				.pump(&mut host.borrow_mut())
+			// Ends the borrow of the host, which mounting takes again.
+			let pumped = plugins.borrow_mut().pump(&mut host.borrow_mut());
+			let result = pumped
 				.map_err(|error| -> Box<dyn std::error::Error> { error.into() })
 				.and_then(|()| remount(&window, &host.borrow(), &mounted));
 
