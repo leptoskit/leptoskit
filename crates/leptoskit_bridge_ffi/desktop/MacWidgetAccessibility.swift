@@ -132,8 +132,8 @@ enum MacWidgetAccessibility {
             widget.setAccessibilitySubrole(.switch)
             setState(aria.ariaChecked ?? "false", aria, on: widget)
         } else if aria.role == "tab" {
-            // As a tab of `NSTabView` reports itself: the radio button of its group.
-            widget.setAccessibilitySubrole(NSAccessibility.Subrole(rawValue: "AXTabButton"))
+            // As a tab of `NSTabView`: the radio button of its group.
+            widget.setAccessibilitySubrole(tab)
             setState(aria.isChosen ? "true" : "false", aria, on: widget)
         } else if let isPressed = aria.ariaPressed {
             // As a push button that stays pressed reports itself.
@@ -150,6 +150,9 @@ enum MacWidgetAccessibility {
         guard aria.resolvedValueText == nil else { return }
         widget.setAccessibilityValue(NSNumber(value: state == "true" ? 1 : state == "mixed" ? 2 : 0))
     }
+
+    /// What a tab of `NSTabView` says it is.
+    static let tab = NSAccessibility.Subrole(rawValue: "AXTabButton")
 
     static func role(_ name: String?) -> NSAccessibility.Role? { name.flatMap { roles[$0] } }
 
