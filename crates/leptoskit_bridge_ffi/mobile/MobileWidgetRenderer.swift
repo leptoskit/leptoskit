@@ -108,6 +108,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var rearranged = false
     /// The widgets this transaction chose or let go of among others: tabs, segments and radio buttons.
     private var rechosen: [UIView] = []
+    /// The list of suggestions VoiceOver's cursor was on before this transaction.
+    private var listRead: Int?
     private var dismissTap: UITapGestureRecognizer?
     /// Requested corner radii, fitted to each frame as layout changes it.
     private var radii: [Int: CGFloat] = [:]
@@ -229,6 +231,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     func render(_ transaction: Transaction) throws {
         guard transaction.version == 1 else { throw PluginError.unavailable }
         applying = true
+        listRead = UIAccessibility.isVoiceOverRunning
+            ? overlayIds.first { (widgets[$0] as? MobileOverlayView)?.panel.hasCursor == true } : nil
         defer {
             applying = false
             scrolls.transactionApplied { [weak self] id in self?.reportScroll(id) }
@@ -259,14 +263,11 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         focusRequests.removeAll()
 
         for (id, focused) in requests {
-            guard let widget = widgets[id] else { continue }
-
             if !focused {
-                widget.resignFirstResponder()
-            } else if !widget.isFirstResponder, widget.becomeFirstResponder(),
-                      focusTarget.map({ widgets[$0] is MobileLabel }) ?? true {
-                // VoiceOver goes to the field a screen opens with, and not to its heading.
-                focusTarget = id
+                widgets[id]?.resignFirstResponder()
+            } else if widgets[id]?.becomeFirstResponder() == true, focusTarget.flatMap({ widgets[$0] }) is MobileLabel {
+                // VoiceOver follows the keyboard to the field a screen opens with, and not to its heading.
+                focusTarget = nil
             }
         }
 
@@ -301,6 +302,11 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         for (overlay, state) in overlays where !state.open {
             overlay.hide()
             returnKeyboard(from: overlay)
+
+            // A suggestion that was picked is gone, and its field has it.
+            if overlay.tag == listRead, focusTarget == nil {
+                focusTarget = state.anchor.flatMap(named)?.tag
+            }
         }
 
         for (overlay, state) in overlays where state.open {
@@ -391,10 +397,13 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         }
     }
 
-    /// Moves focus to a widget. A text field or text area takes the keyboard, and a pressable the keys of a
-    /// hardware keyboard, when there is one. VoiceOver doesn't follow the keyboard, so it is sent there too.
+    /// Moves focus to a widget. A text field or text area takes the keyboard, and VoiceOver goes along, but
+    /// not to one that has the keyboard already. Anything else takes the VoiceOver cursor, and a pressable
+    /// also takes the keys of a hardware keyboard, when there is one.
     private func focus(_ widget: UIView) {
-        widget.becomeFirstResponder()
+        let hadKeyboard = widget.isFirstResponder
+
+        if widget.becomeFirstResponder(), !hadKeyboard, !(widget is PressView) { return }
         let spoken = (widget as? MobileSwitch)?.control ?? widget
         UIAccessibility.post(notification: .layoutChanged, argument: spoken)
     }
