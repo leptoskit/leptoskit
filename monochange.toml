@@ -1385,6 +1385,12 @@ default = "skip"
 packages = ["leptoskit_app", "leptoskit_cli", "leptoskit_windows"]
 paths = ["setup/scripts/test-shard.sh", "setup/scripts/windows_app_start.ps1"]
 
+# `.github/workflows/main-verification.yml`: `swift test` over the widgets,
+# overlays, keys and accessibility of a generated Mac app.
+[ci.jobs.mac-widgets]
+default = "skip"
+packages = [{ name = "leptoskit_bridge_ffi" }]
+
 # `.github/workflows/main-verification.yml`: simulator `platform_probe`.
 [ci.jobs.ios-probe]
 default = "skip"
