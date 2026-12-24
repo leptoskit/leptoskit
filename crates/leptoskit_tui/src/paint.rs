@@ -31,6 +31,11 @@ const SWEEP: usize = 3;
 /// The border width, in logical pixels, from which edges draw heavy lines.
 const HEAVY_BORDER: f32 = 2.0;
 
+/// Whether a glyph draws a border or a filled cell, not text.
+const fn is_line(symbol: char) -> bool {
+	matches!(symbol, '\u{2500}'..='\u{259f}')
+}
+
 /// Paints the backend's committed tree into a fresh buffer.
 pub(crate) fn paint(backend: &TuiBackend, width: u16, height: u16) -> Buffer {
 	let mut buffer = Buffer::new(width, height);
@@ -180,6 +185,28 @@ impl Painter<'_> {
 				self.image(rect, bg, dim);
 			}
 		}
+
+		if focused {
+			self.rest_cursor(rect);
+		}
+	}
+
+	/// Has the terminal's cursor wait on what a focused control shows: a
+	/// screen reader reads the text the cursor moves to, hidden or not.
+	fn rest_cursor(&mut self, rect: Rect) {
+		let shown = self.clip.intersect(rect);
+		let cells = (shown.top..shown.bottom())
+			.flat_map(|row| (shown.left..shown.right()).map(move |col| (col, row)))
+			.filter_map(|(col, row)| u16::try_from(col).ok().zip(u16::try_from(row).ok()));
+		let mut corner = None;
+		let text = cells.into_iter().find(|&(col, row)| {
+			corner.get_or_insert((col, row));
+			self.buffer
+				.cell(col, row)
+				.is_some_and(|cell| !cell.symbol.is_whitespace() && !is_line(cell.symbol))
+		});
+
+		self.buffer.set_hidden_cursor(text.or(corner));
 	}
 
 	/// The shared container treatment: background, border, clipping, and

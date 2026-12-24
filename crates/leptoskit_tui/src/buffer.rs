@@ -80,6 +80,8 @@ pub struct Buffer {
 	/// Where the terminal's own cursor shows, as `(col, row)`, or `None` to
 	/// hide it.
 	cursor: Option<(u16, u16)>,
+	/// Where the cursor waits while it is hidden.
+	hidden_cursor: Option<(u16, u16)>,
 }
 
 impl Buffer {
@@ -99,6 +101,7 @@ impl Buffer {
 			height,
 			cells: vec![Cell::blank(); usize::from(width) * usize::from(height)],
 			cursor: None,
+			hidden_cursor: None,
 		}
 	}
 
@@ -116,6 +119,7 @@ impl Buffer {
 	pub fn clear(&mut self) {
 		self.cells.fill(Cell::blank());
 		self.cursor = None;
+		self.hidden_cursor = None;
 	}
 
 	/// Where the terminal's cursor shows: a focused text field's caret.
@@ -128,6 +132,19 @@ impl Buffer {
 	/// position outside the buffer hides it too.
 	pub fn set_cursor(&mut self, at: Option<(u16, u16)>) {
 		self.cursor = at.filter(|&(col, row)| col < self.width && row < self.height);
+	}
+
+	/// Where the terminal's cursor waits while it is hidden: the focused
+	/// control. Nobody sees it there, but a screen reader follows it.
+	#[must_use]
+	pub const fn hidden_cursor(&self) -> Option<(u16, u16)> {
+		self.hidden_cursor
+	}
+
+	/// Has the terminal's cursor wait at a cell while it is hidden. A
+	/// position outside the buffer is none.
+	pub fn set_hidden_cursor(&mut self, at: Option<(u16, u16)>) {
+		self.hidden_cursor = at.filter(|&(col, row)| col < self.width && row < self.height);
 	}
 
 	/// The cell at a column and row, or `None` outside the buffer.

@@ -145,7 +145,7 @@ Each call to `request()` moves focus once, after the screen next updates. The pe
 The handle is `Copy`, so any number of handlers can capture it. Give one handle to one widget; when two requests arrive in the same update, the newest wins. A widget that leaves the screen and comes back does not take focus again until `request()` is called again.
 
 - **Web:** the element is focused with `focus()`. A `Text`, a heading or a container takes focus too: it gets `tabindex="-1"`, so it can be focused from code without joining the Tab order.
-- **Terminal:** focus moves to any widget in the focus ring, and `on_focus` hears it as it would from Tab.
+- **Terminal:** focus moves to any widget in the focus ring, and `on_focus` hears it as it would from Tab. The terminal's cursor goes along, so a screen reader that follows it reads the widget. It shows only in a text field.
 - **Linux (GTK):** the widget grabs focus if GTK lets it take focus.
 - **macOS:** text fields and text areas become first responder. Buttons, pressables, switches, checkboxes and sliders take focus only while Keyboard Navigation is turned on in System Settings, which is how macOS treats them everywhere. Text and containers are left alone.
 - **Windows:** buttons, toggles, sliders and text fields take focus. Text and containers are left alone.
