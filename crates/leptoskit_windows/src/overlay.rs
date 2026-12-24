@@ -15,6 +15,7 @@ use windows::Win32::Graphics::Gdi::GetSysColorBrush;
 use windows::Win32::Graphics::Gdi::PtInRect;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
@@ -393,11 +394,13 @@ impl Shell {
 				let _ = EnableWindow(owner, true);
 			}
 
-			let inside = IsChild(self.hwnd.get(), GetFocus()).as_bool();
+			// What had focus in the shell may be out of it by now, or gone, and
+			// the shell is still the active window.
+			let inside = owned_by(GetActiveWindow(), self.hwnd.get());
 			let _ = ShowWindow(self.hwnd.get(), SW_HIDE);
 			let before = self.before.replace(HWND::default());
 
-			if inside && !before.is_invalid() && IsWindow(Some(before)).as_bool() {
+			if inside && IsWindowVisible(before).as_bool() {
 				let _ = SetFocus(Some(before));
 			}
 		}
