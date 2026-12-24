@@ -379,6 +379,14 @@ fn server_host_cidrs(cluster: &Cluster) -> Vec<String> {
 	cidrs
 }
 
+/// Has a `CloudNativePG` cluster run `image`. Without one the operator picks
+/// its default.
+fn set_image(cluster: &mut Value, image: Option<&str>) {
+	if let Some(image) = image {
+		cluster["spec"]["imageName"] = json!(image);
+	}
+}
+
 /// Generate independent, ordered YAML documents per cluster without resolving
 /// secrets or contacting chart repositories.
 #[expect(
@@ -602,54 +610,48 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 					)
 				};
 
-				documents.push((
-					"30-database",
-					object(
-						"postgresql.cnpg.io/v1",
-						"Cluster",
-						&cluster_name,
-						Some("database"),
-						json!({
-							"spec": {
-								"instances": config.postgres.instances,
-								"enableSuperuserAccess": true,
-								"postgresql": {
-									"parameters": {
-										"max_connections": config.postgres.max_connections.to_string()
+				let mut shared = object(
+					"postgresql.cnpg.io/v1",
+					"Cluster",
+					&cluster_name,
+					Some("database"),
+					json!({
+						"spec": {
+							"instances": config.postgres.instances,
+							"enableSuperuserAccess": true,
+							"postgresql": {
+								"parameters": {
+									"max_connections": config.postgres.max_connections.to_string()
+								},
+								"pg_hba": [
+									"hostnossl all all 0.0.0.0/0 reject",
+									"hostnossl all all ::/0 reject",
+									"hostssl all all 0.0.0.0/0 scram-sha-256",
+									"hostssl all all ::/0 scram-sha-256"
+								]
+							},
+							"storage": {
+								"size": config.postgres.storage_size,
+								"storageClass": config.postgres.storage_class
+							},
+							"affinity": affinity,
+							"backup": {
+								"retentionPolicy": format!("{}d", config.postgres.retention_days),
+								"barmanObjectStore": {
+									"destinationPath": destination_path,
+									"endpointURL": backups_endpoint,
+									"s3Credentials": {
+										"accessKeyId": {"name": db_secret, "key": db_access},
+										"secretAccessKey": {"name": db_secret, "key": db_key}
 									},
-									"pg_hba": [
-										"hostnossl all all 0.0.0.0/0 reject",
-										"hostnossl all all ::/0 reject",
-										"hostssl all all 0.0.0.0/0 scram-sha-256",
-										"hostssl all all ::/0 scram-sha-256"
-									]
-								},
-								"storage": {
-									"size": config.postgres.storage_size,
-									"storageClass": config.postgres.storage_class
-								},
-								"affinity": affinity,
-								"backup": {
-									"retentionPolicy": format!("{}d", config.postgres.retention_days),
-									"barmanObjectStore": {
-										"destinationPath": destination_path,
-										"endpointURL": backups_endpoint,
-										"s3Credentials": {
-											"accessKeyId": {"name": db_secret, "key": db_access},
-											"secretAccessKey": {"name": db_secret, "key": db_key}
-										},
-										"wal": {"compression": "gzip"}
-									}
+									"wal": {"compression": "gzip"}
 								}
 							}
-						}),
-					),
-				));
-				if let Some(image) = &config.postgres.image
-					&& let Some((_, shared)) = documents.last_mut()
-				{
-					shared["spec"]["imageName"] = json!(image);
-				}
+						}
+					}),
+				);
+				set_image(&mut shared, config.postgres.image.as_deref());
+				documents.push(("30-database", shared));
 				documents.push((
 					"30-database",
 					object(
