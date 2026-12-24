@@ -6,6 +6,9 @@
 
 use std::net::SocketAddr;
 
+use leptoskit::native::remember::ScreenState;
+use leptoskit::prelude::*;
+use leptoskit::reactive::Owner;
 use leptoskit_auth::EdgeHeaders;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Mailbox;
@@ -17,6 +20,7 @@ use leptoskit_cloud::server::OAuthApp;
 use leptoskit_cloud::server::SharedMailer;
 use leptoskit_cloud::server::ShippingSettings;
 use leptoskit_cloud::server::StorageConfig;
+use leptoskit_cloud_app::app::init_console;
 use leptoskit_cloud_app::routes::Route;
 use leptoskit_cloud_app::routes::SignIn;
 use leptoskit_cloud_app::server::console;
@@ -750,6 +754,28 @@ async fn sign_in_offers_only_the_methods_the_server_set_up() {
 	let github = page.text.find("Continue with GitHub").expect("GitHub");
 	let email = page.text.find("Email me a code").expect("email");
 	assert!(github < email, "GitHub comes first");
+}
+
+/// The browser makes the console inside its page's first build, and builds
+/// the page again once it's live. The sign-in sheet's address field then
+/// asks the console where focus goes, which stopped the whole page when the
+/// first build had taken that with it.
+#[tokio::test]
+async fn the_console_outlives_the_build_it_was_made_in() {
+	leptoskit::reactive::Executor::init_tokio();
+	let owner = Owner::new_root(None);
+	owner.with(|| {
+		let page = ScreenState::new();
+		let (_, console) = page.build(init_console);
+
+		for _ in 0..2 {
+			page.build(|| TextInput().focus_on(console.field_focus));
+		}
+
+		console.field_focus.request();
+		page.build(|| TextInput().focus_on(console.field_focus));
+	});
+	owner.dispose();
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 //! The console as a web app: rendered on the server, hydrated in the
 //! browser, with one tree of leptoskit components for both.
 
+use leptoskit::native::remember::ScreenState;
 use leptoskit::reactive::Effect;
 use leptoskit::reactive::Get as _;
 use leptoskit::reactive::GetUntracked as _;
@@ -8,6 +9,7 @@ use leptoskit::reactive::GetValue as _;
 use leptoskit::reactive::Set as _;
 use leptoskit::reactive::SetValue as _;
 use leptoskit::reactive::StoredValue;
+use leptoskit::reactive::on_cleanup;
 use leptoskit::reactive::provide_context;
 #[cfg(feature = "ssr")]
 use leptoskit::reactive::use_context;
@@ -248,7 +250,14 @@ pub fn init_console() -> (Navigation, Console) {
 	leptoskit::query::QueryClient::new().provide();
 	let navigation = navigation();
 	provide_context(navigation.clone());
-	let console = Console::new(&navigation, host()).provide();
+	// This runs once, inside the page's first build, and a page lets go of
+	// what its next build doesn't ask for again. So what the console
+	// remembers, such as where focus goes next, is kept apart from the page,
+	// for as long as the console runs.
+	let kept = ScreenState::new();
+	let console = kept.build(|| Console::new(&navigation, host())).provide();
+	on_cleanup(move || drop(kept));
+
 	(navigation, console)
 }
 
