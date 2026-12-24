@@ -3713,7 +3713,7 @@ fn organisation_settings_are_the_drop_in_page_in_the_console_s_look() {
 	let mut screen = Screen::open(settings_of("ana"), &world, DESKTOP);
 	let semantics = screen.semantics();
 	for shown in [
-		"button \"Settings for ana\" [current=page]",
+		"link \"Settings for ana\" [current=page]",
 		"heading(3) \"Single sign-on\"",
 		"heading(3) \"Sign-in policy\"",
 		"heading(3) \"Directory sync\"",
@@ -4365,7 +4365,7 @@ fn an_environment_s_users_are_the_app_s_own() {
 	let mut screen = Screen::open(notes_users_in("production"), &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"App users\" [current=page]"),
+		semantics.contains("link \"App users\" [current=page]"),
 		"{semantics}"
 	);
 	assert_eq!(
@@ -4405,7 +4405,7 @@ fn signing_in_as_a_production_user_waits_for_a_reason() {
 	let mut screen = Screen::open(route.clone(), &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"App users\" [current=page]"),
+		semantics.contains("link \"App users\" [current=page]"),
 		"{semantics}"
 	);
 	screen.shows("Member");
@@ -4535,7 +4535,7 @@ fn an_environment_s_organisations_are_the_app_s_own() {
 	let screen = Screen::open(route, &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"App orgs\" [current=page]"),
+		semantics.contains("link \"App orgs\" [current=page]"),
 		"{semantics}"
 	);
 	assert!(semantics.contains("Bo's Bakery"), "{semantics}");

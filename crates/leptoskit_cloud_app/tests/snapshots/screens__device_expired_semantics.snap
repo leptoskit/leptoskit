@@ -2,7 +2,7 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: expired.semantics()
 ---
-button "LeptosKit Cloud: your projects"
+link "LeptosKit Cloud: your projects"
 button "Switch to dark appearance"
 text "Sign in a terminal"
 heading(1) "This code can't be used"
@@ -12,4 +12,4 @@ text "In your terminal:"
 text "lk cloud login --url https://cloud.example.test"
 button "Copy lk cloud login"
 status "" live=polite atomic
-button "Enter a different code"
+link "Enter a different code"

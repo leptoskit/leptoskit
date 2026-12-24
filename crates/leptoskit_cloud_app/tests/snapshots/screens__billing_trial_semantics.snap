@@ -2,28 +2,28 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
-button "Skip to the page"
+link "Skip to the page"
 banner
-  button "LeptosKit Cloud: your projects"
+  link "LeptosKit Cloud: your projects"
   text "Acme"
   navigation "Where you are"
-    button "Acme: projects"
+    link "Acme: projects"
   status "" live=polite atomic
-  button "Pro plan" [current=page] description="Billing shows this month's spend."
-  button "Docs" description="On leptoskit.dev"
+  link "Pro plan" [current=page] description="Billing shows this month's spend."
+  link "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
-  button "Your account"
+  link "Your account"
 navigation "Console: Acme"
-  button "Your organisations"
-  button "Projects"
+  link "Your organisations"
+  link "Projects"
   list "Projects"
     listitem
-      button "notes"
+      link "notes"
   status "" live=polite atomic
-  button "New project"
+  link "New project"
   group "Organisation"
-    button "Billing" [current=page]
-    button "Settings for Acme"
+    link "Billing" [current=page]
+    link "Settings for Acme"
 main
   heading(1) "Billing"
   text "Plan and usage for Acme."
@@ -52,7 +52,7 @@ main
     text "Total so far"
     text "$20.00"
 navigation "Sections"
-  button "Projects"
-  button "Billing" [current=page]
-  button "Settings for Acme"
-  button "Account"
+  link "Projects"
+  link "Billing" [current=page]
+  link "Settings for Acme"
+  link "Account"
