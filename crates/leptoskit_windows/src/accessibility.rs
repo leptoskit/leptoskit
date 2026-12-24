@@ -634,26 +634,12 @@ pub(crate) fn report_changes(widget: &Rc<Widget>, before: &Aria) {
 /// changed. Call before committing the new props, so the widget still holds
 /// the previously announced text.
 pub(crate) fn announce_live(widget: &Rc<Widget>, props: &NativeProps) {
-	let live = props.aria().effective_live(widget.kind);
+	let before = widget.props.borrow();
+	let news = props.aria().news(before.aria(), widget.kind);
 
-	if live == Live::Off {
-		return;
+	if let Some((text, live)) = news {
+		say(widget, text, live);
 	}
-
-	let Some(text) = props
-		.aria()
-		.live_text
-		.as_deref()
-		.filter(|text| !text.is_empty())
-	else {
-		return;
-	};
-
-	if widget.props.borrow().aria().live_text.as_deref() == Some(text) {
-		return;
-	}
-
-	say(widget, text, live);
 }
 
 /// Has a screen reader say `text` for a widget.

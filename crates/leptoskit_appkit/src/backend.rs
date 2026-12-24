@@ -3,6 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use leptoskit_native::Aria;
 use leptoskit_native::Live;
 use leptoskit_native::Mutation;
 use leptoskit_native::MutationList;
@@ -169,8 +170,8 @@ struct Widget {
 	name: Option<String>,
 	/// What a `Modal` or `Popover` was last told to show.
 	overlay: Option<Overlay>,
-	/// The live-region text announced for this widget, if any, so changes
-	/// post exactly one announcement.
+	/// What the widget holds while it is a live region, so that each change
+	/// is announced once.
 	announced: Option<String>,
 	/// The offset a scroll view was last told to scroll to. It scrolls when
 	/// the offset changes, and not again while it holds the same one.
@@ -235,6 +236,8 @@ impl Widget {
 		self.name.clone_from(&props.id);
 		self.corner_radius = props.corner_radius;
 		self.overlay.clone_from(&props.overlay);
+		self.announced = (props.aria().effective_live(self.kind) != Live::Off)
+			.then(|| props.aria().live_text.clone().unwrap_or_default());
 
 		// A sheet dims the window behind it, so the backdrop a modal draws
 		// on the web has nothing to cover here.
@@ -1521,6 +1524,21 @@ fn load_image(source: &str) -> Option<Retained<NSImage>> {
 }
 
 impl AppKitBackend {
+	/// Has a screen reader say the alerts that came with a batch, once they are
+	/// in place.
+	fn say_new_alerts(&self, mutations: &MutationList) {
+		let absent = Aria::default();
+
+		for mutation in mutations.mutations() {
+			if let Mutation::Create { id, kind, props } = mutation
+				&& let Some((text, live)) = props.aria().news(&absent, *kind)
+				&& let Some(widget) = self.widget(*id)
+			{
+				crate::accessibility::announce(&widget.view, text, live);
+			}
+		}
+	}
+
 	/// Moves keyboard focus to the widget the batch asks to focus, once its
 	/// views are in place.
 	///
@@ -1680,6 +1698,7 @@ impl NativeBackend for AppKitBackend {
 			self.refresh_animations();
 			self.refresh_overlays();
 			self.focus_requested(mutations);
+			self.say_new_alerts(mutations);
 		});
 	}
 
@@ -1724,20 +1743,17 @@ impl NativeBackend for AppKitBackend {
 		let dark_fill = dark_fill(widget.kind, props);
 		let refilled = widget.dark_fill != dark_fill;
 		widget.dark_fill = dark_fill;
-		widget.remember(props);
-		let live = props.aria().effective_live(widget.kind);
-		let announced = (live != Live::Off)
-			.then(|| props.aria().live_text.clone())
-			.flatten()
-			.filter(|text| !text.is_empty());
+		let before = Aria {
+			live: widget.announced.is_some().then_some(Live::Polite),
+			live_text: widget.announced.take(),
+			..Aria::default()
+		};
 
-		if announced != widget.announced {
-			if let Some(text) = &announced {
-				crate::accessibility::announce(&widget.view, text, live);
-			}
-
-			widget.announced = announced;
+		if let Some((text, live)) = props.aria().news(&before, widget.kind) {
+			crate::accessibility::announce(&widget.view, text, live);
 		}
+
+		widget.remember(props);
 
 		if refilled {
 			self.expect_widget(id).set_theme(self.appearance.as_deref());

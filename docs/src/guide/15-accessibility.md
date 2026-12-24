@@ -210,6 +210,8 @@ Status("3 items in your cart") // role=status: polite, atomic
 Alert("Connection lost") // role=alert: assertive
 ```
 
+A `Status` speaks when its text changes, and not when it first appears, so a screen doesn't read out its status line as it opens. To announce something new, keep the region on the screen and change its text. An `Alert` also speaks as soon as it appears.
+
 The web emits the attributes and the browser announces changes. Android uses its native live region. iOS, macOS, Windows, and Linux announce when the resolved region text changes, at high priority for assertive regions. Linux needs GTK 4.14 or newer for this; on an older GTK, a screen reader still reads the region's text when it gets there.
 
 ### Say something no element shows
