@@ -269,6 +269,7 @@ fn assert_android_sources(root: &Path, registry: &Registry) {
 		"NativePluginJobs.kt",
 		"NativeWidgetRenderer.kt",
 		"NativeOverlayView.kt",
+		"NativeColorButton.kt",
 		"NativeWidgetProps.kt",
 		"RenderBatch.kt",
 		"NativeTextMeasurer.kt",

@@ -161,6 +161,10 @@ internal class NativeWidgetProps(
                 }
             }
 
+            is NativeColorButton -> {
+                widget.show(props.value)
+            }
+
             is NativeSelectSpinner -> {
                 widget.applyOptions(props)
             }
