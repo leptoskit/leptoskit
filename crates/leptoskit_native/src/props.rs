@@ -1297,6 +1297,10 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that marks a `Checkbox` as mixed /
 	/// indeterminate.
 	pub const INDETERMINATE: &'static str = "indeterminate";
+	/// The key in [`extra`](RareProps::extra) that holds the language of an
+	/// element and everything inside it, set by
+	/// [`Element::language`](crate::Element::language).
+	pub const LANGUAGE: &'static str = "lang";
 	/// The key in [`extra`](RareProps::extra) that holds link relation tokens
 	/// (`rel="..."`) set by [`Element::rel`](crate::Element::rel).
 	pub const LINK_REL: &'static str = "link_rel";
@@ -1434,6 +1438,24 @@ impl NativeProps {
 				}
 				_ => None,
 			},
+
+			_ => None,
+		}
+	}
+
+	/// The language tag set by [`Element::language`](crate::Element::language),
+	/// when it is made of letters, digits and hyphens as language tags are.
+	#[must_use]
+	pub fn language(&self) -> Option<&str> {
+		match self.extra.get(Self::LANGUAGE) {
+			Some(PropValue::Str(tag))
+				if !tag.is_empty()
+					&& tag
+						.bytes()
+						.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') =>
+			{
+				Some(tag)
+			}
 
 			_ => None,
 		}

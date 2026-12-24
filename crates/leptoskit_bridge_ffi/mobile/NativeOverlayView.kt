@@ -160,6 +160,9 @@ internal class NativeOverlayView(
     /** The view joined a window, so an open overlay may now have somewhere to show. */
     var onWindowChange: (() -> Unit)? = null
 
+    /** A hint opened over the window of the given view. */
+    var onHint: ((View) -> Unit)? = null
+
     /** Offers a key pressed in the overlay's window to the app, which says whether it took it. */
     var onKey: ((ViewGroup, KeyEvent) -> Boolean)? = null
 
@@ -372,7 +375,7 @@ internal class NativeOverlayView(
         }
 
         // TalkBack's cursor stays on the control a hint is about, and it passes over a window without focus.
-        if (opens && hint) NativeAccessibility.announce(below, NativeAccessibility.words(content))
+        if (opens && hint) onHint?.invoke(below)
 
         return opens
     }

@@ -2094,6 +2094,33 @@ impl Element {
 		self
 	}
 
+	/// Says which language this element and everything inside it are in, as a
+	/// language tag such as `ar` or `pt-BR`. A screen reader then speaks the
+	/// words with a voice for that language, instead of reading Arabic with an
+	/// English one. An element inside can name its own, as a quotation does.
+	///
+	/// Name it on the outermost element, beside [`Self::direction`]. On the web
+	/// this is the HTML `lang` attribute, which also picks the quotation marks,
+	/// the hyphenation and the shapes of Chinese and Japanese characters.
+	/// Generated iOS and Android apps pass it to the screen reader. Those of
+	/// macOS, Windows and Linux choose a voice themselves.
+	///
+	/// ```
+	/// use leptoskit_native::components::Text;
+	/// use leptoskit_native::components::View;
+	///
+	/// let page = View()
+	/// 	.language("en")
+	/// 	.child(Text("Her motto:"))
+	/// 	.child(Text("Per aspera ad astra").language("la"));
+	/// assert_eq!(page.props.language(), Some("en"));
+	/// ```
+	#[must_use]
+	pub fn language(mut self, tag: impl std::fmt::Display) -> Self {
+		self.set_extra_nonempty_str(NativeProps::LANGUAGE, tag.to_string());
+		self
+	}
+
 	/// Edits the props in place.
 	#[must_use]
 	pub fn with_props(mut self, edit: impl FnOnce(&mut NativeProps)) -> Self {
