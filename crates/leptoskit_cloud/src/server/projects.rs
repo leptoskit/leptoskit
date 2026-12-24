@@ -71,7 +71,7 @@ pub(crate) fn summary(project: &Project, role: ProjectRole) -> ProjectSummary {
 	}
 }
 
-fn environment_summary(environment: &Environment) -> EnvironmentSummary {
+pub(crate) fn environment_summary(environment: &Environment) -> EnvironmentSummary {
 	EnvironmentSummary {
 		id: environment.id.uuid(),
 		name: environment.name.clone(),
@@ -324,7 +324,24 @@ pub(crate) async fn create_environment(
 		Permission::ManageEnvironments,
 	)
 	.await?;
+	let environment = insert_environment(cx, &access, &project, name, kind).await?;
+	Ok(environment_summary(&environment))
+}
 
+/// Makes the environment `name` in `project`, asleep and without a release.
+/// The caller has checked that `access` may.
+///
+/// # Errors
+///
+/// `Invalid` for a name or a kind it can't have, and `Conflict` when the
+/// name is taken or the project is full.
+pub(crate) async fn insert_environment(
+	cx: &rpc::MutationCx,
+	access: &authorize::Access,
+	project: &Project,
+	name: String,
+	kind: EnvironmentKind,
+) -> rpc::Result<Environment> {
 	if kind == EnvironmentKind::Production || name == PRODUCTION {
 		return Err(rpc::Error::invalid(
 			"invalid_environment: a project has one production environment, `production`, which \
@@ -373,7 +390,7 @@ pub(crate) async fn create_environment(
 		&client(cx.context()),
 	)
 	.await?;
-	Ok(environment_summary(&environment))
+	Ok(environment)
 }
 
 pub(crate) async fn update_environment(
@@ -494,8 +511,24 @@ pub(crate) async fn delete_environment(
 	}
 
 	confirmed(confirm, &row.name, "delete the environment", "name")?;
+	destroy_environment(cx, &access, &project, row).await
+}
+
+/// Deletes `row`, an environment of `project`, and queues its removal from
+/// its cluster. The caller has checked that `access` may, and that it isn't
+/// production.
+///
+/// # Errors
+///
+/// `Conflict` (`deployment_in_flight`) while a release is under way.
+pub(crate) async fn destroy_environment(
+	cx: &rpc::MutationCx,
+	access: &authorize::Access,
+	project: &Project,
+	row: Environment,
+) -> rpc::Result<()> {
 	let removal =
-		super::deployments::before_removal(cx.tx(), &access.organization, &project, &row).await?;
+		super::deployments::before_removal(cx.tx(), &access.organization, project, &row).await?;
 	let target = format!("{} {}", row.id, row.name);
 	row.destroy(cx.tx()).await?;
 	audit::record(

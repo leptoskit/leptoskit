@@ -44,7 +44,7 @@ impl PullRequest {
 		let (Some(repository), Some(number)) = (&change.repository, change.pull_request) else {
 			anyhow::bail!("its repository isn't on GitHub");
 		};
-		super::github::ask("GET", &format!("repos/{repository}/pulls/{number}"), None)
+		crate::github::ask("GET", &format!("repos/{repository}/pulls/{number}"), None)
 	}
 
 	/// The tour in its description, when there is one.

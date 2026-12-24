@@ -10,6 +10,7 @@ mod credentials;
 pub(crate) mod deploy;
 mod external;
 mod operator;
+mod preview;
 pub(crate) mod ship;
 mod stores;
 
@@ -178,6 +179,12 @@ pub enum CloudCommand {
 	Env {
 		#[command(subcommand)]
 		command: EnvCommand,
+	},
+	/// Runs a pull request's version of the app at an address of its own, and
+	/// puts the address on the pull request.
+	Preview {
+		#[command(subcommand)]
+		command: preview::PreviewCommand,
 	},
 	/// Manages an environment's variables.
 	Var {
@@ -911,6 +918,7 @@ fn format_human_with(args: &CloudArgs, result: &Value, offers: deploy::Offers) -
 		CloudCommand::Operator { command } => operator::format_output(command, result),
 		CloudCommand::Users { command } => users::text(command, result),
 		CloudCommand::Test { command } => test_mcp::text(command, result),
+		CloudCommand::Preview { command } => preview::text(command, result),
 		CloudCommand::Org {
 			command: OrgCommand::Rename { organization, .. },
 		} => rename_text(organization, result),
@@ -1239,6 +1247,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Org { command } => organization(command, client),
 		CloudCommand::Project { command } => project(command, args, context),
 		CloudCommand::Env { command } => environment(command, args, context),
+		CloudCommand::Preview { command } => preview::run(command, args, context),
 		CloudCommand::Token { command } => token(command, args, context),
 		CloudCommand::Link { force } => link(args, context, *force),
 		CloudCommand::Var { command } => ship::var(command, args, context),

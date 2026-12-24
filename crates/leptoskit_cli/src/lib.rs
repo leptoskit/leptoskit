@@ -46,6 +46,7 @@ mod fonts;
 pub mod game;
 pub mod generate;
 mod git;
+mod github;
 
 pub mod infra;
 

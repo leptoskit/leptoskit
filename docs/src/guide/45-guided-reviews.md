@@ -102,6 +102,8 @@ leptoskit review --pr 42 --comment
 
 Without `--pr`, it finds the open pull request of the branch you are on. There is one comment. Starting the review again brings it up to date, and stopping the review says so there. It is written with [GitHub's command line tool](https://cli.github.com), as the person who is signed in to it.
 
+The links work while the review runs. For an address that stays up while the pull request is open, without your computer, give the pull request a [preview](41-leptoskit-cloud.md#a-preview-for-every-pull-request).
+
 A relay of your own can't ask people to sign in, so then the comment has the link with the key. The command refuses that in a public repository.
 
 #### A relay of your own
