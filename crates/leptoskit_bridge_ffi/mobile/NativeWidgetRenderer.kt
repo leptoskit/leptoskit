@@ -32,6 +32,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
@@ -110,6 +111,9 @@ internal class NativeWidgetRenderer(
 
     /** The widget this batch asks to focus once, through `Element::focus_on`. */
     private var focusTarget: Long? = null
+
+    /** The control TalkBack goes back to once the menu that hung from it is gone. */
+    private var returning: View? = null
     var onRiveViewportChange: (() -> Unit)? = null
     private val props = NativeWidgetProps { density }
     private val motion = NativeMotion { density }
@@ -272,8 +276,34 @@ internal class NativeWidgetRenderer(
     private fun moveFocus() {
         val view = focusTarget?.let { widgets[it] } ?: return
 
+        returning = null
         view.requestFocus()
         focusScreenReader(view)
+    }
+
+    /**
+     * Has TalkBack go back to the control a menu hung from, once that control's window has input again. In the
+     * app's own window it does so itself, but in a dialog it would start from the top. Focus the app asks for
+     * in the meantime wins.
+     */
+    private fun returnTo(anchor: View) {
+        val back =
+            Runnable {
+                if (returning === anchor && anchor.isAttachedToWindow) focusScreenReader(anchor)
+
+                if (returning === anchor) returning = null
+            }
+        returning = anchor
+        val observer = anchor.viewTreeObserver
+        observer.addOnWindowFocusChangeListener(
+            object : ViewTreeObserver.OnWindowFocusChangeListener {
+                override fun onWindowFocusChanged(hasFocus: Boolean) {
+                    if (!hasFocus) return
+                    anchor.viewTreeObserver.removeOnWindowFocusChangeListener(this)
+                    anchor.post(back)
+                }
+            },
+        )
     }
 
     private fun focusScreenReader(view: View) = view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
@@ -329,6 +359,7 @@ internal class NativeWidgetRenderer(
         NativeOverlayView(context, hangs) { event(id, DISMISS, "") }.apply {
             onKey = ::handleKeyEvent
             onHint = { below -> props.accessibility.announceHint(content, below) }
+            onReturn = ::returnTo
             onWindowChange = {
                 if (!applying && widgets[id] === this) {
                     applying = true
@@ -360,6 +391,7 @@ internal class NativeWidgetRenderer(
         }
         props.apply(view.content, item)
         view.state = item.overlay
+        view.rtl = item.isRtl
         view.hint = item.aria?.role == "tooltip"
         view.styled()
     }
