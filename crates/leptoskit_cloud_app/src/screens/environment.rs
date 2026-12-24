@@ -367,14 +367,16 @@ impl EnvironmentPage {
 			// cluster: no app to ask.
 			Load::Ready(_) | Load::Failed(_) => None,
 		};
-		let test_mcp =
-			console
-				.mounted
-				.get()
-				.then(|| match Load::of(&console.test_mcp.policy, rpc_problem) {
+		let test_mcp = match &status {
+			_ if !console.mounted.get() => None,
+			Load::Ready(status) if answers(status) => {
+				Some(match Load::of(&console.test_mcp.policy, rpc_problem) {
 					Load::Ready(policy) if policy.environment != route.env => Load::Loading,
 					policy => policy,
-				});
+				})
+			}
+			Load::Loading | Load::Ready(_) | Load::Failed(_) => None,
+		};
 
 		let free = nothing_pays(console, &place.organization.plan);
 
