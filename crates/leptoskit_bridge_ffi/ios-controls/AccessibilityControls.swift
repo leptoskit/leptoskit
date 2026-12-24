@@ -95,6 +95,8 @@ extension UIKitControls {
             record(
                 press.accessibilityTraits == [.button, .toggleButton] && press.accessibilityValue == "0",
                 "a custom checkbox is off")
+            try update(#"{"accessibility_label":"All","aria":{"role":"checkbox","aria_checked":"mixed"}}"#)
+            record(press.accessibilityValue == "2", "a custom checkbox is half ticked")
             try update(#"{"accessibility_label":"Large","aria":{"role":"radio","aria_checked":"true"}}"#)
             record(
                 press.accessibilityTraits == [.button, .selected] && press.accessibilityValue == nil,

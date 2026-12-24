@@ -173,11 +173,13 @@ enum WidgetStyle {
             button.isSelected = props.checked ?? false
             button.tintColor = tint
 
-            button.setImage(UIImage(systemName: button.radio ? "circle" : "square"), for: .normal)
-            button.setImage(UIImage(systemName: button.radio ? "largecircle.fill.circle" : "checkmark.square.fill"),
-                for: .selected)
+            let mixed = !button.radio && props.isMixed
+            let off = button.radio ? "circle" : mixed ? "minus.square.fill" : "square"
+            let on = button.radio ? "largecircle.fill.circle" : mixed ? off : "checkmark.square.fill"
+            button.setImage(UIImage(systemName: off), for: .normal)
+            button.setImage(UIImage(systemName: on), for: .selected)
             // A radio button is the selected one of its group, and a checkbox is on or off as a switch is.
-            button.accessibilityValue = button.radio ? nil : button.isSelected ? "1" : "0"
+            button.accessibilityValue = button.radio ? nil : mixed ? "2" : button.isSelected ? "1" : "0"
             button.accessibilityTraits = button.radio ? .button : [.button, .toggleButton]
 
             if button.radio, button.isSelected { button.accessibilityTraits.insert(.selected) }

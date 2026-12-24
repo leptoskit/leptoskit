@@ -18,7 +18,12 @@ class AccessibilityTest {
     private class Scene {
         val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
         val events = mutableListOf<Int>()
-        val renderer = NativeWidgetRenderer(root, { _, kind, _ -> events.add(kind) })
+        val payloads = mutableListOf<String>()
+        val renderer =
+            NativeWidgetRenderer(root, { _, kind, payload ->
+                events.add(kind)
+                payloads.add(payload)
+            })
 
         fun create(
             id: Long,
@@ -119,6 +124,38 @@ class AccessibilityTest {
         scene {
             create(1, "switch", """{"accessibility_label":"Wi-Fi","checked":true,"aria":{"role":"switch","aria_description":"Home"}}""")
             assertTrue(info(root.getChildAt(0)).isChecked)
+        }
+
+    @Test
+    fun aHalfTickedBoxSaysSo() =
+        scene {
+            fun props(
+                checked: Boolean,
+                mixed: Boolean,
+            ) = """{"accessibility_label":"All","checked":$checked,"extra":{"indeterminate":{"Bool":$mixed},""" +
+                """"mixed_label":{"Str":"Partially checked"}}}"""
+            create(1, "checkbox", props(checked = true, mixed = true))
+            val box = root.getChildAt(0) as NativeCheckBox
+            assertTrue(box.mixed)
+            assertFalse(info(box).isChecked)
+
+            if (Build.VERSION.SDK_INT >= 30) assertEquals("Partially checked", info(box).stateDescription)
+            val drawn = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
+            box.layout(0, 0, 64, 64)
+            box.draw(android.graphics.Canvas(drawn))
+            box.performClick()
+            assertEquals("it is on under the line, so a press turns it off", """{"checked":false}""", payloads.last())
+
+            update(1, props(checked = true, mixed = false))
+            assertFalse(box.mixed)
+            assertTrue(info(box).isChecked)
+
+            if (Build.VERSION.SDK_INT >= 30) assertFalse(info(box).stateDescription == "Partially checked")
+
+            val words = """"extra":{"mixed_label":{"Str":"Partly"}}"""
+            create(2, "pressable", """{"accessibility_label":"Mute","aria":{"aria_pressed":"mixed"},$words}""")
+
+            if (Build.VERSION.SDK_INT >= 30) assertEquals("Partly", info(root.getChildAt(1)).stateDescription)
         }
 
     @Test

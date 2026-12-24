@@ -36,6 +36,9 @@ pub struct ComponentLabels {
 	pub notifications: String,
 	/// What screen readers call the button that closes a toast.
 	pub dismiss_notification: String,
+	/// What `TalkBack` calls a half-ticked box, or a toggle that is neither
+	/// on nor off. Every other screen reader has a word of its own for it.
+	pub partially_checked: String,
 }
 
 impl Default for ComponentLabels {
@@ -48,6 +51,7 @@ impl Default for ComponentLabels {
 			close: "Close".to_owned(),
 			notifications: "Notifications".to_owned(),
 			dismiss_notification: "Dismiss notification".to_owned(),
+			partially_checked: "Partially checked".to_owned(),
 		}
 	}
 }
@@ -84,6 +88,6 @@ pub fn provide_component_labels(labels: impl Fn() -> ComponentLabels + Send + Sy
 }
 
 /// The words for a component that is being built now.
-pub(super) fn labels() -> ComponentLabels {
+pub(crate) fn labels() -> ComponentLabels {
 	use_context::<Provided>().map_or_else(ComponentLabels::default, |provided| (provided.0)())
 }
