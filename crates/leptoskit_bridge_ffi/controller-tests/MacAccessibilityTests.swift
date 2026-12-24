@@ -94,6 +94,30 @@ struct MacAccessibilityTests {
         #expect(header.accessibilityColumnHeaderUIElements()?.isEmpty == true, "it would be said twice")
     }
 
+    /// VoiceOver says a header before each cell of its column.
+    @Test func aHeaderWithAControlIsSaidInWords() throws {
+        let scene = try Scene(mutations: """
+        {"Create":{"id":1,"kind":"view","props":{"aria":{"role":"table"}}}},
+        {"Create":{"id":2,"kind":"view","props":{"aria":{"role":"row"}}}},
+        {"Create":{"id":3,"kind":"view","props":{"aria":{"role":"columnheader"}}}},
+        {"Create":{"id":4,"kind":"pressable","props":{"accessibility_label":"Moons"}}},
+        {"Create":{"id":5,"kind":"view","props":{"aria":{"role":"row"}}}},
+        {"Create":{"id":6,"kind":"text","props":{"text":"2","aria":{"role":"cell"}}}},
+        {"InsertChild":{"parent":1,"child":2,"index":0}},
+        {"InsertChild":{"parent":2,"child":3,"index":0}},
+        {"InsertChild":{"parent":3,"child":4,"index":0}},
+        {"InsertChild":{"parent":1,"child":5,"index":1}},
+        {"InsertChild":{"parent":5,"child":6,"index":0}}
+        """)
+        let cell = try #require(scene.renderer.widgets[6])
+        let headers = try #require(cell.accessibilityColumnHeaderUIElements() as? [NSAccessibilityElement])
+        #expect(headers.map { $0.accessibilityValue() as? String } == ["Moons"])
+        #expect(headers.first?.accessibilityRole() == .staticText)
+        let table = try scene.view()
+        let header = try #require(scene.renderer.widgets[3])
+        #expect(table.accessibilityColumnHeaderUIElements() as? [NSView] == [header])
+    }
+
     @Test func onlyATableOffersRows() throws {
         let (scene, cells) = try planets()
         let table = try scene.view()
