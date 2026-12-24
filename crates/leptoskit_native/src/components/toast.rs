@@ -66,6 +66,8 @@ pub const DEFAULT_DURATION: Duration = Duration::from_millis(5_000);
 pub const OPEN_DELAY: Duration = Duration::from_millis(450);
 /// Text erase + shrink back to the shape.
 pub const CLOSING_DURATION: Duration = Duration::from_millis(340);
+/// How long the live regions keep the words of a toast that has just come.
+const NEWS_DURATION: Duration = Duration::from_secs(1);
 /// Shape leaves the screen.
 pub const EXIT_DURATION: Duration = Duration::from_millis(220);
 
@@ -403,9 +405,10 @@ pub struct ToasterState {
 	pub toasts: Vec<ToastItem>,
 	/// Stack anchor.
 	pub position: ToastPosition,
-	/// Polite live-region text.
+	/// Polite live-region text. Empty again a second after a toast has come:
+	/// a screen reader has said it by then and finds the words on the toast.
 	pub status: String,
-	/// Assertive live-region text.
+	/// Assertive live-region text, empty again after a second too.
 	pub alert: String,
 }
 
@@ -440,6 +443,8 @@ pub struct Toaster {
 	owner: HashMap<String, String>,
 	counter: u64,
 	announce_flip: bool,
+	/// When the live regions lose their words, once a poll has set it.
+	news_until: Option<Instant>,
 }
 
 impl Default for Toaster {
@@ -459,6 +464,7 @@ impl Toaster {
 			owner: HashMap::new(),
 			counter: 0,
 			announce_flip: false,
+			news_until: None,
 		}
 	}
 
@@ -741,6 +747,12 @@ impl Toaster {
 		for id in ids {
 			self.poll_one(&id, now);
 		}
+
+		if !(self.state.status.is_empty() && self.state.alert.is_empty())
+			&& now >= *self.news_until.get_or_insert(now + NEWS_DURATION)
+		{
+			self.forget_news();
+		}
 	}
 
 	fn poll_one(&mut self, id: &str, now: Instant) {
@@ -928,6 +940,16 @@ impl Toaster {
 		} else {
 			self.state.status = text;
 		}
+
+		self.news_until = None;
+	}
+
+	/// Empties the live regions. A screen reader that goes through the page
+	/// would find a toast's words twice, and still once it is gone.
+	fn forget_news(&mut self) {
+		self.state.status.clear();
+		self.state.alert.clear();
+		self.news_until = None;
 	}
 
 	fn forget(&mut self, id: &str) {
@@ -935,6 +957,11 @@ impl Toaster {
 		self.owner.remove(id);
 		self.live.retain(|_, live| live != id);
 		self.state.toasts.retain(|toast| toast.id != id);
+
+		// The app may poll no longer without a toast.
+		if self.state.toasts.is_empty() {
+			self.forget_news();
+		}
 	}
 
 	fn resolve(&self, id: &str) -> String {
@@ -1599,6 +1626,40 @@ mod tests {
 		toaster.error("Boom", ToastOptions::new().description("card declined"));
 		assert!(toaster.state().alert.contains("Boom"));
 		assert!(toaster.state().alert.contains("card declined"));
+		assert_eq!(toaster.state().status, "");
+	}
+
+	#[test]
+	fn the_live_regions_keep_a_toast_s_words_for_a_second() {
+		let mut toaster = Toaster::new();
+		let start = Instant::now();
+		toaster.error("Payment failed", ToastOptions::new());
+		toaster.poll(start);
+		toaster.poll(start + OPEN_DELAY);
+		assert!(toaster.state().alert.contains("Payment failed"));
+		toaster.poll(start + NEWS_DURATION);
+		assert_eq!(toaster.state().alert, "");
+		assert_eq!(toaster.state().toasts[0].title, "Payment failed");
+
+		// What comes next has its own second.
+		let later = start + Duration::from_secs(10);
+		toaster.info("Trying again", ToastOptions::new());
+		toaster.poll(later);
+		assert!(toaster.state().status.contains("Trying again"));
+		toaster.poll(later + NEWS_DURATION);
+		assert_eq!(toaster.state().status, "");
+	}
+
+	#[test]
+	fn a_toast_that_goes_early_takes_its_words_along() {
+		let mut toaster = Toaster::new();
+		let start = Instant::now();
+		toaster.success("Saved", ToastOptions::new());
+		toaster.poll(start);
+		toaster.dismiss(None, true);
+		toaster.poll(start);
+		toaster.poll(start + EXIT_DURATION);
+		assert!(toaster.state().toasts.is_empty());
 		assert_eq!(toaster.state().status, "");
 	}
 
