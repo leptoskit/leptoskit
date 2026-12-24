@@ -624,3 +624,42 @@ fn a_screen_reader_knows_where_it_is_in_a_table() {
 	);
 	assert!(!table.missing && !table.outside);
 }
+
+#[test]
+fn a_list_item_goes_by_its_text() {
+	let item = || View().role(Role::ListItem).class("shrink-0");
+	let list = move || {
+		View()
+			.role(Role::List)
+			.aria_label("Fruit")
+			.class("w-full h-full")
+			.children([
+				item().child(Text("Apples")),
+				item().children([Text("Pears"), Text("three left")]),
+				item().children([Text("Plums"), Button("Remove")]),
+				item().aria_label("Figs, dried").child(Text("Figs")),
+			])
+	};
+	let heard = show(list, |window| Client::new(window)?.listen());
+	let read = heard
+		.iter()
+		.map(|heard| (heard.name.as_str(), heard.place))
+		.take(10)
+		.collect::<Vec<_>>();
+
+	assert_eq!(
+		read,
+		[
+			("Fruit", [0, 0]),
+			("Apples", [1, 4]),
+			("Pears three left", [2, 4]),
+			("Pears", [0, 0]),
+			("three left", [0, 0]),
+			("", [3, 4]),
+			("Plums", [0, 0]),
+			("Remove", [0, 0]),
+			("Figs, dried", [4, 4]),
+			("Figs", [0, 0]),
+		]
+	);
+}

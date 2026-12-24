@@ -454,7 +454,9 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
 
 				match name {
 					Some(name) => VARIANT::from(name),
-					None if table::is_cell(aria.role) => VARIANT::from(words(&widget).as_str()),
+					None if table::is_cell(aria.role) || widget.is_named_by_text() => {
+						VARIANT::from(words(&widget).as_str())
+					}
 					// The window's own text is the name.
 					None => VARIANT::default(),
 				}
@@ -681,7 +683,7 @@ pub(crate) fn announce_live(widget: &Rc<Widget>, props: &NativeProps) {
 	}
 }
 
-/// All the text in an element, as a browser names a table's cell by it.
+/// All the text in an element: what a cell, an item or a hint says.
 pub(crate) fn words(widget: &Widget) -> String {
 	let mut found = Vec::new();
 

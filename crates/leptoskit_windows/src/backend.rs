@@ -1119,7 +1119,41 @@ impl Widget {
 			let whole = props.names_itself() && props.aria().role.is_some_and(Role::reads_as_one);
 			drop(props);
 			whole || parent.told_by_ancestor()
-		})
+		}) || self.is_all_of_an_item()
+	}
+
+	/// Whether this is a list item that goes by the text in it: it has no
+	/// name of its own, and no control that could be reached without it.
+	pub fn is_named_by_text(&self) -> bool {
+		let props = self.props.borrow();
+
+		props.aria().role == Some(Role::ListItem) && !props.names_itself() && !self.holds_control()
+	}
+
+	/// Whether this is the only text in a list item, which goes by it.
+	fn is_all_of_an_item(&self) -> bool {
+		if self.kind != NativeKind::Text || self.props.borrow().aria().role.is_some() {
+			return false;
+		}
+
+		let mut around = self.parent.borrow().upgrade();
+
+		while let Some(widget) = around {
+			if widget.is_named_by_text() {
+				let props = self.props.borrow();
+
+				return props.spoken_text() == Some(crate::accessibility::words(&widget).as_str());
+			}
+
+			// The item's text can be in a row of its own, and no further in.
+			if widget.props.borrow().aria().role.is_some() {
+				return false;
+			}
+
+			around = widget.parent.borrow().upgrade();
+		}
+
+		false
 	}
 
 	/// Whether assistive technology skips this widget: hidden from it by the
