@@ -146,13 +146,12 @@ enum WidgetAccessibility {
     }
 
     /// How VoiceOver reads a plain view. UIKit hides everything inside a view that is an element, so a named
-    /// one that holds others is one only when its role reads as one thing.
+    /// one that holds others is one only when its role reads as one thing. One whose parts are all hidden, such
+    /// as a row of a list that says itself in one sentence, has only its name to read.
     private static func reading(_ props: WidgetProps) -> ContainerView.Reading {
         guard !(props.accessibilityLabel ?? "").isEmpty else { return .contents }
 
-        guard let role = props.aria?.role else { return .nameUnlessItHoldsElements }
-
-        return WidgetAria.readAsOne.contains(role) ? .name : .contents
+        return props.aria?.role.map(WidgetAria.readAsOne.contains) == true ? .name : .nameUnlessItHoldsElements
     }
 
     /// VoiceOver says a group's or a landmark's name on the way in, and where a list starts and ends.

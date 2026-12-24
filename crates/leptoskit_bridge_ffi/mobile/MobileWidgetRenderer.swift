@@ -793,16 +793,32 @@ extension MobileWidgetRenderer {
         for id in scrollViewIds {
             guard let scroll = widgets[id] as? UIScrollView, !(scroll is UITextView) else { continue }
             let size = scroll.subviews.reduce(CGSize.zero) { size, child in
-
-                guard !exits.contains(child) else { return size }
+                // UIKit's scroll indicators are in there too, at the end of what is in sight.
+                guard widgets[child.tag] === child, !exits.contains(child) else { return size }
 
                 return CGSize(
                     width: max(size.width, child.frame.maxX),
                     height: max(size.height, child.frame.maxY))
             }
 
-            if scroll.contentSize != size { scroll.contentSize = size }
+            if scroll.contentSize != size {
+                scroll.contentSize = size
+                staysInside(scroll)
+            }
         }
+    }
+
+    /// Moves a scroll view back when what it holds got shorter than where it had scrolled to, which UIKit
+    /// leaves until the next touch. A scroll view someone is moving springs back by itself.
+    private func staysInside(_ scroll: UIScrollView) {
+        guard !scroll.isTracking, !scroll.isDecelerating else { return }
+        let inset = scroll.adjustedContentInset
+        let most = CGPoint(
+            x: max(-inset.left, scroll.contentSize.width + inset.right - scroll.bounds.width),
+            y: max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height))
+        let offset = CGPoint(x: min(scroll.contentOffset.x, most.x), y: min(scroll.contentOffset.y, most.y))
+
+        if scroll.contentOffset != offset { scroll.contentOffset = offset }
     }
 
     /// Scrolls each view whose target changed, once its frame and content size are current.

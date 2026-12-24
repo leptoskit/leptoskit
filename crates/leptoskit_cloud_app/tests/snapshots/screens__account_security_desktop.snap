@@ -91,11 +91,11 @@ view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visible=true 
                   button text=Some("Security") label=None value=None frame=(353.0,193.5,84.6,44.0) visible=true enabled=true
               view text=None label=Some("Security") value=None frame=(273.0,261.5,720.0,1450.5) visible=true enabled=true
                 text text=Some("Security") label=None value=None frame=(273.0,261.5,720.0,26.0) visible=true enabled=true
-                view text=None label=None value=None frame=(273.0,303.5,720.0,1450.5) visible=true enabled=true
+                view text=None label=None value=None frame=(273.0,303.5,720.0,372.2) visible=true enabled=true
                   view text=None label=None value=None frame=(294.0,324.5,678.0,72.4) visible=true enabled=true
                     text text=Some("Passkeys") label=None value=None frame=(294.0,324.5,678.0,23.4) visible=true enabled=true
                     text text=Some("Sign in with your fingerprint, face, or screen lock. A passkey only works on this site, so it can't be phished.") label=None value=None frame=(294.0,351.9,560.0,45.0) visible=true enabled=true
-                  view text=None label=None value=None frame=(294.0,424.9,678.0,1308.1) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,424.9,678.0,229.8) visible=true enabled=true
                     view text=None label=None value=None frame=(294.0,424.9,1.0,1.0) visible=true enabled=true
                       text text=Some("") label=None value=None frame=(294.0,424.9,1.0,16.0) visible=true enabled=true
                     view text=None label=None value=None frame=(294.0,424.9,678.0,72.9) visible=true enabled=true
@@ -117,87 +117,87 @@ view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visible=true 
                         button text=Some("Rename") label=Some("Rename YubiKey 5") value=None frame=(857.1,544.7,51.4,19.1) visible=true enabled=true
                         button text=Some("Remove") label=Some("Remove YubiKey 5") value=None frame=(920.6,544.7,51.4,19.1) visible=true enabled=true
                     button text=Some("Add a passkey") label=None value=None frame=(294.0,610.7,146.4,44.0) visible=true enabled=true
-                view text=None label=None value=None frame=(273.0,1770.0,720.0,1450.5) visible=false enabled=true
-                  view text=None label=None value=None frame=(294.0,1791.0,678.0,72.4) visible=false enabled=true
-                    text text=Some("Two-step verification") label=None value=None frame=(294.0,1791.0,678.0,23.4) visible=false enabled=true
-                    text text=Some("A second step after your email or password, so a stolen password isn't enough.") label=None value=None frame=(294.0,1818.4,560.0,45.0) visible=false enabled=true
-                  view text=None label=None value=None frame=(294.0,1891.4,678.0,1308.1) visible=false enabled=true
-                    view text=None label=None value=None frame=(294.0,1891.4,1.0,1.0) visible=false enabled=true
-                      text text=Some("") label=None value=None frame=(294.0,1891.4,1.0,16.0) visible=true enabled=true
-                    view text=None label=None value=None frame=(294.0,1891.4,678.0,70.9) visible=false enabled=true
-                      view text=None label=None value=None frame=(294.0,1899.4,399.6,54.9) visible=false enabled=true
-                        view text=None label=None value=None frame=(294.0,1899.4,399.6,17.1) visible=false enabled=true
-                          text text=Some("Authenticator app") label=None value=None frame=(294.0,1899.4,145.7,17.1) visible=false enabled=true
-                        text text=Some("Codes from an app such as 1Password, Google Authenticator, or Authy.") label=None value=None frame=(294.0,1918.5,399.6,35.8) visible=false enabled=true
-                      view text=None label=None value=None frame=(705.6,1904.8,266.4,44.0) visible=false enabled=true
-                        button text=Some("Set up an authenticator app") label=None value=None frame=(705.6,1904.8,266.4,44.0) visible=false enabled=true
-                    view text=None label=None value=None frame=(294.0,1982.3,678.0,56.7) visible=false enabled=true
-                      view text=None label=None value=None frame=(294.0,1990.3,678.0,40.7) visible=false enabled=true
-                        view text=None label=None value=None frame=(294.0,1990.3,678.0,20.9) visible=false enabled=true
-                          text text=Some("Passkey") label=None value=None frame=(294.0,1992.2,60.0,17.1) visible=false enabled=true
-                          text text=Some("Default") label=None value=None frame=(362.0,1990.3,70.0,20.9) visible=false enabled=true
-                        text text=Some("Any of your 2 passkeys works as the second step too.") label=None value=None frame=(294.0,2013.2,560.0,17.9) visible=false enabled=true
-                    view text=None label=None value=None frame=(294.0,2059.0,678.0,72.9) visible=false enabled=true
-                      view text=None label=None value=None frame=(294.0,2067.0,546.0,56.9) visible=false enabled=true
-                        view text=None label=None value=None frame=(294.0,2067.0,546.0,17.1) visible=false enabled=true
-                          text text=Some("Backup codes") label=None value=None frame=(294.0,2067.0,102.9,17.1) visible=false enabled=true
-                        text text=Some("None left. Make new ones in case you lose your phone or passkey.") label=None value=None frame=(294.0,2086.2,546.0,17.9) visible=false enabled=true
-                        text text=Some("Making new ones stops the old ones working.") label=None value=None frame=(294.0,2106.0,546.0,17.9) visible=false enabled=true
-                      view text=None label=None value=None frame=(852.0,2085.9,120.0,19.1) visible=false enabled=true
-                        button text=Some("Make new codes") label=None value=None frame=(852.0,2085.9,120.0,19.1) visible=false enabled=true
-                view text=None label=None value=None frame=(273.0,3236.5,720.0,1450.5) visible=false enabled=true
-                  view text=None label=None value=None frame=(294.0,3257.5,678.0,49.9) visible=false enabled=true
-                    text text=Some("Active devices") label=None value=None frame=(294.0,3257.5,678.0,23.4) visible=false enabled=true
-                    text text=Some("Where you're signed in. Sign out of any you don't recognise.") label=None value=None frame=(294.0,3284.9,560.0,22.5) visible=false enabled=true
-                  view text=None label=None value=None frame=(294.0,3335.4,678.0,1330.6) visible=false enabled=true
-                    view text=None label=None value=None frame=(294.0,3335.4,1.0,1.0) visible=false enabled=true
-                      text text=Some("") label=None value=None frame=(294.0,3335.4,1.0,16.0) visible=true enabled=true
-                    view text=None label=None value=None frame=(294.0,3335.4,678.0,56.7) visible=false enabled=true
-                      view text=None label=None value=None frame=(294.0,3343.4,678.0,40.7) visible=false enabled=true
-                        view text=None label=None value=None frame=(294.0,3343.4,678.0,20.9) visible=false enabled=true
-                          text text=Some("Firefox 133 on macOS") label=None value=None frame=(294.0,3345.3,171.4,17.1) visible=false enabled=true
-                          text text=Some("This device") label=None value=None frame=(473.4,3343.4,99.7,20.9) visible=false enabled=true
-                        text text=Some("Signed\u{a0}in\u{a0}18\u{a0}November\u{a0}2026, last\u{a0}used\u{a0}18\u{a0}November\u{a0}2026") label=None value=None frame=(294.0,3366.3,560.0,17.9) visible=false enabled=true
-                    view text=None label=None value=None frame=(294.0,3412.1,678.0,53.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(294.0,3420.1,597.4,37.0) visible=false enabled=true
-                        view text=None label=None value=None frame=(294.0,3420.1,597.4,17.1) visible=false enabled=true
-                          text text=Some("lk cloud 0.9.0 on ana-mbp") label=None value=None frame=(294.0,3420.1,214.3,17.1) visible=false enabled=true
-                        text text=Some("Signed\u{a0}in\u{a0}18\u{a0}November\u{a0}2026, last\u{a0}used\u{a0}20\u{a0}November\u{a0}2026") label=None value=None frame=(294.0,3439.3,560.0,17.9) visible=false enabled=true
-                      view text=None label=None value=None frame=(903.4,3429.1,68.6,19.1) visible=false enabled=true
-                        button text=Some("Sign out") label=Some("Sign out lk cloud 0.9.0 on ana-mbp") value=None frame=(903.4,3429.1,68.6,19.1) visible=false enabled=true
-                    button text=Some("Sign out other devices") label=None value=None frame=(294.0,3485.1,223.6,44.0) visible=false enabled=true
-                view text=None label=None value=None frame=(273.0,4703.0,720.0,1450.5) visible=false enabled=true
-                  view text=None label=None value=None frame=(294.0,4724.0,678.0,72.4) visible=false enabled=true
-                    text text=Some("Connected apps") label=None value=None frame=(294.0,4724.0,678.0,23.4) visible=false enabled=true
-                    text text=Some("Apps you let use your account. Disconnect one and it's signed out straight away.") label=None value=None frame=(294.0,4751.4,560.0,45.0) visible=false enabled=true
-                  view text=None label=None value=None frame=(294.0,4824.4,678.0,1308.1) visible=false enabled=true
-                    view text=None label=None value=None frame=(294.0,4824.4,1.0,1.0) visible=false enabled=true
-                      text text=Some("") label=None value=None frame=(294.0,4824.4,1.0,16.0) visible=true enabled=true
-                    view text=None label=None value=None frame=(294.0,4824.4,678.0,108.6) visible=false enabled=true
-                      view text=None label=None value=None frame=(294.0,4832.4,580.3,92.6) visible=false enabled=true
-                        view text=None label=None value=None frame=(294.0,4832.4,580.3,17.1) visible=false enabled=true
-                          text text=Some("LeptosKit CLI") label=None value=None frame=(294.0,4832.4,111.4,17.1) visible=false enabled=true
-                        text text=Some("Sign you in with your account. See your email address. Act as you in the cloud: see and change your organisations, projects, environments, and tokens.") label=None value=None frame=(294.0,4851.5,560.0,53.6) visible=false enabled=true
-                        text text=Some("Last used 3\u{a0}December\u{a0}2026") label=None value=None frame=(294.0,4907.2,560.0,17.9) visible=false enabled=true
-                      view text=None label=None value=None frame=(886.3,4869.1,85.7,19.1) visible=false enabled=true
-                        button text=Some("Disconnect") label=Some("Disconnect LeptosKit CLI") value=None frame=(886.3,4869.1,85.7,19.1) visible=false enabled=true
-                view text=None label=None value=None frame=(273.0,6169.5,720.0,1450.5) visible=false enabled=true
-                  view text=None label=None value=None frame=(294.0,6190.5,678.0,49.9) visible=false enabled=true
-                    text text=Some("Recent activity") label=None value=None frame=(294.0,6190.5,678.0,23.4) visible=false enabled=true
-                    text text=Some("Sign-ins and changes to your account, newest first.") label=None value=None frame=(294.0,6217.9,560.0,22.5) visible=false enabled=true
-                  view text=None label=None value=None frame=(294.0,6268.4,678.0,1330.6) visible=false enabled=true
-                    view text=None label=None value=None frame=(294.0,6268.4,678.0,53.0) visible=false enabled=true
-                      view text=None label=None value=None frame=(294.0,6276.4,678.0,37.0) visible=false enabled=true
-                        view text=None label=None value=None frame=(294.0,6276.4,678.0,17.1) visible=false enabled=true
-                          text text=Some("Signed in") label=None value=None frame=(294.0,6276.4,77.1,17.1) visible=false enabled=true
-                        text text=Some("18\u{a0}November\u{a0}2026,\u{a0}09:00\u{a0}UTC, in\u{a0}Firefox\u{a0}133\u{a0}on\u{a0}macOS") label=None value=None frame=(294.0,6295.5,560.0,17.9) visible=false enabled=true
-                view text=None label=None value=None frame=(273.0,7636.0,720.0,1450.5) visible=false enabled=true
-                  view text=None label=None value=None frame=(294.0,7657.0,678.0,72.4) visible=false enabled=true
-                    text text=Some("Delete account") label=None value=None frame=(294.0,7657.0,678.0,23.4) visible=false enabled=true
-                    text text=Some("Deletes your account and everything in it, and signs out every device. This can't be undone.") label=None value=None frame=(294.0,7684.4,560.0,45.0) visible=false enabled=true
-                  view text=None label=None value=None frame=(294.0,7757.4,678.0,1308.1) visible=false enabled=true
-                    view text=None label=None value=None frame=(294.0,7757.4,678.0,44.0) visible=false enabled=true
-                      button text=Some("Delete account") label=None value=None frame=(294.0,7757.4,155.0,44.0) visible=false enabled=true
+                view text=None label=None value=None frame=(273.0,691.7,720.0,382.9) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,712.7,678.0,72.4) visible=true enabled=true
+                    text text=Some("Two-step verification") label=None value=None frame=(294.0,712.7,678.0,23.4) visible=true enabled=true
+                    text text=Some("A second step after your email or password, so a stolen password isn't enough.") label=None value=None frame=(294.0,740.1,560.0,45.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,813.1,678.0,240.5) visible=true enabled=true
+                    view text=None label=None value=None frame=(294.0,813.1,1.0,1.0) visible=true enabled=true
+                      text text=Some("") label=None value=None frame=(294.0,813.1,1.0,16.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(294.0,813.1,678.0,70.9) visible=true enabled=true
+                      view text=None label=None value=None frame=(294.0,821.1,399.6,54.9) visible=true enabled=true
+                        view text=None label=None value=None frame=(294.0,821.1,399.6,17.1) visible=true enabled=true
+                          text text=Some("Authenticator app") label=None value=None frame=(294.0,821.1,145.7,17.1) visible=true enabled=true
+                        text text=Some("Codes from an app such as 1Password, Google Authenticator, or Authy.") label=None value=None frame=(294.0,840.2,399.6,35.8) visible=true enabled=true
+                      view text=None label=None value=None frame=(705.6,826.5,266.4,44.0) visible=true enabled=true
+                        button text=Some("Set up an authenticator app") label=None value=None frame=(705.6,826.5,266.4,44.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(294.0,904.0,678.0,56.7) visible=true enabled=true
+                      view text=None label=None value=None frame=(294.0,912.0,678.0,40.7) visible=true enabled=true
+                        view text=None label=None value=None frame=(294.0,912.0,678.0,20.9) visible=true enabled=true
+                          text text=Some("Passkey") label=None value=None frame=(294.0,913.8,60.0,17.1) visible=true enabled=true
+                          text text=Some("Default") label=None value=None frame=(362.0,912.0,70.0,20.9) visible=true enabled=true
+                        text text=Some("Any of your 2 passkeys works as the second step too.") label=None value=None frame=(294.0,934.8,560.0,17.9) visible=true enabled=true
+                    view text=None label=None value=None frame=(294.0,980.7,678.0,72.9) visible=true enabled=true
+                      view text=None label=None value=None frame=(294.0,988.7,546.0,56.9) visible=true enabled=true
+                        view text=None label=None value=None frame=(294.0,988.7,546.0,17.1) visible=true enabled=true
+                          text text=Some("Backup codes") label=None value=None frame=(294.0,988.7,102.9,17.1) visible=true enabled=true
+                        text text=Some("None left. Make new ones in case you lose your phone or passkey.") label=None value=None frame=(294.0,1007.9,546.0,17.9) visible=true enabled=true
+                        text text=Some("Making new ones stops the old ones working.") label=None value=None frame=(294.0,1027.7,546.0,17.9) visible=true enabled=true
+                      view text=None label=None value=None frame=(852.0,1007.6,120.0,19.1) visible=true enabled=true
+                        button text=Some("Make new codes") label=None value=None frame=(852.0,1007.6,120.0,19.1) visible=true enabled=true
+                view text=None label=None value=None frame=(273.0,1090.6,720.0,313.6) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,1111.6,678.0,49.9) visible=true enabled=true
+                    text text=Some("Active devices") label=None value=None frame=(294.0,1111.6,678.0,23.4) visible=true enabled=true
+                    text text=Some("Where you're signed in. Sign out of any you don't recognise.") label=None value=None frame=(294.0,1139.0,560.0,22.5) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,1189.5,678.0,193.8) visible=true enabled=true
+                    view text=None label=None value=None frame=(294.0,1189.5,1.0,1.0) visible=true enabled=true
+                      text text=Some("") label=None value=None frame=(294.0,1189.5,1.0,16.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(294.0,1189.5,678.0,56.7) visible=true enabled=true
+                      view text=None label=None value=None frame=(294.0,1197.5,678.0,40.7) visible=true enabled=true
+                        view text=None label=None value=None frame=(294.0,1197.5,678.0,20.9) visible=true enabled=true
+                          text text=Some("Firefox 133 on macOS") label=None value=None frame=(294.0,1199.4,171.4,17.1) visible=true enabled=true
+                          text text=Some("This device") label=None value=None frame=(473.4,1197.5,99.7,20.9) visible=true enabled=true
+                        text text=Some("Signed\u{a0}in\u{a0}18\u{a0}November\u{a0}2026, last\u{a0}used\u{a0}18\u{a0}November\u{a0}2026") label=None value=None frame=(294.0,1220.4,560.0,17.9) visible=true enabled=true
+                    view text=None label=None value=None frame=(294.0,1266.2,678.0,53.0) visible=true enabled=true
+                      view text=None label=None value=None frame=(294.0,1274.2,597.4,37.0) visible=true enabled=true
+                        view text=None label=None value=None frame=(294.0,1274.2,597.4,17.1) visible=true enabled=true
+                          text text=Some("lk cloud 0.9.0 on ana-mbp") label=None value=None frame=(294.0,1274.2,214.3,17.1) visible=true enabled=true
+                        text text=Some("Signed\u{a0}in\u{a0}18\u{a0}November\u{a0}2026, last\u{a0}used\u{a0}20\u{a0}November\u{a0}2026") label=None value=None frame=(294.0,1293.4,560.0,17.9) visible=true enabled=true
+                      view text=None label=None value=None frame=(903.4,1283.2,68.6,19.1) visible=true enabled=true
+                        button text=Some("Sign out") label=Some("Sign out lk cloud 0.9.0 on ana-mbp") value=None frame=(903.4,1283.2,68.6,19.1) visible=true enabled=true
+                    button text=Some("Sign out other devices") label=None value=None frame=(294.0,1339.3,223.6,44.0) visible=true enabled=true
+                view text=None label=None value=None frame=(273.0,1420.3,720.0,251.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,1441.3,678.0,72.4) visible=true enabled=true
+                    text text=Some("Connected apps") label=None value=None frame=(294.0,1441.3,678.0,23.4) visible=true enabled=true
+                    text text=Some("Apps you let use your account. Disconnect one and it's signed out straight away.") label=None value=None frame=(294.0,1468.7,560.0,45.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(294.0,1541.7,678.0,108.6) visible=true enabled=true
+                    view text=None label=None value=None frame=(294.0,1541.7,1.0,1.0) visible=true enabled=true
+                      text text=Some("") label=None value=None frame=(294.0,1541.7,1.0,16.0) visible=true enabled=true
+                    view text=None label=None value=None frame=(294.0,1541.7,678.0,108.6) visible=true enabled=true
+                      view text=None label=None value=None frame=(294.0,1549.7,580.3,92.6) visible=true enabled=true
+                        view text=None label=None value=None frame=(294.0,1549.7,580.3,17.1) visible=true enabled=true
+                          text text=Some("LeptosKit CLI") label=None value=None frame=(294.0,1549.7,111.4,17.1) visible=true enabled=true
+                        text text=Some("Sign you in with your account. See your email address. Act as you in the cloud: see and change your organisations, projects, environments, and tokens.") label=None value=None frame=(294.0,1568.8,560.0,53.6) visible=true enabled=true
+                        text text=Some("Last used 3\u{a0}December\u{a0}2026") label=None value=None frame=(294.0,1624.4,560.0,17.9) visible=false enabled=true
+                      view text=None label=None value=None frame=(886.3,1586.4,85.7,19.1) visible=true enabled=true
+                        button text=Some("Disconnect") label=Some("Disconnect LeptosKit CLI") value=None frame=(886.3,1586.4,85.7,19.1) visible=true enabled=true
+                view text=None label=None value=None frame=(273.0,1687.3,720.0,172.9) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,1708.3,678.0,49.9) visible=false enabled=true
+                    text text=Some("Recent activity") label=None value=None frame=(294.0,1708.3,678.0,23.4) visible=false enabled=true
+                    text text=Some("Sign-ins and changes to your account, newest first.") label=None value=None frame=(294.0,1735.7,560.0,22.5) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,1786.2,678.0,53.0) visible=false enabled=true
+                    view text=None label=None value=None frame=(294.0,1786.2,678.0,53.0) visible=false enabled=true
+                      view text=None label=None value=None frame=(294.0,1794.2,678.0,37.0) visible=false enabled=true
+                        view text=None label=None value=None frame=(294.0,1794.2,678.0,17.1) visible=false enabled=true
+                          text text=Some("Signed in") label=None value=None frame=(294.0,1794.2,77.1,17.1) visible=false enabled=true
+                        text text=Some("18\u{a0}November\u{a0}2026,\u{a0}09:00\u{a0}UTC, in\u{a0}Firefox\u{a0}133\u{a0}on\u{a0}macOS") label=None value=None frame=(294.0,1813.3,560.0,17.9) visible=false enabled=true
+                view text=None label=None value=None frame=(273.0,1876.2,720.0,186.4) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,1897.2,678.0,72.4) visible=false enabled=true
+                    text text=Some("Delete account") label=None value=None frame=(294.0,1897.2,678.0,23.4) visible=false enabled=true
+                    text text=Some("Deletes your account and everything in it, and signs out every device. This can't be undone.") label=None value=None frame=(294.0,1924.6,560.0,45.0) visible=false enabled=true
+                  view text=None label=None value=None frame=(294.0,1997.6,678.0,44.0) visible=false enabled=true
+                    view text=None label=None value=None frame=(294.0,1997.6,678.0,44.0) visible=false enabled=true
+                      button text=Some("Delete account") label=None value=None frame=(294.0,1997.6,155.0,44.0) visible=false enabled=true
             modal text=None label=Some("Confirm it's you") value=None frame=(273.0,125.0,0.0,0.0) visible=false enabled=true
           view text=None label=None value=None frame=(273.0,1736.0,103.6,44.0) visible=false enabled=true
             pressable text=None label=Some("Sign out") value=None frame=(273.0,1736.0,103.6,44.0) visible=false enabled=true
