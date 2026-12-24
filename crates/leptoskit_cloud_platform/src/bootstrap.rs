@@ -52,14 +52,7 @@ pub fn generate(
 				));
 			}
 
-			let machines = crate::topology::machines(cluster, addresses.as_ref())?;
-			let first = machines
-				.iter()
-				.find(|m| m.node.role() == Role::Server)
-				.ok_or_else(|| PlatformError::Invalid("missing server".into()))?;
-
-			for machine in &machines {
-				let script = script(config, cluster, machine, first, &machines)?;
+			for (machine, script) in node_scripts(config, cluster, addresses.as_ref())? {
 				files.insert(format!("{key}/{}.sh", machine.id), script.clone());
 
 				if machine.node.cloud() {
@@ -70,6 +63,27 @@ pub fn generate(
 	}
 
 	Ok(files)
+}
+
+/// Each of a cluster's nodes and the script that sets it up, in the order to run
+/// them in: the first server, the other servers, then the agents.
+pub(crate) fn node_scripts<'a>(
+	config: &PlatformConfig,
+	cluster: &'a Cluster,
+	addresses: Option<&BTreeMap<String, String>>,
+) -> Result<Vec<(Machine<'a>, String)>, PlatformError> {
+	let machines = crate::topology::machines(cluster, addresses)?;
+	let first = machines
+		.iter()
+		.find(|machine| machine.node.role() == Role::Server)
+		.ok_or_else(|| PlatformError::Invalid("missing server".into()))?;
+	let scripts = machines
+		.iter()
+		.map(|machine| script(config, cluster, machine, first, &machines))
+		.collect::<Result<Vec<_>, _>>()?;
+	let mut nodes: Vec<_> = machines.into_iter().zip(scripts).collect();
+	nodes.sort_by_key(|(machine, _)| machine.node.role() != Role::Server);
+	Ok(nodes)
 }
 
 /// Build nodes are always `NoSchedule`. When a dedicated platform pool exists,
@@ -363,10 +377,12 @@ WantedBy=multi-user.target
 		)?;
 	}
 	// Do not flush other nftables tables: kube-router owns NetworkPolicy rules.
+	// Ubuntu makes sshd's directory when somebody first logs in after a boot,
+	// and `sshd -t` fails without it.
 	script.push_str(
-		"nft -c -f /etc/nftables.conf\nnft -f /etc/nftables.conf\nsshd -t\nsystemctl restart \
-		 ssh\nsystemctl enable nftables\nsystemctl enable --now \
-		 unattended-upgrades\nwork=$(mktemp -d)\ntrap 'rm -rf \"$work\"' EXIT\ncd \"$work\"\n",
+		"nft -c -f /etc/nftables.conf\nnft -f /etc/nftables.conf\ninstall -d -m 755 \
+		 /run/sshd\nsshd -t\nsystemctl restart ssh\nsystemctl enable nftables\nsystemctl enable \
+		 --now unattended-upgrades\nwork=$(mktemp -d)\ntrap 'rm -rf \"$work\"' EXIT\ncd \"$work\"\n",
 	);
 	write!(
 		script,

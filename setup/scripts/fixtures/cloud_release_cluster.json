@@ -314,6 +314,7 @@
       "spec": {
         "backoffLimit": 5,
         "activeDeadlineSeconds": 900,
+        "suspend": true,
         "manualSelector": false,
         "selector": {
           "matchLabels": {

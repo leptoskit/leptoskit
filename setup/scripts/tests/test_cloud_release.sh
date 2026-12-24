@@ -4,7 +4,7 @@
 # registry, a cluster, or 1Password: every external command is a stub whose
 # answers the case controls. The protected workflow's three dependencies
 # (`cloud-images.yml`, `with_cloud_release_secrets.sh`, and
-# `deploy_cloud_release.sh`) are represented by temporary doubles only.
+# `release_cloud.sh`) are represented by temporary doubles only.
 #
 # Run with:
 #
@@ -630,7 +630,7 @@ assert_contains "$publish_workflow" "if: inputs.dry_run != true && needs.validat
 assert_contains "$deploy_workflow" "vars.LEPTOSKIT_DEPLOY_RUNNER" "deploy selects its runner from a repository variable"
 assert_contains "$deploy_workflow" "environment: cloud-production" "deploy uses the protected environment"
 assert_contains "$deploy_workflow" "if: github.ref == 'refs/heads/main'" "deploy stays main-only"
-assert_contains "$deploy_workflow" "bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/deploy_cloud_release.sh" \
+assert_contains "$deploy_workflow" "bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/release_cloud.sh" \
 	"the workflow passes the rollout through the agreed wrapper"
 assert_contains "$deploy_workflow" "preflight_only:" \
 	"the workflow exposes a server-side preflight dispatch mode"
@@ -722,8 +722,8 @@ jobs:
           echo "control_digest=sha256:placeholder" >> "$GITHUB_OUTPUT"
 EOF
 printf '#!/usr/bin/env bash\nexit 0\n' >"$tree/setup/scripts/with_cloud_release_secrets.sh"
-printf '#!/usr/bin/env bash\nexit 0\n' >"$tree/setup/scripts/deploy_cloud_release.sh"
-chmod +x "$tree/setup/scripts/with_cloud_release_secrets.sh" "$tree/setup/scripts/deploy_cloud_release.sh"
+printf '#!/usr/bin/env bash\nexit 0\n' >"$tree/setup/scripts/release_cloud.sh"
+chmod +x "$tree/setup/scripts/with_cloud_release_secrets.sh" "$tree/setup/scripts/release_cloud.sh"
 
 if command -v actionlint >/dev/null 2>&1; then
 	(cd "$tree" && actionlint .github/workflows/publish.yml .github/workflows/deploy-cloud-release.yml) ||

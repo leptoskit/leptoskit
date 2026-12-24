@@ -1094,9 +1094,7 @@ impl NativeBackend for GtkBackend {
 			| NativeKind::Popover
 			| NativeKind::Form
 			| NativeKind::HiddenInput
-			| NativeKind::Select
 			| NativeKind::FileInput
-			| NativeKind::ColorPicker
 			| NativeKind::Custom(_)
 			| NativeKind::Scene3d
 			| NativeKind::Canvas
@@ -1131,6 +1129,8 @@ impl NativeBackend for GtkBackend {
 			NativeKind::Switch => gtk::Switch::new().upcast(),
 			NativeKind::Checkbox => gtk::CheckButton::new().upcast(),
 			NativeKind::Radio => crate::radio::Radio::new().upcast(),
+			NativeKind::Select => crate::select::new().upcast(),
+			NativeKind::ColorPicker => gtk::ColorButton::new().upcast(),
 			NativeKind::Slider => {
 				let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.01);
 				scale.set_draw_value(false);
@@ -1167,6 +1167,14 @@ impl NativeBackend for GtkBackend {
 				.and_then(gtk::ScrolledWindow::child)
 		{
 			view.style_context().add_provider(
+				css.get_or_init(gtk::CssProvider::new),
+				gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+			);
+		}
+
+		// The theme draws a picker as the button inside it.
+		if let Some(button) = picker_button(kind, &control) {
+			button.style_context().add_provider(
 				css.get_or_init(gtk::CssProvider::new),
 				gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
 			);
@@ -1848,6 +1856,16 @@ fn watch(shared: &Rc<RefCell<State>>, window: &gtk::Window) {
 	let key_flag = flag.clone();
 	let key_window = window.downgrade();
 	key.connect_key_pressed(move |_, key, _, held| {
+		// The open list of a `Select` has its keys to itself: Escape closes
+		// the list, and not the dialog the control is in.
+		if key_window
+			.upgrade()
+			.and_then(|window| GtkWindowExt::focus(&window))
+			.is_some_and(|focused| crate::select::in_open_list(&focused))
+		{
+			return glib::Propagation::Proceed;
+		}
+
 		if let (Some(state), Some(window)) = (weak.upgrade(), key_window.upgrade())
 			&& offer_key(&state, &window, key, held)
 		{
@@ -2148,6 +2166,14 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 		});
 	}
 
+	if let Some(select) = widget.control.downcast_ref::<gtk::DropDown>() {
+		crate::select::configure(select, props);
+	}
+
+	if let Some(color) = widget.control.downcast_ref::<gtk::ColorButton>() {
+		crate::color::configure(color, props);
+	}
+
 	if let Ok(toggle) = widget.control.clone().downcast::<gtk::Switch>() {
 		toggle.set_active(props.checked.unwrap_or(false));
 		toggle.set_state(props.checked.unwrap_or(false));
@@ -2181,6 +2207,12 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 		vector.set_drawing(props.drawing.as_ref());
 	}
 
+	describe(widget);
+}
+
+/// Tells a screen reader what the app calls the widget and says about it.
+fn describe(widget: &Widget) {
+	let props = &widget.props;
 	// Toolkit label/title setters can replace accessibility names. Apply the
 	// explicit application label last, after every native content setter.
 	let spoken = spoken(widget);
@@ -2204,10 +2236,31 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 	if described.as_deref() != props.aria.as_deref() {
 		described.clone_from(&props.aria);
 	}
+
+	// The app's name for a picker stands in for what it shows, so that is said
+	// beside it.
+	let shown = match widget.kind {
+		NativeKind::Select => widget.control.downcast_ref().map(crate::select::shown),
+		NativeKind::ColorPicker => widget.control.downcast_ref().map(crate::color::hex),
+		_ => None,
+	};
+
+	if let Some(shown) = shown {
+		let description = props.aria().description.as_deref().unwrap_or_default();
+		let gap = if shown.is_empty() || description.is_empty() {
+			""
+		} else {
+			", "
+		};
+		spoken.update_property(&[gtk::accessible::Property::Description(&format!(
+			"{shown}{gap}{description}"
+		))]);
+	}
 }
 
 /// The widget a screen reader meets for a node: the text inside a text area's
-/// scrolled window, the window of a dialog, and the control of all others.
+/// scrolled window, the window of a dialog, the button inside a colour picker,
+/// and the control of all others.
 fn spoken(widget: &Widget) -> gtk::Widget {
 	if let Some(view) = text_view(widget) {
 		return view.upcast();
@@ -2219,7 +2272,20 @@ fn spoken(widget: &Widget) -> gtk::Widget {
 		return window.upcast();
 	}
 
+	if widget.kind == NativeKind::ColorPicker
+		&& let Some(button) = picker_button(widget.kind, &widget.control)
+	{
+		return button;
+	}
+
 	widget.control.clone()
+}
+
+/// The button inside a drop-down or a colour picker.
+fn picker_button(kind: NativeKind, control: &gtk::Widget) -> Option<gtk::Widget> {
+	matches!(kind, NativeKind::Select | NativeKind::ColorPicker)
+		.then(|| control.first_child())
+		.flatten()
 }
 
 /// Groups a radio with a hidden partner, which lets it be the only one of its
@@ -2307,11 +2373,22 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 	// color goes with the page behind the control, so the page shows through.
 	let own_text = props.color.is_some();
 
-	if kind == NativeKind::Pressable || (kind == NativeKind::Button && props.is_custom_drawn()) {
+	// Yoga's frame replaces the least sizes of the theme.
+	match kind {
+		NativeKind::Select => css.push_str("button { min-height: 0; padding: 0 8px; }"),
+		NativeKind::ColorPicker => {
+			css.push_str("button { min-height: 0; min-width: 0; padding: 4px; }");
+		}
+		_ => {}
+	}
+
+	if kind == NativeKind::Pressable
+		|| (matches!(kind, NativeKind::Button | NativeKind::Select) && props.is_custom_drawn())
+	{
 		css.push_str(
 			"button { background: transparent; border: 0; box-shadow: none; padding: 0; }",
 		);
-	} else if kind == NativeKind::Button && own_text {
+	} else if matches!(kind, NativeKind::Button | NativeKind::Select) && own_text {
 		css.push_str(
 			"button { background: alpha(currentColor, 0.08); border-color: alpha(currentColor, \
 			 0.3); box-shadow: none; text-shadow: none; } button:hover { background: \
@@ -2351,15 +2428,22 @@ fn control_css(kind: NativeKind, props: &NativeProps) -> String {
 				 box-shadow: none; }",
 			);
 		}
+	}
 
-		if let Some(insets) = props.content_insets {
-			write!(
-				css,
-				"entry {{ padding: {}px {}px {}px {}px; }}",
-				insets.top, insets.right, insets.bottom, insets.left
-			)
-			.expect("formatting a String cannot fail");
-		}
+	if let Some(insets) = props.content_insets
+		&& let Some(node) = match kind {
+			NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
+				Some("entry")
+			}
+			NativeKind::Select => Some("button"),
+			_ => None,
+		} {
+		write!(
+			css,
+			"{node} {{ padding: {}px {}px {}px {}px; }}",
+			insets.top, insets.right, insets.bottom, insets.left
+		)
+		.expect("formatting a String cannot fail");
 	}
 
 	if kind == NativeKind::Switch {
@@ -2683,6 +2767,8 @@ const fn holds_user_state(kind: NativeKind) -> bool {
 			| NativeKind::Checkbox
 			| NativeKind::Radio
 			| NativeKind::Slider
+			| NativeKind::Select
+			| NativeKind::ColorPicker
 	)
 }
 
@@ -2764,6 +2850,7 @@ fn connect(state: &Rc<RefCell<State>>, id: NodeId, widget: &Widget) {
 	});
 
 	connect_proposals(state, id, widget, &weak, &flag);
+	connect_pickers(id, widget, &weak, &flag);
 
 	if matches!(
 		widget.kind,
@@ -2777,6 +2864,8 @@ fn connect(state: &Rc<RefCell<State>>, id: NodeId, widget: &Widget) {
 			| NativeKind::Checkbox
 			| NativeKind::Radio
 			| NativeKind::Slider
+			| NativeKind::Select
+			| NativeKind::ColorPicker
 	) {
 		let focus = gtk::EventControllerFocus::new();
 		let weak_focus = weak.clone();
@@ -3016,6 +3105,28 @@ fn connect_proposals(
 	}
 }
 
+/// Turns a choice in a list or a colour dialog into a proposal.
+fn connect_pickers(
+	id: NodeId,
+	widget: &Widget,
+	weak: &Weak<RefCell<State>>,
+	flag: &Rc<Cell<bool>>,
+) {
+	let weak = weak.clone();
+	let flag = Rc::clone(flag);
+	let propose = move |value| emit(&weak, &flag, id, NativeEvent::Change { value });
+
+	if let Some(select) = widget.control.downcast_ref::<gtk::DropDown>() {
+		select.connect_selected_notify(move |select| {
+			if let Some(value) = crate::select::proposed(select) {
+				propose(value);
+			}
+		});
+	} else if let Some(color) = widget.control.downcast_ref::<gtk::ColorButton>() {
+		color.connect_color_set(move |color| propose(crate::color::hex(color)));
+	}
+}
+
 fn key_proposal(
 	state: &State,
 	id: NodeId,
@@ -3217,6 +3328,7 @@ mod phase_tests {
 mod gtk_tests {
 	use std::cell::RefCell;
 	use std::rc::Rc;
+	use std::slice;
 	use std::time::Duration;
 	use std::time::Instant;
 
@@ -3240,14 +3352,17 @@ mod gtk_tests {
 	use leptoskit_native::NativeSurface;
 	use leptoskit_native::RadioGroup;
 	use leptoskit_native::Role;
+	use leptoskit_native::SelectOption;
 	use leptoskit_native::SliderState;
 	use leptoskit_native::components::ActivityIndicator;
 	use leptoskit_native::components::AlertDialog;
 	use leptoskit_native::components::Button;
 	use leptoskit_native::components::Checkbox;
+	use leptoskit_native::components::ColorPicker;
 	use leptoskit_native::components::Modal;
 	use leptoskit_native::components::Popover;
 	use leptoskit_native::components::Radio;
+	use leptoskit_native::components::Select;
 	use leptoskit_native::components::Slider;
 	use leptoskit_native::components::Text;
 	use leptoskit_native::components::TextArea;
@@ -3311,6 +3426,8 @@ mod gtk_tests {
 		a_half_ticked_box_reads_as_neither();
 		a_button_says_that_it_is_pressed();
 		a_slider_and_a_radio_leave_the_words_to_the_app();
+		a_select_proposes_only_what_a_person_chooses();
+		a_color_picker_shows_the_apps_color();
 		text_keeps_the_space_around_it();
 		an_empty_text_area_shows_its_placeholder();
 		plain_controls_can_be_read_on_the_apps_page();
@@ -3720,6 +3837,90 @@ mod gtk_tests {
 		assert_eq!(unlike(volume, VALUE_TEXT, "40"), None);
 		assert_eq!(unlike(first, DESCRIPTION, "Costs more"), None);
 		assert_eq!(unlike(second, DESCRIPTION, "Option 2 of 2"), None);
+	}
+
+	fn a_select_proposes_only_what_a_person_chooses() {
+		let country = |value: &str| {
+			View().child(
+				Select()
+					.aria_label("Country")
+					.placeholder("Pick one")
+					.value(value)
+					.option_item(SelectOption::new("no", "Norway").group("Europe"))
+					.option_item(SelectOption::new("ng", "Nigeria").group("Africa"))
+					.option_item(
+						SelectOption::new("aq", "Antarctica")
+							.group("Africa")
+							.disabled(true),
+					),
+			)
+		};
+		let mut surface = surface(&country(""));
+		let heard = Rc::new(RefCell::new(Vec::new()));
+		let listener = Rc::clone(&heard);
+		surface
+			.backend()
+			.set_event_listener(move |_, event| listener.borrow_mut().push(event));
+		let select = spoken_children(&surface)[0]
+			.clone()
+			.downcast::<gtk::DropDown>()
+			.expect("a select is a drop-down");
+		let shown = || crate::select::shown(&select);
+		let lines = || select.model().map(|lines| lines.n_items());
+		let nigeria = NativeEvent::Change { value: "ng".into() };
+
+		assert_eq!(unlike(&select, LABEL, "Country"), None);
+		assert_eq!(unlike(&select, DESCRIPTION, "Pick one"), None);
+		assert_eq!(shown(), "Pick one");
+		assert_eq!(lines(), Some(6), "a placeholder, two groups, three options");
+
+		// The app has not taken the choice yet, so its own still shows.
+		select.set_selected(4);
+		assert_eq!(*heard.borrow(), slice::from_ref(&nigeria));
+		assert_eq!(shown(), "Pick one");
+
+		surface.set_root(&country("ng"));
+		assert_eq!(shown(), "Nigeria");
+		assert_eq!(unlike(&select, DESCRIPTION, "Nigeria"), None);
+		assert_eq!(lines(), Some(5));
+
+		// Neither a group nor an option that is off is a choice.
+		select.set_selected(0);
+		select.set_selected(4);
+		assert_eq!(*heard.borrow(), [nigeria]);
+	}
+
+	fn a_color_picker_shows_the_apps_color() {
+		let tree =
+			|value: &str| View().child(ColorPicker().aria_label("Ink").value(value.to_owned()));
+		let mut surface = surface(&tree("#2563eb"));
+		let heard = Rc::new(RefCell::new(Vec::new()));
+		let listener = Rc::clone(&heard);
+		surface
+			.backend()
+			.set_event_listener(move |_, event| listener.borrow_mut().push(event));
+		let button = spoken_children(&surface)[0].clone();
+		let color = button
+			.parent()
+			.and_downcast::<gtk::ColorButton>()
+			.expect("a color picker is a color button");
+
+		assert_eq!(crate::color::hex(&color), "#2563eb");
+		assert_eq!(color.title(), "Ink");
+		assert_eq!(unlike(&button, LABEL, "Ink"), None);
+		assert_eq!(unlike(&button, DESCRIPTION, "#2563eb"), None);
+
+		// The app has not taken the color yet, so its own comes back.
+		color.set_rgba(&gtk::gdk::RGBA::new(1.0, 0.0, 0.0, 1.0));
+		color.emit_by_name::<()>("color-set", &[]);
+		let red = NativeEvent::Change {
+			value: "#ff0000".into(),
+		};
+		assert_eq!(*heard.borrow(), [red]);
+		assert_eq!(crate::color::hex(&color), "#2563eb");
+
+		surface.set_root(&tree("not a color"));
+		assert_eq!(crate::color::hex(&color), "#000000");
 	}
 
 	fn an_empty_text_area_shows_its_placeholder() {
