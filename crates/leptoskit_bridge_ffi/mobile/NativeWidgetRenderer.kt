@@ -16,12 +16,16 @@ import android.graphics.Path
 import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.TextWatcher
+import android.text.style.StyleSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -1307,6 +1311,10 @@ internal class NativeSelectSpinner(
             parent: ViewGroup,
         ): View = super.getView(position, convertView, parent).also { view -> color?.let { (view as? TextView)?.setTextColor(it) } }
 
+        /** Heavier in the font the theme gives the line. */
+        private fun bold(words: CharSequence) =
+            SpannableString(words).apply { setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+
         override fun getDropDownView(
             position: Int,
             convertView: View?,
@@ -1317,7 +1325,7 @@ internal class NativeSelectSpinner(
             view.isEnabled = isEnabled(position)
 
             if (rows[position].heading) {
-                (view as? TextView)?.run { setTypeface(typeface, android.graphics.Typeface.BOLD) }
+                (view as? TextView)?.run { text = bold(text) }
                 if (android.os.Build.VERSION.SDK_INT >= 28) view.isAccessibilityHeading = true
             } else if (rows[position].option != null) {
                 // The theme's own lines do not show which of them is chosen.
