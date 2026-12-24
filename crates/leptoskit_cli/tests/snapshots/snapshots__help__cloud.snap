@@ -21,6 +21,7 @@ Commands:
   org            Manages organizations and membership
   project        Manages projects and their production environment
   env            Manages a project's environments
+  preview        Runs a pull request's version of the app at an address of its own, and puts the address on the pull request
   var            Manages an environment's variables
   secret         Manages an environment's secrets
   domain         Manages an environment's custom domains

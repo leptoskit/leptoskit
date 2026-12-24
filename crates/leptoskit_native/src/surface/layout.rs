@@ -25,6 +25,53 @@ impl<B: NativeBackend> NativeSurface<B> {
 		};
 		#[cfg(feature = "devtools")]
 		let layout_start = std::time::Instant::now();
+		let pass = self.yoga.current_pass() + 1;
+		self.calculate_layout(root);
+
+		for round in 0..3 {
+			if !self.make_room_for_scroll_bars(round > 0) {
+				break;
+			}
+
+			self.calculate_layout(root);
+		}
+
+		let mut frames = if self.frames.get(root.index()).copied().flatten().is_none() {
+			MutationList::with_capacity(self.shadows.len())
+		} else {
+			MutationList::new()
+		};
+
+		self.overlays.clear();
+		self.layout_changes.clear();
+		self.collect_frames(root, 0.0, 0.0, 0.0, pass, &mut frames);
+
+		self.place_popovers(pass, &mut frames);
+		self.keep_rtl_scrolls(&mut frames);
+		self.scroll_to_reveals(&mut frames);
+		#[cfg(feature = "devtools")]
+		let frames_len = frames.len();
+		self.backend.apply_owned(frames);
+		#[cfg(feature = "devtools")]
+		{
+			let commit = self.devtools.finish(frames_len, layout_start);
+
+			if let Some(observer) = &mut self.devtools.observer {
+				observer(&commit);
+			}
+		}
+
+		for idx in 0..self.layout_changes.len() {
+			let (id, rect) = self.layout_changes[idx];
+
+			if self.is_alive(id) {
+				let _ = self.dispatch_event(id, &crate::NativeEvent::Layout(rect));
+			}
+		}
+	}
+
+	/// Lays the whole tree out in the viewport.
+	fn calculate_layout(&mut self, root: NodeId) {
 		let available = Size::new(
 			AvailableSpace::Definite(self.viewport.width.max(0.0)),
 			AvailableSpace::Definite(self.viewport.height.max(0.0)),
@@ -84,6 +131,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			text_sizes.insert(slot, content, request, size);
 			size
 		};
+
 		// A container root fills the viewport's width, as its `<div>` does on
 		// the web, so a screen that centres its content centres it on the
 		// screen. Text and controls keep their intrinsic width there too.
@@ -94,40 +142,48 @@ impl<B: NativeBackend> NativeSurface<B> {
 			self.yoga
 				.calculate_layout_with_measure(root, available, &mut measure);
 		}
+	}
 
-		let pass = self.yoga.current_pass();
-		let mut frames = if self.frames.get(root.index()).copied().flatten().is_none() {
-			MutationList::with_capacity(self.shadows.len())
-		} else {
-			MutationList::new()
-		};
-
-		self.overlays.clear();
-		self.layout_changes.clear();
-		self.collect_frames(root, 0.0, 0.0, 0.0, pass, &mut frames);
-
-		self.place_popovers(pass, &mut frames);
-		self.keep_rtl_scrolls(&mut frames);
-		self.scroll_to_reveals(&mut frames);
-		#[cfg(feature = "devtools")]
-		let frames_len = frames.len();
-		self.backend.apply_owned(frames);
-		#[cfg(feature = "devtools")]
-		{
-			let commit = self.devtools.finish(frames_len, layout_start);
-
-			if let Some(observer) = &mut self.devtools.observer {
-				observer(&commit);
-			}
+	/// Gives a scroll view whose content is higher than itself room for the
+	/// bar the backend puts beside it, and takes the room back once the
+	/// content fits. Returns whether that made any content narrower or wider,
+	/// so that it has to be laid out again.
+	///
+	/// The room is between the border and the padding, where CSS has it. Less
+	/// of it can make content higher, in a scroll view inside this one too, so
+	/// this is asked again after that layout. Then it takes no room back
+	/// (`only_more`), or content that fits only without a bar would never
+	/// settle.
+	fn make_room_for_scroll_bars(&mut self, only_more: bool) -> bool {
+		if self.scroll_bar_rooms.is_empty() {
+			return false;
 		}
 
-		for idx in 0..self.layout_changes.len() {
-			let (id, rect) = self.layout_changes[idx];
+		let bar = self.backend.scroll_bar_width();
+		let mut changed = false;
 
-			if self.is_alive(id) {
-				let _ = self.dispatch_event(id, &crate::NativeEvent::Layout(rect));
+		for (&id, room) in &mut self.scroll_bar_rooms {
+			let bottom = self.shadows[id.index()]
+				.children
+				.iter()
+				.filter(|child| !self.shadows[child.index()].is_open_overlay())
+				.map(|&child| self.yoga.layout(child))
+				.fold(0.0_f32, |bottom, child| bottom.max(child.y + child.height));
+			let view = self.yoga.layout(id).height - self.yoga.style(id).border.bottom;
+			let wanted = if bottom > view { bar } else { 0.0 };
+
+			if wanted.to_bits() == room.to_bits() || (only_more && wanted < *room) {
+				continue;
 			}
+
+			let mut style = self.yoga.style(id).clone();
+			style.border.right += wanted - *room;
+			self.yoga.set_style(id, style);
+			*room = wanted;
+			changed = true;
 		}
+
+		changed
 	}
 
 	/// Answers the reveals this commit asked for, now that every frame is

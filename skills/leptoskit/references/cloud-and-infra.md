@@ -46,6 +46,7 @@ lk cloud logs --follow
 | `lk deploy` / `lk cloud deploy` / `status` / `logs --follow`    | Ship a release, inspect readiness/URL/metrics, and stream runtime logs                                        |
 | `lk cloud deployments` / `rollback` / `cancel`                  | List recent deployments, roll back to an earlier one, or stop one that is still queued or building            |
 | `lk cloud env ...`                                              | Manage production and preview environments (`create`, `update`, `wake`, `list`, `delete`)                     |
+| `lk cloud preview ...`                                          | Run each pull request's version of the app at its own address (`setup`, `deploy`, `remove`)                   |
 | `lk cloud var ...` / `lk cloud secret ...`                      | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`)     |
 | `lk cloud domain ...`                                           | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS                                    |
 | `lk cloud db ...`                                               | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`)       |

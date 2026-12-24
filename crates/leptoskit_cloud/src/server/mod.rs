@@ -46,6 +46,7 @@ pub(crate) mod organizations;
 mod payments;
 mod personal;
 pub(crate) mod plans;
+pub(crate) mod previews;
 pub(crate) mod pricing;
 pub(crate) mod project_access;
 pub mod projects;
@@ -594,6 +595,19 @@ pub async fn bootstrap_operator(db: &Db, email: &str) -> Result<Id<Account>, Ope
 pub async fn bootstrap_needed(db: &Db) -> Result<bool, OperatorError> {
 	let db = db.system("cloud: bootstrap check");
 	Ok(!audit::ever_recorded(&db, &["operator.bootstrap", "operator.grant"]).await?)
+}
+
+/// Whether an environment is served at `hostname`, one of the cloud's own.
+///
+/// # Errors
+///
+/// When the database fails.
+pub async fn is_served(db: &Db, hostname: &str) -> leptoskit_db::Result<bool> {
+	let db = db.system("cloud: hostname check");
+	crate::tables::Placement::query()
+		.filter(|row| row.hostname.eq(hostname) & row.removing.eq(false))
+		.exists(&db)
+		.await
 }
 
 /// Stops the person with the verified address `email` being an operator.

@@ -60,7 +60,7 @@ View [bg-slate-100 h-full text-slate-900 w-full] #ed05ca0888cc
           View [bg-slate-50 gap-1 p-3 rounded-lg] #19905b15b78d
             Text "Repositories" [font-semibold text-slate-800 text-sm] #674c695a2d1b
             View [flex-row gap-2 items-center min-h-11] #0259e786eed8
-              Checkbox [size-6] #a2364e048dae
+              Checkbox [size-6] #cdcc905b4b95
               Text "Select all repositories" [font-medium text-sm] #8ad2f943359e
             View [flex-row flex-wrap gap-1 lg:gap-4 pl-6] #8a90d8f2f9d0
               View [flex-row gap-2 items-center min-h-11] #0259e786eed8

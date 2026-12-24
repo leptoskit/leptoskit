@@ -2180,6 +2180,221 @@
         {
           "path": [
             "cloud",
+            "preview"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Runs a pull request's version of the app at an address of its own, and puts the address on the pull request",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "commands": [
+            {
+              "path": [
+                "cloud",
+                "preview",
+                "deploy"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Ships this version of the app to the pull request's preview, which is made when it isn't there yet",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--pr"
+                  ],
+                  "canonical_name": "--pr",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "The pull request. Defaults to the open one of this branch",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--from"
+                  ],
+                  "canonical_name": "--from",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "An environment, such as `staging`, whose variables and secrets the preview gets when it doesn't have them. Never production",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--comment"
+                  ],
+                  "canonical_name": "--comment",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Keeps a comment on the pull request with the address and a code to scan",
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                },
+                {
+                  "names": [
+                    "--detach"
+                  ],
+                  "canonical_name": "--detach",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Return as soon as the deployment is queued without following logs",
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cloud",
+                "preview",
+                "remove"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Removes the pull request's preview, with its database",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--pr"
+                  ],
+                  "canonical_name": "--pr",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "The pull request. Defaults to the open one of this branch",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--comment"
+                  ],
+                  "canonical_name": "--comment",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Says so in the comment on the pull request",
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cloud",
+                "preview",
+                "setup"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Writes a GitHub workflow that gives every pull request a preview, and removes it when the pull request closes",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--from"
+                  ],
+                  "canonical_name": "--from",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "An environment, such as `staging`, whose variables and secrets each preview gets. Never production",
+                  "value": {
+                    "kind": "string",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false
+                  }
+                },
+                {
+                  "names": [
+                    "--force"
+                  ],
+                  "canonical_name": "--force",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Writes over a workflow that is different",
+                  "value": {
+                    "kind": "flag",
+                    "required": false,
+                    "repeatable": false,
+                    "variadic": false,
+                    "enum_values": [
+                      "true",
+                      "false"
+                    ]
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "path": [
+            "cloud",
             "var"
           ],
           "hidden": false,
@@ -17581,6 +17796,25 @@
           "hidden": false,
           "global": false,
           "summary": "Give the review a link that opens anywhere, through LeptosKit Cloud (`leptoskit cloud login`), or the relay `LEPTOSKIT_RELAY` names. Whoever has the link can use both versions and comment while this runs",
+          "value": {
+            "kind": "flag",
+            "required": false,
+            "repeatable": false,
+            "variadic": false,
+            "enum_values": [
+              "true",
+              "false"
+            ]
+          }
+        },
+        {
+          "names": [
+            "--comment"
+          ],
+          "canonical_name": "--comment",
+          "hidden": false,
+          "global": false,
+          "summary": "Put the review's address and a code to scan on the pull request, in one comment that is kept up to date. Includes `--share`",
           "value": {
             "kind": "flag",
             "required": false,

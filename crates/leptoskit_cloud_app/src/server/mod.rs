@@ -6,6 +6,8 @@
 //! command reads its configuration from the environment
 //! ([`config`]), and refuses to start when it is incomplete or unsafe.
 
+#[cfg(feature = "ssr")]
+pub mod codes;
 pub mod config;
 #[cfg(feature = "ssr")]
 pub mod console;
@@ -242,7 +244,9 @@ async fn serve(config: ServeConfig) -> Result<(), Error> {
 	let readiness = Readiness::new();
 	let own = Router::new().merge(readiness.routes());
 	#[cfg(feature = "ssr")]
-	let own = own.merge(console::routes(site));
+	let own = own
+		.merge(console::routes(site))
+		.merge(codes::routes(db.clone()));
 	let router = router(&control, own);
 	let live = control.live().clone();
 	let shutdown = GracefulShutdown::new()

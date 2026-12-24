@@ -328,6 +328,14 @@ class NativeControlsTest {
             assertTrue(next.requestFocus())
             renderer.render(RenderBatch(null, listOf(RenderMutation.UpdateProps(5, off), RenderMutation.UpdateProps(4, WidgetProps()))))
             assertTrue("Previous page is beside it", previous.isFocused)
+            assertFalse(next.isEnabled)
+
+            renderer.render(RenderBatch(null, listOf(RenderMutation.UpdateProps(4, off), RenderMutation.UpdateProps(4, WidgetProps()))))
+            assertTrue("off and on again", previous.isFocused && previous.isEnabled)
+
+            val all = listOf(2L, 4L, 6L).map { RenderMutation.UpdateProps(it, off) }
+            renderer.render(RenderBatch(null, all))
+            assertFalse("nothing else is on", previous.isFocused || previous.isEnabled)
         }
 
     @Test

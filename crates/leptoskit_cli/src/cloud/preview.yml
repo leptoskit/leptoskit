@@ -1,0 +1,62 @@
+# Runs every pull request's version of the app at an address of its own, on
+# LeptosKit Cloud, and puts the address on the pull request. The preview is
+# removed when the pull request closes.
+#
+# It signs in with the repository secret LEPTOSKIT_CLOUD_TOKEN, a token that
+# can deploy this project:
+#   lk cloud token create previews --scope deploy
+#
+# Made by `lk cloud preview setup`.
+name: preview
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+
+permissions:
+  contents: read
+  # For the comment.
+  pull-requests: write
+
+concurrency:
+  # The newest commit is the one to look at.
+  group: preview-${{ github.event.number }}
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    # GitHub gives no secrets to a pull request from a fork.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LEPTOSKIT_CLOUD_TOKEN: ${{ secrets.LEPTOSKIT_CLOUD_TOKEN }}
+      NUMBER: ${{ github.event.number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # What the pull request has, not what merging it would give.
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: install leptoskit
+        env:
+          VERSION: __VERSION__
+        run: |
+          file="leptoskit-x86_64-unknown-linux-musl-v$VERSION"
+          cd "$RUNNER_TEMP"
+          gh release download "v$VERSION" --repo leptoskit/leptoskit \
+            --pattern "$file.tar.gz" --pattern "$file.sha256"
+          sha256sum --check "$file.sha256"
+          mkdir leptoskit
+          tar --extract --gzip --file "$file.tar.gz" --directory leptoskit
+          echo "$RUNNER_TEMP/leptoskit" >> "$GITHUB_PATH"
+
+      - name: deploy the preview
+        if: github.event.action != 'closed'
+        run: lk cloud preview deploy --pr "$NUMBER" --comment__FROM__
+
+      - name: remove the preview
+        if: github.event.action == 'closed'
+        run: lk cloud preview remove --pr "$NUMBER" --comment

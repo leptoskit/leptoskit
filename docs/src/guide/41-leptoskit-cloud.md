@@ -91,6 +91,7 @@ Every `lk cloud` subcommand accepts `--json`, `--org <slug>`, `--project <slug>`
 | `lk deploy` / `lk cloud deploy` / `status` / `logs --follow`    | Ship a release, inspect readiness/URL/metrics, and stream runtime logs                                        |
 | `lk cloud deployments` / `rollback` / `cancel`                  | List recent deployments, roll back to an earlier one, or stop one that is still queued or building            |
 | `lk cloud env ...`                                              | Manage production and preview environments (`create`, `update`, `wake`, `list`, `delete`)                     |
+| `lk cloud preview ...`                                          | Run each pull request's version of the app at its own address (`setup`, `deploy`, `remove`)                   |
 | `lk cloud var ...` / `lk cloud secret ...`                      | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`)     |
 | `lk cloud domain ...`                                           | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS                                    |
 | `lk cloud db ...`                                               | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`)       |
@@ -112,6 +113,47 @@ Like `cargo`, `lk cloud` also dispatches external subcommands: any executable na
 `lk cloud secret set` never takes a secret value as a positional argument. Pipe the value over standard input (`printf '%s' "$VALUE" | lk cloud secret set STRIPE_KEY`) or pass `--from-env STRIPE_KEY`. Secret values are never printed back in JSON or logs. Secret values of eight bytes or more are hidden from runtime logs when a process prints one. A value you replace or remove after a process has started is not hidden in that process's logs until it runs the new release.
 
 </Callout>
+
+## A preview for every pull request
+
+A preview is the app as a pull request would leave it, running at an address of its own. Whoever reviews the pull request opens it on their computer, or scans a code and uses it on their phone. If your project is on GitHub, one command sets this up:
+
+```sh
+lk cloud preview setup --from staging
+lk cloud token create previews --scope deploy
+gh secret set LEPTOSKIT_CLOUD_TOKEN
+```
+
+The first command writes `.github/workflows/preview.yml`. The other two make a token that can deploy the project and give it to the repository, with [GitHub's command line tool](https://cli.github.com). Commit the workflow, and from then on:
+
+- **When a pull request opens or gets new commits**, its version is built and deployed to a preview called `pr-<number>`.
+- **On the pull request**, one comment has the address, a code to scan, and a link to the app as it is in production, to compare. It says what is being built, which commit runs, and when a build failed.
+- **When the pull request closes**, the preview is removed, with its database.
+
+Each preview is an environment, so it has its own database if your app has one, starts empty, sleeps while nobody uses it, and counts towards your [usage](cloud/billing.md). `lk cloud logs -e pr-42` and every other command about an environment work on it.
+
+`--from staging` gives each preview the variables and secrets of your `staging` environment that it doesn't have yet. Leave it out if your app needs none. A preview runs code that nobody has merged, so it can never get production's. What signs in to the app stores is left out too. If `staging` has the address of a database or a service of yours, the previews use that one as well.
+
+<Callout kind="warning" title="A preview is public">
+
+Anyone who has a preview's address can open it, as with any app you deploy. Don't fill one with real customers' data.
+
+</Callout>
+
+GitHub gives a workflow no secrets for a pull request from a fork, so those get no preview. To make one, check the pull request out, read it, and deploy it yourself.
+
+### From your own computer or another CI
+
+The workflow runs two commands that work anywhere:
+
+```sh
+lk cloud preview deploy --pr 42 --from staging --comment
+lk cloud preview remove --pr 42 --comment
+```
+
+`deploy` ships what is in the folder, edits included, so an agent can show you its work before it commits. Without `--pr`, it finds the open pull request of the branch you are on. Without `--comment`, it only prints the address. To make a preview that has nothing to do with a pull request, name it: `lk cloud preview deploy -e new-checkout`.
+
+To have an agent lead you through the change, with both versions side by side, start a [guided review](45-guided-reviews.md).
 
 ## Notifications
 

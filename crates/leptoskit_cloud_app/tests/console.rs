@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use leptoskit_auth::EdgeHeaders;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Mailbox;
+use leptoskit_cloud::operator::ClusterFacts;
 use leptoskit_cloud::server::Control;
 use leptoskit_cloud::server::ControlConfig;
 use leptoskit_cloud::server::DEFAULT_REGION;
@@ -17,9 +18,14 @@ use leptoskit_cloud::server::OAuthApp;
 use leptoskit_cloud::server::SharedMailer;
 use leptoskit_cloud::server::ShippingSettings;
 use leptoskit_cloud::server::StorageConfig;
+use leptoskit_cloud::tables::NewCluster;
+use leptoskit_cloud::tables::NewPlacement;
 use leptoskit_cloud_app::routes::Route;
 use leptoskit_cloud_app::routes::SignIn;
+use leptoskit_cloud_app::server::codes;
 use leptoskit_cloud_app::server::console;
+use leptoskit_db::Id;
+use leptoskit_db::Json;
 use leptoskit_router::Routable as _;
 use reqwest::redirect::Policy;
 use serde_json::Value;
@@ -215,7 +221,10 @@ impl Console {
 		)
 		.await
 		.expect("the control plane starts");
-		let router = leptoskit_cloud_app::server::router(&control, console::routes(None));
+		let router = leptoskit_cloud_app::server::router(
+			&control,
+			console::routes(None).merge(codes::routes(db.clone())),
+		);
 		tokio::spawn(async move {
 			leptoskit_axum::axum::serve(listener, router)
 				.await
@@ -867,6 +876,67 @@ async fn the_faces_and_the_mark_are_served_and_kept() {
 		!sign_in.text.contains("href=\"data:,\""),
 		"/sign-in still links an empty icon"
 	);
+}
+
+/// A pull request's comment shows a code for its preview, which anyone's
+/// phone can open. The cloud draws one for what it serves, and for nothing
+/// else.
+#[tokio::test]
+async fn a_code_opens_an_environment_and_nothing_else() {
+	let _one = one_server().await;
+	let console = Console::start(false).await;
+	let system = console.db.system("test");
+	let cluster = NewCluster {
+		name: "eu-one".to_owned(),
+		region: DEFAULT_REGION.to_owned(),
+		facts: Json(ClusterFacts::default()),
+		capacity_notes: String::new(),
+	}
+	.insert(&system)
+	.await
+	.expect("a cluster");
+
+	for (hostname, removing) in [
+		("pr-42-notes-acme.apps.example.test", false),
+		("pr-41-notes-acme.apps.example.test", true),
+	] {
+		NewPlacement {
+			environment_id: Id::new(),
+			cluster_id: cluster.id,
+			hostname: hostname.to_owned(),
+			removing,
+			migrations: Json(Vec::new()),
+			schema_uncertain: false,
+			suspended_reason: None,
+		}
+		.insert(&system)
+		.await
+		.expect("a placement");
+	}
+
+	let code = async |hostname: &str| {
+		console
+			.get(&format!("/_leptoskit/codes/{hostname}"), None)
+			.await
+	};
+	let served = code("pr-42-notes-acme.apps.example.test.svg").await;
+	assert_eq!(served.status, 200);
+	assert_eq!(served.content_type.as_deref(), Some("image/svg+xml"));
+	assert_eq!(
+		served.cache_control.as_deref(),
+		Some("public, max-age=3600")
+	);
+	let expected =
+		leptoskit::auth::client::qr_code("https://pr-42-notes-acme.apps.example.test/").unwrap();
+	assert_eq!(served.text, expected.svg(8));
+
+	for other in [
+		"pr-42-notes-acme.apps.example.test",
+		"pr-41-notes-acme.apps.example.test.svg",
+		"elsewhere.example.com.svg",
+	] {
+		assert_eq!(code(other).await.status, 404, "{other}");
+	}
 }
 
 #[tokio::test]

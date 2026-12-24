@@ -108,6 +108,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var rearranged = false
     /// The widgets this transaction chose or let go of among others: tabs, segments and radio buttons.
     private var rechosen: [UIView] = []
+    /// The widgets with another description now, as the header of a column that a table is sorted by.
+    private var redescribed: [UIView] = []
     /// The list of suggestions VoiceOver's cursor was on before this transaction.
     private var listRead: Int?
     /// Where VoiceOver goes once the overlay that is closing has left the screen, unless another opens.
@@ -438,7 +440,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     /// what came and went, or the next swipe passes over what a press just opened. And it says that a control
     /// is the selected one now only when it is sent there again. It goes back to `left` when a dialog has closed.
     private func moveFocus(orBackTo left: UIView?) {
-        defer { (focusTarget, rearranged, rechosen) = (nil, false, []) }
+        defer { (focusTarget, rearranged, rechosen, redescribed) = (nil, false, [], []) }
 
         if let widget = focusTarget.flatMap({ widgets[$0] }) {
             let opening = overlayIds.lazy.compactMap { self.widgets[$0] as? MobileOverlayView }
@@ -456,8 +458,14 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             }
         } else if !rechosen.isEmpty, let cursor = UIAccessibility.cursor, rechosen.contains(cursor) {
             UIAccessibility.post(notification: .layoutChanged, argument: cursor)
-        } else if rearranged || left != nil {
-            UIAccessibility.post(notification: .layoutChanged, argument: left)
+        } else {
+            if rearranged || left != nil { UIAccessibility.post(notification: .layoutChanged, argument: left) }
+
+            // Sent to a control it is on already, VoiceOver keeps quiet about a description.
+            if !redescribed.isEmpty, let cursor = UIAccessibility.cursor, redescribed.contains(cursor),
+               let hint = cursor.accessibilityHint {
+                WidgetAccessibility.say(hint, from: cursor)
+            }
         }
     }
 
@@ -583,8 +591,12 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             if keepsText || edited.contains(item.id) { shown.value = typedText(in: widget) }
             let isHeard = UIAccessibility.isVoiceOverRunning
             let wasChosen = isHeard && widget.accessibilityTraits.contains(.selected)
+            // That of a field can change with every letter.
+            let isDescribed = isHeard && !(widget is UITextInput)
+            let hint = isDescribed ? widget.accessibilityHint : nil
             try style(shown, on: widget)
             if isHeard, widget.accessibilityTraits.contains(.selected) != wasChosen { rechosen.append(widget) }
+            if isDescribed, widget.accessibilityHint != hint { redescribed.append(widget) }
             scrolls.receive(item.props.scrollOffset, for: item.id)
             dialogs.receive(item.props, for: item.id)
 
