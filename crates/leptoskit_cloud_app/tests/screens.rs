@@ -1661,7 +1661,7 @@ fn the_console_outlives_the_build_that_creates_it() {
 		let screen = ScreenState::new();
 		let (navigation, console) = screen.build(|| untrack(|| app.with(init_console)));
 		let client = app
-			.with(use_context::<QueryClient>)
+			.with(leptoskit::reactive::use_context::<QueryClient>)
 			.expect("the console provides its client");
 		World::signed_out().fill(&client);
 		navigation.replace(Route::SignIn(sign_in(None)));
