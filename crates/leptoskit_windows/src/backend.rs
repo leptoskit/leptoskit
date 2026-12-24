@@ -1126,15 +1126,19 @@ impl Widget {
 		}) || self.is_all_of_an_item()
 	}
 
-	/// Whether this is a list item that goes by the text in it: it has no
-	/// name of its own, and no control that could be reached without it.
+	/// Whether this is a list item or a table's cell that goes by the text in
+	/// it: it has no name of its own, and no control that could be reached
+	/// without it.
 	pub fn is_named_by_text(&self) -> bool {
 		let props = self.props.borrow();
+		let role = props.aria().role;
 
-		props.aria().role == Some(Role::ListItem) && !props.names_itself() && !self.holds_control()
+		(role == Some(Role::ListItem) || crate::accessibility::is_cell(role))
+			&& !props.names_itself()
+			&& !self.holds_control()
 	}
 
-	/// Whether this is the only text in a list item, which goes by it.
+	/// Whether this is the only text in an item or a cell, which goes by it.
 	fn is_all_of_an_item(&self) -> bool {
 		if self.kind != NativeKind::Text || self.props.borrow().aria().role.is_some() {
 			return false;

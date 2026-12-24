@@ -626,6 +626,34 @@ fn a_screen_reader_knows_where_it_is_in_a_table() {
 }
 
 #[test]
+fn a_table_is_read_cell_by_cell() {
+	let heard = show(planets, |window| Client::new(window)?.listen());
+	let read = heard
+		.iter()
+		.map(|heard| (heard.name.as_str(), heard.control))
+		.take(11)
+		.collect::<Vec<_>>();
+
+	assert_eq!(
+		read,
+		[
+			("Planets", UIA_TableControlTypeId),
+			// A row says nothing, so a screen reader goes on to its cells.
+			("", UIA_GroupControlTypeId),
+			("Name", UIA_HeaderItemControlTypeId),
+			("Moons", UIA_HeaderItemControlTypeId),
+			("Moons", UIA_ButtonControlTypeId),
+			("", UIA_GroupControlTypeId),
+			("", UIA_GroupControlTypeId),
+			("Mars", UIA_DataItemControlTypeId),
+			("2 known", UIA_DataItemControlTypeId),
+			("2", UIA_TextControlTypeId),
+			("known", UIA_TextControlTypeId),
+		]
+	);
+}
+
+#[test]
 fn a_list_item_goes_by_its_text() {
 	let item = || View().role(Role::ListItem).class("shrink-0");
 	let list = move || {
