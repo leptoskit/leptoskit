@@ -312,6 +312,28 @@ unsafe extern "system" fn subclass(
 	unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
+/// Which keys a control keeps from the window around it, given what Windows
+/// says about the key in `wparam`.
+fn wanted_keys(kind: NativeKind, wparam: WPARAM, wanted: isize) -> isize {
+	let key = |key: VIRTUAL_KEY| wparam.0 == usize::from(key.0);
+	let mut wanted = wanted | (DLGC_WANTARROWS | DLGC_WANTCHARS) as isize;
+
+	// A text area asks for every key and gives Tab and Escape to the window
+	// around it, as in a dialog. That is our frame, where Tab would go no
+	// further and Escape would close it.
+	if kind.is_text_field() && (key(VK_TAB) || key(VK_ESCAPE)) {
+		wanted &= !((DLGC_WANTALLKEYS | DLGC_WANTTAB) as isize);
+	}
+
+	if key(VK_RETURN)
+		&& (kind.is_text_field() || matches!(kind, NativeKind::Button | NativeKind::Pressable))
+	{
+		wanted |= DLGC_WANTMESSAGE as isize;
+	}
+
+	wanted
+}
+
 fn control_message(
 	widget: &Rc<Widget>,
 	hwnd: HWND,
@@ -397,17 +419,8 @@ fn control_message(
 	if message == WM_GETDLGCODE {
 		// SAFETY: Querying native keyboard preferences with the original
 		// message.
-		let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
-		let wants_return = wparam.0 == usize::from(VK_RETURN.0)
-			&& (widget.kind.is_text_field()
-				|| matches!(widget.kind, NativeKind::Button | NativeKind::Pressable));
-		let selective_message = if wants_return { DLGC_WANTMESSAGE } else { 0 };
-		return Some(LRESULT(
-			result.0
-				| DLGC_WANTARROWS as isize
-				| DLGC_WANTCHARS as isize
-				| selective_message as isize,
-		));
+		let wanted = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+		return Some(LRESULT(wanted_keys(widget.kind, wparam, wanted.0)));
 	}
 
 	if message != WM_KEYDOWN {
