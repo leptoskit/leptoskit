@@ -16,6 +16,7 @@ leptoskit compiles Tailwind utility classes directly in Rust—no Node.js, PostC
 | `sm:` / `md:` / `lg:` / `xl:` / `2xl:` | Min-width breakpoints at 640, 768, 1024, 1280, 1536 logical px (plus arbitrary `min-[968px]:`, `max-[968px]:`) |
 | `dark:`                                | Follows system `prefers-color-scheme` or `leptoskit::appearance::set(Appearance::Dark\|Light\|System)`         |
 | `active:`                              | Pressed state on `Button` and `Pressable` across web and native (overrides responsive/dark)                    |
+| `disabled:`                            | A disabled control and what is inside it, across web and native (overrides `active:`)                          |
 | `hover:` / `focus-visible:`            | Colors, opacity, and cursor on web (`@media (hover:hover)`); accepted and ignored on native                    |
 | `starting:`                            | CSS `@starting-style` enter pose for transitions on web, iOS, macOS, and Android                               |
 

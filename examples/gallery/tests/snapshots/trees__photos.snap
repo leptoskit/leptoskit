@@ -2,82 +2,82 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-View [flex-col h-full w-full] #19d4fb316676
-  View [flex-col gap-3 pb-2 pt-safe-offset-4 px-4] #8c9a6b3f8fc1
-    View [flex-row items-center] #1094bf1eaac0
-      View [flex-1 flex-col gap-0.5] #2e593e13132a
+View [flex-col h-full w-full] #99a1f267fee6
+  View [flex-col gap-3 pb-2 pt-safe-offset-4 px-4] #845a6b04340c
+    View [flex-row items-center] #6435d6989d93
+      View [flex-1 flex-col gap-0.5] #8e465650289b
         Text "Library" #23f0fb55da29
         Text "1,204 photos · 86 videos" #a3cda4f07822
-      Button "Select" [h-11 px-4 py-0 rounded-[22px]] #27f047e978fd
-    View [flex-row items-center p-0.5 rounded-[12px]] #afe2a03712f3
-      Button "Years" [flex-1 h-11 rounded-[10px]] #91201d4f1d5d
-      Button "Months" [flex-1 h-11 rounded-[10px]] #955cc3a0b1c2
-      Button "Days" [flex-1 h-11 rounded-[10px]] #53c0b204c499
-      Button "All Photos" [flex-1 h-11 min-w-[84px] rounded-[10px]] #ffcf4ec88096
-  ScrollView [flex-1] #14fe6cd27a92
-    View [flex-col pb-6] #5daa6d652624
-      View [flex-col] #b4d7f1d05997
-        View [flex-row gap-2 items-center justify-between pb-3 pt-4 px-4] #b240040c9485
+      Button "Select" [h-11 px-4 py-0 rounded-[22px]] #2aa2a05accd1
+    View [flex-row items-center p-0.5 rounded-[12px]] #84b3fa15dee2
+      Button "Years" [flex-1 h-11 rounded-[10px]] #152120c434fd
+      Button "Months" [flex-1 h-11 rounded-[10px]] #81553e5220a0
+      Button "Days" [flex-1 h-11 rounded-[10px]] #77f30a13aaf4
+      Button "All Photos" [flex-1 h-11 min-w-[84px] rounded-[10px]] #70f45d1523d3
+  ScrollView [flex-1] #6e00753df474
+    View [flex-col pb-6] #750b3be75e55
+      View [flex-col] #cb83cea1ff51
+        View [flex-row gap-2 items-center justify-between pb-3 pt-4 px-4] #11b17912f640
           Text "October 2026" #f86518a804a9
           Text "Lagos & Accra" #e31438fae00b
-        View [gap-0.5 grid grid-cols-3 w-full] #9e7df3b20361
-          View [col-span-2 row-span-2] #7b8f5e5b00b6
-            Image [h-full w-full] #7b160cd13270
+        View [gap-0.5 grid grid-cols-3 w-full] #687ad0c417f6
+          View [col-span-2 row-span-2] #100d17e5af44
+            Image [h-full w-full] #361149d16ad9
           View #d37e52f3bf89
-            Image [h-full w-full] #584ce39168a7
+            Image [h-full w-full] #218dd9da964b
           View #d37e52f3bf89
-            Image [h-full w-full] #a0b53286a480
-            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #caed31ebc9e5
-              Text "0:42" [font-semibold text-[#ffffff] text-[12px]] #f6bd772b73c1
+            Image [h-full w-full] #6284180723b2
+            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #c94072a56a19
+              Text "0:42" [font-semibold text-[#ffffff] text-[12px]] #e01a5077e15f
           View #d37e52f3bf89
-            Image [h-full w-full] #636ce6e48582
+            Image [h-full w-full] #12f198520e7a
           View #d37e52f3bf89
-            Image [h-full w-full] #7c51c7bb6be8
-            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #caed31ebc9e5
-              Text "1:08" [font-semibold text-[#ffffff] text-[12px]] #877708c045ff
+            Image [h-full w-full] #0e26ea7de644
+            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #c94072a56a19
+              Text "1:08" [font-semibold text-[#ffffff] text-[12px]] #86930ed9c1ea
           View #d37e52f3bf89
-            Image [h-full w-full] #8010daa837b4
+            Image [h-full w-full] #6781ce3d6d01
           View #d37e52f3bf89
-            Image [h-full w-full] #a1440d577353
+            Image [h-full w-full] #e5ed2267f1db
           View #d37e52f3bf89
-            Image [h-full w-full] #6076fb570a3e
-            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #caed31ebc9e5
-              Text "0:42" [font-semibold text-[#ffffff] text-[12px]] #f6bd772b73c1
+            Image [h-full w-full] #8d373f4f219d
+            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #c94072a56a19
+              Text "0:42" [font-semibold text-[#ffffff] text-[12px]] #e01a5077e15f
           View #d37e52f3bf89
-            Image [h-full w-full] #ebec284d043c
-      View [flex-col] #b4d7f1d05997
-        View [flex-row gap-2 items-center justify-between pb-3 pt-4 px-4] #b240040c9485
+            Image [h-full w-full] #437578f38b25
+      View [flex-col] #cb83cea1ff51
+        View [flex-row gap-2 items-center justify-between pb-3 pt-4 px-4] #11b17912f640
           Text "September 2026" #d6c4b4cf45a6
           Text "Cape Coast" #fd6a90861e16
-        View [gap-0.5 grid grid-cols-3 w-full] #0aa02825568a
-          View [col-span-2 row-span-2] #7b8f5e5b00b6
-            Image [h-full w-full] #0f8459932280
+        View [gap-0.5 grid grid-cols-3 w-full] #7a761aa3f5c0
+          View [col-span-2 row-span-2] #100d17e5af44
+            Image [h-full w-full] #796dc2343f9c
           View #d37e52f3bf89
-            Image [h-full w-full] #3a2b57343e37
+            Image [h-full w-full] #8da7975b5ff8
           View #d37e52f3bf89
-            Image [h-full w-full] #0a511140934e
+            Image [h-full w-full] #4280bf79192b
           View #d37e52f3bf89
-            Image [h-full w-full] #8b403a068849
-            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #caed31ebc9e5
-              Text "0:42" [font-semibold text-[#ffffff] text-[12px]] #f6bd772b73c1
+            Image [h-full w-full] #315ae9212325
+            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #c94072a56a19
+              Text "0:42" [font-semibold text-[#ffffff] text-[12px]] #e01a5077e15f
           View #d37e52f3bf89
-            Image [h-full w-full] #52d7ac14762b
+            Image [h-full w-full] #cceec2be4f4b
           View #d37e52f3bf89
-            Image [h-full w-full] #fa8fdf656269
-            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #caed31ebc9e5
-              Text "1:08" [font-semibold text-[#ffffff] text-[12px]] #877708c045ff
-  View [flex-col] #b27d181bff79
-    View [h-[1px]] #309a2a25839f
-    View [flex-row items-center pb-safe-offset-2 pt-2 px-2] #8f1347700480
-      View [flex-1 flex-col gap-1 items-center justify-center min-h-11] #6715b1e3c340
-        Vector [size-6] #9e57354339f6
-        Text "Library" [font-medium text-center text-xs] #55151df0c8db
-      View [flex-1 flex-col gap-1 items-center justify-center min-h-11] #6715b1e3c340
-        Vector [size-6] #135384ce7cf1
-        Text "For You" [font-medium text-center text-xs] #face0753287f
-      View [flex-1 flex-col gap-1 items-center justify-center min-h-11] #6715b1e3c340
-        Vector [size-6] #04ef4cce8885
-        Text "Albums" [font-medium text-center text-xs] #3c2145460598
-      View [flex-1 flex-col gap-1 items-center justify-center min-h-11] #6715b1e3c340
-        Vector [size-6] #4d4950323c64
-        Text "Search" [font-medium text-center text-xs] #b1784cf190b5
+            Image [h-full w-full] #68393173b349
+            View [absolute bottom-1.5 px-1.5 py-0.5 right-1.5 rounded-[6px]] #c94072a56a19
+              Text "1:08" [font-semibold text-[#ffffff] text-[12px]] #86930ed9c1ea
+  View [flex-col] #a0d9084f80ff
+    View [h-[1px]] #f7c0ae7a1348
+    View [flex-row items-center pb-safe-offset-2 pt-2 px-2] #8dd715cc01c0
+      View [flex-1 flex-col gap-1 items-center justify-center min-h-11] #4a3bb4585bb8
+        Vector [size-6] #60551aac32cf
+        Text "Library" [font-medium text-center text-xs] #526c382522e9
+      View [flex-1 flex-col gap-1 items-center justify-center min-h-11] #4a3bb4585bb8
+        Vector [size-6] #3038d85a0c2b
+        Text "For You" [font-medium text-center text-xs] #787eaefbd8c0
+      View [flex-1 flex-col gap-1 items-center justify-center min-h-11] #4a3bb4585bb8
+        Vector [size-6] #4d008e9dd5c7
+        Text "Albums" [font-medium text-center text-xs] #4d9738fd080a
+      View [flex-1 flex-col gap-1 items-center justify-center min-h-11] #4a3bb4585bb8
+        Vector [size-6] #e72a7b8a89e7
+        Text "Search" [font-medium text-center text-xs] #396630eaa9c6

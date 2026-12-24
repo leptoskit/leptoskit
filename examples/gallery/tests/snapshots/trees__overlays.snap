@@ -2,52 +2,52 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-View [bg-slate-100 h-full text-slate-900 w-full] #ca49162d980d
-  ScrollView [h-full w-full] #191cf110a2a9
-    View [bg-slate-900 gap-1.5 lg:px-6 pb-5 pt-safe-offset-5 px-4] #c8cb9f44e87a
-      View [flex-row gap-2 items-center] #61501b7bddc1
-        View [bg-teal-300 h-1 rounded w-5] #30d3008fdb69
-        Text "02 / OVERLAYS & FEEDBACK" [font-bold text-teal-200 text-xs] #fb1fba11d12e
-      Text "Dialogs, sheets & status" [font-bold lg:text-[28px] text-2xl text-white] #8500de115b33
-      Text "Try a dialog, open the inspector or show a hint beside its trigger." [text-slate-200 text-sm] #072673ac9c88
-    View [gap-4 grid grid-cols-1 lg:gap-5 lg:grid-cols-2 lg:p-6 p-3 pb-safe-offset-6] #1247189c998f
-      View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #83ff0b7b6695
-        Text "Interactive overlays" [font-bold text-slate-900 text-xl] #b7aead8bbac1
-        Text "The dialog asks for confirmation. The sheet opens an inspector on the right." [text-slate-600 text-sm] #16ccf1fe9b8f
-        View [flex-row flex-wrap gap-3] #633d20adacda
-          Button "Open AlertDialog" [bg-rose-50 border border-rose-700 font-semibold min-h-11 px-4 py-3 rounded-lg text-rose-800 text-sm] #7ca3c3969052
-          Button "Open Sheet" [bg-indigo-700 font-semibold min-h-11 px-4 py-3 rounded-lg text-sm text-white] #8b617e2cce29
-          Button "Show Tooltip" [bg-white border border-slate-500 font-semibold min-h-11 px-4 py-3 rounded-lg text-slate-900 text-sm] #ff00d503684c
-        Text "Loading states" [border-slate-200 border-t font-bold pt-4 text-lg text-slate-900] #006969605146
-        View [gap-3] #5d408ac4a358
-          View [flex-row gap-3 items-center] #8b79908a964e
+View [bg-slate-100 h-full text-slate-900 w-full] #ed05ca0888cc
+  ScrollView [h-full w-full] #16f324362d4a
+    View [bg-slate-900 gap-1.5 lg:px-6 pb-5 pt-safe-offset-5 px-4] #ef7dafe9d033
+      View [flex-row gap-2 items-center] #6df1110b937a
+        View [bg-teal-300 h-1 rounded w-5] #bfa4af4148af
+        Text "02 / OVERLAYS & FEEDBACK" [font-bold text-teal-200 text-xs] #7b27ccc20c20
+      Text "Dialogs, sheets & status" [font-bold lg:text-[28px] text-2xl text-white] #96a3e23d1187
+      Text "Try a dialog, open the inspector or show a hint beside its trigger." [text-slate-200 text-sm] #9aa0a172f975
+    View [gap-4 grid grid-cols-1 lg:gap-5 lg:grid-cols-2 lg:p-6 p-3 pb-safe-offset-6] #81b49309eae5
+      View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #28f67d00383f
+        Text "Interactive overlays" [font-bold text-slate-900 text-xl] #91d3811dca3f
+        Text "The dialog asks for confirmation. The sheet opens an inspector on the right." [text-slate-600 text-sm] #262a2f87e347
+        View [flex-row flex-wrap gap-3] #4e0f0a28ff23
+          Button "Open AlertDialog" [bg-rose-50 border border-rose-700 font-semibold min-h-11 px-4 py-3 rounded-lg text-rose-800 text-sm] #792a26596bfe
+          Button "Open Sheet" [bg-indigo-700 font-semibold min-h-11 px-4 py-3 rounded-lg text-sm text-white] #76293b30d33b
+          Button "Show Tooltip" [bg-white border border-slate-500 font-semibold min-h-11 px-4 py-3 rounded-lg text-slate-900 text-sm] #f0cbe22995e3
+        Text "Loading states" [border-slate-200 border-t font-bold pt-4 text-lg text-slate-900] #aaadb9b22c53
+        View [gap-3] #9a35ebb40ce7
+          View [flex-row gap-3 items-center] #20cae61e8a26
             ActivityIndicator #d5601ee0c530
-            Text "Syncing components…" [flex-1 min-w-0 text-slate-700 text-sm] #a14341a20ca8
-          View [flex-row gap-2 items-center justify-between] #bd5926931e1e
-            Text "Upload progress" [font-semibold text-slate-700 text-sm] #d950aadb2c8b
-            Text "64%" [font-bold text-indigo-700 text-sm] #2d4a5a235e69
-          LinearProgressIndicator [w-full] #8fe6f58edcf3
-          Text "Background indexing" [font-semibold text-slate-700 text-sm] #2c4ef8a1f976
-          LinearProgressIndicator [w-full] #427e7c2f3888
-        View [bg-slate-50 flex-row gap-3 items-center p-4 rounded-lg] #bbe9742e4412
+            Text "Syncing components…" [flex-1 min-w-0 text-slate-700 text-sm] #a5e1c9e40b32
+          View [flex-row gap-2 items-center justify-between] #1fa0282f82b8
+            Text "Upload progress" [font-semibold text-slate-700 text-sm] #2c588a5af958
+            Text "64%" [font-bold text-indigo-700 text-sm] #bd14e677ad83
+          LinearProgressIndicator [w-full] #d2df4b7a4abb
+          Text "Background indexing" [font-semibold text-slate-700 text-sm] #f5798c5329ef
+          LinearProgressIndicator [w-full] #9b819c5d45d7
+        View [bg-slate-50 flex-row gap-3 items-center p-4 rounded-lg] #913f613b3916
           View #b1b626dad91d
-          View [flex-1 min-w-0] #d9521718f333
-            View [gap-2 w-full] #b33466302110
+          View [flex-1 min-w-0] #3b058fa6c796
+            View [gap-2 w-full] #7fda53367fea
               View #859fec294e62
               View #f81ea81d9e04
-      View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #83ff0b7b6695
-        Text "Callouts & live regions" [font-bold text-slate-900 text-xl] #f7528813f9b2
-        View [gap-1 p-4] #8b0d03e1cd9f
+      View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #28f67d00383f
+        Text "Callouts & live regions" [font-bold text-slate-900 text-xl] #566b34e67100
+        View [gap-1 p-4] #da55a3778b42
           Text "Progressive enhancement" #9f50e14403b7
           Text "Forms submit natively even before Wasm hydrates." #dc4c5c5ddcef
-        View [gap-1 p-4] #1a7fca966d3a
+        View [gap-1 p-4] #c2f4055e4ed6
           Text "Deployment healthy" #cc7b96c43e5d
           Text "All 5 platform targets passed verification." #dc5d70247616
-        View [gap-1 p-4] #fa2d2b0e9caf
+        View [gap-1 p-4] #566845c172b6
           Text "Approaching quota" #050744459787
           Text "85% of monthly build minutes used." #d78cdc58b16e
-        View [gap-1 p-4] #4b4a72ae61fb
+        View [gap-1 p-4] #05994223b615
           Text "Action required" #e2a66605faee
           Text "Rotate your signing key before the next OTA release." #0ba5b7f35ce5
-        View [font-semibold pt-1 text-sm text-teal-800] #144dfd257291
+        View [font-semibold pt-1 text-sm text-teal-800] #aaa936d2ceeb
           Text "Live status region: ready" #0e451b348557

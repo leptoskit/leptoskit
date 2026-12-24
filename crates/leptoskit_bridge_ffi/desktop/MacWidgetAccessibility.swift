@@ -61,6 +61,7 @@ enum MacWidgetAccessibility {
         widget.setAccessibilityHelp(nil)
         widget.setAccessibilitySelected(false)
         widget.setAccessibilityRequired(false)
+        widget.setAccessibilityModal(false)
 
         // Setting it at all says that the element opens something.
         if widget.isAccessibilityExpanded() { widget.setAccessibilityExpanded(false) }
@@ -104,6 +105,8 @@ enum MacWidgetAccessibility {
         if let isExpanded = aria.ariaExpanded { widget.setAccessibilityExpanded(isExpanded) }
 
         if aria.ariaRequired == true { widget.setAccessibilityRequired(true) }
+
+        if aria.ariaModal == true { widget.setAccessibilityModal(true) }
 
         if aria.role == "switch" {
             // As `NSSwitch` reports itself: a button of the switch kind, whose value says on or off.

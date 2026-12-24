@@ -49,11 +49,13 @@ struct MacAccessibilityTests {
         #expect(view.accessibilityRole() == .image)
         #expect(view.accessibilityChildren()?.isEmpty == true)
 
-        try scene.update(#"{"accessibility_label":"Delete?","aria":{"role":"alertdialog"}}"#)
+        try scene.update(#"{"accessibility_label":"Delete?","aria":{"role":"alertdialog","aria_modal":true}}"#)
         #expect(view.accessibilityChildren()?.isEmpty == false)
+        #expect(view.isAccessibilityModal())
 
         try scene.update("{}")
         #expect(!view.isAccessibilityElement())
+        #expect(!view.isAccessibilityModal())
     }
 
     @Test func closedAndOpenControlsSaySo() throws {

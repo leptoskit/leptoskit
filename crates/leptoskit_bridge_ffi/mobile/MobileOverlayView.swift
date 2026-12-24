@@ -297,3 +297,41 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
         for controller: UIPresentationController, traitCollection: UITraitCollection
     ) -> UIModalPresentationStyle { .none }
 }
+
+/// Keeps VoiceOver inside an open dialog that the app draws in its own page, as `aria_modal` asks. UIKit
+/// passes over only the views beside one that is modal, so each view around the dialog is marked with it.
+@MainActor
+final class DrawnDialogs {
+    private var nodes: Set<Int> = []
+    private var marked: Set<UIView> = []
+
+    func receive(_ props: WidgetProps, for node: Int) {
+        if props.aria?.ariaModal == true { nodes.insert(node) } else { nodes.remove(node) }
+    }
+
+    func forget(_ node: Int) { nodes.remove(node) }
+
+    /// Marks the dialogs in sight within `app`, the view that holds everything the app draws, and has
+    /// VoiceOver go to one that just opened.
+    func mark(_ widgets: [Int: UIView], in app: UIView) {
+        guard !nodes.isEmpty || !marked.isEmpty else { return }
+        var around: Set<UIView> = []
+        var opened: UIView?
+
+        for dialog in nodes.compactMap({ widgets[$0] }) where dialog.isDescendant(of: app) {
+            let path = sequence(first: dialog, next: \.superview).prefix { $0 !== app }
+
+            guard !path.contains(where: \.isHidden) else { continue }
+            around.formUnion(path)
+
+            if !marked.contains(dialog) { opened = dialog }
+        }
+
+        marked.subtracting(around).forEach { $0.accessibilityViewIsModal = false }
+        // Setting a view's own accessibility properties takes the mark off again.
+        around.forEach { if !$0.accessibilityViewIsModal { $0.accessibilityViewIsModal = true } }
+        marked = around
+
+        if let opened { UIAccessibility.post(notification: .screenChanged, argument: opened) }
+    }
+}

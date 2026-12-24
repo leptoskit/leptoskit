@@ -2,93 +2,93 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-View [bg-slate-100 h-full text-slate-900 w-full] #ca49162d980d
-  ScrollView [h-full w-full] #191cf110a2a9
-    View [bg-slate-900 gap-1.5 lg:px-6 pb-5 pt-safe-offset-5 px-4] #c8cb9f44e87a
-      View [flex-row gap-2 items-center] #61501b7bddc1
-        View [bg-teal-300 h-1 rounded w-5] #30d3008fdb69
-        Text "03 / NAVIGATION & LAYOUT" [font-bold text-teal-200 text-xs] #e24a25c33996
-      Text "Composable UI kit" [font-bold lg:text-[28px] text-2xl text-white] #097763417be1
-      Text "Switch billing intervals, browse pages and open a question." [text-slate-200 text-sm] #1d5daa53c8ad
-    View [gap-4 lg:gap-5 lg:p-6 p-3 pb-safe-offset-6] #2c8044649894
-      View [gap-3 grid grid-cols-1 lg:gap-5 md:grid-cols-3] #9f0cb1736dbc
-        View [gap-1 p-4] #a0b3d9f201d6
+View [bg-slate-100 h-full text-slate-900 w-full] #ed05ca0888cc
+  ScrollView [h-full w-full] #16f324362d4a
+    View [bg-slate-900 gap-1.5 lg:px-6 pb-5 pt-safe-offset-5 px-4] #ef7dafe9d033
+      View [flex-row gap-2 items-center] #6df1110b937a
+        View [bg-teal-300 h-1 rounded w-5] #bfa4af4148af
+        Text "03 / NAVIGATION & LAYOUT" [font-bold text-teal-200 text-xs] #9d423c3e433d
+      Text "Composable UI kit" [font-bold lg:text-[28px] text-2xl text-white] #cf23ae6916ae
+      Text "Switch billing intervals, browse pages and open a question." [text-slate-200 text-sm] #2f77e06116a1
+    View [gap-4 lg:gap-5 lg:p-6 p-3 pb-safe-offset-6] #677a42968fca
+      View [gap-3 grid grid-cols-1 lg:gap-5 md:grid-cols-3] #32c9c20e44bc
+        View [gap-1 p-4] #5c1db7434f47
           Text "Components" #18fdadb34321
           Text "45+" #6a75a16916c1
           Text "Primitives + Kit" #91324fbaf443
-        View [gap-1 p-4] #a0b3d9f201d6
+        View [gap-1 p-4] #5c1db7434f47
           Text "Targets" #c002d937ad9d
           Text "7" #ed7bab9234cc
           Text "Web, macOS, iOS, Android, Linux, Win32, TUI" #323d6849051b
-        View [gap-1 p-4] #a0b3d9f201d6
+        View [gap-1 p-4] #5c1db7434f47
           Text "JS runtime" #806b998f1bd6
           Text "0 KB" #2daaeeca8620
           Text "Direct Rust/Wasm DOM" #381b2bcc9476
-      View [gap-4 grid grid-cols-1 lg:gap-5 lg:grid-cols-2] #4b8d901ca042
-        View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #83ff0b7b6695
-          Text "Navigation controls" [font-bold text-slate-900 text-xl] #5712e13f498e
-          Text "Breadcrumb" [font-semibold text-slate-700 text-sm] #85af65c5be05
+      View [gap-4 grid grid-cols-1 lg:gap-5 lg:grid-cols-2] #e20c00a0a2e7
+        View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #28f67d00383f
+          Text "Navigation controls" [font-bold text-slate-900 text-xl] #1b8941a203bb
+          Text "Breadcrumb" [font-semibold text-slate-700 text-sm] #053c28704b05
           View #cefcf3680924
-            View [flex-wrap gap-2 items-center] #ca1ef7d4cf9e
-              View [gap-2 items-center] #55d1adf9422a
-                Pressable [font-medium text-sm] #55c8b4111839
+            View [flex-wrap gap-2 items-center] #ac9fc2be74ff
+              View [gap-2 items-center] #3f8d464e5d2b
+                Pressable [font-medium text-sm] #3d8a7a0b42d7
                   Text "Workspace" #e1484dfb8c14
                 Text "/" #ac44c6e128fa
-              View [gap-2 items-center] #55d1adf9422a
-                Pressable [font-medium text-sm] #dbcbf3823169
+              View [gap-2 items-center] #3f8d464e5d2b
+                Pressable [font-medium text-sm] #7c612db1be28
                   Text "Design System" #6193dec0d04d
                 Text "/" #ac44c6e128fa
-              View [gap-2 items-center] #55d1adf9422a
+              View [gap-2 items-center] #3f8d464e5d2b
                 Text "Navigation" #119dbd7c5b44
-          View [border-slate-200 border-t gap-3 pt-4] #67a43c770747
-            Text "Billing interval: yearly" [font-semibold text-slate-700 text-sm] #82f16a78b10d
-            View [flex-wrap gap-1 p-1 self-start] #cf2401c230d0
-              Pressable [px-3 py-1.5] #051d789e2608
+          View [border-slate-200 border-t gap-3 pt-4] #d560b139c46c
+            Text "Billing interval: yearly" [font-semibold text-slate-700 text-sm] #7e27c63cceb2
+            View [flex-wrap gap-1 p-1 self-start] #913ae31ddcb1
+              Pressable [px-3 py-1.5] #cede43fb3289
                 Text "Monthly" #862afbbbc321
-              Pressable [px-3 py-1.5] #d6c68312b123
+              Pressable [px-3 py-1.5] #117de405868d
                 Text "Yearly (save 20%)" #f63e39302c47
-              Pressable [px-3 py-1.5] #8b9249dcbeb2
+              Pressable [px-3 py-1.5] #cd77145806fd
                 Text "Enterprise" #a81ad4148075
-          View [border-slate-200 border-t gap-3 pt-4] #67a43c770747
-            Text "Viewing page 1 of 5" [font-semibold text-slate-700 text-sm] #9da08a29162a
-            View [flex-wrap gap-1 items-center] #ada7faac9142
-              Button "Previous" [border px-3 py-1 rounded text-sm] #ef9df1853419
-              Button "1" [border px-3 py-1 rounded text-sm] #2b5c26e9d1e0
-              Button "2" [border px-3 py-1 rounded text-sm] #5be5efc676c3
-              Button "3" [border px-3 py-1 rounded text-sm] #9e74c25bfe71
-              Button "4" [border px-3 py-1 rounded text-sm] #9440b201c75b
-              Button "5" [border px-3 py-1 rounded text-sm] #ea0bd952ce90
-              Button "Next" [border px-3 py-1 rounded text-sm] #930a958d2b86
-          View [border-slate-200 border-t flex-row flex-wrap gap-3 items-center pt-4] #e2878ed8a099
-            View [items-center justify-center] #4038c75f4f4d
+          View [border-slate-200 border-t gap-3 pt-4] #d560b139c46c
+            Text "Viewing page 1 of 5" [font-semibold text-slate-700 text-sm] #7f56585d7553
+            View [flex-wrap gap-1 items-center] #6161224b3bc6
+              Button "Previous" [border px-3 py-1 rounded text-sm] #2ccf4f5c7383
+              Button "1" [border px-3 py-1 rounded text-sm] #7416f35fe846
+              Button "2" [border px-3 py-1 rounded text-sm] #e37463a571d2
+              Button "3" [border px-3 py-1 rounded text-sm] #e7e2b5325d19
+              Button "4" [border px-3 py-1 rounded text-sm] #509c6f1ccf65
+              Button "5" [border px-3 py-1 rounded text-sm] #3172f96293b0
+              Button "Next" [border px-3 py-1 rounded text-sm] #328819cb6ba3
+          View [border-slate-200 border-t flex-row flex-wrap gap-3 items-center pt-4] #7f879d7f450e
+            View [items-center justify-center] #ef1b68946191
               Text "AL" #ef1b548da320
-            View [items-center justify-center] #f6118c66b951
+            View [items-center justify-center] #e8492a8e36bc
               Text "GH" #09a905239341
-            View [items-center justify-center] #b4a381fa8c2b
+            View [items-center justify-center] #35f6a0460eb1
               Text "AT" #9781822564c5
-            Pressable [bg-indigo-50 font-semibold justify-center min-h-11 px-3 rounded-lg text-indigo-800 text-sm] #c96c155b599f
+            Pressable [bg-indigo-50 font-semibold justify-center min-h-11 px-3 rounded-lg text-indigo-800 text-sm] #551d13b2be7e
               Text "Read docs ↗" #9bd9350316f6
-        View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #83ff0b7b6695
-          Text "Questions & empty state" [font-bold text-slate-900 text-xl] #c5189ca3d372
-          View [gap-2 w-full] #580484706ddd
+        View [bg-white border border-slate-200 gap-4 lg:p-5 min-w-0 p-4 rounded-xl] #28f67d00383f
+          Text "Questions & empty state" [font-bold text-slate-900 text-xl] #785d9af9cc5f
+          View [gap-2 w-full] #2fe9d4e0badf
             View #dd190fffc246
-              Pressable [flex-row items-center justify-between px-4 py-3 w-full] #19cd57e4560b
+              Pressable [flex-row items-center justify-between px-4 py-3 w-full] #e997771615e0
                 Text "Does it render HTML?" #53bca13debbd
                 Text "−" #5bfc9237e540
-              View [pb-4 px-4] #2a737a411854
-                Text "Yes. Forms, inputs, buttons and dialogs render as HTML elements with server rendering and hydration." [leading-relaxed text-slate-700 text-sm] #1c648e0f7b42
+              View [pb-4 px-4] #ea21256aa8f2
+                Text "Yes. Forms, inputs, buttons and dialogs render as HTML elements with server rendering and hydration." [leading-relaxed text-slate-700 text-sm] #cab2a6dce49d
             View #dd190fffc246
-              Pressable [flex-row items-center justify-between px-4 py-3 w-full] #d3e27ea05c72
+              Pressable [flex-row items-center justify-between px-4 py-3 w-full] #0a4f39f2873d
                 Text "Which native platforms?" #4762a64bee51
                 Text "+" #9fb72a6871c9
-              View [hidden pb-4 px-4] #3228aac38170
+              View [hidden pb-4 px-4] #247dbd69d756
             View #dd190fffc246
-              Pressable [flex-row items-center justify-between px-4 py-3 w-full] #74b04c26e0c3
+              Pressable [flex-row items-center justify-between px-4 py-3 w-full] #29fdd06ec758
                 Text "Can it run in a terminal?" #dea57f7ef5fa
                 Text "+" #9fb72a6871c9
-              View [hidden pb-4 px-4] #ca42a9b77f97
-          View [gap-2 items-center justify-center p-8 text-center] #a2c5e6dc8954
+              View [hidden pb-4 px-4] #bd0075a1ab2d
+          View [gap-2 items-center justify-center p-8 text-center] #327bbd501a7d
             Text "No custom plugins yet" #34ebbee2b85f
             Text "Install a bridge plugin to extend this view. Counter: 12" #da03549a55b5
-            View [pt-2] #c10fba3e39e9
-              Button "Increment counter" [bg-indigo-700 font-semibold min-h-11 px-4 py-3 rounded-lg text-sm text-white] #be7c9dcc3e26
+            View [pt-2] #960bb9c47d65
+              Button "Increment counter" [bg-indigo-700 font-semibold min-h-11 px-4 py-3 rounded-lg text-sm text-white] #9ef01b810b8a

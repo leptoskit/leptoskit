@@ -124,6 +124,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var recycled = RecycledViews()
     private let scrolls = ScrollTracker()
     private let motion = LayerMotion()
+    private let dialogs = DrawnDialogs()
     private var renderedHeight: CGFloat?
     /// Removed widgets still on screen while they animate out, above the children the renderer counts.
     private let exits = ExitingViews<UIView>(
@@ -245,6 +246,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
         updateScrollSizes()
         scrollToTargets()
+        dialogs.mark(widgets, in: view)
         updateCanvas(transaction.root)
         let requests = focusRequests
         focusRequests.removeAll()
@@ -434,6 +436,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
         try style(item.props, on: widget)
         scrolls.receive(item.props.scrollOffset, for: item.id)
+        dialogs.receive(item.props, for: item.id)
         motion.created(item.id, item.props)
     }
 
@@ -465,6 +468,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             if keepsText || edited.contains(item.id) { shown.value = typedText(in: widget) }
             try style(shown, on: widget)
             scrolls.receive(item.props.scrollOffset, for: item.id)
+            dialogs.receive(item.props, for: item.id)
 
             (widget as? NativeScene3dView)?.show(scene: item.props.scene3d)
             (widget as? NativeVideoView)?.show(player: item.props.video)
@@ -514,6 +518,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             scrollViewIds.remove(item.id)
             riveIds.remove(item.id)
             scrolls.forget(item.id)
+            dialogs.forget(item.id)
             motion.forget(item.id)
             // A view still holding children cannot be handed out again.
             let empty = childCounts.removeValue(forKey: item.id) ?? 0 == 0
