@@ -150,18 +150,7 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     func start(before target: UIView) -> UIView? {
         guard let name = content.accessibilityLabel, !(target is UITextInput) else { return nil }
 
-        return stop(in: content) { $0.spokenWords == name }
-    }
-
-    /// The first view in `view` that VoiceOver stops at and that is `wanted`.
-    private func stop(in view: UIView, where wanted: (UIView) -> Bool = { _ in true }) -> UIView? {
-        for part in view.subviews where !part.isHidden && !part.accessibilityElementsHidden {
-            if part.isAccessibilityElement, wanted(part) { return part }
-
-            if let found = stop(in: part, where: wanted) { return found }
-        }
-
-        return nil
+        return content.stop { $0.spokenWords == name }
     }
 
     /// Sets how large the overlay is. A sheet shows only what the modal holds; a popover is this large.
@@ -271,7 +260,7 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     private func show(over below: UIViewController) -> Bool {
         below.present(controller, animated: UIView.areAnimationsEnabled) { [weak self] in
             guard let self, self.controller.wanted else { return }
-            UIAccessibility.post(notification: .screenChanged, argument: self.arrival ?? self.stop(in: self.content))
+            UIAccessibility.post(notification: .screenChanged, argument: self.arrival ?? self.content.stop())
         }
 
         return isShown
@@ -398,7 +387,26 @@ extension UIView {
     var spokenWords: String {
         if let own = accessibilityLabel ?? (self as? UILabel)?.text, !own.isEmpty { return own }
 
-        return subviews.filter { !$0.isHidden }.map(\.spokenWords).filter { !$0.isEmpty }.joined(separator: " ")
+        return subviews.spokenWords
+    }
+
+    /// The first view in this one that VoiceOver stops at and that is `wanted`.
+    func stop(where wanted: (UIView) -> Bool = { _ in true }) -> UIView? {
+        for part in subviews where !part.isHidden && !part.accessibilityElementsHidden {
+            if part.isAccessibilityElement, wanted(part) { return part }
+
+            if let found = part.stop(where: wanted) { return found }
+        }
+
+        return nil
+    }
+}
+
+@MainActor
+extension [UIView] {
+    var spokenWords: String {
+        filter { !$0.isHidden && !$0.accessibilityElementsHidden }
+            .map(\.spokenWords).filter { !$0.isEmpty }.joined(separator: " ")
     }
 }
 
