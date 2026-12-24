@@ -33,6 +33,7 @@ use leptoskit_yoga::Dimension;
 use leptoskit_yoga::JustifyContent;
 use leptoskit_yoga::PositionType;
 use leptoskit_yoga::Rect;
+use leptoskit_yoga::Style;
 
 use super::Button;
 use super::Text;
@@ -55,6 +56,8 @@ pub const MORPH_SPRING: Spring = Spring::new(340.0, 27.0);
 /// Ding stack spring: tight shuffle with no wobble.
 pub const STACK_SPRING: Spring = Spring::new(400.0, 36.0);
 
+/// The widest a centered toast gets, buttons included.
+const MAX_TOAST_WIDTH: f32 = 600.0;
 /// Compact shape size, matching Ding's `--tst-size`.
 pub const TOAST_SIZE: f32 = 44.0;
 /// Default auto-close when the toast is not sticky.
@@ -1037,8 +1040,9 @@ pub fn Toast(
 		18.0
 	};
 
+	// The viewport's live regions say what it shows. As one of them itself, it
+	// would be said twice.
 	let mut pill = View()
-		.role(Role::Status)
 		.test_id(format!("toast-{}", item.id))
 		.background(Color::rgba(255, 255, 255, 255))
 		.color(Color::rgba(0x0f, 0x0f, 0x13, 255))
@@ -1089,6 +1093,9 @@ pub fn Toast(
 				style.flex_direction = leptoskit_yoga::FlexDirection::Row;
 				style.align_items = BoxAlign::Center;
 				style.flex_wrap = leptoskit_yoga::FlexWrap::Wrap;
+				// Words that don't fit on a phone go on a second line.
+				style.flex_shrink = 1.0;
+				style.min_width = Dimension::Points(0.0);
 				style.gap = Rect::all_edges(
 					Dimension::Points(0.0),
 					Dimension::Points(8.0),
@@ -1216,7 +1223,7 @@ pub fn Toast(
 					.background(item.kind.accent())
 					.with_style(move |style| {
 						style.height = Dimension::Points(3.0);
-						style.width = Dimension::Percent((progress * 100.0).clamp(0.0, 100.0));
+						style.width = Dimension::Percent(progress.clamp(0.0, 1.0));
 					}),
 			);
 		pill = pill.child(bar);
@@ -1225,10 +1232,66 @@ pub fn Toast(
 	pill
 }
 
+/// Insets that hold a box `edge` from the top or bottom, whichever the toasts
+/// are at.
+fn edge_inset(position: ToastPosition, edge: f32, left: f32, right: f32) -> Rect<Dimension> {
+	let (top, bottom) = if position.is_top() {
+		(Dimension::Points(edge), Dimension::Auto)
+	} else {
+		(Dimension::Auto, Dimension::Points(edge))
+	};
+
+	Rect::all_edges(
+		top,
+		Dimension::Points(right),
+		bottom,
+		Dimension::Points(left),
+	)
+}
+
+/// Puts the viewport where the toasts go and makes it no larger than they are:
+/// whatever it covers can't be pressed, nor found by touch with a screen
+/// reader.
+fn place_viewport(style: &mut Style, position: ToastPosition, empty: bool) {
+	style.position = PositionType::Absolute;
+	// A screen reader passes over a live region that is nowhere on the screen.
+	style.min_width = Dimension::Points(1.0);
+	style.min_height = Dimension::Points(1.0);
+
+	if empty {
+		style.inset = edge_inset(position, 0.0, 0.0, 0.0);
+		style.inset.right = Dimension::Auto;
+
+		return;
+	}
+
+	style.inset = edge_inset(position, 16.0, 16.0, 16.0);
+	style.max_width = Dimension::Percent(0.9);
+
+	match position {
+		// An app's own box around it can lay out in any direction, so the
+		// margins center it.
+		ToastPosition::TopCenter | ToastPosition::BottomCenter => {
+			style.max_width = Dimension::Points(MAX_TOAST_WIDTH);
+			style.margin.left = Dimension::Auto;
+			style.margin.right = Dimension::Auto;
+		}
+		ToastPosition::TopLeft | ToastPosition::BottomLeft => {
+			style.inset.right = Dimension::Auto;
+		}
+		ToastPosition::TopRight | ToastPosition::BottomRight => {
+			style.inset.left = Dimension::Auto;
+		}
+	}
+}
+
 /// Toast viewport: live regions plus the stacked pills.
 ///
 /// Place once near the root. Rebuild when [`Toaster::state`] changes after
 /// `show` / `poll` / `dismiss`. Stack index `0` is the newest toast.
+///
+/// It takes no more of the page than its toasts do, so the rest can still be
+/// pressed.
 #[allow(
 	clippy::needless_pass_by_value,
 	reason = "Arc callbacks are cloned per toast slot"
@@ -1244,15 +1307,7 @@ pub fn ToastViewport(
 		.role(Role::Region)
 		.accessibility_label(component_labels().notifications)
 		.test_id("toast-viewport")
-		.with_style(|style| {
-			style.position = PositionType::Absolute;
-			style.inset = Rect::all_edges(
-				Dimension::Points(0.0),
-				Dimension::Points(0.0),
-				Dimension::Points(0.0),
-				Dimension::Points(0.0),
-			);
-		});
+		.with_style(|style| place_viewport(style, position, state.toasts.is_empty()));
 
 	viewport = viewport.child(
 		View()
@@ -1273,12 +1328,11 @@ pub fn ToastViewport(
 
 	for (index, item) in state.toasts.iter().enumerate() {
 		let stack_i = count - 1 - index;
-		let offset = stack_i as f32 * 10.0;
 		let id = item.id.clone();
 		let dismiss = Arc::clone(&on_dismiss);
 		let act = Arc::clone(&on_action);
 		let toast_id = id.clone();
-		let mut slot = Toast(
+		let toast = Toast(
 			item,
 			position,
 			Arc::new(move || dismiss(id.clone())),
@@ -1286,42 +1340,21 @@ pub fn ToastViewport(
 		)
 		.layout_transition(Curve::spring(STACK_SPRING))
 		.transition(Transition::spring(STACK_SPRING));
-
-		slot = slot.with_style(move |style| {
-			style.position = PositionType::Absolute;
-			let pad = Dimension::Points(16.0);
-			let stack = Dimension::Points(16.0 + offset);
-			style.inset = match position {
-				ToastPosition::TopCenter => {
-					Rect::all_edges(stack, Dimension::Auto, Dimension::Auto, Dimension::Auto)
-				}
-				ToastPosition::BottomCenter => {
-					Rect::all_edges(Dimension::Auto, Dimension::Auto, stack, Dimension::Auto)
-				}
-				ToastPosition::TopLeft => {
-					Rect::all_edges(stack, Dimension::Auto, Dimension::Auto, pad)
-				}
-				ToastPosition::TopRight => {
-					Rect::all_edges(stack, pad, Dimension::Auto, Dimension::Auto)
-				}
-				ToastPosition::BottomLeft => {
-					Rect::all_edges(Dimension::Auto, Dimension::Auto, stack, pad)
-				}
-				ToastPosition::BottomRight => {
-					Rect::all_edges(Dimension::Auto, pad, stack, Dimension::Auto)
-				}
+		let slot = View().with_style(|style| {
+			style.align_items = match position {
+				ToastPosition::TopCenter | ToastPosition::BottomCenter => BoxAlign::Center,
+				ToastPosition::TopLeft | ToastPosition::BottomLeft => BoxAlign::FlexStart,
+				ToastPosition::TopRight | ToastPosition::BottomRight => BoxAlign::FlexEnd,
 			};
-			if position.is_centered() {
-				style.align_self = BoxAlign::Center;
-				style.margin = Rect::all_edges(
-					Dimension::Points(0.0),
-					Dimension::Auto,
-					Dimension::Points(0.0),
-					Dimension::Auto,
-				);
+
+			// The newest toast makes the viewport as large as it is, and the
+			// others peek out from behind it.
+			if stack_i > 0 {
+				style.position = PositionType::Absolute;
+				style.inset = edge_inset(position, stack_i as f32 * 10.0, 0.0, 0.0);
 			}
 		});
-		viewport = viewport.child(slot);
+		viewport = viewport.child(slot.child(toast));
 	}
 
 	viewport
