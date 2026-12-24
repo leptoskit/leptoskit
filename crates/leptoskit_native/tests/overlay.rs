@@ -191,6 +191,37 @@ fn a_popover_opens_where_its_anchor_has_scrolled_to() {
 }
 
 #[test]
+fn an_open_popover_scrolls_with_its_anchor() {
+	let top_after_a_scroll = |backend: HeadlessBackend| {
+		let mut surface = NativeSurface::new(backend);
+		surface.set_viewport(400.0, 300.0);
+		surface.set_root(&long_page(true));
+		let page = first(&surface, NativeKind::ScrollView);
+		let popover = first(&surface, NativeKind::Popover);
+		let before = surface.frame(popover).expect("the popover is laid out").y;
+
+		surface.note_scroll(page, 0.0, 350.0);
+		let followed = surface.follow_scroll(page);
+		let after = surface.frame(popover).expect("the popover is laid out").y;
+
+		// A scroll of anything but the page around the anchor moves nothing.
+		assert!(!surface.follow_scroll(popover));
+
+		(followed, before, after)
+	};
+
+	assert_eq!(
+		top_after_a_scroll(HeadlessBackend::new().with_popovers_that_stay_put()),
+		(true, 204.0, 122.0)
+	);
+	// Most platforms move the popover themselves.
+	assert_eq!(
+		top_after_a_scroll(HeadlessBackend::new().presenting_overlays()),
+		(false, 204.0, 204.0)
+	);
+}
+
+#[test]
 fn a_popover_is_hit_before_the_page_and_the_page_around_it_still_is() {
 	let surface = surface(&menu(true, Placement::BelowStart));
 

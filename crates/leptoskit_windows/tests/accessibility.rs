@@ -23,6 +23,7 @@ use leptoskit_native::Invalid;
 use leptoskit_native::NativeSurface;
 use leptoskit_native::Role;
 use leptoskit_native::SelectOption;
+use leptoskit_native::SliderState;
 use leptoskit_native::components::*;
 use leptoskit_windows::WindowsBackend;
 use leptoskit_windows::WindowsWindow;
@@ -31,10 +32,14 @@ use windows::Win32::System::Com::CLSCTX_INPROC_SERVER;
 use windows::Win32::System::Com::COINIT_MULTITHREADED;
 use windows::Win32::System::Com::CoCreateInstance;
 use windows::Win32::System::Com::CoInitializeEx;
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::WindowsAndMessaging::CHILDID_SELF;
 use windows::Win32::UI::WindowsAndMessaging::MWMO_INPUTAVAILABLE;
 use windows::Win32::UI::WindowsAndMessaging::MsgWaitForMultipleObjectsEx;
+use windows::Win32::UI::WindowsAndMessaging::OBJID_CLIENT;
 use windows::Win32::UI::WindowsAndMessaging::QS_ALLINPUT;
+use windows::core::Interface;
 
 /// How long the client may take to answer before the test fails.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -112,6 +117,8 @@ struct Heard {
 	expanded: Option<ExpandCollapseState>,
 	toggled: Option<ToggleState>,
 	selected: Option<bool>,
+	/// Which one of how many it is, both 0 when it isn't counted.
+	place: [i32; 2],
 }
 
 /// Asks UI Automation from its own thread, as a screen reader does.
@@ -208,11 +215,20 @@ impl Client {
 							.and_then(|pattern| pattern.CurrentIsSelected())
 							.map(windows::core::BOOL::as_bool)
 							.ok(),
+						place: [
+							count(&element, UIA_PositionInSetPropertyId)?,
+							count(&element, UIA_SizeOfSetPropertyId)?,
+						],
 					})
 				}
 			})
 			.collect()
 	}
+}
+
+fn count(element: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> windows::core::Result<i32> {
+	// SAFETY: As in `Client::elements`.
+	Ok(i32::try_from(&unsafe { element.GetCurrentPropertyValue(property) }?).unwrap_or(0))
 }
 
 /// What the client learned: everything before, and the disclosure's state
@@ -275,6 +291,16 @@ fn ask(window: isize) -> windows::core::Result<Answers> {
 
 /// Shows the app in a real window and lets the client listen to it.
 fn listen_to(open: &Arc<AtomicBool>) -> Answers {
+	let state = Arc::clone(open);
+
+	show(move || app(&state), ask)
+}
+
+/// Shows `root` in a real window while a client asks about it.
+fn show<T: Send + 'static>(
+	root: impl Fn() -> Element + 'static,
+	ask: impl FnOnce(isize) -> windows::core::Result<T> + Send + 'static,
+) -> T {
 	let _asking = ASKING.lock().unwrap_or_else(PoisonError::into_inner);
 	let window = WindowsWindow::new("Accessibility", 480, 640).unwrap();
 	let mut backend = WindowsBackend::new().unwrap();
@@ -282,9 +308,8 @@ fn listen_to(open: &Arc<AtomicBool>) -> Answers {
 	let surface = Rc::new(RefCell::new(NativeSurface::new(backend)));
 	let (width, height) = window.client_size().unwrap();
 	surface.borrow_mut().set_viewport(width, height);
-	surface.borrow_mut().set_root(&app(open));
+	surface.borrow_mut().set_root(&root());
 	let weak = Rc::downgrade(&surface);
-	let state = Arc::clone(open);
 	surface
 		.borrow_mut()
 		.backend_mut()
@@ -292,7 +317,7 @@ fn listen_to(open: &Arc<AtomicBool>) -> Answers {
 			let surface = weak.upgrade().expect("the surface outlives its window");
 			let mut surface = surface.borrow_mut();
 			surface.dispatch_event(id, &event);
-			surface.set_root(&app(&state));
+			surface.set_root(&root());
 		}));
 	window
 		.mount(surface.borrow().backend(), surface.borrow().root().unwrap())
@@ -352,6 +377,11 @@ fn a_screen_reader_hears_names_roles_and_states() {
 	assert_eq!(general.control, UIA_TabItemControlTypeId);
 	assert_eq!(general.selected, Some(true));
 	assert_eq!(heard("Privacy").selected, Some(false));
+	assert_eq!(
+		["General", "Privacy", "Home"].map(|name| heard(name).place),
+		[[1, 2], [2, 2], [0, 0]],
+		"tabs are counted, a link is in no set"
+	);
 
 	assert_eq!(heard("Bold").toggled, Some(ToggleState_On));
 
@@ -400,6 +430,62 @@ fn a_screen_reader_hears_names_roles_and_states() {
 	assert_eq!(email.traits, ["required", "invalid", "focusable"]);
 }
 
+/// A window's class, description, and value as MSAA has them, which is where
+/// NVDA reads the controls that Windows draws.
+fn through_msaa(element: &IUIAutomationElement) -> windows::core::Result<[String; 3]> {
+	let mut control = std::ptr::null_mut();
+
+	// SAFETY: As in `Client::elements`. On success, `control` holds the one
+	// reference to the interface that was asked for.
+	unsafe {
+		AccessibleObjectFromWindow(
+			element.CurrentNativeWindowHandle()?,
+			OBJID_CLIENT.0 as u32,
+			&IAccessible::IID,
+			&raw mut control,
+		)?;
+		let control = IAccessible::from_raw(control);
+		let itself = VARIANT::from(CHILDID_SELF as i32);
+
+		Ok([
+			element.CurrentClassName()?.to_string(),
+			control.get_accDescription(&itself)?.to_string(),
+			control
+				.get_accValue(&itself)
+				.unwrap_or_default()
+				.to_string(),
+		])
+	}
+}
+
+#[test]
+fn nvda_hears_what_the_app_adds() {
+	let form = || {
+		View().class("w-full h-full p-4 gap-2").children([
+			TextInput()
+				.aria_label("Email")
+				.aria_description("We never share it"),
+			Slider(SliderState::new(0.0, 100.0, 40.0, None).unwrap())
+				.aria_label("Volume")
+				.aria_description("For this room only")
+				.aria_value_text("Quiet"),
+			Button("Bold").aria_pressed(true),
+		])
+	};
+	let [email, volume, bold] = show(form, |window| {
+		let client = Client::new(window)?;
+		Ok([
+			through_msaa(&client.named("Email")?)?,
+			through_msaa(&client.named("Volume")?)?,
+			through_msaa(&client.named("Bold")?)?,
+		])
+	});
+
+	assert_eq!(email[1], "We never share it");
+	assert_eq!(volume[1..], ["For this room only", "Quiet"]);
+	assert_eq!(bold[0], "Leptoskit.NativeButton", "NVDA would not ask us");
+}
+
 #[test]
 fn a_screen_reader_hears_what_a_picker_shows() {
 	let answers = listen_to(&Arc::new(AtomicBool::new(false)));
@@ -412,4 +498,196 @@ fn a_screen_reader_hears_what_a_picker_shows() {
 	let ink = answers.heard("Ink");
 	assert_eq!(ink.control, UIA_ButtonControlTypeId);
 	assert_eq!(ink.value, "#2563eb");
+}
+
+/// Two rows of a table with three, as a long one has only what is in view.
+fn planets() -> Element {
+	let row = |index: &str, role, cells: [Element; 2]| {
+		View()
+			.role(Role::Row)
+			.aria_attr("aria-rowindex", index)
+			.class("flex-row h-8")
+			.children(cells.map(|cell| cell.role(role).class("w-32")))
+	};
+
+	View()
+		.role(Role::Table)
+		.aria_label("Planets")
+		.aria_attr("aria-rowcount", "3")
+		.child(row(
+			"1",
+			Role::ColumnHeader,
+			[
+				View().child(Text("Name")),
+				View().aria_label("Moons").child(Button("Moons")),
+			],
+		))
+		.child(View().role(Role::RowGroup).child(row(
+			"3",
+			Role::Cell,
+			[
+				View().child(Text("Mars")),
+				View().children([Text("2"), Text("known")]),
+			],
+		)))
+}
+
+/// What a screen reader says of a cell on the way to it.
+#[derive(Debug, Eq, PartialEq)]
+struct Place {
+	name: String,
+	row: i32,
+	column: i32,
+	headers: Vec<String>,
+	table: String,
+}
+
+struct Table {
+	rows: i32,
+	columns: i32,
+	headers: Vec<String>,
+	cells: Vec<Place>,
+	/// Whether the row that isn't in view has a cell.
+	missing: bool,
+	outside: bool,
+}
+
+fn names(elements: &IUIAutomationElementArray) -> windows::core::Result<Vec<String>> {
+	// SAFETY: As in `Client::elements`.
+	unsafe {
+		(0..elements.Length()?)
+			.map(|index| Ok(elements.GetElement(index)?.CurrentName()?.to_string()))
+			.collect()
+	}
+}
+
+fn ask_the_table(window: isize) -> windows::core::Result<Table> {
+	let client = Client::new(window)?;
+	let element = client.named("Planets")?;
+
+	// SAFETY: As in `Client::elements`.
+	unsafe {
+		let grid: IUIAutomationGridPattern = element.GetCurrentPatternAs(UIA_GridPatternId)?;
+		let table: IUIAutomationTablePattern = element.GetCurrentPatternAs(UIA_TablePatternId)?;
+		let place = |row, column| {
+			let cell = grid.GetItem(row, column)?;
+			let item: IUIAutomationGridItemPattern =
+				cell.GetCurrentPatternAs(UIA_GridItemPatternId)?;
+			let headers: IUIAutomationTableItemPattern =
+				cell.GetCurrentPatternAs(UIA_TableItemPatternId)?;
+
+			Ok(Place {
+				name: cell.CurrentName()?.to_string(),
+				row: item.CurrentRow()?,
+				column: item.CurrentColumn()?,
+				headers: names(&headers.GetCurrentColumnHeaderItems()?)?,
+				table: item.CurrentContainingGrid()?.CurrentName()?.to_string(),
+			})
+		};
+		let cells = [(0, 0), (0, 1), (2, 0), (2, 1)]
+			.into_iter()
+			.map(|(row, column)| place(row, column))
+			.collect::<windows::core::Result<_>>()?;
+
+		Ok(Table {
+			rows: grid.CurrentRowCount()?,
+			columns: grid.CurrentColumnCount()?,
+			headers: names(&table.GetCurrentColumnHeaders()?)?,
+			cells,
+			missing: grid.GetItem(1, 0).is_ok(),
+			outside: grid.GetItem(3, 0).is_ok(),
+		})
+	}
+}
+
+#[test]
+fn a_screen_reader_knows_where_it_is_in_a_table() {
+	let table = show(planets, ask_the_table);
+	let place = |name: &str, row, column, headers: &[&str]| Place {
+		name: name.to_owned(),
+		row,
+		column,
+		headers: headers.iter().map(ToString::to_string).collect(),
+		table: "Planets".to_owned(),
+	};
+
+	assert_eq!((table.rows, table.columns), (3, 2));
+	assert_eq!(table.headers, ["Name", "Moons"]);
+	assert_eq!(
+		table.cells,
+		[
+			place("Name", 0, 0, &[]),
+			place("Moons", 0, 1, &[]),
+			place("Mars", 2, 0, &["Name"]),
+			place("2 known", 2, 1, &["Moons"]),
+		]
+	);
+	assert!(!table.missing && !table.outside);
+}
+
+#[test]
+fn a_table_is_read_cell_by_cell() {
+	let heard = show(planets, |window| Client::new(window)?.listen());
+	let read = heard
+		.iter()
+		.map(|heard| (heard.name.as_str(), heard.control))
+		.take(11)
+		.collect::<Vec<_>>();
+
+	assert_eq!(
+		read,
+		[
+			("Planets", UIA_TableControlTypeId),
+			// A row says nothing, so a screen reader goes on to its cells.
+			("", UIA_GroupControlTypeId),
+			("Name", UIA_HeaderItemControlTypeId),
+			("Moons", UIA_HeaderItemControlTypeId),
+			("Moons", UIA_ButtonControlTypeId),
+			("", UIA_GroupControlTypeId),
+			("", UIA_GroupControlTypeId),
+			("Mars", UIA_DataItemControlTypeId),
+			("2 known", UIA_DataItemControlTypeId),
+			("2", UIA_TextControlTypeId),
+			("known", UIA_TextControlTypeId),
+		]
+	);
+}
+
+#[test]
+fn a_list_item_goes_by_its_text() {
+	let item = || View().role(Role::ListItem).class("shrink-0");
+	let list = move || {
+		View()
+			.role(Role::List)
+			.aria_label("Fruit")
+			.class("w-full h-full")
+			.children([
+				item().child(Text("Apples")),
+				item().children([Text("Pears"), Text("three left")]),
+				item().children([Text("Plums"), Button("Remove")]),
+				item().aria_label("Figs, dried").child(Text("Figs")),
+			])
+	};
+	let heard = show(list, |window| Client::new(window)?.listen());
+	let read = heard
+		.iter()
+		.map(|heard| (heard.name.as_str(), heard.place))
+		.take(10)
+		.collect::<Vec<_>>();
+
+	assert_eq!(
+		read,
+		[
+			("Fruit", [0, 0]),
+			("Apples", [1, 4]),
+			("Pears three left", [2, 4]),
+			("Pears", [0, 0]),
+			("three left", [0, 0]),
+			("", [3, 4]),
+			("Plums", [0, 0]),
+			("Remove", [0, 0]),
+			("Figs, dried", [4, 4]),
+			("Figs", [0, 0]),
+		]
+	);
 }

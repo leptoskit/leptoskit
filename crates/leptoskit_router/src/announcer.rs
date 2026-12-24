@@ -41,6 +41,10 @@ const UNSEEN: [(&str, &str); 8] = [
 thread_local! {
 	/// Counts navigations, so only the last of several is said.
 	static LATEST: Cell<u64> = const { Cell::new(0) };
+
+	/// Counts looks, so a test knows how far the last navigation has got.
+	#[cfg(test)]
+	static LOOKED: Cell<u32> = const { Cell::new(0) };
 }
 
 /// What a page calls itself.
@@ -113,6 +117,8 @@ fn look(latest: u64, left: Names, looks: u32, found: bool) {
 		let Some(document) = document().filter(|_| LATEST.get() == latest) else {
 			return;
 		};
+		#[cfg(test)]
+		LOOKED.set(LOOKED.get() + 1);
 		let names = Names::of(&document);
 		let name = names.new_since(&left);
 
@@ -186,18 +192,33 @@ mod tests {
 
 	wasm_bindgen_test_configure!(run_in_browser);
 
-	/// Lets a few looks at the page pass.
-	async fn wait(looks: i32) {
+	/// How long until a test asks again whether the page was looked at. The
+	/// next look comes later than that, however slow the machine is.
+	const ASK_AFTER: i32 = LOOK_AFTER / 10;
+
+	async fn sleep(milliseconds: i32) {
 		let time = js_sys::Promise::new(&mut |done, _| {
 			web_sys::window()
 				.unwrap()
-				.set_timeout_with_callback_and_timeout_and_arguments_0(
-					&done,
-					looks * LOOK_AFTER + LOOK_AFTER / 2,
-				)
+				.set_timeout_with_callback_and_timeout_and_arguments_0(&done, milliseconds)
 				.unwrap();
 		});
 		JsFuture::from(time).await.unwrap();
+	}
+
+	/// Lets the page be looked at this many times more.
+	async fn wait(looks: u32) {
+		let until = LOOKED.get() + looks;
+
+		for _ in 0..1000 {
+			if LOOKED.get() >= until {
+				return;
+			}
+
+			sleep(ASK_AFTER).await;
+		}
+
+		panic!("the page was looked at {} times, not {until}", LOOKED.get());
 	}
 
 	fn href(path: &str, query: &[(&str, String)]) -> Href {
@@ -246,14 +267,14 @@ mod tests {
 
 		// A filter stays on the screen.
 		announce(&bill, &href("bill", &[("paid", "yes".to_owned())]));
-		wait(2).await;
+		sleep(3 * LOOK_AFTER).await;
 		assert_eq!(said(), "Bill – Hotel");
 
 		// Two screens with one name: it is said once it can't change any more.
 		announce(&bill, &room);
 		wait(2).await;
 		assert_eq!(said(), "");
-		wait(i32::try_from(LOOKS).unwrap()).await;
+		wait(LOOKS - 2).await;
 		assert_eq!(said(), "Your bill");
 
 		// An app that moves focus to the heading has it said already.
@@ -263,7 +284,7 @@ mod tests {
 		heading.set_attribute("tabindex", "-1").unwrap();
 		let focused: HtmlElement = heading.clone().dyn_into().unwrap();
 		focused.focus().unwrap();
-		wait(2).await;
+		wait(1).await;
 		assert_eq!(said(), "");
 
 		// Nobody sees the region, and there is one.

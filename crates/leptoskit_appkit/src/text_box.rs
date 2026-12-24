@@ -297,6 +297,22 @@ define_class!(
 				None => unsafe { msg_send![super(self), textContainerOrigin] },
 			}
 		}
+
+		/// Tab leaves the text for the next control, as in a form on the web.
+		/// Option and Tab still type a tab.
+		#[unsafe(method(insertTab:))]
+		fn insert_tab(&self, _sender: Option<&AnyObject>) {
+			if let Some(window) = self.window() {
+				window.selectKeyViewFollowingView(self);
+			}
+		}
+
+		#[unsafe(method(insertBacktab:))]
+		fn insert_backtab(&self, _sender: Option<&AnyObject>) {
+			if let Some(window) = self.window() {
+				window.selectKeyViewPrecedingView(self);
+			}
+		}
 	}
 );
 

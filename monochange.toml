@@ -1378,11 +1378,12 @@ paths = ["setup/scripts/test-shard.sh"]
 
 # `.github/workflows/main-verification.yml`: `test-shard.sh windows-cli --tests`
 # runs integration tests (including `leptoskit_app`'s Windows broker test) for
-# `leptoskit_app` and `leptoskit_cli` with `--all-features`.
+# `leptoskit_app` and `leptoskit_cli` with `--all-features`, then
+# `windows_app_start.ps1` starts a generated app.
 [ci.jobs.windows-cli-tests]
 default = "skip"
-packages = ["leptoskit_app", "leptoskit_cli"]
-paths = ["setup/scripts/test-shard.sh"]
+packages = ["leptoskit_app", "leptoskit_cli", "leptoskit_windows"]
+paths = ["setup/scripts/test-shard.sh", "setup/scripts/windows_app_start.ps1"]
 
 # `.github/workflows/main-verification.yml`: simulator `platform_probe`.
 [ci.jobs.ios-probe]

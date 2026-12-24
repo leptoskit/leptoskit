@@ -35,6 +35,7 @@ use leptoskit_native::PointerPhase;
 use leptoskit_native::PointerRoute;
 use leptoskit_native::PointerSample;
 use leptoskit_native::Progress;
+use leptoskit_native::Role;
 use leptoskit_native::SharedTextMeasurer;
 use leptoskit_native::TextAlign;
 use leptoskit_yoga::NodeId;
@@ -1241,11 +1242,8 @@ impl NativeBackend for GtkBackend {
 		};
 		widget.sync_pointer();
 		widget.overlay = matches!(kind, NativeKind::Modal | NativeKind::Popover).then(|| {
-			let dialog = (kind == NativeKind::Modal).then(|| {
-				crate::accessibility::role(
-					props.aria().role.unwrap_or(leptoskit_native::Role::Dialog),
-				)
-			});
+			let dialog = (kind == NativeKind::Modal)
+				.then(|| crate::accessibility::role(props.aria().role.unwrap_or(Role::Dialog)));
 			Overlay::new(dialog, &widget.frame, move || emit(NativeEvent::Dismiss))
 		});
 		connect(&self.state, id, &widget);
@@ -1481,6 +1479,10 @@ impl NativeBackend for GtkBackend {
 		true
 	}
 
+	fn popovers_stay_put(&self) -> bool {
+		true
+	}
+
 	fn text_measurer(&self) -> SharedTextMeasurer {
 		// Match the hinting GTK applies on the display that shows the tree,
 		// or on the default display before any host exists.
@@ -1688,9 +1690,47 @@ fn refresh_overlays(shared: &Rc<RefCell<State>>, settled: bool) {
 		}
 
 		focus_overlay(shared, id, &overlay);
+		say_hint(&shared.borrow(), id);
 	}
 
 	drop(guard);
+}
+
+/// Has a screen reader say a hint that has just opened. Nothing in it takes
+/// focus, so nobody would come to its words.
+fn say_hint(state: &State, id: NodeId) {
+	let Some(hint) = state.widgets.get(&id) else {
+		return;
+	};
+
+	if hint.props.aria().role == Some(Role::Tooltip) {
+		crate::accessibility::say(
+			&hint.frame.clone().upcast(),
+			&words(state, id),
+			Live::Polite,
+		);
+	}
+}
+
+/// All the text inside a widget.
+fn words(state: &State, id: NodeId) -> String {
+	let children = state
+		.widgets
+		.get(&id)
+		.map_or(&[][..], |widget| &widget.children);
+
+	children
+		.iter()
+		.filter_map(|id| Some((id, &state.widgets.get(id)?.props)))
+		.filter(|(_, props)| props.hidden != Some(true) && !props.aria().is_hidden())
+		.map(|(id, props)| {
+			props
+				.spoken_text()
+				.map_or_else(|| words(state, *id), str::to_owned)
+		})
+		.filter(|words| !words.is_empty())
+		.collect::<Vec<_>>()
+		.join(" ")
 }
 
 /// Opens the popovers that wait to open, on the main loop's next idle turn.

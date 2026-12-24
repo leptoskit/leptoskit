@@ -12,7 +12,14 @@ use leptoskit_native::NativeSurface;
 use leptoskit_native::components::*;
 use leptoskit_windows::WindowsBackend;
 use leptoskit_windows::WindowsWindow;
+use windows::Win32::Foundation::LPARAM;
+use windows::Win32::Foundation::WPARAM;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
+use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::Win32::UI::WindowsAndMessaging::WM_KEYDOWN;
 
 #[test]
 fn focus_the_app_moves_is_reported_once_the_batch_is_done() {
@@ -61,8 +68,25 @@ fn focus_the_app_moves_is_reported_once_the_batch_is_done() {
 		[(one, NativeEvent::Blur), (two, NativeEvent::Focus)]
 	);
 
-	// An element that is gone has nobody to tell.
+	// An element that is gone has nobody to tell, and leaves the keyboard with
+	// the window it was in, where Tab goes on from.
 	surface.set_root(&tree(None, false));
 	window.pump_messages();
 	assert!(heard.take().iter().all(|(node, _)| *node != two));
+	// SAFETY: The queries read this thread's state, and the window is its own.
+	unsafe {
+		assert_eq!(
+			(GetFocus(), GetActiveWindow()),
+			(window.handle(), window.handle())
+		);
+		PostMessageW(
+			Some(GetFocus()),
+			WM_KEYDOWN,
+			WPARAM(usize::from(VK_TAB.0)),
+			LPARAM(1),
+		)
+		.unwrap();
+	}
+	window.pump_messages();
+	assert_eq!(heard.take(), [(one, NativeEvent::Focus)]);
 }

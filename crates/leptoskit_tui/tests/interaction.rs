@@ -789,6 +789,78 @@ fn the_wheel_scrolls_the_scrollview_under_the_pointer() {
 	assert!(sink.lines()[0].trim_end().contains("three"));
 }
 
+/// The lines on screen after `events`, in a terminal of four rows. The page
+/// has six buttons, and then a page of its own that shows two of three lines.
+fn page_of_buttons(events: Vec<SourceEvent>) -> Vec<String> {
+	let button = |name| Button(name).class("h-4 shrink-0");
+	let screen = move || {
+		ScrollView().class("w-full h-[64px]").children([
+			Column()
+				.class("shrink-0")
+				.children(["One", "Two", "Three", "Four", "Five", "Six"].map(button)),
+			ScrollView()
+				.class("w-full h-[32px] shrink-0")
+				.child(Column().children([Text("Seven"), button("Eight"), button("Nine")])),
+		])
+	};
+
+	session(screen, events, 20, 4)
+		.lines()
+		.iter()
+		.map(|line| line.trim_matches([' ', '[', ']']).to_owned())
+		.collect()
+}
+
+#[test]
+fn a_page_scrolls_to_the_control_with_focus() {
+	let tabs = |count| vec![plain(KeyCode::Tab); count];
+	let back = |count| [tabs(10), vec![plain(KeyCode::BackTab); count]].concat();
+
+	// The page itself is the first stop.
+	assert_eq!(page_of_buttons(tabs(5)), ["One", "Two", "Three", "Four"]);
+	assert_eq!(page_of_buttons(tabs(6)), ["Two", "Three", "Four", "Five"]);
+	// Both pages scroll for the last button.
+	assert_eq!(page_of_buttons(tabs(10)), ["Five", "Six", "Eight", "Nine"]);
+	// On the way back, the page stays until a button is above it.
+	assert_eq!(page_of_buttons(back(4)), ["Five", "Six", "Eight", "Nine"]);
+	assert_eq!(page_of_buttons(back(5)), ["Four", "Five", "Six", "Eight"]);
+}
+
+#[test]
+fn a_page_scrolls_to_a_heading_the_app_sends_the_reader_to() {
+	let asked = shared(None::<u64>);
+	let screen = move || {
+		let request = *asked.lock().unwrap();
+		let ask = {
+			let asked = Arc::clone(&asked);
+			move || *asked.lock().unwrap() = Some(1)
+		};
+
+		ScrollView().class("w-full h-[32px]").children([
+			Button("Search").class("h-4 shrink-0").on_press(ask),
+			Text("3 found").class("shrink-0"),
+			Text("Results")
+				.class("shrink-0")
+				.with_props(|props| props.focus_request = request),
+		])
+	};
+	let events = [KeyCode::Tab, KeyCode::Tab, KeyCode::Enter].map(plain);
+	let sink = session(screen, events.to_vec(), 20, 2);
+
+	assert_eq!(sink.lines()[1].trim_end(), "Results");
+}
+
+#[test]
+fn a_click_leaves_the_page_where_it_is() {
+	let wheel = SourceEvent::Mouse(Mouse::ScrollDown { col: 1, row: 0 });
+	let lines = ["Four", "Five", "Six", "Seven"];
+	assert_eq!(page_of_buttons(vec![wheel.clone()]), lines);
+
+	// This gives focus to the page inside, which has a line below the screen.
+	let click = SourceEvent::Mouse(Mouse::Click { col: 1, row: 3 });
+	assert_eq!(page_of_buttons(vec![wheel, click]), lines);
+}
+
 #[test]
 fn the_exit_key_stops_the_loop() {
 	let mut surface = NativeSurface::new(TuiBackend::new());

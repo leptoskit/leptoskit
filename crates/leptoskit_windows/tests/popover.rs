@@ -17,12 +17,16 @@ use windows::Win32::Foundation::LPARAM;
 use windows::Win32::Foundation::WPARAM;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_TAB;
 use windows::Win32::UI::WindowsAndMessaging::IsWindowVisible;
 use windows::Win32::UI::WindowsAndMessaging::MA_NOACTIVATE;
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
 use windows::Win32::UI::WindowsAndMessaging::WM_ACTIVATEAPP;
 use windows::Win32::UI::WindowsAndMessaging::WM_CHAR;
+use windows::Win32::UI::WindowsAndMessaging::WM_KEYDOWN;
 use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONDOWN;
 use windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP;
 use windows::Win32::UI::WindowsAndMessaging::WM_MOUSEACTIVATE;
@@ -99,6 +103,15 @@ impl Shown {
 		let popover = surface.children(surface.root().unwrap())[1];
 
 		surface.backend().overlay_window(popover).unwrap()
+	}
+
+	fn key(&self, window: HWND, key: VIRTUAL_KEY) {
+		// SAFETY: The window belongs to this thread.
+		unsafe {
+			let key = WPARAM(usize::from(key.0));
+			PostMessageW(Some(window), WM_KEYDOWN, key, LPARAM(1)).unwrap();
+		}
+		self.window.pump_messages();
 	}
 
 	fn press(&self, window: HWND) {
@@ -203,4 +216,85 @@ fn a_popover_that_names_its_own_control_takes_focus() {
 	shown.surface.borrow_mut().set_root(&screen(true, "berlin"));
 	shown.window.pump_messages();
 	assert_eq!(focus(), (shown.control(&[1, 0]), shown.list()));
+}
+
+#[test]
+fn a_hint_leaves_the_keyboard_with_its_button() {
+	for (popover, what) in [
+		(
+			(|open| Tooltip("save", "Saves a copy first", open)) as fn(bool) -> Element,
+			"a hint",
+		),
+		(|open| Popover("save", open).child(Text("Saved")), "a note"),
+		(
+			|open| Tooltip("save", "Saves a copy first", open).child(Button("More")),
+			"a hint with a button in it",
+		),
+	] {
+		let screen = |open| {
+			View()
+				.child(Button("Save").id("save"))
+				.child(popover(open))
+				.child(Button("Send"))
+		};
+		let shown = show(&screen(false));
+		let (save, send) = (shown.control(&[0]), shown.control(&[2]));
+		let host = shown.window.handle();
+		shown.press(save);
+		shown.surface.borrow_mut().set_root(&screen(true));
+		shown.window.pump_messages();
+
+		// SAFETY: The window belongs to this thread.
+		assert!(unsafe { IsWindowVisible(shown.list()) }.as_bool(), "{what}");
+		assert_eq!(focus(), (save, host), "{what}");
+
+		shown.key(save, VK_ESCAPE);
+		assert_eq!(shown.dismissals(), 1, "{what} is asked to close");
+
+		shown.key(save, VK_TAB);
+		assert_eq!(focus(), (send, host), "{what}");
+	}
+}
+
+/// A button, what it opens, and a button after them.
+fn opener(overlay: Option<Element>) -> Element {
+	View()
+		.child(Button("Details").id("details"))
+		.children(overlay)
+		.child(Button("Send"))
+}
+
+#[test]
+fn an_overlay_that_closes_gives_the_keyboard_back() {
+	let popover = |open| Popover("details", open).child(Button("Copy"));
+	let dialog = |open| Modal(open).child(Button("Copy"));
+
+	for (open, closed, what) in [
+		(popover(true), Some(popover(false)), "a popover"),
+		(popover(true), None, "a popover that is taken away"),
+		(dialog(true), Some(dialog(false)), "a dialog"),
+		(dialog(true), None, "a dialog that is taken away"),
+	] {
+		let shown = show(&opener(closed.clone()));
+		let details = shown.control(&[0]);
+		let host = shown.window.handle();
+		shown.press(details);
+		shown.surface.borrow_mut().set_root(&opener(Some(open)));
+		shown.window.pump_messages();
+		let copy = shown.control(&[1, 0]);
+		assert_eq!(focus(), (copy, shown.list()), "{what}");
+
+		shown.key(copy, VK_ESCAPE);
+		assert!(
+			shown
+				.heard
+				.borrow()
+				.iter()
+				.any(|(_, event)| matches!(event, NativeEvent::Dismiss)),
+			"{what} is asked to close"
+		);
+		shown.surface.borrow_mut().set_root(&opener(closed));
+		shown.window.pump_messages();
+		assert_eq!(focus(), (details, host), "{what}");
+	}
 }

@@ -211,6 +211,11 @@ final class MacAreaTextView: NSTextView {
     override var textContainerOrigin: NSPoint {
         insets.map { NSPoint(x: $0.left, y: $0.top) } ?? super.textContainerOrigin
     }
+
+    /// Tab leaves the text for the next control, as in a form on the web. Option and Tab still type a tab.
+    override func insertTab(_ sender: Any?) { window?.selectKeyView(following: self) }
+
+    override func insertBacktab(_ sender: Any?) { window?.selectKeyView(preceding: self) }
 }
 
 /// Several lines of editable text: a text view inside a scroll view. Return

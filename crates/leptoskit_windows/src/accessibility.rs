@@ -31,6 +31,7 @@ use leptoskit_native::Role;
 use leptoskit_native::Tristate;
 use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Foundation::E_NOINTERFACE;
+use windows::Win32::Foundation::E_OUTOFMEMORY;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
@@ -46,6 +47,11 @@ use windows::core::implement;
 use crate::backend::Accessibility;
 use crate::backend::Widget;
 use crate::backend::is_picture;
+
+mod set;
+mod table;
+
+pub(crate) use table::is_cell;
 
 /// The UIA control type an explicitly declared ARIA role maps onto; `None`
 /// leaves the widget kind's own.
@@ -81,12 +87,12 @@ fn control_type(role: Role) -> Option<UIA_CONTROLTYPE_ID> {
 		Role::Tooltip => UIA_ToolTipControlTypeId,
 		Role::Menu => UIA_MenuControlTypeId,
 		Role::MenuBar => UIA_MenuBarControlTypeId,
-		Role::Status => UIA_StatusBarControlTypeId,
 		Role::Separator => UIA_SeparatorControlTypeId,
 		Role::Document => UIA_DocumentControlTypeId,
 		Role::Group
 		| Role::Alert
 		| Role::Log
+		| Role::Status
 		| Role::RadioGroup
 		| Role::Region
 		| Role::Form
@@ -188,6 +194,10 @@ impl IRawElementProviderSimple_Impl for DecorativeProvider_Impl {
 	IToggleProvider,
 	IExpandCollapseProvider,
 	ISelectionItemProvider,
+	IGridProvider,
+	ITableProvider,
+	IGridItemProvider,
+	ITableItemProvider,
 	Agile = false
 )]
 pub(crate) struct ElementProvider {
@@ -407,6 +417,18 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
 			UIA_InvokePatternId if presses(widget.kind) && toggle_state(aria).is_none() => {
 				self.to_interface::<IInvokeProvider>().cast()
 			}
+			UIA_GridPatternId if table::is_table(aria.role) => {
+				self.to_interface::<IGridProvider>().cast()
+			}
+			UIA_TablePatternId if table::is_table(aria.role) => {
+				self.to_interface::<ITableProvider>().cast()
+			}
+			UIA_GridItemPatternId if table::is_in_table(&widget) => {
+				self.to_interface::<IGridItemProvider>().cast()
+			}
+			UIA_TableItemPatternId if table::is_in_table(&widget) => {
+				self.to_interface::<ITableItemProvider>().cast()
+			}
 			_ => Err(E_NOINTERFACE.into()),
 		}
 	}
@@ -422,6 +444,7 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
 			}
 			UIA_ControlTypePropertyId => VARIANT::from(
 				aria.role
+					.filter(|_| !table::is_plain_row(&props))
 					.and_then(control_type)
 					.unwrap_or_else(|| kind_control_type(widget.kind))
 					.0,
@@ -431,8 +454,15 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
 					.accessibility_label
 					.as_deref()
 					.or(props.text.as_deref());
-				// Without one here, the window's own text is the name.
-				name.map_or_else(VARIANT::default, VARIANT::from)
+
+				match name {
+					Some(name) => VARIANT::from(name),
+					None if is_cell(aria.role) || widget.is_named_by_text() => {
+						VARIANT::from(words(&widget).as_str())
+					}
+					// The window's own text is the name.
+					None => VARIANT::default(),
+				}
 			}
 			UIA_IsKeyboardFocusablePropertyId => {
 				VARIANT::from(presses(widget.kind) && widget.interactive())
@@ -440,6 +470,17 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
 			UIA_HasKeyboardFocusPropertyId => {
 				// SAFETY: UI Automation calls on the thread that owns the window.
 				VARIANT::from(unsafe { GetFocus() } == self.hwnd)
+			}
+			UIA_PositionInSetPropertyId | UIA_SizeOfSetPropertyId
+				if aria.pos_in_set.is_none() && aria.set_size.is_none() =>
+			{
+				set::place(&widget).map_or_else(VARIANT::default, |(place, size)| {
+					VARIANT::from(if property == UIA_SizeOfSetPropertyId {
+						size
+					} else {
+						place
+					})
+				})
 			}
 			property => provided_property(property, aria, widget.kind),
 		})
@@ -514,8 +555,10 @@ impl ISelectionItemProvider_Impl for ElementProvider_Impl {
 
 /// The ARIA facts a standard control can't know, added to what it already
 /// tells Windows.
-const ANNOTATIONS: [(GUID, UIA_PROPERTY_ID); 6] = [
+const ANNOTATIONS: [(GUID, UIA_PROPERTY_ID); 7] = [
 	(HelpText_Property_GUID, UIA_HelpTextPropertyId),
+	// The same words for NVDA, which reads these controls through MSAA.
+	(PROPID_ACC_DESCRIPTION, UIA_HelpTextPropertyId),
 	(ItemStatus_Property_GUID, UIA_ItemStatusPropertyId),
 	(LiveSetting_Property_GUID, UIA_LiveSettingPropertyId),
 	(
@@ -533,10 +576,11 @@ const ANNOTATIONS: [(GUID, UIA_PROPERTY_ID); 6] = [
 ];
 
 /// Every fact a control may have been given, to take back with the control.
-pub(crate) const CONTROL_FACTS: [GUID; 9] = [
+pub(crate) const CONTROL_FACTS: [GUID; 10] = [
 	PROPID_ACC_NAME,
 	PROPID_ACC_STATE,
 	PROPID_ACC_VALUE,
+	PROPID_ACC_DESCRIPTION,
 	HelpText_Property_GUID,
 	ItemStatus_Property_GUID,
 	LiveSetting_Property_GUID,
@@ -640,6 +684,31 @@ pub(crate) fn announce_live(widget: &Rc<Widget>, props: &NativeProps) {
 	if let Some((text, live)) = news {
 		say(widget, text, live);
 	}
+}
+
+/// All the text in an element: what a cell, an item or a hint says.
+pub(crate) fn words(widget: &Widget) -> String {
+	let mut found = Vec::new();
+
+	for child in widget.children.borrow().iter() {
+		let props = child.props.borrow();
+
+		if props.aria().is_hidden() || props.hidden == Some(true) {
+			continue;
+		}
+
+		let own = props
+			.accessibility_label
+			.as_deref()
+			.or(props.text.as_deref());
+		let said = own.map_or_else(|| words(child), str::to_owned);
+
+		if !said.is_empty() {
+			found.push(said);
+		}
+	}
+
+	found.join(" ")
 }
 
 /// Has a screen reader say `text` for a widget.

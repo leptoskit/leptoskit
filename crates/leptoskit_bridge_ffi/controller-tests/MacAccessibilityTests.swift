@@ -13,10 +13,14 @@ struct MacAccessibilityTests {
         let host = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
         let renderer: MacWidgetRenderer
 
-        init(_ kind: String, _ props: String) throws {
+        init(mutations: String) throws {
             _ = NSApplication.shared
             renderer = MacWidgetRenderer(view: host)
-            try render("""
+            try render(mutations)
+        }
+
+        convenience init(_ kind: String, _ props: String) throws {
+            try self.init(mutations: """
             {"Create":{"id":1,"kind":"\(kind)","props":\(props)}},
             {"Create":{"id":2,"kind":"text","props":{"text":"Inside"}}},
             {"InsertChild":{"parent":1,"child":2,"index":0}},
@@ -36,6 +40,80 @@ struct MacAccessibilityTests {
             let json = "{\"version\":1,\"root\":1,\"mutations\":[\(mutations)]}"
             try renderer.render(decoder.decode(Transaction.self, from: Data(json.utf8)))
         }
+    }
+
+    /// A table of two columns, whose second row starts with a header of its own.
+    private func planets() throws -> (scene: Scene, cells: [String: NSView]) {
+        var mutations = [String]()
+        var ids = [String: Int]()
+
+        func add(_ id: Int, _ role: String, in parent: Int?, _ text: String = "") {
+            mutations.append("""
+            {"Create":{"id":\(id),"kind":"\(text.isEmpty ? "view" : "text")",\
+            "props":{"text":"\(text)","aria":{"role":"\(role)"}}}}
+            """)
+
+            if let parent { mutations.append("{\"InsertChild\":{\"parent\":\(parent),\"child\":\(id),\"index\":99}}") }
+
+            if !text.isEmpty { ids[text] = id }
+        }
+        add(1, "table", in: nil)
+        add(2, "row", in: 1)
+        add(3, "columnheader", in: 2, "Planet")
+        add(4, "columnheader", in: 2, "Moons")
+        add(5, "row", in: 1)
+        add(6, "rowheader", in: 5, "Mars")
+        add(7, "cell", in: 5, "2")
+        let scene = try Scene(mutations: mutations.joined(separator: ","))
+
+        return (scene, ids.compactMapValues { scene.renderer.widgets[$0] })
+    }
+
+    @Test func aTableSaysWhereItsCellsAre() throws {
+        let (scene, cells) = try planets()
+        let table = try scene.view()
+        let (header, mars, moons) = try (
+            #require(cells["Moons"]), #require(cells["Mars"]), #require(cells["2"]))
+        #expect(table.accessibilityRole() == .table)
+        #expect(table.accessibilityRows()?.count == 2)
+        #expect(table.accessibilityColumnCount() == 2)
+        #expect(table.accessibilityCell(forColumn: 1, row: 1) as? NSView === moons)
+        #expect(table.accessibilityColumnHeaderUIElements()?.count == 2)
+
+        #expect(moons.accessibilityRowIndexRange() == NSRange(location: 1, length: 1))
+        #expect(moons.accessibilityColumnIndexRange() == NSRange(location: 1, length: 1))
+        #expect(moons.accessibilityColumnHeaderUIElements() as? [NSView] == [header])
+        #expect(moons.accessibilityRowHeaderUIElements() as? [NSView] == [mars])
+        #expect(header.accessibilityColumnHeaderUIElements()?.isEmpty == true, "it would be said twice")
+    }
+
+    @Test func onlyATableOffersRows() throws {
+        let (scene, cells) = try planets()
+        let table = try scene.view()
+        let rows = #selector(NSView.accessibilityRows), place = #selector(NSView.accessibilityRowIndexRange)
+        #expect(table.isAccessibilitySelectorAllowed(rows) && !table.isAccessibilitySelectorAllowed(place))
+        let cell = try #require(cells["2"])
+        #expect(cell.isAccessibilitySelectorAllowed(place) && !cell.isAccessibilitySelectorAllowed(rows))
+
+        let plain = try Scene("view", #"{"accessibility_label":"Settings"}"#).view()
+        #expect(!plain.isAccessibilitySelectorAllowed(rows))
+    }
+
+    @Test func aHintIsReadByItsNameOrItsWords() throws {
+        let scene = try Scene("view", #"{"aria":{"role":"tooltip"}}"#)
+        let view = try scene.view()
+        #expect(view.spokenWords == "Inside")
+
+        try scene.update(#"{"accessibility_label":"Saves a copy first","aria":{"role":"tooltip"}}"#)
+        #expect(view.spokenWords == "Saves a copy first")
+
+        // The renderer is told of each view and text that something around it hides.
+        let hidden = try Scene(mutations: #"""
+        {"Create":{"id":1,"kind":"view","props":{"accessibility_label":"Hint","aria":{"aria_hidden":true}}}},
+        {"Create":{"id":2,"kind":"text","props":{"text":"Inside","aria":{"aria_hidden":true}}}},
+        {"InsertChild":{"parent":1,"child":2,"index":0}}
+        """#)
+        #expect(try hidden.view().spokenWords.isEmpty)
     }
 
     @Test func namedViewsAreGroupsUnlessTheirRoleReadsAsOneThing() throws {
