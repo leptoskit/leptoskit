@@ -255,3 +255,46 @@ fn a_hint_leaves_the_keyboard_with_its_button() {
 		assert_eq!(focus(), (send, host), "{what}");
 	}
 }
+
+/// A button, what it opens, and a button after them.
+fn opener(overlay: Option<Element>) -> Element {
+	View()
+		.child(Button("Details").id("details"))
+		.children(overlay)
+		.child(Button("Send"))
+}
+
+#[test]
+fn an_overlay_that_closes_gives_the_keyboard_back() {
+	let popover = |open| Popover("details", open).child(Button("Copy"));
+	let dialog = |open| Modal(open).child(Button("Copy"));
+
+	for (open, closed, what) in [
+		(popover(true), Some(popover(false)), "a popover"),
+		(popover(true), None, "a popover that is taken away"),
+		(dialog(true), Some(dialog(false)), "a dialog"),
+		(dialog(true), None, "a dialog that is taken away"),
+	] {
+		let shown = show(&opener(closed.clone()));
+		let details = shown.control(&[0]);
+		let host = shown.window.handle();
+		shown.press(details);
+		shown.surface.borrow_mut().set_root(&opener(Some(open)));
+		shown.window.pump_messages();
+		let copy = shown.control(&[1, 0]);
+		assert_eq!(focus(), (copy, shown.list()), "{what}");
+
+		shown.key(copy, VK_ESCAPE);
+		assert!(
+			shown
+				.heard
+				.borrow()
+				.iter()
+				.any(|(_, event)| matches!(event, NativeEvent::Dismiss)),
+			"{what} is asked to close"
+		);
+		shown.surface.borrow_mut().set_root(&opener(closed));
+		shown.window.pump_messages();
+		assert_eq!(focus(), (details, host), "{what}");
+	}
+}
