@@ -17541,6 +17541,40 @@
         },
         {
           "names": [
+            "--host"
+          ],
+          "canonical_name": "--host",
+          "hidden": false,
+          "global": false,
+          "summary": "The name or address other devices reach this computer by, such as its Tailscale name. Includes `--expose`",
+          "value": {
+            "kind": "string",
+            "required": false,
+            "repeatable": true,
+            "variadic": false
+          }
+        },
+        {
+          "names": [
+            "--phone"
+          ],
+          "canonical_name": "--phone",
+          "hidden": false,
+          "global": false,
+          "summary": "Also build the native app for the LeptosKit app on your phone. It shows the version the review is on, and switches with it. Includes `--expose`",
+          "value": {
+            "kind": "flag",
+            "required": false,
+            "repeatable": false,
+            "variadic": false,
+            "enum_values": [
+              "true",
+              "false"
+            ]
+          }
+        },
+        {
+          "names": [
             "--open"
           ],
           "canonical_name": "--open",

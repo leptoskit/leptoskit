@@ -10,6 +10,12 @@
 //! process's one session, and every later app, such as a guest reloaded by
 //! `leptoskit dev`, reports through it.
 //!
+//! The server a development guest came from can name another hub, on itself
+//! (see [`leptoskit_codepush::dev::HUB_HEADER`]). That is how the LeptosKit
+//! app, which nobody launched with a hub, reports what it shows while it runs
+//! somebody else's guest. It is no more trusted than the launch hub: that
+//! server's code is what the app runs.
+//!
 //! Without the feature these functions do nothing, so platform hosts link
 //! the same symbols in every build.
 
@@ -137,8 +143,14 @@ use agent::highlighted;
 use agent::pick;
 #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 use agent::picking;
+#[cfg(all(
+	feature = "devtools",
+	feature = "dev-reload",
+	not(target_arch = "wasm32")
+))]
+pub(crate) use agent::served_by;
 #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
-pub(crate) use agent::reporter;
+pub(crate) use agent::source;
 
 #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 mod agent {
@@ -147,6 +159,7 @@ mod agent {
 	use std::sync::PoisonError;
 
 	use leptoskit_devtools::Reporter;
+	use leptoskit_devtools::Source;
 	use leptoskit_devtools_protocol::APP_ENV;
 	use leptoskit_devtools_protocol::Capability;
 	use leptoskit_devtools_protocol::HUB_ENV;
@@ -159,9 +172,16 @@ mod agent {
 	/// environment's.
 	static CONFIGURED: Mutex<Option<(String, String)>> = Mutex::new(None);
 
-	/// The process's report, which the first app created starts when there
-	/// is a hub to report to.
-	static REPORTER: OnceLock<Option<Reporter>> = OnceLock::new();
+	/// The hub that the server of the newest development guest named.
+	#[cfg(feature = "dev-reload")]
+	static SERVED: Mutex<Option<String>> = Mutex::new(None);
+
+	/// The hub this process was launched with, and the app's name.
+	static LAUNCHED: OnceLock<Option<(String, String)>> = OnceLock::new();
+
+	/// The process's report, which the first app created with a hub to report
+	/// to starts.
+	static REPORTER: OnceLock<Reporter> = OnceLock::new();
 
 	pub(super) fn configure(url: &str, app: &str) -> bool {
 		if !cfg!(debug_assertions) || leptoskit_devtools::loopback_hub(url).is_none() {
@@ -173,9 +193,31 @@ mod agent {
 		true
 	}
 
-	/// The process's report, started on first use when there is a hub.
-	pub(crate) fn reporter() -> Option<&'static Reporter> {
-		REPORTER.get_or_init(start).as_ref()
+	/// Notes the hub that the server of the guest about to run named.
+	#[cfg(feature = "dev-reload")]
+	pub(crate) fn served_by(hub: Option<&str>) {
+		*SERVED.lock().unwrap_or_else(PoisonError::into_inner) = hub.map(str::to_owned);
+	}
+
+	/// The report of the app being created, when there is a hub for it.
+	pub(crate) fn source() -> Option<Source> {
+		let launched = LAUNCHED.get_or_init(launched).as_ref();
+		#[cfg(feature = "dev-reload")]
+		let served = SERVED
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.clone();
+		#[cfg(not(feature = "dev-reload"))]
+		let served = None;
+		let hub = served.or_else(|| launched.map(|(hub, _)| hub.clone()))?;
+
+		if REPORTER.get().is_none() {
+			let app = launched.map_or("app", |(_, app)| app);
+			// Apps are created on one thread, so nobody else starts one.
+			let _ = REPORTER.set(start(&hub, app)?);
+		}
+
+		running().map(|reporter| reporter.source_to(&hub))
 	}
 
 	pub(super) fn highlighted() -> Option<DevtoolsFrame> {
@@ -208,10 +250,11 @@ mod agent {
 
 	/// The process's report, if one started; never starts one.
 	fn running() -> Option<&'static Reporter> {
-		REPORTER.get()?.as_ref()
+		REPORTER.get()
 	}
 
-	fn start() -> Option<Reporter> {
+	/// The hub `leptoskit dev` launched this process with.
+	fn launched() -> Option<(String, String)> {
 		let configured = CONFIGURED
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
@@ -233,6 +276,10 @@ mod agent {
 
 			return None;
 		};
+		Some((hub.to_owned(), app))
+	}
+
+	fn start(hub: &str, app: &str) -> Option<Reporter> {
 		let hello = Hello::new(
 			app,
 			platform(),
@@ -292,3 +339,9 @@ fn active() -> bool {
 fn pick(_: usize, _: f32, _: f32) -> bool {
 	false
 }
+
+#[cfg(all(
+	feature = "dev-reload",
+	not(all(feature = "devtools", not(target_arch = "wasm32")))
+))]
+pub(crate) fn served_by(_: Option<&str>) {}

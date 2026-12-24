@@ -11,7 +11,7 @@
 //! With a `[db]` table, it also runs the development database (see
 //! `db::dev_server`) and keeps it in step with the tables as they change.
 
-mod guests;
+pub(crate) mod guests;
 pub mod hot_patch;
 mod native;
 pub(crate) mod progress;

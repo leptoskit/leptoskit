@@ -38,6 +38,16 @@ The link carries a token, which the first request turns into an `HttpOnly` cooki
 
 `follow.rs` is one task that owns the live state. It hears each version's DevTools sessions, waits until they settle, and works everything out again: which copies are open, on which screen, what is different, and what to outline. When a person opens a screen in one version it sends the other there, and it ignores the echo of its own commands.
 
+### Native apps on a phone
+
+A phone runs a native app's interface as a guest, which the LeptosKit app follows at an address and replaces while it runs. `leptoskit dev` serves such an address for one version. With `--phone`, `phone.rs` serves one whose guest is the version the room shows, and on each version's port one that stays with it. Guests aren't copied: a request goes on to the `leptoskit dev` of the version it is about, and is answered again when the room switches.
+
+The response that carries a guest names the hub to report to, in the `leptoskit-devtools` header. It can only be a path on the same server, so a guest's server never has an app report anywhere but to where its code came from. The app closes its session with one version and opens one with the other as the new guest renders, so each version's sessions stay its own, as with a browser. Debug builds of an app with the `dev-client` plugin always have the reporter; any other build has it when `leptoskit dev` makes it.
+
+A phone shows one version at a time. So `follow.rs` keeps the last tree of each screen a phone showed, to compare the versions with, and the screen it was on, to open that one in the other version. A new build of a version clears what is kept of it.
+
+The review stays inside development builds. App Store guideline [2.5.2](https://developer.apple.com/app-store/review/guidelines/) doesn't let a store app load code that changes what it does, and Expo moved its [pull request previews](https://expo.dev/blog/feature-previews-from-pull-requests) to development builds too.
+
 ### What is different
 
 `compare` aligns the two element trees level by level, using what elements say about themselves (key, kind, component, text, classes), and describes each pair in words. Moved-but-equal elements are not differences, and neither are the renderer's generated classes. A changed heading counts as changed, not as one removed and one added, when enough of it is alike.
@@ -48,6 +58,6 @@ Every message is an entry with a number, kept in `.leptoskit/review/rooms/<branc
 
 ## What comes next
 
-- **Native apps on a phone.** `leptoskit dev` already swaps a native app's interface from a guest it serves. A review needs that for two versions: one address whose guest follows the version the room shows, one fixed address for each version, and a small bar in the development app with the step and the Before and After switch. The review stays inside development builds: App Store guideline [2.5.2](https://developer.apple.com/app-store/review/guidelines/) doesn't let a store app load code that changes what it does, and Expo moved its [pull request previews](https://expo.dev/blog/feature-previews-from-pull-requests) to development builds too.
+- **A bar in the app on the phone,** with the step's text and the Before and After switch, so the phone alone is enough. Today the switch is on the computer, or on the review's page in the phone's browser.
 - **Hosted reviews.** The same room and page on LeptosKit Cloud, over preview deployments of both commits, with the link and the code in a comment on the pull request.
 - **Desktop windows.** The comparison and the outlines work on any session; the command only starts web versions today.

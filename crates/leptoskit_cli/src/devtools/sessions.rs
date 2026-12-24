@@ -303,7 +303,9 @@ async fn commands(
 async fn end(State(state): State<Arc<Sessions>>, Path(id): Path<String>) -> StatusCode {
 	let session = SessionId(id);
 
-	if state.open.write().await.remove(&session).is_some() {
+	if let Some(ended) = state.open.write().await.remove(&session) {
+		// Its long-poll for commands finds the session gone.
+		ended.notify.notify_one();
 		state.broadcast(Change::Closed { session });
 	}
 

@@ -49,7 +49,9 @@ use leptoskit_review::Update;
 use serde::Deserialize;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
+use tokio::sync::watch;
 
+use super::phone::Guests;
 use super::report;
 use crate::devtools::sessions::Sessions;
 use crate::devtools::sessions::now_ms;
@@ -67,6 +69,8 @@ pub(super) struct Served {
 	pub(super) sessions: Arc<Sessions>,
 	/// Where it answers, once it does.
 	address: Mutex<Option<SocketAddr>>,
+	/// Where it serves its guests for phones, once it does.
+	guests: watch::Sender<Option<Guests>>,
 }
 
 impl Served {
@@ -77,6 +81,7 @@ impl Served {
 				crate::devtools::sessions::EXPIRY,
 			),
 			address: Mutex::new(None),
+			guests: watch::Sender::new(None),
 		}
 	}
 
@@ -88,6 +93,21 @@ impl Served {
 	/// Notes where it answers.
 	pub(super) fn answers_at(&self, address: SocketAddr) {
 		*lock(&self.address) = Some(address);
+	}
+
+	/// Where it serves its guests for phones. Waits until it does.
+	pub(super) async fn guests(&self) -> Guests {
+		let mut guests = self.guests.subscribe();
+		let guests = guests
+			.wait_for(Option::is_some)
+			.await
+			.expect("the sender is in `self`");
+		guests.clone().expect("waited for some")
+	}
+
+	/// Notes where it serves its guests.
+	pub(super) fn has_guests(&self, guests: Guests) {
+		self.guests.send_replace(Some(guests));
 	}
 }
 
@@ -108,6 +128,8 @@ pub(super) struct Shared {
 	log: PathBuf,
 	live: Mutex<Live>,
 	updates: broadcast::Sender<Update>,
+	/// The version the room shows, for the phones that follow it.
+	shown: watch::Sender<Side>,
 	/// What the task that follows the apps has to know.
 	asks: mpsc::UnboundedSender<Ask>,
 	/// Where the tour's pictures are.
@@ -140,6 +162,7 @@ impl Shared {
 	pub(super) fn new(start: Start) -> (Arc<Self>, mpsc::UnboundedReceiver<Ask>) {
 		let (updates, _) = broadcast::channel(BACKLOG);
 		let (asks, asked) = mpsc::unbounded_channel();
+		let shown = watch::Sender::new(start.room.side());
 		let shared = Self {
 			token: start.token,
 			agent_key: start.agent_key,
@@ -155,6 +178,7 @@ impl Shared {
 				..Live::default()
 			}),
 			updates,
+			shown,
 			asks,
 			media: Mutex::new(start.media),
 			interface: start.interface,
@@ -175,6 +199,11 @@ impl Shared {
 		lock(&self.room)
 	}
 
+	/// The version the room shows, now and from here on.
+	pub(super) fn shown(&self) -> watch::Receiver<Side> {
+		self.shown.subscribe()
+	}
+
 	/// What is going on right now.
 	pub(super) fn live(&self) -> Live {
 		lock(&self.live).clone()
@@ -191,6 +220,9 @@ impl Shared {
 			let _ = self.updates.send(Update::Entry {
 				entry: Box::new(entry.clone()),
 			});
+			let side = room.side();
+			self.shown
+				.send_if_modified(|shown| std::mem::replace(shown, side) != side);
 			entry
 		};
 		let _ = self.asks.send(Ask::Act {
