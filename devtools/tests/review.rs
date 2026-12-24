@@ -513,6 +513,27 @@ fn the_codes_open_the_review_and_each_version_elsewhere() {
 }
 
 #[test]
+fn a_phone_can_go_on_in_the_app() {
+	let on_phone = |app: Option<&str>| {
+		let app = app.map(str::to_owned);
+		open_sized(room(), 390.0, 844.0, move |model| {
+			model.on_phone = true;
+			model.links.app = app;
+		})
+	};
+	assert!(shows(
+		&on_phone(Some("leptoskit://open?url=")),
+		"Open in the app"
+	));
+	// Without `--phone` there is no app to open, and a computer has none.
+	assert!(!shows(&on_phone(None), "Open in the app"));
+	let computer = open(room(), |model| {
+		model.links.app = Some("leptoskit://open".into())
+	});
+	assert!(!shows(&computer, "Open in the app"));
+}
+
+#[test]
 fn on_a_phone_the_app_fills_the_screen() {
 	let mut tester = open_sized(room(), 390.0, 844.0, |_| ());
 	let app = |tester: &WidgetTester| {

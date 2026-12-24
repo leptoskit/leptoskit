@@ -194,7 +194,7 @@ impl Release {
 	/// Which of the images a workload runs.
 	fn digest_of(&self, namespace: &str, name: &str) -> Option<&str> {
 		match (namespace, name) {
-			(CONTROL_NAMESPACE, "control") => Some(&self.images.control),
+			(CONTROL_NAMESPACE, "control" | "relay") => Some(&self.images.control),
 			("kube-system", "cluster-worker") => Some(&self.images.worker),
 			("kube-system", "build-worker") => Some(&self.images.builder),
 			(NOTIFICATIONS_NAMESPACE, "hub") => Some(&self.images.notifications),

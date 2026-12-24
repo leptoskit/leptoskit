@@ -26,6 +26,7 @@ pub mod organizations;
 pub mod publishing;
 pub mod review;
 pub mod scenarios;
+pub mod sharing;
 pub mod shipping;
 pub mod subscriptions;
 pub mod transfers;
@@ -316,6 +317,7 @@ pub fn config(storage: &std::path::Path) -> ControlConfig {
 			directory: storage.to_owned(),
 		},
 		apps_domain: APPS_DOMAIN.to_owned(),
+		relay: None,
 		registry: Some(REGISTRY.to_owned()),
 		catalogue: None,
 		// Most tests are about none of the billing: they opt in to running

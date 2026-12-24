@@ -194,6 +194,7 @@ impl Console {
 					directory: storage.path().to_owned(),
 				},
 				apps_domain: "apps.example.test".to_owned(),
+				relay: None,
 				registry: Some("registry.example.test/cloud".to_owned()),
 				catalogue: None,
 				// The console is the test's subject: it runs unpriced, as a

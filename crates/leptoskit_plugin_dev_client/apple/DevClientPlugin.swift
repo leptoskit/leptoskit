@@ -70,6 +70,16 @@ enum DevClientWire {
         throw PluginError.invalidArgument
     }
 
+    /// The guest that a link to the app names: `leptoskit://open?url=` and the
+    /// address, percent-encoded.
+    static func linked(_ link: String) -> String? {
+        let start = "leptoskit://open?url="
+        guard link.lowercased().hasPrefix(start) else { return nil }
+        let named = link.dropFirst(start.count)
+        guard !named.contains("&"), let address = String(named).removingPercentEncoding else { return nil }
+        return one(address, platform: "ios")
+    }
+
     static func text(_ payload: NativeBuffer) throws -> String {
         try payload.withUnsafeBytes { raw in
             guard raw.count >= 4 else { throw PluginError.invalidArgument }

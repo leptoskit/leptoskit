@@ -17,6 +17,7 @@ use support::leaving;
 use support::merging;
 use support::organizations;
 use support::scenarios;
+use support::sharing;
 use support::transfers;
 use support::waitlist;
 
@@ -146,6 +147,26 @@ async fn a_transfer_fits_the_plan_it_goes_to() {
 #[tokio::test]
 async fn disabling_an_account_stops_its_api_tokens() {
 	disabling::disabling_an_account_stops_its_api_tokens(&support::app().await).await;
+}
+
+async fn sharing_app() -> support::App {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	support::app_with(db, |config| config.relay = Some(sharing::RELAY.to_owned())).await
+}
+
+#[tokio::test]
+async fn a_ticket_lets_an_account_in_at_the_relay() {
+	sharing::a_ticket_lets_an_account_in_at_the_relay(&sharing_app().await).await;
+}
+
+#[tokio::test]
+async fn the_relay_takes_no_other_token() {
+	sharing::the_relay_takes_no_other_token(&sharing_app().await).await;
+}
+
+#[tokio::test]
+async fn a_cloud_without_a_relay_shares_no_reviews() {
+	sharing::a_cloud_without_a_relay_shares_no_reviews(&support::app().await).await;
 }
 
 /// The CLI's client is registered once, however often the server starts.

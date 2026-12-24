@@ -79,6 +79,7 @@ pub mod project_access;
 pub mod projects;
 pub mod publishing;
 pub mod release;
+pub mod reviews;
 #[cfg(feature = "server")]
 pub mod server;
 pub mod size;

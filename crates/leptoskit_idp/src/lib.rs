@@ -134,6 +134,8 @@ pub use idp::ROLES_SCOPE;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use idp::Registration;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub use jwt::verify_jwt;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use leptoskit_rpc::ScopeInfo;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use leptoskit_rpc::Scopes;

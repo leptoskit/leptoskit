@@ -32,6 +32,7 @@ use axum::response::Redirect;
 use axum::response::Response;
 use axum::routing::any;
 use axum::routing::get;
+use leptoskit_codepush::dev::APP_LINK;
 use leptoskit_codepush::dev::HUB_HEADER;
 use leptoskit_codepush::dev::WAIT;
 use leptoskit_codepush::dev::guest_path;
@@ -64,6 +65,12 @@ pub(super) fn runs(platform: Platform) -> bool {
 /// The path of the address the LeptosKit app is given. It adds the platform.
 pub(super) fn address(token: &str) -> String {
 	format!("/_leptoskit/dev/{token}")
+}
+
+/// A link that opens an address in the LeptosKit app.
+pub(super) fn link(address: &str) -> String {
+	let address: String = url::form_urlencoded::byte_serialize(address.as_bytes()).collect();
+	format!("{APP_LINK}{address}")
 }
 
 /// Where a phone that runs a version reports what it shows.
@@ -252,6 +259,14 @@ mod tests {
 			.await
 			.unwrap();
 		(String::from_utf8(wasm.to_vec()).unwrap(), hash)
+	}
+
+	#[test]
+	fn a_link_to_the_app_carries_the_whole_address() {
+		assert_eq!(
+			link("http://[::1]:7350/_leptoskit/dev/a"),
+			"leptoskit://open?url=http%3A%2F%2F%5B%3A%3A1%5D%3A7350%2F_leptoskit%2Fdev%2Fa"
+		);
 	}
 
 	#[tokio::test]
