@@ -7,12 +7,21 @@ use leptoskit_native::KeyPress;
 use leptoskit_native::NativeKind;
 use leptoskit_yoga::NodeId;
 use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::WPARAM;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::GA_ROOT;
 use windows::Win32::UI::WindowsAndMessaging::GetAncestor;
 use windows::Win32::UI::WindowsAndMessaging::MSG;
+use windows::Win32::UI::WindowsAndMessaging::SB_BOTTOM;
+use windows::Win32::UI::WindowsAndMessaging::SB_LINEDOWN;
+use windows::Win32::UI::WindowsAndMessaging::SB_LINEUP;
+use windows::Win32::UI::WindowsAndMessaging::SB_PAGEDOWN;
+use windows::Win32::UI::WindowsAndMessaging::SB_PAGEUP;
+use windows::Win32::UI::WindowsAndMessaging::SB_TOP;
+use windows::Win32::UI::WindowsAndMessaging::SendMessageW;
 use windows::Win32::UI::WindowsAndMessaging::WM_KEYDOWN;
 use windows::Win32::UI::WindowsAndMessaging::WM_SYSKEYDOWN;
+use windows::Win32::UI::WindowsAndMessaging::WM_VSCROLL;
 
 use crate::backend::Widget;
 
@@ -28,18 +37,11 @@ pub(crate) fn offer(message: &MSG, host: HWND, root: impl FnOnce() -> Option<Rc<
 		return false;
 	}
 
-	// SAFETY: The query accepts any window handle, live or not.
-	let window = unsafe { GetAncestor(message.hwnd, GA_ROOT) };
-	let widget = crate::events::widget_around(message.hwnd)
-		.or_else(|| crate::overlay::shown_in(window))
-		.or_else(|| (window == host).then(root).flatten());
-	let Some(widget) = widget.filter(|widget| widget.interactive()) else {
+	let Some(widget) = focused(message, host, root) else {
 		return false;
 	};
 
-	// The keys in an open list are the list's own: Escape closes it, and not
-	// the dialog around it.
-	if widget.kind == NativeKind::Select && widget.control.is_some_and(crate::select::is_open) {
+	if in_open_list(&widget) {
 		return false;
 	}
 
@@ -48,6 +50,128 @@ pub(crate) fn offer(message: &MSG, host: HWND, root: impl FnOnce() -> Option<Rc<
 	};
 
 	key_press(message).is_some_and(|press| listener(widget.id, &press) == EventOutcome::Handled)
+}
+
+/// The element a key message is for.
+fn focused(
+	message: &MSG,
+	host: HWND,
+	root: impl FnOnce() -> Option<Rc<Widget>>,
+) -> Option<Rc<Widget>> {
+	// SAFETY: The query accepts any window handle, live or not.
+	let window = unsafe { GetAncestor(message.hwnd, GA_ROOT) };
+
+	crate::events::widget_around(message.hwnd)
+		.or_else(|| crate::overlay::shown_in(window))
+		.or_else(|| (window == host).then(root).flatten())
+		.filter(|widget| widget.interactive())
+}
+
+/// Scrolls the page around the element with focus by a key the element has no
+/// use for, and says whether it did. Without this, what holds no control
+/// could not be read with the keyboard.
+pub(crate) fn scroll(message: &MSG, host: HWND, root: impl FnOnce() -> Option<Rc<Widget>>) -> bool {
+	if message.message != WM_KEYDOWN || [VK_SHIFT, VK_CONTROL, VK_MENU].into_iter().any(is_down) {
+		return false;
+	}
+
+	let command = match VIRTUAL_KEY(message.wParam.0 as u16) {
+		VK_PRIOR => SB_PAGEUP,
+		VK_NEXT => SB_PAGEDOWN,
+		VK_HOME => SB_TOP,
+		VK_END => SB_BOTTOM,
+		VK_UP => SB_LINEUP,
+		VK_DOWN => SB_LINEDOWN,
+		_ => return false,
+	};
+	let Some(widget) = focused(message, host, root) else {
+		return false;
+	};
+	let is_free = match widget.kind {
+		NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput => {
+			matches!(command, SB_PAGEUP | SB_PAGEDOWN)
+		}
+		// These two move the choice.
+		NativeKind::Radio => !matches!(command, SB_LINEUP | SB_LINEDOWN),
+		NativeKind::Button
+		| NativeKind::Pressable
+		| NativeKind::Switch
+		| NativeKind::Checkbox
+		| NativeKind::ColorPicker
+		| NativeKind::View
+		| NativeKind::ScrollView
+		| NativeKind::Modal
+		| NativeKind::Popover => true,
+		_ => false,
+	};
+	let Some(page) = is_free.then(|| page(&widget)).flatten() else {
+		return false;
+	};
+
+	// SAFETY: The page's frame is live, and answers this as it does its own
+	// scroll bar.
+	unsafe {
+		SendMessageW(
+			page.frame,
+			WM_VSCROLL,
+			Some(WPARAM(command.0 as usize)),
+			None,
+		);
+	}
+
+	true
+}
+
+/// The page around a widget that has more to show than fits, or else the
+/// first one in the same window.
+fn page(widget: &Rc<Widget>) -> Option<Rc<Widget>> {
+	let mut around = Rc::clone(widget);
+
+	loop {
+		if has_more(&around) {
+			return Some(around);
+		}
+
+		let parent = around.parent.borrow().upgrade();
+		let Some(parent) = parent.filter(|_| around.shell.is_none()) else {
+			return first_page(&around);
+		};
+		around = parent;
+	}
+}
+
+fn first_page(widget: &Widget) -> Option<Rc<Widget>> {
+	widget
+		.children
+		.borrow()
+		.iter()
+		.filter(|child| child.shell.is_none() && child.visible())
+		.find_map(|child| {
+			if has_more(child) {
+				Some(Rc::clone(child))
+			} else {
+				first_page(child)
+			}
+		})
+}
+
+/// Whether this is a page that is longer than what it shows.
+fn has_more(widget: &Widget) -> bool {
+	widget.document.is_some() && {
+		let view = widget.viewport();
+		widget.extent.get()[1] > view.bottom - view.top
+	}
+}
+
+fn is_down(key: VIRTUAL_KEY) -> bool {
+	// SAFETY: The query has no arguments that can be invalid.
+	unsafe { GetKeyState(i32::from(key.0)) < 0 }
+}
+
+/// Whether the keys are an open list's own: Escape closes the list, and not
+/// the dialog around it.
+pub(crate) fn in_open_list(widget: &Widget) -> bool {
+	widget.kind == NativeKind::Select && widget.control.is_some_and(crate::select::is_open)
 }
 
 /// A key as the application hears it, named the way the web names keys. A

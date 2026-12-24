@@ -161,7 +161,8 @@ impl<B: NativeBackend> NativeSurface<B> {
 	///
 	/// It tells a later reveal whether its element is already in view, and a
 	/// popover where its anchor is. [`Self::dispatch_event`] does it for the
-	/// events it passes on.
+	/// events it passes on. [`Self::follow_scroll`] then moves the popovers
+	/// that are open.
 	pub fn note_scroll(&self, view: NodeId, offset_x: f32, offset_y: f32) -> (f32, f32) {
 		if !self.is_alive(view) {
 			return (offset_x, offset_y);

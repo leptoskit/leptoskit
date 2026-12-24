@@ -2,9 +2,45 @@ import AppKit
 
 /// A scroll view reporting each move of its content. AppKit reflects every
 /// change of the clip view's bounds here: scrolling, code, and animation.
+///
+/// It also shows the control that the keyboard comes to, which AppKit leaves out of sight.
 final class MacScrollView: NSScrollView {
     var onScroll: (() -> Void)?
     private var reported: CGPoint?
+    private var focus: NSKeyValueObservation?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        focus = window?.observe(\.firstResponder) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.revealFocus() }
+        }
+    }
+
+    /// Scrolls the pages around the control with focus as little as it takes to show it and its focus ring.
+    /// The innermost page does it for all of them, and a control the mouse presses stays under the pointer.
+    private func revealFocus() {
+        guard NSApplication.shared.currentEvent?.type != .leftMouseDown, let control = focusedControl,
+              Self.around(control) === self else { return }
+        var next: MacScrollView? = self
+
+        while let page = next {
+            if let document = page.documentView {
+                document.scrollToVisible(control.convert(control.bounds, to: document).insetBy(dx: -4, dy: -4))
+            }
+            next = Self.around(page)
+        }
+    }
+
+    /// What has focus as the person sees it: the field, and not the editor AppKit puts into it.
+    private var focusedControl: NSView? {
+        guard let text = window?.firstResponder as? NSTextView else { return window?.firstResponder as? NSView }
+
+        return text.isFieldEditor ? text.delegate as? NSView : text.enclosingScrollView
+    }
+
+    private static func around(_ view: NSView) -> MacScrollView? {
+        sequence(first: view, next: \.superview).dropFirst().lazy.compactMap { $0 as? MacScrollView }.first
+    }
 
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)

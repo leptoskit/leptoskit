@@ -170,3 +170,35 @@ fn a_key_in_a_popover_reaches_the_app() {
 		]
 	);
 }
+
+#[test]
+fn a_text_area_lets_go_of_the_keyboard() {
+	let shown = show(
+		&View()
+			.child(TextInput().aria_label("Name"))
+			.child(TextArea().aria_label("Notes"))
+			.child(Button("Save")),
+	);
+	let name = shown.control(NativeKind::TextInput);
+	let notes = shown.control(NativeKind::TextArea);
+	let save = shown.control(NativeKind::Button);
+	// SAFETY: All of these windows belong to this thread.
+	let focus = || unsafe { GetFocus() };
+
+	// SAFETY: As above.
+	unsafe { SetFocus(Some(notes)) }.unwrap();
+	shown.press(notes, VK_TAB, &[]);
+	assert_eq!(focus(), save, "Tab goes on to the button");
+
+	shown.press(save, VK_TAB, &[VK_SHIFT]);
+	assert_eq!(focus(), notes);
+	shown.press(notes, VK_TAB, &[VK_SHIFT]);
+	assert_eq!(focus(), name, "Shift and Tab go back to the field");
+
+	shown.press(name, VK_TAB, &[]);
+	shown.press(notes, VK_ESCAPE, &[]);
+	assert_eq!(focus(), notes, "Escape leaves the text area where it is");
+	shown.press(notes, VK_RETURN, &[]);
+	shown.press(notes, VK_A, &[]);
+	assert_eq!(text(notes), "\r\na", "Enter starts a new line");
+}

@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use leptoskit_native::Aria;
 use leptoskit_native::Color;
+use leptoskit_native::Live;
 use leptoskit_native::Mutation;
 use leptoskit_native::MutationList;
 use leptoskit_native::NativeBackend;
@@ -52,6 +53,10 @@ use crate::pointer::Tooltip;
 use crate::pointer::sync_tooltip;
 
 const FRAME_CLASS: PCWSTR = w!("Leptoskit.NativeFrame");
+/// Windows's own `BUTTON` under a name of ours. NVDA reads a window called
+/// `BUTTON` through MSAA, which knows neither links, tabs, nor what is pressed
+/// or expanded; under another name it asks our UI Automation provider.
+const BUTTON_CLASS: PCWSTR = w!("Leptoskit.NativeButton");
 pub(crate) const SLIDER_TICKS: i32 = 1_000_000;
 
 /// A Win32 renderer owned by the thread on which it was created.
@@ -256,6 +261,18 @@ impl WindowsBackend {
 			};
 
 			if RegisterClassW(&raw const class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS
+			{
+				return Err(windows::core::Error::from_win32());
+			}
+
+			let mut button = WNDCLASSW::default();
+			GetClassInfoW(None, w!("BUTTON"), &raw mut button)?;
+			button.style &= !CS_GLOBALCLASS;
+			button.hInstance = instance.into();
+			button.lpszClassName = BUTTON_CLASS;
+
+			if RegisterClassW(&raw const button) == 0
+				&& GetLastError() != ERROR_CLASS_ALREADY_EXISTS
 			{
 				return Err(windows::core::Error::from_win32());
 			}
@@ -518,16 +535,44 @@ impl Widget {
 			.as_ref()
 			.and_then(|overlay| overlay.initial_focus.clone())
 			.and_then(|name| self.named(&name));
+		let hint = self.props.borrow().aria().role == Some(Role::Tooltip);
 		// A list of suggestions names the field it hangs from, which is
-		// typed in while the list is open.
-		let outside = self.kind == NativeKind::Popover
-			&& named.as_ref().is_some_and(|target| !target.is_inside(self));
+		// typed in while the list is open. A hint is only read, and so is
+		// anything else that holds no control: the keyboard would be lost
+		// in it.
+		let passive = self.kind == NativeKind::Popover
+			&& named.as_ref().map_or_else(
+				|| hint || !self.holds_control(),
+				|target| !target.is_inside(self),
+			);
 
-		if shell.present(self, outside) {
+		if !shell.present(self, passive) {
+			return;
+		}
+
+		if hint && let Some(this) = self.this.upgrade() {
+			let words = crate::accessibility::words(self);
+			crate::accessibility::say(&this, &words, Live::Polite);
+		}
+
+		if !passive || named.is_some() {
 			shell.focus(
 				named.and_then(|target| target.control.filter(|_| target.control_alive.get())),
 			);
 		}
+	}
+
+	/// Whether Tab stops at something inside this.
+	fn holds_control(&self) -> bool {
+		self.children.borrow().iter().any(|child| {
+			let stops = child.control.is_some_and(|control| {
+				// SAFETY: The query accepts any window handle, live or not.
+				let style = unsafe { GetWindowLongPtrW(control, GWL_STYLE) } as u32;
+				style & WS_TABSTOP.0 != 0
+			});
+
+			child.interactive() && (stops || child.holds_control())
+		})
 	}
 
 	/// The widget in this tree whose `id` is `name`.
@@ -810,6 +855,10 @@ impl Widget {
 		// frame/document.
 		unsafe {
 			if GetParent(self.composition).ok() != Some(physical_parent) {
+				if physical_parent == self.parking {
+					keep_keyboard(self.composition);
+				}
+
 				SetParent(self.composition, Some(physical_parent))
 					.expect("owned group can be reparented");
 			}
@@ -1074,7 +1123,45 @@ impl Widget {
 			let whole = props.names_itself() && props.aria().role.is_some_and(Role::reads_as_one);
 			drop(props);
 			whole || parent.told_by_ancestor()
-		})
+		}) || self.is_all_of_an_item()
+	}
+
+	/// Whether this is a list item or a table's cell that goes by the text in
+	/// it: it has no name of its own, and no control that could be reached
+	/// without it.
+	pub fn is_named_by_text(&self) -> bool {
+		let props = self.props.borrow();
+		let role = props.aria().role;
+
+		(role == Some(Role::ListItem) || crate::accessibility::is_cell(role))
+			&& !props.names_itself()
+			&& !self.holds_control()
+	}
+
+	/// Whether this is the only text in an item or a cell, which goes by it.
+	fn is_all_of_an_item(&self) -> bool {
+		if self.kind != NativeKind::Text || self.props.borrow().aria().role.is_some() {
+			return false;
+		}
+
+		let mut around = self.parent.borrow().upgrade();
+
+		while let Some(widget) = around {
+			if widget.is_named_by_text() {
+				let props = self.props.borrow();
+
+				return props.spoken_text() == Some(crate::accessibility::words(&widget).as_str());
+			}
+
+			// The item's text can be in a row of its own, and no further in.
+			if widget.props.borrow().aria().role.is_some() {
+				return false;
+			}
+
+			around = widget.parent.borrow().upgrade();
+		}
+
+		false
 	}
 
 	/// Whether assistive technology skips this widget: hidden from it by the
@@ -1294,7 +1381,7 @@ impl Widget {
 				.map_or_else(|| self.font.borrow().0, |font| font.0);
 			self.update_control(control, props, font);
 
-			if !crate::accessibility::speaks_for(self, control) && self.kind != NativeKind::Slider {
+			if !crate::accessibility::speaks_for(self, control) {
 				crate::accessibility::annotate_control(
 					&self.accessibility,
 					control,
@@ -1436,10 +1523,11 @@ impl Widget {
 			}
 
 			if self.kind == NativeKind::Slider {
+				let value = props.slider.unwrap_or_default().value().to_string();
 				self.accessibility.annotate_text(
 					control,
 					PROPID_ACC_VALUE,
-					&props.slider.unwrap_or_default().value().to_string(),
+					props.aria().value_text.as_deref().unwrap_or(&value),
 				);
 			}
 
@@ -1903,7 +1991,7 @@ impl WindowsBackend {
 		if let NativeKind::Text = widget.kind
 			&& let Some(words) = widget.props.borrow().spoken_text()
 		{
-			crate::accessibility::say(widget, words, leptoskit_native::Live::Polite);
+			crate::accessibility::say(widget, words, Live::Polite);
 		}
 
 		let Some(control) = widget
@@ -2147,6 +2235,7 @@ impl NativeBackend for WindowsBackend {
 				// SAFETY: Parking keeps detached windows owned until Delete
 				// arrives.
 				unsafe {
+					keep_keyboard(child.composition);
 					SetParent(child.composition, Some(self.parking))
 						.expect("owned child can be detached");
 				}
@@ -2165,6 +2254,10 @@ impl NativeBackend for WindowsBackend {
 	}
 
 	fn presents_overlays(&self) -> bool {
+		true
+	}
+
+	fn popovers_stay_put(&self) -> bool {
 		true
 	}
 
@@ -2211,6 +2304,18 @@ impl Drop for WindowsBackend {
 	}
 }
 
+/// Leaves the keyboard with the window on screen when `group`, which is about
+/// to go to the parking window, holds the control with focus. Windows would
+/// send every key there too, where nobody sees what they do.
+unsafe fn keep_keyboard(group: HWND) {
+	// SAFETY: The caller owns the group, and the queries only read.
+	unsafe {
+		if IsChild(group, GetFocus()).as_bool() {
+			let _ = SetFocus(Some(GetAncestor(group, GA_ROOT)));
+		}
+	}
+}
+
 /// Creates a widget's composition group, its frame, and the standard control
 /// or scroll document its kind needs, parked until the widget is inserted.
 fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>, Option<HWND>) {
@@ -2253,10 +2358,10 @@ fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>,
 			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => {
 				Some((w!("STATIC"), SS_LEFT.0 | SS_NOPREFIX.0))
 			}
-			NativeKind::Button => Some((w!("BUTTON"), BS_PUSHBUTTON as u32)),
+			NativeKind::Button => Some((BUTTON_CLASS, BS_PUSHBUTTON as u32)),
 			// What it holds is in front of it. Without the clip the button
 			// draws over that each time it changes its look.
-			NativeKind::Pressable => Some((w!("BUTTON"), BS_PUSHBUTTON as u32 | WS_CLIPSIBLINGS.0)),
+			NativeKind::Pressable => Some((BUTTON_CLASS, BS_PUSHBUTTON as u32 | WS_CLIPSIBLINGS.0)),
 			NativeKind::Switch => Some((w!("BUTTON"), BS_CHECKBOX as u32)),
 			// The one that can also be half ticked.
 			NativeKind::Checkbox => Some((w!("BUTTON"), BS_3STATE as u32)),
@@ -2414,7 +2519,6 @@ fn msaa_role(role: Option<Role>, kind: NativeKind) -> u32 {
 		Some(Role::MenuBar) => ROLE_SYSTEM_MENUBAR,
 		Some(Role::Toolbar) => ROLE_SYSTEM_TOOLBAR,
 		Some(Role::Alert) => ROLE_SYSTEM_ALERT,
-		Some(Role::Status | Role::Log) => ROLE_SYSTEM_STATUSBAR,
 		Some(Role::Dialog | Role::AlertDialog) => ROLE_SYSTEM_DIALOG,
 		Some(Role::Table | Role::Grid | Role::TreeGrid) => ROLE_SYSTEM_TABLE,
 		Some(Role::Row) => ROLE_SYSTEM_ROW,

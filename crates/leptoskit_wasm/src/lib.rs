@@ -1829,6 +1829,12 @@ impl<B: NativeBackend> WasmHost<B> {
 		let scrolled;
 		let event = if let NativeEvent::Scroll { offset_x, offset_y } = *event {
 			let (offset_x, offset_y) = self.surface.note_scroll(target, offset_x, offset_y);
+
+			if self.surface.follow_scroll(target) {
+				self.resync_map();
+				self.check_backend()?;
+			}
+
 			scrolled = NativeEvent::Scroll { offset_x, offset_y };
 			&scrolled
 		} else {

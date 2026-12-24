@@ -5,7 +5,7 @@ import LeptosKitBridge
 // The renderer's widget cases share the same view and transaction state; the
 // file is a few lines past the default limit after the DevTools overlay.
 
-final class FlippedView: NSView {
+final class FlippedView: TablePartView {
     /// Whether assistive technology finds nothing inside, because the view's name says it all.
     var readsAsOne = false
     /// Whether this holds a list that opens under a field, which keeps the keyboard. AppKit would give it
@@ -111,7 +111,7 @@ final class MacSecureTextField: NSSecureTextField {
 ///
 /// Assistive technology finds one control named by the app's label. The shared tree refuses anything
 /// interactive inside a pressable, so its content only decorates it.
-final class PressView: NSView {
+final class PressView: TablePartView {
     /// Whether the Tab key visits buttons, which is Keyboard Navigation in System Settings.
     static var keyboardNavigation: () -> Bool = { NSApplication.shared.isFullKeyboardAccessEnabled }
 
@@ -323,7 +323,16 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         scrollToTargets()
         applyAppearance()
         presentOverlays()
+        refreshTabOrder()
         moveFocus()
+    }
+
+    /// AppKit works out where the Tab key goes as a window opens, and leaves out every view that comes later.
+    /// Asked again, it does so at the next press.
+    private func refreshTabOrder() {
+        view.window?.recalculateKeyViewLoop()
+
+        for id in overlayIds { (widgets[id] as? MacOverlayView)?.presentedWindow?.recalculateKeyViewLoop() }
     }
 
     /// Gives native controls the light or dark look the app chose for itself, whatever the Mac shows. It goes
@@ -354,6 +363,11 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             overlay.look = root.flatMap { widgets[$0]?.appearance }
 
             guard overlay.present(open: state.open, anchor: anchor, placement: state.placement) else { continue }
+
+            if properties[id]?.aria?.role == "tooltip" {
+                // Nothing in a hint takes focus, so VoiceOver would not come to its words.
+                MacWidgetAccessibility.say(overlay.content.spokenWords, .medium, for: overlay)
+            }
 
             if let field {
                 focusOutside(overlay, field, selection)
