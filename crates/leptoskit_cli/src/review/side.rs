@@ -11,17 +11,24 @@
 use std::sync::Arc;
 
 use axum::Router;
+use axum::extract::Path;
 use axum::extract::Request;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::http::HeaderValue;
 use axum::http::StatusCode;
+use axum::http::Uri;
 use axum::http::header;
 use axum::middleware::Next;
+use axum::response::IntoResponse as _;
+use axum::response::Redirect;
 use axum::response::Response;
+use axum::routing::get;
+use leptoskit_codepush::dev::token_matches;
 use leptoskit_review::By;
 use leptoskit_review::Side;
 
+use super::address::OPEN;
 use super::page;
 use super::server::Shared;
 use super::server::cookies;
@@ -51,7 +58,45 @@ pub(super) fn router(shared: Arc<Shared>, side: Side) -> Router {
 		.fallback(forward)
 		.with_state(Arc::clone(&state))
 		.nest(HUB, agents)
-		.layer(axum::middleware::from_fn_with_state(state, gate))
+		.layer(axum::middleware::from_fn_with_state(
+			Arc::clone(&state),
+			gate,
+		))
+		.merge(
+			Router::new()
+				.route(&format!("{OPEN}/{{token}}/"), get(open))
+				.route(&format!("{OPEN}/{{token}}/{{*route}}"), get(open))
+				.with_state(state),
+		)
+}
+
+/// Trades the token for this origin's own cookie, and goes to a screen. The
+/// page loads a version here, since a cookie of the page's host doesn't reach
+/// a version that has a host of its own.
+async fn open(
+	State(state): State<Arc<State_>>,
+	Path(path): Path<Vec<(String, String)>>,
+	headers: HeaderMap,
+	uri: Uri,
+) -> Response {
+	let token = path.first().map_or("", |(_, token)| token.as_str());
+
+	if !token_matches(token, &state.shared.token) {
+		return refuse();
+	}
+
+	let whole = uri
+		.path_and_query()
+		.map_or("/", axum::http::uri::PathAndQuery::as_str);
+	let screen = whole
+		.get(OPEN.len() + 1 + token.len()..)
+		.unwrap_or_default()
+		.trim_start_matches(['/', '\\']);
+	(
+		[(header::SET_COOKIE, state.shared.let_in(&headers))],
+		Redirect::to(&format!("/{screen}")),
+	)
+		.into_response()
 }
 
 /// Lets in browsers that opened the review's link.
@@ -68,12 +113,13 @@ async fn forward(State(state): State<Arc<State_>>, mut request: Request) -> Resp
 	let Some(address) = state.shared.served(state.side).address() else {
 		return waiting(state.side);
 	};
+	let secure = state.shared.addresses.is_secure(request.headers());
 	only_own_cookies(request.headers_mut(), state.side);
 
 	match pass(&state.client, address, request).await {
 		Ok(mut response) => {
 			let headers = response.headers_mut();
-			name_cookies(headers, state.side);
+			name_cookies(headers, state.side, secure);
 			let_frame(headers);
 			response
 		}
@@ -113,13 +159,13 @@ fn only_own_cookies(headers: &mut HeaderMap, side: Side) {
 }
 
 /// Gives the cookies an app sets this version's names.
-fn name_cookies(headers: &mut HeaderMap, side: Side) {
+fn name_cookies(headers: &mut HeaderMap, side: Side, secure: bool) {
 	let prefix = prefix(side);
 	let set: Vec<HeaderValue> = headers
 		.get_all(header::SET_COOKIE)
 		.iter()
 		.filter_map(|value| {
-			HeaderValue::from_str(&format!("{prefix}{}", plain(value.to_str().ok()?))).ok()
+			HeaderValue::from_str(&format!("{prefix}{}", held(value.to_str().ok()?, secure))).ok()
 		})
 		.collect();
 	headers.remove(header::SET_COOKIE);
@@ -129,10 +175,9 @@ fn name_cookies(headers: &mut HeaderMap, side: Side) {
 	}
 }
 
-/// A cookie as this address can hold it: the review is served without TLS,
-/// where a browser drops a cookie that asks for it, and at another host than
-/// the one the app may name.
-fn plain(cookie: &str) -> String {
+/// A cookie as this address can hold it. It isn't the host that the app may
+/// name. And without TLS, a browser drops a cookie that asks for it.
+fn held(cookie: &str, secure: bool) -> String {
 	cookie
 		.split(';')
 		.enumerate()
@@ -141,7 +186,11 @@ fn plain(cookie: &str) -> String {
 
 			if index == 0 {
 				Some(part.to_owned())
-			} else if name == "secure" || name == "partitioned" || name.starts_with("domain=") {
+			} else if name.starts_with("domain=") {
+				None
+			} else if secure {
+				Some(part.to_owned())
+			} else if name == "secure" || name == "partitioned" {
 				None
 			} else if name == "samesite=none" {
 				// Only a cookie that asks for TLS can have it.
@@ -227,7 +276,7 @@ mod tests {
 				"theme=dark; Domain=example.com",
 			],
 		);
-		name_cookies(&mut set, Side::Before);
+		name_cookies(&mut set, Side::Before, false);
 		let set: Vec<_> = set
 			.get_all(header::SET_COOKIE)
 			.iter()

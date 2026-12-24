@@ -8,6 +8,7 @@
 //! the tour and hears what the person thinks with the other subcommands, or
 //! the MCP tools. See `docs/agents/guided-reviews.md`.
 
+mod address;
 mod app;
 mod checkout;
 pub(crate) mod client;
@@ -16,6 +17,7 @@ mod page;
 mod phone;
 mod report;
 mod server;
+mod share;
 mod side;
 #[cfg(test)]
 mod tests;
@@ -35,12 +37,13 @@ use leptoskit_devtools_protocol::Platform;
 use leptoskit_review::Action;
 use leptoskit_review::By;
 use leptoskit_review::Entry;
+use leptoskit_review::Frames;
 use leptoskit_review::Links;
-use leptoskit_review::Ports;
 use leptoskit_review::Review;
 use leptoskit_review::Room;
 use leptoskit_review::Side;
 
+use self::address::Addresses;
 use self::checkout::Versions;
 use self::client::Client;
 use crate::ui::BOLD;
@@ -87,9 +90,14 @@ struct StartArgs {
 	#[arg(long, value_name = "HOST", value_parser = host)]
 	host: Option<String>,
 	/// Also build the native app for the LeptosKit app on your phone. It shows
-	/// the version the review is on, and switches with it. Includes `--expose`.
+	/// the version the review is on, and switches with it. Includes `--expose`,
+	/// unless the review is shared.
 	#[arg(long)]
 	phone: bool,
+	/// Give the review a link that opens anywhere, through a relay. Whoever has
+	/// the link can use both versions and comment while this runs.
+	#[arg(long)]
+	share: bool,
 	/// Open the review in the browser.
 	#[arg(long)]
 	open: bool,
@@ -150,6 +158,16 @@ pub enum ReviewCommand {
 		/// The tour, as TOML or JSON.
 		file: PathBuf,
 	},
+	/// Runs a relay, which gives reviews that are started with `--share` their
+	/// public addresses.
+	Relay {
+		/// The address people use, such as `https://reviews.example.com`. Each
+		/// review gets names right under it.
+		base: url::Url,
+		/// Where to listen, behind the server that ends TLS.
+		#[arg(long, default_value = "127.0.0.1:7360", value_name = "ADDRESS")]
+		listen: std::net::SocketAddr,
+	},
 }
 
 fn parse_side(name: &str) -> Result<Side, String> {
@@ -169,6 +187,11 @@ pub fn run(arguments: &ReviewArgs) -> Result<()> {
 	let Some(command) = &arguments.command else {
 		return start(&arguments.start);
 	};
+
+	if let ReviewCommand::Relay { base, listen } = command {
+		return share::relay(base.clone(), *listen);
+	}
+
 	let answer = tell(command).map_err(anyhow::Error::msg)?;
 	println!("{}", answer.trim_end());
 	Ok(())
@@ -198,6 +221,7 @@ fn tell(command: &ReviewCommand) -> Result<String, String> {
 				.map_err(|error| format!("couldn't read {}: {error}", file.display()))?;
 			review.plan(&text, Some(&directory_of(file)))
 		}
+		ReviewCommand::Relay { .. } => Err("a relay isn't part of a review".to_owned()),
 	}
 }
 
@@ -226,8 +250,10 @@ fn start(arguments: &StartArgs) -> Result<()> {
 				.any(|platform| phone::runs(*platform)),
 		"this app isn't built for phones; add \"ios\" or \"android\" to `app.platforms`"
 	);
-	// A phone reaches the review over the network.
-	let expose = arguments.expose || arguments.phone || arguments.host.is_some();
+	// A phone reaches the review over the network, unless it has a public
+	// address.
+	let expose =
+		arguments.expose || arguments.host.is_some() || (arguments.phone && !arguments.share);
 	let mut versions = checkout::prepare(&root, arguments.base.as_deref(), arguments.pr)?;
 	let kept = root.join(".leptoskit/review");
 	let written = match &arguments.tour {
@@ -241,10 +267,19 @@ fn start(arguments: &StartArgs) -> Result<()> {
 
 	let runtime = tokio::runtime::Runtime::new().context("couldn't start the async runtime")?;
 	let doors = Doors::open(arguments.port, expose, arguments.host.clone())?;
-	let token = leptoskit_codepush::dev::fresh_token().context("couldn't make the link's token")?;
+	let mut addresses = doors.addresses()?;
+	let (token, tunnel) = if arguments.share {
+		let link = share::Link::kept(&link_file(&kept, &versions))?;
+		let tunnel = runtime.block_on(share::open(&link, &mut addresses))?;
+		(link.token, Some(tunnel))
+	} else {
+		let token =
+			leptoskit_codepush::dev::fresh_token().context("couldn't make the link's token")?;
+		(token, None)
+	};
 	let agent_key =
 		leptoskit_codepush::dev::fresh_token().context("couldn't make the agent's key")?;
-	let links = doors.links(&token, expose, arguments.phone);
+	let links = doors.links(&token, &addresses, arguments.phone);
 	let interface = crate::devtools::ui::Sources::from_env();
 	crate::devtools::fetch::on_first_use(&interface);
 	// A tour from before a restart stays, unless there is a new one.
@@ -256,7 +291,7 @@ fn start(arguments: &StartArgs) -> Result<()> {
 	let (shared, asks) = server::Shared::new(server::Start {
 		token,
 		agent_key: agent_key.clone(),
-		port: doors.port,
+		addresses: addresses.clone(),
 		links: links.clone(),
 		room: kept_room,
 		log,
@@ -282,16 +317,21 @@ fn start(arguments: &StartArgs) -> Result<()> {
 		shared.served(side).sessions.spawn_expiry(&runtime);
 	}
 
-	let url = format!("http://127.0.0.1:{}", doors.port);
+	let url = format!("http://127.0.0.1:{}", addresses.page.port());
 	doors.serve(&runtime, &shared)?;
+
+	if let Some(tunnel) = tunnel {
+		runtime.spawn(share::serve(tunnel));
+	}
+
 	runtime.spawn(follow::follow(std::sync::Arc::clone(&shared), asks));
 	let found = root.join(client::FILE);
-	write_found(&found, url, &agent_key)?;
+	write_found(&found, url.clone(), &agent_key)?;
 	let stop = runtime.spawn(leptoskit_axum::shutdown_signal());
-	print_start(&versions, &links, expose);
+	print_start(&versions, &links, &shared.addresses, expose);
 
 	if arguments.open
-		&& let Err(error) = crate::dev::open_browser(&links.guide)
+		&& let Err(error) = crate::dev::open_browser(&format!("{url}/r/{}", shared.token))
 	{
 		crate::ui::warning(format_args!("couldn't open the browser: {error:#}"));
 	}
@@ -369,8 +409,23 @@ fn run_versions(
 /// Where a review's messages are kept: one file for each change, so that
 /// coming back to it finds what was said.
 fn log_file(kept: &Path, versions: &Versions) -> PathBuf {
+	kept.join("rooms").join(format!(
+		"{}-{}.jsonl",
+		name(versions),
+		checkout::short(&versions.change.base)
+	))
+}
+
+/// Where the public link of a change is kept.
+fn link_file(kept: &Path, versions: &Versions) -> PathBuf {
+	kept.join("links").join(format!("{}.json", name(versions)))
+}
+
+/// A change's name in files.
+fn name(versions: &Versions) -> String {
 	let change = &versions.change;
-	let name = match (change.pull_request, &change.branch) {
+
+	match (change.pull_request, &change.branch) {
 		(Some(number), _) => format!("pull-request-{number}"),
 		(None, Some(branch)) => branch
 			.chars()
@@ -384,9 +439,7 @@ fn log_file(kept: &Path, versions: &Versions) -> PathBuf {
 			.take(80)
 			.collect(),
 		(None, None) => "detached".to_owned(),
-	};
-	kept.join("rooms")
-		.join(format!("{name}-{}.jsonl", checkout::short(&change.base)))
+	}
 }
 
 /// The room a file holds. Without one, or with one this version can't read,
@@ -425,8 +478,6 @@ fn host(text: &str) -> Result<String, String> {
 
 /// The three listeners: the review's page, and each version.
 struct Doors {
-	port: u16,
-	ports: Ports,
 	host: String,
 	guide: std::net::TcpListener,
 	before: std::net::TcpListener,
@@ -466,11 +517,6 @@ impl Doors {
 				.to_string()
 		});
 		Ok(Self {
-			port,
-			ports: Ports {
-				before: before.local_addr()?.port(),
-				after: after.local_addr()?.port(),
-			},
 			host,
 			guide,
 			before,
@@ -478,23 +524,29 @@ impl Doors {
 		})
 	}
 
-	fn links(&self, token: &str, shared: bool, phone: bool) -> Links {
-		let guide = format!("http://{}:{}/r/{token}", self.host, self.port);
-		let phone = phone.then(|| {
-			format!(
-				"http://{}:{}{}",
-				self.host,
-				self.port,
-				phone::address(token)
-			)
-		});
+	fn addresses(&self) -> Result<Addresses> {
+		Ok(Addresses {
+			page: self.guide.local_addr()?,
+			before: self.before.local_addr()?,
+			after: self.after.local_addr()?,
+			public: None,
+		})
+	}
+
+	/// The links to hand out: the public ones when there are any.
+	fn links(&self, token: &str, addresses: &Addresses, phone: bool) -> Links {
+		let page = addresses.public.as_ref().map_or_else(
+			|| format!("http://{}:{}", self.host, addresses.page.port()),
+			|public| public.page.clone(),
+		);
+		let guide = format!("{page}/r/{token}");
 		Links {
 			before: format!("{guide}/before"),
 			after: format!("{guide}/after"),
 			guide,
-			phone,
-			shared: shared && self.host != Ipv4Addr::LOCALHOST.to_string(),
-			ports: self.ports,
+			phone: phone.then(|| format!("{page}{}", phone::address(token))),
+			shared: addresses.public.is_some() || self.host != Ipv4Addr::LOCALHOST.to_string(),
+			frames: Frames::default(),
 		}
 	}
 
@@ -546,7 +598,11 @@ fn write_found(file: &Path, url: String, key: &str) -> Result<()> {
 		key: key.to_owned(),
 		pid: std::process::id(),
 	};
-	let text = serde_json::to_vec_pretty(&found)?;
+	write_private(file, &serde_json::to_vec_pretty(&found)?)
+}
+
+/// Writes a file that only this user can read.
+fn write_private(file: &Path, text: &[u8]) -> Result<()> {
 	let _ = std::fs::remove_file(file);
 	let mut options = std::fs::OpenOptions::new();
 	options.write(true).create_new(true);
@@ -554,7 +610,7 @@ fn write_found(file: &Path, url: String, key: &str) -> Result<()> {
 	std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
 	options
 		.open(file)
-		.and_then(|mut file| std::io::Write::write_all(&mut file, &text))
+		.and_then(|mut file| std::io::Write::write_all(&mut file, text))
 		.with_context(|| format!("couldn't write {}", file.display()))
 }
 
@@ -570,7 +626,7 @@ fn forget_found(file: &Path) {
 	}
 }
 
-fn print_start(versions: &Versions, links: &Links, expose: bool) {
+fn print_start(versions: &Versions, links: &Links, addresses: &Addresses, expose: bool) {
 	let change = &versions.change;
 	crate::ui::heading(
 		"review",
@@ -587,20 +643,7 @@ fn print_start(versions: &Versions, links: &Links, expose: bool) {
 	anstream::println!("{BOLD}{}{BOLD:#}", links.guide);
 
 	if links.shared {
-		// One code for both: a camera opens the link in the phone's browser,
-		// and the LeptosKit app runs the native app from it.
-		if let Some(code) = crate::dev::qr_text(links.phone.as_ref().unwrap_or(&links.guide)) {
-			anstream::println!("{code}");
-		}
-
-		anstream::println!("{DIM}Scan the code with a phone that can reach this computer.{DIM:#}");
-
-		if links.phone.is_some() {
-			anstream::println!(
-				"{DIM}Its camera opens the review in the browser. The LeptosKit app runs the \
-				 native app.{DIM:#}"
-			);
-		}
+		print_code(links, addresses.public.is_some());
 	} else if expose {
 		crate::ui::warning(
 			"this machine has no address on a private network, so other devices can't reach it. If \
@@ -613,6 +656,30 @@ fn print_start(versions: &Versions, links: &Links, expose: bool) {
 	anstream::println!(
 		"{DIM}The agent follows along with `lk review status` and `lk review wait`.{DIM:#}"
 	);
+}
+
+/// Prints the code to scan, and who can.
+fn print_code(links: &Links, is_public: bool) {
+	// One code for both: a camera opens the link in the phone's browser, and
+	// the LeptosKit app runs the native app from it.
+	if let Some(code) = crate::dev::qr_text(links.phone.as_ref().unwrap_or(&links.guide)) {
+		anstream::println!("{code}");
+	}
+
+	let who = if is_public {
+		"This link opens anywhere. Whoever has it can use both versions and comment, until you \
+		 stop this command."
+	} else {
+		"Scan the code with a phone that can reach this computer."
+	};
+	anstream::println!("{DIM}{who}{DIM:#}");
+
+	if links.phone.is_some() {
+		anstream::println!(
+			"{DIM}The phone's camera opens the review in the browser. The LeptosKit app runs the native \
+			 app.{DIM:#}"
+		);
+	}
 }
 
 /// A platform as people write it.

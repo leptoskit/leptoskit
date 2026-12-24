@@ -246,6 +246,22 @@ pub fn update<T>(change: impl FnOnce(&mut Model) -> T) -> T {
 	result
 }
 
+/// Takes in one update from the review. `false` when some were missed.
+pub fn receive(change: Update) -> bool {
+	let picked = |model: &Model| model.live.picked.clone();
+	let had = peek(picked);
+	let is_whole = update(|model| model.receive(change));
+	let has = peek(picked);
+
+	// The tap was in the app, and the app would get the words too: a space
+	// presses the button that was just picked.
+	if has.is_some() && has != had {
+		view::write_note();
+	}
+
+	is_whole
+}
+
 fn act(action: Action) {
 	browser::ask(Ask::Act { action });
 }

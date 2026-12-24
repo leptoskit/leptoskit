@@ -204,9 +204,11 @@ pub(crate) async fn pass(
 		parts.headers.insert("x-forwarded-host", host);
 	}
 
+	// A shared review is reached over TLS, which its relay says already.
 	parts
 		.headers
-		.insert("x-forwarded-proto", HeaderValue::from_static("http"));
+		.entry("x-forwarded-proto")
+		.or_insert(HeaderValue::from_static("http"));
 	let mut response = client.request(Request::from_parts(parts, body)).await?;
 
 	if response.status() == StatusCode::SWITCHING_PROTOCOLS
