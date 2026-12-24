@@ -69,6 +69,15 @@ View()
 	.on_press(archive)
 ```
 
+### A page's name and its landmarks
+
+Two things tell someone who doesn't see the page where they are and let them skip what repeats:
+
+- One `Role::Main` around the screen, and `Role::Navigation` around the links that are the same everywhere. Screen readers list them and jump from one to the next. The router's tab bar is a navigation landmark already.
+- A title for each screen, which [`leptoskit_router::set_title`](10-file-routes.md#the-tabs-title) sets.
+
+A project from `leptoskit new` has both: the main landmark is in `src/routes/_layout.rs`, and the titles are in `src/lib.rs`. Add your own screens to the latter.
+
 On native platforms, the same declarations map onto VoiceOver traits, TalkBack class names, NSAccessibility roles, UIA control types, and GTK accessible roles. Unmapped roles read as a group with the ARIA name as the role description.
 
 ## Naming and validation
