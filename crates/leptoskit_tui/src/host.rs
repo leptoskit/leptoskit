@@ -249,6 +249,7 @@ impl TuiHost {
 			}
 
 			if app.pump() {
+				Self::settle(app);
 				self.repaint(app, out)?;
 			}
 
