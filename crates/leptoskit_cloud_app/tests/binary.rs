@@ -668,7 +668,16 @@ async fn a_signed_in_computer_gets_a_public_address() {
 			.await
 			.expect("the relay answers")
 	};
-	let through = get(&host, "/.well-known/leptoskit-cloud").await;
+	// The relay says the address before it can pass requests on to it.
+	let mut through = get(&host, "/.well-known/leptoskit-cloud").await;
+	for _ in 0..100 {
+		if through.status().as_u16() != 503 {
+			break;
+		}
+
+		tokio::time::sleep(Duration::from_millis(50)).await;
+		through = get(&host, "/.well-known/leptoskit-cloud").await;
+	}
 	assert_eq!(through.status().as_u16(), 200);
 	assert!(
 		through
