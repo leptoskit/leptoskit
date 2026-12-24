@@ -631,6 +631,7 @@ if [ "$rc" -eq 0 ] &&
 		and (.jobs[$j].metadata.annotations["kubectl.kubernetes.io/last-applied-configuration"] == null)
 		and (.jobs[$j].metadata.annotations["leptoskit.dev/release"] == "v0.4.0")
 		and (.jobs[$j].spec.template.metadata.annotations["operator.example.com/pod-note"] == "preserve-me")
+		and ((.jobs[$j].spec | has("suspend")) | not)
 		and (.jobs[$j].spec.template.spec.securityContext.runAsUser == 65532)
 		and (.jobs[$j].spec.template.spec.automountServiceAccountToken == false)
 		and (.jobs[$j].spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem == true)

@@ -41,6 +41,38 @@ pub(crate) const PRICE_CATALOGUE_CONFIG_MAP: &str = "control-price-catalogue";
 const PRICE_CATALOGUE_MOUNT: &str = "/etc/leptoskit";
 const PRICE_CATALOGUE_PATH: &str = "/etc/leptoskit/catalogue.json";
 
+/// Where the control plane finds the certificate that signs its database's.
+/// Not under the catalogue's mount, which nothing can be mounted in.
+const POSTGRES_CA_MOUNT: &str = "/etc/leptoskit-postgres";
+
+/// Where a workload keeps its state, in the volume mounted on `mount`. A
+/// volume's own directory belongs to root, and a worker keeps its key only in
+/// one that is its own: it makes this one.
+fn state_in(mount: &str) -> String {
+	format!("{mount}/state")
+}
+
+/// Lets a pod pull the platform's own images.
+fn pull_with(config: &PlatformConfig, pod: &mut Value) {
+	if let Some(secret) = &config.image_pull_secret {
+		pod["imagePullSecrets"] = json!([{"name": secret}]);
+	}
+}
+
+/// The inventory's entry for the Secret [`pull_with`] names.
+pub(super) fn pull_secret_requirement(config: &PlatformConfig, namespace: &str) -> Option<Value> {
+	config.image_pull_secret.as_ref().map(|secret| {
+		json!({
+			"namespace": namespace,
+			"name": secret,
+			"keys": [".dockerconfigjson"],
+			"purpose": "Pulls the platform's own images",
+			"source": "operator token that may read the images",
+			"createdBy": "operator"
+		})
+	})
+}
+
 /// Control-plane documents (`50-control-plane`) and their secret-inventory
 /// entries. Emitted only on the edge cluster when `[control_plane]` is
 /// configured.
@@ -123,9 +155,14 @@ pub(super) fn control_plane_documents(
 		json!({"name": "LEPTOSKIT_CLOUD_S3_CHECKSUM_HEADERS", "value": cp.s3_checksum_headers.to_string()}),
 		json!({"name": "LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": hot_secret, "key": hot_access}}}),
 		json!({"name": "LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY", "valueFrom": {"secretKeyRef": {"name": hot_secret, "key": hot_key}}}),
-		json!({"name": "LEPTOSKIT_CLOUD_DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "control-app", "key": "uri"}}}),
+		// Its database only takes TLS, with a certificate of the cluster's own.
+		json!({"name": "LK_CNPG_APP_URI", "valueFrom": {"secretKeyRef": {"name": "control-app", "key": "uri"}}}),
+		json!({"name": "LEPTOSKIT_CLOUD_DATABASE_URL", "value": "$(LK_CNPG_APP_URI)?sslmode=require"}),
+		json!({"name": "PGSSLROOTCERT", "value": format!("{POSTGRES_CA_MOUNT}/ca.crt")}),
 		json!({"name": "LEPTOSKIT_CLOUD_AUTH_KEYS", "valueFrom": {"secretKeyRef": {"name": cp.secret_name, "key": "auth-keys"}}}),
 		json!({"name": "LEPTOSKIT_CLOUD_VAULT_KEYS", "valueFrom": {"secretKeyRef": {"name": cp.secret_name, "key": "vault-keys"}}}),
+		json!({"name": "LEPTOSKIT_CLOUD_SMTP_URL", "valueFrom": {"secretKeyRef": {"name": cp.secret_name, "key": "smtp-url"}}}),
+		json!({"name": "LEPTOSKIT_CLOUD_MAIL_FROM", "valueFrom": {"secretKeyRef": {"name": cp.secret_name, "key": "mail-from"}}}),
 	];
 
 	match &config.registry {
@@ -173,17 +210,28 @@ pub(super) fn control_plane_documents(
 		"seccompProfile": {"type": "RuntimeDefault"}
 	});
 
+	// Without the key that is beside it in the Secret.
+	let postgres_ca = json!({"name": "postgres-ca", "secret": {
+		"secretName": "control-ca",
+		"items": [{"key": "ca.crt", "path": "ca.crt"}]
+	}});
+	let postgres_ca_mount =
+		json!({"name": "postgres-ca", "mountPath": POSTGRES_CA_MOUNT, "readOnly": true});
+
 	// One-shot migration Job (idempotent; also bootstraps the initial operator
 	// account when `bootstrap_operator_email` is set).
 	let mut migrate_pod = platform.clone();
+	pull_with(config, &mut migrate_pod);
 	migrate_pod["automountServiceAccountToken"] = json!(false);
 	migrate_pod["restartPolicy"] = json!("OnFailure");
 	migrate_pod["securityContext"] = pod_security.clone();
+	migrate_pod["volumes"] = json!([postgres_ca]);
 	migrate_pod["containers"] = json!([{
 		"name": "migrate",
 		"image": cp.image,
 		"args": ["migrate"],
 		"env": env,
+		"volumeMounts": [postgres_ca_mount],
 		"resources": {
 			"requests": {"cpu": "100m", "memory": "128Mi"},
 			"limits": {"cpu": "500m", "memory": "512Mi"}
@@ -239,10 +287,12 @@ pub(super) fn control_plane_documents(
 	}
 
 	let mut serve_pod = platform.clone();
+	pull_with(config, &mut serve_pod);
 	serve_pod["automountServiceAccountToken"] = json!(false);
 	serve_pod["securityContext"] = pod_security;
 	serve_pod["volumes"] = json!([
-		{"name": "price-catalogue", "configMap": {"name": PRICE_CATALOGUE_CONFIG_MAP}}
+		{"name": "price-catalogue", "configMap": {"name": PRICE_CATALOGUE_CONFIG_MAP}},
+		postgres_ca
 	]);
 	serve_pod["containers"] = json!([{
 		"name": "control",
@@ -251,13 +301,14 @@ pub(super) fn control_plane_documents(
 		"ports": [{"name": "http", "containerPort": 8080}],
 		"env": serve_env,
 		"volumeMounts": [
-			{"name": "price-catalogue", "mountPath": PRICE_CATALOGUE_MOUNT, "readOnly": true}
+			{"name": "price-catalogue", "mountPath": PRICE_CATALOGUE_MOUNT, "readOnly": true},
+			postgres_ca_mount
 		],
 		"readinessProbe": {"httpGet": {"path": "/readyz", "port": 8080}, "initialDelaySeconds": 5, "periodSeconds": 10},
 		"livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}, "initialDelaySeconds": 15, "periodSeconds": 20},
 		"resources": {
 			"requests": {"cpu": "100m", "memory": "256Mi"},
-			"limits": {"cpu": "1000m", "memory": "1Gi"}
+			"limits": {"cpu": "1", "memory": "1Gi"}
 		},
 		"securityContext": security_context
 	}]);
@@ -328,9 +379,9 @@ pub(super) fn control_plane_documents(
 	required.push(json!({
 		"namespace": CONTROL_NAMESPACE,
 		"name": cp.secret_name,
-		"keys": ["auth-keys", "vault-keys"],
-		"purpose": "Control plane session signing and vault master keys",
-		"source": "operator generated random 32-byte base64url keys",
+		"keys": ["auth-keys", "vault-keys", "smtp-url", "mail-from"],
+		"purpose": "Control plane session signing and vault master keys, and the mail it sends",
+		"source": "operator generated random 32-byte base64url keys; the mail provider's URL and a verified sender",
 		"createdBy": "operator"
 	}));
 	required.push(json!({
@@ -338,6 +389,14 @@ pub(super) fn control_plane_documents(
 		"name": "control-app",
 		"keys": ["uri"],
 		"purpose": "Control plane CNPG database connection URI",
+		"source": "CNPG Cluster/control generates this; do not precreate",
+		"createdBy": "cnpg"
+	}));
+	required.push(json!({
+		"namespace": CONTROL_NAMESPACE,
+		"name": "control-ca",
+		"keys": ["ca.crt"],
+		"purpose": "Private CA certificate signing the control plane's Postgres server",
 		"source": "CNPG Cluster/control generates this; do not precreate",
 		"createdBy": "cnpg"
 	}));
@@ -360,6 +419,8 @@ pub(super) fn control_plane_documents(
 			"createdBy": "operator"
 		}));
 	}
+
+	required.extend(pull_secret_requirement(config, CONTROL_NAMESPACE));
 
 	let _ = cluster;
 	Ok((documents, required))
@@ -431,6 +492,7 @@ pub(super) fn worker_documents(
 	}
 
 	let mut cluster_pod = platform.clone();
+	pull_with(config, &mut cluster_pod);
 	cluster_pod["serviceAccountName"] = json!("leptoskit-cloud-worker");
 	cluster_pod["securityContext"] = json!({
 		"runAsNonRoot": true,
@@ -445,7 +507,7 @@ pub(super) fn worker_documents(
 		json!({"name": "tmp", "emptyDir": {"sizeLimit": "128Mi"}}),
 	];
 	let mut cluster_mounts = vec![
-		json!({"name": "state", "mountPath": "/var/lib/leptoskit-worker"}),
+		json!({"name": "state", "mountPath": WORKER_STATE}),
 		json!({"name": "profile", "mountPath": "/etc/leptoskit/profile.json", "subPath": "profile.json", "readOnly": true}),
 		json!({"name": "postgres-ca", "mountPath": "/etc/leptoskit/postgres-ca", "readOnly": true}),
 		json!({"name": "tmp", "mountPath": "/tmp"}),
@@ -461,7 +523,7 @@ pub(super) fn worker_documents(
 	let mut cluster_args = vec![
 		"run".to_owned(),
 		"--state".to_owned(),
-		"/var/lib/leptoskit-worker".to_owned(),
+		state_in(WORKER_STATE),
 		"--profile-json".to_owned(),
 		"/etc/leptoskit/profile.json".to_owned(),
 		"--reconcile-on-start".to_owned(),
@@ -536,6 +598,7 @@ pub(super) fn worker_documents(
 			"keys": ["ca.crt"],
 			"purpose": format!("Private CA certificate signing shared CNPG shard `{shard_name}`"),
 			"source": format!("copied from database/{shard_name}-ca secret"),
+			"copyOf": {"namespace": "database", "name": format!("{shard_name}-ca")},
 			"createdBy": "operator"
 		}));
 	}
@@ -645,9 +708,11 @@ pub(super) fn worker_documents(
 		"keys": ["ca.crt"],
 		"purpose": "Private CA certificate signing the shared CNPG Postgres server",
 		"source": "copied from database/shared-ca secret",
+		"copyOf": {"namespace": "database", "name": "shared-ca"},
 		"createdBy": "operator"
 	}));
 	required.extend(shard_required);
+	required.extend(pull_secret_requirement(config, "kube-system"));
 
 	if let Some(image) = &workers.notifications_image {
 		let (hub_docs, hub_secrets) = notifications_documents(config, platform, image, worker_name);
@@ -703,6 +768,7 @@ pub(super) fn worker_documents(
 		// beside the worker that holds the credentials.
 		let apart = config.scaling.build_sandbox_profile == BuildSandboxProfile::RootlessBuildkit;
 		let mut build_pod = placement(cluster, Pool::Build);
+		pull_with(config, &mut build_pod);
 		build_pod["automountServiceAccountToken"] = json!(false);
 		build_pod["securityContext"] = json!({
 			"runAsNonRoot": true,
@@ -727,9 +793,9 @@ pub(super) fn worker_documents(
 		let mut build_args = vec![
 			"run".to_owned(),
 			"--state".to_owned(),
-			"/var/lib/leptoskit-worker".to_owned(),
+			state_in(WORKER_STATE),
 			"--workspace".to_owned(),
-			BUILD_WORKSPACE.to_owned(),
+			format!("{BUILD_WORKSPACE}/work"),
 		];
 
 		if apart {
@@ -759,7 +825,7 @@ pub(super) fn worker_documents(
 				"capabilities": {"drop": ["ALL"]}
 			},
 			"volumeMounts": [
-				{"name": "state", "mountPath": "/var/lib/leptoskit-worker"},
+				{"name": "state", "mountPath": WORKER_STATE},
 				{"name": "workspace", "mountPath": BUILD_WORKSPACE},
 				shared
 			],
@@ -774,7 +840,7 @@ pub(super) fn worker_documents(
 			volumes.push(json!({"name": "sockets", "emptyDir": {"sizeLimit": "64Mi"}}));
 			build_container["resources"] = json!({
 				"requests": {"cpu": "100m", "memory": "256Mi"},
-				"limits": {"cpu": "2000m", "memory": "2Gi"}
+				"limits": {"cpu": "2", "memory": "2Gi"}
 			});
 		}
 
@@ -917,6 +983,12 @@ pub(super) fn worker_documents(
 	Ok((documents, required))
 }
 
+/// Where a worker's state volume is mounted.
+const WORKER_STATE: &str = "/var/lib/leptoskit-worker";
+
+/// Where the notifications hub's state volume is mounted.
+const NOTIFICATIONS_STATE: &str = "/var/lib/leptoskit-notifications";
+
 /// The directory the build worker and its daemon share, for sockets alone.
 const BUILD_SOCKETS: &str = "/run/leptoskit-build";
 
@@ -938,7 +1010,7 @@ const BUILD_CACHE: &str = "/var/cache/leptoskit-build";
 fn build_resources() -> Value {
 	json!({
 		"requests": {"cpu": "500m", "memory": "1Gi"},
-		"limits": {"cpu": "4000m", "memory": "8Gi"}
+		"limits": {"cpu": "4", "memory": "8Gi"}
 	})
 }
 
@@ -1126,6 +1198,7 @@ fn notifications_documents(
 	// every tenant's values on the cluster in memory, so its pod gets no
 	// service-account token.
 	let mut pod = platform.clone();
+	pull_with(config, &mut pod);
 	pod["automountServiceAccountToken"] = json!(false);
 	pod["securityContext"] = json!({
 		"runAsNonRoot": true,
@@ -1167,18 +1240,18 @@ fn notifications_documents(
 	pod["containers"] = json!([{
 		"name": "hub",
 		"image": image,
-		"args": ["--state", "/var/lib/leptoskit-notifications"],
+		"args": ["--state", state_in(NOTIFICATIONS_STATE)],
 		"ports": [{"name": "http", "containerPort": NOTIFICATIONS_PORT}],
 		"env": hub_env,
 		"readinessProbe": {"httpGet": {"path": "/readyz", "port": NOTIFICATIONS_PORT}, "initialDelaySeconds": 5, "periodSeconds": 10},
 		"livenessProbe": {"httpGet": {"path": "/healthz", "port": NOTIFICATIONS_PORT}, "initialDelaySeconds": 15, "periodSeconds": 20},
 		"volumeMounts": [
-			{"name": "state", "mountPath": "/var/lib/leptoskit-notifications"},
+			{"name": "state", "mountPath": NOTIFICATIONS_STATE},
 			{"name": "tmp", "mountPath": "/tmp"}
 		],
 		"resources": {
 			"requests": {"cpu": "100m", "memory": "256Mi"},
-			"limits": {"cpu": "2000m", "memory": "2Gi"}
+			"limits": {"cpu": "2", "memory": "2Gi"}
 		},
 		"securityContext": {
 			"allowPrivilegeEscalation": false,
@@ -1289,15 +1362,17 @@ fn notifications_documents(
 		)
 	};
 
-	let required = vec![json!({
+	let mut required = vec![json!({
 		"namespace": NOTIFICATIONS_NAMESPACE,
 		"name": "hub-pairing",
 		"keys": ["code"],
+		"optional": true,
 		"uses": shards,
 		"purpose": purpose,
 		"source": source,
 		"createdBy": "operator"
 	})];
+	required.extend(pull_secret_requirement(config, NOTIFICATIONS_NAMESPACE));
 
 	(documents, required)
 }

@@ -641,16 +641,13 @@ secret_refs="$(grep -oE '\$\{\{ *secrets\.[A-Za-z0-9_]+ *\}\}' "$candidate_wf" |
 	fail "deploy-cloud-candidate.yml references unexpected secrets: $secret_refs"
 pass "deploy-cloud-candidate.yml enforces environment gate, browser-smoke gate, pre-secret ordering re-check, and step-only OP_SERVICE_ACCOUNT_TOKEN"
 
-# 5. Existing stable deploy workflow & preflight remain untouched (zero silent changes to stable deploy checks).
-if git -C "$root" rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
-	if ! git -C "$root" diff --quiet origin/main -- .github/workflows/deploy-cloud-release.yml setup/scripts/cloud_release_preflight.sh; then
-		fail "deploy-cloud-release.yml or cloud_release_preflight.sh was unexpectedly modified"
-	fi
-	pass "Existing stable deploy-cloud-release.yml and cloud_release_preflight.sh remain untouched relative to origin/main"
-else
-	[ -f "$stable_wf" ] && [ -f "$stable_preflight" ] || fail "stable deploy files missing"
-	pass "Existing stable deploy-cloud-release.yml and cloud_release_preflight.sh are present"
-fi
+# 5. Both workflows roll out the same way.
+for workflow in "$candidate_wf" "$stable_wf"; do
+	grep -Fq "bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/release_cloud.sh" "$workflow" ||
+		fail "$(basename "$workflow") must roll out with release_cloud.sh"
+done
+[ -f "$stable_preflight" ] || fail "cloud_release_preflight.sh is missing"
+pass "Both deploy workflows roll out with release_cloud.sh"
 
 # 6. Static linters: shellcheck, actionlint, zizmor.
 if command -v shellcheck >/dev/null 2>&1; then

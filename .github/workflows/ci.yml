@@ -114,6 +114,11 @@ jobs:
       - name: test WebDriverAgent destination handling
         run: bash setup/scripts/native_wda_build_test.sh
 
+      - name: test the scripts that roll LeptosKit Cloud out
+        run: |
+          bash setup/scripts/release_cloud_test.sh
+          bash setup/scripts/deploy_cloud_release_test.sh
+
   swiftlint:
     name: SwiftLint
     needs: gate
