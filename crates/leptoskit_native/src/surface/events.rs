@@ -27,20 +27,9 @@ impl<B: NativeBackend> NativeSurface<B> {
 			return EventOutcome::Unhandled;
 		}
 
-		// Where a scroll view is tells a later reveal whether its element
-		// is already in view.
 		if let NativeEvent::Scroll { offset_x, offset_y } = *event {
-			self.scrolled
-				.borrow_mut()
-				.insert(target, (offset_x, offset_y));
-
-			// The app counts from where the content starts.
-			if let Some(scroll) = self.rtl_scrolls.get(&target) {
-				event = Cow::Owned(NativeEvent::Scroll {
-					offset_x: scroll.most() - offset_x,
-					offset_y,
-				});
-			}
+			let (offset_x, offset_y) = self.note_scroll(target, offset_x, offset_y);
+			event = Cow::Owned(NativeEvent::Scroll { offset_x, offset_y });
 		}
 
 		// A dismissal, hover transition, layout measurement, or serialized
@@ -164,6 +153,29 @@ impl<B: NativeBackend> NativeSurface<B> {
 		}
 
 		None
+	}
+
+	/// Notes how far the platform has scrolled a view, and returns the same
+	/// as the app counts it: from where the content starts, which is at the
+	/// right end for a right-to-left view.
+	///
+	/// It tells a later reveal whether its element is already in view, and a
+	/// popover where its anchor is. [`Self::dispatch_event`] does it for the
+	/// events it passes on.
+	pub fn note_scroll(&self, view: NodeId, offset_x: f32, offset_y: f32) -> (f32, f32) {
+		if !self.is_alive(view) {
+			return (offset_x, offset_y);
+		}
+
+		self.scrolled
+			.borrow_mut()
+			.insert(view, (offset_x, offset_y));
+		let from_start = self
+			.rtl_scrolls
+			.get(&view)
+			.map_or(offset_x, |scroll| scroll.most() - offset_x);
+
+		(from_start, offset_y)
 	}
 
 	fn normalized_event<'a>(

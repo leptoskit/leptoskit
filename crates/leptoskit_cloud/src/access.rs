@@ -196,6 +196,8 @@ impl ProjectRole {
 					| Permission::DeleteEnvironment
 					| Permission::ManageProductionUsers
 					| Permission::DeleteUsers
+					| Permission::ManageProductionTestMcp
+					| Permission::UseProductionTestMcp
 			),
 			Self::Viewer => matches!(permission, Permission::ViewProjects),
 		}
@@ -353,8 +355,8 @@ impl Role {
 
 	/// Whether someone with this role may give a token `scope`: owners any,
 	/// admins all but `billing`, developers what they do day to day, an
-	/// app's users included, and billing and viewers what they can already
-	/// see or pay for. A contributor gives none.
+	/// app's users and non-production test data included, and billing and
+	/// viewers what they can already see or pay for. A contributor gives none.
 	#[must_use]
 	pub const fn grants(self, scope: TokenScope) -> bool {
 		match self {
@@ -368,6 +370,7 @@ impl Role {
 						| TokenScope::Manage
 						| TokenScope::Publish
 						| TokenScope::Users
+						| TokenScope::TestData
 				)
 			}
 			Self::Billing => matches!(scope, TokenScope::Read | TokenScope::Billing),
@@ -400,11 +403,20 @@ pub enum TokenScope {
 	/// Reading an environment's app's users and organizations. Changing
 	/// them needs a recent sign-in, so it stays a person's.
 	Users,
+	/// Environment-bound Test & Seeding MCP access for one non-production
+	/// (`staging` or `preview`) environment. Grants no control-plane read or
+	/// write permissions outside that environment's Test MCP.
+	TestData,
+	/// Environment-bound Test & Seeding MCP access for one `production`
+	/// environment (bounded Canary Mode or active break-glass window). Grants
+	/// no control-plane read or write permissions outside that environment's
+	/// Test MCP.
+	TestCanary,
 }
 
 impl TokenScope {
 	/// Every scope.
-	pub const ALL: [Self; 7] = [
+	pub const ALL: [Self; 9] = [
 		Self::Read,
 		Self::Deploy,
 		Self::Manage,
@@ -412,6 +424,8 @@ impl TokenScope {
 		Self::Billing,
 		Self::Admin,
 		Self::Users,
+		Self::TestData,
+		Self::TestCanary,
 	];
 
 	/// The scope as the wire spells it.
@@ -425,19 +439,29 @@ impl TokenScope {
 			Self::Billing => "billing",
 			Self::Admin => "admin",
 			Self::Users => "users",
+			Self::TestData => "test_data",
+			Self::TestCanary => "test_canary",
 		}
 	}
 
-	/// Whether this scope grants `permission`: every scope reads, `manage`
+	/// Whether a token carrying this scope must be bound to one specific
+	/// project environment (and grants no general control-plane read access).
+	#[must_use]
+	pub const fn requires_environment(self) -> bool {
+		matches!(self, Self::TestData | Self::TestCanary)
+	}
+
+	/// Whether this scope grants `permission`: standard scopes read, `manage`
 	/// creates and changes projects and environments, `admin` deletes them,
 	/// `billing` reads billing and manages Solana crypto subscriptions,
-	/// `users` reads an app's users, and none grants what only a person may
-	/// do ([`Permission::requires_person`]).
+	/// `users` reads an app's users, `test_data` and `test_canary` grant ONLY
+	/// their respective Test MCP permission (least privilege), and none grants
+	/// what only a person may do ([`Permission::requires_person`]).
 	#[must_use]
 	pub const fn allows(self, permission: Permission) -> bool {
 		match permission {
 			Permission::ViewOrganization | Permission::ViewMembers | Permission::ViewProjects => {
-				true
+				!self.requires_environment()
 			}
 			Permission::CreateProject
 			| Permission::ManageEnvironments
@@ -453,6 +477,8 @@ impl TokenScope {
 				matches!(self, Self::Billing)
 			}
 			Permission::ViewUsers => matches!(self, Self::Users),
+			Permission::UseTestMcp => matches!(self, Self::TestData),
+			Permission::UseProductionTestMcp => matches!(self, Self::TestCanary),
 			Permission::ManageMembers
 			| Permission::ManageOwners
 			| Permission::ManageTokens
@@ -461,7 +487,9 @@ impl TokenScope {
 			| Permission::ManageBilling
 			| Permission::ManageUsers
 			| Permission::ManageProductionUsers
-			| Permission::DeleteUsers => false,
+			| Permission::DeleteUsers
+			| Permission::ManageTestMcp
+			| Permission::ManageProductionTestMcp => false,
 		}
 	}
 }
@@ -525,11 +553,21 @@ pub enum Permission {
 	ManageProductionUsers,
 	/// Delete one of an environment's users or organizations.
 	DeleteUsers,
+	/// Enable, disable, or mint tokens for Test & Seeding MCP on non-production
+	/// environments.
+	ManageTestMcp,
+	/// Configure break-glass windows, Canary Mode, or mint `test_canary` tokens
+	/// on `production` environments.
+	ManageProductionTestMcp,
+	/// Invoke Test & Seeding MCP tools on a non-production environment.
+	UseTestMcp,
+	/// Invoke Test & Seeding MCP tools on a `production` environment.
+	UseProductionTestMcp,
 }
 
 impl Permission {
 	/// Every permission.
-	pub const ALL: [Self; 22] = [
+	pub const ALL: [Self; 26] = [
 		Self::ViewOrganization,
 		Self::ViewMembers,
 		Self::ViewProjects,
@@ -552,6 +590,10 @@ impl Permission {
 		Self::ManageUsers,
 		Self::ManageProductionUsers,
 		Self::DeleteUsers,
+		Self::ManageTestMcp,
+		Self::ManageProductionTestMcp,
+		Self::UseTestMcp,
+		Self::UseProductionTestMcp,
 	];
 
 	/// The permission's name, as errors and the docs spell it.
@@ -580,6 +622,10 @@ impl Permission {
 			Self::ManageUsers => "manage_users",
 			Self::ManageProductionUsers => "manage_production_users",
 			Self::DeleteUsers => "delete_users",
+			Self::ManageTestMcp => "manage_test_mcp",
+			Self::ManageProductionTestMcp => "manage_production_test_mcp",
+			Self::UseTestMcp => "use_test_mcp",
+			Self::UseProductionTestMcp => "use_production_test_mcp",
 		}
 	}
 
@@ -591,7 +637,7 @@ impl Permission {
 	/// change a role, or make a token could turn itself into a membership
 	/// or a credential that outlives its own scopes, expiry, and
 	/// revocation, so only people hand those out. Changing an app's users
-	/// is a person's too, since it needs a recent sign-in.
+	/// or Test MCP policy is a person's too.
 	#[must_use]
 	pub const fn requires_person(self) -> bool {
 		matches!(
@@ -605,6 +651,8 @@ impl Permission {
 				| Self::ManageUsers
 				| Self::ManageProductionUsers
 				| Self::DeleteUsers
+				| Self::ManageTestMcp
+				| Self::ManageProductionTestMcp
 		)
 	}
 
@@ -627,6 +675,10 @@ impl Permission {
 				| Self::ManageUsers
 				| Self::ManageProductionUsers
 				| Self::DeleteUsers
+				| Self::ManageTestMcp
+				| Self::ManageProductionTestMcp
+				| Self::UseTestMcp
+				| Self::UseProductionTestMcp
 		)
 	}
 
@@ -636,6 +688,13 @@ impl Permission {
 	#[must_use]
 	pub const fn reaches_project_tokens(self) -> bool {
 		self.is_project_level() || matches!(self, Self::ViewOrganization | Self::ViewMembers)
+	}
+
+	/// Whether a token bound to one environment may have this permission:
+	/// only invoking that environment's Test & Seeding MCP.
+	#[must_use]
+	pub const fn reaches_environment_tokens(self) -> bool {
+		matches!(self, Self::UseTestMcp | Self::UseProductionTestMcp)
 	}
 }
 
@@ -862,6 +921,18 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		"detach_domain",
 		Requirement::Project(Permission::ManageConfig),
 	),
+	(
+		"test_mcp_policy",
+		Requirement::Project(Permission::ViewProjects),
+	),
+	(
+		"configure_test_mcp",
+		Requirement::Project(Permission::ManageTestMcp),
+	),
+	(
+		"create_test_mcp_token",
+		Requirement::Project(Permission::ManageTestMcp),
+	),
 	("plans", Requirement::SignedIn),
 	("usage", Requirement::Organization(Permission::ViewBilling)),
 	(
@@ -975,7 +1046,7 @@ mod tests {
 	#[test]
 	fn the_table_is_the_module_docs() {
 		// Owner, admin, developer, billing, viewer, contributor.
-		let expected: [(Permission, &str); 22] = [
+		let expected: [(Permission, &str); 26] = [
 			(Permission::ViewOrganization, "✓✓✓✓✓✓"),
 			(Permission::ViewMembers, "✓✓✓✓✓·"),
 			(Permission::ViewProjects, "✓✓✓✓✓·"),
@@ -998,6 +1069,10 @@ mod tests {
 			(Permission::ManageUsers, "✓✓✓···"),
 			(Permission::ManageProductionUsers, "✓✓····"),
 			(Permission::DeleteUsers, "✓✓····"),
+			(Permission::ManageTestMcp, "✓✓✓···"),
+			(Permission::ManageProductionTestMcp, "✓✓····"),
+			(Permission::UseTestMcp, "✓✓✓···"),
+			(Permission::UseProductionTestMcp, "✓✓····"),
 		];
 		assert_eq!(expected.map(|(permission, _)| permission), Permission::ALL);
 
@@ -1103,6 +1178,31 @@ mod tests {
 	}
 
 	#[test]
+	fn test_mcp_scopes_are_strictly_least_privilege() {
+		let non_prod: Vec<TokenScope> = TokenScope::ALL
+			.into_iter()
+			.filter(|scope| scope.allows(Permission::UseTestMcp))
+			.collect();
+		assert_eq!(non_prod, [TokenScope::TestData]);
+		let prod: Vec<TokenScope> = TokenScope::ALL
+			.into_iter()
+			.filter(|scope| scope.allows(Permission::UseProductionTestMcp))
+			.collect();
+		assert_eq!(prod, [TokenScope::TestCanary]);
+		assert!(TokenScope::TestData.requires_environment());
+		assert!(TokenScope::TestCanary.requires_environment());
+		assert!(!TokenScope::TestData.allows(Permission::ViewOrganization));
+		assert!(!TokenScope::TestData.allows(Permission::ViewProjects));
+		assert!(!TokenScope::TestCanary.allows(Permission::ViewOrganization));
+		assert!(!TokenScope::TestCanary.allows(Permission::UseTestMcp));
+		assert!(Role::Developer.grants(TokenScope::TestData));
+		assert!(!Role::Developer.grants(TokenScope::TestCanary));
+		assert!(Role::Admin.grants(TokenScope::TestCanary));
+		assert!(Role::Owner.grants(TokenScope::TestCanary));
+		assert!(!Role::Viewer.grants(TokenScope::TestData));
+	}
+
+	#[test]
 	fn configuration_needs_the_manage_scope_by_name() {
 		let granting: Vec<TokenScope> = TokenScope::ALL
 			.into_iter()
@@ -1114,8 +1214,14 @@ mod tests {
 	#[test]
 	fn every_scope_reads_and_none_grants_more_than_its_role_could() {
 		for scope in TokenScope::ALL {
-			assert!(scope.allows(Permission::ViewOrganization));
-			assert!(scope.allows(Permission::ViewProjects));
+			if scope.requires_environment() {
+				assert!(!scope.allows(Permission::ViewOrganization));
+				assert!(!scope.allows(Permission::ViewMembers));
+				assert!(!scope.allows(Permission::ViewProjects));
+			} else {
+				assert!(scope.allows(Permission::ViewOrganization));
+				assert!(scope.allows(Permission::ViewProjects));
+			}
 		}
 
 		// A role may only give scopes whose permissions it has itself, so a
@@ -1153,6 +1259,8 @@ mod tests {
 				Permission::ManageUsers,
 				Permission::ManageProductionUsers,
 				Permission::DeleteUsers,
+				Permission::ManageTestMcp,
+				Permission::ManageProductionTestMcp,
 			]
 		);
 

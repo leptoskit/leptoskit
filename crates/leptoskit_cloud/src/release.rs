@@ -987,12 +987,19 @@ pub struct SpecTarget<'a> {
 	pub notifications: Option<Uuid>,
 	/// Optional shared Postgres shard assigned to this environment's database.
 	pub database_shard: Option<&'a str>,
+	/// The environment's structural kind (`production`, `staging`, or
+	/// `preview`), injected as `LEPTOSKIT_ENVIRONMENT_KIND`.
+	pub environment_kind: crate::projects::EnvironmentKind,
 	/// The cloud's issuer, such as `https://cloud.leptoskit.dev`: the app's
 	/// auth trusts the tokens it signs for this environment on its
 	/// `/auth/operator` routes, so the project's team can help its users
 	/// from the console.
 	pub platform: Option<&'a str>,
 }
+
+/// The environment variable naming the structural environment kind
+/// (`production`, `staging`, or `preview`), injected into every process.
+pub const ENVIRONMENT_KIND: &str = "LEPTOSKIT_ENVIRONMENT_KIND";
 
 /// The environment variable naming the issuer whose tokens the app's auth
 /// takes on its `/auth/operator` routes, as `leptoskit_auth` reads it.
@@ -1186,6 +1193,10 @@ fn build_process_env(
 	env.insert(
 		"LEPTOSKIT_ENVIRONMENT".to_owned(),
 		target.environment.environment.slug.clone(),
+	);
+	env.insert(
+		ENVIRONMENT_KIND.to_owned(),
+		target.environment_kind.as_str().to_owned(),
 	);
 	env.insert(
 		"LEPTOSKIT_DEPLOYMENT".to_owned(),
@@ -1584,6 +1595,7 @@ mod tests {
 				domains: &[],
 				notifications: Some(TENANT),
 				database_shard: None,
+				environment_kind: crate::projects::EnvironmentKind::Production,
 				platform: Some(ISSUER),
 			},
 		)
@@ -2065,6 +2077,7 @@ mod tests {
 				domains: &domains,
 				notifications: Some(TENANT),
 				database_shard: None,
+				environment_kind: crate::projects::EnvironmentKind::Production,
 				platform: None,
 			},
 		)
@@ -2212,6 +2225,7 @@ mod tests {
 					domains: &[],
 					notifications: None,
 					database_shard: None,
+					environment_kind: crate::projects::EnvironmentKind::Production,
 					platform: None,
 				},
 			),
@@ -2310,6 +2324,7 @@ mod tests {
 				domains: &[],
 				notifications: None,
 				database_shard: None,
+				environment_kind: crate::projects::EnvironmentKind::Production,
 				platform: None,
 			},
 		)
@@ -2643,6 +2658,7 @@ mod tests {
 				domains: &domains,
 				notifications: None,
 				database_shard: None,
+				environment_kind: crate::projects::EnvironmentKind::Production,
 				platform: None,
 			},
 		)

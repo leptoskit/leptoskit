@@ -39,6 +39,9 @@ use leptoskit_cloud::projects::EnvironmentSummary;
 use leptoskit_cloud::projects::ProjectDetail;
 use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_cloud::projects::Projects;
+use leptoskit_cloud::test_mcp::TestMcpMode;
+use leptoskit_cloud::test_mcp::TestMcpPolicy;
+use leptoskit_cloud::test_mcp::TestMcpPolicyView;
 use leptoskit_cloud_app::components::CommandBlock;
 use leptoskit_cloud_app::components::Connection;
 use leptoskit_cloud_app::components::CostMeter;
@@ -201,6 +204,9 @@ struct World {
 	/// An environment's app's users and organizations, as the cloud's
 	/// operator routes for it answer.
 	app: Option<AppLists>,
+	/// An environment's Test & Seeding MCP policy, by its organisation's slug
+	/// and its project's.
+	test_mcp: Option<(String, String, TestMcpPolicyView)>,
 	organizations: Option<Vec<OrganizationSummary>>,
 	device: Option<DeviceRequest>,
 	/// Whether the account panel's lists are in the cache.
@@ -332,6 +338,10 @@ impl World {
 		}
 	}
 
+	#[expect(
+		clippy::too_many_lines,
+		reason = "populates every Console screen query cache entry for headless snapshot tests"
+	)]
 	fn fill(&self, client: &QueryClient) {
 		use leptoskit::auth::client;
 
@@ -413,6 +423,18 @@ impl World {
 
 		if let Some(app) = &self.app {
 			app.fill(client);
+		}
+
+		if let Some((organization, project, policy)) = &self.test_mcp {
+			client.set_query_data(
+				&query_scope::<TestMcpPolicy>(),
+				Args::new(TestMcpPolicy {
+					organization: organization.clone(),
+					project: project.clone(),
+					environment: policy.environment.clone(),
+				}),
+				policy.clone(),
+			);
 		}
 
 		if let Some(organizations) = &self.organizations {
@@ -3691,7 +3713,7 @@ fn organisation_settings_are_the_drop_in_page_in_the_console_s_look() {
 	let mut screen = Screen::open(settings_of("ana"), &world, DESKTOP);
 	let semantics = screen.semantics();
 	for shown in [
-		"button \"Settings for ana\" [current=page]",
+		"link \"Settings for ana\" [current=page]",
 		"heading(3) \"Single sign-on\"",
 		"heading(3) \"Sign-in policy\"",
 		"heading(3) \"Directory sync\"",
@@ -4046,10 +4068,45 @@ fn a_project_card_opens_the_project() {
 	assert_eq!(href(&screen, "Blog"), "/ana/blog");
 }
 
+fn test_mcp_policy_view(env: &str, kind: EnvironmentKind, mode: TestMcpMode) -> TestMcpPolicyView {
+	let is_prod = kind == EnvironmentKind::Production;
+	TestMcpPolicyView {
+		organization: "ana".to_owned(),
+		project: "notes".to_owned(),
+		environment: env.to_owned(),
+		environment_kind: kind,
+		mode,
+		active: mode != TestMcpMode::Disabled,
+		window_expires_at: None,
+		allowed_domains: vec![if is_prod {
+			"canary.invalid".to_owned()
+		} else {
+			"test.invalid".to_owned()
+		}],
+		max_active_users: if is_prod { 10 } else { 200 },
+		max_ttl_minutes: if is_prod { 60 } else { 4320 },
+		allow_rpc_bridge: !is_prod,
+		reason: None,
+		updated_at: None,
+		endpoint_path: format!("/api/ana/notes/{env}/test-mcp"),
+		endpoint_url: format!("https://cloud.example.test/api/ana/notes/{env}/test-mcp"),
+		swept_accounts: None,
+	}
+}
+
 #[test]
 fn an_environment_says_what_runs_and_its_switch_keeps_the_page() {
 	let world = World {
 		app: Some(notes_app("production")),
+		test_mcp: Some((
+			"ana".to_owned(),
+			"notes".to_owned(),
+			test_mcp_policy_view(
+				"production",
+				EnvironmentKind::Production,
+				TestMcpMode::Disabled,
+			),
+		)),
 		..ana_s_notes(Some(production_running()))
 	};
 	snapshot_screen("environment", |width| {
@@ -4065,6 +4122,26 @@ fn an_environment_says_what_runs_and_its_switch_keeps_the_page() {
 	);
 	screen.shows("ready: 2 of 2 instances (restarted once).");
 	screen.shows("asleep: the next request wakes it.");
+	screen.shows("Test & Seeding MCP");
+	screen.shows("Open 1h break-glass window");
+	screen.shows("Enable canary mode");
+}
+
+#[test]
+fn an_environment_shows_test_mcp_controls_for_staging() {
+	let mut staging_running = production_running();
+	staging_running.environment = "staging".to_owned();
+	let world = World {
+		test_mcp: Some((
+			"ana".to_owned(),
+			"notes".to_owned(),
+			test_mcp_policy_view("staging", EnvironmentKind::Staging, TestMcpMode::Disabled),
+		)),
+		..ana_s_notes(Some(staging_running))
+	};
+	let screen = Screen::open(notes_in("staging"), &world, DESKTOP);
+	screen.shows("Test & Seeding MCP");
+	screen.shows("Enable Test MCP");
 }
 
 #[test]
@@ -4288,7 +4365,7 @@ fn an_environment_s_users_are_the_app_s_own() {
 	let mut screen = Screen::open(notes_users_in("production"), &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"App users\" [current=page]"),
+		semantics.contains("link \"App users\" [current=page]"),
 		"{semantics}"
 	);
 	assert_eq!(
@@ -4328,7 +4405,7 @@ fn signing_in_as_a_production_user_waits_for_a_reason() {
 	let mut screen = Screen::open(route.clone(), &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"App users\" [current=page]"),
+		semantics.contains("link \"App users\" [current=page]"),
 		"{semantics}"
 	);
 	screen.shows("Member");
@@ -4458,7 +4535,7 @@ fn an_environment_s_organisations_are_the_app_s_own() {
 	let screen = Screen::open(route, &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"App orgs\" [current=page]"),
+		semantics.contains("link \"App orgs\" [current=page]"),
 		"{semantics}"
 	);
 	assert!(semantics.contains("Bo's Bakery"), "{semantics}");

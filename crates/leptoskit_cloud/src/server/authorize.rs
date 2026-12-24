@@ -134,6 +134,13 @@ impl Access {
 					describe(permission)
 				)));
 			}
+
+			if token.environment.is_some() && !permission.reaches_environment_tokens() {
+				return Err(rpc::Error::forbidden(format!(
+					"environment_token: a token bound to one environment can't {}",
+					describe(permission)
+				)));
+			}
 		}
 
 		Ok(())
@@ -316,6 +323,10 @@ fn describe(permission: Permission) -> &'static str {
 		Permission::ManageUsers => "help an app's users outside production",
 		Permission::ManageProductionUsers => "help an app's users in production",
 		Permission::DeleteUsers => "delete an app's users or organizations",
+		Permission::ManageTestMcp => "configure Test & Seeding MCP outside production",
+		Permission::ManageProductionTestMcp => "configure Test & Seeding MCP in production",
+		Permission::UseTestMcp => "use Test & Seeding MCP outside production",
+		Permission::UseProductionTestMcp => "use Test & Seeding MCP in production",
 	}
 }
 

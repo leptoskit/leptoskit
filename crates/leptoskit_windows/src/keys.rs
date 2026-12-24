@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use leptoskit_native::EventOutcome;
 use leptoskit_native::KeyPress;
+use leptoskit_native::NativeKind;
 use leptoskit_yoga::NodeId;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -35,6 +36,13 @@ pub(crate) fn offer(message: &MSG, host: HWND, root: impl FnOnce() -> Option<Rc<
 	let Some(widget) = widget.filter(|widget| widget.interactive()) else {
 		return false;
 	};
+
+	// The keys in an open list are the list's own: Escape closes it, and not
+	// the dialog around it.
+	if widget.kind == NativeKind::Select && widget.control.is_some_and(crate::select::is_open) {
+		return false;
+	}
+
 	let Some(listener) = widget.sink.key_listener() else {
 		return false;
 	};

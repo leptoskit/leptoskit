@@ -479,7 +479,12 @@ fn recording_respects_redaction_policy_and_truncation_cap() {
 			format!(
 				r#"{{"key":"{SECURE_PLACEHOLDER}","ctrl":false,"alt":false,"shift":true,"meta":false}}"#
 			),
-			r#"{"key":"Enter","ctrl":false,"alt":false,"shift":false,"meta":false}"#.to_owned(),
+			if cfg!(target_vendor = "apple") {
+				r#"{"command":true,"key":"Enter","ctrl":false,"alt":false,"shift":false,"meta":false}"#
+			} else {
+				r#"{"key":"Enter","ctrl":false,"alt":false,"shift":false,"meta":false}"#
+			}
+			.to_owned(),
 		]
 	);
 

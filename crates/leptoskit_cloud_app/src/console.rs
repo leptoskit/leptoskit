@@ -92,6 +92,9 @@ use leptoskit_cloud::projects;
 use leptoskit_cloud::projects::ProjectDetail;
 use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_cloud::projects::Projects;
+use leptoskit_cloud::test_mcp::ConfigureTestMcp;
+use leptoskit_cloud::test_mcp::TestMcpPolicy;
+use leptoskit_cloud::test_mcp::TestMcpPolicyView;
 use uuid::Uuid;
 
 use self::project::ProjectSettings;
@@ -1254,6 +1257,55 @@ fn app_summary(
 	)
 }
 
+/// The environment overview's Test & Seeding MCP policy read and controls.
+#[derive(Clone, Copy)]
+pub struct TestMcpState {
+	/// Current policy for the environment on screen, loaded once the page is live.
+	pub policy: QueryHandle<TestMcpPolicyView, FnError>,
+	/// Updates the environment's Test & Seeding MCP mode or triggers disable & cleanup.
+	pub configure: MutationHandle<ConfigureTestMcp, TestMcpPolicyView, FnError>,
+	/// Audit reason typed for production break-glass windows or canary mode.
+	pub reason: RwSignal<String>,
+	/// Last server refusal for the Test & Seeding MCP card.
+	pub problem: RwSignal<Option<String>>,
+	/// Polite status notice after a successful policy update.
+	pub notice: RwSignal<Option<String>>,
+}
+
+impl TestMcpState {
+	fn new(navigation: &Navigation, mounted: RwSignal<bool>) -> Self {
+		let navigation = navigation.clone();
+		Self {
+			policy: use_query_with(
+				query_scope::<TestMcpPolicy>(),
+				move || {
+					let Route::OrgProjectEnv(route) = navigation.current() else {
+						return None;
+					};
+					mounted.get().then(|| {
+						Args::new(TestMcpPolicy {
+							organization: route.org,
+							project: route.project,
+							environment: route.env,
+						})
+					})
+				},
+				QueryObserverOptions::default(),
+			),
+			configure: use_mutation(action_scope::<ConfigureTestMcp>().with_on_success_async(
+				|args| async move {
+					args.client
+						.invalidate_scope(&query_scope::<TestMcpPolicy>())
+						.await;
+				},
+			)),
+			reason: RwSignal::new(String::new()),
+			problem: RwSignal::new(None),
+			notice: RwSignal::new(None),
+		}
+	}
+}
+
 impl SignInFlow {
 	fn new() -> Self {
 		Self {
@@ -1518,6 +1570,8 @@ pub struct Console {
 	/// through the cloud's operator routes once something has shipped, and
 	/// only for those who see the app's users.
 	pub app_summary: QueryHandle<AuthSummary, ErrorResponse>,
+	/// The environment's Test & Seeding MCP policy and controls.
+	pub test_mcp: TestMcpState,
 	/// The sign-in sheets.
 	pub sign_in: SignInFlow,
 	/// The device sheet.
@@ -1597,6 +1651,10 @@ impl Console {
 	/// the server's page and the browser's first render both go without
 	/// them. A query a signed-out visit starts fails quietly: the frame
 	/// follows the session.
+	#[expect(
+		clippy::too_many_lines,
+		reason = "registers every SSR and live Console query handle in one deterministic sequence"
+	)]
 	pub fn new(navigation: &Navigation, host: String) -> Self {
 		let mounted = RwSignal::new(Owner::current_shared_context().is_none());
 		let session = use_query_with(
@@ -1722,6 +1780,7 @@ impl Console {
 		// sum, on the project and its environment's status.
 		let given = given(navigation, mounted, whoami);
 		let app_summary = app_summary(navigation, mounted, project, environment);
+		let test_mcp = TestMcpState::new(navigation, mounted);
 
 		Self {
 			session,
@@ -1737,6 +1796,7 @@ impl Console {
 			project_settings,
 			given,
 			app_summary,
+			test_mcp,
 			sign_in,
 			device,
 			invite,

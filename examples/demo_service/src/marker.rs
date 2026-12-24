@@ -70,8 +70,11 @@ use sha2::Sha256;
 /// and each organisation's limit exceptions, and format 29 the roles people
 /// have on single projects there, and those an invitation brings. Format
 /// 30 keeps the organisation each project there was made in, and format 31
-/// the images the cloud stores itself.
-pub const GENERATION_FORMAT: u32 = 31;
+/// the images the cloud stores itself. Format 32 adds synthetic test-account
+/// tracking (`auth.test_accounts`), environment-scoped API tokens
+/// (`environment_id` on `api_tokens`), and per-environment Test & Seeding MCP
+/// policies (`environment_test_policies`).
+pub const GENERATION_FORMAT: u32 = 32;
 
 /// `published` inside the generation directory.
 const FILE: &str = "published";

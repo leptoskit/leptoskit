@@ -143,7 +143,9 @@ async fn cloud_cli_login_project_and_api_token() {
 				name: "cli-ci".into(),
 				scopes: vec![leptoskit_cloud::access::TokenScope::Read],
 				project: Some("cli-notes".into()),
+				environment: None,
 				expires_in_days: Some(30),
+				expires_in_hours: None,
 			})
 			.unwrap();
 		let ci = Client::new(&origin, &credentials, Some(Secret::new(token.value))).unwrap();

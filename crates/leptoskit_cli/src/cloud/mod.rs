@@ -13,6 +13,7 @@ mod operator;
 pub(crate) mod ship;
 mod stores;
 
+pub(crate) mod test_mcp;
 #[cfg(test)]
 mod tests;
 mod transfer;
@@ -74,7 +75,7 @@ pub struct CloudArgs {
 	pub project: Option<String>,
 	/// Environment name, for the commands about one; defaults to
 	/// production.
-	#[arg(long, short = 'e', global = true)]
+	#[arg(long, short = 'e', alias = "env", global = true)]
 	pub environment: Option<String>,
 	#[command(subcommand)]
 	pub command: CloudCommand,
@@ -264,6 +265,12 @@ pub enum CloudCommand {
 	Users {
 		#[command(subcommand)]
 		command: users::UsersCommand,
+	},
+	/// Configures an environment's Test & Seeding MCP, mints short-lived
+	/// environment-bound test tokens, and prints MCP client config snippets.
+	Test {
+		#[command(subcommand)]
+		command: test_mcp::TestCommand,
 	},
 	/// Operator-only cloud administration (invites and Solana collection).
 	Operator {
@@ -822,6 +829,7 @@ fn format_human_with(args: &CloudArgs, result: &Value, offers: deploy::Offers) -
 		} => billing::status_text(result),
 		CloudCommand::Operator { command } => operator::format_output(command, result),
 		CloudCommand::Users { command } => users::text(command, result),
+		CloudCommand::Test { command } => test_mcp::text(command, result),
 		CloudCommand::Org {
 			command: OrgCommand::Rename { organization, .. },
 		} => rename_text(organization, result),
@@ -1043,6 +1051,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Token { .. } => Requirement::Organization(Permission::ManageTokens),
 		CloudCommand::Usage { .. } => Requirement::Organization(Permission::ViewBilling),
 		CloudCommand::Users { command } => Requirement::Project(users::permission(command)),
+		CloudCommand::Test { command } => Requirement::Project(test_mcp::permission(command)),
 
 		CloudCommand::Billing { command } => match command {
 			billing::BillingCommand::Status => Requirement::Organization(Permission::ViewBilling),
@@ -1171,6 +1180,7 @@ fn execute(args: &CloudArgs, context: &Context) -> Result<Value> {
 		CloudCommand::Billing { command } => billing::run(command, args, context),
 		CloudCommand::Operator { command } => operator::run(command, args, context),
 		CloudCommand::Users { command } => users::run(command, args, context),
+		CloudCommand::Test { command } => test_mcp::run(command, args, context),
 		CloudCommand::External(_) => {
 			anyhow::bail!("External cloud subcommands cannot run through JSON RPC execution.")
 		}
@@ -1555,7 +1565,9 @@ fn token(command: &TokenCommand, args: &CloudArgs, context: &Context) -> Result<
 					.project
 					.clone()
 					.or_else(|| context.config.project.as_ref().map(ToString::to_string)),
+				environment: None,
 				expires_in_days: Some(*expires),
+				expires_in_hours: None,
 			})?;
 			crate::ui::warning("Save this token now. Its value is shown only once.");
 			value(created)

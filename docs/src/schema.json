@@ -1663,6 +1663,17 @@
 						}
 					]
 				},
+				"test_mcp": {
+					"description": "Synthetic test user and fixture seeding policy for LeptosKit Cloud's\nper-environment Test & Seeding MCP (`[cloud.test_mcp]`).",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/CloudTestMcp"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"url": {
 					"description": "The cloud's address, for a self-hosted cloud: `https://` with no path,\nor `http://` on localhost. Defaults to `https://cloud.leptoskit.dev`.",
 					"type": [
@@ -1747,6 +1758,59 @@
 							"type": "null"
 						}
 					]
+				},
+				"test_mcp": {
+					"description": "Enables LeptosKit Cloud's Test & Seeding MCP for this non-production\nenvironment (refused on `production`). Defaults to `false`.",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
+		"CloudProductionTestMcp": {
+			"description": "`[cloud.test_mcp.production]`: explicit app-side opt-in and bounds for\nsynthetic canary verification in `production`-kind / protected environments.",
+			"type": "object",
+			"properties": {
+				"allow_canary": {
+					"description": "Opts the compiled application into accepting Cloud-signed synthetic\ncanary requests on protected/production environments (default `false`).",
+					"type": "boolean"
+				},
+				"allow_rpc_bridge": {
+					"description": "Whether synthetic canary accounts may invoke the RPC bridge in\nproduction (default `false`).",
+					"type": "boolean"
+				},
+				"allowed_domains": {
+					"description": "Allowed email domains for synthetic canary accounts in production\n(defaults to `[\"canary.invalid\", \"test.invalid\"]`).",
+					"type": "array",
+					"default": [
+						"canary.invalid",
+						"test.invalid"
+					],
+					"items": {
+						"type": "string"
+					}
+				},
+				"allowed_roles": {
+					"description": "Non-operator app roles that synthetic canary accounts may be assigned in\nproduction (default empty; `operator_roles` are always forbidden).",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"max_active_users": {
+					"description": "Maximum active synthetic canary accounts allowed simultaneously in\nproduction (default `10`, hard ceiling `50`).",
+					"type": "integer",
+					"format": "uint32",
+					"default": 10,
+					"maximum": 50,
+					"minimum": 1
+				},
+				"max_ttl_minutes": {
+					"description": "Maximum TTL in minutes for synthetic canary accounts in production\n(default `60`, hard ceiling `1440` = 24 hours).",
+					"type": "integer",
+					"format": "uint32",
+					"default": 60,
+					"maximum": 1440,
+					"minimum": 1
 				}
 			},
 			"additionalProperties": false
@@ -1793,6 +1857,56 @@
 					"additionalProperties": {
 						"$ref": "#/$defs/CloudBucket"
 					}
+				}
+			},
+			"additionalProperties": false
+		},
+		"CloudTestMcp": {
+			"description": "`[cloud.test_mcp]`: synthetic test user and fixture seeding settings for\nLeptosKit Cloud's per-environment Test & Seeding MCP.",
+			"type": "object",
+			"properties": {
+				"allowed_domains": {
+					"description": "Allowed email domains for synthetic test accounts in non-production\nenvironments (defaults to `[\"test.invalid\"]`).",
+					"type": "array",
+					"default": [
+						"test.invalid"
+					],
+					"items": {
+						"type": "string"
+					}
+				},
+				"max_active_users": {
+					"description": "Maximum active synthetic test accounts allowed simultaneously in a\nnon-production environment (default `200`, max `1000`).",
+					"type": "integer",
+					"format": "uint32",
+					"default": 200,
+					"maximum": 1000,
+					"minimum": 1
+				},
+				"max_ttl_minutes": {
+					"description": "Maximum TTL in minutes for synthetic test accounts in non-production\nenvironments (default `4320` = 72 hours, max `10080` = 7 days).",
+					"type": "integer",
+					"format": "uint32",
+					"default": 4320,
+					"maximum": 10080,
+					"minimum": 1
+				},
+				"production": {
+					"description": "Explicit app-side opt-in and hard bounds for protected/production\nenvironments (`[cloud.test_mcp.production]`). Even when `allow_canary`\nis `true`, production Test MCP stays closed until a Cloud Owner or\nAdmin activates a break-glass window or canary mode with fresh MFA.",
+					"$ref": "#/$defs/CloudProductionTestMcp",
+					"default": {
+						"allowed_domains": [
+							"canary.invalid",
+							"test.invalid"
+						],
+						"max_active_users": 10,
+						"max_ttl_minutes": 60
+					}
+				},
+				"rpc_bridge": {
+					"description": "Whether the Test MCP may invoke app `#[rpc::*]` operations acting as\na synthetic test account in non-production environments (default `true`).",
+					"type": "boolean",
+					"default": true
 				}
 			},
 			"additionalProperties": false

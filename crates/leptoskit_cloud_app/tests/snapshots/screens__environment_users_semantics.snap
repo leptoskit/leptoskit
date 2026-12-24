@@ -2,46 +2,46 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
-button "Skip to the page"
+link "Skip to the page"
 banner
-  button "LeptosKit Cloud: your projects"
+  link "LeptosKit Cloud: your projects"
   navigation "Where you are"
-    button "ana: projects"
-    button "notes: overview"
-    button "production: overview" [current=location]
+    link "ana: projects"
+    link "notes: overview"
+    link "production: overview" [current=location]
   status "" live=polite atomic
-  button "Hobby plan" description="Billing shows this month's spend."
-  button "Docs" description="On leptoskit.dev"
+  link "Hobby plan" description="Billing shows this month's spend."
+  link "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
-  button "Your account"
+  link "Your account"
 navigation "Console: ana"
-  button "Projects"
+  link "Projects"
   list "Projects"
     listitem
-      button "notes" [current=location]
+      link "notes" [current=location]
     listitem
-      button "Blog"
+      link "Blog"
   status "" live=polite atomic
-  button "New project"
+  link "New project"
   group "Organisation"
-    button "Billing"
-    button "Settings for ana"
+    link "Billing"
+    link "Settings for ana"
 main
   heading(1) "production: App users"
   text "Where people use your app."
   list "Environments"
     listitem
-      button "production" [current=page]
+      link "production" [current=page]
     listitem
-      button "staging"
+      link "staging"
     listitem
-      button "pr-81"
+      link "pr-81"
     listitem
-      button "pr-80"
+      link "pr-80"
   navigation "In production"
-    button "Overview"
-    button "App users" [current=page]
-    button "App orgs"
+    link "Overview"
+    link "App users" [current=page]
+    link "App orgs"
   region "Users"
     heading(2) "Users"
     heading(3) "Accounts"
@@ -57,7 +57,7 @@ main
     text "Made 20\u{a0}November\u{a0}2026"
     button "Open cy@example.com"
 navigation "Sections"
-  button "Projects" [current=location]
-  button "Billing"
-  button "Settings for ana"
-  button "Account"
+  link "Projects" [current=location]
+  link "Billing"
+  link "Settings for ana"
+  link "Account"

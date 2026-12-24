@@ -133,3 +133,15 @@ Native Wasm guests record deterministic `.lktrace` files under `.leptoskit/trace
 3. **Time-travel:** `lk debug replay <id> --until <step> --depth 4` (or MCP `trace_inspect`) to print the exact element tree right before the crash.
 4. **Fix & rebuild:** patch your Rust component or handler and rebuild the native guest.
 5. **Verify fix:** `lk debug replay <id> --guest <new_app.wasm>` to confirm the crash is `NotReproduced`.
+
+## Cloud UAT & Test Seeding MCP (`lk cloud test`)
+
+For deployed staging, preview, or bounded production canary environments on LeptosKit Cloud, use the environment's dedicated Test & Seeding MCP (`/api/{org}/{project}/{env}/test-mcp`) instead of mutating databases manually or touching real accounts:
+
+1. **Discover policy & fixtures:** `initialize` (`2026-07-28`), read `test://guide`, and call `tools/list` / `test_policy`.
+2. **Create a synthetic user:** call `test_create_user` with a unique `run_id` and an allowed synthetic email domain (`*.invalid` / `*.example`).
+3. **Seed historical data:** call `fixture_<name>` (built with `#[mcp::fixture]`, `FixtureCx::backdate_days`, `Id::at(ts)`, and `cx.insert_rows(...)`).
+4. **Reproduce & verify:** call `test_call_rpc` under real RLS as the synthetic user, mint a one-time browser login link or bearer token with `test_sign_in_user`, and inspect intercepted verification emails/OTPs via `test_inbox`.
+5. **Clean up:** always call `test_cleanup_run` with your `run_id` and verify `test_list_users` has zero remaining accounts for the run.
+
+See `references/mcp-and-agents.md` and `references/cloud-and-infra.md` for `#[mcp::fixture]`, `TestHarness`, `lk cloud test`, and three-key production Canary/Window controls.

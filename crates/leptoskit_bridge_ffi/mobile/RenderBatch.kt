@@ -224,7 +224,6 @@ internal data class WidgetAria(
     val level: Int? = null,
     val hidden: Boolean? = null,
     val live: String? = null,
-    val liveText: String? = null,
     val expanded: Boolean? = null,
     val selected: Boolean? = null,
     val checked: String? = null,
@@ -263,7 +262,6 @@ internal data class WidgetAria(
                 level = int("aria_level"),
                 hidden = boolean("aria_hidden"),
                 live = string("aria_live"),
-                liveText = string("aria_live_text"),
                 expanded = boolean("aria_expanded"),
                 selected = boolean("aria_selected"),
                 checked = string("aria_checked"),
@@ -355,6 +353,8 @@ internal data class SelectOption(
     val value: String,
     val label: String,
     val disabled: Boolean = false,
+    /** The heading the option is under. */
+    val group: String? = null,
 ) {
     companion object {
         fun fromJson(obj: JSONObject) =
@@ -362,6 +362,7 @@ internal data class SelectOption(
                 value = obj.getString("value"),
                 label = obj.getString("label"),
                 disabled = obj.optBoolean("disabled", false),
+                group = if (obj.isNull("group")) null else obj.getString("group"),
             )
     }
 }
@@ -744,11 +745,11 @@ internal class RenderBatch(
         private fun ByteBuffer.overlay(bytes: ByteArray): OverlayState {
             val open = get().toInt() != 0
             val flags = get().toInt() and 0xff
-            if (flags and 1 != 0) string(bytes)
+            val anchor = if (flags and 1 != 0) string(bytes) else null
             if (flags and 2 != 0) get()
             val initialFocus = if (flags and 4 != 0) string(bytes) else null
 
-            return OverlayState(open, initialFocus)
+            return OverlayState(open, initialFocus, anchor)
         }
 
         private fun ByteBuffer.slider(): SliderProps {
@@ -776,7 +777,8 @@ internal class RenderBatch(
             val level = if (has(1)) int else null
             val hidden = if (has(2)) get().toInt() != 0 else null
             val live = if (has(3)) ARIA_LIVES[get().toInt()] else null
-            val liveText = if (has(4)) string(bytes) else null
+            // What a live region says. TalkBack reads it from the views, and a new text is no new state.
+            if (has(4)) string(bytes)
             val expanded = if (has(5)) get().toInt() != 0 else null
             val selected = if (has(6)) get().toInt() != 0 else null
             val checked = if (has(7)) ARIA_TRISTATES[get().toInt()] else null
@@ -799,7 +801,6 @@ internal class RenderBatch(
                 level = level,
                 hidden = hidden,
                 live = live,
-                liveText = liveText,
                 expanded = expanded,
                 selected = selected,
                 checked = checked,

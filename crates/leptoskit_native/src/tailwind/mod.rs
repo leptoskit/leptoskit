@@ -471,6 +471,7 @@ fn find_active_token(classes: &str) -> Option<&str> {
 					if &token[start..index] == "active" {
 						return true;
 					}
+
 					start = index + 1;
 				}
 				_ => {}
@@ -503,6 +504,7 @@ fn normalize_raw_classes(classes: &str) -> Box<str> {
 
 	if already_normalized {
 		let mut prev: Option<&str> = None;
+
 		for token in classes.split(' ') {
 			if let Some(prev) = prev
 				&& prev >= token
@@ -834,12 +836,15 @@ impl Tailwind {
 		}
 
 		let mut flags = FLAG_RAW | token_layout_flags(classes);
+
 		if tokens_may_scroll(classes) {
 			flags |= FLAG_MAY_SCROLL;
 		}
+
 		if find_active_token(classes).is_some() {
 			flags |= FLAG_ACTIVE;
 		}
+
 		if classes.contains("hover:") {
 			flags |= FLAG_HOVER;
 		}
@@ -857,6 +862,7 @@ impl Tailwind {
 		} else {
 			classes.into()
 		};
+
 		#[cfg(not(any(
 			test,
 			all(
@@ -996,6 +1002,7 @@ impl Tailwind {
 			if inner.flags & FLAG_RAW != 0 {
 				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.uses_viewport());
 			}
+
 			inner.flags & FLAG_VIEWPORT != 0
 		})
 	}
@@ -1020,6 +1027,7 @@ impl Tailwind {
 			if inner.flags & FLAG_RAW != 0 {
 				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.uses_safe_area());
 			}
+
 			inner.flags & FLAG_SAFE_AREA != 0
 		})
 	}
@@ -1063,6 +1071,7 @@ impl Tailwind {
 			if inner.flags & FLAG_RAW != 0 {
 				return Self::parse(&inner.classes).is_ok_and(|parsed| parsed.uses_dark());
 			}
+
 			inner.flags & FLAG_DARK != 0
 		})
 	}
@@ -1093,6 +1102,7 @@ impl Tailwind {
 			} else {
 				props.sanitize_motion();
 			}
+
 			return;
 		}
 
@@ -1649,6 +1659,7 @@ impl Tailwind {
 			return Self::parse(&inner.classes)
 				.map_or_else(|_| Vec::new(), |parsed| parsed.explain(context));
 		}
+
 		inner
 			.rules
 			.iter()
@@ -1770,6 +1781,7 @@ mod cache_tests {
 			"flex-row gap-2 md:overflow-scroll dark:active:opacity-50",
 		));
 		assert!(raw.same_classes(&again));
+
 		assert!(matches!((&raw.0, &again.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b)));
 
 		assert!(raw.may_scroll());
