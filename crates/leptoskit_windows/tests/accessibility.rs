@@ -117,6 +117,8 @@ struct Heard {
 	expanded: Option<ExpandCollapseState>,
 	toggled: Option<ToggleState>,
 	selected: Option<bool>,
+	/// Which one of how many it is, both 0 when it isn't counted.
+	place: [i32; 2],
 }
 
 /// Asks UI Automation from its own thread, as a screen reader does.
@@ -213,11 +215,20 @@ impl Client {
 							.and_then(|pattern| pattern.CurrentIsSelected())
 							.map(windows::core::BOOL::as_bool)
 							.ok(),
+						place: [
+							count(&element, UIA_PositionInSetPropertyId)?,
+							count(&element, UIA_SizeOfSetPropertyId)?,
+						],
 					})
 				}
 			})
 			.collect()
 	}
+}
+
+fn count(element: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> windows::core::Result<i32> {
+	// SAFETY: As in `Client::elements`.
+	Ok(i32::try_from(&unsafe { element.GetCurrentPropertyValue(property) }?).unwrap_or(0))
 }
 
 /// What the client learned: everything before, and the disclosure's state
@@ -366,6 +377,11 @@ fn a_screen_reader_hears_names_roles_and_states() {
 	assert_eq!(general.control, UIA_TabItemControlTypeId);
 	assert_eq!(general.selected, Some(true));
 	assert_eq!(heard("Privacy").selected, Some(false));
+	assert_eq!(
+		["General", "Privacy", "Home"].map(|name| heard(name).place),
+		[[1, 2], [2, 2], [0, 0]],
+		"tabs are counted, a link is in no set"
+	);
 
 	assert_eq!(heard("Bold").toggled, Some(ToggleState_On));
 

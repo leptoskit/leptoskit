@@ -48,6 +48,7 @@ use crate::backend::Accessibility;
 use crate::backend::Widget;
 use crate::backend::is_picture;
 
+mod set;
 mod table;
 
 /// The UIA control type an explicitly declared ARIA role maps onto; `None`
@@ -466,6 +467,17 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
 			UIA_HasKeyboardFocusPropertyId => {
 				// SAFETY: UI Automation calls on the thread that owns the window.
 				VARIANT::from(unsafe { GetFocus() } == self.hwnd)
+			}
+			UIA_PositionInSetPropertyId | UIA_SizeOfSetPropertyId
+				if aria.pos_in_set.is_none() && aria.set_size.is_none() =>
+			{
+				set::place(&widget).map_or_else(VARIANT::default, |(place, size)| {
+					VARIANT::from(if property == UIA_SizeOfSetPropertyId {
+						size
+					} else {
+						place
+					})
+				})
 			}
 			property => provided_property(property, aria, widget.kind),
 		})
