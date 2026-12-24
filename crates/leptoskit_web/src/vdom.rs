@@ -1322,6 +1322,10 @@ fn compile_element_node(
 		semantic_attrs.push((Cow::Borrowed("dir"), dir.to_owned()));
 	}
 
+	if has_rare && let Some(language) = props.language() {
+		semantic_attrs.push((Cow::Borrowed("lang"), language.to_owned()));
+	}
+
 	let is_text_input = kind.is_text_field();
 
 	let mut content_nodes = Vec::new();

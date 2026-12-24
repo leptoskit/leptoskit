@@ -10,6 +10,7 @@ extension UIKitControls {
         try images()
         try nativeControls()
         try chosenOption()
+        try languages()
     }
 
     /// Renders one view around another, handing `body` both and a function that gives the outer one new
@@ -65,6 +66,18 @@ extension UIKitControls {
             record(nigeria?.attributes == .disabled, "an option can be off")
             try update(props("\"value\":\"dk\",\"aria\":{\"aria_description\":\"Where you live\"},"))
             record(select.accessibilityValue == "Denmark", "a Select says the chosen option, also with a hint")
+        }
+    }
+
+    private func languages() throws {
+        try containing("text", "view", #"{"extra":{"lang":{"Str":"ar"}}}"#) { view, text, update in
+            record(text.accessibilityLanguage == "ar", "what an element holds is in its language")
+            try update(#"{"extra":{"lang":{"Str":"fa"}}}"#)
+            record(
+                view.accessibilityLanguage == "fa" && text.accessibilityLanguage == "fa",
+                "and follows when the language changes")
+            try update("{}")
+            record(text.accessibilityLanguage == nil, "without one, VoiceOver uses its own language")
         }
     }
 
