@@ -1040,12 +1040,26 @@ fn hostname(value: &str) -> bool {
 /// `CloudNativePG` reads the major version from the tag, so a digest needs one
 /// beside it.
 fn postgres_image(value: &str) -> bool {
-	let name = value.split_once('@').map_or(value, |(name, _)| name);
-	name.rsplit_once(':').is_some_and(|(repository, tag)| {
-		!repository.is_empty()
-			&& tag.starts_with(|first: char| first.is_ascii_digit())
-			&& !tag.contains('/')
-			&& !value.contains(char::is_whitespace)
+	let (name, digest) = value
+		.split_once('@')
+		.map_or((value, None), |(name, digest)| (name, Some(digest)));
+
+	digest.is_none_or(sha256_digest)
+		&& !name.contains(char::is_whitespace)
+		&& name.rsplit_once(':').is_some_and(|(repository, tag)| {
+			!repository.is_empty()
+				&& tag.starts_with(|first: char| first.is_ascii_digit())
+				&& !tag.contains('/')
+		})
+}
+
+/// Whether `value` is a whole `sha256:…` digest, as a registry writes it.
+fn sha256_digest(value: &str) -> bool {
+	value.strip_prefix("sha256:").is_some_and(|hex| {
+		hex.len() == 64
+			&& hex
+				.bytes()
+				.all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 	})
 }
 
@@ -1363,7 +1377,8 @@ impl PlatformConfig {
 			require(
 				postgres_image(image),
 				"postgres.image must be an image reference whose tag starts with the Postgres \
-				 version, such as ghcr.io/cloudnative-pg/postgis:18.7-3.7.0-system-trixie",
+				 version, such as ghcr.io/cloudnative-pg/postgis:18.7-3.7.0-system-trixie, with \
+				 a whole sha256 digest if it has one",
 			)?;
 		}
 		require(
