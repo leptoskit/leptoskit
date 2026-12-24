@@ -49,6 +49,7 @@ use objc2_foundation::NSNotification;
 use objc2_foundation::NSPoint;
 use objc2_foundation::NSRect;
 
+use crate::pointer::open_menu;
 use crate::text_box::write_area;
 use crate::text_box::write_field;
 
@@ -67,6 +68,19 @@ define_class!(
 		#[unsafe(method(isFlipped))]
 		fn is_flipped(&self) -> bool {
 			true
+		}
+
+		/// A secondary click that no view inside took.
+		#[unsafe(method(rightMouseDown:))]
+		fn right_mouse_down(&self, event: &NSEvent) {
+			if !self
+				.window()
+				.is_some_and(|window| open_menu(event, &window))
+			{
+				// SAFETY: `NSView` implements `rightMouseDown:` with this
+				// exact signature.
+				unsafe { msg_send![super(self), rightMouseDown: event] }
+			}
 		}
 	}
 );

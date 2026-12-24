@@ -15,6 +15,11 @@ final class FlippedView: TablePartView {
 
     override func accessibilityChildren() -> [Any]? { readsAsOne ? [] : super.accessibilityChildren() }
 
+    /// A right click that no view inside took.
+    override func rightMouseDown(with event: NSEvent) {
+        if !MacPointer.openMenu(for: event, in: window) { super.rightMouseDown(with: event) }
+    }
+
     private var isTabList: Bool { accessibilityRole() == .tabGroup }
 
     /// VoiceOver asks a list for its tabs, to say which of how many one is.
