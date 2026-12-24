@@ -243,13 +243,19 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 
 /// Installs the console's `QueryClient`, `Navigation`, and `Console` once on
 /// the current reactive owner, returning the navigation and console handles.
+///
+/// The browser does this while its first screen builds, where the server's
+/// answers are at hand. The console outlives that screen, so nothing it holds
+/// is the screen's to release.
 #[must_use]
 pub fn init_console() -> (Navigation, Console) {
-	leptoskit::query::QueryClient::new().provide();
-	let navigation = navigation();
-	provide_context(navigation.clone());
-	let console = Console::new(&navigation, host()).provide();
-	(navigation, console)
+	leptoskit::remember::outside(|| {
+		leptoskit::query::QueryClient::new().provide();
+		let navigation = navigation();
+		provide_context(navigation.clone());
+		let console = Console::new(&navigation, host()).provide();
+		(navigation, console)
+	})
 }
 
 /// What only the browser knows: that the page is live, so the server's page

@@ -41,8 +41,9 @@
 //! A value lives as long as the screen keeps asking for it. Once a whole build
 //! finishes without reaching it — the route changed, or a branch that held it
 //! stopped rendering — the value is released and its signal disposed. State
-//! that outlives a screen belongs in a signal created before the app mounts,
-//! as before.
+//! that outlives a screen belongs in a signal created before the app mounts, as
+//! before. An app that can only create it while its first screen builds, as when
+//! it takes over a page from the server, wraps that in [`outside`].
 //!
 //! A part of the screen that updates on its own, such as
 //! [`Show`](crate::reactive::Show) or [`For`](crate::reactive::For), keeps
@@ -377,8 +378,9 @@ fn dispose<T: Send + Sync + 'static>(signal: &(dyn Any + Send + Sync)) {
 
 crate::local::local! {
 	/// What is being built: the screen, then each part of it that updates on
-	/// its own, innermost last.
-	static BUILDING: RefCell<Vec<Building>> = RefCell::new(Vec::new());
+	/// its own, innermost last. `None` is what [`outside`] runs, which belongs
+	/// to no screen.
+	static BUILDING: RefCell<Vec<Option<Building>>> = RefCell::new(Vec::new());
 }
 
 struct Building {
@@ -402,20 +404,22 @@ impl Frame {
 	}
 
 	fn enter(state: ScreenState, place: Option<Slot>) -> Self {
-		BUILDING.with_borrow_mut(|building| {
-			building.push(Building {
-				state,
-				place,
-				row: 0,
-			});
-		});
+		Self::push(Some(Building {
+			state,
+			place,
+			row: 0,
+		}))
+	}
+
+	fn push(building: Option<Building>) -> Self {
+		BUILDING.with_borrow_mut(|stack| stack.push(building));
 		Self
 	}
 }
 
 impl Drop for Frame {
 	fn drop(&mut self) {
-		let built = BUILDING.with_borrow_mut(Vec::pop);
+		let built = BUILDING.with_borrow_mut(Vec::pop).flatten();
 
 		if let Some(Building {
 			state, place: None, ..
@@ -428,13 +432,16 @@ impl Drop for Frame {
 
 /// The scope that remembers for the caller, and the key of the row it is in.
 fn current() -> Option<(ScreenState, u64)> {
-	let Some((state, place, row)) = BUILDING.with_borrow(|building| {
-		building
-			.last()
-			.map(|building| (building.state.clone(), building.place, building.row))
+	let Some(building) = BUILDING.with_borrow(|stack| {
+		stack.last().map(|building| {
+			building
+				.as_ref()
+				.map(|building| (building.state.clone(), building.place, building.row))
+		})
 	}) else {
 		return use_context::<ScreenState>().map(|state| (state, 0));
 	};
+	let (state, place, row) = building?;
 	let Some(place) = place else {
 		return Some((state, row));
 	};
@@ -443,8 +450,8 @@ fn current() -> Option<(ScreenState, u64)> {
 	let own = ScreenState::on(Arc::clone(&state.scope.screen));
 	own.begin();
 	state.hold(place, Kept::Region(own.clone()));
-	BUILDING.with_borrow_mut(|building| {
-		if let Some(building) = building.last_mut() {
+	BUILDING.with_borrow_mut(|stack| {
+		if let Some(Some(building)) = stack.last_mut() {
 			building.state = own.clone();
 			building.place = None;
 		}
@@ -511,15 +518,47 @@ pub(crate) fn in_row<T>(key: u64, build: impl FnOnce() -> T) -> T {
 	}
 
 	fn replace(row: u64) -> u64 {
-		BUILDING.with_borrow_mut(|building| {
-			building
+		BUILDING.with_borrow_mut(|stack| {
+			stack
 				.last_mut()
+				.and_then(Option::as_mut)
 				.map_or(0, |building| std::mem::replace(&mut building.row, row))
 		})
 	}
 
 	let _row = Row(replace(key));
 	build()
+}
+
+/// Creates state that outlives the screen being built.
+///
+/// The best place for such state is before the app mounts. An app that takes
+/// over a page from the server reads what the server sent while its first screen
+/// builds, so it may have to create its state there, once. The next build
+/// doesn't create it again, so a value [`remember`]ed on the way, such as a
+/// [`FocusRequest`](crate::focus::FocusRequest)'s, would be released while the
+/// app still holds it. Inside `outside`, [`remember`] returns a new signal
+/// instead, which belongs to the current owner and lives as long as it does.
+///
+/// ```
+/// use leptoskit_native::reactive::GetUntracked;
+/// use leptoskit_native::reactive::Owner;
+/// use leptoskit_native::remember::ScreenState;
+/// use leptoskit_native::remember::outside;
+/// use leptoskit_native::remember::remember;
+///
+/// # Owner::new().with(|| {
+/// let screen = ScreenState::new();
+/// let app = Owner::new_root(None);
+/// let visits = screen.build(|| app.with(|| outside(|| remember(|| 1))));
+/// // The next build goes without it, and the app still has it.
+/// screen.build(|| ());
+/// assert_eq!(visits.get_untracked(), 1);
+/// # });
+/// ```
+pub fn outside<T>(init: impl FnOnce() -> T) -> T {
+	let _frame = Frame::push(None);
+	init()
 }
 
 /// The signal this call site holds on the current screen, created from `init`
@@ -899,6 +938,46 @@ mod tests {
 			let value = || place.build(|| in_row(1, || remember(|| 0)));
 			value().set(5);
 			assert_eq!(value().get(), 0);
+		});
+	}
+
+	#[test]
+	fn state_made_outside_the_screen_outlives_the_build_that_made_it() {
+		let (owner, state) = screen();
+		let app = Owner::new_root(None);
+		let kept = owner.with(|| {
+			let (kept, filter) = state.build(|| {
+				let kept = app.with(|| outside(|| remember(|| 0)));
+				// The screen goes on remembering after it.
+				(kept, remember(|| "all"))
+			});
+			assert_eq!(state.len(), 1);
+			kept.set(3);
+			filter.set("open");
+
+			state.build(|| ());
+			assert_eq!(kept.get_untracked(), 3);
+			assert!(filter.try_get_untracked().is_none());
+			kept
+		});
+		app.dispose();
+		assert!(kept.try_get_untracked().is_none());
+	}
+
+	#[test]
+	fn a_part_made_outside_the_screen_remembers_nothing_in_it() {
+		let (owner, state) = screen();
+		owner.with(|| {
+			state.build(|| {
+				outside(|| {
+					let place = RegionPlace::here();
+					let first = place.build(|| in_row(7, || remember(|| 0)));
+					let second = place.build(|| in_row(7, || remember(|| 0)));
+					first.set(1);
+					assert_eq!(second.get_untracked(), 0);
+				});
+			});
+			assert!(state.is_empty());
 		});
 	}
 

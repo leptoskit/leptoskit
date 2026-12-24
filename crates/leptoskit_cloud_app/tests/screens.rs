@@ -25,6 +25,7 @@ use leptoskit::query::QueryClient;
 use leptoskit::query::QueryFilter;
 use leptoskit::reactive::Owner;
 use leptoskit::reactive::untrack;
+use leptoskit::remember::ScreenState;
 use leptoskit::rpc::client::Args;
 use leptoskit::rpc::client::query_scope;
 use leptoskit_cloud::account::OrganizationSummary;
@@ -42,6 +43,7 @@ use leptoskit_cloud::projects::Projects;
 use leptoskit_cloud::test_mcp::TestMcpMode;
 use leptoskit_cloud::test_mcp::TestMcpPolicy;
 use leptoskit_cloud::test_mcp::TestMcpPolicyView;
+use leptoskit_cloud_app::app::init_console;
 use leptoskit_cloud_app::components::CommandBlock;
 use leptoskit_cloud_app::components::Connection;
 use leptoskit_cloud_app::components::CostMeter;
@@ -1645,6 +1647,31 @@ fn a_member_sees_their_username_without_changing_it() {
 	let screen = Screen::open(Route::Account, &world, DESKTOP);
 	assert!(screen.semantics().contains("text \"ana\""));
 	assert!(!screen.semantics().contains("Edit username"));
+}
+
+/// The browser creates the console while the first screen builds, once. The
+/// console's own state is still there for every screen after it: sign-in puts
+/// focus back on the address with it.
+#[test]
+fn the_console_outlives_the_build_that_creates_it() {
+	still();
+	let page = Owner::new();
+	let app = Owner::new_root(None);
+	page.with(|| {
+		let screen = ScreenState::new();
+		let (navigation, console) = screen.build(|| untrack(|| app.with(init_console)));
+		let client = app
+			.with(use_context::<QueryClient>)
+			.expect("the console provides its client");
+		World::signed_out().fill(&client);
+		navigation.replace(Route::SignIn(sign_in(None)));
+
+		for _ in 0..2 {
+			let drawn = screen.build(|| untrack(|| app.with(|| navigation.render())));
+			console.field_focus.request();
+			assert!(format!("{drawn:?}").contains("sign-in-email"));
+		}
+	});
 }
 
 #[test]
