@@ -73,7 +73,7 @@ View()
 
 Two things tell someone who doesn't see the page where they are and let them skip what repeats:
 
-- One `Role::Main` around the screen, and `Role::Navigation` around the links that are the same everywhere. Screen readers list them and jump from one to the next. The router's tab bar is a navigation landmark already.
+- One `Role::Main` around the screen, and `Role::Navigation` around the links that are the same everywhere. Screen readers list them and jump from one to the next. The router's tab bar is a navigation landmark already, and a tab bar in a native app.
 - A title for each screen, which [`leptoskit_router::set_title`](10-file-routes.md#the-tabs-title) sets.
 
 Give each screen one level 1 heading as well: in a native app, that is what a screen reader is [led to](10-file-routes.md#say-which-screen-it-is) when someone comes to the screen.

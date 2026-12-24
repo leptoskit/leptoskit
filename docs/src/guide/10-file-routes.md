@@ -191,6 +191,8 @@ pub fn navigator() -> Tabs<Route> {
 
 Your bar decides how the current tab looks, so mark it with `aria_current` too: a screen reader reads that out.
 
+On a page the bar is navigation with links. In an app of its own, a bar that holds nothing but its tabs is the platform's tab bar to a screen reader, which counts them: "Notes, tab, 2 of 3".
+
 `surface` receives the presentation and the route's screen, and returns the whole layer:
 
 ```rust
