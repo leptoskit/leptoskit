@@ -201,6 +201,16 @@ pub(super) fn start(
 	))
 }
 
+/// Says that a version from before the review was started again is gone, so
+/// nobody waits in front of an app that isn't there.
+pub(super) fn forget(shared: &Shared) {
+	for side in Side::ALL {
+		if shared.room().build(side).runs() {
+			report(shared, side, BuildState::Stopped);
+		}
+	}
+}
+
 fn report(shared: &Shared, side: Side, state: BuildState) {
 	match &state {
 		BuildState::Ready => crate::ui::success(format_args!("the {side} version runs")),
@@ -211,6 +221,7 @@ fn report(shared: &Shared, side: Side, state: BuildState) {
 		BuildState::Building => {
 			crate::ui::tagged(side, format_args!("building the {side} version"));
 		}
+		BuildState::Stopped => {}
 	}
 
 	// Only a review with ten thousand entries refuses.

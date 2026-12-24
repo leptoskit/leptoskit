@@ -315,6 +315,8 @@ fn start(arguments: &StartArgs) -> Result<()> {
 			.context("the tour can't be used")?;
 	}
 
+	app::forget(&shared);
+
 	for side in Side::ALL {
 		shared.served(side).sessions.spawn_expiry(&runtime);
 	}

@@ -51,6 +51,7 @@ pub(super) fn status(room: &Room, live: &Live, links: &Links) -> String {
 		let state = match (&build.state, build.runs()) {
 			(BuildState::Ready, _) => format!("runs (build {})", build.number),
 			(BuildState::Building, false) => "is being built".to_owned(),
+			(BuildState::Stopped, _) => "isn't running yet".to_owned(),
 			(BuildState::Building, true) => {
 				format!(
 					"runs (build {}), and a newer one is on its way",
@@ -273,6 +274,9 @@ pub(super) fn entries(entries: &[Entry]) -> String {
 				BuildState::Ready => format!("finished building the {side} version"),
 				BuildState::Failed { reason } => {
 					format!("couldn't build the {side} version: {reason}")
+				}
+				BuildState::Stopped => {
+					format!("started again, and has to build the {side} version")
 				}
 			},
 		};

@@ -131,6 +131,8 @@ pub enum BuildState {
 		/// Why.
 		reason: String,
 	},
+	/// It doesn't run any more, since the review was started again.
+	Stopped,
 }
 
 /// The element a note is about, with what an agent needs to find it.
@@ -181,14 +183,16 @@ pub struct Build {
 	pub number: u32,
 	/// How the newest one is going.
 	pub state: BuildState,
+	/// Whether one of them is running now.
+	is_running: bool,
 }
 
 impl Build {
 	/// Whether there is something to look at, even while a newer build is on
 	/// its way.
 	#[must_use]
-	pub fn runs(&self) -> bool {
-		self.number > 0
+	pub const fn runs(&self) -> bool {
+		self.is_running
 	}
 }
 
@@ -534,8 +538,13 @@ impl Room {
 					Side::After => &mut self.after,
 				};
 
-				if *state == BuildState::Ready {
-					build.number += 1;
+				match state {
+					BuildState::Ready => {
+						build.number += 1;
+						build.is_running = true;
+					}
+					BuildState::Stopped => build.is_running = false,
+					BuildState::Building | BuildState::Failed { .. } => {}
 				}
 
 				build.state = state.clone();
@@ -616,6 +625,41 @@ mod tests {
 		)
 		.unwrap()
 		.seq
+	}
+
+	#[test]
+	fn a_review_that_starts_again_runs_nothing_yet() {
+		let mut room = room();
+		let build = |room: &mut Room, state| {
+			room.act(
+				By::System,
+				9,
+				Action::Build {
+					side: Side::After,
+					state,
+				},
+			)
+			.unwrap();
+		};
+		let failed = || BuildState::Failed {
+			reason: "a type".into(),
+		};
+
+		// While it runs, a build that fails leaves the one before.
+		build(&mut room, failed());
+		assert!(room.build(Side::After).runs());
+
+		build(&mut room, BuildState::Stopped);
+		build(&mut room, BuildState::Building);
+		assert!(!room.build(Side::After).runs());
+		build(&mut room, failed());
+		assert!(!room.build(Side::After).runs());
+		assert!(room.build(Side::Before).runs());
+
+		// The numbers go on, so a mark still says which build it was for.
+		build(&mut room, BuildState::Ready);
+		assert!(room.build(Side::After).runs());
+		assert_eq!(room.build(Side::After).number, 2);
 	}
 
 	#[test]

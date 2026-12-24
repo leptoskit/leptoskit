@@ -1094,11 +1094,10 @@ fn pane(model: &Model, side: Side, both: bool) -> Element {
 			.child(Text(version).class(CODE_QUIET).class("min-w-0 truncate"))
 			.child(Text(state).class(HINT).class("min-w-0 truncate")),
 	)
-	.children(
-		failure
-			.filter(|_| build.runs() && shows)
-			.map(|reason| failed("The newest build failed", reason, "max-h-40")),
-	)
+	.children(failure.filter(|_| build.runs() && shows).map(|reason| {
+		failed("The newest build failed", reason, "max-h-40")
+			.class("max-[800px]:px-3 max-[800px]:pt-3")
+	}))
 	.child(
 		View()
 			.class("relative min-h-0 bg-[var(--dt-paper)] overflow-hidden")
