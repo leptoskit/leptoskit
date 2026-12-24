@@ -241,7 +241,7 @@ To remember the choice, store the tag with the `store` runtime plugin or `leptos
 
 ### Translate the built-in components
 
-A few components say a word you don't pass them: the buttons of a `Pagination`, the one that closes a `Sheet`, the names screen readers use for a `Breadcrumb` and for toasts, and what older versions of TalkBack call a half-ticked `Checkbox`. They are English until the app provides its own, next to its translations:
+A few components say a word you don't pass them: the buttons of a `Pagination`, the one that closes a `Sheet`, the names screen readers use for a `Breadcrumb` and for toasts, and what TalkBack calls a link, a tab and, on older versions of Android, a half-ticked `Checkbox`. They are English until the app provides its own, next to its translations:
 
 ```rust
 use leptoskit::prelude::*;

@@ -1145,7 +1145,10 @@ class WidgetHost(
         // The current page or step reads as the selected one.
         val current = aria.string("aria_current")?.let { it != "false" } ?: false
         val selected = aria.optBoolean("aria_selected") || current
-        val roleDescription = aria.string("aria_role_description")
+        val roleDescription =
+            aria.string("aria_role_description")
+                ?: props.optJSONObject("extra")?.optJSONObject("role_label")?.string("Str")
+                ?: ROLE_WORDS[role]
         val expanded = if (aria.isNull("aria_expanded")) null else aria.optBoolean("aria_expanded")
         val position = aria.number("aria_pos_in_set", -1.0).toInt()
 
@@ -2377,6 +2380,9 @@ class WidgetHost(
 
         /** A `Modal` or `Popover` asks to be closed. */
         private const val DISMISS = 12
+
+        /** Words for roles that no class of Android's stands for, for an app without its own. */
+        private val ROLE_WORDS = mapOf("link" to "Link", "tab" to "Tab")
 
         /** The classes TalkBack reads as on or off, from their state in words. */
         private val TOGGLES = setOf("android.widget.Switch", "android.widget.ToggleButton")
