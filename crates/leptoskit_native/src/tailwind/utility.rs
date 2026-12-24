@@ -40,6 +40,13 @@ pub(super) fn parse(utility: &str) -> Parsed {
 		return Ok((99, vec![Declaration::Truncate]));
 	}
 
+	// Every other utility overrides these, as in Tailwind.
+	match utility {
+		"sr-only" => return Ok((0, screen_reader_only(true))),
+		"not-sr-only" => return Ok((0, screen_reader_only(false))),
+		_ => {}
+	}
+
 	if let Some(declaration) = keyword(utility) {
 		let rank = match declaration {
 			Declaration::Flex(..) => 110,
@@ -118,6 +125,24 @@ pub(super) fn parse(utility: &str) -> Parsed {
 	}
 
 	Err(format!("unsupported utility `{utility}`"))
+}
+
+/// Takes an element out of sight without hiding it from screen readers: one
+/// pixel, outside the flow of the page. `false` puts it back.
+fn screen_reader_only(unseen: bool) -> Vec<Declaration> {
+	let (position, size, overflow) = if unseen {
+		(PositionType::Absolute, Length::Px(1.0), Overflow::Hidden)
+	} else {
+		(PositionType::Relative, Length::Auto, Overflow::Visible)
+	};
+
+	vec![
+		Declaration::Position(position),
+		Declaration::Size(SizeField::Width, size.clone()),
+		Declaration::Size(SizeField::Height, size),
+		Declaration::Overflow(overflow),
+		Declaration::Unseen(unseen),
+	]
 }
 
 fn z_index(utility: &str) -> Option<Parsed> {

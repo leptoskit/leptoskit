@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use leptoskit_native::Color;
 use leptoskit_native::EventOutcome;
+use leptoskit_native::FocusRequest;
 use leptoskit_native::PathData;
 use leptoskit_native::Role;
 use leptoskit_native::VectorPath;
@@ -241,6 +242,34 @@ fn a_part_of_the_screen_keeps_what_it_remembers() {
 	handle.dispose();
 }
 
+/// An app that hydrates makes its state in the first build, under a root of its
+/// own, and its later builds only read it. A focus request kept there is still
+/// good after the screen is built again.
+#[test]
+fn a_focus_request_made_in_an_apps_own_root_survives_rebuilds() {
+	let owner = Owner::new();
+	let count = owner.with(|| RwSignal::new(1_u32));
+	let dom = MemoryDom::new();
+	let root = std::sync::OnceLock::new();
+	let handle = dom.mount_element(move || {
+		let (root, field) = root.get_or_init(|| {
+			let root = Owner::new_root(None);
+			let field = root.with(FocusRequest::new);
+			(root, field)
+		});
+		root.with(|| {
+			View()
+				.child(Text(format!("count {}", count.get())))
+				.child(TextInput().aria_label("Email").focus_on(field))
+		})
+	});
+	count.set(2);
+	count.set(3);
+	let html = dom.to_html();
+	assert!(html.contains("count 3"), "{html}");
+	handle.dispose();
+}
+
 #[test]
 fn keyed_reconciliation_reuses_nodes_and_minimizes_moves() {
 	let owner = Owner::new();
@@ -407,6 +436,22 @@ fn a_field_without_a_value_keeps_what_the_person_typed() {
 		dom.node_prop(input, "value").unwrap_or_default(),
 		String::new()
 	);
+}
+
+#[test]
+fn a_page_is_in_the_language_of_its_outermost_element() {
+	let options = SsrOptions::new(ShellOptions::new("demo_app").lang("en-GB"));
+	let page = |node: HtmlNode| render_document_sync(&options, || {}, || node).html;
+
+	assert!(
+		page(View().language("ar").child(Text("مرحبا")).into())
+			.starts_with("<!DOCTYPE html><html lang=\"ar\"")
+	);
+	// Words in another language do not speak for the page.
+	let quote = View()
+		.child(Text("Her motto:"))
+		.child(Text("Per aspera").language("la"));
+	assert!(page(quote.into()).starts_with("<!DOCTYPE html><html lang=\"en-GB\""));
 }
 
 #[test]

@@ -3,6 +3,9 @@ package dev.leptoskit.mobile
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.LocaleSpan
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
@@ -14,6 +17,7 @@ import android.widget.ImageView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.ToggleButton
+import java.util.Locale
 import java.util.WeakHashMap
 
 /**
@@ -21,25 +25,40 @@ import java.util.WeakHashMap
  *
  * Android's own controls describe themselves, and a view the app says nothing
  * about keeps Android's description, so only a view with ARIA properties
- * carries a delegate, and one whose name TalkBack would not read as it is: a
- * text field's, or that of a group with something inside.
+ * carries an [AriaDelegate], and one whose name TalkBack would not read as it
+ * is: a text field's, or that of a group with something inside.
  */
 internal class NativeAccessibility {
     private val delegates = WeakHashMap<View, AriaDelegate>()
+
+    /** The languages the app names, by the view that holds what is in them. */
+    private val languages = WeakHashMap<View, Locale>()
+
+    /** What a view without ARIA has: a view around it may name the language its words are in. */
+    private val plain = LanguageDelegate()
 
     fun apply(
         widget: View,
         props: WidgetProps,
     ) {
+        val language = props.language
+
+        if (language != null) {
+            languages[widget] = Locale.forLanguageTag(language)
+        } else if (languages.isNotEmpty()) {
+            languages.remove(widget)
+        }
         val named = props.accessibilityLabel != null && (widget is EditText || (widget is ViewGroup && !widget.isClickable))
-        val aria = props.aria ?: WidgetAria().takeIf { named && widget !is AdapterView<*> }
+        val mixed = widget is NativeCheckBox && widget.mixed
+        val described = props.aria ?: WidgetAria().takeIf { mixed || (named && widget !is AdapterView<*>) }
+        val aria = if (mixed) described?.copy(checked = "mixed") else described
 
         if (aria == null) {
             // A reused view, or one whose app took its ARIA properties back.
             val before = (if (delegates.isEmpty()) null else delegates.remove(widget)) ?: return
             describe(widget, WidgetAria(), null)
             widget.importantForAccessibility = natural(widget)
-            widget.accessibilityDelegate = null
+            widget.accessibilityDelegate = if (isLayout(widget)) null else plain
             announceState(widget, before.aria, WidgetAria())
 
             return
@@ -47,11 +66,14 @@ internal class NativeAccessibility {
         val known = delegates[widget]
         val before = known?.aria ?: WidgetAria()
 
+        known?.mixedLabel = props.mixedLabel
+        known?.roleLabel = props.roleLabel
+
         if (known?.aria == aria && known.label == props.accessibilityLabel) return
         describe(widget, aria, props.accessibilityLabel)
 
         if (known == null) {
-            val delegate = AriaDelegate(aria, props.accessibilityLabel)
+            val delegate = AriaDelegate(aria, props.accessibilityLabel, props.mixedLabel, props.roleLabel)
             delegates[widget] = delegate
             widget.accessibilityDelegate = delegate
         } else {
@@ -60,6 +82,45 @@ internal class NativeAccessibility {
         }
         announceState(widget, before, aria)
     }
+
+    /** Prepares a view the renderer has just made. */
+    fun adopt(widget: View) {
+        if (!isLayout(widget)) widget.accessibilityDelegate = plain
+
+        when (widget) {
+            is NativeSelectSpinner -> widget.spoken = { spoken(widget, it) }
+            is NativeColorButton -> widget.spoken = { spoken(widget, it) }
+        }
+    }
+
+    /** The language [view] is in, if the app has said. An overlay is in the language of its place in the tree. */
+    private fun language(view: View): Locale? {
+        if (languages.isEmpty()) return null
+
+        return generateSequence(view) { (it as? NativeOverlayContent)?.owner ?: it.parent as? View }
+            .firstNotNullOfOrNull(languages::get)
+    }
+
+    /** The app's [words], marked with the language [view] is in, which is how TalkBack chooses a voice. */
+    fun spoken(
+        view: View,
+        words: CharSequence?,
+    ): CharSequence? {
+        if (words.isNullOrEmpty()) return words
+        val language = language(view) ?: return words
+
+        return SpannableString(words).apply {
+            if (getSpans(0, length, LocaleSpan::class.java).isEmpty()) {
+                setSpan(LocaleSpan(language), 0, length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+            }
+        }
+    }
+
+    /** Has TalkBack say what a hint shows, in a window it does not go into, through the window of [below]. */
+    fun announceHint(
+        hint: NativeOverlayContent,
+        below: View,
+    ) = announce(below, spoken(hint, words(hint)))
 
     /** The properties Android keeps on the view, rather than asking the delegate for them. */
     private fun describe(
@@ -97,6 +158,9 @@ internal class NativeAccessibility {
         }
     }
 
+    /** Whether a view only holds others. Android looks past it, but no longer once it has a delegate. */
+    private fun isLayout(widget: View) = widget is ViewGroup && widget !is AdapterView<*> && !widget.isClickable
+
     /** What Android's own constructors choose: only a container is looked past until it has something to say. */
     private fun natural(widget: View): Int =
         if (widget is ViewGroup && widget !is AdapterView<*> && widget.contentDescription == null) {
@@ -126,7 +190,7 @@ internal class NativeAccessibility {
             } else {
                 AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
             }
-        aria.description?.takeIf { it != before.description }?.let(event.text::add)
+        aria.description?.takeIf { it != before.description }?.let { event.text.add(spoken(widget, it)) }
         widget.sendAccessibilityEventUnchecked(event)
     }
 
@@ -145,19 +209,62 @@ internal class NativeAccessibility {
 
             if (before == null || before == words || words.isEmpty()) continue
             // Once Android has made room for the new words: an empty region is nowhere on the screen either.
-            view.post { if (view.isShown && !view.getGlobalVisibleRect(Rect())) announce(view, words) }
+            view.post { if (view.isShown && !view.getGlobalVisibleRect(Rect())) announce(view, spoken(view, words)) }
+        }
+    }
+
+    private open inner class LanguageDelegate : View.AccessibilityDelegate() {
+        final override fun onInitializeAccessibilityNodeInfo(
+            host: View,
+            info: AccessibilityNodeInfo,
+        ) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            // Android's own words for a state, such as "on", are in the language of the device.
+            if (Build.VERSION.SDK_INT >= 30 && (host is NativeSelectSpinner || (host as? NativeCheckBox)?.mixed == true)) {
+                info.stateDescription = spoken(host, info.stateDescription)
+            }
+            describe(host, info)
+
+            if (languages.isEmpty()) return
+            info.text = spoken(host, info.text)
+            info.contentDescription = spoken(host, info.contentDescription)
+            info.hintText = spoken(host, info.hintText)
+
+            if (Build.VERSION.SDK_INT >= 28) {
+                info.tooltipText = spoken(host, info.tooltipText)
+                info.paneTitle = spoken(host, info.paneTitle)
+            }
+
+            if (Build.VERSION.SDK_INT >= 34) info.containerTitle = spoken(host, info.containerTitle)
+        }
+
+        /** Adds what the app says of the view to what Android does. */
+        protected open fun describe(
+            host: View,
+            info: AccessibilityNodeInfo,
+        ) = Unit
+
+        override fun onPopulateAccessibilityEvent(
+            host: View,
+            event: AccessibilityEvent,
+        ) {
+            super.onPopulateAccessibilityEvent(host, event)
+
+            // The title of a dialog that opens.
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) event.text.replaceAll { spoken(host, it) }
         }
     }
 
     private inner class AriaDelegate(
         var aria: WidgetAria,
         var label: String?,
-    ) : View.AccessibilityDelegate() {
-        override fun onInitializeAccessibilityNodeInfo(
+        var mixedLabel: String?,
+        var roleLabel: String?,
+    ) : LanguageDelegate() {
+        override fun describe(
             host: View,
             info: AccessibilityNodeInfo,
         ) {
-            super.onInitializeAccessibilityNodeInfo(host, info)
             role(info)
             name(host, info)
             states(host, info)
@@ -228,7 +335,12 @@ internal class NativeAccessibility {
                 info.isCheckable = true
                 info.isChecked = checked == "true"
 
-                if (checked == "mixed") info.since36("setChecked", Int::class.java, CHECKED_PARTIAL)
+                if (checked == "mixed") {
+                    info.since36("setChecked", Int::class.java, CHECKED_PARTIAL)
+
+                    // TalkBack would call that "not checked", on Android 16 as well, and a switch "off".
+                    if (Build.VERSION.SDK_INT >= 30) info.stateDescription = spoken(host, mixedLabel)
+                }
 
                 // Android's own switches and toggle buttons say their state in words.
                 if (Build.VERSION.SDK_INT >= 30 && info.stateDescription == null && info.className in TOGGLES) {
@@ -259,12 +371,14 @@ internal class NativeAccessibility {
             host: View,
             info: AccessibilityNodeInfo,
         ) {
-            aria.valueText?.let { if (Build.VERSION.SDK_INT >= 30) info.stateDescription = it }
-            aria.roleDescription?.let { info.extras.putCharSequence(ROLE_DESCRIPTION, it) }
+            aria.valueText?.let { if (Build.VERSION.SDK_INT >= 30) info.stateDescription = spoken(host, it) }
+            (aria.roleDescription ?: roleLabel ?: ROLE_WORDS[aria.role])?.let {
+                info.extras.putCharSequence(ROLE_DESCRIPTION, spoken(host, it))
+            }
             aria.description?.let {
                 when {
                     // How a column is sorted: TalkBack repeats a state that changes.
-                    aria.role in HEADERS && Build.VERSION.SDK_INT >= 30 -> info.stateDescription = it
+                    aria.role in HEADERS && Build.VERSION.SDK_INT >= 30 -> info.stateDescription = spoken(host, it)
 
                     // A field's hint is its name, so a description goes beside it.
                     Build.VERSION.SDK_INT >= 28 -> info.tooltipText = it
@@ -417,7 +531,7 @@ internal class NativeAccessibility {
         @Suppress("DEPRECATION")
         fun announce(
             view: View,
-            words: String,
+            words: CharSequence?,
         ) = view.rootView.announceForAccessibility(words)
 
         /**
@@ -442,6 +556,12 @@ internal class NativeAccessibility {
 
         /** The classes TalkBack reads as on or off. */
         val TOGGLES = setOf("android.widget.Switch", "android.widget.ToggleButton")
+
+        /**
+         * Roles that no class of Android's stands for. `ComponentLabels` holds an app's own words, and these are
+         * its defaults.
+         */
+        val ROLE_WORDS = mapOf("link" to "Link", "tab" to "Tab")
 
         /** Roles that take a view's own meaning away. */
         val IGNORED = setOf("none", "presentation")

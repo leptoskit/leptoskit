@@ -376,6 +376,59 @@ fn a_reloaded_guest_keeps_the_session_and_sends_a_snapshot_once_it_renders() {
 	assert_eq!(hub.shared.state.lock().unwrap().hellos.len(), 1);
 }
 
+#[test]
+fn a_guest_of_another_server_reports_to_that_servers_hub() {
+	let (before, after) = (Hub::start(), Hub::start());
+	let reporter = Reporter::start(&before.url, hello()).unwrap();
+	let old = reporter.source_to(&before.url);
+	old.send(screen(1, "Before"));
+	let (session, _) = before.snapshot(0);
+	before.send(
+		&session,
+		Command::Highlight {
+			key: MatchKey::new("anything"),
+		},
+	);
+	eventually("the highlight", || reporter.highlight().is_some());
+
+	// The next guest comes from elsewhere. Until it renders, the app still
+	// shows the one before.
+	let new = reporter.source_to(&after.url);
+	old.send(retext(2, "Still here"));
+	before.wait("a patch of the old guest", |state| {
+		state
+			.events
+			.iter()
+			.any(|(_, event)| matches!(event, Event::TreePatch { .. }))
+			.then_some(())
+	});
+	assert!(after.shared.state.lock().unwrap().hellos.is_empty());
+
+	new.send(screen(10, "After"));
+	let (session, snapshot) = after.snapshot(0);
+	assert_eq!(snapshot.tree.nodes[1].text.as_deref(), Some("After"));
+	assert!(
+		before.shared.state.lock().unwrap().open.is_empty(),
+		"the session with the last hub ended"
+	);
+	assert_eq!(
+		reporter.highlight(),
+		None,
+		"the last hub's outline went too"
+	);
+
+	// The new hub's commands arrive without waiting for the old one.
+	after.send(&session, Command::Pick { on: true });
+	eventually("picking", || reporter.picking());
+
+	// A guest that names the same hub joins the session.
+	let newest = reporter.source_to(&after.url);
+	newest.send(screen(20, "Fixed"));
+	let (joined, snapshot) = after.snapshot(1);
+	assert_eq!(joined, session);
+	assert_eq!(snapshot.tree.nodes[1].text.as_deref(), Some("Fixed"));
+}
+
 fn store(count: u64) -> Event {
 	Event::StateChanged {
 		name: "store".into(),

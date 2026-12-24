@@ -4372,6 +4372,26 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 		None
 	}
 
+	/// Adds what `DevTools` reads about an element to one the server drew. The
+	/// server is built without the `devtools` feature, so its HTML has none of
+	/// it.
+	#[cfg(feature = "devtools")]
+	fn describe_hydrated(el: &web_sys::Element, expected: &crate::vdom::VElement) {
+		for (name, value) in &expected.attrs {
+			let is_read = matches!(
+				name.as_ref(),
+				"data-lk-node"
+					| "data-lk-key" | "data-lk-source"
+					| "data-lk-kind"
+					| "data-lk-component"
+			);
+
+			if let Some(value) = value.as_deref().filter(|_| is_read) {
+				let _ = el.set_attribute(name, value);
+			}
+		}
+	}
+
 	fn hydrate_browser_node(
 		doc: &web_sys::Document,
 		parent_dom: &web_sys::Node,
@@ -4447,6 +4467,9 @@ export function rc(p, n, o) { p.replaceChild(n, o); }
 							.is_some_and(|el| el.tag_name().eq_ignore_ascii_case(&ve.tag)) =>
 				{
 					let el = existing.unchecked_into::<web_sys::Element>();
+
+					#[cfg(feature = "devtools")]
+					describe_hydrated(&el, ve);
 
 					if !ve.props.is_empty() {
 						sync_element_props(&el, &ve.props);

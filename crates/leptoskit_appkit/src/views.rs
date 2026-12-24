@@ -24,6 +24,8 @@ use objc2::runtime::NSObjectProtocol;
 use objc2_app_kit::NSButton;
 use objc2_app_kit::NSClipView;
 use objc2_app_kit::NSControl;
+use objc2_app_kit::NSControlStateValue;
+use objc2_app_kit::NSControlStateValueMixed;
 use objc2_app_kit::NSControlTextEditingDelegate;
 use objc2_app_kit::NSEvent;
 use objc2_app_kit::NSResponder;
@@ -393,6 +395,9 @@ pub(crate) struct ActionTargetIvars {
 	sink: Rc<EventSink>,
 	active: Cell<bool>,
 	checked: Cell<bool>,
+	/// A checkbox shown half ticked, which hides `checked` until the app
+	/// answers a press.
+	mixed: Cell<bool>,
 	radio_group: RefCell<Option<RadioGroup>>,
 	slider: Cell<SliderState>,
 	/// The text the app gives the field, which it goes back to after each
@@ -425,7 +430,9 @@ define_class!(
 
 			if let Some(button) = sender.and_then(|sender| sender.downcast_ref::<NSButton>()) {
 				let button = button.retain();
-				let checked = self.ivars().radio_group.borrow().is_some() || button.state() != 0;
+				// AppKit goes from mixed to a state of its own choosing.
+				let checked =
+					self.ivars().radio_group.borrow().is_some() || !self.ivars().checked.get();
 				self.propose_checked(&button, checked);
 			} else if let Some(switch) = sender.and_then(|sender| sender.downcast_ref::<NSSwitch>()) {
 				let switch = switch.retain();
@@ -615,6 +622,7 @@ impl ActionTarget {
 			sink,
 			active: Cell::new(true),
 			checked: Cell::new(false),
+			mixed: Cell::new(false),
 			radio_group: RefCell::new(None),
 			slider: Cell::new(SliderState::default()),
 			value: RefCell::new(None),
@@ -638,6 +646,7 @@ impl ActionTarget {
 	/// write into a field, if any: nothing leaves what the person typed.
 	pub(crate) fn sync_props(&self, props: &NativeProps) -> Option<String> {
 		self.ivars().checked.set(props.checked.unwrap_or(false));
+		self.ivars().mixed.set(props.indeterminate());
 		self.ivars().radio_group.replace(props.radio_group.clone());
 		self.ivars().slider.set(props.slider.unwrap_or_default());
 		let value = props.field_text().map(str::to_owned);
@@ -666,6 +675,15 @@ impl ActionTarget {
 		}
 	}
 
+	/// The state a checkbox or radio button shows for the app's own.
+	pub(crate) fn choice(&self) -> NSControlStateValue {
+		if self.ivars().mixed.get() {
+			NSControlStateValueMixed
+		} else {
+			isize::from(self.ivars().checked.get())
+		}
+	}
+
 	fn propose_checked(&self, button: &NSButton, checked: bool) {
 		let _keep_alive = self.retain();
 		let button = button.retain();
@@ -678,7 +696,7 @@ impl ActionTarget {
 		}
 
 		if self.ivars().active.get() {
-			button.setState(isize::from(self.ivars().checked.get()));
+			button.setState(self.choice());
 		}
 
 		self.ivars().sink.restore_radios();

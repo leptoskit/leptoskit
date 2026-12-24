@@ -159,6 +159,28 @@ Start the CLI's built-in MCP server for coding agents:
 
 <!-- {/mcpTraceTools} -->
 
+### Guided reviews (`lk review`)
+
+A guided review puts a person in the app you changed, before and after, while you lead. Run `lk review` in the project in the background (it keeps running), or `lk review --pr <number>` for a pull request, and give the person the link it prints. Then:
+
+<!-- {=mcpReviewTools} -->
+
+| Tool            | CLI equivalent                              | What it does                                                                                                               |
+| --------------- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `review_plan`   | `lk review plan <file>`                     | Writes the tour the reviewer follows, or replaces it                                                                       |
+| `review_status` | `lk review status`                          | Says where the review stands: both builds, the screen the reviewer is on, what is different there, and what they asked for |
+| `review_wait`   | `lk review wait --after <entry>`            | Waits until the reviewer comments, marks a step, or gives a verdict, and says what they did                                |
+| `review_act`    | `lk review say`, `go`, `show`, and `answer` | Speaks to the reviewer, takes them to a step or a version, or answers a comment                                            |
+
+<!-- {/mcpReviewTools} -->
+
+1. Write the tour with `review_plan`: one stop for each thing a person can see or do differently, with what changed, what to try, the `route` to open, and the elements to `look_at`. End with a stop for what should be the same as before.
+2. Call `review_wait` in a loop with the last entry you know. A comment arrives with the element, its screen, and the `file:line` that built it.
+3. Fix what they ask for by editing the files. The version after rebuilds, and their open page loads it. Then answer the comment with `done`. Answer without `done` when you have a question.
+4. Before you say a change is finished, read "Different on this screen" in `review_status` on each screen you touched, and on one you didn't. Explain or fix anything the tour doesn't mention.
+
+When you open a pull request, put the tour in its description in a code block marked `` ```toml leptoskit-review ``, and `lk review --pr <number>` follows it.
+
 ### LeptosKit Cloud & database tools
 
 <!-- {=mcpCloudTools} -->

@@ -16,7 +16,9 @@
 //! The devtools tools (`devtools_sessions`, `inspect_tree`, `inspect_node`,
 //! `explain_styles`, `query_cache`, `navigate`, `highlight`, and `set_state`)
 //! read a running app through the hub `leptoskit dev` starts; see
-//! [`devtools`].
+//! [`devtools`]. The review tools (`review_status`, `review_wait`,
+//! `review_act`, and `review_plan`) are the agent's side of a guided review,
+//! `leptoskit review`; see [`review`].
 
 use std::io::BufRead;
 use std::io::Write;
@@ -33,6 +35,7 @@ pub(crate) mod devtools;
 mod doctor;
 mod enable;
 mod export;
+mod review;
 pub(crate) mod trace;
 
 /// Default maximum pixel length of the longest edge for inline MCP
@@ -629,6 +632,7 @@ fn tools() -> Value {
 
 	if let Value::Array(tools) = &mut tools {
 		tools.extend(devtools::tools());
+		tools.extend(review::tools());
 		tools.extend(trace::tools());
 		tools.extend(cloud::tools());
 	}
@@ -830,6 +834,10 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 
 	if devtools::NAMES.contains(&name) {
 		return Ok(devtools::call(name, &arguments));
+	}
+
+	if review::NAMES.contains(&name) {
+		return Ok(review::call(name, &arguments));
 	}
 
 	if trace::NAMES.contains(&name) {
@@ -1274,6 +1282,10 @@ mod tests {
 				"inspect_reactive_graph",
 				"why_rendered",
 				"flight_recorder",
+				"review_status",
+				"review_wait",
+				"review_act",
+				"review_plan",
 				"trace_list",
 				"trace_show",
 				"trace_replay",

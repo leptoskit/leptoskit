@@ -51,6 +51,7 @@ leptoskit_devtools_protocol = { version = "=0.5.1", path = "../crates/leptoskit_
 # The panel's browser APIs, which do nothing on the host, so its screens are
 # tested there like the interface's.
 leptoskit_extension = { version = "=0.5.1", path = "../crates/leptoskit_extension" }
+leptoskit_review = { version = "=0.5.1", path = "../crates/leptoskit_review" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
@@ -60,7 +61,7 @@ leptoskit_web = { version = "=0.5.1", path = "../crates/leptoskit_web", features
 # The embedded wasm-bindgen CLI accepts exactly its matching library version.
 wasm-bindgen = { version = "=0.2.129", optional = true }
 wasm-bindgen-futures = { version = "0.4", optional = true }
-web-sys = { version = "0.3", optional = true, features = ["AbortSignal", "Clipboard", "Document", "Element", "EventSource", "EventTarget", "Headers", "Location", "MessageEvent", "Navigator", "Request", "RequestCache", "RequestInit", "Response", "Storage", "UrlSearchParams", "Window"] }
+web-sys = { version = "0.3", optional = true, features = ["AbortSignal", "Clipboard", "CssStyleDeclaration", "Document", "Element", "EventSource", "EventTarget", "Headers", "HtmlElement", "HtmlIFrameElement", "Location", "MessageEvent", "Navigator", "Node", "Request", "RequestCache", "RequestInit", "Response", "Storage", "UrlSearchParams", "Window"] }
 
 # Native guest dependencies, enabled by the `native` / `linux` / `macos` features.
 leptoskit_bridge = { version = "=0.5.1", default-features = false, path = "../crates/leptoskit_bridge", features = ["guest"], optional = true }

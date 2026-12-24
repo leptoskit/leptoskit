@@ -17348,6 +17348,59 @@
         },
         {
           "names": [
+            "--devtools-hub"
+          ],
+          "canonical_name": "--devtools-hub",
+          "hidden": true,
+          "global": false,
+          "summary": "Report to a hub that already runs, instead of starting one. It can be a path, for a hub on the app's own origin",
+          "value": {
+            "kind": "string",
+            "required": false,
+            "repeatable": true,
+            "variadic": false
+          }
+        },
+        {
+          "names": [
+            "--progress"
+          ],
+          "canonical_name": "--progress",
+          "hidden": true,
+          "global": false,
+          "summary": "Print each step as a line for the program that started this one",
+          "value": {
+            "kind": "flag",
+            "required": false,
+            "repeatable": false,
+            "variadic": false,
+            "enum_values": [
+              "true",
+              "false"
+            ]
+          }
+        },
+        {
+          "names": [
+            "--no-phone-guests"
+          ],
+          "canonical_name": "--no-phone-guests",
+          "hidden": true,
+          "global": false,
+          "summary": "Don't build guests for phones that no launched app runs, which take a build of their own",
+          "value": {
+            "kind": "flag",
+            "required": false,
+            "repeatable": false,
+            "variadic": false,
+            "enum_values": [
+              "true",
+              "false"
+            ]
+          }
+        },
+        {
+          "names": [
             "--studio"
           ],
           "canonical_name": "--studio",
@@ -17402,6 +17455,447 @@
               "false"
             ]
           }
+        }
+      ]
+    },
+    {
+      "path": [
+        "review"
+      ],
+      "hidden": false,
+      "max_bump": "major",
+      "summary": "Runs the app before and after a change, side by side, with a guided tour that an agent leads and a person answers",
+      "description": "Runs the app before and after a change, side by side, with a guided tour that an agent leads and a person answers.\n\nOpen the printed link, or scan its code with `--expose`. The other subcommands are for the agent: they follow the review that is running.",
+      "parser": {
+        "flags_are_posix_noncompliant": false,
+        "options_must_precede_arguments": false,
+        "option_arg_separators": [
+          " ",
+          "="
+        ]
+      },
+      "options": [
+        {
+          "names": [
+            "--base"
+          ],
+          "canonical_name": "--base",
+          "hidden": false,
+          "global": false,
+          "summary": "The branch or commit to compare with. Without it, where this branch left the main one",
+          "value": {
+            "kind": "string",
+            "required": false,
+            "repeatable": true,
+            "variadic": false
+          }
+        },
+        {
+          "names": [
+            "--pr"
+          ],
+          "canonical_name": "--pr",
+          "hidden": false,
+          "global": false,
+          "summary": "Review a pull request instead of the working directory",
+          "value": {
+            "kind": "string",
+            "required": false,
+            "repeatable": true,
+            "variadic": false
+          }
+        },
+        {
+          "names": [
+            "--tour"
+          ],
+          "canonical_name": "--tour",
+          "hidden": false,
+          "global": false,
+          "summary": "The tour to follow, as TOML or JSON. Without it, one is made from the files that changed",
+          "value": {
+            "kind": "string",
+            "required": false,
+            "repeatable": true,
+            "variadic": false
+          }
+        },
+        {
+          "names": [
+            "--expose"
+          ],
+          "canonical_name": "--expose",
+          "hidden": false,
+          "global": false,
+          "summary": "Let other devices on this network open the review, such as your phone. They need the link, which carries a token",
+          "value": {
+            "kind": "flag",
+            "required": false,
+            "repeatable": false,
+            "variadic": false,
+            "enum_values": [
+              "true",
+              "false"
+            ]
+          }
+        },
+        {
+          "names": [
+            "--host"
+          ],
+          "canonical_name": "--host",
+          "hidden": false,
+          "global": false,
+          "summary": "The name or address other devices reach this computer by, such as its Tailscale name. Includes `--expose`",
+          "value": {
+            "kind": "string",
+            "required": false,
+            "repeatable": true,
+            "variadic": false
+          }
+        },
+        {
+          "names": [
+            "--phone"
+          ],
+          "canonical_name": "--phone",
+          "hidden": false,
+          "global": false,
+          "summary": "Also build the native app for the LeptosKit app on your phone. It shows the version the review is on, and switches with it. Includes `--expose`",
+          "value": {
+            "kind": "flag",
+            "required": false,
+            "repeatable": false,
+            "variadic": false,
+            "enum_values": [
+              "true",
+              "false"
+            ]
+          }
+        },
+        {
+          "names": [
+            "--open"
+          ],
+          "canonical_name": "--open",
+          "hidden": false,
+          "global": false,
+          "summary": "Open the review in the browser",
+          "value": {
+            "kind": "flag",
+            "required": false,
+            "repeatable": false,
+            "variadic": false,
+            "enum_values": [
+              "true",
+              "false"
+            ]
+          }
+        },
+        {
+          "names": [
+            "--port"
+          ],
+          "canonical_name": "--port",
+          "hidden": false,
+          "global": false,
+          "summary": "The port of the review's page; defaults to 7350, or a free one",
+          "value": {
+            "kind": "string",
+            "required": false,
+            "repeatable": true,
+            "variadic": false
+          }
+        },
+        {
+          "names": [
+            "--no-secrets"
+          ],
+          "canonical_name": "--no-secrets",
+          "hidden": false,
+          "global": false,
+          "summary": "Use the existing environment instead of resolving monosecret.toml",
+          "value": {
+            "kind": "flag",
+            "required": false,
+            "repeatable": false,
+            "variadic": false,
+            "enum_values": [
+              "true",
+              "false"
+            ]
+          }
+        }
+      ],
+      "commands": [
+        {
+          "path": [
+            "review",
+            "status"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Shows where the review stands: the builds, where the reviewer is, what is different there, and what they asked for",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          }
+        },
+        {
+          "path": [
+            "review",
+            "wait"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Waits until the reviewer does something, and says what",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--after"
+              ],
+              "canonical_name": "--after",
+              "hidden": false,
+              "global": false,
+              "summary": "The last entry you know about",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "0"
+              }
+            },
+            {
+              "names": [
+                "--seconds"
+              ],
+              "canonical_name": "--seconds",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "300"
+              }
+            },
+            {
+              "names": [
+                "--every-step"
+              ],
+              "canonical_name": "--every-step",
+              "hidden": false,
+              "global": false,
+              "summary": "Also return when the reviewer goes to another stop or version",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "review",
+            "say"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Says something to the reviewer",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "positionals": [
+            {
+              "name": "text",
+              "hidden": false,
+              "summary": "The words",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "review",
+            "go"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Takes the reviewer to a stop",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "positionals": [
+            {
+              "name": "stop",
+              "hidden": false,
+              "summary": "The stop's id, as `status` lists it",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "review",
+            "show"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Switches the reviewer to one version",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "positionals": [
+            {
+              "name": "side",
+              "hidden": false,
+              "summary": "`before` or `after`",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "review",
+            "answer"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Answers something the reviewer asked for",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--done"
+              ],
+              "canonical_name": "--done",
+              "hidden": false,
+              "global": false,
+              "summary": "What they asked for is done",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "note",
+              "hidden": false,
+              "summary": "The note's number, as `status` lists it",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "name": "text",
+              "hidden": false,
+              "summary": "The words",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "review",
+            "plan"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Replaces the tour with the one in a file",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "positionals": [
+            {
+              "name": "file",
+              "hidden": false,
+              "summary": "The tour, as TOML or JSON",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
         }
       ]
     },

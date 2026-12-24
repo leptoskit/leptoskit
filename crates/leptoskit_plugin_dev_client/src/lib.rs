@@ -240,7 +240,12 @@ fn dev_host(host: &str) -> bool {
 
 	let lower = host.to_ascii_lowercase();
 
-	if let Some(name) = lower.strip_suffix(".local") {
+	// A name on the network at hand, or in a Tailscale network, which only
+	// its own devices can reach.
+	if let Some(name) = lower
+		.strip_suffix(".local")
+		.or_else(|| lower.strip_suffix(".ts.net"))
+	{
 		return !name.is_empty()
 			&& name.split('.').all(|label| {
 				(1..=63).contains(&label.len())
@@ -255,7 +260,8 @@ fn dev_host(host: &str) -> bool {
 	host.parse::<IpAddr>().is_ok_and(dev_ip)
 }
 
-/// Whether `ip` is a loopback, private, link-local, or unique-local address.
+/// Whether `ip` is a loopback, private, link-local, or unique-local address,
+/// or a shared one (100.64.0.0/10), which Tailscale gives its devices.
 #[must_use]
 pub fn dev_ip(ip: IpAddr) -> bool {
 	match ip {
@@ -268,7 +274,16 @@ fn dev_v4(address: Ipv4Addr) -> bool {
 	!address.is_unspecified()
 		&& !address.is_broadcast()
 		&& !address.is_multicast()
-		&& (address.is_loopback() || address.is_private() || address.is_link_local())
+		&& (address.is_loopback()
+			|| address.is_private()
+			|| address.is_link_local()
+			|| is_shared(address))
+}
+
+/// 100.64.0.0/10. The internet doesn't route it.
+fn is_shared(address: Ipv4Addr) -> bool {
+	let [first, second, ..] = address.octets();
+	first == 100 && second & 0xc0 == 64
 }
 
 fn dev_v6(address: Ipv6Addr) -> bool {
@@ -617,6 +632,14 @@ mod tests {
 			("http://[::1]x", "android", SessionError::Port),
 			("http://-.local:1", "android", SessionError::Host),
 			("http://.local:1", "android", SessionError::Host),
+			("http://.ts.net:1", "android", SessionError::Host),
+			(
+				"http://mac.ts.net.example.com:1",
+				"android",
+				SessionError::Host,
+			),
+			("http://100.128.0.1:1", "android", SessionError::Host),
+			("http://100.63.0.1:1", "android", SessionError::Host),
 		];
 
 		for (text, platform, error) in cases {
@@ -638,6 +661,22 @@ mod tests {
 			SessionError::Port,
 		] {
 			assert_ne!(error.to_string(), "");
+		}
+	}
+
+	#[test]
+	fn a_device_of_the_same_tailscale_network_is_a_local_one() {
+		for host in ["100.101.102.103", "mac.tail1234.ts.net"] {
+			assert_eq!(
+				guest_url(
+					&format!("http://{host}:7350/_leptoskit/dev/run-token"),
+					"ios"
+				)
+				.as_deref(),
+				Ok(&*format!(
+					"http://{host}:7350/_leptoskit/dev/run-token/ios/guest"
+				))
+			);
 		}
 	}
 

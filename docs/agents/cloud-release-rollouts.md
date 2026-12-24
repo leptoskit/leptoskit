@@ -6,6 +6,8 @@ Merging a release pull request brings LeptosKit Cloud to that release, with noth
 2. **The cluster's settings and nodes.** [`update_cloud_platform.sh`](../../setup/scripts/update_cloud_platform.sh) has the cluster [update itself](#the-cluster-updates-itself).
 3. **Images and Secrets.** `deploy_cloud_release.sh` again, for real. The images are what step 2 rolled out, so this syncs the Secrets and checks that everything serves.
 
+Before that step's credentials exist, the workflow checks the release and its images, and [`cloud_candidate_browser_smoke.sh`](../../setup/scripts/cloud_candidate_browser_smoke.sh) opens the released console in Chrome. A console that crashes as it starts still answers `/readyz`, so nothing later would notice. `cloud-images.yml` does the same with each image it publishes from `main`, which is where to see it first: a release that fails there needs a new release.
+
 An audited rollback is step 3 alone: an older release's settings may not be what the newer database and nodes need.
 
 `deploy_cloud_release.sh` is for an installed cluster, not first-time provisioning: it never applies generated YAML directories, and never writes CNPG's `control-app`, a cold-backup Secret, or the notifications `hub-pairing` Secret.

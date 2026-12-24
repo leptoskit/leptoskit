@@ -678,7 +678,9 @@ impl ShellOptions {
 		self
 	}
 
-	/// Sets `<html lang="...">`.
+	/// Sets `<html lang="...">` for a page that does not name its language
+	/// itself with
+	/// [`Element::language`](leptoskit_native::Element::language).
 	#[must_use]
 	pub fn lang(mut self, lang: impl Into<String>) -> Self {
 		self.lang = lang.into();

@@ -1,5 +1,6 @@
 //! The root layout: a tab bar around every screen.
 
+use leptoskit::native::Role;
 use leptoskit::prelude::Children;
 use leptoskit::prelude::Element;
 use leptoskit::prelude::ScrollView;
@@ -26,8 +27,12 @@ pub fn navigator() -> Tabs<Route> {
 }
 
 /// Puts every screen in a scroll view, so nothing is cut off on a small
-/// screen or when someone has large text turned on.
+/// screen or when someone has large text turned on. It is the page's main
+/// landmark, which a screen reader can jump to past the tab bar.
 #[component]
 pub fn Layout(children: Children) -> Element {
-	ScrollView().class("flex-1 min-h-0").children(children)
+	ScrollView()
+		.role(Role::Main)
+		.class("flex-1 min-h-0")
+		.children(children)
 }

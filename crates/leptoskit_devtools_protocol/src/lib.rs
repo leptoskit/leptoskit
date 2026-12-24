@@ -176,6 +176,8 @@ pub enum Capability {
 	/// Live causal reactive graph, why-rendered traces, cycles, disposal
 	/// forensics, and zero-PII flight recorder breadcrumbs.
 	ReactiveGraph,
+	/// Outlining several elements at once, each with a label.
+	Annotations,
 }
 
 /// The first message of a session.
@@ -305,7 +307,8 @@ pub struct Node {
 	/// The active Tailwind classes.
 	#[serde(default, skip_serializing_if = "Vec::is_empty")]
 	pub classes: Vec<String>,
-	/// The text a text node shows.
+	/// The text a text node shows, or the words on a control, such as a
+	/// button's.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub text: Option<String>,
 	/// The children, in order.
@@ -779,6 +782,31 @@ pub enum Event {
 	},
 }
 
+/// An element to outline.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Annotation {
+	/// The element's key.
+	pub key: MatchKey,
+	/// A few words shown beside it.
+	pub label: String,
+	/// What the outline means.
+	pub tone: Tone,
+}
+
+/// What an outline means, which gives it its color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+	/// Look here.
+	Look,
+	/// This is new.
+	Added,
+	/// This is gone in the other version.
+	Removed,
+	/// This looks, reads, or sits differently.
+	Changed,
+}
+
 /// A command the hub sends to an agent.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -794,6 +822,13 @@ pub enum Command {
 	Highlight {
 		/// The match key.
 		key: MatchKey,
+	},
+	/// Outline elements and label them, in place of the ones outlined before.
+	/// An empty list removes them all. Only a session with
+	/// [`Capability::Annotations`] understands it.
+	Annotate {
+		/// The elements.
+		annotations: Vec<Annotation>,
 	},
 	/// Turn picking on or off.
 	Pick {
@@ -1078,6 +1113,13 @@ mod tests {
 				key: MatchKey::new("root"),
 			},
 			Command::Pick { on: true },
+			Command::Annotate {
+				annotations: vec![Annotation {
+					key: MatchKey::new("root"),
+					label: "New".into(),
+					tone: Tone::Added,
+				}],
+			},
 			Command::SetClasses {
 				node: NodeRef::Web("body/div[1]".into()),
 				classes: vec!["p-4".into()],

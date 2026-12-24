@@ -25,7 +25,7 @@ pub fn Switch(checked: bool) -> Element {
 	sized(NativeKind::Switch, 40.0, 24.0).with_props(|props| props.checked = Some(checked))
 }
 
-/// A controlled boolean checkbox; mixed state is not currently supported.
+/// A controlled checkbox. [`Element::indeterminate`] shows it half ticked.
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Checkbox(checked: bool) -> Element {
 	sized(NativeKind::Checkbox, 20.0, 20.0).with_props(|props| props.checked = Some(checked))

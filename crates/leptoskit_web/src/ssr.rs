@@ -17,6 +17,7 @@ use crate::html::escape_json_for_script;
 use crate::html::write_escaped_attr;
 use crate::suspense::SuspenseContext;
 use crate::vdom::TreeScan;
+use crate::vdom::VNode;
 use crate::vdom::compile_element;
 use crate::vdom::compile_html;
 use crate::vdom::write_vnode_html;
@@ -224,6 +225,31 @@ where
 	output
 }
 
+/// The language the app names on the element around the whole page, which is
+/// then the page's: the title is in it too.
+fn page_language(node: &VNode) -> Option<&str> {
+	match node {
+		VNode::Element(element) => {
+			let named = element
+				.attrs
+				.iter()
+				.find(|(name, _)| name == "lang")
+				.and_then(|(_, tag)| tag.as_deref());
+
+			named.or_else(|| match element.children.as_slice() {
+				[only] => page_language(only),
+				_ => None,
+			})
+		}
+
+		VNode::Fragment(nodes) => match nodes.as_slice() {
+			[only] => page_language(only),
+			_ => None,
+		},
+		VNode::Text(_) | VNode::RawHtml(_) | VNode::Island(_) => None,
+	}
+}
+
 fn assemble_document(
 	options: &SsrOptions,
 	meta: &MetaContext,
@@ -243,7 +269,10 @@ fn assemble_document(
 
 	let mut html = String::with_capacity(body_html.len() + 512);
 	html.push_str("<!DOCTYPE html><html lang=\"");
-	write_escaped_attr(&mut html, &options.shell.lang);
+	write_escaped_attr(
+		&mut html,
+		page_language(&vnode).unwrap_or(&options.shell.lang),
+	);
 	html.push('"');
 
 	for (name, value) in meta.html_attrs() {

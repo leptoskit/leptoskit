@@ -1297,6 +1297,10 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that marks a `Checkbox` as mixed /
 	/// indeterminate.
 	pub const INDETERMINATE: &'static str = "indeterminate";
+	/// The key in [`extra`](RareProps::extra) that holds the language of an
+	/// element and everything inside it, set by
+	/// [`Element::language`](crate::Element::language).
+	pub const LANGUAGE: &'static str = "lang";
 	/// The key in [`extra`](RareProps::extra) that holds link relation tokens
 	/// (`rel="..."`) set by [`Element::rel`](crate::Element::rel).
 	pub const LINK_REL: &'static str = "link_rel";
@@ -1308,6 +1312,9 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that holds a date, time, or numeric
 	/// field's minimum value, set by [`Element::min`](crate::Element::min).
 	pub const MIN: &'static str = "min";
+	/// The key in [`extra`](RareProps::extra) that holds what a screen reader
+	/// without a word for it calls a mixed state.
+	pub const MIXED_LABEL: &'static str = "mixed_label";
 	/// The key in [`extra`](RareProps::extra) that marks a `Select` or file
 	/// input as allowing multiple selections.
 	pub const MULTIPLE: &'static str = "multiple";
@@ -1323,6 +1330,9 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that holds the sanitized HTML
 	/// fragment of a [`RichText`](crate::components::RichText) element.
 	pub const RICH_HTML: &'static str = "rich_html";
+	/// The key in [`extra`](RareProps::extra) that holds the app's word for the
+	/// element's role, for a screen reader without one.
+	pub const ROLE_LABEL: &'static str = "role_label";
 	/// The key in [`extra`](RareProps::extra) that holds a numeric or date/time
 	/// field's step increment (such as `"0.5"`, `"1"`, or `"any"`).
 	pub const STEP: &'static str = "step";
@@ -1431,6 +1441,24 @@ impl NativeProps {
 				}
 				_ => None,
 			},
+
+			_ => None,
+		}
+	}
+
+	/// The language tag set by [`Element::language`](crate::Element::language),
+	/// when it is made of letters, digits and hyphens as language tags are.
+	#[must_use]
+	pub fn language(&self) -> Option<&str> {
+		match self.extra.get(Self::LANGUAGE) {
+			Some(PropValue::Str(tag))
+				if !tag.is_empty()
+					&& tag
+						.bytes()
+						.all(|byte| byte.is_ascii_alphanumeric() || byte == b'-') =>
+			{
+				Some(tag)
+			}
 
 			_ => None,
 		}

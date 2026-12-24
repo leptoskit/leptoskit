@@ -20,6 +20,7 @@ use leptoskit_native::components::RadioGroup;
 use leptoskit_native::components::ScrollView;
 use leptoskit_native::components::Slider;
 use leptoskit_native::components::SliderState;
+use leptoskit_native::components::Status;
 use leptoskit_native::components::Switch;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
@@ -104,10 +105,15 @@ fn boolean_controls_draw_their_states() {
 	let tree = Column()
 		.child(Row().child(Checkbox(true)).child(Text("done")))
 		.child(Row().child(Checkbox(false)).child(Text("todo")))
+		.child(
+			Row()
+				.child(Checkbox(false).indeterminate(true))
+				.child(Text("some")),
+		)
 		.child(Row().child(Switch(true)).child(Text("on")))
 		.child(Row().child(Switch(false)).child(Text("off")));
 
-	insta::assert_snapshot!(lines(&tree, 12, 5).join("\n"));
+	insta::assert_snapshot!(lines(&tree, 12, 6).join("\n"));
 }
 
 #[test]
@@ -282,6 +288,19 @@ fn hidden_and_translucent_subtrees_disappear() {
 	let rows = lines(&tree, 20, 3);
 	assert_eq!(rows[0].trim(), "visible");
 	assert_eq!(rows[1], " ".repeat(20));
+}
+
+#[test]
+fn words_for_screen_readers_only_take_no_room() {
+	let tree = Column()
+		.child(Text("before"))
+		.child(Status("3 suggestions").class("sr-only"))
+		.child(Text("after"));
+
+	let rows = lines(&tree, 20, 3);
+	assert_eq!(rows[0].trim(), "before");
+	assert_eq!(rows[1].trim(), "after");
+	assert_eq!(rows[2], " ".repeat(20));
 }
 
 #[test]

@@ -146,6 +146,7 @@ main [main]
             button role=option label="news.product"
               "news.product"
               "4 subscribers"
+          div role=status
           "Only topics someone is subscribed to are listed: a topic nobody holds doesn't exist yet."
         div [audience-meter]
           div [reach] role=status label="Nobody yet"

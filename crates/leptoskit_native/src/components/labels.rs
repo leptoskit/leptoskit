@@ -36,6 +36,24 @@ pub struct ComponentLabels {
 	pub notifications: String,
 	/// What screen readers call the button that closes a toast.
 	pub dismiss_notification: String,
+	/// What `TalkBack` calls a half-ticked box, or a toggle that is neither
+	/// on nor off. Every other screen reader has a word of its own for it.
+	pub partially_checked: String,
+	/// What `TalkBack` calls a tab. Android has no word of its own for it, and
+	/// would say "button".
+	pub tab: String,
+	/// What `TalkBack` calls a link, for the same reason.
+	pub link: String,
+	/// What comes before the number of options a `ComboBox` shows, when a
+	/// screen reader says it: "Suggestions: 3".
+	pub suggestions: String,
+	/// What the list of a `ComboBox` says when no option matches.
+	pub no_matches: String,
+	/// What the list of a `ComboBox` says while its options arrive.
+	pub loading: String,
+	/// What comes after the name of an option of a `ComboBox` that can't be
+	/// picked, when a screen reader says it: "Atlantis, Unavailable".
+	pub unavailable: String,
 }
 
 impl Default for ComponentLabels {
@@ -48,6 +66,13 @@ impl Default for ComponentLabels {
 			close: "Close".to_owned(),
 			notifications: "Notifications".to_owned(),
 			dismiss_notification: "Dismiss notification".to_owned(),
+			partially_checked: "Partially checked".to_owned(),
+			tab: "Tab".to_owned(),
+			link: "Link".to_owned(),
+			suggestions: "Suggestions".to_owned(),
+			no_matches: "No matches".to_owned(),
+			loading: "Loading…".to_owned(),
+			unavailable: "Unavailable".to_owned(),
 		}
 	}
 }
@@ -83,7 +108,21 @@ pub fn provide_component_labels(labels: impl Fn() -> ComponentLabels + Send + Sy
 	provide_context(Provided(Arc::new(labels)));
 }
 
-/// The words for a component that is being built now.
-pub(super) fn labels() -> ComponentLabels {
-	use_context::<Provided>().map_or_else(ComponentLabels::default, |provided| (provided.0)())
+/// The words for a component that is being built now: the app's own if it
+/// [provides them](provide_component_labels), and English ones if not. A
+/// component library reads them where it would else write a literal.
+///
+/// ```
+/// use leptoskit_native::components::component_labels;
+///
+/// assert_eq!(component_labels().no_matches, "No matches");
+/// ```
+#[must_use]
+pub fn component_labels() -> ComponentLabels {
+	provided_labels().unwrap_or_default()
+}
+
+/// The app's own words, if it has any.
+pub(crate) fn provided_labels() -> Option<ComponentLabels> {
+	use_context::<Provided>().map(|provided| (provided.0)())
 }

@@ -4,9 +4,13 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
+use leptoskit_native::Element;
 use leptoskit_native::HeadlessBackend;
+use leptoskit_native::NativeProps;
 use leptoskit_native::NativeSurface;
+use leptoskit_native::PropValue;
 use leptoskit_native::Role;
+use leptoskit_native::Tristate;
 use leptoskit_native::components::Accordion;
 use leptoskit_native::components::AccordionItem;
 use leptoskit_native::components::AlertDialog;
@@ -17,9 +21,11 @@ use leptoskit_native::components::BreadcrumbItem;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Callout;
 use leptoskit_native::components::CalloutTone;
+use leptoskit_native::components::Checkbox;
 use leptoskit_native::components::ComponentLabels;
 use leptoskit_native::components::EmptyState;
 use leptoskit_native::components::Pagination;
+use leptoskit_native::components::Pressable;
 use leptoskit_native::components::SegmentedControl;
 use leptoskit_native::components::SegmentedOption;
 use leptoskit_native::components::Sheet;
@@ -128,7 +134,7 @@ fn composable_ui_kit_commits_cleanly_on_headless_surface() {
 }
 
 /// Every text and accessible name in `element`, in order.
-fn words(element: &leptoskit_native::Element) -> Vec<String> {
+fn words(element: &Element) -> Vec<String> {
 	let own = [&element.props.text, &element.props.accessibility_label];
 
 	own.into_iter()
@@ -174,6 +180,10 @@ fn built_in_words_follow_the_apps_language() {
 		close: format!("{language} close"),
 		notifications: format!("{language} notifications"),
 		dismiss_notification: format!("{language} dismiss"),
+		partially_checked: format!("{language} partially"),
+		tab: format!("{language} tab"),
+		link: format!("{language} link"),
+		..ComponentLabels::default()
 	};
 	let expect = |shown: &[String], labels: ComponentLabels| {
 		for word in [
@@ -187,6 +197,18 @@ fn built_in_words_follow_the_apps_language() {
 		] {
 			assert!(shown.contains(&word), "{word} is missing from {shown:?}");
 		}
+
+		for mixed in [
+			Checkbox(false).indeterminate(true),
+			View().aria_checked(Tristate::Mixed),
+			View().aria_pressed(Tristate::Mixed),
+		] {
+			let words = mixed.props.extra.get(NativeProps::MIXED_LABEL);
+			assert_eq!(
+				words,
+				Some(&PropValue::Str(labels.partially_checked.clone()))
+			);
+		}
 	};
 
 	Owner::new().with(|| {
@@ -198,6 +220,13 @@ fn built_in_words_follow_the_apps_language() {
 
 		language.set("fr");
 		expect(&screen(), labels("fr"));
+
+		let word = |element: &Element| element.props.extra.get(NativeProps::ROLE_LABEL).cloned();
+		let link = Pressable("Docs").href("/docs");
+		assert_eq!(word(&link), Some(PropValue::Str("fr link".to_owned())));
+		let tab = link.role(Role::Tab);
+		assert_eq!(word(&tab), Some(PropValue::Str("fr tab".to_owned())));
+		assert_eq!(word(&tab.role(Role::Button)), None);
 	});
 }
 

@@ -34,7 +34,6 @@ use leptoskit_devtools_protocol::Hello;
 use leptoskit_devtools_protocol::MatchKey;
 use leptoskit_devtools_protocol::NodeRef;
 use leptoskit_devtools_protocol::RpcAttempt;
-use leptoskit_devtools_protocol::SessionId;
 use leptoskit_devtools_protocol::Tree;
 use leptoskit_devtools_protocol::TreePatch;
 
@@ -188,6 +187,16 @@ impl Reporter {
 			sender: self.sender.clone(),
 			shared: Arc::clone(&self.shared),
 		}
+	}
+
+	/// A source for a guest that reports to the hub at `hub`, as the server it
+	/// came from asked. Once it renders, the session with another hub ends
+	/// and one with this hub starts.
+	#[must_use]
+	pub fn source_to(&self, hub: &str) -> Source {
+		let source = self.source();
+		let _ = self.sender.send(Message::Hub(source.id, hub.to_owned()));
+		source
 	}
 
 	/// What the hub last asked the app to highlight, if anything.
@@ -350,6 +359,8 @@ impl Shared {
 enum Message {
 	/// A source's render.
 	Batch(u64, Batch),
+	/// The hub a source reports to.
+	Hub(u64, String),
 	/// A source is gone.
 	Closed(u64),
 	/// A source's node was picked.
@@ -359,7 +370,7 @@ enum Message {
 	/// The hub sent a command.
 	Command(Command),
 	/// The hub forgot this session.
-	Gone(SessionId),
+	Gone(HostAgent),
 	/// A guest said what it feeds.
 	GuestHello(BTreeSet<Capability>),
 	/// A guest reported values.
@@ -411,6 +422,8 @@ struct Worker {
 	/// The open session.
 	agent: Option<HostAgent>,
 	sources: BTreeMap<u64, Mirror>,
+	/// The hubs of the sources that name one.
+	hubs: BTreeMap<u64, String>,
 	/// The source the session shows.
 	current: Option<u64>,
 	/// The tree the hub has.
@@ -460,6 +473,7 @@ impl Worker {
 			shared,
 			agent: None,
 			sources: BTreeMap::new(),
+			hubs: BTreeMap::new(),
 			current: None,
 			sent: None,
 			snapshot: true,
@@ -563,6 +577,9 @@ impl Worker {
 	fn handle(&mut self, message: Message) -> bool {
 		match message {
 			Message::Batch(id, batch) => self.apply(id, batch),
+			Message::Hub(id, hub) => {
+				self.hubs.insert(id, hub);
+			}
 			Message::Closed(id) => self.close(id),
 			Message::Picked(id, node) => self.pick(id, node),
 			Message::Tap(view, x, y) => {
@@ -576,12 +593,8 @@ impl Worker {
 				}
 			}
 			Message::Command(command) => self.command(command),
-			Message::Gone(session) => {
-				if self
-					.agent
-					.as_ref()
-					.is_some_and(|agent| *agent.session() == session)
-				{
+			Message::Gone(gone) => {
+				if self.agent.as_ref().is_some_and(|agent| agent.is(&gone)) {
 					self.disconnect();
 				}
 			}
@@ -681,8 +694,7 @@ impl Worker {
 
 		// A newer guest's first render replaces the tree the session shows.
 		if self.current != Some(id) && rendered && self.current.is_none_or(|current| id > current) {
-			self.current = Some(id);
-			self.snapshot = true;
+			self.show(Some(id));
 		}
 
 		if self.current == Some(id) {
@@ -704,16 +716,51 @@ impl Worker {
 	fn close(&mut self, id: u64) {
 		self.sources.remove(&id);
 		self.guests.remove(&id);
+		self.hubs.remove(&id);
 
 		if self.current == Some(id) {
-			self.current = self
+			let next = self
 				.sources
 				.iter()
 				.rev()
 				.find(|(_, mirror)| mirror.root().is_some())
 				.map(|(id, _)| *id);
-			self.snapshot = true;
+			self.show(next);
 		}
+	}
+
+	/// Shows a guest's tree in the session, with the hub that guest reports
+	/// to.
+	fn show(&mut self, id: Option<u64>) {
+		self.current = id;
+		self.snapshot = true;
+
+		let Some(hub) = id.and_then(|id| self.hubs.get(&id)) else {
+			return;
+		};
+
+		if *hub == self.hub {
+			return;
+		}
+
+		self.hub.clone_from(hub);
+		self.unreachable = false;
+
+		// The command thread waits on the old session until it ends. If the
+		// hub can't be told, the thread hears so from the same hub.
+		if let Some(agent) = &self.agent {
+			let _ = agent.end();
+		}
+
+		// What the last hub asked for, and what was meant for it.
+		*self.shared.highlight() = None;
+		self.shared.picking.store(false, Ordering::Release);
+		self.shared.profiling.store(false, Ordering::Release);
+		self.commits.clear();
+		self.calls.clear();
+		self.rpc.clear();
+		self.picked.clear();
+		self.disconnect();
 	}
 
 	fn pick(&mut self, id: u64, node: u64) {
@@ -757,7 +804,8 @@ impl Worker {
 			| Command::SetQueryData { .. }
 			| Command::SetState { .. }
 			| Command::InspectReactiveGraph) => self.to_guest(command),
-			Command::SetClasses { .. } => {}
+			// This host doesn't say it has `Capability::Annotations`.
+			Command::SetClasses { .. } | Command::Annotate { .. } => {}
 		}
 	}
 
@@ -1029,11 +1077,7 @@ impl Poller {
 				Err(error) if error.is::<SessionGone>() => {
 					gone = true;
 
-					if self
-						.sender
-						.send(Message::Gone(agent.session().clone()))
-						.is_err()
-					{
+					if self.sender.send(Message::Gone(agent.clone())).is_err() {
 						return;
 					}
 				}
@@ -1054,9 +1098,7 @@ impl Poller {
 			}
 
 			if let Some(open) = session.as_ref() {
-				let ours = polling
-					.as_ref()
-					.is_some_and(|agent| agent.session() == open.session());
+				let ours = polling.as_ref().is_some_and(|agent| agent.is(open));
 
 				if !ours {
 					*polling = Some(open.clone());

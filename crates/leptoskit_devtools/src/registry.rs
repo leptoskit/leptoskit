@@ -311,6 +311,17 @@ pub(crate) fn find<S: Source>(key: impl Fn(&Slot) -> bool) -> Option<(SourceId, 
 	source.downcast::<S>().ok().map(|source| (id, source))
 }
 
+/// Whether a source reports `slot`.
+#[cfg(all(target_arch = "wasm32", feature = "web"))]
+pub(crate) fn reports(slot: &Slot) -> bool {
+	REGISTRY.with_borrow(|registry| {
+		registry
+			.entries
+			.iter()
+			.any(|entry| entry.key.as_ref() == Some(slot))
+	})
+}
+
 /// Collects every dirty source and returns what changed since the last
 /// collect. Only the agent's flush calls this.
 pub(crate) fn collect() -> Changes {

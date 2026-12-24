@@ -9,6 +9,8 @@ extension UIKitControls {
         try reusedText()
         try images()
         try nativeControls()
+        try chosenOption()
+        try languages()
     }
 
     /// Renders one view around another, handing `body` both and a function that gives the outer one new
@@ -41,6 +43,42 @@ extension UIKitControls {
             return
         }
         try body(outer, child) { try render("{\"UpdateProps\":{\"id\":1,\"props\":\($0)}}") }
+    }
+
+    private func chosenOption() throws {
+        let options = """
+        [{"value":"no","label":"Norway","group":"Europe"},{"value":"dk","label":"Denmark","group":"Europe"},
+        {"value":"ng","label":"Nigeria","group":"Africa","disabled":true},{"value":"mars","label":"Mars"}]
+        """
+        func props(_ others: String) -> String {
+            "{\"accessibility_label\":\"Country\",\"placeholder\":\"Pick one\",\(others)\"select_options\":\(options)}"
+        }
+        try containing("text", "select", props("")) { view, _, update in
+            guard let select = view as? MobileSelectButton else {
+                record(false, "a Select is a button with a menu")
+
+                return
+            }
+            record(select.accessibilityValue == "Pick one", "a Select says its placeholder beside its name")
+            let groups = select.menu?.children ?? []
+            record(groups.map(\.title) == ["Europe", "Africa", "Mars"], "its menu names the groups of its options")
+            let nigeria = (groups[1] as? UIMenu)?.children.first as? UIAction
+            record(nigeria?.attributes == .disabled, "an option can be off")
+            try update(props("\"value\":\"dk\",\"aria\":{\"aria_description\":\"Where you live\"},"))
+            record(select.accessibilityValue == "Denmark", "a Select says the chosen option, also with a hint")
+        }
+    }
+
+    private func languages() throws {
+        try containing("text", "view", #"{"extra":{"lang":{"Str":"ar"}}}"#) { view, text, update in
+            record(text.accessibilityLanguage == "ar", "what an element holds is in its language")
+            try update(#"{"extra":{"lang":{"Str":"fa"}}}"#)
+            record(
+                view.accessibilityLanguage == "fa" && text.accessibilityLanguage == "fa",
+                "and follows when the language changes")
+            try update("{}")
+            record(text.accessibilityLanguage == nil, "without one, VoiceOver uses its own language")
+        }
     }
 
     private func namedViews() throws {
@@ -95,6 +133,8 @@ extension UIKitControls {
             record(
                 press.accessibilityTraits == [.button, .toggleButton] && press.accessibilityValue == "0",
                 "a custom checkbox is off")
+            try update(#"{"accessibility_label":"All","aria":{"role":"checkbox","aria_checked":"mixed"}}"#)
+            record(press.accessibilityValue == "2", "a custom checkbox is half ticked")
             try update(#"{"accessibility_label":"Large","aria":{"role":"radio","aria_checked":"true"}}"#)
             record(
                 press.accessibilityTraits == [.button, .selected] && press.accessibilityValue == nil,
