@@ -20,6 +20,9 @@ const LOOK_AFTER: i32 = 100;
 /// How often to look for the new screen, which may be waiting for its data.
 const LOOKS: u32 = 10;
 
+/// What names a screen besides its title.
+const HEADING: &str = "h1, [role=heading][aria-level='1']";
+
 /// The polite region, shared with `leptoskit_plugin_accessibility`.
 const REGION: &str = "lk-announcer-polite";
 
@@ -49,7 +52,7 @@ struct Names {
 impl Names {
 	fn of(document: &Document) -> Self {
 		let heading = document
-			.query_selector("h1, [role=heading][aria-level='1']")
+			.query_selector(HEADING)
 			.ok()
 			.flatten()
 			.and_then(|heading| {
@@ -98,22 +101,31 @@ pub(crate) fn announce(from: &Href, to: &Href) {
 		region.set_text_content(None);
 	}
 
-	look(latest, Names::of(&document), LOOKS);
+	look(latest, Names::of(&document), LOOKS, false);
 }
 
-/// Waits, and says the name of the new screen if it shows. The last look says
-/// what there is, because two screens may share a name.
-fn look(latest: u64, left: Names, looks: u32) {
+/// Waits, and says the name of the new screen once it had one of its own at
+/// two looks. That leaves an app the time to focus the screen's heading, which
+/// a screen reader says too, so nothing is said twice. The last look says what
+/// there is, because two screens may share a name.
+fn look(latest: u64, left: Names, looks: u32, found: bool) {
 	let again = Closure::once_into_js(move || {
 		let Some(document) = document().filter(|_| LATEST.get() == latest) else {
 			return;
 		};
 		let names = Names::of(&document);
-		let name = match names.new_since(&left) {
-			Some(name) => name,
-			None if looks > 1 => return look(latest, left, looks - 1),
-			None => names.heading.as_ref().unwrap_or(&names.title),
-		};
+		let name = names.new_since(&left);
+
+		if looks > 1 && !(found && name.is_some()) {
+			let found = name.is_some();
+			return look(latest, left, looks - 1, found);
+		}
+
+		if heading_has_focus(&document) {
+			return;
+		}
+
+		let name = name.unwrap_or_else(|| names.heading.as_ref().unwrap_or(&names.title));
 
 		if let Some(region) = region(&document) {
 			region.set_text_content(Some(name));
@@ -126,6 +138,12 @@ fn look(latest: u64, left: Names, looks: u32) {
 			LOOK_AFTER,
 		);
 	}
+}
+
+fn heading_has_focus(document: &Document) -> bool {
+	document
+		.active_element()
+		.is_some_and(|focused| focused.matches(HEADING).unwrap_or(false))
 }
 
 /// The region, made the first time and at the end of the page.
@@ -216,6 +234,8 @@ mod tests {
 		assert_eq!(said(), "");
 		heading.set_text_content(Some("Room 12,\n\tsea view"));
 		wait(1).await;
+		assert_eq!(said(), "");
+		wait(1).await;
 		assert_eq!(said(), "Room 12, sea view");
 
 		// A title of its own comes first, and only the last of two
@@ -225,20 +245,30 @@ mod tests {
 		assert_eq!(said(), "");
 		heading.set_text_content(Some("Your bill"));
 		document.set_title("Bill – Hotel");
-		wait(1).await;
+		wait(2).await;
 		assert_eq!(said(), "Bill – Hotel");
 
 		// A filter stays on the screen.
 		announce(&bill, &href("bill", &[("paid", "yes".to_owned())]));
-		wait(1).await;
+		wait(2).await;
 		assert_eq!(said(), "Bill – Hotel");
 
 		// Two screens with one name: it is said once it can't change any more.
 		announce(&bill, &room);
-		wait(1).await;
+		wait(2).await;
 		assert_eq!(said(), "");
 		wait(i32::try_from(LOOKS).unwrap()).await;
 		assert_eq!(said(), "Your bill");
+
+		// An app that moves focus to the heading has it said already.
+		announce(&room, &rooms);
+		heading.set_text_content(Some("Rooms"));
+		wait(1).await;
+		heading.set_attribute("tabindex", "-1").unwrap();
+		let focused: HtmlElement = heading.clone().dyn_into().unwrap();
+		focused.focus().unwrap();
+		wait(2).await;
+		assert_eq!(said(), "");
 
 		// Nobody sees the region, and there is one.
 		let region = document.get_element_by_id(REGION).unwrap();
