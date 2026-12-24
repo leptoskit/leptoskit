@@ -2895,6 +2895,10 @@ impl Element {
 	#[must_use]
 	pub fn aria_level(mut self, level: u32) -> Self {
 		self.props.aria_mut().level = Some(level);
+
+		if level == 1 && self.props.aria().role == Some(Role::Heading) {
+			self.ask_for_focus(crate::focus::Arrival::request());
+		}
 		self
 	}
 
@@ -3390,7 +3394,14 @@ impl Element {
 
 	#[inline(never)]
 	fn set_focus_on(&mut self, request: &crate::FocusRequest) {
-		self.props.focus_request = request.serial();
+		self.ask_for_focus(request.serial());
+	}
+
+	/// The latest of several requests counts.
+	fn ask_for_focus(&mut self, serial: Option<u64>) {
+		if serial > self.props.focus_request {
+			self.props.focus_request = serial;
+		}
 	}
 
 	/// Scrolls this element into view once each time `reveal` is

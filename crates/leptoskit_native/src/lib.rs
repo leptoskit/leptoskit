@@ -126,6 +126,7 @@ pub use date_time::DateTimeError;
 pub use direct::DirectHost;
 pub use element::Element;
 pub use element::NativeEventSlot;
+pub use focus::Arrival;
 pub use focus::FocusRequest;
 pub use gesture::Gesture;
 pub use gesture::GestureAxis;

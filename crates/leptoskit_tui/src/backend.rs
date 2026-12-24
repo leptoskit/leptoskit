@@ -104,6 +104,10 @@ pub struct TuiBackend {
 	slots: Vec<Option<Node>>,
 	root: Option<NodeId>,
 	focus: Option<NodeId>,
+	/// The text a focus request named, such as the heading of a screen someone
+	/// came to. It takes no focus, but the terminal's cursor waits there until
+	/// the next key, so a screen reader reads it.
+	read: Option<NodeId>,
 	pub(crate) drafts: Vec<Option<Draft>>,
 	scrolls: Vec<Option<Scroll>>,
 	/// The scroll views given a new offset, to scroll once frames are in.
@@ -134,6 +138,13 @@ impl TuiBackend {
 	/// The keyboard-focused widget, if any.
 	pub fn focused(&self) -> Option<NodeId> {
 		self.focus.filter(|&id| self.alive(id))
+	}
+
+	/// Where the terminal's cursor waits.
+	pub(crate) fn reads(&self) -> Option<NodeId> {
+		self.read
+			.filter(|&id| self.alive(id))
+			.or_else(|| self.focused())
 	}
 
 	/// The committed node, when it still exists.
@@ -351,6 +362,7 @@ impl TuiBackend {
 	/// Routes one key through the focused widget, updating drafts, scroll
 	/// offsets, and focus, and returning the shared events to dispatch.
 	pub fn handle_key(&mut self, key: &Key) -> Vec<Dispatch> {
+		self.read = None;
 		crate::input::handle_key(self, *key)
 	}
 
@@ -491,6 +503,7 @@ impl TuiBackend {
 	/// dispatches.
 	pub(crate) fn set_focus(&mut self, id: Option<NodeId>) -> Vec<Dispatch> {
 		let mut events = Vec::new();
+		self.read = None;
 
 		if self.focus != id {
 			if let Some(previous) = self.focus.take().filter(|&previous| self.alive(previous)) {
@@ -658,12 +671,13 @@ impl NativeBackend for TuiBackend {
 
 		// A one-shot request moves focus once. A widget holding focus with
 		// `focused(true)` still takes it back, as it does after any commit.
-		if let Some(node) = mutations
-			.focus_target()
-			.filter(|&node| self.can_take_focus(node))
-		{
-			let events = self.set_focus(Some(node));
-			self.pending.extend(events);
+		if let Some(node) = mutations.focus_target() {
+			if self.can_take_focus(node) {
+				let events = self.set_focus(Some(node));
+				self.pending.extend(events);
+			} else {
+				self.read = Some(node);
+			}
 		}
 
 		self.claim_focus();

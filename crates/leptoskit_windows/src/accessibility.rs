@@ -653,6 +653,11 @@ pub(crate) fn announce_live(widget: &Rc<Widget>, props: &NativeProps) {
 		return;
 	}
 
+	say(widget, text, live);
+}
+
+/// Has a screen reader say `text` for a widget.
+pub(crate) fn say(widget: &Rc<Widget>, text: &str, live: Live) {
 	let provider: IRawElementProviderSimple = DecorativeProvider {
 		widget: Rc::downgrade(widget),
 		hwnd: widget.frame,

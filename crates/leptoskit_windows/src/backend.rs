@@ -1882,6 +1882,13 @@ impl WindowsBackend {
 			widget.kind,
 			NativeKind::Text | NativeKind::TextRun | NativeKind::LinearProgressIndicator
 		);
+
+		if let NativeKind::Text = widget.kind
+			&& let Some(words) = widget.props.borrow().spoken_text()
+		{
+			crate::accessibility::say(widget, words, leptoskit_native::Live::Polite);
+		}
+
 		let Some(control) = widget
 			.control
 			.filter(|_| takes_focus && widget.control_alive.get())

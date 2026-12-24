@@ -87,7 +87,7 @@ impl Names {
 /// it before the route changes from `from`. A change of the query alone, such
 /// as a filter, stays on the screen and says nothing.
 pub(crate) fn announce(from: &Href, to: &Href) {
-	if path(from) == path(to) {
+	if from.path() == to.path() {
 		return;
 	}
 
@@ -174,10 +174,6 @@ fn region(document: &Document) -> Option<HtmlElement> {
 
 fn document() -> Option<Document> {
 	web_sys::window()?.document()
-}
-
-fn path(href: &Href) -> &str {
-	href.as_str().split('?').next().unwrap_or_default()
 }
 
 #[cfg(test)]

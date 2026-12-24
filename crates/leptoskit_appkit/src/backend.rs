@@ -3,6 +3,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use leptoskit_native::Live;
 use leptoskit_native::Mutation;
 use leptoskit_native::MutationList;
 use leptoskit_native::NativeBackend;
@@ -1526,19 +1527,43 @@ impl AppKitBackend {
 	/// A control that takes key focus becomes the window's first responder.
 	/// macOS gives buttons, switches and sliders key focus only while
 	/// Keyboard Navigation is on in System Settings, and never gives it to
-	/// text or containers, so those requests leave focus where it was.
+	/// text or containers, so those requests leave focus where it was. A
+	/// screen reader says the text instead.
 	/// Events stay held back as for the rest of the batch.
 	fn focus_requested(&self, mutations: &MutationList) {
-		let Some(target) = mutations
-			.focus_target()
-			.and_then(|id| self.widget(id))
-			.and_then(Widget::key_view)
-		else {
+		let Some(id) = mutations.focus_target() else {
+			return;
+		};
+		let Some(widget) = self.widget(id) else {
 			return;
 		};
 
-		if let Some(window) = target.window() {
-			window.makeFirstResponder(Some(target));
+		if let Some(target) = widget.key_view() {
+			if let Some(window) = target.window() {
+				window.makeFirstResponder(Some(target));
+			}
+
+			return;
+		}
+
+		let words = mutations
+			.mutations()
+			.iter()
+			.rev()
+			.find_map(|mutation| match mutation {
+				Mutation::Create {
+					id: named, props, ..
+				}
+				| Mutation::UpdateProps { id: named, props }
+					if *named == id =>
+				{
+					Some(props.spoken_text())
+				}
+				_ => None,
+			});
+
+		if let Some(words) = words.flatten() {
+			crate::accessibility::announce(&widget.view, words, Live::Polite);
 		}
 	}
 }
@@ -1701,7 +1726,7 @@ impl NativeBackend for AppKitBackend {
 		widget.dark_fill = dark_fill;
 		widget.remember(props);
 		let live = props.aria().effective_live(widget.kind);
-		let announced = (live != leptoskit_native::Live::Off)
+		let announced = (live != Live::Off)
 			.then(|| props.aria().live_text.clone())
 			.flatten()
 			.filter(|text| !text.is_empty());

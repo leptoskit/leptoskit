@@ -12,6 +12,7 @@ use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeSurface;
 use leptoskit_native::TextSpan;
 use leptoskit_native::components::Button;
+use leptoskit_native::components::Heading;
 use leptoskit_native::components::Pressable;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
@@ -331,6 +332,35 @@ fn a_hidden_cursor_waits_at_the_focused_control() {
 			("abc".to_owned(), true),
 		]
 	);
+}
+
+/// The heading of a screen someone came to takes no focus.
+#[test]
+fn a_text_that_is_asked_for_is_read_until_the_next_key() {
+	let tree = |request| {
+		View()
+			.child(Button("Back").class("w-[80px]"))
+			.child(Heading(1, "Bill").with_props(|props| props.focus_request = request))
+	};
+	let mut surface = NativeSurface::new(TuiBackend::new());
+	surface.set_viewport(160.0, 96.0);
+	surface.set_root(&tree(None));
+	surface.backend_mut().handle_key(&Key::plain(KeyCode::Tab));
+	let read = |surface: &NativeSurface<TuiBackend>| {
+		let frame = surface.backend().render(20, 6);
+		let row = frame.hidden_cursor().unwrap().1;
+
+		frame.to_plain_lines()[usize::from(row)].trim().to_owned()
+	};
+	assert_eq!(read(&surface), "[ Back ]");
+
+	surface.set_root(&tree(Some(1)));
+	assert_eq!(read(&surface), "Bill");
+
+	surface
+		.backend_mut()
+		.handle_key(&Key::plain(KeyCode::Char('x')));
+	assert_eq!(read(&surface), "[ Back ]");
 }
 
 #[test]
