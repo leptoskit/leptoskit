@@ -524,6 +524,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             scroll.documentView = FlippedView()
             scroll.hasVerticalScroller = true
             scroll.hasHorizontalScroller = true
+            scroll.autohidesScrollers = true
             scroll.drawsBackground = false
             widget = scroll
         case "image", "Image": widget = NSImageView()

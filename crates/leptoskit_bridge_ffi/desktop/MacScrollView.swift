@@ -3,6 +3,14 @@ import AppKit
 /// A scroll view reporting each move of its content. AppKit reflects every
 /// change of the clip view's bounds here: scrolling, code, and animation.
 final class MacScrollView: NSScrollView {
+    /// What the bar beside the content takes from it: nothing while bars float over the content, as they do
+    /// without a mouse unless the person wants them always shown.
+    static var barWidth: CGFloat {
+        guard NSScroller.preferredScrollerStyle == .legacy else { return 0 }
+
+        return NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy)
+    }
+
     var onScroll: (() -> Void)?
     private var reported: CGPoint?
 

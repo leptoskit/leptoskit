@@ -36,6 +36,7 @@ use objc2_app_kit::NSBorderType;
 use objc2_app_kit::NSButton;
 use objc2_app_kit::NSButtonType;
 use objc2_app_kit::NSColor;
+use objc2_app_kit::NSControlSize;
 use objc2_app_kit::NSFocusRingType;
 use objc2_app_kit::NSImage;
 use objc2_app_kit::NSImageScaling;
@@ -44,6 +45,8 @@ use objc2_app_kit::NSLineBreakMode;
 use objc2_app_kit::NSProgressIndicator;
 use objc2_app_kit::NSProgressIndicatorStyle;
 use objc2_app_kit::NSScrollView;
+use objc2_app_kit::NSScroller;
+use objc2_app_kit::NSScrollerStyle;
 use objc2_app_kit::NSSecureTextField;
 use objc2_app_kit::NSSlider;
 use objc2_app_kit::NSSwitch;
@@ -1587,6 +1590,18 @@ impl AppKitBackend {
 }
 
 impl NativeBackend for AppKitBackend {
+	fn scroll_bar_width(&self) -> f32 {
+		if NSScroller::preferredScrollerStyle(self.mtm) != NSScrollerStyle::Legacy {
+			return 0.0;
+		}
+
+		NSScroller::scrollerWidthForControlSize_scrollerStyle(
+			NSControlSize::Regular,
+			NSScrollerStyle::Legacy,
+			self.mtm,
+		) as f32
+	}
+
 	fn presents_overlays(&self) -> bool {
 		true
 	}
