@@ -1,5 +1,6 @@
 import UIKit
 import LeptosKitBridge
+import LeptosKitDevClient
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate {
@@ -28,6 +29,16 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         installController(in: window)
         self.window = window
         window.makeKeyAndVisible()
+        openLinks(options.urlContexts)
+    }
+
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        openLinks(contexts)
+    }
+
+    private func openLinks(_ contexts: Set<UIOpenURLContext>) {
+        guard let link = contexts.first?.url else { return }
+        DevClientLink.open(link, over: window)
     }
 
     private func installController(in window: UIWindow) {

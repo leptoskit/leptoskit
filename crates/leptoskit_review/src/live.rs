@@ -37,6 +37,10 @@ pub struct Links {
 	/// one.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub phone: Option<String>,
+	/// A link that opens [`phone`](Self::phone) in the LeptosKit app, for a
+	/// browser on the same phone.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub app: Option<String>,
 	/// Whether other devices on the network can open these.
 	pub shared: bool,
 	/// Where the page loads each version. It depends on the address the page

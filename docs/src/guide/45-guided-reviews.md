@@ -117,7 +117,7 @@ Scan the code with the LeptosKit app, the development app in [`examples/dev_clie
 - **Everything that changed is outlined**, in the native app as in the browser, with a few words on each outline.
 - **Comments work on the phone alone.** Press **Comment** on the card, tap an element, and write what should be different. The agent gets your words and the line of code that made the element. After the last step, **Finish** asks whether the change can go in.
 
-The same code opens the review in the browser when you scan it with the phone's camera. The codes for **Before** and **After** by themselves work in the LeptosKit app as well, and stay with their version.
+The same code opens the review in the browser when you scan it with the phone's camera. **Open in the app** there goes on in the LeptosKit app, which names the computer and asks first. The codes for **Before** and **After** by themselves work in the LeptosKit app as well, and stay with their version.
 
 `leptoskit review --phone --share` does the same from anywhere. The LeptosKit app then shows where the code leads, and opens it when you press **Connect**.
 

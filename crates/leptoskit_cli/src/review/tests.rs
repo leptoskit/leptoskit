@@ -77,6 +77,7 @@ pub(super) fn heard_review() -> (Arc<Shared>, UnboundedReceiver<Ask>, tempfile::
 			after: format!("{guide}/after"),
 			guide,
 			phone: None,
+			app: None,
 			shared: true,
 			frames: Frames::default(),
 		},
