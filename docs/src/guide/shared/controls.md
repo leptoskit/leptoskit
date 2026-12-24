@@ -68,6 +68,8 @@ View()
 
 `Keyboard` offers `Text`, `Email`, `Number`, `Decimal`, `Phone`, `Url`, and `Search`. `Capitalize` offers `None`, `Words`, `Sentences`, and `Characters`. `SubmitLabel` offers `Done`, `Go`, `Next`, `Search`, and `Send`. `read_only` refuses edits but keeps the field selectable and copyable, and is announced as `aria-readonly`.
 
+A `NumberInput` without a `keyboard` gets digits, a decimal separator, and a minus sign on phones, as `<input type="number">` does. Ask for `Number` when it only takes whole numbers from zero.
+
 What each platform honours:
 
 - The web gets a matching `type` (`email`, `tel`, `url`, `search`), or an `inputmode` (`numeric`, `decimal`) where HTML has no type, plus `readonly`, `maxlength`, `autocapitalize`, `autocorrect`, `spellcheck`, and `enterkeyhint`.
