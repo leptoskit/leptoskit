@@ -98,7 +98,7 @@ impl SessionView {
 					None => push(&mut self.rpc, attempt.clone()),
 				}
 			}
-			Event::Picked { .. } => {}
+			Event::Picked { .. } | Event::Pressed { .. } => {}
 			Event::ReactiveGraph { graph } => self.reactive_graph = Some((**graph).clone()),
 		}
 	}

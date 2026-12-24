@@ -340,7 +340,8 @@ struct MacRendererTests {
         window.contentView = view
         var outlines: [DevtoolsOutline] = []
         let link = DevtoolsLink(
-            highlight: { nil }, outlines: { outlines }, picking: { false }, pick: { _, _ in false })
+            highlight: { nil }, drawing: { DevtoolsDrawing(outlines: outlines) }, picking: { false },
+            pick: { _, _ in false })
         let renderer = MacWidgetRenderer(view: view, devtools: link)
 
         try renderer.render(decode("""

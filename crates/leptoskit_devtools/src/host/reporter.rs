@@ -34,6 +34,7 @@ use leptoskit_devtools_protocol::HISTORY;
 use leptoskit_devtools_protocol::Hello;
 use leptoskit_devtools_protocol::MatchKey;
 use leptoskit_devtools_protocol::NodeRef;
+use leptoskit_devtools_protocol::Panel;
 use leptoskit_devtools_protocol::RpcAttempt;
 use leptoskit_devtools_protocol::Tone;
 use leptoskit_devtools_protocol::Tree;
@@ -67,6 +68,10 @@ const GUEST_GRACE: Duration = Duration::from_millis(500);
 
 /// How long such a reporter waits at most, for a guest that never renders.
 const GUEST_WAIT: Duration = Duration::from_secs(3);
+
+/// How long the panel stays after its hub is gone, while the next one gets to
+/// know the app.
+const PANEL_GRACE: Duration = Duration::from_secs(3);
 
 /// The most values the reporter keeps for one guest.
 const MAX_GUEST_VALUES: usize = 1024;
@@ -237,6 +242,30 @@ impl Reporter {
 		self.shared.outlines().clone()
 	}
 
+	/// The panel the hub last asked the app to show, if any.
+	///
+	/// Another guest can report to another hub, as the two versions of a
+	/// review do. The panel then stays for a moment, so that it doesn't flicker
+	/// while the new hub gets to know the app.
+	#[must_use]
+	pub fn panel(&self) -> Option<Panel> {
+		let shown = self.shared.panel();
+		shown
+			.until
+			.is_none_or(|until| Instant::now() < until)
+			.then(|| shown.panel.clone())
+			.flatten()
+	}
+
+	/// Tells the hub that somebody pressed the panel's button `button`, with
+	/// what they wrote in its field.
+	pub fn press(&self, button: impl Into<String>, text: impl Into<String>) {
+		let _ = self.sender.send(Message::Pressed {
+			button: button.into(),
+			text: text.into(),
+		});
+	}
+
 	/// Whether the hub asked to pick a node with the next tap.
 	#[must_use]
 	pub fn picking(&self) -> bool {
@@ -357,11 +386,19 @@ impl Drop for Source {
 	}
 }
 
+/// The panel, and until when to show it once its hub is gone.
+#[derive(Default)]
+struct Shown {
+	panel: Option<Panel>,
+	until: Option<Instant>,
+}
+
 /// What the reporter's threads and the host share.
 #[derive(Default)]
 struct Shared {
 	highlight: Mutex<Option<Highlight>>,
 	outlines: Mutex<Vec<Outline>>,
+	panel: Mutex<Shown>,
 	picking: AtomicBool,
 	profiling: AtomicBool,
 	/// The open session, for the command thread.
@@ -381,6 +418,10 @@ impl Shared {
 
 	fn outlines(&self) -> MutexGuard<'_, Vec<Outline>> {
 		self.outlines.lock().unwrap_or_else(PoisonError::into_inner)
+	}
+
+	fn panel(&self) -> MutexGuard<'_, Shown> {
+		self.panel.lock().unwrap_or_else(PoisonError::into_inner)
 	}
 
 	fn session(&self) -> MutexGuard<'_, Option<HostAgent>> {
@@ -404,6 +445,11 @@ enum Message {
 	Picked(u64, u64),
 	/// A tap picked whatever the shown tree has under it.
 	Tap(u64, f32, f32),
+	/// Somebody pressed a button of the panel.
+	Pressed {
+		button: String,
+		text: String,
+	},
 	/// The hub sent a command.
 	Command(Command),
 	/// The hub forgot this session.
@@ -472,7 +518,8 @@ struct Worker {
 	changed: bool,
 	/// Commits waiting to be sent, the newest [`HISTORY`] of them.
 	commits: VecDeque<CommitRecord>,
-	picked: Vec<Event>,
+	/// What somebody tapped for the hub, waiting to be sent.
+	taps: Vec<Event>,
 	/// The session's next commit number.
 	seq: u64,
 	/// Plugin calls waiting to be sent, the newest [`HISTORY`] of them.
@@ -516,7 +563,7 @@ impl Worker {
 			snapshot: true,
 			changed: false,
 			commits: VecDeque::new(),
-			picked: Vec::new(),
+			taps: Vec::new(),
 			seq: 0,
 			calls: VecDeque::new(),
 			calls_epoch: leptoskit_bridge::devtools::now_ms(),
@@ -591,7 +638,7 @@ impl Worker {
 			|| !self.commits.is_empty()
 			|| !self.calls.is_empty()
 			|| !self.rpc.is_empty()
-			|| !self.picked.is_empty()
+			|| !self.taps.is_empty()
 			|| (self.current.is_some() && !self.dirty.is_empty())
 	}
 
@@ -629,6 +676,7 @@ impl Worker {
 					self.pick(current, node);
 				}
 			}
+			Message::Pressed { button, text } => self.taps.push(Event::Pressed { button, text }),
 			Message::Command(command) => self.command(command),
 			Message::Gone(gone) => {
 				if self.agent.as_ref().is_some_and(|agent| agent.is(&gone)) {
@@ -797,7 +845,7 @@ impl Worker {
 		self.commits.clear();
 		self.calls.clear();
 		self.rpc.clear();
-		self.picked.clear();
+		self.taps.clear();
 		self.disconnect();
 	}
 
@@ -814,7 +862,7 @@ impl Worker {
 			.map(|node| node.key);
 
 		if let Some(key) = key {
-			self.picked.push(Event::Picked {
+			self.taps.push(Event::Picked {
 				node: NodeRef::Native(node),
 				key: key.clone(),
 			});
@@ -843,6 +891,7 @@ impl Worker {
 			| Command::SetState { .. }
 			| Command::InspectReactiveGraph) => self.to_guest(command),
 			Command::Annotate { annotations } => self.outline(annotations),
+			Command::Panel { panel } => *self.shared.panel() = Shown { panel, until: None },
 			// Only the web agent edits classes.
 			Command::SetClasses { .. } => {}
 		}
@@ -940,6 +989,10 @@ impl Worker {
 
 	fn disconnect(&mut self) {
 		self.agent = None;
+		self.shared
+			.panel()
+			.until
+			.get_or_insert_with(|| Instant::now() + PANEL_GRACE);
 		self.shared.publish(None);
 		self.next_connect = Instant::now();
 	}
@@ -1059,7 +1112,7 @@ impl Worker {
 				.drain(..)
 				.map(|attempt| Event::RpcAttempt { attempt }),
 		);
-		events.append(&mut self.picked);
+		events.append(&mut self.taps);
 	}
 
 	/// Hands the events to the hub, and decides when to try again.

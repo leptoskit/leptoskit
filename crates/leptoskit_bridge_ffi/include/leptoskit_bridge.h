@@ -350,8 +350,12 @@ void lk_dev_destroy(lk_dev *development);
  * and otherwise width by height at anchor_x, anchor_y in the anchor's child
  * coordinates (a scroll view's content). Overlay is what else to draw, as
  * JSON: {"outlines":[{"node","anchor","left","top","width","height","label",
- * "tone"}]}, placed the same way, with tone look, added, removed, or changed.
- * It is empty with nothing to draw; release it. Picking is 1 while the hub
+ * "tone"}],"panel":{"caption","title","text","choices":[{"id","label",
+ * "strong"}],"field","buttons":[{"id","label","strong"}]}}. The outlines are
+ * placed the same way, with tone look, added, removed, or changed. The panel
+ * is a card over the app, and every part of it can be missing. Overlay is
+ * empty with nothing to draw; release it. Press says which of the panel's
+ * buttons was pressed and what its field had in it. Picking is 1 while the hub
  * waits for a tap; pick takes that tap, given as the drawn view it landed in
  * and the point in its child coordinates, returning 1 when the tap is the
  * hub's and must not reach the app. */
@@ -369,6 +373,8 @@ int32_t lk_devtools_hub(const uint8_t *url, size_t url_len, const uint8_t *app, 
 int32_t lk_devtools_active(void);
 int32_t lk_devtools_highlight(lk_devtools_frame *out);
 lk_buffer lk_devtools_overlay(void);
+int32_t lk_devtools_press(const uint8_t *button, size_t button_len, const uint8_t *written,
+                          size_t written_len);
 int32_t lk_devtools_picking(void);
 int32_t lk_devtools_pick(size_t view, float x, float y);
 

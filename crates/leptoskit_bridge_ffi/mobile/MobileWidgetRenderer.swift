@@ -154,6 +154,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var root: Int?
     /// The DevTools highlight and picking, in apps `leptoskit dev` reports to a hub.
     private(set) var devtools: DevtoolsOverlay?
+    /// What a guided review says, while there is one.
+    private(set) var guide: DevtoolsPanel?
     init(view: UIView, devtools link: DevtoolsLink? = DevtoolsLink.live()) {
         self.view = view
         super.init()
@@ -171,8 +173,28 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         let overlay = DevtoolsOverlay(
             link: link, widget: { [weak self] in self?.widgets[$0] },
             node: { [weak self] view in self?.widgets[view.tag] === view ? view.tag : nil })
+        overlay.onGuide = { [weak self] in self?.show($0, press: link.press) }
         overlay.attach(to: view)
         devtools = overlay
+    }
+
+    /// Shows what a guided review says above everything else, or nothing.
+    private func show(_ says: DevtoolsGuide?, press: @escaping (String, String) -> Void) {
+        guard let says else {
+            guide?.removeFromSuperview()
+            guide = nil
+
+            return
+        }
+
+        let panel = guide ?? DevtoolsPanel(press: press)
+
+        if guide == nil {
+            panel.attach(to: view)
+            guide = panel
+        }
+
+        panel.show(says)
     }
     func close() {
         open = false
@@ -186,6 +208,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         focusTarget = nil
         devtools?.close()
         devtools = nil
+        guide?.removeFromSuperview()
+        guide = nil
 
         onRiveViewportChange = nil
 

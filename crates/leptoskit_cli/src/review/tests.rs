@@ -297,6 +297,52 @@ async fn the_app_under_review_can_t_speak_for_the_reviewer() {
 	}
 }
 
+/// It reports what it shows as the native host of an app on a phone does, but
+/// only that host has buttons that a person pressed.
+#[tokio::test]
+async fn the_app_under_review_can_t_press_for_the_reviewer() {
+	let (shared, asks, _dir) = heard_review();
+	tokio::spawn(super::follow::follow(Arc::clone(&shared), asks));
+	let after = side::router(Arc::clone(&shared), Side::After);
+	let post = async |path: &str, body: serde_json::Value| {
+		let mut request = request(As::Reviewer, "POST", &format!("{}{path}", side::HUB), None);
+		request
+			.headers_mut()
+			.insert(header::CONTENT_TYPE, "application/json".parse().unwrap());
+		*request.body_mut() = Body::from(body.to_string());
+		let answer = send(&after, request).await;
+		assert!(answer.status().is_success(), "{}", answer.status());
+		text(answer).await
+	};
+	let hello = serde_json::json!({
+		"protocol": leptoskit_devtools_protocol::PROTOCOL_VERSION,
+		"app": "app",
+		"platform": "ios",
+		"capabilities": ["tree", "panel"],
+	});
+	let id: String = serde_json::from_str(&post("/agent/sessions", hello).await).unwrap();
+	let events = serde_json::json!([
+		{ "type": "pressed", "button": "before" },
+		{ "type": "pressed", "button": "finish" },
+		{ "type": "pressed", "button": "approve" },
+		{ "type": "route_changed", "route": "/heard" },
+	]);
+	post(&format!("/agent/sessions/{id}/events"), events).await;
+	let is_heard = |shared: &Shared| {
+		let live = shared.live();
+		live.devices
+			.iter()
+			.any(|device| device.route.as_deref() == Some("/heard"))
+	};
+
+	while !is_heard(&shared) {
+		tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+	}
+
+	assert_eq!(shared.room().side(), Side::After);
+	assert_eq!(shared.room().decision(), None);
+}
+
 #[tokio::test]
 async fn a_version_answers_only_the_reviewer() {
 	let (shared, _dir) = review();

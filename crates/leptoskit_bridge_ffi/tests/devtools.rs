@@ -29,6 +29,7 @@ use leptoskit_bridge_ffi::devtools::lk_devtools_hub;
 use leptoskit_bridge_ffi::devtools::lk_devtools_overlay;
 use leptoskit_bridge_ffi::devtools::lk_devtools_pick;
 use leptoskit_bridge_ffi::devtools::lk_devtools_picking;
+use leptoskit_bridge_ffi::devtools::lk_devtools_press;
 use leptoskit_bridge_ffi::lk_buffer_release;
 use leptoskit_devtools_protocol::Annotation;
 use leptoskit_devtools_protocol::Command;
@@ -37,6 +38,8 @@ use leptoskit_devtools_protocol::Hello;
 use leptoskit_devtools_protocol::MatchKey;
 use leptoskit_devtools_protocol::Node;
 use leptoskit_devtools_protocol::NodeRef;
+use leptoskit_devtools_protocol::Panel;
+use leptoskit_devtools_protocol::PanelButton;
 use leptoskit_devtools_protocol::Snapshot;
 use leptoskit_devtools_protocol::Tone;
 use leptoskit_devtools_protocol::TreeOp;
@@ -574,6 +577,58 @@ fn draws_outlines(hub: &Hub, session: &str, snapshot: &Snapshot) {
 	eventually("the outlines to go", || overlay().is_null());
 }
 
+/// A review's panel is drawn by the platform, which says what is pressed.
+fn shows_a_panel(hub: &Hub, session: &str) {
+	hub.send(
+		session,
+		Command::Panel {
+			panel: Some(Panel {
+				title: "The new button".into(),
+				field: Some("What should be different?".into()),
+				buttons: vec![PanelButton {
+					id: "send".into(),
+					label: "Send".into(),
+					strong: true,
+				}],
+				..Panel::default()
+			}),
+		},
+	);
+	eventually("the panel", || !overlay().is_null());
+	assert_eq!(
+		overlay(),
+		serde_json::json!({
+			"outlines": [],
+			"panel": {
+				"title": "The new button",
+				"field": "What should be different?",
+				"buttons": [{"id": "send", "label": "Send", "strong": true}],
+			},
+		})
+	);
+	let (button, written) = ("send", "Größer, please");
+	// SAFETY: Both inputs live for the call.
+	let told = unsafe {
+		lk_devtools_press(
+			button.as_ptr(),
+			button.len(),
+			written.as_ptr(),
+			written.len(),
+		)
+	};
+	assert_eq!(told, 1);
+	let pressed = hub.wait("the press", |state| {
+		state.events.iter().find_map(|(_, event)| match event {
+			Event::Pressed { button, text } => Some((button.clone(), text.clone())),
+			_ => None,
+		})
+	});
+	assert_eq!(pressed, (button.to_owned(), written.to_owned()));
+
+	hub.send(session, Command::Panel { panel: None });
+	eventually("the panel to go", || overlay().is_null());
+}
+
 /// Taps pick whatever is under them, given in the coordinates of the drawn
 /// view they landed in, and never reach the guest.
 fn picks_by_tap(hub: &Hub, session: &str, snapshot: &Snapshot) {
@@ -680,6 +735,7 @@ fn an_app_reports_its_tree_commits_and_commands_across_a_reload() {
 
 	draws_highlights(&hub, &session, &snapshot);
 	draws_outlines(&hub, &session, &snapshot);
+	shows_a_panel(&hub, &session);
 	hub.send(&session, Command::RequestSnapshot);
 	hub.snapshot(1);
 

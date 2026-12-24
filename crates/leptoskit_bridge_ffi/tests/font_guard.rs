@@ -43,6 +43,7 @@ const SYSTEM_FONTS: &[&str] = &[
 ];
 
 const UPDATE_NOTICE: &str = "leptoskit_bridge_ffi/mobile/MobileUpdateNotice.swift";
+const DEVTOOLS_PANEL: &str = "leptoskit_bridge_ffi/mobile/DevtoolsPanel.swift";
 
 /// Where a system font may be made, how many times, and the call that each
 /// such file makes first to draw a declared face instead.
@@ -84,6 +85,22 @@ const DESIGNATED: &[(&str, &str, usize, &str)] = &[
 		".systemFont(",
 		1,
 		"words.font",
+	),
+	// A review's panel is a card over the app, with words that aren't the
+	// app's.
+	(DEVTOOLS_PANEL, ".preferredFont(", 5, "title.font"),
+	(DEVTOOLS_PANEL, ".systemFont(", 2, "action.font"),
+	(
+		"leptoskit_bridge_ffi/mobile/NativeDevtoolsPanel.kt",
+		"Typeface.DEFAULT",
+		3,
+		"title.typeface",
+	),
+	(
+		"leptoskit_bridge_ffi/mobile/NativeDevtoolsPanel.kt",
+		"typeface =",
+		3,
+		"title.typeface",
 	),
 	// The Android system font, for text that names no declared family, and any
 	// face as heavy as a text view draws it for someone who turned on bold

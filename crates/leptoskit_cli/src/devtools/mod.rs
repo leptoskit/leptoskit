@@ -53,6 +53,7 @@ use leptoskit_devtools_protocol::SessionState;
 use serde::Serialize;
 use tokio::sync::broadcast;
 
+use self::sessions::Agents;
 use self::sessions::ApiError;
 use self::sessions::EXPIRY;
 use self::sessions::POLL;
@@ -175,7 +176,7 @@ struct HubInfo {
 }
 
 fn router(state: Arc<HubState>) -> Router {
-	let agents = state.sessions.agent_routes();
+	let agents = state.sessions.agent_routes(Agents::Page);
 	Router::new()
 		.route("/api/hub", get(hub))
 		.route("/api/sessions", get(sessions))

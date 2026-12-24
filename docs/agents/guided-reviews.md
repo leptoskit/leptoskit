@@ -56,6 +56,10 @@ The response that carries a guest names the hub to report to, in the `leptoskit-
 
 A phone draws the same outlines as a browser. The reporter keeps the list the review sent (`Command::Annotate`) and places each element as it does the DevTools highlight. The overlays in `DevtoolsOverlay.swift` and `NativeWidgetRenderer.kt` read it with `lk_devtools_overlay`, as JSON, ten times a second. They leave out an element that a scroll view has scrolled away.
 
+The same call carries the panel: a card over the app with the step, the switch between the versions, and a place to write. `review/panel.rs` decides everything on it, words and buttons, and sends it with `Command::Panel`. The app draws it (`DevtoolsPanel.swift`, `NativeDevtoolsPanel.kt`) and answers with `Event::Pressed` and the button's id. So an installed app shows what a newer review has to say, and what a button does is tested here, without a phone. Only iOS and Android have it (`Capability::Panel`), since a computer has room for the page beside the app. Each version reports to a hub of its own, so the reporter keeps the last panel for three seconds when the hub changes.
+
+A press on the panel can approve the change, so it has to come from a person. A web page under review reports to the same sessions, and the app's own code can send what the agent in it can. So `Agents::Page` in `devtools/sessions.rs` drops `Pressed`, and only the phone's address, which carries the link's token, takes it. A native app's code runs as a guest, and its host sends the event.
+
 A phone shows one version at a time. So `follow.rs` keeps the last tree of each screen a phone showed, to compare the versions with, and the screen it was on, to open that one in the other version. A new build of a version clears what is kept of it.
 
 The review stays inside development builds. App Store guideline [2.5.2](https://developer.apple.com/app-store/review/guidelines/) doesn't let a store app load code that changes what it does, and Expo moved its [pull request previews](https://expo.dev/blog/feature-previews-from-pull-requests) to development builds too.
@@ -70,7 +74,6 @@ Every message is an entry with a number, kept in `.leptoskit/review/rooms/<branc
 
 ## What comes next
 
-- **A bar in the app on the phone,** with the step's text and the Before and After switch, so the phone alone is enough. Today the switch is on the computer, or on the review's page in the phone's browser.
 - **A relay in LeptosKit Cloud,** so `--share` needs no settings beyond `lk cloud login`, and the link and the code in a comment on the pull request.
 - **Hosted reviews.** The same room and page over preview deployments of both commits, so a review doesn't need the computer that made the change.
 - **Desktop windows.** The comparison and the outlines work on any session; the command only starts web versions today.

@@ -14,7 +14,7 @@ let controllerTargets: [Target] = [
             "mobile/LeptosKitView.kt", "mobile/WidgetStyle.swift", "mobile/NativeReleases.kt",
             "mobile/WidgetTextStyle.swift", "mobile/WidgetImageStyle.swift", "mobile/WidgetAccessibility.swift",
             "mobile/NativeReleases.swift", "mobile/LeptosKitApplicationView.kt",
-            "mobile/MobileWidgetRenderer.swift", "mobile/MobileWidgetControls.swift",
+            "mobile/MobileWidgetRenderer.swift", "mobile/MobileWidgetControls.swift", "mobile/DevtoolsPanel.swift",
             "mobile/MobileOverlayView.swift", "mobile/MobileOverlayPanel.swift",
             "mobile/LeptosKitViewController.swift",
             "mobile/MobileApplicationChrome.swift", "desktop/LeptosKitMacViewController.swift",
@@ -28,7 +28,7 @@ let controllerTargets: [Target] = [
             "mobile/NativeOverlayView.kt", "mobile/NativeAccessibility.kt",
             "mobile/LeptosKitApplicationController.swift", "mobile/app.cpp",
             "mobile/MobileApplicationTeardown.swift", "mobile/NativeDevelopmentGuests.swift",
-            "mobile/NativeDevelopmentGuests.kt", "mobile/NativeHeadlessGuest.kt",
+            "mobile/NativeDevelopmentGuests.kt", "mobile/NativeDevtoolsPanel.kt", "mobile/NativeHeadlessGuest.kt",
             "mobile/MobileApplicationDevelopment.swift",
             "mobile/MobileApplicationGuests.swift"
         ],

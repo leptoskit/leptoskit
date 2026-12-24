@@ -309,7 +309,8 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         var ancestor = touched
 
         while let current = ancestor {
-            if current is UITextField || current is UITextView { return false }
+            // A review's panel puts the keyboard away itself, after its buttons have done their work.
+            if current is UITextField || current is UITextView || current is DevtoolsPanel { return false }
             ancestor = current.superview
         }
 

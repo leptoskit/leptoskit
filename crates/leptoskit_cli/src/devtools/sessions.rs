@@ -149,14 +149,35 @@ impl Sessions {
 		true
 	}
 
-	/// What agents call.
-	pub(crate) fn agent_routes(self: &Arc<Self>) -> Router {
+	/// What agents of one kind call.
+	pub(crate) fn agent_routes(self: &Arc<Self>, agents: Agents) -> Router {
 		Router::new()
 			.route("/agent/sessions", post(create_session))
-			.route("/agent/sessions/{id}/events", post(events))
+			.route(
+				"/agent/sessions/{id}/events",
+				post(move |state, id, body| events(agents, state, id, body)),
+			)
 			.route("/agent/sessions/{id}/commands", get(commands))
 			.route("/agent/sessions/{id}/end", post(end))
 			.with_state(Arc::clone(self))
+	}
+}
+
+/// Who reports what an app shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Agents {
+	/// A web page. The app's own code is in it too, and can send whatever the
+	/// agent can.
+	Page,
+	/// The host of a native app, which the app's code can't speak for.
+	Host,
+}
+
+impl Agents {
+	/// Whether an event is what it says. Only a person presses a button of a
+	/// panel, and a review takes that for their answer.
+	fn may_send(self, event: &Event) -> bool {
+		self == Self::Host || !matches!(event, Event::Pressed { .. })
 	}
 }
 
@@ -240,6 +261,7 @@ async fn create_session(
 }
 
 async fn events(
+	agents: Agents,
 	State(state): State<Arc<Sessions>>,
 	Path(id): Path<String>,
 	Json(events): Json<Vec<Event>>,
@@ -250,7 +272,7 @@ async fn events(
 		let session = sessions.get_mut(&id).ok_or_else(ApiError::not_found)?;
 		session.info.last_seen_ms = now_ms();
 
-		for event in events {
+		for event in events.into_iter().filter(|event| agents.may_send(event)) {
 			session.view.apply(&event);
 			state.broadcast(Change::Event {
 				session: id.clone(),

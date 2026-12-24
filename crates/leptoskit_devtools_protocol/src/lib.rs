@@ -178,6 +178,8 @@ pub enum Capability {
 	ReactiveGraph,
 	/// Outlining several elements at once, each with a label.
 	Annotations,
+	/// Showing a [`Panel`] over the app.
+	Panel,
 }
 
 /// The first message of a session.
@@ -775,6 +777,14 @@ pub enum Event {
 		/// The picked node's match key.
 		key: MatchKey,
 	},
+	/// Somebody pressed a button of the [`Panel`].
+	Pressed {
+		/// The button's id.
+		button: String,
+		/// What they wrote in the panel's field, if it has one.
+		#[serde(default, skip_serializing_if = "String::is_empty")]
+		text: String,
+	},
 	/// Updated causal reactive graph and flight recorder snapshot.
 	ReactiveGraph {
 		/// The reactive graph snapshot.
@@ -807,6 +817,47 @@ pub enum Tone {
 	Changed,
 }
 
+/// A card an app shows over itself, for whoever holds the phone.
+///
+/// The hub decides everything on it, and an app only draws it and says what
+/// was pressed. An installed app then shows what a newer hub has to say.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Panel {
+	/// A few words above the title, such as `Step 2 of 3`. They are all that
+	/// is left when the panel is folded away.
+	#[serde(skip_serializing_if = "String::is_empty")]
+	pub caption: String,
+	/// What it is about, in one line.
+	#[serde(skip_serializing_if = "String::is_empty")]
+	pub title: String,
+	/// More about it. Each line is a paragraph.
+	#[serde(skip_serializing_if = "String::is_empty")]
+	pub text: String,
+	/// A switch between a few things, of which one stands out.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub choices: Vec<PanelButton>,
+	/// The words an empty field shows, when there is something to write.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub field: Option<String>,
+	/// What to press, in reading order.
+	#[serde(skip_serializing_if = "Vec::is_empty")]
+	pub buttons: Vec<PanelButton>,
+}
+
+/// A button of a [`Panel`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanelButton {
+	/// The name [`Event::Pressed`] uses.
+	pub id: String,
+	/// The words on it.
+	pub label: String,
+	/// Whether it stands out: the choice that is on, or the button to press
+	/// next.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub strong: bool,
+}
+
 /// A command the hub sends to an agent.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -829,6 +880,13 @@ pub enum Command {
 	Annotate {
 		/// The elements.
 		annotations: Vec<Annotation>,
+	},
+	/// Show a panel over the app in place of the one before, or none. Only a
+	/// session with [`Capability::Panel`] understands it.
+	Panel {
+		/// The panel.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		panel: Option<Panel>,
 	},
 	/// Turn picking on or off.
 	Pick {
@@ -1119,6 +1177,20 @@ mod tests {
 					label: "New".into(),
 					tone: Tone::Added,
 				}],
+			},
+			Command::Panel { panel: None },
+			Command::Panel {
+				panel: Some(Panel {
+					caption: "Step 1 of 2".into(),
+					title: "The new button".into(),
+					choices: vec![PanelButton {
+						id: "after".into(),
+						label: "After".into(),
+						strong: true,
+					}],
+					field: Some("What should be different?".into()),
+					..Panel::default()
+				}),
 			},
 			Command::SetClasses {
 				node: NodeRef::Web("body/div[1]".into()),

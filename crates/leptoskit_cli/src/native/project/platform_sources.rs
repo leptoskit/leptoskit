@@ -68,6 +68,7 @@ pub(crate) const IOS: &[&str] = &[
 	"mobile/MobileOverlayView.swift",
 	"mobile/MobileOverlayPanel.swift",
 	"mobile/DevtoolsOverlay.swift",
+	"mobile/DevtoolsPanel.swift",
 	"mobile/MobileApplicationChrome.swift",
 	"mobile/MobileApplicationTeardown.swift",
 	"mobile/MobileApplicationDevelopment.swift",
@@ -106,5 +107,6 @@ pub(crate) const ANDROID: &[&str] = &[
 	"mobile/NativeFonts.kt",
 	"mobile/NativeApplicationTeardown.kt",
 	"mobile/NativeDevelopmentGuests.kt",
+	"mobile/NativeDevtoolsPanel.kt",
 	"mobile/NativeHeadlessGuest.kt",
 ];
