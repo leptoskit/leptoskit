@@ -77,6 +77,14 @@ const DESIGNATED: &[(&str, &str, usize, &str)] = &[
 	),
 	// The host's update status label sits outside the guest's layout tree.
 	(UPDATE_NOTICE, ".preferredFont(", 1, "text.font"),
+	// The words at a review's outlines lie over the app, and nothing lays them
+	// out.
+	(
+		"leptoskit_bridge_ffi/mobile/DevtoolsOverlay.swift",
+		".systemFont(",
+		1,
+		"words.font",
+	),
 	// The Android system font, for text that names no declared family, and any
 	// face as heavy as a text view draws it for someone who turned on bold
 	// text.

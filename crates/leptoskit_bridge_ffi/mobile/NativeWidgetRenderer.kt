@@ -1655,7 +1655,7 @@ internal class NativeDevtoolsOverlay(
 
         TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            typeface = Typeface.DEFAULT_BOLD
+            isFakeBoldText = true
         }
     private val fill = Paint().apply { color = FILL }
     private val stroke =
