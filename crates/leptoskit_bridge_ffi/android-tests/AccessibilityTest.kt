@@ -340,6 +340,8 @@ class AccessibilityTest {
             }
             val list = root.getChildAt(0) as ViewGroup
             assertEquals(3, info(list).collectionInfo.columnCount)
+            // TalkBack doesn't count what is in a TabWidget.
+            assertEquals("android.widget.HorizontalScrollView", info(list).className)
             val second = info(list.getChildAt(1))
             assertEquals(1, second.collectionItemInfo.columnIndex)
             assertTrue(second.isSelected)
