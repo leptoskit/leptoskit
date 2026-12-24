@@ -20,6 +20,7 @@ use leptoskit_native::components::RadioGroup;
 use leptoskit_native::components::ScrollView;
 use leptoskit_native::components::Slider;
 use leptoskit_native::components::SliderState;
+use leptoskit_native::components::Status;
 use leptoskit_native::components::Switch;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
@@ -282,6 +283,19 @@ fn hidden_and_translucent_subtrees_disappear() {
 	let rows = lines(&tree, 20, 3);
 	assert_eq!(rows[0].trim(), "visible");
 	assert_eq!(rows[1], " ".repeat(20));
+}
+
+#[test]
+fn words_for_screen_readers_only_take_no_room() {
+	let tree = Column()
+		.child(Text("before"))
+		.child(Status("3 suggestions").class("sr-only"))
+		.child(Text("after"));
+
+	let rows = lines(&tree, 20, 3);
+	assert_eq!(rows[0].trim(), "before");
+	assert_eq!(rows[1].trim(), "after");
+	assert_eq!(rows[2], " ".repeat(20));
 }
 
 #[test]

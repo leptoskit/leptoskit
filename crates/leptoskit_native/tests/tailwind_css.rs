@@ -327,6 +327,32 @@ fn truncate_yields_to_display_utilities() {
 }
 
 #[test]
+fn words_for_screen_readers_only_take_one_unseen_pixel() {
+	assert_css(
+		"sr-only",
+		&[
+			"position:absolute;",
+			"width:1px;",
+			"height:1px;",
+			"overflow:hidden;",
+			"margin:-1px;",
+			"padding:0;",
+			"clip-path:inset(50%);",
+			"white-space:nowrap;",
+		],
+	);
+
+	// Back on a wide screen, with the class's own padding.
+	let css = css("p-2 sr-only md:not-sr-only");
+	assert!(
+		css.find(".sr-only{").unwrap() < css.find(".p-2{").unwrap(),
+		"{css}"
+	);
+	assert!(css.contains("width:auto;"), "{css}");
+	assert!(css.contains("clip-path:none;"), "{css}");
+}
+
+#[test]
 fn hover_applies_only_to_a_resting_pointer() {
 	let sheet = css("bg-white hover:bg-black active:bg-red-500");
 	assert!(

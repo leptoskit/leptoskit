@@ -243,6 +243,9 @@ pub(super) enum Declaration {
 	/// `truncate`: one line, clipped with an ellipsis. The web only; native
 	/// labels wrap as before.
 	Truncate,
+	/// What else `sr-only` needs on the web to show nothing of its one pixel,
+	/// and `not-sr-only` takes back. A native platform clips to the pixel.
+	Unseen(bool),
 	/// Letter spacing, in ems, from `tracking-*`. The web only.
 	Tracking(f32),
 	/// The mouse pointer over the element, from `cursor-*`. The web only:
@@ -928,6 +931,29 @@ impl Declaration {
 				write(output, important, "overflow", "hidden");
 				write(output, important, "text-overflow", "ellipsis");
 				write(output, important, "white-space", "nowrap");
+			}
+			Self::Unseen(unseen) => {
+				write(output, important, "padding", "0");
+				write(
+					output,
+					important,
+					"margin",
+					if *unseen { "-1px" } else { "0" },
+				);
+				write(
+					output,
+					important,
+					"clip-path",
+					if *unseen { "inset(50%)" } else { "none" },
+				);
+				// A screen reader runs the words together when each is on a
+				// line of its own.
+				write(
+					output,
+					important,
+					"white-space",
+					if *unseen { "nowrap" } else { "normal" },
+				);
 			}
 			Self::Tracking(ems) => write(output, important, "letter-spacing", &format!("{ems}em")),
 			Self::Cursor(cursor) => write(output, important, "cursor", cursor),
