@@ -6,6 +6,7 @@
 //! everything again from what the sessions last reported.
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
@@ -17,12 +18,15 @@ use leptoskit_devtools_protocol::Command;
 use leptoskit_devtools_protocol::Event;
 use leptoskit_devtools_protocol::MatchKey;
 use leptoskit_devtools_protocol::NodeRef;
+use leptoskit_devtools_protocol::Platform;
 use leptoskit_devtools_protocol::SessionId;
 use leptoskit_devtools_protocol::SessionState;
+use leptoskit_devtools_protocol::SessionView;
 use leptoskit_devtools_protocol::Tone;
 use leptoskit_devtools_protocol::Tree;
 use leptoskit_review::Action;
 use leptoskit_review::Ask;
+use leptoskit_review::BuildState;
 use leptoskit_review::Device;
 use leptoskit_review::Difference;
 use leptoskit_review::Live;
@@ -49,6 +53,9 @@ const ANSWERING: Duration = Duration::from_millis(1500);
 
 /// The most elements outlined in one app at a time.
 const MAX_OUTLINES: usize = 12;
+
+/// The most screens kept of a phone's versions.
+const MAX_REMEMBERED: usize = 64;
 
 /// The longest label on an outline, in characters.
 const MAX_LABEL: usize = 64;
@@ -116,6 +123,8 @@ struct Follower {
 	live: Live,
 	/// The session that said something last, for each version.
 	front: HashMap<Side, SessionId>,
+	/// The sessions that were open the last time.
+	arrived: HashSet<SessionId>,
 	/// The screen each session was on.
 	routes: HashMap<SessionId, String>,
 	/// Where we sent a session, and when.
@@ -124,6 +133,11 @@ struct Follower {
 	drawn: HashMap<SessionId, Vec<Annotation>>,
 	/// The one difference to point at, instead of all of them.
 	pointed_at: Option<usize>,
+	/// A phone runs one version at a time, so its screens are compared with
+	/// what they looked like when it ran the other one.
+	remembered: HashMap<(Side, Platform, String), Tree>,
+	/// The screen a phone was on, to return to when it switches versions.
+	left_on: HashMap<Platform, String>,
 }
 
 impl Follower {
@@ -133,10 +147,13 @@ impl Follower {
 			shared,
 			live,
 			front: HashMap::new(),
+			arrived: HashSet::new(),
 			routes: HashMap::new(),
 			sent: HashMap::new(),
 			drawn: HashMap::new(),
 			pointed_at: None,
+			remembered: HashMap::new(),
+			left_on: HashMap::new(),
 		}
 	}
 
@@ -198,6 +215,11 @@ impl Follower {
 			}
 			// The element has done its work.
 			Action::Note { .. } => self.unpick().await,
+			// What a phone showed was another build's.
+			Action::Build {
+				side,
+				state: BuildState::Ready,
+			} => self.remembered.retain(|(of, ..), _| *of != side),
 			_ => {}
 		}
 	}
@@ -274,6 +296,13 @@ impl Follower {
 		let states = self.states().await;
 		let is_open = |id: &SessionId| states.iter().any(|(_, state)| state.info.id == *id);
 		self.front.retain(|_, id| is_open(id));
+		let arrived: Vec<SessionId> = states
+			.iter()
+			.map(|(_, state)| &state.info.id)
+			.filter(|id| !self.arrived.contains(*id))
+			.cloned()
+			.collect();
+		self.arrived.retain(is_open);
 		self.routes.retain(|id, _| is_open(id));
 		self.sent.retain(|id, _| is_open(id));
 		self.drawn.retain(|id, _| is_open(id));
@@ -289,7 +318,9 @@ impl Follower {
 				navigates: state.info.hello.has(Capability::Navigation),
 			})
 			.collect();
+		self.welcome(&states, &arrived).await;
 		self.keep_in_step(&states).await;
+		self.remember(&states);
 		self.live.screen = self.screen(&states);
 
 		if self
@@ -306,11 +337,63 @@ impl Follower {
 		self.shared.show(&self.live);
 	}
 
-	/// Takes the other version along when a person opens a screen in one.
+	/// Opens the right screen in a phone that just started a version: the one
+	/// it was on in the other version, or the stop's. The page does the same
+	/// for the copies in its frames.
+	async fn welcome(&mut self, states: &[(Side, SessionState)], arrived: &[SessionId]) {
+		self.arrived.extend(arrived.iter().cloned());
+
+		for (side, state) in states {
+			let platform = state.info.hello.platform;
+
+			if platform == Platform::Web || !arrived.contains(&state.info.id) {
+				continue;
+			}
+
+			let left_on = self.left_on.get(&platform).cloned();
+			let route = left_on.or_else(|| self.shared.room().stop()?.route.clone());
+
+			if let Some(route) = route {
+				self.send_to(*side, state, &route).await;
+			}
+		}
+	}
+
+	/// Keeps what phones show, for when they switch versions.
+	fn remember(&mut self, states: &[(Side, SessionState)]) {
+		for (side, state) in states {
+			let platform = state.info.hello.platform;
+			let (Some(tree), Some(route)) = (&state.view.tree, &state.view.route) else {
+				continue;
+			};
+			let is_answer = self
+				.sent
+				.get(&state.info.id)
+				.is_some_and(|sent| sent.elapsed() < ANSWERING);
+
+			if platform == Platform::Web {
+				continue;
+			}
+
+			// A version that just started is on its way to the screen.
+			if !is_answer {
+				self.left_on.insert(platform, route.clone());
+			}
+
+			if self.remembered.len() >= MAX_REMEMBERED {
+				self.remembered.clear();
+			}
+
+			self.remembered
+				.insert((*side, platform, path(route).to_owned()), tree.clone());
+		}
+	}
+
+	/// Takes the others along when a person opens a screen in one copy.
 	async fn keep_in_step(&mut self, states: &[(Side, SessionState)]) {
 		let mut went = None;
 
-		for (side, state) in states {
+		for (_, state) in states {
 			let Some(route) = &state.view.route else {
 				continue;
 			};
@@ -324,63 +407,67 @@ impl Follower {
 			// The first screen an app reports is where it opened, not
 			// somewhere a person went.
 			if was.is_some_and(|was| was != *route) && !is_answer {
-				went = Some((*side, state.info.hello.platform, route.clone()));
+				went = Some((id.clone(), route.clone()));
 			}
 		}
 
-		let Some((from, platform, route)) = went.filter(|_| self.live.in_step) else {
+		let Some((from, route)) = went.filter(|_| self.live.in_step) else {
 			return;
 		};
 
 		for (side, state) in states {
-			if *side != from && state.info.hello.platform == platform {
+			if state.info.id != from {
 				self.send_to(*side, state, &route).await;
 			}
 		}
 	}
 
-	/// The two copies to compare: the ones used last, on the same platform.
-	fn pair<'state>(
-		&self,
-		states: &'state [(Side, SessionState)],
-	) -> Option<(&'state SessionState, &'state SessionState)> {
-		let on = |side: Side| {
-			let front = self.front.get(&side);
-			let mut copies: Vec<&SessionState> = states
-				.iter()
-				.filter(|(of, state)| *of == side && state.view.tree.is_some())
-				.map(|(_, state)| state)
-				.collect();
-			copies.sort_by_key(|state| {
-				(
-					Some(&state.info.id) != front,
-					std::cmp::Reverse(state.info.connected_at_ms),
-				)
-			});
-			copies
-		};
-		let before = on(Side::Before);
-		on(Side::After).into_iter().find_map(|after| {
-			before
-				.iter()
-				.find(|before| before.info.hello.platform == after.info.hello.platform)
-				.map(|before| (*before, after))
-		})
-	}
-
-	/// What is different, when both versions show the same screen.
+	/// What is different, when both versions show the same screen: in the two
+	/// copies used last on one platform, or in a phone and what it showed
+	/// when it ran the other version.
 	fn screen(&self, states: &[(Side, SessionState)]) -> Option<Screen> {
-		let (before, after) = self.pair(states)?;
-		let (from, to) = (before.view.route.as_deref(), after.view.route.as_deref());
-
-		if from.map(path) != to.map(path) {
-			return None;
-		}
-
-		Some(Screen {
-			route: after.view.route.clone(),
-			differences: compare(before.view.tree.as_ref()?, after.view.tree.as_ref()?),
-		})
+		let mut copies: Vec<&(Side, SessionState)> = states
+			.iter()
+			.filter(|(_, state)| state.view.tree.is_some())
+			.collect();
+		copies.sort_by_key(|(side, state)| {
+			(
+				self.front.get(side) != Some(&state.info.id),
+				std::cmp::Reverse(state.info.connected_at_ms),
+			)
+		});
+		copies
+			.iter()
+			.filter(|(side, _)| *side == Side::After)
+			.find_map(|(_, after)| {
+				let platform = after.info.hello.platform;
+				copies
+					.iter()
+					.find(|(side, before)| {
+						*side == Side::Before && before.info.hello.platform == platform
+					})
+					.map(|(_, before)| difference(&before.view, &after.view))
+			})
+			.or_else(|| {
+				copies.iter().find_map(|(side, state)| {
+					let route = state.view.route.as_deref()?;
+					let other = self.remembered.get(&(
+						side.other(),
+						state.info.hello.platform,
+						path(route).to_owned(),
+					))?;
+					let shown = state.view.tree.as_ref()?;
+					let (before, after) = match side {
+						Side::Before => (shown, other),
+						Side::After => (other, shown),
+					};
+					Some(Some(Screen {
+						route: Some(route.to_owned()),
+						differences: compare(before, after),
+					}))
+				})
+			})
+			.flatten()
 	}
 
 	/// Outlines what to look at in every copy.
@@ -424,6 +511,20 @@ impl Follower {
 			self.drawn.insert(id.clone(), wanted);
 		}
 	}
+}
+
+/// What is different between two copies, when they show the same screen.
+fn difference(before: &SessionView, after: &SessionView) -> Option<Screen> {
+	let (from, to) = (before.route.as_deref(), after.route.as_deref());
+
+	if from.map(path) != to.map(path) {
+		return None;
+	}
+
+	Some(Screen {
+		route: after.route.clone(),
+		differences: compare(before.tree.as_ref()?, after.tree.as_ref()?),
+	})
 }
 
 /// The part of an address that names the screen.

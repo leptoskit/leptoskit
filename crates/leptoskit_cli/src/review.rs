@@ -13,6 +13,7 @@ mod checkout;
 pub(crate) mod client;
 mod follow;
 mod page;
+mod phone;
 mod report;
 mod server;
 mod side;
@@ -61,6 +62,10 @@ pub struct ReviewArgs {
 
 /// What a review starts with.
 #[derive(Debug, Args)]
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "each bool is an independent `review` flag"
+)]
 struct StartArgs {
 	/// The branch or commit to compare with. Without it, where this branch
 	/// left the main one.
@@ -77,6 +82,14 @@ struct StartArgs {
 	/// They need the link, which carries a token.
 	#[arg(long)]
 	expose: bool,
+	/// The name or address other devices reach this computer by, such as its
+	/// Tailscale name. Includes `--expose`.
+	#[arg(long, value_name = "HOST", value_parser = host)]
+	host: Option<String>,
+	/// Also build the native app for the LeptosKit app on your phone. It shows
+	/// the version the review is on, and switches with it. Includes `--expose`.
+	#[arg(long)]
+	phone: bool,
 	/// Open the review in the browser.
 	#[arg(long)]
 	open: bool,
@@ -204,6 +217,17 @@ fn start(arguments: &StartArgs) -> Result<()> {
 	let (config, root) = LeptoskitConfig::load()?;
 	config.ensure_application_root()?;
 	config.ensure_platform_enabled(leptoskit_config::Platform::Web)?;
+	anyhow::ensure!(
+		!arguments.phone
+			|| config
+				.app
+				.platforms
+				.iter()
+				.any(|platform| phone::runs(*platform)),
+		"this app isn't built for phones; add \"ios\" or \"android\" to `app.platforms`"
+	);
+	// A phone reaches the review over the network.
+	let expose = arguments.expose || arguments.phone || arguments.host.is_some();
 	let mut versions = checkout::prepare(&root, arguments.base.as_deref(), arguments.pr)?;
 	let kept = root.join(".leptoskit/review");
 	let written = match &arguments.tour {
@@ -216,11 +240,11 @@ fn start(arguments: &StartArgs) -> Result<()> {
 	let kept_room = resume(&log);
 
 	let runtime = tokio::runtime::Runtime::new().context("couldn't start the async runtime")?;
-	let doors = Doors::open(arguments.port, arguments.expose)?;
+	let doors = Doors::open(arguments.port, expose, arguments.host.clone())?;
 	let token = leptoskit_codepush::dev::fresh_token().context("couldn't make the link's token")?;
 	let agent_key =
 		leptoskit_codepush::dev::fresh_token().context("couldn't make the agent's key")?;
-	let links = doors.links(&token, arguments.expose);
+	let links = doors.links(&token, expose, arguments.phone);
 	let interface = crate::devtools::ui::Sources::from_env();
 	crate::devtools::fetch::on_first_use(&interface);
 	// A tour from before a restart stays, unless there is a new one.
@@ -264,7 +288,7 @@ fn start(arguments: &StartArgs) -> Result<()> {
 	let found = root.join(client::FILE);
 	write_found(&found, url, &agent_key)?;
 	let stop = runtime.spawn(leptoskit_axum::shutdown_signal());
-	print_start(&versions, &links, arguments.expose);
+	print_start(&versions, &links, expose);
 
 	if arguments.open
 		&& let Err(error) = crate::dev::open_browser(&links.guide)
@@ -273,7 +297,7 @@ fn start(arguments: &StartArgs) -> Result<()> {
 	}
 
 	let options = app::Options {
-		phones: false,
+		phones: arguments.phone,
 		no_secrets: arguments.no_secrets,
 	};
 	let result = run_versions(&shared, &versions, &kept, options, &runtime, stop);
@@ -390,6 +414,15 @@ fn resume(log: &Path) -> Room {
 	})
 }
 
+/// A host as it is in an address, without a scheme or a port.
+fn host(text: &str) -> Result<String, String> {
+	let is_host = url::Url::parse(&format!("http://{text}/"))
+		.is_ok_and(|url| url.host_str() == Some(text) && url.port().is_none());
+	is_host
+		.then(|| text.to_owned())
+		.ok_or_else(|| "give only a name or an address, such as mac.example.ts.net".to_owned())
+}
+
 /// The three listeners: the review's page, and each version.
 struct Doors {
 	port: u16,
@@ -401,7 +434,7 @@ struct Doors {
 }
 
 impl Doors {
-	fn open(port: Option<u16>, expose: bool) -> Result<Self> {
+	fn open(port: Option<u16>, expose: bool, host: Option<String>) -> Result<Self> {
 		let ip = if expose {
 			Ipv4Addr::UNSPECIFIED
 		} else {
@@ -425,11 +458,13 @@ impl Doors {
 		};
 		let before = near(1)?;
 		let after = near(2)?;
-		let host = expose
-			.then(crate::dev::lan_address)
-			.flatten()
-			.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
-			.to_string();
+		let host = host.unwrap_or_else(|| {
+			expose
+				.then(crate::dev::lan_address)
+				.flatten()
+				.unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST))
+				.to_string()
+		});
 		Ok(Self {
 			port,
 			ports: Ports {
@@ -443,13 +478,21 @@ impl Doors {
 		})
 	}
 
-	fn links(&self, token: &str, shared: bool) -> Links {
+	fn links(&self, token: &str, shared: bool, phone: bool) -> Links {
 		let guide = format!("http://{}:{}/r/{token}", self.host, self.port);
+		let phone = phone.then(|| {
+			format!(
+				"http://{}:{}{}",
+				self.host,
+				self.port,
+				phone::address(token)
+			)
+		});
 		Links {
 			before: format!("{guide}/before"),
 			after: format!("{guide}/after"),
 			guide,
-			phone: None,
+			phone,
 			shared: shared && self.host != Ipv4Addr::LOCALHOST.to_string(),
 			ports: self.ports,
 		}
@@ -461,14 +504,20 @@ impl Doors {
 		shared: &std::sync::Arc<server::Shared>,
 	) -> Result<()> {
 		let routers = [
-			(self.guide, server::router(std::sync::Arc::clone(shared))),
+			(
+				self.guide,
+				server::router(std::sync::Arc::clone(shared))
+					.merge(phone::router(std::sync::Arc::clone(shared), None)),
+			),
 			(
 				self.before,
-				side::router(std::sync::Arc::clone(shared), Side::Before),
+				phone::router(std::sync::Arc::clone(shared), Some(Side::Before))
+					.merge(side::router(std::sync::Arc::clone(shared), Side::Before)),
 			),
 			(
 				self.after,
-				side::router(std::sync::Arc::clone(shared), Side::After),
+				phone::router(std::sync::Arc::clone(shared), Some(Side::After))
+					.merge(side::router(std::sync::Arc::clone(shared), Side::After)),
 			),
 		];
 
@@ -538,14 +587,24 @@ fn print_start(versions: &Versions, links: &Links, expose: bool) {
 	anstream::println!("{BOLD}{}{BOLD:#}", links.guide);
 
 	if links.shared {
-		if let Some(code) = crate::dev::qr_text(&links.guide) {
+		// One code for both: a camera opens the link in the phone's browser,
+		// and the LeptosKit app runs the native app from it.
+		if let Some(code) = crate::dev::qr_text(links.phone.as_ref().unwrap_or(&links.guide)) {
 			anstream::println!("{code}");
 		}
 
-		anstream::println!("{DIM}Scan the code with a phone on this network.{DIM:#}");
+		anstream::println!("{DIM}Scan the code with a phone that can reach this computer.{DIM:#}");
+
+		if links.phone.is_some() {
+			anstream::println!(
+				"{DIM}Its camera opens the review in the browser. The LeptosKit app runs the \
+				 native app.{DIM:#}"
+			);
+		}
 	} else if expose {
 		crate::ui::warning(
-			"this machine has no address on a private network, so other devices can't reach it",
+			"this machine has no address on a private network, so other devices can't reach it. If \
+			 they can by another name, give it with --host",
 		);
 	} else {
 		anstream::println!("{DIM}Add --expose to open it on your phone.{DIM:#}");

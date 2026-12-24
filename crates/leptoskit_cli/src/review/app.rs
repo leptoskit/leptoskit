@@ -27,6 +27,7 @@ use leptoskit_review::BuildState;
 use leptoskit_review::By;
 use leptoskit_review::Side;
 
+use super::phone::Guests;
 use super::server::Shared;
 use super::side::HUB;
 use crate::dev::progress;
@@ -168,7 +169,9 @@ pub(super) fn start(
 						},
 					);
 				}
-				Progress::Guests { .. } => {}
+				Progress::Guests { port, token, .. } => {
+					shared.served(side).has_guests(Guests { port, token });
+				}
 			}
 		}
 

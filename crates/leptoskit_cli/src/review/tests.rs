@@ -19,6 +19,7 @@ use leptoskit_review::Ports;
 use leptoskit_review::Room;
 use leptoskit_review::Side;
 use leptoskit_review::Verdict;
+use tokio::sync::mpsc::UnboundedReceiver;
 use tower::ServiceExt;
 
 use super::server;
@@ -26,7 +27,7 @@ use super::server::Shared;
 use super::side;
 use super::tour;
 
-const TOKEN: &str = "linktoken";
+pub(super) const TOKEN: &str = "linktoken";
 const KEY: &str = "agentkey";
 const HOST: &str = "192.168.1.20:7350";
 
@@ -40,7 +41,13 @@ media = [{ file = "list.png" }, { file = "link.png" }, { file = "notes.txt" }]
 "#;
 
 /// A review with a tour, and the directory its files are in.
-fn review() -> (Arc<Shared>, tempfile::TempDir) {
+pub(super) fn review() -> (Arc<Shared>, tempfile::TempDir) {
+	let (shared, _asks, dir) = heard_review();
+	(shared, dir)
+}
+
+/// [`review`], with what the task that follows the apps listens to.
+pub(super) fn heard_review() -> (Arc<Shared>, UnboundedReceiver<Ask>, tempfile::TempDir) {
 	let dir = tempfile::tempdir().unwrap();
 	let tour_dir = dir.path().join("tour");
 	std::fs::create_dir(&tour_dir).unwrap();
@@ -54,7 +61,7 @@ fn review() -> (Arc<Shared>, tempfile::TempDir) {
 		after: 7352,
 	};
 	let guide = format!("http://{HOST}/r/{TOKEN}");
-	let (shared, _asks) = Shared::new(server::Start {
+	let (shared, asks) = Shared::new(server::Start {
 		token: TOKEN.into(),
 		agent_key: KEY.into(),
 		port: 7350,
@@ -79,7 +86,7 @@ fn review() -> (Arc<Shared>, tempfile::TempDir) {
 			},
 		)
 		.unwrap();
-	(shared, dir)
+	(shared, asks, dir)
 }
 
 /// Who a request comes from.
@@ -354,4 +361,27 @@ async fn what_was_said_is_there_after_a_restart() {
 	std::fs::write(&log, "{\"seq\": \"one\"}\n").unwrap();
 	assert!(super::resume(&log).entries().is_empty());
 	assert!(log.with_extension("jsonl.old").is_file());
+}
+
+#[test]
+fn a_host_is_only_a_name_or_an_address() {
+	for host in [
+		"mac.tail1234.ts.net",
+		"100.101.102.103",
+		"[fd7a::1]",
+		"mac.local",
+	] {
+		assert_eq!(super::host(host).as_deref(), Ok(host));
+	}
+
+	for other in [
+		"",
+		"http://mac.local",
+		"mac.local:7350",
+		"mac.local/review",
+		"me@mac.local",
+		"two words",
+	] {
+		assert!(super::host(other).is_err(), "{other}");
+	}
 }

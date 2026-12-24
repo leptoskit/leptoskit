@@ -32,6 +32,8 @@ A review builds and runs the change on your computer, as `leptoskit dev` would a
 | `--pr <number>`   | Reviews a pull request instead of your working directory.                                   |
 | `--tour <file>`   | Follows a tour you or an agent wrote.                                                       |
 | `--expose`        | Lets other devices on your network open the review with its link, and shows a code to scan. |
+| `--host <host>`   | The name or address other devices reach this computer by. Includes `--expose`.              |
+| `--phone`         | Also builds the native app, to use in the LeptosKit app on your phone. Includes `--expose`. |
 | `--open`          | Opens the review in your browser.                                                           |
 | `--port <port>`   | Puts the page on another port than 7350. The two versions take the ports after it.          |
 | `--no-secrets`    | Uses the environment as it is instead of resolving `monosecret.toml`.                       |
@@ -54,9 +56,32 @@ Press **Comment** and tap an element to say something about it. The agent gets y
 
 With `--expose`, the page's **Open on a phone** button shows a code to scan. Your phone opens the same review: when you go to a step on either one, both follow, and what you do on the phone shows on the computer. There is also a link to each version alone, for when you want the app without anything around it.
 
-Your phone has to be on the same network. The link carries a token, and nothing answers without it. Anyone with the link can use both versions and comment, so share it as you would the app itself.
+Your phone has to be on the same network. Away from it, [Tailscale](https://tailscale.com/kb/1017/install) puts your computer and your phone on a private network of their own. Give your computer's name there, and the link works from anywhere:
 
-This opens the web version of your app in the phone's browser. For the native app, [`leptoskit dev`](02-creating.md) runs a change on a phone or a simulator.
+```sh
+leptoskit review --host my-mac.tail1234.ts.net
+```
+
+The link carries a token, and nothing answers without it. Anyone with the link can use both versions and comment, so share it as you would the app itself.
+
+### The native app, before and after
+
+`--expose` opens the web version of your app in the phone's browser. If your app is built for iOS or Android, `--phone` puts the native app in your hand too:
+
+```sh
+leptoskit review --phone --open
+```
+
+Scan the code with the LeptosKit app, the development app in [`examples/dev_client`](https://github.com/leptoskit/leptoskit/tree/main/examples/dev_client) that you install once. It runs the change right away, without a build of its own, and follows the review from there:
+
+- **Before and After switch the app itself.** Choose a version on the computer, or let the agent do it, and the phone runs that version, on the screen you were on.
+- **The review sees the phone.** The page says which screen it is on. Open a screen on the phone, and the versions on the computer go there too. The differences on that screen are in the list, also when the phone is the only device in use: the review remembers how a screen looked in the other version.
+- **Steps outline what to look at**, in the native app as in the browser.
+- **Comments start on the phone.** Press **Comment** on the computer, tap an element on the phone, and write what should be different on the computer.
+
+The same code opens the review in the browser when you scan it with the phone's camera. The codes for **Before** and **After** by themselves work in the LeptosKit app as well, and stay with their version.
+
+The LeptosKit app has to be a debug build, since a release build refuses code nobody signed. App stores don't let an app load code that changes what it does (Apple's guideline [2.5.2](https://developer.apple.com/app-store/review/guidelines/)), so it is an app you install yourself, as with [Expo's development builds](https://expo.dev/blog/feature-previews-from-pull-requests). A change to native code, such as a new plugin, needs a build of your own app, which [`leptoskit dev`](02-creating.md) makes.
 
 ## Writing the tour
 
