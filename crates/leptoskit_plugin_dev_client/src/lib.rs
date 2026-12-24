@@ -212,7 +212,7 @@ fn split_host(authority: &str, scheme: &str) -> Result<(String, u16), SessionErr
 		(authority, None)
 	};
 
-	if !dev_host(host) && !(scheme == "https" && is_public_name(host)) {
+	if !(dev_host(host) || (scheme == "https" && is_public_name(host))) {
 		return Err(SessionError::Host);
 	}
 
