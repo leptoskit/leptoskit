@@ -1044,8 +1044,11 @@ fn apply_button_props(
 	}
 
 	if toggle {
+		let mixed = kind == NativeKind::Checkbox && props.indeterminate();
 		let (off, on) = if kind == NativeKind::Radio {
 			("circle", "largecircle.fill.circle")
+		} else if mixed {
+			("minus.square.fill", "minus.square.fill")
 		} else {
 			("square", "checkmark.square.fill")
 		};
@@ -1077,8 +1080,15 @@ fn apply_button_props(
 			}
 		};
 		button.setAccessibilityTraits(traits, mtm);
-		let value = (kind != NativeKind::Radio)
-			.then(|| NSString::from_str(if checked { "1" } else { "0" }));
+		let value = (kind != NativeKind::Radio).then(|| {
+			NSString::from_str(if mixed {
+				"2"
+			} else if checked {
+				"1"
+			} else {
+				"0"
+			})
+		});
 		button.setAccessibilityValue(value.as_deref(), mtm);
 	}
 }

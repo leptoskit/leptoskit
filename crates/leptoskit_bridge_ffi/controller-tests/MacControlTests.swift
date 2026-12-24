@@ -88,6 +88,17 @@ struct MacControlTests {
         check.performClick(nil)
         #expect(check.state == .off)
         #expect(error == nil)
+
+        // Half ticked, a box still proposes the opposite of its own state.
+        for checked in [true, false] {
+            let mixed = "{\"checked\":\(checked),\"extra\":{\"indeterminate\":{\"Bool\":true}}}"
+            try renderer.render(transaction("{\"UpdateProps\":{\"id\":3,\"props\":\(mixed)}}"))
+            #expect(check.state == .mixed)
+            check.performClick(nil)
+            #expect(check.state == (checked ? .off : .on))
+            #expect(!check.allowsMixedState)
+        }
+        #expect(error == nil)
         renderer.close()
         toggle.performClick(nil)
         #expect(error == nil)

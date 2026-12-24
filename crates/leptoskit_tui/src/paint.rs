@@ -854,13 +854,11 @@ impl Painter<'_> {
 		focused: bool,
 		kind: &str,
 	) {
-		let checked = self
-			.backend
-			.props(id)
-			.and_then(|props| props.checked)
-			.unwrap_or(false);
+		let props = self.backend.props(id);
+		let checked = props.and_then(|props| props.checked).unwrap_or(false);
 
 		let glyph = match (kind, checked) {
+			("checkbox", _) if props.is_some_and(NativeProps::indeterminate) => "[-]",
 			("switch", true) => "[●]",
 			("switch", false) => "[○]",
 			("checkbox", true) => "[x]",

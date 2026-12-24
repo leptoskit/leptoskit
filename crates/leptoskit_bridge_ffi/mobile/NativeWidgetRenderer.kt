@@ -542,7 +542,7 @@ internal class NativeWidgetRenderer(
                 }
 
                 "checkbox", "Checkbox" -> {
-                    toggle(id, CheckBox(context))
+                    toggle(id, NativeCheckBox(context))
                 }
 
                 "radio", "Radio" -> {
@@ -775,7 +775,9 @@ internal class NativeWidgetRenderer(
 
             if (!applying && control.isEnabled && (control !is RadioButton || checked)) {
                 restoreControl(id, control)
-                event(id, 6, "{\"checked\":$checked}")
+                // A half-ticked box shows nothing of its own state, which a press changes.
+                val proposed = if ((control as? NativeCheckBox)?.mixed == true) controlProps[id]?.checked != true else checked
+                event(id, 6, "{\"checked\":$proposed}")
             }
         }
 
@@ -1654,6 +1656,30 @@ internal class NativeDevtoolsOverlay(
         const val INTERVAL_MS = 100L
         const val STROKE = 0xFFE500FF.toInt()
         const val FILL = 0x22E500FF
+    }
+}
+
+/** A checkbox that can be half ticked, for which Android has no picture: a line in its empty box. */
+internal class NativeCheckBox(
+    context: Context,
+) : CheckBox(context) {
+    var mixed = false
+        set(value) {
+            if (field != value) invalidate()
+            field = value
+        }
+
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (!mixed) return
+        val box = buttonDrawable?.bounds ?: return
+        // Android draws the box on a grid of 32, 18 wide.
+        val unit = box.width() / 32f
+        line.color = buttonTintList?.getColorForState(drawableState, 0) ?: currentTextColor
+        val x = scrollX + box.exactCenterX()
+        canvas.drawRect(x - 5 * unit, box.exactCenterY() - unit, x + 5 * unit, box.exactCenterY() + unit, line)
     }
 }
 

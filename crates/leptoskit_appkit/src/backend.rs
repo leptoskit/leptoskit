@@ -967,7 +967,6 @@ fn build_toggle(
 		NSButtonType::Switch
 	});
 
-	button.setAllowsMixedState(false);
 	// SAFETY: the retained target implements toggle: with an action
 	// signature.
 	unsafe {
@@ -1317,7 +1316,8 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 		}
 		Control::Toggle { button, target, .. } => {
 			let _ = target.sync_props(props);
-			button.setState(isize::from(props.checked.unwrap_or(false)));
+			button.setAllowsMixedState(props.indeterminate());
+			button.setState(target.choice());
 			button.setTitle(&NSString::from_str(
 				props.text.as_deref().unwrap_or_default(),
 			));

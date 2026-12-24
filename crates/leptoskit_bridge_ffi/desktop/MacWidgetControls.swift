@@ -371,7 +371,8 @@ extension MacWidgetRenderer {
         let checked: Bool
 
         if let button = control as? MacChoiceButton {
-            checked = button.radio || button.state == .on
+            // AppKit goes from mixed to a state of its own choosing.
+            checked = button.radio || properties[id]?.checked != true
         } else {
             checked = (control as? NSSwitch)?.state == .on
         }
@@ -402,7 +403,8 @@ enum MacControlStyle {
         if let control = widget as? NSSwitch { control.state = props.checked == true ? .on : .off }
 
         if let control = widget as? MacChoiceButton {
-            control.state = props.checked == true ? .on : .off
+            control.allowsMixedState = !control.radio && props.isMixed
+            control.state = control.allowsMixedState ? .mixed : props.checked == true ? .on : .off
             control.isBordered = false
         }
 

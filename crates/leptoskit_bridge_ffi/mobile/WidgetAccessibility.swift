@@ -109,8 +109,8 @@ enum WidgetAccessibility {
         if let value = aria?.resolvedValueText {
             widget.accessibilityValue = value
         } else if let state = toggleState(aria, of: widget) {
-            // As `UISwitch` reports it: VoiceOver reads the value of a toggle as on or off.
-            widget.accessibilityValue = ["true": "1", "false": "0"][state] ?? state
+            // As `UISwitch` and WebKit report it: VoiceOver reads the value of a toggle as on, off or mixed.
+            widget.accessibilityValue = ["true": "1", "mixed": "2"][state] ?? "0"
         } else if !(widget is UILabel || widget is ChoiceButton || widget is UISlider
             || widget is LinearProgressView) {
             // The renderer has just told those theirs.

@@ -104,10 +104,15 @@ fn boolean_controls_draw_their_states() {
 	let tree = Column()
 		.child(Row().child(Checkbox(true)).child(Text("done")))
 		.child(Row().child(Checkbox(false)).child(Text("todo")))
+		.child(
+			Row()
+				.child(Checkbox(false).indeterminate(true))
+				.child(Text("some")),
+		)
 		.child(Row().child(Switch(true)).child(Text("on")))
 		.child(Row().child(Switch(false)).child(Text("off")));
 
-	insta::assert_snapshot!(lines(&tree, 12, 5).join("\n"));
+	insta::assert_snapshot!(lines(&tree, 12, 6).join("\n"));
 }
 
 #[test]
