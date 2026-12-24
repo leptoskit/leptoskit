@@ -482,13 +482,11 @@ pub(crate) struct FocusTarget {
 }
 
 impl FocusTarget {
-	/// Moves the keyboard to a text field, and `VoiceOver` goes along, but not
-	/// to one that has the keyboard already. Anything else takes its cursor.
+	/// Moves the keyboard to a text field, and the `VoiceOver` cursor, which
+	/// goes along only when the keyboard comes up for it.
 	pub(crate) fn take(&self) {
-		let had_keyboard = self.view.isFirstResponder();
-
-		if self.text && self.view.becomeFirstResponder() && !had_keyboard {
-			return;
+		if self.text {
+			self.view.becomeFirstResponder();
 		}
 
 		crate::accessibility::move_cursor(&self.view);
