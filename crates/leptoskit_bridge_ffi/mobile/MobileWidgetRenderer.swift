@@ -106,6 +106,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var focusTarget: Int?
     /// Whether this transaction made something appear or go away.
     private var rearranged = false
+    /// The widgets this transaction chose or let go of among others: tabs, segments and radio buttons.
+    private var rechosen: [UIView] = []
     private var dismissTap: UITapGestureRecognizer?
     /// Requested corner radii, fitted to each frame as layout changes it.
     private var radii: [Int: CGFloat] = [:]
@@ -373,12 +375,17 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     }
 
     /// Carries out a one-shot focus request. Without one VoiceOver stays where it is, but it has to be told
-    /// what came and went, or the next swipe passes over what a press just opened.
+    /// what came and went, or the next swipe passes over what a press just opened. And it says that a control
+    /// is the selected one now only when it is sent there again.
     private func moveFocus() {
-        defer { (focusTarget, rearranged) = (nil, false) }
+        defer { (focusTarget, rearranged, rechosen) = (nil, false, []) }
 
         if let widget = focusTarget.flatMap({ widgets[$0] }) {
             focus(widget)
+        } else if !rechosen.isEmpty,
+                  let cursor = UIAccessibility.focusedElement(using: .notificationVoiceOver) as? UIView,
+                  rechosen.contains(cursor) {
+            UIAccessibility.post(notification: .layoutChanged, argument: cursor)
         } else if rearranged {
             UIAccessibility.post(notification: .layoutChanged, argument: nil)
         }
@@ -501,7 +508,10 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             radii[item.id] = item.props.cornerRadius
             var shown = item.props
             if keepsText || edited.contains(item.id) { shown.value = typedText(in: widget) }
+            let isHeard = UIAccessibility.isVoiceOverRunning
+            let wasChosen = isHeard && widget.accessibilityTraits.contains(.selected)
             try style(shown, on: widget)
+            if isHeard, widget.accessibilityTraits.contains(.selected) != wasChosen { rechosen.append(widget) }
             scrolls.receive(item.props.scrollOffset, for: item.id)
             dialogs.receive(item.props, for: item.id)
 
