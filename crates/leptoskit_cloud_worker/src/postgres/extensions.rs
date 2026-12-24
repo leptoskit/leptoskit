@@ -46,6 +46,11 @@ impl Postgres {
 			.filter(|extension| !installed.contains_key(extension))
 			.map(|extension| (*extension, SCHEMA.to_owned()))
 			.collect();
+
+		for extension in missing.keys() {
+			refuse_open_requirements(&client, *extension).await?;
+		}
+
 		create(&client, &missing).await?;
 
 		Ok(!missing.is_empty())
@@ -76,11 +81,12 @@ impl Postgres {
 
 	/// The administrator's connection to a tenant's `database`. The tenant
 	/// owns the database's settings, so names are looked up in `pg_catalog`
-	/// alone, whatever they say.
+	/// alone, whatever they say. A database over its quota is read-only for
+	/// the app, and not for this.
 	async fn connect_inside(&self, database: &str) -> Result<tokio_postgres::Client, String> {
 		let client = self.connect_to(Some(database)).await?;
 		client
-			.batch_execute("SET search_path = pg_catalog")
+			.batch_execute("SET search_path = pg_catalog; SET default_transaction_read_only = off")
 			.await
 			.map_err(|error| said(&error))?;
 		Ok(client)
@@ -108,6 +114,39 @@ async fn installed(
 				.map(|extension| (*extension, row.get(1)))
 		})
 		.collect())
+}
+
+/// Refuses `extension` when one it requires is somewhere the tenant could
+/// have put something, as `PostGIS` is when an operator created it in
+/// `public`. Its script, which runs as the administrator, finds names there
+/// as well as in its own schema.
+async fn refuse_open_requirements(
+	client: &tokio_postgres::Client,
+	extension: DatabaseExtension,
+) -> Result<(), String> {
+	let open = client
+		.query_opt(
+			"WITH RECURSIVE needed (name) AS (SELECT $1::text::name COLLATE \"C\" UNION SELECT \
+			 unnest(v.requires) FROM needed JOIN pg_available_extensions a ON a.name = \
+			 needed.name JOIN pg_available_extension_versions v ON v.name = a.name AND v.version \
+			 = a.default_version) SELECT e.extname::text, n.nspname::text FROM needed JOIN \
+			 pg_extension e ON e.extname = needed.name JOIN pg_namespace n ON n.oid = \
+			 e.extnamespace WHERE n.nspname NOT IN ('pg_catalog', $2::text) ORDER BY 1 LIMIT 1",
+			&[&extension.name(), &SCHEMA],
+		)
+		.await
+		.map_err(|error| said(&error))?;
+
+	let Some(open) = open else {
+		return Ok(());
+	};
+	let (required, schema): (&str, &str) = (open.get(0), open.get(1));
+
+	Err(format!(
+		"the extension `{}` requires `{required}`, which is in the schema `{schema}`, where the \
+		 app can create objects of its own: its operator moves `{required}` to `{SCHEMA}` first",
+		extension.name()
+	))
 }
 
 /// Creates `extensions`, and what they require, such as `PostGIS` for
@@ -184,21 +223,55 @@ async fn make_schema(client: &tokio_postgres::Client) -> Result<(), String> {
 	}
 }
 
-/// What a restore leaves out of a dump's table of contents, as `pg_restore
-/// --list` prints it: `extensions`, which are in the new database already
-/// and which the tenant's role may not create.
+/// The lines of a dump's table of contents, as `pg_restore --list` prints
+/// it, that create an extension the tenant's role may not.
+pub(super) fn creating_extensions(contents: &str) -> String {
+	lines(contents, |line| {
+		let entry = line.split_once("; ").map_or("", |(_, entry)| entry);
+		DatabaseExtension::ALL
+			.iter()
+			.any(|extension| about(entry, &["EXTENSION", "-", extension.name()]))
+	})
+}
+
+/// The extensions `script` creates, and the schema each goes in, as
+/// `pg_restore` writes them out.
+pub(super) fn created_by(script: &str) -> BTreeMap<DatabaseExtension, String> {
+	script
+		.lines()
+		.filter_map(|line| {
+			let (name, schema) = line
+				.strip_prefix("CREATE EXTENSION IF NOT EXISTS ")?
+				.strip_suffix(';')?
+				.split_once(" WITH SCHEMA ")?;
+			let schema = schema
+				.strip_prefix('"')
+				.and_then(|quoted| quoted.strip_suffix('"'))
+				.map_or_else(|| schema.to_owned(), |quoted| quoted.replace("\"\"", "\""));
+			DatabaseExtension::ALL
+				.iter()
+				.find(|extension| extension.name() == name)
+				.map(|extension| (*extension, schema))
+		})
+		.collect()
+}
+
+/// What a restore leaves out of a dump's table of contents: `extensions`,
+/// which are in the new database already and which the tenant's role may not
+/// create.
 pub(super) fn without_extensions(
 	contents: &str,
 	extensions: &BTreeMap<DatabaseExtension, String>,
 ) -> String {
+	lines(contents, |line| !names_extension(line, extensions))
+}
+
+fn lines(contents: &str, kept: impl Fn(&str) -> bool) -> String {
 	contents
 		.lines()
-		.filter(|line| !names_extension(line, extensions))
-		.fold(String::with_capacity(contents.len()), |mut kept, line| {
-			kept.push_str(line);
-			kept.push('\n');
-			kept
-		})
+		.filter(|line| kept(line))
+		.flat_map(|line| [line, "\n"])
+		.collect()
 }
 
 /// Whether a line is about one of `extensions`. A line reads `<id>; <table>
@@ -207,20 +280,31 @@ fn names_extension(line: &str, extensions: &BTreeMap<DatabaseExtension, String>)
 	let Some((_, entry)) = line.split_once("; ") else {
 		return false;
 	};
-	let words: Vec<&str> = entry.split(' ').skip(2).collect();
-	let ours = |name: &str| extensions.keys().any(|extension| extension.name() == name);
-	let schema = |name: &str| name == SCHEMA && extensions.values().any(|used| used == SCHEMA);
 
-	match words.as_slice() {
-		["EXTENSION", "-", name, ..] | ["COMMENT", "-", "EXTENSION", name, ..] => ours(name),
-		["SCHEMA", "-", name, ..] => schema(name),
-		// PostGIS's own table. A dump holds the rows an app added to it, and
-		// only the administrator may add any.
-		["TABLE", "DATA", _, "spatial_ref_sys", ..] => {
-			extensions.contains_key(&DatabaseExtension::Postgis)
-		}
-		_ => false,
+	if extensions.values().any(|used| used == SCHEMA) && about(entry, &["SCHEMA", "-", SCHEMA]) {
+		return true;
 	}
+
+	extensions.iter().any(|(extension, schema)| {
+		let name = extension.name();
+		about(entry, &["EXTENSION", "-", name])
+			|| about(entry, &["COMMENT", "-", "EXTENSION", name])
+			// PostGIS's own table. A dump holds the rows an operator added to
+			// it, and only the administrator may add any.
+			|| (*extension == DatabaseExtension::Postgis
+				&& about(entry, &["TABLE", "DATA", schema, "spatial_ref_sys"]))
+	})
+}
+
+/// Whether an entry, after its two numbers, begins with `words`. A schema's
+/// name may hold spaces, so the entry isn't split at them.
+fn about(entry: &str, words: &[&str]) -> bool {
+	let Some(entry) = entry.splitn(3, ' ').nth(2) else {
+		return false;
+	};
+	entry
+		.strip_prefix(words.join(" ").as_str())
+		.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
 }
 
 #[cfg(test)]
@@ -232,7 +316,8 @@ mod tests {
 	                        3079 16392 EXTENSION - postgis \n4410; 0 0 COMMENT - EXTENSION \
 	                        postgis \n3; 3079 16393 EXTENSION - pg_trgm \n220; 1259 17480 TABLE \
 	                        public places env_1\n4400; 0 16710 TABLE DATA extensions \
-	                        spatial_ref_sys postgres\n4403; 0 17480 TABLE DATA public places \
+	                        spatial_ref_sys postgres\n4401; 0 17490 TABLE DATA app \
+	                        spatial_ref_sys env_1\n4403; 0 17480 TABLE DATA public places \
 	                        env_1\n";
 
 	fn left_out(schema: &str) -> Vec<String> {
@@ -263,5 +348,26 @@ mod tests {
 				.any(|line| line.contains("SCHEMA"))
 		);
 		assert_eq!(without_extensions(CONTENTS, &BTreeMap::new()), CONTENTS);
+	}
+
+	#[test]
+	fn a_dump_says_which_extensions_it_creates_and_where() {
+		// The app's role may create `pg_trgm` itself.
+		assert_eq!(
+			creating_extensions(CONTENTS),
+			"2; 3079 16392 EXTENSION - postgis \n"
+		);
+
+		let script = "--\n-- Name: postgis; Type: EXTENSION; Schema: -; Owner: -\n--\n\nCREATE \
+		              EXTENSION IF NOT EXISTS postgis WITH SCHEMA extensions;\nCREATE EXTENSION \
+		              IF NOT EXISTS vector WITH SCHEMA \"My \"\"own\"\"\";\nCREATE EXTENSION IF \
+		              NOT EXISTS pg_trgm WITH SCHEMA public;\n";
+		assert_eq!(
+			created_by(script),
+			BTreeMap::from([
+				(DatabaseExtension::Postgis, SCHEMA.to_owned()),
+				(DatabaseExtension::Vector, "My \"own\"".to_owned()),
+			])
+		);
 	}
 }

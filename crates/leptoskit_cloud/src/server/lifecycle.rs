@@ -157,7 +157,8 @@ pub(crate) async fn create(
 	new.state = queued();
 	new.in_flight_environment = Some(new.environment_id);
 	new.live_environment = None;
-	let row = new.insert(tx).await.map_err(|error| {
+	// Boxed, because a deployment's plan makes for a large future.
+	let row = Box::pin(new.insert(tx)).await.map_err(|error| {
 		if error.is_conflict() {
 			rpc::Error::conflict(
 				"deployment_in_flight: another deployment of this environment started at the same \

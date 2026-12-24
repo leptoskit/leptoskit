@@ -186,6 +186,17 @@ async fn offers(admin: &tokio_postgres::Client, extension: DatabaseExtension) ->
 	offered
 }
 
+/// The administrator's own session in the database `name`.
+async fn administrator_inside(address: &str, name: &str) -> tokio_postgres::Client {
+	let mut inside = url::Url::parse(address).expect("an address");
+	inside.set_path(name);
+	let (client, connection) = tokio_postgres::connect(inside.as_str(), tokio_postgres::NoTls)
+		.await
+		.expect("connects");
+	tokio::spawn(connection);
+	client
+}
+
 fn with(name: &str, extension: DatabaseExtension) -> DatabaseStep {
 	DatabaseStep {
 		extensions: BTreeSet::from([extension]),
@@ -388,13 +399,8 @@ async fn postgis_an_operator_added_by_hand_stays_where_it_is() {
 
 	let postgres = Postgres::new(&address).expect("an address");
 	postgres.ensure(&step(NAME), "pw").await.expect("made");
-	let mut inside = url::Url::parse(&address).expect("an address");
-	inside.set_path(NAME);
-	let (inside, connection) = tokio_postgres::connect(inside.as_str(), tokio_postgres::NoTls)
+	administrator_inside(&address, NAME)
 		.await
-		.expect("connects");
-	tokio::spawn(connection);
-	inside
 		.batch_execute("CREATE EXTENSION postgis SCHEMA public")
 		.await
 		.expect("by hand");
@@ -1335,4 +1341,174 @@ async fn backup_and_restore_over_loopback_s3_http_server() {
 	assert_eq!(objects.lock().expect("lock").len(), 2);
 
 	s3_task.abort();
+}
+
+/// The script of an extension runs as the administrator and finds names in
+/// the schemas of the extensions it requires, too.
+#[tokio::test]
+async fn an_extension_that_requires_one_in_the_tenants_reach_is_refused() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, admin) = administrator(&server).await;
+
+	if !offers(&admin, DatabaseExtension::Pgrouting).await {
+		return;
+	}
+
+	let postgres = Postgres::new(&address).expect("an address");
+	postgres.ensure(&step(NAME), "pw").await.expect("made");
+	let inside = administrator_inside(&address, NAME).await;
+	inside
+		.batch_execute("CREATE EXTENSION postgis SCHEMA public")
+		.await
+		.expect("by hand");
+
+	let refused = postgres
+		.ensure(&with(NAME, DatabaseExtension::Pgrouting), "pw")
+		.await
+		.expect_err("refused");
+	assert!(
+		refused.contains("requires `postgis`, which is in the schema `public`"),
+		"{refused}"
+	);
+
+	// Where only the administrator can put anything, it goes ahead.
+	inside
+		.batch_execute("DROP EXTENSION postgis")
+		.await
+		.expect("by hand");
+	postgres
+		.ensure(&with(NAME, DatabaseExtension::Pgrouting), "pw")
+		.await
+		.expect("extended");
+}
+
+#[tokio::test]
+async fn a_database_over_its_quota_stays_read_only_when_an_extension_is_refused() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, admin) = administrator(&server).await;
+
+	if !offers(&admin, DatabaseExtension::Postgis).await {
+		return;
+	}
+
+	let postgres = Postgres::new(&address).expect("an address");
+	let full = |step| DatabaseStep {
+		storage_limit_bytes: Some(1),
+		..step
+	};
+	postgres
+		.ensure(&full(step(NAME)), "pw")
+		.await
+		.expect("made");
+	let inside = administrator_inside(&address, NAME).await;
+	inside
+		.batch_execute("SET default_transaction_read_only = off")
+		.await
+		.expect("the administrator may");
+	inside
+		.batch_execute(&format!(
+			"CREATE SCHEMA extensions AUTHORIZATION \"{NAME}\""
+		))
+		.await
+		.expect("by hand");
+
+	postgres
+		.ensure(&full(with_postgis(NAME)), "pw")
+		.await
+		.expect_err("refused");
+	assert!(
+		postgres
+			.read_only_databases()
+			.await
+			.expect("asks")
+			.contains(NAME)
+	);
+
+	// The app can't write, and the worker still extends the database.
+	inside
+		.batch_execute("DROP SCHEMA extensions")
+		.await
+		.expect("by hand");
+	postgres
+		.ensure(&full(with_postgis(NAME)), "pw")
+		.await
+		.expect("extended");
+	connect_as_tenant(&address, NAME, "pw")
+		.await
+		.batch_execute("CREATE TABLE more ()")
+		.await
+		.expect_err("read-only");
+}
+
+/// A table the app named as `PostGIS` names its own keeps its rows, and a
+/// backup brings the extensions it was made with.
+#[tokio::test]
+async fn a_restore_goes_by_the_backup_rather_than_the_live_database() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, admin) = administrator(&server).await;
+
+	if !offers(&admin, DatabaseExtension::Postgis).await {
+		return;
+	}
+
+	let postgres = Postgres::new(&address).expect("an address");
+	let directory = tempfile::tempdir().expect("a directory");
+	let [without, places] = ["without.dump", "places.dump"].map(|name| directory.path().join(name));
+	postgres.ensure(&step(NAME), "pw").await.expect("made");
+	postgres
+		.dump_database(NAME, None, &without)
+		.await
+		.expect("dumped");
+	postgres
+		.ensure(&with_postgis(NAME), "pw")
+		.await
+		.expect("extended");
+	connect_as_tenant(&address, NAME, "pw")
+		.await
+		.batch_execute(&format!(
+			"{PLACES} CREATE SCHEMA app; CREATE TABLE app.spatial_ref_sys (srid INT); INSERT \
+			 INTO app.spatial_ref_sys VALUES (4326)"
+		))
+		.await
+		.expect("migrates");
+	postgres
+		.dump_database(NAME, None, &places)
+		.await
+		.expect("dumped");
+	administrator_inside(&address, NAME)
+		.await
+		.batch_execute("DROP EXTENSION postgis CASCADE")
+		.await
+		.expect("by hand");
+
+	postgres
+		.restore_database(NAME, &places)
+		.await
+		.expect("restored");
+	let tenant = connect_as_tenant(&address, NAME, "pw").await;
+	let near = tenant.query(NEARBY, &[]).await.expect("searches");
+	assert_eq!(near.len(), 1);
+	let own = tenant
+		.query("SELECT srid FROM app.spatial_ref_sys", &[])
+		.await
+		.expect("reads");
+	assert_eq!(own.len(), 1);
+
+	// A backup from before the app kept places still has room for them: the
+	// app that runs now makes its tables again.
+	postgres
+		.restore_database(NAME, &without)
+		.await
+		.expect("restored");
+	connect_as_tenant(&address, NAME, "pw")
+		.await
+		.batch_execute(PLACES)
+		.await
+		.expect("migrates");
 }

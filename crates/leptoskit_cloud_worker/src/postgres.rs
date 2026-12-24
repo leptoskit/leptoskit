@@ -444,12 +444,23 @@ impl Postgres {
 			}
 		}
 
+		let mut settings = vec![
+			format!("ALTER DATABASE {database} RESET ALL"),
+			extensions::search_path(&step.name),
+			format!("REVOKE ALL ON DATABASE {database} FROM PUBLIC"),
+		];
+
+		// `RESET ALL` clears what makes a database over its storage quota
+		// read-only, so that is set again in the same transaction: whatever
+		// fails after it, the quota holds.
+		if let Some(limit) = step.storage_limit_bytes.filter(|limit| *limit > 0)
+			&& measure_bytes_on(&client, &step.name).await? > limit
+		{
+			settings.push(read_only_setting(&step.name, true));
+		}
+
 		client
-			.batch_execute(&format!(
-				"ALTER DATABASE {database} RESET ALL; {}; REVOKE ALL ON DATABASE {database} FROM \
-				 PUBLIC",
-				extensions::search_path(&step.name)
-			))
+			.batch_execute(&settings.join("; "))
 			.await
 			.map_err(|error| said(&error))?;
 
@@ -481,17 +492,6 @@ impl Postgres {
 		// connects again.
 		if self.create_extensions(&step.name, &step.extensions).await? {
 			end_sessions(&client, &step.role).await?;
-		}
-
-		// `ALTER DATABASE ... RESET ALL` clears database-level GUCs, so
-		// re-apply read-only enforcement immediately when the database is
-		// already over its configured storage quota.
-		if let Some(limit_bytes) = step.storage_limit_bytes.filter(|limit| *limit > 0) {
-			let bytes = measure_bytes_on(&client, &step.name).await?;
-
-			if bytes > limit_bytes {
-				set_read_only_on(&client, &step.name, true).await?;
-			}
 		}
 
 		Ok(())
@@ -837,7 +837,10 @@ impl Postgres {
 		let short_id = &uuid::Uuid::new_v4().simple().to_string()[..8];
 		let staging_name = format!("{database}_restore_{short_id}");
 		let old_name = format!("{database}_old_{short_id}");
-		let extensions = self.extensions_in(database).await?;
+		// The live database's too, where the dump has none: the app that runs
+		// on it now may need them.
+		let mut extensions = self.extensions_in(database).await?;
+		extensions.extend(self.extensions_of(dump_path).await?);
 
 		self.restore_into_staging(&client, &staging_name, &owner, dump_path, &extensions)
 			.await?;
@@ -971,9 +974,41 @@ impl Postgres {
 		dump_path: &Path,
 		extensions: &BTreeMap<DatabaseExtension, String>,
 	) -> Result<tempfile::NamedTempFile, String> {
+		let contents = self.read_dump(dump_path, &["--list"]).await?;
+		list_file(extensions::without_extensions(&contents, extensions)).await
+	}
+
+	/// The extensions `dump_path` creates that the tenant's role may not, and
+	/// the schema each goes in.
+	async fn extensions_of(
+		&self,
+		dump_path: &Path,
+	) -> Result<BTreeMap<DatabaseExtension, String>, String> {
+		let contents = self.read_dump(dump_path, &["--list"]).await?;
+		let creating = extensions::creating_extensions(&contents);
+
+		if creating.is_empty() {
+			return Ok(BTreeMap::new());
+		}
+
+		// The table of contents doesn't say which schema.
+		let list = list_file(creating).await?;
+		let path = list
+			.path()
+			.to_str()
+			.ok_or("the file for pg_restore has a name it can't be given")?;
+		let script = self
+			.read_dump(dump_path, &["--file=-", "--use-list", path])
+			.await?;
+		Ok(extensions::created_by(&script))
+	}
+
+	/// What `pg_restore` prints about `dump_path` with `arguments`, without a
+	/// database.
+	async fn read_dump(&self, dump_path: &Path, arguments: &[&str]) -> Result<String, String> {
 		let output = tokio::process::Command::new(&self.pg_restore_bin)
 			.kill_on_drop(true)
-			.arg("--list")
+			.args(arguments)
 			.arg(dump_path)
 			.stdin(Stdio::null())
 			.output()
@@ -987,15 +1022,18 @@ impl Postgres {
 			));
 		}
 
-		let contents =
-			extensions::without_extensions(&String::from_utf8_lossy(&output.stdout), extensions);
-		let file = tempfile::NamedTempFile::new()
-			.map_err(|error| format!("couldn't make a file for pg_restore: {error}"))?;
-		tokio::fs::write(file.path(), contents)
-			.await
-			.map_err(|error| format!("couldn't write a file for pg_restore: {error}"))?;
-		Ok(file)
+		Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 	}
+}
+
+/// A file `pg_restore --use-list` reads `contents` from.
+async fn list_file(contents: String) -> Result<tempfile::NamedTempFile, String> {
+	let file = tempfile::NamedTempFile::new()
+		.map_err(|error| format!("couldn't make a file for pg_restore: {error}"))?;
+	tokio::fs::write(file.path(), contents)
+		.await
+		.map_err(|error| format!("couldn't write a file for pg_restore: {error}"))?;
+	Ok(file)
 }
 
 async fn swap_restored_database(
@@ -1193,14 +1231,20 @@ async fn set_read_only_on(
 	name: &str,
 	read_only: bool,
 ) -> Result<(), String> {
-	let database = escape_identifier(name);
-	let setting = if read_only { "on" } else { "off" };
 	client
-		.batch_execute(&format!(
-			"ALTER DATABASE {database} SET default_transaction_read_only = {setting}"
-		))
+		.batch_execute(&read_only_setting(name, read_only))
 		.await
 		.map_err(|error| said(&error))
+}
+
+/// The statement that makes the database `name` read-only for every new
+/// session, or no longer so.
+fn read_only_setting(name: &str, read_only: bool) -> String {
+	format!(
+		"ALTER DATABASE {} SET default_transaction_read_only = {}",
+		escape_identifier(name),
+		if read_only { "on" } else { "off" }
+	)
 }
 
 /// Clears `role`'s settings, everywhere, and every membership it has or
