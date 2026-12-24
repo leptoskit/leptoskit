@@ -59,6 +59,7 @@ use objc2_ui_kit::UIViewController;
 
 use crate::accessibility::cursor;
 use crate::accessibility::move_cursor;
+use crate::accessibility::title;
 use crate::events::EventSink;
 
 /// Which node an overlay speaks for, and where its request to close goes.
@@ -520,14 +521,17 @@ pub(crate) struct FocusTarget {
 impl FocusTarget {
 	/// Moves the keyboard to a text field, and the `VoiceOver` cursor, which
 	/// goes along only when the keyboard comes up for it. The cursor follows
-	/// once an overlay that is closing has gone.
-	pub(crate) fn take(&self, turns: &Turns) {
+	/// once an overlay that is closing has gone, and to `start` when there is
+	/// one.
+	pub(crate) fn take(&self, turns: &Turns, start: Option<&UIView>) {
 		if self.text {
 			self.view.becomeFirstResponder();
 		}
 
-		if !turns.lead(&self.view) {
-			move_cursor(&self.view);
+		let start = start.unwrap_or(&self.view);
+
+		if !turns.lead(start) {
+			move_cursor(start);
 		}
 	}
 }
@@ -708,11 +712,19 @@ impl Presented {
 
 			// Someone who types in the field of a list goes on typing.
 			if inside || !focus.view.isFirstResponder() {
-				focus.take(&state.turns);
+				let start = (inside && !focus.text).then(|| self.title()).flatten();
+				focus.take(&state.turns, start.as_deref());
 			}
 		}
 
 		true
+	}
+
+	/// The view that shows the overlay's name. `VoiceOver` says no more of a
+	/// button in a dialog than the button's name, so it starts here, as in the
+	/// system's alerts.
+	fn title(&self) -> Option<Retained<UIView>> {
+		title(&*self.holder.subviews().firstObject()?)
 	}
 
 	fn present(

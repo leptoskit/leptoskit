@@ -15,6 +15,7 @@ use leptoskit_native::NativeProps;
 use leptoskit_native::Role;
 use leptoskit_native::Tristate;
 use objc2::MainThreadMarker;
+use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::runtime::NSObjectProtocol;
@@ -41,6 +42,7 @@ use objc2_ui_kit::UIAccessibilityTraitSelected;
 use objc2_ui_kit::UIAccessibilityTraitStaticText;
 use objc2_ui_kit::UIAccessibilityTraitUpdatesFrequently;
 use objc2_ui_kit::UIAccessibilityTraits;
+use objc2_ui_kit::UILabel;
 use objc2_ui_kit::UIView;
 
 /// The traits a declared role adds to a plain view or a pressable.
@@ -302,6 +304,31 @@ pub(crate) fn selected_under_cursor(view: &UIView, mtm: MainThreadMarker) -> Opt
 	cursor()
 		.is_some_and(|focused| std::ptr::eq(&raw const *focused, view))
 		.then(|| view.accessibilityTraits(mtm) & unsafe { UIAccessibilityTraitSelected } != 0)
+}
+
+/// The view inside `view` that shows its name, as the title of a dialog does.
+pub(crate) fn title(view: &UIView) -> Option<Retained<UIView>> {
+	let name = view.accessibilityLabel(view.mtm())?;
+	titled(view, &name)
+}
+
+fn titled(view: &UIView, name: &NSString) -> Option<Retained<UIView>> {
+	view.subviews().iter().find_map(|part| {
+		if part.isHidden() {
+			return None;
+		}
+
+		let words = part
+			.downcast_ref::<UILabel>()
+			.and_then(UILabel::text)
+			.or_else(|| part.accessibilityLabel(part.mtm()));
+
+		if words.is_some_and(|words| words.isEqualToString(name)) {
+			Some(part)
+		} else {
+			titled(&part, name)
+		}
+	})
 }
 
 /// Moves the `VoiceOver` cursor to a view, as after a change of screen.

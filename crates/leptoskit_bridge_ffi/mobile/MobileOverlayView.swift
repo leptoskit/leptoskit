@@ -4,31 +4,6 @@ import UIKit
 /// can count the children of the widget and not of this view.
 final class MobileOverlayContent: UIView {
     weak var owner: MobileOverlayView?
-    /// Whether VoiceOver starts past the words that say what the overlay is. It says the name of a group on the
-    /// way in, and never what describes one.
-    private var introduces = false
-
-    /// VoiceOver goes to `target` when the overlay opens, which can be the overlay's title itself.
-    func starts(at target: UIView?) {
-        introduces = false
-        introduces = target.map { $0.isDescendant(of: self) && $0.spokenWords != spokenWords } ?? false
-    }
-
-    override var accessibilityContainerType: UIAccessibilityContainerType {
-        get { introduces ? .semanticGroup : super.accessibilityContainerType }
-        set { super.accessibilityContainerType = newValue }
-    }
-
-    override var accessibilityLabel: String? {
-        get {
-            guard introduces, let name = super.accessibilityLabel, let hint = accessibilityHint else {
-                return super.accessibilityLabel
-            }
-
-            return "\(name), \(hint)"
-        }
-        set { super.accessibilityLabel = newValue }
-    }
 }
 
 /// The controller UIKit presents for one overlay. It keeps what the overlay holds inside the safe area,
@@ -165,6 +140,24 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     /// Whether the overlay is on screen, or UIKit is about to put it there.
     var isShown: Bool {
         panel.isShown || controller.presentingViewController != nil && !controller.isBeingDismissed
+    }
+
+    /// Where VoiceOver starts when the app starts at `target`, if not there. Of a button in a dialog it says no more
+    /// than its name, so it starts at the title, as in the system's alerts. Someone who types starts at the field.
+    func start(before target: UIView) -> UIView? {
+        guard let name = content.accessibilityLabel, !(target is UITextInput) else { return nil }
+
+        return title(name, in: content)
+    }
+
+    private func title(_ name: String, in view: UIView) -> UIView? {
+        for part in view.subviews where !part.isHidden {
+            if part.isAccessibilityElement, part.spokenWords == name { return part }
+
+            if let found = title(name, in: part) { return found }
+        }
+
+        return nil
     }
 
     /// Sets how large the overlay is. A sheet shows only what the modal holds; a popover is this large.

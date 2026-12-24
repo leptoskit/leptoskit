@@ -65,7 +65,7 @@ extension UIKitControls {
             try await turnControls(page, sheet, hanging, render: render)
         }
         UIView.setAnimationsEnabled(false)
-        try await introductionControls(page, sheet, render: render)
+        try await questionControls(page, sheet, render: render)
         try hintControls(page, hanging, render: render)
         dismissed.removeAll()
         try await popoverControls(page, hanging, anchor: root.subviews[0], render: render) { dismissed }
@@ -104,30 +104,28 @@ extension UIKitControls {
         record(page.presentedViewController == nil, "the page presents nothing after the modal closes")
     }
 
-    /// VoiceOver starts at the control the app names, and has to hear what the question was.
-    private func introductionControls(
+    /// VoiceOver says only the name of the button the app starts at, so it starts at the question.
+    private func questionControls(
         _ page: UIViewController, _ sheet: MobileOverlayView, render: (String) throws -> Void
     ) async throws {
-        func question(startsAt target: String) -> String {
-            """
-            {"UpdateProps":{"id":3,"props":{
-              "accessibility_label":"Discard the draft?",
-              "aria":{"role":"dialog","aria_description":"This cannot be undone."},
-              "overlay":{"open":true,"initial_focus":"\(target)"}}}}
-            """
-        }
         try render(
             #"{"Create":{"id":7,"kind":"text","props":{"id":"title","text":"Discard the draft?"}}},"#
-                + #"{"Create":{"id":8,"kind":"button","props":{"id":"keep","label":"Keep writing"}}},"#
+                + #"{"Create":{"id":8,"kind":"button","props":{"id":"keep","text":"Keep writing"}}},"#
                 + #"{"InsertChild":{"parent":4,"child":7,"index":0}},"#
                 + #"{"InsertChild":{"parent":4,"child":8,"index":1}},"#
-                + question(startsAt: "keep"))
-        record(
-            sheet.content.accessibilityContainerType == .semanticGroup
-                && sheet.content.accessibilityLabel == "Discard the draft?, This cannot be undone.",
-            "a dialog that starts at a button says its question first")
-        try render(question(startsAt: "title"))
-        record(sheet.content.accessibilityContainerType == .none, "one that starts at its title says it once")
+                + #"{"UpdateProps":{"id":3,"props":{"accessibility_label":"Discard the draft?","#
+                + #""aria":{"role":"dialog"},"overlay":{"open":true,"initial_focus":"keep"}}}}"#)
+        let panel = sheet.content.subviews[0].subviews
+
+        guard panel.count == 2 else {
+            record(false, "the dialog holds its title and its button")
+
+            return
+        }
+        record(sheet.start(before: panel[1]) === panel[0], "VoiceOver starts at a dialog's title before its button")
+        record(sheet.start(before: UITextField()) == nil, "and at a field for someone who types")
+        sheet.content.accessibilityLabel = "Another"
+        record(sheet.start(before: panel[1]) == nil, "and at the button of one that shows no title")
 
         sheet.controller.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 84)
         sheet.controller.view.layoutIfNeeded()
