@@ -3,7 +3,7 @@ source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
 main
-  button "LeptosKit Cloud: your projects"
+  link "LeptosKit Cloud: your projects"
   button "Switch to dark appearance"
   heading(1) "Enter your invite code"
   text "This cloud is invite-only. You're signed in as ana@example.com: enter your invite code to start using it."

@@ -676,6 +676,18 @@ impl Auth {
 		})
 	}
 
+	/// Checks and hashes a password for a newly created synthetic test account,
+	/// enforcing the app's configured password rules.
+	pub(crate) async fn hash_for_test_account(
+		&self,
+		password: &str,
+		address: &Email,
+	) -> Result<String> {
+		self.password_options()?;
+		let checked = self.check_new_password(password, Some(address)).await?;
+		hashing::hash(&checked).await
+	}
+
 	#[cfg(not(feature = "password"))]
 	#[allow(
 		clippy::unused_async,

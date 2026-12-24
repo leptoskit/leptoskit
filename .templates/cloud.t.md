@@ -54,6 +54,7 @@ lk cloud logs --follow
 | `lk cloud domain ...` | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS |
 | `lk cloud db ...` | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`) |
 | `lk cloud notifications` / `lk cloud users ...` | Inspect hosted notifications and manage hosted app users |
+| `lk cloud test ...` | Configure per-environment Test & Seeding MCP, mint environment-bound test tokens, and print MCP client config |
 | `lk cloud publish` / `lk cloud publications` | Build and upload store artifacts on a remote build worker using environment secrets |
 | `lk cloud billing ...` / `lk cloud usage` / `lk cloud estimate` | Preview plan cost, inspect monthly usage, and manage Stripe or Solana Subscriptions billing |
 | `lk cloud invite redeem <code>` / `lk cloud waitlist join` | Redeem an operator invite code or join an invite-only cloud's waitlist |

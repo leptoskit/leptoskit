@@ -20,6 +20,7 @@ use crate::cloud::InviteCommand;
 use crate::cloud::billing::BillingCommand;
 use crate::cloud::billing::SolanaBillingCommand;
 use crate::cloud::ship::SecretCommand;
+use crate::cloud::test_mcp::TestCommand;
 
 /// Tool names routed to this module by the MCP dispatcher.
 pub(super) const NAMES: &[&str] = &[
@@ -28,6 +29,7 @@ pub(super) const NAMES: &[&str] = &[
 	"cloud_status",
 	"cloud_logs",
 	"cloud_secrets_list",
+	"cloud_test_status",
 	"cloud_invite_redeem",
 	"cloud_env_wake",
 	"cloud_billing_status",
@@ -118,6 +120,21 @@ fn deploy_tools() -> Vec<Value> {
 				"type": "object",
 				"properties": {
 					"environment": {"type": "string"},
+					"org": {"type": "string"},
+					"project": {"type": "string"},
+				},
+				"additionalProperties": false,
+			},
+		}),
+		json!({
+			"name": "cloud_test_status",
+			"description": "Reads an environment's Test & Seeding MCP policy, active mode, \
+				limits, window expiry, and Streamable HTTP endpoint URL. Read-only: never enables \
+				policies or mints test tokens.",
+			"inputSchema": {
+				"type": "object",
+				"properties": {
+					"environment": {"type": "string", "description": "Environment name (defaults to production)."},
 					"org": {"type": "string"},
 					"project": {"type": "string"},
 				},
@@ -421,6 +438,12 @@ pub(super) fn call(name: &str, arguments: &Value) -> Value {
 				command: SecretCommand::List,
 			},
 		),
+		"cloud_test_status" => run_cloud(
+			arguments,
+			CloudCommand::Test {
+				command: TestCommand::Status,
+			},
+		),
 		"cloud_invite_redeem" => {
 			let Some(code) = str_arg(arguments, "code") else {
 				return err_text("cloud_invite_redeem requires a non-empty `code` argument.");
@@ -480,7 +503,7 @@ mod tests {
 			.map(|tool| tool["name"].as_str().unwrap())
 			.collect();
 		assert_eq!(names, NAMES);
-		assert_eq!(NAMES.len(), 13);
+		assert_eq!(NAMES.len(), 14);
 
 		let secrets_tool = schemas
 			.iter()

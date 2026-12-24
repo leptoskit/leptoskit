@@ -163,21 +163,22 @@ Start the CLI's built-in MCP server for coding agents:
 
 <!-- {=mcpCloudTools} -->
 
-| Tool                                  | What it does                                                                |
-| ------------------------------------- | --------------------------------------------------------------------------- |
-| `cloud_estimate`                      | Estimates monthly cost from `[cloud]` in `leptoskit.toml` without deploying |
-| `cloud_deploy`                        | Archives source and triggers a rolling deployment to LeptosKit Cloud        |
-| `cloud_status`                        | Reads environment state, readiness, live URL, and replica health            |
-| `cloud_logs`                          | Fetches recent runtime logs for an environment                              |
-| `cloud_secrets_list`                  | Lists secret **names** only (never reveals secret values)                   |
-| `cloud_invite_redeem`                 | Redeems an operator invite code for invite-only clouds                      |
-| `cloud_env_wake`                      | Wakes a hibernated preview or scale-to-zero environment                     |
-| `cloud_billing_status`                | Checks current plan, usage metering, and payment status                     |
-| `cloud_billing_solana_prepare`        | Builds an unsigned Solana Subscriptions transaction for wallet approval     |
-| `cloud_billing_solana_verify`         | Verifies a signed Solana billing transaction on-chain                       |
-| `cloud_billing_solana_cancel_prepare` | Builds an unsigned Solana subscription cancellation transaction             |
-| `cloud_billing_solana_resume_prepare` | Builds an unsigned Solana subscription resume transaction                   |
-| `db_check`                            | Validates Rust database schemas and migration drift before deploying        |
+| Tool                                  | What it does                                                                       |
+| ------------------------------------- | ---------------------------------------------------------------------------------- |
+| `cloud_estimate`                      | Estimates monthly cost from `[cloud]` in `leptoskit.toml` without deploying        |
+| `cloud_deploy`                        | Archives source and triggers a rolling deployment to LeptosKit Cloud               |
+| `cloud_status`                        | Reads environment state, readiness, live URL, and replica health                   |
+| `cloud_logs`                          | Fetches recent runtime logs for an environment                                     |
+| `cloud_secrets_list`                  | Lists secret **names** only (never reveals secret values)                          |
+| `cloud_test_status`                   | Reads an environment's Test & Seeding MCP policy, limits, and endpoint URL (read-only) |
+| `cloud_invite_redeem`                 | Redeems an operator invite code for invite-only clouds                             |
+| `cloud_env_wake`                      | Wakes a hibernated preview or scale-to-zero environment                            |
+| `cloud_billing_status`                | Checks current plan, usage metering, and payment status                            |
+| `cloud_billing_solana_prepare`        | Builds an unsigned Solana Subscriptions transaction for wallet approval            |
+| `cloud_billing_solana_verify`         | Verifies a signed Solana billing transaction on-chain                              |
+| `cloud_billing_solana_cancel_prepare` | Builds an unsigned Solana subscription cancellation transaction                    |
+| `cloud_billing_solana_resume_prepare` | Builds an unsigned Solana subscription resume transaction                          |
+| `db_check`                            | Validates Rust database schemas and migration drift before deploying               |
 
 <!-- {/mcpCloudTools} -->
 
@@ -203,3 +204,116 @@ When your app lets an LLM compose live interfaces at runtime, stream Markdown th
 - Before showing a document someone saved or shared, read it with `ui.inspect(source)`: its actions, data, functions, links, every word, and every problem, including in branches that are not showing.
 - Compose for the installed app version: send `ui.capabilities().to_string()` with the request and use `server_ui.narrowed(&capabilities)` for the reference and checks.
 - Let the user edit with `NumberField`, `DateField`, `Select`, `Checklist`, and `EditList` bound to `<Var>`s, then send the result with one `<Button action="…" value={{…}}>`. The document changes nothing by itself.
+
+## 4. Cloud Test & Seeding MCP (`#[mcp::fixture]` & `TestHarness`)
+
+LeptosKit Cloud exposes a dedicated per-environment Streamable HTTP MCP (`2026-07-28`) endpoint at `/api/{org}/{project}/{env}/test-mcp` for UAT, bug reproduction, historical data seeding, and bounded production canary checks.
+
+### Authoring seeding fixtures in Rust
+
+Define async fixture functions with `#[mcp::fixture]` (or `#[leptoskit::mcp::fixture(crate = "leptoskit::mcp", ...)]` when depending only on `leptoskit`):
+
+- **Attributes:** `name = "..."`, `title = "..."`, `canary = true` (default `false` — non-production only), and `environments = ["staging", "preview"]` (naming `"production"` without `canary = true` is a compile-time error).
+- **`FixtureCx` helpers:**
+  - `cx.require_synthetic(account_id).await?` — always call before writing domain data for an `account_id` (refuses real accounts).
+  - `cx.create_user(CreateTestAccountRequest { email: ..., name: ..., roles: ..., run_id: ..., tag: ..., ttl_minutes: ... }).await?` — creates a synthetic account in `auth.test_accounts`.
+  - `cx.backdate_days(n)` / `cx.backdate_hours(n)` + `leptoskit_db::Id::at(ts)` (or `cx.id_at(ts)`) — constructs backdated UUIDv7 primary keys for historical time-series / pagination fixtures.
+  - `cx.insert_row(row).await?` / `cx.insert_rows(rows).await?` — inserts full `#[table]` structs with explicit `Id`s (use `on_delete = cascade` referencing `auth.accounts` so cleanup deletes all seeded rows automatically).
+  - `cx.as_synthetic(account_id).await?` — returns an RLS-enforced database handle scoped strictly to that synthetic user.
+  - `cx.run_id()` — returns the run identifier for the current test session.
+
+```rust
+use leptoskit_auth::Account;
+use leptoskit_db::{Id, Timestamp, table};
+use leptoskit_mcp::{CreateTestAccountRequest, FixtureCx, McpError, TestHarness};
+use serde::{Deserialize, Serialize};
+
+#[table(name = "notes", index(owner_id))]
+pub struct Note {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub owner_id: Id<Account>,
+	pub title: String,
+	pub recorded_at: Timestamp,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SeedOut {
+	pub count: u32,
+}
+
+/// Seeds `days` days of backdated records for a synthetic account (non-production only).
+#[leptoskit_mcp::fixture(title = "Seed historical notes")]
+pub async fn seed_historical_notes(
+	cx: &FixtureCx,
+	account_id: Id<Account>,
+	days: u32,
+) -> leptoskit_mcp::Result<SeedOut> {
+	cx.require_synthetic(account_id).await?;
+	let mut rows = Vec::new();
+	for offset in (0..days).rev() {
+		let ts = cx.backdate_days(i64::from(offset));
+		rows.push(Note {
+			id: Id::at(ts),
+			owner_id: account_id,
+			title: format!("day -{offset}"),
+			recorded_at: ts,
+		});
+	}
+	cx.insert_rows(rows).await?;
+	Ok(SeedOut { count: days })
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CanaryOut {
+	pub account_id: Id<Account>,
+	pub email: String,
+}
+
+/// Safe canary fixture allowed on production when `[cloud.test_mcp.production] allow_canary = true`.
+#[leptoskit_mcp::fixture(canary = true, title = "Canary smoke check")]
+pub async fn canary_check(cx: &FixtureCx) -> leptoskit_mcp::Result<CanaryOut> {
+	// `CreateTestAccountRequest` implements `Default` and is re-exported by `leptoskit_mcp`
+	// (and `leptoskit_auth`). `cx.create_user(...)` returns `CreatedTestAccount` (`created.account`).
+	let created = cx
+		.create_user(CreateTestAccountRequest {
+			tag: Some("canary".to_owned()),
+			..CreateTestAccountRequest::default()
+		})
+		.await?;
+	Ok(CanaryOut {
+		account_id: created.account.account_id,
+		email: created.account.email,
+	})
+}
+```
+
+Mount `TestHarness` alongside `Auth` and `RpcServer`:
+
+```rust
+let harness = TestHarness::builder(auth.clone())
+	.rpc(rpc.clone())
+	.on_cleanup_run(|cx, run_id| async move {
+		// Optional custom cleanup for non-cascading tables or external stubs
+		Ok(())
+	})
+	.build()?;
+
+let router = axum::Router::new()
+	.merge(rpc.router())
+	.merge(auth.router())
+	.merge(harness.router())
+	.layer(auth.layer());
+```
+
+### Driving UAT via the Test MCP endpoint
+
+Connect over Streamable HTTP MCP `2026-07-28` (`POST {cloud_origin}/api/{org}/{project}/{env}/test-mcp`, `Authorization: Bearer $LEPTOSKIT_CLOUD_TEST_TOKEN`, `Content-Type: application/json`, `Accept: application/json`):
+
+1. Send `initialize` (`protocolVersion: "2026-07-28"`), then read `resources/read` for `test://guide` and call `tools/list` (or `test_policy`) to discover active limits, allowed domains, and `fixture_*` tools.
+2. Pick a unique `run_id` (e.g. `"uat-20261223-1"`) and pass it to every creation/seeding call.
+3. Call `test_create_user` with an allowed synthetic domain (`*.invalid` / `*.example`) and your `run_id`.
+4. Call `fixture_<name>` to seed historical or multi-tenant test data for that `account_id`.
+5. Verify behavior via `test_call_rpc` (runs under real RLS as `account_id`), `test_sign_in_user` (`mode: "link" | "bearer" | "both"` for browser or API login), and `test_inbox` (reads intercepted verification emails/OTPs).
+6. **Always clean up:** call `test_cleanup_run` with `{ "run_id": "..." }` and confirm `test_list_users` returns empty for your run. Real customer accounts are strictly invisible and always refused (`403 not_synthetic_account`, surfaced over MCP as `isError: true` with `test_refused: not_synthetic_account`).
+
