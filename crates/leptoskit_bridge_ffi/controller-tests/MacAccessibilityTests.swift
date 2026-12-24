@@ -28,6 +28,13 @@ struct MacAccessibilityTests {
             """)
         }
 
+        convenience init(control kind: String) throws {
+            try self.init(mutations: """
+            {"Create":{"id":1,"kind":"\(kind)","props":{"accessibility_label":"Name"}}},
+            {"UpdateLayout":{"id":1,"x":0,"y":0,"width":200,"height":40}}
+            """)
+        }
+
         func update(_ props: String) throws {
             try render("{\"UpdateProps\":{\"id\":1,\"props\":\(props)}}")
         }
@@ -168,6 +175,54 @@ struct MacAccessibilityTests {
         #expect(press.accessibilityRole() == .link)
         #expect(press.isAccessibilitySelected())
         #expect(Self.value(press) == nil)
+    }
+
+    /// Most of AppKit's controls leave what they are to their cell, and say of themselves that they are unknown.
+    @Test(arguments: [
+        "button", "text_input", "password_input", "number_input", "select", "radio", "checkbox", "switch", "slider",
+        "color_picker", "image"
+    ])
+    func aDescribedControlIsStillWhatItIs(_ kind: String) throws {
+        let scene = try Scene(control: kind)
+        let view = try scene.view()
+        let cell: any NSAccessibilityProtocol = (view as? NSControl)?.cell ?? view
+        let (role, subrole) = (cell.accessibilityRole(), cell.accessibilitySubrole())
+        #expect(role != .unknown)
+
+        try scene.update(#"{"accessibility_label":"Name","aria":{"aria_description":"Help"}}"#)
+        #expect(view.accessibilityRole() == role)
+        #expect(view.accessibilitySubrole() == subrole)
+        #expect(view.accessibilityHelp() == "Help")
+    }
+
+    /// What VoiceOver walks through where the view is.
+    @Test(arguments: [
+        "button", "text_input", "password_input", "text_area", "select", "radio", "checkbox", "switch", "slider",
+        "color_picker", "image", "vector", "linear_progress_indicator"
+    ])
+    func aHiddenControlLeavesNothingBehind(_ kind: String) throws {
+        let scene = try Scene(control: kind)
+        let view = try scene.view()
+        #expect(NSAccessibility.unignoredChildren(from: [view]).count == 1)
+
+        try scene.update(#"{"aria":{"aria_hidden":true}}"#)
+        #expect(NSAccessibility.unignoredChildren(from: [view]).isEmpty)
+
+        try scene.update(#"{"accessibility_label":"Name"}"#)
+        #expect(NSAccessibility.unignoredChildren(from: [view]).count == 1)
+    }
+
+    @Test func aTextAreaIsKnownByItsName() throws {
+        let scene = try Scene(control: "text_area")
+        try scene.update("""
+        {"accessibility_label":"Notes","placeholder":"Anything else?","aria":{"aria_required":true}}
+        """)
+        let area = try #require(scene.view() as? MacTextArea)
+        #expect(area.text.accessibilityLabel() == "Notes")
+        #expect(area.text.accessibilityPlaceholderValue() == "Anything else?")
+        #expect(area.text.accessibilityRole() == .textArea)
+        #expect(area.text.isAccessibilityRequired())
+        #expect(area.accessibilityLabel() == nil, "it would be said twice")
     }
 
     @Test func textCanBeAHeadingOrHidden() throws {

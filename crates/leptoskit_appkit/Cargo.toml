@@ -52,6 +52,7 @@ backend = [
 	"objc2-app-kit/NSScroller",
 	"objc2-app-kit/NSSecureTextField",
 	"objc2-app-kit/NSSlider",
+	"objc2-app-kit/NSSliderCell",
 	"objc2-app-kit/NSSwitch",
 	"objc2-app-kit/NSTextContainer",
 	"objc2-app-kit/NSTextContent",

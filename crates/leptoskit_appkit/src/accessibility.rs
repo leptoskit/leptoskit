@@ -53,6 +53,9 @@ use objc2_app_kit::NSAccessibilityTableRole;
 use objc2_app_kit::NSAccessibilityTextFieldRole;
 use objc2_app_kit::NSAccessibilityToggleSubrole;
 use objc2_app_kit::NSAccessibilityToolbarRole;
+use objc2_app_kit::NSControl;
+use objc2_app_kit::NSScrollView;
+use objc2_app_kit::NSTextView;
 use objc2_app_kit::NSView;
 use objc2_foundation::NSArray;
 use objc2_foundation::NSDictionary;
@@ -109,9 +112,31 @@ fn ns_role(role: Role) -> Option<&'static NSAccessibilityRole> {
 	}
 }
 
+/// Whether `VoiceOver` finds a control. Most of AppKit's leave that to their
+/// cell.
+fn set_found(view: &NSView, found: bool) {
+	if let Some(cell) = view.downcast_ref::<NSControl>().and_then(NSControl::cell) {
+		cell.setAccessibilityElement(found);
+	} else if view.downcast_ref::<NSTextView>().is_some() {
+		view.setAccessibilityElement(found);
+
+		if let Some(scroll) = view.enclosingScrollView() {
+			scroll.setAccessibilityElement(found);
+		}
+	}
+}
+
 /// Applies the accessibility properties of one widget.
 pub(super) fn apply(view: &NSView, props: &NativeProps, kind: NativeKind) {
+	// `VoiceOver` should know the text that takes the keyboard by the app's
+	// name, and not the scroll view around it.
+	let text = view
+		.downcast_ref::<NSScrollView>()
+		.filter(|_| kind == NativeKind::TextArea)
+		.and_then(NSScrollView::documentView);
+	let view = text.as_deref().unwrap_or(view);
 	let aria = props.aria();
+	set_found(view, !aria.is_hidden());
 	let label = props
 		.accessibility_label
 		.as_deref()

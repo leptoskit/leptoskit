@@ -50,9 +50,19 @@ final class MacSelectButton: NSPopUpButton {
     }
 }
 
+/// A slider's cell, whose knob VoiceOver would find in the place of a slider that the app hides from it.
+final class MacSliderCell: NSSliderCell {
+    override func accessibilityChildren() -> [Any]? { isAccessibilityElement() ? super.accessibilityChildren() : [] }
+}
+
 /// Keyboard and accessibility increments use the guest's step grid.
 final class MacValueSlider: NSSlider {
     var state = WidgetSlider.initial
+
+    override static var cellClass: AnyClass? {
+        get { MacSliderCell.self }
+        set { super.cellClass = newValue }
+    }
 
     private func step(_ forward: Bool) -> Bool {
         guard isEnabled else { return false }
@@ -279,6 +289,7 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
         text.replaceText(with: value)
         maxLength = props.maxLength
         hint.stringValue = props.placeholder ?? ""
+        text.setAccessibilityPlaceholderValue(props.placeholder)
         hint.font = font
         hint.textColor = placeholder
         hint.alignment = alignment
@@ -316,6 +327,12 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
 
     func textDidBeginEditing(_ notification: Notification) { onFocus?(true) }
     func textDidEndEditing(_ notification: Notification) { onFocus?(false) }
+}
+
+extension NSView {
+    /// The view that takes the keyboard for a widget, and that VoiceOver should know by its name: of a text area,
+    /// the text and not the scroll view around it.
+    var keyboardTarget: NSView { (self as? MacTextArea)?.text ?? self }
 }
 
 extension NSTextField {

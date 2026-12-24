@@ -388,7 +388,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         guard let window = widget.window else { return }
         overlay.leaveKeyboard(to: window)
         let field = widget as? NSTextField
-        let target: NSView = (widget as? MacTextArea)?.text ?? widget
+        let target = widget.keyboardTarget
 
         guard field?.currentEditor() == nil, window.firstResponder !== target,
               window.makeFirstResponder(target) else { return }
@@ -399,7 +399,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     /// Moves keyboard focus to the widget named by `initial_focus` inside an overlay that has just been
     /// shown. Without a name, AppKit picks what its window focuses first.
     private func focusInside(_ overlay: MacOverlayView, _ widget: NSView) {
-        let target: NSView = (widget as? MacTextArea)?.text ?? widget
+        let target = widget.keyboardTarget
 
         guard target.acceptsFirstResponder, let window = overlay.presentedWindow else { return }
         // A popover's window takes keys only when asked: until then they go to the window behind it.
@@ -444,7 +444,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     private func moveFocus() {
         defer { focusTarget = nil }
         guard let id = focusTarget, let widget = widgets[id] else { return }
-        let target: NSView = (widget as? MacTextArea)?.text ?? widget
+        let target = widget.keyboardTarget
 
         if widget is TextLabel, let props = properties[id] {
             MacWidgetAccessibility.say(props.accessibilityLabel ?? props.text ?? "", .medium, for: widget)
@@ -870,8 +870,9 @@ enum MacWidgetStyle {
     private static let borderNames = ["lk.border.t", "lk.border.r", "lk.border.b", "lk.border.l"]
 
     static func apply(_ props: WidgetProps, to widget: NSView) throws {
-        widget.setAccessibilityLabel(props.accessibilityLabel)
-        widget.setAccessibilityIdentifier(props.accessibilityLabel)
+        let named = widget.keyboardTarget
+        named.setAccessibilityLabel(props.accessibilityLabel)
+        named.setAccessibilityIdentifier(props.accessibilityLabel)
         if let direction = props.direction {
             widget.userInterfaceLayoutDirection = direction == "Rtl" ? .rightToLeft : .leftToRight
         }

@@ -26,6 +26,7 @@ use objc2::rc::Retained;
 use objc2::rc::Weak;
 use objc2::rc::autoreleasepool;
 use objc2::sel;
+use objc2_app_kit::NSAccessibility;
 use objc2_app_kit::NSAppearance;
 use objc2_app_kit::NSAppearanceCustomization;
 use objc2_app_kit::NSAppearanceNameAqua;
@@ -1555,6 +1556,13 @@ fn apply_area(
 		props.text_style(),
 		&placeholder_color,
 	));
+	text.setAccessibilityPlaceholderValue(
+		props
+			.placeholder
+			.as_deref()
+			.map(NSString::from_str)
+			.as_deref(),
+	);
 	placeholder.sizeToFit();
 	// The placeholder sits where the text would.
 	placeholder.setFrameOrigin(text.set_insets(props.content_insets));
