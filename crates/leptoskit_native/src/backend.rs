@@ -171,6 +171,14 @@ pub trait NativeBackend {
 		false
 	}
 
+	/// How much of a scroll view's width the bar beside its content takes, in
+	/// layout units. Such a bar shows while there is more content than the
+	/// view is high, and the content is laid out in what is left, as in a
+	/// browser. Zero where bars float over the content.
+	fn scroll_bar_width(&self) -> f32 {
+		0.0
+	}
+
 	/// A terminal recording error, checked by sandbox hosts after rendering
 	/// and before entering the guest again. Ordinary widget backends have none.
 	fn render_error(&self) -> Option<&'static str> {
@@ -266,6 +274,7 @@ pub struct HeadlessBackend {
 	log: Vec<Mutation>,
 	measurer: Option<SharedTextMeasurer>,
 	overlays: bool,
+	scroll_bar_width: f32,
 	#[cfg(feature = "serde")]
 	log_budget: Option<limits::LogBudget>,
 }
@@ -290,6 +299,14 @@ impl HeadlessBackend {
 	#[must_use]
 	pub fn presenting_overlays(mut self) -> Self {
 		self.overlays = true;
+		self
+	}
+
+	/// Lays scroll views out as a backend whose scroll bars take `width` from
+	/// the content; see [`NativeBackend::scroll_bar_width`].
+	#[must_use]
+	pub fn with_scroll_bars(mut self, width: f32) -> Self {
+		self.scroll_bar_width = width;
 		self
 	}
 
@@ -352,6 +369,10 @@ impl HeadlessBackend {
 }
 
 impl NativeBackend for HeadlessBackend {
+	fn scroll_bar_width(&self) -> f32 {
+		self.scroll_bar_width
+	}
+
 	fn presents_overlays(&self) -> bool {
 		self.overlays
 	}
