@@ -274,6 +274,32 @@ fn tristate_value(state: Tristate) -> isize {
 	}
 }
 
+/// Whether a view is a hint, such as a `Tooltip`.
+pub(super) fn is_hint(view: &NSView) -> bool {
+	// SAFETY: Every view answers this method of the `NSAccessibility`
+	// protocol, and AppKit exports the role's name.
+	unsafe {
+		let role: Option<Retained<NSString>> = msg_send![view, accessibilityRole];
+		role.is_some_and(|role| *role == *NSAccessibilityHelpTagRole)
+	}
+}
+
+/// The label of a view, or else the text that is its value.
+pub(super) fn own_words(view: &NSView) -> Option<String> {
+	// SAFETY: As in `is_hint`. A value can be any object.
+	let (label, value): (Option<Retained<NSString>>, Option<Retained<AnyObject>>) = unsafe {
+		(
+			msg_send![view, accessibilityLabel],
+			msg_send![view, accessibilityValue],
+		)
+	};
+
+	label
+		.or_else(|| value.and_then(|value| value.downcast::<NSString>().ok()))
+		.map(|own| own.to_string())
+		.filter(|own| !own.is_empty())
+}
+
 /// Announces live-region text as a screen-reader notification.
 ///
 /// Polite announcements use AppKit's low priority so they wait for current

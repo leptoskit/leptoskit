@@ -173,6 +173,8 @@ struct Widget {
 	/// What the widget holds while it is a live region, so that each change
 	/// is announced once.
 	announced: Option<String>,
+	/// Whether the app hides it, from everyone or from assistive technology.
+	silent: bool,
 	/// The offset a scroll view was last told to scroll to. It scrolls when
 	/// the offset changes, and not again while it holds the same one.
 	scroll_offset: Option<leptoskit_native::ScrollOffset>,
@@ -238,6 +240,7 @@ impl Widget {
 		self.overlay.clone_from(&props.overlay);
 		self.announced = (props.aria().effective_live(self.kind) != Live::Off)
 			.then(|| props.aria().live_text.clone().unwrap_or_default());
+		self.silent = props.hidden == Some(true) || props.aria().is_hidden();
 
 		// A sheet dims the window behind it, so the backdrop a modal draws
 		// on the web has nothing to cover here.
@@ -564,12 +567,41 @@ impl AppKitBackend {
 			name: None,
 			overlay: None,
 			announced: None,
+			silent: false,
 			scroll_offset: None,
 			backdrop: None,
 			corner_radius: None,
 			dark_fill: None,
 			pointer: Pointer::default(),
 		}
+	}
+
+	/// Has `VoiceOver` say a hint that has just opened. Nothing in it takes
+	/// focus, so nobody would come to its words.
+	fn say_hint(&self, id: NodeId) {
+		let hint = &self.expect_widget(id).view;
+
+		if crate::accessibility::is_hint(hint) {
+			crate::accessibility::announce(hint, &self.words(id), Live::Polite);
+		}
+	}
+
+	/// What there is to read in a widget: its own label or value, or else all
+	/// the text in it.
+	fn words(&self, id: NodeId) -> String {
+		let Some(widget) = self.widget(id).filter(|widget| !widget.silent) else {
+			return String::new();
+		};
+
+		crate::accessibility::own_words(&widget.view).unwrap_or_else(|| {
+			widget
+				.children
+				.iter()
+				.map(|child| self.words(*child))
+				.filter(|words| !words.is_empty())
+				.collect::<Vec<_>>()
+				.join(" ")
+		})
 	}
 
 	/// The widget the app gave this `id`.
@@ -608,6 +640,7 @@ impl AppKitBackend {
 
 			if shown {
 				self.focus_overlay(id, overlay.initial_focus.as_deref(), selection);
+				self.say_hint(id);
 			}
 		}
 	}

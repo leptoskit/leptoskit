@@ -99,6 +99,23 @@ struct MacAccessibilityTests {
         #expect(!plain.isAccessibilitySelectorAllowed(rows))
     }
 
+    @Test func aHintIsReadByItsNameOrItsWords() throws {
+        let scene = try Scene("view", #"{"aria":{"role":"tooltip"}}"#)
+        let view = try scene.view()
+        #expect(view.spokenWords == "Inside")
+
+        try scene.update(#"{"accessibility_label":"Saves a copy first","aria":{"role":"tooltip"}}"#)
+        #expect(view.spokenWords == "Saves a copy first")
+
+        // The renderer is told of each view and text that something around it hides.
+        let hidden = try Scene(mutations: #"""
+        {"Create":{"id":1,"kind":"view","props":{"accessibility_label":"Hint","aria":{"aria_hidden":true}}}},
+        {"Create":{"id":2,"kind":"text","props":{"text":"Inside","aria":{"aria_hidden":true}}}},
+        {"InsertChild":{"parent":1,"child":2,"index":0}}
+        """#)
+        #expect(try hidden.view().spokenWords.isEmpty)
+    }
+
     @Test func namedViewsAreGroupsUnlessTheirRoleReadsAsOneThing() throws {
         let scene = try Scene("view", #"{"accessibility_label":"Settings"}"#)
         let view = try scene.view()
