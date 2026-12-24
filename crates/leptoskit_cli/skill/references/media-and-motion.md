@@ -14,6 +14,7 @@
 ## Toasts (`leptoskit::prelude::{Toaster, ToastViewport, WithToasts}`)
 
 - Ding-inspired morphing toast pills built directly into `leptoskit_native` (`Toaster::success/error/warning/info/loading`, `ToastViewport`, `WithToasts`) with spring physics on platforms with compositor animations and clean resting display elsewhere.
+- After every `success`/`update`/`dismiss`/`act`, loop `while let Some(wait) = toaster.poll_at(now) { sleep(wait).await }` with `leptoskit::query::{now_ms, sleep}` (feature `query`); without it a toast never opens or leaves. `Toaster::poll(Instant)` is for hosts only: `Instant::now()` panics in Wasm.
 
 ## Rive vector animations (`leptoskit_rive`)
 

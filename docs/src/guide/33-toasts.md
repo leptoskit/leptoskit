@@ -4,31 +4,62 @@ A toast is a short status message that appears over the screen, confirms an acti
 
 ```rust,ignore
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::Duration;
 
 use leptoskit::prelude::*;
+use leptoskit::query::now_ms;
+use leptoskit::query::sleep;
 
 // ToastViewport takes shared callbacks, so this sample uses builders.
-fn screen(toaster: &Toaster) -> Element {
+#[component]
+fn Screen() -> Element {
+	let toaster = RwSignal::new(Toaster::new());
+	let save = move || {
+		toaster.update(|toaster| {
+			toaster.success("Saved", ToastOptions::new());
+		});
+		run(toaster);
+	};
+	let dismiss = move |id: String| {
+		toaster.update(|toaster| toaster.dismiss(Some(&id), false));
+		run(toaster);
+	};
+	let act = move |id: String, secondary: bool| {
+		toaster.update(|toaster| toaster.act(&id, secondary));
+		run(toaster);
+	};
+
 	View()
 		.class("flex-1")
 		.child(
 			Button("Save")
 				.class("rounded-lg bg-emerald-600 px-4 py-2 text-white")
-				.on_press(|| { /* toaster.success("Saved", ToastOptions::new()) in app state */ }),
+				.on_press(save),
 		)
 		.child(ToastViewport(
-			toaster.state(),
-			Arc::new(|_id| { /* dismiss */ }),
-			Arc::new(|_id, _secondary| { /* act */ }),
+			&toaster.with(|toaster| toaster.state().clone()),
+			Arc::new(dismiss),
+			Arc::new(act),
 		))
 }
 
-// Advance phases from a host timer: toaster.poll(Instant::now()).
-let _ = (screen, Instant::now());
+/// Opens and closes the toasts in time, until all of them wait for the user.
+fn run(toaster: RwSignal<Toaster>) {
+	leptoskit::reactive::spawn_local(async move {
+		loop {
+			let now = Duration::from_millis(now_ms());
+			let Some(Some(wait)) = toaster.try_update(|toaster| toaster.poll_at(now)) else {
+				break;
+			};
+			sleep(wait).await;
+		}
+	});
+}
 ```
 
-Hold a `Toaster` in app state. Call `success`, `error`, `warning`, `info`, or `loading`, then rebuild the tree (or a binding) from `toaster.state()` and keep calling `poll` with a monotonic clock so enter → open → closing → exit advances on Ding's timings (450 ms to open, 340 ms to shrink, 220 ms to leave, 5 s default life).
+Hold a `Toaster` in app state and rebuild the tree (or a binding) from `toaster.state()`. Call `success`, `error`, `warning`, `info`, or `loading` to show a toast.
+
+`poll_at` moves the toasts on: 450 ms to open, 5 s to read unless you say otherwise, 340 ms to shrink, and 220 ms to leave. It takes the time on any clock that only goes forward, and returns how long to wait until the next call, or `None` when nothing changes until you show, update, resume or dismiss a toast. Start polling again after each of these. `leptoskit::query`, behind the `query` feature, has a clock and a timer that work in web apps, generated native apps and servers alike. A host you write yourself can use `poll` with `Instant::now()` instead; that panics in an app that runs as Wasm.
 
 ## What the pill does
 
@@ -39,7 +70,7 @@ Hold a `Toaster` in app state. Call `success`, `error`, `warning`, `info`, or `l
 | `Closing` | Compact circle again                                              | Morph spring, firmer close                          |
 | `Exit`    | Gone                                                              | 150 ms ease-out leave (scale 0.92, slight drift)    |
 
-Stack shuffle uses spring 400 / 36. Errors and loading toasts, and any toast with a button, stay until dismissed. Hover or focus should call `pause` / `resume` so the life timer waits, as Ding does.
+Stack shuffle uses spring 400 / 36. Errors and loading toasts, and any toast with a button, stay until dismissed. Hover or focus should call `pause_at` / `resume` so the life timer waits, as Ding does.
 
 A second call while a toast is live morphs that toast instead of stacking a second pill. Only the newest caller may `update` it, so a slow upload cannot overwrite a newer message. Repeating the exact same toast bumps a ×N counter.
 
@@ -84,4 +115,4 @@ The toast tree is ordinary `View`, `Text`, `Button`, and `Vector` builders, so e
 
 ## Screen readers
 
-`ToastViewport` has a polite and an assertive live region that nobody sees. A new toast's words go there, so a screen reader says them at once: errors right away, everything else once it has finished its sentence. `poll` empties the regions a second later. After that the words are only on the toast itself, where a user finds them for as long as it is open.
+`ToastViewport` has a polite and an assertive live region that nobody sees. A new toast's words go there, so a screen reader says them at once: errors right away, everything else once it has finished its sentence. `poll_at` empties the regions a second later. After that the words are only on the toast itself, where a user finds them for as long as it is open.
