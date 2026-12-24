@@ -12,6 +12,7 @@ extension UIKitControls {
         try chosenOption()
         try namedFields()
         try languages()
+        try tables()
     }
 
     /// Renders one view around another, handing `body` both and a function that gives the outer one new
@@ -44,6 +45,58 @@ extension UIKitControls {
             return
         }
         try body(outer, child) { try render("{\"UpdateProps\":{\"id\":1,\"props\":\($0)}}") }
+    }
+
+    /// A sortable column has a button in its header, and the last cell has one too.
+    private func tables() throws {
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+        window?.rootViewController?.view.addSubview(host)
+        let renderer = MobileWidgetRenderer(view: host, devtools: nil)
+        defer { renderer.close(); host.removeFromSuperview() }
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let parts: [(id: Int, parent: Int?, kind: String, props: String)] = [
+            (1, nil, "view", #"{"aria":{"role":"table"}}"#),
+            (2, 1, "view", #"{"aria":{"role":"row"}}"#),
+            (3, 2, "text", #"{"text":"Name","aria":{"role":"columnheader"}}"#),
+            (4, 2, "view", #"{"accessibility_label":"Moons","aria":{"role":"columnheader"}}"#),
+            (5, 4, "pressable", #"{"accessibility_label":"Moons"}"#),
+            (6, 1, "view", "{}"),
+            (7, 6, "view", #"{"aria":{"role":"row","aria_extra":{"aria-rowindex":"8"}}}"#),
+            (8, 7, "view", #"{"aria":{"role":"cell"}}"#),
+            (9, 8, "text", #"{"text":"Mars"}"#),
+            (10, 7, "view", #"{"aria":{"role":"cell"}}"#),
+            (11, 10, "pressable", #"{"accessibility_label":"Show 2 moons"}"#)
+        ]
+        let mutations = parts.map { part in
+            let create = "{\"Create\":{\"id\":\(part.id),\"kind\":\"\(part.kind)\",\"props\":\(part.props)}}"
+            let insert = part.parent.map { ",{\"InsertChild\":{\"parent\":\($0),\"child\":\(part.id),\"index\":99}}" }
+
+            return create + (insert ?? "")
+        }
+        let json = "{\"version\":1,\"root\":1,\"mutations\":[\(mutations.joined(separator: ","))]}"
+        try renderer.render(decoder.decode(Transaction.self, from: Data(json.utf8)))
+
+        guard let table = host.subviews.first as? ContainerView,
+              let mars = table.accessibilityDataTableCellElement(forRow: 7, column: 0) as? ContainerView,
+              let moons = table.accessibilityDataTableCellElement(forRow: 7, column: 1) as? ContainerView
+        else {
+            record(false, "a table finds its cells by row and column")
+
+            return
+        }
+        record(
+            table.accessibilityContainerType == .dataTable && table.accessibilityRowCount() == 2
+                && table.accessibilityColumnCount() == 2,
+            "a table counts its rows and columns")
+        record(
+            mars.isAccessibilityElement && mars.accessibilityLabel == "Mars",
+            "a cell is one stop for the text in it")
+        record(
+            !moons.isAccessibilityElement && moons.accessibilityColumnRange() == NSRange(location: 1, length: 1),
+            "one with a button leaves the stop to that")
+        let headers = [0, 1].map { table.accessibilityHeaderElements(forColumn: $0)?.first as? UIView }
+        record(headers.map { $0?.spokenWords } == ["Name", "Moons"], "each column has its header")
     }
 
     private func namedFields() throws {
