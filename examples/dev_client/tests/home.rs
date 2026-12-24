@@ -65,7 +65,7 @@ fn connecting_a_local_address_waits_for_the_guest() {
 }
 
 #[test]
-fn a_public_address_is_refused() {
+fn a_public_address_without_https_is_refused() {
 	let connected = Arc::new(Mutex::new(Vec::new()));
 	let mut tester = open(
 		"http://8.8.8.8:43123/_leptoskit/dev/run-token",
@@ -74,7 +74,7 @@ fn a_public_address_is_refused() {
 	);
 	tester.tap(&Finder::text("Connect")).unwrap();
 	tester
-		.get_by_text("The address must be on this network")
+		.get_by_text("The address must be on this network, or start with https://")
 		.unwrap();
 	assert!(connected.lock().unwrap().is_empty());
 }
@@ -91,6 +91,30 @@ fn scanning_a_code_connects_with_its_address() {
 	assert_eq!(
 		connected.lock().unwrap().as_slice(),
 		["http://10.0.2.2:9/_leptoskit/dev/run-token/android/guest"]
+	);
+}
+
+#[test]
+fn an_app_from_the_internet_opens_only_when_the_person_says_so() {
+	let connected = Arc::new(Mutex::new(Vec::new()));
+	let mut tester = open(
+		"",
+		&connected,
+		Some("https://r-a.example.com/_leptoskit/dev/run-token".into()),
+	);
+	tester.tap(&Finder::text("Scan")).unwrap();
+	assert!(connected.lock().unwrap().is_empty());
+	tester
+		.get_by_text(
+			"This app comes from r-a.example.com, over the internet. Press Connect if you trust \
+			 whoever sent it.",
+		)
+		.unwrap();
+
+	tester.tap(&Finder::text("Connect")).unwrap();
+	assert_eq!(
+		connected.lock().unwrap().as_slice(),
+		["https://r-a.example.com:443/_leptoskit/dev/run-token/android/guest"]
 	);
 }
 

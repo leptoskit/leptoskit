@@ -23,6 +23,7 @@ use leptoskit::prelude::TextInput;
 use leptoskit::prelude::Vector;
 use leptoskit::prelude::View;
 use leptoskit_plugin_dev_client::guest_url;
+use leptoskit_plugin_dev_client::public_host;
 
 /// What the screen does when someone connects or scans.
 #[derive(Clone)]
@@ -100,7 +101,7 @@ pub fn home(session: Session) -> Element {
 				match client.scan().await {
 					Ok(text) => {
 						typed.set(text.clone());
-						submit(platform, &text, message, &connect);
+						scanned(platform, &text, message, &connect);
 					}
 					Err(_) => {
 						message.set("Paste the address from the terminal.".to_owned());
@@ -115,7 +116,7 @@ pub fn home(session: Session) -> Element {
 				return;
 			};
 			typed.set(text.clone());
-			submit(platform, &text, message, &connect_scan);
+			scanned(platform, &text, message, &connect_scan);
 		}
 	};
 	let introduction = View()
@@ -126,8 +127,8 @@ pub fn home(session: Session) -> Element {
 		)
 		.child(
 			Text(
-				"Paste the address from leptoskit dev or scan its QR code. Only connect to a \
-				 computer you trust.",
+				"Paste the address from leptoskit dev or leptoskit review, or scan its QR code. Only \
+				 connect to a computer you trust.",
 			)
 			.class("text-base leading-6 text-slate-300"),
 		);
@@ -171,6 +172,26 @@ pub fn home(session: Session) -> Element {
 		)
 		.child(Status(move || message.get()).class("min-h-12 text-base leading-6 text-teal-100"));
 	screen(View().class("gap-6").child(introduction).child(controls))
+}
+
+/// Opens the address of a code. One from the internet waits for the person,
+/// who can't read a code before they scan it.
+fn scanned(
+	platform: &'static str,
+	text: &str,
+	message: RwSignal<String>,
+	connect: &Arc<dyn Fn(String) + Send + Sync>,
+) {
+	let guest = guest_url(text, platform);
+
+	if let Some(host) = guest.as_deref().ok().and_then(public_host) {
+		message.set(format!(
+			"This app comes from {host}, over the internet. Press Connect if you trust whoever \
+			 sent it."
+		));
+	} else {
+		submit(platform, text, message, connect);
+	}
 }
 
 fn submit(

@@ -129,7 +129,7 @@ enum DevClientWire {
             host = authority
             explicit = nil
         }
-        guard !host.isEmpty, devHost(host) else { return nil }
+        guard devHost(host) || (scheme == "https" && publicName(host)) else { return nil }
         let rendered = host.contains(":") ? "[\(host)]" : host
         return (rendered, explicit ?? (scheme == "https" ? 443 : 80))
     }
@@ -139,15 +139,25 @@ enum DevClientWire {
         return value
     }
 
+    private static func isName(_ name: some StringProtocol) -> Bool {
+        name.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { label in
+            (1...63).contains(label.count) && !label.hasPrefix("-") && !label.hasSuffix("-")
+                && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+        }
+    }
+
+    /// A name on the internet, whose certificate says that it is the one.
+    private static func publicName(_ host: String) -> Bool {
+        guard let dot = host.lastIndex(of: "."), isName(host),
+            let first = host[host.index(after: dot)...].first
+        else { return false }
+        return first.isASCII && first.isLetter
+    }
+
     private static func devHost(_ host: String) -> Bool {
         if host.lowercased() == "localhost" { return true }
-        if host.lowercased().hasSuffix(".local") {
-            let name = String(host.dropLast(6))
-            guard !name.isEmpty else { return false }
-            return name.split(separator: ".").allSatisfy { label in
-                (1...63).contains(label.count) && !label.hasPrefix("-") && !label.hasSuffix("-")
-                    && label.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" }
-            }
+        for suffix in [".local", ".ts.net"] where host.lowercased().hasSuffix(suffix) {
+            return isName(host.dropLast(suffix.count))
         }
         var v4 = in_addr()
         if host.withCString({ inet_pton(AF_INET, $0, &v4) }) == 1 {
@@ -156,6 +166,8 @@ enum DevClientWire {
             let secondOctet = Int(bytes[1])
             if firstOctet == 0 || firstOctet == 255 || (224...239).contains(firstOctet) { return false }
             return firstOctet == 127 || firstOctet == 10 || (firstOctet == 169 && secondOctet == 254)
+                // Shared addresses, which Tailscale gives its devices.
+                || (firstOctet == 100 && (64...127).contains(secondOctet))
                 || (firstOctet == 172 && (16...31).contains(secondOctet))
                 || (firstOctet == 192 && secondOctet == 168)
         }

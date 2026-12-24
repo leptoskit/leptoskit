@@ -1694,7 +1694,7 @@ iOS, watchOS, macOS, Android, Wear OS, and HarmonyOS.
 Add `{{ plugin_dev_client.package.name }}` as a direct dependency and select the
 `{{ plugin_dev_client.package.metadata.leptoskit.runtime.name }}` plugin in
 `native.plugins`. Connects a development phone to a local `leptoskit dev` session via
-the run's scoped QR-code capability URL, restricting connections to local network hosts.
+the run's scoped QR-code capability URL, on the local network or over `https`.
 <!-- {/p_dev_clientSummary} -->
 
 <!-- {@p_watch_syncSummary} -->
