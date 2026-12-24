@@ -5,7 +5,8 @@
 //! it. One count comes from `remember` and survives the rebuild; the other is
 //! a `RwSignal::new` in the screen body, which the rebuild creates again. A
 //! second screen stands in for another route: leaving the counter releases
-//! what it remembered, and coming back starts over.
+//! what it remembered, and coming back starts over. Its list asks for data
+//! and for another render while it is built, as a page that loads does.
 //!
 //! A third screen starts work while it is built: an effect, a task, and a
 //! task for each row of a list. The runtime has to run them without waiting
@@ -17,6 +18,7 @@
 
 use leptoskit::component;
 use leptoskit::prelude::*;
+use leptoskit::reactive::UpdateUntracked;
 
 /// The viewport width at which the app opens on [`Work`].
 const WORK_WIDTH: f32 = 100.0;
@@ -72,12 +74,34 @@ fn Counter(counting: RwSignal<bool>) -> Element {
 		.child(Button("Leave").on_press(move || counting.set(false)))
 }
 
-/// Another route, which remembers nothing.
+/// Another route, which counts how often it was built. Each question adds a
+/// row that fetches its answer.
 #[component]
 fn Elsewhere(counting: RwSignal<bool>) -> Element {
+	let asked = remember(|| 0_u32);
+	let answered = remember(|| 0_u32);
+	let built = remember(|| 0_u32);
+	built.update_untracked(|built| *built += 1);
 	View()
 		.class("flex-col gap-2 p-4")
 		.child(Button("Back").on_press(move || counting.set(true)))
+		.child(Button("Ask").on_press(move || asked.update(|asked| *asked += 1)))
+		.child(Text(move || {
+			format!("Asked {}, answered {}", asked.get(), answered.get())
+		}))
+		.child(Text(format!("Built: {}", built.get_untracked())))
+		.child(For(
+			move || vec![asked.get()],
+			|question| *question,
+			move |question| {
+				if question > answered.get_untracked() {
+					leptoskit::guest::spawn(async move { answered.set(question) });
+					leptoskit::guest::render();
+				}
+
+				Text(format!("Question {question}"))
+			},
+		))
 }
 
 /// What its effect, its task, its rows, and its button started.
