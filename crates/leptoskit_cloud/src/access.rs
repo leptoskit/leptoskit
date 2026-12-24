@@ -938,6 +938,8 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	),
 	("plans", Requirement::SignedIn),
 	("share_review", Requirement::Scope(Permission::Deploy)),
+	("open_review", Requirement::Person),
+	("admit_reviewer", Requirement::Scope(Permission::Deploy)),
 	("usage", Requirement::Organization(Permission::ViewBilling)),
 	(
 		"estimate",
@@ -1024,7 +1026,7 @@ pub fn requirement(name: &str) -> Option<Requirement> {
 
 /// Organisation slugs the console's own routes use, so `/<org>` can never
 /// shadow one: `/sign-in`, `/device`, `/welcome`, and the rest.
-pub const RESERVED_ORGANIZATION_SLUGS: [&str; 8] = [
+pub const RESERVED_ORGANIZATION_SLUGS: [&str; 9] = [
 	"sign-in",
 	"device",
 	"welcome",
@@ -1033,6 +1035,7 @@ pub const RESERVED_ORGANIZATION_SLUGS: [&str; 8] = [
 	"account",
 	"organizations",
 	"operator",
+	"review",
 ];
 
 /// Project slugs the console's `/<org>/…` routes use.

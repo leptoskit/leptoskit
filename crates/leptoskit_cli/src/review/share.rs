@@ -123,12 +123,7 @@ impl Via {
 				let ticket = tokio::task::spawn_blocking(crate::cloud::share_review)
 					.await
 					.map_err(|error| error.to_string())?
-					.map_err(|error| {
-						format!(
-							"{error:#} (--share uses LeptosKit Cloud's relay. To use your own, set \
-							 {RELAY} and {RELAY_TOKEN})"
-						)
-					})?;
+					.map_err(|error| why(&error))?;
 				let relay = secure(&ticket.relay)
 					.ok_or("LeptosKit Cloud named a relay without a secure address")?;
 				Ok(Pass {
@@ -138,6 +133,14 @@ impl Via {
 			}
 		}
 	}
+}
+
+/// Why the cloud can't share a review, and what else can.
+fn why(error: &anyhow::Error) -> String {
+	format!(
+		"{error:#} (--share uses LeptosKit Cloud's relay. To use your own, set {RELAY} and \
+		 {RELAY_TOKEN})"
+	)
 }
 
 /// `address`, when what goes there can't be read on the way.
@@ -158,6 +161,16 @@ pub(super) async fn open(link: &Link, addresses: &mut Addresses) -> Result<Tunne
 		// It may listen on every address of this computer.
 		address: SocketAddr::new(std::net::Ipv4Addr::LOCALHOST.into(), address.port()),
 	};
+	// The cloud whose relay it is also knows who may come in.
+	let door = match via {
+		Via::Own(_) => None,
+		Via::Cloud => Some(
+			tokio::task::spawn_blocking(crate::cloud::Door::find)
+				.await
+				.context("couldn't ask LeptosKit Cloud")?
+				.map_err(|error| anyhow::anyhow!(why(&error)))?,
+		),
+	};
 	let tunnel = client::open(client::Options {
 		passes: Arc::new(move || Box::pin(via.clone().pass())),
 		key: link.key.clone(),
@@ -174,6 +187,7 @@ pub(super) async fn open(link: &Link, addresses: &mut Addresses) -> Result<Tunne
 		page: named(""),
 		before: named("before"),
 		after: named("after"),
+		door,
 	});
 	Ok(tunnel)
 }

@@ -104,6 +104,8 @@ async fn open(
 async fn gate(State(state): State<Arc<State_>>, request: Request, next: Next) -> Response {
 	if state.shared.who(request.headers()) == Some(By::Reviewer) {
 		next.run(request).await
+	} else if request.method().is_safe() {
+		state.shared.turn_away(request.headers(), Some(state.side))
 	} else {
 		refuse()
 	}

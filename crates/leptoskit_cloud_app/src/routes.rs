@@ -73,6 +73,8 @@ pub mod sheet {
 		#[path = "setup.rs"]
 		pub mod setup;
 	}
+	#[path = "review.rs"]
+	pub mod review;
 	#[path = "sign-in"]
 	pub mod sign_in {
 		#[path = "email.rs"]
@@ -99,6 +101,7 @@ pub use sheet::device::Device;
 pub use sheet::invitations::Invitations;
 pub use sheet::organizations::join::Join;
 pub use sheet::organizations::setup::Setup;
+pub use sheet::review::Review;
 pub use sheet::sign_in::email::SignInEmail;
 pub use sheet::sign_in::index::SignIn;
 /// Every route in the app, one variant per route file. Parse a URL with
@@ -118,6 +121,8 @@ pub enum Route {
 	Operator,
 	/// `/organizations`
 	Organizations,
+	/// `/review`
+	Review(Review),
 	/// `/sign-in`
 	SignIn(SignIn),
 	/// `/welcome`
@@ -166,6 +171,11 @@ impl ::core::convert::From<Device> for Route {
 impl ::core::convert::From<Invitations> for Route {
 	fn from(route: Invitations) -> Self {
 		Self::Invitations(route)
+	}
+}
+impl ::core::convert::From<Review> for Route {
+	fn from(route: Review) -> Self {
+		Self::Review(route)
 	}
 }
 impl ::core::convert::From<SignIn> for Route {
@@ -370,13 +380,14 @@ const _: () = ::leptoskit_router::__private::require_field(
 );
 /// Each route's pattern, in the order of the variants: what its href
 /// writes.
-const PATTERNS: [::leptoskit_router::Pattern; 23] = [
+const PATTERNS: [::leptoskit_router::Pattern; 24] = [
 	::leptoskit_router::Pattern::new(&[]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("account")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("device")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("invitations")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("operator")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("organizations")]),
+	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("review")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("sign-in")]),
 	::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("welcome")]),
 	::leptoskit_router::Pattern::new(&[
@@ -454,7 +465,7 @@ const PATTERNS: [::leptoskit_router::Pattern; 23] = [
 const ROUTES: [(
 	::leptoskit_router::__private::Shape,
 	::leptoskit_router::__private::ReadRoute<Route>,
-); 23] = [
+); 24] = [
 	(
 		::leptoskit_router::__private::Shape::new(&[], &[]),
 		|_, _| ::core::option::Option::Some(Route::Home),
@@ -501,6 +512,17 @@ const ROUTES: [(
 			&[],
 		),
 		|_, _| ::core::option::Option::Some(Route::Organizations),
+	),
+	(
+		::leptoskit_router::__private::Shape::new(
+			&[::leptoskit_router::Segment::Static("review")],
+			&[],
+		),
+		|captures, url| {
+			::leptoskit_router::__private::decode(captures, url)
+				.ok()
+				.map(Route::Review)
+		},
 	),
 	(
 		::leptoskit_router::__private::Shape::new(
@@ -756,23 +778,24 @@ impl ::leptoskit_router::Routable for Route {
 			Self::Invitations(route) => PATTERNS[3].href(route),
 			Self::Operator => PATTERNS[4].static_href(),
 			Self::Organizations => PATTERNS[5].static_href(),
-			Self::SignIn(route) => PATTERNS[6].href(route),
-			Self::Welcome => PATTERNS[7].static_href(),
-			Self::Join(route) => PATTERNS[8].href(route),
-			Self::Setup(route) => PATTERNS[9].href(route),
-			Self::SignInEmail(route) => PATTERNS[10].href(route),
-			Self::Org(route) => PATTERNS[11].href(route),
-			Self::OrgNew(route) => PATTERNS[12].href(route),
-			Self::OrgBilling(route) => PATTERNS[13].href(route),
-			Self::OrgSettings(route) => PATTERNS[14].href(route),
-			Self::OrgProject(route) => PATTERNS[15].href(route),
-			Self::OrgProjectSettings(route) => PATTERNS[16].href(route),
-			Self::OrgProjectEnv(route) => PATTERNS[17].href(route),
-			Self::EnvOrganizations(route) => PATTERNS[18].href(route),
-			Self::EnvUsers(route) => PATTERNS[19].href(route),
-			Self::EnvOrganization(route) => PATTERNS[20].href(route),
-			Self::EnvUser(route) => PATTERNS[21].href(route),
-			Self::NotFound(route) => PATTERNS[22].href(route),
+			Self::Review(route) => PATTERNS[6].href(route),
+			Self::SignIn(route) => PATTERNS[7].href(route),
+			Self::Welcome => PATTERNS[8].static_href(),
+			Self::Join(route) => PATTERNS[9].href(route),
+			Self::Setup(route) => PATTERNS[10].href(route),
+			Self::SignInEmail(route) => PATTERNS[11].href(route),
+			Self::Org(route) => PATTERNS[12].href(route),
+			Self::OrgNew(route) => PATTERNS[13].href(route),
+			Self::OrgBilling(route) => PATTERNS[14].href(route),
+			Self::OrgSettings(route) => PATTERNS[15].href(route),
+			Self::OrgProject(route) => PATTERNS[16].href(route),
+			Self::OrgProjectSettings(route) => PATTERNS[17].href(route),
+			Self::OrgProjectEnv(route) => PATTERNS[18].href(route),
+			Self::EnvOrganizations(route) => PATTERNS[19].href(route),
+			Self::EnvUsers(route) => PATTERNS[20].href(route),
+			Self::EnvOrganization(route) => PATTERNS[21].href(route),
+			Self::EnvUser(route) => PATTERNS[22].href(route),
+			Self::NotFound(route) => PATTERNS[23].href(route),
 		}
 	}
 }
@@ -793,6 +816,8 @@ pub fn axum_route_list() -> ::std::vec::Vec<::std::string::String> {
 		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("operator")])
 			.axum_path(),
 		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("organizations")])
+			.axum_path(),
+		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("review")])
 			.axum_path(),
 		::leptoskit_router::Pattern::new(&[::leptoskit_router::Segment::Static("sign-in")])
 			.axum_path(),
@@ -936,6 +961,14 @@ impl ::leptoskit_router::Render for Route {
 					::leptoskit_router::__private::Fragment::new().with(view),
 					self,
 					navigation,
+				))
+			}
+			Self::Review(route) => {
+				let view = ::leptoskit_router::__private::IntoView::into_view(sheet::review::Page(
+					route, navigation,
+				));
+				::leptoskit_router::__private::IntoView::into_view(sheet::layout::Layout(
+					::leptoskit_router::__private::Fragment::new().with(view),
 				))
 			}
 			Self::SignIn(route) => {

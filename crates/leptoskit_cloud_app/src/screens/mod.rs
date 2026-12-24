@@ -19,6 +19,7 @@ pub mod organizations;
 pub mod project;
 pub mod project_settings;
 pub mod projects;
+pub mod review;
 pub mod sign_in;
 pub mod test_mcp;
 pub mod username;

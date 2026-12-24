@@ -46,6 +46,17 @@ The relay removes `Domain` from cookies, so an app can't set one for its neighbo
 
 LeptosKit Cloud runs a relay: `leptoskit-cloud-control relay`, at `relay.<apps domain>`, with the reviews beside the apps, under the certificate that is already there. An environment never gets a label that could be a review's (`leptoskit_cloud::reviews::is_relay_label`). A signed-in computer asks the control plane for a ticket (`share_review`), a JWT of a type of its own that names the account and the relay and lasts two minutes, and gets a new one for each call. The relay checks it with the control plane's published keys. So it has no database, no secret, and one replica, and in the cluster it can reach only DNS and the control plane. `LEPTOSKIT_RELAY` and `LEPTOSKIT_RELAY_TOKEN` point at another relay, which `leptoskit review relay` runs with one shared secret.
 
+A link with a token lets anyone in who reads it, and in a public repository everyone reads a pull request. So the address without the token has a door (`cloud::Door`), when the relay is the cloud's:
+
+1. A stranger at `/`, `/review`, `/before`, or `/after` goes to the console's `/review?at=r-<id>`, with the project the app is linked to.
+2. The console has them sign in, asks whether to open the review, and calls `open_review`. That gives an entry: a JWT of a type of its own, for this one review, which lasts a minute. It says who they are, and names the project only when they may deploy it, by the session they have and what the organisation asks of it.
+3. The browser takes the entry to `/r/enter/<entry>` on the review. The review can't tell what the entry is worth, so it asks the cloud (`admit_reviewer`) as the person who shares it. The cloud lets in that person's own account, and whoever the entry says may deploy the same project.
+4. The review sets its cookie, as it does for the token.
+
+The review never sees a session or a token of the cloud's, and the cloud never gets the link's token. `/code.svg` is a code for that address. It is the only thing on it that answers without a cookie and isn't a redirect.
+
+`--comment` (`comment.rs`) puts that address on the pull request, in one comment that starts with a mark. With a relay that has no door, the links in it need the token, so it asks GitHub first whether the repository is private.
+
 ### Where everyone is
 
 `follow.rs` is one task that owns the live state. It hears each version's DevTools sessions, waits until they settle, and works everything out again: which copies are open, on which screen, what is different, and what to outline. When a person opens a screen in one version it sends the other there, and it ignores the echo of its own commands.
@@ -76,6 +87,5 @@ Every message is an entry with a number, kept in `.leptoskit/review/rooms/<branc
 
 ## What comes next
 
-- **The link and the code in a comment on the pull request.**
 - **Hosted reviews.** The same room and page over preview deployments of both commits, so a review doesn't need the computer that made the change.
 - **Desktop windows.** The comparison and the outlines work on any session; the command only starts web versions today.

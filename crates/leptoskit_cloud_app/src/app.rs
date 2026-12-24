@@ -78,6 +78,7 @@ pub fn page_title(route: &Route) -> String {
 		Route::Device(_) => "Sign in a terminal".to_owned(),
 		Route::Invitations(_) => "Enter your invite code".to_owned(),
 		Route::Operator => "Operator".to_owned(),
+		Route::Review(_) => "Open a review".to_owned(),
 		Route::Organizations => "Your organisations".to_owned(),
 		Route::SignIn(_) => "Sign in".to_owned(),
 		Route::SignInEmail(_) => "Check your email".to_owned(),

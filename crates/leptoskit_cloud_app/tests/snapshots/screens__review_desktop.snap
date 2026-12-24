@@ -1,0 +1,45 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: desktop.tree()
+---
+scroll_view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visible=true enabled=true
+  view text=None label=None value=None frame=(0.0,0.0,1280.0,1600.0) visible=true enabled=true
+    view text=None label=None value=None frame=(416.0,64.0,448.0,520.4) visible=true enabled=true
+      view text=None label=None value=None frame=(416.0,64.0,448.0,520.4) visible=true enabled=true
+      view text=None label=None value=None frame=(416.0,64.0,448.0,520.4) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,97.0,382.0,28.0) visible=true enabled=true
+          pressable text=None label=Some("LeptosKit Cloud: your projects") value=None frame=(449.0,89.0,198.3,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(449.0,96.0,198.3,30.0) visible=true enabled=true
+              image text=None label=None value=None frame=(449.0,96.0,30.0,30.0) visible=true enabled=true
+              text text=Some("LeptosKit Cloud") label=None value=None frame=(493.0,102.0,154.3,18.0) visible=true enabled=true
+          view text=None label=None value=None frame=(655.3,111.0,131.7,0.0) visible=false enabled=true
+          view text=None label=None value=None frame=(795.0,89.0,44.0,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(795.0,89.0,44.0,44.0) visible=true enabled=true
+              view text=None label=None value=None frame=(795.0,89.0,44.0,44.0) visible=true enabled=true
+                pressable text=None label=Some("Switch to dark appearance") value=None frame=(795.0,89.0,44.0,44.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(808.0,102.0,18.0,18.0) visible=true enabled=true
+                    vector text=None label=None value=None frame=(808.0,102.0,18.0,18.0) visible=true enabled=true
+                  view text=None label=None value=None frame=(795.0,89.0,0.0,0.0) visible=false enabled=true
+                    vector text=None label=None value=None frame=(795.0,89.0,0.0,0.0) visible=false enabled=true
+        view text=None label=None value=None frame=(449.0,145.0,382.0,192.4) visible=true enabled=true
+          text text=Some("Open this review?") label=None value=None frame=(449.0,145.0,382.0,41.4) visible=true enabled=true
+          text text=Some("Someone is showing a change to an app, before and after, from their own computer. You can use both versions and say what should be different.") label=None value=None frame=(449.0,194.4,382.0,90.0) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,292.4,382.0,45.0) visible=true enabled=true
+            text text=Some("It opens for the person who shares it, and for everyone who may deploy web ") label=None value=None frame=(449.0,292.4,355.4,45.0) visible=true enabled=true
+            view text=None label=None value=None frame=(724.1,314.9,76.3,22.5) visible=true enabled=true
+              text text=Some("in\u{a0}") label=None value=None frame=(724.1,314.9,25.7,22.5) visible=true enabled=true
+              view text=None label=None value=None frame=(753.9,314.9,46.6,22.5) visible=true enabled=true
+                text text=Some("acme.") label=None value=None frame=(753.9,314.9,46.6,22.5) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,357.4,382.0,1.0) visible=true enabled=true
+        text text=Some("You're signed in as ana@example.com. The review learns that it's you.") label=None value=None frame=(449.0,378.4,382.0,45.0) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,443.4,382.0,44.0) visible=true enabled=true
+          view text=None label=None value=None frame=(449.0,443.4,382.0,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(449.0,443.4,382.0,44.0) visible=true enabled=true
+            pressable text=None label=Some("Open the review") value=None frame=(449.0,443.4,382.0,44.0) visible=true enabled=true
+              text text=Some("Open the review") label=None value=None frame=(575.7,456.8,128.6,17.1) visible=true enabled=true
+        view text=None label=None value=None frame=(449.0,507.4,68.6,44.0) visible=true enabled=true
+          pressable text=None label=Some("Sign out") value=None frame=(449.0,507.4,68.6,44.0) visible=true enabled=true
+            view text=None label=None value=None frame=(449.0,519.3,68.6,20.1) visible=true enabled=true
+              view text=None label=None value=None frame=(449.0,519.3,68.6,20.1) visible=true enabled=true
+                text text=Some("Sign out") label=None value=None frame=(449.0,519.3,68.6,17.1) visible=true enabled=true
+                view text=None label=None value=None frame=(449.0,537.5,68.6,2.0) visible=true enabled=true

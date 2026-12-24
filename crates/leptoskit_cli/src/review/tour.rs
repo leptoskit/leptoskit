@@ -39,22 +39,12 @@ pub(super) struct PullRequest {
 }
 
 impl PullRequest {
-	/// Asks GitHub about the pull request a review is of, as the person `gh`
-	/// is signed in as.
+	/// Asks GitHub about the pull request a review is of.
 	pub(super) fn read(change: &Change) -> Result<Self> {
 		let (Some(repository), Some(number)) = (&change.repository, change.pull_request) else {
 			anyhow::bail!("its repository isn't on GitHub");
 		};
-		let output = std::process::Command::new("gh")
-			.args(["api", &format!("repos/{repository}/pulls/{number}")])
-			.output()
-			.context("the GitHub command line tool, gh, isn't installed: https://cli.github.com")?;
-		anyhow::ensure!(
-			output.status.success(),
-			"{}",
-			String::from_utf8_lossy(&output.stderr).trim()
-		);
-		Ok(serde_json::from_slice(&output.stdout)?)
+		super::github::ask("GET", &format!("repos/{repository}/pulls/{number}"), None)
 	}
 
 	/// The tour in its description, when there is one.

@@ -707,6 +707,78 @@ pub(crate) fn share_review() -> Result<leptoskit_cloud::reviews::RelayTicket> {
 		.share_review(leptoskit_cloud::reviews::ShareReview {})
 }
 
+/// The cloud a shared review sends people to, and the project it is about.
+#[derive(Clone, Debug)]
+pub(crate) struct Door {
+	/// The cloud's origin.
+	cloud: String,
+	/// The organisation and the project, by their slugs.
+	project: Option<(String, String)>,
+}
+
+impl Door {
+	/// The door of the cloud at `cloud`, for the project with these slugs.
+	pub(crate) const fn new(cloud: String, project: Option<(String, String)>) -> Self {
+		Self { cloud, project }
+	}
+
+	/// The door of the cloud this project or the environment names.
+	pub(crate) fn find() -> Result<Self> {
+		let context = Context::at(None)?;
+		let project = match &context.config.project {
+			Some(project) => Some((context.linked_organization()?, project.to_string())),
+			None => None,
+		};
+		Ok(Self::new(context.url, project))
+	}
+
+	/// Where someone signs in to get to the review at the label `review`, and
+	/// to one version of it by itself.
+	pub(crate) fn address(&self, review: &str, version: Option<&str>) -> Result<String> {
+		let mut url = url::Url::parse(&self.cloud)?.join("/review")?;
+		let mut query = url.query_pairs_mut();
+		query.append_pair("at", review);
+
+		if let Some((organization, project)) = &self.project {
+			query
+				.append_pair("organization", organization)
+				.append_pair("project", project);
+		}
+
+		if let Some(version) = version {
+			query.append_pair("version", version);
+		}
+
+		drop(query);
+		Ok(url.into())
+	}
+
+	/// Who `entry` is from, when the cloud lets them in at `review`.
+	pub(crate) fn admit(
+		&self,
+		review: &str,
+		entry: String,
+	) -> Result<leptoskit_cloud::reviews::Reviewer> {
+		let (organization, project) = self.project.clone().unzip();
+		Context::at(None)?
+			.client
+			.admit_reviewer(leptoskit_cloud::reviews::AdmitReviewer {
+				review: review.to_owned(),
+				organization,
+				project,
+				entry,
+			})
+	}
+
+	/// The project as `organization/project`. Whoever may deploy it gets in,
+	/// beside the person who shares the review.
+	pub(crate) fn project(&self) -> Option<String> {
+		self.project
+			.as_ref()
+			.map(|(organization, project)| format!("{organization}/{project}"))
+	}
+}
+
 /// Runs one cloud command and returns its structured JSON value (used by MCP
 /// tools).
 pub(crate) fn execute_json(args: &CloudArgs) -> Result<Value> {

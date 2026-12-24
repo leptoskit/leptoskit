@@ -9,6 +9,8 @@ use axum::http::header;
 use leptoskit_review::Frames;
 use leptoskit_review::Side;
 
+use crate::cloud::Door;
+
 /// Where a version lets a browser in and opens a screen, after the token.
 pub(super) const OPEN: &str = "/_leptoskit/review/open";
 
@@ -31,9 +33,20 @@ pub(super) struct Public {
 	pub(super) page: String,
 	pub(super) before: String,
 	pub(super) after: String,
+	/// Where people sign in to get in without the link's token.
+	pub(super) door: Option<Door>,
 }
 
 impl Public {
+	/// The first part of the page's name, such as `r-…`.
+	pub(super) fn label(&self) -> &str {
+		let host = self
+			.page
+			.split_once("://")
+			.map_or(self.page.as_str(), |(_, host)| host);
+		host.split(['.', ':']).next().unwrap_or(host)
+	}
+
 	fn of(&self, side: Side) -> &str {
 		match side {
 			Side::Before => &self.before,
@@ -56,7 +69,7 @@ fn is_at(origin: &str, host: &str) -> bool {
 
 impl Addresses {
 	/// The public addresses, for a request that came to one of them.
-	fn public(&self, headers: &HeaderMap) -> Option<&Public> {
+	pub(super) fn public(&self, headers: &HeaderMap) -> Option<&Public> {
 		let host = host(headers)?;
 		self.public.as_ref().filter(|public| {
 			[&public.page, &public.before, &public.after]
@@ -120,6 +133,7 @@ mod tests {
 				page: "https://r-a.example.com".into(),
 				before: "https://r-a-before.example.com".into(),
 				after: "https://r-a-after.example.com".into(),
+				door: None,
 			}),
 		}
 	}

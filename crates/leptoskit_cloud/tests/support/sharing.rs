@@ -116,3 +116,139 @@ pub async fn a_cloud_without_a_relay_shares_no_reviews(app: &App) {
 		.await
 		.refused(409, "reviews_unavailable");
 }
+
+const REVIEW: &str = "r-abcdefghij234567klmn";
+
+/// Where the console sends someone who wants in at a review of `web` in
+/// `organization`, and the entry in it.
+async fn open(app: &App, person: As<'_>, review: &str, organization: &str) -> (String, String) {
+	let opened = app
+		.call(
+			"open_review",
+			json!({
+				"review": review,
+				"organization": organization,
+				"project": "web",
+				"version": "before",
+			}),
+			person,
+		)
+		.await;
+	opened.expect(200);
+	let url = opened.json()["url"].as_str().expect("a URL").to_owned();
+	let start = format!("https://{review}.apps.example.test/r/enter/");
+	let entry = url
+		.strip_prefix(&start)
+		.and_then(|rest| rest.strip_suffix("?version=before"))
+		.unwrap_or_else(|| panic!("an entry in {url}"))
+		.to_owned();
+	(url, entry)
+}
+
+async fn admit(
+	app: &App,
+	host: As<'_>,
+	review: &str,
+	organization: &str,
+	entry: &str,
+) -> super::Answer {
+	app.call(
+		"admit_reviewer",
+		json!({
+			"review": review,
+			"organization": organization,
+			"project": "web",
+			"entry": entry,
+		}),
+		host,
+	)
+	.await
+}
+
+/// A review lets in who shares it, and whoever may deploy its project. The
+/// address alone, which anyone can read on a pull request, lets nobody in.
+pub async fn a_review_opens_to_who_may_deploy_it(app: &App) {
+	let ana_cookie = app.sign_in("ana@example.com").await;
+	let ana = As::Session(&ana_cookie);
+	let org = app.personal(ana).await;
+	app.project(ana, &org, "web").await;
+	let bea = app.join(ana, &org, "bea@example.com", "developer").await;
+	let vic = app.join(ana, &org, "vic@example.com", "viewer").await;
+	let mal = app.sign_in("mal@example.com").await;
+	let cli = app.cli_access(&ana_cookie).await;
+	let (token, _) = app.token(ana, &org, &["deploy"], None).await;
+
+	for host in [As::Bearer(&cli), As::Bearer(&token)] {
+		for (person, email) in [
+			(ana, "ana@example.com"),
+			(As::Session(&bea), "bea@example.com"),
+		] {
+			let (_, entry) = open(app, person, REVIEW, &org).await;
+			let admitted = admit(app, host, REVIEW, &org, &entry).await;
+			admitted.expect(200);
+			assert_eq!(admitted.json()["email"], email);
+		}
+
+		for stranger in [&vic, &mal] {
+			let (_, entry) = open(app, As::Session(stranger), REVIEW, &org).await;
+			admit(app, host, REVIEW, &org, &entry)
+				.await
+				.refused(403, "not_invited");
+		}
+	}
+}
+
+/// An entry is for one review, and for the project it was made for.
+pub async fn an_entry_opens_only_its_own_review(app: &App) {
+	let ana_cookie = app.sign_in("ana@example.com").await;
+	let ana = As::Session(&ana_cookie);
+	let org = app.personal(ana).await;
+	app.project(ana, &org, "web").await;
+	let bea = app.join(ana, &org, "bea@example.com", "developer").await;
+	let mal = app.sign_in("mal@example.com").await;
+	let cli = app.cli_access(&ana_cookie).await;
+	let (token, _) = app.token(ana, &org, &["deploy"], None).await;
+	let (_, entry) = open(app, As::Session(&bea), REVIEW, &org).await;
+	admit(
+		app,
+		As::Bearer(&cli),
+		"r-bbbbbbbbbbbbbbbbbbbb",
+		&org,
+		&entry,
+	)
+	.await
+	.refused(403, "not_invited");
+	app.call(
+		"admit_reviewer",
+		json!({ "review": REVIEW, "entry": entry }),
+		As::Bearer(&cli),
+	)
+	.await
+	.refused(403, "not_invited");
+	// Someone else can't have it checked against a project that isn't theirs.
+	admit(app, As::Session(&mal), REVIEW, &org, &entry)
+		.await
+		.refused(404, "organization_not_found");
+	// A computer's ticket is no entry.
+	let ticket = ticket(app, ana).await;
+
+	for wrong in [ticket.as_str(), "", &"a".repeat(5000)] {
+		admit(app, As::Bearer(&cli), REVIEW, &org, wrong)
+			.await
+			.refused(403, "not_invited");
+	}
+
+	app.call(
+		"open_review",
+		json!({ "review": REVIEW }),
+		As::Bearer(&token),
+	)
+	.await
+	.refused(403, "person_required");
+
+	for review in ["web-acme", "r-abcdefghij234567klmn-before", "relay", ""] {
+		app.call("open_review", json!({ "review": review }), ana)
+			.await
+			.refused(400, "review_unknown");
+	}
+}
