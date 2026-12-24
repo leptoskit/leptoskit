@@ -58,6 +58,10 @@ Place screens under `<app>_app/src/routes/`:
 - Navigate with typed `Route` values (`navigation.navigate(Route::Note { id })`, `navigation.replace(...)`, `navigation.back()`).
 - **Deep links & Android Back:** Call `navigation.bind_system_back()` and export `leptoskit_system_back` in the app crate so Android Back gestures pop routes before exiting the app.
 
+### Page titles
+
+`leptoskit_router::set_title("Kit · Field")` sets the browser tab's title, and the `<title>` of a page the server renders. Call it where the app renders the current route, with a name for each route. A new project has a `title(route)` function for that in the app crate's `src/lib.rs`: add your screens to it. Screen readers say the title when someone goes to another route.
+
 ## Web mounting, SSR, hydration & partial-hydration islands
 
 ### Mounting in the browser (`leptoskit::web`)
