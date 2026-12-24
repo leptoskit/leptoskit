@@ -2168,6 +2168,16 @@ impl NativeBackend for WindowsBackend {
 		true
 	}
 
+	fn scroll_bar_width(&self) -> f32 {
+		let dpi = self.dpi.get();
+		// SAFETY: A query that takes two numbers.
+		let width = unsafe { GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) };
+
+		// Whole units: a part of one could round to a pixel more than there is
+		// beside the bar, and bring up the one below the content.
+		(width as f32 * 96.0 / dpi as f32).ceil()
+	}
+
 	fn text_measurer(&self) -> SharedTextMeasurer {
 		Arc::new(WindowsTextMeasurer::new(self.dpi.get()))
 	}
@@ -2243,9 +2253,10 @@ fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>,
 			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => {
 				Some((w!("STATIC"), SS_LEFT.0 | SS_NOPREFIX.0))
 			}
-			NativeKind::Button | NativeKind::Pressable => {
-				Some((w!("BUTTON"), BS_PUSHBUTTON as u32))
-			}
+			NativeKind::Button => Some((w!("BUTTON"), BS_PUSHBUTTON as u32)),
+			// What it holds is in front of it. Without the clip the button
+			// draws over that each time it changes its look.
+			NativeKind::Pressable => Some((w!("BUTTON"), BS_PUSHBUTTON as u32 | WS_CLIPSIBLINGS.0)),
 			NativeKind::Switch => Some((w!("BUTTON"), BS_CHECKBOX as u32)),
 			// The one that can also be half ticked.
 			NativeKind::Checkbox => Some((w!("BUTTON"), BS_3STATE as u32)),

@@ -18,6 +18,7 @@ use leptoskit_cloud::deployments;
 use leptoskit_cloud::domains;
 use leptoskit_cloud::notifications;
 use leptoskit_cloud::operator;
+use leptoskit_cloud::previews;
 use leptoskit_cloud::project_access;
 use leptoskit_cloud::projects;
 use leptoskit_cloud::publishing;
@@ -542,6 +543,8 @@ operations! {
 	create_environment: projects::CreateEnvironment => projects::EnvironmentSummary,
 	update_environment: projects::UpdateEnvironment => projects::EnvironmentSummary,
 	delete_environment: projects::DeleteEnvironment => (),
+	prepare_preview: previews::PreparePreview => previews::PreparedPreview,
+	remove_preview: previews::RemovePreview => (),
 	tokens: tokens::Tokens => Vec<tokens::TokenSummary>,
 	create_token: tokens::CreateToken => tokens::CreatedToken,
 	revoke_token: tokens::RevokeToken => (),
@@ -594,6 +597,7 @@ operations! {
 	reconcile_solana_collections: operator::ReconcileSolanaCollections => (),
 	record_solana_collection: operator::RecordSolanaCollection => operator::RecordedSolanaCollection,
 	share_review: reviews::ShareReview => reviews::RelayTicket,
+	admit_reviewer: reviews::AdmitReviewer => reviews::Reviewer,
 	test_mcp_policy: test_mcp::TestMcpPolicy => test_mcp::TestMcpPolicyView,
 	configure_test_mcp: test_mcp::ConfigureTestMcp => test_mcp::TestMcpPolicyView,
 	create_test_mcp_token: test_mcp::CreateTestMcpToken => tokens::CreatedToken,

@@ -212,6 +212,11 @@ fn expected(caller: Caller, operation: &str, requirement: Requirement) -> Outcom
 			return Outcome::Answered(404);
 		}
 
+		// Nor has it a relay: see `Scope` below.
+		Requirement::Person if operation == "open_review" => {
+			return Outcome::Refused(409, "reviews_unavailable");
+		}
+
 		// The matrix's control plane isn't invite-only, so it has no
 		// waitlist.
 		Requirement::Person if operation == "join_waitlist" => {
@@ -726,6 +731,8 @@ impl Fixture {
 			| "reconcile_solana_collections"
 			| "solana_collectible_subscriptions" => json!({}),
 			"rpc.service_token" => json!({ "service": "billing" }),
+			"open_review" => json!({ "review": "r-abcdefghij234567klmn" }),
+			"admit_reviewer" => json!({ "review": "r-abcdefghij234567klmn", "entry": "" }),
 			"create_organization" => json!({ "slug": "new-team", "name": "New team" }),
 			"accept_invitation" => json!({ "token": "0".repeat(64) }),
 			"redeem_cloud_invite" => {
@@ -844,6 +851,17 @@ impl Fixture {
 					"environment": "doomed-env",
 					"confirm": "doomed-env",
 				})
+			}
+			"prepare_preview" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"name": "pr-42",
+					"from": "staging",
+				})
+			}
+			"remove_preview" => {
+				json!({ "organization": organization, "project": "web", "name": "pr-42" })
 			}
 			"environment_status" | "runtime_logs" | "preview_release" | "publications"
 			| "wake_environment" => {

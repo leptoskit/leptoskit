@@ -94,9 +94,7 @@ pub(super) fn prepare(
 	)
 	.map(|files| files.lines().map(str::to_owned).collect())
 	.unwrap_or_default();
-	let repository = read(root, &["remote", "get-url", "origin"])
-		.ok()
-		.and_then(|url| repository(&url));
+	let repository = crate::github::repository(root);
 	let url = repository
 		.as_ref()
 		.zip(pull_request)
@@ -223,15 +221,6 @@ fn checkout(root: &Path, path: &Path, commit: &str) -> Result<PathBuf> {
 	)
 	.with_context(|| format!("couldn't check out {} at {place}", short(commit)))?;
 	Ok(path.to_path_buf())
-}
-
-/// A repository's `owner/name` on GitHub, from the address it is cloned from.
-fn repository(url: &str) -> Option<String> {
-	let path = url
-		.strip_prefix("git@github.com:")
-		.or_else(|| url.split_once("github.com/").map(|(_, path)| path))?;
-	let path = path.trim_end_matches('/').trim_end_matches(".git");
-	(path.split('/').filter(|part| !part.is_empty()).count() == 2).then(|| path.to_owned())
 }
 
 /// A commit as people write it.
@@ -361,18 +350,5 @@ mod tests {
 
 		let error = prepare(&app, Some("--output=x"), None).unwrap_err();
 		assert!(error.to_string().contains("no commit"), "{error}");
-	}
-
-	#[test]
-	fn a_repository_is_named_from_either_kind_of_address() {
-		for url in [
-			"git@github.com:acme/shop.git",
-			"https://github.com/acme/shop",
-			"https://x-access-token:secret@github.com/acme/shop.git",
-		] {
-			assert_eq!(repository(url).as_deref(), Some("acme/shop"));
-		}
-
-		assert_eq!(repository("http://127.0.0.1:9/git/acme/shop"), None);
 	}
 }

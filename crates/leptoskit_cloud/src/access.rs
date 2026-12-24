@@ -64,6 +64,12 @@
 //! membership or a token that outlives its own scopes, expiry, and
 //! revocation.
 //!
+//! A preview (`prepare_preview`, `remove_preview`) is made and removed by
+//! whatever may deploy (`deploy`), since a pipeline does both for each pull
+//! request. Its variables and secrets come from another environment of the
+//! project, never production, and whoever may deploy there can read them
+//! already, by deploying code that does.
+//!
 //! The deletions need the `admin` scope by name: no narrower scope grants
 //! them, which is how "a scope that names them" reads for the six scopes
 //! the contract has. Shipping (`deploy`) needs the `deploy` scope by name in
@@ -834,6 +840,8 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 		"delete_environment",
 		Requirement::Project(Permission::DeleteEnvironment),
 	),
+	("prepare_preview", Requirement::Project(Permission::Deploy)),
+	("remove_preview", Requirement::Project(Permission::Deploy)),
 	(
 		"environment_status",
 		Requirement::Project(Permission::ViewProjects),
@@ -938,6 +946,8 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	),
 	("plans", Requirement::SignedIn),
 	("share_review", Requirement::Scope(Permission::Deploy)),
+	("open_review", Requirement::Person),
+	("admit_reviewer", Requirement::Scope(Permission::Deploy)),
 	("usage", Requirement::Organization(Permission::ViewBilling)),
 	(
 		"estimate",
@@ -1024,7 +1034,7 @@ pub fn requirement(name: &str) -> Option<Requirement> {
 
 /// Organisation slugs the console's own routes use, so `/<org>` can never
 /// shadow one: `/sign-in`, `/device`, `/welcome`, and the rest.
-pub const RESERVED_ORGANIZATION_SLUGS: [&str; 8] = [
+pub const RESERVED_ORGANIZATION_SLUGS: [&str; 9] = [
 	"sign-in",
 	"device",
 	"welcome",
@@ -1033,6 +1043,7 @@ pub const RESERVED_ORGANIZATION_SLUGS: [&str; 8] = [
 	"account",
 	"organizations",
 	"operator",
+	"review",
 ];
 
 /// Project slugs the console's `/<org>/…` routes use.

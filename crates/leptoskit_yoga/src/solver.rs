@@ -785,10 +785,10 @@ impl Yoga {
 		self.pass
 	}
 
-	/// Whether `node` or any descendant ran layout during `pass`.
+	/// Whether `node` or any descendant ran layout during `pass` or later.
 	#[inline]
 	pub fn subtree_changed_in(&self, node: NodeId, pass: u64) -> bool {
-		self.nodes[node.index()].subtree_pass == pass
+		self.nodes[node.index()].subtree_pass >= pass
 	}
 
 	/// The computed layout of a node.

@@ -50,7 +50,7 @@ internal class NativeWidgetProps(
     private val keyListeners = WeakHashMap<EditText, android.text.method.KeyListener?>()
     val accessibility = NativeAccessibility()
 
-    /** The widget that had input focus when the app turned it off. */
+    /** The widget with input focus that the app has turned off. It stays on until focus has gone somewhere else. */
     var turnedOff: View? = null
 
     /** The padding each field's theme gave it, kept while the app sets its own. */
@@ -80,9 +80,13 @@ internal class NativeWidgetProps(
         }
         val enabled = props.enabled ?: true
 
-        if (widget.isEnabled != enabled) {
-            if (!enabled && widget.isFocused) turnedOff = widget
-            widget.isEnabled = enabled
+        if (!enabled && widget.isEnabled && widget.isFocused) {
+            turnedOff?.takeIf { it !== widget }?.isEnabled = false
+            turnedOff = widget
+        } else {
+            if (widget === turnedOff) turnedOff = null
+
+            if (widget.isEnabled != enabled) widget.isEnabled = enabled
         }
         val visibility = if (props.hidden == true) View.INVISIBLE else View.VISIBLE
 

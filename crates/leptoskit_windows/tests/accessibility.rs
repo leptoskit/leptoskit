@@ -9,6 +9,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
@@ -36,6 +38,10 @@ use windows::Win32::UI::WindowsAndMessaging::QS_ALLINPUT;
 
 /// How long the client may take to answer before the test fails.
 const PATIENCE: Duration = Duration::from_secs(60);
+
+/// Held while a client asks. UI Automation answers one of two clients that
+/// start in the same process at the same time with "Unspecified error".
+static ASKING: Mutex<()> = Mutex::new(());
 
 /// UI Automation leaves out a window without a size, so what only has a name
 /// gets a height.
@@ -269,6 +275,7 @@ fn ask(window: isize) -> windows::core::Result<Answers> {
 
 /// Shows the app in a real window and lets the client listen to it.
 fn listen_to(open: &Arc<AtomicBool>) -> Answers {
+	let _asking = ASKING.lock().unwrap_or_else(PoisonError::into_inner);
 	let window = WindowsWindow::new("Accessibility", 480, 640).unwrap();
 	let mut backend = WindowsBackend::new().unwrap();
 	backend.set_dpi(window.dpi());

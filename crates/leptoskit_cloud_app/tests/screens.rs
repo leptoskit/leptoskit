@@ -39,6 +39,7 @@ use leptoskit_cloud::projects::EnvironmentSummary;
 use leptoskit_cloud::projects::ProjectDetail;
 use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_cloud::projects::Projects;
+use leptoskit_cloud::reviews::OpenReview;
 use leptoskit_cloud::test_mcp::TestMcpMode;
 use leptoskit_cloud::test_mcp::TestMcpPolicy;
 use leptoskit_cloud::test_mcp::TestMcpPolicyView;
@@ -65,12 +66,14 @@ use leptoskit_cloud_app::routes::OrgProject;
 use leptoskit_cloud_app::routes::OrgProjectEnv;
 use leptoskit_cloud_app::routes::OrgProjectSettings;
 use leptoskit_cloud_app::routes::OrgSettings;
+use leptoskit_cloud_app::routes::Review;
 use leptoskit_cloud_app::routes::Route;
 use leptoskit_cloud_app::routes::Setup;
 use leptoskit_cloud_app::routes::SignIn;
 use leptoskit_cloud_app::routes::SignInEmail;
 use leptoskit_cloud_app::screens::device::DeviceSheet;
 use leptoskit_cloud_app::screens::invite;
+use leptoskit_cloud_app::screens::review;
 use leptoskit_cloud_app::screens::username::refusal;
 use leptoskit_cloud_app::style;
 use leptoskit_cloud_app::style::Appearance;
@@ -1121,6 +1124,55 @@ fn device_asks_whether_the_terminal_shows_the_code() {
 fn device_without_a_code_asks_for_one() {
 	let screen = Screen::open(Device { user_code: None }, &World::ana(Vec::new()), PHONE);
 	assert_snapshot!("device_enter_semantics", screen.semantics());
+}
+
+fn shared_review(at: &str) -> Review {
+	Review {
+		at: Some(at.to_owned()),
+		organization: Some("acme".to_owned()),
+		project: Some("web".to_owned()),
+		version: None,
+	}
+}
+
+#[test]
+fn a_shared_review_asks_before_it_opens() {
+	let world = World::ana(Vec::new());
+	snapshot_screen("review", |width| {
+		Screen::open(shared_review("r-abcdefghij234567klmn"), &world, width)
+	});
+}
+
+#[test]
+fn a_shared_review_says_why_it_does_not_open() {
+	let refused = Screen::view(&World::ana(Vec::new()), PHONE, |console, navigation| {
+		review::view(
+			console,
+			navigation,
+			&review::ReviewSheet {
+				open: OpenReview {
+					review: "r-abcdefghij234567klmn".to_owned(),
+					organization: None,
+					project: None,
+					version: None,
+				},
+				email: None,
+				opening: false,
+				problem: Some("This cloud doesn't share reviews.".to_owned()),
+			},
+		)
+	});
+	refused.shows("This cloud doesn't share reviews.");
+	refused.shows("It opens for the person who shares it.");
+	refused.shows("You're signed in. The review learns that it's you.");
+}
+
+#[test]
+fn an_address_that_names_no_review_opens_none() {
+	for at in ["www", "r-", "https://example.com"] {
+		let screen = Screen::open(shared_review(at), &World::ana(Vec::new()), PHONE);
+		screen.shows("There's no review here.");
+	}
 }
 
 #[test]

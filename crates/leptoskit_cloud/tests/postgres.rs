@@ -518,6 +518,21 @@ mod review {
 mod config {
 	use super::app;
 	use super::support::config;
+	use super::support::previews;
+
+	#[tokio::test]
+	async fn a_pipeline_makes_and_removes_a_preview() {
+		if let Some((_postgres, app)) = app().await {
+			previews::a_pipeline_makes_and_removes_a_preview(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn previews_keep_away_from_other_environments() {
+		if let Some((_postgres, app)) = app().await {
+			previews::previews_keep_away_from_other_environments(&app).await;
+		}
+	}
 
 	#[tokio::test]
 	async fn variables_and_secrets_reach_the_release() {

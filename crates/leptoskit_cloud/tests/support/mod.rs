@@ -23,6 +23,7 @@ pub mod limits;
 pub mod merging;
 pub mod notifications;
 pub mod organizations;
+pub mod previews;
 pub mod publishing;
 pub mod review;
 pub mod scenarios;

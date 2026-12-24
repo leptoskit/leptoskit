@@ -120,7 +120,7 @@ The cloud runs at `https://cloud.leptoskit.dev` by default (contract §5's `url`
 
 Turning a card over is local state and isn't in the URL; it's a glance. **All workings →** is a link (`?workings=<card>`), so "look at this" can be sent to a teammate.
 
-The paths add reserved words the contract's slug rules don't have yet (§20): organisation slugs can't be `sign-in`, `device`, `welcome`, `invitations`, `todo`, `account`, `organizations` or `operator`; project slugs can't be `new` or `settings`; environment names can't be `releases`, `stores`, `publish`, `sign`, `settings`, `ship` or `logs`.
+The paths add reserved words the contract's slug rules don't have yet (§20): organisation slugs can't be `sign-in`, `device`, `welcome`, `invitations`, `todo`, `account`, `organizations`, `operator` or `review`; project slugs can't be `new` or `settings`; environment names can't be `releases`, `stores`, `publish`, `sign`, `settings`, `ship` or `logs`.
 
 ### Navigation
 

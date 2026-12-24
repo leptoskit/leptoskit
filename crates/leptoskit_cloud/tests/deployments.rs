@@ -25,6 +25,7 @@ use support::domains;
 use support::images;
 use support::limits;
 use support::notifications;
+use support::previews;
 use support::publishing;
 use support::review;
 use support::shipping;
@@ -538,6 +539,16 @@ async fn deployments_are_live() {
 		.await
 		.expect(200);
 	changes_to_mention(&mut screen, 1, "live").await;
+}
+
+#[tokio::test]
+async fn a_pipeline_makes_and_removes_a_preview() {
+	previews::a_pipeline_makes_and_removes_a_preview(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn previews_keep_away_from_other_environments() {
+	previews::previews_keep_away_from_other_environments(&support::app().await).await;
 }
 
 #[tokio::test]
