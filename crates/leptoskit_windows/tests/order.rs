@@ -10,10 +10,18 @@ use leptoskit_windows::WindowsBackend;
 use leptoskit_windows::WindowsWindow;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::POINT;
+use windows::Win32::Graphics::Gdi::GetDC;
+use windows::Win32::Graphics::Gdi::GetPixel;
+use windows::Win32::Graphics::Gdi::RDW_INVALIDATE;
+use windows::Win32::Graphics::Gdi::RDW_UPDATENOW;
+use windows::Win32::Graphics::Gdi::RedrawWindow;
+use windows::Win32::Graphics::Gdi::ReleaseDC;
 use windows::Win32::UI::WindowsAndMessaging::CWP_SKIPINVISIBLE;
 use windows::Win32::UI::WindowsAndMessaging::ChildWindowFromPointEx;
+use windows::Win32::UI::WindowsAndMessaging::FindWindowExW;
 use windows::Win32::UI::WindowsAndMessaging::GetNextDlgTabItem;
 use windows::Win32::UI::WindowsAndMessaging::GetWindowTextW;
+use windows::core::w;
 
 struct Shown {
 	window: WindowsWindow,
@@ -60,6 +68,22 @@ impl Shown {
 		}
 
 		stops
+	}
+
+	/// The color shown at this point, as `0x00BBGGRR`.
+	fn color(&self, x: i32, y: i32) -> u32 {
+		let scale = self.window.dpi() as f32 / 96.0;
+		// SAFETY: The window belongs to this thread, and gets its context back.
+		unsafe {
+			let context = GetDC(Some(self.window.handle()));
+			let color = GetPixel(
+				context,
+				(x as f32 * scale) as i32,
+				(y as f32 * scale) as i32,
+			);
+			ReleaseDC(Some(self.window.handle()), context);
+			color.0
+		}
 	}
 
 	/// The button a click at this point reaches.
@@ -137,4 +161,42 @@ fn a_later_element_still_covers_an_earlier_one() {
 	assert_eq!(shown.at(60, 40), "Over");
 	assert_eq!(shown.at(20, 180), "Beside");
 	assert_eq!(shown.tab_stops(), ["Over", "Under", "Beside"]);
+}
+
+/// The first button control inside a window.
+fn button(window: HWND) -> Option<HWND> {
+	let mut last = None;
+
+	loop {
+		// SAFETY: Every window here belongs to this thread.
+		let child = unsafe { FindWindowExW(Some(window), last, None, None) }.ok()?;
+		// SAFETY: As above.
+		let found = unsafe { FindWindowExW(Some(window), last, w!("BUTTON"), None) }.ok();
+
+		if let Some(found) = found.or_else(|| button(child)) {
+			return Some(found);
+		}
+
+		last = Some(child);
+	}
+}
+
+/// A button draws itself alone when the pointer comes over it.
+#[test]
+fn a_pressable_that_draws_itself_again_stays_behind_what_it_holds() {
+	let shown = show(
+		&View().class("w-full h-full").child(
+			Pressable("Invoice 42")
+				.class("w-40 h-20 p-4 rounded-lg bg-white")
+				.on_press(|| {})
+				.child(View().class("w-full h-full bg-[#ff0000]")),
+		),
+	);
+	assert_eq!(shown.color(80, 40), 0x0000_00ff);
+
+	let control = button(shown.window.handle()).expect("a pressable is a button");
+	// SAFETY: The control belongs to this thread.
+	let drawn = unsafe { RedrawWindow(Some(control), None, None, RDW_INVALIDATE | RDW_UPDATENOW) };
+	assert!(drawn.as_bool());
+	assert_eq!(shown.color(80, 40), 0x0000_00ff);
 }
