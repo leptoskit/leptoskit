@@ -259,10 +259,10 @@ internal class NativeWidgetRenderer(
             retargeted.forEach(NativeScrollView::scrollToTarget)
             updateCanvas(batch.root)
             configureEditors()
-            passFocusOn()
+            val passedOn = passFocusOn()
             presentOverlays()
             moveFocus()
-            props.accessibility.announceNews()
+            props.accessibility.announceNews(afterFocus = passedOn || focusTarget != null)
         } finally {
             retargeted.clear()
             focusTarget = null
@@ -275,19 +275,26 @@ internal class NativeWidgetRenderer(
     /**
      * A control the app turns off while it has focus, as "Next page" is on the last page, hands focus to the
      * nearest one that is on, and to one beside it before one above or below. Android would send it, and
-     * TalkBack after it, to the first control on the page.
+     * TalkBack after it, to the first control on the page. Returns whether focus moved.
      */
-    private fun passFocusOn() {
-        val from = props.turnedOff ?: return
+    private fun passFocusOn(): Boolean {
+        val from = props.turnedOff ?: return false
         props.turnedOff = null
+        val moved = from.isFocused && nearest(from)?.requestFocus() == true
+        // Not before focus has moved, or TalkBack is on its way to the first control already.
+        from.isEnabled = false
 
-        if (from.isEnabled) return
+        return moved
+    }
+
+    private fun nearest(from: View): View? {
         val place = from.middle()
-        generateSequence(from.parent as? ViewGroup) { it.parent as? ViewGroup }
+
+        return generateSequence(from.parent as? ViewGroup) { it.parent as? ViewGroup }
             .mapNotNull { group ->
                 group
                     .getFocusables(View.FOCUS_FORWARD)
-                    .filter { it !== group }
+                    .filter { it !== group && it !== from }
                     .minWithOrNull(
                         compareBy(
                             { abs(it.middle().y - place.y) >= (it.height + from.height) / 2f },
@@ -295,7 +302,6 @@ internal class NativeWidgetRenderer(
                         ),
                     )
             }.firstOrNull()
-            ?.requestFocus()
     }
 
     private fun View.middle(): PointF {
