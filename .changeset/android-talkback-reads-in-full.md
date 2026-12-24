@@ -13,7 +13,7 @@ TalkBack was run on every page of a test app on Android 14 and 16, and generated
 - An alert or a status whose text is further down the page than the screen reaches.
 - The value of a `Slider` as "40" instead of "40.0". A swipe moves it by a whole step, also down.
 
-A popover is called by its own name or that of the menu it holds, instead of "Popup window", and TalkBack goes from a `ComboBox` into its suggestions. A `Tooltip` is read without taking focus. A dialog or menu moves TalkBack to its `initial_focus`. When a button turns off while it has focus, as "Next page" does on the last page, focus goes to the nearest control instead of the first on the page.
+TalkBack says the name of the menu or the list that a popover holds, and goes from a `ComboBox` into its suggestions. A `Tooltip` is read without taking focus. A dialog or menu moves TalkBack to its `initial_focus`. When a button turns off while it has focus, as "Next page" does on the last page, focus goes to the nearest control instead of the first on the page.
 
 A `Select` no longer picks its first option by itself. It shows its placeholder until the app has a value, shows the headings of its groups, marks the chosen option in its list and starts there, does not let a disabled option be picked, and no longer loses a choice when the app draws at the same moment.
 

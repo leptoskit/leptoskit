@@ -339,8 +339,8 @@ internal class NativeOverlayView(
     }
 
     /**
-     * What TalkBack calls the popover when it opens, instead of "Popup window": the app's name for it, or for
-     * the menu or the list that is all it holds.
+     * What a screen reader calls the popover's pane: the app's name for it, or for the menu or the list that is
+     * all it holds. Android itself calls the window "Popup Window", and lets nobody change that.
      */
     fun title(): CharSequence? =
         generateSequence<View>(content) { (it as? ViewGroup)?.takeIf { group -> group.childCount == 1 }?.getChildAt(0) }
