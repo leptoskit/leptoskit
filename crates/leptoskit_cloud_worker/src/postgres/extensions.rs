@@ -110,6 +110,8 @@ async fn installed(
 		.collect())
 }
 
+/// Creates `extensions`, and what they require, such as `PostGIS` for
+/// `pgRouting`, which may then be there already.
 async fn create(
 	client: &tokio_postgres::Client,
 	extensions: &BTreeMap<DatabaseExtension, String>,
@@ -139,7 +141,7 @@ async fn create(
 
 		client
 			.batch_execute(&format!(
-				"CREATE EXTENSION {} WITH SCHEMA {}",
+				"CREATE EXTENSION IF NOT EXISTS {} WITH SCHEMA {} CASCADE",
 				escape_identifier(name),
 				escape_identifier(schema)
 			))

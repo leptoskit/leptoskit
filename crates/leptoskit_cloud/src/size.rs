@@ -42,19 +42,25 @@ use serde::Serialize;
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum DatabaseExtension {
-	/// Location columns.
+	/// `PostGIS`: location columns.
 	Postgis,
+	/// `pgRouting`: routes along a road network in `PostGIS`.
+	Pgrouting,
+	/// `pgvector`: embeddings and nearest-neighbour search.
+	Vector,
 }
 
 impl DatabaseExtension {
 	/// Every extension the cloud creates.
-	pub const ALL: &'static [Self] = &[Self::Postgis];
+	pub const ALL: &'static [Self] = &[Self::Postgis, Self::Pgrouting, Self::Vector];
 
 	/// The extension's name in Postgres.
 	#[must_use]
 	pub const fn name(self) -> &'static str {
 		match self {
 			Self::Postgis => "postgis",
+			Self::Pgrouting => "pgrouting",
+			Self::Vector => "vector",
 		}
 	}
 
@@ -103,6 +109,13 @@ mod tests {
 				"{sql}"
 			);
 		}
+		assert_eq!(
+			DatabaseExtension::created_by(
+				"CREATE EXTENSION vector; CREATE EXTENSION pgrouting CASCADE;"
+			)
+			.collect::<Vec<_>>(),
+			[DatabaseExtension::Pgrouting, DatabaseExtension::Vector]
+		);
 		for sql in [
 			"",
 			"-- CREATE EXTENSION postgis;",

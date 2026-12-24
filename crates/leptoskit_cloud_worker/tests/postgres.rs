@@ -165,30 +165,36 @@ async fn a_database_is_made_kept_to_its_role_and_dropped() {
 	assert!(left.is_empty());
 }
 
-/// Whether `admin`'s server offers PostGIS. One that doesn't fails the test
-/// where `LEPTOSKIT_REQUIRE_POSTGRES_EXTENSIONS` names it, as it does in CI.
-async fn offers_postgis(admin: &tokio_postgres::Client) -> bool {
+/// Whether `admin`'s server offers `extension`. One that doesn't fails the
+/// test where `LEPTOSKIT_REQUIRE_POSTGRES_EXTENSIONS` names it, as it does in
+/// CI for PostGIS and pgvector.
+async fn offers(admin: &tokio_postgres::Client, extension: DatabaseExtension) -> bool {
+	let name = extension.name();
 	let offered = admin
 		.query_opt(
-			"SELECT 1 FROM pg_available_extensions WHERE name = 'postgis'",
-			&[],
+			"SELECT 1 FROM pg_available_extensions WHERE name = $1",
+			&[&name],
 		)
 		.await
 		.expect("asks")
 		.is_some();
 	let required = std::env::var("LEPTOSKIT_REQUIRE_POSTGRES_EXTENSIONS").unwrap_or_default();
 	assert!(
-		offered || !required.split(',').any(|name| name.trim() == "postgis"),
-		"LEPTOSKIT_REQUIRE_POSTGRES_EXTENSIONS names `postgis`, but this Postgres can't create it"
+		offered || !required.split(',').any(|required| required.trim() == name),
+		"LEPTOSKIT_REQUIRE_POSTGRES_EXTENSIONS names `{name}`, but this Postgres can't create it"
 	);
 	offered
 }
 
-fn with_postgis(name: &str) -> DatabaseStep {
+fn with(name: &str, extension: DatabaseExtension) -> DatabaseStep {
 	DatabaseStep {
-		extensions: BTreeSet::from([DatabaseExtension::Postgis]),
+		extensions: BTreeSet::from([extension]),
 		..step(name)
 	}
+}
+
+fn with_postgis(name: &str) -> DatabaseStep {
+	with(name, DatabaseExtension::Postgis)
 }
 
 /// What an app that keeps places does in its migrations.
@@ -209,7 +215,7 @@ async fn a_database_whose_app_needs_postgis_has_it_and_is_restored_with_it() {
 	let (address, admin) = administrator(&server).await;
 	let postgres = Postgres::new(&address).expect("an address");
 
-	if !offers_postgis(&admin).await {
+	if !offers(&admin, DatabaseExtension::Postgis).await {
 		let refused = postgres
 			.ensure(&with_postgis(NAME), "pw")
 			.await
@@ -280,13 +286,103 @@ async fn a_database_whose_app_needs_postgis_has_it_and_is_restored_with_it() {
 }
 
 #[tokio::test]
+async fn a_database_whose_app_needs_vectors_has_them_and_is_restored_with_them() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, admin) = administrator(&server).await;
+
+	if !offers(&admin, DatabaseExtension::Vector).await {
+		return;
+	}
+
+	let postgres = Postgres::new(&address).expect("an address");
+	postgres.ensure(&step(NAME), "pw").await.expect("made");
+	connect_as_tenant(&address, NAME, "pw")
+		.await
+		.batch_execute("CREATE EXTENSION vector")
+		.await
+		.expect_err("its role may not");
+	postgres
+		.ensure(&with(NAME, DatabaseExtension::Vector), "pw")
+		.await
+		.expect("extended");
+	connect_as_tenant(&address, NAME, "pw")
+		.await
+		.batch_execute(
+			"CREATE EXTENSION IF NOT EXISTS vector; CREATE TABLE notes (body TEXT PRIMARY KEY, \
+			 meaning vector(3) NOT NULL); CREATE INDEX notes_meaning ON notes USING hnsw (meaning \
+			 vector_l2_ops); INSERT INTO notes VALUES ('near', '[1,0,0]'), ('far', '[0,9,9]');",
+		)
+		.await
+		.expect("migrates");
+
+	let directory = tempfile::tempdir().expect("a directory");
+	let dump = directory.path().join("notes.dump");
+	postgres
+		.dump_database(NAME, None, &dump)
+		.await
+		.expect("dumped");
+	postgres
+		.restore_database(NAME, &dump)
+		.await
+		.expect("restored");
+
+	let nearest: String = connect_as_tenant(&address, NAME, "pw")
+		.await
+		.query_one(
+			"SELECT body FROM notes ORDER BY meaning <-> '[1,0,1]' LIMIT 1",
+			&[],
+		)
+		.await
+		.expect("searches")
+		.get(0);
+	assert_eq!(nearest, "near");
+}
+
+#[tokio::test]
+async fn an_extension_brings_the_ones_it_requires() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, admin) = administrator(&server).await;
+
+	if !offers(&admin, DatabaseExtension::Pgrouting).await {
+		return;
+	}
+
+	let postgres = Postgres::new(&address).expect("an address");
+	let step = with(NAME, DatabaseExtension::Pgrouting);
+	postgres.ensure(&step, "pw").await.expect("made");
+	postgres.ensure(&step, "pw").await.expect("made again");
+	let tenant = connect_as_tenant(&address, NAME, "pw").await;
+	tenant.batch_execute(PLACES).await.expect("migrates");
+
+	let directory = tempfile::tempdir().expect("a directory");
+	let dump = directory.path().join("roads.dump");
+	postgres
+		.dump_database(NAME, None, &dump)
+		.await
+		.expect("dumped");
+	postgres
+		.restore_database(NAME, &dump)
+		.await
+		.expect("restored");
+	connect_as_tenant(&address, NAME, "pw")
+		.await
+		.batch_execute("SELECT pgr_version()")
+		.await
+		.expect("routes");
+}
+
+#[tokio::test]
 async fn postgis_an_operator_added_by_hand_stays_where_it_is() {
 	let Some(server) = server::Postgres::start() else {
 		return;
 	};
 	let (address, admin) = administrator(&server).await;
 
-	if !offers_postgis(&admin).await {
+	if !offers(&admin, DatabaseExtension::Postgis).await {
 		return;
 	}
 
@@ -333,7 +429,7 @@ async fn a_schema_the_tenant_made_is_never_installed_into() {
 	};
 	let (address, admin) = administrator(&server).await;
 
-	if !offers_postgis(&admin).await {
+	if !offers(&admin, DatabaseExtension::Postgis).await {
 		return;
 	}
 
