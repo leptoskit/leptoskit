@@ -1257,12 +1257,14 @@ pub fn ToastViewport(
 	viewport = viewport.child(
 		View()
 			.role(Role::Status)
+			.class("sr-only")
 			.test_id("toast-live-status")
 			.child(Text(state.status.clone())),
 	);
 	viewport = viewport.child(
 		View()
 			.role(Role::Alert)
+			.class("sr-only")
 			.test_id("toast-live-alert")
 			.child(Text(state.alert.clone())),
 	);

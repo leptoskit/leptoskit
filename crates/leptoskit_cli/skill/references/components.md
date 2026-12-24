@@ -134,7 +134,7 @@ Supported `#[prop(...)]` attributes: `into`, `optional`, `optional_no_strip`, `d
 
 - **Layout & style:** `.class("...")`, `.background(...)`, `.opacity(...)`, `.backdrop(...)`, `.transition(...)`, `.entering(...)`, `.exiting(...)`, `.layout_transition(...)`, `.motion(...)`, `.stagger(...)`, `.gesture(...)`.
 - **Events:** `.on_press(...)`, `.on_change(...)`, `.on_toggle(...)`, `.on_value_change(...)`, `.on_submit(...)`, `.on_focus(...)`, `.on_blur(...)`, `.on_key(...)`, `.on_scroll(...)`.
-- **Identity & a11y:** `.id("...")`, `.test_id("...")`, `.aria_label("...")` / `.accessibility_label("...")`, `.aria_labelled_by(["id"])`, `.role(Role::...)`, `.aria_live(Live::Polite|Assertive)`, `.focused(...)`, `.focus_on(&req)`, `.reveal_on(&req, ScrollAlign::Nearest)`, `.aria_hidden(true)`.
+- **Identity & a11y:** `.id("...")`, `.test_id("...")`, `.aria_label("...")` / `.accessibility_label("...")`, `.aria_labelled_by(["id"])`, `.role(Role::...)`, `.aria_live(Live::Polite|Assertive)`, `.focused(...)`, `.focus_on(&req)`, `.reveal_on(&req, ScrollAlign::Nearest)`, `.aria_hidden(true)`. Class `sr-only` keeps words for screen readers only.
 
 ## First-party UI crates
 

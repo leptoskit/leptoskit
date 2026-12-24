@@ -7,6 +7,7 @@ import android.content.ContextWrapper
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.os.Build
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -16,18 +17,22 @@ import android.view.Window
 import android.widget.FrameLayout
 import android.widget.PopupWindow
 import org.json.JSONObject
+import kotlin.math.abs
 
 /** What a `Modal` or `Popover` shows, as `Element::modal` and `Element::popover` set it. */
 internal data class OverlayState(
     val open: Boolean,
     /** The `id` of the element inside that takes focus when the overlay opens. */
     val initialFocus: String?,
+    /** The `id` of the element a popover hangs from. */
+    val anchor: String? = null,
 ) {
     companion object {
         fun fromJson(overlay: JSONObject) =
             OverlayState(
                 overlay.optBoolean("open"),
                 if (overlay.isNull("initial_focus")) null else overlay.getString("initial_focus"),
+                if (overlay.isNull("anchor")) null else overlay.getString("anchor"),
             )
     }
 }
@@ -61,6 +66,18 @@ internal class NativeOverlayContent(
 
     /** The overlay has a window of its own, so its keys do not pass through the app's view. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean = owner.onKey?.invoke(this, event) == true || super.dispatchKeyEvent(event)
+
+    /** Runs once the overlay's window takes input. */
+    var ready: (() -> Unit)? = null
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+
+        if (!hasWindowFocus) return
+        val action = ready ?: return
+        ready = null
+        post { action() }
+    }
 }
 
 /**
@@ -81,6 +98,12 @@ internal class NativeOverlayView(
     val content = NativeOverlayContent(context, this)
     var state: OverlayState? = null
 
+    /** The view a popover hangs from. */
+    var anchor: View? = null
+
+    /** A `Tooltip`: a few words beside a control, with nothing inside to move to. */
+    var hint = false
+
     /** The view joined a window, so an open overlay may now have somewhere to show. */
     var onWindowChange: (() -> Unit)? = null
 
@@ -89,6 +112,9 @@ internal class NativeOverlayView(
 
     /** A dialog's content view, as large as what the modal holds. A popup window takes [content] itself. */
     private val holder by lazy { FrameLayout(context).apply { addView(content) } }
+
+    /** What the popup window hangs from, and how far from that view's lower left corner it is. */
+    private var hangsFrom: Triple<View, Int, Int>? = null
 
     /** The overlay's frame, in pixels from the viewport's corner. */
     private val frame = Rect()
@@ -111,6 +137,14 @@ internal class NativeOverlayView(
 
     /** Whether [view] is somewhere in what the overlay holds. */
     fun holds(view: View): Boolean = generateSequence(view.parent) { it.parent }.any { it === content }
+
+    /**
+     * Runs [action] once the overlay's window is up. TalkBack's cursor can only move to a view in a window
+     * Android has already laid out.
+     */
+    fun whenReady(action: () -> Unit) {
+        content.ready = action
+    }
 
     /** Asks the app to close the overlay. */
     fun dismiss() = dismissed()
@@ -156,7 +190,7 @@ internal class NativeOverlayView(
         return if (hangs) showPopup(viewport, leaveFocus) else showDialog()
     }
 
-    /** A modal covers the viewport. The dialog is as large as what it holds, and Android centres it. */
+    /** A modal covers the viewport. The dialog is as large as what it holds, on the side the app put that. */
     private fun showDialog(): Boolean {
         val held = Rect()
 
@@ -190,12 +224,30 @@ internal class NativeOverlayView(
                 height = held.height()
             }
         dialog.window?.setLayout(held.width(), held.height())
+        dialog.window?.setGravity(
+            side(held.top, frame.height() - held.bottom, Gravity.TOP, Gravity.CENTER_VERTICAL, Gravity.BOTTOM) or
+                side(held.left, frame.width() - held.right, Gravity.LEFT, Gravity.CENTER_HORIZONTAL, Gravity.RIGHT),
+        )
 
         if (dialog.isShowing) return false
         dialog.show()
 
         return true
     }
+
+    /** Which side the app put what the modal holds on, from the space it left [before] and [after] it. */
+    private fun side(
+        before: Int,
+        after: Int,
+        start: Int,
+        center: Int,
+        end: Int,
+    ): Int =
+        when {
+            abs(before - after) <= 2 -> center
+            before < after -> start
+            else -> end
+        }
 
     /** Layout has already placed the popover beside its anchor, so the popup window goes exactly there. */
     private fun showPopup(
@@ -208,9 +260,12 @@ internal class NativeOverlayView(
             return false
         }
         content.layoutParams = LayoutParams(frame.width(), frame.height())
+
+        if (Build.VERSION.SDK_INT >= 28) content.accessibilityPaneTitle = title()
         val popup =
             popup ?: PopupWindow(content, frame.width(), frame.height(), true).also { popup ->
                 popup.setBackgroundDrawable(null)
+                popup.animationStyle = 0
                 popup.isOutsideTouchable = true
                 // A touch outside asks the app, and the popup stays until the app closes it.
                 popup.setTouchInterceptor { view, event ->
@@ -236,18 +291,61 @@ internal class NativeOverlayView(
         val left = origin[0] + frame.left
         val top = origin[1] + frame.top
 
-        if (popup.isShowing) {
-            popup.update(left, top, frame.width(), frame.height())
+        val opens = !popup.isShowing
 
-            return false
+        if (opens) {
+            popup.isFocusable = !leaveFocus
+            // Below the on-screen keyboard, whose touches would else count as outside the popup.
+            popup.inputMethodMode = if (leaveFocus) PopupWindow.INPUT_METHOD_NEEDED else PopupWindow.INPUT_METHOD_FROM_FOCUSABLE
         }
-        popup.isFocusable = !leaveFocus
-        // Below the on-screen keyboard, whose touches would else count as outside the popup.
-        popup.inputMethodMode = if (leaveFocus) PopupWindow.INPUT_METHOD_NEEDED else PopupWindow.INPUT_METHOD_FROM_FOCUSABLE
-        popup.showAtLocation(below, Gravity.NO_GRAVITY, left, top)
+        val anchor = anchor?.takeIf { it.isAttachedToWindow && it.rootView === below.rootView }
 
-        return true
+        if (anchor != null) {
+            hang(popup, anchor, left, top)
+        } else if (opens) {
+            popup.showAtLocation(below, Gravity.NO_GRAVITY, left, top)
+        }
+        popup.update(left, top, frame.width(), frame.height())
+
+        // TalkBack's cursor stays on the control a hint is about, and it passes over a window without focus.
+        if (opens && hint) NativeAccessibility.announce(below, NativeAccessibility.words(content))
+
+        return opens
     }
+
+    /**
+     * Ties the popup window to the view it hangs from. A screen reader then goes from that view into the popup
+     * and back, and the popup moves along when the page scrolls. Android would scroll the page to make a
+     * drop-down fit, so it gets its size afterwards: layout has already placed it.
+     */
+    private fun hang(
+        popup: PopupWindow,
+        anchor: View,
+        left: Int,
+        top: Int,
+    ) {
+        val corner = IntArray(2).also(anchor::getLocationInWindow)
+        // A drop-down is measured from the anchor's lower left corner.
+        val place = Triple(anchor, left - corner[0], top - corner[1] - anchor.height)
+
+        if (popup.isShowing) {
+            if (place != hangsFrom) popup.update(anchor, place.second, place.third, 0, 0)
+        } else {
+            popup.width = 0
+            popup.height = 0
+            popup.showAsDropDown(anchor, place.second, place.third, Gravity.TOP or Gravity.LEFT)
+        }
+        hangsFrom = place
+    }
+
+    /**
+     * What a screen reader calls the popover's pane: the app's name for it, or for the menu or the list that is
+     * all it holds. Android itself calls the window "Popup Window", and lets nobody change that.
+     */
+    fun title(): CharSequence? =
+        generateSequence<View>(content) { (it as? ViewGroup)?.takeIf { group -> group.childCount == 1 }?.getChildAt(0) }
+            .takeWhile { it is ViewGroup && !it.isClickable }
+            .firstNotNullOfOrNull { it.contentDescription }
 
     /** The content of the overlay this one is inside, when that overlay is on screen. */
     private fun enclosing(): View? {
@@ -266,6 +364,7 @@ internal class NativeOverlayView(
         closing = true
         dialog?.takeIf { it.isShowing }?.dismiss()
         popup?.takeIf { it.isShowing }?.dismiss()
+        hangsFrom = null
         closing = false
     }
 }
