@@ -1572,6 +1572,24 @@ impl AppKitBackend {
 		}
 	}
 
+	/// Has the Tab key visit the views that came with a batch.
+	///
+	/// AppKit works out where Tab goes as a window opens, and leaves out every
+	/// view that comes later. Asked again, it does so at the next press.
+	fn refresh_tab_order(&self, mutations: &MutationList) {
+		let parents = mutations
+			.mutations()
+			.iter()
+			.filter_map(|mutation| match mutation {
+				Mutation::InsertChild { parent, .. } => self.widget(*parent),
+				_ => None,
+			});
+
+		for window in parents.filter_map(|parent| parent.view.window()) {
+			window.recalculateKeyViewLoop();
+		}
+	}
+
 	/// Moves keyboard focus to the widget the batch asks to focus, once its
 	/// views are in place.
 	///
@@ -1730,6 +1748,7 @@ impl NativeBackend for AppKitBackend {
 			self.refresh_radios();
 			self.refresh_animations();
 			self.refresh_overlays();
+			self.refresh_tab_order(mutations);
 			self.focus_requested(mutations);
 			self.say_new_alerts(mutations);
 		});
