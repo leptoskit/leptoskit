@@ -1767,7 +1767,7 @@ impl Element {
 		// The web renders a pressable with a target as `<a href>`. A screen
 		// reader should call it a link on the other platforms too.
 		if kind == NativeKind::Pressable && props.aria().role.is_none() && props.href().is_some() {
-			props.aria_mut().role = Some(crate::Role::Link);
+			props.aria_mut().role = Some(Role::Link);
 		}
 
 		// Disabled controls cannot be pressed, even if a hold began before

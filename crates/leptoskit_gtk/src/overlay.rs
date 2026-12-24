@@ -30,24 +30,21 @@ pub(crate) struct Overlay {
 }
 
 impl Overlay {
-	/// Builds the window for a node whose own frame is `frame`. `dismiss`
-	/// runs when the window manager asks a dialog to close: the window stays
-	/// up, and the application decides.
-	pub(crate) fn new(popover: bool, frame: &Frame, dismiss: impl Fn() + 'static) -> Self {
+	/// Builds the window for a node whose own frame is `frame`: a dialog with
+	/// the accessible role `dialog`, or else a popover. `dismiss` runs when
+	/// the window manager asks a dialog to close: the window stays up, and the
+	/// application decides.
+	pub(crate) fn new(
+		dialog: Option<gtk::AccessibleRole>,
+		frame: &Frame,
+		dismiss: impl Fn() + 'static,
+	) -> Self {
 		theme::load();
 		let host = Frame::new();
 		host.put(frame, graphene::Rect::zero(), 0, false);
-		let shown = if popover {
-			let popover = gtk::Popover::builder()
-				.autohide(false)
-				.has_arrow(false)
-				.position(gtk::PositionType::Bottom)
-				.child(&host)
-				.build();
-			popover.add_css_class(theme::OVERLAY);
-			Shown::Hanging(popover)
-		} else {
+		let shown = if let Some(role) = dialog {
 			let window = gtk::Window::builder()
+				.accessible_role(role)
 				.modal(true)
 				.decorated(false)
 				.resizable(false)
@@ -59,6 +56,15 @@ impl Overlay {
 				glib::Propagation::Stop
 			});
 			Shown::Dialog(window)
+		} else {
+			let popover = gtk::Popover::builder()
+				.autohide(false)
+				.has_arrow(false)
+				.position(gtk::PositionType::Bottom)
+				.child(&host)
+				.build();
+			popover.add_css_class(theme::OVERLAY);
+			Shown::Hanging(popover)
 		};
 
 		Self {

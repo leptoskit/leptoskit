@@ -220,6 +220,19 @@ fn reregister_accessible_controls(state: &RefCell<State>) {
 	}
 }
 
+/// Names the program after its file, as `GtkApplication` does. A host that only
+/// calls [`gtk::init`] leaves it without a name, and assistive technology then
+/// lists the app as "Unnamed".
+fn name_program() {
+	if glib::prgname().is_some() {
+		return;
+	}
+
+	let path = std::env::args_os().next().map(std::path::PathBuf::from);
+	let name = path.as_deref().and_then(std::path::Path::file_name);
+	glib::set_prgname(name.and_then(std::ffi::OsStr::to_str));
+}
+
 /// Real GTK4 widgets, created and mutated on the initializing GTK thread.
 ///
 /// Call [`gtk::init`] on the application thread before constructing this
@@ -353,6 +366,7 @@ impl GtkBackend {
 			gtk::is_initialized_main_thread(),
 			"initialize GTK on the application thread first"
 		);
+		name_program();
 		Self {
 			state: Rc::new(RefCell::new(State::default())),
 			applying: false,
@@ -726,16 +740,18 @@ impl GtkBackend {
 					gtk::accessible::Relation::PosInSet(index as i32 + 1),
 					gtk::accessible::Relation::SetSize(members.len() as i32),
 				]);
-				// GTK4.8 exposes set-position relations internally but omits
-				// them from AT-SPI attributes. Preserve the group position in
-				// its spoken description on that supported runtime too.
-				state.widgets[id].control.update_property(&[
-					gtk::accessible::Property::Description(&format!(
-						"Option {} of {}",
-						index + 1,
-						members.len()
-					)),
-				]);
+				// GTK keeps set-position relations to itself, so the place in
+				// the group goes into the description, unless the app has
+				// described the option in its own words.
+				if state.widgets[id].props.aria().description.is_none() {
+					state.widgets[id].control.update_property(&[
+						gtk::accessible::Property::Description(&format!(
+							"Option {} of {}",
+							index + 1,
+							members.len()
+						)),
+					]);
+				}
 			}
 		}
 
@@ -1159,10 +1175,11 @@ impl NativeBackend for GtkBackend {
 		// GTK fixes the accessible role of native controls itself; an
 		// explicit role restyles plain containers at creation. A spinner has
 		// none of its own, and GTK keeps the name of such a widget to itself.
-		if let Some(role) = props.aria().role {
-			control.set_accessible_role(crate::accessibility::role(role));
-		} else if kind == NativeKind::ActivityIndicator {
-			control.set_accessible_role(gtk::AccessibleRole::ProgressBar);
+		// A dialog's role goes on its window.
+		if kind != NativeKind::Modal
+			&& let Some(role) = crate::accessibility::created_role(kind, props)
+		{
+			control.set_accessible_role(role);
 		}
 
 		if kind == NativeKind::Switch {
@@ -1210,8 +1227,12 @@ impl NativeBackend for GtkBackend {
 		};
 		widget.sync_pointer();
 		widget.overlay = matches!(kind, NativeKind::Modal | NativeKind::Popover).then(|| {
-			let popover = kind == NativeKind::Popover;
-			Overlay::new(popover, &widget.frame, move || emit(NativeEvent::Dismiss))
+			let dialog = (kind == NativeKind::Modal).then(|| {
+				crate::accessibility::role(
+					props.aria().role.unwrap_or(leptoskit_native::Role::Dialog),
+				)
+			});
+			Overlay::new(dialog, &widget.frame, move || emit(NativeEvent::Dismiss))
 		});
 		connect(&self.state, id, &widget);
 		crate::accessibility::announce(&widget.control, None, props, kind);
@@ -2134,6 +2155,7 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 
 	if let Ok(toggle) = widget.control.clone().downcast::<gtk::CheckButton>() {
 		toggle.set_active(props.checked.unwrap_or(false));
+		toggle.set_inconsistent(props.indeterminate());
 
 		if widget.kind == NativeKind::Radio {
 			toggle.add_css_class("radio");
@@ -2161,28 +2183,43 @@ fn configure(widget: &Widget, _dark: Option<bool>) {
 
 	// Toolkit label/title setters can replace accessibility names. Apply the
 	// explicit application label last, after every native content setter.
-	widget
-		.control
-		.update_property(&[gtk::accessible::Property::Label(
-			props
-				.accessibility_label
-				.as_deref()
-				.unwrap_or(props.text.as_deref().unwrap_or("")),
-		)]);
+	let spoken = spoken(widget);
+	let label = props.accessibility_label.as_deref();
+	spoken.update_property(&[gtk::accessible::Property::Label(
+		label.unwrap_or(props.text.as_deref().unwrap_or("")),
+	)]);
 	// Newer GtkButton releases name themselves through a labelled-by
 	// relation to their visible label, which outranks the label property.
-	if props.accessibility_label.is_some() {
-		widget
-			.control
-			.reset_relation(gtk::AccessibleRelation::LabelledBy);
+	if label.is_some() {
+		spoken.reset_relation(gtk::AccessibleRelation::LabelledBy);
+	}
+	// The task switcher lists a dialog by its title.
+	if let Some(window) = spoken.downcast_ref::<gtk::Window>() {
+		window.set_title(label);
 	}
 
 	let mut described = widget.described.borrow_mut();
-	crate::accessibility::apply(&widget.control, described.as_deref(), props, widget.kind);
+	crate::accessibility::apply(&spoken, described.as_deref(), props, widget.kind);
 
 	if described.as_deref() != props.aria.as_deref() {
 		described.clone_from(&props.aria);
 	}
+}
+
+/// The widget a screen reader meets for a node: the text inside a text area's
+/// scrolled window, the window of a dialog, and the control of all others.
+fn spoken(widget: &Widget) -> gtk::Widget {
+	if let Some(view) = text_view(widget) {
+		return view.upcast();
+	}
+
+	if widget.kind == NativeKind::Modal
+		&& let Some(window) = widget.overlay.as_ref().and_then(Overlay::window)
+	{
+		return window.upcast();
+	}
+
+	widget.control.clone()
 }
 
 /// Groups a radio with a hidden partner, which lets it be the only one of its
@@ -2599,16 +2636,10 @@ fn configure_scale(scale: &gtk::Scale, props: &NativeProps) {
 	// otherwise valid finite shared ranges. Keyboard increments use f64
 	// domain values in the capture controller below.
 	scale.set_value((slider.value() - slider.min()) / (slider.max() - slider.min()));
-	let value_text = format!(
-		"{} (range {} to {})",
-		slider.value(),
-		slider.min(),
-		slider.max()
-	);
-	scale.update_property(&[
-		gtk::accessible::Property::ValueText(&value_text),
-		gtk::accessible::Property::Description(&value_text),
-	]);
+	// Without words for it, a screen reader reads the normalized number.
+	scale.update_property(&[gtk::accessible::Property::ValueText(
+		&slider.value().to_string(),
+	)]);
 }
 
 fn configure_picture(picture: &gtk::Picture, props: &NativeProps) {
@@ -3189,8 +3220,15 @@ mod gtk_tests {
 	use std::time::Duration;
 	use std::time::Instant;
 
+	use gtk::ffi::GTK_ACCESSIBLE_PROPERTY_DESCRIPTION as DESCRIPTION;
+	use gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL as LABEL;
+	use gtk::ffi::GTK_ACCESSIBLE_PROPERTY_VALUE_TEXT as VALUE_TEXT;
+	use gtk::glib::translate::Stash;
+	use gtk::glib::translate::ToGlibPtr;
+	use gtk::glib::translate::from_glib_full;
 	use gtk::prelude::*;
 	use leptoskit_native::Color;
+	use leptoskit_native::Element;
 	use leptoskit_native::EventOutcome;
 	use leptoskit_native::KeyPress;
 	use leptoskit_native::Mutation;
@@ -3200,10 +3238,18 @@ mod gtk_tests {
 	use leptoskit_native::NativeKind;
 	use leptoskit_native::NativeProps;
 	use leptoskit_native::NativeSurface;
+	use leptoskit_native::RadioGroup;
 	use leptoskit_native::Role;
+	use leptoskit_native::SliderState;
 	use leptoskit_native::components::ActivityIndicator;
+	use leptoskit_native::components::AlertDialog;
 	use leptoskit_native::components::Button;
+	use leptoskit_native::components::Checkbox;
+	use leptoskit_native::components::Modal;
 	use leptoskit_native::components::Popover;
+	use leptoskit_native::components::Radio;
+	use leptoskit_native::components::Slider;
+	use leptoskit_native::components::Text;
 	use leptoskit_native::components::TextArea;
 	use leptoskit_native::components::TextInput;
 	use leptoskit_native::components::View;
@@ -3260,6 +3306,11 @@ mod gtk_tests {
 		a_field_without_a_text_keeps_what_the_person_typed();
 		a_field_keeps_its_caret_when_the_app_rewrites_the_text();
 		a_spinner_reads_as_progress_unless_it_has_a_role();
+		a_dialog_reads_its_title_when_it_opens();
+		a_text_area_has_its_name_where_the_text_is();
+		a_half_ticked_box_reads_as_neither();
+		a_button_says_that_it_is_pressed();
+		a_slider_and_a_radio_leave_the_words_to_the_app();
 		text_keeps_the_space_around_it();
 		an_empty_text_area_shows_its_placeholder();
 		plain_controls_can_be_read_on_the_apps_page();
@@ -3531,6 +3582,144 @@ mod gtk_tests {
 		until_focus_is_on(account);
 
 		window.destroy();
+	}
+
+	/// What a screen reader is told instead, when `property` of `widget` is
+	/// not `text`.
+	#[allow(unsafe_code)]
+	fn unlike(
+		widget: &impl IsA<gtk::Accessible>,
+		property: gtk::ffi::GtkAccessibleProperty,
+		text: &str,
+	) -> Option<gtk::glib::GString> {
+		let text: Stash<'_, *const std::ffi::c_char, str> = text.to_glib_none();
+		let end = std::ptr::null::<std::ffi::c_char>();
+		// SAFETY: These properties take one string, and GTK hands over the one
+		// it returns.
+		unsafe {
+			from_glib_full(gtk::ffi::gtk_test_accessible_check_property(
+				widget.as_ref().to_glib_none().0,
+				property,
+				text.0,
+				end,
+			))
+		}
+	}
+
+	/// The widgets screen readers meet for the children of `root`.
+	fn spoken_children(surface: &NativeSurface<GtkBackend>) -> Vec<gtk::Widget> {
+		let root = surface.root().expect("the tree has a root");
+		let state = surface.backend().state.borrow();
+		surface
+			.children(root)
+			.iter()
+			.map(|id| super::spoken(&state.widgets[id]))
+			.collect()
+	}
+
+	fn surface(tree: &Element) -> NativeSurface<GtkBackend> {
+		let mut surface = NativeSurface::new(GtkBackend::new());
+		surface.set_viewport(300.0, 300.0);
+		surface.set_root(tree);
+		surface
+	}
+
+	fn a_dialog_reads_its_title_when_it_opens() {
+		let dialog = |open: bool| {
+			Modal(open)
+				.aria_labelled_by(["title"])
+				.child(Text("Discard the draft?").id("title"))
+		};
+		let surface = surface(&View().child(dialog(true)).child(AlertDialog(
+			"delete",
+			"Delete the account?",
+			"This cannot be undone.",
+			"Delete",
+			"Keep",
+			true,
+			|| (),
+			|| (),
+		)));
+		let [dialog, alert] = &spoken_children(&surface)[..] else {
+			panic!("the root has two children");
+		};
+
+		assert_eq!(dialog.accessible_role(), gtk::AccessibleRole::Dialog);
+		assert_eq!(unlike(dialog, LABEL, "Discard the draft?"), None);
+		assert_eq!(alert.accessible_role(), gtk::AccessibleRole::AlertDialog);
+		assert_eq!(unlike(alert, LABEL, "Delete the account?"), None);
+		assert_eq!(unlike(alert, DESCRIPTION, "This cannot be undone."), None);
+		assert_eq!(
+			alert
+				.downcast_ref::<gtk::Window>()
+				.and_then(gtk::Window::title)
+				.as_deref(),
+			Some("Delete the account?")
+		);
+	}
+
+	fn a_text_area_has_its_name_where_the_text_is() {
+		let surface = surface(
+			&View().child(
+				TextArea()
+					.aria_label("Notes")
+					.aria_description("For the driver"),
+			),
+		);
+		let area = &spoken_children(&surface)[0];
+
+		assert!(area.is::<gtk::TextView>());
+		assert_eq!(unlike(area, LABEL, "Notes"), None);
+		assert_eq!(unlike(area, DESCRIPTION, "For the driver"), None);
+	}
+
+	fn a_half_ticked_box_reads_as_neither() {
+		let tree =
+			|mixed: bool| View().child(Checkbox(false).aria_label("All").indeterminate(mixed));
+		let mut surface = surface(&tree(true));
+		let tick = spoken_children(&surface)[0]
+			.clone()
+			.downcast::<gtk::CheckButton>()
+			.expect("a checkbox is a check button");
+
+		assert!(tick.is_inconsistent());
+		surface.set_root(&tree(false));
+		assert!(!tick.is_inconsistent());
+	}
+
+	fn a_button_says_that_it_is_pressed() {
+		let surface = surface(
+			&View()
+				.child(Button("Bold").aria_pressed(true))
+				.child(Button("Save")),
+		);
+		let [bold, save] = &spoken_children(&surface)[..] else {
+			panic!("the root has two children");
+		};
+
+		assert_eq!(save.accessible_role(), gtk::AccessibleRole::Button);
+
+		if (gtk::major_version(), gtk::minor_version()) >= (4, 10) {
+			assert_eq!(bold.accessible_role(), crate::accessibility::TOGGLE_BUTTON);
+		}
+	}
+
+	fn a_slider_and_a_radio_leave_the_words_to_the_app() {
+		let volume = SliderState::new(0.0, 100.0, 40.0, None).expect("a valid range");
+		let seat = RadioGroup::new("seat").expect("a valid name");
+		let surface = surface(
+			&View()
+				.child(Slider(volume).aria_label("Volume"))
+				.child(Radio(seat.clone(), true).aria_description("Costs more"))
+				.child(Radio(seat, false)),
+		);
+		let [volume, first, second] = &spoken_children(&surface)[..] else {
+			panic!("the root has three children");
+		};
+
+		assert_eq!(unlike(volume, VALUE_TEXT, "40"), None);
+		assert_eq!(unlike(first, DESCRIPTION, "Costs more"), None);
+		assert_eq!(unlike(second, DESCRIPTION, "Option 2 of 2"), None);
 	}
 
 	fn an_empty_text_area_shows_its_placeholder() {

@@ -123,6 +123,28 @@ pub(crate) fn role(role: Role) -> AccessibleRole {
 	}
 }
 
+/// The role a control gets when it is made: the app's, or one that GTK leaves
+/// out. `None` keeps the role GTK gives the widget.
+pub(crate) fn created_role(kind: NativeKind, props: &NativeProps) -> Option<AccessibleRole> {
+	let aria = props.aria();
+	let button = matches!(kind, NativeKind::Button | NativeKind::Pressable)
+		&& aria.role.is_none_or(|role| role == Role::Button);
+
+	// A screen reader says whether a button is pressed only for a toggle
+	// button. GTK has had that role since 4.10.
+	if button && aria.pressed.is_some() && (gtk::major_version(), gtk::minor_version()) >= (4, 10) {
+		return Some(TOGGLE_BUTTON);
+	}
+
+	aria.role
+		.map(role)
+		.or_else(|| (kind == NativeKind::ActivityIndicator).then_some(AccessibleRole::ProgressBar))
+}
+
+/// `GTK_ACCESSIBLE_ROLE_TOGGLE_BUTTON`, which the bindings name only when they
+/// are built for GTK 4.10 or newer.
+pub(crate) const TOGGLE_BUTTON: AccessibleRole = AccessibleRole::__Unknown(78);
+
 fn tristate(value: Tristate) -> AccessibleTristate {
 	match value {
 		Tristate::True => AccessibleTristate::True,
