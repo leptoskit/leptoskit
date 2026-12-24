@@ -87,6 +87,14 @@ internal class WidgetProps(
             List(array.length()) { index -> SelectOption.fromJson(array.getJSONObject(index)) }
         }
 
+    private val extra: JSONObject? = rest?.optJSONObject("extra")
+
+    /** Whether a `Checkbox` is half ticked, which is shown instead of [checked]: `Element::indeterminate`. */
+    val mixed: Boolean = extra?.optJSONObject("indeterminate")?.optBoolean("Bool") == true
+
+    /** The app's words for a mixed state, for the versions of Android that have none. */
+    val mixedLabel: String? = extra?.optJSONObject("mixed_label")?.optString("Str")
+
     /** Whether the layout and text writing direction is right-to-left. */
     val isRtl: Boolean get() = direction == "Rtl"
 

@@ -1308,6 +1308,9 @@ impl NativeProps {
 	/// The key in [`extra`](RareProps::extra) that holds a date, time, or numeric
 	/// field's minimum value, set by [`Element::min`](crate::Element::min).
 	pub const MIN: &'static str = "min";
+	/// The key in [`extra`](RareProps::extra) that holds what a screen reader
+	/// without a word for it calls a mixed state.
+	pub const MIXED_LABEL: &'static str = "mixed_label";
 	/// The key in [`extra`](RareProps::extra) that marks a `Select` or file
 	/// input as allowing multiple selections.
 	pub const MULTIPLE: &'static str = "multiple";

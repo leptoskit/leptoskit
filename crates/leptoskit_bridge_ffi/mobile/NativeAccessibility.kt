@@ -32,7 +32,9 @@ internal class NativeAccessibility {
         props: WidgetProps,
     ) {
         val named = props.accessibilityLabel != null && (widget is EditText || (widget is ViewGroup && !widget.isClickable))
-        val aria = props.aria ?: WidgetAria().takeIf { named && widget !is AdapterView<*> }
+        val mixed = widget is NativeCheckBox && widget.mixed
+        val described = props.aria ?: WidgetAria().takeIf { mixed || (named && widget !is AdapterView<*>) }
+        val aria = if (mixed) described?.copy(checked = "mixed") else described
 
         if (aria == null) {
             // A reused view, or one whose app took its ARIA properties back.
@@ -47,11 +49,13 @@ internal class NativeAccessibility {
         val known = delegates[widget]
         val before = known?.aria ?: WidgetAria()
 
+        known?.mixedLabel = props.mixedLabel
+
         if (known?.aria == aria && known.label == props.accessibilityLabel) return
         describe(widget, aria, props.accessibilityLabel)
 
         if (known == null) {
-            val delegate = AriaDelegate(aria, props.accessibilityLabel)
+            val delegate = AriaDelegate(aria, props.accessibilityLabel, props.mixedLabel)
             delegates[widget] = delegate
             widget.accessibilityDelegate = delegate
         } else {
@@ -152,6 +156,7 @@ internal class NativeAccessibility {
     private inner class AriaDelegate(
         var aria: WidgetAria,
         var label: String?,
+        var mixedLabel: String?,
     ) : View.AccessibilityDelegate() {
         override fun onInitializeAccessibilityNodeInfo(
             host: View,
@@ -228,7 +233,14 @@ internal class NativeAccessibility {
                 info.isCheckable = true
                 info.isChecked = checked == "true"
 
-                if (checked == "mixed") info.since36("setChecked", Int::class.java, CHECKED_PARTIAL)
+                if (checked == "mixed") {
+                    info.since36("setChecked", Int::class.java, CHECKED_PARTIAL)
+
+                    // TalkBack has a word for that. Before Android 16, and of a switch, it would say "off".
+                    if (Build.VERSION.SDK_INT in 30..35 || (Build.VERSION.SDK_INT >= 36 && info.className in TOGGLES)) {
+                        info.stateDescription = mixedLabel
+                    }
+                }
 
                 // Android's own switches and toggle buttons say their state in words.
                 if (Build.VERSION.SDK_INT >= 30 && info.stateDescription == null && info.className in TOGGLES) {

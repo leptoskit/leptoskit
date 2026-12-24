@@ -885,7 +885,7 @@ class WidgetHost(
                 }
 
                 "checkbox" -> {
-                    CheckBox(context)
+                    HalfCheckBox(context)
                 }
 
                 "radio" -> {
@@ -1044,7 +1044,11 @@ class WidgetHost(
                     if (kind == "radio") {
                         if (checked) emit(id, 5, 1.0)
                     } else {
-                        emit(id, 5, if (checked) 1.0 else 0.0)
+                        // A half-ticked box shows nothing of its own state,
+                        // which a press changes.
+                        val mixed = (control as? HalfCheckBox)?.mixed == true
+                        val proposed = if (mixed) nodes[id]?.props?.optBoolean("checked") != true else checked
+                        emit(id, 5, if (proposed) 1.0 else 0.0)
                     }
                 }
 
@@ -1122,7 +1126,8 @@ class WidgetHost(
         val heading = role == "heading"
         val described = aria.string("aria_description")
         val valueText = aria.string("aria_value_text")
-        val checked = aria.string("aria_checked")
+        val checked = if (target is HalfCheckBox && props.mixed()) "mixed" else aria.string("aria_checked")
+        val mixedLabel = props.optJSONObject("extra")?.optJSONObject("mixed_label")?.string("Str")
         val pressed = aria.string("aria_pressed")
         // The current page or step reads as the selected one.
         val current = aria.string("aria_current")?.let { it != "false" } ?: false
@@ -1218,10 +1223,14 @@ class WidgetHost(
                             info.isChecked = false
                         }
 
-                        // TalkBack has no mixed check state; expose it as
-                        // checkable and let the value text carry the detail.
+                        // TalkBack has a word for this state from Android 16
+                        // on, where the class is no toggle button's or
+                        // switch's. Else the app has one.
                         "mixed" -> {
                             info.isCheckable = true
+                            info.isChecked = false
+
+                            if (Build.VERSION.SDK_INT >= 30 && valueText == null) info.stateDescription = mixedLabel
                         }
                     }
 
@@ -1455,11 +1464,23 @@ class WidgetHost(
         }
         when (control) {
             is CompoundButton -> {
-                control.isChecked = props.optBoolean("checked")
+                val accent = props.color("color", 0xff2563eb.toInt())
+                val mixed = control is HalfCheckBox && props.mixed()
+                (control as? HalfCheckBox)?.mixed = mixed
+                control.isChecked = props.optBoolean("checked") && !mixed
                 val tint =
                     ColorStateList(
                         arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                        intArrayOf(props.color("color", 0xff2563eb.toInt()), if (dark) 0xffbbbbbb.toInt() else 0xff616161.toInt()),
+                        intArrayOf(
+                            accent,
+                            if (mixed) {
+                                accent
+                            } else if (dark) {
+                                0xffbbbbbb.toInt()
+                            } else {
+                                0xff616161.toInt()
+                            },
+                        ),
                     )
 
                 if (control is Switch) {
@@ -2532,6 +2553,33 @@ internal class ExactLineHeightSpan(
         }
     }
 }
+
+/** A checkbox that can be half ticked, for which Android has no picture: a line in its empty box. */
+private class HalfCheckBox(
+    context: Context,
+) : CheckBox(context) {
+    var mixed = false
+        set(value) {
+            if (field != value) invalidate()
+            field = value
+        }
+
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (!mixed) return
+        val box = buttonDrawable?.bounds ?: return
+        // Android draws the box on a grid of 32, 18 wide.
+        val unit = box.width() / 32f
+        line.color = buttonTintList?.getColorForState(drawableState, 0) ?: currentTextColor
+        val x = scrollX + box.exactCenterX()
+        canvas.drawRect(x - 5 * unit, box.exactCenterY() - unit, x + 5 * unit, box.exactCenterY() + unit, line)
+    }
+}
+
+/** Whether a `Checkbox` is half ticked, which is shown instead of `checked`. */
+private fun JSONObject.mixed(): Boolean = optJSONObject("extra")?.optJSONObject("indeterminate")?.optBoolean("Bool") == true
 
 private fun JSONObject.string(name: String): String? = if (isNull(name)) null else getString(name)
 
