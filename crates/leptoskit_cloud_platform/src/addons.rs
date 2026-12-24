@@ -15,6 +15,7 @@ use crate::config::Pool;
 use crate::config::Registry;
 
 mod registry;
+pub(crate) mod updates;
 pub(crate) mod workloads;
 
 /// Origin shared with the `OpenTofu` tunnel configuration.
@@ -413,7 +414,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				// bridge.
 				traefik["providers"] =
 					json!({"kubernetesIngress":{"allowExternalNameServices":true}});
-				traefik["service"] = json!({"type":"ClusterIP"});
+				traefik["service"] = json!({"spec":{"type":"ClusterIP"}});
 				// Tunnel requests originate from connector pods, not Cloudflare
 				// IPs.
 				let trusted = if config.edge.mode == EdgeMode::Tunnel {
@@ -551,6 +552,20 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				)?;
 				documents.extend(worker_docs);
 				required.extend(worker_secrets);
+
+				if let Some(updates) = &config.updates {
+					documents.extend(updates::documents(
+						config,
+						updates,
+						&workers.cluster_image,
+						&format!("{region}/{name}"),
+						&platform,
+					));
+					required.extend(workloads::pull_secret_requirement(
+						config,
+						updates::UPDATES_NAMESPACE,
+					));
+				}
 			}
 
 			documents.push((
@@ -656,6 +671,10 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				if config.postgres.pooler.enabled {
 					let pooler = &config.postgres.pooler;
 					let pooler_name = format!("{cluster_name}-pooler-rw");
+					// The operator adds its own container to this list, and wants
+					// it to be there.
+					let mut pooler_pod = platform.clone();
+					pooler_pod["containers"] = json!([]);
 					documents.push((
 						"30-database",
 						object(
@@ -678,7 +697,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 										}
 									},
 									"template": {
-										"spec": platform
+										"spec": pooler_pod
 									}
 								}
 							}),
@@ -700,6 +719,38 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 					format!("{}\n", serde_json::to_string_pretty(&document)?),
 				);
 			}
+		}
+	}
+
+	Ok(files)
+}
+
+/// The declaration for each cluster that updates itself, to be kept there
+/// (`70-updates`). It isn't part of [`generate`]: an update applies all of
+/// that, and must leave what it was declared by alone.
+///
+/// # Errors
+///
+/// When a document can't be written.
+pub fn declarations(
+	config: &PlatformConfig,
+	declaration: &str,
+) -> Result<Generated, PlatformError> {
+	let mut files = Generated::new();
+
+	if config.updates.is_none() {
+		return Ok(files);
+	}
+
+	for (region, entry) in &config.regions {
+		for name in entry.clusters.keys() {
+			files.insert(
+				format!("{region}/{name}/addons/70-updates-declaration.yaml"),
+				format!(
+					"{}\n",
+					serde_json::to_string_pretty(&updates::platform_config_document(declaration))?
+				),
+			);
 		}
 	}
 

@@ -32,7 +32,28 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 		-p leptoskit_cloud_notifications --bin leptoskit-cloud-notifications \
 	&& cp /src/target/release/leptoskit-cloud-notifications /usr/local/bin/leptoskit-cloud-notifications
 
+FROM worker-builder AS platform-builder
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+	--mount=type=cache,target=/src/target \
+	CARGO_BUILD_JOBS=4 cargo build --release --locked \
+		-p leptoskit_cloud_platform --bin leptoskit-cloud-platform \
+	&& cp /src/target/release/leptoskit-cloud-platform /usr/local/bin/leptoskit-cloud-platform
+
+# The version `setup/scripts/install_cloud_release_tools.sh` pins too.
+FROM scratch AS kubectl-amd64
+ADD --checksum=sha256:c49a28f1f4efc4d475ed05f47f2ce8e563bf7bef69ed77fe1b924ea6d83b6327 --chmod=755 \
+	https://dl.k8s.io/release/v1.35.10/bin/linux/amd64/kubectl /kubectl
+
+FROM scratch AS kubectl-arm64
+ADD --checksum=sha256:283f1be6a46b3695b625e25030106b8ffe18bd0d3a900f5b65c259ca407f04f5 --chmod=755 \
+	https://dl.k8s.io/release/v1.35.10/bin/linux/arm64/kubectl /kubectl
+
+FROM kubectl-${TARGETARCH} AS kubectl
+
 # Minimal image for the Kubernetes cluster worker role (no build tooling).
+#
+# A release's own copy of it also brings the cluster's settings and nodes to
+# that release (`leptoskit-cloud-platform update`), under another identity.
 FROM debian:trixie-slim AS cluster
 RUN apt-get update \
 	&& apt-get install -y --no-install-recommends ca-certificates postgresql-client \
@@ -40,6 +61,8 @@ RUN apt-get update \
 	&& useradd --uid 65532 --user-group --create-home --shell /usr/sbin/nologin leptoskit
 
 COPY --from=worker-builder /usr/local/bin/leptoskit-cloud-worker /usr/local/bin/leptoskit-cloud-worker
+COPY --from=platform-builder /usr/local/bin/leptoskit-cloud-platform /usr/local/bin/leptoskit-cloud-platform
+COPY --from=kubectl /kubectl /usr/local/bin/kubectl
 
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/leptoskit-cloud-worker"]

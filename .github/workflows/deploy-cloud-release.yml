@@ -13,6 +13,9 @@ name: deploy cloud production
 # manifests. The deployment job repeats the newest-release check immediately
 # before the one step that reads `OP_SERVICE_ACCOUNT_TOKEN`.
 #
+# `release_cloud.sh` then has the cluster bring its own settings and nodes to
+# the release, and rolls out the images and Secrets.
+#
 # `concurrency` queues rather than cancels: interrupting a live rollout can
 # leave half a release serving. A queued stale run fails its own preflight
 # instead of rolling production back.
@@ -51,7 +54,7 @@ on:
         required: true
         type: string
       preflight_only:
-        description: "Run server-side dry-run + TLS SMTP connectivity preflight only (zero cluster mutations, zero email sent)"
+        description: "Only find out whether it could be rolled out: server-side dry-runs and TLS SMTP connectivity (what serves is not changed, no email is sent)"
         required: false
         default: false
         type: boolean
@@ -164,4 +167,4 @@ jobs:
           WORKER_DIGEST: ${{ inputs.worker_digest }}
           BUILDER_DIGEST: ${{ inputs.builder_digest }}
           NOTIFICATIONS_DIGEST: ${{ inputs.notifications_digest }}
-        run: bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/deploy_cloud_release.sh
+        run: bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/release_cloud.sh

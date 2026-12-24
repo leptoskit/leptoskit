@@ -643,7 +643,7 @@ if ! jq -e \
 	| .apiVersion = "batch/v1" | .kind = "Job"
 	| .metadata = {name: $job_name, namespace: $namespace, labels: ($ml + $rl), annotations: ($ma + $ra)}
 	| .spec |= (
-		del(.selector, .manualSelector)
+		del(.selector, .manualSelector, .suspend)
 		| .backoffLimit = (.backoffLimit // 5)
 		| .template.metadata = (((.template.metadata // {}) | del(.creationTimestamp)) + {labels: ($tl + $rl), annotations: ($ta + $ra)})
 		| .template.spec.restartPolicy = "OnFailure"
