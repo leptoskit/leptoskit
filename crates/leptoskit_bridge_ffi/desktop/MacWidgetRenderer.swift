@@ -476,7 +476,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         for id in scrollViewIds {
             guard let scroll = widgets[id] as? MacScrollView, let document = scroll.documentView else { continue }
 
-            document.setFrameSize(document.subviews.reduce(scroll.contentSize) { size, child in
+            scroll.fit(document.subviews.reduce(.zero) { size, child in
                 guard !exits.contains(child) else { return size }
 
                 return CGSize(
@@ -538,6 +538,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             scroll.documentView = FlippedView()
             scroll.hasVerticalScroller = true
             scroll.hasHorizontalScroller = true
+            scroll.autohidesScrollers = true
             scroll.drawsBackground = false
             widget = scroll
         case "image", "Image": widget = NSImageView()

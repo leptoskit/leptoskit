@@ -36,6 +36,7 @@ use objc2_app_kit::NSBorderType;
 use objc2_app_kit::NSButton;
 use objc2_app_kit::NSButtonType;
 use objc2_app_kit::NSColor;
+use objc2_app_kit::NSControlSize;
 use objc2_app_kit::NSFocusRingType;
 use objc2_app_kit::NSImage;
 use objc2_app_kit::NSImageScaling;
@@ -44,6 +45,8 @@ use objc2_app_kit::NSLineBreakMode;
 use objc2_app_kit::NSProgressIndicator;
 use objc2_app_kit::NSProgressIndicatorStyle;
 use objc2_app_kit::NSScrollView;
+use objc2_app_kit::NSScroller;
+use objc2_app_kit::NSScrollerStyle;
 use objc2_app_kit::NSSecureTextField;
 use objc2_app_kit::NSSlider;
 use objc2_app_kit::NSSwitch;
@@ -737,16 +740,32 @@ impl AppKitBackend {
 			else {
 				continue;
 			};
-			let visible = scroll.contentSize();
-			let mut extent = NSSize::new(visible.width, visible.height);
+			let mut content = NSSize::ZERO;
 
 			for child in &document.subviews() {
 				let frame = child.frame();
-				extent.width = extent.width.max(frame.origin.x + frame.size.width);
-				extent.height = extent.height.max(frame.origin.y + frame.size.height);
+				content.width = content.width.max(frame.origin.x + frame.size.width);
+				content.height = content.height.max(frame.origin.y + frame.size.height);
 			}
 
-			document.setFrame(NSRect::new(NSPoint::ZERO, extent));
+			let fitted = || {
+				let visible = scroll.contentSize();
+				NSSize::new(
+					content.width.max(visible.width),
+					content.height.max(visible.height),
+				)
+			};
+
+			if document.frame().size == fitted() {
+				continue;
+			}
+
+			// The bars that the content needs come up first. A document as
+			// wide as the view was without them would bring up a second one
+			// below, only for the room that the first one takes.
+			document.setFrameSize(content);
+			scroll.reflectScrolledClipView(&scroll.contentView());
+			document.setFrameSize(fitted());
 		}
 	}
 
@@ -1638,6 +1657,18 @@ impl AppKitBackend {
 }
 
 impl NativeBackend for AppKitBackend {
+	fn scroll_bar_width(&self) -> f32 {
+		if NSScroller::preferredScrollerStyle(self.mtm) != NSScrollerStyle::Legacy {
+			return 0.0;
+		}
+
+		NSScroller::scrollerWidthForControlSize_scrollerStyle(
+			NSControlSize::Regular,
+			NSScrollerStyle::Legacy,
+			self.mtm,
+		) as f32
+	}
+
 	fn presents_overlays(&self) -> bool {
 		true
 	}
