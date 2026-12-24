@@ -355,6 +355,11 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
 
             guard overlay.present(open: state.open, anchor: anchor, placement: state.placement) else { continue }
 
+            if properties[id]?.aria?.role == "tooltip" {
+                // Nothing in a hint takes focus, so VoiceOver would not come to its words.
+                MacWidgetAccessibility.say(overlay.content.spokenWords, .medium, for: overlay)
+            }
+
             if let field {
                 focusOutside(overlay, field, selection)
             } else if let target {

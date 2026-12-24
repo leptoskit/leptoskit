@@ -182,3 +182,17 @@ enum MacWidgetAccessibility {
             userInfo: [.announcement: text, .priority: priority.rawValue])
     }
 }
+
+extension NSView {
+    /// What VoiceOver has to read here: the view's name, or the texts in it.
+    var spokenWords: String {
+        guard !isHidden else { return "" }
+
+        // The app hides a text or a named view by taking it out of what VoiceOver finds.
+        let isSilent = (self is TextLabel || self is FlippedView) && !isAccessibilityElement()
+
+        if !isSilent, let own = accessibilityLabel() ?? accessibilityValue() as? String, !own.isEmpty { return own }
+
+        return subviews.map(\.spokenWords).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
