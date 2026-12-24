@@ -600,10 +600,28 @@ internal class NativeWidgetProps(
         } else if (BundledAsset.isAsset(source)) {
             widget.setImageBitmap(BundledAsset.bitmap(widget.context, source))
         } else {
-            val uri = android.net.Uri.parse(source)
-            require(uri.scheme == "file") { "Image requires a readable file URL: $source" }
-            widget.setImageURI(uri)
-            check(widget.drawable != null) { "Cannot load image: $source" }
+            applyLocalImage(widget, source)
+        }
+    }
+
+    /** Shows the picture that a `file://` or `android.resource://` URI or a file's own path names. */
+    private fun applyLocalImage(
+        widget: ImageView,
+        source: String,
+    ) {
+        val parsed = android.net.Uri.parse(source)
+        val uri =
+            when (parsed.scheme) {
+                null -> android.net.Uri.fromFile(java.io.File(source))
+                "file", "android.resource" -> parsed
+                else -> null
+            }
+        // A null URI on its own leaves a bitmap that was set directly.
+        widget.setImageDrawable(null)
+        widget.setImageURI(uri)
+
+        if (widget.drawable == null) {
+            BundledAsset.unreadable(widget.context, "Image $source is not a picture in a local file or resource")
         }
     }
 
@@ -1307,26 +1325,28 @@ internal object BundledAsset {
 
     fun isAsset(source: String): Boolean = source.startsWith(SCHEME)
 
-    /** The asset's path inside the APK, or an error when it would leave the assets folder. */
-    fun path(source: String): String {
+    /** The asset's path inside the APK, or null when it would leave the assets folder. */
+    private fun path(source: String): String? {
         val path = source.removePrefix(SCHEME)
-        require(
+        val inside =
             path.isNotEmpty() && '\\' !in path && '\u0000' !in path &&
-                path.split('/').none { it.isEmpty() || it == "." || it == ".." },
-        ) { "$source is not an asset path inside the app's assets folder" }
+                path.split('/').none { it.isEmpty() || it == "." || it == ".." }
 
-        return "assets/$path"
+        return "assets/$path".takeIf { inside }
     }
 
-    /**
-     * The decoded picture. A debuggable build stops on a missing asset; a release build logs it
-     * and shows nothing.
-     */
+    /** The decoded picture, or null for one that is [unreadable]. */
     fun bitmap(
         context: android.content.Context,
         source: String,
     ): android.graphics.Bitmap? {
         val path = path(source)
+
+        if (path == null) {
+            unreadable(context, "$source is not an asset path inside the app's assets folder")
+            return null
+        }
+
         val bitmap =
             try {
                 context.assets.open(path).use(android.graphics.BitmapFactory::decodeStream)
@@ -1335,12 +1355,22 @@ internal object BundledAsset {
             }
 
         if (bitmap == null) {
-            val message = "Image $source is not in the app, or is not a PNG, JPEG, or WebP (looked for $path in the APK's assets)"
-            val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
-            check(!debuggable) { message }
-            NativeLog.error(NativeLog.RENDER, message)
+            unreadable(
+                context,
+                "Image $source is not in the app, or is not a PNG, JPEG, or WebP (looked for $path in the APK's assets)",
+            )
         }
 
         return bitmap
+    }
+
+    /** A debuggable build stops on a picture it cannot show; a release build logs it and shows nothing. */
+    fun unreadable(
+        context: android.content.Context,
+        message: String,
+    ) {
+        val debuggable = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        check(!debuggable) { message }
+        NativeLog.error(NativeLog.RENDER, message)
     }
 }

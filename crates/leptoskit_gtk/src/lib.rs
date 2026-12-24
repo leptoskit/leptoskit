@@ -16,6 +16,8 @@ mod accessibility;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod backend;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+mod color;
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod frame;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod keys;
@@ -28,6 +30,8 @@ mod overlay;
 mod pointer;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod radio;
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+mod select;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
 mod text;
 #[cfg(all(target_os = "linux", not(target_env = "ohos")))]

@@ -10,20 +10,39 @@ enum WidgetImageStyle {
 
         if image is NativeRiveImageView { return }
 
-        image.image = try props.source.flatMap(load)
+        image.image = try props.source.flatMap(shown)
     }
 
-    private static func load(_ source: String) throws -> UIImage? {
-        if let asset = try BundledAsset.url(source) {
-            if let loaded = UIImage(contentsOfFile: asset.path) { return loaded }
+    /// A debug build stops on a picture it cannot show; a release build logs it and shows nothing.
+    private static func shown(_ source: String) throws -> UIImage? {
+        #if DEBUG
+        return try load(source)
+        #else
+        do {
+            return try load(source)
+        } catch let failure as RuntimeFailure {
+            NativeLog.error(NativeLog.render, failure.message)
+            return nil
+        }
+        #endif
+    }
 
-            return try BundledAsset.missing(source, at: asset)
+    /// The picture an `asset://` path, a `file://` URL, or a file's own path names.
+    private static func load(_ source: String) throws -> UIImage {
+        if let asset = try BundledAsset.url(source) {
+            guard let loaded = UIImage(contentsOfFile: asset.path) else {
+                throw RuntimeFailure(
+                    message: "Image \(source) is not in the app bundle, or is not a PNG, JPEG, or WebP "
+                        + "(looked at \(asset.path))")
+            }
+
+            return loaded
         }
 
-        guard let url = URL(string: source), url.isFileURL,
-            let loaded = UIImage(contentsOfFile: url.path)
-        else {
-            throw RuntimeFailure(message: "Image requires a readable file URL: \(source)")
+        let file = source.hasPrefix("/") ? URL(fileURLWithPath: source) : URL(string: source)
+
+        guard let file, file.isFileURL, let loaded = UIImage(contentsOfFile: file.path) else {
+            throw RuntimeFailure(message: "Image \(source) is not a picture in a local file")
         }
 
         return loaded
@@ -51,16 +70,5 @@ enum BundledAsset {
         }
 
         return resources.appendingPathComponent("assets").appendingPathComponent(path)
-    }
-
-    /// A debug build stops on a missing asset; a release build logs it and shows nothing.
-    static func missing(_ source: String, at url: URL) throws -> UIImage? {
-        let message = "Image \(source) is not in the app bundle, or is not a PNG, JPEG, or WebP (looked at \(url.path))"
-        #if DEBUG
-        throw RuntimeFailure(message: message)
-        #else
-        NativeLog.error(NativeLog.render, message)
-        return nil
-        #endif
     }
 }

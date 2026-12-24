@@ -7,6 +7,7 @@ on:
       - "crates/leptoskit_cloud/**"
       - "crates/leptoskit_cloud_app/**"
       - "crates/leptoskit_cloud_notifications/**"
+      - "crates/leptoskit_cloud_platform/**"
       - "crates/leptoskit_cloud_runtime/**"
       - "crates/leptoskit_cloud_worker/**"
       - "crates/leptoskit_config/**"
