@@ -1,6 +1,8 @@
 package dev.leptoskit.mobile
 
 import android.os.Build
+import android.text.Spanned
+import android.text.style.LocaleSpan
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
@@ -283,6 +285,36 @@ class AccessibilityTest {
                 assertFalse(it.isShowingHintText)
             }
             assertEquals("typing goes on at the end", 15, (field as android.widget.EditText).selectionStart)
+        }
+
+    @Test
+    fun wordsCarryTheLanguageAroundThem() =
+        scene {
+            fun language(words: CharSequence?) =
+                (words as? Spanned)
+                    ?.getSpans(0, words.length, LocaleSpan::class.java)
+                    ?.singleOrNull()
+                    ?.locale
+                    ?.toLanguageTag()
+
+            create(1, "view", """{"extra":{"lang":{"Str":"ar"}}}""")
+            create(2, "text", """{"text":"مرحبا"}""", 1)
+            create(3, "text_input", """{"accessibility_label":"الاسم"}""", 1)
+            create(4, "text", """{"text":"Per aspera","extra":{"lang":{"Str":"la"}}}""", 1)
+            create(5, "switch", """{"accessibility_label":"صوت","checked":true}""", 1)
+            val page = root.getChildAt(0) as ViewGroup
+            assertEquals("ar", language(info(page.getChildAt(0)).text))
+            // A field's name goes in its hint.
+            assertEquals("ar", language(info(page.getChildAt(1)).hintText))
+            assertEquals("la", language(info(page.getChildAt(2)).text))
+
+            if (Build.VERSION.SDK_INT >= 30) {
+                assertNull("on and off are Android's words", language(info(page.getChildAt(3)).stateDescription))
+            }
+            update(1, """{"extra":{"lang":{"Str":"fa"}}}""")
+            assertEquals("fa", language(info(page.getChildAt(0)).text))
+            update(1, "{}")
+            assertNull(language(info(page.getChildAt(0)).text))
         }
 
     @Test

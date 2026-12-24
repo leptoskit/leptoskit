@@ -21,6 +21,8 @@ pub fn Screen(trip: Trip) -> Element {
 	let l10n = use_l10n();
 
 	View()
+		// Screen readers speak it with a voice for the language.
+		.language(l10n.locale())
 		// The whole screen mirrors for a right-to-left language.
 		.direction(l10n.locale().direction())
 		.class("flex-col md:flex-row gap-6 md:gap-8 p-4 md:p-8 w-full h-full bg-amber-50")

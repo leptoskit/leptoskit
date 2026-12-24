@@ -328,6 +328,7 @@ internal class NativeWidgetRenderer(
     ): NativeOverlayView =
         NativeOverlayView(context, hangs) { event(id, DISMISS, "") }.apply {
             onKey = ::handleKeyEvent
+            onHint = { below -> props.accessibility.announceHint(content, below) }
             onWindowChange = {
                 if (!applying && widgets[id] === this) {
                     applying = true
@@ -667,6 +668,7 @@ internal class NativeWidgetRenderer(
                 }
             }
         widget.tag = id
+        props.accessibility.adopt(widget)
         widgets[id] = widget
         if (widget is NativeOverlayView) overlayIds.add(id)
         if (widget is EditText) editorIds.add(id)
@@ -1237,6 +1239,8 @@ internal class NativeSelectSpinner(
         val heading: Boolean = false,
     )
 
+    /** Marks words with the language the control is in. The list has a window of its own, outside the page. */
+    var spoken: (CharSequence) -> CharSequence? = { it }
     private var rows: List<Row> = emptyList()
     private var color: Int? = null
 
@@ -1334,6 +1338,7 @@ internal class NativeSelectSpinner(
             // A line used for a heading before is made anew rather than put back.
             val view = super.getDropDownView(position, null, parent)
             view.isEnabled = isEnabled(position)
+            (view as? TextView)?.run { text = spoken(text) }
 
             if (rows[position].heading) {
                 (view as? TextView)?.run { text = bold(text) }

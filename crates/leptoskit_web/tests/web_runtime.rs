@@ -439,6 +439,22 @@ fn a_field_without_a_value_keeps_what_the_person_typed() {
 }
 
 #[test]
+fn a_page_is_in_the_language_of_its_outermost_element() {
+	let options = SsrOptions::new(ShellOptions::new("demo_app").lang("en-GB"));
+	let page = |node: HtmlNode| render_document_sync(&options, || {}, || node).html;
+
+	assert!(
+		page(View().language("ar").child(Text("مرحبا")).into())
+			.starts_with("<!DOCTYPE html><html lang=\"ar\"")
+	);
+	// Words in another language do not speak for the page.
+	let quote = View()
+		.child(Text("Her motto:"))
+		.child(Text("Per aspera").language("la"));
+	assert!(page(quote.into()).starts_with("<!DOCTYPE html><html lang=\"en-GB\""));
+}
+
+#[test]
 fn single_pass_hydration_reuses_nodes_and_replays_shared_context() {
 	// 1. Server render writes hydration payload slot 0 via SharedContext.
 	let options = SsrOptions::new(ShellOptions::new("demo_app"));
