@@ -42,7 +42,6 @@ const MAX_OPTIONS: usize = 200;
 const MAX_EDIT_ROWS: usize = 100;
 
 // --- One part at a time -------------------------------------------------------
-
 pub(crate) fn tabs() -> Component {
 	Component::new(
 		"Tabs",
@@ -183,7 +182,6 @@ pub(crate) fn details() -> Component {
 }
 
 // --- Inputs -------------------------------------------------------------------
-
 pub(crate) fn date_field() -> Component {
 	Component::new(
 		"DateField",
@@ -621,10 +619,12 @@ fn render_edit_list(props: &Props, cx: &mut Context) -> Result<Element, String> 
 	let min = optional_number(props, "min")?;
 	let max = optional_number(props, "max")?;
 	let theme = cx.theme().clone();
+
 	let symbol = match Format::of(props, cx) {
 		Format::Money(currency) => Some(currency.symbol().to_owned()),
 		Format::Number | Format::Percent => None,
 	};
+
 	cx.reserve(rows.len() * 6)?;
 	let edits = input.current();
 
@@ -639,6 +639,7 @@ fn render_edit_list(props: &Props, cx: &mut Context) -> Result<Element, String> 
 			Value::Record(fields) => fields.get(&key).and_then(Value::as_number),
 			_ => None,
 		};
+
 		let mut words = View()
 			.class("flex-col flex-1 min-w-0")
 			.child(Text(title.clone()).class("min-w-0"));
@@ -671,6 +672,7 @@ fn render_edit_list(props: &Props, cx: &mut Context) -> Result<Element, String> 
 				} else {
 					parse_number(text)
 				};
+
 				let Some(number) = number else {
 					return;
 				};

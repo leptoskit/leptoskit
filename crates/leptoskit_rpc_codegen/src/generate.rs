@@ -354,6 +354,7 @@ impl ApiSpec {
 		updates: Option<CliUpdates<'_>>,
 	) -> Result<Generated, CodegenError> {
 		let selected = self.app_cli_operations()?;
+
 		if updates.is_some()
 			&& let Some(op) = selected
 				.iter()

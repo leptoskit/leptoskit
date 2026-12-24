@@ -344,6 +344,7 @@ impl Snapshot {
 			4 => EffectiveType::FourG,
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		let transports = Transports::from_bits(input.u32()?).ok_or(Error::InvalidArgument)?;
 
 		input.finish()?;

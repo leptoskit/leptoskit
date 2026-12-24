@@ -43,6 +43,7 @@ fn convert_node(node: &MdNode) -> Vec<Node> {
 				5 => HeadingLevel::H5,
 				_ => HeadingLevel::H6,
 			};
+
 			let mut el = Heading("").level(level);
 			el.children = convert_children(&heading.children);
 			vec![Node::Element(el)]
@@ -69,6 +70,7 @@ fn convert_node(node: &MdNode) -> Vec<Node> {
 			if let Some(lang) = &code.lang {
 				block = block.attr("data-language", lang.clone());
 			}
+
 			vec![Node::Element(block)]
 		}
 		MdNode::Link(link) => {
@@ -110,8 +112,10 @@ fn convert_node(node: &MdNode) -> Vec<Node> {
 
 fn convert_children(children: &[MdNode]) -> Vec<Node> {
 	let mut out = Vec::new();
+
 	for child in children {
 		out.extend(convert_node(child));
 	}
+
 	out
 }

@@ -385,8 +385,10 @@ fn read_metadata(
 			Some(PlaceholderType::Str) if spec.contains_key("format") => {
 				Err("only a number or a DateTime can have a `format`".to_owned())
 			}
+
 			_ => Format::from_arb(spec, kind == Some(PlaceholderType::Date)),
 		};
+
 		match format {
 			Ok(format) => {
 				message

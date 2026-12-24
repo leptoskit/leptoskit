@@ -64,6 +64,7 @@ internal class RecorderIndex(
 
     init {
         file.parentFile?.mkdirs()
+
         if (!file.exists()) file.createNewFile()
     }
 
@@ -107,6 +108,7 @@ internal class RecorderIndex(
         synchronized(this) {
             val temporary = File(file.parentFile, "recorder-index.tmp")
             temporary.writeText(text)
+
             if (!temporary.renameTo(file)) {
                 temporary.delete()
                 file.writeText(text)
@@ -140,6 +142,7 @@ internal class RecorderIndex(
                         if (fields.size == 4 && fields[1].isNotEmpty()) {
                             val started = fields[2].toLongOrNull()
                             val planned = fields[3].toLongOrNull()
+
                             if (started != null && planned != null) {
                                 lines.add(Line.Open(fields[1], started, planned))
                             }
@@ -153,6 +156,7 @@ internal class RecorderIndex(
                             val peak = fields[4].toDoubleOrNull()
                             val active = fields[5].toLongOrNull()
                             val ended = fields[6].toIntOrNull()
+
                             if (duration != null && bytes != null && peak != null && active != null && ended != null) {
                                 lines.add(Line.FinalisedLine(fields[1], duration, bytes, peak, active, ended))
                             }
@@ -192,6 +196,7 @@ internal class RecorderIndex(
 
                     is Line.FinalisedLine -> {
                         val startedMs = opened[line.file]
+
                         if (startedMs != null) {
                             finalised[line.file] =
                                 Finalised(

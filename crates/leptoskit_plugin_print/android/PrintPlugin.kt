@@ -115,6 +115,7 @@ class PrintPlugin(
                                 adapter,
                                 PrintAttributes.Builder().build(),
                             )
+
                             if (continuation.isActive) continuation.resume(Unit)
                         } catch (error: Throwable) {
                             if (continuation.isActive) {
@@ -148,6 +149,7 @@ class PrintPlugin(
                 ) {
                     if (cancellationSignal?.isCanceled == true) {
                         callback.onLayoutCancelled()
+
                         return
                     }
 
@@ -168,6 +170,7 @@ class PrintPlugin(
                 ) {
                     try {
                         context.contentResolver.openInputStream(parsed).use { input ->
+
                             if (input == null) throw PluginException(PluginException.INVALID_ARGUMENT)
 
                             java.io.FileOutputStream(destination.fileDescriptor).use { output ->

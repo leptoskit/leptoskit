@@ -93,7 +93,9 @@ struct ShareStaging: Sendable {
         var support = try manager.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                       appropriateFor: nil, create: false)
         var caches = try manager.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: false)
+
         #if os(macOS)
+
         guard let identifier = Bundle.main.bundleIdentifier else { throw PluginError.unavailable }
 
         support.appendPathComponent(identifier, isDirectory: true)

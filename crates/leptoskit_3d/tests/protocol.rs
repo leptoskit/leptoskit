@@ -826,6 +826,7 @@ fn sanitizing_bounds_styles_and_lines() {
 			(TOON_BANDS.0..=TOON_BANDS.1).contains(&toon.bands),
 			"{toon:?}"
 		);
+
 		assert!(unit(toon.softness) && unit(toon.hatch), "{toon:?}");
 		assert!(toon.shade.into_iter().all(unit), "{toon:?}");
 		assert!((0.0..=MAX_SPECULAR).contains(&toon.specular), "{toon:?}");
@@ -913,6 +914,7 @@ fn eases_and_phases_are_new_ops_that_leave_old_plays_alone() {
 	phased[0] = 26;
 	phased.extend([0, 1]);
 	phased.extend(0.5_f32.to_le_bytes());
+
 	assert_eq!(encoded(play.phase(0.5)), phased);
 
 	// EaseTransform: tag 25, node 3, the transform, the seconds, the easing.
@@ -959,6 +961,7 @@ fn assert_print_sanitized(value: f32) {
 	assert!((-1.0..=1.0).contains(&print.t_lit), "{print:?}");
 	assert!((-1.0..=print.t_lit).contains(&print.t_deep), "{print:?}");
 	assert!((-2.0..=print.t_deep).contains(&print.t_cross), "{print:?}");
+
 	assert!(unit(print.rim), "{print:?}");
 	assert!(print.paper.into_iter().all(unit), "{print:?}");
 	assert!(
@@ -1024,6 +1027,7 @@ fn assert_print_override_sanitized(value: f32) {
 	assert!(material.len() <= MAX_NAME_BYTES);
 	assert!(print.lit.unwrap().into_iter().all(unit));
 	assert!(print.shade.unwrap().into_iter().all(unit));
+
 	assert!(print.deep.unwrap().into_iter().all(unit));
 	assert!(print.spot.unwrap().into_iter().all(unit));
 	assert!(unit(print.hatch_min.unwrap()));

@@ -18,6 +18,7 @@ elif [ "$platform" = android ]; then
 	app="$(bash setup/scripts/native_fixture_android.sh | tail -1)"
 else
 	echo 'Expected ios or android' >&2
+
 	exit 2
 fi
 server_pid=""

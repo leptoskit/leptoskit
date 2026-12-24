@@ -2,7 +2,6 @@
 
 //! The `LeptosKit` app: scan the code `leptoskit dev` prints and run that
 //! guest.
-
 pub mod home;
 pub mod routes;
 

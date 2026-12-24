@@ -168,6 +168,7 @@ pub async fn a_contributor_works_on_the_projects_they_are_given(app: &App) {
 		.await
 		.refused(404, "project_not_found");
 	let variable = json!({ "environment": "production", "name": "COLOUR", "value": "blue" });
+
 	let refused = on(app, &cy, "set_variable", "web", variable.clone()).await;
 	refused.refused(403, "insufficient_role");
 	assert!(
@@ -310,6 +311,7 @@ pub async fn a_projects_admin_says_who_works_on_it(app: &App) {
 		.refused(404, "member_not_found");
 	// Bob has an account, and isn't in Acme: the answer is the same.
 	app.sign_in("bob@example.com").await;
+
 	let outside = give(app, &ana, "web", "bob@example.com", "viewer").await;
 	outside.refused(404, "member_not_found");
 	give(app, &ana, "web", "not an address", "viewer")
@@ -443,7 +445,9 @@ async fn accept(app: &App, email: &str, through_auth: bool) -> String {
 		app.call("accept_invitation", args, As::Session(&session))
 			.await
 	};
+
 	accepted.expect(200);
+
 	session
 }
 
@@ -512,6 +516,7 @@ pub async fn an_invitation_brings_its_projects(app: &App) {
 	let invited = &web_people.expect(200).json()["invited"];
 	assert_eq!(invited[0]["email"], "cy@example.com", "{invited}");
 	assert_eq!(invited[0]["role"], "developer", "{invited}");
+
 	assert_eq!(invited[0]["organization_role"], "contributor", "{invited}");
 	let cy = accept(app, "cy@example.com", false).await;
 	assert_eq!(

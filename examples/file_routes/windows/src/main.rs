@@ -49,6 +49,7 @@ mod application {
 		super::generated::configure(&mut app);
 		app.set_text_scale(WindowsWindow::text_scale());
 		let (width, height) = window.client_size()?;
+
 		app.start(width, height)?;
 
 		let root = app

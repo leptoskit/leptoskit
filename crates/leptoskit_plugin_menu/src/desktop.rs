@@ -358,6 +358,7 @@ impl DesktopMenu {
 
 fn predefined_item(role: crate::MenuRole, label: Option<&str>) -> muda::PredefinedMenuItem {
 	use crate::MenuRole as R;
+
 	match role {
 		R::About => muda::PredefinedMenuItem::about(label, None),
 		R::Services => muda::PredefinedMenuItem::services(label),

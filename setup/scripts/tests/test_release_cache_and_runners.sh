@@ -29,7 +29,6 @@ fail() {
 }
 
 # --- 1. Structural policy verification across all 8 modified workflows ---
-
 python3 - "$root" <<'PY'
 import pathlib
 import re
@@ -249,7 +248,6 @@ PY
 pass "All 8 workflows pass trusted main-only cache policy, shared env-hash parity, cold validate-crates, and bounded matrix fan-out"
 
 # --- 2. Extract and run the REAL `decide` step from performance.yml ---
-
 decide_script="$work/perf-decide.sh"
 python3 - "$root/.github/workflows/performance.yml" "$decide_script" <<'PY'
 import pathlib
@@ -290,6 +288,7 @@ printf '# doc\n' >"$fixture_repo/docs/agents/note.md"
 git -C "$fixture_repo" init -q -b main
 git -C "$fixture_repo" add -A
 git -C "$fixture_repo" -c user.email="fixture@example.invalid" -c user.name="fixture" -c commit.gpgsign=false commit -qm "base"
+
 base_sha="$(git -C "$fixture_repo" rev-parse HEAD)"
 
 # Commit touching Cargo.lock (simulates Monochange release PR or dependency PR)
@@ -350,7 +349,6 @@ m="$(run_decide env EVENT=pull_request REPO=leptoskit/leptoskit PR_BASE="$base_s
 pass "performance.yml skips docs-only PRs"
 
 # --- 3. Static workflow & script linters ---
-
 if command -v shellcheck >/dev/null 2>&1; then
 	shellcheck "$root/setup/scripts/tests/test_release_cache_and_runners.sh" ||
 		fail "shellcheck rejected test_release_cache_and_runners.sh"

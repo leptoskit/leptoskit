@@ -504,6 +504,7 @@ pub async fn serve_listener_with(
 	shutdown: GracefulShutdown,
 ) -> Result<(), ServeError> {
 	leptoskit_reactive::Executor::init_tokio();
+
 	#[cfg(feature = "apm")]
 	let router = match leptoskit_apm::server::from_env()
 		.map_err(|error| ServeError::Serve(error.to_string()))?

@@ -169,12 +169,14 @@ impl Arena {
 				if self.tombstones.len() >= MAX_TOMBSTONES {
 					self.tombstones.pop_front();
 				}
+
 				self.tombstones.push_back((key, rec.clone()));
 			}
 			Some(rec)
 		} else {
 			None
 		};
+
 		entry.generation = entry.generation.wrapping_add(1).max(1);
 		self.free.push(key.slot);
 		Some((value, record))
@@ -283,6 +285,7 @@ pub(crate) fn arena_dispose_at(key: ArenaKey, disposed_at: Option<&'static Locat
 	if let Some((value, record)) = removed {
 		// Drop value outside the arena lock to prevent reentrancy deadlocks.
 		drop(value);
+
 		if let Some(record) = record {
 			observer::emit_disposed(&record);
 			flight_recorder::record(
@@ -604,6 +607,7 @@ impl Owner {
 	pub fn new() -> Self {
 		let parent = Self::current();
 		let owner = Self::create(parent.as_ref(), None, caller_location());
+
 		if let Some(parent) = parent {
 			parent.add_child(owner.clone());
 		}
@@ -750,6 +754,7 @@ impl Owner {
 			if state.children.is_empty() && state.cleanups.is_empty() && state.keys.is_empty() {
 				return;
 			}
+
 			(
 				std::mem::take(&mut state.children),
 				std::mem::take(&mut state.cleanups),
@@ -782,6 +787,7 @@ impl Owner {
 			if state.children.is_empty() && state.cleanups.is_empty() && state.keys.is_empty() {
 				return;
 			}
+
 			(
 				std::mem::take(&mut state.children),
 				std::mem::take(&mut state.cleanups),
@@ -828,6 +834,7 @@ impl Owner {
 		state.disposed = true;
 		state.contexts.clear();
 		drop(state);
+
 		if observer::has_observer() {
 			observer::emit_disposed(&DisposalRecord {
 				node: self.inner.node_id,
@@ -912,8 +919,10 @@ pub fn expect_context<T: Clone + Send + Sync + 'static>() -> T {
 	if let Some(value) = use_context::<T>() {
 		return value;
 	}
+
 	let type_name = std::any::type_name::<T>();
 	let ancestry = Owner::current().map(|o| o.ancestry());
+
 	if let Some(loc) = caller_location() {
 		panic!(
 			"missing reactive context `{type_name}` at {}:{}:{} (owner ancestry: {ancestry:?})",
@@ -922,6 +931,7 @@ pub fn expect_context<T: Clone + Send + Sync + 'static>() -> T {
 			loc.column(),
 		);
 	}
+
 	panic!("missing reactive context `{type_name}` (owner ancestry: {ancestry:?})");
 }
 

@@ -273,6 +273,7 @@ async fn build(
 	// databases until it is dead.
 	if dir.exists() {
 		locks::wait_lifetime_free(dir, terminated.cancellable()).await?;
+
 		if let Some(exclusive) = locks::try_lifetime_exclusive(dir)? {
 			std::fs::remove_dir_all(dir)
 				.with_context(|| format!("removing the unpublished {}", dir.display()))?;
@@ -320,7 +321,6 @@ async fn build(
 	// Then the month through the service's own ingestion, then the
 	// observable barrier: a read-back of what is durably stored, recorded
 	// in the marker before publication.
-
 	// A deterministic initialization failure, requested by a debug test
 	// hook, at the point where this process image already runs
 	// background tasks. The release binary never reads the hook, so this
@@ -628,6 +628,7 @@ fn recognize(dir: &Path, name: &str) -> Recognition {
 /// can't be removed, or the survivors exceed the documented budget.
 pub fn collect(volume: &Path, now_millis: i64) -> Result<()> {
 	let generations = volume.join("gen");
+
 	if !generations.is_dir() {
 		return Ok(());
 	}
@@ -638,6 +639,7 @@ pub fn collect(volume: &Path, now_millis: i64) -> Result<()> {
 	for entry in std::fs::read_dir(&generations).context("reading the generations")? {
 		let entry = entry.context("reading the generations")?;
 		let path = entry.path();
+
 		if !path.is_dir() {
 			// A stray file in gen/ is not a generation; leave it for an
 			// operator rather than guess.
@@ -704,17 +706,20 @@ pub fn collect(volume: &Path, now_millis: i64) -> Result<()> {
 /// A directory's total file size, for the budget.
 fn dir_size(dir: &Path) -> Result<u64> {
 	let mut total = 0_u64;
+
 	for entry in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
 		let entry = entry.with_context(|| format!("reading {}", dir.display()))?;
 		let metadata = entry
 			.metadata()
 			.with_context(|| format!("measuring {}", entry.path().display()))?;
+
 		if metadata.is_dir() {
 			total += dir_size(&entry.path())?;
 		} else {
 			total += metadata.len();
 		}
 	}
+
 	Ok(total)
 }
 

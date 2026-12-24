@@ -306,6 +306,7 @@ pub(crate) fn resolve_access_badge(scopes: &[String], levels: &[LevelDescriptor]
 	{
 		return highest.title.clone();
 	}
+
 	if scopes.is_empty() {
 		"Basic access".to_owned()
 	} else {

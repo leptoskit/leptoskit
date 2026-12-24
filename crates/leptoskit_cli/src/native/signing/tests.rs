@@ -322,6 +322,7 @@ fn zip(entries: &[&str], before_directory: &[u8]) -> Vec<u8> {
 	out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
 	out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
 	out.extend_from_slice(&(directory.len() as u32).to_le_bytes());
+
 	out.extend_from_slice(&start.to_le_bytes());
 	out.extend_from_slice(&0_u16.to_le_bytes());
 	out
@@ -726,6 +727,7 @@ fn automatic_ios_signing_signs_in_with_the_whole_app_store_connect_key() {
 			"issuer-1",
 		]
 	);
+
 	assert!(
 		!arguments
 			.iter()

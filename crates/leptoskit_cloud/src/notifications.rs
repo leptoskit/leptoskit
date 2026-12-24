@@ -487,11 +487,13 @@ mod tests {
 		assert_eq!(shard_for_environment(sample, 4), shard);
 
 		let mut counts = [0_u32; 4];
+
 		for i in 0_u128..400 {
 			let env = Uuid::from_u128(0xaaaa_0000_0000_0000_0000_0000_0000_0000 + i);
 			let bucket = shard_for_environment(env, 4) as usize;
 			counts[bucket] += 1;
 		}
+
 		assert_eq!(counts.iter().sum::<u32>(), 400);
 		assert!(
 			counts.iter().all(|&count| count > 60),

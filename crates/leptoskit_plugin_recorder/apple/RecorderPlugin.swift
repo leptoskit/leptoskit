@@ -65,14 +65,15 @@ public final class RecorderPlugin: NativePlugin {
             // disk for the next recovery.
         }
         core.cancelWaiter()
+
         for observer in observers {
             NotificationCenter.default.removeObserver(observer)
         }
+
         observers.removeAll()
     }
 
     // MARK: Permissions
-
     /// The microphone permission, without prompting. The switch spells the
     /// states without the nested type, whose name moved between SDKs.
     private func permissionReply() -> Data {
@@ -87,6 +88,7 @@ public final class RecorderPlugin: NativePlugin {
     /// Asks once, or reports the state when the system has already answered.
     private func requestAccess() async throws -> Data {
         let permission = AVAudioApplication.shared.recordPermission
+
         guard permission == .undetermined else { return permissionReply() }
 
         try requireUsageDescription()
@@ -100,6 +102,7 @@ public final class RecorderPlugin: NativePlugin {
         let code: UInt32 = granted
             ? RecorderWire.permissionGranted
             : RecorderWire.permissionDenied
+
         return encodePermission(code)
     }
 
@@ -117,14 +120,15 @@ public final class RecorderPlugin: NativePlugin {
     }
 
     // MARK: Recording
-
     /// Starts recording, delivering leftover files from an earlier session
     /// first, and reporting what that recovery found.
     private func start(_ request: StartRequest) throws -> Data {
         guard core.state == RecorderWire.stateIdle || core.state == RecorderWire.stateFailed else {
             throw PluginError.busy
         }
+
         try requireForeground()
+
         guard AVAudioApplication.shared.recordPermission == .granted else {
             throw PluginError.permissionDenied
         }
@@ -147,6 +151,7 @@ public final class RecorderPlugin: NativePlugin {
             bitrate: request.bitrate,
             thresholdDbfs: request.thresholdDbfs
         )
+
         return encodeRecovery(recovered: UInt32(recovered), discarded: UInt32(discarded))
     }
 
@@ -172,6 +177,7 @@ public final class RecorderPlugin: NativePlugin {
             fallback.u32(RecorderWire.stateFailed)
             fallback.i64(0)
             try? fallback.optional("status unavailable")
+
             return fallback.bytes()
         }
     }
@@ -181,22 +187,26 @@ public final class RecorderPlugin: NativePlugin {
     private func nextSegment() async throws -> Data {
         if let reply = core.dequeueSegment() {
             core.markDelivered(reply)
+
             return try reply.encode()
         }
 
         let waiting = core.state == RecorderWire.stateRecording
             || core.state == RecorderWire.stateSilenced
             || core.state == RecorderWire.stateInterrupted
+
         guard waiting else { return encodeAbsentSegment() }
 
         let reply = try await core.awaitSegment()
         core.markDelivered(reply)
+
         return try reply.encode()
     }
 
     /// Delivers leftover files from an earlier session, without recording.
     private func recover() throws -> Data {
         let (recovered, discarded) = try core.recoverLeftovers()
+
         return encodeRecovery(recovered: UInt32(recovered), discarded: UInt32(discarded))
     }
 
@@ -204,6 +214,7 @@ public final class RecorderPlugin: NativePlugin {
     private func resolveDirectory(_ path: String) throws -> URL {
         let home = URL(fileURLWithPath: NSHomeDirectory()).resolvingSymlinksInPath().path
         let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+
         guard resolved.hasPrefix(home + "/") else { throw PluginError.invalidArgument }
 
         let url = URL(fileURLWithPath: resolved)
@@ -212,11 +223,11 @@ public final class RecorderPlugin: NativePlugin {
         } catch {
             throw PluginError.invalidArgument
         }
+
         return url
     }
 
     // MARK: System events
-
     private func registerObservers() {
         let center = NotificationCenter.default
         observers.append(
@@ -256,6 +267,7 @@ public final class RecorderPlugin: NativePlugin {
             core.interrupt()
         case .ended where core.state == RecorderWire.stateInterrupted:
             let resume = AVAudioSession.InterruptionOptions(rawValue: options)
+
             guard resume.contains(.shouldResume) else { return }
             do {
                 try AVAudioSession.sharedInstance().setActive(true)
@@ -279,6 +291,7 @@ public final class RecorderPlugin: NativePlugin {
         let rebuilds: [AVAudioSession.RouteChangeReason] = [
             .newDeviceAvailable, .oldDeviceUnavailable, .categoryChange, .override
         ]
+
         guard let cause = AVAudioSession.RouteChangeReason(rawValue: reason),
             rebuilds.contains(cause)
         else { return }
@@ -353,6 +366,7 @@ final class RecorderCore: @unchecked Sendable {
             try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
                     lock.lock()
+
                     if cancelled {
                         lock.unlock()
                         continuation.resume(throwing: PluginError.cancelled)
@@ -370,13 +384,17 @@ final class RecorderCore: @unchecked Sendable {
         /// case the caller re-queues it.
         func deliver(_ reply: SegmentReply) -> Bool {
             lock.lock()
+
             guard !cancelled, let continuation = self.continuation else {
                 lock.unlock()
+
                 return false
             }
+
             self.continuation = nil
             lock.unlock()
             continuation.resume(returning: reply)
+
             return true
         }
 
@@ -426,7 +444,6 @@ final class RecorderCore: @unchecked Sendable {
     }
 
     // MARK: Session lifecycle
-
     /// Starts the engine and the first segment.
     func start(
         directory: URL,
@@ -493,6 +510,7 @@ final class RecorderCore: @unchecked Sendable {
                 try finaliseLocked(endedBy: RecorderWire.endedInterruption)
             } catch {
                 failLocked(reason: "finishing the interrupted segment failed")
+
                 return
             }
             engine?.pause()
@@ -557,6 +575,7 @@ final class RecorderCore: @unchecked Sendable {
                         ? RecorderWire.stateInterrupted
                         : RecorderWire.stateRecording
                 )
+
                 if !wasInterrupted { try openSegmentLocked() }
             } catch {
                 failLocked(reason: "rebuilding the audio engine failed")
@@ -577,12 +596,12 @@ final class RecorderCore: @unchecked Sendable {
         if segmentFilename != nil {
             try? finaliseLocked(endedBy: RecorderWire.endedStop)
         }
+
         teardownLocked()
         snapshot = Snapshot(state: RecorderWire.stateFailed, reason: reason)
     }
 
     // MARK: Recovery
-
     /// Scans `directory` for an earlier session's leftovers and re-queues
     /// them, deleting files that never finished writing.
     func recover(directory: URL) throws -> (recovered: Int, discarded: Int) {
@@ -592,6 +611,7 @@ final class RecorderCore: @unchecked Sendable {
             else { throw PluginError.busy }
 
             let index = try RecorderIndex(url: directory.appendingPathComponent("recorder-index"))
+
             return try recoverLocked(directory: directory, index: index)
         }
     }
@@ -606,13 +626,16 @@ final class RecorderCore: @unchecked Sendable {
             guard let remembered = UserDefaults.standard.string(forKey: Self.directoryKey) else {
                 return (0, 0)
             }
+
             let directory = URL(fileURLWithPath: remembered)
             let index: RecorderIndex
+
             if let configuration {
                 index = configuration.index
             } else {
                 index = try RecorderIndex(url: directory.appendingPathComponent("recorder-index"))
             }
+
             return try recoverLocked(directory: directory, index: index)
         }
     }
@@ -645,11 +668,11 @@ final class RecorderCore: @unchecked Sendable {
         }
 
         try index.compact(keeping: plan.deliverable)
+
         return (plan.deliverable.count, plan.discardable.count)
     }
 
     // MARK: Delivery
-
     /// Takes the next finished segment, when one is already waiting.
     func dequeueSegment() -> SegmentReply? {
         lock.withLock {
@@ -662,13 +685,17 @@ final class RecorderCore: @unchecked Sendable {
     /// without losing the segment.
     func awaitSegment() async throws -> SegmentReply {
         let launch = try lock.withLock { () -> Launch in
+
             if let reply = undelivered.first {
                 undelivered.removeFirst()
+
                 return .ready(reply)
             }
+
             guard waiter == nil else { throw PluginError.busy }
             let waiter = Waiter()
             self.waiter = waiter
+
             return .parking(waiter)
         }
 
@@ -705,6 +732,7 @@ final class RecorderCore: @unchecked Sendable {
     /// not deliver it twice.
     func markDelivered(_ reply: SegmentReply) {
         let index = lock.withLock { configuration?.index }
+
         guard let index else { return }
         let filename = (reply.path as NSString).lastPathComponent
         try? index.recordDelivered(filename: filename)
@@ -713,9 +741,11 @@ final class RecorderCore: @unchecked Sendable {
     /// Queues one finished segment for delivery and wakes a waiter.
     private func enqueueLocked(_ reply: SegmentReply) {
         undelivered.append(reply)
+
         guard let waiter else { return }
         self.waiter = nil
         let head = undelivered.removeFirst()
+
         if !waiter.deliver(head) {
             // The waiter already gave up; the segment stays queued.
             undelivered.insert(head, at: 0)
@@ -723,7 +753,6 @@ final class RecorderCore: @unchecked Sendable {
     }
 
     // MARK: Engine plumbing
-
     private func installEngineLocked() throws {
         let engine = AVAudioEngine()
         self.engine = engine
@@ -737,6 +766,7 @@ final class RecorderCore: @unchecked Sendable {
     private func installTapLocked(on engine: AVAudioEngine) throws {
         let input = engine.inputNode
         let inputFormat = input.outputFormat(forBus: 0)
+
         guard inputFormat.sampleRate > 0, inputFormat.channelCount >= 1, let outputFormat else {
             throw PluginError.native
         }
@@ -752,6 +782,7 @@ final class RecorderCore: @unchecked Sendable {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
         }
+
         engine = nil
         converter = nil
         writer = nil
@@ -773,6 +804,7 @@ final class RecorderCore: @unchecked Sendable {
             pendingSamples.append(contentsOf: samples)
 
             let frameLength = RecorderLevels.frameSamples(sampleRate: Int(outputFormat.sampleRate))
+
             while pendingSamples.count >= frameLength {
                 let frame = pendingSamples[0..<frameLength]
                 levels.add(RecorderLevels.measure(frame))
@@ -790,6 +822,7 @@ final class RecorderCore: @unchecked Sendable {
     ) -> [Float]? {
         let ratio = format.sampleRate / max(buffer.format.sampleRate, 1)
         let capacity = AVAudioFrameCount((Double(buffer.frameLength) * ratio).rounded(.up)) + 64
+
         guard let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
             return nil
         }
@@ -797,8 +830,10 @@ final class RecorderCore: @unchecked Sendable {
         var fed = false
         var failure: NSError?
         let status = converter.convert(to: output, error: &failure) { _, _ in
+
             if fed { return nil }
             fed = true
+
             return buffer
         }
 
@@ -806,8 +841,10 @@ final class RecorderCore: @unchecked Sendable {
             let channel = output.floatChannelData?[0]
         else {
             if status == .error { failLocked(reason: "converting microphone audio failed") }
+
             return nil
         }
+
         return [Float](UnsafeBufferPointer(start: channel, count: Int(output.frameLength)))
     }
 
@@ -838,6 +875,7 @@ final class RecorderCore: @unchecked Sendable {
                 }
             } catch {
                 failLocked(reason: "writing a segment failed")
+
                 return
             }
         }
@@ -847,6 +885,7 @@ final class RecorderCore: @unchecked Sendable {
     private func write(_ samples: ArraySlice<Float>, to file: AVAudioFile) throws {
         guard let outputFormat else { throw PluginError.native }
         let frames = AVAudioFrameCount(samples.count)
+
         guard frames > 0,
             let buffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: frames),
             let channel = buffer.floatChannelData?[0]
@@ -854,6 +893,7 @@ final class RecorderCore: @unchecked Sendable {
 
         buffer.frameLength = frames
         samples.withUnsafeBufferPointer { source in
+
             if let base = source.baseAddress {
                 channel.update(from: base, count: samples.count)
             }
@@ -903,6 +943,7 @@ final class RecorderCore: @unchecked Sendable {
         var filename = "seg-\(startedMs).m4a"
         var url = configuration.directory.appendingPathComponent(filename)
         var attempt = 1
+
         while FileManager.default.fileExists(atPath: url.path) {
             attempt += 1
             filename = "seg-\(startedMs)-\(attempt).m4a"
@@ -929,6 +970,7 @@ final class RecorderCore: @unchecked Sendable {
         segmentFilename = filename
         segmentStartMs = startedMs
         snapshot.segmentStartedAtMs = startedMs
+
         return file
     }
 }

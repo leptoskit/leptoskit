@@ -291,6 +291,7 @@ fn scaffolds_a_project_with_config_and_source() {
 		routes.contains("@generated") && routes.contains("Navigation"),
 		"the starter commits a generated file-router module: {routes}"
 	);
+
 	assert!(
 		project.join("counter_app/src/routes/index.rs").is_file()
 			&& project.join("counter_app/src/routes/_layout.rs").is_file()
@@ -948,6 +949,7 @@ fn new_database_scaffold_renders_its_query_error_before_hydration() {
 	let app = project.join("ssr_probe_app");
 	let manifest = app.join("Cargo.toml");
 	let mut source = std::fs::read_to_string(&manifest).unwrap();
+
 	let _ = write!(
 		source,
 		r#"
@@ -1124,6 +1126,7 @@ fn dev_stops_on_sigterm_while_a_build_runs() {
 	std::fs::copy(sdk.join("Cargo.lock"), project.join("Cargo.lock")).expect("copy Cargo.lock");
 	let tools = scratch.path.join("tools");
 	std::fs::create_dir_all(&tools).expect("create tools");
+
 	let cargo = tools.join("cargo");
 	std::fs::write(
 		&cargo,
@@ -1181,6 +1184,7 @@ fn abandoning_a_dev_session_closes_its_descendants_output_pipes() {
 	let started = Instant::now();
 	drop(dev);
 	assert!(started.elapsed() < Duration::from_secs(5));
+
 	assert!(matches!(
 		output.recv_timeout(Duration::from_secs(5)),
 		Err(mpsc::RecvTimeoutError::Disconnected)
@@ -2170,6 +2174,7 @@ async fn mock_s3_request(
 			state.puts.push(path);
 			StatusCode::OK.into_response()
 		}
+
 		_ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
 	}
 }

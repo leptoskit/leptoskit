@@ -210,6 +210,7 @@ pub(crate) fn run(root: &Path, config: &LeptoskitConfig, command: &Command) -> R
 		&checked,
 		&activation,
 	)?;
+
 	edge_runtime::check_usage(&hosts, caddy.as_deref())?;
 
 	let evidence = match &strict_approval {

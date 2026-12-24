@@ -116,15 +116,18 @@ async fn main() -> Result<()> {
 
 	scaffold(&cli, &sdk, &app, &output)?;
 	let mut config = codepush_config(&app, &server_url, &signer)?;
+
 	if args.manual_strict {
 		return strict::serve(&args, &cli, &output, config, signer, listener);
 	}
+
 	bundle_releases(&cli, &app, &output, platform, &mut config)?;
 	let package = config["native"]["package_id"]
 		.as_str()
 		.context("native package ID")?;
 	install_ui_tests(&app, &server_url, package)?;
 	let store = ReleaseStore::open(output.join("releases"))?;
+
 	store.ingest_directory(
 		&signer,
 		APP,

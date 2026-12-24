@@ -264,6 +264,7 @@ mod tests {
 						} else {
 							404
 						};
+
 						let response = format!(
 							"HTTP/1.1 {code} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 						);
@@ -272,6 +273,7 @@ mod tests {
 					Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
 						std::thread::sleep(std::time::Duration::from_millis(10));
 					}
+
 					Err(_) => break,
 				}
 			}
@@ -359,6 +361,7 @@ mod tests {
 			rec["State"][field] = serde_json::json!(value);
 			assert!(!invoke(&rec, "notes-web-v1").status.success());
 		}
+
 		let mut replaced = base_record.clone();
 		replaced["Name"] = serde_json::json!("/notes-web-other");
 		assert!(!invoke(&replaced, "notes-web-v1").status.success());
@@ -383,6 +386,7 @@ mod tests {
 			status_code.store(code, Ordering::Relaxed);
 			assert!(!invoke(&base_record, "notes-web-v1").status.success());
 		}
+
 		status_code.store(200, Ordering::Relaxed);
 
 		// Invalid network addresses are rejected before HTTP contact.

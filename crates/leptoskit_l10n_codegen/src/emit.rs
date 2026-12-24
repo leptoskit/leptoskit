@@ -334,12 +334,14 @@ impl<'a> LocaleWriter<'a> {
 		let ident = self.free_name(&base);
 		let runtime = self.runtime;
 		let documentation = doc(format!("How this locale writes `{{…, {format}}}`."));
+
 		let (ty, value) = match format {
 			Format::Number(number) => {
 				let written = self.formats.number(number, runtime, &self.plural_rules);
 				if written.asks_rules {
 					self.asks_rules.set(true);
 				}
+
 				(written.ty, written.value)
 			}
 			Format::Date(date) => (
@@ -347,6 +349,7 @@ impl<'a> LocaleWriter<'a> {
 				self.formats.date(date, runtime),
 			),
 		};
+
 		let item = quote! {
 			#documentation
 			static #ident: #runtime::#ty = #value;
@@ -634,6 +637,7 @@ impl Emitter<'_> {
 			}
 			_ => value,
 		};
+
 		quote!(#format.format(#value))
 	}
 
@@ -659,6 +663,7 @@ impl Emitter<'_> {
 				if let Some(format) = &placeholder.format {
 					return self.formatted(placeholder, format);
 				}
+
 				let ident = self.read(placeholder);
 				quote!(#ident.to_string())
 			}
@@ -742,6 +747,7 @@ impl Emitter<'_> {
 	) {
 		if let Some((ident, _)) = bindings.iter().find(|(_, bound)| same(bound, &form)) {
 			let _ = write!(template, "{{{ident}}}");
+
 			return;
 		}
 
@@ -909,6 +915,7 @@ impl Emitter<'_> {
 					self.inline_one_condition(counted, rule)
 				} else {
 					let category = self.category(counted);
+
 					if let [variant] = variants.as_slice() {
 						quote!(#category == #runtime::PluralCategory::#variant)
 					} else {
@@ -960,6 +967,7 @@ impl Emitter<'_> {
 		} else {
 			(&self.locale.asks_rules, &self.locale.plural_rules)
 		};
+
 		asked.set(true);
 		let arg = self.counted(counted);
 		quote!(#rules.category(#arg))

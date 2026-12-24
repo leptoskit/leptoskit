@@ -92,6 +92,7 @@ mod currency;
 mod dates;
 mod expr;
 mod figures;
+
 mod format;
 mod grammar;
 mod inputs;
@@ -565,9 +566,11 @@ impl AgentUi {
 	/// value is larger than [`Limits`] allow.
 	pub fn set_input(&self, name: &str, value: impl Into<Value>) -> Result<(), String> {
 		let value = value.into();
+
 		if value.weight() > self.inner.limits.max_value_bytes {
 			return Err(format!("the value for `{name}` is too large"));
 		}
+
 		self.inner.store.write(name, value)
 	}
 

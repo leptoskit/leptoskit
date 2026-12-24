@@ -455,6 +455,7 @@ fn infra_diff(root: &Path) -> Vec<Line> {
 				Some((_, rest)) => (Mark::Plain, rest),
 				None => (Mark::Plain, ""),
 			};
+
 			let mut diff = Line::marked(
 				format!(
 					"{}{text}",

@@ -206,8 +206,10 @@ impl OrganizationSwitcher {
 		let messages = use_messages();
 		let open = state.open.get();
 		let active = state.active.data().flatten();
+
 		let label = match &active {
 			Some(organization) => organization.name.clone(),
+
 			None if self.personal => messages.personal_account(),
 			None => messages.choose_organization(),
 		};
@@ -744,6 +746,7 @@ impl SwitcherState {
 	) {
 		let Some(asks) = asks else {
 			self.choose(Some(organization), switched);
+
 			return;
 		};
 
@@ -850,10 +853,12 @@ impl SwitcherState {
 	fn joined(&self, organization: OrganizationInfo, switched: Option<&Switched>) {
 		if let Some(need) = organization.needs.clone() {
 			self.asked.set(Some(Asked::Joined(organization.name, need)));
+
 			return;
 		}
 
 		self.open.set(false);
+
 		if let Some(switched) = switched {
 			switched(Some(ActiveOrganization::from(organization)));
 		}

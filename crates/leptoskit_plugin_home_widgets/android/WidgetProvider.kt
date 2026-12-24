@@ -85,6 +85,7 @@ abstract class LeptosKitWidgetProvider(
 
             if (content == null) {
                 manager.updateAppWidget(ids, WidgetViews.empty(context, kind))
+
                 return
             }
 
@@ -136,6 +137,7 @@ internal object WidgetPublications {
 
         if (prefs.getString(PREFIX + kind, null) == encoded) return false
         saved(prefs.edit().putString(PREFIX + kind, encoded).commit())
+
         return true
     }
 
@@ -171,6 +173,7 @@ internal class WidgetPress(
 
         for (text in texts) buffer.putInt(text.size).put(text)
         buffer.putInt(((now - at) / 1000).coerceIn(0, Int.MAX_VALUE.toLong()).toInt())
+
         return buffer.array()
     }
 }
@@ -213,6 +216,7 @@ internal object WidgetPresses {
 
     private fun take(context: Context): WidgetPress? {
         val entries = stored(context)
+
         val oldest = entries.firstOrNull() ?: return null
         // Saved before it is acted on, so a press never runs twice.
         store(context, entries.drop(1))

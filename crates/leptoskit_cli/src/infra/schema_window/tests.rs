@@ -199,6 +199,7 @@ fn installation_is_atomic_nonreplacing_and_rejects_changed_files() {
 	let inode = fs::metadata(&path).unwrap().ino();
 	assert!(run(window.json.as_bytes()).status.success());
 	assert_eq!(fs::metadata(&path).unwrap().ino(), inode);
+
 	fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
 	fs::write(&path, b"changed").unwrap();
 	assert!(!run(window.json.as_bytes()).status.success());

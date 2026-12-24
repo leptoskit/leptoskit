@@ -452,6 +452,7 @@ mod tests {
 		mac.update(format!("{timestamp}.").as_bytes());
 		mac.update(&bytes);
 		let hex = hex(&mac.finalize().into_bytes());
+
 		let mut headers = HeaderMap::new();
 		headers.insert(
 			"stripe-signature",
@@ -630,6 +631,7 @@ mod tests {
 				"subscription":"sub_new","customer":"cus_alice","client_reference_id":nonce}}});
 		deliver(&billing, &host, completed.clone()).await;
 		deliver(&billing, &host, completed).await;
+
 		deliver(
 			&billing,
 			&host,

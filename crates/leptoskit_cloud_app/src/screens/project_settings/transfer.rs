@@ -61,6 +61,7 @@ impl Form {
 		goes_to: &[OrganizationSummary],
 	) -> Self {
 		let chosen = state.to.get();
+
 		let to = match goes_to {
 			[only] => Some(only.clone()),
 			several => several
@@ -68,6 +69,7 @@ impl Form {
 				.find(|organization| Some(&organization.slug) == chosen.as_ref())
 				.cloned(),
 		};
+
 		let slug = state
 			.slug
 			.get()
@@ -110,16 +112,19 @@ pub fn moved_sentence(moved: &Moved, organization: &str) -> String {
 		"it's {organization}'s now, and kept running all the while. Link its app's folder again to \
 		 deploy to it here."
 	);
+
 	let tokens = match moved.revoked_tokens {
 		0 => None,
 		1 => Some("the API token bound to it was revoked".to_owned()),
 		count => Some(format!("the {count} API tokens bound to it were revoked")),
 	};
+
 	let roles = match moved.removed_roles {
 		0 => None,
 		1 => Some("the role given on it was taken back".to_owned()),
 		count => Some(format!("the {count} roles given on it were taken back")),
 	};
+
 	let undone: Vec<String> = tokens.into_iter().chain(roles).collect();
 
 	if !undone.is_empty() {

@@ -48,10 +48,13 @@ impl Layout {
 				""
 			}
 		);
+
 		if self.owner != package {
 			config.push_str("[group.openbudget]\npackages=['openbudget_kit']\ntag=true\nrelease=true\nversion_format='primary'\n");
 		}
+
 		write(root, "monochange.toml", &config);
+
 		write(
 			root,
 			&format!("{}/Cargo.toml", self.frontend),
@@ -60,6 +63,7 @@ impl Layout {
 				self.frontend.rsplit('/').next().unwrap()
 			),
 		);
+
 		for (name, kind) in self.changesets.iter().zip(["minor", "patch"]) {
 			write(
 				root,
@@ -81,11 +85,13 @@ impl Layout {
 				"WHATS_NEW.md".to_owned(),
 				format!("docs/release-notes/{version}.json"),
 			];
+
 			for path in &notes {
 				write(root, path, version);
 			}
 			"group"
 		};
+
 		let bump = ["minor", "patch"][index];
 		let record = json!({
 			"kind":"monochange.releaseRecord","schema_version":"0.12","version":version,
@@ -104,6 +110,7 @@ impl Layout {
 		self.setup(root);
 		let mut input = request("", "");
 		input["shipped"] = Value::Null;
+
 		for (build, version) in [(1, "1.0.0"), (2, "1.1.0"), (3, "1.1.1")] {
 			let product = self.frontend.rsplit('/').next().unwrap();
 			let (section, native) = if self.owner == self.package {
@@ -111,6 +118,7 @@ impl Layout {
 			} else {
 				("package", "native")
 			};
+
 			write(
 				root,
 				"leptoskit.toml",
@@ -138,22 +146,27 @@ impl Layout {
 				&format!("{}/src/lib.rs", self.frontend),
 				&format!("const TITLE: &str = \"{version}\";"),
 			);
+
 			if build > 1 {
 				self.release(root, build as usize - 2, version, build);
 			}
+
 			let parent = input["candidate"]["commit"]
 				.as_str()
 				.filter(|id| !id.is_empty());
 			let commit = object(root, parent);
+
 			match build {
 				2 => input["shipped"] = input["candidate"].clone(),
 				3 => input["previous"] = input["candidate"].clone(),
 				_ => {}
 			}
+
 			input["intent"] = json!(["bootstrap", "minor", "patch"][build as usize - 1]);
 			input["candidate"] = json!({"commit":commit,"version":version,"build":build});
 			producer::pin(root, &mut input);
 		}
+
 		input
 	}
 }
@@ -205,6 +218,7 @@ fn forged_and_replayed_release_metadata_cannot_authorize_ota() {
 	}
 	write(root, &path, "{}");
 	assert!(decide(root, &amended(root, input.clone())).is_err());
+
 	fs::remove_file(root.join(&path)).unwrap();
 	let replay = ".monochange/releases/0000000000000000/release.json";
 	write(root, replay, &original.to_string());
@@ -253,6 +267,7 @@ fn previous_guest_cannot_hide_native_changes_or_replay_an_older_build() {
 	let previous = commit(root, Some(&base), "1.1.0", 2, true);
 	let next = commit(root, Some(&previous), "1.1.1", 3, true);
 	let mut input = request(&base, &next);
+
 	input["previous"] = json!({"commit":previous,"version":"1.1.0","build":2});
 	input["candidate"]["version"] = json!("1.1.1");
 	input["candidate"]["build"] = json!(3);

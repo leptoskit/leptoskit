@@ -454,6 +454,7 @@ impl MemoryStore {
 				max: rate.max.saturating_mul(OVERFLOW),
 				per: rate.per,
 			};
+
 			return buckets.spend(OVERFLOW_KEY, shared, now);
 		}
 
@@ -689,9 +690,11 @@ mod tests {
 		assert_eq!(store.spend("b", rate, one), Ok(()));
 		// After a full `per`, the whole burst is back.
 		let rested = one + Duration::from_secs(3);
+
 		for _ in 0..3 {
 			assert_eq!(store.spend("a", rate, rested), Ok(()));
 		}
+
 		assert!(store.spend("a", rate, rested).is_err());
 		// A rate of nothing lets nothing through.
 		assert_eq!(
@@ -717,6 +720,7 @@ mod tests {
 		for late in 0..OVERFLOW as usize {
 			assert_eq!(store.spend(&format!("late-{late}"), rate, start), Ok(()));
 		}
+
 		assert!(store.spend("late-next", rate, start).is_err());
 
 		// Once allowances are whole again they are forgotten, and there is
@@ -800,6 +804,7 @@ mod tests {
 
 		// A service isn't counted by default.
 		let service = Identity::anonymous().with_caller("service:analytics");
+
 		for _ in 0..10 {
 			limit
 				.check(&call(&service, &none))

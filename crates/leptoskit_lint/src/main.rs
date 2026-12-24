@@ -40,6 +40,7 @@ fn main() -> ExitCode {
 				let _ = writeln!(anstream::stderr(), "error: no leptoskit.toml found");
 				return ExitCode::from(2);
 			}
+
 			Ok(roots) => roots,
 			Err(error) => return print_error(&error),
 		}

@@ -37,11 +37,14 @@ public struct WidgetStore: Sendable {
     public static func current(appGroup: String? = nil) -> WidgetStore? {
         let info = { (key: String) -> String? in
             let value = Bundle.main.object(forInfoDictionaryKey: key) as? String
+
             return value.flatMap { $0.isEmpty ? nil : $0 }
         }
+
         guard let app = info("LeptosKitWidgetApp") ?? Bundle.main.bundleIdentifier else {
             return nil
         }
+
         let base: URL
 
         if let group = appGroup ?? info("LeptosKitAppGroup") {
@@ -56,6 +59,7 @@ public struct WidgetStore: Sendable {
             base = URL(fileURLWithPath: String(cString: home), isDirectory: true)
                 .appendingPathComponent("Library/Application Support/\(app)", isDirectory: true)
             #else
+
             return nil
             #endif
         }
@@ -66,11 +70,11 @@ public struct WidgetStore: Sendable {
     }
 
     // MARK: Content
-
     /// Stores what `kind` shows and says whether that changed.
     public func write(_ content: Data, kind: String) throws -> Bool {
         if read(kind: kind) == content { return false }
         try content.write(to: try file(kind, in: "content"), options: .atomic)
+
         return true
     }
 
@@ -87,7 +91,6 @@ public struct WidgetStore: Sendable {
     }
 
     // MARK: Presses
-
     /// Leaves a press for the app and wakes it if it is running.
     public func record(_ press: Press) throws {
         // One file for each, named so they sort by time, needs no lock
@@ -135,6 +138,7 @@ public struct WidgetStore: Sendable {
         let files = try? FileManager.default.contentsOfDirectory(
             at: presses, includingPropertiesForKeys: nil, options: .skipsHiddenFiles
         )
+
         return (files ?? []).sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
@@ -144,6 +148,7 @@ public struct WidgetStore: Sendable {
             at: directory, withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
+
         return directory.appendingPathComponent(name, isDirectory: false)
     }
 }

@@ -667,6 +667,7 @@ impl fmt::Display for Step {
 			Self::DropFunction(function) => write!(f, "- function {}", function.name),
 			Self::CreateTrigger(trigger) => write!(f, "+ {trigger}"),
 			Self::DropTrigger(trigger) => write!(f, "- {trigger}"),
+
 			Self::Repartition { to, .. } => match &to.partition {
 				Some(partition) => {
 					write!(
@@ -677,6 +678,7 @@ impl fmt::Display for Step {
 				}
 				None => write!(f, "~ table {}: no longer partitioned", to.name),
 			},
+
 			Self::CreatePublication { publication, .. } => write!(f, "+ {publication}"),
 			Self::AlterPublication { from, to, .. } => altered_publication(f, from, to),
 			Self::DropPublication { publication, .. } => {

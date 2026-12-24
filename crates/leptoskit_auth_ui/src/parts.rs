@@ -202,6 +202,7 @@ impl FieldRefusal {
 		if self.words.is_some() {
 			self.words = Some(words);
 		}
+
 		self
 	}
 
@@ -247,6 +248,7 @@ impl FieldRefusal {
 			} else {
 				View().child(Text(words))
 			};
+
 			said.id(self.id).class(appearance.class(Part::FieldError))
 		})
 	}
@@ -456,6 +458,7 @@ impl ResendWait {
 				if this.generation.try_get_untracked() != Some(generation) {
 					return;
 				}
+
 				// Without a timer there's no counting down: the server's
 				// own limit is the wait then.
 				let left = if slept {
@@ -463,6 +466,7 @@ impl ResendWait {
 				} else {
 					0
 				};
+
 				this.left.set(left);
 				if left == 0 {
 					// Whoever pressed during the wait hears that it's over.
@@ -500,6 +504,7 @@ impl ResendWait {
 			if !current() {
 				return;
 			}
+
 			this.said.set(Some(words(this.left.get_untracked())));
 			if slept
 				&& leptoskit_query::try_sleep(std::time::Duration::from_secs(3))
@@ -523,6 +528,7 @@ impl ResendWait {
 		let this = *self;
 		move || {
 			let left = this.left.get_untracked();
+
 			if left > 0 {
 				this.shown.set(true);
 				let messages = use_messages();
@@ -551,6 +557,7 @@ impl ResendWait {
 			0 => use_messages().resend_ready(),
 			left => use_messages().resend_wait(left),
 		});
+
 		// A reader reads the figure as a clock time, so while it counts it
 		// reads the time in words instead ("24 seconds").
 		let read = (shown && left > 0).then(|| use_messages().resend_wait_said(left));
@@ -562,6 +569,7 @@ impl ResendWait {
 		// so a touch reader finds the line where it's seen; a line an app
 		// words its own way is read in its said words instead.
 		let clock = format!("{}:{:02}", left / 60, left % 60);
+
 		let line = match (&seen, &read) {
 			(Some(words), Some(said)) => {
 				// "You can send a new one in" is shown and said alike; what
@@ -588,6 +596,7 @@ impl ResendWait {
 			(Some(words), None) => View().child(Text(words.clone()).class(hint())),
 			(None, _) => View().child(Text(String::new()).class(hidden)),
 		};
+
 		View()
 			.class(if seen.is_some() { "" } else { hidden })
 			// Named, so an app's own look can set it close under the buttons
@@ -630,6 +639,7 @@ pub(crate) fn pick_one(
 				"ArrowLeft" | "ArrowUp" => (checked + count - 1) % count,
 				_ => return EventOutcome::Unhandled,
 			};
+
 			check(next);
 			focus.request();
 			EventOutcome::Handled
@@ -679,6 +689,7 @@ pub(crate) fn section_tabs(
 				"End" => count - 1,
 				_ => return EventOutcome::Unhandled,
 			};
+
 			pages.set(next);
 			focus.request();
 			EventOutcome::Handled

@@ -160,6 +160,7 @@ pub(crate) fn build(root: &Directory, dir: &Path, diagnostics: &mut Vec<Diagnost
 	matches.sort_by_cached_key(|&(route, shape)| {
 		order_key(&routes[route], &routes[route].shapes[shape])
 	});
+
 	check_duplicates(&routes, &matches, dir, collector.diagnostics);
 	Table {
 		routes,
@@ -354,6 +355,7 @@ fn page_call(
 					));
 					continue;
 				}
+
 				props.push(Prop::Route {
 					by_ref: param.by_ref,
 				});
@@ -380,6 +382,7 @@ fn page_call(
 					));
 					continue;
 				}
+
 				props.push(Prop::Navigation {
 					by_ref: param.by_ref,
 				});
@@ -750,6 +753,7 @@ fn check_html(
 
 	let Some(exports) = &file.exports else {
 		report(file, problems, diagnostics);
+
 		return None;
 	};
 
@@ -760,6 +764,7 @@ fn check_html(
 			"`+html.rs` exports `pub fn html`, or `pub fn Html` annotated with `#[component]`",
 		));
 		report(file, problems, diagnostics);
+
 		return None;
 	};
 
@@ -785,6 +790,7 @@ fn check_html(
 			"navigation" => Prop::Navigation {
 				by_ref: param.by_ref,
 			},
+
 			name => {
 				problems.push((
 					Some(export.line),

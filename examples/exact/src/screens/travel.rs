@@ -26,6 +26,7 @@ fn route(index: usize) -> Element {
 					} else {
 						"bg-white border-indigo-700"
 					};
+
 					View()
 						.class("flex-1 items-center gap-1")
 						.child(
@@ -104,6 +105,7 @@ fn bay(hour: usize) -> Element {
 			0x555e_8eff,
 		),
 	};
+
 	let mut scene = Vector(ViewBox::new(0., 0., 252., 112.).expect("bay bounds"))
 		.class("w-[252px] h-28")
 		.aria_hidden(true)
@@ -120,12 +122,14 @@ fn bay(hour: usize) -> Element {
 			"M17 91H79L33 94ZM112 98H145L132 100ZM159 87H228L180 90Z",
 			0x8ba3_caff,
 		));
+
 	if hour >= 2 {
 		scene = scene.path(fill(
 			"M8 35H79L24 38ZM112 52H224L149 55ZM19 61H124L33 64Z",
 			0xfff7_eaff,
 		));
 	}
+
 	scene
 }
 
@@ -182,12 +186,14 @@ fn peninsula(selected: usize) -> Element {
 				L127 121Z",
 			0xffff_ffff,
 		));
+
 	for (i, (x, y)) in [(231, 70), (151, 137), (43, 58)].into_iter().enumerate() {
 		let marker = if i == selected {
 			format!("M{x} {y}l-11 -16a13 13 0 1 1 22 0Z")
 		} else {
 			format!("M{x} {y}m-6 0a6 6 0 1 1 12 0a6 6 0 1 1 -12 0Z")
 		};
+
 		chart = chart.path(fill(
 			&marker,
 			if i == selected {
@@ -196,6 +202,7 @@ fn peninsula(selected: usize) -> Element {
 				0x5866_80ff
 			},
 		));
+
 		if i == selected {
 			chart = chart.path(fill(
 				&format!("M{x} {y}m-5 -23a5 5 0 1 1 10 0a5 5 0 1 1 -10 0Z"),
@@ -203,6 +210,7 @@ fn peninsula(selected: usize) -> Element {
 			));
 		}
 	}
+
 	chart
 }
 

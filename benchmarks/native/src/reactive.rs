@@ -90,6 +90,7 @@ fn run_signals(report: &mut Report, config: Config) -> Result<(), String> {
 				signal.set(step);
 				acc = acc.wrapping_add(signal.get());
 			}
+
 			std::hint::black_box(acc);
 		},
 	);
@@ -100,6 +101,7 @@ fn run_signals(report: &mut Report, config: Config) -> Result<(), String> {
 	signal.set(42);
 	let observed = signal.get();
 	drop(scope);
+
 	if observed != 42 {
 		return Err(format!("reactive signal read {observed}, expected 42"));
 	}
@@ -139,6 +141,7 @@ fn run_memos(report: &mut Report, config: Config) -> Result<(), String> {
 			for _ in 0..CLEAN_MEMO_READS {
 				acc = acc.wrapping_add(memo.get());
 			}
+
 			std::hint::black_box(acc);
 		},
 	);
@@ -169,6 +172,7 @@ fn run_memos(report: &mut Report, config: Config) -> Result<(), String> {
 				root.set(step);
 				acc = acc.wrapping_add(sink.get());
 			}
+
 			std::hint::black_box(acc);
 		},
 	);
@@ -185,6 +189,7 @@ fn run_memos(report: &mut Report, config: Config) -> Result<(), String> {
 		sink.get()
 	});
 	drop(scope);
+
 	if actual != 94 {
 		return Err(format!(
 			"reactive diamond memo produced {actual}, expected 94"
@@ -220,6 +225,7 @@ fn run_effects(report: &mut Report, config: Config) -> Result<(), String> {
 			for step in 1..=EFFECT_RERUNS as u64 {
 				source.set(step);
 			}
+
 			std::hint::black_box(hits.load(Ordering::Relaxed));
 		},
 	);
@@ -240,6 +246,7 @@ fn run_effects(report: &mut Report, config: Config) -> Result<(), String> {
 		});
 	});
 	drop(scope);
+
 	if hits.load(Ordering::Relaxed) != 2 {
 		return Err(format!(
 			"reactive batch effect ran {} times, expected 2",
@@ -273,6 +280,7 @@ fn run_store(report: &mut Report, config: Config) -> Result<(), String> {
 						std::hint::black_box(field.get());
 					}));
 				}
+
 				(store, effects)
 			});
 			(scope, store, effects)
@@ -284,6 +292,7 @@ fn run_store(report: &mut Report, config: Config) -> Result<(), String> {
 				target.update(|value| *value = step);
 				acc = acc.wrapping_add(target.get());
 			}
+
 			std::hint::black_box(acc);
 		},
 	);
@@ -310,6 +319,7 @@ fn run_store(report: &mut Report, config: Config) -> Result<(), String> {
 						std::hint::black_box(field.get());
 					}));
 				}
+
 				(store, effects)
 			});
 			(scope, store, effects)
@@ -335,6 +345,7 @@ fn run_store(report: &mut Report, config: Config) -> Result<(), String> {
 		(left.get(), right.get())
 	});
 	drop(scope);
+
 	if (left_val, right_val) != (7, 19) {
 		return Err(format!(
 			"reactive store patch produced ({left_val}, {right_val}), expected (7, 19)"

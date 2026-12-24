@@ -22,6 +22,7 @@ private final class HomeWidgetSpy: HomeWidgetService {
 
     func nextPress() async throws -> WidgetStore.Press {
         guard !presses.isEmpty else { throw PluginError.unavailable }
+
         return presses.removeFirst()
     }
 
@@ -115,6 +116,7 @@ private func encodeControl(
     bytes += lengthPrefixed(symbolName)
     appendU32(kindTag, to: &bytes)
     bytes += lengthPrefixed(actionId)
+
     return bytes
 }
 
@@ -160,6 +162,7 @@ func timelineControlCenterAndQuickTileBoundary() async throws {
     appendU32(900, to: &timeline)
     appendU32(1, to: &timeline) // 1 entry
     appendU32(1_700_000_000, to: &timeline) // lo
+
     appendU32(0, to: &timeline) // hi
     appendU32(UInt32(snapshot.count), to: &timeline)
     timeline += snapshot
@@ -237,18 +240,23 @@ func publishedWidgetsDecodeAsRustWroteThem() throws {
     #expect(now.layout(at: .small) != medium)
     #expect(now.layout(at: .large) == medium)
     #expect(now.layout(at: .lockInline) == nil)
+
     guard case let .stack(column) = medium.kind else {
         Issue.record("the medium layout is a column")
+
         return
     }
+
     #expect(!column.isRow)
     #expect(column.children.contains { child in
         guard case let .text(text) = child.kind else { return false }
         return text.isPrivate && text.lines == 3
     })
     let buttons = column.children.flatMap { child -> [WidgetButton] in
+
         guard case let .stack(row) = child.kind else { return [] }
         return row.children.compactMap { child in
+
             guard case let .button(button) = child.kind else { return nil }
             return button
         }
@@ -284,16 +292,19 @@ func theAppAndItsWidgetsShareOneFolder() throws {
     #expect(store.read(kind: "status") == nil)
 
     let first = Date(timeIntervalSince1970: 1_000)
+
     for offset in 0..<WidgetStore.maximumPresses + 2 {
         try store.record(.init(
             kind: "status", button: "save.\(offset)", at: first.addingTimeInterval(Double(offset))
         ))
     }
+
     // The oldest two made room, and the rest come back in order, once each.
     #expect(store.takePress() == .init(
         kind: "status", button: "save.2", at: first.addingTimeInterval(2)
     ))
     #expect(store.takePress()?.button == "save.3")
+
     while store.takePress() != nil {}
     #expect(!store.hasPresses)
 }

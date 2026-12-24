@@ -297,6 +297,7 @@ fn check_status(response: &HttpResponse) -> Result<(), FnError> {
 	}
 
 	let text = String::from_utf8_lossy(&response.body);
+
 	if text.trim().is_empty() {
 		return Err(FnError::Other(format!(
 			"the server answered HTTP {}",

@@ -13,11 +13,15 @@ enum VideoThumbnailsWire {
             let quality = try reader.u32()
             let uri = try reader.string()
             try reader.finish()
+
             guard !uri.isEmpty, !uri.contains("\0"), uri.utf8.count <= maxUriBytes else {
                 throw PluginError.invalidArgument
             }
+
             guard timeMs != .max else { throw PluginError.invalidArgument }
+
             guard (minQuality...maxQuality).contains(quality) else { throw PluginError.invalidArgument }
+
             return (uri, timeMs, quality)
         }
     }
@@ -26,13 +30,16 @@ enum VideoThumbnailsWire {
         guard !uri.isEmpty, !uri.contains("\0"), uri.utf8.count <= maxUriBytes else {
             throw PluginError.invalidArgument
         }
+
         guard width > 0, height > 0, width != .max, height != .max else {
             throw PluginError.invalidArgument
         }
+
         var data = Data(capacity: 12 + uri.utf8.count)
         appendU32(&data, width)
         appendU32(&data, height)
         appendString(&data, uri)
+
         return data
     }
 }
@@ -52,21 +59,26 @@ private struct WireReader {
         withUnsafeMutableBytes(of: &value) { destination in
             destination.copyBytes(from: UnsafeRawBufferPointer(rebasing: bytes[offset ..< offset + 4]))
         }
+
         return UInt32(littleEndian: value)
     }
 
     mutating func u64() throws -> UInt64 {
         let low = UInt64(try u32())
         let high = UInt64(try u32())
+
         return low | (high << 32)
     }
 
     mutating func string() throws -> String {
         let count = Int(try u32())
+
         guard count >= 0, offset + count <= bytes.count else { throw PluginError.invalidArgument }
         let slice = UnsafeRawBufferPointer(rebasing: bytes[offset ..< offset + count])
         offset += count
+
         guard let value = String(bytes: slice, encoding: .utf8) else { throw PluginError.invalidArgument }
+
         return value
     }
 

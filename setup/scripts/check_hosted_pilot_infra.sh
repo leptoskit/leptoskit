@@ -17,6 +17,7 @@ trap cleanup EXIT
 run_with_timeout() {
 	local seconds="$1"
 	shift
+
 	if command -v timeout >/dev/null 2>&1; then
 		timeout "$seconds" "$@"
 	else
@@ -28,9 +29,11 @@ resolve_executable() {
 	local input="$1"
 	local found
 	found="$(command -v -- "$input" 2>/dev/null || true)"
+
 	if [[ -z "$found" || ! -f "$found" || ! -x "$found" ]]; then
 		return 1
 	fi
+
 	if [[ "$found" == */* ]]; then
 		printf '%s/%s\n' "$(cd -- "$(dirname -- "$found")" && pwd -P)" "$(basename -- "$found")"
 	else
@@ -40,6 +43,7 @@ resolve_executable() {
 
 scrub_cloud_env() {
 	local name
+
 	for name in ${!TF_@} ${!DIGITALOCEAN_@} ${!CLOUDFLARE_@} ${!STRIPE_@}; do
 		unset "$name"
 	done

@@ -88,6 +88,7 @@ impl Kept {
 fn named(entry: &CampaignEntry) -> Named {
 	Named {
 		id: entry.id,
+
 		name: if entry.name == super::compose::UNTITLED && !entry.title.is_empty() {
 			entry.title.clone()
 		} else {
@@ -127,6 +128,7 @@ impl Connection {
 					},
 				))
 			}),
+
 			launched: page.items.iter().find_map(|entry| {
 				(entry.launched_by.as_deref() == Some(who)).then_some(())?;
 				let at = entry.launched_at?;

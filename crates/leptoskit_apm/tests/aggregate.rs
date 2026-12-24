@@ -64,6 +64,7 @@ fn fixed_histograms_expire_and_handle_clock_steps() {
 	assert_eq!(analytics.snapshot().series[0].windows.len(), 2);
 	NOW.store(100, Ordering::Relaxed); // Clock cannot reopen old windows.
 	analytics.record(key.clone(), 50.0, None);
+
 	assert_eq!(analytics.snapshot().observed_unix_seconds, 180);
 	NOW.store(240, Ordering::Relaxed);
 	assert_eq!(
@@ -180,6 +181,7 @@ fn invalid_records_and_correlations_are_bounded_and_validated() {
 			.contains("private@")
 	);
 	NOW.store(1200, Ordering::Relaxed);
+
 	assert!(analytics.snapshot().recent.is_empty());
 }
 

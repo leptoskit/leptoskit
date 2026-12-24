@@ -215,6 +215,7 @@ fn params_are_bounded() {
 	assert_eq!(Request::decode(&bytes), Err(Error::TooLarge));
 	let mut bytes = ONE_SHOT_REQUEST[..25].to_vec();
 	bytes.extend_from_slice(&u32::MAX.to_le_bytes());
+
 	assert_eq!(Request::decode(&bytes), Err(Error::InvalidArgument));
 }
 
@@ -271,6 +272,7 @@ fn malformed_requests_are_rejected() {
 	assert_eq!(periodic(-1, 0), Err(Error::InvalidArgument));
 	assert_eq!(periodic(-1, 59_999), Err(Error::InvalidArgument));
 	assert_eq!(periodic(-1, -60_000), Err(Error::InvalidArgument));
+
 	assert_eq!(
 		periodic(-1, i64::try_from(MAX_PERIOD.as_millis()).unwrap() + 1),
 		Err(Error::InvalidArgument)
@@ -377,6 +379,7 @@ fn drain_pages_are_bounded_and_strictly_after_the_cursor() {
 		FiredAlarm::decode_page(&repeated, 0, 2),
 		Err(Error::InvalidArgument)
 	);
+
 	let empty = FiredAlarm::encode_page(&[]).unwrap();
 	assert_eq!(empty.as_ref(), [0, 0, 0, 0]);
 	assert_eq!(FiredAlarm::decode_page(&empty, 0, 0).unwrap(), []);
@@ -460,6 +463,7 @@ fn scheduled_lists_roundtrip_and_reject_repeats() {
 		ScheduledAlarm::decode_list(&bad_timing),
 		Err(Error::InvalidArgument)
 	);
+
 	assert!(ScheduledAlarm::decode_list(&bytes[..bytes.len() - 1]).is_err());
 
 	let many: Vec<_> = (0..=MAX_ALARMS as i32)

@@ -57,6 +57,7 @@ fn otlp_histograms_export_completed_delta_windows_with_standard_json_encoding() 
 	);
 	assert_eq!(histogram["dataPoints"][0]["sum"], 50.0);
 	let again = export::otlp_metrics(&snapshot, 180);
+
 	assert_eq!(
 		again["resourceMetrics"][0]["scopeMetrics"][0]["metrics"][0]["histogram"]["dataPoints"],
 		serde_json::json!([])

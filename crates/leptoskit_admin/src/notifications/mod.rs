@@ -13,6 +13,7 @@ pub(crate) mod delivery;
 pub(crate) mod launch;
 pub(crate) mod learn;
 pub(crate) mod list;
+
 pub(crate) mod results;
 pub(crate) mod routes;
 pub(crate) mod throttle;
@@ -346,6 +347,7 @@ pub(crate) fn audience(target: Option<&TargetSummary>) -> Audience {
 			words: "Topic".to_owned(),
 			code: Some(text),
 		},
+
 		TargetKind::Condition => match condition_words(&text) {
 			Some(words) => Audience { words, code: None },
 			None => Audience {
@@ -353,6 +355,7 @@ pub(crate) fn audience(target: Option<&TargetSummary>) -> Audience {
 				code: Some(text),
 			},
 		},
+
 		TargetKind::EveryoneExcept => match condition_words(&text) {
 			Some(words) => Audience {
 				words: format!("Everyone except {words}"),
@@ -363,12 +366,14 @@ pub(crate) fn audience(target: Option<&TargetSummary>) -> Audience {
 				code: Some(text),
 			},
 		},
+
 		TargetKind::Recipients => Audience {
 			words: if target.recipients == 0 {
 				"Named people".to_owned()
 			} else {
 				people(u64::from(target.recipients))
 			},
+
 			code: None,
 		},
 	}

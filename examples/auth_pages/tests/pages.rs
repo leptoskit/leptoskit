@@ -5,7 +5,6 @@
 //! alone, or `server` when another crate turns on server rendering), so the
 //! screens show it as an alert; reads are seeded into the cache the way a
 //! server render would have left them.
-
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::Mutex;

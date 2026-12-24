@@ -313,6 +313,7 @@ impl Status {
 		reader.finish()?;
 
 		let open = matches!(state, State::Recording | State::Silenced);
+
 		if open == (started_at == 0) || started_at < 0 {
 			return Err(Error::InvalidArgument);
 		}
@@ -424,12 +425,14 @@ mod tests {
 				"sample rate {invalid} accepted"
 			);
 		}
+
 		for invalid in [7_999, 320_001, 0] {
 			assert!(
 				Options::new("/d").unwrap().with_bitrate(invalid).is_err(),
 				"bitrate {invalid} accepted"
 			);
 		}
+
 		for invalid in [-100.5, 0.5, f64::NAN, -120.0] {
 			assert!(
 				Options::new("/d")
@@ -451,9 +454,11 @@ mod tests {
 		assert!(Options::new("/tmp/recorder").is_ok());
 
 		let payload = Options::new("/ok").unwrap().encode().unwrap();
+
 		for length in 0..payload.len() {
 			assert!(Options::decode(&payload[..length]).is_err());
 		}
+
 		let mut trailing = payload.clone();
 		trailing.push(0);
 		assert!(Options::decode(&trailing).is_err());

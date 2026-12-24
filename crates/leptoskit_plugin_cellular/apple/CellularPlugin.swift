@@ -34,6 +34,7 @@ public final class CellularPlugin: NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard method == Wire.snapshot else { throw PluginError.unavailable }
+
         guard payload.count == 0 else { throw PluginError.invalidArgument }
 
         return try encode(snapshot())

@@ -445,6 +445,7 @@ fn tracking(camera: &ARCamera) -> TrackingState {
 			ARTrackingStateReason::Relocalizing => LimitedReason::Relocalizing,
 			_ => LimitedReason::Unknown,
 		}),
+
 		_ => TrackingState::NotAvailable,
 	}
 }

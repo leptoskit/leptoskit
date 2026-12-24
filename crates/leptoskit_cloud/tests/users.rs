@@ -121,6 +121,7 @@ impl Shop {
 		app.project(As::Session(&ana), &org, "notes").await;
 		let system = app.system();
 		let production = environment(&system, "production").await;
+
 		let cluster = NewCluster {
 			name: "eu-one".to_owned(),
 			region: "eu-central".to_owned(),
@@ -264,6 +265,7 @@ async fn the_team_reaches_the_apps_users_through_its_own_auth() {
 	shop.get(&format!("accounts/{bo}"), ana).await.expect(200);
 	// The query went on to the app; nothing else did.
 	let calls = shop.tenant.calls.lock().unwrap().clone();
+
 	assert_eq!(
 		calls[0],
 		(
@@ -322,6 +324,7 @@ async fn the_team_reaches_the_apps_users_through_its_own_auth() {
 		.await;
 	link.expect(200);
 	let url = link.json()["url"].as_str().unwrap().to_owned();
+
 	assert!(
 		url.starts_with(&format!("https://{HOSTNAME}/auth/impersonate?token=")),
 		"{url}"
@@ -374,6 +377,7 @@ async fn roles_decide_who_sees_and_who_changes() {
 	refused.expect(403);
 	assert_eq!(refused.json()["error"], "insufficient_role");
 	let hidden = shop.get("accounts", As::Session(&stranger)).await;
+
 	hidden.expect(404);
 	assert_eq!(hidden.json()["error"], "organization_not_found");
 	shop.get("accounts", As::Nobody).await.expect(401);

@@ -536,6 +536,7 @@ pub async fn signed_in_at(app: &App, then: leptoskit_db::Timestamp) -> leptoskit
 			format!("'{}'", then.format("%Y-%m-%dT%H:%M:%S%.3fZ")),
 		),
 	};
+
 	app.db
 		.run_script(&format!("UPDATE {table} SET authenticated_at = {value}"))
 		.await

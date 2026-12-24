@@ -235,11 +235,13 @@ impl ProviderCardRegistry {
 	/// same `id`).
 	pub fn add(&mut self, card: ProviderCard) -> &mut Self {
 		self.hidden.remove(&card.id);
+
 		if let Some(existing) = self.cards.iter_mut().find(|item| item.id == card.id) {
 			*existing = card;
 		} else {
 			self.cards.push(card);
 		}
+
 		self
 	}
 
@@ -260,6 +262,7 @@ impl ProviderCardRegistry {
 				ordered.push(remaining.remove(pos));
 			}
 		}
+
 		ordered.extend(remaining);
 		self.cards = ordered;
 		self
@@ -299,6 +302,7 @@ pub fn vscode_deeplink(server_name: &str, endpoint_url: &str) -> String {
 	})
 	.to_string();
 	let mut encoded = String::with_capacity(payload.len() * 2);
+
 	for byte in payload.bytes() {
 		if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
 			encoded.push(char::from(byte));
@@ -307,5 +311,6 @@ pub fn vscode_deeplink(server_name: &str, endpoint_url: &str) -> String {
 			let _ = write!(encoded, "%{byte:02X}");
 		}
 	}
+
 	format!("vscode:mcp/install?{encoded}")
 }

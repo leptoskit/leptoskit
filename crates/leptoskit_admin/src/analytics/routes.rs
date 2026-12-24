@@ -378,7 +378,6 @@ async fn person_page(
 }
 
 // The API ----------------------------------------------------------------------
-
 /// The connection, for an admin the API has let in.
 #[expect(
 	clippy::result_large_err,

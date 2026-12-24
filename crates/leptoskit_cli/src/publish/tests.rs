@@ -28,9 +28,11 @@ fn codepush_internal_label_cannot_authorize_a_mobile_store_upload() {
 		distribution: "internal".into(),
 		baseline: None,
 	});
+
 	for store in ["app_store", "play", "solana", "quest"] {
 		assert!(super::check_codepush_stores(&config, &["chrome", store]).is_err());
 	}
+
 	assert!(super::check_codepush_stores(&config, &["chrome", "macos"]).is_ok());
 }
 
@@ -2280,6 +2282,7 @@ fn run_child(scenario: &str) {
 	};
 
 	assert!(text.contains(expected), "{text}");
+
 	if scenario == "run-preflight-only-no-store" {
 		assert!(text.contains("--preflight"), "{text}");
 	}
@@ -2300,7 +2303,6 @@ fn subprocess_helper() {
 
 // The publish pipeline's own parsing, validation, and step writing, which
 // the store clients and the dry runs above don't reach.
-
 #[test]
 fn build_numbers_parse_or_explain_themselves() {
 	assert_eq!(

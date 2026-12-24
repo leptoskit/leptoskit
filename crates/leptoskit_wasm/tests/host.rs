@@ -907,6 +907,7 @@ fn every_kind_the_guest_creates_is_the_kind_the_host_shows() {
 	// showed as plain views.
 	for (code, kind) in leptoskit_native::wire::KINDS.into_iter().enumerate() {
 		let code = i32::try_from(code).expect("a small code");
+
 		let content = match kind {
 			NativeKind::Image => serde_json::json!({ "source": "a.png" }),
 			NativeKind::Radio => serde_json::json!({ "radio_group": "g" }),
@@ -919,11 +920,13 @@ fn every_kind_the_guest_creates_is_the_kind_the_host_shows() {
 			NativeKind::CanvistEditor => serde_json::json!({ "canvist_editor": 1 }),
 			_ => serde_json::json!({}),
 		};
+
 		let mut props = serde_json::json!({ "accessibility_label": "A node", "opacity": 0.5 });
 		props
 			.as_object_mut()
 			.expect("an object")
 			.extend(content.as_object().expect("an object").clone());
+
 		if kind == NativeKind::Rive {
 			// Rive needs an asset this guest has no room for;
 			// leptoskit_native's wire tests hold its code.

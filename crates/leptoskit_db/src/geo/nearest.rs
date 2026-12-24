@@ -271,11 +271,13 @@ impl<T: Table, P: Space> Nearest<T, P> {
 				Ok(reads)
 			})
 			.await?;
+
 		let float = |value: &Value| match value {
 			Value::Float(value) => Some(*value),
 			Value::Int(value) => Some(*value as f64),
 			_ => None,
 		};
+
 		let Some(row) = rows.first() else {
 			return Ok(None);
 		};

@@ -401,6 +401,7 @@ pub(crate) fn with_login(url: &str, user: &str, password: &str) -> Result<String
 
 		query.append_pair("password", password);
 		drop(query);
+
 		return Ok(url.to_string());
 	}
 
@@ -513,12 +514,14 @@ mod tests {
 
 		let sockets = tempfile::tempdir().unwrap();
 		let host = sockets.path().to_string_lossy().to_string();
+
 		let vars = |name: &str| match name {
 			"PGHOST" => Some(host.clone()),
 			"PGPORT" => Some("6543".to_owned()),
 			"PGUSER" => Some("ada".to_owned()),
 			_ => None,
 		};
+
 		let error = devenv(vars).unwrap_err().to_string();
 		assert!(error.contains("start it with `devenv up`"), "{error}");
 

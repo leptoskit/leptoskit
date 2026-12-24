@@ -55,6 +55,7 @@ class AndroidAlarmManagerPluginTest {
                 val status = reply(plugin.invoke(STATUS, empty()))
                 assertEquals(18, status.remaining())
                 assertEquals(Build.VERSION.SDK_INT, status.int)
+
                 assertEquals(if (AlarmScheduler.canScheduleExact(context)) 1 else 0, status.get().toInt())
                 assertEquals(1, status.get().toInt()) // The suite ships its guest without code push.
                 assertEquals(0, status.int)

@@ -265,6 +265,7 @@ impl WebSocketPlugin {
 				mpsc::error::TrySendError::Full(_) => BridgeError::Busy,
 				mpsc::error::TrySendError::Closed(_) => BridgeError::InvalidCall,
 			})?;
+
 		tokio::pin!(result);
 		tokio::select! { biased;
 			() = cancellation.cancelled() => {

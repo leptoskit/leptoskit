@@ -77,6 +77,7 @@ fn a_field_without_a_value_keeps_what_was_typed() {
 			} else {
 				TextArea()
 			};
+
 			// Reading the text here draws the field again after each letter.
 			let hint = format!("{} letters", typed.get().len());
 			View()
@@ -131,6 +132,7 @@ fn the_caret_stays_at_what_is_typed_when_the_app_rewrites_it() {
 				} else {
 					TextArea()
 				};
+
 				// The app groups the digits it is given.
 				let mut grouped = digits.get();
 

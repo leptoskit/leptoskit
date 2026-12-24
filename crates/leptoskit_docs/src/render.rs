@@ -789,6 +789,7 @@ impl<'d> Walker<'d, '_> {
 		let head = rows
 			.next()
 			.map(|row| self.row(row, &table.align, None, (&fit, &prose), roles));
+
 		self.quiet -= 1;
 		let body = rows
 			.map(|row| self.row(row, &table.align, Some(&labels), (&fit, &prose), roles))
@@ -1377,6 +1378,7 @@ fn tree_lines(source: &str) -> Vec<HtmlNode> {
 				.text(text(gap..start))
 				.into(),
 		);
+
 		nodes.push(
 			html::span()
 				.class("lk-tree-break")

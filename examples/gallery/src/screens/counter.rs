@@ -36,6 +36,7 @@ pub fn Screen(state: &ScreenState) -> Element {
 	let muted = hex("#62596c");
 	let count = state.count();
 	let progress = (count as f32 / GOAL as f32).clamp(0.0, 1.0);
+
 	let remaining = (GOAL - count).max(0);
 	let status = if remaining == 0 {
 		"Goal reached. Nicely done.".to_owned()

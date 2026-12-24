@@ -80,22 +80,27 @@ pub(crate) fn write_manifest(config: &LeptoskitConfig, folder: &Path) -> Result<
 /// `None` when neither declares any token.
 pub(crate) fn stylesheet(config: &LeptoskitConfig) -> Option<String> {
 	let theme = config.theme.as_ref()?;
+
 	if theme.colors.is_empty() && theme.lengths.is_empty() {
 		return None;
 	}
 
 	let mut properties = BTreeMap::new();
+
 	for (key, value) in &theme.colors {
 		properties.insert(ThemeConfig::property_name(key), value.trim());
 	}
+
 	for (key, value) in &theme.lengths {
 		properties.insert(ThemeConfig::property_name(key), value.trim());
 	}
 
 	let mut css = String::from(":root{");
+
 	for (name, value) in properties {
 		let _ = write!(css, "--{name}:{value};");
 	}
+
 	css.push('}');
 	Some(css)
 }
@@ -109,6 +114,7 @@ pub(crate) fn write_web(config: &LeptoskitConfig, out_dir: &Path) -> Result<()> 
 		if path.is_file() {
 			std::fs::remove_file(&path).with_context(|| format!("remove {}", path.display()))?;
 		}
+
 		return Ok(());
 	};
 
@@ -143,6 +149,7 @@ fn link_stylesheet(html: &str) -> String {
 	} else {
 		"/"
 	};
+
 	let link = format!("<link rel=\"stylesheet\" href=\"{prefix}{STYLESHEET}\" />");
 
 	if html.contains(&link) {

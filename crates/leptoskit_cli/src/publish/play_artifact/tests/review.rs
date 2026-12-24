@@ -49,16 +49,23 @@ impl Case {
 
 		match (request.method.as_str(), path) {
 			("POST", "/token") => reply(json!({"access_token":"mock-token"})),
+
 			("GET", _) if path == format!("{app}/tracks/production/releases") => {
 				self.releases(committed.load(Ordering::SeqCst), &request.query)
 			}
+
 			("POST", _) if path == format!("{app}/edits") => reply(json!({"id":"edit-1"})),
+
 			("GET", _) if path.ends_with("/edits/edit-1/tracks") => self.tracks(),
+
 			("GET", _) if path.ends_with("/edits/edit-1/bundles") => self.bundles(),
+
 			("POST", _) if path == format!("/upload{app}/edits/edit-1/bundles") => self.upload(),
+
 			("PUT", _) if path == format!("{app}/edits/edit-1/tracks/production") => {
 				self.update_track(&request.body)
 			}
+
 			("POST", _) if path == format!("{app}/edits/edit-1:commit") => self.commit(committed),
 			("DELETE", _) => StatusCode::NO_CONTENT.into_response(),
 			_ => StatusCode::NOT_FOUND.into_response(),
@@ -278,6 +285,7 @@ fn run(case: Case, package: &str, account: &Secret) {
 		})?;
 		args.submit_review(&client, root, bytes)
 	};
+
 	let initial = submit(&args);
 
 	match case {

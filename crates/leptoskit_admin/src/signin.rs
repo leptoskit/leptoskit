@@ -23,6 +23,7 @@ pub(crate) async fn render(admin: &Admin, outcome: Outcome, headers: &HeaderMap)
 	} else {
 		StatusCode::OK
 	};
+
 	let model = Model {
 		// Nobody is signed in yet, so the viewer is only the admin's own.
 		viewer: Viewer {

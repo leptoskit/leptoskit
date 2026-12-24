@@ -43,6 +43,7 @@ pub mod commands;
 pub mod context_menus;
 pub mod devtools;
 pub mod native_messaging;
+
 pub mod notifications;
 pub mod offscreen;
 pub mod omnibox;

@@ -129,19 +129,24 @@ impl<S: OrientationSource> OrientationBackend<S> {
 		match self.camera.as_mut() {
 			Some(camera) if wanted && !self.filming => match camera.start() {
 				Ok(()) => self.filming = true,
+
 				Err(error) if held && error != Error::PermissionDenied => {
 					log::warn!(target: &target(), "cannot open the camera yet: {error:?}");
 					self.reopen_at = Some(f64::NEG_INFINITY);
 				}
+
 				Err(error) if config.required.contains(Features::CAMERA_IMAGE) => {
 					return Err(error);
 				}
+
 				Err(_) => features = features.difference(Features::CAMERA_IMAGE),
 			},
+
 			Some(camera) if !wanted && self.filming => {
 				camera.stop();
 				self.filming = false;
 			}
+
 			None if wanted => features = features.difference(Features::CAMERA_IMAGE),
 			_ => {}
 		}
@@ -190,6 +195,7 @@ impl<S: OrientationSource> OrientationBackend<S> {
 		held: bool,
 	) -> Result<Started, Error> {
 		self.source.start()?;
+
 		let features = match self.film(config, features, held) {
 			Ok(features) => features,
 			Err(error) => {
@@ -197,6 +203,7 @@ impl<S: OrientationSource> OrientationBackend<S> {
 				return Err(error);
 			}
 		};
+
 		self.running = true;
 		self.recentre = None;
 		self.last_time = None;

@@ -97,10 +97,12 @@ impl Idp {
 		}
 
 		let mut gemini_non_rotating = idp.gemini_non_rotating_refresh;
+
 		if let Some(mcp) = config.mcp.as_ref().filter(|mcp| mcp.enabled) {
 			if mcp.auth.uses_idp() {
 				builder = builder.resource(&mcp.path);
 			}
+
 			gemini_non_rotating = gemini_non_rotating && mcp.providers.google.non_rotating_refresh;
 		}
 
@@ -203,6 +205,7 @@ mod tests {
 			serde_json::json!(["ES256", "RS256"])
 		);
 		assert_eq!(discovery["client_id_metadata_document_supported"], true);
+
 		assert!(idp.has_client_documents());
 	}
 

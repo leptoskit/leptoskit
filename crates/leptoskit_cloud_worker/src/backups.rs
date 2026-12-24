@@ -543,6 +543,7 @@ async fn prune_local_expired(root: &Path, now: DateTime<Utc>) -> Result<usize, S
 			let Ok(raw) = tokio::fs::read(&meta_path).await else {
 				continue;
 			};
+
 			let Ok(meta) = serde_json::from_slice::<BackupMetadata>(&raw) else {
 				continue;
 			};

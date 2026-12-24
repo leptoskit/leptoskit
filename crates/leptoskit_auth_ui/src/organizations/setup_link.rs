@@ -202,6 +202,7 @@ impl SetupLinkState {
 		let chosen = covered(self.parts.get(), available);
 		let parts = self.parts;
 		let email = self.email;
+
 		let label = messages.setup_link_email();
 		let make = move || this.make(organization, available);
 

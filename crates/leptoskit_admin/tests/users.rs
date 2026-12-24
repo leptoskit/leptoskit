@@ -200,6 +200,7 @@ async fn changes_need_a_sign_in_from_the_last_five_minutes() {
 	world.promote("ada").await;
 	world.notes_signed_in_ago(10).await;
 	world.continue_with_notes(&mut ada).await;
+
 	let id = account(&world, "grace").await;
 
 	// Reading is fine.

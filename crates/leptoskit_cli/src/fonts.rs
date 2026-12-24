@@ -213,6 +213,7 @@ impl WebFonts {
 			} else {
 				"font/ttf"
 			};
+
 			let _ = write!(
 				links,
 				"<link rel=\"preload\" href=\"{prefix}{file}\" as=\"font\" \
@@ -286,6 +287,7 @@ pub(crate) fn web(assets: &Path, config: &LeptoskitConfig) -> Result<Option<WebF
 		} else {
 			FALLBACK
 		});
+
 		variables.push(';');
 		css.push_str(&fallback_rules);
 	}
@@ -483,6 +485,7 @@ fn link_stylesheet(html: &str, fonts: &WebFonts) -> String {
 	} else {
 		"/"
 	};
+
 	let stylesheet = format!("<link rel=\"stylesheet\" href=\"{prefix}{STYLESHEET}\" />");
 	let links = format!(
 		"{}{stylesheet}{}",

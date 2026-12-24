@@ -1210,12 +1210,14 @@ fn default_fits(default: &DefaultValue, column: &Column) -> bool {
 					ColumnType::Float32 | ColumnType::Float64 | ColumnType::Decimal { .. }
 				)
 		}
+
 		DefaultValue::Text(value) => match column.ty {
 			ColumnType::Text { max_len } => {
 				max_len.is_none_or(|max| value.chars().count() <= max as usize)
 			}
 			_ => false,
 		},
+
 		DefaultValue::Now => column.ty == ColumnType::Timestamp,
 		DefaultValue::Sql(_) => true,
 	}

@@ -44,6 +44,7 @@ impl Postgres {
 		// Postgres binding it, so a start that loses that race tries a new one.
 		let log = directory.path().join("log");
 		let mut attempts = 0;
+
 		let port = loop {
 			attempts += 1;
 			let port = free_port();

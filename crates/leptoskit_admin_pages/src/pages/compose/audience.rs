@@ -1239,6 +1239,7 @@ fn value_picker(writing: Writing, slot: Slot, clause: &Clause) -> Element {
 		picker.loading = loading;
 		picker.filter = false;
 		picker.typed = Typed::Custom;
+
 		picker.empty = "No one holds a value like this yet";
 		picker.fetch = (!clause.key.is_empty()).then(|| ChoicesOf::Values {
 			key: clause.key.clone(),

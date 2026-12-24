@@ -36,6 +36,7 @@ pass() {
 
 finish() {
 	status=$?
+
 	if [ "$status" -ne 0 ]; then
 		docker compose ps --all || true
 		docker compose logs --no-color --timestamps || true
@@ -82,6 +83,7 @@ jq -e '
 	and (del(.edge) | to_entries | all(.value | length == 0))
 ' <<<"$published" >/dev/null || fail "unexpected published ports: $published"
 pass "only the edge publishes a port, on loopback"
+
 for port in 3100 3300; do
 	if curl --silent --max-time 3 "http://127.0.0.1:$port/readyz" >/dev/null; then
 		fail "a service answers on the host at port $port"
@@ -128,7 +130,9 @@ else
 	count="$(psql_as "$role" "$LEPTOSKIT_SERVICE_ANALYTICS_DATABASE_PASSWORD" "$role" 'SELECT count(*) FROM events')"
 	[ "$count" = "$after" ] || fail "the service's own database holds $count events, not $after"
 	pass "the service's events are in its own database"
+
 	if refused="$(psql_as "$role" "$LEPTOSKIT_SERVICE_ANALYTICS_DATABASE_PASSWORD" analytics_app 'SELECT 1' 2>&1)"; then
+
 		fail "the service's role connected to the app's database"
 	fi
 	grep -q 'permission denied for database' <<<"$refused" || fail "unexpected refusal: $refused"
@@ -142,6 +146,7 @@ fi
 # `docker compose stop` sends SIGTERM; each process drains and exits 0
 # within its grace period, rather than being killed.
 docker compose stop --timeout 40
+
 for service in app analytics echo; do
 	container="$(docker compose ps --all --quiet "$service")"
 	code="$(docker inspect --format '{{.State.ExitCode}}' "$container")"

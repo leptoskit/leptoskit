@@ -208,9 +208,11 @@ impl Auth {
 						.await?;
 					row.id
 				}
+
 				Some(row) if row.verified_at.is_some() => {
 					return Ok(Err(row.account_id));
 				}
+
 				// Another account named it without proving it: proving it
 				// here is what makes it someone's.
 				other => {
@@ -256,6 +258,7 @@ impl Auth {
 				.await;
 				Ok(EmailConfirmed::Added(added.into()))
 			}
+
 			Err(_) if !self.allows_method("email") => Err(AuthError::EmailInUse),
 			Err(other) => {
 				self.offer_merge(me, other, "email").await?;

@@ -152,6 +152,7 @@ fn plan(state: &ProjectState) -> Station {
 				Body::Code(lines, "text".to_owned()),
 			)
 		}
+
 		Some(plan) => Station::new(
 			"Plan",
 			format!("operation {}", short_id(&plan.operation.id)),
@@ -400,6 +401,7 @@ pub(crate) fn operation_drawer(state: &ProjectState, operation: &Operation) -> D
 		leptoskit_deploy_console::control::Action::Status => "lk infra status".to_owned(),
 		leptoskit_deploy_console::control::Action::Backup => "lk infra backups verify".to_owned(),
 	};
+
 	let changes = super::changes(operation);
 	Drawer {
 		id: "operation".to_owned(),

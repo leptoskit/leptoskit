@@ -198,6 +198,7 @@ mod tests {
 		assert_eq!(name, "README.md");
 		let compressed = &bytes_a[30 + name_len..30 + name_len + comp_len];
 		let mut inflated = Vec::new();
+
 		DeflateDecoder::new(compressed)
 			.read_to_end(&mut inflated)
 			.unwrap();

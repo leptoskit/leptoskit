@@ -326,6 +326,7 @@ fn parse_origin(value: &str) -> Result<Origin, Error> {
 	}
 
 	let origin = url.origin();
+
 	if origin.is_empty() || origin == "null" {
 		return Err(Error::Invalid("allowlist entries must be origins".into()));
 	}
@@ -337,11 +338,13 @@ fn parse_origin(value: &str) -> Result<Origin, Error> {
 fn parse_request_url(value: &str) -> Result<(Origin, RequestUrl), Error> {
 	let url = parse_browser_url(value)?;
 	let origin = url.origin();
+
 	if origin.is_empty() || origin == "null" {
 		return Err(Error::Invalid(
 			"HTTP(S) URL without credentials or fragment required".into(),
 		));
 	}
+
 	Ok((origin, url.href()))
 }
 

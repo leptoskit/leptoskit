@@ -75,6 +75,7 @@ impl Fixture {
 		)
 		.unwrap()
 		.to_json();
+
 		let contract = MigrationContract::new(&migrations, Some(&baseline.to_json()))
 			.unwrap()
 			.to_json();
@@ -295,6 +296,7 @@ fn boot_failure_restores_the_previous_window_configuration() {
 		fixture.boot("v3")["env"]["clear"]["LEPTOSKIT_MIGRATION_WINDOW_SHA256"],
 		checksum(&candidate)
 	);
+
 	assert_eq!(
 		fixture.boot("v2")["env"]["clear"]["LEPTOSKIT_MIGRATION_WINDOW_SHA256"],
 		fixture.window_pin
@@ -423,6 +425,7 @@ fn reused_window_is_freshly_checked_without_installation_or_boot() {
 	fs::set_permissions(fixture.host_file(), fs::Permissions::from_mode(0o444)).unwrap();
 	fails_with(&fixture.command(&args, &base), "migration window changed");
 	let original_descriptor = fs::read(&fixture.path).unwrap();
+
 	let mut changed: Value = serde_json::from_slice(&original_descriptor).unwrap();
 	let replacement = format!("{}\n", fixture.window);
 	changed["schema_window"]["window"] = json!(replacement);

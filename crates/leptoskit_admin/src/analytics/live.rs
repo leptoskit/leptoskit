@@ -74,6 +74,7 @@ impl Pulse {
 			Status::Connecting => (false, None),
 			Status::Disconnected(reason) => (false, Some(reason)),
 		};
+
 		leptoskit_admin_pages::model::Pulse {
 			per_second: self.per_second,
 			per_minute: self.per_minute,
@@ -307,6 +308,7 @@ impl Hub {
 							Some(cursor) => serde_json::json!({ "cursor": cursor }),
 							None => serde_json::json!({}),
 						};
+
 						self.post_frames(
 							&name,
 							&[
@@ -324,6 +326,7 @@ impl Hub {
 						*self.0.status.lock().unwrap_or_else(PoisonError::into_inner) =
 							Status::Live;
 					}
+
 					ServerFrame::Item { stream, value, .. } if stream == STREAM => {
 						if let Ok(item) = serde_json::from_value::<TailItem>(value) {
 							*cursor = Some(item.event.seq);
@@ -347,6 +350,7 @@ impl Hub {
 							since_credit = 0;
 						}
 					}
+
 					ServerFrame::End {
 						stream,
 						reason,

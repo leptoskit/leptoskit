@@ -159,6 +159,7 @@ fn stored_documents_are_revalidated_without_trusting_flags() {
 	changed["verified"] = true.into();
 	variants.push(changed);
 	let mut changed = original.clone();
+
 	changed["expansions"][0]["name"] = original["baseline"][0]["name"].clone();
 	variants.push(changed);
 	let mut changed = original;

@@ -15,6 +15,7 @@ pub use local::LocalWalletCommands;
 pub use local::LocalWalletEvents;
 #[cfg(feature = "wallet-session")]
 pub use local::local_signing_approval;
+
 #[cfg(feature = "wallet-session")]
 pub use local::local_wallet_channel;
 #[cfg(feature = "wallet-session")]

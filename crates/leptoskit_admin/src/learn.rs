@@ -620,6 +620,7 @@ fn notifications_target(lesson: &Lesson, messaging: &Messaging) -> (String, Stri
 				"Open Sent".to_owned(),
 			),
 		},
+
 		_ => drafts(),
 	}
 }

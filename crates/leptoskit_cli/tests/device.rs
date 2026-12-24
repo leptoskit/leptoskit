@@ -525,6 +525,7 @@ fn install_open_and_sanity_build_documents() {
 		pointer: false,
 	})
 	.unwrap();
+
 	assert!(
 		driven
 			.steps

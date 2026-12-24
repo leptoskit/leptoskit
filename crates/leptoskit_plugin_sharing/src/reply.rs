@@ -72,12 +72,14 @@ impl ShareResult {
 		let status = decoder.u32()?;
 		let raw = decoder.string()?;
 		decoder.finish()?;
+
 		let result = match status {
 			0 => Self::Success(raw.to_owned()),
 			1 => Self::Dismissed,
 			2 => Self::Unavailable,
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		validate_raw(&result, raw)?;
 		Ok(result)
 	}

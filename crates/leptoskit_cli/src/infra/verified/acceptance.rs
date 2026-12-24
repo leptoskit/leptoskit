@@ -75,6 +75,7 @@ fn real_confined_exports_reject_missing_failed_and_nonregular_outputs() {
 			1024,
 		);
 		output(engine, &["rmi", &tag]).unwrap();
+
 		assert!(
 			result.unwrap_err().to_string().contains(expected),
 			"{script}"
@@ -137,6 +138,7 @@ fn real_exported_schema_and_history_substitutions_fail_source_binding() {
 			],
 		)
 		.unwrap();
+
 		let exported = export_document(
 			Engine::Podman,
 			&tag,

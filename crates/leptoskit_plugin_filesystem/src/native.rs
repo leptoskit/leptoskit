@@ -660,6 +660,7 @@ mod tests {
 		fs.remove("notes/drafts").unwrap();
 		fs.remove("notes").unwrap();
 		assert_eq!(fs.list("").unwrap(), [] as [String; 0]);
+
 		assert!(fs.read("missing").is_err());
 	}
 	// Unix symlinks; the Windows equivalent is the junction test below.

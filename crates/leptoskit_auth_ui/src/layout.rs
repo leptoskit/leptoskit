@@ -69,6 +69,7 @@ impl Layout {
 		if let Some(logo) = &mut self.logo {
 			logo.href = Some(href.into());
 		}
+
 		self
 	}
 

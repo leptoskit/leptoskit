@@ -89,6 +89,7 @@ fn web_build(cli: &Path, project: &Path, out: &Path, release: bool, site: bool) 
 
 	if release {
 		build.arg("--release");
+
 		if site {
 			build
 				.env("CARGO_UNSTABLE_BUILD_STD", "std,panic_abort")
@@ -222,10 +223,12 @@ fn assemble(out: &Path, url: &str, mode: Mode) -> Result<&'static str> {
 fn export_schema_aliases(out: &Path) -> Result<()> {
 	std::fs::copy(out.join("docs/schema.json"), out.join("schema.json"))
 		.context("copy the configuration schema to the artifact root")?;
+
 	for llm_file in ["llms.txt", "llms-full.txt"] {
 		std::fs::copy(out.join("docs").join(llm_file), out.join(llm_file))
 			.with_context(|| format!("copy {llm_file} to the artifact root"))?;
 	}
+
 	std::fs::create_dir_all(out.join("schemas"))?;
 
 	for entry in std::fs::read_dir(out.join("docs/schemas"))? {

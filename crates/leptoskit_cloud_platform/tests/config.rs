@@ -199,6 +199,7 @@ fn existing_ha_requires_private_addresses_and_one_provider() {
 		.get_mut("launch")
 		.unwrap()
 		.nodes;
+
 	for (name, address) in [("second", "203.0.113.11"), ("third", "203.0.113.12")] {
 		nodes.insert(
 			name.into(),
@@ -211,6 +212,7 @@ fn existing_ha_requires_private_addresses_and_one_provider() {
 			},
 		);
 	}
+
 	assert!(
 		config
 			.validate()
@@ -218,6 +220,7 @@ fn existing_ha_requires_private_addresses_and_one_provider() {
 			.to_string()
 			.contains("private network")
 	);
+
 	for (index, node) in config
 		.regions
 		.get_mut("eu")
@@ -289,6 +292,7 @@ fn cold_storage_max_connections_and_per_node_isolation() {
 	{
 		*isolation_platform = Some(GvisorPlatform::Kvm);
 	}
+
 	assert!(config.validate().is_err());
 }
 
@@ -304,6 +308,7 @@ fn postgres_pooler_shards_and_storage_limit_validation() {
 	assert_eq!(config.postgres.pooler.default_pool_size, 25);
 	assert_eq!(config.postgres.pooler.max_db_connections, 50);
 	assert_eq!(config.postgres.tenant_storage_limit_mib, 1024);
+
 	assert_eq!(config.postgres.shards, 1);
 
 	// Custom TOML overrides parse cleanly and round-trip.
@@ -320,6 +325,7 @@ fn postgres_pooler_shards_and_storage_limit_validation() {
 	assert!(parsed.postgres.pooler.enabled);
 	assert_eq!(parsed.postgres.pooler.instances, 3);
 	assert_eq!(parsed.postgres.pooler.pool_mode, PoolMode::Session);
+
 	assert_eq!(parsed.postgres.pooler.max_client_conn, 4000);
 	assert_eq!(parsed.postgres.pooler.default_pool_size, 40);
 	assert_eq!(parsed.postgres.pooler.max_db_connections, 80);
@@ -376,6 +382,7 @@ fn postgres_pooler_shards_and_storage_limit_validation() {
 		|c| c.postgres.pooler.default_pool_size = 0,
 		|c| c.postgres.pooler.max_db_connections = 0,
 	];
+
 	for mutate in invalid_cases {
 		let mut bad = config.clone();
 		mutate(&mut bad);
@@ -407,6 +414,7 @@ fn scale_1m_example_scaling_validation_and_dynamic_cidr_limits() {
 	);
 	assert_eq!(scale.scaling.notifications_shards, Some(4));
 	let encoded = toml::to_string(&scale).unwrap();
+
 	assert_eq!(
 		encoded,
 		toml::to_string(&PlatformConfig::parse(&encoded).unwrap()).unwrap()
@@ -463,6 +471,7 @@ fn scale_1m_example_scaling_validation_and_dynamic_cidr_limits() {
 		|c| c.scaling.build_worker_replicas = Some(0),
 		|c| c.scaling.notifications_shards = Some(65),
 	];
+
 	for mutate in invalid_scaling {
 		let mut bad = scale.clone();
 		mutate(&mut bad);

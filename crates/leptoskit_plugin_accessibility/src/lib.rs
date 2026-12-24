@@ -101,12 +101,14 @@ impl Settings {
 	/// and a text scale that isn't a positive number.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
+
 		let mut flag = || match input.u32()? {
 			0 => Ok(None),
 			1 => Ok(Some(false)),
 			2 => Ok(Some(true)),
 			_ => Err(Error::InvalidArgument),
 		};
+
 		let settings = Self {
 			screen_reader: flag()?,
 			reduce_motion: flag()?,
@@ -115,6 +117,7 @@ impl Settings {
 			reduce_transparency: flag()?,
 			text_scale: None,
 		};
+
 		let text_scale = match input.u32()? {
 			0 => None,
 			bits => Some(f32::from_bits(bits)),
@@ -174,11 +177,13 @@ impl Announcement {
 	/// truncated or trailing data, and an unknown urgency.
 	pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
 		let mut input = Decoder::new(bytes);
+
 		let urgency = match input.u32()? {
 			0 => Urgency::Polite,
 			1 => Urgency::Assertive,
 			_ => return Err(Error::InvalidArgument),
 		};
+
 		let text = input.string()?.to_owned();
 		input.finish()?;
 		check(&text)?;
@@ -382,6 +387,7 @@ mod tests {
 			Announcement::decode(&bytes[..bytes.len() - 1]),
 			Err(Error::InvalidArgument)
 		);
+
 		let mut trailing = bytes;
 		trailing.push(0);
 		assert_eq!(Announcement::decode(&trailing), Err(Error::InvalidArgument));

@@ -27,6 +27,7 @@ public final class DevicePlugin: NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard method == 0 || method == 1 else { throw PluginError.unavailable }
+
         guard payload.count == 0 else { throw PluginError.invalidArgument }
 
         return method == 0 ? try DeviceWire.snapshot(facts()) : try DeviceWire.identifiers(identifiers())
@@ -84,6 +85,7 @@ enum DeviceWire {
         output.optional(facts.availableMemory)
         output.u64(facts.totalDisk)
         output.optional(facts.freeDisk)
+
         output.u32(facts.cpuCount)
 
         for text in [
