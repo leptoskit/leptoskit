@@ -10,7 +10,8 @@ use leptoskit_windows::WindowsBackend;
 use leptoskit_windows::WindowsWindow;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Foundation::POINT;
-use windows::Win32::Graphics::Gdi::GetDC;
+use windows::Win32::Graphics::Gdi::DCX_CACHE;
+use windows::Win32::Graphics::Gdi::GetDCEx;
 use windows::Win32::Graphics::Gdi::GetPixel;
 use windows::Win32::Graphics::Gdi::RDW_INVALIDATE;
 use windows::Win32::Graphics::Gdi::RDW_UPDATENOW;
@@ -70,12 +71,13 @@ impl Shown {
 		stops
 	}
 
-	/// The color shown at this point, as `0x00BBGGRR`.
+	/// The color shown at this point, as `0x00BBGGRR`. The window clips its
+	/// children out of what it draws itself, so `GetDC` has no pixel of theirs.
 	fn color(&self, x: i32, y: i32) -> u32 {
 		let scale = self.window.dpi() as f32 / 96.0;
 		// SAFETY: The window belongs to this thread, and gets its context back.
 		unsafe {
-			let context = GetDC(Some(self.window.handle()));
+			let context = GetDCEx(Some(self.window.handle()), None, DCX_CACHE);
 			let color = GetPixel(
 				context,
 				(x as f32 * scale) as i32,
