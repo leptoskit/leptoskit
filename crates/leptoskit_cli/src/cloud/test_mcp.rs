@@ -384,7 +384,7 @@ fn mcp_config_text(result: &Value) -> String {
 	}
 	let _ = writeln!(
 		out,
-		"Add this to your MCP client configuration and export `LEPTOSKIT_CLOUD_TEST_TOKEN` from `lk cloud test token create`:\n"
+		"Add this to your MCP client configuration and export `LEPTOSKIT_CLOUD_TEST_TOKEN` from `lk cloud test token create <name>`:\n"
 	);
 	out.push_str(&pretty);
 	out

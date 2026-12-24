@@ -167,9 +167,9 @@ pub async fn create_token(
 	name: String,
 	scopes: Vec<TokenScope>,
 	#[serde(default)] project: Option<String>,
-	#[serde(default)] environment: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")] environment: Option<String>,
 	#[serde(default)] expires_in_days: Option<u32>,
-	#[serde(default)] expires_in_hours: Option<u32>,
+	#[serde(default, skip_serializing_if = "Option::is_none")] expires_in_hours: Option<u32>,
 ) -> rpc::Result<CreatedToken> {
 	Box::pin(crate::server::tokens::create_token(
 		cx,

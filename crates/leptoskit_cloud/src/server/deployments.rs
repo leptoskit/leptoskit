@@ -1178,7 +1178,8 @@ pub(crate) async fn deploy(
 	if resolved.test_mcp && environment.kind == EnvironmentKind::Production {
 		return Err(rpc::Error::invalid(format!(
 			"invalid_config: environment `{}` has kind `production`, so `test_mcp = true` cannot \
-			 enable it from `leptoskit.toml`; use `lk cloud test enable --window` or `--canary`",
+			 enable it from `leptoskit.toml`; use `lk cloud test enable --window 60m --reason \
+			 <reason>` or `lk cloud test enable --canary --reason <reason>`",
 			environment.name
 		)));
 	}

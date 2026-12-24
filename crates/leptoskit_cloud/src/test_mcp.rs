@@ -227,7 +227,7 @@ pub async fn create_test_mcp_token(
 	project: String,
 	environment: String,
 	name: String,
-	#[serde(default)] expires_in_hours: Option<u32>,
+	#[serde(default, skip_serializing_if = "Option::is_none")] expires_in_hours: Option<u32>,
 ) -> rpc::Result<CreatedToken> {
 	Box::pin(crate::server::test_mcp::create_token(
 		cx,

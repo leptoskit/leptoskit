@@ -2995,7 +2995,7 @@ fn unauthorized_mcp() -> Response {
 	let mut response = refused(
 		StatusCode::UNAUTHORIZED,
 		"unauthorized",
-		"authenticate with a LeptosKit Cloud test token (`lk cloud test token create`) or CLI \
+		"authenticate with a LeptosKit Cloud test token (`lk cloud test token create <name>`) or CLI \
 		 session",
 	);
 	response.headers_mut().insert(
