@@ -987,7 +987,7 @@ impl Yoga {
 		);
 		let basis = padding_box.map(Some);
 		let metrics = BoxMetrics::of(&style, basis);
-		let margins = resolve_margins(&style.margin, Some(padding_box.width));
+		let mut margins = resolve_margins(&style.margin, Some(padding_box.width));
 
 		let left = resolve_signed(style.inset.left, Some(padding_box.width));
 		let right = resolve_signed(style.inset.right, Some(padding_box.width));
@@ -1015,6 +1015,20 @@ impl Yoga {
 		};
 		let size = self.layout_node(child, child_ctx, mode, external);
 
+		if let Some((left, right)) = left.zip(right) {
+			let free = padding_box.width - left - right - size.width - margins.horizontal();
+			let shares = auto_margins(free, style.margin.left, style.margin.right);
+			margins.left += shares.0;
+			margins.right += shares.1;
+		}
+
+		if let Some((top, bottom)) = top.zip(bottom) {
+			let free = padding_box.height - top - bottom - size.height - margins.vertical();
+			let shares = auto_margins(free, style.margin.top, style.margin.bottom);
+			margins.top += shares.0;
+			margins.bottom += shares.1;
+		}
+
 		let x = if let Some(right) = right.filter(|_| direction == Direction::Rtl) {
 			parent_box.width - border.right - right - size.width - margins.right
 		} else if let Some(left) = left {
@@ -1041,6 +1055,21 @@ impl Yoga {
 		layout.height = size.height;
 		layout.content_width = size.width;
 		layout.content_height = size.height;
+	}
+}
+
+/// Shares the space an absolute box leaves between its two insets among the
+/// margins that are `auto`, which centers it when both are.
+///
+/// CSS 2.1 §10.3.7 and §10.6.4. A box larger than the space has none to share.
+fn auto_margins(free: f32, start: Dimension, end: Dimension) -> (f32, f32) {
+	let free = free.max(0.0);
+
+	match (start.is_auto(), end.is_auto()) {
+		(true, true) => (free / 2.0, free / 2.0),
+		(true, false) => (free, 0.0),
+		(false, true) => (0.0, free),
+		(false, false) => (0.0, 0.0),
 	}
 }
 
