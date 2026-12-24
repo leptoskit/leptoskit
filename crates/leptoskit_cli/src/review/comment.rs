@@ -199,9 +199,14 @@ fn body(public: &Public, links: &Links) -> String {
 			)
 		})
 		.unwrap_or_default();
+	let native = if links.app.is_some() {
+		" On a phone, **Open in the app** there runs the native app."
+	} else {
+		""
+	};
 	format!(
 		"{MARK}\n{scan}### Try this change\n\n**[Open the guided review]({guide})** on your \
-		 computer or your phone. {RUNNING}\n\nOr open one version by itself: \
+		 computer or your phone. {RUNNING}{native}\n\nOr open one version by itself: \
 		 [before]({before}), [after]({after}).\n\n{who}\n"
 	)
 }
@@ -249,6 +254,15 @@ mod tests {
 		] {
 			assert!(shared.contains(part), "{part} in {shared}");
 		}
+
+		assert!(!shared.contains("Open in the app"), "{shared}");
+		let native = Links {
+			app: Some("leptoskit://open?url=key".into()),
+			..links()
+		};
+		let shared = body(&public(door(None)), &native);
+		assert!(shared.contains("**Open in the app**"), "{shared}");
+		assert!(!shared.contains("key"), "{shared}");
 
 		let alone = body(&public(door(None)), &links());
 		assert!(alone.contains("It lets in whoever shares it.\n"), "{alone}");
