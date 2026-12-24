@@ -14,6 +14,9 @@ enum WidgetAccessibility {
     /// The text each live region announced last: only a change is news.
     private static let announced = NSMapTable<UIView, NSString>.weakToStrongObjects()
 
+    /// Lets the next text a view is used for speak for itself.
+    static func forget(_ widget: UIView) { announced.removeObject(forKey: widget) }
+
     /// The languages the app names, by the view that holds what is in them.
     private static let languages = NSMapTable<UIView, NSString>.weakToStrongObjects()
 
@@ -216,11 +219,14 @@ enum WidgetAccessibility {
             return
         }
         let text = aria.ariaLiveText ?? ""
+        let before = announced.object(forKey: widget) as String?
 
-        guard announced.object(forKey: widget) as String? != text else { return }
+        guard before != text else { return }
         announced.setObject(text as NSString, forKey: widget)
 
-        guard !text.isEmpty else { return }
+        // One that has just appeared speaks only when it is urgent, as on the web, so a status line doesn't read
+        // itself out as a screen opens.
+        guard !text.isEmpty, before != nil || aria.ariaLive == "assertive" else { return }
         // Low waits for what VoiceOver is saying, and high interrupts it.
         let priority: UIAccessibilityPriority = aria.ariaLive == "assertive" ? .high : .low
         var attributes: [NSAttributedString.Key: Any] = [.accessibilitySpeechAnnouncementPriority: priority]

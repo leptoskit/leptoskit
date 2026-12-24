@@ -450,5 +450,6 @@ struct RecycledViews {
     private static func reset(_ widget: UIView) {
         widget.layer.removeAllAnimations()
         widget.frame = .zero
+        WidgetAccessibility.forget(widget)
     }
 }

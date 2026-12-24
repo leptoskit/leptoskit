@@ -59,10 +59,13 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.ToggleButton
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
 import java.nio.ByteBuffer
+import java.time.Duration
+import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -80,6 +83,10 @@ class WidgetHost(
     val textScale: Float
         get() = TextLayout.scale(context.resources.displayMetrics)
     private val nodes = linkedMapOf<Long, Node>()
+
+    /** The roles the app gives its views, and how many there are of an item in all. */
+    private val roles = WeakHashMap<View, String>()
+    private val setSizes = WeakHashMap<View, Int>()
     private var handle = 0L
     private var applying = 0
     private var dark = false
@@ -1131,10 +1138,23 @@ class WidgetHost(
     ) {
         // The properties travel together, inside one nested object.
         val aria = props.optJSONObject("aria") ?: JSONObject()
-        if (aria.optBoolean("aria_hidden")) {
-            target.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        } else if (target.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
-            target.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        val label = props.string("accessibility_label")
+        val role = aria.string("role")
+        val ignored = role == "none" || role == "presentation"
+        // Left to choose, Android before 16 drops a view that only the app
+        // calls a heading or a list. Its own texts and pictures say so
+        // themselves.
+        target.importantForAccessibility =
+            when {
+                aria.optBoolean("aria_hidden") -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                ignored && target is ImageView -> View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                target is TextView || target is ImageView -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                label != null || (role != null && !ignored) -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                else -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            }
+        // One stop instead of a stop for each part.
+        if (Build.VERSION.SDK_INT >= 28) {
+            target.isScreenReaderFocusable = (label != null && role in READ_AS_ONE) || role in ITEMS
         }
 
         when (aria.string("aria_live")) {
@@ -1143,7 +1163,6 @@ class WidgetHost(
             else -> target.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE)
         }
 
-        val role = aria.string("role")
         val heading = role == "heading"
         val described = aria.string("aria_description")
         val valueText = aria.string("aria_value_text")
@@ -1153,12 +1172,24 @@ class WidgetHost(
         // The current page or step reads as the selected one.
         val current = aria.string("aria_current")?.let { it != "false" } ?: false
         val selected = aria.optBoolean("aria_selected") || current
-        val roleDescription = aria.string("aria_role_description")
+        val roleDescription =
+            aria.string("aria_role_description")
+                ?: props.optJSONObject("extra")?.optJSONObject("role_label")?.string("Str")
+                ?: ROLE_WORDS[role]
         val expanded = if (aria.isNull("aria_expanded")) null else aria.optBoolean("aria_expanded")
         val position = aria.number("aria_pos_in_set", -1.0).toInt()
 
         val setSize = aria.number("aria_set_size", -1.0).toInt()
-        if (role == null && described == null && valueText == null && checked == null && !selected &&
+        if (role == null) roles.remove(target) else roles[target] = role
+        if (setSize <= 0) setSizes.remove(target) else setSizes[target] = setSize
+        // A container whose name goes with what is inside it, rather than
+        // standing for it.
+        val group = label != null && target is ViewGroup && !target.isClickable && role !in READ_AS_ONE
+        val named = group || (label != null && target is EditText)
+        // TalkBack may leave out what a view has to say for half a minute after it
+        // last spoke, unless the view asks for more: the news in it does.
+        val live = target.accessibilityLiveRegion != View.ACCESSIBILITY_LIVE_REGION_NONE
+        if (!live && !named && role == null && described == null && valueText == null && checked == null && !selected &&
             pressed == null && roleDescription == null && expanded == null && position <= 0 && setSize <= 0
         ) {
             target.accessibilityDelegate = null
@@ -1172,6 +1203,25 @@ class WidgetHost(
                     info: AccessibilityNodeInfo,
                 ) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
+                    if (live || host.isClickable) sayEveryChange(info)
+
+                    if (host is EditText && label != null) {
+                        // TalkBack reads what a field holds and then its hint,
+                        // and never its content description.
+                        info.contentDescription = null
+                        info.hintText = label
+
+                        if (host.text.isEmpty()) {
+                            info.text = listOfNotNull(label, host.hint).distinct().joinToString(", ")
+                            info.isShowingHintText = true
+                        }
+                    } else if (group && holdsParts(host as ViewGroup)) {
+                        // A view that has a content description is read as that
+                        // alone, whatever is inside.
+                        info.contentDescription = null
+
+                        if (Build.VERSION.SDK_INT >= 34 && role !in CELLS) info.containerTitle = label
+                    }
                     // TalkBack announces the class name as the control's
                     // kind; the shared resolver already folded labels and
                     // relationships into contentDescription.
@@ -1216,8 +1266,10 @@ class WidgetHost(
                             info.className = "android.widget.Spinner"
                         }
 
+                        // What Material's tabs say they are. TalkBack doesn't
+                        // count the tabs of a `TabWidget`.
                         "tablist" -> {
-                            info.className = "android.widget.TabWidget"
+                            info.className = "android.widget.HorizontalScrollView"
                         }
                     }
 
@@ -1237,11 +1289,19 @@ class WidgetHost(
                         "true" -> {
                             info.isCheckable = true
                             info.isChecked = true
+
+                            if (Build.VERSION.SDK_INT >= 30 && valueText == null && info.className in TOGGLES) {
+                                info.stateDescription = ToggleButton(host.context).textOn
+                            }
                         }
 
                         "false" -> {
                             info.isCheckable = true
                             info.isChecked = false
+
+                            if (Build.VERSION.SDK_INT >= 30 && valueText == null && info.className in TOGGLES) {
+                                info.stateDescription = ToggleButton(host.context).textOff
+                            }
                         }
 
                         // TalkBack would call this state "not checked", so the
@@ -1267,16 +1327,7 @@ class WidgetHost(
                         )
                     }
 
-                    if (position > 0 && setSize > 0) {
-                        info.collectionItemInfo =
-                            AccessibilityNodeInfo.CollectionItemInfo.obtain(
-                                0,
-                                1,
-                                position - 1,
-                                1,
-                                heading,
-                            )
-                    }
+                    count(host, info, position, setSize)
                 }
 
                 override fun performAccessibilityAction(
@@ -1295,6 +1346,73 @@ class WidgetHost(
                 }
             }
     }
+
+    /** Says how many items or cells there are, and which of them this is. */
+    private fun count(
+        host: View,
+        info: AccessibilityNodeInfo,
+        position: Int,
+        setSize: Int,
+    ) {
+        val role = roles[host]
+
+        if (role in TABLES) {
+            val rows = inside(host, ROW).map { inside(it, CELLS).size }
+            info.collectionInfo = AccessibilityNodeInfo.CollectionInfo.obtain(rows.size, rows.maxOrNull() ?: 0, false)
+        } else if (role in LISTS) {
+            val across = role == "tablist"
+            val items = inside(host, LISTED)
+            val size = items.firstNotNullOfOrNull(setSizes::get) ?: items.size
+            info.collectionInfo =
+                AccessibilityNodeInfo.CollectionInfo.obtain(if (across) 1 else size, if (across) size else 1, false)
+        }
+
+        if (role in CELLS) {
+            val row = around(host, ROW) ?: return
+            val table = around(row, TABLES) ?: return
+            info.place(inside(table, ROW).indexOf(row), inside(row, CELLS).indexOf(host), role in HEADERS)
+        } else {
+            val list = if (role in LISTED) around(host, LISTS) else null
+
+            if (list == null && (position <= 0 || setSize <= 0)) return
+            val index = if (position > 0) position - 1 else inside(checkNotNull(list), LISTED).indexOf(host)
+
+            if (roles[list] == "tablist") info.place(0, index, false) else info.place(index, 0, false)
+        }
+    }
+
+    private fun AccessibilityNodeInfo.place(
+        row: Int,
+        column: Int,
+        heading: Boolean,
+    ) {
+        collectionItemInfo = AccessibilityNodeInfo.CollectionItemInfo.obtain(row, 1, column, 1, heading, isSelected)
+    }
+
+    /** The views inside [view] with one of [wanted] roles, without those inside one of them, in order. */
+    private fun inside(
+        view: View,
+        wanted: Set<String>,
+    ): List<View> {
+        val group = view as? ViewGroup ?: return emptyList()
+
+        return (0 until group.childCount).map(group::getChildAt).flatMap { child ->
+            if (roles[child] in wanted) listOf(child) else inside(child, wanted)
+        }
+    }
+
+    /** The nearest view around [view] with one of [wanted] roles. */
+    private fun around(
+        view: View,
+        wanted: Set<String>,
+    ): View? = generateSequence(view.parent as? View) { it.parent as? View }.firstOrNull { roles[it] in wanted }
+
+    private fun holdsParts(group: ViewGroup): Boolean =
+        (0 until group.childCount).map(group::getChildAt).any { child ->
+            child.visibility == View.VISIBLE &&
+                child.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS &&
+                (child.isImportantForAccessibility || (child is ViewGroup && holdsParts(child)))
+        }
 
     private fun update(node: Node) {
         val props = node.props
@@ -2306,7 +2424,6 @@ class WidgetHost(
 
         override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(info)
-            info.className = Button::class.java.name
             info.isClickable = isEnabled
 
             if (isEnabled) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
@@ -2348,6 +2465,71 @@ class WidgetHost(
 
         /** A `Modal` or `Popover` asks to be closed. */
         private const val DISMISS = 12
+
+        /** Words for roles that no class of Android's stands for, for an app without its own. */
+        private val ROLE_WORDS = mapOf("link" to "Link", "tab" to "Tab")
+
+        /** In milliseconds. Android sends one change of a view twice within a few of them. */
+        private const val CHANGE_PAUSE = 100L
+
+        /** Has TalkBack say each change of a view, as Android's support library asks for it. */
+        private fun sayEveryChange(info: AccessibilityNodeInfo) {
+            if (Build.VERSION.SDK_INT >= 34) {
+                info.minDurationBetweenContentChanges = Duration.ofMillis(CHANGE_PAUSE)
+            } else {
+                info.extras.putLong(
+                    "androidx.view.accessibility.AccessibilityNodeInfoCompat.MIN_DURATION_BETWEEN_CONTENT_CHANGES_KEY",
+                    CHANGE_PAUSE,
+                )
+            }
+        }
+
+        /** The classes TalkBack reads as on or off, from their state in words. */
+        private val TOGGLES = setOf("android.widget.Switch", "android.widget.ToggleButton")
+
+        private val HEADERS = setOf("columnheader", "rowheader")
+
+        private val CELLS = HEADERS + setOf("cell", "gridcell")
+
+        private val ROW = setOf("row")
+
+        private val TABLES = setOf("table", "grid", "treegrid")
+
+        /** Roles whose items TalkBack counts, and those of the items. */
+        private val LISTS = setOf("list", "listbox", "menu", "menubar", "radiogroup", "tablist", "tree", "feed")
+
+        private val LISTED =
+            setOf("listitem", "option", "menuitem", "menuitemcheckbox", "menuitemradio", "radio", "tab", "treeitem", "article")
+
+        /** Parts of a list or a table that TalkBack stops at once, for all the text in them. */
+        private val ITEMS = CELLS + setOf("listitem", "treeitem")
+
+        /** Roles read as one thing. The same list as `Role::reads_as_one` in `leptoskit_native`. */
+        private val READ_AS_ONE =
+            setOf(
+                "button",
+                "checkbox",
+                "heading",
+                "img",
+                "link",
+                "math",
+                "menuitem",
+                "menuitemcheckbox",
+                "menuitemradio",
+                "meter",
+                "option",
+                "paragraph",
+                "progressbar",
+                "radio",
+                "scrollbar",
+                "separator",
+                "slider",
+                "switch",
+                "tab",
+                "term",
+                "time",
+                "tooltip",
+            )
 
         private val RADIO_KEYS =
             setOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
