@@ -31,6 +31,9 @@ internal class NativeColorButton(
     var value = BLACK
         private set
 
+    /** Marks the title of the palette with the app's language, for TalkBack. */
+    var spoken: (CharSequence?) -> CharSequence? = { it }
+
     /** The palette, while it is open. */
     var dialog: AlertDialog? = null
         private set
@@ -93,7 +96,7 @@ internal class NativeColorButton(
         val shown =
             AlertDialog
                 .Builder(context)
-                .setTitle(contentDescription)
+                .setTitle(spoken(contentDescription))
                 .setView(scroll)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok, null)

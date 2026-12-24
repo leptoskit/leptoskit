@@ -141,6 +141,8 @@ struct WidgetExtraProps: Decodable, Equatable {
     let focusRing: WidgetTaggedValue?
     /// Whether a checkbox is half ticked: `Element::indeterminate`.
     let indeterminate: WidgetTaggedValue?
+    /// The language tag of what the element holds: `Element::language`.
+    let lang: WidgetTaggedValue?
 }
 
 /// One `PropValue`, tagged with its type. Hosts read only these two so far.
@@ -172,6 +174,9 @@ extension WidgetProps {
 
     /// Whether a checkbox is half ticked, which is shown instead of `checked`.
     var isMixed: Bool { extra?.indeterminate?.bool == true }
+
+    /// The language the app names for what the element holds.
+    var language: String? { extra?.lang?.string }
 
     /// Whether the app paints the control's background, border, or corners,
     /// which replace a field's or button's own chrome: `NativeProps::is_custom_drawn`.

@@ -95,6 +95,9 @@ internal class WidgetProps(
     /** The app's words for a mixed state, for the versions of Android that have none. */
     val mixedLabel: String? = extra?.optJSONObject("mixed_label")?.optString("Str")
 
+    /** The language tag of what the element holds: `Element::language`. */
+    val language: String? = extra?.optJSONObject("lang")?.optString("Str")
+
     /** Whether the layout and text writing direction is right-to-left. */
     val isRtl: Boolean get() = direction == "Rtl"
 
