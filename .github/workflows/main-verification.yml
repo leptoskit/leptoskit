@@ -679,6 +679,12 @@ jobs:
           fi
           bash setup/scripts/test-shard.sh windows-cli --tests --no-fail-fast
 
+      # The tests above build the CLI. The runner it writes into every app is
+      # a template, which nothing else on Windows compiles or starts.
+      - name: start a generated Windows app
+        shell: pwsh
+        run: ./setup/scripts/windows_app_start.ps1
+
   ios-probe:
     name: iOS simulator platform probe
     needs: gate
