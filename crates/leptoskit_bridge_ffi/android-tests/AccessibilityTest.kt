@@ -189,8 +189,36 @@ class AccessibilityTest {
             assertEquals("Sort by", overlay.content.accessibilityPaneTitle)
             assertFalse(overlay.hint)
             update(2, """{"aria":{"role":"tooltip"},"overlay":{"open":false,"anchor":"sort"}}""")
-            assertNull("A hint is called by its text once it opens", overlay.content.accessibilityPaneTitle)
+            assertNull("A hint is announced instead", overlay.content.accessibilityPaneTitle)
             assertTrue(overlay.hint)
+        }
+
+    @Test
+    fun aPopoverIsCalledByTheMenuItHolds() =
+        scene {
+            create(1, "view", "{}")
+            create(2, "popover", """{"overlay":{"open":false,"anchor":"account"}}""", 1)
+            val overlay = (root.getChildAt(0) as ViewGroup).getChildAt(0) as NativeOverlayView
+            assertNull(overlay.title())
+            create(3, "view", "{}", 2)
+            create(4, "view", """{"accessibility_label":"Account","aria":{"role":"menu"}}""", 3)
+            create(5, "pressable", """{"accessibility_label":"Log out","aria":{"role":"menuitem"}}""", 4)
+            assertEquals("Account", overlay.title())
+            create(6, "view", "{}", 3)
+            assertNull("it holds more than the menu", overlay.title())
+            update(2, """{"accessibility_label":"You","overlay":{"open":false,"anchor":"account"}}""")
+            assertEquals("You", overlay.title())
+        }
+
+    @Test
+    fun whatIsAnnouncedIsWhatTheRegionShows() =
+        scene {
+            create(1, "view", """{"aria":{"role":"alert","aria_live":"assertive"}}""")
+            assertEquals("", NativeAccessibility.words(root.getChildAt(0)))
+            create(2, "text", """{"text":"Connection lost"}""", 1)
+            create(3, "view", """{"accessibility_label":"Try again"}""", 1)
+            create(4, "text", """{"text":"Retry"}""", 3)
+            assertEquals("Connection lost Try again", NativeAccessibility.words(root.getChildAt(0)))
         }
 
     @Test
@@ -256,6 +284,10 @@ class AccessibilityTest {
             assertEquals(2, info(table).collectionInfo.columnCount)
             val header = info((table.getChildAt(0) as ViewGroup).getChildAt(1)).collectionItemInfo
             assertEquals(listOf(0, 1), listOf(header.rowIndex, header.columnIndex))
+            create(10, "pressable", """{"accessibility_label":"Sort"}""", 3)
+            if (Build.VERSION.SDK_INT >= 34) {
+                assertNull("a cell is no group", info((table.getChildAt(0) as ViewGroup).getChildAt(0)).containerTitle)
+            }
             @Suppress("DEPRECATION")
             assertTrue(header.isHeading)
             val placed = (table.getChildAt(1) as ViewGroup).getChildAt(0) as ViewGroup

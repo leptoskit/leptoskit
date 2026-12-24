@@ -47,6 +47,7 @@ import android.widget.Switch
 import android.widget.TextView
 import org.json.JSONObject
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -218,6 +219,7 @@ internal class NativeWidgetRenderer(
             passFocusOn()
             presentOverlays()
             moveFocus()
+            props.accessibility.announceUnseen()
         } finally {
             retargeted.clear()
             focusTarget = null
@@ -228,7 +230,8 @@ internal class NativeWidgetRenderer(
 
     /**
      * A control the app turns off while it has focus, as "Next page" is on the last page, hands focus to the
-     * nearest one that is on. Android would send it, and TalkBack after it, to the first control on the page.
+     * nearest one that is on, and to one beside it before one above or below. Android would send it, and
+     * TalkBack after it, to the first control on the page.
      */
     private fun passFocusOn() {
         val from = props.turnedOff ?: return
@@ -241,7 +244,12 @@ internal class NativeWidgetRenderer(
                 group
                     .getFocusables(View.FOCUS_FORWARD)
                     .filter { it !== group }
-                    .minByOrNull { it.middle().run { hypot(x - place.x, y - place.y) } }
+                    .minWithOrNull(
+                        compareBy(
+                            { abs(it.middle().y - place.y) >= (it.height + from.height) / 2f },
+                            { it.middle().run { hypot(x - place.x, y - place.y) } },
+                        ),
+                    )
             }.firstOrNull()
             ?.requestFocus()
     }
@@ -781,6 +789,8 @@ internal class NativeWidgetRenderer(
         val input = EditText(context)
         input.id = View.generateViewId()
         input.isSingleLine = true
+        // Layout decides how tall a field is, and the theme's own space could cut its text off.
+        input.setPadding(input.paddingLeft, 0, input.paddingRight, 0)
         // After single-line mode, which would replace the password masking.
         if (secure) {
             input.inputType =
@@ -1216,6 +1226,20 @@ internal class NativeSelectSpinner(
     /** The line that shows the app's own value. */
     private var chosen = INVALID_POSITION
 
+    /** Whether the list is opening, so that TalkBack starts at the chosen line. */
+    private var opens = false
+
+    override fun performClick(): Boolean {
+        opens = true
+
+        return super.performClick()
+    }
+
+    /** Android reports the option the app shows as a choice, and TalkBack says it on opening the page. */
+    override fun sendAccessibilityEvent(eventType: Int) {
+        if (eventType != android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SELECTED) super.sendAccessibilityEvent(eventType)
+    }
+
     /**
      * A choice in the list, which Android makes with this call. Its selection event comes a moment later, and
      * is lost when the app draws again in between.
@@ -1291,15 +1315,45 @@ internal class NativeSelectSpinner(
             view.isEnabled = isEnabled(position)
 
             if (rows[position].heading) {
-                (view as? android.widget.CheckedTextView)?.run {
-                    setTypeface(typeface, android.graphics.Typeface.BOLD)
-                    checkMarkDrawable = null
-                }
+                (view as? TextView)?.run { setTypeface(typeface, android.graphics.Typeface.BOLD) }
                 if (android.os.Build.VERSION.SDK_INT >= 28) view.isAccessibilityHeading = true
+            } else if (rows[position].option != null) {
+                // The theme's own lines do not show which of them is chosen.
+                (view as? android.widget.CheckedTextView)?.checkMarkDrawable = mark()
             }
+
+            if (position == chosen && opens) startAt(view)
 
             return view
         }
+
+        private fun mark(): android.graphics.drawable.Drawable? {
+            val style = context.obtainStyledAttributes(intArrayOf(android.R.attr.listChoiceIndicatorSingle))
+
+            return style.getDrawable(0).also { style.recycle() }
+        }
+    }
+
+    /**
+     * Moves TalkBack to a line once the window of the list takes input, which TalkBack waits for as well. Android
+     * also makes lines only to measure them, and those never get into a window.
+     */
+    private fun startAt(line: View) {
+        line.addOnAttachStateChangeListener(
+            object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) {
+                    view.removeOnAttachStateChangeListener(this)
+
+                    if (!opens) return
+                    opens = false
+                    view.viewTreeObserver.addOnWindowFocusChangeListener { focused ->
+                        if (focused) view.post { view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+                    }
+                }
+
+                override fun onViewDetachedFromWindow(view: View) = Unit
+            },
+        )
     }
 }
 

@@ -48,7 +48,7 @@ internal class NativeWidgetProps(
     /** The text style each label last received. */
     private val textStyles = WeakHashMap<TextView, TextStyle>()
     private val keyListeners = WeakHashMap<EditText, android.text.method.KeyListener?>()
-    private val accessibility = NativeAccessibility()
+    val accessibility = NativeAccessibility()
 
     /** The widget that had input focus when the app turned it off. */
     var turnedOff: View? = null

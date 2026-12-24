@@ -1,5 +1,6 @@
 package dev.leptoskit.mobile
 
+import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -11,6 +12,7 @@ import android.widget.AdapterView
 import android.widget.EditText
 import android.widget.ImageView
 import android.widget.ScrollView
+import android.widget.TextView
 import android.widget.ToggleButton
 import java.util.WeakHashMap
 
@@ -34,15 +36,16 @@ internal class NativeAccessibility {
 
         if (aria == null) {
             // A reused view, or one whose app took its ARIA properties back.
-            if (delegates.isNotEmpty() && delegates.remove(widget) != null) {
-                describe(widget, WidgetAria(), null)
-                widget.importantForAccessibility = natural(widget)
-                widget.accessibilityDelegate = null
-            }
+            val before = (if (delegates.isEmpty()) null else delegates.remove(widget)) ?: return
+            describe(widget, WidgetAria(), null)
+            widget.importantForAccessibility = natural(widget)
+            widget.accessibilityDelegate = null
+            announceState(widget, before.aria, WidgetAria())
 
             return
         }
         val known = delegates[widget]
+        val before = known?.aria ?: WidgetAria()
 
         if (known?.aria == aria && known.label == props.accessibilityLabel) return
         describe(widget, aria, props.accessibilityLabel)
@@ -52,12 +55,10 @@ internal class NativeAccessibility {
             delegates[widget] = delegate
             widget.accessibilityDelegate = delegate
         } else {
-            val changed = known.aria != aria
             known.aria = aria
             known.label = props.accessibilityLabel
-
-            if (changed) announceState(widget)
         }
+        announceState(widget, before, aria)
     }
 
     /** The properties Android keeps on the view, rather than asking the delegate for them. */
@@ -81,6 +82,12 @@ internal class NativeAccessibility {
                 else -> View.ACCESSIBILITY_LIVE_REGION_NONE
             }
 
+        if (widget.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_NONE) {
+            said.remove(widget)
+        } else if (!said.containsKey(widget)) {
+            said[widget] = null
+        }
+
         if (Build.VERSION.SDK_INT >= 28) {
             // TalkBack reads a pane's title when it appears, as it does an activity's. Without one it calls
             // a popover "Popup window".
@@ -98,8 +105,16 @@ internal class NativeAccessibility {
             View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
 
-    /** TalkBack repeats the state of the view it is on when that state changes. */
-    private fun announceState(widget: View) {
+    /**
+     * TalkBack says the state of the view it is on again when that state changes. A description is no state to
+     * it, so the new one goes with the event: it is how a column says that it is sorted.
+     */
+    private fun announceState(
+        widget: View,
+        before: WidgetAria,
+        aria: WidgetAria,
+    ) {
+        if (before == aria || !widget.isAttachedToWindow) return
         val manager = widget.context.getSystemService(AccessibilityManager::class.java)
 
         if (manager?.isEnabled != true) return
@@ -111,7 +126,27 @@ internal class NativeAccessibility {
             } else {
                 AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
             }
+        aria.description?.takeIf { it != before.description }?.let(event.text::add)
         widget.sendAccessibilityEventUnchecked(event)
+    }
+
+    /** What each live region said last, by its view. */
+    private val said = WeakHashMap<View, String?>()
+
+    /**
+     * Says the live regions whose words changed out of sight. TalkBack listens only to what is on the screen,
+     * and an alert may be further down the page than the button that caused it.
+     */
+    fun announceUnseen() {
+        for (entry in said) {
+            val view = entry.key
+            val words = words(view)
+            val before = entry.setValue(words)
+
+            if (before == null || before == words || words.isEmpty()) continue
+            // Once Android has made room for the new words: an empty region is nowhere on the screen either.
+            view.post { if (view.isShown && !view.getGlobalVisibleRect(Rect())) announce(view, words) }
+        }
     }
 
     private inner class AriaDelegate(
@@ -162,7 +197,8 @@ internal class NativeAccessibility {
                 val holds = holdsParts(host as ViewGroup)
                 info.contentDescription = label.takeUnless { holds }
 
-                if (Build.VERSION.SDK_INT >= 34) info.containerTitle = label.takeIf { holds }
+                // A cell is named by its column already.
+                if (Build.VERSION.SDK_INT >= 34) info.containerTitle = label.takeIf { holds && aria.role !in CELLS }
             }
         }
 
@@ -364,6 +400,26 @@ internal class NativeAccessibility {
     }
 
     companion object {
+        /** What a view says: its name, or the texts in it. */
+        fun words(view: View): String {
+            val name = view.contentDescription ?: (view as? TextView)?.text
+
+            if (name != null) return name.toString()
+            val parts = (view as? ViewGroup)?.let { group -> (0 until group.childCount).map { words(group.getChildAt(it)) } }
+
+            return parts.orEmpty().filter(String::isNotBlank).joinToString(" ")
+        }
+
+        /**
+         * Has TalkBack say [words] that the window of [view] shows where it does not listen. Android would
+         * rather have an app show its words than announce them, which is why this is deprecated.
+         */
+        @Suppress("DEPRECATION")
+        fun announce(
+            view: View,
+            words: String,
+        ) = view.rootView.announceForAccessibility(words)
+
         /**
          * Whether a text is a stop of its own. TalkBack joins the texts of a container that is directly inside
          * a scrolling view, which would read a whole section of a page in one go.

@@ -232,8 +232,30 @@ class NativeControlsTest {
             renderer.render(RenderBatch(null, listOf(RenderMutation.UpdateProps(1, chosen))))
             assertEquals("Nigeria", select.selectedItem)
             assertEquals("Nigeria", select.stateDescription)
+
+            fun mark(line: Int) =
+                (select.adapter as android.widget.SpinnerAdapter)
+                    .getDropDownView(line, null, root)
+                    .let { it as android.widget.CheckedTextView }
+                    .checkMarkDrawable
+            assertNull("a heading cannot be chosen", mark(0))
+            assertNotNull("an option shows whether it is", mark(1))
             assertEquals(5, select.adapter.count)
             assertEquals(listOf("ng"), events)
+        }
+
+    @Test
+    fun aLowFieldStillShowsItsText() =
+        onMain {
+            val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
+            val renderer = NativeWidgetRenderer(root, { _, _, _ -> })
+
+            for (kind in listOf("text_input", "password_input", "number_input")) {
+                root.removeAllViews()
+                renderer.render(RenderBatch(1, listOf(RenderMutation.Create(1, kind, WidgetProps(value = "Oslo")))))
+                val field = root.getChildAt(0) as EditText
+                assertEquals(kind, 0, field.paddingTop + field.paddingBottom)
+            }
         }
 
     @Test
@@ -255,11 +277,15 @@ class NativeControlsTest {
                         RenderMutation.InsertChild(1, 3, 1),
                         RenderMutation.InsertChild(3, 4, 0),
                         RenderMutation.InsertChild(3, 5, 1),
+                        RenderMutation.Create(6, "button", WidgetProps()),
+                        RenderMutation.InsertChild(3, 6, 2),
                         RenderMutation.UpdateLayout(1, 0.0, 0.0, 300.0, 300.0),
                         RenderMutation.UpdateLayout(2, 0.0, 0.0, 100.0, 50.0),
                         RenderMutation.UpdateLayout(3, 0.0, 200.0, 300.0, 50.0),
                         RenderMutation.UpdateLayout(4, 0.0, 0.0, 100.0, 50.0),
                         RenderMutation.UpdateLayout(5, 200.0, 0.0, 100.0, 50.0),
+                        // Nearer, but on the next line.
+                        RenderMutation.UpdateLayout(6, 200.0, 50.0, 100.0, 50.0),
                     ),
                 ),
             )
@@ -272,7 +298,7 @@ class NativeControlsTest {
             val pager = page.getChildAt(1) as FrameLayout
             val (previous, next) = pager.getChildAt(0) to pager.getChildAt(1)
             // As with a keyboard: a button takes no focus from a touch.
-            for (button in listOf(page.getChildAt(0), previous, next)) button.isFocusableInTouchMode = true
+            for (button in listOf(page.getChildAt(0), previous, next, pager.getChildAt(2))) button.isFocusableInTouchMode = true
             assertTrue(next.requestFocus())
             renderer.render(RenderBatch(null, listOf(RenderMutation.UpdateProps(5, off), RenderMutation.UpdateProps(4, WidgetProps()))))
             assertTrue("Previous page is beside it", previous.isFocused)
