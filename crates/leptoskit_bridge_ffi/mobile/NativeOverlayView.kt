@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Color
+import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
@@ -13,11 +14,58 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.Window
 import android.widget.FrameLayout
 import android.widget.PopupWindow
 import org.json.JSONObject
 import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Which side of its anchor a popover opens on, and which edges line up, as in Rust's `Placement` and in its
+ * order. The start edge is the right one in a right-to-left popover.
+ */
+internal enum class OverlayPlacement(
+    private val above: Boolean,
+    /** How much of the room left beside the popover is on its start side. */
+    private val along: Float,
+) {
+    BELOW_START(false, 0f),
+    BELOW(false, 0.5f),
+    BELOW_END(false, 1f),
+    ABOVE_START(true, 0f),
+    ABOVE(true, 0.5f),
+    ABOVE_END(true, 1f),
+    ;
+
+    /**
+     * The upper left corner of a popover beside [anchor]. One with no room on its side goes to the other side
+     * when that has room, and it stays inside [visible], the part of the window a person can see.
+     */
+    fun corner(
+        anchor: Rect,
+        width: Int,
+        height: Int,
+        visible: Rect,
+        rtl: Boolean,
+    ): Point {
+        val left = anchor.left + ((anchor.width() - width) * if (rtl) 1 - along else along).roundToInt()
+        val over = anchor.top - height
+        val fitsAbove = over >= visible.top
+        val fitsBelow = anchor.bottom + height <= visible.bottom
+        val top = if (fitsAbove && (above || !fitsBelow)) over else anchor.bottom
+
+        return Point(
+            left.coerceAtMost(visible.right - width).coerceAtLeast(visible.left),
+            top.coerceAtMost(visible.bottom - height).coerceAtLeast(visible.top),
+        )
+    }
+
+    companion object {
+        fun named(name: String): OverlayPlacement = entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: BELOW_START
+    }
+}
 
 /** What a `Modal` or `Popover` shows, as `Element::modal` and `Element::popover` set it. */
 internal data class OverlayState(
@@ -26,6 +74,7 @@ internal data class OverlayState(
     val initialFocus: String?,
     /** The `id` of the element a popover hangs from. */
     val anchor: String? = null,
+    val placement: OverlayPlacement = OverlayPlacement.BELOW_START,
 ) {
     companion object {
         fun fromJson(overlay: JSONObject) =
@@ -33,6 +82,7 @@ internal data class OverlayState(
                 overlay.optBoolean("open"),
                 if (overlay.isNull("initial_focus")) null else overlay.getString("initial_focus"),
                 if (overlay.isNull("anchor")) null else overlay.getString("anchor"),
+                OverlayPlacement.named(overlay.optString("placement")),
             )
     }
 }
@@ -101,6 +151,9 @@ internal class NativeOverlayView(
     /** The view a popover hangs from. */
     var anchor: View? = null
 
+    /** Whether the popover reads from the right, so that its start edge is the right one. */
+    var rtl = false
+
     /** A `Tooltip`: a few words beside a control, with nothing inside to move to. */
     var hint = false
 
@@ -118,6 +171,20 @@ internal class NativeOverlayView(
 
     /** What the popup window hangs from, and how far from that view's lower left corner it is. */
     private var hangsFrom: Triple<View, Int, Int>? = null
+
+    /** The view whose corner layout measures an open popover from. */
+    private var below: View? = null
+
+    /** Where the popup window was last put, in its parent window. */
+    private val placed = Rect()
+
+    /** Keeps an open popover beside its anchor while that moves, as when the on-screen keyboard opens. */
+    private val follow =
+        ViewTreeObserver.OnPreDrawListener {
+            settle()
+            true
+        }
+    private var followed: ViewTreeObserver? = null
 
     /** The overlay's frame, in pixels from the viewport's corner. */
     private val frame = Rect()
@@ -252,7 +319,7 @@ internal class NativeOverlayView(
             else -> end
         }
 
-    /** Layout has already placed the popover beside its anchor, so the popup window goes exactly there. */
+    /** Shows the popup window, or moves it to where it belongs now. */
     private fun showPopup(
         viewport: View,
         leaveFocus: Boolean,
@@ -273,7 +340,7 @@ internal class NativeOverlayView(
                 // A touch outside asks the app, and the popup stays until the app closes it.
                 popup.setTouchInterceptor { view, event ->
                     val outside =
-                        event.actionMasked == MotionEvent.ACTION_OUTSIDE ||
+                        (event.actionMasked == MotionEvent.ACTION_OUTSIDE && !onAnchor(event)) ||
                             (
                                 event.actionMasked == MotionEvent.ACTION_DOWN &&
                                     (event.x < 0 || event.y < 0 || event.x >= view.width || event.y >= view.height)
@@ -284,16 +351,16 @@ internal class NativeOverlayView(
                 }
                 // Back closes a popup window itself. The app is told, and the
                 // popup comes back with the next batch if the app keeps it open.
-                popup.setOnDismissListener { if (!closing) dismissed() }
+                popup.setOnDismissListener {
+                    unfollow()
+
+                    if (!closing) dismissed()
+                }
                 this.popup = popup
             }
         // Inside a dialog, the viewport's corner is that modal's content.
         val below = enclosing() ?: viewport
-        val origin = IntArray(2)
-        below.getLocationInWindow(origin)
-        val left = origin[0] + frame.left
-        val top = origin[1] + frame.top
-
+        this.below = below
         val opens = !popup.isShowing
 
         if (opens) {
@@ -301,14 +368,11 @@ internal class NativeOverlayView(
             // Below the on-screen keyboard, whose touches would else count as outside the popup.
             popup.inputMethodMode = if (leaveFocus) PopupWindow.INPUT_METHOD_NEEDED else PopupWindow.INPUT_METHOD_FROM_FOCUSABLE
         }
-        val anchor = anchor?.takeIf { it.isAttachedToWindow && it.rootView === below.rootView }
+        settle()
 
-        if (anchor != null) {
-            hang(popup, anchor, left, top)
-        } else if (opens) {
-            popup.showAtLocation(below, Gravity.NO_GRAVITY, left, top)
+        if (opens) {
+            followed = below.viewTreeObserver.also { it.addOnPreDrawListener(follow) }
         }
-        popup.update(left, top, frame.width(), frame.height())
 
         // TalkBack's cursor stays on the control a hint is about, and it passes over a window without focus.
         if (opens && hint) onHint?.invoke(below)
@@ -317,9 +381,76 @@ internal class NativeOverlayView(
     }
 
     /**
+     * Puts the popup window beside its anchor as the screen shows that now. Layout knows neither how far Android
+     * has moved the page for the on-screen keyboard nor what the keyboard covers. Without an anchor in this
+     * window the popover goes where layout put it.
+     */
+    private fun settle() {
+        val popup = popup ?: return
+        val below = below?.takeIf { it.isAttachedToWindow } ?: return
+        val anchor = anchor?.takeIf { it.isAttachedToWindow && it.rootView === below.rootView }
+        val page = inWindow(below)
+        val corner =
+            if (anchor == null) {
+                Point(page.left + frame.left, page.top + frame.top)
+            } else {
+                val placement = state?.placement ?: OverlayPlacement.BELOW_START
+                placement.corner(inWindow(anchor), frame.width(), frame.height(), visible(below, page), rtl)
+            }
+        val place = Rect(corner.x, corner.y, corner.x + frame.width(), corner.y + frame.height())
+
+        if (popup.isShowing && place == placed && anchor === hangsFrom?.first) return
+
+        if (anchor != null) {
+            hang(popup, anchor, place.left, place.top)
+        } else if (!popup.isShowing) {
+            popup.showAtLocation(below, Gravity.NO_GRAVITY, place.left, place.top)
+        }
+        popup.update(place.left, place.top, place.width(), place.height())
+        placed.set(place)
+    }
+
+    private fun unfollow() {
+        followed?.takeIf { it.isAlive }?.removeOnPreDrawListener(follow)
+        followed = null
+    }
+
+    /** Where a view is in its window. */
+    private fun inWindow(view: View): Rect {
+        val corner = IntArray(2).also(view::getLocationInWindow)
+
+        return Rect(corner[0], corner[1], corner[0] + view.width, corner[1] + view.height)
+    }
+
+    /** The part of [page] that neither the system nor the on-screen keyboard covers, in its window. */
+    private fun visible(
+        below: View,
+        page: Rect,
+    ): Rect {
+        val onScreen = IntArray(2).also(below::getLocationOnScreen)
+        val shown = Rect().also(below::getWindowVisibleDisplayFrame)
+        shown.offset(page.left - onScreen[0], page.top - onScreen[1])
+
+        return if (shown.intersect(page)) shown else page
+    }
+
+    /**
+     * Whether a touch is on the control the popover hangs from. A popover that leaves input focus alone lets the
+     * touch through to that control, which answers it itself.
+     */
+    private fun onAnchor(event: MotionEvent): Boolean {
+        val anchor = anchor?.takeIf { it.isAttachedToWindow } ?: return false
+        val corner = IntArray(2).also(anchor::getLocationOnScreen)
+        val x = event.rawX - corner[0]
+        val y = event.rawY - corner[1]
+
+        return x >= 0 && y >= 0 && x < anchor.width && y < anchor.height
+    }
+
+    /**
      * Ties the popup window to the view it hangs from. A screen reader then goes from that view into the popup
      * and back, and the popup moves along when the page scrolls. Android would scroll the page to make a
-     * drop-down fit, so it gets its size afterwards: layout has already placed it.
+     * drop-down fit, so it gets its size afterwards: [settle] has already found where it fits.
      */
     private fun hang(
         popup: PopupWindow,
@@ -367,6 +498,7 @@ internal class NativeOverlayView(
         closing = true
         dialog?.takeIf { it.isShowing }?.dismiss()
         popup?.takeIf { it.isShowing }?.dismiss()
+        unfollow()
         hangsFrom = null
         closing = false
     }
