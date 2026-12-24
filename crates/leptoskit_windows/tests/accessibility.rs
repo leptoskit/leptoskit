@@ -23,6 +23,7 @@ use leptoskit_native::Invalid;
 use leptoskit_native::NativeSurface;
 use leptoskit_native::Role;
 use leptoskit_native::SelectOption;
+use leptoskit_native::SliderState;
 use leptoskit_native::components::*;
 use leptoskit_windows::WindowsBackend;
 use leptoskit_windows::WindowsWindow;
@@ -31,10 +32,14 @@ use windows::Win32::System::Com::CLSCTX_INPROC_SERVER;
 use windows::Win32::System::Com::COINIT_MULTITHREADED;
 use windows::Win32::System::Com::CoCreateInstance;
 use windows::Win32::System::Com::CoInitializeEx;
+use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
+use windows::Win32::UI::WindowsAndMessaging::CHILDID_SELF;
 use windows::Win32::UI::WindowsAndMessaging::MWMO_INPUTAVAILABLE;
 use windows::Win32::UI::WindowsAndMessaging::MsgWaitForMultipleObjectsEx;
+use windows::Win32::UI::WindowsAndMessaging::OBJID_CLIENT;
 use windows::Win32::UI::WindowsAndMessaging::QS_ALLINPUT;
+use windows::core::Interface;
 
 /// How long the client may take to answer before the test fails.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -407,6 +412,62 @@ fn a_screen_reader_hears_names_roles_and_states() {
 	assert_eq!(email.control, UIA_EditControlTypeId);
 	assert_eq!(email.help, "We never share it");
 	assert_eq!(email.traits, ["required", "invalid", "focusable"]);
+}
+
+/// A window's class, description, and value as MSAA has them, which is where
+/// NVDA reads the controls that Windows draws.
+fn through_msaa(element: &IUIAutomationElement) -> windows::core::Result<[String; 3]> {
+	let mut control = std::ptr::null_mut();
+
+	// SAFETY: As in `Client::elements`. On success, `control` holds the one
+	// reference to the interface that was asked for.
+	unsafe {
+		AccessibleObjectFromWindow(
+			element.CurrentNativeWindowHandle()?,
+			OBJID_CLIENT.0 as u32,
+			&IAccessible::IID,
+			&raw mut control,
+		)?;
+		let control = IAccessible::from_raw(control);
+		let itself = VARIANT::from(CHILDID_SELF as i32);
+
+		Ok([
+			element.CurrentClassName()?.to_string(),
+			control.get_accDescription(&itself)?.to_string(),
+			control
+				.get_accValue(&itself)
+				.unwrap_or_default()
+				.to_string(),
+		])
+	}
+}
+
+#[test]
+fn nvda_hears_what_the_app_adds() {
+	let form = || {
+		View().class("w-full h-full p-4 gap-2").children([
+			TextInput()
+				.aria_label("Email")
+				.aria_description("We never share it"),
+			Slider(SliderState::new(0.0, 100.0, 40.0, None).unwrap())
+				.aria_label("Volume")
+				.aria_description("For this room only")
+				.aria_value_text("Quiet"),
+			Button("Bold").aria_pressed(true),
+		])
+	};
+	let [email, volume, bold] = show(form, |window| {
+		let client = Client::new(window)?;
+		Ok([
+			through_msaa(&client.named("Email")?)?,
+			through_msaa(&client.named("Volume")?)?,
+			through_msaa(&client.named("Bold")?)?,
+		])
+	});
+
+	assert_eq!(email[1], "We never share it");
+	assert_eq!(volume[1..], ["For this room only", "Quiet"]);
+	assert_eq!(bold[0], "Leptoskit.NativeButton", "NVDA would not ask us");
 }
 
 #[test]

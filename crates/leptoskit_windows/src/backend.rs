@@ -52,6 +52,10 @@ use crate::pointer::Tooltip;
 use crate::pointer::sync_tooltip;
 
 const FRAME_CLASS: PCWSTR = w!("Leptoskit.NativeFrame");
+/// Windows's own `BUTTON` under a name of ours. NVDA reads a window called
+/// `BUTTON` through MSAA, which knows neither links, tabs, nor what is pressed
+/// or expanded; under another name it asks our UI Automation provider.
+const BUTTON_CLASS: PCWSTR = w!("Leptoskit.NativeButton");
 pub(crate) const SLIDER_TICKS: i32 = 1_000_000;
 
 /// A Win32 renderer owned by the thread on which it was created.
@@ -256,6 +260,18 @@ impl WindowsBackend {
 			};
 
 			if RegisterClassW(&raw const class) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS
+			{
+				return Err(windows::core::Error::from_win32());
+			}
+
+			let mut button = WNDCLASSW::default();
+			GetClassInfoW(None, w!("BUTTON"), &raw mut button)?;
+			button.style &= !CS_GLOBALCLASS;
+			button.hInstance = instance.into();
+			button.lpszClassName = BUTTON_CLASS;
+
+			if RegisterClassW(&raw const button) == 0
+				&& GetLastError() != ERROR_CLASS_ALREADY_EXISTS
 			{
 				return Err(windows::core::Error::from_win32());
 			}
@@ -1294,7 +1310,7 @@ impl Widget {
 				.map_or_else(|| self.font.borrow().0, |font| font.0);
 			self.update_control(control, props, font);
 
-			if !crate::accessibility::speaks_for(self, control) && self.kind != NativeKind::Slider {
+			if !crate::accessibility::speaks_for(self, control) {
 				crate::accessibility::annotate_control(
 					&self.accessibility,
 					control,
@@ -1436,10 +1452,11 @@ impl Widget {
 			}
 
 			if self.kind == NativeKind::Slider {
+				let value = props.slider.unwrap_or_default().value().to_string();
 				self.accessibility.annotate_text(
 					control,
 					PROPID_ACC_VALUE,
-					&props.slider.unwrap_or_default().value().to_string(),
+					props.aria().value_text.as_deref().unwrap_or(&value),
 				);
 			}
 
@@ -2253,10 +2270,10 @@ fn create_windows(parking: HWND, kind: NativeKind) -> (HWND, HWND, Option<HWND>,
 			NativeKind::Text | NativeKind::TextRun | NativeKind::RichText => {
 				Some((w!("STATIC"), SS_LEFT.0 | SS_NOPREFIX.0))
 			}
-			NativeKind::Button => Some((w!("BUTTON"), BS_PUSHBUTTON as u32)),
+			NativeKind::Button => Some((BUTTON_CLASS, BS_PUSHBUTTON as u32)),
 			// What it holds is in front of it. Without the clip the button
 			// draws over that each time it changes its look.
-			NativeKind::Pressable => Some((w!("BUTTON"), BS_PUSHBUTTON as u32 | WS_CLIPSIBLINGS.0)),
+			NativeKind::Pressable => Some((BUTTON_CLASS, BS_PUSHBUTTON as u32 | WS_CLIPSIBLINGS.0)),
 			NativeKind::Switch => Some((w!("BUTTON"), BS_CHECKBOX as u32)),
 			// The one that can also be half ticked.
 			NativeKind::Checkbox => Some((w!("BUTTON"), BS_3STATE as u32)),
@@ -2414,7 +2431,6 @@ fn msaa_role(role: Option<Role>, kind: NativeKind) -> u32 {
 		Some(Role::MenuBar) => ROLE_SYSTEM_MENUBAR,
 		Some(Role::Toolbar) => ROLE_SYSTEM_TOOLBAR,
 		Some(Role::Alert) => ROLE_SYSTEM_ALERT,
-		Some(Role::Status | Role::Log) => ROLE_SYSTEM_STATUSBAR,
 		Some(Role::Dialog | Role::AlertDialog) => ROLE_SYSTEM_DIALOG,
 		Some(Role::Table | Role::Grid | Role::TreeGrid) => ROLE_SYSTEM_TABLE,
 		Some(Role::Row) => ROLE_SYSTEM_ROW,
