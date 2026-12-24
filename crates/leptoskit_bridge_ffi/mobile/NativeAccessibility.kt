@@ -67,12 +67,13 @@ internal class NativeAccessibility {
         val before = known?.aria ?: WidgetAria()
 
         known?.mixedLabel = props.mixedLabel
+        known?.roleLabel = props.roleLabel
 
         if (known?.aria == aria && known.label == props.accessibilityLabel) return
         describe(widget, aria, props.accessibilityLabel)
 
         if (known == null) {
-            val delegate = AriaDelegate(aria, props.accessibilityLabel, props.mixedLabel)
+            val delegate = AriaDelegate(aria, props.accessibilityLabel, props.mixedLabel, props.roleLabel)
             delegates[widget] = delegate
             widget.accessibilityDelegate = delegate
         } else {
@@ -258,6 +259,7 @@ internal class NativeAccessibility {
         var aria: WidgetAria,
         var label: String?,
         var mixedLabel: String?,
+        var roleLabel: String?,
     ) : LanguageDelegate() {
         override fun describe(
             host: View,
@@ -370,7 +372,9 @@ internal class NativeAccessibility {
             info: AccessibilityNodeInfo,
         ) {
             aria.valueText?.let { if (Build.VERSION.SDK_INT >= 30) info.stateDescription = spoken(host, it) }
-            aria.roleDescription?.let { info.extras.putCharSequence(ROLE_DESCRIPTION, spoken(host, it)) }
+            (aria.roleDescription ?: roleLabel ?: ROLE_WORDS[aria.role])?.let {
+                info.extras.putCharSequence(ROLE_DESCRIPTION, spoken(host, it))
+            }
             aria.description?.let {
                 when {
                     // How a column is sorted: TalkBack repeats a state that changes.
@@ -552,6 +556,12 @@ internal class NativeAccessibility {
 
         /** The classes TalkBack reads as on or off. */
         val TOGGLES = setOf("android.widget.Switch", "android.widget.ToggleButton")
+
+        /**
+         * Roles that no class of Android's stands for. `ComponentLabels` holds an app's own words, and these are
+         * its defaults.
+         */
+        val ROLE_WORDS = mapOf("link" to "Link", "tab" to "Tab")
 
         /** Roles that take a view's own meaning away. */
         val IGNORED = setOf("none", "presentation")

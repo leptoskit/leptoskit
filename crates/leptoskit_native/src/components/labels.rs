@@ -39,6 +39,11 @@ pub struct ComponentLabels {
 	/// What `TalkBack` calls a half-ticked box, or a toggle that is neither
 	/// on nor off. Every other screen reader has a word of its own for it.
 	pub partially_checked: String,
+	/// What `TalkBack` calls a tab. Android has no word of its own for it, and
+	/// would say "button".
+	pub tab: String,
+	/// What `TalkBack` calls a link, for the same reason.
+	pub link: String,
 }
 
 impl Default for ComponentLabels {
@@ -52,6 +57,8 @@ impl Default for ComponentLabels {
 			notifications: "Notifications".to_owned(),
 			dismiss_notification: "Dismiss notification".to_owned(),
 			partially_checked: "Partially checked".to_owned(),
+			tab: "Tab".to_owned(),
+			link: "Link".to_owned(),
 		}
 	}
 }
@@ -89,5 +96,10 @@ pub fn provide_component_labels(labels: impl Fn() -> ComponentLabels + Send + Sy
 
 /// The words for a component that is being built now.
 pub(crate) fn labels() -> ComponentLabels {
-	use_context::<Provided>().map_or_else(ComponentLabels::default, |provided| (provided.0)())
+	provided_labels().unwrap_or_default()
+}
+
+/// The app's own words, if it has any.
+pub(crate) fn provided_labels() -> Option<ComponentLabels> {
+	use_context::<Provided>().map(|provided| (provided.0)())
 }

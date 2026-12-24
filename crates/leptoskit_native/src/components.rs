@@ -68,6 +68,7 @@ pub use kit::*;
 pub use labels::ComponentLabels;
 pub(crate) use labels::labels;
 pub use labels::provide_component_labels;
+pub(crate) use labels::provided_labels;
 pub use toast::Toast;
 pub use toast::ToastAction;
 pub use toast::ToastIcon;
