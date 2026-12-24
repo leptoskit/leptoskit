@@ -268,7 +268,8 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
     }
 
     func makeChoice(_ id: Int, radio: Bool) -> UIButton {
-        let button = ChoiceButton(type: .system)
+        // A system button draws a filled box behind its picture while it is selected.
+        let button = ChoiceButton(type: .custom)
         button.radio = radio
         button.addAction(UIAction { [weak self, weak button] _ in
             guard let self, let button else { return }
