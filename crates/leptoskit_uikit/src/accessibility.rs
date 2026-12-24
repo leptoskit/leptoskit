@@ -279,6 +279,16 @@ pub(crate) fn move_cursor(view: &UIView) {
 	}
 }
 
+/// Tells `VoiceOver` that things came or went, or its next swipe passes over
+/// what a press just opened. Its cursor stays where it is.
+pub(crate) fn rearranged() {
+	// SAFETY: the layout-changed notification takes no element, and UIKit
+	// exports this immutable notification constant.
+	unsafe {
+		UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, None);
+	}
+}
+
 /// Announces live-region text to assistive technology.
 pub(crate) fn announce(text: &str) {
 	let argument: Retained<AnyObject> = NSString::from_str(text).into();

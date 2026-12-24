@@ -191,7 +191,7 @@ enum WidgetStyle {
             let state = props.slider ?? .initial
             slider.value = state.coordinate
             slider.minimumTrackTintColor = tint
-            slider.accessibilityValue = props.aria?.resolvedValueText ?? String(state.value)
+            slider.accessibilityValue = props.aria?.resolvedValueText ?? state.value.formatted()
         }
 
         if let progress = widget as? LinearProgressView { progress.apply(props) }

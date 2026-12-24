@@ -192,6 +192,11 @@ extension UIKitControls {
                 control?.accessibilityValue == UISwitch(on: true).accessibilityValue,
                 "a switch keeps saying whether it is on")
         }
+        try containing("view", "slider", #"{"slider":{"min":0,"max":100,"value":40}}"#) { slider, _, update in
+            record(slider.accessibilityValue == "40", "a slider says a whole number as one")
+            try update(#"{"slider":{"min":0,"max":100,"value":40},"aria":{"aria_value_text":"Quiet"}}"#)
+            record(slider.accessibilityValue == "Quiet", "or the app's own words")
+        }
     }
 }
 
