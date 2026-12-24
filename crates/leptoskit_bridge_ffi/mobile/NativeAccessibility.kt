@@ -213,8 +213,11 @@ internal class NativeAccessibility {
     /**
      * Finds out which live regions have news, and says it for those out of sight. TalkBack listens only to what is
      * on the screen, and an alert may be further down the page than the button that caused it.
+     *
+     * TalkBack breaks off what it says to name a control that gets focus. So [afterFocus], when one just has, the
+     * news waits until TalkBack is on that.
      */
-    fun announceNews() {
+    fun announceNews(afterFocus: Boolean = false) {
         for (entry in said) {
             val view = entry.key
             val words = words(view)
@@ -229,6 +232,19 @@ internal class NativeAccessibility {
             quiet -= view
 
             if (words.isEmpty()) continue
+
+            if (afterFocus) {
+                quiet += view
+                val say =
+                    Runnable {
+                        // It has changed again since, and TalkBack has said so.
+                        if (!quiet.remove(view) || said[view] != words) return@Runnable
+
+                        if (view.isShown) announce(view, spoken(view, words))
+                    }
+                view.postDelayed(say, FOCUS_PAUSE)
+                continue
+            }
             // Once Android has made room for the new words: an empty region is nowhere on the screen either.
             view.post { if (view.isShown && !view.getGlobalVisibleRect(Rect())) announce(view, spoken(view, words)) }
         }
@@ -592,6 +608,9 @@ internal class NativeAccessibility {
 
         /** In milliseconds. Android sends one change of a view twice within a few of them. */
         const val CHANGE_PAUSE = 100L
+
+        /** In milliseconds. TalkBack takes a moment to follow focus, and says the control before what comes next. */
+        const val FOCUS_PAUSE = 400L
 
         /** Where Android's support library puts that before Android 14. */
         const val CHANGE_PAUSE_KEY =
