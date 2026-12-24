@@ -1,10 +1,13 @@
 package dev.leptoskit.mobile
 
+import android.content.Intent
 import android.graphics.Rect
+import android.os.SystemClock
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.widget.CompoundButton
 import android.widget.EditText
@@ -19,6 +22,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeNotNull
 import org.junit.Test
 
 /** Exercises the same renderer generated APKs use, with real Android controls. */
@@ -716,7 +720,8 @@ class NativeControlsTest {
             height: Int = 30,
             visible: Rect = page,
             rtl: Boolean = false,
-        ) = corner(anchor, 40, height, visible, rtl).let { it.x to it.y }
+            isAbove: Boolean? = null,
+        ) = corner(anchor, 40, height, visible, rtl, isAbove).let { it.x to it.y }
 
         assertEquals(100 to 220, OverlayPlacement.BELOW_START.at(anchor))
         assertEquals(120 to 220, OverlayPlacement.BELOW.at(anchor))
@@ -728,12 +733,92 @@ class NativeControlsTest {
         // The on-screen keyboard covers what is below 260: the list opens above its field.
         val typing = Rect(0, 80, 400, 260)
         assertEquals(100 to 100, OverlayPlacement.BELOW_START.at(anchor, height = 100, visible = typing))
+        // It gets shorter as the person types, and stays above until it no longer fits there.
+        assertEquals(100 to 190, OverlayPlacement.BELOW_START.at(anchor, height = 10, visible = typing, isAbove = true))
+        assertEquals(100 to 220, OverlayPlacement.BELOW_START.at(anchor, height = 130, isAbove = true))
         // There is no room above either, so it is moved up until all of it shows.
         assertEquals(100 to 120, OverlayPlacement.BELOW_START.at(anchor, height = 140, visible = typing))
         assertEquals(360 to 120, OverlayPlacement.BELOW_START.at(Rect(380, 100, 420, 120), visible = typing))
 
         assertEquals(OverlayPlacement.ABOVE_END, props("""{"overlay":{"open":true,"placement":"above_end"}}""").overlay?.placement)
         assertEquals(OverlayPlacement.BELOW_START, props("""{"overlay":{"open":true}}""").overlay?.placement)
+    }
+
+    /** Needs real windows and real touches, so it is left out where the app can't be started. */
+    @Test
+    fun aPressOnAFieldLeavesItsListOpen() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext
+        val launch = app.packageManager.getLaunchIntentForPackage(app.packageName)
+        assumeNotNull(launch)
+        val activity = instrumentation.startActivitySync(checkNotNull(launch).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val asked = mutableListOf<Long>()
+        val root = FrameLayout(activity)
+
+        fun place(
+            id: Long,
+            top: Double,
+            height: Double,
+        ) = RenderMutation.UpdateLayout(id, 20.0, top, 200.0, height)
+
+        onMain {
+            activity.addContentView(root, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            NativeWidgetRenderer(root, { id, _, _ -> asked.add(id) }).render(
+                RenderBatch(
+                    1,
+                    listOf(
+                        RenderMutation.Create(1, "view", props("""{"background_color":"#ffffffff"}""")),
+                        RenderMutation.Create(2, "button", props("""{"id":"city","text":"City"}""")),
+                        RenderMutation.Create(
+                            3,
+                            "popover",
+                            props("""{"aria":{"role":"tooltip"},"overlay":{"open":true,"anchor":"city"}}"""),
+                        ),
+                        RenderMutation.Create(4, "text", props("""{"text":"Copenhagen"}""")),
+                        RenderMutation.InsertChild(1, 2, 0),
+                        RenderMutation.InsertChild(1, 3, 1),
+                        RenderMutation.InsertChild(3, 4, 0),
+                        RenderMutation.UpdateLayout(1, 0.0, 0.0, 320.0, 600.0),
+                        place(2, 200.0, 48.0),
+                        place(3, 248.0, 80.0),
+                        place(4, 0.0, 20.0),
+                    ),
+                ),
+            )
+        }
+        instrumentation.waitForIdleSync()
+        val page = root.getChildAt(0) as ViewGroup
+        val popover = page.getChildAt(1) as NativeOverlayView
+
+        fun press(
+            x: Float,
+            y: Float,
+        ) {
+            val start = SystemClock.uptimeMillis()
+
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                instrumentation.sendPointerSync(MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, x, y, 0))
+            }
+            instrumentation.waitForIdleSync()
+        }
+        val corner = IntArray(2)
+
+        onMain {
+            assertTrue("The list shows", popover.showing)
+            page.getChildAt(0).getLocationOnScreen(corner)
+        }
+        press(corner[0] + 20f, corner[1] + 20f)
+        onMain {
+            assertTrue("The control answers a press on it", 2L in asked)
+            assertFalse("which does not ask to close the list", 3L in asked)
+            assertTrue("and leaves it open", popover.showing)
+        }
+        press(corner[0] + 20f, corner[1] / 2f)
+        onMain {
+            assertTrue("A press elsewhere asks", 3L in asked)
+            assertTrue("and the app closes it", popover.showing)
+            activity.finish()
+        }
     }
 
     private fun props(json: String) = WidgetProps.fromJson(JSONObject(json))
