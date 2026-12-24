@@ -1129,6 +1129,8 @@ pub fn Toast(
 		.test_id(format!("toast-{}", item.id))
 		.background(Color::rgba(255, 255, 255, 255))
 		.color(Color::rgba(0x0f, 0x0f, 0x13, 255))
+		// White on a white page, it would only be words over other words.
+		.border(1.0, Color::rgba(0x0f, 0x0f, 0x13, 56))
 		.corner_radius(TOAST_SIZE / 2.0)
 		.layout_transition(Curve::spring(MORPH_SPRING))
 		.transition(Transition::spring(MORPH_SPRING))
