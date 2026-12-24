@@ -59,6 +59,6 @@ The path after `asset://` is relative to `assets/`, separated by `/`, and must s
 
 ## A missing picture
 
-A picture that isn't in the app is a mistake you should see at once, so a debug build stops on it. The iOS, macOS, and Android apps show an error that names the source and where it looked; HarmonyOS shows the same error in every build. A release build logs the error and leaves the image empty, so one missing picture never takes the screen down. In the browser, a missing picture is a failed request in the developer tools and the browser's broken-image mark.
+A picture that isn't in the app is a mistake you should see at once, so a debug build stops on it. The iOS, macOS, and Android apps show an error that names the source and where it looked; HarmonyOS shows the same error in every build. A release build logs the error and leaves the image empty, so one missing picture never takes the screen down. The same goes for a local file that is gone and for a source that a native app doesn't load, such as a web address. In the browser, a missing picture is a failed request in the developer tools and the browser's broken-image mark.
 
 HarmonyOS projects made before `asset://` keep their own `entry/src/main/ets/pages/Index.ets`. Copy the image handling from a new project's, or recreate the host, to show bundled pictures there.
