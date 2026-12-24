@@ -9,7 +9,8 @@ cd examples/dev_client
 cargo test
 # on a machine with the Android SDK or Xcode:
 leptoskit build --platform android
-leptoskit build --platform ios
+leptoskit build --platform ios          # an iPhone
+leptoskit native build ios-simulator    # the simulator, which has no camera: paste the address
 ```
 
 `leptoskit review --phone` prints a code too. The app then runs a change before and after it, switches when you do so on the computer, and tells the review which screen you are on, so it can outline what is different. See [Guided reviews](https://leptoskit.dev/docs/guide/45-guided-reviews.html).

@@ -5,6 +5,7 @@ use std::sync::Arc;
 use leptoskit::prelude::Element;
 use leptoskit::prelude::RwSignal;
 use leptoskit::prelude::component;
+use leptoskit_plugin_dev_client::Error;
 use leptoskit_router::Route;
 
 use crate::home::Session;
@@ -52,6 +53,7 @@ fn follow(url: String) {
 	let _ = url;
 }
 
-fn scan() -> Option<String> {
-	None
+/// The phones read codes with the plugin's own call. Nothing else has a reader.
+fn scan() -> Result<String, Error> {
+	Err(Error::Unavailable)
 }
