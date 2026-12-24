@@ -277,15 +277,35 @@ internal class NativeWidgetRenderer(
 
     /**
      * Carries out a one-shot focus request. A text field takes input focus.
-     * Other views take it only outside touch mode, as with a keyboard or a
-     * remote, so TalkBack's cursor is moved to them as well.
+     * Other views take it only outside touch mode, as with a keyboard, a
+     * braille display or a remote, so TalkBack's cursor is moved to them as well.
      */
     private fun moveFocus() {
         val view = focusTarget?.let { widgets[it] } ?: return
 
         returning = null
-        view.requestFocus()
+        if (!view.requestFocus()) holdFocus(view)
         focusScreenReader(view)
+    }
+
+    /**
+     * Gives input focus to a view that nobody can press, such as the heading of a new screen, until the person
+     * moves on. Outside touch mode something always has it: with the last screen gone Android would pick a
+     * control, and TalkBack would leave the heading for it. The next Tab goes on from here.
+     */
+    private fun holdFocus(view: View) {
+        if (view.isInTouchMode || view.isFocusable) return
+        val highlight = view.defaultFocusHighlightEnabled
+        view.isFocusable = true
+        view.defaultFocusHighlightEnabled = false
+        view.setOnFocusChangeListener { _, focused ->
+            if (!focused) {
+                view.onFocusChangeListener = null
+                view.isFocusable = false
+                view.defaultFocusHighlightEnabled = highlight
+            }
+        }
+        view.requestFocus()
     }
 
     /**
