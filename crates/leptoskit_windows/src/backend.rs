@@ -855,6 +855,10 @@ impl Widget {
 		// frame/document.
 		unsafe {
 			if GetParent(self.composition).ok() != Some(physical_parent) {
+				if physical_parent == self.parking {
+					keep_keyboard(self.composition);
+				}
+
 				SetParent(self.composition, Some(physical_parent))
 					.expect("owned group can be reparented");
 			}
@@ -2227,6 +2231,7 @@ impl NativeBackend for WindowsBackend {
 				// SAFETY: Parking keeps detached windows owned until Delete
 				// arrives.
 				unsafe {
+					keep_keyboard(child.composition);
 					SetParent(child.composition, Some(self.parking))
 						.expect("owned child can be detached");
 				}
@@ -2287,6 +2292,18 @@ impl Drop for WindowsBackend {
 		// only after any in-flight native callback also releases its widget.
 		unsafe {
 			let _ = DestroyWindow(self.parking);
+		}
+	}
+}
+
+/// Leaves the keyboard with the window on screen when `group`, which is about
+/// to go to the parking window, holds the control with focus. Windows would
+/// send every key there too, where nobody sees what they do.
+unsafe fn keep_keyboard(group: HWND) {
+	// SAFETY: The caller owns the group, and the queries only read.
+	unsafe {
+		if IsChild(group, GetFocus()).as_bool() {
+			let _ = SetFocus(Some(GetAncestor(group, GA_ROOT)));
 		}
 	}
 }
