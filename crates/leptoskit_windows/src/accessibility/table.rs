@@ -115,31 +115,6 @@ fn headers(
 	array(&headers)
 }
 
-/// All the text in a cell, which is its name, as in a browser.
-pub(super) fn words(widget: &Widget) -> String {
-	let mut words = Vec::new();
-
-	for child in widget.children.borrow().iter() {
-		let props = child.props.borrow();
-
-		if props.aria().is_hidden() || props.hidden == Some(true) {
-			continue;
-		}
-
-		let own = props
-			.accessibility_label
-			.as_deref()
-			.or(props.text.as_deref());
-		let said = own.map_or_else(|| self::words(child), str::to_owned);
-
-		if !said.is_empty() {
-			words.push(said);
-		}
-	}
-
-	words.join(" ")
-}
-
 fn provider(widget: &Rc<Widget>) -> IRawElementProviderSimple {
 	ElementProvider {
 		widget: Rc::downgrade(widget),

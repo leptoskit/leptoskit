@@ -371,7 +371,9 @@ impl WindowsWindow {
 	fn route(&self, message: &MSG) {
 		crate::overlay::press(message);
 
-		if crate::keys::offer(message, self.hwnd, || self.state.root.borrow().upgrade()) {
+		if crate::keys::offer(message, self.hwnd, || self.state.root.borrow().upgrade())
+			|| crate::overlay::escape(message)
+		{
 			return;
 		}
 

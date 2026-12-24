@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use leptoskit_native::Aria;
 use leptoskit_native::Color;
+use leptoskit_native::Live;
 use leptoskit_native::Mutation;
 use leptoskit_native::MutationList;
 use leptoskit_native::NativeBackend;
@@ -534,16 +535,44 @@ impl Widget {
 			.as_ref()
 			.and_then(|overlay| overlay.initial_focus.clone())
 			.and_then(|name| self.named(&name));
+		let hint = self.props.borrow().aria().role == Some(Role::Tooltip);
 		// A list of suggestions names the field it hangs from, which is
-		// typed in while the list is open.
-		let outside = self.kind == NativeKind::Popover
-			&& named.as_ref().is_some_and(|target| !target.is_inside(self));
+		// typed in while the list is open. A hint is only read, and so is
+		// anything else that holds no control: the keyboard would be lost
+		// in it.
+		let passive = self.kind == NativeKind::Popover
+			&& named.as_ref().map_or_else(
+				|| hint || !self.holds_control(),
+				|target| !target.is_inside(self),
+			);
 
-		if shell.present(self, outside) {
+		if !shell.present(self, passive) {
+			return;
+		}
+
+		if hint && let Some(this) = self.this.upgrade() {
+			let words = crate::accessibility::words(self);
+			crate::accessibility::say(&this, &words, Live::Polite);
+		}
+
+		if !passive || named.is_some() {
 			shell.focus(
 				named.and_then(|target| target.control.filter(|_| target.control_alive.get())),
 			);
 		}
+	}
+
+	/// Whether Tab stops at something inside this.
+	fn holds_control(&self) -> bool {
+		self.children.borrow().iter().any(|child| {
+			let stops = child.control.is_some_and(|control| {
+				// SAFETY: The query accepts any window handle, live or not.
+				let style = unsafe { GetWindowLongPtrW(control, GWL_STYLE) } as u32;
+				style & WS_TABSTOP.0 != 0
+			});
+
+			child.interactive() && (stops || child.holds_control())
+		})
 	}
 
 	/// The widget in this tree whose `id` is `name`.
@@ -1920,7 +1949,7 @@ impl WindowsBackend {
 		if let NativeKind::Text = widget.kind
 			&& let Some(words) = widget.props.borrow().spoken_text()
 		{
-			crate::accessibility::say(widget, words, leptoskit_native::Live::Polite);
+			crate::accessibility::say(widget, words, Live::Polite);
 		}
 
 		let Some(control) = widget
