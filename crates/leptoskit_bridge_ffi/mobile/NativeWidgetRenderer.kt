@@ -238,7 +238,7 @@ internal class NativeWidgetRenderer(
             passFocusOn()
             presentOverlays()
             moveFocus()
-            props.accessibility.announceUnseen()
+            props.accessibility.announceNews()
         } finally {
             retargeted.clear()
             focusTarget = null
