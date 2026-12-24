@@ -73,7 +73,7 @@ fn long_page() -> String {
 
 #[test]
 fn a_menu_opens_where_its_button_has_scrolled_to() {
-	let backend = HeadlessBackend::new().presenting_overlays();
+	let backend = HeadlessBackend::new().with_popovers_that_stay_put();
 	let mut host = WasmHost::new(backend, long_page().as_bytes()).unwrap();
 	host.start(400.0, 300.0).unwrap();
 	let page = host.surface().root().unwrap();
@@ -84,12 +84,12 @@ fn a_menu_opens_where_its_button_has_scrolled_to() {
 	};
 
 	// Nothing in the guest listens for this.
-	let scroll = NativeEvent::Scroll {
+	let scroll = |offset_y| NativeEvent::Scroll {
 		offset_x: 0.0,
-		offset_y: 350.0,
+		offset_y,
 	};
 	assert_eq!(
-		host.dispatch(page, &scroll).unwrap(),
+		host.dispatch(page, &scroll(350.0)).unwrap(),
 		EventOutcome::Unhandled
 	);
 	assert_eq!(
@@ -100,5 +100,12 @@ fn a_menu_opens_where_its_button_has_scrolled_to() {
 	assert_eq!(
 		host.surface().frame(popover).map(|frame| frame.y),
 		Some(82.0)
+	);
+
+	// An open menu goes along with its button.
+	host.dispatch(page, &scroll(300.0)).unwrap();
+	assert_eq!(
+		host.surface().frame(popover).map(|frame| frame.y),
+		Some(132.0)
 	);
 }

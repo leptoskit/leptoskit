@@ -420,6 +420,10 @@ impl<B: NativeBackend> DirectHost<B> {
 			self.render()?;
 		}
 
+		if matches!(event, NativeEvent::Scroll { .. }) {
+			self.surface.follow_scroll(target);
+		}
+
 		Ok(outcome)
 	}
 

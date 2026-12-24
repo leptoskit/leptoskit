@@ -2253,6 +2253,10 @@ impl NativeBackend for WindowsBackend {
 		true
 	}
 
+	fn popovers_stay_put(&self) -> bool {
+		true
+	}
+
 	fn scroll_bar_width(&self) -> f32 {
 		let dpi = self.dpi.get();
 		// SAFETY: A query that takes two numbers.

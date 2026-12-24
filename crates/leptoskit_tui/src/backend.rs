@@ -661,6 +661,10 @@ impl NativeBackend for TuiBackend {
 		true
 	}
 
+	fn popovers_stay_put(&self) -> bool {
+		true
+	}
+
 	fn apply(&mut self, mutations: &leptoskit_native::MutationList) {
 		for mutation in mutations.mutations() {
 			self.apply_one(mutation);
