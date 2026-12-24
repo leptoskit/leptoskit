@@ -19,6 +19,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.ToggleButton
 import java.time.Duration
+import java.util.Collections
 import java.util.Locale
 import java.util.WeakHashMap
 
@@ -89,6 +90,8 @@ internal class NativeAccessibility {
     fun adopt(widget: View) {
         if (!isLayout(widget) && widget !in delegates) widget.accessibilityDelegate = plain
 
+        if (widget in said) said[widget] = null
+
         when (widget) {
             is NativeSelectSpinner -> widget.spoken = { spoken(widget, it) }
             is NativeColorButton -> widget.spoken = { spoken(widget, it) }
@@ -151,6 +154,8 @@ internal class NativeAccessibility {
             said[widget] = null
         }
 
+        if (widget.accessibilityLiveRegion != View.ACCESSIBILITY_LIVE_REGION_POLITE) quiet.remove(widget)
+
         if (Build.VERSION.SDK_INT >= 28) {
             // TalkBack reads a pane's title when it appears, as it does an activity's. Without one it calls
             // a popover "Popup window".
@@ -196,20 +201,34 @@ internal class NativeAccessibility {
         widget.sendAccessibilityEventUnchecked(event)
     }
 
-    /** What each live region said last, by its view. */
+    /** What each live region said last, by its view, or `null` for one that has just come. */
     private val said = WeakHashMap<View, String?>()
 
     /**
-     * Says the live regions whose words changed out of sight. TalkBack listens only to what is on the screen,
-     * and an alert may be further down the page than the button that caused it.
+     * The polite regions whose words are still those they came with. That is no news, so TalkBack takes them for
+     * plain text, and a screen that opens with a status line doesn't read it out.
      */
-    fun announceUnseen() {
+    private val quiet = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+
+    /**
+     * Finds out which live regions have news, and says it for those out of sight. TalkBack listens only to what is
+     * on the screen, and an alert may be further down the page than the button that caused it.
+     */
+    fun announceNews() {
         for (entry in said) {
             val view = entry.key
             val words = words(view)
             val before = entry.setValue(words)
 
-            if (before == null || before == words || words.isEmpty()) continue
+            if (before == words) continue
+
+            if (before == null && view.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE) {
+                quiet += view
+                continue
+            }
+            quiet -= view
+
+            if (words.isEmpty()) continue
             // Once Android has made room for the new words: an empty region is nowhere on the screen either.
             view.post { if (view.isShown && !view.getGlobalVisibleRect(Rect())) announce(view, spoken(view, words)) }
         }
@@ -276,6 +295,8 @@ internal class NativeAccessibility {
             states(host, info)
             hints(host, info)
 
+            info.liveRegion = if (host in quiet) View.ACCESSIBILITY_LIVE_REGION_NONE else host.accessibilityLiveRegion
+
             if (aria.role in TABLES || aria.role in CELLS) grid(host, info) else collection(host, info)
         }
 
@@ -306,8 +327,10 @@ internal class NativeAccessibility {
                     info.isShowingHintText = true
                 }
             } else if (isGroup(host)) {
-                // A view that has a content description is read as that alone, whatever is inside.
-                val holds = holdsParts(host as ViewGroup)
+                // A view that has a content description is read as that alone, whatever is inside. The name of a
+                // live region is its news.
+                val holds =
+                    host.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_NONE && holdsParts(host as ViewGroup)
                 info.contentDescription = label.takeUnless { holds }
 
                 // A cell is named by its column already.
