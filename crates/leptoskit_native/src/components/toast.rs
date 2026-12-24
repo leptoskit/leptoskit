@@ -12,9 +12,11 @@
 //! run entering / layout transitions play the springs; others still show the
 //! correct resting phase (compact circle or open pill) without interpolating.
 //!
-//! Drive phase and life timers with [`Toaster::poll`]: pass a monotonic
-//! `Instant` from the host clock or from tests. Auto-dismiss pauses while
-//! [`Toaster::pause`] is held (hover / focus), like Ding.
+//! Drive phase and life timers with [`Toaster::poll_at`], which takes the time
+//! on any clock and says how long to wait until the next call. Where
+//! `Instant::now` works, which is not in an app that runs as Wasm,
+//! [`Toaster::poll`] takes that instead. Auto-dismiss pauses while
+//! [`Toaster::pause_at`] is held (hover / focus), like Ding.
 
 #![allow(non_snake_case)]
 
@@ -423,13 +425,25 @@ impl Default for ToasterState {
 	}
 }
 
+/// What one toast waits for, on the clock [`Toaster::poll_at`] is given.
 #[derive(Debug)]
 struct Entry {
-	phase_at: Option<Instant>,
-	life_started: Option<Instant>,
+	phase_at: Option<Duration>,
+	life_started: Option<Duration>,
 	remaining: Duration,
 	base: Duration,
 	paused: bool,
+}
+
+impl Entry {
+	/// When the toast changes next, if a poll has set that.
+	fn due(&self) -> Option<Duration> {
+		self.phase_at.or_else(|| {
+			let started = self.life_started.filter(|_| !self.paused)?;
+
+			Some(started.saturating_add(self.remaining))
+		})
+	}
 }
 
 /// Ding-style toaster: one live toast that morphs, with timed phases.
@@ -444,7 +458,10 @@ pub struct Toaster {
 	counter: u64,
 	announce_flip: bool,
 	/// When the live regions lose their words, once a poll has set it.
-	news_until: Option<Instant>,
+	news_until: Option<Duration>,
+	/// The first instant [`Self::poll`] or [`Self::pause`] was given, which is
+	/// zero on the clock they pass on.
+	epoch: Option<Instant>,
 }
 
 impl Default for Toaster {
@@ -465,6 +482,7 @@ impl Toaster {
 			counter: 0,
 			announce_flip: false,
 			news_until: None,
+			epoch: None,
 		}
 	}
 
@@ -686,13 +704,21 @@ impl Toaster {
 		}
 	}
 
-	/// Pauses auto-dismiss for one toast, or every toast when `id` is `None`.
+	/// Pauses auto-dismiss as [`Self::pause_at`] does, for a host that drives
+	/// the toasts with [`Self::poll`].
 	pub fn pause(&mut self, id: Option<&str>, now: Instant) {
+		let now = self.since_epoch(now);
+		self.pause_at(id, now);
+	}
+
+	/// Pauses auto-dismiss for one toast, or every toast when `id` is `None`.
+	/// `now` is on the clock that [`Self::poll_at`] is given.
+	pub fn pause_at(&mut self, id: Option<&str>, now: Duration) {
 		let Some(id) = id else {
 			let ids: Vec<_> = self.entries.keys().cloned().collect();
 
 			for id in ids {
-				self.pause(Some(&id), now);
+				self.pause_at(Some(&id), now);
 			}
 
 			return;
@@ -709,12 +735,16 @@ impl Toaster {
 		entry.paused = true;
 
 		if let Some(started) = entry.life_started.take() {
-			let elapsed = now.saturating_duration_since(started);
-			entry.remaining = entry.remaining.saturating_sub(elapsed);
+			let elapsed = now.saturating_sub(started);
+			// Zero would keep the toast for good.
+			entry.remaining = entry
+				.remaining
+				.saturating_sub(elapsed)
+				.max(Duration::from_millis(1));
 		}
 	}
 
-	/// Resumes auto-dismiss after [`Self::pause`].
+	/// Resumes auto-dismiss after [`Self::pause_at`].
 	pub fn resume(&mut self, id: Option<&str>) {
 		let Some(id) = id else {
 			let ids: Vec<_> = self.entries.keys().cloned().collect();
@@ -732,11 +762,22 @@ impl Toaster {
 		}
 	}
 
-	/// Advances phase and life timers. Call from the host clock or tests.
+	/// Advances the toasts as [`Self::poll_at`] does, by the system's clock.
 	///
-	/// `now` should be monotonic. Phase deadlines are absolute instants
-	/// recorded on the first poll after a phase change.
-	pub fn poll(&mut self, now: Instant) {
+	/// `Instant::now` panics in an app that runs as Wasm, which is every web
+	/// app and every generated native app. Those call [`Self::poll_at`].
+	pub fn poll(&mut self, now: Instant) -> Option<Duration> {
+		let now = self.since_epoch(now);
+		self.poll_at(now)
+	}
+
+	/// Advances phase and life timers to `now`, the time on any clock that only
+	/// goes forward. Use the same clock for every call.
+	///
+	/// Returns how long to wait before the next call, or `None` when nothing
+	/// changes until a toast is shown, updated, resumed or dismissed. Call it
+	/// after each of these too.
+	pub fn poll_at(&mut self, now: Duration) -> Option<Duration> {
 		let ids: Vec<_> = self
 			.state
 			.toasts
@@ -745,7 +786,7 @@ impl Toaster {
 			.collect();
 
 		for id in ids {
-			self.poll_one(&id, now);
+			while self.poll_one(&id, now) {}
 		}
 
 		if !(self.state.status.is_empty() && self.state.alert.is_empty())
@@ -753,11 +794,24 @@ impl Toaster {
 		{
 			self.forget_news();
 		}
+
+		self.entries
+			.values()
+			.filter_map(Entry::due)
+			.chain(self.news_until)
+			.min()
+			.map(|due| due.saturating_sub(now))
 	}
 
-	fn poll_one(&mut self, id: &str, now: Instant) {
+	fn since_epoch(&mut self, now: Instant) -> Duration {
+		now.saturating_duration_since(*self.epoch.get_or_insert(now))
+	}
+
+	/// Whether this moved the toast into another phase, whose own time starts
+	/// with the next call.
+	fn poll_one(&mut self, id: &str, now: Duration) -> bool {
 		let Some(phase) = self.find(id).map(|toast| toast.phase) else {
-			return;
+			return false;
 		};
 		let mut open_due = false;
 		let mut close_due = false;
@@ -766,7 +820,7 @@ impl Toaster {
 
 		{
 			let Some(entry) = self.entries.get_mut(id) else {
-				return;
+				return false;
 			};
 
 			match phase {
@@ -781,7 +835,7 @@ impl Toaster {
 					if !entry.paused && !entry.remaining.is_zero() {
 						let started = *entry.life_started.get_or_insert(now);
 
-						if now.saturating_duration_since(started) >= entry.remaining {
+						if now.saturating_sub(started) >= entry.remaining {
 							entry.life_started = None;
 							life_due = true;
 						}
@@ -818,6 +872,8 @@ impl Toaster {
 		if exit_due {
 			self.forget(id);
 		}
+
+		open_due || life_due || close_due
 	}
 
 	fn bump(&mut self, id: &str) {
@@ -1441,6 +1497,65 @@ mod tests {
 		toaster.poll(start + OPEN_DELAY + DEFAULT_DURATION + CLOSING_DURATION); // arm exit
 		toaster.poll(start + OPEN_DELAY + DEFAULT_DURATION + CLOSING_DURATION + EXIT_DURATION);
 		assert_eq!(toaster.state().toasts.len(), 0);
+	}
+
+	/// An app that runs as Wasm has no `Instant`, and one that sleeps between
+	/// two polls has to know for how long.
+	#[test]
+	fn a_poll_on_any_clock_says_when_the_next_is_due() {
+		let mut toaster = Toaster::new();
+		let mut now = Duration::from_secs(1_787_000_000);
+		assert_eq!(toaster.poll_at(now), None);
+
+		toaster.success("Saved", ToastOptions::new());
+		let mut seen = Vec::new();
+
+		while let Some(wait) = toaster.poll_at(now) {
+			let phase = toaster.state().toasts[0].phase;
+			let news = !toaster.state().status.is_empty();
+			seen.push((phase, news, wait.as_millis()));
+			now += wait;
+		}
+
+		assert_eq!(
+			seen,
+			[
+				(ToastPhase::Enter, true, 450),
+				(ToastPhase::Open, true, 550),
+				(ToastPhase::Open, false, 4_450),
+				(ToastPhase::Closing, false, 340),
+				(ToastPhase::Exit, false, 220),
+			]
+		);
+		assert!(toaster.state().toasts.is_empty());
+	}
+
+	#[test]
+	fn nothing_is_due_while_a_toast_waits_for_the_user() {
+		let mut toaster = Toaster::new();
+		let now = Duration::from_secs(5);
+		toaster.poll_at(now);
+		toaster.error("Payment failed", ToastOptions::new());
+		toaster.poll_at(now);
+		assert_eq!(toaster.poll_at(now + NEWS_DURATION), None);
+
+		toaster.success("Paid", ToastOptions::new());
+		toaster.poll_at(now + NEWS_DURATION);
+		toaster.pause_at(None, now + NEWS_DURATION);
+		assert_eq!(toaster.poll_at(now + NEWS_DURATION * 2), None);
+		toaster.resume(None);
+		assert_eq!(
+			toaster.poll_at(now + NEWS_DURATION * 9),
+			Some(DEFAULT_DURATION)
+		);
+
+		// A poll that comes late finds the toast's time over.
+		toaster.pause_at(None, now + Duration::from_mins(1));
+		toaster.resume(None);
+		assert_eq!(
+			toaster.poll_at(now + Duration::from_mins(1)),
+			Some(Duration::from_millis(1))
+		);
 	}
 
 	#[test]

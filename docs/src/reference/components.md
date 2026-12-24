@@ -91,7 +91,7 @@ Ready-to-use composed builders exported from `leptoskit::prelude` and `leptoskit
 
 ### Toasts
 
-Ding-inspired status pills live under `leptoskit::components::toast` (also re-exported from `leptoskit::components`). Hold a `Toaster`, call `success` / `error` / `warning` / `info` / `loading`, rebuild from `toaster.state()`, and advance phases with `poll`. `ToastViewport` draws the stack; `Toast` draws one pill; `WithToasts` wraps a screen with its viewport; `ToastIcon` renders a status icon. Springs match Ding (enter 320 / 26, morph 340 / 27, stack 400 / 36). See [Toasts](../guide/33-toasts.md).
+Ding-inspired status pills live under `leptoskit::components::toast` (also re-exported from `leptoskit::components`). Hold a `Toaster`, call `success` / `error` / `warning` / `info` / `loading`, rebuild from `toaster.state()`, and advance phases with `poll_at`. `ToastViewport` draws the stack; `Toast` draws one pill; `WithToasts` wraps a screen with its viewport; `ToastIcon` renders a status icon. Springs match Ding (enter 320 / 26, morph 340 / 27, stack 400 / 36). See [Toasts](../guide/33-toasts.md).
 
 `BoxConstraints::new(min_width, max_width, min_height, max_height)` accepts finite nonnegative minima and optional finite maxima. A maximum cannot be smaller than its minimum. `BoxConstraints::tight(width, height)` fixes both dimensions. These constraints apply to the CSS box, rather than Flutter's parent-to-child constraint protocol.
 
