@@ -104,6 +104,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     private var focusRequests: [Int: Bool] = [:]
     /// The widget this transaction asks to focus once, through `Element::focus_on`.
     private var focusTarget: Int?
+    /// Whether this transaction made something appear or go away.
+    private var rearranged = false
     private var dismissTap: UITapGestureRecognizer?
     /// Requested corner radii, fitted to each frame as layout changes it.
     private var radii: [Int: CGFloat] = [:]
@@ -253,7 +255,12 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         focusRequests.removeAll()
 
         for (id, focused) in requests {
-            if focused { widgets[id]?.becomeFirstResponder() } else { widgets[id]?.resignFirstResponder() }
+            if !focused {
+                widgets[id]?.resignFirstResponder()
+            } else if widgets[id]?.becomeFirstResponder() == true, focusTarget.map({ widgets[$0] }) is MobileLabel {
+                // VoiceOver follows the keyboard to the field a screen opens with, and not to its heading.
+                focusTarget = nil
+            }
         }
 
         presentOverlays()
@@ -356,11 +363,16 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         overlay.styled()
     }
 
-    /// Carries out a one-shot focus request.
+    /// Carries out a one-shot focus request. Without one VoiceOver stays where it is, but it has to be told
+    /// what came and went, or the next swipe passes over what a press just opened.
     private func moveFocus() {
-        defer { focusTarget = nil }
-        guard let widget = focusTarget.flatMap({ widgets[$0] }) else { return }
-        focus(widget)
+        defer { (focusTarget, rearranged) = (nil, false) }
+
+        if let widget = focusTarget.flatMap({ widgets[$0] }) {
+            focus(widget)
+        } else if rearranged {
+            UIAccessibility.post(notification: .layoutChanged, argument: nil)
+        }
     }
 
     /// Moves focus to a widget. A text field or text area takes the keyboard. Anything else takes the
@@ -471,6 +483,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
 
             if item.props.focusRequest != nil { focusTarget = item.id }
 
+            if item.props.hidden != properties[item.id]?.hidden { rearranged = true }
+
             motion.willChange(item.id, widget.layer, from: properties[item.id], to: item.props)
             // A field without a value keeps what the person typed, whatever else changes.
             let keepsText = item.props.value == nil && properties[item.id]?.value == nil
@@ -514,11 +528,13 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             let container = (parent as? MobileOverlayView)?.content ?? parent
             container.insertSubview(child, at: min(edge.index ?? count, count))
             WidgetAccessibility.joined(child)
+            rearranged = true
             childCounts[edge.parent] = count + 1
         }
 
         if let edge = change.removeChild, let child = widgets[edge.child] {
             detach(child, exiting: properties[edge.child])
+            rearranged = true
         }
 
         if let item = change.delete {
