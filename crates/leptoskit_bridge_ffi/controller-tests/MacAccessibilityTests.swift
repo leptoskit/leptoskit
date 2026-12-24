@@ -118,6 +118,17 @@ struct MacAccessibilityTests {
         #expect(table.accessibilityColumnHeaderUIElements() as? [NSView] == [header])
     }
 
+    /// VoiceOver would say how far along the slider is: "25%" for 3 of 1 to 9.
+    @Test func aSliderSaysItsNumber() throws {
+        let days = #""slider":{"min":1,"max":9,"step":1,"value":3}"#
+        let scene = try Scene("slider", "{\(days)}")
+        let slider = try scene.view()
+        #expect(slider.accessibilityValueDescription() == "3")
+        try scene.update("{\(days),\"aria\":{\"aria_value_text\":\"3 days\"}}")
+        #expect(slider.accessibilityValueDescription() == "3 days")
+        #expect((slider.accessibilityValue() as Any? as? NSNumber)?.doubleValue == 3)
+    }
+
     @Test func onlyATableOffersRows() throws {
         let (scene, cells) = try planets()
         let table = try scene.view()
