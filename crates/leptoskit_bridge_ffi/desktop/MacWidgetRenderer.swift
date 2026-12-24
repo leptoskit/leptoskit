@@ -958,19 +958,42 @@ enum MacWidgetStyle {
     private static func applyImage(_ source: String?, to image: NSImageView) throws {
         image.imageScaling = .scaleProportionallyUpOrDown
 
-        guard let source else { image.image = nil; return }
+        image.image = try source.flatMap(shownImage)
+    }
 
+    /// A debug build stops on a picture it cannot show; a release build logs it and shows nothing.
+    private static func shownImage(_ source: String) throws -> NSImage? {
+        #if DEBUG
+        return try loadImage(source)
+        #else
+        do {
+            return try loadImage(source)
+        } catch let failure as NativeAppError {
+            NativeLog.error(NativeLog.render, failure.message)
+            return nil
+        }
+        #endif
+    }
+
+    /// The picture an `asset://` path, a `file://` URL, or a file's own path names.
+    private static func loadImage(_ source: String) throws -> NSImage {
         if let asset = try assetURL(source) {
-            image.image = try NSImage(contentsOf: asset) ?? missingAsset(source, at: asset)
-            return
+            guard let loaded = NSImage(contentsOf: asset) else {
+                throw NativeAppError(
+                    message: "Image \(source) is not in the app bundle, or is not a PNG, JPEG, or WebP "
+                        + "(looked at \(asset.path))")
+            }
+
+            return loaded
         }
 
-        guard let url = URL(string: source), url.isFileURL,
-              let loaded = NSImage(contentsOf: url) else {
-            throw NativeAppError(message: "Image requires a readable file URL: \(source)")
+        let file = source.hasPrefix("/") ? URL(fileURLWithPath: source) : URL(string: source)
+
+        guard let file, file.isFileURL, let loaded = NSImage(contentsOf: file) else {
+            throw NativeAppError(message: "Image \(source) is not a picture in a local file")
         }
 
-        image.image = loaded
+        return loaded
     }
 
     /// `asset://<path>`: a file in the app's `assets/` folder, which `leptoskit build` copies into
@@ -990,17 +1013,6 @@ enum MacWidgetStyle {
         }
 
         return resources.appendingPathComponent("assets").appendingPathComponent(path)
-    }
-
-    /// A debug build stops on a missing asset; a release build logs it and shows nothing.
-    private static func missingAsset(_ source: String, at url: URL) throws -> NSImage? {
-        let message = "Image \(source) is not in the app bundle, or is not a PNG, JPEG, or WebP (looked at \(url.path))"
-        #if DEBUG
-        throw NativeAppError(message: message)
-        #else
-        NativeLog.error(NativeLog.render, message)
-        return nil
-        #endif
     }
 
     /// The font every text view draws in: the declared face its family,

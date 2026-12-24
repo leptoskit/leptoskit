@@ -8,11 +8,13 @@ import android.view.inputmethod.EditorInfo
 import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.ProgressBar
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -116,6 +118,72 @@ class NativeControlsTest {
             progressRenderer.render(RenderBatch(null, listOf(RenderMutation.UpdateProps(1, props("{\"running\":false}")))))
             assertTrue(progress.isIndeterminate)
             assertEquals(View.INVISIBLE, progress.visibility)
+        }
+
+    private fun picture() = android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888)
+
+    private fun bitmap(image: ImageView) = (image.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+
+    /** An image view of the renderer's, and what gives it a source. */
+    private fun imageView(): Pair<ImageView, (String) -> Unit> {
+        val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
+        val renderer = NativeWidgetRenderer(root, { _, _, _ -> fail("A picture is not interactive") })
+        renderer.render(RenderBatch(1, listOf(RenderMutation.Create(1, "image", WidgetProps()))))
+
+        return root.getChildAt(0) as ImageView to { source ->
+            renderer.render(RenderBatch(null, listOf(RenderMutation.UpdateProps(1, WidgetProps(source = source)))))
+        }
+    }
+
+    @Test
+    fun aPictureInAFileShowsByItsPathOrItsUrl() =
+        onMain {
+            val (image, show) = imageView()
+            val file = java.io.File(image.context.cacheDir, "a kite.png")
+            val picture = picture()
+
+            try {
+                file.outputStream().use { picture.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+
+                for (source in listOf(file.path, "${android.net.Uri.fromFile(file)}")) {
+                    image.setImageDrawable(null)
+                    show(source)
+                    assertNotNull(source, bitmap(image))
+                }
+            } finally {
+                file.delete()
+            }
+        }
+
+    @Test
+    fun anUnreadablePictureStopsOnlyADebugBuild() =
+        onMain {
+            val (image, show) = imageView()
+            val app = image.context.applicationInfo
+            val flags = app.flags
+            val debuggable = android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE
+
+            try {
+                app.flags = flags and debuggable.inv()
+
+                for (source in listOf(
+                    "file:///missing/kite.png",
+                    "/missing/kite.png",
+                    "https://example.com/kite.png",
+                    "data:image/png;base64,AAAA",
+                    "asset://missing.png",
+                    "asset://../kite.png",
+                )) {
+                    image.setImageBitmap(picture())
+                    show(source)
+                    assertNull(source, bitmap(image))
+                }
+
+                app.flags = flags or debuggable
+                assertTrue(runCatching { show("file:///missing/kite.png") }.isFailure)
+            } finally {
+                app.flags = flags
+            }
         }
 
     @Test
