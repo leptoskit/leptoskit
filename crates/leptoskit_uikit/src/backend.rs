@@ -1635,6 +1635,17 @@ impl UIKitBackend {
 	/// instead. Events stay held back as for the rest of the batch.
 	fn focus_requested(&self, mutations: &MutationList) {
 		let Some(id) = mutations.focus_target() else {
+			let rearranged = mutations.mutations().iter().any(|mutation| {
+				matches!(
+					mutation,
+					Mutation::InsertChild { .. } | Mutation::RemoveChild { .. }
+				)
+			});
+
+			if rearranged {
+				crate::accessibility::rearranged();
+			}
+
 			return;
 		};
 		let Some(widget) = self
