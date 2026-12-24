@@ -269,15 +269,24 @@ fn ask(window: isize) -> windows::core::Result<Answers> {
 
 /// Shows the app in a real window and lets the client listen to it.
 fn listen_to(open: &Arc<AtomicBool>) -> Answers {
+	let state = Arc::clone(open);
+
+	show(move || app(&state), ask)
+}
+
+/// Shows `root` in a real window while a client asks about it.
+fn show<T: Send + 'static>(
+	root: impl Fn() -> Element + 'static,
+	ask: impl FnOnce(isize) -> windows::core::Result<T> + Send + 'static,
+) -> T {
 	let window = WindowsWindow::new("Accessibility", 480, 640).unwrap();
 	let mut backend = WindowsBackend::new().unwrap();
 	backend.set_dpi(window.dpi());
 	let surface = Rc::new(RefCell::new(NativeSurface::new(backend)));
 	let (width, height) = window.client_size().unwrap();
 	surface.borrow_mut().set_viewport(width, height);
-	surface.borrow_mut().set_root(&app(open));
+	surface.borrow_mut().set_root(&root());
 	let weak = Rc::downgrade(&surface);
-	let state = Arc::clone(open);
 	surface
 		.borrow_mut()
 		.backend_mut()
@@ -285,7 +294,7 @@ fn listen_to(open: &Arc<AtomicBool>) -> Answers {
 			let surface = weak.upgrade().expect("the surface outlives its window");
 			let mut surface = surface.borrow_mut();
 			surface.dispatch_event(id, &event);
-			surface.set_root(&app(&state));
+			surface.set_root(&root());
 		}));
 	window
 		.mount(surface.borrow().backend(), surface.borrow().root().unwrap())
@@ -405,4 +414,129 @@ fn a_screen_reader_hears_what_a_picker_shows() {
 	let ink = answers.heard("Ink");
 	assert_eq!(ink.control, UIA_ButtonControlTypeId);
 	assert_eq!(ink.value, "#2563eb");
+}
+
+/// Two rows of a table with three, as a long one has only what is in view.
+fn planets() -> Element {
+	let row = |index: &str, role, cells: [Element; 2]| {
+		View()
+			.role(Role::Row)
+			.aria_attr("aria-rowindex", index)
+			.class("flex-row h-8")
+			.children(cells.map(|cell| cell.role(role).class("w-32")))
+	};
+
+	View()
+		.role(Role::Table)
+		.aria_label("Planets")
+		.aria_attr("aria-rowcount", "3")
+		.child(row(
+			"1",
+			Role::ColumnHeader,
+			[
+				View().child(Text("Name")),
+				View().aria_label("Moons").child(Button("Moons")),
+			],
+		))
+		.child(View().role(Role::RowGroup).child(row(
+			"3",
+			Role::Cell,
+			[
+				View().child(Text("Mars")),
+				View().children([Text("2"), Text("known")]),
+			],
+		)))
+}
+
+/// What a screen reader says of a cell on the way to it.
+#[derive(Debug, Eq, PartialEq)]
+struct Place {
+	name: String,
+	row: i32,
+	column: i32,
+	headers: Vec<String>,
+	table: String,
+}
+
+struct Table {
+	rows: i32,
+	columns: i32,
+	headers: Vec<String>,
+	cells: Vec<Place>,
+	/// Whether the row that isn't in view has a cell.
+	missing: bool,
+	outside: bool,
+}
+
+fn names(elements: &IUIAutomationElementArray) -> windows::core::Result<Vec<String>> {
+	// SAFETY: As in `Client::elements`.
+	unsafe {
+		(0..elements.Length()?)
+			.map(|index| Ok(elements.GetElement(index)?.CurrentName()?.to_string()))
+			.collect()
+	}
+}
+
+fn ask_the_table(window: isize) -> windows::core::Result<Table> {
+	let client = Client::new(window)?;
+	let element = client.named("Planets")?;
+
+	// SAFETY: As in `Client::elements`.
+	unsafe {
+		let grid: IUIAutomationGridPattern = element.GetCurrentPatternAs(UIA_GridPatternId)?;
+		let table: IUIAutomationTablePattern = element.GetCurrentPatternAs(UIA_TablePatternId)?;
+		let place = |row, column| {
+			let cell = grid.GetItem(row, column)?;
+			let item: IUIAutomationGridItemPattern =
+				cell.GetCurrentPatternAs(UIA_GridItemPatternId)?;
+			let headers: IUIAutomationTableItemPattern =
+				cell.GetCurrentPatternAs(UIA_TableItemPatternId)?;
+
+			Ok(Place {
+				name: cell.CurrentName()?.to_string(),
+				row: item.CurrentRow()?,
+				column: item.CurrentColumn()?,
+				headers: names(&headers.GetCurrentColumnHeaderItems()?)?,
+				table: item.CurrentContainingGrid()?.CurrentName()?.to_string(),
+			})
+		};
+		let cells = [(0, 0), (0, 1), (2, 0), (2, 1)]
+			.into_iter()
+			.map(|(row, column)| place(row, column))
+			.collect::<windows::core::Result<_>>()?;
+
+		Ok(Table {
+			rows: grid.CurrentRowCount()?,
+			columns: grid.CurrentColumnCount()?,
+			headers: names(&table.GetCurrentColumnHeaders()?)?,
+			cells,
+			missing: grid.GetItem(1, 0).is_ok(),
+			outside: grid.GetItem(3, 0).is_ok(),
+		})
+	}
+}
+
+#[test]
+fn a_screen_reader_knows_where_it_is_in_a_table() {
+	let table = show(planets, ask_the_table);
+	let place = |name: &str, row, column, headers: &[&str]| Place {
+		name: name.to_owned(),
+		row,
+		column,
+		headers: headers.iter().map(ToString::to_string).collect(),
+		table: "Planets".to_owned(),
+	};
+
+	assert_eq!((table.rows, table.columns), (3, 2));
+	assert_eq!(table.headers, ["Name", "Moons"]);
+	assert_eq!(
+		table.cells,
+		[
+			place("Name", 0, 0, &[]),
+			place("Moons", 0, 1, &[]),
+			place("Mars", 2, 0, &["Name"]),
+			place("2 known", 2, 1, &["Moons"]),
+		]
+	);
+	assert!(!table.missing && !table.outside);
 }
