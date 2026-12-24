@@ -146,6 +146,10 @@ void lk_app_close_release(lk_closing_app *owner);
 lk_bridge *lk_app_plugins(lk_app *app);
 int32_t lk_app_start(lk_app *app, float width, float height);
 int32_t lk_app_resize(lk_app *app, float width, float height, bool dark);
+/* Lays out what scrolls beside a bar of width layout units, while there is more
+ * of it than fits. Call it before lk_app_start and when the bars change, on a
+ * platform whose bars take room from the content; 0 where they float over it. */
+int32_t lk_app_set_scroll_bar_width(lk_app *app, float width);
 
 /* Kinds: press 0, change 1, submit 2, focus 3, blur 4, scroll 5, toggle 6,
  * value change 7, press in 8, press out 9, dismiss 10, key 11, pointer 12,

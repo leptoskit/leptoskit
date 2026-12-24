@@ -19,6 +19,7 @@ final class NativeAppRuntime {
     private var wakeReason: Int32 = 0
     private var lastSize = CGSize.zero
     private var lastDark = false
+    private var lastScrollBarWidth: CGFloat = 0
     private lazy var frames = NativeFrameLink { [weak self] timestamp, period in
         self?.frame(timestamp: timestamp, period: period)
     }
@@ -75,9 +76,15 @@ final class NativeAppRuntime {
     }
 
     /// The first positive layout starts the guest; later size or appearance
-    /// changes resize it.
-    func layout(size: CGSize, dark: Bool) throws {
+    /// changes resize it. `scrollBarWidth` is what a scroll bar takes from the
+    /// content beside it.
+    func layout(size: CGSize, dark: Bool, scrollBarWidth: CGFloat) throws {
         guard let app, size.width > 0, size.height > 0 else { return }
+
+        if lastScrollBarWidth != scrollBarWidth {
+            try check(lk_app_set_scroll_bar_width(app.raw, Float(scrollBarWidth)))
+            lastScrollBarWidth = scrollBarWidth
+        }
 
         if !started {
             started = true

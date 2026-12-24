@@ -26,6 +26,7 @@ use objc2::rc::Retained;
 use objc2::rc::Weak;
 use objc2::rc::autoreleasepool;
 use objc2::sel;
+use objc2_app_kit::NSAccessibility;
 use objc2_app_kit::NSAppearance;
 use objc2_app_kit::NSAppearanceCustomization;
 use objc2_app_kit::NSAppearanceNameAqua;
@@ -36,6 +37,7 @@ use objc2_app_kit::NSBorderType;
 use objc2_app_kit::NSButton;
 use objc2_app_kit::NSButtonType;
 use objc2_app_kit::NSColor;
+use objc2_app_kit::NSControlSize;
 use objc2_app_kit::NSFocusRingType;
 use objc2_app_kit::NSImage;
 use objc2_app_kit::NSImageScaling;
@@ -44,6 +46,8 @@ use objc2_app_kit::NSLineBreakMode;
 use objc2_app_kit::NSProgressIndicator;
 use objc2_app_kit::NSProgressIndicatorStyle;
 use objc2_app_kit::NSScrollView;
+use objc2_app_kit::NSScroller;
+use objc2_app_kit::NSScrollerStyle;
 use objc2_app_kit::NSSecureTextField;
 use objc2_app_kit::NSSlider;
 use objc2_app_kit::NSSwitch;
@@ -737,16 +741,32 @@ impl AppKitBackend {
 			else {
 				continue;
 			};
-			let visible = scroll.contentSize();
-			let mut extent = NSSize::new(visible.width, visible.height);
+			let mut content = NSSize::ZERO;
 
 			for child in &document.subviews() {
 				let frame = child.frame();
-				extent.width = extent.width.max(frame.origin.x + frame.size.width);
-				extent.height = extent.height.max(frame.origin.y + frame.size.height);
+				content.width = content.width.max(frame.origin.x + frame.size.width);
+				content.height = content.height.max(frame.origin.y + frame.size.height);
 			}
 
-			document.setFrame(NSRect::new(NSPoint::ZERO, extent));
+			let fitted = || {
+				let visible = scroll.contentSize();
+				NSSize::new(
+					content.width.max(visible.width),
+					content.height.max(visible.height),
+				)
+			};
+
+			if document.frame().size == fitted() {
+				continue;
+			}
+
+			// The bars that the content needs come up first. A document as
+			// wide as the view was without them would bring up a second one
+			// below, only for the room that the first one takes.
+			document.setFrameSize(content);
+			scroll.reflectScrolledClipView(&scroll.contentView());
+			document.setFrameSize(fitted());
 		}
 	}
 
@@ -1111,9 +1131,7 @@ fn build_area(
 	target: Retained<ActionTarget>,
 ) -> (Retained<NSView>, Control) {
 	let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), NSRect::ZERO);
-	scroll.setHasVerticalScroller(true);
-	scroll.setHasHorizontalScroller(false);
-	scroll.setAutohidesScrollers(true);
+	show_bars(&scroll, false);
 
 	let text = AreaTextView::new(mtm);
 	text.setRichText(false);
@@ -1178,6 +1196,22 @@ fn build_image(mtm: MainThreadMarker) -> (Retained<NSView>, Control) {
 	)
 }
 
+/// Shows bars while there is something to scroll. They refuse the keyboard:
+/// while Keyboard Navigation is on, AppKit counts them among the controls that
+/// Tab goes to.
+fn show_bars(scroll: &NSScrollView, horizontal: bool) {
+	scroll.setHasVerticalScroller(true);
+	scroll.setHasHorizontalScroller(horizontal);
+	scroll.setAutohidesScrollers(true);
+
+	for bar in [scroll.verticalScroller(), scroll.horizontalScroller()]
+		.into_iter()
+		.flatten()
+	{
+		bar.setRefusesFirstResponder(true);
+	}
+}
+
 /// A scroll view over a flipped document view, reporting its scrolling to
 /// `target`.
 fn build_scroll(
@@ -1185,9 +1219,7 @@ fn build_scroll(
 	target: Retained<ActionTarget>,
 ) -> (Retained<NSView>, Control) {
 	let scroll = NSScrollView::initWithFrame(NSScrollView::alloc(mtm), NSRect::ZERO);
-	scroll.setHasVerticalScroller(true);
-	scroll.setHasHorizontalScroller(true);
-	scroll.setAutohidesScrollers(true);
+	show_bars(&scroll, true);
 	scroll.setDrawsBackground(false);
 	let document = FlippedView::new(mtm);
 	scroll.setDocumentView(Some(&document));
@@ -1524,6 +1556,13 @@ fn apply_area(
 		props.text_style(),
 		&placeholder_color,
 	));
+	text.setAccessibilityPlaceholderValue(
+		props
+			.placeholder
+			.as_deref()
+			.map(NSString::from_str)
+			.as_deref(),
+	);
 	placeholder.sizeToFit();
 	// The placeholder sits where the text would.
 	placeholder.setFrameOrigin(text.set_insets(props.content_insets));
@@ -1638,6 +1677,18 @@ impl AppKitBackend {
 }
 
 impl NativeBackend for AppKitBackend {
+	fn scroll_bar_width(&self) -> f32 {
+		if NSScroller::preferredScrollerStyle(self.mtm) != NSScrollerStyle::Legacy {
+			return 0.0;
+		}
+
+		NSScroller::scrollerWidthForControlSize_scrollerStyle(
+			NSControlSize::Regular,
+			NSScrollerStyle::Legacy,
+			self.mtm,
+		) as f32
+	}
+
 	fn presents_overlays(&self) -> bool {
 		true
 	}

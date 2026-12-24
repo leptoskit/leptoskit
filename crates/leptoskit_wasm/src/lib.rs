@@ -1270,6 +1270,14 @@ impl<B: NativeBackend> WasmHost<B> {
 		self.surface.tick_rive_with(elapsed, environment, presenter)
 	}
 
+	/// Lays the interface out again after the scroll bars of the backend
+	/// have changed; see [`NativeSurface::scroll_bars_changed`].
+	pub fn scroll_bars_changed(&mut self) {
+		if self.render_error().is_none() {
+			self.surface.scroll_bars_changed();
+		}
+	}
+
 	/// Updates the viewport and re-evaluates retained responsive utilities.
 	/// Any replacement widgets keep their original guest event targets.
 	///
