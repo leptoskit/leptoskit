@@ -32,6 +32,7 @@ pub(crate) mod domains;
 pub mod emails;
 mod env_monitor;
 mod identity;
+pub(crate) mod images;
 mod jobs;
 mod leaving;
 mod lifecycle;
@@ -178,7 +179,8 @@ struct ServicesInner {
 pub(crate) struct Shipping {
 	pub(crate) store: ObjectStore,
 	pub(crate) apps_domain: String,
-	pub(crate) registry: String,
+	/// Where builds' images go, and who may pull the ones kept here.
+	pub(crate) images: images::Images,
 	pub(crate) catalogue: Option<Catalogue>,
 	/// The trial every new personal organisation starts with, when there is
 	/// one.

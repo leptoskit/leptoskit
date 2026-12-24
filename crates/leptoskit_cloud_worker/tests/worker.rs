@@ -277,6 +277,212 @@ async fn a_worker_builds_what_was_deployed() {
 	assert_eq!(worker.step().await.expect("a step"), Step::Idle);
 }
 
+/// A build command that leaves the image its source holds, as an image
+/// builder writes one, where it was told to.
+const BUILDS_AN_IMAGE: &str = r#"
+layout=$(sed -n 's/.*"image_layout": "\(.*\)",*/\1/p' "$LEPTOSKIT_BUILD_INPUT")
+repository=$(sed -n 's/.*"image_repository": "\(.*\)",*/\1/p' "$LEPTOSKIT_BUILD_INPUT")
+cp -R image "$layout"
+test ! -f link || ln -sf /etc/hostname "$layout/blobs/sha256/$(cat link)"
+cat > "$LEPTOSKIT_BUILD_OUTPUT" <<JSON
+{
+	"result": "succeeded",
+	"image": { "repository": "$repository", "digest": "$(cat digest)" },
+	"processes": [{
+		"name": "app",
+		"command": ["/app/server"],
+		"port": 8080,
+		"ready_path": "/readyz",
+		"live_path": "/healthz"
+	}],
+	"migrations": []
+}
+JSON
+"#;
+
+/// A source holding the OCI layout of an image whose layer is `layer`,
+/// after `spoil` had its way with the directory. Returns the image's digest
+/// too.
+fn image_source(layer: &[u8], spoil: impl FnOnce(&Path)) -> (archive::Packed, String) {
+	let directory = tempfile::tempdir().expect("a directory");
+	let blobs = directory.path().join("image/blobs/sha256");
+	std::fs::create_dir_all(&blobs).expect("a directory");
+	let keep = |bytes: &[u8]| {
+		let digest = shipping::digest_of(bytes);
+		let name = digest.strip_prefix("sha256:").expect("a digest");
+		std::fs::write(blobs.join(name), bytes).expect("a file");
+		json!({ "digest": digest, "size": bytes.len() })
+	};
+	let manifest = json!({
+		"schemaVersion": 2,
+		"mediaType": "application/vnd.oci.image.manifest.v1+json",
+		"config": keep(b"{}"),
+		"layers": [keep(b"the base"), keep(layer), keep(b"the base")],
+	});
+	let digest = keep(manifest.to_string().as_bytes())["digest"]
+		.as_str()
+		.expect("a digest")
+		.to_owned();
+	std::fs::write(directory.path().join("digest"), &digest).expect("a file");
+	spoil(directory.path());
+	let packed = archive::pack(
+		directory.path(),
+		&archive::PackOptions {
+			use_git: false,
+			..archive::PackOptions::default()
+		},
+	)
+	.expect("packs");
+	(packed, digest)
+}
+
+/// Where a cloud that stores images itself runs, on a database of its own.
+async fn app_that_stores_images() -> App {
+	support::app_with(
+		leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await,
+		support::images::stored_here,
+	)
+	.await
+}
+
+/// The worker hands over what the build command left, only the layers the
+/// project doesn't have, and the release names the image and how to pull
+/// it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_built_image_is_handed_to_the_cloud() {
+	let app = app_that_stores_images().await;
+	let shop = Shop::open(&app).await;
+	let bench = Bench::pair(&app, &shop.ops, "builder-real").await;
+	let worker = bench.worker(BUILDS_AN_IMAGE);
+
+	for (layer, handed_over) in [
+		(
+			b"layer 1",
+			"worker: storing the image: 3 of its 3 layers are new, 0.0 MiB",
+		),
+		(
+			b"layer 2",
+			"worker: storing the image: 1 of its 3 layers are new, 0.0 MiB",
+		),
+	] {
+		let (source, image) = image_source(layer, |_| {});
+		let number = deploy(&shop, &source).await;
+		let step = worker.step().await.expect("a step");
+		let BuildOutcome::Succeeded(output) = reported(&step) else {
+			panic!("{step:?}");
+		};
+		assert_eq!(output.image.digest.as_str(), image);
+		assert_eq!(output.steps.last().expect("a step").name, "store the image");
+		assert_eq!(
+			log_of(&shop, number).await[2..],
+			[
+				handed_over.to_owned(),
+				format!("worker: stored the image {image}"),
+			]
+		);
+
+		let release = shop.cluster.take().await;
+		assert_eq!(
+			release["input"]["spec"]["processes"][0]["image"]["digest"],
+			image
+		);
+		assert_eq!(
+			release["image_pull"]["registry"],
+			app.origin.strip_prefix("http://").expect("http")
+		);
+		shop.cluster
+			.finish(&release, shipping::applied())
+			.await
+			.expect(200);
+		assert_eq!(
+			shop.state("production", number).await,
+			json!({ "state": "live" })
+		);
+		assert_eq!(bench.left_in_workspace(), Vec::<String>::new());
+	}
+}
+
+/// What is done to a source's image before it is packed.
+type Spoil = Box<dyn FnOnce(&Path)>;
+
+/// What a build command left that isn't the image it named fails the build,
+/// and a link in it is never followed out of the build's directory.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_image_that_isnt_what_it_says_fails_the_build() {
+	let app = app_that_stores_images().await;
+	let shop = Shop::open(&app).await;
+	let bench = Bench::pair(&app, &shop.ops, "builder-real").await;
+	let worker = bench.worker(BUILDS_AN_IMAGE);
+	let layer = shipping::digest_of(b"layer 1");
+	let layer_file = layer.strip_prefix("sha256:").expect("a digest").to_owned();
+	let in_image = |name: &str| format!("image/blobs/sha256/{name}");
+	let at = in_image(&layer_file);
+	let missing = in_image(&"1".repeat(64));
+
+	let not_left = format!("the build command didn't leave the layer {layer} in its image");
+	let cases: [(Spoil, String); 5] = [
+		(
+			Box::new(|source| {
+				std::fs::write(source.join("digest"), format!("sha256:{}", "1".repeat(64)))
+					.expect("a file");
+			}),
+			format!(
+				"the build command didn't leave its image where it was told to: the layout has no \
+				 manifest sha256:{}",
+				"1".repeat(64)
+			),
+		),
+		(
+			Box::new(move |source| {
+				std::fs::write(source.join("digest"), format!("sha256:{}", "1".repeat(64)))
+					.expect("a file");
+				std::fs::write(source.join(missing), "{}").expect("a file");
+			}),
+			"the build command didn't leave its image where it was told to: its manifest isn't \
+			 what its digest says"
+				.to_owned(),
+		),
+		(
+			Box::new({
+				let at = at.clone();
+				move |source| std::fs::remove_file(source.join(at)).expect("removes")
+			}),
+			not_left.clone(),
+		),
+		(
+			Box::new(move |source| {
+				std::fs::write(source.join(at), "longer than it").expect("a file");
+			}),
+			format!("the layer {layer} has 14 bytes, and the image says 7"),
+		),
+		(
+			Box::new(move |source| {
+				std::fs::write(source.join("link"), layer_file).expect("a file");
+			}),
+			not_left,
+		),
+	];
+
+	for (spoil, reason) in cases {
+		let (source, _) = image_source(b"layer 1", spoil);
+		let number = deploy(&shop, &source).await;
+		let step = worker.step().await.expect("a step");
+		let BuildOutcome::Failed { reason: said, .. } = reported(&step) else {
+			panic!("{step:?}");
+		};
+		assert_eq!(*said, reason);
+		assert!(
+			log_of(&shop, number)
+				.await
+				.contains(&format!("worker: {reason}"))
+		);
+		assert_eq!(
+			shop.state("production", number).await,
+			json!({ "state": "failed", "stage": "building", "blocker": "build_failed" })
+		);
+	}
+}
+
 /// A build that fails says why, and the deployment fails with its reason.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_build_that_fails_fails_the_deployment() {

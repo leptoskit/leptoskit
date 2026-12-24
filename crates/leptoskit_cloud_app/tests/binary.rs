@@ -189,6 +189,18 @@ async fn development_serves_identity_protocol_and_readiness_routes() {
 		.await
 		.expect("device authorization");
 	assert_eq!(device.status().as_u16(), 200);
+	// Clusters pull apps' images from here: the protocol answers in place of
+	// the console, and asks for a login.
+	let images = client
+		.get(format!("{}/v2/", server.origin))
+		.send()
+		.await
+		.expect("the image protocol responds");
+	assert_eq!(images.status().as_u16(), 401);
+	assert_eq!(
+		images.headers()["docker-distribution-api-version"],
+		"registry/2.0"
+	);
 	// `--dev` keeps objects in a local store the control plane serves: the
 	// route is reached, and refuses an address it didn't sign.
 	let forged = client

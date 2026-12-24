@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "626b708e8fc03d809c2d6cd4572ea3762fcdb62ae2104393d8a032999e1182ac",
+  "admin_schema_json": "04dcbff7230009cc3078a1852a1ac705f57f777391bd7ab4803ea22e81155795",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -118,6 +118,8 @@ expression: snapshot
       "idp_pushed_requests_handle_hash_key",
       "idp_refresh_tokens_token_hash_key",
       "idp_signing_keys_kid_key",
+      "image_objects_expires_at_idx",
+      "image_objects_project_id_digest_key",
       "ingestion_warnings_at_idx",
       "insights_created_at_idx",
       "invitation_projects_invitation_id_project_id_key",
@@ -269,6 +271,7 @@ expression: snapshot
       "idp_pushed_requests",
       "idp_refresh_tokens",
       "idp_signing_keys",
+      "image_objects",
       "ingest_ticks",
       "ingestion_warnings",
       "insights",
@@ -362,8 +365,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 355,
-    "sql_sha256": "77668112c222cc24613be7e2e3993300ab9c2ba2ecf1b7740b789b8be1319485"
+    "objects": 358,
+    "sql_sha256": "ff3e230c6162cc72ebf9da7b04640f6b1613ad669436501095ee97ec01efbb07"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -444,8 +447,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "ea9f834075212a41ca6e13a3580e6db76b87483979069e37a7a732e5b7f7027a",
-  "format": 30,
+  "fingerprint": "c2ff115dd397d4b37716b8cf7d58841659a8992d3762628986a05e26fc04a8a1",
+  "format": 31,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -560,6 +563,8 @@ expression: snapshot
       "idp_pushed_requests_handle_hash_key",
       "idp_refresh_tokens_token_hash_key",
       "idp_signing_keys_kid_key",
+      "image_objects_expires_at_idx",
+      "image_objects_project_id_digest_key",
       "ingestion_warnings_at_idx",
       "insights_created_at_idx",
       "invitation_projects_invitation_id_project_id_key",
@@ -711,6 +716,7 @@ expression: snapshot
       "idp_pushed_requests",
       "idp_refresh_tokens",
       "idp_signing_keys",
+      "image_objects",
       "ingest_ticks",
       "ingestion_warnings",
       "insights",
@@ -804,7 +810,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 355,
-    "sql_sha256": "77668112c222cc24613be7e2e3993300ab9c2ba2ecf1b7740b789b8be1319485"
+    "objects": 358,
+    "sql_sha256": "ff3e230c6162cc72ebf9da7b04640f6b1613ad669436501095ee97ec01efbb07"
   }
 }

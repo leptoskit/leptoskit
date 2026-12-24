@@ -1370,7 +1370,7 @@ fn builds_run_apart_from_the_worker(pod: &Value) {
 	let worker = &pod["containers"][0];
 	assert_eq!(worker["name"], "build-worker");
 	assert_eq!(worker["image"], daemon["image"]);
-	assert_eq!(mounts(worker), ["state", "sockets"]);
+	assert_eq!(mounts(worker), ["state", "workspace", "sockets"]);
 	assert_eq!(
 		worker["securityContext"],
 		serde_json::json!({
@@ -1550,9 +1550,28 @@ fn multi_shard_postgres_wires_cluster_worker_args_env_ca_and_secret_inventory() 
 }
 
 #[test]
-fn a_build_reaches_the_internet_and_the_registry_but_no_other_part_of_the_platform() {
-	let config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
-	let docs: Vec<Value> = addons::generate(&config)
+fn a_build_reaches_the_internet_but_no_other_part_of_the_platform() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	assert_eq!(
+		platform_a_build_reaches(&config),
+		["kube-system", "leptoskit-cloud-control"]
+	);
+
+	// With a Zot of the platform's own, a build worker from before the
+	// control plane kept images still pushes there.
+	config.registry = leptoskit_cloud_platform::config::Registry::Zot {
+		auth_secret: "registry-auth".into(),
+		expose_ingress: false,
+	};
+	assert_eq!(
+		platform_a_build_reaches(&config),
+		["kube-system", "leptoskit-cloud-control", "registry"]
+	);
+}
+
+/// The platform's namespaces the build worker's policy lets a build reach.
+fn platform_a_build_reaches(config: &PlatformConfig) -> Vec<String> {
+	let docs: Vec<Value> = addons::generate(config)
 		.unwrap()
 		.values()
 		.map(|content| serde_json::from_str(content).unwrap())
@@ -1586,13 +1605,64 @@ fn a_build_reaches_the_internet_and_the_registry_but_no_other_part_of_the_platfo
 	for private in ["10.0.0.0/8", "169.254.0.0/16", "192.168.0.0/16"] {
 		assert!(blocked.contains(&Value::from(private)), "{private}");
 	}
-	let namespaces: Vec<&Value> = to
-		.iter()
-		.map(|to| &to["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"])
-		.filter(|name| !name.is_null())
-		.collect();
+	to.iter()
+		.filter_map(|to| {
+			to["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"].as_str()
+		})
+		.map(str::to_owned)
+		.collect()
+}
+
+/// Images stay with the control plane unless the operator names a registry
+/// of their own.
+#[test]
+fn the_control_plane_is_told_where_images_go() {
+	use leptoskit_cloud_platform::config::Registry;
+
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	let told = |config: &PlatformConfig| -> Vec<(String, String)> {
+		addons::generate(config)
+			.unwrap()
+			.values()
+			.map(|content| serde_json::from_str::<Value>(content).unwrap())
+			.find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "control")
+			.expect("the control plane")["spec"]["template"]["spec"]["containers"][0]["env"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.filter(|variable| {
+				["LEPTOSKIT_CLOUD_IMAGES", "LEPTOSKIT_CLOUD_REGISTRY"]
+					.contains(&variable["name"].as_str().unwrap())
+			})
+			.map(|variable| {
+				(
+					variable["name"].as_str().unwrap().to_owned(),
+					variable["value"].as_str().unwrap().to_owned(),
+				)
+			})
+			.collect()
+	};
+	let cloud = [("LEPTOSKIT_CLOUD_IMAGES".to_owned(), "cloud".to_owned())];
+	assert_eq!(told(&config), cloud);
+
+	config.registry = Registry::Zot {
+		auth_secret: "registry-auth".into(),
+		expose_ingress: false,
+	};
+	assert_eq!(told(&config), cloud);
+
+	config.registry = Registry::External {
+		host: "registry.example.com".into(),
+		pull_secret: "pull-credentials".into(),
+	};
 	assert_eq!(
-		namespaces,
-		["kube-system", "leptoskit-cloud-control", "registry"]
+		told(&config),
+		[
+			("LEPTOSKIT_CLOUD_IMAGES".to_owned(), "registry".to_owned()),
+			(
+				"LEPTOSKIT_CLOUD_REGISTRY".to_owned(),
+				"registry.example.com/leptoskit".to_owned()
+			),
+		]
 	);
 }

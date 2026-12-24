@@ -904,6 +904,8 @@ pub const OPERATIONS: &[(&str, Requirement)] = &[
 	("claim", Requirement::Worker),
 	("renew", Requirement::Worker),
 	("append_log", Requirement::Worker),
+	("begin_image_upload", Requirement::Worker),
+	("complete_image_upload", Requirement::Worker),
 	("finish", Requirement::Worker),
 	("report_status", Requirement::Worker),
 	("report_status_batch", Requirement::Worker),

@@ -332,7 +332,7 @@ WantedBy=multi-user.target
 				 /etc/rancher/k3s/registries.yaml\n",
 			);
 		}
-		crate::config::Registry::External { .. } => {
+		crate::config::Registry::Cloud {} | crate::config::Registry::External { .. } => {
 			script.push_str(
 				"if [ -s /etc/rancher/k3s/registries.yaml ]; then chmod 600 \
 				 /etc/rancher/k3s/registries.yaml; fi\n",

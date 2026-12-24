@@ -2004,3 +2004,43 @@ async fn a_sign_in_policy_holds_for_the_clouds_operations() {
 		organizations::a_sign_in_policy_holds_for_the_clouds_operations(&app).await;
 	}
 }
+
+mod images {
+	use super::configured;
+	use super::support::images;
+
+	#[tokio::test]
+	async fn an_image_is_stored_and_only_its_project_can_pull_it() {
+		if let Some((_postgres, app)) = configured(images::stored_here).await {
+			images::an_image_is_stored_and_only_its_project_can_pull_it(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn layers_are_shared_within_a_project_and_go_with_it() {
+		if let Some((_postgres, app)) = configured(images::stored_here).await {
+			images::layers_are_shared_within_a_project_and_go_with_it(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_transferred_project_keeps_its_images() {
+		if let Some((_postgres, app)) = configured(images::stored_here).await {
+			images::a_transferred_project_keeps_its_images(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn an_image_that_never_arrived_fails_its_deployment() {
+		if let Some((_postgres, app)) = configured(images::stored_here).await {
+			images::an_image_that_never_arrived_fails_its_deployment(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn only_the_builds_worker_hands_over_one_image() {
+		if let Some((_postgres, app)) = configured(images::stored_here).await {
+			images::only_the_builds_worker_hands_over_one_image(&app).await;
+		}
+	}
+}

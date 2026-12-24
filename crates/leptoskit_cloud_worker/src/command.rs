@@ -92,8 +92,14 @@ pub struct BuildRequest {
 	pub digest: Digest,
 	pub toolchain: String,
 	pub targets: Vec<String>,
-	/// Where the image is pushed. The result must name the same.
+	/// What the image is named, and unless `image_layout` is set, where to
+	/// push it. The result must name the same.
 	pub image_repository: String,
+	/// Write the image here instead of pushing it, as an OCI image layout
+	/// directory holding one image: the worker hands it over. The program is
+	/// given no credential to push with.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub image_layout: Option<PathBuf>,
 	pub app: AppFacts,
 }
 
@@ -106,6 +112,7 @@ impl From<&BuildServerInput> for BuildRequest {
 			toolchain: input.toolchain.clone(),
 			targets: input.targets.clone(),
 			image_repository: input.image_repository.clone(),
+			image_layout: None,
 			app: input.app.clone(),
 		}
 	}
@@ -448,13 +455,8 @@ async fn result(path: &Path, input: &BuildServerInput) -> Option<BuildOutcome> {
 
 	match outcome {
 		BuildOutcome::Succeeded(output)
-			if std::iter::once(&output.image)
-				.chain(
-					output
-						.processes
-						.iter()
-						.filter_map(|process| process.image.as_ref()),
-				)
+			if output
+				.images()
 				.any(|image| image.repository != input.image_repository) =>
 		{
 			Some(failed(
@@ -839,8 +841,13 @@ impl CommandBuilder {
 		} = job;
 		let request = scratch.join("input.json");
 		let output = scratch.join("output.json");
-		let Ok((home, temporary)) = prepare(scratch, &request, &BuildRequest::from(input)).await
-		else {
+		let asked = BuildRequest {
+			image_layout: input
+				.image_upload
+				.then(|| scratch.join(crate::images::IMAGE_LAYOUT)),
+			..BuildRequest::from(input)
+		};
+		let Ok((home, temporary)) = prepare(scratch, &request, &asked).await else {
 			return failed("the worker couldn't prepare the build's directory");
 		};
 		let mut env = vec![
@@ -987,6 +994,7 @@ mod tests {
 			toolchain: "stable".to_owned(),
 			targets: vec!["x86_64-unknown-linux-gnu".to_owned()],
 			image_repository: REPOSITORY.to_owned(),
+			image_upload: false,
 			app: AppFacts::default(),
 		}
 	}

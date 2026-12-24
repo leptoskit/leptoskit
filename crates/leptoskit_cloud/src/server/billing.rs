@@ -3203,7 +3203,11 @@ mod tests {
 			)
 			.expect("local store"),
 			apps_domain: "apps.example.test".to_owned(),
-			registry: "registry.example.test".to_owned(),
+			images: super::super::images::Images::new(
+				"http://127.0.0.1:0",
+				Some("registry.example.test"),
+				&leptoskit_auth::Keys::single("test", [0; 32]),
+			),
 			catalogue: Some(catalogue(vec![hobby, pro, staff])),
 			trial: None,
 			settings: super::super::ShippingSettings::default(),
@@ -3342,7 +3346,11 @@ mod tests {
 			)
 			.expect("local store"),
 			apps_domain: "apps.example.test".to_owned(),
-			registry: "registry.example.test".to_owned(),
+			images: super::super::images::Images::new(
+				"http://127.0.0.1:0",
+				Some("registry.example.test"),
+				&leptoskit_auth::Keys::single("test", [0; 32]),
+			),
 			catalogue: Some(cat),
 			trial: None,
 			settings: super::super::ShippingSettings::default(),

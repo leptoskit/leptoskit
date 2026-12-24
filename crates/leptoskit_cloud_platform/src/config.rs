@@ -858,11 +858,16 @@ pub fn max_private_nodes(prefix: u8) -> u32 {
 	total.saturating_sub(16).min(MAX_CLUSTER_NODES)
 }
 
-/// Registry source.
+/// Where the images of tenants' apps are kept.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Registry {
-	/// Zot backed by `object_storage.registry`.
+	/// The control plane, in `object_storage.sources`: no registry runs, and
+	/// every project can only push and pull its own images.
+	Cloud {},
+	/// The same, with a Zot backed by `object_storage.registry` beside it for
+	/// the images builds pushed there before the control plane kept them. New
+	/// builds don't use it.
 	Zot {
 		/// Existing authentication secret.
 		auth_secret: String,

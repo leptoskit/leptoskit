@@ -43,6 +43,7 @@ use leptoskit_cloud::workers::BackupTaken;
 use leptoskit_cloud::workers::DatabaseStep;
 use leptoskit_cloud::workers::DestroyEnvironmentInput;
 use leptoskit_cloud::workers::DestroyOutcome;
+use leptoskit_cloud::workers::ImagePull;
 use leptoskit_cloud::workers::JobInput;
 use leptoskit_cloud::workers::JobOutcome;
 use leptoskit_cloud::workers::ReleaseInput;
@@ -1071,7 +1072,8 @@ impl ClusterRole {
 		match &assignment.input {
 			JobInput::Release(input) => {
 				let secrets = assignment.secrets.clone().into_values();
-				JobOutcome::Release(self.release(input, secrets, log).await)
+				let image_pull = assignment.image_pull.clone();
+				JobOutcome::Release(self.release(input, secrets, image_pull, log).await)
 			}
 			JobInput::DestroyEnvironment(input) => {
 				JobOutcome::DestroyEnvironment(self.destroy(input, log).await)
@@ -1104,6 +1106,7 @@ impl ClusterRole {
 		&self,
 		input: &ReleaseInput,
 		mut secrets: BTreeMap<String, String>,
+		image_pull: Option<ImagePull>,
 		log: &LogSink,
 	) -> ReleaseOutcome {
 		// The notifications database's password is the worker's alone:
@@ -1243,7 +1246,13 @@ impl ClusterRole {
 
 		log.line(format!("worker: applying deployment #{}", spec.deployment));
 
-		let runtime = match self.place.runtime(SecretValues::new(secrets)).await {
+		let mut values = SecretValues::new(secrets);
+
+		if let Some(login) = image_pull {
+			values = values.with_image_pull(login.registry, login.username, login.password);
+		}
+
+		let runtime = match self.place.runtime(values).await {
 			Ok(runtime) => runtime,
 			Err(error) => {
 				log.line(format!("worker: the cluster: {error}"));
@@ -2076,7 +2085,7 @@ mod tests {
 			),
 		]);
 		let outcome = role(&recording, None)
-			.release(&input, secrets.clone(), &log)
+			.release(&input, secrets.clone(), None, &log)
 			.await;
 		assert_eq!(outcome, ReleaseOutcome::Applied);
 		// Shared Postgres ensure() is NEVER called for dedicated databases.
@@ -2092,7 +2101,9 @@ mod tests {
 		// cluster.
 		let recording = Recording::default();
 		secrets.remove(leptoskit_cloud::release::DEDICATED_DATABASE_PASSWORD_SECRET);
-		let outcome = role(&recording, None).release(&input, secrets, &log).await;
+		let outcome = role(&recording, None)
+			.release(&input, secrets, None, &log)
+			.await;
 		assert!(matches!(outcome, ReleaseOutcome::NotReady { .. }));
 		assert_eq!(recording.asked(), Vec::new());
 	}
@@ -2161,7 +2172,7 @@ mod tests {
 		let recording = Recording::default();
 		let (log, _lines) = LogSink::collecting();
 		let outcome = role(&recording, Some(hub()))
-			.release(&release(vec![hub()]), leased(), &log)
+			.release(&release(vec![hub()]), leased(), None, &log)
 			.await;
 
 		assert_eq!(outcome, ReleaseOutcome::Applied);
@@ -2193,7 +2204,7 @@ mod tests {
 		let mut input = release(vec![hub()]);
 		input.notifications = Some(step(format!("ntf_{}", Uuid::from_u128(9).simple())));
 		let outcome = role(&recording, Some(hub()))
-			.release(&input, leased(), &log)
+			.release(&input, leased(), None, &log)
 			.await;
 
 		assert_eq!(
@@ -2229,7 +2240,7 @@ mod tests {
 		] {
 			let recording = Recording::default();
 			let outcome = role(&recording, Some(hub()))
-				.release(&release(vec![hub()]), secrets, &log)
+				.release(&release(vec![hub()]), secrets, None, &log)
 				.await;
 			assert!(
 				matches!(&outcome, ReleaseOutcome::NotReady { reason, .. } if reason.starts_with("its notifications database: its")),
@@ -2243,7 +2254,7 @@ mod tests {
 		let mut secrets = leased();
 		secrets.remove(DATABASE_URL_LEASE);
 		let outcome = role(&recording, Some(hub()))
-			.release(&release(vec![hub()]), secrets, &log)
+			.release(&release(vec![hub()]), secrets, None, &log)
 			.await;
 		assert_eq!(
 			outcome,
@@ -2264,7 +2275,7 @@ mod tests {
 			..hub()
 		};
 		let outcome = role(&recording, Some(hub()))
-			.release(&release(vec![elsewhere]), leased(), &log)
+			.release(&release(vec![elsewhere]), leased(), None, &log)
 			.await;
 
 		assert_eq!(
@@ -2377,7 +2388,9 @@ mod tests {
 		};
 
 		// First apply a release so the environment is tracked and running.
-		let outcome = cluster.release(&release(Vec::new()), leased(), &log).await;
+		let outcome = cluster
+			.release(&release(Vec::new()), leased(), None, &log)
+			.await;
 		assert!(matches!(outcome, ReleaseOutcome::Applied));
 		assert!(is_tracked());
 
@@ -2445,7 +2458,7 @@ mod tests {
 		// and keeps notifications on the primary server.
 		let mut input = release(Vec::new());
 		input.database.as_mut().unwrap().shard = Some("shared-2".to_owned());
-		let outcome = cluster.release(&input, leased(), &log).await;
+		let outcome = cluster.release(&input, leased(), None, &log).await;
 		assert_eq!(outcome, ReleaseOutcome::Applied);
 
 		assert!(shard2.asked().iter().any(|asked| {
@@ -2464,7 +2477,7 @@ mod tests {
 		// 2. Unknown shard is refused before touching the cluster runtime.
 		let mut bad = release(Vec::new());
 		bad.database.as_mut().unwrap().shard = Some("shared-9".to_owned());
-		let outcome = cluster.release(&bad, leased(), &log).await;
+		let outcome = cluster.release(&bad, leased(), None, &log).await;
 		assert!(matches!(
 			outcome,
 			ReleaseOutcome::NotReady { reason, .. } if reason.contains("shared-9")

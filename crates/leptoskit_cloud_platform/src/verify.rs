@@ -1116,9 +1116,9 @@ mod tests {
 		responses.push_back(Ok("validatingadmissionpolicybinding/\
 		                        leptoskit-cloud-worker-scope"
 			.into()));
-		// 4. NetworkPolicies: 6 platform namespaces (kube-system, cnpg-system,
-		//    database, keda, cert-manager, registry) + tenant-dns = 7
-		for _ in 0..7 {
+		// 4. NetworkPolicies: 5 platform namespaces (kube-system, cnpg-system,
+		//    database, keda, cert-manager) + tenant-dns = 6
+		for _ in 0..6 {
 			responses.push_back(Ok("networkpolicy/ok".into()));
 		}
 

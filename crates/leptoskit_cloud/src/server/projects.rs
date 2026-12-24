@@ -258,6 +258,7 @@ pub(crate) async fn delete_project(
 	let project_id = row.id;
 	let removals = before_removal(cx, &access.organization, &row).await?;
 	let target = format!("{} {}", row.id, row.slug);
+	super::images::forget_project(cx.tx(), project_id).await?;
 	// Its environments and the tokens bound to it go with it.
 	row.destroy(cx.tx()).await?;
 	audit::record(

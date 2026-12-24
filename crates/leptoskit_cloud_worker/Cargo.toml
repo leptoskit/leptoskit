@@ -28,6 +28,7 @@ bin-dir = "{ bin }{ binary-ext }"
 [target.'cfg(unix)'.dependencies]
 chrono = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
+futures = { workspace = true }
 hex = { workspace = true }
 hmac = { workspace = true }
 # The worker protocol's types, and unpacking a source archive.
@@ -56,7 +57,6 @@ webpki-roots = { workspace = true }
 [target.'cfg(unix)'.dev-dependencies]
 base64 = { workspace = true }
 ed25519-dalek = { workspace = true }
-futures = { workspace = true }
 leptoskit_auth = { workspace = true }
 leptoskit_axum = { workspace = true }
 leptoskit_cloud = { workspace = true, features = ["archive", "server"] }
