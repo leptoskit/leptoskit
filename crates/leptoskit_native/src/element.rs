@@ -2174,7 +2174,7 @@ impl Element {
 	#[inline(never)]
 	fn name_mixed(&mut self, mixed: bool) {
 		if mixed {
-			let words = crate::components::labels().partially_checked;
+			let words = crate::components::component_labels().partially_checked;
 			self.set_extra_nonempty_str(NativeProps::MIXED_LABEL, words);
 		}
 	}

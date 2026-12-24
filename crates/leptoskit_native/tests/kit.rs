@@ -179,6 +179,7 @@ fn built_in_words_follow_the_apps_language() {
 		notifications: format!("{language} notifications"),
 		dismiss_notification: format!("{language} dismiss"),
 		partially_checked: format!("{language} partially"),
+		..ComponentLabels::default()
 	};
 	let expect = |shown: &[String], labels: ComponentLabels| {
 		for word in [
