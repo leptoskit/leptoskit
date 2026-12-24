@@ -117,9 +117,53 @@ jobs:
           printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           bash setup/scripts/cloud_release_preflight.sh
 
+  # The console the release publishes, in a real browser: sign in through the
+  # sheet (its errors and their recovery included), approve `/device` only
+  # after an explicit press, open a starter project and its environment,
+  # reload, sign out, and open a direct device link. Every control must
+  # respond. A raw `.wasm` in `pkg/` (no `wasm-bindgen --target web` output)
+  # answers 404 for the loader and never becomes interactive, so this fails
+  # before anything reaches production. The control plane here is disposable
+  # and local, with its own SQLite database and a mail sink in the test
+  # process: no production credential, no real address, no deployment.
+  console-browser:
+    name: drive the packaged console in Chrome
+    needs: preflight
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - name: checkout main
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: setup Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.8
+
+      - name: sign in and code the terminal in Chrome
+        env:
+          CONTROL_DIGEST: ${{ inputs.control_digest }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/leptoskit-cloud-control@${CONTROL_DIGEST}"
+          printf '%s' "$REGISTRY_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          docker pull "$image"
+          LEPTOSKIT_CLOUD_CONTROL_IMAGE="$image" deno test \
+            --allow-env --allow-read --allow-net --allow-run --allow-write \
+            crates/leptoskit_cloud_app/tests/console_image_browser.mjs
+
   deploy:
     name: roll out production
-    needs: preflight
+    needs: [preflight, console-browser]
     if: github.ref == 'refs/heads/main'
     runs-on: ${{ vars.LEPTOSKIT_DEPLOY_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 90
