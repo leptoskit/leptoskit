@@ -436,8 +436,8 @@ impl InheritedProps {
 	}
 }
 
-/// The padding and borders around the text of a label or a text field, or
-/// `None` for one without any and for every other kind.
+/// The padding and borders around the text of a label, a text field or a
+/// `Select`, or `None` for one without any and for every other kind.
 ///
 /// Containers have no use for it: layout already places their children inside
 /// their padding. A button centers its title in its whole box.
@@ -451,6 +451,7 @@ fn content_insets(kind: NativeKind, style: &Style) -> Option<leptoskit_yoga::Rec
 			| NativeKind::PasswordInput
 			| NativeKind::NumberInput
 			| NativeKind::TextArea
+			| NativeKind::Select
 	) {
 		return None;
 	}

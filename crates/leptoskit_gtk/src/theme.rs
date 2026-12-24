@@ -12,10 +12,17 @@ pub(crate) const OVERLAY: &str = "leptoskit-overlay";
 /// dark one, so selected text keeps the field's color.
 pub(crate) const FIELD: &str = "leptoskit-field";
 
+/// The class every drop-down carries. The theme gives space only to the lines
+/// of its list that can be chosen, so the others would not line up with them.
+pub(crate) const SELECT: &str = "leptoskit-select";
+
 const CSS: &str = "window.leptoskit-overlay, popover.leptoskit-overlay, popover.leptoskit-overlay \
                    > contents { background: none; box-shadow: none; border: none; padding: 0; \
                    margin: 0; border-radius: 0; min-width: 0; min-height: 0; } \
-                   entry.leptoskit-field > text > selection { color: inherit; }";
+                   entry.leptoskit-field > text > selection { color: inherit; } \
+                   dropdown.leptoskit-select > popover listview > row { min-height: 20px; margin: \
+                   0; padding: 6px 8px; } dropdown.leptoskit-select > popover listview > \
+                   row:selected label { color: inherit; opacity: 1; }";
 
 thread_local! {
 	static STYLED: RefCell<Vec<gdk::Display>> = const { RefCell::new(Vec::new()) };
