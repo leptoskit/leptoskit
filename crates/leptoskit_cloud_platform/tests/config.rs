@@ -357,7 +357,7 @@ fn postgres_pooler_shards_and_storage_limit_validation() {
 	config.postgres.pooler.pool_mode = PoolMode::Session;
 	config.validate().unwrap();
 
-	let invalid_cases: [fn(&mut PlatformConfig); 10] = [
+	let invalid_cases: [fn(&mut PlatformConfig); 11] = [
 		|c| c.postgres.image = Some("ghcr.io/cloudnative-pg/postgis".into()),
 		|c| c.postgres.image = Some("ghcr.io/cloudnative-pg/postgis:latest".into()),
 		|c| c.postgres.image = Some("registry.example.com:5000/postgis".into()),
@@ -367,6 +367,7 @@ fn postgres_pooler_shards_and_storage_limit_validation() {
 				"18ab".repeat(16)
 			));
 		},
+		|c| c.postgres.image = Some(format!("sha256:{}", "18ab".repeat(16))),
 		|c| c.postgres.shards = 0,
 		|c| c.postgres.shards = 65,
 		|c| c.postgres.pooler.instances = 0,

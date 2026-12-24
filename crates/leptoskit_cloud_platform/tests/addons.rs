@@ -1294,8 +1294,7 @@ fn scale_1m_addons_and_per_cluster_secret_inventory_agree() {
 	let config = PlatformConfig::parse(include_str!("../examples/scale-1m.toml")).unwrap();
 	let files = addons::generate(&config).unwrap();
 
-	let mut by_cluster: std::collections::BTreeMap<String, Vec<Value>> =
-		std::collections::BTreeMap::new();
+	let mut by_cluster: BTreeMap<String, Vec<Value>> = BTreeMap::new();
 
 	for (path, content) in &files {
 		let prefix = path.split("/addons/").next().unwrap().to_owned();
