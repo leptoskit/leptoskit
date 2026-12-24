@@ -76,6 +76,7 @@ pub mod reactive;
 pub mod remember;
 pub mod reveal;
 pub mod rich_text;
+mod select;
 pub mod shortcut;
 pub mod store;
 #[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
@@ -201,6 +202,7 @@ pub use reactive::ThemeScope;
 pub use reveal::Reveal;
 pub use reveal::RevealRequest;
 pub use reveal::ScrollAlign;
+pub use select::SelectRow;
 #[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
 pub use surface::Frame;
 #[cfg(any(not(target_arch = "wasm32"), feature = "surface"))]
