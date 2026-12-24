@@ -630,6 +630,11 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 						}),
 					),
 				));
+				if let Some(image) = &config.postgres.image
+					&& let Some((_, shared)) = documents.last_mut()
+				{
+					shared["spec"]["imageName"] = json!(image);
+				}
 				documents.push((
 					"30-database",
 					object(

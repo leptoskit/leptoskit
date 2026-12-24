@@ -330,12 +330,24 @@ fn postgres_pooler_shards_and_storage_limit_validation() {
 		parsed.postgres.tenant_storage_limit_mib
 	);
 
+	for image in [
+		"ghcr.io/cloudnative-pg/postgis:18.7-3.7.0-system-trixie",
+		"registry.example.com:5000/postgis:18-3.7-system-trixie@sha256:18ab",
+	] {
+		config.postgres.image = Some(image.into());
+		config.validate().unwrap();
+	}
+
 	config.postgres.shards = 64;
 	config.postgres.tenant_storage_limit_mib = 0;
 	config.postgres.pooler.pool_mode = PoolMode::Session;
 	config.validate().unwrap();
 
-	let invalid_cases: [fn(&mut PlatformConfig); 6] = [
+	let invalid_cases: [fn(&mut PlatformConfig); 10] = [
+		|c| c.postgres.image = Some("ghcr.io/cloudnative-pg/postgis".into()),
+		|c| c.postgres.image = Some("ghcr.io/cloudnative-pg/postgis:latest".into()),
+		|c| c.postgres.image = Some("registry.example.com:5000/postgis".into()),
+		|c| c.postgres.image = Some("ghcr.io/cloudnative-pg/postgis@sha256:18ab".into()),
 		|c| c.postgres.shards = 0,
 		|c| c.postgres.shards = 65,
 		|c| c.postgres.pooler.instances = 0,

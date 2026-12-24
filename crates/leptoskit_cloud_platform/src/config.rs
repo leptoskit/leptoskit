@@ -469,6 +469,13 @@ impl Default for PostgresPooler {
 pub struct Postgres {
 	/// Replica count.
 	pub instances: u16,
+	/// The image every shared cluster runs, such as
+	/// `ghcr.io/cloudnative-pg/postgis:18.7-3.7.0-system-trixie` for a server
+	/// with `PostGIS`. Its tag must start with the major version the cluster
+	/// runs already. Without it, `CloudNativePG` chooses its own default when
+	/// a cluster is made. Changing it on a running cluster restarts Postgres.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub image: Option<String>,
 	/// Per-instance PVC size, e.g. 100Gi.
 	pub storage_size: String,
 	/// Existing `StorageClass`.
@@ -960,6 +967,18 @@ fn hostname(value: &str) -> bool {
 	value.contains('.') && value.split('.').all(slug)
 }
 
+/// `CloudNativePG` reads the major version from the tag, so a digest needs one
+/// beside it.
+fn postgres_image(value: &str) -> bool {
+	let name = value.split_once('@').map_or(value, |(name, _)| name);
+	name.rsplit_once(':').is_some_and(|(repository, tag)| {
+		!repository.is_empty()
+			&& tag.starts_with(|first: char| first.is_ascii_digit())
+			&& !tag.contains('/')
+			&& !value.contains(char::is_whitespace)
+	})
+}
+
 impl PlatformConfig {
 	/// Parse and validate without retaining TOML error text that may contain
 	/// secrets.
@@ -1061,28 +1080,7 @@ impl PlatformConfig {
 			https(&self.object_storage.endpoint),
 			"object storage requires an HTTPS origin",
 		)?;
-		require(
-			self.postgres.instances > 0
-				&& self.postgres.retention_days > 0
-				&& self.postgres.max_connections >= 100,
-			"postgres instances, retention, and max_connections (>= 100) must be positive",
-		)?;
-		require(
-			(1..=64).contains(&self.postgres.shards),
-			"postgres shards must be between 1 and 64",
-		)?;
-		require(
-			self.postgres.pooler.instances >= 1
-				&& self.postgres.pooler.max_client_conn >= 50
-				&& self.postgres.pooler.default_pool_size >= 1
-				&& self.postgres.pooler.max_db_connections >= 1,
-			"postgres pooler requires instances >= 1, max_client_conn >= 50, default_pool_size >= \
-			 1, and max_db_connections >= 1",
-		)?;
-		require(
-			self.postgres.wal_bucket == self.object_storage.backups,
-			"postgres WAL bucket must match the backups bucket",
-		)?;
+		self.validate_postgres()?;
 		require(
 			self.regions
 				.get(&self.default_region)
@@ -1190,6 +1188,38 @@ impl PlatformConfig {
 			}
 		}
 		Ok(())
+	}
+
+	fn validate_postgres(&self) -> Result<(), PlatformError> {
+		require(
+			self.postgres.instances > 0
+				&& self.postgres.retention_days > 0
+				&& self.postgres.max_connections >= 100,
+			"postgres instances, retention, and max_connections (>= 100) must be positive",
+		)?;
+		if let Some(image) = &self.postgres.image {
+			require(
+				postgres_image(image),
+				"postgres.image must be an image reference whose tag starts with the Postgres \
+				 version, such as ghcr.io/cloudnative-pg/postgis:18.7-3.7.0-system-trixie",
+			)?;
+		}
+		require(
+			(1..=64).contains(&self.postgres.shards),
+			"postgres shards must be between 1 and 64",
+		)?;
+		require(
+			self.postgres.pooler.instances >= 1
+				&& self.postgres.pooler.max_client_conn >= 50
+				&& self.postgres.pooler.default_pool_size >= 1
+				&& self.postgres.pooler.max_db_connections >= 1,
+			"postgres pooler requires instances >= 1, max_client_conn >= 50, default_pool_size >= \
+			 1, and max_db_connections >= 1",
+		)?;
+		require(
+			self.postgres.wal_bucket == self.object_storage.backups,
+			"postgres WAL bucket must match the backups bucket",
+		)
 	}
 
 	fn validate_isolation(&self) -> Result<(), PlatformError> {

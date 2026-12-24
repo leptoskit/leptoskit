@@ -354,6 +354,7 @@ fn cert_manager_http01_cold_s3_and_zot_ingress_opt_in() {
 	);
 	assert_eq!(cnpg["spec"]["env"][0]["value"], "us-west-004");
 	assert_eq!(cnpg["spec"]["enableSuperuserAccess"], true);
+	assert!(cnpg["spec"]["imageName"].is_null());
 	assert_eq!(
 		cnpg["spec"]["postgresql"]["parameters"]["max_connections"],
 		"300"
@@ -987,6 +988,7 @@ fn shared_postgres_pooler_and_multi_shard_generation() {
 	// Enabling 3 shards with session mode emits shared, shared-2, shared-3 and
 	// matching poolers.
 	config.postgres.shards = 3;
+	config.postgres.image = Some("ghcr.io/cloudnative-pg/postgis:18-3.7-system-trixie".into());
 	config.postgres.pooler.pool_mode = PoolMode::Session;
 	config.postgres.pooler.instances = 3;
 	let sharded: Vec<Value> = addons::generate(&config)
@@ -1000,6 +1002,16 @@ fn shared_postgres_pooler_and_multi_shard_generation() {
 		.map(|d| d["metadata"]["name"].as_str().unwrap())
 		.collect();
 	assert_eq!(clusters, ["shared", "shared-2", "shared-3"]);
+
+	// `[postgres].image` reaches every shared cluster and no other one.
+	for cluster in sharded.iter().filter(|d| d["kind"] == "Cluster") {
+		let image = &cluster["spec"]["imageName"];
+		if cluster["metadata"]["namespace"] == "database" {
+			assert_eq!(image, "ghcr.io/cloudnative-pg/postgis:18-3.7-system-trixie");
+		} else {
+			assert!(image.is_null());
+		}
+	}
 
 	let poolers: Vec<(&str, &str)> = sharded
 		.iter()
