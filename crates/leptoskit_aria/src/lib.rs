@@ -67,7 +67,6 @@
 //! filtered as the person types, for lists too long to scroll. It is built
 //! for the web, where the whole WAI-ARIA pattern works, and works on every
 //! native platform and in the terminal too.
-//! `aria-activedescendant` reaches no native screen reader.
 //! Its documentation lists what each one does.
 
 #![allow(non_snake_case)]

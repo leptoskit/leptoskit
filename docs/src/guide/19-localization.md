@@ -241,7 +241,7 @@ To remember the choice, store the tag with the `store` runtime plugin or `leptos
 
 ### Translate the built-in components
 
-A few components say a word you don't pass them: the buttons of a `Pagination`, the one that closes a `Sheet`, the names screen readers use for a `Breadcrumb` and for toasts, and what TalkBack calls a half-ticked `Checkbox`. They are English until the app provides its own, next to its translations:
+A few components say a word you don't pass them: the buttons of a `Pagination`, the one that closes a `Sheet`, the names screen readers use for a `Breadcrumb` and for toasts, what a `ComboBox` says of its list, and what TalkBack calls a half-ticked `Checkbox`. They are English until the app provides its own, next to its translations:
 
 ```rust
 use leptoskit::prelude::*;
@@ -263,7 +263,7 @@ pub fn Home() -> Element {
 
 The closure runs whenever one of these components is built, so one that sits inside a closure of the view changes with the language.
 
-Other components take their words where you use them: `TableLabels` for a table, `empty_text` and `loading_text` on a `ComboBox`, `back_title` and `menu_title` on the router's navigators, and the `Messages` trait of `leptoskit_auth_ui` for the sign-in screens.
+Other components take their words where you use them: `TableLabels` for a table, `back_title` and `menu_title` on the router's navigators, and the `Messages` trait of `leptoskit_auth_ui` for the sign-in screens.
 
 ### Say which language the screen is in
 

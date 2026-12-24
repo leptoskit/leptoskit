@@ -11,10 +11,10 @@ use leptoskit_native::Placement;
 use leptoskit_native::Role;
 use leptoskit_native::components::Popover;
 use leptoskit_native::components::Pressable;
-use leptoskit_native::components::Status;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
+use leptoskit_native::components::component_labels;
 use leptoskit_native::components::helpers::Row;
 
 use crate::Field;
@@ -132,7 +132,10 @@ impl ComboBoxOption {
 /// reach it, but it can't be picked. Secondary text such as a count goes in
 /// [`detail`](ComboBoxOption::detail). While no option matches, the list
 /// says so; while [`loading`](ComboBox::loading), it is busy and says that
-/// instead.
+/// instead. A screen reader hears that too, and how many options show, such
+/// as "Suggestions: 3", since the list opens without taking focus.
+/// `ComponentLabels` of `leptoskit_native` holds these words, so an app can
+/// translate them.
 ///
 /// The screen owns a [`ComboBoxState`]: the text, whether the list is
 /// open, and the active option. [`ComboBox::on_change`] proposes the next
@@ -188,8 +191,9 @@ impl ComboBoxOption {
 /// terminal and on the native platforms the field is typed in, its keys work
 /// and a press on an option picks it, with two differences:
 ///
-/// - `aria-activedescendant` and `aria-autocomplete` reach only the web. Native
-///   screen readers are not told which option the arrows are on.
+/// - `aria-activedescendant` and `aria-autocomplete` reach only the web. On the
+///   native platforms the combobox has the screen reader say the option the
+///   arrow keys move to, with its detail.
 /// - iOS and Android hear the keys of a connected keyboard, not those of the
 ///   one on the screen.
 pub struct ComboBox {
@@ -201,8 +205,8 @@ pub struct ComboBox {
 	filter: bool,
 	allow_custom: bool,
 	loading: bool,
-	empty_text: String,
-	loading_text: String,
+	empty_text: Option<String>,
+	loading_text: Option<String>,
 	placement: Placement,
 	list_class: Option<String>,
 	option_class: Option<String>,
@@ -242,8 +246,8 @@ impl ComboBox {
 			filter: true,
 			allow_custom: false,
 			loading: false,
-			empty_text: "No matches".to_owned(),
-			loading_text: "Loading…".to_owned(),
+			empty_text: None,
+			loading_text: None,
 			placement: Placement::default(),
 			list_class: None,
 			option_class: None,
@@ -324,18 +328,19 @@ impl ComboBox {
 		self
 	}
 
-	/// What the list says when no option is shown: "No matches" unless told
-	/// otherwise.
+	/// What the list says when no option is shown: `no_matches` of the app's
+	/// `ComponentLabels`, "No matches", unless told otherwise.
 	#[must_use]
 	pub fn empty_text(mut self, text: impl Into<String>) -> Self {
-		self.empty_text = text.into();
+		self.empty_text = Some(text.into());
 		self
 	}
 
-	/// What the list says while loading: "Loading…" unless told otherwise.
+	/// What the list says while loading: `loading` of the app's
+	/// `ComponentLabels`, "Loading…", unless told otherwise.
 	#[must_use]
 	pub fn loading_text(mut self, text: impl Into<String>) -> Self {
-		self.loading_text = text.into();
+		self.loading_text = Some(text.into());
 		self
 	}
 
@@ -487,13 +492,26 @@ impl From<ComboBox> for Element {
 				})
 		};
 
+		let labels = component_labels();
 		let status = if loading {
-			Some(loading_text)
+			Some(loading_text.unwrap_or(labels.loading))
 		} else if model.shown.is_empty() {
-			Some(empty_text)
+			Some(empty_text.unwrap_or(labels.no_matches))
 		} else {
 			None
 		};
+		let news = if model.state.open {
+			status
+				.clone()
+				.unwrap_or_else(|| format!("{}: {}", labels.suggestions, model.shown.len()))
+		} else {
+			String::new()
+		};
+		let news = News(
+			&id,
+			&news,
+			active.map(|active| said(&options[active], &labels.unavailable)),
+		);
 
 		let classes = (option_class.as_deref(), active_class.as_deref());
 		let shown = options
@@ -542,15 +560,55 @@ impl From<ComboBox> for Element {
 			.placement(placement)
 			.on_dismiss(dismiss)
 			.child(list)
-			.children(status.map(|text| Status(text).id(format!("{id}-status"))));
+			.children(status.map(Text));
 
 		let popover = match list_class {
 			Some(class) => popover.class(class),
 			None => popover,
 		};
 
-		View().child(input).child(popover)
+		View().child(input).child(popover).child(news)
 	}
+}
+
+/// Has a screen reader say what happens in the list, which opens without
+/// taking focus from the field: `news`, and the option the arrow keys are on.
+///
+/// It is outside the list, because a browser announces nothing in an element
+/// that shows for the first time.
+fn News(id: &str, news: &str, active: Option<String>) -> Element {
+	// The list has the same words on the screen. A test that looks for one of
+	// them by its exact text or label is after those, and the space, which
+	// nobody hears, keeps this from being a second match.
+	let quietly = |words: &str| format!("{words}\u{a0}");
+	let region = View().role(Role::Status).id(format!("{id}-status"));
+	let region = if news.is_empty() {
+		region
+	} else {
+		region.child(Text(quietly(news)))
+	};
+	let region = region.class("sr-only");
+
+	// On the web `aria-activedescendant` already says it, and a new name is
+	// no news there. Natively the name is what a region says.
+	match active {
+		Some(option) => region.aria_label(quietly(&option)),
+		None => region,
+	}
+}
+
+/// What a screen reader says of `option`: its label, its detail, and
+/// `unavailable` if it can't be picked.
+fn said(option: &ComboBoxOption, unavailable: &str) -> String {
+	let mut words = vec![option.label.as_str()];
+
+	words.extend(option.detail.as_deref());
+
+	if option.disabled {
+		words.push(unavailable);
+	}
+
+	words.join(", ")
 }
 
 /// One option of the list. `pick` runs when it is pressed; a disabled

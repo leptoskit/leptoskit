@@ -38,7 +38,7 @@ use super::Button;
 use super::Text;
 use super::Vector;
 use super::View;
-use super::labels::labels;
+use super::labels::component_labels;
 use crate::Color;
 use crate::Element;
 use crate::FontWeight;
@@ -1188,7 +1188,7 @@ pub fn Toast(
 			let on_dismiss = Arc::clone(&on_dismiss);
 			body = body.child(
 				Button("×")
-					.accessibility_label(labels().dismiss_notification)
+					.accessibility_label(component_labels().dismiss_notification)
 					.class("w-[30px] h-[30px] rounded-full")
 					.corner_radius(15.0)
 					.on_press(move || on_dismiss()),
@@ -1242,7 +1242,7 @@ pub fn ToastViewport(
 	let position = state.position;
 	let mut viewport = View()
 		.role(Role::Region)
-		.accessibility_label(labels().notifications)
+		.accessibility_label(component_labels().notifications)
 		.test_id("toast-viewport")
 		.with_style(|style| {
 			style.position = PositionType::Absolute;
