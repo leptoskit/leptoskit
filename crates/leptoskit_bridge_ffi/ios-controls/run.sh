@@ -25,7 +25,11 @@ for attempt in {1..120}; do
 
 	if [[ -f "$result" ]] && /usr/bin/grep -q 'ALL CONTROLS COMPLETE' "$result"; then
 		/bin/cp "$result" "$receipt/runtime.log"
-		/usr/bin/xcrun simctl io "$simulator" screenshot "$receipt/screen.png"
+		# An iPhone that folds has two displays, and simctl wants to be told
+		# which. The picture is for people and decides nothing.
+		/usr/bin/xcrun simctl io "$simulator" screenshot "$receipt/screen.png" ||
+			/usr/bin/xcrun simctl io "$simulator" screenshot --display=primary \
+				"$receipt/screen.png" || true
 		/bin/cat "$receipt/runtime.log"
 		! /usr/bin/grep -q '^FAIL' "$receipt/runtime.log"
 		exit $?
