@@ -249,6 +249,16 @@ final class ContainerView: UIView {
         set { if !newValue { reads = .contents } }
     }
 
+    /// VoiceOver stops at a landmark that has nothing to read, and finds none of what it lies over.
+    override var accessibilityContainerType: UIAccessibilityContainerType {
+        get {
+            let type = super.accessibilityContainerType
+
+            return type == .landmark && !Self.holdsElements(self) ? .none : type
+        }
+        set { super.accessibilityContainerType = newValue }
+    }
+
     private static func holdsElements(_ view: UIView) -> Bool {
         view.subviews.contains {
             !$0.isHidden && !$0.accessibilityElementsHidden && ($0.isAccessibilityElement || holdsElements($0))
