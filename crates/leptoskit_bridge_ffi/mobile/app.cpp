@@ -781,6 +781,11 @@ Java_dev_leptoskit_mobile_NativeDevtools_highlight(JNIEnv* env, jclass, jlongArr
     return JNI_TRUE;
 }
 
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_dev_leptoskit_mobile_NativeDevtools_overlay(JNIEnv* env, jclass) {
+    return array(env, lk_devtools_overlay());
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_dev_leptoskit_mobile_NativeDevtools_pick(JNIEnv*, jclass, jlong view, jfloat x, jfloat y) {
     if (view < 0) return JNI_FALSE;

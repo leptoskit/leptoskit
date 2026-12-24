@@ -23,6 +23,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use std::time::Instant;
 
+use leptoskit_devtools_protocol::Annotation;
 use leptoskit_devtools_protocol::CallRecord;
 use leptoskit_devtools_protocol::Capability;
 use leptoskit_devtools_protocol::Command;
@@ -34,6 +35,7 @@ use leptoskit_devtools_protocol::Hello;
 use leptoskit_devtools_protocol::MatchKey;
 use leptoskit_devtools_protocol::NodeRef;
 use leptoskit_devtools_protocol::RpcAttempt;
+use leptoskit_devtools_protocol::Tone;
 use leptoskit_devtools_protocol::Tree;
 use leptoskit_devtools_protocol::TreePatch;
 
@@ -106,6 +108,28 @@ pub struct Highlight {
 	/// node's own or an ancestor's, and the node's frame in the coordinates
 	/// that view lays its children out in (see [`Mirror::anchor`]).
 	pub anchor: Option<(u64, Frame)>,
+}
+
+impl Highlight {
+	/// A highlight of the node with `key`, which isn't found yet.
+	fn new(key: MatchKey) -> Self {
+		Self {
+			key,
+			node: None,
+			anchor: None,
+		}
+	}
+}
+
+/// An element the hub asked the app to outline, with a few words beside it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outline {
+	/// The element, and where a platform draws the outline.
+	pub at: Highlight,
+	/// A few words to show at the outline. They can be empty.
+	pub label: String,
+	/// What the outline means, which gives it its color.
+	pub tone: Tone,
 }
 
 /// A native host's report to the local hub.
@@ -203,6 +227,14 @@ impl Reporter {
 	#[must_use]
 	pub fn highlight(&self) -> Option<Highlight> {
 		self.shared.highlight().clone()
+	}
+
+	/// What the hub last asked the app to outline, the most important first.
+	/// It is apart from [`Reporter::highlight`], which is what somebody
+	/// points at right now.
+	#[must_use]
+	pub fn outlines(&self) -> Vec<Outline> {
+		self.shared.outlines().clone()
 	}
 
 	/// Whether the hub asked to pick a node with the next tap.
@@ -329,6 +361,7 @@ impl Drop for Source {
 #[derive(Default)]
 struct Shared {
 	highlight: Mutex<Option<Highlight>>,
+	outlines: Mutex<Vec<Outline>>,
 	picking: AtomicBool,
 	profiling: AtomicBool,
 	/// The open session, for the command thread.
@@ -344,6 +377,10 @@ impl Shared {
 		self.highlight
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner)
+	}
+
+	fn outlines(&self) -> MutexGuard<'_, Vec<Outline>> {
+		self.outlines.lock().unwrap_or_else(PoisonError::into_inner)
 	}
 
 	fn session(&self) -> MutexGuard<'_, Option<HostAgent>> {
@@ -754,6 +791,7 @@ impl Worker {
 
 		// What the last hub asked for, and what was meant for it.
 		*self.shared.highlight() = None;
+		self.shared.outlines().clear();
 		self.shared.picking.store(false, Ordering::Release);
 		self.shared.profiling.store(false, Ordering::Release);
 		self.commits.clear();
@@ -804,19 +842,16 @@ impl Worker {
 			| Command::SetQueryData { .. }
 			| Command::SetState { .. }
 			| Command::InspectReactiveGraph) => self.to_guest(command),
-			// This host doesn't say it has `Capability::Annotations`.
-			Command::SetClasses { .. } | Command::Annotate { .. } => {}
+			Command::Annotate { annotations } => self.outline(annotations),
+			// Only the web agent edits classes.
+			Command::SetClasses { .. } => {}
 		}
 	}
 
 	/// Highlights the node with `key`; an empty key clears the highlight.
 	fn highlight(&mut self, key: MatchKey) {
 		let highlight = (!key.as_str().is_empty()).then(|| {
-			let mut highlight = Highlight {
-				key,
-				node: None,
-				anchor: None,
-			};
+			let mut highlight = Highlight::new(key);
 
 			if let Some(tree) = self.current_tree() {
 				self.locate(&tree, &mut highlight);
@@ -825,6 +860,28 @@ impl Worker {
 			highlight
 		});
 		*self.shared.highlight() = highlight;
+	}
+
+	/// Outlines elements in place of the ones outlined before.
+	fn outline(&mut self, annotations: Vec<Annotation>) {
+		let tree = self.current_tree();
+		let outlines = annotations
+			.into_iter()
+			.map(|annotation| {
+				let mut at = Highlight::new(annotation.key);
+
+				if let Some(tree) = &tree {
+					self.locate(tree, &mut at);
+				}
+
+				Outline {
+					at,
+					label: annotation.label,
+					tone: annotation.tone,
+				}
+			})
+			.collect();
+		*self.shared.outlines() = outlines;
 	}
 
 	/// Finds the highlighted node in `tree`, the shown tree, and where a
@@ -919,7 +976,7 @@ impl Worker {
 		let Some(tree) = self.current_tree() else {
 			return;
 		};
-		self.refresh_highlight(&tree);
+		self.refresh_outlines(&tree);
 
 		let patch = match &self.sent {
 			Some(sent) if !self.snapshot && self.changed => diff(sent, &tree),
@@ -1029,10 +1086,15 @@ impl Worker {
 		}
 	}
 
-	/// Moves the highlight to where its node is in the new tree.
-	fn refresh_highlight(&self, tree: &Tree) {
+	/// Moves the highlight and the outlines to where their nodes are in the
+	/// new tree.
+	fn refresh_outlines(&self, tree: &Tree) {
 		if let Some(highlight) = self.shared.highlight().as_mut() {
 			self.locate(tree, highlight);
+		}
+
+		for outline in self.shared.outlines().iter_mut() {
+			self.locate(tree, &mut outline.at);
 		}
 	}
 }

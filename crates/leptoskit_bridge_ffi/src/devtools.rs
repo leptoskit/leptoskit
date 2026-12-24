@@ -19,6 +19,8 @@
 //! Without the feature these functions do nothing, so platform hosts link
 //! the same symbols in every build.
 
+use crate::Buffer;
+
 /// A node the hub asked the app to highlight, for the platform to draw over.
 ///
 /// The node may be a layout-only container the platform draws no view for,
@@ -96,6 +98,23 @@ pub unsafe extern "C" fn lk_devtools_highlight(out: *mut DevtoolsFrame) -> i32 {
 	}
 }
 
+/// What else the hub asked the app to draw over itself, as JSON, or nothing.
+/// A review outlines what a change did to a screen this way:
+///
+/// ```json
+/// {"outlines": [{"node": 4, "anchor": 4, "left": 0, "top": 0, "width": 80, "height": 20,
+///   "label": "New", "tone": "added"}]}
+/// ```
+///
+/// `node`, `anchor`, and the frame are as in [`DevtoolsFrame`], with `left`
+/// and `top` in the anchor's child coordinates. `tone` is `look`, `added`,
+/// `removed`, or `changed`. Only elements on the screen are in the list. The
+/// caller releases the buffer. Any thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn lk_devtools_overlay() -> Buffer {
+	Buffer::new(overlay().unwrap_or_default().into())
+}
+
 /// Whether the hub is waiting for a tap to pick a node (1) or not (0). The
 /// next press goes to the hub instead of the app. Any thread.
 #[unsafe(no_mangle)]
@@ -140,6 +159,8 @@ use agent::configure;
 #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 use agent::highlighted;
 #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
+use agent::overlay;
+#[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 use agent::pick;
 #[cfg(all(feature = "devtools", not(target_arch = "wasm32")))]
 use agent::picking;
@@ -158,6 +179,7 @@ mod agent {
 	use std::sync::OnceLock;
 	use std::sync::PoisonError;
 
+	use leptoskit_devtools::Outline;
 	use leptoskit_devtools::Reporter;
 	use leptoskit_devtools::Source;
 	use leptoskit_devtools_protocol::APP_ENV;
@@ -165,8 +187,46 @@ mod agent {
 	use leptoskit_devtools_protocol::HUB_ENV;
 	use leptoskit_devtools_protocol::Hello;
 	use leptoskit_devtools_protocol::Platform;
+	use leptoskit_devtools_protocol::Tone;
+	use serde::Serialize;
 
 	use super::DevtoolsFrame;
+
+	/// What a platform draws over the app, as `lk_devtools_overlay` says.
+	#[derive(Serialize)]
+	struct Overlay {
+		outlines: Vec<Placed>,
+	}
+
+	/// An outline of an element that is on the screen.
+	#[derive(Serialize)]
+	struct Placed {
+		node: u64,
+		anchor: u64,
+		left: f32,
+		top: f32,
+		width: f32,
+		height: f32,
+		label: String,
+		tone: Tone,
+	}
+
+	impl Placed {
+		fn new(outline: Outline) -> Option<Self> {
+			let (node, _) = outline.at.node?;
+			let (anchor, frame) = outline.at.anchor?;
+			Some(Self {
+				node,
+				anchor,
+				left: frame.x,
+				top: frame.y,
+				width: frame.width,
+				height: frame.height,
+				label: outline.label,
+				tone: outline.tone,
+			})
+		}
+	}
 
 	/// The hub and app name a platform host passed, which replace the
 	/// environment's.
@@ -236,6 +296,17 @@ mod agent {
 		})
 	}
 
+	pub(super) fn overlay() -> Option<String> {
+		let outlines: Vec<Placed> = running()?
+			.outlines()
+			.into_iter()
+			.filter_map(Placed::new)
+			.collect();
+		(!outlines.is_empty())
+			.then(|| serde_json::to_string(&Overlay { outlines }).ok())
+			.flatten()
+	}
+
 	pub(super) fn picking() -> bool {
 		running().is_some_and(Reporter::picking)
 	}
@@ -290,6 +361,7 @@ mod agent {
 				Capability::Commits,
 				Capability::Calls,
 				Capability::Picking,
+				Capability::Annotations,
 				Capability::Profiling,
 			],
 		);
@@ -322,6 +394,11 @@ fn configure(_: &str, _: &str) -> bool {
 
 #[cfg(not(all(feature = "devtools", not(target_arch = "wasm32"))))]
 fn highlighted() -> Option<DevtoolsFrame> {
+	None
+}
+
+#[cfg(not(all(feature = "devtools", not(target_arch = "wasm32"))))]
+fn overlay() -> Option<String> {
 	None
 }
 

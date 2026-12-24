@@ -348,10 +348,13 @@ void lk_dev_destroy(lk_dev *development);
  * ignoring scrolling, and anchor the nearest view the platform draws, its own
  * or an ancestor's. The outline is the anchor's bounds when anchor is node,
  * and otherwise width by height at anchor_x, anchor_y in the anchor's child
- * coordinates (a scroll view's content). Picking is 1 while the hub waits for
- * a tap; pick takes that tap, given as the drawn view it landed in and the
- * point in its child coordinates, returning 1 when the tap is the hub's and
- * must not reach the app. */
+ * coordinates (a scroll view's content). Overlay is what else to draw, as
+ * JSON: {"outlines":[{"node","anchor","left","top","width","height","label",
+ * "tone"}]}, placed the same way, with tone look, added, removed, or changed.
+ * It is empty with nothing to draw; release it. Picking is 1 while the hub
+ * waits for a tap; pick takes that tap, given as the drawn view it landed in
+ * and the point in its child coordinates, returning 1 when the tap is the
+ * hub's and must not reach the app. */
 typedef struct lk_devtools_frame {
     size_t node;
     float x;
@@ -365,6 +368,7 @@ typedef struct lk_devtools_frame {
 int32_t lk_devtools_hub(const uint8_t *url, size_t url_len, const uint8_t *app, size_t app_len);
 int32_t lk_devtools_active(void);
 int32_t lk_devtools_highlight(lk_devtools_frame *out);
+lk_buffer lk_devtools_overlay(void);
 int32_t lk_devtools_picking(void);
 int32_t lk_devtools_pick(size_t view, float x, float y);
 

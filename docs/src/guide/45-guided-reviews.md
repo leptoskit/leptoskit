@@ -110,7 +110,7 @@ Scan the code with the LeptosKit app, the development app in [`examples/dev_clie
 
 - **Before and After switch the app itself.** Choose a version on the computer, or let the agent do it, and the phone runs that version, on the screen you were on.
 - **The review sees the phone.** The page says which screen it is on. Open a screen on the phone, and the versions on the computer go there too. The differences on that screen are in the list, also when the phone is the only device in use: the review remembers how a screen looked in the other version.
-- **Steps outline what to look at**, in the native app as in the browser.
+- **Everything that changed is outlined**, in the native app as in the browser, with a few words on each outline.
 - **Comments start on the phone.** Press **Comment** on the computer, tap an element on the phone, and write what should be different on the computer.
 
 The same code opens the review in the browser when you scan it with the phone's camera. The codes for **Before** and **After** by themselves work in the LeptosKit app as well, and stay with their version.

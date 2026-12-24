@@ -24,6 +24,8 @@ import android.text.Editable
 import android.text.InputType
 import android.text.SpannableString
 import android.text.Spanned
+import android.text.TextPaint
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.style.StyleSpan
 import android.util.TypedValue
@@ -44,6 +46,7 @@ import android.widget.CheckBox
 import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.RadioButton
@@ -57,6 +60,8 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal class NativeRiveImage(
@@ -1581,10 +1586,49 @@ internal class NativeVectorFrame(
     }
 }
 
+/** An element a review outlines, with a few words about it, as the runtime places it. */
+private class NativeOutline(
+    val node: Long,
+    val anchor: Long,
+    val frame: FloatArray,
+    val label: String,
+    val color: Int,
+) {
+    companion object {
+        /** Reads what the runtime says to draw, which is empty with nothing to draw. */
+        fun read(): List<NativeOutline> {
+            val text = NativeDevtools.overlay()?.takeIf { it.isNotEmpty() } ?: return emptyList()
+            val outlines = JSONObject(String(text, Charsets.UTF_8)).optJSONArray("outlines") ?: return emptyList()
+
+            return List(outlines.length()) { index ->
+                val outline = outlines.getJSONObject(index)
+                NativeOutline(
+                    outline.getLong("node"),
+                    outline.getLong("anchor"),
+                    FloatArray(FRAME.size) { outline.getDouble(FRAME[it]).toFloat() },
+                    outline.getString("label"),
+                    COLORS[outline.getString("tone")] ?: LOOK,
+                )
+            }
+        }
+
+        private val FRAME = arrayOf("left", "top", "width", "height")
+        private const val LOOK = 0xFFC2410C.toInt()
+        private val COLORS =
+            mapOf(
+                "look" to LOOK,
+                "added" to 0xFF15803D.toInt(),
+                "removed" to 0xFFB91C1C.toInt(),
+                "changed" to 0xFF1D4ED8.toInt(),
+            )
+    }
+}
+
 /**
  * Lies over everything the renderer draws: it outlines the node the DevTools
- * hub highlights, as the web agent does, and while the hub picks a node it
- * takes the next tap instead of the app. Otherwise no touch reaches it.
+ * hub highlights and the elements a review points out, as the web agent does,
+ * and while the hub picks a node it takes the next tap instead of the app.
+ * Otherwise no touch reaches it.
  *
  * The highlight changes on the runtime's reporting thread, so the overlay
  * reads it ten times a second, the rate the runtime reports layout at,
@@ -1602,6 +1646,17 @@ internal class NativeDevtoolsOverlay(
     private val origin = IntArray(2)
     private val outline = RectF()
     private var shown = false
+
+    /** What a review outlines, and where in this view. Empty for one that is off the screen. */
+    private var marks: List<Pair<NativeOutline, RectF>> = emptyList()
+    private val box = RectF()
+    private val mark = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val words =
+
+        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.DEFAULT_BOLD
+        }
     private val fill = Paint().apply { color = FILL }
     private val stroke =
 
@@ -1632,20 +1687,57 @@ internal class NativeDevtoolsOverlay(
         super.onDetachedFromWindow()
     }
 
-    /** Moves the outline over the highlighted node, wherever its views have scrolled to, or hides it. */
+    /** Moves the outlines over their elements, wherever their views have scrolled to, or hides them. */
     fun refresh() {
-        val placed = NativeDevtools.highlight(ids, frame) && place()
+        val placed = NativeDevtools.highlight(ids, frame) && place(ids[0], ids[1], frame, outline)
+        val outlines =
+            NativeOutline.read().map { mark ->
+                val rect = RectF()
+                if (!place(mark.node, mark.anchor, mark.frame, rect) || !isOnScreen(rect, mark.anchor)) rect.setEmpty()
+                mark to rect
+            }
 
-        if (placed || shown) invalidate()
+        if (placed || shown || outlines.isNotEmpty() || marks.isNotEmpty()) invalidate()
         shown = placed
+        marks = outlines
     }
 
-    /** Sets [outline] in this view's pixels; false when the anchor is not on screen. */
-    private fun place(): Boolean {
-        val anchor = widget(ids[1])?.takeIf { it.isAttachedToWindow } ?: return false
+    /**
+     * Whether the scroll views around [id] show some of [rect], so that an
+     * element scrolled away isn't outlined over a header or a tab bar.
+     */
+    private fun isOnScreen(
+        rect: RectF,
+        id: Long,
+    ): Boolean {
+        var view = widget(id)
+
+        while (view != null && view !== parent) {
+            if (view is ScrollView || view is HorizontalScrollView) {
+                view.getLocationInWindow(location)
+                val left = (location[0] - origin[0]).toFloat()
+                val top = (location[1] - origin[1]).toFloat()
+
+                if (!rect.intersects(left, top, left + view.width, top + view.height)) return false
+            }
+
+            view = view.parent as? View
+        }
+
+        return rect.intersects(0f, 0f, width.toFloat(), height.toFloat())
+    }
+
+    /** Sets [outline] to a node's place in this view's pixels; false when the anchor is not on screen. */
+    private fun place(
+        node: Long,
+        anchorId: Long,
+        frame: FloatArray,
+        outline: RectF,
+    ): Boolean {
+        val anchor = widget(anchorId)?.takeIf { it.isAttachedToWindow } ?: return false
         getLocationInWindow(origin)
 
-        if (ids[0] == ids[1]) {
+        if (node == anchorId) {
             anchor.getLocationInWindow(location)
             val left = (location[0] - origin[0]).toFloat()
             val top = (location[1] - origin[1]).toFloat()
@@ -1663,6 +1755,8 @@ internal class NativeDevtoolsOverlay(
     }
 
     override fun onDraw(canvas: Canvas) {
+        marks.forEach { (outline, rect) -> if (!rect.isEmpty) draw(canvas, outline, rect) }
+
         if (!shown) return
         val width = 2 * density()
         stroke.strokeWidth = width
@@ -1670,6 +1764,40 @@ internal class NativeDevtoolsOverlay(
         // A stroke is centred on its path; this one lies just outside the frame.
         val half = width / 2
         canvas.drawRect(outline.left - half, outline.top - half, outline.right + half, outline.bottom + half, stroke)
+    }
+
+    /**
+     * Draws a review's outline around [rect]. Its words sit on the top edge, at
+     * the end where there is mostly no text, or inside it at the top of the
+     * screen. They can be wider than a small element, but stay on the screen.
+     */
+    private fun draw(
+        canvas: Canvas,
+        outline: NativeOutline,
+        rect: RectF,
+    ) {
+        val unit = density()
+        box.set(rect.left - 2 * unit, rect.top - 2 * unit, rect.right + 2 * unit, rect.bottom + 2 * unit)
+        mark.color = outline.color
+        mark.alpha = FILL_ALPHA
+        mark.style = Paint.Style.FILL
+        canvas.drawRoundRect(box, 5 * unit, 5 * unit, mark)
+        mark.color = outline.color
+        mark.style = Paint.Style.STROKE
+        mark.strokeWidth = 2 * unit
+        canvas.drawRoundRect(box, 5 * unit, 5 * unit, mark)
+
+        if (outline.label.isEmpty()) return
+        words.textSize = 11 * unit
+        val text = TextUtils.ellipsize(outline.label, words, width - 22 * unit, TextUtils.TruncateAt.END).toString()
+        val wide = words.measureText(text) + 14 * unit
+        val tall = words.descent() - words.ascent() + 4 * unit
+        val left = max(4 * unit, min(rect.right - 3 * unit - wide, width - 4 * unit - wide))
+        val top = (rect.top - 13 * unit).takeIf { it >= 0 } ?: rect.top
+        box.set(left, top, left + wide, top + tall)
+        mark.style = Paint.Style.FILL
+        canvas.drawRoundRect(box, 5 * unit, 5 * unit, mark)
+        canvas.drawText(text, left + 7 * unit, top + 2 * unit - words.ascent(), words)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -1743,6 +1871,7 @@ internal class NativeDevtoolsOverlay(
         const val INTERVAL_MS = 100L
         const val STROKE = 0xFFE500FF.toInt()
         const val FILL = 0x22E500FF
+        const val FILL_ALPHA = 0x14
     }
 }
 

@@ -15,6 +15,7 @@ use leptoskit_bridge_ffi::devtools::DevtoolsFrame;
 use leptoskit_bridge_ffi::devtools::lk_devtools_active;
 use leptoskit_bridge_ffi::devtools::lk_devtools_highlight;
 use leptoskit_bridge_ffi::devtools::lk_devtools_hub;
+use leptoskit_bridge_ffi::devtools::lk_devtools_overlay;
 use leptoskit_bridge_ffi::devtools::lk_devtools_pick;
 use leptoskit_bridge_ffi::devtools::lk_devtools_picking;
 use leptoskit_bridge_ffi::lk_buffer_release;
@@ -77,6 +78,10 @@ fn nothing_reports_without_a_hub_or_the_feature() {
 	let mut frame = DevtoolsFrame::default();
 	// SAFETY: The output is writable.
 	assert_eq!(unsafe { lk_devtools_highlight(&raw mut frame) }, 0);
+	let overlay = lk_devtools_overlay();
+	assert_eq!(overlay.len, 0, "there is nothing to draw");
+	// SAFETY: The buffer is released once.
+	unsafe { lk_buffer_release(overlay) };
 	// SAFETY: Invalid input is refused without being read.
 	assert_eq!(
 		unsafe { lk_devtools_hub(std::ptr::null(), 4, b"app".as_ptr(), 3) },

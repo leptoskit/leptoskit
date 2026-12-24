@@ -54,6 +54,8 @@ A phone runs a native app's interface as a guest, which the LeptosKit app follow
 
 The response that carries a guest names the hub to report to, in the `leptoskit-devtools` header. It can only be a path on the same server, so a guest's server never has an app report anywhere but to where its code came from. The app closes its session with one version and opens one with the other as the new guest renders, so each version's sessions stay its own, as with a browser. Debug builds of an app with the `dev-client` plugin always have the reporter; any other build has it when `leptoskit dev` makes it.
 
+A phone draws the same outlines as a browser. The reporter keeps the list the review sent (`Command::Annotate`) and places each element as it does the DevTools highlight. The overlays in `DevtoolsOverlay.swift` and `NativeWidgetRenderer.kt` read it with `lk_devtools_overlay`, as JSON, ten times a second. They leave out an element that a scroll view has scrolled away.
+
 A phone shows one version at a time. So `follow.rs` keeps the last tree of each screen a phone showed, to compare the versions with, and the screen it was on, to open that one in the other version. A new build of a version clears what is kept of it.
 
 The review stays inside development builds. App Store guideline [2.5.2](https://developer.apple.com/app-store/review/guidelines/) doesn't let a store app load code that changes what it does, and Expo moved its [pull request previews](https://expo.dev/blog/feature-previews-from-pull-requests) to development builds too.

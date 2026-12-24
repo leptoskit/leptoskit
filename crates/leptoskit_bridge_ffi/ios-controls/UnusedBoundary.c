@@ -34,6 +34,7 @@ void lk_dev_destroy(lk_dev *development) { abort(); }
 /* These lifecycle fixtures have no DevTools hub. Overlay calls are unexpected. */
 int32_t lk_devtools_active(void) { return 0; }
 int32_t lk_devtools_highlight(lk_devtools_frame *out) { abort(); }
+lk_buffer lk_devtools_overlay(void) { abort(); }
 int32_t lk_devtools_picking(void) { abort(); }
 int32_t lk_devtools_pick(size_t view, float x, float y) { abort(); }
 

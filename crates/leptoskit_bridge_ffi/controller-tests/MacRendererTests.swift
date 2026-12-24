@@ -330,6 +330,64 @@ struct MacRendererTests {
     }
     // swiftlint:enable function_body_length
 
+    /// A review outlines several elements at once. Each has its words on the
+    /// screen, and one that is scrolled away isn't drawn.
+    @Test func devtoolsOverlayDrawsAReviewsOutlines() throws {
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 300, height: 300), styleMask: [.titled],
+            backing: .buffered, defer: true)
+        let view = FlippedView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
+        window.contentView = view
+        var outlines: [DevtoolsOutline] = []
+        let link = DevtoolsLink(
+            highlight: { nil }, outlines: { outlines }, picking: { false }, pick: { _, _ in false })
+        let renderer = MacWidgetRenderer(view: view, devtools: link)
+
+        try renderer.render(decode("""
+        {"version":1,"root":1,"mutations":[
+          {"Create":{"id":1,"kind":"View","props":{}}},
+          {"Create":{"id":2,"kind":"ScrollView","props":{}}},
+          {"Create":{"id":3,"kind":"View","props":{}}},
+          {"Create":{"id":4,"kind":"Text","props":{"text":"Title"}}},
+          {"InsertChild":{"parent":1,"child":2}},
+          {"InsertChild":{"parent":2,"child":3}},
+          {"InsertChild":{"parent":3,"child":4}},
+          {"UpdateLayout":{"id":1,"x":0,"y":0,"width":300,"height":300}},
+          {"UpdateLayout":{"id":2,"x":10,"y":20,"width":200,"height":100}},
+          {"UpdateLayout":{"id":3,"x":0,"y":0,"width":200,"height":400}},
+          {"UpdateLayout":{"id":4,"x":5,"y":46,"width":50,"height":10}}
+        ]}
+        """))
+        let overlay = try #require(renderer.devtools)
+        outlines = try JSONDecoder().decode([DevtoolsOutline].self, from: Data("""
+        [
+          {"node":4,"anchor":4,"left":0,"top":0,"width":50,"height":10,"label":"Changed text, size","tone":"changed"},
+          {"node":9,"anchor":3,"left":5,"top":300,"width":20,"height":10,"label":"New","tone":"added"}
+        ]
+        """.utf8))
+        overlay.refresh()
+        #expect(overlay.marks.count == 2)
+
+        let shown = try #require(overlay.marks.first)
+        #expect(shown.box.frame == CGRect(x: 12, y: 63, width: 56, height: 16))
+        #expect(shown.words.stringValue == "Changed text, size")
+        // The words are wider than the element, and stay on the screen.
+        #expect(shown.plate.frame.minX == 4)
+        #expect(shown.plate.frame.width > shown.box.frame.width)
+        #expect(!shown.plate.isHidden)
+
+        // The other one is below what the scroll view shows.
+        #expect(overlay.marks.last?.box.isHidden == true)
+        #expect(overlay.marks.last?.plate.isHidden == true)
+
+        outlines = []
+        overlay.refresh()
+        #expect(overlay.marks.isEmpty)
+        #expect(overlay.subviews == [overlay.outline])
+
+        renderer.close()
+    }
+
     private func decode(_ source: String) throws -> Transaction {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
