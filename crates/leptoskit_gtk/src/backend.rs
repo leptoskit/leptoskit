@@ -22,6 +22,7 @@ use leptoskit_native::Capitalize;
 use leptoskit_native::EventOutcome;
 use leptoskit_native::KeyPress;
 use leptoskit_native::Keyboard;
+use leptoskit_native::Live;
 use leptoskit_native::Mutation;
 use leptoskit_native::MutationList;
 use leptoskit_native::NativeBackend;
@@ -932,18 +933,23 @@ impl GtkBackend {
 		};
 		let state = Rc::downgrade(&self.state);
 		glib::idle_add_local_once(move || {
-			let control = state.upgrade().and_then(|state| {
-				state
-					.borrow()
-					.widgets
-					.get(&id)
-					.map(|widget| widget.control.clone())
-			});
+			let widget = state.upgrade().and_then(|state| {
+				let state = state.borrow();
+				let widget = state.widgets.get(&id)?;
+				let words = widget.props.spoken_text().map(ToOwned::to_owned);
 
-			if let Some(control) = control
-				&& !holds_focus(&control)
+				Some((widget.control.clone(), words))
+			});
+			let Some((control, words)) = widget else {
+				return;
+			};
+
+			// GTK gives a text no focus, so a screen reader says it instead.
+			if !holds_focus(&control)
+				&& !control.grab_focus()
+				&& let Some(words) = words
 			{
-				control.grab_focus();
+				crate::accessibility::say(&control, &words, Live::Polite);
 			}
 		});
 	}

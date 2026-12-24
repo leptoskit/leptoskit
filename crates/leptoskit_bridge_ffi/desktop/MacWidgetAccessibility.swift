@@ -163,8 +163,12 @@ enum MacWidgetAccessibility {
         guard announced.object(forKey: widget) as String? != text else { return }
         announced.setObject(text as NSString, forKey: widget)
 
+        say(text, aria.ariaLive == "assertive" ? .high : .medium, for: widget)
+    }
+
+    /// Has VoiceOver say what is in a widget.
+    static func say(_ text: String, _ priority: NSAccessibilityPriorityLevel, for widget: NSView) {
         guard !text.isEmpty else { return }
-        let priority: NSAccessibilityPriorityLevel = aria.ariaLive == "assertive" ? .high : .medium
         NSAccessibility.post(
             element: widget.window ?? NSApplication.shared.mainWindow ?? NSApplication.shared as Any,
             notification: .announcementRequested,

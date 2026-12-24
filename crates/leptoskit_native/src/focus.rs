@@ -34,6 +34,7 @@ use leptoskit_reactive::Get;
 use leptoskit_reactive::Owner;
 use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::use_context;
 
 use crate::remember::remember;
 
@@ -94,6 +95,51 @@ impl FocusRequest {
 		let serial = self.latest?.get();
 
 		(serial > 0).then_some(serial)
+	}
+}
+
+/// The screen someone has just come to.
+///
+/// A router provides it as reactive context when it goes to another route, and
+/// the new screen's level 1 heading asks for focus once. That moves the cursor
+/// of a phone's screen reader there, and has a computer's say the heading, so
+/// someone who doesn't see the screen knows where they are. A heading that has
+/// to wait for its data asks when it shows.
+///
+/// On the web the router leaves this alone and says the page's title.
+///
+/// ```
+/// use leptoskit_native::Arrival;
+/// use leptoskit_native::components::Heading;
+/// use leptoskit_native::reactive::provide_context;
+///
+/// # leptoskit_native::reactive::Owner::new().with(|| {
+/// provide_context(Arrival::now());
+///
+/// assert!(Heading(1, "Bill").props.focus_request.is_some());
+/// assert_eq!(Heading(2, "Rooms").props.focus_request, None);
+/// # });
+/// ```
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Arrival {
+	serial: u64,
+}
+
+impl Arrival {
+	/// Someone comes to a screen now. The default is a screen nobody has come
+	/// to, such as the first one of an app.
+	#[must_use]
+	pub fn now() -> Self {
+		Self {
+			serial: NEXT.fetch_add(1, Ordering::Relaxed),
+		}
+	}
+
+	/// The focus request for the heading of the screen being built.
+	pub(crate) fn request() -> Option<u64> {
+		use_context::<Self>()
+			.map(|arrival| arrival.serial)
+			.filter(|&serial| serial > 0)
 	}
 }
 

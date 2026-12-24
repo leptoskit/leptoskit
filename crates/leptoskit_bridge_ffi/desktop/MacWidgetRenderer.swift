@@ -425,11 +425,16 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     /// Carries out a one-shot focus request by making the widget the window's
     /// first responder. macOS gives buttons and toggles key focus only while
     /// Keyboard Navigation is on, and never gives it to text or containers,
-    /// so those requests leave focus where it was.
+    /// so those requests leave focus where it was. VoiceOver says the text
+    /// instead, such as the heading of a screen someone came to.
     private func moveFocus() {
         defer { focusTarget = nil }
-        guard let widget = focusTarget.flatMap({ widgets[$0] }) else { return }
+        guard let id = focusTarget, let widget = widgets[id] else { return }
         let target: NSView = (widget as? MacTextArea)?.text ?? widget
+
+        if widget is TextLabel, let props = properties[id] {
+            MacWidgetAccessibility.say(props.accessibilityLabel ?? props.text ?? "", .medium, for: widget)
+        }
 
         // Focusing a field again would select its text, which the next key would replace.
         guard target.acceptsFirstResponder, (widget as? NSTextField)?.currentEditor() == nil else { return }

@@ -116,7 +116,7 @@ where
 	/// test id.
 	pub fn link(&self, tab: &Tab<R>, child: Element) -> Element {
 		self.navigation
-			.link_replace(tab.root.clone(), tab.title.clone())
+			.link_tab(tab.root.clone(), tab.title.clone())
 			.test_id(format!("tab-{}", tab.title.to_ascii_lowercase()))
 			.child(child)
 	}
@@ -220,7 +220,7 @@ where
 		let root = tab.root.clone();
 		let router = navigation.clone();
 		let link = router
-			.link_replace(root, label.clone())
+			.link_tab(root, label.clone())
 			.class("flex-1 items-center justify-center min-h-12 px-1 py-3")
 			.test_id(format!("tab-{}", tab.title.to_ascii_lowercase()))
 			.child(Text(label).class("text-center"));

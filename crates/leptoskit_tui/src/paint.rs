@@ -186,13 +186,14 @@ impl Painter<'_> {
 			}
 		}
 
-		if focused {
+		if self.backend.reads() == Some(id) {
 			self.rest_cursor(rect);
 		}
 	}
 
-	/// Has the terminal's cursor wait on what a focused control shows: a
-	/// screen reader reads the text the cursor moves to, hidden or not.
+	/// Has the terminal's cursor wait on what a focused control, or a text
+	/// that was asked for, shows: a screen reader reads the text the cursor
+	/// moves to, hidden or not.
 	fn rest_cursor(&mut self, rect: Rect) {
 		let shown = self.clip.intersect(rect);
 		let cells = (shown.top..shown.bottom())

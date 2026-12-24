@@ -303,16 +303,21 @@ pub(crate) fn announce(
 
 	// A new alert is shown when the frame it arrives in is.
 	glib::idle_add_local_once(move || {
-		// GTK drops what a widget announces until a screen reader has visited
-		// it. The window is known from the start, so it speaks for them.
-		if let Some(window) = control
-			.upgrade()
-			.filter(WidgetExt::is_mapped)
-			.and_then(|control| control.root())
-		{
-			announce_now(window.upcast_ref(), &text, live);
+		if let Some(control) = control.upgrade() {
+			say(&control, &text, live);
 		}
 	});
+}
+
+/// Has a screen reader say `text` for a control that is on screen.
+pub(crate) fn say(control: &gtk::Widget, text: &str, live: Live) {
+	// GTK drops what a widget announces until a screen reader has visited it.
+	// The window is known from the start, so it speaks for them.
+	if control.is_mapped()
+		&& let Some(window) = control.root()
+	{
+		announce_now(window.upcast_ref(), text, live);
+	}
 }
 
 /// `gtk_accessible_announce`, and its `GtkAccessibleAnnouncementPriority` as

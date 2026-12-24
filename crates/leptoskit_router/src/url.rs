@@ -80,6 +80,13 @@ impl Href {
 		&self.0
 	}
 
+	/// The path alone, without the query string.
+	pub(crate) fn path(&self) -> &str {
+		self.0
+			.split_once('?')
+			.map_or(self.as_str(), |(path, _)| path)
+	}
+
 	/// An href from path segments that each pass [`is_segment`], and query
 	/// pairs.
 	pub(crate) fn from_parts(segments: &[String], query: &[(&str, String)]) -> Self {

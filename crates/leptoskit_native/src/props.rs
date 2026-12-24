@@ -1265,6 +1265,16 @@ impl ButtonType {
 }
 
 impl NativeProps {
+	/// What a screen reader says of a text: the app's label for it, or else
+	/// what it shows.
+	#[must_use]
+	pub fn spoken_text(&self) -> Option<&str> {
+		self.accessibility_label
+			.as_deref()
+			.or(self.text.as_deref())
+			.filter(|words| !words.is_empty())
+	}
+
 	/// The key in [`extra`](RareProps::extra) that holds accepted file MIME
 	/// types or extensions for a `FileInput` (e.g. `".png,.jpg,image/*"`).
 	pub const ACCEPT: &'static str = "accept";
