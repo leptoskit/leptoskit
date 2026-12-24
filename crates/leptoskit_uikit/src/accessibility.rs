@@ -269,7 +269,16 @@ pub(crate) fn apply_container(
 	mtm: MainThreadMarker,
 ) {
 	view.setIsAccessibilityElement(is_element(props, holds_elements), mtm);
-	view.setAccessibilityContainerType(container(props), mtm);
+	// VoiceOver stops at an empty landmark and finds none of what it lies over.
+	let in_the_way = !holds_elements && props.aria().role.is_some_and(Role::is_landmark);
+	view.setAccessibilityContainerType(
+		if in_the_way {
+			UIAccessibilityContainerType::None
+		} else {
+			container(props)
+		},
+		mtm,
+	);
 }
 
 /// Whether the view under the `VoiceOver` cursor is the selected one of its
