@@ -103,6 +103,11 @@ final class MacTextField: NSTextField {
         set { super.cellClass = newValue }
     }
 
+    /// Password autofill asks for these two a moment after the field got the keyboard. In a window that isn't on
+    /// screen, AppKit raises an exception over it.
+    override var previousValidKeyView: NSView? { window?.isVisible == true ? super.previousValidKeyView : nil }
+    override var nextValidKeyView: NSView? { window?.isVisible == true ? super.nextValidKeyView : nil }
+
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
 
@@ -120,6 +125,11 @@ final class MacSecureTextField: NSSecureTextField {
         get { MacSecureTextFieldCell.self }
         set { super.cellClass = newValue }
     }
+
+    /// Password autofill asks for these two a moment after the field got the keyboard. In a window that isn't on
+    /// screen, AppKit raises an exception over it.
+    override var previousValidKeyView: NSView? { window?.isVisible == true ? super.previousValidKeyView : nil }
+    override var nextValidKeyView: NSView? { window?.isVisible == true ? super.nextValidKeyView : nil }
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
