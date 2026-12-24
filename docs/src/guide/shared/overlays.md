@@ -113,7 +113,7 @@ View()
 	)
 ```
 
-The placements are `BelowStart` (the default), `Below`, `BelowEnd`, `AboveStart`, `Above` and `AboveEnd`. Start and end follow the reading direction. A popover with no room on its side opens on the other side, and one that would leave the screen is moved back inside it. A press on the anchor of an open popover is left to the anchor's own handler, so a button that toggles its menu closes it once. A popover is as large as what it holds, and it has no role of its own: give its content the role that fits, such as `menu`.
+The placements are `BelowStart` (the default), `Below`, `BelowEnd`, `AboveStart`, `Above` and `AboveEnd`. Start and end follow the reading direction. A popover with no room on its side opens on the other side, and one that would leave the screen is moved back inside it. A press on the anchor of an open popover is left to the anchor's own handler, so a button that toggles its menu closes it once. A popover is as large as what it holds, and it has no role of its own: give its content the role that fits, such as `menu`. Give it a background too, because on Android and Linux the page shows through one without.
 
 A list of suggestions opens under a field that goes on being typed in. Name the field with `initial_focus`: a popover whose `initial_focus` is outside it leaves focus there.
 
