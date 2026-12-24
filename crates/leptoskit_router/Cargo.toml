@@ -24,7 +24,7 @@ http = { workspace = true, optional = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 send_wrapper = { workspace = true, optional = true }
 wasm-bindgen = { workspace = true, optional = true }
-web-sys = { workspace = true, optional = true, features = ["Document", "Element", "EventTarget", "History", "Location", "Node", "PopStateEvent", "Url", "Window"] }
+web-sys = { workspace = true, optional = true, features = ["CssStyleDeclaration", "Document", "Element", "EventTarget", "History", "HtmlElement", "Location", "Node", "PopStateEvent", "Url", "Window"] }
 
 [features]
 default = []
@@ -40,8 +40,10 @@ ssr = ["dep:http"]
 leptoskit_yoga = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+js-sys = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
 wasm-bindgen-test = { workspace = true }
-web-sys = { workspace = true, features = ["Document", "Window"] }
+web-sys = { workspace = true, features = ["Document", "NodeList", "Window"] }
 
 [lints]
 workspace = true

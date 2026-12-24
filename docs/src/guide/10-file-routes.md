@@ -384,6 +384,10 @@ Effect::new(move |_| {
 
 A server-rendered page writes its first title in its own `<title>`, and `set_title` keeps it right after that. Native windows keep the title they were opened with for now, and phones show none.
 
+### Say which screen it is
+
+A browser has a screen reader say the title of each page it loads. Going from one route to another loads nothing, so the router says it: once the new screen shows, screen readers hear its title, or its level 1 heading when the title stays the same. Give every screen one of the two. A change of the query alone, such as a filter, says nothing.
+
 ## Generating `routes.rs`
 
 `leptoskit dev`, `leptoskit build` and `leptoskit native` regenerate `routes.rs` before they compile, and write it only when the routes changed. After adding a route outside those commands, run the router plugin's command:
