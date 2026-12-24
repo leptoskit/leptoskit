@@ -26,17 +26,18 @@ A review builds and runs the change on your computer, as `leptoskit dev` would a
 
 </Callout>
 
-| Flag              | What it does                                                                                |
-| ----------------- | ------------------------------------------------------------------------------------------- |
-| `--base <commit>` | Compares with another branch or commit than the one your branch started from.               |
-| `--pr <number>`   | Reviews a pull request instead of your working directory.                                   |
-| `--tour <file>`   | Follows a tour you or an agent wrote.                                                       |
-| `--expose`        | Lets other devices on your network open the review with its link, and shows a code to scan. |
-| `--host <host>`   | The name or address other devices reach this computer by. Includes `--expose`.              |
-| `--phone`         | Also builds the native app, to use in the LeptosKit app on your phone. Includes `--expose`. |
-| `--open`          | Opens the review in your browser.                                                           |
-| `--port <port>`   | Puts the page on another port than 7350. The two versions take the ports after it.          |
-| `--no-secrets`    | Uses the environment as it is instead of resolving `monosecret.toml`.                       |
+| Flag              | What it does                                                                                 |
+| ----------------- | -------------------------------------------------------------------------------------------- |
+| `--base <commit>` | Compares with another branch or commit than the one your branch started from.                |
+| `--pr <number>`   | Reviews a pull request instead of your working directory.                                    |
+| `--tour <file>`   | Follows a tour you or an agent wrote.                                                        |
+| `--expose`        | Lets other devices on your network open the review with its link, and shows a code to scan.  |
+| `--host <host>`   | The name or address other devices reach this computer by. Includes `--expose`.               |
+| `--phone`         | Also builds the native app, to use in the LeptosKit app on your phone. Includes `--expose`.  |
+| `--share`         | Gives the review a link that opens anywhere, through a [relay](#a-link-that-opens-anywhere). |
+| `--open`          | Opens the review in your browser.                                                            |
+| `--port <port>`   | Puts the page on another port than 7350. The two versions take the ports after it.           |
+| `--no-secrets`    | Uses the environment as it is instead of resolving `monosecret.toml`.                        |
 
 A review runs the web version of your app, so the app has to have one. Both versions use the environment you start the review in, so if your app writes to a database, they write to the same one.
 
@@ -56,13 +57,46 @@ Press **Comment** and tap an element to say something about it. The agent gets y
 
 With `--expose`, the page's **Open on a phone** button shows a code to scan. Your phone opens the same review: when you go to a step on either one, both follow, and what you do on the phone shows on the computer. There is also a link to each version alone, for when you want the app without anything around it.
 
-Your phone has to be on the same network. Away from it, [Tailscale](https://tailscale.com/kb/1017/install) puts your computer and your phone on a private network of their own. Give your computer's name there, and the link works from anywhere:
+Your phone has to be on the same network. On a Mac with the firewall on, macOS asks once whether `leptoskit` may accept connections, and phones wait until you allow it. Away from your network, [Tailscale](https://tailscale.com/kb/1017/install) puts your computer and your phone on a private network of their own. Give your computer's name there, and the link works from anywhere:
 
 ```sh
 leptoskit review --host my-mac.tail1234.ts.net
 ```
 
 The link carries a token, and nothing answers without it. Anyone with the link can use both versions and comment, so share it as you would the app itself.
+
+### A link that opens anywhere
+
+An agent often works on a computer that you can't reach, such as a container in the cloud. `--share` gives its review a public address:
+
+```sh
+leptoskit review --share
+```
+
+The computer that runs the review calls a relay, and the relay passes on what people do at the public address. So there is no port to open, and no network to join. It works from behind a proxy too. The page and both versions get an address each, such as `https://r-….example.com` and `https://r-…-after.example.com`.
+
+The link stays the same when you start the review of that branch or pull request again, so it can go in the pull request's description. While nothing runs, it says so, and opens the review once it is back. To get a new link and end the old one, delete the branch's file in `.leptoskit/review/links`.
+
+<Callout kind="warning" title="Whoever has the link is in">
+
+They can use both versions and comment for as long as the command runs. The app under review is a development build with the environment you started the review in, so don't share one that reaches real customers' data.
+
+</Callout>
+
+Point `leptoskit review` at a relay with two environment variables:
+
+| Variable                | What it holds                                              |
+| ----------------------- | ---------------------------------------------------------- |
+| `LEPTOSKIT_RELAY`       | The relay's address, such as `https://reviews.example.com` |
+| `LEPTOSKIT_RELAY_TOKEN` | The relay's secret                                         |
+
+To run a relay, you need a server, a domain with a wildcard certificate, and something in front that ends TLS, such as [Caddy](https://caddyserver.com/docs/automatic-https#wildcard-certificates). Send the domain and every name right under it to the relay:
+
+```sh
+LEPTOSKIT_RELAY_TOKEN=<secret> leptoskit review relay https://reviews.example.com
+```
+
+It listens on `127.0.0.1:7360`, or where `--listen` says. It keeps no data. Everything it passes on goes through its memory, so use one that you trust.
 
 ### The native app, before and after
 
@@ -80,6 +114,8 @@ Scan the code with the LeptosKit app, the development app in [`examples/dev_clie
 - **Comments start on the phone.** Press **Comment** on the computer, tap an element on the phone, and write what should be different on the computer.
 
 The same code opens the review in the browser when you scan it with the phone's camera. The codes for **Before** and **After** by themselves work in the LeptosKit app as well, and stay with their version.
+
+`leptoskit review --phone --share` does the same from anywhere. The LeptosKit app then shows where the code leads, and opens it when you press **Connect**.
 
 The LeptosKit app has to be a debug build, since a release build refuses code nobody signed. App stores don't let an app load code that changes what it does (Apple's guideline [2.5.2](https://developer.apple.com/app-store/review/guidelines/)), so it is an app you install yourself, as with [Expo's development builds](https://expo.dev/blog/feature-previews-from-pull-requests). A change to native code, such as a new plugin, needs a build of your own app, which [`leptoskit dev`](02-creating.md) makes.
 

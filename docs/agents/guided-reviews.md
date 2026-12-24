@@ -34,6 +34,16 @@ An app owns its whole origin: absolute paths, cookies, storage, and service work
 
 The link carries a token, which the first request turns into an `HttpOnly` cookie. The page, the stream, both versions, and media refuse a request without it. The agent's API takes a different key, from `.leptoskit/review.json`, readable by its owner. Requests with another `Host` or a cross-site origin are refused, as in the DevTools hub. `--expose` binds the network's address, and nothing else changes.
 
+### A public address
+
+`--share` gives a review an address that opens anywhere. `crates/leptoskit_relay` has both sides. The computer calls the relay with one WebSocket, which carries an HTTP/2 connection the other way around: the relay is its client. Every request is a stream, so an endless one, such as the page's updates, holds up nothing. A WebSocket of the app under review becomes an extended `CONNECT`.
+
+A review has three origins, so it gets three names, `r-<id>`, `r-<id>-before`, and `r-<id>-after`, all right under one domain, which one wildcard certificate covers. The id is a hash of the account and a key that only this computer has. So a restart gets the same address, nobody else can take it, and the relay stores nothing. The key and the link's token are kept in `.leptoskit/review/links`, one file for each branch or pull request.
+
+A page on one of those hosts can't give another one its cookie. So the page loads each version at `/_leptoskit/review/open/<token>/<screen>` on that version's own origin (`address.rs`, `side.rs`), which sets the cookie there and redirects. It does so on ports too, so there is one way in. Over TLS the cookie is `SameSite=None; Secure; Partitioned`, because a domain on the public suffix list makes the versions other sites than the page, and browsers keep only a partitioned cookie in such a frame.
+
+The relay removes `Domain` from cookies, so an app can't set one for its neighbours.
+
 ### Where everyone is
 
 `follow.rs` is one task that owns the live state. It hears each version's DevTools sessions, waits until they settle, and works everything out again: which copies are open, on which screen, what is different, and what to outline. When a person opens a screen in one version it sends the other there, and it ignores the echo of its own commands.
@@ -59,5 +69,6 @@ Every message is an entry with a number, kept in `.leptoskit/review/rooms/<branc
 ## What comes next
 
 - **A bar in the app on the phone,** with the step's text and the Before and After switch, so the phone alone is enough. Today the switch is on the computer, or on the review's page in the phone's browser.
-- **Hosted reviews.** The same room and page on LeptosKit Cloud, over preview deployments of both commits, with the link and the code in a comment on the pull request.
+- **A relay in LeptosKit Cloud,** so `--share` needs no settings beyond `lk cloud login`, and the link and the code in a comment on the pull request.
+- **Hosted reviews.** The same room and page over preview deployments of both commits, so a review doesn't need the computer that made the change.
 - **Desktop windows.** The comparison and the outlines work on any session; the command only starts web versions today.

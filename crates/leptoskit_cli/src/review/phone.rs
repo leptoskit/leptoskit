@@ -23,6 +23,7 @@ use axum::body::Body;
 use axum::extract::Path;
 use axum::extract::Request;
 use axum::extract::State;
+use axum::http::HeaderMap;
 use axum::http::HeaderValue;
 use axum::http::StatusCode;
 use axum::http::header;
@@ -91,14 +92,18 @@ pub(super) fn router(shared: Arc<Shared>, side: Option<Side>) -> Router {
 }
 
 /// The same code opens the review in a browser, for a phone's camera.
-async fn open(State(phones): State<Arc<Phones>>, Path(token): Path<String>) -> Response {
+async fn open(
+	State(phones): State<Arc<Phones>>,
+	Path(token): Path<String>,
+	headers: HeaderMap,
+) -> Response {
 	if !token_matches(&token, &phones.shared.token) {
 		return refuse();
 	}
 
 	match phones.side {
 		Some(_) => (
-			[(header::SET_COOKIE, phones.shared.let_in())],
+			[(header::SET_COOKIE, phones.shared.let_in(&headers))],
 			Redirect::to("/"),
 		)
 			.into_response(),
