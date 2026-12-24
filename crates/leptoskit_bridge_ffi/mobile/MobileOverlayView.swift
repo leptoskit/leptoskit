@@ -29,8 +29,9 @@ final class MobileOverlayController: UIViewController {
         super.viewDidLayoutSubviews()
         let insets = view.safeAreaInsets
         let size = holder.frame.size
+        let room = view.bounds.width - insets.left - insets.right
         // A sheet can be wider than what it holds.
-        let offsetX = hangs ? insets.left : max((view.bounds.width - size.width) / 2, insets.left)
+        let offsetX = insets.left + (hangs ? 0 : max((room - size.width) / 2, 0))
         holder.frame = CGRect(origin: CGPoint(x: offsetX, y: insets.top), size: size)
     }
 
@@ -84,8 +85,8 @@ final class OutsideTouch: UIGestureRecognizer {
 /// A `Modal` or `Popover`'s place in the tree.
 ///
 /// The view itself is hidden and holds nothing. What the overlay holds goes into `content`, which UIKit
-/// presents over the screen: a modal's as a form sheet, and a popover's hanging from its anchor. A popover
-/// that leaves the keyboard where it is lies on the page in a `MobileOverlayPanel` instead. Keeping a view
+/// presents over the screen: a modal's as a form sheet, and a popover's hanging from its anchor. A hint, or a
+/// popover that leaves the keyboard where it is, lies on the page in a `MobileOverlayPanel` instead. Keeping a view
 /// in the tree keeps every sibling at the index the transaction gives it, and tells the overlay
 /// which view controller to present over.
 final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
@@ -101,6 +102,13 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     /// An open overlay may now have somewhere to show: the view joined or left a window, or UIKit finished
     /// taking this overlay down.
     var onReady: (() -> Void)?
+    /// UIKit has taken the overlay down.
+    var onGone: (() -> Void)?
+    /// Where VoiceOver was when UIKit presented the overlay.
+    weak var origin: UIView?
+    /// Where VoiceOver goes once UIKit has the overlay on screen, or to the first element. Left to itself it goes to
+    /// the one it was on the last time the overlay was open.
+    weak var arrival: UIView?
     /// What UIKit adds to a popover's height: its arrow, and the gap it keeps to the edge of the screen.
     private static let arrowAndMargin: CGFloat = 24
     /// What gets the keyboard back when the overlay closes, once opening it has moved the keyboard inside.
@@ -137,6 +145,24 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
         panel.isShown || controller.presentingViewController != nil && !controller.isBeingDismissed
     }
 
+    /// Where VoiceOver starts when the app starts at `target`, if not there. Of a button in a dialog it says no more
+    /// than its name, so it starts at the title, as in the system's alerts. Someone who types starts at the field.
+    func start(before target: UIView) -> UIView? {
+        guard let name = content.accessibilityLabel, !(target is UITextInput) else { return nil }
+
+        return title(name, in: content)
+    }
+
+    private func title(_ name: String, in view: UIView) -> UIView? {
+        for part in view.subviews where !part.isHidden {
+            if part.isAccessibilityElement, part.spokenWords == name { return part }
+
+            if let found = title(name, in: part) { return found }
+        }
+
+        return nil
+    }
+
     /// Sets how large the overlay is. A sheet shows only what the modal holds; a popover is this large.
     func resize(_ size: CGSize) {
         content.frame.size = size
@@ -150,8 +176,8 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     }
 
     /// Shows the overlay, unless it has nowhere to show or has to wait for another to leave the screen.
-    /// `onPage` is for a popover that leaves the keyboard with the field it belongs to. Returns whether
-    /// this call showed it.
+    /// `onPage` is for a popover that leaves the keyboard with the field it belongs to, and VoiceOver with the
+    /// control. Returns whether this call showed it.
     func present(anchor: UIView?, placement: String?, onPage: Bool = false) -> Bool {
         controller.wanted = true
 
@@ -213,9 +239,8 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
         guard !isShown, !controller.isBeingDismissed, !isLeaving(below) else { return false }
         // UIKit makes a new presentation controller for each presentation.
         controller.presentationController?.delegate = self
-        below.present(controller, animated: UIView.areAnimationsEnabled)
 
-        return isShown
+        return show(over: below)
     }
 
     /// UIKit centres a popover on its anchor's edge and points an arrow at it, so a placement picks the
@@ -238,7 +263,15 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
             popover.delegate = self
         }
         watch(for: [controller.view], in: anchor.window)
-        below.present(controller, animated: UIView.areAnimationsEnabled)
+
+        return show(over: below)
+    }
+
+    private func show(over below: UIViewController) -> Bool {
+        below.present(controller, animated: UIView.areAnimationsEnabled) { [weak self] in
+            guard let self, self.controller.wanted else { return }
+            UIAccessibility.post(notification: .screenChanged, argument: self.arrival)
+        }
 
         return isShown
     }
@@ -314,8 +347,11 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
         }
         // Asking the presenter, not the controller itself, takes this one down even when it has
         // presented something of its own.
-        let ready = onReady
-        controller.presentingViewController?.dismiss(animated: UIView.areAnimationsEnabled) { ready?() }
+        let (ready, gone) = (onReady, onGone)
+        controller.presentingViewController?.dismiss(animated: UIView.areAnimationsEnabled) {
+            ready?()
+            gone?()
+        }
     }
 
     private func hideIfClosed() {
@@ -351,12 +387,28 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
     ) -> UIModalPresentationStyle { .none }
 }
 
+extension UIAccessibility {
+    /// The view VoiceOver is on.
+    @MainActor static var cursor: UIView? { focusedElement(using: .notificationVoiceOver) as? UIView }
+}
+
+extension UIView {
+    /// What VoiceOver has to read here: the view's name, or the texts in it.
+    var spokenWords: String {
+        if let own = accessibilityLabel ?? (self as? UILabel)?.text, !own.isEmpty { return own }
+
+        return subviews.filter { !$0.isHidden }.map(\.spokenWords).filter { !$0.isEmpty }.joined(separator: " ")
+    }
+}
+
 /// Keeps VoiceOver inside an open dialog that the app draws in its own page, as `aria_modal` asks. UIKit
 /// passes over only the views beside one that is modal, so each view around the dialog is marked with it.
 @MainActor
 final class DrawnDialogs {
     private var nodes: Set<Int> = []
     private var marked: Set<UIView> = []
+    /// Where VoiceOver was when the first one opened, for it to go back to after the last.
+    private weak var origin: UIView?
 
     func receive(_ props: WidgetProps, for node: Int) {
         if props.aria?.ariaModal == true { nodes.insert(node) } else { nodes.remove(node) }
@@ -365,9 +417,9 @@ final class DrawnDialogs {
     func forget(_ node: Int) { nodes.remove(node) }
 
     /// Marks the dialogs in sight within `app`, the view that holds everything the app draws, and has
-    /// VoiceOver go to one that just opened.
-    func mark(_ widgets: [Int: UIView], in app: UIView) {
-        guard !nodes.isEmpty || !marked.isEmpty else { return }
+    /// VoiceOver go to one that just opened. Returns where it was before that once the last one has closed.
+    func mark(_ widgets: [Int: UIView], in app: UIView) -> UIView? {
+        guard !nodes.isEmpty || !marked.isEmpty else { return nil }
         var around: Set<UIView> = []
         var opened: UIView?
 
@@ -380,11 +432,17 @@ final class DrawnDialogs {
             if !marked.contains(dialog) { opened = dialog }
         }
 
+        if marked.isEmpty { origin = opened.flatMap { _ in UIAccessibility.cursor } }
+        let left = around.isEmpty && origin?.window != nil ? origin : nil
         marked.subtracting(around).forEach { $0.accessibilityViewIsModal = false }
         // Setting a view's own accessibility properties takes the mark off again.
         around.forEach { if !$0.accessibilityViewIsModal { $0.accessibilityViewIsModal = true } }
         marked = around
 
-        if let opened { UIAccessibility.post(notification: .screenChanged, argument: opened) }
+        if let opened {
+            UIAccessibility.post(notification: .screenChanged, argument: opened)
+        }
+
+        return left
     }
 }

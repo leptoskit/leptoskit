@@ -15,6 +15,7 @@ use leptoskit_native::NativeProps;
 use leptoskit_native::Role;
 use leptoskit_native::Tristate;
 use objc2::MainThreadMarker;
+use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::runtime::NSObjectProtocol;
@@ -30,6 +31,7 @@ use objc2_ui_kit::UIAccessibilityIsVoiceOverRunning;
 use objc2_ui_kit::UIAccessibilityLayoutChangedNotification;
 use objc2_ui_kit::UIAccessibilityNotificationVoiceOverIdentifier;
 use objc2_ui_kit::UIAccessibilityPostNotification;
+use objc2_ui_kit::UIAccessibilityScreenChangedNotification;
 use objc2_ui_kit::UIAccessibilityTraitAdjustable;
 use objc2_ui_kit::UIAccessibilityTraitButton;
 use objc2_ui_kit::UIAccessibilityTraitHeader;
@@ -41,6 +43,7 @@ use objc2_ui_kit::UIAccessibilityTraitSelected;
 use objc2_ui_kit::UIAccessibilityTraitStaticText;
 use objc2_ui_kit::UIAccessibilityTraitUpdatesFrequently;
 use objc2_ui_kit::UIAccessibilityTraits;
+use objc2_ui_kit::UILabel;
 use objc2_ui_kit::UIView;
 
 /// The traits a declared role adds to a plain view or a pressable.
@@ -281,9 +284,8 @@ pub(crate) fn apply_container(
 	);
 }
 
-/// Whether the view under the `VoiceOver` cursor is the selected one of its
-/// group, or `None` for any other view.
-pub(crate) fn selected_under_cursor(view: &UIView, mtm: MainThreadMarker) -> Option<bool> {
+/// The view under the `VoiceOver` cursor.
+pub(crate) fn cursor() -> Option<Retained<UIView>> {
 	if !UIAccessibilityIsVoiceOverRunning() {
 		return None;
 	}
@@ -292,14 +294,56 @@ pub(crate) fn selected_under_cursor(view: &UIView, mtm: MainThreadMarker) -> Opt
 	let focused = UIAccessibilityFocusedElement(Some(unsafe {
 		UIAccessibilityNotificationVoiceOverIdentifier
 	}))?;
-	let view_object: &AnyObject = view;
 
+	focused.downcast().ok()
+}
+
+/// Whether the view under the `VoiceOver` cursor is the selected one of its
+/// group, or `None` for any other view.
+pub(crate) fn selected_under_cursor(view: &UIView, mtm: MainThreadMarker) -> Option<bool> {
 	// SAFETY: UIKit exports this immutable trait bit flag.
-	std::ptr::eq(&raw const *focused, view_object)
+	cursor()
+		.is_some_and(|focused| std::ptr::eq(&raw const *focused, view))
 		.then(|| view.accessibilityTraits(mtm) & unsafe { UIAccessibilityTraitSelected } != 0)
 }
 
-/// Moves the `VoiceOver` cursor to a view, as after a change of screen.
+/// The view inside `view` that shows its name, as the title of a dialog does.
+pub(crate) fn title(view: &UIView) -> Option<Retained<UIView>> {
+	let name = view.accessibilityLabel(view.mtm())?;
+	titled(view, &name)
+}
+
+fn titled(view: &UIView, name: &NSString) -> Option<Retained<UIView>> {
+	view.subviews().iter().find_map(|part| {
+		if part.isHidden() {
+			return None;
+		}
+
+		let words = part
+			.downcast_ref::<UILabel>()
+			.and_then(UILabel::text)
+			.or_else(|| part.accessibilityLabel(part.mtm()));
+
+		if words.is_some_and(|words| words.isEqualToString(name)) {
+			Some(part)
+		} else {
+			titled(&part, name)
+		}
+	})
+}
+
+/// Tells `VoiceOver` that another screen is up, and where to start: at `view`,
+/// or at the first element.
+pub(crate) fn change_screen(view: Option<&UIView>) {
+	let argument = view.map(|view| -> &AnyObject { view });
+	// SAFETY: the screen-changed notification takes the element to move to,
+	// if any, and UIKit exports this immutable notification constant.
+	unsafe {
+		UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, argument);
+	}
+}
+
+/// Moves the `VoiceOver` cursor to a view.
 pub(crate) fn move_cursor(view: &UIView) {
 	let argument: &AnyObject = view;
 	// SAFETY: the layout-changed notification takes the element to move to,
