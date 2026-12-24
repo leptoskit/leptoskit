@@ -11,6 +11,8 @@ use super::credentials::Session;
 use super::credentials::Store;
 use super::*;
 
+mod previews;
+
 /// Match the private credential directory the real client creates.
 fn private_directory() -> tempfile::TempDir {
 	let directory = tempfile::tempdir().unwrap();

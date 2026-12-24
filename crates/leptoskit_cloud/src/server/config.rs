@@ -457,6 +457,124 @@ async fn store(cx: &rpc::MutationCx, args: StoreSecret) -> rpc::Result<SecretSum
 	Ok(summary(&row))
 }
 
+/// Where `row`'s value is sealed to.
+fn place_of<'a>(access: &authorize::Access, project: &Project, row: &'a Secret) -> Place<'a> {
+	Place {
+		organization: access.organization.id,
+		project: project.id,
+		environment: row.environment_id,
+		secret: row.id,
+		name: &row.name,
+		version: row.version,
+	}
+}
+
+/// Gives `to` the variables and secrets of `from` whose names it has neither
+/// as a variable nor as a secret, and answers with their names. What signs
+/// in to the stores stays behind. The caller has checked that `access` may
+/// read and change both, and records it.
+///
+/// # Errors
+///
+/// `Conflict` when `to` would hold more than an environment may.
+pub(crate) async fn copy_missing(
+	cx: &rpc::MutationCx,
+	access: &authorize::Access,
+	project: &Project,
+	from: &Environment,
+	to: &Environment,
+) -> rpc::Result<Vec<String>> {
+	let all = async |environment: Id<Environment>| -> leptoskit_db::Result<_> {
+		let variables = crate::tables::Variable::query()
+			.filter(|row| row.environment_id.eq(environment))
+			.all(cx.tx())
+			.await?;
+		let secrets = Secret::query()
+			.filter(|row| row.environment_id.eq(environment))
+			.all(cx.tx())
+			.await?;
+		Ok((variables, secrets))
+	};
+	let (mut variables, mut secrets) = all(from.id).await?;
+	let (own_variables, own_secrets) = all(to.id).await?;
+	let is_new = |name: &str| {
+		!own_variables.iter().any(|row| row.name == name)
+			&& !own_secrets.iter().any(|row| row.name == name)
+			&& !crate::workers::is_publish_credential(name)
+	};
+	variables.retain(|row| is_new(&row.name));
+	secrets.retain(|row| is_new(&row.name));
+
+	let variables_len = own_variables
+		.iter()
+		.chain(&variables)
+		.map(|row| row.name.len() + row.value.len())
+		.sum::<usize>();
+	let secrets_len = own_secrets
+		.iter()
+		.chain(&secrets)
+		.map(|row| row.name.len() + row.sealed.len())
+		.sum::<usize>();
+
+	if own_variables.len() + variables.len() > MAX_VARIABLES
+		|| own_secrets.len() + secrets.len() > MAX_SECRETS
+		|| variables_len > MAX_VARIABLES_TOTAL_LEN
+		|| secrets_len > MAX_SECRETS_TOTAL_LEN
+	{
+		return Err(rpc::Error::conflict(format!(
+			"config_too_large: `{}` can't hold what `{}` has beside its own variables and \
+			 secrets; remove some first",
+			to.name, from.name
+		)));
+	}
+
+	let mut copied = Vec::with_capacity(variables.len() + secrets.len());
+
+	for row in variables {
+		copied.push(row.name.clone());
+		NewVariable {
+			environment_id: to.id,
+			name: row.name,
+			value: row.value,
+		}
+		.insert(cx.tx())
+		.await?;
+	}
+
+	if !secrets.is_empty() {
+		let vault = &services(cx.context())?.shipping().vault;
+		let key = vault
+			.data_key_for_writing(cx.tx(), access.organization.id)
+			.await?;
+		for row in &secrets {
+			let value = key.open(&place_of(access, project, row), &row.sealed)?;
+			// The row first, as in `store`: the value is sealed to its ID.
+			let mut new = NewSecret {
+				environment_id: to.id,
+				name: row.name.clone(),
+				version: 0,
+				sealed: Vec::new(),
+			}
+			.insert(cx.tx())
+			.await?;
+			new.version = 1;
+			new.sealed = key.seal(&place_of(access, project, &new), &value)?;
+			new.save(cx.tx()).await?;
+			copied.push(new.name);
+		}
+	}
+
+	if copied
+		.iter()
+		.any(|name| crate::notifications::is_setting(name))
+	{
+		super::notifications::changed(cx.tx(), to.id).await?;
+	}
+
+	copied.sort_unstable();
+	Ok(copied)
+}
+
 pub(crate) async fn unset_secret(
 	cx: &rpc::MutationCx,
 	organization: &str,

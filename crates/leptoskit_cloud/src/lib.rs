@@ -74,6 +74,7 @@ pub mod deployments;
 pub mod domains;
 pub mod notifications;
 pub mod operator;
+pub mod previews;
 pub mod pricing;
 pub mod project_access;
 pub mod projects;

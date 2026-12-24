@@ -14,7 +14,6 @@ mod checkout;
 pub(crate) mod client;
 mod comment;
 mod follow;
-mod github;
 mod page;
 mod panel;
 mod phone;
@@ -49,6 +48,7 @@ use leptoskit_review::Side;
 use self::address::Addresses;
 use self::checkout::Versions;
 use self::client::Client;
+use crate::github::PullRequest;
 use crate::ui::BOLD;
 use crate::ui::DIM;
 
@@ -266,7 +266,7 @@ fn start(arguments: &StartArgs) -> Result<()> {
 	let mut versions = checkout::prepare(&root, arguments.base.as_deref(), arguments.pr)?;
 	let thread = arguments
 		.comment
-		.then(|| comment::Thread::find(&versions.change))
+		.then(|| comment::find(&versions.change))
 		.transpose()?;
 	let kept = root.join(".leptoskit/review");
 	let written = match &arguments.tour {
@@ -286,7 +286,7 @@ fn start(arguments: &StartArgs) -> Result<()> {
 		let tunnel = runtime.block_on(share::open(&link, &mut addresses))?;
 
 		if let (Some(thread), Some(public)) = (&thread, &addresses.public) {
-			thread.check(public)?;
+			comment::check(thread, public)?;
 		}
 
 		(link.token, Some(tunnel))
@@ -374,16 +374,22 @@ fn start(arguments: &StartArgs) -> Result<()> {
 }
 
 /// Puts the review on its pull request. Without that, it still runs.
-fn post(thread: &comment::Thread, addresses: &Addresses, links: &Links) -> Option<comment::Posted> {
-	let posted = thread
-		.write(addresses.public.as_ref()?, links)
+fn post(
+	pull_request: &PullRequest,
+	addresses: &Addresses,
+	links: &Links,
+) -> Option<comment::Posted> {
+	let posted = comment::write(pull_request, addresses.public.as_ref()?, links)
 		.inspect_err(|error| {
 			crate::ui::warning(format_args!(
 				"couldn't comment on the pull request: {error:#}"
 			));
 		})
 		.ok()?;
-	anstream::println!("{DIM}It is on the pull request:{DIM:#} {}", posted.url);
+	anstream::println!(
+		"{DIM}It is on the pull request:{DIM:#} {}",
+		posted.comment.url
+	);
 	Some(posted)
 }
 

@@ -87,5 +87,5 @@ Every message is an entry with a number, kept in `.leptoskit/review/rooms/<branc
 
 ## What comes next
 
-- **Hosted reviews.** The same room and page over preview deployments of both commits, so a review doesn't need the computer that made the change.
+- **Hosted reviews.** The same room and page over preview deployments (`lk cloud preview`), so a review doesn't need the computer that made the change.
 - **Desktop windows.** The comparison and the outlines work on any session; the command only starts web versions today.

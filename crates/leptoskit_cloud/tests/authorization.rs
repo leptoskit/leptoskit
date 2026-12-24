@@ -852,6 +852,17 @@ impl Fixture {
 					"confirm": "doomed-env",
 				})
 			}
+			"prepare_preview" => {
+				json!({
+					"organization": organization,
+					"project": "web",
+					"name": "pr-42",
+					"from": "staging",
+				})
+			}
+			"remove_preview" => {
+				json!({ "organization": organization, "project": "web", "name": "pr-42" })
+			}
 			"environment_status" | "runtime_logs" | "preview_release" | "publications"
 			| "wake_environment" => {
 				json!({ "organization": organization, "project": "web", "environment": "production" })
