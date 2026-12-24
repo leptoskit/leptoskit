@@ -139,7 +139,7 @@ class AccessibilityTest {
             assertTrue(box.mixed)
             assertFalse(info(box).isChecked)
 
-            if (Build.VERSION.SDK_INT in 30..35) assertEquals("Partially checked", info(box).stateDescription)
+            if (Build.VERSION.SDK_INT >= 30) assertEquals("Partially checked", info(box).stateDescription)
             val drawn = android.graphics.Bitmap.createBitmap(64, 64, android.graphics.Bitmap.Config.ARGB_8888)
             box.layout(0, 0, 64, 64)
             box.draw(android.graphics.Canvas(drawn))

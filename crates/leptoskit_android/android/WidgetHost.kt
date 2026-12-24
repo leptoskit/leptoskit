@@ -1223,9 +1223,8 @@ class WidgetHost(
                             info.isChecked = false
                         }
 
-                        // TalkBack has a word for this state from Android 16
-                        // on, where the class is no toggle button's or
-                        // switch's. Else the app has one.
+                        // TalkBack would call this state "not checked", so the
+                        // app has a word for it.
                         "mixed" -> {
                             info.isCheckable = true
                             info.isChecked = false

@@ -14,4 +14,4 @@
 
 VoiceOver on iOS also says it in the user's language for a control you drew yourself with `aria_checked` or `aria_pressed`, where it read the English word "mixed".
 
-TalkBack has no word for it before Android 16. `ComponentLabels` has a new field for one, `partially_checked`, which is "Partially checked" unless you translate it.
+TalkBack has no word of its own for such a box and called it "not checked". It now says "Partially checked", or what the app puts in the new `partially_checked` of `ComponentLabels`.

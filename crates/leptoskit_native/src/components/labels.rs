@@ -37,8 +37,7 @@ pub struct ComponentLabels {
 	/// What screen readers call the button that closes a toast.
 	pub dismiss_notification: String,
 	/// What `TalkBack` calls a half-ticked box, or a toggle that is neither
-	/// on nor off, before Android 16. Every other screen reader has a word of
-	/// its own for it.
+	/// on nor off. Every other screen reader has a word of its own for it.
 	pub partially_checked: String,
 }
 

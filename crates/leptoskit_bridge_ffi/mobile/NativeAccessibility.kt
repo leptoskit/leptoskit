@@ -236,10 +236,8 @@ internal class NativeAccessibility {
                 if (checked == "mixed") {
                     info.since36("setChecked", Int::class.java, CHECKED_PARTIAL)
 
-                    // TalkBack has a word for that. Before Android 16, and of a switch, it would say "off".
-                    if (Build.VERSION.SDK_INT in 30..35 || (Build.VERSION.SDK_INT >= 36 && info.className in TOGGLES)) {
-                        info.stateDescription = mixedLabel
-                    }
+                    // TalkBack would call that "not checked", on Android 16 as well, and a switch "off".
+                    if (Build.VERSION.SDK_INT >= 30) info.stateDescription = mixedLabel
                 }
 
                 // Android's own switches and toggle buttons say their state in words.
