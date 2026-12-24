@@ -49,6 +49,7 @@ extension UIKitControls {
         pressControls(scene, field, list, next: form.subviews[2])
         try scene.open(false)
         record(!list.isShown && list.panel.superview == nil, "closing the list takes it off the page")
+        record(scroll.accessibilityElements == nil, "and leaves VoiceOver its own order")
         record(field.isFirstResponder, "and leaves the keyboard with the field")
         try scene.open(true)
         try scene.render(#"{"RemoveChild":{"parent":2,"child":4}},{"Delete":{"id":4}}"#)
@@ -76,7 +77,7 @@ extension UIKitControls {
         scroll.setContentOffset(.zero, animated: false)
         record(!list.panel.isHidden && isBelow(), "until it comes back")
 
-        record(list.panel.superview === scroll, "VoiceOver finds it with what scrolls its field")
+        orderControls(scroll, field, list)
         let room = MobileOverlayPanel.room(in: scroll, of: page.view)
         try scene.render(#"{"UpdateLayout":{"id":4,"x":16,"y":248,"width":200,"height":3000}}"#)
         record(
@@ -88,6 +89,17 @@ extension UIKitControls {
         {"UpdateLayout":{"id":4,"x":16,"y":248,"width":200,"height":96}}
         """)
         record(isNear(place(list.panel).maxY, place(field).minY - 4), "a field near the bottom has its list above")
+    }
+
+    private func orderControls(_ scroll: UIScrollView, _ field: UITextField, _ list: MobileOverlayView) {
+        guard let next = field.superview?.subviews.last else { return }
+        // The scroll view has its own indicators after what the app put in it.
+        let found = (scroll.accessibilityElements ?? []).compactMap { $0 as? UIView }
+        record(list.panel.superview === scroll, "the list scrolls with the page")
+        record(
+            found.prefix(3).map(ObjectIdentifier.init) == [field, list.panel, next].map(ObjectIdentifier.init),
+            "VoiceOver finds it between its field and what follows")
+        record(found.filter { $0 === list.panel }.count == 1, "and only there")
     }
 
     private func pressControls(
