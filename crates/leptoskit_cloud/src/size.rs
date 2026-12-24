@@ -30,3 +30,87 @@ pub use leptoskit_config::cloud::Sleep;
 pub use leptoskit_config::cloud::SleepError;
 pub use leptoskit_config::cloud::UnknownChoice;
 pub use leptoskit_config::cloud::check_sleep;
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde::Serialize;
+
+/// A Postgres extension that only a superuser may create, which the cloud
+/// creates for an app whose migrations use it.
+#[derive(
+	Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "lowercase")]
+#[non_exhaustive]
+pub enum DatabaseExtension {
+	/// Location columns.
+	Postgis,
+}
+
+impl DatabaseExtension {
+	/// Every extension the cloud creates.
+	pub const ALL: &'static [Self] = &[Self::Postgis];
+
+	/// The extension's name in Postgres.
+	#[must_use]
+	pub const fn name(self) -> &'static str {
+		match self {
+			Self::Postgis => "postgis",
+		}
+	}
+
+	/// The extensions a migration's SQL creates. A name outside
+	/// [`Self::ALL`] is left to Postgres, which lets a database's owner
+	/// create the extensions it trusts.
+	pub fn created_by(sql: &str) -> impl Iterator<Item = Self> {
+		let statements: Vec<String> = sql
+			.split(';')
+			.map(|statement| {
+				statement
+					.lines()
+					.map(|line| line.split("--").next().unwrap_or_default())
+					.flat_map(str::split_whitespace)
+					.collect::<Vec<_>>()
+					.join(" ")
+					.to_ascii_lowercase()
+			})
+			.collect();
+		Self::ALL.iter().copied().filter(move |extension| {
+			statements.iter().any(|statement| {
+				statement
+					.strip_prefix("create extension ")
+					.map(|rest| rest.strip_prefix("if not exists ").unwrap_or(rest))
+					.and_then(|rest| rest.split(' ').next())
+					.is_some_and(|name| name.trim_matches('"') == extension.name())
+			})
+		})
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_migrations_extensions_are_read_from_its_sql() {
+		for sql in [
+			"CREATE EXTENSION IF NOT EXISTS postgis;",
+			"CREATE TABLE a ();\n-- places\ncreate extension\n\tif not exists \"postgis\" -- 3\n;",
+			"CREATE EXTENSION postgis WITH SCHEMA public;",
+		] {
+			assert_eq!(
+				DatabaseExtension::created_by(sql).collect::<Vec<_>>(),
+				[DatabaseExtension::Postgis],
+				"{sql}"
+			);
+		}
+		for sql in [
+			"",
+			"-- CREATE EXTENSION postgis;",
+			"CREATE EXTENSION IF NOT EXISTS pg_trgm;",
+			"CREATE EXTENSION postgis_topology;",
+			"DROP EXTENSION postgis;",
+		] {
+			assert_eq!(DatabaseExtension::created_by(sql).next(), None, "{sql}");
+		}
+	}
+}

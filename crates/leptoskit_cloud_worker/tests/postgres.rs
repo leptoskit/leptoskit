@@ -9,7 +9,10 @@
 #[path = "../../leptoskit_cloud/tests/support/postgres.rs"]
 mod server;
 
+use std::collections::BTreeSet;
+
 use leptoskit_cloud::size::Backups;
+use leptoskit_cloud::size::DatabaseExtension;
 use leptoskit_cloud::size::DatabaseSize;
 use leptoskit_cloud::workers::DatabaseStep;
 use leptoskit_cloud_worker::Postgres;
@@ -39,6 +42,7 @@ fn step(name: &str) -> DatabaseStep {
 		storage_limit_bytes: None,
 		dedicated: false,
 		shard: None,
+		extensions: BTreeSet::new(),
 	}
 }
 
@@ -159,6 +163,193 @@ async fn a_database_is_made_kept_to_its_role_and_dropped() {
 		.await
 		.expect("asks");
 	assert!(left.is_empty());
+}
+
+/// Whether `admin`'s server offers PostGIS. One that doesn't fails the test
+/// where `LEPTOSKIT_REQUIRE_POSTGRES_EXTENSIONS` names it, as it does in CI.
+async fn offers_postgis(admin: &tokio_postgres::Client) -> bool {
+	let offered = admin
+		.query_opt(
+			"SELECT 1 FROM pg_available_extensions WHERE name = 'postgis'",
+			&[],
+		)
+		.await
+		.expect("asks")
+		.is_some();
+	let required = std::env::var("LEPTOSKIT_REQUIRE_POSTGRES_EXTENSIONS").unwrap_or_default();
+	assert!(
+		offered || !required.split(',').any(|name| name.trim() == "postgis"),
+		"LEPTOSKIT_REQUIRE_POSTGRES_EXTENSIONS names `postgis`, but this Postgres can't create it"
+	);
+	offered
+}
+
+fn with_postgis(name: &str) -> DatabaseStep {
+	DatabaseStep {
+		extensions: BTreeSet::from([DatabaseExtension::Postgis]),
+		..step(name)
+	}
+}
+
+/// What an app that keeps places does in its migrations.
+const PLACES: &str = "CREATE EXTENSION IF NOT EXISTS postgis; CREATE TABLE places (name TEXT \
+                      PRIMARY KEY, at geography(Point, 4326) NOT NULL); CREATE INDEX places_at \
+                      ON places USING gist (at); INSERT INTO places VALUES ('Lagos', \
+                      ST_MakePoint(3.3792, 6.5244)::geography);";
+
+/// The names of the places within 50 km of Ikeja.
+const NEARBY: &str = "SELECT name FROM places WHERE ST_DWithin(at, ST_MakePoint(3.3515, \
+                      6.6018)::geography, 50000)";
+
+#[tokio::test]
+async fn a_database_whose_app_needs_postgis_has_it_and_is_restored_with_it() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, admin) = administrator(&server).await;
+	let postgres = Postgres::new(&address).expect("an address");
+
+	if !offers_postgis(&admin).await {
+		let refused = postgres
+			.ensure(&with_postgis(NAME), "pw")
+			.await
+			.expect_err("refused");
+		assert!(refused.contains("[postgres].image"), "{refused}");
+		return;
+	}
+
+	// The app was deployed before it kept places, and its role may not
+	// create the extension.
+	postgres.ensure(&step(NAME), "pw").await.expect("made");
+	let before = connect_as_tenant(&address, NAME, "pw").await;
+	before
+		.batch_execute(PLACES)
+		.await
+		.expect_err("its role may not");
+
+	postgres
+		.ensure(&with_postgis(NAME), "pw")
+		.await
+		.expect("extended");
+	before
+		.batch_execute("SELECT 1")
+		.await
+		.expect_err("sessions without the extension's names are ended");
+	let tenant = connect_as_tenant(&address, NAME, "pw").await;
+	tenant.batch_execute(PLACES).await.expect("migrates");
+
+	// Neither deploying again nor a deploy that no longer asks for it takes
+	// it away, and an open session stays.
+	postgres
+		.ensure(&with_postgis(NAME), "pw")
+		.await
+		.expect("made again");
+	let near = tenant.query(NEARBY, &[]).await.expect("searches");
+	assert_eq!(near.len(), 1);
+	postgres.ensure(&step(NAME), "pw").await.expect("kept");
+
+	// The tenant can't put anything where the administrator installs.
+	tenant
+		.batch_execute("CREATE TABLE extensions.trap ()")
+		.await
+		.expect_err("closed to the tenant");
+
+	let directory = tempfile::tempdir().expect("a directory");
+	let dump = directory.path().join("places.dump");
+	postgres
+		.dump_database(NAME, None, &dump)
+		.await
+		.expect("dumped");
+	let tenant = connect_as_tenant(&address, NAME, "pw").await;
+	tenant
+		.batch_execute("DELETE FROM places")
+		.await
+		.expect("deletes");
+	postgres
+		.restore_database(NAME, &dump)
+		.await
+		.expect("restored");
+
+	let tenant = connect_as_tenant(&address, NAME, "pw").await;
+	let near = tenant.query(NEARBY, &[]).await.expect("searches again");
+	assert_eq!(near.len(), 1);
+	tenant
+		.batch_execute("CREATE TABLE extensions.trap ()")
+		.await
+		.expect_err("still closed to the tenant");
+}
+
+#[tokio::test]
+async fn postgis_an_operator_added_by_hand_stays_where_it_is() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, admin) = administrator(&server).await;
+
+	if !offers_postgis(&admin).await {
+		return;
+	}
+
+	let postgres = Postgres::new(&address).expect("an address");
+	postgres.ensure(&step(NAME), "pw").await.expect("made");
+	let mut inside = url::Url::parse(&address).expect("an address");
+	inside.set_path(NAME);
+	let (inside, connection) = tokio_postgres::connect(inside.as_str(), tokio_postgres::NoTls)
+		.await
+		.expect("connects");
+	tokio::spawn(connection);
+	inside
+		.batch_execute("CREATE EXTENSION postgis SCHEMA public")
+		.await
+		.expect("by hand");
+
+	postgres
+		.ensure(&with_postgis(NAME), "pw")
+		.await
+		.expect("made again");
+	let tenant = connect_as_tenant(&address, NAME, "pw").await;
+	tenant.batch_execute(PLACES).await.expect("migrates");
+
+	let directory = tempfile::tempdir().expect("a directory");
+	let dump = directory.path().join("places.dump");
+	postgres
+		.dump_database(NAME, None, &dump)
+		.await
+		.expect("dumped");
+	postgres
+		.restore_database(NAME, &dump)
+		.await
+		.expect("restored");
+
+	let tenant = connect_as_tenant(&address, NAME, "pw").await;
+	let near = tenant.query(NEARBY, &[]).await.expect("searches");
+	assert_eq!(near.len(), 1);
+}
+
+#[tokio::test]
+async fn a_schema_the_tenant_made_is_never_installed_into() {
+	let Some(server) = server::Postgres::start() else {
+		return;
+	};
+	let (address, admin) = administrator(&server).await;
+
+	if !offers_postgis(&admin).await {
+		return;
+	}
+
+	let postgres = Postgres::new(&address).expect("an address");
+	postgres.ensure(&step(NAME), "pw").await.expect("made");
+	let tenant = connect_as_tenant(&address, NAME, "pw").await;
+	tenant
+		.batch_execute("CREATE SCHEMA extensions")
+		.await
+		.expect("its own database");
+
+	let refused = postgres
+		.ensure(&with_postgis(NAME), "pw")
+		.await
+		.expect_err("refused");
+	assert!(refused.contains("rename it"), "{refused}");
 }
 
 #[tokio::test]

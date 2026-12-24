@@ -21,6 +21,7 @@
 //! second gets [`fallback_label`] instead, from its environment's ID.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use leptoskit_cloud_runtime::DatabaseAccess;
 use leptoskit_cloud_runtime::DedicatedDatabase;
@@ -62,6 +63,7 @@ use crate::operator::ClusterFacts;
 use crate::projects::EnvironmentScale;
 use crate::projects::ProcessScale;
 use crate::size::Backups;
+use crate::size::DatabaseExtension;
 use crate::size::DatabaseSize;
 use crate::size::Size;
 use crate::size::Sleep;
@@ -519,6 +521,9 @@ pub struct PlannedDatabase {
 	/// this environment when the cluster runs multiple shared Postgres shards.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub shard: Option<String>,
+	/// The extensions its worker creates in it.
+	#[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+	pub extensions: BTreeSet<DatabaseExtension>,
 }
 
 /// The hosted notifications a plan's environment is a tenant of.
@@ -662,6 +667,7 @@ pub fn plan(
 				size,
 				backups,
 				shard: None,
+				extensions: facts.extensions.clone(),
 			})
 		}
 		ResolvedDatabase::Sqlite { .. } | ResolvedDatabase::None => None,
@@ -732,6 +738,14 @@ pub fn plan(
 				},
 				profile.max_connections,
 			));
+
+			for extension in &planned_db.extensions {
+				fine_print.push(format!(
+					"Its migrations create the extension `{}`, which only a superuser may, and the \
+					 cloud doesn't create it on a dedicated cluster yet: use the shared server.",
+					extension.name()
+				));
+			}
 		}
 	}
 
@@ -1789,6 +1803,7 @@ mod tests {
 				size: DatabaseSize::Shared,
 				backups: Backups::Daily,
 				shard: None,
+				extensions: BTreeSet::new(),
 			})
 		);
 		assert!(
@@ -1884,6 +1899,37 @@ mod tests {
 				.map(String::as_str),
 			Some("12")
 		);
+	}
+
+	#[test]
+	fn a_plan_keeps_the_extensions_the_app_needs() {
+		let facts = AppFacts {
+			extensions: BTreeSet::from([DatabaseExtension::Postgis]),
+			..AppFacts::default()
+		};
+		let mut server = server();
+		server.dedicated_supported = true;
+		let cluster = ClusterFacts {
+			postgres: Some(server),
+			..WAKES
+		};
+
+		for (size, warned) in [("shared", false), ("s", true)] {
+			let cloud = resolve(&format!(
+				"[app]\nname = \"notes\"\n[db]\ndialect = \"postgres\"\n[cloud]\nproject = \
+				 \"notes\"\n[cloud.database]\nsize = \"{size}\"\n"
+			));
+			let plan = plan(production(&cloud), None, &facts, &cluster).unwrap();
+			assert_eq!(plan.postgres.unwrap().extensions, facts.extensions);
+			assert_eq!(
+				plan.fine_print
+					.iter()
+					.any(|line| line.contains("`postgis`")),
+				warned,
+				"{size}: {:?}",
+				plan.fine_print
+			);
+		}
 	}
 
 	#[test]

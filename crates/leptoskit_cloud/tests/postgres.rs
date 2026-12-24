@@ -808,6 +808,13 @@ mod databases {
 	}
 
 	#[tokio::test]
+	async fn a_shared_database_carries_the_extensions_its_app_needs() {
+		if let Some((_postgres, app)) = app().await {
+			databases::a_shared_database_carries_the_extensions_its_app_needs(&app).await;
+		}
+	}
+
+	#[tokio::test]
 	async fn a_dedicated_database_is_planned_leased_and_removed_with_its_namespace() {
 		if let Some((_postgres, app)) = app().await {
 			databases::a_dedicated_database_is_planned_leased_and_removed_with_its_namespace(&app)

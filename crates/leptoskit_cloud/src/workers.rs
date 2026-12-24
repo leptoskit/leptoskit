@@ -1039,6 +1039,10 @@ pub struct DatabaseStep {
 	/// runs multiple shared Postgres shards. `None` targets the primary shard.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub shard: Option<String>,
+	/// The extensions to create in it as the server's administrator, since
+	/// its own role may not.
+	#[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+	pub extensions: std::collections::BTreeSet<crate::size::DatabaseExtension>,
 }
 
 /// `release`'s input: the spec to apply, and what it does to the database.
