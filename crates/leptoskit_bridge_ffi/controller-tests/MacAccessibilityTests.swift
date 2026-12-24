@@ -225,6 +225,28 @@ struct MacAccessibilityTests {
         #expect(area.accessibilityLabel() == nil, "it would be said twice")
     }
 
+    /// `Tabs` makes buttons, and the tab bar of an app makes pressables.
+    @Test func aTabListKnowsItsTabs() throws {
+        let scene = try Scene(mutations: #"""
+        {"Create":{"id":1,"kind":"view","props":{"accessibility_label":"Pages","aria":{"role":"tablist"}}}},
+        {"Create":{"id":2,"kind":"view","props":{}}},
+        {"Create":{"id":3,"kind":"pressable","props":{"accessibility_label":"Read","aria":{"role":"tab"}}}},
+        {"Create":{"id":4,"kind":"button","props":{"text":"Press","aria":{"role":"tab"}}}},
+        {"InsertChild":{"parent":1,"child":2,"index":0}},
+        {"InsertChild":{"parent":2,"child":3,"index":0}},
+        {"InsertChild":{"parent":1,"child":4,"index":1}}
+        """#)
+        let list = try scene.view(), selector = #selector(NSView.accessibilityTabs)
+        #expect(list.isAccessibilitySelectorAllowed(selector))
+        let tabs = try #require(list.accessibilityTabs() as? [NSObject])
+        #expect(tabs.first is PressView)
+        #expect(tabs.last is NSButtonCell)
+        #expect(tabs == NSAccessibility.unignoredChildren(from: list.accessibilityChildren() ?? []) as? [NSObject])
+
+        try scene.update(#"{"accessibility_label":"Pages"}"#)
+        #expect(!list.isAccessibilitySelectorAllowed(selector))
+    }
+
     @Test func textCanBeAHeadingOrHidden() throws {
         let scene = try Scene("text", #"{"text":"Title","aria":{"role":"heading","aria_level":2}}"#)
         let text = try scene.view()

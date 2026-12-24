@@ -15,6 +15,24 @@ final class FlippedView: TablePartView {
 
     override func accessibilityChildren() -> [Any]? { readsAsOne ? [] : super.accessibilityChildren() }
 
+    private var isTabList: Bool { accessibilityRole() == .tabGroup }
+
+    /// VoiceOver asks a list for its tabs, to say which of how many one is.
+    override func accessibilityTabs() -> [Any]? { isTabList ? tabs(in: self) : nil }
+
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        selector == #selector(accessibilityTabs) ? isTabList : super.isAccessibilitySelectorAllowed(selector)
+    }
+
+    private func tabs(in view: NSView) -> [Any] {
+        view.subviews.flatMap { part in
+            guard part.accessibilitySubrole() == MacWidgetAccessibility.tab else { return tabs(in: part) }
+
+            // VoiceOver knows a button by its cell.
+            return NSAccessibility.unignoredDescendant(of: part).map { [$0] } ?? []
+        }
+    }
+
     /// A light or dark switch lays the guest out again, which passes it on.
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
