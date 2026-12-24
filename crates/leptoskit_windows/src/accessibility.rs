@@ -454,9 +454,7 @@ impl IRawElementProviderSimple_Impl for ElementProvider_Impl {
 
 				match name {
 					Some(name) => VARIANT::from(name),
-					None if table::is_cell(aria.role) => {
-						VARIANT::from(table::words(&widget).as_str())
-					}
+					None if table::is_cell(aria.role) => VARIANT::from(words(&widget).as_str()),
 					// The window's own text is the name.
 					None => VARIANT::default(),
 				}
@@ -681,6 +679,31 @@ pub(crate) fn announce_live(widget: &Rc<Widget>, props: &NativeProps) {
 	if let Some((text, live)) = news {
 		say(widget, text, live);
 	}
+}
+
+/// All the text in an element, as a browser names a table's cell by it.
+pub(crate) fn words(widget: &Widget) -> String {
+	let mut found = Vec::new();
+
+	for child in widget.children.borrow().iter() {
+		let props = child.props.borrow();
+
+		if props.aria().is_hidden() || props.hidden == Some(true) {
+			continue;
+		}
+
+		let own = props
+			.accessibility_label
+			.as_deref()
+			.or(props.text.as_deref());
+		let said = own.map_or_else(|| words(child), str::to_owned);
+
+		if !said.is_empty() {
+			found.push(said);
+		}
+	}
+
+	found.join(" ")
 }
 
 /// Has a screen reader say `text` for a widget.

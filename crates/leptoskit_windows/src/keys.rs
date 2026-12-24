@@ -37,9 +37,7 @@ pub(crate) fn offer(message: &MSG, host: HWND, root: impl FnOnce() -> Option<Rc<
 		return false;
 	};
 
-	// The keys in an open list are the list's own: Escape closes it, and not
-	// the dialog around it.
-	if widget.kind == NativeKind::Select && widget.control.is_some_and(crate::select::is_open) {
+	if in_open_list(&widget) {
 		return false;
 	}
 
@@ -48,6 +46,12 @@ pub(crate) fn offer(message: &MSG, host: HWND, root: impl FnOnce() -> Option<Rc<
 	};
 
 	key_press(message).is_some_and(|press| listener(widget.id, &press) == EventOutcome::Handled)
+}
+
+/// Whether the keys are an open list's own: Escape closes the list, and not
+/// the dialog around it.
+pub(crate) fn in_open_list(widget: &Widget) -> bool {
+	widget.kind == NativeKind::Select && widget.control.is_some_and(crate::select::is_open)
 }
 
 /// A key as the application hears it, named the way the web names keys. A

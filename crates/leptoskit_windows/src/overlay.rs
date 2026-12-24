@@ -19,6 +19,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 use windows::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::Input::KeyboardAndMouse::VK_ESCAPE;
 use windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::PCWSTR;
@@ -465,6 +466,35 @@ pub(crate) fn press(message: &MSG) {
 			widget.sink.emit(&widget, NativeEvent::Dismiss);
 		}
 	}
+}
+
+/// Asks the last popover that leaves focus outside to close when `message` is
+/// Escape in the window it hangs from, and says whether there was one.
+pub(crate) fn escape(message: &MSG) -> bool {
+	if message.message != WM_KEYDOWN || message.wParam.0 != usize::from(VK_ESCAPE.0) {
+		return false;
+	}
+
+	if crate::events::widget_around(message.hwnd)
+		.is_some_and(|widget| crate::keys::in_open_list(&widget))
+	{
+		return false;
+	}
+
+	// SAFETY: The query accepts any window handle, live or not.
+	let window = unsafe { GetAncestor(message.hwnd, GA_ROOT) };
+	let shells = PASSIVE.with_borrow(Clone::clone);
+	let Some(widget) = shells
+		.into_iter()
+		.rev()
+		.filter(|shell| owned_by(*shell, window))
+		.find_map(shown_in)
+	else {
+		return false;
+	};
+	widget.sink.emit(&widget, NativeEvent::Dismiss);
+
+	true
 }
 
 /// The control a popover hangs from.
