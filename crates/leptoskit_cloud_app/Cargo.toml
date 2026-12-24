@@ -43,6 +43,8 @@ leptoskit_axum = { workspace = true, optional = true }
 # their bodies.
 leptoskit_cloud = { workspace = true }
 leptoskit_db = { workspace = true, optional = true }
+# `relay`: the public addresses of the reviews people share.
+leptoskit_relay = { workspace = true, optional = true, features = ["server"] }
 leptoskit_router = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
@@ -68,6 +70,7 @@ http-body-util = { workspace = true }
 insta = { workspace = true }
 leptoskit_cli = { workspace = true }
 leptoskit_cloud_platform = { workspace = true }
+leptoskit_relay = { workspace = true }
 leptoskit_router_codegen = { workspace = true }
 leptoskit_testing = { workspace = true }
 reqwest = { workspace = true, features = ["json", "rustls-tls"] }
@@ -86,6 +89,7 @@ server = [
 	"dep:leptoskit_auth",
 	"dep:leptoskit_axum",
 	"dep:leptoskit_db",
+	"dep:leptoskit_relay",
 	"dep:tokio",
 	"dep:url",
 	"leptoskit_cloud/server",

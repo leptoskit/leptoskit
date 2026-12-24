@@ -6095,6 +6095,7 @@ dependencies = [
  "leptoskit_cloud_platform",
  "leptoskit_db",
  "leptoskit_plugin_clipboard",
+ "leptoskit_relay",
  "leptoskit_router",
  "leptoskit_router_codegen",
  "leptoskit_testing",

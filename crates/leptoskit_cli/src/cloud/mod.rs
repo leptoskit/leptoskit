@@ -569,6 +569,11 @@ fn resolve_url(
 
 impl Context {
 	fn load(args: &CloudArgs) -> Result<Self> {
+		Self::at(args.url.as_deref())
+	}
+
+	/// The cloud `flag` names, or else the environment, or the project.
+	fn at(flag: Option<&str>) -> Result<Self> {
 		let file = std::env::current_dir()?
 			.ancestors()
 			.map(|dir| dir.join("leptoskit.toml"))
@@ -586,12 +591,8 @@ impl Context {
 		};
 
 		let environment_url = std::env::var("LEPTOSKIT_CLOUD_URL").ok();
-		let explicit = args.url.as_deref().or(environment_url.as_deref());
-		let url = resolve_url(
-			args.url.as_deref(),
-			environment_url.as_deref(),
-			config.url.as_deref(),
-		)?;
+		let explicit = flag.or(environment_url.as_deref());
+		let url = resolve_url(flag, environment_url.as_deref(), config.url.as_deref())?;
 		let token = std::env::var("LEPTOSKIT_CLOUD_TOKEN").ok().map(Secret::new);
 		check_token_origin(token.is_some(), explicit, &url)?;
 		let client = Client::new(&url, &credentials::Store::default_root()?, token)?;
@@ -696,6 +697,14 @@ pub(crate) fn deploy_from_cli(environment: Option<String>, detach: bool) -> Resu
 		command: CloudCommand::Deploy { detach },
 	};
 	run(&args)
+}
+
+/// Which relay to share a review through, and a ticket for it, from the cloud
+/// this project or the environment names.
+pub(crate) fn share_review() -> Result<leptoskit_cloud::reviews::RelayTicket> {
+	Context::at(None)?
+		.client
+		.share_review(leptoskit_cloud::reviews::ShareReview {})
 }
 
 /// Runs one cloud command and returns its structured JSON value (used by MCP

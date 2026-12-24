@@ -21,6 +21,7 @@ use leptoskit_cloud::operator;
 use leptoskit_cloud::project_access;
 use leptoskit_cloud::projects;
 use leptoskit_cloud::publishing;
+use leptoskit_cloud::reviews;
 use leptoskit_cloud::test_mcp;
 use leptoskit_cloud::tokens;
 use serde::Deserialize;
@@ -592,6 +593,7 @@ operations! {
 	reserve_solana_collection: operator::ReserveSolanaCollection => (),
 	reconcile_solana_collections: operator::ReconcileSolanaCollections => (),
 	record_solana_collection: operator::RecordSolanaCollection => operator::RecordedSolanaCollection,
+	share_review: reviews::ShareReview => reviews::RelayTicket,
 	test_mcp_policy: test_mcp::TestMcpPolicy => test_mcp::TestMcpPolicyView,
 	configure_test_mcp: test_mcp::ConfigureTestMcp => test_mcp::TestMcpPolicyView,
 	create_test_mcp_token: test_mcp::CreateTestMcpToken => tokens::CreatedToken,

@@ -456,6 +456,48 @@ fn full_stack_emits_control_plane_workers_and_ordered_up_plan() {
 			.any(|d| d["kind"] == "Ingress" && d["metadata"]["name"] == "control")
 	);
 
+	// The relay runs the control plane's image, and has none of its secrets.
+	let relay = |kind: &str| {
+		docs.iter()
+			.find(|d| {
+				d["kind"] == kind
+					&& d["metadata"]["name"] == "relay"
+					&& d["metadata"]["namespace"] == "leptoskit-cloud-control"
+			})
+			.unwrap_or_else(|| panic!("the relay's {kind}"))
+	};
+	let deployment = relay("Deployment");
+	let container = &deployment["spec"]["template"]["spec"]["containers"][0];
+	assert_eq!(
+		container["image"],
+		config.control_plane.as_ref().unwrap().image
+	);
+	assert_eq!(container["args"], serde_json::json!(["relay"]));
+	assert_eq!(deployment["spec"]["replicas"], 1);
+	assert!(!deployment.to_string().contains("secretKeyRef"));
+	assert!(!deployment.to_string().contains("volumeMounts"));
+	let origin = format!("https://relay.{}", config.apps_domain);
+	let names_relay = |container: &Value| {
+		container["env"].as_array().unwrap().iter().any(|variable| {
+			variable["name"] == "LEPTOSKIT_CLOUD_RELAY" && variable["value"] == *origin
+		})
+	};
+	assert!(names_relay(container));
+	assert!(docs.iter().any(|d| {
+		d["kind"] == "Deployment"
+			&& d["metadata"]["name"] == "control"
+			&& names_relay(&d["spec"]["template"]["spec"]["containers"][0])
+	}));
+	assert_eq!(
+		relay("IngressRoute")["spec"]["routes"][0]["match"],
+		format!(
+			"HostRegexp(`^(relay|r-[a-z2-7]{{20}}(-before|-after)?)\\.{}$`)",
+			config.apps_domain.replace('.', "\\.")
+		)
+	);
+	assert_eq!(relay("NetworkPolicy")["spec"]["policyTypes"][0], "Egress");
+	relay("Service");
+
 	// 60-workers documents, including valid ClusterProfile ConfigMap JSON.
 	assert!(docs.iter().any(|d| {
 		d["kind"] == "ServiceAccount" && d["metadata"]["name"] == "leptoskit-cloud-worker"

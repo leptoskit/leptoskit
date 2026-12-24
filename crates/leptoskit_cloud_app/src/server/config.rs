@@ -75,6 +75,16 @@ pub const SITE: &str = "LEPTOSKIT_CLOUD_SITE";
 pub const DEFAULT_REGION_VAR: &str = "LEPTOSKIT_CLOUD_DEFAULT_REGION";
 /// The domain environments are served under, such as `apps.example.com`.
 pub const APPS_DOMAIN: &str = "LEPTOSKIT_CLOUD_APPS_DOMAIN";
+/// The origin of the relay that gives reviews their public addresses, such as
+/// `https://relay.apps.example.com`: one name, without a hyphen, right under
+/// [`APPS_DOMAIN`], where the addresses are too. `serve` sends people there,
+/// and `relay` answers there. Without it nobody can share a review through
+/// this cloud.
+pub const RELAY: &str = "LEPTOSKIT_CLOUD_RELAY";
+/// Where `relay` reads the control plane's public keys, when that isn't
+/// `/oauth/jwks` at [`ORIGIN`]: in a cluster the control plane has an address
+/// that doesn't leave it.
+pub const RELAY_KEYS: &str = "LEPTOSKIT_CLOUD_RELAY_KEYS";
 /// A registry of the operator's own to push built images to, such as
 /// `registry.example.com/leptoskit`. Without it the control plane stores
 /// them itself; see [`IMAGES`].
@@ -263,6 +273,8 @@ pub const TRACKED_CLOUD_ENV_VARS: &[&str] = &[
 	SITE,
 	DEFAULT_REGION_VAR,
 	APPS_DOMAIN,
+	RELAY,
+	RELAY_KEYS,
 	REGISTRY,
 	IMAGES,
 	PRICE_CATALOGUE,
@@ -540,12 +552,7 @@ impl ServeConfig {
 
 		let database = DatabaseUrl::from_vars(vars)?;
 		let db_max_connections = db_max_connections(vars, &database)?;
-		let bind = match read(vars, BIND) {
-			Some(bind) => bind
-				.parse::<SocketAddr>()
-				.map_err(|_| invalid(BIND, "must be an address and port, such as 0.0.0.0:8080"))?,
-			None => DEFAULT_BIND,
-		};
+		let bind = bind(vars)?;
 
 		if dev && !bind.ip().is_loopback() {
 			return Err(ConfigError::Dev(format!(
@@ -568,6 +575,7 @@ impl ServeConfig {
 		let apps_domain = read(vars, APPS_DOMAIN)
 			.or_else(|| dev.then(|| DEV_APPS_DOMAIN.to_owned()))
 			.ok_or(ConfigError::Missing(APPS_DOMAIN))?;
+		let relay = relay_origin(vars, &apps_domain)?.map(|relay| bare(&relay));
 		let registry = registry(vars)?;
 		let catalogue = catalogue(vars)?;
 		let allow_unpriced = bool_var(vars, ALLOW_UNPRICED, false)?;
@@ -616,6 +624,7 @@ impl ServeConfig {
 				default_region,
 				storage,
 				apps_domain,
+				relay,
 				registry,
 				catalogue,
 				allow_unpriced,
@@ -635,6 +644,130 @@ impl ServeConfig {
 			bootstrap_operator_email,
 			origin_from_bind,
 		})
+	}
+}
+
+/// What `relay` runs with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayConfig {
+	/// Where to listen: [`BIND`].
+	pub bind: SocketAddr,
+	/// The control plane whose tickets it takes: [`ORIGIN`].
+	pub origin: String,
+	/// The relay's own origin: [`RELAY`].
+	pub relay: String,
+	/// What the addresses are under: the relay's scheme and port at
+	/// [`APPS_DOMAIN`].
+	pub base: url::Url,
+	/// Where the control plane's keys are: [`RELAY_KEYS`].
+	pub keys: String,
+}
+
+impl RelayConfig {
+	/// Reads the environment through `vars`. It takes no secret: whoever runs
+	/// a relay can't make a ticket for one.
+	///
+	/// # Errors
+	///
+	/// When a variable is missing or can't be what it says.
+	pub fn from_vars(vars: Vars<'_>) -> Result<Self, ConfigError> {
+		let bind = bind(vars)?;
+		let origin = required(vars, ORIGIN)?;
+		let origin = bare(&secure_origin(ORIGIN, &origin)?);
+		let apps_domain = required(vars, APPS_DOMAIN)?;
+		let relay = relay_origin(vars, &apps_domain)?.ok_or(ConfigError::Missing(RELAY))?;
+		let mut base = relay.clone();
+		base.set_host(Some(&apps_domain))
+			.map_err(|_| invalid(APPS_DOMAIN, "must be a DNS name, such as apps.example.com"))?;
+		let keys = match read(vars, RELAY_KEYS) {
+			// Inside a cluster nothing speaks TLS, and only keys that anyone may
+			// read come from there.
+			Some(keys) => url::Url::parse(&keys)
+				.ok()
+				.filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+				.map(|_| keys)
+				.ok_or_else(|| invalid(RELAY_KEYS, "must be an http or https address"))?,
+			None => format!("{origin}/oauth/jwks"),
+		};
+
+		Ok(Self {
+			bind,
+			origin,
+			relay: bare(&relay),
+			base,
+			keys,
+		})
+	}
+}
+
+/// Where to listen: [`BIND`].
+fn bind(vars: Vars<'_>) -> Result<SocketAddr, ConfigError> {
+	match read(vars, BIND) {
+		Some(bind) => bind
+			.parse::<SocketAddr>()
+			.map_err(|_| invalid(BIND, "must be an address and port, such as 0.0.0.0:8080")),
+		None => Ok(DEFAULT_BIND),
+	}
+}
+
+/// An origin as text, without the slash a URL ends with.
+fn bare(origin: &url::Url) -> String {
+	origin.as_str().trim_end_matches('/').to_owned()
+}
+
+/// `value` as an origin that is `https`, or on this machine.
+fn secure_origin(name: &'static str, value: &str) -> Result<url::Url, ConfigError> {
+	url::Url::parse(value)
+		.ok()
+		.filter(|url| {
+			let local = match url.host() {
+				Some(url::Host::Domain(domain)) => {
+					domain == "localhost" || domain.ends_with(".localhost")
+				}
+				Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+				Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+				None => false,
+			};
+			(url.scheme() == "https" || (url.scheme() == "http" && local))
+				&& url.path() == "/"
+				&& url.query().is_none()
+				&& url.fragment().is_none()
+				&& url.username().is_empty()
+				&& url.password().is_none()
+		})
+		.ok_or_else(|| {
+			invalid(
+				name,
+				"must be an https origin with no path, such as https://name.example.com",
+			)
+		})
+}
+
+/// The relay [`RELAY`] names, checked to be right under `apps_domain`. Its
+/// name has no hyphen, and every environment's has one, so no app can be at
+/// it.
+fn relay_origin(vars: Vars<'_>, apps_domain: &str) -> Result<Option<url::Url>, ConfigError> {
+	let Some(relay) = read(vars, RELAY) else {
+		return Ok(None);
+	};
+	let relay = secure_origin(RELAY, &relay)?;
+	let name = relay
+		.host_str()
+		.and_then(|host| host.strip_suffix(apps_domain))
+		.and_then(|name| name.strip_suffix('.'));
+
+	if name.is_some_and(|name| {
+		!name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+	}) {
+		Ok(Some(relay))
+	} else {
+		Err(invalid(
+			RELAY,
+			format!(
+				"must be one name without a hyphen right under {APPS_DOMAIN}, such as \
+				 https://relay.{apps_domain}"
+			),
+		))
 	}
 }
 
@@ -1473,6 +1606,61 @@ mod tests {
 		};
 		assert_eq!((s3.region.as_str(), s3.path_style), ("auto", false));
 		assert_eq!(s3.secret_access_key.expose(), "wJalrXUtnFEMI-hunter3");
+	}
+
+	#[test]
+	fn a_relay_is_right_under_the_apps_domain() {
+		let with = |relay: &'static str| {
+			let mut pairs = without("");
+			pairs.push((RELAY, relay));
+			pairs
+		};
+
+		for wrong in [
+			"http://relay.apps.example.com",
+			"https://relay.example.com",
+			"https://apps.example.com",
+			"https://a.relay.apps.example.com",
+			"https://re-lay.apps.example.com",
+			"https://relayapps.example.com",
+			"https://relay.apps.example.com/path",
+			"relay.apps.example.com",
+		] {
+			let message = error(&with(wrong), false);
+			assert!(message.starts_with(RELAY), "{wrong}: {message}");
+			RelayConfig::from_vars(&vars(&with(wrong))).expect_err(wrong);
+		}
+
+		assert_eq!(error_of_relay(&production()), format!("set {RELAY}"));
+		let config = RelayConfig::from_vars(&vars(&with("https://relay.apps.example.com/")))
+			.expect("a relay");
+		assert_eq!(config.relay, "https://relay.apps.example.com");
+		assert_eq!(config.base.as_str(), "https://apps.example.com/");
+		assert_eq!(config.origin, "https://cloud.example.com");
+		assert_eq!(config.keys, "https://cloud.example.com/oauth/jwks");
+	}
+
+	#[test]
+	fn a_relay_reads_no_secret() {
+		let pairs = [
+			(ORIGIN, "https://cloud.example.com"),
+			(APPS_DOMAIN, "apps.example.com"),
+			(RELAY, "https://relay.apps.example.com"),
+			(RELAY_KEYS, "http://control.cloud.svc/oauth/jwks"),
+			(BIND, "0.0.0.0:8080"),
+		];
+		let config = RelayConfig::from_vars(&vars(&pairs)).expect("a relay");
+		assert_eq!(config.keys, "http://control.cloud.svc/oauth/jwks");
+		assert_eq!(config.bind.port(), 8080);
+		let mut wrong = pairs;
+		wrong[3].1 = "file:///etc/keys";
+		assert!(error_of_relay(&wrong).starts_with(RELAY_KEYS));
+	}
+
+	fn error_of_relay(pairs: &[(&str, &str)]) -> String {
+		RelayConfig::from_vars(&vars(pairs))
+			.expect_err("refused")
+			.to_string()
 	}
 
 	#[test]

@@ -28,14 +28,15 @@ Without a price catalogue (`LEPTOSKIT_CLOUD_PRICE_CATALOGUE`), nothing prices an
 
 ## Commands
 
-| Command                   | What it does                                                                                                      |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `serve`                   | Serves the control plane. Refuses a database with pending migrations, or with migrations this build doesn't know. |
-| `serve --dev`             | Development: see below. Development builds only.                                                                  |
-| `migrate`                 | Applies pending migrations, SQLite or Postgres by the URL.                                                        |
-| `operator grant <email>`  | Makes the person who verified `<email>` an operator. They must have signed in once. Recorded in the audit log.    |
-| `operator revoke <email>` | Stops them being an operator. `LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL` doesn't make them one again.             |
-| `operator list`           | Lists operators by address.                                                                                       |
+| Command                   | What it does                                                                                                              |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `serve`                   | Serves the control plane. Refuses a database with pending migrations, or with migrations this build doesn't know.         |
+| `serve --dev`             | Development: see below. Development builds only.                                                                          |
+| `migrate`                 | Applies pending migrations, SQLite or Postgres by the URL.                                                                |
+| `relay`                   | Serves the public addresses of the reviews people share with `leptoskit review --share`. Needs no database and no secret. |
+| `operator grant <email>`  | Makes the person who verified `<email>` an operator. They must have signed in once. Recorded in the audit log.            |
+| `operator revoke <email>` | Stops them being an operator. `LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL` doesn't make them one again.                     |
+| `operator list`           | Lists operators by address.                                                                                               |
 
 With `LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL` set, `migrate` and `serve` make that address an operator once per database, while it has never had one: `operator revoke` stays final.
 
@@ -73,6 +74,8 @@ Every setting comes from the environment. Nothing secret has a default, and an e
 | `LEPTOSKIT_CLOUD_BIND`                     | no; `127.0.0.1:8080`                          | The address to listen on. Port 0 picks a free one.                                                                                                                                                                                                                                                                                                          |
 | `LEPTOSKIT_CLOUD_DEFAULT_REGION`           | no; `eu-central`                              | Where projects run when they don't say.                                                                                                                                                                                                                                                                                                                     |
 | `LEPTOSKIT_CLOUD_APPS_DOMAIN`              | `serve`, except `--dev`                       | The domain environments are served under, such as `apps.leptoskit.dev`: production at `<project>-<organization>.<domain>`. In `--dev`, `apps.localhost`.                                                                                                                                                                                                    |
+| `LEPTOSKIT_CLOUD_RELAY`                    | `relay`                                       | The origin of the relay that gives shared reviews their public addresses: one name without a hyphen right under `LEPTOSKIT_CLOUD_APPS_DOMAIN`, such as `https://relay.apps.leptoskit.dev`. `serve` sends people there. Without it, `leptoskit review --share` can't use this cloud.                                                                         |
+| `LEPTOSKIT_CLOUD_RELAY_KEYS`               | no                                            | Where `relay` reads the control plane's public keys, when that isn't `/oauth/jwks` at `LEPTOSKIT_CLOUD_ORIGIN`, such as the control plane's address inside the cluster.                                                                                                                                                                                     |
 | `LEPTOSKIT_CLOUD_IMAGES`                   | no                                            | Where the images of apps are kept. `cloud`: the control plane stores them in the sources bucket, and clusters pull them from `LEPTOSKIT_CLOUD_ORIGIN` with a login for each project. `registry`: builds push them to `LEPTOSKIT_CLOUD_REGISTRY`. Without it, `registry` when that names a registry outside the cluster, and `cloud` otherwise.              |
 | `LEPTOSKIT_CLOUD_REGISTRY`                 | with `LEPTOSKIT_CLOUD_IMAGES=registry`        | A registry of your own for build workers to push images to, as a host and path with no scheme, such as `registry.example.com/leptoskit`.                                                                                                                                                                                                                    |
 | `LEPTOSKIT_CLOUD_PRICE_CATALOGUE`          | `serve`, except `--dev` with the opt-in below | A JSON price catalogue's path. Without it nothing prices an organisation, so `serve` refuses to start: plans, spend caps, and limits would all be off. Without it in `--dev`, `preview_release` says there is no price catalogue instead of estimating.                                                                                                     |

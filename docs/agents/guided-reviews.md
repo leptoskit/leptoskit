@@ -44,6 +44,8 @@ A page on one of those hosts can't give another one its cookie. So the page load
 
 The relay removes `Domain` from cookies, so an app can't set one for its neighbours.
 
+LeptosKit Cloud runs a relay: `leptoskit-cloud-control relay`, at `relay.<apps domain>`, with the reviews beside the apps, under the certificate that is already there. An environment never gets a label that could be a review's (`leptoskit_cloud::reviews::is_relay_label`). A signed-in computer asks the control plane for a ticket (`share_review`), a JWT of a type of its own that names the account and the relay and lasts two minutes, and gets a new one for each call. The relay checks it with the control plane's published keys. So it has no database, no secret, and one replica, and in the cluster it can reach only DNS and the control plane. `LEPTOSKIT_RELAY` and `LEPTOSKIT_RELAY_TOKEN` point at another relay, which `leptoskit review relay` runs with one shared secret.
+
 ### Where everyone is
 
 `follow.rs` is one task that owns the live state. It hears each version's DevTools sessions, waits until they settle, and works everything out again: which copies are open, on which screen, what is different, and what to outline. When a person opens a screen in one version it sends the other there, and it ignores the echo of its own commands.
@@ -74,6 +76,6 @@ Every message is an entry with a number, kept in `.leptoskit/review/rooms/<branc
 
 ## What comes next
 
-- **A relay in LeptosKit Cloud,** so `--share` needs no settings beyond `lk cloud login`, and the link and the code in a comment on the pull request.
+- **The link and the code in a comment on the pull request.**
 - **Hosted reviews.** The same room and page over preview deployments of both commits, so a review doesn't need the computer that made the change.
 - **Desktop windows.** The comparison and the outlines work on any session; the command only starts web versions today.

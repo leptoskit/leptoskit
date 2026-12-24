@@ -389,6 +389,7 @@ fn an_update_sets_the_node_up_migrates_and_rolls_out_in_order() {
 		"helmchart/keda",
 		migration,
 		"deployment/control",
+		"deployment/relay",
 		"deployment/cluster-worker",
 		"deployment/hub",
 		"cronjob/platform-update",
@@ -401,6 +402,7 @@ fn an_update_sets_the_node_up_migrates_and_rolls_out_in_order() {
 	// checks it.
 	for (namespace, name, container, digit) in [
 		("leptoskit-cloud-control", "control", "control", 'a'),
+		("leptoskit-cloud-control", "relay", "relay", 'a'),
 		("kube-system", "cluster-worker", "cluster-worker", 'b'),
 		("kube-system", "build-worker", "build-worker", 'c'),
 		("leptoskit-notifications", "hub", "hub", 'd'),
