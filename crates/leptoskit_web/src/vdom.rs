@@ -479,6 +479,7 @@ fn compile_scoped_inner(
 	if !defer_regions {
 		element.expand_regions();
 	}
+
 	#[cfg(debug_assertions)]
 	element
 		.validate()
@@ -536,6 +537,7 @@ pub(crate) fn compile_region_children(
 
 	let mut labels = Labels::default();
 	let mut scan = TreeScan::default();
+
 	for child in &keyed_items {
 		scan_element_tree(child, &mut labels, &mut scan);
 	}
@@ -546,6 +548,7 @@ pub(crate) fn compile_region_children(
 	let child_paths = root_path.children(&keyed_items);
 
 	let mut compiled = Vec::with_capacity(keyed_items.len());
+
 	for (index, child) in keyed_items.drain(..).enumerate() {
 		let next = Inherited {
 			root: false,
@@ -651,6 +654,7 @@ impl<'a> Sheets<'a> {
 		base_is_block: bool,
 	) -> usize {
 		let ptr = classes.ptr_id();
+
 		let kind_tag = match kind {
 			NativeKind::View => 0,
 			NativeKind::Text => 1,
@@ -659,6 +663,7 @@ impl<'a> Sheets<'a> {
 			NativeKind::ScrollView => 4,
 			_ => 5,
 		};
+
 		let mixed = (ptr >> 4)
 			^ (ptr >> 11)
 			^ (kind_tag * 7)
@@ -775,6 +780,7 @@ pub(crate) fn compile_html_scoped(
 			for (scope, css) in compiled.sheets {
 				sheets.entry(scope).or_insert(css);
 			}
+
 			scan.merge(compiled.scan);
 			compiled.root
 		}
@@ -992,6 +998,7 @@ fn resolve_element_class_and_sheet(
 		} else {
 			String::new()
 		};
+
 		let sheet = styles::scoped_sheet(
 			scope,
 			base,
@@ -1146,6 +1153,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	if has_rare {
 		announce_read_only(kind, &mut props);
 	}
@@ -1154,6 +1162,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	// `data-*` attributes are for scripts that enhance server-rendered HTML,
 	// such as an MCP Apps widget, so the wasm client leaves them out.
 	#[cfg(not(target_arch = "wasm32"))]
@@ -1165,6 +1174,7 @@ fn compile_element_node(
 	} else {
 		Vec::new()
 	};
+
 	let focus_ring = (has_rare && props.draws_own_focus()).then(|| String::from("drawn"));
 	let focus_indicator = if has_rare {
 		props.focus_indicator().map(|shows| {
@@ -1184,6 +1194,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	let is_link = href.is_some();
 	let hidden = inherited.hidden || (has_rare && props.aria().hidden == Some(true));
 	let decorative = kind == NativeKind::Vector && !named && props.aria().role.is_none();
@@ -1204,6 +1215,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	let custom_control = has_rare && semantics::custom_control(kind, props.aria());
 	let focused = has_rare && props.focused == Some(true);
 	let scroll = if has_rare {
@@ -1351,6 +1363,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	let mut out = build_typed_velement(
 		kind,
 		tag,
@@ -2350,6 +2363,7 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 			} else {
 				diff_children(&a.children, &b.children)
 			};
+
 			let children_changed = children
 				.iter()
 				.any(|op| !matches!(op, ChildOp::Keep { patch: None, .. }));
@@ -2401,23 +2415,29 @@ fn diff_attrs(
 	if old == new {
 		return Vec::new();
 	}
+
 	if old.len() == new.len() && old.iter().zip(new).all(|((k1, _), (k2, _))| k1 == k2) {
 		let mut patches = Vec::new();
+
 		for ((name, old_val), (_, new_val)) in old.iter().zip(new) {
 			if old_val != new_val {
 				patches.push(AttrPatch::Set(name.clone(), new_val.clone()));
 			}
 		}
+
 		return patches;
 	}
+
 	let mut patches = Vec::new();
 
 	for (name, old_val) in old {
 		match new.iter().find(|(k, _)| k == name) {
 			None => patches.push(AttrPatch::Remove(name.clone())),
+
 			Some((_, new_val)) if new_val != old_val => {
 				patches.push(AttrPatch::Set(name.clone(), new_val.clone()));
 			}
+
 			Some(_) => {}
 		}
 	}

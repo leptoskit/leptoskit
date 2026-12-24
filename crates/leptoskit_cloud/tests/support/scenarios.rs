@@ -1861,6 +1861,7 @@ pub async fn caps_hold_under_concurrent_creates(app: &App) {
 		NewApiToken {
 			organization_id: organization.id,
 			project_id: None,
+			environment_id: None,
 			name: format!("filler-{n}"),
 			scopes: leptoskit_db::Json(vec![TokenScope::Read]),
 			prefix: format!("{n:012x}"),

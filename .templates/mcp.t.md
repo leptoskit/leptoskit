@@ -37,6 +37,7 @@ Edit these blocks, then run `mdt update` (`devenv shell docs:update`).
 | `cloud_status` | Reads environment state, readiness, live URL, and replica health |
 | `cloud_logs` | Fetches recent runtime logs for an environment |
 | `cloud_secrets_list` | Lists secret **names** only (never reveals secret values) |
+| `cloud_test_status` | Reads an environment's Test & Seeding MCP policy, limits, and endpoint URL (read-only) |
 | `cloud_invite_redeem` | Redeems an operator invite code for invite-only clouds |
 | `cloud_env_wake` | Wakes a hibernated preview or scale-to-zero environment |
 | `cloud_billing_status` | Checks current plan, usage metering, and payment status |

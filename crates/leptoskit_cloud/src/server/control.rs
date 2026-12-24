@@ -271,6 +271,10 @@ impl Control {
 	///
 	/// [`ControlError`] when the configuration is refused, or the database
 	/// fails.
+	#[expect(
+		clippy::too_many_lines,
+		reason = "initializes auth, IdP, RPC, Test MCP, and operator routes in one startup sequence"
+	)]
 	pub async fn start(db: &Db, config: ControlConfig) -> Result<Self, ControlError> {
 		let origin = config.origin.trim_end_matches('/').to_owned();
 		let auth = auth(db, &origin, &config)?;
@@ -298,7 +302,13 @@ impl Control {
 			.map_err(|error| ControlError::Live(format!("jobs listener: {error}")))?
 			.map(Arc::new)
 		};
-		let services = Services::new(
+		let apps: super::users::SharedAppRoutes = match &config.apps {
+			Some(apps) => Arc::clone(apps),
+			None => {
+				Arc::new(super::users::AppRoutesOverHttps::new().map_err(ControlError::Config)?)
+			}
+		};
+		let services = Services::with_app_bridge(
 			db,
 			config.mailer.clone(),
 			origin.clone(),
@@ -340,9 +350,22 @@ impl Control {
 				jobs: jobs_notify,
 				_jobs_listener: jobs_listener,
 			},
+			Some((idp.clone(), Arc::clone(&apps))),
 		);
 		super::pricing::validate_saved(&services).await?;
-		let users = users(&config, &auth, &idp, &services, &cli_client_id)?;
+		let users = super::users::Users::new(
+			CloudIdentify::new(auth.clone(), services.clone(), cli_client_id.clone()),
+			services.clone(),
+			auth.clone(),
+			idp.clone(),
+			Arc::clone(&apps),
+		);
+		let test_mcp = super::test_mcp::TestMcp::new(
+			CloudIdentify::new(auth.clone(), services.clone(), cli_client_id.clone()),
+			services.clone(),
+			idp.clone(),
+			apps,
+		);
 		let identify = CloudIdentify::new(auth.clone(), services.clone(), cli_client_id.clone());
 		let server = Server::new(db.clone()).identify(identify).guard(
 			super::identity::DistributedThrottleGuard::new(services.clone()),
@@ -366,6 +389,7 @@ impl Control {
 			.merge(auth.router())
 			.merge(idp.router())
 			.merge(super::users::router(users))
+			.merge(super::test_mcp::router(test_mcp))
 			.merge(leptoskit_rpc::spec::openapi_router(&spec)?)
 			.route(
 				DISCOVERY_PATH,
@@ -508,29 +532,6 @@ impl Control {
 		)
 		.await
 	}
-}
-
-/// What the console's Users sections reach apps' users with: who calls,
-/// and the apps' own routes, over HTTPS unless `config` says otherwise.
-fn users(
-	config: &ControlConfig,
-	auth: &Auth,
-	idp: &Idp,
-	services: &Services,
-	cli_client_id: &str,
-) -> Result<super::users::Users, ControlError> {
-	let apps = match &config.apps {
-		Some(apps) => Arc::clone(apps),
-		None => Arc::new(super::users::AppRoutesOverHttps::new().map_err(ControlError::Config)?),
-	};
-
-	Ok(super::users::Users::new(
-		CloudIdentify::new(auth.clone(), services.clone(), cli_client_id),
-		services.clone(),
-		auth.clone(),
-		idp.clone(),
-		apps,
-	))
 }
 
 /// `Config` when the control plane has no price catalogue and nobody opted

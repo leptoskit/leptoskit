@@ -2,46 +2,46 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
-button "Skip to the page"
+link "Skip to the page"
 banner
-  button "LeptosKit Cloud: your projects"
+  link "LeptosKit Cloud: your projects"
   navigation "Where you are"
-    button "ana: projects"
-    button "notes: overview"
-    button "staging: overview" [current=page]
+    link "ana: projects"
+    link "notes: overview"
+    link "staging: overview" [current=page]
   status "" live=polite atomic
-  button "Hobby plan" description="Billing shows this month's spend."
-  button "Docs" description="On leptoskit.dev"
+  link "Hobby plan" description="Billing shows this month's spend."
+  link "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
-  button "Your account"
+  link "Your account"
 navigation "Console: ana"
-  button "Projects"
+  link "Projects"
   list "Projects"
     listitem
-      button "notes" [current=location]
+      link "notes" [current=location]
     listitem
-      button "Blog"
+      link "Blog"
   status "" live=polite atomic
-  button "New project"
+  link "New project"
   group "Organisation"
-    button "Billing"
-    button "Settings for ana"
+    link "Billing"
+    link "Settings for ana"
 main
   heading(1) "staging"
   text "Where you try things before production."
   list "Environments"
     listitem
-      button "production"
+      link "production"
     listitem
-      button "staging" [current=page]
+      link "staging" [current=page]
     listitem
-      button "pr-81"
+      link "pr-81"
     listitem
-      button "pr-80"
+      link "pr-80"
   navigation "In staging"
-    button "Overview" [current=page]
-    button "App users"
-    button "App orgs"
+    link "Overview" [current=page]
+    link "App users"
+    link "App orgs"
   heading(2) "Not running yet"
   button "Workings: staging" description="How this card is made, and the command that shows it"
   text "Nothing has shipped to staging yet. In the app's folder, sign in and link it once, then deploy:"
@@ -99,9 +99,9 @@ main
         text "lk cloud env delete staging --confirm <environment> --org ana --project notes --url https://cloud.example.test"
         button "Copy lk cloud env delete staging"
         status "" live=polite atomic
-    button "Day-to-day commands" description="On leptoskit.dev"
+    link "Day-to-day commands" description="On leptoskit.dev"
 navigation "Sections"
-  button "Projects" [current=location]
-  button "Billing"
-  button "Settings for ana"
-  button "Account"
+  link "Projects" [current=location]
+  link "Billing"
+  link "Settings for ana"
+  link "Account"

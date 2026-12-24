@@ -1852,6 +1852,77 @@ pub const PLATFORM_TOKEN_TYPE: &str = "lk-platform+jwt";
 /// minutes.
 pub const PLATFORM_TOKEN_LIFETIME: u64 = 5 * 60;
 
+/// Authoritative environment classification used for test/seeding guardrails.
+///
+/// Never guessed from an environment's name: set explicitly by LeptosKit Cloud
+/// (`LEPTOSKIT_ENVIRONMENT_KIND`) or locally in debug builds, and fails closed
+/// to [`Self::Production`] in release builds when unset or unrecognized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestEnvironmentKind {
+	/// Local development (`#[cfg(debug_assertions)]` or explicit `development`).
+	Development,
+	/// Short-lived preview environment (for example per pull request).
+	Preview,
+	/// Long-lived staging, UAT, or QA environment.
+	Staging,
+	/// Protected live environment (fail-closed default in release builds).
+	Production,
+}
+
+impl TestEnvironmentKind {
+	/// Stable lowercase wire/env representation.
+	#[must_use]
+	pub const fn as_str(self) -> &'static str {
+		match self {
+			Self::Development => "development",
+			Self::Preview => "preview",
+			Self::Staging => "staging",
+			Self::Production => "production",
+		}
+	}
+
+	/// Whether this environment is protected / production-class.
+	#[must_use]
+	pub const fn is_production(self) -> bool {
+		matches!(self, Self::Production)
+	}
+
+	/// Parses an explicit environment kind string, failing closed to
+	/// [`Self::Production`] for unknown or empty values.
+	#[must_use]
+	pub fn parse_fail_closed(raw: &str) -> Self {
+		match raw.trim().to_ascii_lowercase().as_str() {
+			"development" | "dev" => Self::Development,
+			"preview" => Self::Preview,
+			"staging" => Self::Staging,
+			_ => Self::Production,
+		}
+	}
+
+	/// Reads `LEPTOSKIT_ENVIRONMENT_KIND`, failing closed to [`Self::Production`]
+	/// in release builds when unset or unrecognized.
+	#[must_use]
+	pub fn from_env() -> Self {
+		match std::env::var("LEPTOSKIT_ENVIRONMENT_KIND") {
+			Ok(value) if !value.trim().is_empty() => Self::parse_fail_closed(&value),
+			_ => {
+				if cfg!(debug_assertions) {
+					Self::Development
+				} else {
+					Self::Production
+				}
+			}
+		}
+	}
+}
+
+impl std::fmt::Display for TestEnvironmentKind {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.write_str(self.as_str())
+	}
+}
+
 /// What a platform's token lets it do: one operation, so a token taken
 /// from one call can't be spent on another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1880,6 +1951,55 @@ pub enum PlatformOperation {
 	ManageSetupLinks,
 	/// Delete an organization.
 	DeleteOrganization,
+	/// Read test-harness capabilities, synthetic accounts, or synthetic inbox.
+	TestRead,
+	/// Create a synthetic test account in `auth.test_accounts`.
+	TestCreateUser,
+	/// Mint a sign-in link or short-lived bearer session for a synthetic account.
+	TestSignInUser,
+	/// Delete one synthetic account in `auth.test_accounts`.
+	TestDeleteUser,
+	/// Clean up every synthetic account (and fixture state) for one `run_id`.
+	TestCleanupRun,
+	/// Run an app-declared typed fixture (`#[mcp::fixture]`).
+	TestRunFixture,
+	/// Invoke an app RPC operation authenticated as a synthetic account.
+	TestCallRpc,
+}
+
+impl PlatformOperation {
+	/// Whether this operation is part of the synthetic Test & Seeding MCP surface.
+	#[must_use]
+	pub const fn is_test_operation(self) -> bool {
+		matches!(
+			self,
+			Self::TestRead
+				| Self::TestCreateUser
+				| Self::TestSignInUser
+				| Self::TestDeleteUser
+				| Self::TestCleanupRun
+				| Self::TestRunFixture
+				| Self::TestCallRpc
+		)
+	}
+}
+
+/// Optional Cloud-enforced bounds carried inside a platform test token so the
+/// app enforces the intersection of its own policy and Cloud's environment policy.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlatformTestPolicy {
+	/// Allowed email domains for synthetic users created by this call.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub allowed_domains: Vec<String>,
+	/// Maximum simultaneously active synthetic accounts allowed by Cloud.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub max_active_users: Option<u32>,
+	/// Maximum TTL in minutes allowed by Cloud.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub max_ttl_minutes: Option<u32>,
+	/// Whether the RPC bridge is allowed by Cloud policy for this environment.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub allow_rpc_bridge: Option<bool>,
 }
 
 /// The claims of a platform's token, in [`PLATFORM_HEADER`]: signed by the
@@ -1912,6 +2032,199 @@ pub struct PlatformClaims {
 	/// production: the audit trail keeps it with what they did.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub reason: Option<String>,
+	/// Cloud-attested environment classification (`"production"`, `"staging"`,
+	/// `"preview"`, `"development"`). Checked against the container's own
+	/// `LEPTOSKIT_ENVIRONMENT_KIND`.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub env_kind: Option<TestEnvironmentKind>,
+	/// Cloud-attested environment slug (such as `"staging"`, `"uat"`,
+	/// `"production"`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub env_name: Option<String>,
+	/// Optional Cloud-side test bounds intersected with the app's own policy.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub test_policy: Option<PlatformTestPolicy>,
+}
+
+/// How to sign in as a synthetic test account.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestSignInMode {
+	/// Do not mint any sign-in credential.
+	#[default]
+	None,
+	/// Mint a 1-minute single-use browser sign-in link (`/auth/test-sign-in?token=...`).
+	Link,
+	/// Mint a short-lived bearer session token (`Authorization: Bearer ...`) for API/RPC tests.
+	Bearer,
+	/// Mint both a browser sign-in link and a bearer session token.
+	Both,
+}
+
+/// Request body for `POST /auth/test/users`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreateTestAccountRequest {
+	/// Optional email address within the allowed synthetic domains. When
+	/// omitted, a unique `<tag-or-user>-<random>@<first-allowed-domain>`
+	/// address is generated automatically.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub email: Option<String>,
+	/// Optional display name passed into `OnSignUp` (`Profile::name`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub name: Option<String>,
+	/// Optional password (only accepted when password sign-in is enabled).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub password: Option<String>,
+	/// Optional non-operator app roles (requires `AuthBuilder::on_test_roles`;
+	/// `operator_roles` are always refused).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub roles: Vec<String>,
+	/// Test run identifier grouping accounts for atomic cleanup (`cleanup_run`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub run_id: Option<String>,
+	/// Optional scenario or persona label (e.g. `"checkout-buyer"`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tag: Option<String>,
+	/// Requested lifetime in minutes (clamped to the environment's `max_ttl_minutes`).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub ttl_minutes: Option<u32>,
+	/// Whether to immediately mint a sign-in link and/or bearer session token.
+	#[serde(default)]
+	pub sign_in: TestSignInMode,
+	/// Reason for creating this synthetic user (mandatory on protected/production environments).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reason: Option<String>,
+}
+
+/// Summary of one synthetic test account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestAccountInfo {
+	pub account_id: Id<crate::Account>,
+	pub email: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub name: Option<String>,
+	pub run_id: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub tag: Option<String>,
+	pub created_by: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reason: Option<String>,
+	pub expires_at: Timestamp,
+	pub created_at: Timestamp,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub roles: Vec<String>,
+}
+
+/// Credentials minted for a synthetic test account.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestSignInResult {
+	pub account_id: Id<crate::Account>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sign_in_url: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sign_in_url_expires_at: Option<Timestamp>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub bearer_token: Option<String>,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub session_expires_at: Option<Timestamp>,
+}
+
+impl std::fmt::Debug for TestSignInResult {
+	fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+		f.debug_struct("TestSignInResult")
+			.field("account_id", &self.account_id)
+			.field(
+				"sign_in_url",
+				&self.sign_in_url.as_ref().map(|_| "[redacted]"),
+			)
+			.field("sign_in_url_expires_at", &self.sign_in_url_expires_at)
+			.field(
+				"bearer_token",
+				&self.bearer_token.as_ref().map(|_| "[redacted]"),
+			)
+			.field("session_expires_at", &self.session_expires_at)
+			.finish()
+	}
+}
+
+/// Response from `POST /auth/test/users`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreatedTestAccount {
+	pub account: TestAccountInfo,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub sign_in: Option<TestSignInResult>,
+}
+
+/// Request body for `POST /auth/test/users/{id}/sign-in`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInTestAccountRequest {
+	#[serde(default = "default_test_sign_in_mode")]
+	pub mode: TestSignInMode,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub reason: Option<String>,
+}
+
+const fn default_test_sign_in_mode() -> TestSignInMode {
+	TestSignInMode::Both
+}
+
+/// Query parameters for `GET /auth/test/users`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListTestAccountsQuery {
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub run_id: Option<String>,
+}
+
+/// Query parameters for `GET /auth/test-sign-in`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestSignInQuery {
+	pub token: String,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub return_to: Option<String>,
+}
+
+/// One captured message from the in-memory synthetic test inbox.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestInboxMessage {
+	pub to: String,
+	pub subject: String,
+	pub text: String,
+	pub sent_at: Timestamp,
+}
+
+/// Result of `POST /auth/test/runs/{run_id}/cleanup`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CleanupRunResult {
+	pub run_id: String,
+	pub deleted_accounts: Vec<Id<crate::Account>>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub failed_accounts: Vec<String>,
+}
+
+/// Auth capabilities and runtime test-account policy reported by
+/// `GET /auth/test/capabilities`.
+#[expect(
+	clippy::struct_excessive_bools,
+	reason = "JSON capabilities response reports independent boolean feature flags"
+)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TestAuthCapabilities {
+	pub enabled: bool,
+	pub environment_kind: TestEnvironmentKind,
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub environment_name: Option<String>,
+	pub methods: Vec<String>,
+	pub passwords_enabled: bool,
+	pub roles_hook: bool,
+	pub test_roles_hook: bool,
+	pub organizations_enabled: bool,
+	pub production_canary_allowed: bool,
+	pub allowed_domains: Vec<String>,
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub allowed_production_roles: Vec<String>,
+	pub max_active_users: u32,
+	pub max_ttl_minutes: u32,
+	pub active_test_users: u64,
 }
 
 /// The query of `GET /auth/impersonate`.

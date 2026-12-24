@@ -2,28 +2,28 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
-button "Skip to the page"
+link "Skip to the page"
 banner
-  button "LeptosKit Cloud: your projects"
+  link "LeptosKit Cloud: your projects"
   navigation "Where you are"
-    button "ana: projects" [current=page]
+    link "ana: projects" [current=page]
   status "" live=polite atomic
-  button "Hobby plan" description="Billing shows this month's spend."
-  button "Docs" description="On leptoskit.dev"
+  link "Hobby plan" description="Billing shows this month's spend."
+  link "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
-  button "Your account"
+  link "Your account"
 navigation "Console: ana"
-  button "Projects" [current=page]
-  button "New project"
+  link "Projects" [current=page]
+  link "New project"
   group "Organisation"
-    button "Billing"
-    button "Settings for ana"
+    link "Billing"
+    link "Settings for ana"
 main
   heading(1) "No projects yet"
   text "A project is one app here: its environments, its deployments and what they cost. Ship one from your terminal, or make an empty one now and ship to it later."
-  button "Start with an empty project"
+  link "Start with an empty project"
   text "Both steps use lk, short for the leptoskit command\u{a0}line."
-  button "Installation" description="On leptoskit.dev"
+  link "Installation" description="On leptoskit.dev"
   list "Steps"
     listitem
       heading(2) "Make an app"
@@ -45,9 +45,9 @@ main
   heading(2) "Plan"
   text "Hobby"
   text "Nothing charges you for it."
-  button "Or start with an empty project"
+  link "Or start with an empty project"
 navigation "Sections"
-  button "Projects" [current=page]
-  button "Billing"
-  button "Settings for ana"
-  button "Account"
+  link "Projects" [current=page]
+  link "Billing"
+  link "Settings for ana"
+  link "Account"

@@ -1,0 +1,49 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Enables Test & Seeding MCP on a non-production environment, or opens a time-boxed break-glass window (`--window`) or bounded Canary Mode (`--canary`) on production
+
+Usage: enable [OPTIONS]
+
+Options:
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
+
+      --window <WINDOW>
+          Open a time-boxed break-glass window (e.g. `30m`, `2h`, `4h`; max `4h`)
+
+      --canary
+          Enable bounded Canary Mode (`canary = true` fixtures only, strict caps)
+
+      --json
+          Prints the documented JSON result
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --reason <REASON>
+          Audit reason (mandatory for break-glass windows and production Canary Mode)
+
+      --domain <DOMAINS>
+          Allowed synthetic email domain (repeatable; must be `*.invalid` or `*.example`)
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+      --max-users <MAX_USERS>
+          Maximum active synthetic test accounts permitted by Cloud
+
+      --max-ttl-minutes <MAX_TTL_MINUTES>
+          Maximum synthetic test account TTL in minutes permitted by Cloud
+
+      --allow-rpc-bridge <ALLOW_RPC_BRIDGE>
+          Whether to expose `test_call_rpc` (`true` or `false`; refused in production Canary Mode)
+          
+          [possible values: true, false]
+
+  -h, --help
+          Print help

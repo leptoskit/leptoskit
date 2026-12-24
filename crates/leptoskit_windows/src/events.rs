@@ -30,6 +30,7 @@ use crate::backend::Widget;
 use crate::backend::window_text;
 use crate::drawing::Brush;
 use crate::drawing::draw_text;
+use crate::drawing::faded;
 use crate::drawing::rgb;
 use crate::drawing::text_flags;
 use crate::keys::KeyListener;
@@ -350,6 +351,12 @@ fn control_message(
 		return Some(result);
 	}
 
+	if widget.kind == NativeKind::Select
+		&& let Some(result) = select_message(widget, hwnd, message, wparam, lparam)
+	{
+		return Some(result);
+	}
+
 	if matches!(message, WM_SETFOCUS | WM_KILLFOCUS) {
 		// SAFETY: Complete native focus processing before the callback can
 		// remove the control. No HWND is accessed after the listener
@@ -471,9 +478,43 @@ fn control_message(
 	Some(LRESULT(0))
 }
 
-fn propose(widget: &Rc<Widget>, event: NativeEvent) {
+pub(crate) fn propose(widget: &Rc<Widget>, event: NativeEvent) {
 	widget.sink.emit(widget, event);
 	widget.restore_control();
+}
+
+/// What a drop-down list does differently from the combo box of Windows.
+fn select_message(
+	widget: &Rc<Widget>,
+	control: HWND,
+	message: u32,
+	wparam: WPARAM,
+	lparam: LPARAM,
+) -> Option<LRESULT> {
+	match message {
+		crate::select::SETTLE => crate::select::settle(widget, control),
+		WM_SETFOCUS | WM_KILLFOCUS => {
+			// Windows draws only the text anew, and the arrow shows focus too.
+			// SAFETY: The control is live and belongs to this widget.
+			unsafe {
+				let _ = InvalidateRect(Some(control), None, false);
+			}
+
+			return None;
+		}
+		WM_PAINT if crate::select::paint(widget, control) => {}
+		// Turning the wheel scrolls the page and leaves the choice alone.
+		WM_MOUSEWHEEL if !crate::select::is_open(control) => {
+			// SAFETY: The frame is live, and its default procedure hands the
+			// message on to what is around it.
+			return Some(unsafe {
+				SendMessageW(widget.frame, message, Some(wparam), Some(lparam))
+			});
+		}
+		_ => return None,
+	}
+
+	Some(LRESULT(0))
 }
 
 /// The arrow keys that point to where a line starts and to where it ends.
@@ -598,6 +639,12 @@ fn frame_message(
 			let notification = ((wparam.0 >> 16) & 0xffff) as u32;
 			let control = widget.control.expect("matched control");
 
+			match (widget.kind, notification) {
+				(NativeKind::Select, _) => crate::select::command(widget, control, notification),
+				(NativeKind::ColorPicker, BN_CLICKED) => crate::color::choose(widget, control),
+				_ => {}
+			}
+
 			// The control draws only the lines that changed, and a longer
 			// placeholder was on others too.
 			if notification == EN_CHANGE && widget.hinted.get() {
@@ -686,12 +733,25 @@ fn frame_message(
 			}
 			Some(LRESULT(0))
 		}
+		WM_DRAWITEM if lparam.0 != 0 => {
+			// SAFETY: The message carries a DRAWITEMSTRUCT that lives as long as
+			// this synchronous call.
+			let draw = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
+
+			match widget.kind {
+				NativeKind::Select => crate::select::draw_line(widget, draw),
+				NativeKind::ColorPicker => crate::color::draw(widget, draw),
+				_ => return None,
+			}
+
+			Some(LRESULT(1))
+		}
 		WM_ERASEBKGND => Some(LRESULT(1)),
 		WM_PAINT => {
 			paint(widget, hwnd);
 			Some(LRESULT(0))
 		}
-		WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN => {
+		WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN | WM_CTLCOLORLISTBOX => {
 			let foreground = widget.foreground();
 			let background = widget.background();
 			// SAFETY: Windows supplied this DC for the synchronous color query.
@@ -814,18 +874,6 @@ fn paint_hint(widget: &Widget, control: HWND) {
 		ReleaseDC(Some(control), dc);
 		let _ = ShowCaret(Some(control));
 	}
-}
-
-/// A placeholder's color: the text's, faded into what is behind it.
-fn faded(text: Color, behind: Color) -> Color {
-	let mix = |text: u8, behind: u8| ((u16::from(text) * 3 + u16::from(behind) * 2) / 5) as u8;
-
-	Color::rgba(
-		mix(text.red(), behind.red()),
-		mix(text.green(), behind.green()),
-		mix(text.blue(), behind.blue()),
-		255,
-	)
 }
 
 fn paint(widget: &Widget, hwnd: HWND) {

@@ -2,29 +2,29 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
-button "Skip to the page"
+link "Skip to the page"
 banner
-  button "LeptosKit Cloud: your projects"
+  link "LeptosKit Cloud: your projects"
   navigation "Where you are"
-    button "ana: projects"
-    button "notes: overview" [current=page]
+    link "ana: projects"
+    link "notes: overview" [current=page]
   status "" live=polite atomic
-  button "Hobby plan" description="Billing shows this month's spend."
-  button "Docs" description="On leptoskit.dev"
+  link "Hobby plan" description="Billing shows this month's spend."
+  link "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
-  button "Your account"
+  link "Your account"
 navigation "Console: ana"
-  button "Projects"
+  link "Projects"
   list "Projects"
     listitem
-      button "notes" [current=page]
+      link "notes" [current=page]
     listitem
-      button "Blog"
+      link "Blog"
   status "" live=polite atomic
-  button "New project"
+  link "New project"
   group "Organisation"
-    button "Billing"
-    button "Settings for ana"
+    link "Billing"
+    link "Settings for ana"
 main
   heading(1) "notes"
   list
@@ -36,12 +36,12 @@ main
     listitem
       text "Created 2\u{a0}November\u{a0}2026"
   navigation "In notes"
-    button "Overview" [current=page]
-    button "Settings"
+    link "Overview" [current=page]
+    link "Settings"
   heading(2) "Environments"
   list "Environments, with their scale"
     listitem
-      button "production"
+      link "production"
       button "Workings: production" description="How this card is made, and the command that shows it"
       text "Where people use your app."
       list
@@ -61,7 +61,7 @@ main
         listitem
           text "sleeps when\u{a0}idle"
     listitem
-      button "staging"
+      link "staging"
       button "Workings: staging" description="How this card is made, and the command that shows it"
       text "Where you try things before production."
       list
@@ -73,7 +73,7 @@ main
           text "always\u{a0}on"
       text "Scale changed: the next deployment keeps it; after that leptoskit.toml sets the scale again, so set it under [cloud.environments.staging] there to keep\u{a0}it."
     listitem
-      button "pr-81"
+      link "pr-81"
       button "Workings: pr-81" description="How this card is made, and the command that shows it"
       text "Where you try one change, such as a pull request, then delete it."
       list
@@ -84,7 +84,7 @@ main
         listitem
           text "sleeps when\u{a0}idle"
     listitem
-      button "pr-80"
+      link "pr-80"
       button "Workings: pr-80" description="How this card is made, and the command that shows it"
       text "Where you try one change, such as a pull request, then delete it."
       list
@@ -118,9 +118,9 @@ main
         text "lk cloud project delete notes --confirm <project> --org ana --url https://cloud.example.test"
         button "Copy lk cloud project delete notes"
         status "" live=polite atomic
-    button "Day-to-day commands" description="On leptoskit.dev"
+    link "Day-to-day commands" description="On leptoskit.dev"
 navigation "Sections"
-  button "Projects" [current=location]
-  button "Billing"
-  button "Settings for ana"
-  button "Account"
+  link "Projects" [current=location]
+  link "Billing"
+  link "Settings for ana"
+  link "Account"

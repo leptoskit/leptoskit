@@ -2,29 +2,29 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: page
 ---
-button "Skip to the page"
+link "Skip to the page"
 banner
-  button "LeptosKit Cloud: your projects"
+  link "LeptosKit Cloud: your projects"
   text "ana"
   navigation "Where you are"
-    button "ana: projects"
+    link "ana: projects"
   status "" live=polite atomic
-  button "Hobby plan" description="Billing shows this month's spend."
-  button "Docs" description="On leptoskit.dev"
+  link "Hobby plan" description="Billing shows this month's spend."
+  link "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
-  button "Your account"
+  link "Your account"
 navigation "Console: ana"
-  button "Projects"
+  link "Projects"
   list "Projects"
     listitem
-      button "Notes"
+      link "Notes"
     listitem
-      button "Blog"
+      link "Blog"
   status "" live=polite atomic
-  button "New project"
+  link "New project"
   group "Organisation"
-    button "Billing"
-    button "Settings for ana" [current=page]
+    link "Billing"
+    link "Settings for ana" [current=page]
 main
   heading(1) "Organisation settings"
   text "ana"
@@ -40,14 +40,14 @@ main
       listitem
         heading(3) "Notes"
         text "cy@agency.example, developer"
-        button "People on Notes"
+        link "People on Notes"
       listitem
         heading(3) "Blog"
         text "Nobody has a role on it alone."
-        button "People on Blog"
+        link "People on Blog"
   dialog "Confirm it's you"
 navigation "Sections"
-  button "Projects"
-  button "Billing"
-  button "Settings for ana" [current=page]
-  button "Account"
+  link "Projects"
+  link "Billing"
+  link "Settings for ana" [current=page]
+  link "Account"

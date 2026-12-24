@@ -66,6 +66,21 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "in\u{a0}"                                   #bcb1d3 on #211a41  8.04
 "leptoskit.toml"                             #ffffff on #342556 13.59
 "."                                          #bcb1d3 on #211a41  8.04
+"Test & Seeding MCP"                         #ffffff on #211a41 16.29
+"Workings"                                   #cacad3 on #211a41 10.01
+"Disabled:"                                  #bcb1d3 on #211a41  8.04
+"Test & Seeding MCP requests are refused "   #cacad3 on #211a41 10.01
+"Endpoint:"                                  #cacad3 on #211a41 10.01
+"https://cloud.example.test/api/ana/notes"   #ffffff on #342556 13.59
+"· up to"                                    #cacad3 on #211a41 10.01
+"10"                                         #cacad3 on #211a41 10.01
+"synthetic users · TTL ≤"                    #cacad3 on #211a41 10.01
+"60m"                                        #cacad3 on #211a41 10.01
+"· RPC bridge\u{a0}disabled."                #cacad3 on #211a41 10.01
+"Production changes require a fresh sign-"   #bcb1d3 on #211a41  8.04
+"Audit reason"                               #ffffff on #211a41 16.29
+"Open 1h break-glass window"                 #ffffff on #211a41 16.29
+"Enable canary mode"                         #ffffff on #211a41 16.29
 "From your terminal"                         #ffffff on #211a41 16.29
 "Deploy runs in the app's folder; the res"   #cacad3 on #211a41 10.01
 "Ship a new version from the app's folder"   #cacad3 on #211a41 10.01

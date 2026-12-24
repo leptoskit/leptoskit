@@ -20,6 +20,7 @@ use leptoskit_native::Element;
 use leptoskit_native::Invalid;
 use leptoskit_native::NativeSurface;
 use leptoskit_native::Role;
+use leptoskit_native::SelectOption;
 use leptoskit_native::components::*;
 use leptoskit_windows::WindowsBackend;
 use leptoskit_windows::WindowsWindow;
@@ -81,6 +82,12 @@ fn app(open: &Arc<AtomicBool>) -> Element {
 			.aria_description("We never share it")
 			.aria_required(true)
 			.aria_invalid(Invalid::True),
+		Select()
+			.aria_label("Country")
+			.value("dk")
+			.option_item(SelectOption::new("no", "Norway").group("Europe"))
+			.option_item(SelectOption::new("dk", "Denmark").group("Europe")),
+		ColorPicker().aria_label("Ink").value("#2563eb"),
 	])
 }
 
@@ -88,6 +95,7 @@ fn app(open: &Arc<AtomicBool>) -> Element {
 #[derive(Clone, Debug)]
 struct Heard {
 	name: String,
+	value: String,
 	control: UIA_CONTROLTYPE_ID,
 	heading: i32,
 	help: String,
@@ -167,6 +175,13 @@ impl Client {
 
 					Ok(Heard {
 						name: element.CurrentName()?.to_string(),
+						value: element
+							.GetCurrentPatternAs::<IUIAutomationLegacyIAccessiblePattern>(
+								UIA_LegacyIAccessiblePatternId,
+							)
+							.and_then(|pattern| pattern.CurrentValue())
+							.unwrap_or_default()
+							.to_string(),
 						control: element.CurrentControlType()?,
 						heading: i32::try_from(
 							&element.GetCurrentPropertyValue(UIA_HeadingLevelPropertyId)?,
@@ -201,6 +216,19 @@ struct Answers {
 	/// The name of what "This cannot be undone" is in.
 	around: String,
 	after: Option<ExpandCollapseState>,
+}
+
+impl Answers {
+	/// The only element with this name, before anything was asked of the app.
+	fn heard(&self, name: &str) -> Heard {
+		let found = self
+			.before
+			.iter()
+			.filter(|heard| heard.name == name)
+			.collect::<Vec<_>>();
+		assert_eq!(found.len(), 1, "{name:?} in {:#?}", self.before);
+		found[0].clone()
+	}
 }
 
 fn ask(window: isize) -> windows::core::Result<Answers> {
@@ -298,15 +326,7 @@ fn listen_to(open: &Arc<AtomicBool>) -> Answers {
 fn a_screen_reader_hears_names_roles_and_states() {
 	let open = Arc::new(AtomicBool::new(false));
 	let answers = listen_to(&open);
-	let heard = |name: &str| {
-		let found = answers
-			.before
-			.iter()
-			.filter(|heard| heard.name == name)
-			.collect::<Vec<_>>();
-		assert_eq!(found.len(), 1, "{name:?} in {:#?}", answers.before);
-		found[0].clone()
-	};
+	let heard = |name: &str| answers.heard(name);
 
 	let title = heard("Settings");
 	assert_eq!(title.control, UIA_TextControlTypeId);
@@ -340,13 +360,13 @@ fn a_screen_reader_hears_names_roles_and_states() {
 
 	assert_eq!(answers.around, "Delete it?");
 
-	// Everything in the app, from its first element to its last; after it
-	// come the window's own title bar and buttons.
+	// Everything in the app, from its first element to its list; after it come
+	// what Windows has in a list, and the window's own title bar and buttons.
 	let read = answers
 		.before
 		.iter()
 		.map(|heard| heard.name.as_str())
-		.take_while(|name| !name.is_empty())
+		.take(13)
 		.collect::<Vec<_>>();
 	assert_eq!(
 		read,
@@ -363,6 +383,7 @@ fn a_screen_reader_hears_names_roles_and_states() {
 			"Read more",
 			"In a plain view",
 			"Email",
+			"Country",
 		]
 	);
 
@@ -370,4 +391,18 @@ fn a_screen_reader_hears_names_roles_and_states() {
 	assert_eq!(email.control, UIA_EditControlTypeId);
 	assert_eq!(email.help, "We never share it");
 	assert_eq!(email.traits, ["required", "invalid", "focusable"]);
+}
+
+#[test]
+fn a_screen_reader_hears_what_a_picker_shows() {
+	let answers = listen_to(&Arc::new(AtomicBool::new(false)));
+
+	let country = answers.heard("Country");
+	assert_eq!(country.control, UIA_ComboBoxControlTypeId);
+	assert_eq!(country.value, "Denmark");
+	assert_eq!(country.expanded, Some(ExpandCollapseState_Collapsed));
+
+	let ink = answers.heard("Ink");
+	assert_eq!(ink.control, UIA_ButtonControlTypeId);
+	assert_eq!(ink.value, "#2563eb");
 }

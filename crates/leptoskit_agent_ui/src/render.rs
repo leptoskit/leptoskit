@@ -240,6 +240,7 @@ pub(crate) fn literal<'a>(attributes: &'a [AttributeContent], name: &str) -> Opt
 			Some(AttributeValue::Literal(text)) => Some(text.as_str()),
 			_ => None,
 		},
+
 		_ => None,
 	})
 }
@@ -264,6 +265,7 @@ fn data_level<'a>(children: &'a [Node], component: &Component) -> Vec<&'a Node> 
 			{
 				out.extend(&paragraph.children);
 			}
+
 			_ => out.push(child),
 		}
 	}
@@ -720,6 +722,7 @@ impl Pass {
 					.iter()
 					.filter_map(|node| as_tag(node).and_then(|tag| self.component(node, &tag))),
 			);
+
 			return;
 		}
 
@@ -1118,9 +1121,11 @@ impl Pass {
 
 		let text = if component.content == Content::Label {
 			let mut pieces = Vec::new();
+
 			if let Err((node, error)) = label_pieces(&content, &mut pieces) {
 				return Some(self.failure(Some(node), format!("<{name}> label: {error}")));
 			}
+
 			plan.label = Some(pieces);
 			String::new()
 		} else {
@@ -1163,6 +1168,7 @@ impl Pass {
 		let path = self.path.clone();
 		let body = Arc::new(body);
 		let key_ui = Arc::clone(&ui);
+
 		let key_body = Arc::clone(&body);
 		let key_locals = Arc::clone(&locals);
 		let room = room_classes(body.plan.class.as_deref().unwrap_or_default());
@@ -1208,6 +1214,7 @@ impl Pass {
 		plan: &mut Plan,
 	) -> Result<(), String> {
 		let name = &component.name;
+
 		let bind = match plan.attributes.iter().find(|(name, _)| name == "bind") {
 			Some((_, Attribute::Fixed(name))) => display(name),
 			Some(_) => return Err(format!("<{name}> `bind` names a variable: bind=\"open\"")),
@@ -1222,6 +1229,7 @@ impl Pass {
 				own
 			}
 		};
+
 		self.declare_own(node, tag.attributes, component, &bind);
 		Ok(())
 	}
@@ -1247,6 +1255,7 @@ impl Pass {
 						Ok(()) => plan.class = Some(self.ui.theme.expand(classes)),
 						Err(error) => self.note(Some(node), error),
 					},
+
 					// Classes that follow variables, such as
 					// `{left < 0 ? "text-negative" : "text-positive"}`.
 					Some(AttributeValue::Expression(expression)) => {
@@ -1449,6 +1458,7 @@ impl Pass {
 
 			let mut locals = (*outer).clone();
 			locals.insert(name.clone(), item.clone());
+
 			if !index.is_empty() {
 				locals.insert(index.clone(), Value::Number(position as f64));
 			}
@@ -1473,6 +1483,7 @@ impl Pass {
 			node, component, ..
 		} = body;
 		self.depth += 1;
+
 		let children = match component.content {
 			Content::Each => self.repeat(body, props),
 			Content::Pane => {
@@ -1484,7 +1495,9 @@ impl Pass {
 					.map(|pane| self.blocks(pane))
 					.unwrap_or_default())
 			}
+
 			Content::Open if !props.get("bind.value").truthy() => Ok(Vec::new()),
+
 			Content::When if !props.get("when").truthy() => Ok(Vec::new()),
 			Content::Label => Ok(Vec::new()),
 			_ if component.accepts_children() => {
@@ -1492,6 +1505,7 @@ impl Pass {
 			}
 			_ => Ok(Vec::new()),
 		};
+
 		self.depth -= 1;
 
 		let children = match children {
@@ -1548,6 +1562,7 @@ impl Pass {
 					self.failure(Some(node), format!("<{}> `class`: {error}", component.name))
 				}
 			},
+
 			None => element,
 		}
 	}
@@ -1607,10 +1622,12 @@ fn label_pieces<'a>(nodes: &'a [Node], out: &mut Vec<Piece>) -> Result<(), (&'a 
 				Ok(expr) => out.push(Piece::Formula(Arc::new(expr))),
 				Err(error) => return Err((node, format!("`{{{value}}}`: {error}"))),
 			},
+
 			other => {
 				if let Some(children) = other.children() {
 					label_pieces(children, out)?;
 				}
+
 				// Blocks and line breaks stand apart from what follows.
 				if !is_inline(other) || matches!(other, Node::Break(_)) {
 					out.push(Piece::Words(" ".to_owned()));
@@ -1618,6 +1635,7 @@ fn label_pieces<'a>(nodes: &'a [Node], out: &mut Vec<Piece>) -> Result<(), (&'a 
 			}
 		}
 	}
+
 	Ok(())
 }
 
@@ -1626,6 +1644,7 @@ fn shorten(text: String) -> String {
 	if text.chars().count() > MAX_SHOWN_TEXT {
 		return text.chars().take(MAX_SHOWN_TEXT).collect::<String>() + "…";
 	}
+
 	text
 }
 

@@ -99,6 +99,10 @@ pub struct ApiToken {
 	/// The one project it may touch, when it is bound to one.
 	#[db(on_delete = cascade)]
 	pub project_id: Option<Id<Project>>,
+	/// The one environment it may touch, when it is bound to one (required for
+	/// `test_data` and `test_canary` tokens).
+	#[db(on_delete = cascade)]
+	pub environment_id: Option<Id<Environment>>,
 	#[db(min_len = 1, max_len = 64)]
 	pub name: String,
 	pub scopes: Json<Vec<TokenScope>>,
@@ -215,6 +219,30 @@ pub struct Environment {
 	/// Whether the scale was changed here since the last deployment's
 	/// `leptoskit.toml`, which the next deployment should be told about.
 	pub scale_differs: bool,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// Per-environment Test & Seeding MCP policy, break-glass window, and bounded
+/// production Canary Mode configuration. All environments default to disabled
+/// when no row exists.
+#[table(name = "environment_test_policies")]
+pub struct EnvironmentTestPolicy {
+	pub id: Id<Self>,
+	#[db(unique, on_delete = cascade)]
+	pub environment_id: Id<Environment>,
+	pub mode: crate::test_mcp::TestMcpMode,
+	pub window_expires_at: Option<Timestamp>,
+	pub allowed_domains: Json<Vec<String>>,
+	pub max_active_users: i32,
+	pub max_ttl_minutes: i32,
+	pub allow_rpc_bridge: bool,
+	#[db(max_len = 200)]
+	pub reason: Option<String>,
+	#[db(no_foreign_key)]
+	pub updated_by: Option<Id<Account>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]

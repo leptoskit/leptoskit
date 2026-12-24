@@ -3,15 +3,15 @@ source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
 main
-  button "LeptosKit Cloud: your projects"
+  link "LeptosKit Cloud: your projects"
   button "Switch to dark appearance"
   heading(1) "Ship your first app"
   text "Hello, ana. Your projects live at cloud.example.test/ana."
-  button "Projects in ana"
-  button "Start with an empty project"
-  button "Change your username"
+  link "Projects in ana"
+  link "Start with an empty project"
+  link "Change your username"
   text "Both steps use lk, short for the leptoskit command\u{a0}line."
-  button "Installation" description="On leptoskit.dev"
+  link "Installation" description="On leptoskit.dev"
   list "Steps"
     listitem
       heading(2) "Make an app"
@@ -33,4 +33,4 @@ main
   heading(2) "Plan"
   text "Hobby"
   text "Nothing charges you for it."
-  button "Or start with an empty project"
+  link "Or start with an empty project"

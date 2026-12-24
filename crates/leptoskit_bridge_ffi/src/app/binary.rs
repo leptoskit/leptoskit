@@ -168,6 +168,7 @@ const ITALIC: u32 = 1 << 20;
 const LINE_HEIGHT: u32 = 1 << 21;
 const FONT_FAMILY: u32 = 1 << 22;
 const CHECKED: u32 = 1 << 23;
+
 const RUNNING: u32 = 1 << 24;
 const BORDER_WIDTHS: u32 = 1 << 25;
 const SPANS: u32 = 1 << 26;
@@ -185,6 +186,7 @@ const EXT_READ_ONLY: u32 = 1 << 4;
 const EXT_MAX_LENGTH: u32 = 1 << 5;
 const EXT_AUTOCORRECT: u32 = 1 << 6;
 const EXT_AUTOCOMPLETE: u32 = 1 << 7;
+
 const EXT_KEYBOARD: u32 = 1 << 8;
 const EXT_CAPITALIZE: u32 = 1 << 9;
 const EXT_SUBMIT_LABEL: u32 = 1 << 10;
@@ -199,6 +201,7 @@ const ARIA_LIVE_TEXT: u32 = 1 << 4;
 const ARIA_EXPANDED: u32 = 1 << 5;
 const ARIA_SELECTED: u32 = 1 << 6;
 const ARIA_CHECKED: u32 = 1 << 7;
+
 const ARIA_PRESSED: u32 = 1 << 8;
 const ARIA_BUSY: u32 = 1 << 9;
 const ARIA_INVALID: u32 = 1 << 10;
@@ -638,6 +641,7 @@ impl Writer {
 		self.f64(slider.min())?;
 		self.f64(slider.max())?;
 		self.f64(slider.value())?;
+
 		if let Some(step) = slider.step() {
 			self.put(&[1])?;
 			self.f64(step)
@@ -690,63 +694,83 @@ impl Writer {
 		if let Some(role) = aria.role {
 			self.str8(role.wire_name())?;
 		}
+
 		if let Some(level) = aria.level {
 			self.u32(level)?;
 		}
+
 		if let Some(hidden) = aria.hidden {
 			self.put(&[u8::from(hidden)])?;
 		}
+
 		if let Some(live) = aria.live {
 			self.put(&[live_code(live)])?;
 		}
+
 		if let Some(live_text) = aria.live_text.as_deref() {
 			self.string(live_text)?;
 		}
+
 		if let Some(expanded) = aria.expanded {
 			self.put(&[u8::from(expanded)])?;
 		}
+
 		if let Some(selected) = aria.selected {
 			self.put(&[u8::from(selected)])?;
 		}
+
 		if let Some(checked) = aria.checked {
 			self.put(&[tristate_code(checked)])?;
 		}
+
 		if let Some(pressed) = aria.pressed {
 			self.put(&[tristate_code(pressed)])?;
 		}
+
 		if let Some(busy) = aria.busy {
 			self.put(&[u8::from(busy)])?;
 		}
+
 		if let Some(invalid) = aria.invalid {
 			self.put(&[invalid_code(invalid)])?;
 		}
+
 		if let Some(required) = aria.required {
 			self.put(&[u8::from(required)])?;
 		}
+
 		if let Some(read_only) = aria.read_only {
 			self.put(&[u8::from(read_only)])?;
 		}
+
 		if let Some(modal) = aria.modal {
 			self.put(&[u8::from(modal)])?;
 		}
+
 		if let Some(current) = aria.current {
 			self.put(&[current_code(current)])?;
 		}
+
 		if let Some(pos_in_set) = aria.pos_in_set {
 			self.u32(pos_in_set)?;
 		}
+
 		if let Some(set_size) = aria.set_size {
 			self.u32(set_size)?;
 		}
+
 		if let Some(description) = aria.description.as_deref() {
 			self.string(description)?;
 		}
+
 		if let Some(role_description) = aria.role_description.as_deref() {
 			self.string(role_description)?;
 		}
+
 		if let Some(value_text) = aria.value_text.as_deref() {
 			self.string(value_text)?;
 		}
+
 		if let Some(tab_index) = aria.tab_index {
 			self.put(&tab_index.to_le_bytes())?;
 		}
@@ -1086,6 +1110,7 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 	rest.accessibility_label = None;
 	rest.color = None;
 	rest.background = None;
+
 	rest.border_color = None;
 	rest.enabled = None;
 	rest.hidden = None;
@@ -1129,12 +1154,15 @@ fn encode_rest(props: &NativeProps) -> io::Result<Option<String>> {
 	if spans_in_binary {
 		rest.spans = None;
 	}
+
 	if max_length_in_binary {
 		rest.max_length = None;
 	}
+
 	if aria_in_binary {
 		rest.aria = None;
 	}
+
 	serde_json::to_string(&rest)
 		.map(Some)
 		.map_err(io::Error::other)

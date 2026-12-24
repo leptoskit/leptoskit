@@ -466,7 +466,12 @@ impl<B: NativeBackend> NativeSurface<B> {
 				.as_ref()
 				.and_then(|overlay| overlay.anchor.as_deref())
 				.and_then(|anchor| self.node_with_id(anchor))
-				.map(|anchor| self.hit_areas[anchor.index()]);
+				.map(|anchor| {
+					let area = self.hit_areas[anchor.index()];
+					let (x, y) = self.scrolled_away(anchor);
+
+					(area.left - x, area.top - y, area.width, area.height)
+				});
 			let placement = shadow
 				.props
 				.overlay
@@ -483,7 +488,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			// viewport's top start corner.
 			let position = anchor.map_or((0.0, 0.0), |anchor| {
 				placement.position(
-					(anchor.left, anchor.top, anchor.width, anchor.height),
+					anchor,
 					(layout.width, layout.height),
 					(self.viewport.width, self.viewport.height),
 				)
@@ -499,6 +504,51 @@ impl<B: NativeBackend> NativeSurface<B> {
 			let frame = self.overlay_frame(position, parent);
 			self.place(id, frame, position, pass, out);
 		}
+	}
+
+	/// How far the scroll views around a node have moved it from where layout
+	/// put it. A backend that shows overlays as containers moves those along
+	/// with the node.
+	fn scrolled_away(&self, id: NodeId) -> (f32, f32) {
+		let mut away = (0.0, 0.0);
+
+		if !self.backend.presents_overlays() {
+			return away;
+		}
+
+		let mut next = Some(id);
+
+		while let Some(id) = next {
+			let shadow = &self.shadows[id.index()];
+
+			// Its place is in the viewport, whatever is scrolled around it.
+			if shadow.is_open_overlay() {
+				break;
+			}
+
+			next = shadow.parent;
+
+			if shadow.kind != NativeKind::ScrollView {
+				continue;
+			}
+
+			// Right to left, the content starts at the end of the way there
+			// is to scroll.
+			let start = self
+				.rtl_scrolls
+				.get(&id)
+				.map_or(0.0, |scroll| scroll.most());
+
+			if let Some((x, y)) = self.scrolled.borrow().get(&id) {
+				away.0 += x - start;
+				away.1 += y;
+			} else if let Some(offset) = shadow.props.scroll_offset {
+				away.0 += if start > 0.0 { -offset.x } else { offset.x };
+				away.1 += offset.y;
+			}
+		}
+
+		away
 	}
 
 	/// The frame origin the backend is given for an overlay at `position`

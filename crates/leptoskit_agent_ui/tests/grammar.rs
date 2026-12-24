@@ -132,6 +132,7 @@ fn only_declared_actions_can_be_sent() {
 		if let Some(send) = cx.action("delete_everything", Value::Null, "x") {
 			send();
 		}
+
 		Ok(Text("done"))
 	});
 	let (ui, sent) = listening(AgentUi::new().action(move_money()).component(sneaky));
@@ -141,6 +142,7 @@ fn only_declared_actions_can_be_sent() {
 	assert!(messages[0].message.contains("takes `move_money`"));
 	assert_eq!(problems(&ui, source).len(), 1);
 	mount(&ui, "<Sneaky />").get_by_text("done").unwrap();
+
 	assert!(sent.lock().unwrap().is_empty());
 }
 
@@ -188,6 +190,7 @@ fn inspecting_walks_what_a_render_does_not_show() {
 	assert_eq!(found.inputs.iter().collect::<Vec<_>>(), ["rent"]);
 	assert_eq!(found.functions.iter().collect::<Vec<_>>(), ["sum"]);
 	assert_eq!(found.links, ["https://a.example"]);
+
 	assert_eq!(found.images, ["https://b.example/cat.png"]);
 	assert!(found.text.iter().any(|text| text == "Press me"));
 	assert!(found.text.iter().any(|text| text == "A cat"));
@@ -265,6 +268,7 @@ fn each_repeats_its_content_with_its_own_item() {
 	tester.get_by_text("Only Rent").unwrap();
 	assert!(tester.query_by_text("Only Food").unwrap().is_none());
 	tester.tap(&button("Open Food")).unwrap();
+
 	assert_eq!(sent.lock().unwrap()[0].value, Value::from("food"));
 
 	// New data draws new rows.
@@ -329,6 +333,7 @@ fn tabs_show_one_view_at_a_time() {
 	tester.get_by_text("This month.").unwrap();
 	assert!(tester.query_by_text("This year.").unwrap().is_none());
 	tester.tap(&button("Year")).unwrap();
+
 	tester.get_by_text("This year.").unwrap();
 	assert!(tester.query_by_text("This month.").unwrap().is_none());
 
@@ -372,6 +377,7 @@ fn a_select_opens_a_list_where_there_is_no_picker() {
 	tester.tap(&button("February")).unwrap();
 	tester.get_by_text("Picked 3").unwrap();
 	assert!(tester.query_by_text("March").unwrap().is_none());
+
 	tester.tap(&button("February")).unwrap();
 	tester.get_by_text("March").unwrap();
 }
@@ -398,6 +404,7 @@ fn a_checklist_collects_what_is_ticked() {
 	let source = "<Var name=\"picked\" value={[\"food\"]} />\n\n<Checklist bind=\"picked\" \
 	              options={pluck(budgets, \"id\")} labels={pluck(budgets, \"name\")} \
 	              label=\"Include\" />\n\nPicked: {join(picked)}";
+
 	for widgets in [Widgets::All, Widgets::Basic] {
 		let ui = AgentUi::new().widgets(widgets).data("budgets", budgets());
 		assert!(ui.check(source).is_empty());
@@ -409,6 +416,7 @@ fn a_checklist_collects_what_is_ticked() {
 				let mark = if on { "☐" } else { "☑" };
 				tester.tap(&button(&format!("{mark} {name}"))).unwrap();
 			}
+
 			tester.pump();
 		};
 		flip("Rent", true);
@@ -432,6 +440,7 @@ fn an_edit_list_sends_only_what_changed() {
 	assert!(tester.query_by_text("Save").unwrap().is_none());
 	tester.enter_text(&Finder::label("Food"), "350").unwrap();
 	tester.enter_text(&Finder::label("Fun"), "-9").unwrap();
+
 	tester.enter_text(&Finder::label("Rent"), "900").unwrap();
 	tester.enter_text(&Finder::label("Rent"), "800").unwrap();
 	tester
@@ -468,6 +477,7 @@ fn a_date_field_writes_only_real_days_in_range() {
 	              label=\"Day\" min=\"2027-01-01\" max=\"2027-12-31\" />\n\n{date(day)}";
 	assert!(ui.check(source).is_empty(), "{:?}", ui.check(source));
 	let mut tester = mount(&ui, source);
+
 	for refused in ["2027-02-30", "2026-12-31", "2028-01-01", "soon"] {
 		let _ = tester.enter_text(&Finder::label("Day"), refused);
 		assert_eq!(
@@ -476,9 +486,11 @@ fn a_date_field_writes_only_real_days_in_range() {
 			"{refused}"
 		);
 	}
+
 	tester
 		.enter_text(&Finder::label("Day"), "2027-04-01")
 		.unwrap();
+
 	assert_eq!(ui.value("day"), Some(Value::from("2027-04-01")));
 	tester.enter_text(&Finder::label("Day"), "").unwrap();
 	assert_eq!(ui.value("day"), Some(Value::Null));
@@ -503,6 +515,7 @@ fn number_and_text_fields_hold_their_bounds() {
 	tester
 		.enter_text(&Finder::label("Note"), "a long one")
 		.unwrap();
+
 	assert_eq!(ui.value("note"), Some(Value::from("a lo")));
 }
 
@@ -534,6 +547,7 @@ fn figures_draw_on_every_host_and_explain_bad_data() {
 	              stacked labels={[\"Jan\", \"Feb\"]}>\n<Series name=\"Rent2\" values={[1, 2]} \
 	              />\n<Series name=\"Food2\" values={[3, 4]} />\n</Chart>\n\n<Chart type=\"line\" \
 	              labels={[\"a\", \"b\"]} values={[1, 2]} target={5} />";
+
 	for widgets in [Widgets::All, Widgets::WithoutControls, Widgets::Basic] {
 		let ui = AgentUi::new().widgets(widgets);
 		let rendered = ui.render(source);
@@ -548,6 +562,7 @@ fn figures_draw_on_every_host_and_explain_bad_data() {
 			.get_by_text("65%")
 			.or_else(|_| tester.get_by_text("$650 of $1,000"))
 			.unwrap();
+
 		tester.get_by_text("Cap $900").unwrap();
 		tester.get_by_text("Target 5").unwrap();
 	}
@@ -629,6 +644,7 @@ fn a_server_composes_with_what_the_device_has() {
 	for broken in ["", "2", "x;;;", "2;Card;;", "2;Ca rd();;", "2;Card(a b);;"] {
 		assert!(broken.parse::<Capabilities>().is_err(), "{broken:?}");
 	}
+
 	assert!("2;".repeat(40_000).parse::<Capabilities>().is_err());
 }
 
@@ -665,11 +681,14 @@ fn the_grammar_and_the_reference_describe_the_same_application() {
 			})
 			.collect()
 	};
+
 	assert_eq!(names("actions"), ["ask", "move_money"]);
 	assert_eq!(names("data"), ["budgets"]);
+
 	for component in names("components") {
 		assert!(reference.contains(&format!("### `<{component}>`")));
 	}
+
 	assert!(names("components").len() >= 34);
 	assert!(names("functions").contains(&"totals".to_owned()));
 	let json = ui.grammar().to_json();
@@ -715,6 +734,7 @@ fn records_and_lists_reshape_data() {
 	assert_eq!(shows("take(pluck(rows, \"payee\"), 1)"), r#"["Tesco"]"#);
 	assert_eq!(shows("find(rows, \"payee\", \"Odeon\").amount"), "12");
 	assert!(shows("totals(rows, \"category\", \"amount\")").contains("28.5"));
+
 	assert_eq!(shows("{a: 1, b: rows[0].amount}"), r#"{"a":1,"b":20}"#);
 	assert_eq!(shows("days_between(\"2027-03-01\", \"2027-03-09\")"), "8");
 	let _ = BTreeMap::<String, Value>::new();

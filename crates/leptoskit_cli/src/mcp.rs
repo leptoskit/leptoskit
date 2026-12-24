@@ -1283,6 +1283,7 @@ mod tests {
 				"cloud_status",
 				"cloud_logs",
 				"cloud_secrets_list",
+				"cloud_test_status",
 				"cloud_invite_redeem",
 				"cloud_env_wake",
 				"cloud_billing_status",
