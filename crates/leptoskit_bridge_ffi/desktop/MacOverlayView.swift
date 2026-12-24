@@ -99,6 +99,16 @@ final class MacOverlayView: NSView, NSPopoverDelegate {
         }
     }
 
+    /// The light or dark look the app chose for itself. The overlay is in a window of its own, which would
+    /// otherwise take the Mac's.
+    var look: NSAppearance? {
+        didSet {
+            guard look !== oldValue else { return }
+            panel?.appearance = look
+            popover?.appearance = look
+        }
+    }
+
     /// Sets how large the overlay is. A sheet shows only what the modal holds; a popover is this large.
     func resize(_ size: CGSize) {
         content.setFrameSize(size)

@@ -118,6 +118,41 @@ final class MacSecureTextFieldCell: NSSecureTextFieldCell, MacFieldCell {
     }
 }
 
+/// Holds one password field, which it fills, and puts macOS's password menu under it.
+///
+/// macOS opens the menu 5 points below the field's `frame.minY`, as its parent view counts. That is under
+/// the field where y counts upwards, and on top of the text in the renderer's flipped views. This view is
+/// not flipped, so the menu opens under it.
+final class MacPasswordPlace: NSView {
+    private let field: NSView
+
+    /// Takes the place `field` was laid out in.
+    init(for field: NSView) {
+        self.field = field
+        super.init(frame: field.frame)
+        wantsLayer = true
+        field.frame = bounds
+        addSubview(field)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func setFrameSize(_ size: NSSize) {
+        super.setFrameSize(size)
+        field.frame = bounds
+    }
+
+    /// The view that stands for `widget` among its parent's children: its place, or the widget itself.
+    static func of(_ widget: NSView) -> NSView { widget.superview as? MacPasswordPlace ?? widget }
+
+    /// Takes the field out again, with the frame it was laid out in.
+    func empty() {
+        field.removeFromSuperview()
+        field.frame = frame
+    }
+}
+
 /// The text view inside a `MacTextArea`, whose padding can differ on every edge.
 final class MacAreaTextView: NSTextView {
     /// The app's padding and borders, or nil for AppKit's own insets.
@@ -170,6 +205,10 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
         text.delegate = self
         documentView = text
         hint.isHidden = true
+        hint.usesSingleLineMode = false
+        hint.lineBreakMode = .byWordWrapping
+        hint.cell?.wraps = true
+        hint.cell?.isScrollable = false
         text.addSubview(hint)
     }
 
@@ -182,10 +221,10 @@ final class MacTextArea: NSScrollView, NSTextViewDelegate {
         let origin = text.textContainerOrigin
         // The hint is itself a label, whose cell insets its text by the same 2 points as `TextLabel`.
         let padding = (text.textContainer?.lineFragmentPadding ?? 0) - 2
-        hint.frame = NSRect(
-            x: origin.x + padding, y: origin.y,
-            width: max(0, text.bounds.width - 2 * (inset.width + padding)),
-            height: hint.intrinsicContentSize.height)
+        let width = max(0, text.bounds.width - 2 * (inset.width + padding))
+        let height = hint.cell?.cellSize(
+            forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)).height ?? 0
+        hint.frame = NSRect(x: origin.x + padding, y: origin.y, width: width, height: height)
     }
 
     func apply(

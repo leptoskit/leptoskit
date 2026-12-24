@@ -321,8 +321,18 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         exits.start(motion)
         updateScrollSizes()
         scrollToTargets()
+        applyAppearance()
         presentOverlays()
         moveFocus()
+    }
+
+    /// Gives native controls the light or dark look the app chose for itself, whatever the Mac shows. It goes
+    /// on the root widget and not on the window's view, which goes on telling the guest what the Mac shows.
+    private func applyAppearance() {
+        guard let root, let choice = properties[root]?.appearance, let widget = widgets[root] else { return }
+        let name: NSAppearance.Name? = ["light": .aqua, "dark": .darkAqua][choice]
+
+        if widget.appearance?.name != name { widget.appearance = name.flatMap(NSAppearance.init(named:)) }
     }
 
     /// Shows each open `Modal` and `Popover` and takes down each closed one, once the views they hold
@@ -340,6 +350,8 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             let field = target.flatMap { $0.isDescendant(of: overlay.content) ? nil : $0 }
             overlay.content.leavesKeyboard = field != nil
             let selection = (field as? NSTextField)?.currentEditor()?.selectedRange
+
+            overlay.look = root.flatMap { widgets[$0]?.appearance }
 
             guard overlay.present(open: state.open, anchor: anchor, placement: state.placement) else { continue }
 
@@ -578,7 +590,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             if let overlay = widget as? MacOverlayView {
                 overlay.resize(CGSize(width: item.width, height: item.height))
             } else {
-                widget.frame = CGRect(
+                MacPasswordPlace.of(widget).frame = CGRect(
                     x: item.offsetX, y: item.offsetY, width: item.width, height: item.height
                 )
                 if let layer = widget.layer { MacWidgetStyle.relayoutEdgeBorders(on: layer) }
@@ -628,44 +640,48 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     /// where it stays until the animation, started after the transaction, ends.
     private func remove(_ child: NSView, _ id: Int) {
         let props = properties[id]
+        let place = MacPasswordPlace.of(child)
 
-        guard props?.animation?.exiting != nil, child.window != nil, let parent = child.superview,
-              !exits.contains(child), !(child is MacOverlayView)
+        guard props?.animation?.exiting != nil, child.window != nil, let parent = place.superview,
+              !exits.contains(place), !(child is MacOverlayView)
         else {
             detach(child, childId: id)
 
             return
         }
         releaseParent(childId: id)
-        child.removeFromSuperview()
-        parent.addSubview(child)
-        exits.keep(child, props)
+        place.removeFromSuperview()
+        parent.addSubview(place)
+        exits.keep(place, props)
     }
 
     /// Takes a widget off screen, cancelling its exit if it was animating out.
     private func detach(_ child: NSView, childId: Int) {
-        _ = exits.release(child)
+        let place = MacPasswordPlace.of(child)
+        _ = exits.release(place)
         releaseParent(childId: childId)
         // An overlay off the tree has no window to show on. One that is only moving shows again when
         // the transaction ends.
         (child as? MacOverlayView)?.hide()
-        child.removeFromSuperview()
+        place.removeFromSuperview()
+        (place as? MacPasswordPlace)?.empty()
     }
 
     private func insertChild(_ edge: Change.Edge) {
         if let parent = widgets[edge.parent], let child = widgets[edge.child] {
             let container = (parent as? NSScrollView)?.documentView ?? (parent as? MacOverlayView)?.content ?? parent
             detach(child, childId: edge.child)
+            let place = child is MacSecureTextField ? MacPasswordPlace(for: child) : child
             let count = childCounts[edge.parent, default: 0]
             let index = min(edge.index ?? count, count)
 
             if index == count && exits.isEmpty {
-                container.addSubview(child)
+                container.addSubview(place)
             } else {
                 let subviews = container.subviews
                 let sibling = index < subviews.count ? subviews[index] : nil
                 container.addSubview(
-                    child, positioned: sibling == nil ? .above : .below, relativeTo: sibling
+                    place, positioned: sibling == nil ? .above : .below, relativeTo: sibling
                 )
             }
             parents[edge.child] = edge.parent

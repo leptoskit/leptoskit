@@ -240,6 +240,7 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             }
         }
 
+        applyAppearance(transaction.root)
         motion.finish(layer: { self.widgets[$0]?.layer }, props: { self.properties[$0] })
         exits.start(motion)
         scheduleReadiness(transaction.root)
@@ -258,6 +259,15 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         presentOverlays()
         moveFocus()
         revealEditorAfterResize()
+    }
+
+    /// Gives native controls the light or dark look the app chose for itself, whatever the device shows. The
+    /// controller, which tells the guest what the device shows, does not take its look from its view.
+    private func applyAppearance(_ root: Int?) {
+        guard let root, let choice = properties[root]?.appearance else { return }
+        let style: UIUserInterfaceStyle = ["light": .light, "dark": .dark][choice] ?? .unspecified
+
+        if view.overrideUserInterfaceStyle != style { view.overrideUserInterfaceStyle = style }
     }
 
     /// Shows each open `Modal` and `Popover` and takes down each closed one, once the views they hold
@@ -282,6 +292,8 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         for (overlay, state) in overlays where state.open {
             let anchor = state.anchor.flatMap(named)
             let first = overlay.isShown ? nil : firstResponder
+            // UIKit presents it over the app's view, not inside it.
+            overlay.controller.overrideUserInterfaceStyle = view.overrideUserInterfaceStyle
 
             guard overlay.present(anchor: anchor, placement: state.placement),
                   let target = state.initialFocus.flatMap(named)
