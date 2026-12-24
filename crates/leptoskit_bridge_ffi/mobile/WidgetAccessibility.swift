@@ -112,7 +112,7 @@ enum WidgetAccessibility {
             // As `UISwitch` and WebKit report it: VoiceOver reads the value of a toggle as on, off or mixed.
             widget.accessibilityValue = ["true": "1", "mixed": "2"][state] ?? "0"
         } else if !(widget is UILabel || widget is ChoiceButton || widget is UISlider
-            || widget is LinearProgressView) {
+            || widget is LinearProgressView || widget is MobileSelectButton || widget is UIColorWell) {
             // The renderer has just told those theirs.
             widget.accessibilityValue = nil
         }
