@@ -127,6 +127,12 @@ extension UIKitControls {
             record(child.isAccessibilityElement, "a named view that holds nothing is an element")
             record(!view.isAccessibilityElement, "and the named view around it is not")
         }
+        let landmark = #"{"accessibility_label":"Notifications","aria":{"role":"region"}}"#
+        try containing("view", "view", landmark) { region, _, _ in
+            // The other view has a name to read, and this is about a place that holds nothing.
+            region.subviews.forEach { $0.isHidden = true }
+            record(!region.isAccessibilityElement, "an empty landmark is not in the way of what it lies over")
+        }
     }
 
     private func declaredStates() throws {

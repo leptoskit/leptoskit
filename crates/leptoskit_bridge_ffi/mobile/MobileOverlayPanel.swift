@@ -30,7 +30,6 @@ final class MobileOverlayPanel: UIView {
         scroll.alwaysBounceVertical = false
         scroll.clipsToBounds = true
         addSubview(scroll)
-        // VoiceOver goes by where things are, and would mix the suggestions with what they cover.
         shouldGroupAccessibilityChildren = true
 
         for change in [UIResponder.keyboardDidShowNotification, UIResponder.keyboardDidHideNotification,
@@ -85,6 +84,7 @@ final class MobileOverlayPanel: UIView {
     }
 
     func hide() {
+        superview?.accessibilityElements = nil
         removeFromSuperview()
         content?.removeFromSuperview()
         (content, anchor) = (nil, nil)
@@ -94,6 +94,7 @@ final class MobileOverlayPanel: UIView {
     /// room, and no taller than the room there is. It is out of sight for as long as its anchor is.
     @objc func place() {
         guard let holder = superview, let page, let content, let anchor, anchor.window != nil else { return }
+        defer { holder.accessibilityElements = isHidden ? nil : order(in: holder, after: anchor) }
         let room = Self.room(in: holder, of: page)
         let place = anchor.convert(anchor.bounds, to: holder)
         isHidden = room.isEmpty || !room.intersects(place)
@@ -119,6 +120,18 @@ final class MobileOverlayPanel: UIView {
             x: max(min(wanted, room.maxX - width), room.minX),
             y: goesAbove ? place.minY - Self.gap - height : place.maxY + Self.gap, width: width, height: height)
         scroll.contentSize = size
+    }
+
+    /// What VoiceOver finds in a view on the page, with the list right after its field. By itself it goes by
+    /// where things are: it would mix the suggestions with what they cover, and find a list that opened upwards
+    /// before the field. The views around the field are opened up instead of naming the list themselves, because
+    /// a finger finds nothing that is outside the view that names it.
+    private func order(in view: UIView, after anchor: UIView) -> [UIView] {
+        view.subviews.filter { $0 !== self && !$0.isHidden }.flatMap { part -> [UIView] in
+            if part === anchor { return [part, self] }
+
+            return anchor.isDescendant(of: part) ? order(in: part, after: anchor) : [part]
+        }
     }
 
     override func layoutSubviews() {

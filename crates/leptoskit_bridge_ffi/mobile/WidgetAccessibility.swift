@@ -152,9 +152,10 @@ enum WidgetAccessibility {
 
     /// How VoiceOver reads a plain view. UIKit hides everything inside a view that is an element, so a named
     /// one that holds others is one only when its role reads as one thing. One whose parts are all hidden, such
-    /// as a row of a list that says itself in one sentence, has only its name to read.
+    /// as a row of a list that says itself in one sentence, has only its name to read. A landmark names what is
+    /// in it, and is nothing to read while that is nothing: an empty place for messages can lie over a whole page.
     private static func reading(_ props: WidgetProps) -> ContainerView.Reading {
-        guard !(props.accessibilityLabel ?? "").isEmpty else { return .contents }
+        guard !(props.accessibilityLabel ?? "").isEmpty, containerType(props) != .landmark else { return .contents }
 
         return props.aria?.role.map(WidgetAria.readAsOne.contains) == true ? .name : .nameUnlessItHoldsElements
     }
