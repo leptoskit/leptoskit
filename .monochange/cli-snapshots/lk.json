@@ -17594,6 +17594,25 @@
         },
         {
           "names": [
+            "--comment"
+          ],
+          "canonical_name": "--comment",
+          "hidden": false,
+          "global": false,
+          "summary": "Put the review's address and a code to scan on the pull request, in one comment that is kept up to date. Includes `--share`",
+          "value": {
+            "kind": "flag",
+            "required": false,
+            "repeatable": false,
+            "variadic": false,
+            "enum_values": [
+              "true",
+              "false"
+            ]
+          }
+        },
+        {
+          "names": [
             "--open"
           ],
           "canonical_name": "--open",

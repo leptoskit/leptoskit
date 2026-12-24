@@ -1,20 +1,35 @@
-//! The body of [`crate::reviews`]'s operation, and the check a relay makes.
+//! The bodies of [`crate::reviews`]'s operations, and the check a relay makes.
 
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+use leptoskit_auth::Account;
+use leptoskit_db::Context;
+use leptoskit_db::Id;
+use leptoskit_idp::Idp;
 use leptoskit_rpc as rpc;
+use serde::Serialize;
 use serde_json::Value;
 use tokio::sync::Mutex;
 
+use super::Services;
+use super::authorize;
+use super::identity::Caller;
 use super::identity::caller;
 use super::services;
 use crate::access::Permission;
+use crate::reviews::ENTRY_LIFETIME;
+use crate::reviews::ENTRY_PATH;
+use crate::reviews::ENTRY_TYPE;
+use crate::reviews::EntryClaims;
 use crate::reviews::RelayTicket;
+use crate::reviews::ReviewEntry;
+use crate::reviews::Reviewer;
 use crate::reviews::TICKET_LIFETIME;
 use crate::reviews::TICKET_TYPE;
 use crate::reviews::TicketClaims;
+use crate::reviews::is_review_label;
 
 /// How far a relay's clock may be from the control plane's, in seconds.
 const SKEW: i64 = 30;
@@ -32,47 +47,222 @@ const KEYS_TIMEOUT: Duration = Duration::from_secs(10);
 /// The most a document of keys can weigh.
 const KEYS_LIMIT: usize = 64 * 1024;
 
-pub(crate) async fn share_review(cx: &rpc::ActionCx) -> rpc::Result<RelayTicket> {
-	let caller = caller(cx.context())?;
-	let services = services(cx.context())?;
-
-	if let Some(token) = caller.token()
-		&& (token.environment.is_some()
-			|| !token
+/// `Forbidden` for a token that can't deploy. Whoever shares a review puts an
+/// app on the internet, as a deployment does.
+fn may_share(caller: &Caller) -> rpc::Result<()> {
+	let is_allowed = caller.token().is_none_or(|token| {
+		token.environment.is_none()
+			&& token
 				.scopes
 				.iter()
-				.any(|scope| scope.allows(Permission::Deploy)))
-	{
-		return Err(rpc::Error::forbidden(
+				.any(|scope| scope.allows(Permission::Deploy))
+	});
+
+	if is_allowed {
+		Ok(())
+	} else {
+		Err(rpc::Error::forbidden(
 			"insufficient_scope: sharing a review puts an app on the internet, so a token needs \
 			 the `deploy` scope for it",
-		));
+		))
 	}
+}
 
-	let (Some(relay), Some((idp, _))) = (&services.shipping().relay, services.app_bridge()) else {
-		return Err(rpc::Error::conflict(
-			"reviews_unavailable: this cloud has no relay to share reviews with",
-		));
-	};
-	let expires_at = leptoskit_db::now() + TICKET_LIFETIME;
-	let claims = TicketClaims {
-		iss: idp.issuer().to_owned(),
-		aud: relay.clone(),
-		sub: caller.account().uuid().to_string(),
-		iat: leptoskit_db::now().timestamp(),
-		exp: expires_at.timestamp(),
-	};
-	let claims =
-		serde_json::to_value(&claims).map_err(|error| rpc::Error::server(error.to_string()))?;
-	let ticket = idp
-		.sign_jwt(TICKET_TYPE, &claims)
+/// The relay's origin, and what signs for it.
+fn relay(services: &Services) -> rpc::Result<(&str, &Idp)> {
+	services
+		.shipping()
+		.relay
+		.as_deref()
+		.zip(services.app_bridge().map(|(idp, _)| idp))
+		.ok_or_else(|| {
+			rpc::Error::conflict(
+				"reviews_unavailable: this cloud has no relay to share reviews with",
+			)
+		})
+}
+
+async fn sign(idp: &Idp, typ: &str, claims: &impl Serialize) -> rpc::Result<String> {
+	let failed = |error: String| rpc::Error::server(error);
+	let claims = serde_json::to_value(claims).map_err(|error| failed(error.to_string()))?;
+	idp.sign_jwt(typ, &claims)
 		.await
-		.map_err(|error| rpc::Error::server(error.to_string()))?;
+		.map_err(|error| failed(error.to_string()))
+}
+
+pub(crate) async fn share_review(cx: &rpc::ActionCx) -> rpc::Result<RelayTicket> {
+	let caller = caller(cx.context())?;
+	may_share(caller)?;
+	let (relay, idp) = relay(services(cx.context())?)?;
+	let now = leptoskit_db::now();
+	let expires_at = now + TICKET_LIFETIME;
+	let ticket = sign(
+		idp,
+		TICKET_TYPE,
+		&TicketClaims {
+			iss: idp.issuer().to_owned(),
+			aud: relay.to_owned(),
+			sub: caller.account().uuid().to_string(),
+			iat: now.timestamp(),
+			exp: expires_at.timestamp(),
+		},
+	)
+	.await?;
 
 	Ok(RelayTicket {
-		relay: relay.clone(),
+		relay: relay.to_owned(),
 		ticket,
 		expires_at,
+	})
+}
+
+/// `review`, when it is the address of one.
+fn known(review: &str) -> rpc::Result<&str> {
+	if is_review_label(review) {
+		Ok(review)
+	} else {
+		Err(rpc::Error::invalid(
+			"review_unknown: that isn't the address of a review",
+		))
+	}
+}
+
+/// The ID of the project the caller may deploy, or why not.
+async fn deployable(
+	context: &Context,
+	organization: Option<&str>,
+	project: Option<&str>,
+) -> rpc::Result<Option<String>> {
+	let Some((organization, project)) = organization.zip(project) else {
+		return Ok(None);
+	};
+	let db = services(context)?.db();
+	let (_, project) =
+		authorize::project(db, context, organization, project, Permission::Deploy).await?;
+	Ok(Some(project.id.uuid().to_string()))
+}
+
+pub(crate) async fn open_review(
+	cx: &rpc::ActionCx,
+	review: String,
+	organization: Option<String>,
+	project: Option<String>,
+	version: Option<String>,
+) -> rpc::Result<ReviewEntry> {
+	let Caller::Person { account, .. } = caller(cx.context())? else {
+		return Err(authorize::person_required("open a review"));
+	};
+	let services = services(cx.context())?;
+	let (relay, idp) = relay(services)?;
+	let review = known(&review)?;
+	let project = match deployable(cx.context(), organization.as_deref(), project.as_deref()).await
+	{
+		Ok(project) => project,
+		// It may still be their own review. Anything else is theirs to sort
+		// out first, such as the single sign-on their organisation asks for.
+		Err(error)
+			if [
+				"insufficient_role:",
+				"project_not_found:",
+				"organization_not_found:",
+			]
+			.iter()
+			.any(|code| error.message().starts_with(code)) =>
+		{
+			None
+		}
+		Err(error) => return Err(error),
+	};
+	let now = leptoskit_db::now();
+	let entry = sign(
+		idp,
+		ENTRY_TYPE,
+		&EntryClaims {
+			iss: idp.issuer().to_owned(),
+			aud: review.to_owned(),
+			sub: account.uuid().to_string(),
+			project,
+			iat: now.timestamp(),
+			exp: (now + ENTRY_LIFETIME).timestamp(),
+		},
+	)
+	.await?;
+	let failed = |error: &dyn std::fmt::Display| rpc::Error::server(error.to_string());
+	let mut url = url::Url::parse(relay).map_err(|error| failed(&error))?;
+	url.set_host(Some(&format!(
+		"{review}.{}",
+		services.shipping().apps_domain
+	)))
+	.map_err(|error| failed(&error))?;
+	url.set_path(&format!("{ENTRY_PATH}/{entry}"));
+
+	match version.as_deref() {
+		None => {}
+		Some(version @ ("before" | "after")) => {
+			url.query_pairs_mut().append_pair("version", version);
+		}
+		Some(_) => {
+			return Err(rpc::Error::invalid(
+				"invalid_version: a review has the versions `before` and `after`",
+			));
+		}
+	}
+
+	Ok(ReviewEntry { url: url.into() })
+}
+
+pub(crate) async fn admit_reviewer(
+	cx: &rpc::ActionCx,
+	review: String,
+	organization: Option<String>,
+	project: Option<String>,
+	entry: String,
+) -> rpc::Result<Reviewer> {
+	let caller = caller(cx.context())?;
+	may_share(caller)?;
+	let services = services(cx.context())?;
+	let (_, idp) = relay(services)?;
+	let review = known(&review)?;
+	let old = || {
+		rpc::Error::forbidden("not_invited: that link was for another review, or its time is over")
+	};
+
+	// Whoever reaches the review can send anything as an entry.
+	if entry.len() > 4096 {
+		return Err(old());
+	}
+
+	let keys = idp
+		.jwks()
+		.await
+		.map_err(|error| rpc::Error::server(error.to_string()))?;
+	let claims = leptoskit_idp::verify_jwt(&keys, ENTRY_TYPE, &entry)
+		.and_then(|claims| serde_json::from_value::<EntryClaims>(claims).ok())
+		.filter(|claims| {
+			claims.iss == idp.issuer()
+				&& claims.aud == review
+				&& claims.exp > leptoskit_db::now().timestamp()
+		})
+		.ok_or_else(old)?;
+	let visitor = claims
+		.sub
+		.parse::<uuid::Uuid>()
+		.map(Id::<Account>::from_uuid)
+		.map_err(|_| old())?;
+
+	if visitor != caller.account() {
+		let project = deployable(cx.context(), organization.as_deref(), project.as_deref()).await?;
+
+		if project.is_none() || project != claims.project {
+			return Err(rpc::Error::forbidden(
+				"not_invited: this review is open to the person who shares it, and to everyone \
+				 who may deploy its project",
+			));
+		}
+	}
+
+	Ok(Reviewer {
+		email: super::primary_email(services.db(), visitor).await?,
 	})
 }
 

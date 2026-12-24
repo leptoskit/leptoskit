@@ -14,6 +14,7 @@ use leptoskit_cloud_app::routes::OrgBilling;
 use leptoskit_cloud_app::routes::OrgProject;
 use leptoskit_cloud_app::routes::OrgProjectEnv;
 use leptoskit_cloud_app::routes::OrgProjectSettings;
+use leptoskit_cloud_app::routes::Review;
 use leptoskit_cloud_app::routes::Route;
 use leptoskit_cloud_app::routes::SignIn;
 use leptoskit_cloud_app::routes::SignInEmail;
@@ -72,6 +73,15 @@ fn every_page_has_its_address() {
 			}),
 		),
 		("/device", Route::Device(Device { user_code: None })),
+		(
+			"/review?at=r-abcdefghij234567klmn&organization=acme&project=web",
+			Route::Review(Review {
+				at: Some("r-abcdefghij234567klmn".to_owned()),
+				organization: Some("acme".to_owned()),
+				project: Some("web".to_owned()),
+				version: None,
+			}),
+		),
 		(
 			"/invitations?code=lki_12345678_abcdef",
 			Route::Invitations(Invitations {

@@ -4,6 +4,10 @@
 //! code. Opening the link trades it for a cookie, so it doesn't stay in the
 //! address bar. The agent has a key of its own, so the room knows who said
 //! what, and only the reviewer can approve.
+//!
+//! The public address of a review that is shared through `LeptosKit` Cloud also
+//! works without the token: it sends people there to sign in, and [`enter`]
+//! asks the cloud whether to let them in.
 
 use std::convert::Infallible;
 use std::io::Write as _;
@@ -47,13 +51,18 @@ use leptoskit_review::Room;
 use leptoskit_review::Side;
 use leptoskit_review::Update;
 use serde::Deserialize;
+use tokio::sync::Semaphore;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 use tokio::sync::watch;
 
+use leptoskit_cloud::reviews::ENTRY_PATH;
+
 use super::address::Addresses;
 use super::phone::Guests;
 use super::report;
+use crate::cloud::Door;
+use crate::cloud::client::Rejected;
 use crate::devtools::sessions::Sessions;
 use crate::devtools::sessions::now_ms;
 use crate::devtools::ui::Sources;
@@ -138,6 +147,9 @@ pub(super) struct Shared {
 	/// Where the tour's pictures are.
 	media: Mutex<PathBuf>,
 	interface: Sources,
+	/// How many entries are checked at once. Anyone who has the address can
+	/// send some.
+	entering: Semaphore,
 }
 
 /// What a review starts with.
@@ -186,6 +198,7 @@ impl Shared {
 			asks,
 			media: Mutex::new(start.media),
 			interface: start.interface,
+			entering: Semaphore::new(2),
 		};
 		(Arc::new(shared), asked)
 	}
@@ -287,6 +300,27 @@ impl Shared {
 			.then_some(By::Reviewer)
 	}
 
+	/// Where people sign in for the public address a request came to, and the
+	/// name of the review there.
+	fn door(&self, headers: &HeaderMap) -> Option<(&Door, &str)> {
+		let public = self.addresses.public(headers)?;
+		Some((public.door.as_ref()?, public.label()))
+	}
+
+	/// The answer for a browser that isn't in yet: the way in, when it can sign
+	/// in for one.
+	pub(super) fn turn_away(&self, headers: &HeaderMap, version: Option<Side>) -> Response {
+		let is_page = headers
+			.get_all(header::ACCEPT)
+			.iter()
+			.filter_map(|accept| accept.to_str().ok())
+			.any(|accept| accept.contains("text/html"));
+		self.door(headers)
+			.filter(|_| is_page)
+			.and_then(|(door, label)| door.address(label, version.map(Side::name)).ok())
+			.map_or_else(refuse, |address| Redirect::to(&address).into_response())
+	}
+
 	/// The header that lets the browser that sent a request in.
 	pub(super) fn let_in(&self, headers: &HeaderMap) -> String {
 		// The versions of a shared review are on hosts of their own, and may
@@ -323,6 +357,10 @@ pub(super) fn cookies(headers: &HeaderMap) -> impl Iterator<Item = (&str, &str)>
 pub(super) fn router(shared: Arc<Shared>) -> Router {
 	Router::new()
 		.route("/r/{token}", get(join))
+		.route(&format!("{ENTRY_PATH}/{{entry}}"), get(enter))
+		.route("/before", get(alone))
+		.route("/after", get(alone))
+		.route("/code.svg", get(public_code))
 		.route("/r/{token}/{side}", get(join_app))
 		.route("/api/review", get(opening))
 		.route("/api/review/ask", post(ask))
@@ -351,6 +389,120 @@ async fn join(
 		Redirect::to("/review"),
 	)
 		.into_response()
+}
+
+#[derive(Deserialize)]
+struct Wanted {
+	/// The version to open by itself.
+	version: Option<Side>,
+}
+
+/// Lets in someone who comes from LeptosKit Cloud, when it says they may.
+async fn enter(
+	State(shared): State<Arc<Shared>>,
+	AxumPath(entry): AxumPath<String>,
+	Query(wanted): Query<Wanted>,
+	headers: HeaderMap,
+) -> Response {
+	// Nothing is asked of the cloud before it looks like an entry.
+	let is_entry = entry.len() <= 4096 && entry.split('.').count() == 3;
+	let Some((door, label)) = shared.door(&headers).filter(|_| is_entry) else {
+		return refuse();
+	};
+	let _turn = shared.entering.acquire().await;
+	let answer = tokio::task::spawn_blocking({
+		let (door, label) = (door.clone(), label.to_owned());
+		move || door.admit(&label, entry)
+	})
+	.await;
+
+	match answer {
+		Ok(Ok(reviewer)) => {
+			let who = reviewer.email.as_deref().unwrap_or("Someone you let in");
+			anstream::println!("{who} opened the review.");
+			let to = wanted
+				.version
+				.map_or("/review".to_owned(), |side| format!("/{}", side.name()));
+			(
+				[(header::SET_COOKIE, shared.let_in(&headers))],
+				Redirect::to(&to),
+			)
+				.into_response()
+		}
+		Ok(Err(error)) if !is_refusal(&error) => {
+			crate::ui::warning(format_args!(
+				"couldn't ask LeptosKit Cloud who wants to open the review: {error:#}"
+			));
+			super::page::notice(
+				StatusCode::BAD_GATEWAY,
+				"LeptosKit Cloud didn't answer",
+				"The review couldn't check who you are. <a href=\"/\">Try again</a> in a moment.",
+				false,
+			)
+		}
+		Ok(Err(_)) | Err(_) => super::page::notice(
+			StatusCode::FORBIDDEN,
+			"This review isn't open to you",
+			&format!(
+				"It is open to the person who shares it{}. If that is you, <a href=\"/\">try \
+				 again</a>.",
+				if door.project().is_some() {
+					", and to everyone who may deploy its project"
+				} else {
+					""
+				}
+			),
+			false,
+		),
+	}
+}
+
+/// Whether the cloud answered, and said no.
+fn is_refusal(error: &anyhow::Error) -> bool {
+	error
+		.downcast_ref::<Rejected>()
+		.is_some_and(|rejected| rejected.code == "not_invited")
+}
+
+/// Opens one version by itself, for someone who is in already.
+async fn alone(State(shared): State<Arc<Shared>>, headers: HeaderMap, uri: Uri) -> Response {
+	let side = if uri.path() == "/before" {
+		Side::Before
+	} else {
+		Side::After
+	};
+
+	if shared.who(&headers).is_none() {
+		return shared.turn_away(&headers, Some(side));
+	}
+
+	match shared.addresses.frames(&headers, &shared.token) {
+		Some(frames) => Redirect::to(&format!("{}/", frames.of(side))).into_response(),
+		None => StatusCode::BAD_REQUEST.into_response(),
+	}
+}
+
+/// The review's public address as a code to scan. It has no token in it, so
+/// it can stand where anyone sees it, such as a pull request.
+async fn public_code(State(shared): State<Arc<Shared>>) -> Response {
+	let code = shared
+		.addresses
+		.public
+		.as_ref()
+		.filter(|public| public.door.is_some())
+		.and_then(|public| super::page::code(&public.page));
+
+	match code {
+		Some(code) => (
+			[
+				(header::CONTENT_TYPE, "image/svg+xml"),
+				(header::CACHE_CONTROL, "public, max-age=3600"),
+			],
+			code,
+		)
+			.into_response(),
+		None => StatusCode::NOT_FOUND.into_response(),
+	}
 }
 
 /// Opens one version by itself.
@@ -698,7 +850,7 @@ async fn interface(
 	}
 
 	if shared.who(&headers).is_none() {
-		return refuse();
+		return shared.turn_away(&headers, None);
 	}
 
 	if path != "/review" {

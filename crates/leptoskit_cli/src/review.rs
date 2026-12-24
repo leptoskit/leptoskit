@@ -12,7 +12,9 @@ mod address;
 mod app;
 mod checkout;
 pub(crate) mod client;
+mod comment;
 mod follow;
+mod github;
 mod page;
 mod panel;
 mod phone;
@@ -100,6 +102,11 @@ struct StartArgs {
 	/// has the link can use both versions and comment while this runs.
 	#[arg(long)]
 	share: bool,
+
+	/// Put the review's address and a code to scan on the pull request, in one
+	/// comment that is kept up to date. Includes `--share`.
+	#[arg(long)]
+	comment: bool,
 	/// Open the review in the browser.
 	#[arg(long)]
 	open: bool,
@@ -240,6 +247,7 @@ fn directory_of(file: &Path) -> PathBuf {
 
 /// Starts a review and runs it until it is stopped.
 fn start(arguments: &StartArgs) -> Result<()> {
+	let share = arguments.share || arguments.comment;
 	let (config, root) = LeptoskitConfig::load()?;
 	config.ensure_application_root()?;
 	config.ensure_platform_enabled(leptoskit_config::Platform::Web)?;
@@ -254,9 +262,12 @@ fn start(arguments: &StartArgs) -> Result<()> {
 	);
 	// A phone reaches the review over the network, unless it has a public
 	// address.
-	let expose =
-		arguments.expose || arguments.host.is_some() || (arguments.phone && !arguments.share);
+	let expose = arguments.expose || arguments.host.is_some() || (arguments.phone && !share);
 	let mut versions = checkout::prepare(&root, arguments.base.as_deref(), arguments.pr)?;
+	let thread = arguments
+		.comment
+		.then(|| comment::Thread::find(&versions.change))
+		.transpose()?;
 	let kept = root.join(".leptoskit/review");
 	let written = match &arguments.tour {
 		Some(file) => Some(tour::read(file)?),
@@ -270,9 +281,14 @@ fn start(arguments: &StartArgs) -> Result<()> {
 	let runtime = tokio::runtime::Runtime::new().context("couldn't start the async runtime")?;
 	let doors = Doors::open(arguments.port, expose, arguments.host.clone())?;
 	let mut addresses = doors.addresses()?;
-	let (token, tunnel) = if arguments.share {
+	let (token, tunnel) = if share {
 		let link = share::Link::kept(&link_file(&kept, &versions))?;
 		let tunnel = runtime.block_on(share::open(&link, &mut addresses))?;
+
+		if let (Some(thread), Some(public)) = (&thread, &addresses.public) {
+			thread.check(public)?;
+		}
+
 		(link.token, Some(tunnel))
 	} else {
 		let token =
@@ -333,6 +349,7 @@ fn start(arguments: &StartArgs) -> Result<()> {
 	write_found(&found, url.clone(), &agent_key)?;
 	let stop = runtime.spawn(leptoskit_axum::shutdown_signal());
 	print_start(&versions, &links, &shared.addresses, expose);
+	let posted = thread.and_then(|thread| post(&thread, &addresses, &links));
 
 	if arguments.open
 		&& let Err(error) = crate::dev::open_browser(&format!("{url}/r/{}", shared.token))
@@ -346,7 +363,28 @@ fn start(arguments: &StartArgs) -> Result<()> {
 	};
 	let result = run_versions(&shared, &versions, &kept, options, &runtime, stop);
 	forget_found(&found);
+
+	if let Some(Err(error)) = posted.map(|posted| posted.stop()) {
+		crate::ui::warning(format_args!(
+			"couldn't say on the pull request that the review stopped: {error:#}"
+		));
+	}
+
 	result
+}
+
+/// Puts the review on its pull request. Without that, it still runs.
+fn post(thread: &comment::Thread, addresses: &Addresses, links: &Links) -> Option<comment::Posted> {
+	let posted = thread
+		.write(addresses.public.as_ref()?, links)
+		.inspect_err(|error| {
+			crate::ui::warning(format_args!(
+				"couldn't comment on the pull request: {error:#}"
+			));
+		})
+		.ok()?;
+	anstream::println!("{DIM}It is on the pull request:{DIM:#} {}", posted.url);
+	Some(posted)
 }
 
 /// The tour in a pull request's description. Without one, the review is still
@@ -649,7 +687,7 @@ fn print_start(versions: &Versions, links: &Links, addresses: &Addresses, expose
 	anstream::println!("{BOLD}{}{BOLD:#}", links.guide);
 
 	if links.shared {
-		print_code(links, addresses.public.is_some());
+		print_code(links, addresses.public.as_ref());
 	} else if expose {
 		crate::ui::warning(
 			"this machine has no address on a private network, so other devices can't reach it. If \
@@ -665,20 +703,32 @@ fn print_start(versions: &Versions, links: &Links, addresses: &Addresses, expose
 }
 
 /// Prints the code to scan, and who can.
-fn print_code(links: &Links, is_public: bool) {
+fn print_code(links: &Links, public: Option<&address::Public>) {
 	// One code for both: a camera opens the link in the phone's browser, and
 	// the LeptosKit app runs the native app from it.
 	if let Some(code) = crate::dev::qr_text(links.phone.as_ref().unwrap_or(&links.guide)) {
 		anstream::println!("{code}");
 	}
 
-	let who = if is_public {
+	let who = if public.is_some() {
 		"This link opens anywhere. Whoever has it can use both versions and comment, until you \
 		 stop this command."
 	} else {
 		"Scan the code with a phone that can reach this computer."
 	};
 	anstream::println!("{DIM}{who}{DIM:#}");
+
+	if let Some((page, door)) =
+		public.and_then(|public| Some((&public.page, public.door.as_ref()?)))
+	{
+		anstream::println!(
+			"{DIM}For a pull request or a chat, use{DIM:#} {page}{DIM}. It has no key in it. It opens \
+			 for you{}, after signing in.{DIM:#}",
+			door.project()
+				.map(|project| format!(" and everyone who may deploy {project}"))
+				.unwrap_or_default()
+		);
+	}
 
 	if links.phone.is_some() {
 		anstream::println!(

@@ -35,6 +35,7 @@ A review builds and runs the change on your computer, as `leptoskit dev` would a
 | `--host <host>`   | The name or address other devices reach this computer by. Includes `--expose`.               |
 | `--phone`         | Also builds the native app, to use in the LeptosKit app on your phone. Includes `--expose`.  |
 | `--share`         | Gives the review a link that opens anywhere, through a [relay](#a-link-that-opens-anywhere). |
+| `--comment`       | Puts the review [on the pull request](#on-the-pull-request). Includes `--share`.             |
 | `--open`          | Opens the review in your browser.                                                            |
 | `--port <port>`   | Puts the page on another port than 7350. The two versions take the ports after it.           |
 | `--no-secrets`    | Uses the environment as it is instead of resolving `monosecret.toml`.                        |
@@ -78,15 +79,34 @@ On a computer where nobody can sign in, set `LEPTOSKIT_CLOUD_TOKEN` to an API to
 
 The computer that runs the review calls a relay in LeptosKit Cloud, and the relay passes on what people do at the public address. So there is no port to open, and no network to join. It works from behind a proxy too. The page and both versions get an address each, such as `https://r-….example.com` and `https://r-…-after.example.com`.
 
-The link stays the same when you start the review of that branch or pull request again, so it can go in the pull request's description. While nothing runs, it says so, and opens the review once it is back. To get a new link and end the old one, delete the branch's file in `.leptoskit/review/links`.
+There are two ways in, and the command prints both:
 
-<Callout kind="warning" title="Whoever has the link is in">
+- **The link with a key**, such as `https://r-….example.com/r/<key>`, opens the review for whoever has it. Send it to one person, or scan its code.
+- **The address without the key**, such as `https://r-….example.com`, asks people to sign in to LeptosKit Cloud first. It opens for you, and for everyone who may deploy the project that the app is [linked to](41-leptoskit-cloud.md). Put this one where others can read it, such as on a pull request. With `/before` or `/after` at the end, it opens that version by itself.
+
+Both stay the same when you start the review of that branch or pull request again. While nothing runs, they say so, and they open the review once it is back. To get new ones and end the old ones, delete the branch's file in `.leptoskit/review/links`.
+
+<Callout kind="warning" title="Whoever gets in can use the app">
 
 They can use both versions and comment for as long as the command runs. The app under review is a development build with the environment you started the review in, so don't share one that reaches real customers' data.
 
 </Callout>
 
-To use a relay of your own instead of LeptosKit Cloud's, name it in two environment variables:
+#### On the pull request
+
+`--comment` writes the address without the key on the pull request, with links to each version and a code to scan:
+
+```sh
+leptoskit review --pr 42 --comment
+```
+
+Without `--pr`, it finds the open pull request of the branch you are on. There is one comment. Starting the review again brings it up to date, and stopping the review says so there. It is written with [GitHub's command line tool](https://cli.github.com), as the person who is signed in to it.
+
+A relay of your own can't ask people to sign in, so then the comment has the link with the key. The command refuses that in a public repository.
+
+#### A relay of your own
+
+To use another relay instead of LeptosKit Cloud's, name it in two environment variables:
 
 | Variable                | What it holds                                              |
 | ----------------------- | ---------------------------------------------------------- |
@@ -99,7 +119,7 @@ To run a relay, you need a server, a domain with a wildcard certificate, and som
 LEPTOSKIT_RELAY_TOKEN=<secret> leptoskit review relay https://reviews.example.com
 ```
 
-It listens on `127.0.0.1:7360`, or where `--listen` says. It keeps no data. Everything it passes on goes through its memory, so use one that you trust.
+A relay of your own knows nobody, so a review it shares opens only with the link that has the key. It listens on `127.0.0.1:7360`, or where `--listen` says. It keeps no data. Everything it passes on goes through its memory, so use one that you trust.
 
 ### The native app, before and after
 

@@ -165,6 +165,16 @@ async fn the_relay_takes_no_other_token() {
 }
 
 #[tokio::test]
+async fn a_review_opens_to_who_may_deploy_it() {
+	sharing::a_review_opens_to_who_may_deploy_it(&sharing_app().await).await;
+}
+
+#[tokio::test]
+async fn an_entry_opens_only_its_own_review() {
+	sharing::an_entry_opens_only_its_own_review(&sharing_app().await).await;
+}
+
+#[tokio::test]
 async fn a_cloud_without_a_relay_shares_no_reviews() {
 	sharing::a_cloud_without_a_relay_shares_no_reviews(&support::app().await).await;
 }

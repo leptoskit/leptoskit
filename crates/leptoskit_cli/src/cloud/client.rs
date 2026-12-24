@@ -594,6 +594,7 @@ operations! {
 	reconcile_solana_collections: operator::ReconcileSolanaCollections => (),
 	record_solana_collection: operator::RecordSolanaCollection => operator::RecordedSolanaCollection,
 	share_review: reviews::ShareReview => reviews::RelayTicket,
+	admit_reviewer: reviews::AdmitReviewer => reviews::Reviewer,
 	test_mcp_policy: test_mcp::TestMcpPolicy => test_mcp::TestMcpPolicyView,
 	configure_test_mcp: test_mcp::ConfigureTestMcp => test_mcp::TestMcpPolicyView,
 	create_test_mcp_token: test_mcp::CreateTestMcpToken => tokens::CreatedToken,

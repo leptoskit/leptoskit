@@ -28,6 +28,7 @@ use super::server;
 use super::server::Shared;
 use super::side;
 use super::tour;
+use crate::cloud::Door;
 
 pub(super) const TOKEN: &str = "linktoken";
 const KEY: &str = "agentkey";
@@ -70,6 +71,10 @@ pub(super) fn heard_review() -> (Arc<Shared>, UnboundedReceiver<Ask>, tempfile::
 				page: "https://r-a.example.com".into(),
 				before: "https://r-a-before.example.com".into(),
 				after: "https://r-a-after.example.com".into(),
+				door: Some(Door::new(
+					"https://cloud.example.com".into(),
+					Some(("acme".into(), "reader".into())),
+				)),
 			}),
 		},
 		links: Links {
@@ -176,6 +181,85 @@ async fn only_the_link_lets_a_browser_in() {
 	let opened = send(&guide, request(As::Reviewer, "GET", "/api/review", None)).await;
 	let opening: Opening = serde_json::from_str(&text(opened).await).unwrap();
 	assert_eq!(opening.room.review().unwrap().title, "Pin an article");
+}
+
+/// A browser that opens an address by hand, or from a link.
+fn visit(who: As, host: &'static str, uri: &str) -> Request {
+	let mut request = request(who, "GET", uri, None);
+	let headers = request.headers_mut();
+	headers.insert(header::HOST, header::HeaderValue::from_static(host));
+	headers.insert(
+		header::ACCEPT,
+		header::HeaderValue::from_static("text/html,application/xhtml+xml,*/*;q=0.8"),
+	);
+	request
+}
+
+#[tokio::test]
+async fn the_public_address_sends_strangers_to_sign_in() {
+	const PAGE: &str = "r-a.example.com";
+	const DOOR: &str = "https://cloud.example.com/review?at=r-a&organization=acme&project=reader";
+	let (shared, _dir) = review();
+	let guide = server::router(Arc::clone(&shared));
+	let before = side::router(shared, Side::Before);
+
+	for (router, host, uri, version) in [
+		(&guide, PAGE, "/", None),
+		(&guide, PAGE, "/review", None),
+		(&guide, PAGE, "/before", Some("before")),
+		(&guide, PAGE, "/after", Some("after")),
+		(
+			&before,
+			"r-a-before.example.com",
+			"/reading",
+			Some("before"),
+		),
+	] {
+		let sent = send(router, visit(As::Nobody, host, uri)).await;
+		let door = version.map_or_else(
+			|| DOOR.to_owned(),
+			|version| format!("{DOOR}&version={version}"),
+		);
+		assert_eq!(sent.status(), StatusCode::SEE_OTHER, "{host}{uri}");
+		assert_eq!(sent.headers()[header::LOCATION], door, "{host}{uri}");
+	}
+
+	// Only pages go there, and only from the address that is shared.
+	for (router, host, uri) in [
+		(&guide, PAGE, "/api/review"),
+		(&guide, PAGE, "/r/wrong"),
+		(&guide, HOST, "/"),
+		(&guide, HOST, "/before"),
+	] {
+		let refused = send(router, visit(As::Nobody, host, uri)).await;
+		assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{host}{uri}");
+	}
+
+	let mut asset = visit(As::Nobody, "r-a-before.example.com", "/app.js");
+	asset.headers_mut().remove(header::ACCEPT);
+	assert_eq!(send(&before, asset).await.status(), StatusCode::FORBIDDEN);
+
+	// What isn't an entry is refused before the cloud hears of it.
+	for (host, entry) in [(PAGE, "made-up"), (HOST, "a.b.c")] {
+		let uri = format!("/r/enter/{entry}");
+		let refused = send(&guide, visit(As::Nobody, host, &uri)).await;
+		assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{host}{uri}");
+	}
+
+	// Whoever is in goes on to the version, on its own address.
+	let opened = send(&guide, visit(As::Reviewer, PAGE, "/after")).await;
+	assert_eq!(
+		opened.headers()[header::LOCATION],
+		format!("https://r-a-after.example.com/_leptoskit/review/open/{TOKEN}/")
+	);
+
+	// The code has the address in it, and not the token.
+	let code = send(&guide, visit(As::Nobody, PAGE, "/code.svg")).await;
+	assert_eq!(code.headers()[header::CONTENT_TYPE], "image/svg+xml");
+	assert_eq!(
+		Some(text(code).await),
+		super::page::code("https://r-a.example.com")
+	);
 }
 
 #[tokio::test]

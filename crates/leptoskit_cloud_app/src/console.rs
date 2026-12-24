@@ -92,6 +92,8 @@ use leptoskit_cloud::projects;
 use leptoskit_cloud::projects::ProjectDetail;
 use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_cloud::projects::Projects;
+use leptoskit_cloud::reviews::OpenReview;
+use leptoskit_cloud::reviews::ReviewEntry;
 use leptoskit_cloud::test_mcp::ConfigureTestMcp;
 use leptoskit_cloud::test_mcp::TestMcpPolicy;
 use leptoskit_cloud::test_mcp::TestMcpPolicyView;
@@ -1578,6 +1580,8 @@ pub struct Console {
 	pub device: DeviceFlow,
 	/// The invite redemption sheet.
 	pub invite: InviteFlow,
+	/// Getting in at a review someone shared.
+	pub review: MutationHandle<OpenReview, ReviewEntry, FnError>,
 	/// The organisations page's form.
 	pub new_organization: NewOrganization,
 	/// The new project page's form.
@@ -1718,6 +1722,7 @@ impl Console {
 		let username = UsernameState::new(billing.owner);
 		let sign_in = SignInFlow::new();
 		let invite = InviteFlow::new();
+		let review = use_mutation(mutation_scope::<OpenReview>());
 		let new_organization = NewOrganization::new();
 		let new_project = NewProject::new();
 		// The organisation on screen: the one in the address, or the one
@@ -1748,6 +1753,7 @@ impl Console {
 						| Route::SignInEmail(_)
 						| Route::Invitations(_)
 						| Route::Join(_)
+						| Route::Review(_)
 						| Route::Setup(_)
 						| Route::NotFound(_) => {
 							return None;
@@ -1800,6 +1806,7 @@ impl Console {
 			sign_in,
 			device,
 			invite,
+			review,
 			new_organization,
 			new_project,
 			account,
