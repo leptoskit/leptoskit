@@ -50,6 +50,9 @@ internal class NativeWidgetProps(
     private val keyListeners = WeakHashMap<EditText, android.text.method.KeyListener?>()
     private val accessibility = NativeAccessibility()
 
+    /** The widget that had input focus when the app turned it off. */
+    var turnedOff: View? = null
+
     /** The padding each field's theme gave it, kept while the app sets its own. */
     private val themePadding = WeakHashMap<TextView, Rect>()
 
@@ -77,7 +80,10 @@ internal class NativeWidgetProps(
         }
         val enabled = props.enabled ?: true
 
-        if (widget.isEnabled != enabled) widget.isEnabled = enabled
+        if (widget.isEnabled != enabled) {
+            if (!enabled && widget.isFocused) turnedOff = widget
+            widget.isEnabled = enabled
+        }
         val visibility = if (props.hidden == true) View.INVISIBLE else View.VISIBLE
 
         if (widget.visibility != visibility) widget.visibility = visibility
@@ -164,8 +170,9 @@ internal class NativeWidgetProps(
                     widget.step = slider.step
                     val value = slider.value
                     widget.progress = (((value - widget.minimum) / (widget.maximum - widget.minimum)) * widget.max).toInt()
+                    widget.keyProgressIncrement = widget.increment()
 
-                    if (android.os.Build.VERSION.SDK_INT >= 30) widget.stateDescription = value.toString()
+                    if (android.os.Build.VERSION.SDK_INT >= 30) widget.stateDescription = NativeSlider.words(value)
                 }
                 widget.progressTintList = tint
                 widget.thumbTintList = tint
@@ -400,7 +407,8 @@ internal class NativeWidgetProps(
                 } else {
                     ExactLineHeightSpan.lined(value, lineHeight)
                 }
-            cursor?.restore(widget as EditText)
+
+            if (widget is EditText) cursor?.restore(widget) ?: widget.setSelection(widget.text.length)
         }
         NativeTextLayout.apply(widget)
         applyInsets(widget, props.contentInsets)

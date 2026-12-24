@@ -103,6 +103,7 @@ class AccessibilityTest {
             assertTrue("a switch is off until told", info(press).isCheckable && !info(press).isChecked)
 
             if (Build.VERSION.SDK_INT >= 30) {
+                assertEquals("OFF", info(press).stateDescription.toString())
                 update(1, """{"accessibility_label":"Rating","aria":{"aria_value_text":"4 of 5"}}""")
                 assertEquals("4 of 5", info(press).stateDescription)
             }
@@ -131,6 +132,92 @@ class AccessibilityTest {
             assertEquals(View.ACCESSIBILITY_LIVE_REGION_NONE, view.accessibilityLiveRegion)
             update(1, "{}")
             assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO, view.importantForAccessibility)
+        }
+
+    /** Android 14 and older look past a view that is not marked, whatever its role. */
+    @Test
+    fun whatTheAppDescribesIsAlwaysFound() =
+        scene {
+            create(1, "text", """{"text":"Settings","aria":{"role":"heading"}}""")
+            val text = root.getChildAt(0)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, text.importantForAccessibility)
+            update(1, """{"text":"Settings"}""")
+            assertTrue("a reused text is still a text", text.isImportantForAccessibility)
+
+            create(2, "view", """{"aria":{"role":"list"}}""")
+            val list = root.getChildAt(1)
+            assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, list.importantForAccessibility)
+            update(2, "{}")
+            assertFalse("a plain container is looked past", list.isImportantForAccessibility)
+        }
+
+    @Test
+    fun aNamedGroupKeepsWhatIsInsideIt() =
+        scene {
+            for (role in listOf(""","aria":{"role":"group"}""", "")) {
+                val named = """{"accessibility_label":"Weather"$role}"""
+                root.removeAllViews()
+                create(1, "view", named)
+                val group = root.getChildAt(0) as ViewGroup
+                assertEquals("alone, its name is all there is", "Weather", info(group).contentDescription)
+                create(2, "text", """{"text":"Snow"}""", 1)
+                assertNull(info(group).contentDescription)
+                if (Build.VERSION.SDK_INT >= 34) assertEquals("Weather", info(group).containerTitle)
+                if (Build.VERSION.SDK_INT >= 29) assertTrue(info(group.getChildAt(0)).isScreenReaderFocusable)
+            }
+
+            create(3, "pressable", """{"accessibility_label":"Weather"}""")
+            create(4, "text", """{"text":"Snow"}""", 3)
+            val press = root.getChildAt(1) as ViewGroup
+            assertEquals("Weather", press.contentDescription)
+            assertFalse(info(press.getChildAt(0)).isScreenReaderFocusable)
+
+            create(5, "view", """{"aria":{"role":"list"}}""")
+            create(6, "view", """{"aria":{"role":"listitem"}}""", 5)
+            create(7, "text", """{"text":"Milk"}""", 6)
+            val item = (root.getChildAt(2) as ViewGroup).getChildAt(0) as ViewGroup
+            if (Build.VERSION.SDK_INT >= 28) assertTrue("an item is one stop", item.isScreenReaderFocusable)
+            assertFalse(info(item.getChildAt(0)).isScreenReaderFocusable)
+        }
+
+    @Test
+    fun aPopoverIsCalledByItsName() =
+        scene {
+            create(1, "view", "{}")
+            create(2, "popover", """{"accessibility_label":"Sort by","overlay":{"open":false,"anchor":"sort"}}""", parent = 1)
+            val overlay = (root.getChildAt(0) as ViewGroup).getChildAt(0) as NativeOverlayView
+            assertEquals("Sort by", overlay.content.accessibilityPaneTitle)
+            assertFalse(overlay.hint)
+            update(2, """{"aria":{"role":"tooltip"},"overlay":{"open":false,"anchor":"sort"}}""")
+            assertNull("A hint is called by its text once it opens", overlay.content.accessibilityPaneTitle)
+            assertTrue(overlay.hint)
+        }
+
+    @Test
+    fun whatAnAlertSaysIsNoStateOfIt() {
+        fun aria(text: String) = JSONObject("""{"role":"alert","aria_live":"assertive","aria_live_text":"$text"}""")
+
+        // A second event would stop TalkBack before it has read the first.
+        assertEquals(WidgetAria.fromJson(aria("No problem yet")), WidgetAria.fromJson(aria("Connection lost")))
+    }
+
+    @Test
+    fun aFieldSaysItsName() =
+        scene {
+            create(1, "text_input", """{"accessibility_label":"Email","placeholder":"name@example.com","value":""}""")
+            val field = root.getChildAt(0)
+            info(field).let {
+                assertEquals("Email, name@example.com", it.text.toString())
+                assertTrue(it.isShowingHintText)
+                assertNull(it.contentDescription)
+            }
+            update(1, """{"accessibility_label":"Email","placeholder":"name@example.com","value":"ada@example.com"}""")
+            info(field).let {
+                assertEquals("ada@example.com", it.text.toString())
+                assertEquals("Email", it.hintText)
+                assertFalse(it.isShowingHintText)
+            }
+            assertEquals("typing goes on at the end", 15, (field as android.widget.EditText).selectionStart)
         }
 
     @Test

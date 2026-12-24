@@ -102,6 +102,19 @@ class NativeControlsTest {
                 ),
             )
             assertEquals(18.0, JSONObject(events.single()).getDouble("value"), 0.0)
+            if (android.os.Build.VERSION.SDK_INT >= 30) assertEquals("14", slider.stateDescription)
+
+            // A step is longer than the twentieth Android would move by, and rounds back to where it was.
+            events.clear()
+            renderer.render(
+                RenderBatch(
+                    null,
+                    listOf(RenderMutation.UpdateProps(1, props("""{"slider":{"min":0,"max":100,"value":50,"step":10}}"""))),
+                ),
+            )
+            val scroll = android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD
+            assertTrue(slider.performAccessibilityAction(scroll.id, null))
+            assertEquals(40.0, JSONObject(events.single()).getDouble("value"), 0.0)
             val progressRoot = FrameLayout(root.context)
             val progressRenderer = NativeWidgetRenderer(progressRoot, { _, _, _ -> fail("Progress is not interactive") })
             progressRenderer.render(
@@ -116,6 +129,117 @@ class NativeControlsTest {
             progressRenderer.render(RenderBatch(null, listOf(RenderMutation.UpdateProps(1, props("{\"running\":false}")))))
             assertTrue(progress.isIndeterminate)
             assertEquals(View.INVISIBLE, progress.visibility)
+        }
+
+    @Test
+    fun aSelectChoosesNothingByItself() =
+        onMain {
+            val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
+            val events = mutableListOf<String>()
+            val renderer = NativeWidgetRenderer(root, { _, _, payload -> events.add(payload) })
+            val options =
+                """[{"value":"no","label":"Norway","group":"Europe"},{"value":"ng","label":"Nigeria","group":"Africa"},""" +
+                    """{"value":"aq","label":"Antarctica","group":"Africa","disabled":true}]"""
+            val unchosen = props("""{"placeholder":"Pick one","select_options":$options}""")
+            renderer.render(RenderBatch(1, listOf(RenderMutation.Create(1, "select", unchosen))))
+            val select = root.getChildAt(0) as NativeSelectSpinner
+
+            fun lines() = (0 until select.adapter.count).map(select.adapter::getItem)
+
+            assertEquals(listOf("Pick one", "Europe", "Norway", "Africa", "Nigeria", "Antarctica"), lines())
+            val open = lines().filterIndexed { line, _ -> (select.adapter as android.widget.ListAdapter).isEnabled(line) }
+            assertEquals(listOf("Norway", "Nigeria"), open)
+            assertEquals("Pick one", select.selectedItem)
+            assertTrue("$events", events.isEmpty())
+
+            // Neither a heading nor an option that is off can be chosen.
+            select.setSelection(3)
+            select.setSelection(5)
+            assertTrue("$events", events.isEmpty())
+            select.setSelection(4)
+            assertEquals(listOf("ng"), events)
+            assertEquals("The app has not taken it yet", "Pick one", select.selectedItem)
+
+            val chosen = props("""{"value":"ng","select_options":$options}""")
+            renderer.render(RenderBatch(null, listOf(RenderMutation.UpdateProps(1, chosen))))
+            assertEquals("Nigeria", select.selectedItem)
+            assertEquals("Nigeria", select.stateDescription)
+            assertEquals(5, select.adapter.count)
+            assertEquals(listOf("ng"), events)
+        }
+
+    @Test
+    fun aControlTurnedOffHandsFocusToTheNearestOne() =
+        onMain {
+            val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
+            val renderer = NativeWidgetRenderer(root, { _, _, _ -> })
+            val off = props("""{"enabled":false}""")
+            renderer.render(
+                RenderBatch(
+                    1,
+                    listOf(
+                        RenderMutation.Create(1, "view", WidgetProps()),
+                        RenderMutation.Create(2, "button", WidgetProps()),
+                        RenderMutation.Create(3, "view", WidgetProps()),
+                        RenderMutation.Create(4, "button", off),
+                        RenderMutation.Create(5, "button", WidgetProps()),
+                        RenderMutation.InsertChild(1, 2, 0),
+                        RenderMutation.InsertChild(1, 3, 1),
+                        RenderMutation.InsertChild(3, 4, 0),
+                        RenderMutation.InsertChild(3, 5, 1),
+                        RenderMutation.UpdateLayout(1, 0.0, 0.0, 300.0, 300.0),
+                        RenderMutation.UpdateLayout(2, 0.0, 0.0, 100.0, 50.0),
+                        RenderMutation.UpdateLayout(3, 0.0, 200.0, 300.0, 50.0),
+                        RenderMutation.UpdateLayout(4, 0.0, 0.0, 100.0, 50.0),
+                        RenderMutation.UpdateLayout(5, 200.0, 0.0, 100.0, 50.0),
+                    ),
+                ),
+            )
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+            )
+            root.layout(0, 0, 1000, 1000)
+            val page = root.getChildAt(0) as FrameLayout
+            val pager = page.getChildAt(1) as FrameLayout
+            val (previous, next) = pager.getChildAt(0) to pager.getChildAt(1)
+            // As with a keyboard: a button takes no focus from a touch.
+            for (button in listOf(page.getChildAt(0), previous, next)) button.isFocusableInTouchMode = true
+            assertTrue(next.requestFocus())
+            renderer.render(RenderBatch(null, listOf(RenderMutation.UpdateProps(5, off), RenderMutation.UpdateProps(4, WidgetProps()))))
+            assertTrue("Previous page is beside it", previous.isFocused)
+        }
+
+    @Test
+    fun rightToLeftPagesStayWhereLayoutPutThem() =
+        onMain {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            // As every generated app's manifest says.
+            context.applicationInfo.flags = context.applicationInfo.flags or android.content.pm.ApplicationInfo.FLAG_SUPPORTS_RTL
+            val root = FrameLayout(context)
+            val renderer = NativeWidgetRenderer(root, { _, _, _ -> })
+            val rtl = props("""{"direction":"Rtl"}""")
+            renderer.render(
+                RenderBatch(
+                    1,
+                    listOf(
+                        RenderMutation.Create(1, "view", rtl),
+                        RenderMutation.Create(2, "view", rtl),
+                        RenderMutation.InsertChild(1, 2, 0),
+                        RenderMutation.UpdateLayout(1, 0.0, 0.0, 300.0, 100.0),
+                        RenderMutation.UpdateLayout(2, 40.0, 10.0, 100.0, 20.0),
+                    ),
+                ),
+            )
+            val page = root.getChildAt(0) as FrameLayout
+            val density = root.resources.displayMetrics.density
+            root.measure(
+                View.MeasureSpec.makeMeasureSpec((300 * density).toInt(), View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec((100 * density).toInt(), View.MeasureSpec.EXACTLY),
+            )
+            root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+            assertEquals(View.LAYOUT_DIRECTION_RTL, page.layoutDirection)
+            assertEquals((40 * density).toInt(), page.getChildAt(0).left)
         }
 
     @Test

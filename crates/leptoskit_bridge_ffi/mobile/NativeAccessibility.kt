@@ -7,8 +7,11 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.AdapterView
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.ScrollView
+import android.widget.ToggleButton
 import java.util.WeakHashMap
 
 /**
@@ -16,7 +19,8 @@ import java.util.WeakHashMap
  *
  * Android's own controls describe themselves, and a view the app says nothing
  * about keeps Android's description, so only a view with ARIA properties
- * carries a delegate.
+ * carries a delegate, and one whose name TalkBack would not read as it is: a
+ * text field's, or that of a group with something inside.
  */
 internal class NativeAccessibility {
     private val delegates = WeakHashMap<View, AriaDelegate>()
@@ -25,12 +29,14 @@ internal class NativeAccessibility {
         widget: View,
         props: WidgetProps,
     ) {
-        val aria = props.aria
+        val named = props.accessibilityLabel != null && (widget is EditText || (widget is ViewGroup && !widget.isClickable))
+        val aria = props.aria ?: WidgetAria().takeIf { named && widget !is AdapterView<*> }
 
         if (aria == null) {
             // A reused view, or one whose app took its ARIA properties back.
             if (delegates.isNotEmpty() && delegates.remove(widget) != null) {
                 describe(widget, WidgetAria(), null)
+                widget.importantForAccessibility = natural(widget)
                 widget.accessibilityDelegate = null
             }
 
@@ -60,11 +66,13 @@ internal class NativeAccessibility {
         aria: WidgetAria,
         label: String?,
     ) {
+        // Left to choose, Android drops a view that only the app calls a heading or a list.
         widget.importantForAccessibility =
-            when (aria.hidden) {
-                true -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                false -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                null -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            when {
+                aria.hidden == true -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                aria.role in IGNORED && widget is ImageView -> View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                aria.role in IGNORED && label == null -> natural(widget)
+                else -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
             }
         widget.accessibilityLiveRegion =
             when (aria.live) {
@@ -74,12 +82,21 @@ internal class NativeAccessibility {
             }
 
         if (Build.VERSION.SDK_INT >= 28) {
-            // TalkBack reads a pane's title when it appears, as it does an activity's.
-            widget.accessibilityPaneTitle = label.takeIf { aria.role in PANES }
-            // One stop, named by its label, instead of a stop for each part.
-            widget.isScreenReaderFocusable = label != null && aria.role in READ_AS_ONE
+            // TalkBack reads a pane's title when it appears, as it does an activity's. Without one it calls
+            // a popover "Popup window".
+            widget.accessibilityPaneTitle = label.takeIf { aria.role in PANES || widget is NativeOverlayContent }
+            // One stop instead of a stop for each part.
+            widget.isScreenReaderFocusable = (label != null && aria.role in READ_AS_ONE) || aria.role in ITEMS
         }
     }
+
+    /** What Android's own constructors choose: only a container is looked past until it has something to say. */
+    private fun natural(widget: View): Int =
+        if (widget is ViewGroup && widget !is AdapterView<*> && widget.contentDescription == null) {
+            View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        } else {
+            View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
 
     /** TalkBack repeats the state of the view it is on when that state changes. */
     private fun announceState(widget: View) {
@@ -107,6 +124,7 @@ internal class NativeAccessibility {
         ) {
             super.onInitializeAccessibilityNodeInfo(host, info)
             role(info)
+            name(host, info)
             states(host, info)
             hints(host, info)
 
@@ -122,6 +140,42 @@ internal class NativeAccessibility {
 
             if (name != null) info.className = "android.widget.$name"
         }
+
+        /** Puts the app's name for the view where TalkBack reads it. */
+        private fun name(
+            host: View,
+            info: AccessibilityNodeInfo,
+        ) {
+            val label = label ?: return
+
+            if (host is EditText) {
+                // TalkBack reads what a field holds and then its hint, and never its content description.
+                info.contentDescription = null
+                info.hintText = label
+
+                if (host.text.isEmpty()) {
+                    info.text = listOfNotNull(label, host.hint).distinct().joinToString(", ")
+                    info.isShowingHintText = true
+                }
+            } else if (isGroup(host)) {
+                // A view that has a content description is read as that alone, whatever is inside.
+                val holds = holdsParts(host as ViewGroup)
+                info.contentDescription = label.takeUnless { holds }
+
+                if (Build.VERSION.SDK_INT >= 34) info.containerTitle = label.takeIf { holds }
+            }
+        }
+
+        /** Whether this is a container whose name goes with what is inside it, rather than standing for it. */
+        private fun isGroup(host: View): Boolean =
+            host is ViewGroup && !host.isClickable && aria.role !in READ_AS_ONE && aria.role !in COLLECTIONS && aria.role !in TABLES
+
+        private fun holdsParts(group: ViewGroup): Boolean =
+            (0 until group.childCount).map(group::getChildAt).any { child ->
+                child.visibility == View.VISIBLE &&
+                    child.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS &&
+                    (child.isImportantForAccessibility || (child is ViewGroup && holdsParts(child)))
+            }
 
         private fun states(
             host: View,
@@ -139,6 +193,11 @@ internal class NativeAccessibility {
                 info.isChecked = checked == "true"
 
                 if (checked == "mixed") info.since36("setChecked", Int::class.java, CHECKED_PARTIAL)
+
+                // Android's own switches and toggle buttons say their state in words.
+                if (Build.VERSION.SDK_INT >= 30 && info.stateDescription == null && info.className in TOGGLES) {
+                    info.stateDescription = ToggleButton(host.context).run { if (checked == "true") textOn else textOff }
+                }
             }
             aria.expanded?.let { expanded ->
                 // TalkBack tells the state from what is left to do: it calls a view that can be expanded
@@ -166,8 +225,17 @@ internal class NativeAccessibility {
         ) {
             aria.valueText?.let { if (Build.VERSION.SDK_INT >= 30) info.stateDescription = it }
             aria.roleDescription?.let { info.extras.putCharSequence(ROLE_DESCRIPTION, it) }
-            // A field's hint is its placeholder, so a description goes beside it.
-            aria.description?.let { if (Build.VERSION.SDK_INT >= 28) info.tooltipText = it else info.hintText = it }
+            aria.description?.let {
+                when {
+                    // How a column is sorted: TalkBack repeats a state that changes.
+                    aria.role in HEADERS && Build.VERSION.SDK_INT >= 30 -> info.stateDescription = it
+
+                    // A field's hint is its name, so a description goes beside it.
+                    Build.VERSION.SDK_INT >= 28 -> info.tooltipText = it
+
+                    else -> info.hintText = listOfNotNull(info.hintText, it).joinToString(", ")
+                }
+            }
         }
 
         /** Says how many items a list has, and which of them this is. */
@@ -266,8 +334,7 @@ internal class NativeAccessibility {
 
             return (0 until items.childCount)
                 .mapNotNull { delegates[items.getChildAt(it)]?.aria?.setSize }
-                .plus(items.childCount)
-                .max()
+                .maxOrNull() ?: items.childCount
         }
 
         override fun performAccessibilityAction(
@@ -296,7 +363,19 @@ internal class NativeAccessibility {
         AccessibilityNodeInfo::class.java.getMethod(setter, type).invoke(this, value)
     }
 
-    private companion object {
+    companion object {
+        /**
+         * Whether a text is a stop of its own. TalkBack joins the texts of a container that is directly inside
+         * a scrolling view, which would read a whole section of a page in one go.
+         */
+        fun standsAlone(text: View): Boolean {
+            if (Build.VERSION.SDK_INT < 29) return false
+            val around = generateSequence(text.parent as? View) { it.parent as? View }.toList()
+
+            return around.any { it.accessibilityDelegate is AriaDelegate } &&
+                around.none { it.isClickable || it.isScreenReaderFocusable }
+        }
+
         /** `AccessibilityNodeInfoCompat` stores the role's name here for every version of TalkBack. */
         const val ROLE_DESCRIPTION = "AccessibilityNodeInfo.roleDescription"
 
@@ -304,6 +383,12 @@ internal class NativeAccessibility {
         const val CHECKED_PARTIAL = 2
         const val EXPANDED_COLLAPSED = 1
         const val EXPANDED_FULL = 3
+
+        /** The classes TalkBack reads as on or off. */
+        val TOGGLES = setOf("android.widget.Switch", "android.widget.ToggleButton")
+
+        /** Roles that take a view's own meaning away. */
+        val IGNORED = setOf("none", "presentation")
 
         val PANES = setOf("dialog", "alertdialog")
 
@@ -313,6 +398,9 @@ internal class NativeAccessibility {
         val TABLES = setOf("table", "grid", "treegrid")
         val HEADERS = setOf("columnheader", "rowheader")
         val CELLS = HEADERS + setOf("cell", "gridcell")
+
+        /** Parts of a list or a table that TalkBack stops at once, for all the text in them. */
+        val ITEMS = CELLS + setOf("listitem", "treeitem")
 
         /** Roles read as one thing. The same list as `Role::reads_as_one` in `leptoskit_native`. */
         val READ_AS_ONE =

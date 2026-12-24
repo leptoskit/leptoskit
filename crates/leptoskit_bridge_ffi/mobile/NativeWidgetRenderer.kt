@@ -13,14 +13,17 @@ import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -46,6 +49,7 @@ import org.json.JSONObject
 import java.nio.ByteBuffer
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 internal class NativeRiveImage(
@@ -211,6 +215,7 @@ internal class NativeWidgetRenderer(
             retargeted.forEach(NativeScrollView::scrollToTarget)
             updateCanvas(batch.root)
             configureEditors()
+            passFocusOn()
             presentOverlays()
             moveFocus()
         } finally {
@@ -222,6 +227,32 @@ internal class NativeWidgetRenderer(
     }
 
     /**
+     * A control the app turns off while it has focus, as "Next page" is on the last page, hands focus to the
+     * nearest one that is on. Android would send it, and TalkBack after it, to the first control on the page.
+     */
+    private fun passFocusOn() {
+        val from = props.turnedOff ?: return
+        props.turnedOff = null
+
+        if (from.isEnabled) return
+        val place = from.middle()
+        generateSequence(from.parent as? ViewGroup) { it.parent as? ViewGroup }
+            .mapNotNull { group ->
+                group
+                    .getFocusables(View.FOCUS_FORWARD)
+                    .filter { it !== group }
+                    .minByOrNull { it.middle().run { hypot(x - place.x, y - place.y) } }
+            }.firstOrNull()
+            ?.requestFocus()
+    }
+
+    private fun View.middle(): PointF {
+        val corner = IntArray(2).also(::getLocationInWindow)
+
+        return PointF(corner[0] + width / 2f, corner[1] + height / 2f)
+    }
+
+    /**
      * Carries out a one-shot focus request. A text field takes input focus.
      * Other views take it only outside touch mode, as with a keyboard or a
      * remote, so TalkBack's cursor is moved to them as well.
@@ -230,8 +261,10 @@ internal class NativeWidgetRenderer(
         val view = focusTarget?.let { widgets[it] } ?: return
 
         view.requestFocus()
-        view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        focusScreenReader(view)
     }
+
+    private fun focusScreenReader(view: View) = view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
 
     /**
      * Shows each open `Modal` and `Popover` and takes down each closed one,
@@ -239,7 +272,8 @@ internal class NativeWidgetRenderer(
      * its place in the tree is attached to one, it stays down.
      *
      * A popover can name a widget outside itself to have focus: the field above
-     * a list of suggestions, which is typed in while the list is open.
+     * a list of suggestions, which is typed in while the list is open. A hint
+     * leaves focus on the control it is about.
      */
     private fun presentOverlays() {
         if (overlayIds.isEmpty()) return
@@ -248,15 +282,20 @@ internal class NativeWidgetRenderer(
         for (id in overlayIds.sorted()) {
             val overlay = widgets[id] as? NativeOverlayView ?: continue
 
-            val name = overlay.state?.takeIf { it.open }?.initialFocus
-            val target = names.entries.firstOrNull { it.value == name }?.let { widgets[it.key] }
+            val open = overlay.state?.takeIf { it.open }
+            val target = named(open?.initialFocus)
+            overlay.anchor = named(open?.anchor)
             val outside = target != null && !overlay.holds(target)
 
-            if (!overlay.present(root, leaveFocus = outside) || target == null || (outside && target.hasFocus())) continue
+            if (!overlay.present(root, leaveFocus = outside || overlay.hint) || target == null || (outside && target.hasFocus())) continue
             target.requestFocus()
-            target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+
+            if (outside) focusScreenReader(target) else overlay.whenReady { focusScreenReader(target) }
         }
     }
+
+    /** The widget the app gave this `id`. */
+    private fun named(name: String?): View? = name?.let { names.entries.firstOrNull { it.value == name } }?.let { widgets[it.key] }
 
     /**
      * Asks the app to close the popover opened last that leaves focus in the
@@ -308,6 +347,7 @@ internal class NativeWidgetRenderer(
         }
         props.apply(view.content, item)
         view.state = item.overlay
+        view.hint = item.aria?.role == "tooltip"
         view.styled()
     }
 
@@ -824,7 +864,8 @@ internal class NativeWidgetRenderer(
             params.width == width &&
             params.height == height &&
             params.leftMargin == left &&
-            params.topMargin == top
+            params.topMargin == top &&
+            params.gravity == FROM_THE_LEFT
         ) {
             return
         }
@@ -832,6 +873,7 @@ internal class NativeWidgetRenderer(
             (params ?: FrameLayout.LayoutParams(width, height)).apply {
                 this.width = width
                 this.height = height
+                gravity = FROM_THE_LEFT
                 leftMargin = left
                 topMargin = top
             }
@@ -927,6 +969,9 @@ internal class NativeWidgetRenderer(
         /** Enough for a screen of a few thousand views; beyond it, views go. */
         const val RECYCLE_LIMIT = 4096
         const val OPAQUE = 255
+
+        /** Whichever way the text runs: layout has already mirrored a right-to-left page. */
+        const val FROM_THE_LEFT = Gravity.TOP or Gravity.LEFT
         const val CHANGE = 1
         const val SUBMIT = 2
         const val FOCUS = 3
@@ -1068,6 +1113,12 @@ internal class NativeLabel(
     override fun onDraw(canvas: Canvas) {
         if (!NativeTextLayout.draw(this, canvas)) super.onDraw(canvas)
     }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+
+        if (NativeAccessibility.standsAlone(this)) info.isScreenReaderFocusable = true
+    }
 }
 
 /** Reports the pressed state Android draws a button's ripple from. */
@@ -1147,50 +1198,107 @@ private class InputWatcher(
     }
 }
 
-/** Native Android dropdown selector for `Select` widgets. */
+/** The list a `Select` opens. Only the app changes what is chosen: a choice is a proposal. */
 internal class NativeSelectSpinner(
     context: Context,
     private val onSelect: (String) -> Unit,
 ) : android.widget.Spinner(context) {
-    private var options: List<SelectOption> = emptyList()
-    private var updating = false
+    /** One line of the list: an option, the heading of a group, or the placeholder. */
+    private data class Row(
+        val label: String,
+        val option: SelectOption? = null,
+        val heading: Boolean = false,
+    )
 
-    init {
-        onItemSelectedListener =
-            object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(
-                    parent: android.widget.AdapterView<*>?,
-                    view: View?,
-                    position: Int,
-                    id: Long,
-                ) {
-                    if (updating) return
-                    val option = options.getOrNull(position) ?: return
-                    if (!option.disabled) onSelect(option.value)
-                }
+    private var rows: List<Row> = emptyList()
+    private var color: Int? = null
 
-                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-            }
+    /** The line that shows the app's own value. */
+    private var chosen = INVALID_POSITION
+
+    /**
+     * A choice in the list, which Android makes with this call. Its selection event comes a moment later, and
+     * is lost when the app draws again in between.
+     */
+    override fun setSelection(position: Int) {
+        val option = rows.getOrNull(position)?.option ?: return
+        if (option.disabled || position == chosen) return
+        super.setSelection(position)
+        onSelect(option.value)
     }
 
     fun applyOptions(props: WidgetProps) {
-        val next = props.selectOptions ?: emptyList()
-        updating = true
-        try {
-            if (next != options) {
-                options = next
-                adapter =
-                    android.widget.ArrayAdapter(
-                        context,
-                        android.R.layout.simple_spinner_dropdown_item,
-                        next.map(SelectOption::label),
-                    )
+        val options = props.selectOptions ?: emptyList()
+        val value = props.value ?: ""
+        val next =
+            buildList {
+                // Without a line for it, Android would show the first option as if the app had chosen it.
+                if (options.none { it.value == value }) add(Row(props.placeholder ?: ""))
+                options.forEachIndexed { index, option ->
+                    val group = option.group
+                    if (group != null && group != options.getOrNull(index - 1)?.group) add(Row(group, heading = true))
+                    add(Row(option.label, option))
+                }
             }
-            val selected = props.value
-            val idx = if (selected != null) next.indexOfFirst { it.value == selected } else -1
-            if (idx >= 0 && selectedItemPosition != idx) setSelection(idx, false)
-        } finally {
-            updating = false
+        val textColor = props.color?.let(NativeWidgetColor::argb)
+        chosen = next.indexOfFirst { it.option?.value == value }.coerceAtLeast(0)
+
+        if (next != rows || textColor != color || adapter == null) {
+            rows = next
+            color = textColor
+            adapter = Rows()
+        }
+
+        if (selectedItemPosition != chosen) setSelection(chosen, false)
+
+        // The name the app gives the control stands in for what it shows, so that is said beside it.
+        if (android.os.Build.VERSION.SDK_INT >= 30) stateDescription = shown()
+    }
+
+    private fun shown() = rows.getOrNull(chosen)?.label?.takeIf { it.isNotEmpty() }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            info.contentDescription = listOfNotNull(info.contentDescription, shown()).joinToString(", ")
+        }
+    }
+
+    private inner class Rows :
+        android.widget.ArrayAdapter<String>(
+            context,
+            android.R.layout.simple_spinner_dropdown_item,
+            rows.map(Row::label),
+        ) {
+        override fun areAllItemsEnabled() = false
+
+        override fun isEnabled(position: Int) = rows[position].option?.disabled == false
+
+        override fun getView(
+            position: Int,
+            convertView: View?,
+            parent: ViewGroup,
+        ): View = super.getView(position, convertView, parent).also { view -> color?.let { (view as? TextView)?.setTextColor(it) } }
+
+        override fun getDropDownView(
+            position: Int,
+            convertView: View?,
+            parent: ViewGroup,
+        ): View {
+            // A line used for a heading before is made anew rather than put back.
+            val view = super.getDropDownView(position, null, parent)
+            view.isEnabled = isEnabled(position)
+
+            if (rows[position].heading) {
+                (view as? android.widget.CheckedTextView)?.run {
+                    setTypeface(typeface, android.graphics.Typeface.BOLD)
+                    checkMarkDrawable = null
+                }
+                if (android.os.Build.VERSION.SDK_INT >= 28) view.isAccessibilityHeading = true
+            }
+
+            return view
         }
     }
 }
@@ -1514,6 +1622,36 @@ internal class NativeSlider(
         val index = floor((value - minimum) / increment + 0.5).coerceIn(0.0, last)
 
         return (minimum + index * increment).coerceIn(minimum, maximum)
+    }
+
+    /** How far one key press or one TalkBack swipe goes: Android's twentieth, or a whole step when that is more. */
+    fun increment(): Int = maxOf(max / 20, step?.let { (it / (maximum - minimum) * max).roundToInt() } ?: 0)
+
+    /** Android moves by a twentieth, which rounds back to where it was when a step is longer. */
+    override fun performAccessibilityAction(
+        action: Int,
+        arguments: Bundle?,
+    ): Boolean {
+        val target =
+            when (action) {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> progress + increment()
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> progress - increment()
+                else -> return super.performAccessibilityAction(action, arguments)
+            }
+        val progress = Bundle()
+        progress.putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, target.coerceIn(0, max).toFloat())
+
+        return super.performAccessibilityAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, progress)
+    }
+
+    companion object {
+        /** A value as a person would write it: 40 rather than 40.0. */
+        fun words(value: Double): String =
+            java.math
+                .BigDecimal(value)
+                .setScale(4, java.math.RoundingMode.HALF_UP)
+                .stripTrailingZeros()
+                .toPlainString()
     }
 }
 
