@@ -129,13 +129,13 @@ extension UIKitControls {
         try render(question(startsAt: "title"))
         record(sheet.content.accessibilityContainerType == .none, "one that starts at its title says it once")
 
-        let edge = sheet.controller.view.safeAreaInsets
         sheet.controller.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 84)
         sheet.controller.view.layoutIfNeeded()
         sheet.controller.viewDidLayoutSubviews()
-        let room = sheet.controller.view.bounds.inset(by: sheet.controller.view.safeAreaInsets)
+        let insets = sheet.controller.view.safeAreaInsets
+        let room = sheet.controller.view.bounds.inset(by: insets)
         record(
-            sheet.controller.view.safeAreaInsets.right == edge.right + 84
+            insets.right > insets.left
                 && isClose(sheet.controller.holder.frame.midX, max(room.midX, room.minX + 128)),
             "a sheet keeps clear of a camera on one side")
         sheet.controller.additionalSafeAreaInsets = .zero

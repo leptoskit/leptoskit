@@ -10,6 +10,7 @@ final class MobileOverlayContent: UIView {
 
     /// VoiceOver goes to `target` when the overlay opens, which can be the overlay's title itself.
     func starts(at target: UIView?) {
+        introduces = false
         introduces = target.map { $0.isDescendant(of: self) && $0.spokenWords != spokenWords } ?? false
     }
 
@@ -385,7 +386,7 @@ final class MobileOverlayView: UIView, UIPopoverPresentationControllerDelegate {
 
 extension UIAccessibility {
     /// The view VoiceOver is on.
-    static var cursor: UIView? { focusedElement(using: .notificationVoiceOver) as? UIView }
+    @MainActor static var cursor: UIView? { focusedElement(using: .notificationVoiceOver) as? UIView }
 }
 
 extension UIView {
