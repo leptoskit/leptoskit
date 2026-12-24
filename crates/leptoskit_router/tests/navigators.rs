@@ -213,7 +213,7 @@ fn tabs_draw_a_custom_bar_that_still_replaces() {
 }
 
 #[test]
-fn tabs_say_which_one_is_current() {
+fn an_app_has_a_tab_bar_that_says_which_tab_is_selected() {
 	let tabs = Tabs::new([
 		Tab::root(Screen::Home).title("Home"),
 		Tab::root(Screen::Notes).title("Notes"),
@@ -222,10 +222,46 @@ fn tabs_say_which_one_is_current() {
 	let mut surface = NativeSurface::new(HeadlessBackend::new());
 	surface.set_root(&tabs.shell(View(), &router, &Screen::Notes));
 
-	assert_eq!(current(&surface, "tab-home"), None);
-	assert_eq!(current(&surface, "tab-notes"), Some(Current::Page));
-	let bar = find_test_id(&surface, surface.root().unwrap(), "tabs-bar").unwrap();
-	assert_eq!(surface.props(bar).aria().role, Some(Role::Navigation));
+	let root = surface.root().unwrap();
+	let bar = find_test_id(&surface, root, "tabs-bar").unwrap();
+	assert_eq!(surface.props(bar).aria().role, Some(Role::TabList));
+
+	for (id, selected) in [("tab-home", false), ("tab-notes", true)] {
+		let tab = find_test_id(&surface, root, id).unwrap();
+		let aria = surface.props(tab).aria();
+		assert_eq!(aria.role, Some(Role::Tab), "{id}");
+		assert_eq!(aria.selected, Some(selected), "{id}");
+		// Selected says it already.
+		assert_eq!(aria.current, None, "{id}");
+	}
+}
+
+#[test]
+fn a_custom_bar_is_a_tab_bar_when_it_holds_only_tabs() {
+	let bar_role = |extra: bool| {
+		let tabs = Tabs::new([
+			Tab::root(Screen::Home).title("Home"),
+			Tab::root(Screen::Notes).title("Notes"),
+		])
+		.bar(move |bar: &TabBar<'_, Screen>| {
+			let links = bar.items().map(|(tab, _)| bar.link(tab, View()));
+			let row = View()
+				.role(Role::Navigation)
+				.test_id("custom-bar")
+				.children(links);
+
+			if extra { row.child(Text("3 new")) } else { row }
+		});
+		let router = Router::<Screen>::new(Screen::Notes);
+		let mut surface = NativeSurface::new(HeadlessBackend::new());
+		surface.set_root(&tabs.shell(View(), &router, &Screen::Notes));
+		let bar = find_test_id(&surface, surface.root().unwrap(), "custom-bar").unwrap();
+
+		surface.props(bar).aria().role
+	};
+
+	assert_eq!(bar_role(false), Some(Role::TabList));
+	assert_eq!(bar_role(true), Some(Role::Navigation));
 }
 
 #[test]
