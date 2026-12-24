@@ -238,6 +238,8 @@ struct WidgetAria: Decodable, Equatable {
     let ariaValueText: String?
     let valueText: String?
     let tabIndex: Int32?
+    /// What has no property of its own, such as `aria-rowindex`.
+    var ariaExtra: [String: String]?
 
     /// Rust serializes `aria_value_text`; keep `valueText` for legacy fixtures.
     var resolvedValueText: String? { ariaValueText ?? valueText }
