@@ -41,7 +41,8 @@ internal enum class OverlayPlacement(
 
     /**
      * The upper left corner of a popover beside [anchor]. One with no room on its side goes to the other side
-     * when that has room, and it stays inside [visible], the part of the window a person can see.
+     * when that has room, and it stays inside [visible], the part of the window a person can see. One that is
+     * open stays on the side it [isAbove] or below on while it fits there, or a list that gets shorter would jump.
      */
     fun corner(
         anchor: Rect,
@@ -49,12 +50,13 @@ internal enum class OverlayPlacement(
         height: Int,
         visible: Rect,
         rtl: Boolean,
+        isAbove: Boolean? = null,
     ): Point {
         val left = anchor.left + ((anchor.width() - width) * if (rtl) 1 - along else along).roundToInt()
         val over = anchor.top - height
         val fitsAbove = over >= visible.top
         val fitsBelow = anchor.bottom + height <= visible.bottom
-        val top = if (fitsAbove && (above || !fitsBelow)) over else anchor.bottom
+        val top = if (fitsAbove && ((isAbove ?: above) || !fitsBelow)) over else anchor.bottom
 
         return Point(
             left.coerceAtMost(visible.right - width).coerceAtLeast(visible.left),
@@ -160,6 +162,9 @@ internal class NativeOverlayView(
     /** The view joined a window, so an open overlay may now have somewhere to show. */
     var onWindowChange: (() -> Unit)? = null
 
+    /** A popover that had input focus closed, and the given view is what it hung from. */
+    var onReturn: ((View) -> Unit)? = null
+
     /** A hint opened over the window of the given view. */
     var onHint: ((View) -> Unit)? = null
 
@@ -178,11 +183,24 @@ internal class NativeOverlayView(
     /** Where the popup window was last put, in its parent window. */
     private val placed = Rect()
 
+    /** Whether the popup window is above its anchor. */
+    private var isAbove = false
+
     /** Keeps an open popover beside its anchor while that moves, as when the on-screen keyboard opens. */
     private val follow =
         ViewTreeObserver.OnPreDrawListener {
             settle()
             true
+        }
+
+    /**
+     * Android moves an anchored popup window itself after a scroll. It leaves out how far the page has been
+     * panned for the on-screen keyboard, so the popover is put back.
+     */
+    private val scrolled =
+        ViewTreeObserver.OnScrollChangedListener {
+            placed.setEmpty()
+            settle()
         }
     private var followed: ViewTreeObserver? = null
 
@@ -339,20 +357,24 @@ internal class NativeOverlayView(
                 popup.isOutsideTouchable = true
                 // A touch outside asks the app, and the popup stays until the app closes it.
                 popup.setTouchInterceptor { view, event ->
+                    val beside = event.actionMasked == MotionEvent.ACTION_OUTSIDE
                     val outside =
-                        (event.actionMasked == MotionEvent.ACTION_OUTSIDE && !onAnchor(event)) ||
+                        beside ||
                             (
                                 event.actionMasked == MotionEvent.ACTION_DOWN &&
                                     (event.x < 0 || event.y < 0 || event.x >= view.width || event.y >= view.height)
                             )
 
-                    if (outside) dismissed()
+                    if (outside && !(beside && onAnchor(event))) dismissed()
+                    // Taken either way: a popup window closes itself on a touch outside that nobody takes.
                     outside
                 }
                 // Back closes a popup window itself. The app is told, and the
                 // popup comes back with the next batch if the app keeps it open.
                 popup.setOnDismissListener {
                     unfollow()
+
+                    if (popup.isFocusable) hangsFrom?.first?.let { onReturn?.invoke(it) }
 
                     if (!closing) dismissed()
                 }
@@ -371,7 +393,12 @@ internal class NativeOverlayView(
         settle()
 
         if (opens) {
-            followed = below.viewTreeObserver.also { it.addOnPreDrawListener(follow) }
+            followed =
+                below.viewTreeObserver.also {
+                    it.addOnPreDrawListener(follow)
+                    // After Android's own listener, which showing the popup window has just added.
+                    it.addOnScrollChangedListener(scrolled)
+                }
         }
 
         // TalkBack's cursor stays on the control a hint is about, and it passes over a window without focus.
@@ -395,7 +422,11 @@ internal class NativeOverlayView(
                 Point(page.left + frame.left, page.top + frame.top)
             } else {
                 val placement = state?.placement ?: OverlayPlacement.BELOW_START
-                placement.corner(inWindow(anchor), frame.width(), frame.height(), visible(below, page), rtl)
+                val beside = inWindow(anchor)
+                val isAbove = if (popup.isShowing) isAbove else null
+                placement
+                    .corner(beside, frame.width(), frame.height(), visible(below, page), rtl, isAbove)
+                    .also { this.isAbove = it.y < beside.top }
             }
         val place = Rect(corner.x, corner.y, corner.x + frame.width(), corner.y + frame.height())
 
@@ -411,7 +442,10 @@ internal class NativeOverlayView(
     }
 
     private fun unfollow() {
-        followed?.takeIf { it.isAlive }?.removeOnPreDrawListener(follow)
+        followed?.takeIf { it.isAlive }?.let {
+            it.removeOnPreDrawListener(follow)
+            it.removeOnScrollChangedListener(scrolled)
+        }
         followed = null
     }
 
