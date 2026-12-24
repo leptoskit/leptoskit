@@ -84,20 +84,33 @@ internal class NativeColorButton(
                 addView(palette())
                 addView(field, LinearLayout.LayoutParams(pixels(160), ViewGroup.LayoutParams.WRAP_CONTENT))
             }
+        val scroll =
+            ScrollView(context).apply {
+                addView(content)
+                // Android would lay the grey of its focus highlight over every color.
+                defaultFocusHighlightEnabled = false
+            }
         val shown =
             AlertDialog
                 .Builder(context)
                 .setTitle(contentDescription)
-                .setView(ScrollView(context).apply { addView(content) })
+                .setView(scroll)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok, null)
                 .create()
         dialog = shown
         shown.setOnDismissListener { dialog = null }
+        // Android lays its dialogs out for the language of the device, not of the app.
+        shown.window?.decorView?.layoutDirection = layoutDirection
         shown.show()
         val done = shown.getButton(AlertDialog.BUTTON_POSITIVE)
         // Android's own listener would close the dialog on what is no color too.
-        done.setOnClickListener { normalize("${field.text}")?.let(::pick) }
+        done.setOnClickListener {
+            val color = normalize("${field.text}")
+
+            // An example says what is wrong in every language.
+            if (color == null) field.error = EXAMPLE else pick(color)
+        }
         field.setOnEditorActionListener { _, _, _ -> done.performClick() }
     }
 
@@ -161,6 +174,9 @@ internal class NativeColorButton(
 
     companion object {
         const val BLACK = "#000000"
+
+        /** What a color looks like, shown at a field that holds none. */
+        private const val EXAMPLE = "#2563eb"
         private const val COLUMNS = 6
 
         /** The size of a swatch, which a finger can hit. */
