@@ -62,6 +62,9 @@ struct Inner<R: 'static> {
 	/// How someone came to the current route, for the heading of its screen.
 	/// In a browser the page's title is said instead.
 	arrival: Mutex<Arrival>,
+	/// Whether the router shows a page of a website, in a browser or on the
+	/// server that writes the page first, rather than an app of its own.
+	on_page: bool,
 	/// Bumped whenever an async/lazy page finishes loading so reactive
 	/// renderers re-render the resolved screen automatically.
 	lazy_revision: ArcRwSignal<u64>,
@@ -102,7 +105,14 @@ where
 	/// A router that starts at `initial` and keeps its history in memory: for
 	/// native apps and tests.
 	pub fn new(initial: impl Into<R>) -> Self {
-		Self::with_history(initial.into(), History::Memory(Mutex::new(Vec::new())))
+		Self::in_memory(initial.into(), false)
+	}
+
+	/// A router for a page the server writes, which the browser's router takes
+	/// over.
+	#[cfg(all(feature = "ssr", not(target_arch = "wasm32")))]
+	pub(crate) fn for_page(initial: R) -> Self {
+		Self::in_memory(initial, true)
 	}
 
 	#[cfg(all(feature = "web", target_arch = "wasm32"))]
@@ -115,20 +125,22 @@ where
 				drawer_open: ArcRwSignal::new(false),
 				navigation_epoch: AtomicU64::new(0),
 				arrival: Mutex::default(),
+				on_page: true,
 				lazy_revision: ArcRwSignal::new(0),
 			}),
 		}
 	}
 
-	fn with_history(initial: R, history: History<R>) -> Self {
+	fn in_memory(initial: R, on_page: bool) -> Self {
 		Self {
 			inner: Arc::new(Inner {
 				id: NEXT_ROUTER_ID.fetch_add(1, Ordering::Relaxed),
 				current: ArcRwSignal::new(initial),
-				history,
+				history: History::Memory(Mutex::new(Vec::new())),
 				drawer_open: ArcRwSignal::new(false),
 				navigation_epoch: AtomicU64::new(0),
 				arrival: Mutex::default(),
+				on_page,
 				lazy_revision: ArcRwSignal::new(0),
 			}),
 		}
@@ -348,6 +360,12 @@ where
 			.on_press(move || router.switch(root.clone()))
 	}
 
+	/// Whether the router shows a page of a website. An app of its own has no
+	/// address bar, no page title, and the platform's own tab bars around it.
+	pub(crate) fn on_page(&self) -> bool {
+		self.inner.on_page
+	}
+
 	/// Where `href` is on the page: under the browser's base path, or as it
 	/// is natively.
 	fn page_url(&self, href: &crate::Href) -> String {
@@ -365,7 +383,7 @@ where
 	{
 		let route = self.current();
 
-		if matches!(self.inner.history, History::Memory(_)) {
+		if !self.on_page() {
 			let arrival = *self
 				.inner
 				.arrival
