@@ -74,20 +74,24 @@ pub use system_back::dispatch_system_back;
 pub use url::Href;
 pub use url::RouteUrl;
 
-/// Names what the person is looking at: the browser tab's title on the
-/// web.
+/// Names what the person is looking at: the browser tab's title on the web.
 ///
-/// Call it when the screen changes, such as from an effect that reads the
-/// current route. A server-rendered page writes its first title in its own
-/// `<title>`; this keeps it right as the person moves around without a
-/// page load.
+/// Call it where the app renders the current route, so every screen has its
+/// name. In a browser that sets the document's title, which a screen reader
+/// says after the person went to another route. On a server with the `ssr`
+/// feature it is the `<title>` of the page that is being rendered.
 ///
 /// Native windows keep the title they were opened with, and a phone shows
 /// none, so elsewhere this does nothing for now.
 pub fn set_title(title: &str) {
 	#[cfg(all(feature = "web", target_arch = "wasm32"))]
 	web::set_title(title);
-	#[cfg(not(all(feature = "web", target_arch = "wasm32")))]
+	#[cfg(all(feature = "ssr", not(target_arch = "wasm32")))]
+	leptoskit_web::set_title(title);
+	#[cfg(not(any(
+		all(feature = "web", target_arch = "wasm32"),
+		all(feature = "ssr", not(target_arch = "wasm32"))
+	)))]
 	let _ = title;
 }
 
