@@ -397,13 +397,11 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         }
     }
 
-    /// Moves focus to a widget. A text field or text area takes the keyboard, and VoiceOver goes along, but
-    /// not to one that has the keyboard already. Anything else takes the VoiceOver cursor, and a pressable
-    /// also takes the keys of a hardware keyboard, when there is one.
+    /// Moves focus to a widget. A text field or text area takes the keyboard, and a pressable the keys of a
+    /// hardware keyboard, when there is one. VoiceOver goes along only when the keyboard comes up for it, which
+    /// it doesn't for a field that lets go of it while a button is pressed, so it is sent there too.
     private func focus(_ widget: UIView) {
-        let hadKeyboard = widget.isFirstResponder
-
-        if widget.becomeFirstResponder(), !hadKeyboard, !(widget is PressView) { return }
+        widget.becomeFirstResponder()
         let spoken = (widget as? MobileSwitch)?.control ?? widget
         UIAccessibility.post(notification: .layoutChanged, argument: spoken)
     }
