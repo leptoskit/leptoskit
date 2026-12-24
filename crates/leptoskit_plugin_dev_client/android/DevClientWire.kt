@@ -121,7 +121,7 @@ internal object DevClientWire {
             } else {
                 authority to null
             }
-        if (host.isEmpty() || !devHost(host)) throw invalid()
+        if (!devHost(host) && !(scheme == "https" && publicName(host))) throw invalid()
         val rendered = if (host.contains(':')) "[$host]" else host
         return rendered to (explicit ?: if (scheme == "https") 443 else 80)
     }
@@ -134,15 +134,8 @@ internal object DevClientWire {
 
     private fun devHost(host: String): Boolean {
         if (host.equals("localhost", ignoreCase = true)) return true
-        if (host.endsWith(".local", ignoreCase = true)) {
-            val name = host.dropLast(".local".length)
-            if (name.isEmpty()) return false
-            return name.split('.').all { label ->
-                label.length in 1..63 &&
-                    !label.startsWith('-') &&
-                    !label.endsWith('-') &&
-                    label.all { it.isLetterOrDigit() || it == '-' }
-            }
+        for (suffix in listOf(".local", ".ts.net")) {
+            if (host.endsWith(suffix, ignoreCase = true)) return isName(host.dropLast(suffix.length))
         }
         val address =
             try {
@@ -161,6 +154,8 @@ internal object DevClientWire {
                     (
                         a == 127 ||
                             a == 10 ||
+                            // Shared addresses, which Tailscale gives its devices.
+                            (a == 100 && b in 64..127) ||
                             (a == 169 && b == 254) ||
                             (a == 172 && b in 16..31) ||
                             (a == 192 && b == 168)
@@ -181,6 +176,20 @@ internal object DevClientWire {
                 false
             }
         }
+    }
+
+    private fun isName(name: String): Boolean =
+        name.split('.').all { label ->
+            label.length in 1..63 &&
+                !label.startsWith('-') &&
+                !label.endsWith('-') &&
+                label.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }
+        }
+
+    /** A name on the internet, whose certificate says that it is the one. */
+    private fun publicName(host: String): Boolean {
+        val last = host.substringAfterLast('.', "")
+        return isName(host) && last.firstOrNull()?.let { it in 'a'..'z' || it in 'A'..'Z' } == true
     }
 
     /** Parses an address literal. A name is not resolved. */

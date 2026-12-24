@@ -14,12 +14,14 @@
 
 <!-- {=p_dev_clientSummary} -->
 
-Add `leptoskit_plugin_dev_client` as a direct dependency and select the `dev-client` plugin in `native.plugins`. Connects a development phone to a local `leptoskit dev` session via the run's scoped QR-code capability URL, restricting connections to local network hosts.
+Add `leptoskit_plugin_dev_client` as a direct dependency and select the `dev-client` plugin in `native.plugins`. Connects a development phone to a local `leptoskit dev` session via the run's scoped QR-code capability URL, on the local network or over `https`.
 
 <!-- {/p_dev_clientSummary} -->
 
-The LeptosKit phone app uses this plugin to follow the unsigned guest `leptoskit dev` is serving on the local network.
+The LeptosKit phone app uses this plugin to follow the unsigned guest `leptoskit dev` is serving.
 
-`guest_url` turns a scanned or pasted address into `http://<host>:<port>/_leptoskit/dev/<token>/<android|ios>/guest`, where `<token>` is the session token the address carries. It accepts only `http` and `https`, with no username, query, or fragment, and only a host on the local network: loopback, a private or link-local address, `localhost`, a `.local` name, or an address or `.ts.net` name of a Tailscale network. An address without a token is refused too. Anything else is refused, so a code cannot point the phone at an arbitrary site.
+`guest_url` turns a scanned or pasted address into `http://<host>:<port>/_leptoskit/dev/<token>/<android|ios>/guest`, where `<token>` is the session token the address carries. It accepts only `http` and `https`, with no username, query, or fragment, and only a host on the local network: loopback, a private or link-local address, `localhost`, a `.local` name, or an address or `.ts.net` name of a Tailscale network. With `https`, it accepts a public name too, such as the one `leptoskit review --share` gives a review. An address without a token is refused.
+
+`public_host` says when the guest comes from the internet. Whoever has that host decides what the app runs, so ask before you connect to one that came from a code. The LeptosKit app names the host and waits for a press on **Connect**.
 
 On Android, `scan` opens a QR reader and returns the text. `connect` asks the running activity to follow that guest. Apple and Android hosts do this; other platforms leave the plugin out.

@@ -27,6 +27,12 @@ fun main() {
         "http://[::1]:3000/_leptoskit/dev/run-token/android/guest",
         DevClientWire.canonical("http://[::1]:3000/_leptoskit/dev/run-token/android/guest/"),
     )
+    for (host in listOf("http://100.101.102.103:7350", "http://mac.tail1234.ts.net:7350", "https://r-a.example.com:443")) {
+        assertEquals(
+            "$host/_leptoskit/dev/run-token/ios/guest",
+            DevClientWire.canonical("$host/_leptoskit/dev/run-token/ios/guest"),
+        )
+    }
     for (refused in listOf(
         "",
         "ftp://127.0.0.1:1",
@@ -34,8 +40,14 @@ fun main() {
         "http://127.0.0.1:1/_leptoskit/dev/run-token?x=1",
         "http://8.8.8.8:1/_leptoskit/dev/run-token",
         "http://evil.com:1/_leptoskit/dev/run-token",
+        // One on the internet needs a name and a certificate for it.
+        "https://8.8.8.8/_leptoskit/dev/run-token",
+        "https://example/_leptoskit/dev/run-token",
+        "https://a..example.com/_leptoskit/dev/run-token",
+        "http://100.63.1.1:1/_leptoskit/dev/run-token",
+        "http://.ts.net:1/_leptoskit/dev/run-token",
         "http://127.0.0.1:1/other",
-        "http://127.0.0.1:1/_leptoskit/dev/run-token/ios/guest",
+        "http://127.0.0.1:1/_leptoskit/dev/run-token/web/guest",
         // The token gates everything, so an address without one names no
         // development guest.
         "http://127.0.0.1:1/_leptoskit/dev",

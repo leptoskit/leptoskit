@@ -2,7 +2,7 @@
 
 The app you keep on a phone while you work. `leptoskit dev` prints a QR code for the guest it is serving. Scan it here, or paste the address, and the phone runs that guest. It replaces itself when you save.
 
-The address has to be on the local network: a private IP, `localhost`, or a `.local` name, `http` or `https`, with no username or query. A computer in the same [Tailscale](https://tailscale.com/kb/1017/install) network counts too, by its address or its `.ts.net` name. A release build will not run the unsigned guest.
+The address has to be on the local network: a private IP, `localhost`, or a `.local` name, `http` or `https`, with no username or query. A computer in the same [Tailscale](https://tailscale.com/kb/1017/install) network counts too, by its address or its `.ts.net` name. An address on the internet needs a name and `https`, and the app asks before it opens one from a code. A release build will not run the unsigned guest.
 
 ```sh
 cd examples/dev_client
