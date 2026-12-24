@@ -400,9 +400,9 @@ impl Toolchain {
 			.args(apk.sources)
 			.args([
 				"-language-version",
-				"2.1",
+				"2.2",
 				"-api-version",
-				"2.1",
+				"2.2",
 				"-no-stdlib",
 				"-classpath",
 			])

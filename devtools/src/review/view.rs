@@ -2,6 +2,7 @@
 //! other. On a phone the app fills the screen and the tour folds into a bar
 //! under it.
 
+use leptoskit::native::FocusRequest;
 use leptoskit::native::Role;
 use leptoskit::native::shortcut::Shortcut;
 use leptoskit::native::shortcut::use_shortcut;
@@ -51,6 +52,18 @@ use crate::view::line_icon;
 /// The id of the field a note is written in.
 const NOTE_FIELD: &str = "review-note";
 
+thread_local! {
+	/// Where the words about a picked element go.
+	static NOTE: std::cell::Cell<Option<FocusRequest>> = const { std::cell::Cell::new(None) };
+}
+
+/// Moves the keyboard to the words about the picked element.
+pub(super) fn write_note() {
+	if let Some(note) = NOTE.get() {
+		note.request();
+	}
+}
+
 /// The id of the title of the codes to scan.
 const SHARE_TITLE: &str = "review-share-title";
 
@@ -64,6 +77,8 @@ pub fn page() -> Element {
 /// The page for `model`.
 #[must_use]
 pub fn screen(model: &Model) -> Element {
+	let note = FocusRequest::new();
+	NOTE.set(Some(note));
 	shortcuts();
 	name_the_tab(model);
 
@@ -1172,7 +1187,10 @@ fn composer(model: &Model) -> Element {
 						.on_press(super::let_go),
 				),
 		)
-		.child(note_field(model, "What should be different?"))
+		.child(match NOTE.get() {
+			Some(note) => note_field(model, "What should be different?").focus_on(note),
+			None => note_field(model, "What should be different?"),
+		})
 		.child(send_button(model))
 }
 

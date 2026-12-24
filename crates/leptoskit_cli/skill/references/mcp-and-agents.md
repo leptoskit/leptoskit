@@ -161,7 +161,7 @@ Start the CLI's built-in MCP server for coding agents:
 
 ### Guided reviews (`lk review`)
 
-A guided review puts a person in the app you changed, before and after, while you lead. Run `lk review` in the project in the background (it keeps running), or `lk review --pr <number>` for a pull request, and give the person the link it prints. Then:
+A guided review puts a person in the app you changed, before and after, while you lead. Run `lk review` in the project in the background (it keeps running), or `lk review --pr <number>` for a pull request, and give the person the link it prints. When they can't reach this computer, `--share` prints a link that opens anywhere, if `LEPTOSKIT_RELAY` and `LEPTOSKIT_RELAY_TOKEN` are set. Whoever has that link can use the app, so give it only to the person who asked. Then:
 
 <!-- {=mcpReviewTools} -->
 

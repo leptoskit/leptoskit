@@ -113,12 +113,21 @@ where
 
 	/// A link to `tab` around `child`: it `replace`s to the tab's root, is
 	/// named by the tab's title, and has the built-in bar's `tab-<title>`
-	/// test id.
+	/// test id. In an app of its own a screen reader calls it a tab, and says
+	/// whether it is the selected one.
 	pub fn link(&self, tab: &Tab<R>, child: Element) -> Element {
-		self.navigation
-			.link_replace(tab.root.clone(), tab.title.clone())
+		let link = self
+			.navigation
+			.link_tab(tab.root.clone(), tab.title.clone())
 			.test_id(format!("tab-{}", tab.title.to_ascii_lowercase()))
-			.child(child)
+			.child(child);
+
+		if self.navigation.on_page() {
+			link
+		} else {
+			link.role(Role::Tab)
+				.aria_selected(route_matches_root(self.route, &tab.root))
+		}
 	}
 }
 
@@ -207,23 +216,33 @@ fn tab_bar<R>(tabs: &Tabs<R>, navigation: &Router<R>, route: &R) -> Element
 where
 	R: Routable + Clone + PartialEq + Send + Sync + 'static,
 {
-	if let Some(render) = &tabs.bar {
-		return render(&TabBar {
-			tabs,
-			navigation,
-			route,
-		});
+	let bar = TabBar {
+		tabs,
+		navigation,
+		route,
+	};
+	let row = match &tabs.bar {
+		Some(render) => render(&bar),
+		None => row_of_titles(&bar),
+	};
+
+	if navigation.on_page() {
+		row
+	} else {
+		tab_list(row)
 	}
-	let links = tabs.entries.iter().map(|tab| {
-		let selected = route_matches_root(route, &tab.root);
-		let label = tab.title.clone();
-		let root = tab.root.clone();
-		let router = navigation.clone();
-		let link = router
-			.link_replace(root, label.clone())
-			.class("flex-1 items-center justify-center min-h-12 px-1 py-3")
-			.test_id(format!("tab-{}", tab.title.to_ascii_lowercase()))
-			.child(Text(label).class("text-center"));
+}
+
+/// The built-in bar: the tabs' titles beside each other, the current one in
+/// bold.
+fn row_of_titles<R>(bar: &TabBar<'_, R>) -> Element
+where
+	R: Routable + Clone + PartialEq + Send + Sync + 'static,
+{
+	let links = bar.items().map(|(tab, selected)| {
+		let link = bar
+			.link(tab, Text(tab.title.clone()).class("text-center"))
+			.class("flex-1 items-center justify-center min-h-12 px-1 py-3");
 
 		if selected {
 			link.class("font-semibold").aria_current(Current::Page)
@@ -237,4 +256,22 @@ where
 		.class("flex-row")
 		.test_id("tabs-bar")
 		.children(links)
+}
+
+/// Makes a row of tabs what a platform calls a tab bar, so that a screen
+/// reader counts them: "Notes, tab, 2 of 3". A page's row stays a landmark
+/// around links, and so does a bar that holds more than its tabs.
+fn tab_list(mut row: Element) -> Element {
+	let is_tab = |child: &Element| child.props.aria().role == Some(Role::Tab);
+
+	if row.children.is_empty() || !row.children.iter().all(is_tab) {
+		return row;
+	}
+
+	for tab in &mut row.children {
+		// A page's current link is a tab bar's selected tab.
+		tab.props.aria_mut().current = None;
+	}
+
+	row.role(Role::TabList)
 }

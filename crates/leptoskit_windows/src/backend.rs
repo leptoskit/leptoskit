@@ -7,7 +7,9 @@ use std::rc::Rc;
 use std::rc::Weak;
 use std::sync::Arc;
 
+use leptoskit_native::Aria;
 use leptoskit_native::Color;
+use leptoskit_native::Mutation;
 use leptoskit_native::MutationList;
 use leptoskit_native::NativeBackend;
 use leptoskit_native::NativeKind;
@@ -1867,6 +1869,21 @@ impl Drop for Widget {
 }
 
 impl WindowsBackend {
+	/// Has a screen reader say the alerts that came with a batch, once they are
+	/// in place.
+	fn say_new_alerts(&self, mutations: &MutationList) {
+		let absent = Aria::default();
+
+		for mutation in mutations.mutations() {
+			if let Mutation::Create { id, kind, props } = mutation
+				&& let Some((text, live)) = props.aria().news(&absent, *kind)
+				&& let Some(widget) = self.widget(*id)
+			{
+				crate::accessibility::say(widget, text, live);
+			}
+		}
+	}
+
 	/// Moves keyboard focus to the widget the batch asks to focus, once its
 	/// windows are in place.
 	///
@@ -1882,6 +1899,13 @@ impl WindowsBackend {
 			widget.kind,
 			NativeKind::Text | NativeKind::TextRun | NativeKind::LinearProgressIndicator
 		);
+
+		if let NativeKind::Text = widget.kind
+			&& let Some(words) = widget.props.borrow().spoken_text()
+		{
+			crate::accessibility::say(widget, words, leptoskit_native::Live::Polite);
+		}
+
 		let Some(control) = widget
 			.control
 			.filter(|_| takes_focus && widget.control_alive.get())
@@ -1988,6 +2012,7 @@ impl NativeBackend for WindowsBackend {
 		self.applying = false;
 		self.refresh_tree();
 		self.focus_requested(mutations);
+		self.say_new_alerts(mutations);
 	}
 
 	fn create(&mut self, id: NodeId, kind: NativeKind, props: &NativeProps) {

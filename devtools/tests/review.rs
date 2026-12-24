@@ -333,11 +333,9 @@ fn a_comment_is_about_the_element_that_was_tapped() {
 		picked: Some(pin()),
 		..live()
 	};
-	review::update(|model| {
-		model.receive(Update::Live {
-			live: Box::new(picked),
-		})
-	});
+	assert!(review::receive(Update::Live {
+		live: Box::new(picked),
+	}));
 	tester.pump();
 	assert!(shows(&tester, "About the “Water a plant” button"));
 	assert!(shows(&tester, "src/home.rs:42"));

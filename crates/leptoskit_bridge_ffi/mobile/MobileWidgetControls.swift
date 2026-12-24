@@ -96,6 +96,7 @@ final class MobileTextArea: UITextView {
         backgroundColor = .clear
         hint.numberOfLines = 0
         hint.isUserInteractionEnabled = false
+        hint.isAccessibilityElement = false
         addSubview(hint)
     }
 
@@ -123,12 +124,28 @@ final class MobileTextArea: UITextView {
             height: hint.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
     }
 
+    /// VoiceOver reads the placeholder of an empty text field with the field.
+    override var accessibilityValue: String? {
+        get { text.isEmpty ? hint.text : super.accessibilityValue }
+        set { super.accessibilityValue = newValue }
+    }
+
     /// What the app declares, besides what UIKit says of a text field once something like VoiceOver is on.
     private var declaredTraits = UIAccessibilityTraits.none
 
     override var accessibilityTraits: UIAccessibilityTraits {
         get { super.accessibilityTraits.union(declaredTraits) }
         set { declaredTraits = newValue }
+    }
+}
+
+/// UIKit calls every color well "Color", whatever label it is given.
+final class MobileColorWell: UIColorWell {
+    private var name: String?
+
+    override var accessibilityLabel: String? {
+        get { name ?? super.accessibilityLabel }
+        set { name = newValue }
     }
 }
 
@@ -183,7 +200,7 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
     }
 
     func makeColorPicker(_ id: Int) -> UIColorWell {
-        let well = UIColorWell()
+        let well = MobileColorWell()
         well.supportsAlpha = false
         well.addAction(UIAction { [weak self, weak well] _ in
             guard let self, let color = well?.selectedColor else { return }
@@ -292,7 +309,8 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         var ancestor = touched
 
         while let current = ancestor {
-            if current is UITextField || current is UITextView { return false }
+            // A review's panel puts the keyboard away itself, after its buttons have done their work.
+            if current is UITextField || current is UITextView || current is DevtoolsPanel { return false }
             ancestor = current.superview
         }
 

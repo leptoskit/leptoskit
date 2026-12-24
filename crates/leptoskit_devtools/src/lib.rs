@@ -80,6 +80,8 @@ pub use host::HostAgent;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use host::Mirror;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
+pub use host::Outline;
+#[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use host::Reporter;
 #[cfg(all(feature = "host", not(target_arch = "wasm32")))]
 pub use host::SessionGone;

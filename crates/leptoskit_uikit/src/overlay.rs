@@ -477,17 +477,19 @@ pub(crate) struct FocusTarget {
 	pub(crate) view: Retained<UIView>,
 	/// Whether it is a text field or a text area, which raises the keyboard.
 	/// iOS has no keyboard focus for anything else without a hardware
-	/// keyboard, so every other widget takes the `VoiceOver` cursor.
+	/// keyboard.
 	pub(crate) text: bool,
 }
 
 impl FocusTarget {
+	/// Moves the keyboard to a text field, and the `VoiceOver` cursor, which
+	/// goes along only when the keyboard comes up for it.
 	pub(crate) fn take(&self) {
 		if self.text {
 			self.view.becomeFirstResponder();
-		} else {
-			crate::accessibility::move_cursor(&self.view);
 		}
+
+		crate::accessibility::move_cursor(&self.view);
 	}
 }
 
@@ -661,7 +663,10 @@ impl Presented {
 					.replace(first.as_ref().map(Weak::from_retained));
 			}
 
-			focus.take();
+			// Someone who types in the field of a list goes on typing.
+			if inside || !focus.view.isFirstResponder() {
+				focus.take();
+			}
 		}
 
 		true

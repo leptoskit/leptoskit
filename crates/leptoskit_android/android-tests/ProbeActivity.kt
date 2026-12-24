@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
@@ -306,6 +307,17 @@ class ProbeActivity : Activity() {
             val scroll = named("Scroll region") as HorizontalScrollView
             val pressable = named("Rich action")
             val action = named("Action") as Button
+            val field = input.createAccessibilityNodeInfo()
+            assertion(
+                field.contentDescription == null && field.hintText?.toString() == "Editor",
+                "A field is read as what it holds, then its label",
+            )
+            val group = (toggle.parent.parent as View).createAccessibilityNodeInfo()
+            assertion(
+                group.contentDescription == null &&
+                    (Build.VERSION.SDK_INT < 34 || group.containerTitle?.toString() == "Control group"),
+                "A group's label goes with its controls, not in their place",
+            )
             assertion(
                 action.gravity and android.view.Gravity.HORIZONTAL_GRAVITY_MASK == android.view.Gravity.CENTER_HORIZONTAL,
                 "Button titles default to centered native alignment",

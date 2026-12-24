@@ -143,6 +143,8 @@ extern "C" int32_t lk_devtools_hub(const uint8_t*, size_t, const uint8_t*, size_
 }
 extern "C" int32_t lk_devtools_active(void) { std::abort(); }
 extern "C" int32_t lk_devtools_highlight(lk_devtools_frame*) { std::abort(); }
+extern "C" lk_buffer lk_devtools_overlay(void) { std::abort(); }
+extern "C" int32_t lk_devtools_press(const uint8_t*, size_t, const uint8_t*, size_t) { std::abort(); }
 extern "C" int32_t lk_devtools_picking(void) { std::abort(); }
 extern "C" int32_t lk_devtools_pick(size_t, float, float) { std::abort(); }
 

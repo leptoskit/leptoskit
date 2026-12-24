@@ -63,7 +63,7 @@ class DevClientPlugin(
         val options =
             ScanOptions()
                 .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                .setPrompt("Scan the code from leptoskit dev")
+                .setPrompt("Point the camera at the code on your computer.")
                 .setBeepEnabled(false)
                 .setOrientationLocked(false)
         val result =

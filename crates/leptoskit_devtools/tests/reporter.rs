@@ -14,6 +14,7 @@ use leptoskit_devtools::Change;
 use leptoskit_devtools::CommitRecord;
 use leptoskit_devtools::Guest;
 use leptoskit_devtools::Reporter;
+use leptoskit_devtools_protocol::Annotation;
 use leptoskit_devtools_protocol::Capability;
 use leptoskit_devtools_protocol::Command;
 use leptoskit_devtools_protocol::Event;
@@ -21,8 +22,11 @@ use leptoskit_devtools_protocol::Frame;
 use leptoskit_devtools_protocol::Hello;
 use leptoskit_devtools_protocol::MatchKey;
 use leptoskit_devtools_protocol::NodeRef;
+use leptoskit_devtools_protocol::Panel;
+use leptoskit_devtools_protocol::PanelButton;
 use leptoskit_devtools_protocol::Platform;
 use leptoskit_devtools_protocol::SourceLocation;
+use leptoskit_devtools_protocol::Tone;
 use leptoskit_devtools_protocol::TreeOp;
 use leptoskit_devtools_protocol::Value;
 use leptoskit_native::NativeKind;
@@ -261,6 +265,68 @@ fn commands_snapshot_highlight_pick_and_profile() {
 	);
 	eventually("the highlight to clear", || reporter.highlight().is_none());
 
+	// A review outlines several elements at once, apart from the highlight.
+	let annotation = |key: &MatchKey, label: &str, tone| Annotation {
+		key: key.clone(),
+		label: label.to_owned(),
+		tone,
+	};
+	hub.send(
+		&session,
+		Command::Annotate {
+			annotations: vec![
+				annotation(&heading.key, "Changed text", Tone::Changed),
+				annotation(&MatchKey::new("elsewhere"), "New", Tone::Added),
+			],
+		},
+	);
+	eventually("the outlines", || reporter.outlines().len() == 2);
+	let outlines = reporter.outlines();
+	assert_eq!(
+		outlines[0].at.node,
+		Some((2, frame(16.0, 24.0, 100.0, 20.0)))
+	);
+	assert_eq!(outlines[0].label, "Changed text");
+	assert_eq!(outlines[1].at.node, None, "it isn't on this screen");
+	assert!(reporter.highlight().is_none());
+	hub.send(
+		&session,
+		Command::Annotate {
+			annotations: Vec::new(),
+		},
+	);
+	eventually("the outlines to clear", || reporter.outlines().is_empty());
+
+	// A review shows a panel over the app, and hears what is pressed on it.
+	let panel = Panel {
+		title: "The new heading".into(),
+		field: Some("What should be different?".into()),
+		buttons: vec![PanelButton {
+			id: "send".into(),
+			label: "Send".into(),
+			strong: true,
+		}],
+		..Panel::default()
+	};
+	assert_eq!(reporter.panel(), None);
+	hub.send(
+		&session,
+		Command::Panel {
+			panel: Some(panel.clone()),
+		},
+	);
+	eventually("the panel", || reporter.panel().as_ref() == Some(&panel));
+	reporter.press("send", "Larger");
+	let pressed = hub.wait("the press", |state| {
+		state.events.iter().find_map(|(_, event)| match event {
+			Event::Pressed { button, text } => Some((button.clone(), text.clone())),
+			_ => None,
+		})
+	});
+	assert_eq!(pressed, ("send".to_owned(), "Larger".to_owned()));
+	hub.send(&session, Command::Panel { panel: None });
+	eventually("the panel to go", || reporter.panel().is_none());
+
 	assert!(!source.pick(2), "a tap is the app's until the hub picks");
 	hub.send(&session, Command::Pick { on: true });
 	eventually("picking", || reporter.picking());
@@ -391,6 +457,18 @@ fn a_guest_of_another_server_reports_to_that_servers_hub() {
 	);
 	eventually("the highlight", || reporter.highlight().is_some());
 
+	let panel = Panel {
+		title: "The new heading".into(),
+		..Panel::default()
+	};
+	before.send(
+		&session,
+		Command::Panel {
+			panel: Some(panel.clone()),
+		},
+	);
+	eventually("the panel", || reporter.panel().is_some());
+
 	// The next guest comes from elsewhere. Until it renders, the app still
 	// shows the one before.
 	let new = reporter.source_to(&after.url);
@@ -416,6 +494,14 @@ fn a_guest_of_another_server_reports_to_that_servers_hub() {
 		None,
 		"the last hub's outline went too"
 	);
+	assert_eq!(
+		reporter.panel(),
+		Some(panel),
+		"the panel waits for what the new hub says"
+	);
+	eventually("the panel to go, as the new hub shows none", || {
+		reporter.panel().is_none()
+	});
 
 	// The new hub's commands arrive without waiting for the old one.
 	after.send(&session, Command::Pick { on: true });

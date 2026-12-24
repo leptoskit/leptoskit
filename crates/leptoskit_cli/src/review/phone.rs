@@ -23,6 +23,7 @@ use axum::body::Body;
 use axum::extract::Path;
 use axum::extract::Request;
 use axum::extract::State;
+use axum::http::HeaderMap;
 use axum::http::HeaderValue;
 use axum::http::StatusCode;
 use axum::http::header;
@@ -41,6 +42,7 @@ use tower::ServiceExt as _;
 
 use super::server::Shared;
 use super::server::refuse;
+use crate::devtools::sessions::Agents;
 use crate::services::proxy::Upstream;
 use crate::services::proxy::pass;
 use crate::services::proxy::upstream;
@@ -91,14 +93,18 @@ pub(super) fn router(shared: Arc<Shared>, side: Option<Side>) -> Router {
 }
 
 /// The same code opens the review in a browser, for a phone's camera.
-async fn open(State(phones): State<Arc<Phones>>, Path(token): Path<String>) -> Response {
+async fn open(
+	State(phones): State<Arc<Phones>>,
+	Path(token): Path<String>,
+	headers: HeaderMap,
+) -> Response {
 	if !token_matches(&token, &phones.shared.token) {
 		return refuse();
 	}
 
 	match phones.side {
 		Some(_) => (
-			[(header::SET_COOKIE, phones.shared.let_in())],
+			[(header::SET_COOKIE, phones.shared.let_in(&headers))],
 			Redirect::to("/"),
 		)
 			.into_response(),
@@ -190,7 +196,7 @@ async fn report(
 		.shared
 		.served(side)
 		.sessions
-		.agent_routes()
+		.agent_routes(Agents::Host)
 		.oneshot(passed_on)
 		.await;
 	response
@@ -202,10 +208,12 @@ mod tests {
 
 	use leptoskit_devtools_protocol::Command;
 	use leptoskit_devtools_protocol::MatchKey;
+	use leptoskit_devtools_protocol::Panel;
 	use leptoskit_review::Action;
 	use leptoskit_review::BuildState;
 	use leptoskit_review::By;
 	use leptoskit_review::Live;
+	use leptoskit_review::Verdict;
 
 	use super::super::tests::TOKEN;
 	use super::super::tests::heard_review;
@@ -294,6 +302,9 @@ mod tests {
 		assert_eq!(next(&only_before, None).await.0, "old");
 	}
 
+	/// What an app that was built before there was a panel understands.
+	const OLDER: &[&str] = &["tree", "navigation", "picking"];
+
 	/// A phone that runs one version and reports what it shows.
 	struct Reporting {
 		router: Router,
@@ -302,13 +313,13 @@ mod tests {
 	}
 
 	impl Reporting {
-		async fn open(router: &Router, side: Side) -> Self {
+		async fn open(router: &Router, side: Side, capabilities: &[&str]) -> Self {
 			let hub = hub(TOKEN, side);
 			let hello = serde_json::json!({
 				"protocol": leptoskit_devtools_protocol::PROTOCOL_VERSION,
 				"app": "app",
 				"platform": "ios",
-				"capabilities": ["tree", "navigation", "picking"],
+				"capabilities": capabilities,
 			});
 			let answer = post(router, &format!("{hub}/agent/sessions"), &hello).await;
 			let id: String = serde_json::from_str(&answer).unwrap();
@@ -340,6 +351,27 @@ mod tests {
 				serde_json::from_str(&answer(&self.router, request).await).unwrap();
 			self.heard += 1;
 			commands[0].clone()
+		}
+
+		/// What the panel says next.
+		async fn panel(&mut self) -> Panel {
+			loop {
+				if let Command::Panel { panel } = self.command().await {
+					return panel.unwrap();
+				}
+			}
+		}
+
+		async fn says(&self, event: serde_json::Value) {
+			let events = serde_json::Value::Array(vec![event]);
+			post(&self.router, &format!("{}/events", self.session), &events).await;
+		}
+
+		/// Presses a button of the panel, and returns what it says then.
+		async fn press(&mut self, button: &str, text: &str) -> Panel {
+			self.says(serde_json::json!({ "type": "pressed", "button": button, "text": text }))
+				.await;
+			self.panel().await
 		}
 
 		async fn end(self) {
@@ -391,7 +423,7 @@ mod tests {
 		let router = router(Arc::clone(&shared), None);
 
 		// It opens where the tour is.
-		let mut phone = Reporting::open(&router, Side::After).await;
+		let mut phone = Reporting::open(&router, Side::After, OLDER).await;
 		assert_eq!(
 			phone.command().await,
 			Command::Navigate {
@@ -418,7 +450,7 @@ mod tests {
 		})
 		.await;
 		phone.end().await;
-		let mut phone = Reporting::open(&router, Side::Before).await;
+		let mut phone = Reporting::open(&router, Side::Before, OLDER).await;
 		assert_eq!(
 			phone.command().await,
 			Command::Navigate {
@@ -451,6 +483,44 @@ mod tests {
 			.unwrap();
 		phone.shows("/settings", "Old settings").await;
 		once(&shared, |live| live.screen.is_none().then_some(())).await;
+	}
+
+	#[tokio::test]
+	async fn the_phone_alone_is_enough_for_a_review() {
+		let (shared, asks, _dir) = heard_review();
+		tokio::spawn(super::super::follow::follow(Arc::clone(&shared), asks));
+		let router = router(Arc::clone(&shared), None);
+		let mut phone = Reporting::open(&router, Side::After, &["tree", "picking", "panel"]).await;
+		let first = phone.panel().await;
+		assert_eq!(first.title, "The list");
+		assert!(first.caption.starts_with("Step 1 of "), "{first:?}");
+		phone.shows("/reading", "New title").await;
+
+		let before = phone.press("before", "").await;
+		assert!(before.choices[0].strong, "{before:?}");
+		assert_eq!(shared.room().side(), Side::Before);
+
+		let pointing = phone.press("comment", "").await;
+		assert_eq!(pointing.title, "Tap what it's about");
+		phone
+			.says(serde_json::json!({ "type": "picked", "node": 1, "key": "title" }))
+			.await;
+		let writing = phone.panel().await;
+		assert!(writing.title.contains("New title"), "{writing:?}");
+		let again = phone.press("send", "").await;
+		assert_eq!(again.text, "Say what should be different first.");
+		assert!(again.field.is_some(), "what they wrote is still there");
+		let sent = phone.press("send", "Larger").await;
+		assert!(sent.text.starts_with("The agent has your comment."));
+		let note = shared.room().notes()[0].clone();
+		assert_eq!(note.text, "Larger");
+		assert_eq!(note.pin.unwrap().key, MatchKey::new("title"));
+
+		phone.press("finish", "").await;
+		let ended = phone.press("approve", "").await;
+		assert!(ended.text.starts_with("You approved this."), "{ended:?}");
+		let decision = shared.room().decision().cloned();
+		assert_eq!(decision.unwrap().verdict, Verdict::Good);
 	}
 
 	#[tokio::test]

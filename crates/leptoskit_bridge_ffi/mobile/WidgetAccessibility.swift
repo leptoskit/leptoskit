@@ -14,6 +14,9 @@ enum WidgetAccessibility {
     /// The text each live region announced last: only a change is news.
     private static let announced = NSMapTable<UIView, NSString>.weakToStrongObjects()
 
+    /// Lets the next text a view is used for speak for itself.
+    static func forget(_ widget: UIView) { announced.removeObject(forKey: widget) }
+
     /// The languages the app names, by the view that holds what is in them.
     private static let languages = NSMapTable<UIView, NSString>.weakToStrongObjects()
 
@@ -152,9 +155,10 @@ enum WidgetAccessibility {
 
     /// How VoiceOver reads a plain view. UIKit hides everything inside a view that is an element, so a named
     /// one that holds others is one only when its role reads as one thing. One whose parts are all hidden, such
-    /// as a row of a list that says itself in one sentence, has only its name to read.
+    /// as a row of a list that says itself in one sentence, has only its name to read. A landmark names what is
+    /// in it, and is nothing to read while that is nothing: an empty place for messages can lie over a whole page.
     private static func reading(_ props: WidgetProps) -> ContainerView.Reading {
-        guard !(props.accessibilityLabel ?? "").isEmpty else { return .contents }
+        guard !(props.accessibilityLabel ?? "").isEmpty, containerType(props) != .landmark else { return .contents }
 
         return props.aria?.role.map(WidgetAria.readAsOne.contains) == true ? .name : .nameUnlessItHoldsElements
     }
@@ -215,11 +219,14 @@ enum WidgetAccessibility {
             return
         }
         let text = aria.ariaLiveText ?? ""
+        let before = announced.object(forKey: widget) as String?
 
-        guard announced.object(forKey: widget) as String? != text else { return }
+        guard before != text else { return }
         announced.setObject(text as NSString, forKey: widget)
 
-        guard !text.isEmpty else { return }
+        // One that has just appeared speaks only when it is urgent, as on the web, so a status line doesn't read
+        // itself out as a screen opens.
+        guard !text.isEmpty, before != nil || aria.ariaLive == "assertive" else { return }
         // Low waits for what VoiceOver is saying, and high interrupts it.
         let priority: UIAccessibilityPriority = aria.ariaLive == "assertive" ? .high : .low
         var attributes: [NSAttributedString.Key: Any] = [.accessibilitySpeechAnnouncementPriority: priority]
@@ -246,6 +253,16 @@ final class ContainerView: UIView {
             }
         }
         set { if !newValue { reads = .contents } }
+    }
+
+    /// VoiceOver stops at a landmark that has nothing to read, and finds none of what it lies over.
+    override var accessibilityContainerType: UIAccessibilityContainerType {
+        get {
+            let type = super.accessibilityContainerType
+
+            return type == .landmark && !Self.holdsElements(self) ? .none : type
+        }
+        set { super.accessibilityContainerType = newValue }
     }
 
     private static func holdsElements(_ view: UIView) -> Bool {

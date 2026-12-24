@@ -8,11 +8,14 @@ use leptoskit_native::Element;
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::NativeProps;
 use leptoskit_native::NativeSurface;
+use leptoskit_native::Progress;
+use leptoskit_native::ProgressValue;
 use leptoskit_native::PropValue;
 use leptoskit_native::Role;
 use leptoskit_native::Tristate;
 use leptoskit_native::components::Accordion;
 use leptoskit_native::components::AccordionItem;
+use leptoskit_native::components::ActivityIndicator;
 use leptoskit_native::components::AlertDialog;
 use leptoskit_native::components::Avatar;
 use leptoskit_native::components::AvatarSize;
@@ -24,6 +27,7 @@ use leptoskit_native::components::CalloutTone;
 use leptoskit_native::components::Checkbox;
 use leptoskit_native::components::ComponentLabels;
 use leptoskit_native::components::EmptyState;
+use leptoskit_native::components::LinearProgressIndicator;
 use leptoskit_native::components::Pagination;
 use leptoskit_native::components::Pressable;
 use leptoskit_native::components::SegmentedControl;
@@ -183,6 +187,7 @@ fn built_in_words_follow_the_apps_language() {
 		partially_checked: format!("{language} partially"),
 		tab: format!("{language} tab"),
 		link: format!("{language} link"),
+		loading: format!("{language} loading"),
 		..ComponentLabels::default()
 	};
 	let expect = |shown: &[String], labels: ComponentLabels| {
@@ -220,6 +225,25 @@ fn built_in_words_follow_the_apps_language() {
 
 		language.set("fr");
 		expect(&screen(), labels("fr"));
+
+		assert_eq!(
+			ActivityIndicator(true).props.accessibility_label.as_deref(),
+			Some("fr loading")
+		);
+		let bar = |progress| {
+			LinearProgressIndicator(progress)
+				.props
+				.aria()
+				.value_text
+				.clone()
+		};
+		assert_eq!(
+			bar(Progress::Indeterminate).as_deref(),
+			Some("fr loading"),
+			"a bar without a fraction"
+		);
+		let half = ProgressValue::new(0.5).expect("a fraction");
+		assert_eq!(bar(Progress::Determinate(half)), None, "its fraction");
 
 		let word = |element: &Element| element.props.extra.get(NativeProps::ROLE_LABEL).cloned();
 		let link = Pressable("Docs").href("/docs");

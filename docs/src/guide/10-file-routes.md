@@ -191,6 +191,8 @@ pub fn navigator() -> Tabs<Route> {
 
 Your bar decides how the current tab looks, so mark it with `aria_current` too: a screen reader reads that out.
 
+On a page the bar is navigation with links. In an app of its own, a bar that holds nothing but its tabs is the platform's tab bar to a screen reader, which counts them: "Notes, tab, 2 of 3".
+
 `surface` receives the presentation and the route's screen, and returns the whole layer:
 
 ```rust
@@ -388,7 +390,14 @@ On the server that is the page's `<title>`, in place of the one the app's shell 
 
 ### Say which screen it is
 
-A browser has a screen reader say the title of each page it loads. Going from one route to another loads nothing, so the router says it: once the new screen shows, screen readers hear its title, or its level 1 heading when the title stays the same. Give every screen both. A change of the query alone, such as a filter, says nothing, and neither does a screen whose heading your app focuses, because that is read out already.
+When a screen changes, someone who doesn't see it has to be told where they are. The router does that, and a screen needs only a title and a level 1 heading, `Heading(1, "Kit")`:
+
+- **Web:** a browser has a screen reader say the title of each page it loads, but going from one route to another loads nothing. Once the new screen shows, the router has its title said, or its level 1 heading when the title stays the same. It says nothing for a screen whose heading your app focuses, because that is read out already.
+- **iOS and Android:** the cursor of VoiceOver or TalkBack moves to the new screen's level 1 heading. After a press on a tab it stays on the tab, as in the phone's own tab bars.
+- **macOS, Windows and Linux:** the screen reader says the heading, and the keyboard stays where it is.
+- **Terminal:** the cursor waits on the heading until the next key.
+
+A heading that shows once its data is there is said then. A change of the query alone, such as a filter, says nothing.
 
 ## Generating `routes.rs`
 

@@ -123,6 +123,9 @@ pub struct UIKitBackend {
 	/// The scroll views given a new offset, scrolled once the batch's
 	/// layout says how far each one can go.
 	scrolls: Vec<NodeId>,
+	/// The control under the `VoiceOver` cursor that became the selected one
+	/// of its group in this batch, or stopped being it.
+	rechosen: Option<Retained<UIView>>,
 }
 
 impl std::fmt::Debug for UIKitBackend {
@@ -289,6 +292,7 @@ impl UIKitBackend {
 			overlays: Vec::new(),
 			turns: Rc::default(),
 			scrolls: Vec::new(),
+			rechosen: None,
 		}
 	}
 
@@ -995,16 +999,7 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 		}
 	}
 
-	let live = props.aria().effective_live(widget.kind);
-
-	if live != leptoskit_native::Live::Off
-		&& let Some(text) = props
-			.aria()
-			.live_text
-			.as_deref()
-			.filter(|text| !text.is_empty())
-		&& widget.props.aria().live_text.as_deref() != Some(text)
-	{
+	if let Some((text, _)) = props.aria().news(widget.props.aria(), widget.kind) {
 		crate::accessibility::announce(text);
 	}
 
@@ -1472,19 +1467,14 @@ fn apply_progress_props(
 	progress.setTrackTintColor(props.background.map(color).as_deref());
 	fill.setBackgroundColor(Some(foreground));
 
-	if let Progress::Determinate(value) = props.progress.unwrap_or_default() {
+	let words = if let Progress::Determinate(value) = props.progress.unwrap_or_default() {
 		progress.setProgress(value.get() as f32);
-		view.setAccessibilityValue(
-			Some(&NSString::from_str(&format!(
-				"{}%",
-				(value.get() * 100.0).round()
-			))),
-			mtm,
-		);
+		format!("{}%", (value.get() * 100.0).round())
 	} else {
-		view.setAccessibilityValue(Some(&NSString::from_str("Loading")), mtm);
-	}
-
+		"Loading".to_owned()
+	};
+	let words = props.aria().value_text.as_ref().unwrap_or(&words);
+	view.setAccessibilityValue(Some(&NSString::from_str(words)), mtm);
 	view.setIsAccessibilityElement(true, mtm);
 }
 
@@ -1631,10 +1621,30 @@ impl UIKitBackend {
 	///
 	/// A text field or text area becomes first responder, which raises the
 	/// keyboard. iOS has no keyboard focus for anything else without a
-	/// hardware keyboard, so every other widget takes the `VoiceOver` cursor
-	/// instead. Events stay held back as for the rest of the batch.
-	fn focus_requested(&self, mutations: &MutationList) {
+	/// hardware keyboard. The `VoiceOver` cursor goes to any widget. Events
+	/// stay held back as for the rest of the batch.
+	fn focus_requested(&mut self, mutations: &MutationList) {
+		let rechosen = self.rechosen.take();
 		let Some(id) = mutations.focus_target() else {
+			// `VoiceOver` says that a control is the selected one now only
+			// when it is sent there again.
+			if let Some(view) = rechosen {
+				crate::accessibility::move_cursor(&view);
+
+				return;
+			}
+
+			let rearranged = mutations.mutations().iter().any(|mutation| {
+				matches!(
+					mutation,
+					Mutation::InsertChild { .. } | Mutation::RemoveChild { .. }
+				)
+			});
+
+			if rearranged {
+				crate::accessibility::rearranged();
+			}
+
 			return;
 		};
 		let Some(widget) = self
@@ -1759,7 +1769,14 @@ impl NativeBackend for UIKitBackend {
 		let scrolls = widget.kind == NativeKind::ScrollView
 			&& props.scroll_offset.is_some()
 			&& props.scroll_offset != widget.props.scroll_offset;
+		let was_selected = crate::accessibility::selected_under_cursor(&widget.view, mtm);
 		apply_props(widget, props, mtm);
+		let is_selected = crate::accessibility::selected_under_cursor(&widget.view, mtm);
+		let rechosen = (is_selected != was_selected).then(|| widget.view.clone());
+
+		if rechosen.is_some() {
+			self.rechosen = rechosen;
+		}
 
 		if scrolls {
 			self.scrolls.push(id);

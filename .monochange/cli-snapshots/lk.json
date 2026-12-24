@@ -17561,7 +17561,26 @@
           "canonical_name": "--phone",
           "hidden": false,
           "global": false,
-          "summary": "Also build the native app for the LeptosKit app on your phone. It shows the version the review is on, and switches with it. Includes `--expose`",
+          "summary": "Also build the native app for the LeptosKit app on your phone. It shows the version the review is on, and switches with it. Includes `--expose`, unless the review is shared",
+          "value": {
+            "kind": "flag",
+            "required": false,
+            "repeatable": false,
+            "variadic": false,
+            "enum_values": [
+              "true",
+              "false"
+            ]
+          }
+        },
+        {
+          "names": [
+            "--share"
+          ],
+          "canonical_name": "--share",
+          "hidden": false,
+          "global": false,
+          "summary": "Give the review a link that opens anywhere, through a relay. Whoever has the link can use both versions and comment while this runs",
           "value": {
             "kind": "flag",
             "required": false,
@@ -17888,6 +17907,54 @@
               "name": "file",
               "hidden": false,
               "summary": "The tour, as TOML or JSON",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "review",
+            "relay"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Runs a relay, which gives reviews that are started with `--share` their public addresses",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--listen"
+              ],
+              "canonical_name": "--listen",
+              "hidden": false,
+              "global": false,
+              "summary": "Where to listen, behind the server that ends TLS",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "127.0.0.1:7360"
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "base",
+              "hidden": false,
+              "summary": "The address people use, such as `https://reviews.example.com`. Each review gets names right under it",
               "value": {
                 "kind": "string",
                 "required": true,

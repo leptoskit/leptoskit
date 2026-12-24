@@ -25,14 +25,13 @@ pub fn path(route: &str) -> &str {
 	if path.is_empty() { "/" } else { path }
 }
 
-/// Where a version's frame starts: its own port on the page's host, at a
-/// screen of the app.
+/// Where a version's frame starts, at a screen of the app.
 #[must_use]
-pub fn address(host: &str, port: u16, route: Option<&str>) -> String {
+pub fn address(frame: &str, route: Option<&str>) -> String {
 	let route = route
 		.filter(|route| route.starts_with('/') && !route.starts_with("//"))
 		.unwrap_or("/");
-	format!("http://{host}:{port}{route}")
+	format!("{frame}{route}")
 }
 
 pub use imp::ask;
@@ -167,7 +166,7 @@ mod imp {
 			Update::Entry { entry } if matches!(entry.action, Action::Go { .. })
 		);
 
-		if !review::update(|model| model.receive(update)) {
+		if !review::receive(update) {
 			load();
 		} else if moves {
 			later(PATIENCE_MS, take_there);
@@ -203,11 +202,7 @@ mod imp {
 
 	/// Opens a screen in a version's frame, loading the app again.
 	fn send(model: &review::Model, side: Side, route: Option<&str>) {
-		let Some(host) = web_sys::window().and_then(|window| window.location().hostname().ok())
-		else {
-			return;
-		};
-		let address = address(&host, model.links.ports.of(side), route);
+		let address = address(model.links.frames.of(side), route);
 		FRAMES.with_borrow(|frames| {
 			if let Some(frame) = frames.get(side.name()) {
 				frame.frame.set_src(&address);
@@ -395,15 +390,16 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn a_frame_opens_a_screen_on_its_own_port() {
+	fn a_frame_opens_a_screen_of_its_own_version() {
+		let frame = "http://192.168.1.20:7351/open";
 		assert_eq!(
-			address("192.168.1.20", 7351, Some("/settings?tab=1")),
-			"http://192.168.1.20:7351/settings?tab=1"
+			address(frame, Some("/settings?tab=1")),
+			"http://192.168.1.20:7351/open/settings?tab=1"
 		);
-		assert_eq!(address("localhost", 7352, None), "http://localhost:7352/");
+		assert_eq!(address(frame, None), "http://192.168.1.20:7351/open/");
 		assert_eq!(
-			address("localhost", 7352, Some("//elsewhere.example")),
-			"http://localhost:7352/"
+			address(frame, Some("//elsewhere.example")),
+			"http://192.168.1.20:7351/open/"
 		);
 	}
 

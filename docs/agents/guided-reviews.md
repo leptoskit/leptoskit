@@ -34,6 +34,16 @@ An app owns its whole origin: absolute paths, cookies, storage, and service work
 
 The link carries a token, which the first request turns into an `HttpOnly` cookie. The page, the stream, both versions, and media refuse a request without it. The agent's API takes a different key, from `.leptoskit/review.json`, readable by its owner. Requests with another `Host` or a cross-site origin are refused, as in the DevTools hub. `--expose` binds the network's address, and nothing else changes.
 
+### A public address
+
+`--share` gives a review an address that opens anywhere. `crates/leptoskit_relay` has both sides. The computer calls the relay with one WebSocket, which carries an HTTP/2 connection the other way around: the relay is its client. Every request is a stream, so an endless one, such as the page's updates, holds up nothing. A WebSocket of the app under review becomes an extended `CONNECT`.
+
+A review has three origins, so it gets three names, `r-<id>`, `r-<id>-before`, and `r-<id>-after`, all right under one domain, which one wildcard certificate covers. The id is a hash of the account and a key that only this computer has. So a restart gets the same address, nobody else can take it, and the relay stores nothing. The key and the link's token are kept in `.leptoskit/review/links`, one file for each branch or pull request.
+
+A page on one of those hosts can't give another one its cookie. So the page loads each version at `/_leptoskit/review/open/<token>/<screen>` on that version's own origin (`address.rs`, `side.rs`), which sets the cookie there and redirects. It does so on ports too, so there is one way in. Over TLS the cookie is `SameSite=None; Secure; Partitioned`, because a domain on the public suffix list makes the versions other sites than the page, and browsers keep only a partitioned cookie in such a frame.
+
+The relay removes `Domain` from cookies, so an app can't set one for its neighbours.
+
 ### Where everyone is
 
 `follow.rs` is one task that owns the live state. It hears each version's DevTools sessions, waits until they settle, and works everything out again: which copies are open, on which screen, what is different, and what to outline. When a person opens a screen in one version it sends the other there, and it ignores the echo of its own commands.
@@ -43,6 +53,12 @@ The link carries a token, which the first request turns into an `HttpOnly` cooki
 A phone runs a native app's interface as a guest, which the LeptosKit app follows at an address and replaces while it runs. `leptoskit dev` serves such an address for one version. With `--phone`, `phone.rs` serves one whose guest is the version the room shows, and on each version's port one that stays with it. Guests aren't copied: a request goes on to the `leptoskit dev` of the version it is about, and is answered again when the room switches.
 
 The response that carries a guest names the hub to report to, in the `leptoskit-devtools` header. It can only be a path on the same server, so a guest's server never has an app report anywhere but to where its code came from. The app closes its session with one version and opens one with the other as the new guest renders, so each version's sessions stay its own, as with a browser. Debug builds of an app with the `dev-client` plugin always have the reporter; any other build has it when `leptoskit dev` makes it.
+
+A phone draws the same outlines as a browser. The reporter keeps the list the review sent (`Command::Annotate`) and places each element as it does the DevTools highlight. The overlays in `DevtoolsOverlay.swift` and `NativeWidgetRenderer.kt` read it with `lk_devtools_overlay`, as JSON, ten times a second. They leave out an element that a scroll view has scrolled away.
+
+The same call carries the panel: a card over the app with the step, the switch between the versions, and a place to write. `review/panel.rs` decides everything on it, words and buttons, and sends it with `Command::Panel`. The app draws it (`DevtoolsPanel.swift`, `NativeDevtoolsPanel.kt`) and answers with `Event::Pressed` and the button's id. So an installed app shows what a newer review has to say, and what a button does is tested here, without a phone. Only iOS and Android have it (`Capability::Panel`), since a computer has room for the page beside the app. Each version reports to a hub of its own, so the reporter keeps the last panel for three seconds when the hub changes.
+
+A press on the panel can approve the change, so it has to come from a person. A web page under review reports to the same sessions, and the app's own code can send what the agent in it can. So `Agents::Page` in `devtools/sessions.rs` drops `Pressed`, and only the phone's address, which carries the link's token, takes it. A native app's code runs as a guest, and its host sends the event.
 
 A phone shows one version at a time. So `follow.rs` keeps the last tree of each screen a phone showed, to compare the versions with, and the screen it was on, to open that one in the other version. A new build of a version clears what is kept of it.
 
@@ -58,6 +74,6 @@ Every message is an entry with a number, kept in `.leptoskit/review/rooms/<branc
 
 ## What comes next
 
-- **A bar in the app on the phone,** with the step's text and the Before and After switch, so the phone alone is enough. Today the switch is on the computer, or on the review's page in the phone's browser.
-- **Hosted reviews.** The same room and page on LeptosKit Cloud, over preview deployments of both commits, with the link and the code in a comment on the pull request.
+- **A relay in LeptosKit Cloud,** so `--share` needs no settings beyond `lk cloud login`, and the link and the code in a comment on the pull request.
+- **Hosted reviews.** The same room and page over preview deployments of both commits, so a review doesn't need the computer that made the change.
 - **Desktop windows.** The comparison and the outlines work on any session; the command only starts web versions today.
