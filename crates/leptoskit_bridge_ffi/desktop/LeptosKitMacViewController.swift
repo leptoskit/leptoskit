@@ -36,6 +36,14 @@ public final class LeptosKitMacViewController: NSViewController, NSTextFieldDele
         view.wantsLayer = true
         view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
         installRenderer()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(scrollBarsChanged),
+            name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
+    }
+
+    /// The person plugged a mouse in, or chose when scroll bars show.
+    @objc private func scrollBarsChanged() {
+        view.needsLayout = true
     }
 
     public override func viewDidAppear() {
@@ -124,7 +132,7 @@ public final class LeptosKitMacViewController: NSViewController, NSTextFieldDele
 
     private func layoutRuntime() throws {
         let dark = view.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        try runtime?.layout(size: view.bounds.size, dark: dark)
+        try runtime?.layout(size: view.bounds.size, dark: dark, scrollBarWidth: MacScrollView.barWidth)
     }
 
     /// Replaces the guest with one from `leptoskit dev` in the same window, which

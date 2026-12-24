@@ -12,6 +12,7 @@ use leptoskit_bridge_ffi::Buffer;
 use leptoskit_bridge_ffi::NativeRequest;
 use leptoskit_bridge_ffi::app::*;
 use leptoskit_bridge_ffi::lk_buffer_release;
+use leptoskit_native::NativeBackend;
 
 const GUEST: &str = r#"(module
  (import "leptoskit" "node_create" (func $create (param i64 i32)))
@@ -54,6 +55,33 @@ fn take(buffer: Buffer) -> Vec<u8> {
 		let bytes = std::slice::from_raw_parts(buffer.data, buffer.len).to_vec();
 		lk_buffer_release(buffer);
 		bytes
+	}
+}
+
+#[test]
+fn what_scrolls_leaves_room_for_the_bars_of_the_platform() {
+	let mut diagnostic = MaybeUninit::uninit();
+	// SAFETY: As in the next test.
+	unsafe {
+		let app = create(
+			GUEST.as_ptr(),
+			GUEST.len(),
+			diagnostic.as_mut_ptr(),
+			|app| app.install(Box::new(Echo)).map(|_| ()),
+		);
+		let width = |app: *mut App| {
+			(*app).with_host(|host| host.surface().backend().scroll_bar_width() as i32)
+		};
+		assert_eq!(width(app), 0);
+		assert_eq!(lk_app_set_scroll_bar_width(app, 15.0), 0);
+		assert_eq!(lk_app_start(app, 100.0, 100.0), 0);
+		assert_eq!(width(app), 15);
+		assert_eq!(lk_app_set_scroll_bar_width(app, 0.0), 0);
+		assert_eq!(width(app), 0);
+		assert_eq!(lk_app_set_scroll_bar_width(app, -1.0), -1);
+		let reason = String::from_utf8(take(lk_app_error(app))).unwrap();
+		assert!(reason.contains("scroll bar"), "{reason}");
+		lk_app_destroy(app);
 	}
 }
 

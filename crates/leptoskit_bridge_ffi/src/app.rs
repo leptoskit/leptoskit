@@ -887,6 +887,20 @@ impl App {
 		self.record(Ok(()))
 	}
 
+	/// Leaves room for bars this wide beside what scrolls.
+	fn set_scroll_bar_width(&mut self, width: f32) -> i32 {
+		if !(width.is_finite() && width >= 0.0) {
+			self.fail("the width of a scroll bar must not be negative");
+
+			return -1;
+		}
+
+		self.host_mut()
+			.update_backend(|backend| backend.set_scroll_bar_width(width));
+		self.host_mut().scroll_bars_changed();
+		self.record(Ok(()))
+	}
+
 	/// Shows text at the size the person chose for their device.
 	fn set_text_scale(&mut self, factor: f32) -> i32 {
 		if !(factor.is_finite() && factor > 0.0) {
@@ -1442,6 +1456,19 @@ pub unsafe extern "C" fn lk_app_start(app: *mut App, width: f32, height: f32) ->
 pub unsafe extern "C" fn lk_app_resize(app: *mut App, width: f32, height: f32, dark: bool) -> i32 {
 	// SAFETY: The embedding host owns the app.
 	unsafe { app.as_mut() }.map_or(-1, |app| app.resize(width, height, dark))
+}
+
+/// Lays out what scrolls beside a bar of `width` layout units, while there is
+/// more of it than fits. Call it before [`lk_app_start`] and again when the
+/// bars change, on a platform whose bars take room from the content. The width
+/// is 0 where they float over it.
+///
+/// # Safety
+/// `app` is exclusively borrowed on its owning thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_app_set_scroll_bar_width(app: *mut App, width: f32) -> i32 {
+	// SAFETY: The embedding host owns the app.
+	unsafe { app.as_mut() }.map_or(-1, |app| app.set_scroll_bar_width(width))
 }
 
 /// Dispatches an event using the rendered node ID. Text is borrowed UTF-8.

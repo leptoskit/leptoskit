@@ -15,6 +15,29 @@ final class FlippedView: TablePartView {
 
     override func accessibilityChildren() -> [Any]? { readsAsOne ? [] : super.accessibilityChildren() }
 
+    /// A right click that no view inside took.
+    override func rightMouseDown(with event: NSEvent) {
+        if !MacPointer.openMenu(for: event, in: window) { super.rightMouseDown(with: event) }
+    }
+
+    private var isTabList: Bool { accessibilityRole() == .tabGroup }
+
+    /// VoiceOver asks a list for its tabs, to say which of how many one is.
+    override func accessibilityTabs() -> [Any]? { isTabList ? tabs(in: self) : nil }
+
+    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
+        selector == #selector(accessibilityTabs) ? isTabList : super.isAccessibilitySelectorAllowed(selector)
+    }
+
+    private func tabs(in view: NSView) -> [Any] {
+        view.subviews.flatMap { part in
+            guard part.accessibilitySubrole() == MacWidgetAccessibility.tab else { return tabs(in: part) }
+
+            // VoiceOver knows a button by its cell.
+            return NSAccessibility.unignoredDescendant(of: part).map { [$0] } ?? []
+        }
+    }
+
     /// A light or dark switch lays the guest out again, which passes it on.
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -388,7 +411,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         guard let window = widget.window else { return }
         overlay.leaveKeyboard(to: window)
         let field = widget as? NSTextField
-        let target: NSView = (widget as? MacTextArea)?.text ?? widget
+        let target = widget.keyboardTarget
 
         guard field?.currentEditor() == nil, window.firstResponder !== target,
               window.makeFirstResponder(target) else { return }
@@ -399,7 +422,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     /// Moves keyboard focus to the widget named by `initial_focus` inside an overlay that has just been
     /// shown. Without a name, AppKit picks what its window focuses first.
     private func focusInside(_ overlay: MacOverlayView, _ widget: NSView) {
-        let target: NSView = (widget as? MacTextArea)?.text ?? widget
+        let target = widget.keyboardTarget
 
         guard target.acceptsFirstResponder, let window = overlay.presentedWindow else { return }
         // A popover's window takes keys only when asked: until then they go to the window behind it.
@@ -444,7 +467,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
     private func moveFocus() {
         defer { focusTarget = nil }
         guard let id = focusTarget, let widget = widgets[id] else { return }
-        let target: NSView = (widget as? MacTextArea)?.text ?? widget
+        let target = widget.keyboardTarget
 
         if widget is TextLabel, let props = properties[id] {
             MacWidgetAccessibility.say(props.accessibilityLabel ?? props.text ?? "", .medium, for: widget)
@@ -476,7 +499,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
         for id in scrollViewIds {
             guard let scroll = widgets[id] as? MacScrollView, let document = scroll.documentView else { continue }
 
-            document.setFrameSize(document.subviews.reduce(scroll.contentSize) { size, child in
+            scroll.fit(document.subviews.reduce(.zero) { size, child in
                 guard !exits.contains(child) else { return size }
 
                 return CGSize(
@@ -536,8 +559,7 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
             scroll.onScroll = { [weak self] in self?.scrolled(item.id) }
             scroll.contentView.postsBoundsChangedNotifications = true
             scroll.documentView = FlippedView()
-            scroll.hasVerticalScroller = true
-            scroll.hasHorizontalScroller = true
+            scroll.showBars(horizontal: true)
             scroll.drawsBackground = false
             widget = scroll
         case "image", "Image": widget = NSImageView()
@@ -871,8 +893,9 @@ enum MacWidgetStyle {
     private static let borderNames = ["lk.border.t", "lk.border.r", "lk.border.b", "lk.border.l"]
 
     static func apply(_ props: WidgetProps, to widget: NSView) throws {
-        widget.setAccessibilityLabel(props.accessibilityLabel)
-        widget.setAccessibilityIdentifier(props.accessibilityLabel)
+        let named = widget.keyboardTarget
+        named.setAccessibilityLabel(props.accessibilityLabel)
+        named.setAccessibilityIdentifier(props.accessibilityLabel)
         if let direction = props.direction {
             widget.userInterfaceLayoutDirection = direction == "Rtl" ? .rightToLeft : .leftToRight
         }

@@ -571,6 +571,23 @@ impl<B: NativeBackend> NativeSurface<B> {
 		self.root
 	}
 
+	/// Lays the interface out again, after the backend's
+	/// [`scroll_bar_width`](NativeBackend::scroll_bar_width) has changed.
+	pub fn scroll_bars_changed(&mut self) {
+		// A scroll view made while the bars took no room is not known yet.
+		let mut pending = Vec::from_iter(self.root);
+
+		while let Some(id) = pending.pop() {
+			if self.shadows[id.index()].kind == NativeKind::ScrollView {
+				self.scroll_bar_rooms.entry(id).or_insert(0.0);
+			}
+
+			pending.extend(&self.shadows[id.index()].children);
+		}
+
+		self.commit_layout();
+	}
+
 	/// The viewport the surface lays out against, in logical pixels.
 	pub fn viewport(&self) -> Size<f32> {
 		self.viewport

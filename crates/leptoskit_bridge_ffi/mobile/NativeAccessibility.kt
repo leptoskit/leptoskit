@@ -178,7 +178,9 @@ internal class NativeAccessibility {
 
     /**
      * TalkBack says the state of the view it is on again when that state changes. A description is no state to
-     * it, so the new one goes with the event: it is how a column says that it is sorted.
+     * it, so the new one goes with the event: it is how a column says that it is sorted. A view that TalkBack is
+     * not on yet keeps its description to itself. A form that fails moves focus to the field that is wrong, and
+     * TalkBack reads what is wrong with it there.
      */
     private fun announceState(
         widget: View,
@@ -197,7 +199,10 @@ internal class NativeAccessibility {
             } else {
                 AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
             }
-        aria.description?.takeIf { it != before.description }?.let { event.text.add(spoken(widget, it)) }
+
+        if (widget.isAccessibilityFocused) {
+            aria.description?.takeIf { it != before.description }?.let { event.text.add(spoken(widget, it)) }
+        }
         widget.sendAccessibilityEventUnchecked(event)
     }
 

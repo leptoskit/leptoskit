@@ -326,8 +326,16 @@ impl HeadlessBackend {
 	/// the content; see [`NativeBackend::scroll_bar_width`].
 	#[must_use]
 	pub fn with_scroll_bars(mut self, width: f32) -> Self {
-		self.scroll_bar_width = width;
+		self.set_scroll_bar_width(width);
 		self
+	}
+
+	/// Changes what [`Self::with_scroll_bars`] set, as plugging in a mouse
+	/// does on macOS. Call
+	/// [`NativeSurface::scroll_bars_changed`](crate::NativeSurface::scroll_bars_changed)
+	/// after it.
+	pub fn set_scroll_bar_width(&mut self, width: f32) {
+		self.scroll_bar_width = width;
 	}
 
 	/// Limits undrained mutation batches by their JSON byte size. Exceeding
