@@ -28,6 +28,7 @@ use leptoskit_native::EventOutcome;
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::Mutation;
 use leptoskit_native::NativeEvent;
+use leptoskit_native::flatten::Flattener;
 use leptoskit_wasm::WasmHost;
 use leptoskit_yoga::NodeId;
 
@@ -266,7 +267,7 @@ pub struct App {
 	/// `Unavailable`.
 	guest_lifecycle: Option<lifecycle::GuestLifecycle>,
 	/// Leaves layout-only containers out of the platform's view tree.
-	flattener: leptoskit_native::flatten::Flattener,
+	flattener: Flattener,
 	nodes: BTreeMap<usize, NodeId>,
 	error: String,
 	/// The plugin whose [`Self::register`] failed, which app creation names
@@ -329,6 +330,7 @@ impl App {
 			expect(unused_mut, reason = "only DevTools installs a plugin of its own")
 		)]
 		let mut app = Self {
+			flattener: Flattener::for_backend(host.surface().backend()),
 			host: Some(host),
 			service: None,
 			service_wake_reason: ServiceWakeReason::App,
@@ -342,7 +344,6 @@ impl App {
 			frame_waiters: Vec::new(),
 			lifecycle: AppLifecycle::default(),
 			guest_lifecycle: None,
-			flattener: leptoskit_native::flatten::Flattener::default(),
 			nodes: BTreeMap::new(),
 			error: String::new(),
 			failed_plugin: None,
