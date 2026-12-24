@@ -41,6 +41,10 @@ pub(crate) const PRICE_CATALOGUE_CONFIG_MAP: &str = "control-price-catalogue";
 const PRICE_CATALOGUE_MOUNT: &str = "/etc/leptoskit";
 const PRICE_CATALOGUE_PATH: &str = "/etc/leptoskit/catalogue.json";
 
+/// Where the control plane finds the certificate that signs its database's.
+/// Not under the catalogue's mount, which nothing can be mounted in.
+const POSTGRES_CA_MOUNT: &str = "/etc/leptoskit-postgres";
+
 /// Where a workload keeps its state, in the volume mounted on `mount`. A
 /// volume's own directory belongs to root, and a worker keeps its key only in
 /// one that is its own: it makes this one.
@@ -151,7 +155,10 @@ pub(super) fn control_plane_documents(
 		json!({"name": "LEPTOSKIT_CLOUD_S3_CHECKSUM_HEADERS", "value": cp.s3_checksum_headers.to_string()}),
 		json!({"name": "LEPTOSKIT_CLOUD_S3_ACCESS_KEY_ID", "valueFrom": {"secretKeyRef": {"name": hot_secret, "key": hot_access}}}),
 		json!({"name": "LEPTOSKIT_CLOUD_S3_SECRET_ACCESS_KEY", "valueFrom": {"secretKeyRef": {"name": hot_secret, "key": hot_key}}}),
-		json!({"name": "LEPTOSKIT_CLOUD_DATABASE_URL", "valueFrom": {"secretKeyRef": {"name": "control-app", "key": "uri"}}}),
+		// Its database only takes TLS, with a certificate of the cluster's own.
+		json!({"name": "LK_CNPG_APP_URI", "valueFrom": {"secretKeyRef": {"name": "control-app", "key": "uri"}}}),
+		json!({"name": "LEPTOSKIT_CLOUD_DATABASE_URL", "value": "$(LK_CNPG_APP_URI)?sslmode=require"}),
+		json!({"name": "PGSSLROOTCERT", "value": format!("{POSTGRES_CA_MOUNT}/ca.crt")}),
 		json!({"name": "LEPTOSKIT_CLOUD_AUTH_KEYS", "valueFrom": {"secretKeyRef": {"name": cp.secret_name, "key": "auth-keys"}}}),
 		json!({"name": "LEPTOSKIT_CLOUD_VAULT_KEYS", "valueFrom": {"secretKeyRef": {"name": cp.secret_name, "key": "vault-keys"}}}),
 		json!({"name": "LEPTOSKIT_CLOUD_SMTP_URL", "valueFrom": {"secretKeyRef": {"name": cp.secret_name, "key": "smtp-url"}}}),
@@ -203,6 +210,14 @@ pub(super) fn control_plane_documents(
 		"seccompProfile": {"type": "RuntimeDefault"}
 	});
 
+	// Without the key that is beside it in the Secret.
+	let postgres_ca = json!({"name": "postgres-ca", "secret": {
+		"secretName": "control-ca",
+		"items": [{"key": "ca.crt", "path": "ca.crt"}]
+	}});
+	let postgres_ca_mount =
+		json!({"name": "postgres-ca", "mountPath": POSTGRES_CA_MOUNT, "readOnly": true});
+
 	// One-shot migration Job (idempotent; also bootstraps the initial operator
 	// account when `bootstrap_operator_email` is set).
 	let mut migrate_pod = platform.clone();
@@ -210,11 +225,13 @@ pub(super) fn control_plane_documents(
 	migrate_pod["automountServiceAccountToken"] = json!(false);
 	migrate_pod["restartPolicy"] = json!("OnFailure");
 	migrate_pod["securityContext"] = pod_security.clone();
+	migrate_pod["volumes"] = json!([postgres_ca]);
 	migrate_pod["containers"] = json!([{
 		"name": "migrate",
 		"image": cp.image,
 		"args": ["migrate"],
 		"env": env,
+		"volumeMounts": [postgres_ca_mount],
 		"resources": {
 			"requests": {"cpu": "100m", "memory": "128Mi"},
 			"limits": {"cpu": "500m", "memory": "512Mi"}
@@ -274,7 +291,8 @@ pub(super) fn control_plane_documents(
 	serve_pod["automountServiceAccountToken"] = json!(false);
 	serve_pod["securityContext"] = pod_security;
 	serve_pod["volumes"] = json!([
-		{"name": "price-catalogue", "configMap": {"name": PRICE_CATALOGUE_CONFIG_MAP}}
+		{"name": "price-catalogue", "configMap": {"name": PRICE_CATALOGUE_CONFIG_MAP}},
+		postgres_ca
 	]);
 	serve_pod["containers"] = json!([{
 		"name": "control",
@@ -283,7 +301,8 @@ pub(super) fn control_plane_documents(
 		"ports": [{"name": "http", "containerPort": 8080}],
 		"env": serve_env,
 		"volumeMounts": [
-			{"name": "price-catalogue", "mountPath": PRICE_CATALOGUE_MOUNT, "readOnly": true}
+			{"name": "price-catalogue", "mountPath": PRICE_CATALOGUE_MOUNT, "readOnly": true},
+			postgres_ca_mount
 		],
 		"readinessProbe": {"httpGet": {"path": "/readyz", "port": 8080}, "initialDelaySeconds": 5, "periodSeconds": 10},
 		"livenessProbe": {"httpGet": {"path": "/healthz", "port": 8080}, "initialDelaySeconds": 15, "periodSeconds": 20},
@@ -370,6 +389,14 @@ pub(super) fn control_plane_documents(
 		"name": "control-app",
 		"keys": ["uri"],
 		"purpose": "Control plane CNPG database connection URI",
+		"source": "CNPG Cluster/control generates this; do not precreate",
+		"createdBy": "cnpg"
+	}));
+	required.push(json!({
+		"namespace": CONTROL_NAMESPACE,
+		"name": "control-ca",
+		"keys": ["ca.crt"],
+		"purpose": "Private CA certificate signing the control plane's Postgres server",
 		"source": "CNPG Cluster/control generates this; do not precreate",
 		"createdBy": "cnpg"
 	}));
@@ -571,6 +598,7 @@ pub(super) fn worker_documents(
 			"keys": ["ca.crt"],
 			"purpose": format!("Private CA certificate signing shared CNPG shard `{shard_name}`"),
 			"source": format!("copied from database/{shard_name}-ca secret"),
+			"copyOf": {"namespace": "database", "name": format!("{shard_name}-ca")},
 			"createdBy": "operator"
 		}));
 	}
@@ -680,6 +708,7 @@ pub(super) fn worker_documents(
 		"keys": ["ca.crt"],
 		"purpose": "Private CA certificate signing the shared CNPG Postgres server",
 		"source": "copied from database/shared-ca secret",
+		"copyOf": {"namespace": "database", "name": "shared-ca"},
 		"createdBy": "operator"
 	}));
 	required.extend(shard_required);

@@ -59,6 +59,8 @@ struct Cluster {
 	silent: u32,
 	/// A workload that never becomes ready, as `namespace/name`.
 	stuck: Option<&'static str>,
+	/// Whether the next look at a rollout still sees the one before it.
+	stale: bool,
 	/// What a node's setup says when it fails.
 	setup_fails: Option<&'static str>,
 	/// Whether migrations fail.
@@ -144,7 +146,9 @@ fn same(live: &Value, wanted: &Value) -> bool {
 	let spoken = |object: &Value| {
 		let mut object = object.clone();
 		object.as_object_mut().unwrap().remove("status");
-		let metadata = object["metadata"].as_object_mut().unwrap();
+		let Some(metadata) = object["metadata"].as_object_mut() else {
+			return object;
+		};
 		if let Some(annotations) = metadata
 			.get_mut("annotations")
 			.and_then(Value::as_object_mut)
@@ -227,13 +231,16 @@ impl CommandRunner for Cluster {
 					.collect();
 				Ok(json!({"items": jobs}).to_string())
 			}
-			["get", "secret", name, "--ignore-not-found", ..] => {
-				let keys = self
+			["get", "secret", name, "--ignore-not-found", "-o", template] => {
+				let data = self
 					.objects
 					.get(&key("secret", namespace, name))
-					.and_then(|secret| secret["data"].as_object())
-					.map(|data| data.keys().cloned().collect::<Vec<_>>().join(" "));
-				Ok(keys.unwrap_or_default())
+					.and_then(|secret| secret["data"].as_object());
+				let answer = match template.split('"').nth(1) {
+					Some(key) => data.and_then(|data| data[key].as_str()).map(str::to_owned),
+					None => data.map(|data| data.keys().cloned().collect::<Vec<_>>().join(" ")),
+				};
+				Ok(answer.unwrap_or_default())
 			}
 			["get", kind, name, "--ignore-not-found", ..] => Ok(self
 				.objects
@@ -264,13 +271,16 @@ impl CommandRunner for Cluster {
 			}
 			["rollout", "status", workload, _] => {
 				let name = workload.split('/').next_back().unwrap();
-				if self.stuck == Some(format!("{namespace}/{name}").as_str()) {
+				if std::mem::take(&mut self.stale)
+					|| self.stuck == Some(format!("{namespace}/{name}").as_str())
+				{
 					return refuse("deployment exceeded its progress deadline");
 				}
 				Ok(String::new())
 			}
 			["rollout", "undo", workload, to @ ..] => {
 				self.stuck = None;
+				self.stale = true;
 				self.changes.push(
 					format!("undo {workload} {}", to.join(" "))
 						.trim()
@@ -434,6 +444,23 @@ fn an_update_sets_the_node_up_migrates_and_rolls_out_in_order() {
 	);
 	// Its scripts name the administrators' addresses.
 	assert!(!cluster.has("configmap", "leptoskit-platform", "node-setup-box-0"));
+}
+
+#[test]
+fn a_renewed_certificate_reaches_the_worker() {
+	let mut cluster = cluster();
+	let renewed = json!({"kind": "Secret", "data": {"ca.crt": "bmV3", "ca.key": "c2VjcmV0"}});
+	cluster.put("Secret", "database", "shared-ca", renewed);
+	let (said, result) = update(&mut cluster, &release());
+	result.unwrap();
+
+	let copy = cluster.object("secret", "kube-system", "cluster-worker-postgres-ca");
+	assert_eq!(copy["data"], json!({"ca.crt": "bmV3"}));
+	assert!(
+		cluster.order("secret/cluster-worker-postgres-ca")
+			< cluster.order("deployment/cluster-worker")
+	);
+	assert!(said.iter().all(|line| !line.contains("bmV3")), "{said:?}");
 }
 
 #[test]

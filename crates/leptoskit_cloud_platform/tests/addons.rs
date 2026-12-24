@@ -548,14 +548,20 @@ fn the_generated_control_plane_carries_a_price_catalogue() {
 	assert_eq!(
 		pod["volumes"],
 		serde_json::json!([
-			{"name": "price-catalogue", "configMap": {"name": "control-price-catalogue"}}
+			{"name": "price-catalogue", "configMap": {"name": "control-price-catalogue"}},
+			// The key that signs with it stays out of the pod.
+			{"name": "postgres-ca", "secret": {
+				"secretName": "control-ca",
+				"items": [{"key": "ca.crt", "path": "ca.crt"}]
+			}}
 		])
 	);
 	let container = &pod["containers"][0];
 	assert_eq!(
 		container["volumeMounts"],
 		serde_json::json!([
-			{"name": "price-catalogue", "mountPath": "/etc/leptoskit", "readOnly": true}
+			{"name": "price-catalogue", "mountPath": "/etc/leptoskit", "readOnly": true},
+			{"name": "postgres-ca", "mountPath": "/etc/leptoskit-postgres", "readOnly": true}
 		])
 	);
 	let env = container["env"].as_array().unwrap();
@@ -565,6 +571,15 @@ fn the_generated_control_plane_carries_a_price_catalogue() {
 			.unwrap_or_else(|| panic!("{name} in the control plane's env"))
 			.clone()
 	};
+	for (name, value) in [
+		(
+			"LEPTOSKIT_CLOUD_DATABASE_URL",
+			"$(LK_CNPG_APP_URI)?sslmode=require",
+		),
+		("PGSSLROOTCERT", "/etc/leptoskit-postgres/ca.crt"),
+	] {
+		assert_eq!(named(name)["value"], value);
+	}
 	assert_eq!(
 		named("LEPTOSKIT_CLOUD_PRICE_CATALOGUE"),
 		serde_json::json!({

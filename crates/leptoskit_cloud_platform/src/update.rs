@@ -482,47 +482,58 @@ impl Session<'_> {
 		Ok(changes)
 	}
 
-	/// Looks for the Secrets that only an operator can make.
-	fn operator_secrets_exist(&mut self, documents: &[Document]) -> Result<(), PlatformError> {
-		let inventory: Vec<Value> = documents
+	/// The Secrets an operator has to make, as the settings list them.
+	fn operator_secrets(documents: &[Document]) -> Result<Vec<Value>, PlatformError> {
+		let mut inventory: Vec<Value> = documents
 			.iter()
 			.find(|document| document.name() == "required-secrets")
 			.and_then(|document| document.value["data"]["requirements.json"].as_str())
 			.map(serde_json::from_str)
 			.transpose()?
 			.unwrap_or_default();
+		inventory.retain(|secret| secret["createdBy"] == "operator" && secret["optional"] != true);
+		Ok(inventory)
+	}
+
+	/// The names of a Secret's keys alone: what they hold isn't this program's
+	/// to read.
+	fn keys_of(&mut self, secret: &Value) -> Result<BTreeSet<String>, PlatformError> {
+		let (namespace, name) = named(secret);
+		let keys = self.kubectl(&[
+			"-n",
+			namespace,
+			"get",
+			"secret",
+			name,
+			"--ignore-not-found",
+			"-o",
+			"go-template={{range $key, $value := .data}}{{$key}} {{end}}",
+		])?;
+		Ok(keys.split_whitespace().map(str::to_owned).collect())
+	}
+
+	/// Looks for the Secrets that only an operator can make. One that can be
+	/// copied is there if what it copies is.
+	fn operator_secrets_exist(&mut self, documents: &[Document]) -> Result<(), PlatformError> {
 		let mut missing = Vec::new();
 
-		for secret in inventory
-			.iter()
-			.filter(|secret| secret["createdBy"] == "operator" && secret["optional"] != true)
-		{
-			let (namespace, name) = (
-				secret["namespace"].as_str().unwrap_or_default(),
-				secret["name"].as_str().unwrap_or_default(),
-			);
-			// The keys alone: what they hold isn't this program's to read.
-			let keys = self.kubectl(&[
-				"-n",
-				namespace,
-				"get",
-				"secret",
-				name,
-				"--ignore-not-found",
-				"-o",
-				"go-template={{range $key, $value := .data}}{{$key}} {{end}}",
-			])?;
-			let keys: BTreeSet<&str> = keys.split_whitespace().collect();
+		for secret in Self::operator_secrets(documents)? {
+			let mut keys = self.keys_of(&secret)?;
 
-			for key in secret["keys"]
-				.as_array()
-				.into_iter()
-				.flatten()
-				.filter_map(Value::as_str)
-				.filter(|key| !keys.contains(key))
-			{
-				missing.push(format!("{namespace}/{name} ({key})"));
+			if secret["copyOf"].is_object() {
+				keys.extend(self.keys_of(&secret["copyOf"])?);
 			}
+
+			let (namespace, name) = named(&secret);
+			missing.extend(
+				secret["keys"]
+					.as_array()
+					.into_iter()
+					.flatten()
+					.filter_map(Value::as_str)
+					.filter(|&key| !keys.contains(key))
+					.map(|key| format!("{namespace}/{name} ({key})")),
+			);
 		}
 
 		crate::config::require(
@@ -532,6 +543,63 @@ impl Session<'_> {
 				missing.join(", ")
 			),
 		)
+	}
+
+	/// Brings the copies of the databases' certificates up to date: the
+	/// database operator renews those every few months.
+	fn copy_certificates(&mut self, documents: &[Document]) -> Result<(), PlatformError> {
+		for secret in Self::operator_secrets(documents)? {
+			let original = &secret["copyOf"];
+
+			if !original.is_object() {
+				continue;
+			}
+
+			let mut data = serde_json::Map::new();
+
+			for key in secret["keys"]
+				.as_array()
+				.into_iter()
+				.flatten()
+				.filter_map(Value::as_str)
+			{
+				let value = self.kubectl(&[
+					"-n",
+					named(original).0,
+					"get",
+					"secret",
+					named(original).1,
+					"--ignore-not-found",
+					"-o",
+					&format!("go-template={{{{index .data \"{key}\"}}}}"),
+				])?;
+
+				if !value.trim().is_empty() {
+					data.insert(key.to_owned(), json!(value.trim()));
+				}
+			}
+
+			if data.is_empty() {
+				continue;
+			}
+
+			let (namespace, name) = named(&secret);
+			let file = self.write(
+				"copy.json",
+				&json!({
+					"apiVersion": "v1",
+					"kind": "Secret",
+					"metadata": {"name": name, "namespace": namespace},
+					"data": data
+				}),
+			)?;
+
+			if let Some(changed) = self.apply(&file, false)? {
+				(self.say)(&format!("changed {changed}"));
+			}
+		}
+
+		Ok(())
 	}
 
 	fn nodes_to_set_up(
@@ -635,6 +703,11 @@ impl Session<'_> {
 		phase: &str,
 		documents: &[Document],
 	) -> Result<(), PlatformError> {
+		// The workers mount them.
+		if phase == "60-workers" {
+			self.copy_certificates(documents)?;
+		}
+
 		let documents: Vec<&Document> = documents
 			.iter()
 			.filter(|document| document.phase == phase)
@@ -824,7 +897,16 @@ impl Session<'_> {
 			undo.push(&to);
 		}
 		self.kubectl(&undo)?;
-		self.kubectl(&status)?;
+
+		// What the release ran into is said of the old one too, until the
+		// cluster has looked at it again.
+		for left in (0..12).rev() {
+			match self.kubectl(&status) {
+				Ok(_) => break,
+				Err(error) if left == 0 => return Err(error),
+				Err(_) => (self.pause)(POLL),
+			}
+		}
 		Err(PlatformError::Invalid(format!(
 			"{name} didn't become ready on this release, and runs what it ran before: {failure}"
 		)))
@@ -866,6 +948,14 @@ impl Session<'_> {
 			"another update has been going on for an hour".to_owned(),
 		))
 	}
+}
+
+/// The namespace and the name an entry of the Secrets' list gives.
+fn named(secret: &Value) -> (&str, &str) {
+	(
+		secret["namespace"].as_str().unwrap_or_default(),
+		secret["name"].as_str().unwrap_or_default(),
+	)
 }
 
 /// Which revision of its pods a workload is on.
