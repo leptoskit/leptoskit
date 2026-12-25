@@ -106,7 +106,7 @@ kubectl -n keda wait --for=condition=Available deployment --all --timeout=300s
 kubectl -n kube-system get deployment,daemonset,service -l app.kubernetes.io/name=traefik
 kubectl -n database wait --for=condition=Ready cluster/shared --timeout=600s
 kubectl -n database get cluster shared -o yaml
-kubectl -n database get scheduledbackup,backup
+kubectl get scheduledbackup,backup -A
 kubectl wait --for=condition=Ready clusterissuer/apps --timeout=300s
 kubectl -n kube-system wait --for=condition=Ready certificate/apps-wildcard --timeout=600s
 kubectl -n registry wait --for=condition=Ready certificate/registry --timeout=600s
@@ -121,7 +121,7 @@ Confirm the HTTP interceptor proxy Service has ready endpoints and is reachable 
 
 The generated cluster worker role binds ServiceAccount `kube-system/leptoskit-cloud-worker`, which the worker installation supplies. It uses explicit resources and verbs, but Kubernetes RBAC cannot limit a ClusterRole to namespace labels or names that do not yet exist. In particular, Secret list permission exposes Secret data cluster-wide. Restrict job authorization and access to this ServiceAccount; per-tenant RoleBindings plus separate namespace lifecycle authorization are needed for a tighter installation. No live permission or routing check has been run in this slice.
 
-For Postgres, require healthy instances, successful WAL archiving and a completed base backup, then restore into a disposable cluster and verify data. The daily schedule is 02:00 UTC with a six-field CNPG cron expression. Backup prefixes include region and cluster to avoid collisions. Later, the control plane will create one role/database per environment using privileged SQL through a separate administrative credential, or CNPG managed roles and Database resources; this generator creates neither tenant databases nor tenant grants.
+For Postgres, require healthy instances, successful WAL archiving and a completed base backup, then restore into a disposable cluster and verify data. Every database has a daily schedule, `shared` at 02:00 UTC and the control plane's own `control` at 02:30, with a six-field CNPG cron expression, and its first full backup is made as soon as the schedule is there. Backup prefixes include region and cluster to avoid collisions. Later, the control plane will create one role/database per environment using privileged SQL through a separate administrative credential, or CNPG managed roles and Database resources; this generator creates neither tenant databases nor tenant grants.
 
 Run a disposable labeled tenant pod with gVisor. Verify DNS and database connectivity, rejection of platform API/registry/interceptor connections, rejection of forbidden egress and tenant-to-tenant access, and ingress through both Traefik and the interceptor. An object listing cannot prove packet filtering.
 

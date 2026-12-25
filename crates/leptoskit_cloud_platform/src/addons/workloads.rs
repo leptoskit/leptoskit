@@ -261,6 +261,11 @@ pub(super) fn control_plane_documents(
 		),
 	));
 
+	documents.push((
+		"50-control-plane",
+		super::daily_backup(CONTROL_NAMESPACE, "control", "0 30 2 * * *"),
+	));
+
 	let mut env = vec![
 		json!({"name": "LEPTOSKIT_CLOUD_ORIGIN", "value": config.control_origin}),
 		json!({"name": "LEPTOSKIT_CLOUD_APPS_DOMAIN", "value": config.apps_domain}),
