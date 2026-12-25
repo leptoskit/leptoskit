@@ -109,7 +109,7 @@ pub enum DeviceCommand {
 		#[arg(long, default_value = "screenshot")]
 		label: String,
 		/// Also copy the picture to this path.
-		#[arg(long, short, value_name = "PATH")]
+		#[arg(long, short, alias = "output", value_name = "PATH")]
 		out: Option<PathBuf>,
 	},
 	/// Taps an element, or a point with `--at`.
@@ -146,9 +146,8 @@ pub enum DeviceCommand {
 		target: TargetArgs,
 		#[command(flatten)]
 		locator: LocatorArgs,
-		/// The full replacement text. A newline in it presses Enter.
-		#[arg(long)]
-		text: String,
+		#[command(flatten)]
+		text: TextArgs,
 		#[command(flatten)]
 		then: ThenArgs,
 	},
@@ -156,9 +155,8 @@ pub enum DeviceCommand {
 	TypeText {
 		#[command(flatten)]
 		target: TargetArgs,
-		/// The text to send as keystrokes. A newline in it presses Enter.
-		#[arg(long)]
-		text: String,
+		#[command(flatten)]
+		text: TextArgs,
 		#[command(flatten)]
 		then: ThenArgs,
 	},
@@ -250,9 +248,8 @@ pub enum DeviceCommand {
 		target: TargetArgs,
 		#[command(flatten)]
 		locator: LocatorArgs,
-		/// The text it must show.
-		#[arg(long)]
-		text: String,
+		#[command(flatten)]
+		text: TextArgs,
 	},
 	/// Reads the accessibility tree or page source.
 	Source {
@@ -297,8 +294,11 @@ pub enum DeviceCommand {
 		#[arg(long, conflicts_with = "remote")]
 		local: bool,
 		/// The URL to open.
-		#[arg(long)]
-		url: String,
+		#[arg(value_name = "URL", required_unless_present = "url")]
+		address: Option<String>,
+		/// The same as an option.
+		#[arg(long, conflicts_with = "address", hide = true)]
+		url: Option<String>,
 		#[command(flatten)]
 		then: ThenArgs,
 	},
@@ -306,25 +306,26 @@ pub enum DeviceCommand {
 	Appearance {
 		#[command(flatten)]
 		target: TargetArgs,
-		/// Target color mode (`light` or `dark`).
-		#[arg(long, value_enum)]
-		mode: AppearanceArg,
+		/// The colours to show.
+		#[arg(value_enum, value_name = "MODE", required_unless_present = "mode")]
+		colors: Option<AppearanceArg>,
+		/// The same as an option.
+		#[arg(long, value_enum, conflicts_with = "colors", hide = true)]
+		mode: Option<AppearanceArg>,
 	},
 	/// Clears an installed Android app's stored data (`pm clear`).
 	ClearAppData {
 		#[command(flatten)]
 		target: TargetArgs,
-		/// The Android package name.
-		#[arg(long)]
-		identifier: String,
+		#[command(flatten)]
+		app: AppArgs,
 	},
 	/// Launches an installed app by bundle id or package.
 	StartApp {
 		#[command(flatten)]
 		target: TargetArgs,
-		/// The bundle identifier or package name.
-		#[arg(long)]
-		identifier: String,
+		#[command(flatten)]
+		app: AppArgs,
 		#[command(flatten)]
 		then: ThenArgs,
 	},
@@ -332,9 +333,8 @@ pub enum DeviceCommand {
 	StopApp {
 		#[command(flatten)]
 		target: TargetArgs,
-		/// The bundle identifier or package name.
-		#[arg(long)]
-		identifier: String,
+		#[command(flatten)]
+		app: AppArgs,
 	},
 	/// Reads recent system logs.
 	Logs {
@@ -349,16 +349,19 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		target: TargetArgs,
 		/// The `.apk`, `.ipa`, `.app`, or desktop path.
-		#[arg(long)]
-		path: String,
+		#[arg(value_name = "PATH", required_unless_present = "path")]
+		package: Option<String>,
+		/// The same as an option.
+		#[arg(long, conflicts_with = "package", hide = true)]
+		path: Option<String>,
 	},
 	/// Opens an installed app, or launches a desktop binary.
+	#[command(visible_alias = "launch")]
 	Open {
 		#[command(flatten)]
 		target: TargetArgs,
-		/// Bundle id, package, or path. Defaults to `--app`.
-		#[arg(long)]
-		identifier: Option<String>,
+		#[command(flatten)]
+		app: AppArgs,
 		#[command(flatten)]
 		then: ThenArgs,
 	},
@@ -538,6 +541,45 @@ pub struct TargetArgs {
 	/// an action.
 	#[arg(long, value_name = "SECONDS")]
 	pub wait: Option<u64>,
+}
+
+/// Words given as an argument, or after `--text`.
+#[derive(Args, Clone, Debug, Default)]
+pub struct TextArgs {
+	/// The text. A newline in it presses Enter when it is typed.
+	#[arg(value_name = "TEXT")]
+	pub words: Option<String>,
+	/// The text as an option, for one that starts with a dash.
+	#[arg(long, conflicts_with = "words", allow_hyphen_values = true)]
+	pub text: Option<String>,
+}
+
+impl TextArgs {
+	fn given(self) -> Result<String> {
+		self.words
+			.or(self.text)
+			.context("say which text, as in `enter-text @e3 \"Ada\"` or `type-text \"Ada\"`")
+	}
+}
+
+/// An app given as an argument, after `--identifier`, or by `--app`.
+#[derive(Args, Clone, Debug, Default)]
+pub struct AppArgs {
+	/// The app's bundle id or package, or a path. Defaults to `--app`.
+	#[arg(value_name = "APP")]
+	pub name: Option<String>,
+	/// The same as an option.
+	#[arg(long, conflicts_with = "name", hide = true)]
+	pub identifier: Option<String>,
+}
+
+impl AppArgs {
+	fn given(self, target: &TargetArgs) -> Result<String> {
+		self.name
+			.or(self.identifier)
+			.or_else(|| target.app.clone())
+			.context("say which app: its bundle id or package, such as `com.apple.Preferences`")
+	}
 }
 
 /// The wait of a single action. Whoever sends one has usually just seen the
@@ -1170,10 +1212,14 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			text,
 			then,
 		} => {
-			let locator = locator.locator()?;
-			action_document(&target, Step::EnterText { locator, text }, &then, inventory)
+			let step = Step::EnterText {
+				locator: locator.locator()?,
+				text: text.given()?,
+			};
+			action_document(&target, step, &then, inventory)
 		}
 		DeviceCommand::TypeText { target, text, then } => {
+			let text = text.given()?;
 			action_document(&target, Step::TypeText { text }, &then, inventory)
 		}
 		DeviceCommand::PressKey { key, target, then } => {
@@ -1246,7 +1292,7 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			target: target.resolve_with(inventory)?,
 			steps: vec![Step::ExpectText {
 				locator: locator.locator()?,
-				text,
+				text: text.given()?,
 			}],
 		}),
 		DeviceCommand::Source { target } => Ok(Document {
@@ -1276,49 +1322,58 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			device,
 			remote,
 			local,
+			address,
 			url,
 			then,
 		} => {
+			let url = address.or(url).context("say which URL to open")?;
 			let target = open_url_target(kind, device, remote, local);
 			action_document(&target, Step::OpenUrl { url }, &then, inventory)
 		}
-		DeviceCommand::Appearance { target, mode } => Ok(Document {
-			schema_version: SCHEMA_VERSION,
-			target: target.resolve_with(inventory)?,
-			steps: vec![Step::SetAppearance { mode: mode.into() }],
-		}),
-		DeviceCommand::ClearAppData { target, identifier } => Ok(Document {
-			schema_version: SCHEMA_VERSION,
-			target: target.resolve_with(inventory)?,
-			steps: vec![Step::ClearAppData { identifier }],
-		}),
-		DeviceCommand::StartApp {
+		DeviceCommand::Appearance {
 			target,
-			identifier,
-			then,
-		} => {
+			colors,
+			mode,
+		} => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::SetAppearance {
+				mode: colors.or(mode).context("say `light` or `dark`")?.into(),
+			}],
+		}),
+		DeviceCommand::ClearAppData { target, app } => Ok(Document {
+			schema_version: SCHEMA_VERSION,
+			target: target.resolve_with(inventory)?,
+			steps: vec![Step::ClearAppData {
+				identifier: app.given(&target)?,
+			}],
+		}),
+		DeviceCommand::StartApp { target, app, then } => {
 			let step = Step::StartApp {
-				identifier,
+				identifier: app.given(&target)?,
 				arguments: Vec::new(),
 				environment: BTreeMap::default(),
 			};
 			action_document(&target, step, &then, inventory)
 		}
-		DeviceCommand::StopApp { target, identifier } => Ok(Document {
+		DeviceCommand::StopApp { target, app } => Ok(Document {
 			schema_version: SCHEMA_VERSION,
 			target: target.resolve_with(inventory)?,
-			steps: vec![Step::StopApp { identifier }],
+			steps: vec![Step::StopApp {
+				identifier: app.given(&target)?,
+			}],
 		}),
 		DeviceCommand::Logs { target, tail } => logs_document(&target, tail, inventory),
-		DeviceCommand::Install { target, path } => install_document(&target, path, inventory),
-		DeviceCommand::Open {
+		DeviceCommand::Install {
 			target,
-			identifier,
-			then,
+			package,
+			path,
 		} => {
-			let identifier = identifier
-				.or_else(|| target.app.clone())
-				.context("pass --identifier or --app")?;
+			let path = package.or(path).context("say which package to install")?;
+			install_document(&target, path, inventory)
+		}
+		DeviceCommand::Open { target, app, then } => {
+			let identifier = app.given(&target)?;
 			action_document(&target, Step::OpenApp { identifier }, &then, inventory)
 		}
 		DeviceCommand::Sanity {
@@ -2168,7 +2223,8 @@ mod tests {
 				device: Some(device.to_owned()),
 				remote,
 				local,
-				url: "https://example.com".to_owned(),
+				address: Some("https://example.com".to_owned()),
+				url: None,
 				then: ThenArgs::default(),
 			},
 			|local: bool, remote: Option<String>, device: &str| DeviceCommand::Appearance {
@@ -2184,7 +2240,8 @@ mod tests {
 					headful: false,
 			wait: None,
 				},
-				mode: AppearanceArg::Dark,
+				colors: Some(AppearanceArg::Dark),
+				mode: None,
 			},
 			|local: bool, remote: Option<String>, device: &str| DeviceCommand::ClearAppData {
 				target: TargetArgs {
@@ -2199,7 +2256,10 @@ mod tests {
 					headful: false,
 			wait: None,
 				},
-				identifier: "dev.example.app".to_owned(),
+				app: AppArgs {
+					name: Some("dev.example.app".to_owned()),
+					identifier: None,
+				},
 			},
 		] {
 			// Bare --device fails while `bogus` remote is unreachable.

@@ -1,12 +1,14 @@
 //! The device command surface: every action command builds the document it
 //! stands for, without needing a device attached.
 
+use leptoskit_cli::device::AppArgs;
 use leptoskit_cli::device::AppearanceArg;
 use leptoskit_cli::device::BrowserArg;
 use leptoskit_cli::device::DeviceCommand;
 use leptoskit_cli::device::DeviceKindArg;
 use leptoskit_cli::device::LocatorArgs;
 use leptoskit_cli::device::TargetArgs;
+use leptoskit_cli::device::TextArgs;
 use leptoskit_cli::device::ThenArgs;
 use leptoskit_cli::device::document;
 use leptoskit_testing::control::Locator;
@@ -26,6 +28,20 @@ fn target(kind: DeviceKindArg, device: Option<&str>) -> TargetArgs {
 		endpoint: None,
 		headful: false,
 		wait: None,
+	}
+}
+
+fn words(text: &str) -> TextArgs {
+	TextArgs {
+		words: Some(text.to_owned()),
+		text: None,
+	}
+}
+
+fn app(name: &str) -> AppArgs {
+	AppArgs {
+		name: Some(name.to_owned()),
+		identifier: None,
 	}
 }
 
@@ -85,7 +101,7 @@ fn every_action_command_builds_its_document() {
 					locator_css: Some("#name".to_owned()),
 					..Default::default()
 				},
-				text: "hi".to_owned(),
+				text: words("hi"),
 				then: ThenArgs::default(),
 			},
 			"enter_text",
@@ -94,7 +110,7 @@ fn every_action_command_builds_its_document() {
 		(
 			DeviceCommand::TypeText {
 				target: web(),
-				text: "hi".to_owned(),
+				text: words("hi"),
 				then: ThenArgs::default(),
 			},
 			"type_text",
@@ -118,7 +134,7 @@ fn every_action_command_builds_its_document() {
 					locator_id: Some("title".to_owned()),
 					..Default::default()
 				},
-				text: "Welcome".to_owned(),
+				text: words("Welcome"),
 			},
 			"expect_text",
 			TargetKind::Web,
@@ -131,7 +147,7 @@ fn every_action_command_builds_its_document() {
 		(
 			DeviceCommand::StartApp {
 				target: target(DeviceKindArg::IosSimulator, Some("udid")),
-				identifier: "dev.app".to_owned(),
+				app: app("dev.app"),
 				then: ThenArgs::default(),
 			},
 			"start_app",
@@ -140,7 +156,7 @@ fn every_action_command_builds_its_document() {
 		(
 			DeviceCommand::StopApp {
 				target: target(DeviceKindArg::Android, Some("serial")),
-				identifier: "dev.app".to_owned(),
+				app: app("dev.app"),
 			},
 			"stop_app",
 			TargetKind::Android,
@@ -184,7 +200,8 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 				device: Some("serial".to_owned()),
 				remote: None,
 				local: false,
-				url: "https://example.com/?a=1&b=two".to_owned(),
+				address: Some("https://example.com/?a=1&b=two".to_owned()),
+				url: None,
 				then: ThenArgs::default(),
 			},
 			"open_url",
@@ -193,7 +210,8 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 		(
 			DeviceCommand::Appearance {
 				target: target(DeviceKindArg::IosSimulator, Some("udid")),
-				mode: AppearanceArg::Dark,
+				colors: Some(AppearanceArg::Dark),
+				mode: None,
 			},
 			"set_appearance",
 			TargetKind::IosSimulator,
@@ -201,7 +219,7 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 		(
 			DeviceCommand::ClearAppData {
 				target: target(DeviceKindArg::Android, Some("serial")),
-				identifier: "dev.example.app".to_owned(),
+				app: app("dev.example.app"),
 			},
 			"clear_app_data",
 			TargetKind::Android,
@@ -226,7 +244,7 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 					locator_ref: Some("@e2".to_owned()),
 					..Default::default()
 				},
-				text: "hello".to_owned(),
+				text: words("hello"),
 				then: ThenArgs::default(),
 			},
 			"enter_text",
@@ -399,7 +417,8 @@ fn every_new_step_has_its_command() {
 fn install_open_and_sanity_build_documents() {
 	let install = document(DeviceCommand::Install {
 		target: target(DeviceKindArg::Android, Some("emulator-5554")),
-		path: "app.apk".to_owned(),
+		package: Some("app.apk".to_owned()),
+		path: None,
 	})
 	.unwrap();
 	assert_eq!(install.steps[0].action_name(), "install_app");
@@ -408,7 +427,7 @@ fn install_open_and_sanity_build_documents() {
 	open_target.app = Some("dev.example.app".to_owned());
 	let open = document(DeviceCommand::Open {
 		target: open_target,
-		identifier: None,
+		app: AppArgs::default(),
 		then: ThenArgs::default(),
 	})
 	.unwrap();
@@ -416,7 +435,7 @@ fn install_open_and_sanity_build_documents() {
 	assert!(
 		document(DeviceCommand::Open {
 			target: target(DeviceKindArg::Android, Some("emulator-5554")),
-			identifier: None,
+			app: AppArgs::default(),
 			then: ThenArgs::default(),
 		})
 		.is_err()

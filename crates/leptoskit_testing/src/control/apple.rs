@@ -14,6 +14,20 @@ use super::snapshot::apple_bounds;
 /// How far above a control the row it is in is looked for.
 const MAX_ROW_DEPTH: usize = 8;
 
+/// Elements a row is only the frame of.
+const TAKES_INPUT: [&str; 10] = [
+	"Button",
+	"DatePicker",
+	"Link",
+	"Picker",
+	"SearchField",
+	"SecureTextField",
+	"Slider",
+	"Switch",
+	"TextField",
+	"TextView",
+];
+
 /// One Apple screen's layout, read in a single pass before it is printed.
 #[derive(Debug, Default)]
 pub(super) struct Layout {
@@ -74,6 +88,7 @@ impl Layout {
 				}
 				"Switch" => layout.read_switch(node),
 				"Button" => layout.read_button(node),
+				"Cell" => layout.read_cell(node),
 				"Window" => {
 					let mut layers = node;
 					while let (Some(only), true) =
@@ -112,6 +127,28 @@ impl Layout {
 			_ => keys,
 		});
 		layout
+	}
+
+	/// A row without a name of its own only holds the controls in it. One
+	/// with nothing in it either is a gap between groups.
+	fn read_cell(&mut self, cell: Node<'_, '_>) {
+		let named = |node: Node<'_, '_>| {
+			["label", "name", "value"]
+				.into_iter()
+				.any(|name| node.attribute(name).is_some_and(|value| !value.is_empty()))
+		};
+
+		if cell.attribute("label").is_some_and(|label| !label.is_empty()) {
+			return;
+		}
+
+		let mut inside = cell.descendants().filter(Node::is_element).skip(1);
+
+		if inside.clone().any(|node| TAKES_INPUT.contains(&kind(node))) {
+			self.skipped.insert(cell.id());
+		} else if !named(cell) && !inside.any(named) {
+			self.hidden.insert(cell.id());
+		}
 	}
 
 	/// A list row and the button that fills it are one control, which is
@@ -304,6 +341,19 @@ mod tests {
 		let screen = screen(&row);
 		assert_eq!(body(&screen), [r#"@e1 cell "Motion""#]);
 		assert_eq!(screen.refs["e1"].bounds.center(), (70, 125));
+	}
+
+	#[test]
+	fn a_row_without_a_name_gives_way_to_what_is_in_it() {
+		let name = element("TextField", [20, 110, 300, 30], r#"placeholderValue="Name""#, "");
+		let field = element("Cell", [0, 100, 400, 50], "", &name);
+		let gap = element("Cell", [0, 150, 400, 30], "", "");
+		let words = element("StaticText", [20, 190, 300, 30], r#"label="Ringtone""#, "");
+		let words = element("Cell", [0, 180, 400, 50], "", &words);
+		assert_eq!(
+			body(&screen(&(field + &gap + &words))),
+			[r#"@e1 textfield "Name""#, "@e2 cell", r#"text "Ringtone""#]
+		);
 	}
 
 	#[test]
