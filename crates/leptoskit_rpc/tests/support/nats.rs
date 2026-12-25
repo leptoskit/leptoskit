@@ -4,8 +4,7 @@
 //! `LEPTOSKIT_REQUIRE_NATS` is set.
 
 use std::env;
-use std::net::TcpListener;
-use std::net::TcpStream;
+use std::fs;
 use std::path::PathBuf;
 use std::process::Child;
 use std::process::Command;
@@ -18,7 +17,7 @@ use tempfile::TempDir;
 pub struct NatsServer {
 	binary: PathBuf,
 	store: TempDir,
-	port: u16,
+	port: Option<u16>,
 	child: Option<Child>,
 	token: Option<String>,
 }
@@ -50,15 +49,10 @@ impl NatsServer {
 			return None;
 		};
 
-		let port = TcpListener::bind("127.0.0.1:0")
-			.unwrap()
-			.local_addr()
-			.unwrap()
-			.port();
 		let mut server = Self {
 			binary,
 			store: tempfile::tempdir().unwrap(),
-			port,
+			port: None,
 			child: None,
 			token,
 		};
@@ -68,7 +62,7 @@ impl NatsServer {
 
 	/// Where clients connect.
 	pub fn url(&self) -> String {
-		format!("nats://127.0.0.1:{}", self.port)
+		format!("nats://127.0.0.1:{}", self.port.expect("it was started"))
 	}
 
 	/// Stops the server, as a crash would, keeping what `JetStream` stored.
@@ -81,6 +75,10 @@ impl NatsServer {
 
 	/// Starts it again on the same port and store, and returns once it
 	/// accepts connections.
+	///
+	/// The first time the server picks its port and says which. A free one
+	/// picked here could go to two servers at once: the second would stop, and
+	/// its test would use the first's until that ended.
 	pub fn restart(&mut self) {
 		self.stop();
 		let mut command = Command::new(&self.binary);
@@ -89,24 +87,45 @@ impl NatsServer {
 			command.args(["--auth", token]);
 		}
 
+		let port = self.port.map_or("-1".to_owned(), |port| port.to_string());
 		let child = command
-			.args(["-js", "-a", "127.0.0.1", "-p"])
-			.arg(self.port.to_string())
-			.arg("-sd")
+			.args(["-js", "-a", "127.0.0.1", "-p", &port, "-sd"])
+			.arg(self.store.path())
+			.arg("--ports_file_dir")
 			.arg(self.store.path())
 			.stdin(Stdio::null())
 			.stdout(Stdio::null())
 			.stderr(Stdio::null())
 			.spawn()
 			.expect("run nats-server");
+		let said = self.store.path().join(format!(
+			"{}_{}.ports",
+			self.binary.file_name().unwrap().display(),
+			child.id()
+		));
 		self.child = Some(child);
 		let deadline = Instant::now() + Duration::from_secs(20);
 
-		while TcpStream::connect(("127.0.0.1", self.port)).is_err() {
+		self.port = Some(loop {
+			if let Some(port) = fs::read_to_string(&said)
+				.ok()
+				.as_deref()
+				.and_then(client_port)
+			{
+				break port;
+			}
+
 			assert!(Instant::now() < deadline, "nats-server didn't start");
 			std::thread::sleep(Duration::from_millis(20));
-		}
+		});
 	}
+}
+
+/// The port in a server's own list, such as `{"nats":["nats://127.0.0.1:4222"]}`.
+/// `None` for one it hasn't finished writing.
+fn client_port(list: &str) -> Option<u16> {
+	let list: serde_json::Value = serde_json::from_str(list).ok()?;
+	list["nats"][0].as_str()?.rsplit_once(':')?.1.parse().ok()
 }
 
 impl Drop for NatsServer {
