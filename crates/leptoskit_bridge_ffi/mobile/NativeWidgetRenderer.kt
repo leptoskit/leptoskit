@@ -317,13 +317,23 @@ internal class NativeWidgetRenderer(
      * Carries out a one-shot focus request. A text field takes input focus.
      * Other views take it only outside touch mode, as with a keyboard, a
      * braille display or a remote, so TalkBack's cursor is moved to them as well.
+     *
+     * TalkBack follows input focus by itself, and only then does it know where to go back to when a window over
+     * the page closes. Android's autofill opens one as soon as a field has focus.
      */
     private fun moveFocus() {
         val view = focusTarget?.let { widgets[it] } ?: return
 
         returning = null
+        val hadFocus = view.isFocused
+
         if (!view.requestFocus()) holdFocus(view)
-        focusScreenReader(view)
+
+        if (hadFocus || !view.isFocused) {
+            focusScreenReader(view)
+        } else {
+            view.postDelayed({ if (view.isFocused && !view.isAccessibilityFocused) focusScreenReader(view) }, FOLLOW_PAUSE)
+        }
     }
 
     /**
@@ -1117,6 +1127,9 @@ internal class NativeWidgetRenderer(
         const val SCROLL = 5
         const val PRESS_IN = 8
         const val PRESS_OUT = 9
+
+        /** In milliseconds. After this TalkBack hasn't followed focus. Shorter than [NativeAccessibility.FOCUS_PAUSE]. */
+        const val FOLLOW_PAUSE = 300L
         const val DISMISS = 10
 
         fun keyName(keyEvent: KeyEvent): String? =
