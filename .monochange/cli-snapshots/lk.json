@@ -5417,6 +5417,67 @@
               "path": [
                 "cloud",
                 "operator",
+                "workers"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Lists the cloud's workers, newest first, with when each last asked for work",
+              "description": "Lists the cloud's workers, newest first, with when each last asked for work.\n\nA worker that runs asks all the time, so one that hasn't for a few minutes is stopped, or can't reach the cloud. Jobs for it wait until it is back.",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              }
+            },
+            {
+              "path": [
+                "cloud",
+                "operator",
+                "jobs"
+              ],
+              "hidden": false,
+              "max_bump": "major",
+              "summary": "Lists the jobs the cloud's workers have yet to finish, newest first",
+              "parser": {
+                "flags_are_posix_noncompliant": false,
+                "options_must_precede_arguments": false,
+                "option_arg_separators": [
+                  " ",
+                  "="
+                ]
+              },
+              "options": [
+                {
+                  "names": [
+                    "--state"
+                  ],
+                  "canonical_name": "--state",
+                  "hidden": false,
+                  "global": false,
+                  "summary": "Only the jobs in this state, those that are over included",
+                  "value": {
+                    "kind": "enum",
+                    "required": false,
+                    "repeatable": true,
+                    "variadic": false,
+                    "enum_values": [
+                      "queued",
+                      "leased",
+                      "unknown",
+                      "done",
+                      "abandoned"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "path": [
+                "cloud",
+                "operator",
                 "solana"
               ],
               "hidden": false,
