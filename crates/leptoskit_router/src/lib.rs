@@ -139,6 +139,12 @@ pub mod __private {
 	pub use crate::pattern::Shape;
 	pub use crate::router::render_lazy;
 
+	/// Builds the page of the route at `index`, which keeps what it remembers
+	/// to itself.
+	pub fn on_page(index: usize, build: impl FnOnce() -> Element) -> Element {
+		leptoskit_native::remember::within(&index, build)
+	}
+
 	/// Reads a route from a shape's captures and the URL's query, or `None`
 	/// when its path values do not parse.
 	pub type ReadRoute<R> = fn(&Captures, &crate::RouteUrl) -> Option<R>;

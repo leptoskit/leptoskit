@@ -791,6 +791,7 @@ impl IntoView for Element {{ fn into_view(self) -> Element {{ self }} }}
 pub mod __private {{
     use super::*;
     pub use super::{{Element, IntoView, View}};
+    pub fn on_page(_index: usize, build: impl FnOnce() -> Element) -> Element {{ build() }}
     pub fn render_lazy<R, F, Fut>(
         _nav: &Router<R>,
         _key: &str,

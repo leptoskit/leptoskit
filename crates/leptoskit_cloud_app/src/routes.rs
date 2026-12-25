@@ -914,12 +914,18 @@ impl ::leptoskit_router::Render for Route {
 	#[allow(clippy::too_many_lines, reason = "one match arm for each route")]
 	fn render(&self, navigation: &Navigation) -> ::leptoskit_router::__private::Element {
 		match self {
-			Self::Home => {
-				::leptoskit_router::__private::IntoView::into_view(index::Page(navigation))
-			}
+			Self::Home => ::leptoskit_router::__private::IntoView::into_view(
+				::leptoskit_router::__private::on_page(0, || {
+					::leptoskit_router::__private::IntoView::into_view(index::Page(navigation))
+				}),
+			),
 			Self::Account => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::account::Page(navigation),
+					::leptoskit_router::__private::on_page(1, || {
+						::leptoskit_router::__private::IntoView::into_view(console::account::Page(
+							navigation,
+						))
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(console::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -928,16 +934,24 @@ impl ::leptoskit_router::Render for Route {
 				))
 			}
 			Self::Device(route) => {
-				let view = ::leptoskit_router::__private::IntoView::into_view(sheet::device::Page(
-					route, navigation,
-				));
+				let view = ::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(2, || {
+						::leptoskit_router::__private::IntoView::into_view(sheet::device::Page(
+							route, navigation,
+						))
+					}),
+				);
 				::leptoskit_router::__private::IntoView::into_view(sheet::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
 				))
 			}
 			Self::Invitations(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					sheet::invitations::Page(route, navigation),
+					::leptoskit_router::__private::on_page(3, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							sheet::invitations::Page(route, navigation),
+						)
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(sheet::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -945,7 +959,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::Operator => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::operator::Page(navigation),
+					::leptoskit_router::__private::on_page(4, || {
+						::leptoskit_router::__private::IntoView::into_view(console::operator::Page(
+							navigation,
+						))
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(console::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -955,7 +973,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::Organizations => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::organizations::Page(navigation),
+					::leptoskit_router::__private::on_page(5, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							console::organizations::Page(navigation),
+						)
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(console::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -964,16 +986,24 @@ impl ::leptoskit_router::Render for Route {
 				))
 			}
 			Self::Review(route) => {
-				let view = ::leptoskit_router::__private::IntoView::into_view(sheet::review::Page(
-					route, navigation,
-				));
+				let view = ::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(6, || {
+						::leptoskit_router::__private::IntoView::into_view(sheet::review::Page(
+							route, navigation,
+						))
+					}),
+				);
 				::leptoskit_router::__private::IntoView::into_view(sheet::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
 				))
 			}
 			Self::SignIn(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					sheet::sign_in::index::Page(route, navigation),
+					::leptoskit_router::__private::on_page(7, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							sheet::sign_in::index::Page(route, navigation),
+						)
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(sheet::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -981,7 +1011,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::Welcome => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					sheet::welcome::Page(navigation),
+					::leptoskit_router::__private::on_page(8, || {
+						::leptoskit_router::__private::IntoView::into_view(sheet::welcome::Page(
+							navigation,
+						))
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(sheet::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -989,7 +1023,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::Join(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					sheet::organizations::join::Page(route, navigation),
+					::leptoskit_router::__private::on_page(9, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							sheet::organizations::join::Page(route, navigation),
+						)
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(sheet::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -997,7 +1035,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::Setup(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					sheet::organizations::setup::Page(route, navigation),
+					::leptoskit_router::__private::on_page(10, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							sheet::organizations::setup::Page(route, navigation),
+						)
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(sheet::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -1005,7 +1047,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::SignInEmail(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					sheet::sign_in::email::Page(route, navigation),
+					::leptoskit_router::__private::on_page(11, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							sheet::sign_in::email::Page(route, navigation),
+						)
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(sheet::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -1013,7 +1059,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::Org(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::org::index::Page(route, navigation),
+					::leptoskit_router::__private::on_page(12, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							console::org::index::Page(route, navigation),
+						)
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(console::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -1023,7 +1073,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::OrgNew(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::org::new::Page(route, navigation),
+					::leptoskit_router::__private::on_page(13, || {
+						::leptoskit_router::__private::IntoView::into_view(console::org::new::Page(
+							route, navigation,
+						))
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(console::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -1033,7 +1087,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::OrgBilling(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::org::settings::billing::Page(route, navigation),
+					::leptoskit_router::__private::on_page(14, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							console::org::settings::billing::Page(route, navigation),
+						)
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(console::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -1043,7 +1101,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::OrgSettings(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::org::settings::organization::Page(route, navigation),
+					::leptoskit_router::__private::on_page(15, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							console::org::settings::organization::Page(route, navigation),
+						)
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(console::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -1053,7 +1115,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::OrgProject(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::org::project::index::Page(route, navigation),
+					::leptoskit_router::__private::on_page(16, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							console::org::project::index::Page(route, navigation),
+						)
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(console::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -1063,7 +1129,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::OrgProjectSettings(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::org::project::settings::Page(route, navigation),
+					::leptoskit_router::__private::on_page(17, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							console::org::project::settings::Page(route, navigation),
+						)
+					}),
 				);
 				::leptoskit_router::__private::IntoView::into_view(console::layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
@@ -1073,7 +1143,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::OrgProjectEnv(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::org::project::env::index::Page(route, navigation),
+					::leptoskit_router::__private::on_page(18, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							console::org::project::env::index::Page(route, navigation),
+						)
+					}),
 				);
 				let view = ::leptoskit_router::__private::IntoView::into_view(
 					console::org::project::env::layout::Layout(
@@ -1090,7 +1164,13 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::EnvOrganizations(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::org::project::env::organizations::index::Page(route, navigation),
+					::leptoskit_router::__private::on_page(19, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							console::org::project::env::organizations::index::Page(
+								route, navigation,
+							),
+						)
+					}),
 				);
 				let view = ::leptoskit_router::__private::IntoView::into_view(
 					console::org::project::env::layout::Layout(
@@ -1107,7 +1187,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::EnvUsers(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::org::project::env::users::index::Page(route, navigation),
+					::leptoskit_router::__private::on_page(20, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							console::org::project::env::users::index::Page(route, navigation),
+						)
+					}),
 				);
 				let view = ::leptoskit_router::__private::IntoView::into_view(
 					console::org::project::env::layout::Layout(
@@ -1124,9 +1208,13 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::EnvOrganization(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::org::project::env::organizations::organization::Page(
-						route, navigation,
-					),
+					::leptoskit_router::__private::on_page(21, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							console::org::project::env::organizations::organization::Page(
+								route, navigation,
+							),
+						)
+					}),
 				);
 				let view = ::leptoskit_router::__private::IntoView::into_view(
 					console::org::project::env::layout::Layout(
@@ -1143,7 +1231,11 @@ impl ::leptoskit_router::Render for Route {
 			}
 			Self::EnvUser(route) => {
 				let view = ::leptoskit_router::__private::IntoView::into_view(
-					console::org::project::env::users::user::Page(route, navigation),
+					::leptoskit_router::__private::on_page(22, || {
+						::leptoskit_router::__private::IntoView::into_view(
+							console::org::project::env::users::user::Page(route, navigation),
+						)
+					}),
 				);
 				let view = ::leptoskit_router::__private::IntoView::into_view(
 					console::org::project::env::layout::Layout(
@@ -1158,9 +1250,11 @@ impl ::leptoskit_router::Render for Route {
 					navigation,
 				))
 			}
-			Self::NotFound(_) => {
-				::leptoskit_router::__private::IntoView::into_view(not_found::Page())
-			}
+			Self::NotFound(_) => ::leptoskit_router::__private::IntoView::into_view(
+				::leptoskit_router::__private::on_page(23, || {
+					::leptoskit_router::__private::IntoView::into_view(not_found::Page())
+				}),
+			),
 		}
 	}
 }

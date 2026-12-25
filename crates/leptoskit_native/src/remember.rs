@@ -38,6 +38,10 @@
 //! than its position. Rows built some other way, with a loop, name their own
 //! value with [`remember_keyed`] and the row's key.
 //!
+//! Pages that take turns in the same place are told apart by [`within`], or a
+//! helper that two of them call would hand one page's value to the next. The
+//! routes that `leptoskit_router` generates do that.
+//!
 //! A value lives as long as the screen keeps asking for it. Once a whole build
 //! finishes without reaching it — the route changed, or a branch that held it
 //! stopped rendering — the value is released and its signal disposed. State
@@ -558,6 +562,45 @@ pub(crate) fn in_row<T>(key: u64, build: impl FnOnce() -> T) -> T {
 	build()
 }
 
+/// Builds one of the pages that take turns in the same place, so what it
+/// remembers is its own.
+///
+/// `page` tells them apart. A component used on two pages runs the same line
+/// on both, which would otherwise carry the first page's value over to the
+/// second. Generated routes do this for every page, and what a layout
+/// remembers around the page stays. A value named with [`remember_keyed`]
+/// belongs to the whole screen, and is shared as before.
+///
+/// ```
+/// use leptoskit_native::reactive::Get;
+/// use leptoskit_native::reactive::RwSignal;
+/// use leptoskit_native::reactive::Set;
+/// use leptoskit_native::remember::ScreenState;
+/// use leptoskit_native::remember::remember;
+/// use leptoskit_native::remember::within;
+///
+/// fn search_box() -> RwSignal<String> {
+/// 	remember(String::new)
+/// }
+///
+/// # leptoskit_native::reactive::Owner::new().with(|| {
+/// let state = ScreenState::new();
+/// state.provide();
+/// state
+/// 	.build(|| within("notes", search_box))
+/// 	.set("milk".to_owned());
+/// assert_eq!(state.build(|| within("people", search_box)).get(), "");
+/// # });
+/// ```
+pub fn within<K, T>(page: &K, build: impl FnOnce() -> T) -> T
+where
+	K: Hash + ?Sized,
+{
+	let row = BUILDING.with_borrow(|building| building.last().map_or(0, |building| building.row));
+
+	in_row(hash_key(&(row, hash_key(page))), build)
+}
+
 /// The signal this call site holds on the current screen, created from `init`
 /// on the first build that reaches it.
 ///
@@ -687,6 +730,28 @@ mod tests {
 			text.set("four".to_owned());
 			let (number, text) = state.build(|| (field::<u8>(), field::<String>()));
 			assert_eq!((number.get(), text.get()), (4, "four".to_owned()));
+		});
+	}
+
+	#[test]
+	fn a_component_on_two_pages_keeps_a_value_for_each() {
+		let (owner, state) = screen();
+		let counter = || remember(|| 0);
+		// The layout around the page asks for a value of its own.
+		let build = |page: &str| state.build(|| (remember(|| 0), within(page, counter)));
+		owner.with(|| {
+			let (layout, notes) = build("notes");
+			layout.set(1);
+			notes.set(2);
+			let (layout, notes) = build("notes");
+			assert_eq!((layout.get(), notes.get()), (1, 2));
+
+			let (layout, people) = build("people");
+			assert_eq!((layout.get(), people.get()), (1, 0));
+			assert_eq!(state.len(), 2, "the last page's value is released");
+
+			let (_, notes) = build("notes");
+			assert_eq!(notes.get(), 0, "coming back starts over");
 		});
 	}
 
