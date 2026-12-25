@@ -1,6 +1,6 @@
 // The iPhone simulator: the system's own apps, checked in their databases and
 // preferences rather than on screen.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { answered, event, eventually, how, siteTasks } from "./shared.mjs";

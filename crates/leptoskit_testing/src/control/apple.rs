@@ -428,6 +428,7 @@ fn cover(layer: Node<'_, '_>, earlier: &[Node<'_, '_>], sheets: bool) -> Option<
 
 #[cfg(test)]
 mod tests {
+	use super::super::scroll::Direction;
 	use super::super::snapshot::SnapshotOptions;
 	use super::super::snapshot::SnapshotResult;
 	use super::super::snapshot::render_snapshot;
@@ -648,6 +649,33 @@ mod tests {
 				"  @e2 button \"Choose\"",
 			]
 		);
+	}
+
+	#[test]
+	fn a_long_web_page_stays_when_its_first_screen_is_scrolled_away() {
+		let row = |name: &str, y: i64| {
+			element(
+				"StaticText",
+				[16, y, 200, 40],
+				&format!(r#"label="{name}""#),
+				"",
+			)
+		};
+		let people = element(
+			"Other",
+			[0, -933, 402, 3934],
+			r#"label="People""#,
+			&[row("Ana", -815), row("Bo", 100), row("Zara", 2845)].concat(),
+		);
+		let seen = screen(&element("Other", [0, -933, 402, 874], "", &people));
+		assert!(
+			seen.output.contains(r#"text "Bo""#) && !seen.output.contains(r#"text "Ana""#),
+			"{}",
+			seen.output
+		);
+		assert!(seen.beside.iter().any(|(way, entry)| {
+			*way == Direction::Down && entry.label.as_deref() == Some("Zara")
+		}));
 	}
 
 	#[test]

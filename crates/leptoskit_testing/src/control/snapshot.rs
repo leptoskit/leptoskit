@@ -1199,6 +1199,17 @@ fn note_outside(
 	);
 }
 
+/// Whether something in `xml` is on the screen, when `xml` itself is not.
+fn reaches_screen(xml: roxmltree::Node<'_, '_>, ctx: &WalkContext) -> bool {
+	xml.descendants()
+		.skip(1)
+		.filter(roxmltree::Node::is_element)
+		.filter_map(|inner| parse_node_bounds(inner, ctx.flavor))
+		.any(|bounds| {
+			!bounds.is_empty() && bounds.clip_to_screen(ctx.screen_w, ctx.screen_h).is_some()
+		})
+}
+
 fn is_suppressed_duplicate_label(
 	xml: roxmltree::Node<'_, '_>,
 	ctx: &WalkContext,
@@ -1252,6 +1263,12 @@ fn visit_walk_node<'a, 'input>(
 		}
 		Some(rect) => {
 			let clipped = rect.clip_to_screen(ctx.screen_w, ctx.screen_h);
+			// A page in Safari scrolls away with the box it began in, while its
+			// content is longer than that and still here.
+			if clipped.is_none() && ctx.flavor == XmlFlavor::Apple && reaches_screen(xml, ctx) {
+				push_children_frame(stack, budget, xml, state);
+				return;
+			}
 			if clipped.is_none() {
 				if !ctx.layout.is_skipped(xml) {
 					note_outside(xml, ctx, rect, budget);
