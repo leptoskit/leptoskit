@@ -809,8 +809,10 @@ fn a_crash_during_a_build_publishes_nothing_and_the_next_image_recovers() -> Res
 		"the build crashes after the committed seed: {}",
 		support::stderr_so_far(&server),
 	);
+	// An abort can leave a core dump, and the process only ends once that's
+	// written. A busy machine has taken more than 15 seconds over it.
 	let status = server
-		.wait_within(Duration::from_secs(15))
+		.wait_within(Duration::from_secs(60))
 		.expect("the crashed build ends the process");
 	assert!(
 		!status.success(),
