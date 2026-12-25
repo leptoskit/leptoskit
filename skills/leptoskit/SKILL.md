@@ -1,6 +1,6 @@
 ---
 name: leptoskit
-description: Build, run, test, debug, and ship full-stack Rust apps with leptoskit—one typed builder UI tree rendering to browser DOM (SSR, hydration, islands) and real native widgets on iOS, Android, macOS, Windows, Linux, terminal, browser extensions, and experimental HarmonyOS, Meta Quest, Wear OS, and watchOS, plus RPC/LKW wire, SQLite/Postgres DB, auth/OIDC IdP, real-time live queries, notifications, app MCP servers, runtime generative UI, DevTools/trace replay, and LeptosKit Cloud or self-hosted infra.
+description: Build, run, test, debug, and ship full-stack Rust apps with leptoskit—one typed builder UI tree rendering to browser DOM (SSR, hydration, islands) and real native widgets on iOS, Android, macOS, Windows, Linux, terminal, browser extensions, and experimental HarmonyOS, Meta Quest, Wear OS, and watchOS, plus RPC/LKW wire, SQLite/Postgres DB, auth/OIDC IdP, real-time live queries, notifications, app MCP servers, runtime generative UI, DevTools/trace replay, and LeptosKit Cloud or self-hosted infra. Also controls any app on iOS simulators, Android emulators, phones, desktops, and websites (`lk device`, `lk mcp serve`): use it to open, tap, type, scroll, read the screen, or take a screenshot there, with or without a leptoskit project.
 ---
 
 # leptoskit
@@ -11,7 +11,7 @@ leptoskit is a full-stack Rust toolkit for taking an app from one codebase to ev
 
 - **One UI, real native widgets:** describe screens once as a tree of typed Rust builders (`View`, `Text`, `Button`, `TextInput`, `ScrollView`, …) styled with built-in Tailwind. On the web, `leptoskit_web` renders directly to the DOM with SSR, CSR, hydration, or partial-hydration islands; on macOS (AppKit), iOS (UIKit), Android, Linux (GTK 4), Windows (Win32), the terminal, browser extensions, and experimental HarmonyOS, Meta Quest, Wear OS, and watchOS it renders real native controls with no web view and built-in signed WebAssembly over-the-air updates.
 - **Full-stack by default:** typed RPC queries, mutations, channels, and binary `LKW v1` wire transport (`leptoskit_rpc`, `leptoskit_wire`), file-based routing, cached queries, Rust-struct SQLite and Postgres schemas and SQL migrations (`leptoskit_db`), passkeys/OAuth/OIDC IdP (`leptoskit_auth`, `leptoskit_idp`), durable notifications and transactional HTML email (`leptoskit_notifications`, `leptoskit_email`), background jobs, real-time live queries, product analytics (`leptoskit_analytics`), and 95+ native device plugins live in one workspace configured by `leptoskit.toml`.
-- **Built for AI agents:** compiler-checked builder syntax (`[lint] markup = "builder"`), first-class app MCP servers (`leptoskit::mcp` with OAuth 2.1, scoped PATs, MRTR confirmations, MCP Apps, and 10 provider plugins), a built-in CLI developer MCP server (`lk mcp serve` / `lk mcp http`) for live DevTools, reactive-graph forensics, offline crash replay, device control, and cloud deploys, safe runtime generative UI (`leptoskit_agent_ui`), offline-embedded `lk skill` docs, and `llms.txt` documentation.
+- **Built for AI agents:** compiler-checked builder syntax (`[lint] markup = "builder"`), first-class app MCP servers (`leptoskit::mcp` with OAuth 2.1, scoped PATs, MRTR confirmations, MCP Apps, and 10 provider plugins), a built-in CLI developer MCP server (`lk mcp serve` / `lk mcp http`) for live DevTools, reactive-graph forensics, offline crash replay, control of any app on simulators, emulators, phones, desktops, and websites (`lk device`), and cloud deploys, safe runtime generative UI (`leptoskit_agent_ui`), offline-embedded `lk skill` docs, and `llms.txt` documentation.
 - **Two clear ways to ship:** deploy straight from `leptoskit.toml` to **LeptosKit Cloud** (`lk cloud launch` / `lk deploy`), or self-host on your own Linux VMs with **OpenTofu + Kamal** (`lk infra`).
 
 <!-- {/leptoskitOverview} -->
@@ -39,7 +39,8 @@ The CLI (`leptoskit` or short alias `lk`) runs from the project root and embeds 
 | `lk rpc ...`                                  | Export RPC contract specs and generate TypeScript, Python, Dart, Go, Rust, OpenAPI, or CLI clients                                                  |
 | `lk mcp ...`                                  | Run the CLI developer MCP server (`serve`/`http`) or manage your app's MCP server (`enable`, `spec`, `list`, `doctor`, `plugin`, `install`, `call`) |
 | `lk skill [list\|show\|install]`              | Read or install the offline-embedded LeptosKit agent skill (all domains & references)                                                               |
-| `lk debug ...` / `lk device ...` / `lk test`  | Run component/device tests, inspect live DevTools, control devices, or replay `.lktrace` crashes                                                    |
+| `lk device ...`                               | Control any app on simulators, emulators, phones, desktops, and websites: read the screen, tap, type, scroll, take screenshots                      |
+| `lk debug ...` / `lk test`                    | Run component/device tests, inspect live DevTools, or replay `.lktrace` crashes                                                                     |
 | `lk codepush ...`                             | Keygen, bundle, Ed25519-sign, publish, and roll back over-the-air native Wasm releases                                                              |
 | `lk publish ...`                              | Build, sign, and upload to App Store Connect, Google Play, Meta Horizon, Solana dApp Store, and browser extension stores                            |
 | `lk cloud ...` / `lk infra ...` / `lk deploy` | Deploy to managed LeptosKit Cloud or self-host on your own VMs with OpenTofu + Kamal                                                                |
@@ -201,7 +202,7 @@ For offline `.lktrace` crash files recorded from native Wasm guests:
 
 <!-- {/mcpTraceTools} -->
 
-When driving simulators, emulators, or desktop windows:
+## Controlling any app on a device (`lk device`)
 
 <!-- {=deviceSnapshotLoop} -->
 
@@ -214,6 +215,14 @@ LeptosKit controls simulators, emulators, connected phones, browsers, and deskto
 
 <!-- {/deviceSnapshotLoop} -->
 
+```bash
+lk device list
+lk device open Settings --device <id> --show
+lk device tap "General" --device <id> --show
+```
+
+The [device-control](references/device-control.md) reference has every command and step.
+
 ## Showing a change to a person (`lk review`)
 
 After a change to the interface, offer the person a guided review instead of screenshots: `lk review` runs the app before and after the change side by side, and they use both. See [references/mcp-and-agents.md](references/mcp-and-agents.md) for how to lead one.
@@ -222,21 +231,22 @@ After a change to the interface, offer the person a guided review instead of scr
 
 Every capability in leptoskit has a dedicated reference file embedded in the CLI:
 
-| Topic (`lk skill show <topic>`) | File                                                                       | Covers                                                                                                                                                                                                  |
-| ------------------------------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `components`                    | [references/components.md](references/components.md)                       | Every built-in primitive, form control, UI kit builder, helper, reactive control flow, `#[derive(Props)]`/`#[slot]`, and all first-party UI crates                                                      |
-| `styling-and-assets`            | [references/styling-and-assets.md](references/styling-and-assets.md)       | Built-in Tailwind subset, layout defaults, `[theme]` tokens, `[theme.fonts]`, `asset://`, safe areas, dark mode, accessibility, `l10n` & RTL                                                            |
-| `state-and-routing`             | [references/state-and-routing.md](references/state-and-routing.md)         | Signals, `remember`, `#[derive(Store, Patch)]`, context, file routing (`src/routes/`), stacks/tabs/drawers, SSR, hydration, islands, Axum server setup                                                  |
-| `rpc-and-data`                  | [references/rpc-and-data.md](references/rpc-and-data.md)                   | `#[rpc::query]` / `#[rpc::mutation]` / `#[server]`, LKW v1 binary wire, generated SDKs, `leptoskit_query`, `leptoskit_form`, `leptoskit_table`, `leptoskit_virtual`                                     |
-| `database-and-auth`             | [references/database-and-auth.md](references/database-and-auth.md)         | `leptoskit_db` (`#[table]`, SQLite/Postgres, migrations), `leptoskit_auth` (passkeys, 20 OAuth providers, TOTP, wallets), `leptoskit_idp`, security & scale                                             |
-| `realtime-and-services`         | [references/realtime-and-services.md](references/realtime-and-services.md) | Live queries, channels, presence, background jobs (`lk jobs`), durable notifications & push, HTML email, product analytics, embedded admin, `[services.*]`                                              |
-| `mcp-and-agents`                | [references/mcp-and-agents.md](references/mcp-and-agents.md)               | App MCP servers (`leptoskit::mcp` `2026-07-28`, best practices, MRTR, Tasks, MCP Apps, OAuth 2.1, PATs, codegen, `leptoskit_mcp_ui`), CLI `lk mcp`, `leptoskit_agent_ui`                                |
-| `media-and-motion`              | [references/media-and-motion.md](references/media-and-motion.md)           | Transitions, keyframes, `Motion`/`Pose`/`Spring`, Ding toasts (`Toaster`), Rive, `Scene3d`, `leptoskit_xr` AR/VR, audio/recorder, `Video`/`Camera`/`Map`/`LivePhoto`, Canvist ink, `lk game`, `Gesture` |
-| `testing-and-debugging`         | [references/testing-and-debugging.md](references/testing-and-debugging.md) | `WidgetTester`, `leptoskit_testing_library`, `lk test`, all 7 lint rules, DevTools (`expose`), device automation, remote device bridges, `.lktrace` replay                                              |
-| `cloud-and-infra`               | [references/cloud-and-infra.md](references/cloud-and-infra.md)             | LeptosKit Cloud quickstart, commands, Postgres, buckets, Solana/Stripe billing, cloud MCP security rules, self-hosted `lk infra` (OpenTofu + Kamal + APM), `lk verify`                                  |
-| `platforms`                     | [references/platforms.md](references/platforms.md)                         | `leptoskit::target` (`PlatformSwitch`, `PlatformCapabilities`, `platform_module!`), host projects, runtime plugins, per-platform capabilities & gaps, code push                                         |
-| `publishing`                    | [references/publishing.md](references/publishing.md)                       | `lk publish` upload vs `--submit`, release signing env vars, listings, screenshots, `next-steps.json`, store dashboards, CI release workflow                                                            |
-| `extensions`                    | [references/extensions.md](references/extensions.md)                       | Browser extension surfaces, `entry!`, isolated Shadow DOM content scripts, devtools panels, `BrowserSwitch`, Safari bundling, Chrome/Firefox dev & test                                                 |
+| Topic (`lk skill show <topic>`) | File                                                                       | Covers                                                                                                                                                                                                   |
+| ------------------------------- | -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `components`                    | [references/components.md](references/components.md)                       | Every built-in primitive, form control, UI kit builder, helper, reactive control flow, `#[derive(Props)]`/`#[slot]`, and all first-party UI crates                                                       |
+| `styling-and-assets`            | [references/styling-and-assets.md](references/styling-and-assets.md)       | Built-in Tailwind subset, layout defaults, `[theme]` tokens, `[theme.fonts]`, `asset://`, safe areas, dark mode, accessibility, `l10n` & RTL                                                             |
+| `state-and-routing`             | [references/state-and-routing.md](references/state-and-routing.md)         | Signals, `remember`, `#[derive(Store, Patch)]`, context, file routing (`src/routes/`), stacks/tabs/drawers, SSR, hydration, islands, Axum server setup                                                   |
+| `rpc-and-data`                  | [references/rpc-and-data.md](references/rpc-and-data.md)                   | `#[rpc::query]` / `#[rpc::mutation]` / `#[server]`, LKW v1 binary wire, generated SDKs, `leptoskit_query`, `leptoskit_form`, `leptoskit_table`, `leptoskit_virtual`                                      |
+| `database-and-auth`             | [references/database-and-auth.md](references/database-and-auth.md)         | `leptoskit_db` (`#[table]`, SQLite/Postgres, migrations), `leptoskit_auth` (passkeys, 20 OAuth providers, TOTP, wallets), `leptoskit_idp`, security & scale                                              |
+| `realtime-and-services`         | [references/realtime-and-services.md](references/realtime-and-services.md) | Live queries, channels, presence, background jobs (`lk jobs`), durable notifications & push, HTML email, product analytics, embedded admin, `[services.*]`                                               |
+| `mcp-and-agents`                | [references/mcp-and-agents.md](references/mcp-and-agents.md)               | App MCP servers (`leptoskit::mcp` `2026-07-28`, best practices, MRTR, Tasks, MCP Apps, OAuth 2.1, PATs, codegen, `leptoskit_mcp_ui`), CLI `lk mcp`, `leptoskit_agent_ui`                                 |
+| `media-and-motion`              | [references/media-and-motion.md](references/media-and-motion.md)           | Transitions, keyframes, `Motion`/`Pose`/`Spring`, Ding toasts (`Toaster`), Rive, `Scene3d`, `leptoskit_xr` AR/VR, audio/recorder, `Video`/`Camera`/`Map`/`LivePhoto`, Canvist ink, `lk game`, `Gesture`  |
+| `device-control`                | [references/device-control.md](references/device-control.md)               | `lk device` and the MCP `control` tools: read the screen of any app on a simulator, emulator, phone, desktop, or website, tap, type, scroll, and take screenshots; every step; devices on other machines |
+| `testing-and-debugging`         | [references/testing-and-debugging.md](references/testing-and-debugging.md) | `WidgetTester`, `leptoskit_testing_library`, `lk test`, all 7 lint rules, DevTools (`expose`), `.lktrace` replay                                                                                         |
+| `cloud-and-infra`               | [references/cloud-and-infra.md](references/cloud-and-infra.md)             | LeptosKit Cloud quickstart, commands, Postgres, buckets, Solana/Stripe billing, cloud MCP security rules, self-hosted `lk infra` (OpenTofu + Kamal + APM), `lk verify`                                   |
+| `platforms`                     | [references/platforms.md](references/platforms.md)                         | `leptoskit::target` (`PlatformSwitch`, `PlatformCapabilities`, `platform_module!`), host projects, runtime plugins, per-platform capabilities & gaps, code push                                          |
+| `publishing`                    | [references/publishing.md](references/publishing.md)                       | `lk publish` upload vs `--submit`, release signing env vars, listings, screenshots, `next-steps.json`, store dashboards, CI release workflow                                                             |
+| `extensions`                    | [references/extensions.md](references/extensions.md)                       | Browser extension surfaces, `entry!`, isolated Shadow DOM content scripts, devtools panels, `BrowserSwitch`, Safari bundling, Chrome/Firefox dev & test                                                  |
 
 ## Online Markdown docs
 

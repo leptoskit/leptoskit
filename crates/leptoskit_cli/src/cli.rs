@@ -28,7 +28,12 @@ Agent & offline documentation:
   lk skill list             List every embedded documentation topic (100% offline)
   lk skill show <topic>     Read a full guide offline (e.g. components, mcp-and-agents, platforms)
   lk skill install          Install the skill into .claude/skills and .agents/skills
-  lk mcp serve              Start the developer MCP server (DevTools, trace replay, devices, cloud)
+  lk mcp serve              Start the developer MCP server (devices, DevTools, trace replay, cloud)
+
+Control any app on a simulator, emulator, phone, desktop, or website:
+  lk device list            Print the ids of everything attached
+  lk device snapshot --device <ID>            Read the screen as text
+  lk device tap \"Sign in\" --device <ID> --show   Act on it, and print the new screen
 
 Quick start:
   lk new my_app             Scaffold a universal web + native app (--web-only, --db, --auth, --cloud)
@@ -269,7 +274,7 @@ pub enum Command {
 	},
 	/// Controls simulators, emulators, phones, desktop apps, and websites:
 	/// reads what is on the screen, taps, types, and scrolls.
-	#[command(after_help = crate::device::HELP)]
+	#[command(long_about = crate::device::HELP)]
 	Device {
 		#[command(subcommand)]
 		command: crate::device::DeviceCommand,

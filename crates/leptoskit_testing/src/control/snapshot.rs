@@ -22,6 +22,7 @@ use super::Target;
 use super::TargetKind;
 use super::apple;
 use super::remote::Remote;
+use super::scroll::Direction;
 use crate::native::Application;
 
 /// Maximum raw accessibility XML size accepted for parsing (16 MiB).
@@ -81,6 +82,9 @@ const MAX_OUTSIDE_LABELS: usize = 8;
 
 /// Maximum visible characters kept for one of those names.
 const MAX_OUTSIDE_LABEL_CHARS: usize = 40;
+
+/// The most elements beside the screen that can be scrolled to by name.
+const MAX_BESIDE: usize = 4000;
 
 /// Options controlling how a snapshot is rendered.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -502,6 +506,9 @@ pub struct SnapshotResult {
 	pub unchanged: bool,
 	/// Every printed element in document order, with or without a ref.
 	pub shown: Vec<RefEntry>,
+	/// Elements of the page that are not on the screen, with the way to them:
+	/// further down, or on another page of the home screen.
+	pub beside: Vec<(Direction, RefEntry)>,
 	/// The part of the screen under the on-screen keyboard, if one is open.
 	pub keyboard: Option<Bounds>,
 	/// Whether elements lie over each other and the tree doesn't say which of
@@ -718,7 +725,16 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 		layout,
 	};
 	let mut shown = Vec::new();
-	walk_and_format(root, &ctx, options, &mut refs, &mut shown, &mut lines);
+	let mut beside = Vec::new();
+	walk_and_format(
+		root,
+		&ctx,
+		options,
+		&mut refs,
+		&mut shown,
+		&mut beside,
+		&mut lines,
+	);
 
 	let body = lines.join("\n");
 	let hash = snapshot_hash(&body, width, height, &refs);
@@ -744,6 +760,7 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 		refs,
 		unchanged,
 		shown,
+		beside,
 		keyboard: ctx.layout.keyboard(),
 		overlapping: ctx.layout.is_overlapping(),
 	})
@@ -886,6 +903,21 @@ struct ElementFields {
 	bounds: Option<Bounds>,
 }
 
+impl ElementFields {
+	fn entry(&self, bounds: Bounds) -> RefEntry {
+		RefEntry {
+			bounds,
+			role: Some(self.role.clone()),
+			label: self.label.clone(),
+			id: self.id.clone(),
+			value: self.value.clone(),
+			actionable: self.flags.has(NodeFlags::ACTIONABLE),
+			disabled: self.flags.has(NodeFlags::DISABLED),
+			covered: self.flags.has(NodeFlags::COVERED),
+		}
+	}
+}
+
 fn is_structural_root(tag: &str) -> bool {
 	matches!(
 		tag,
@@ -939,6 +971,7 @@ struct FormatBudget<'a> {
 	budget_exhausted: bool,
 	refs: &'a mut BTreeMap<String, RefEntry>,
 	shown: &'a mut Vec<RefEntry>,
+	beside: &'a mut Vec<(Direction, RefEntry)>,
 	lines: &'a mut Vec<String>,
 }
 
@@ -1036,16 +1069,7 @@ impl FormatBudget<'_> {
 			self.next_ref += 1;
 		}
 		if let Some(bounds) = fields.bounds {
-			let entry = RefEntry {
-				bounds,
-				role: Some(fields.role.clone()),
-				label: fields.label.clone(),
-				id: fields.id.clone(),
-				value: fields.value.clone(),
-				actionable,
-				disabled: fields.flags.has(NodeFlags::DISABLED),
-				covered: fields.flags.has(NodeFlags::COVERED),
-			};
+			let entry = fields.entry(bounds);
 			if let Some(id) = ref_id {
 				self.refs.insert(id, entry.clone());
 			}
@@ -1155,6 +1179,24 @@ fn note_outside(
 	if let Some(label) = label {
 		budget.outside[side].push(&label);
 	}
+
+	let way = [
+		Direction::Up,
+		Direction::Down,
+		Direction::Left,
+		Direction::Right,
+	][side];
+	let room = MAX_BESIDE.saturating_sub(budget.beside.len());
+	budget.beside.extend(
+		xml.descendants()
+			.filter(roxmltree::Node::is_element)
+			.filter_map(|inner| {
+				let bounds = parse_node_bounds(inner, ctx.flavor)?;
+				let fields = parse_element_fields(inner, ctx.flavor, Some(bounds));
+				(fields.label.is_some() || fields.id.is_some()).then(|| (way, fields.entry(bounds)))
+			})
+			.take(room),
+	);
 }
 
 fn is_suppressed_duplicate_label(
@@ -1337,6 +1379,7 @@ fn walk_and_format(
 	options: &SnapshotOptions,
 	refs: &mut BTreeMap<String, RefEntry>,
 	shown: &mut Vec<RefEntry>,
+	beside: &mut Vec<(Direction, RefEntry)>,
 	lines: &mut Vec<String>,
 ) {
 	let mut budget = FormatBudget {
@@ -1349,6 +1392,7 @@ fn walk_and_format(
 		budget_exhausted: false,
 		refs,
 		shown,
+		beside,
 		lines,
 	};
 

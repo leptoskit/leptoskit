@@ -1,11 +1,18 @@
 // The `lk` that an agent's shell runs.
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 /**
  * Puts the `lk` under test first in the agent's PATH, also where its shell
  * starts from the person's own profile and would find an installed one.
- * `used()` says whether that `lk` ran.
+ * `used()` says whether that `lk` ran, and `controlled()` whether it ran one of
+ * the device commands.
  */
 export function shellWith(lk, directory) {
 	const programs = join(directory, "bin");
@@ -30,5 +37,7 @@ export function shellWith(lk, directory) {
 			BASH_ENV: settings,
 		},
 		used: () => existsSync(log),
+		controlled: () =>
+			existsSync(log) && /^device (?!--help)/m.test(readFileSync(log, "utf8")),
 	};
 }

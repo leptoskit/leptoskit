@@ -43,7 +43,8 @@ use leptoskit_testing::control::suite;
 use leptoskit_testing::native::Application;
 pub use remote::RemoteCommand;
 
-/// The device commands.
+/// The device commands, the ones used most first: an agent often reads only
+/// the start of the help.
 #[derive(Debug, Subcommand)]
 pub enum DeviceCommand {
 	/// Lists everything attached right now, locally and on configured remotes:
@@ -60,33 +61,6 @@ pub enum DeviceCommand {
 		/// to local devices). Repeatable.
 		#[arg(long = "remote", value_name = "NAME")]
 		remotes: Vec<String>,
-	},
-	/// Manages configured remote machines (`ssh://` or `adb://`).
-	Remote {
-		#[command(subcommand)]
-		command: RemoteCommand,
-	},
-	/// Boots a simulator or AVD and waits for it to finish.
-	Boot {
-		/// The simulator UDID or AVD name, as `device list` prints it.
-		id: String,
-		/// Configured remote machine name; inferred from the device id when omitted.
-		#[arg(long, conflicts_with = "local")]
-		remote: Option<String>,
-		/// Target this machine only and skip remote discovery.
-		#[arg(long, conflicts_with = "remote")]
-		local: bool,
-	},
-	/// Shuts a simulator down, or stops the emulator behind a serial.
-	Shutdown {
-		/// The simulator UDID or `emulator-PORT` serial.
-		id: String,
-		/// Configured remote machine name; inferred from the device id when omitted.
-		#[arg(long, conflicts_with = "local")]
-		remote: Option<String>,
-		/// Target this machine only and skip remote discovery.
-		#[arg(long, conflicts_with = "remote")]
-		local: bool,
 	},
 	/// Prints what is on the screen, with a ref (`@e1`, `@e2`, …) for every
 	/// element that takes input. The other commands take those refs, as in
@@ -111,33 +85,15 @@ pub enum DeviceCommand {
 		#[arg(long)]
 		json: bool,
 	},
-	/// Runs several steps in one go, from a JSON file or standard input.
-	#[command(after_help = RUN_HELP)]
-	Run {
-		/// The file's path, or `-` for standard input.
-		#[arg(default_value = "-")]
-		file: String,
-		/// The same path as an option.
-		#[arg(long, conflicts_with = "file", hide = true)]
-		from: Option<String>,
-		/// What the steps run on, instead of the file's own `target`.
+	/// Opens an installed app, or launches a desktop binary.
+	#[command(visible_alias = "launch", alias = "open-app")]
+	Open {
 		#[command(flatten)]
 		target: TargetArgs,
-	},
-	/// Saves a screenshot: the device's whole screen, or the app's window
-	/// when `--app` or `--url` names a session.
-	Screenshot {
 		#[command(flatten)]
-		target: TargetArgs,
-		/// Names the saved file.
-		#[arg(long, default_value = "screenshot")]
-		label: String,
-		/// Save the picture here too, and print only this path.
-		#[arg(value_name = "PATH", conflicts_with = "out")]
-		path: Option<PathBuf>,
-		/// The same as PATH.
-		#[arg(long, short, alias = "output", value_name = "PATH")]
-		out: Option<PathBuf>,
+		app: AppArgs,
+		#[command(flatten)]
+		then: ThenArgs,
 	},
 	/// Taps an element, or a point with `--at`.
 	Tap {
@@ -148,22 +104,6 @@ pub enum DeviceCommand {
 		/// Tap this point, in the coordinates `snapshot` prints.
 		#[arg(long, value_name = "X,Y", value_parser = point)]
 		at: Option<Point>,
-		#[command(flatten)]
-		then: ThenArgs,
-	},
-	/// Presses an element and keeps holding it: a long press.
-	#[command(visible_alias = "long-press")]
-	Hold {
-		#[command(flatten)]
-		target: TargetArgs,
-		#[command(flatten)]
-		locator: LocatorArgs,
-		/// Hold this point, in the coordinates `snapshot` prints.
-		#[arg(long, value_name = "X,Y", value_parser = point)]
-		at: Option<Point>,
-		/// How long to hold, in milliseconds.
-		#[arg(long, value_name = "MILLISECONDS", default_value_t = 600)]
-		duration: u64,
 		#[command(flatten)]
 		then: ThenArgs,
 	},
@@ -198,6 +138,22 @@ pub enum DeviceCommand {
 		key: String,
 		#[command(flatten)]
 		target: TargetArgs,
+		#[command(flatten)]
+		then: ThenArgs,
+	},
+	/// Presses an element and keeps holding it: a long press.
+	#[command(visible_alias = "long-press")]
+	Hold {
+		#[command(flatten)]
+		target: TargetArgs,
+		#[command(flatten)]
+		locator: LocatorArgs,
+		/// Hold this point, in the coordinates `snapshot` prints.
+		#[arg(long, value_name = "X,Y", value_parser = point)]
+		at: Option<Point>,
+		/// How long to hold, in milliseconds.
+		#[arg(long, value_name = "MILLISECONDS", default_value_t = 600)]
+		duration: u64,
 		#[command(flatten)]
 		then: ThenArgs,
 	},
@@ -273,24 +229,36 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		then: ThenArgs,
 	},
-	/// Waits for exactly one visible control.
-	ExpectVisible {
+	/// Runs several steps in one go, from a JSON file or standard input.
+	#[command(after_help = RUN_HELP)]
+	Run {
+		/// The file's path, or `-` for standard input.
+		#[arg(default_value = "-")]
+		file: String,
+		/// The same path as an option.
+		#[arg(long, conflicts_with = "file", hide = true)]
+		from: Option<String>,
+		/// What the steps run on, instead of the file's own `target`.
 		#[command(flatten)]
 		target: TargetArgs,
-		#[command(flatten)]
-		locator: LocatorArgs,
 	},
-	/// Waits for a control's exact visible text.
-	ExpectText {
+	/// Saves a screenshot: the device's whole screen, or the app's window
+	/// when `--app` or `--url` names a session.
+	Screenshot {
 		#[command(flatten)]
 		target: TargetArgs,
-		#[command(flatten)]
-		locator: LocatorArgs,
-		#[command(flatten)]
-		text: TextArgs,
+		/// Names the saved file.
+		#[arg(long, default_value = "screenshot")]
+		label: String,
+		/// Save the picture here too, and print only this path.
+		#[arg(value_name = "PATH", conflicts_with = "out")]
+		path: Option<PathBuf>,
+		/// The same as PATH.
+		#[arg(long, short, alias = "output", value_name = "PATH")]
+		out: Option<PathBuf>,
 	},
-	/// Reads the accessibility tree or page source.
-	Source {
+	/// Lists the apps on an Android device or iOS simulator, with their ids.
+	Apps {
 		#[command(flatten)]
 		target: TargetArgs,
 	},
@@ -317,29 +285,6 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		then: ThenArgs,
 	},
-	/// Lists the apps on an Android device or iOS simulator, with their ids.
-	Apps {
-		#[command(flatten)]
-		target: TargetArgs,
-	},
-	/// Sets light or dark appearance on an Android device or iOS simulator.
-	Appearance {
-		#[command(flatten)]
-		target: TargetArgs,
-		/// The colours to show.
-		#[arg(value_enum, value_name = "MODE", required_unless_present = "mode")]
-		colors: Option<AppearanceArg>,
-		/// The same as an option.
-		#[arg(long, value_enum, conflicts_with = "colors", hide = true)]
-		mode: Option<AppearanceArg>,
-	},
-	/// Clears an installed Android app's stored data (`pm clear`).
-	ClearAppData {
-		#[command(flatten)]
-		target: TargetArgs,
-		#[command(flatten)]
-		app: AppArgs,
-	},
 	/// Launches an installed app by bundle id or package.
 	StartApp {
 		#[command(flatten)]
@@ -356,13 +301,32 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		app: AppArgs,
 	},
-	/// Reads recent system logs.
-	Logs {
+	/// Waits for exactly one visible control.
+	ExpectVisible {
 		#[command(flatten)]
 		target: TargetArgs,
-		/// The most recent lines to keep; 500 when unset.
-		#[arg(long)]
-		tail: Option<u64>,
+		#[command(flatten)]
+		locator: LocatorArgs,
+	},
+	/// Waits for a control's exact visible text.
+	ExpectText {
+		#[command(flatten)]
+		target: TargetArgs,
+		#[command(flatten)]
+		locator: LocatorArgs,
+		#[command(flatten)]
+		text: TextArgs,
+	},
+	/// Sets light or dark appearance on an Android device or iOS simulator.
+	Appearance {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// The colours to show.
+		#[arg(value_enum, value_name = "MODE", required_unless_present = "mode")]
+		colors: Option<AppearanceArg>,
+		/// The same as an option.
+		#[arg(long, value_enum, conflicts_with = "colors", hide = true)]
+		mode: Option<AppearanceArg>,
 	},
 	/// Installs an app package, or checks that a desktop path exists.
 	Install {
@@ -375,15 +339,52 @@ pub enum DeviceCommand {
 		#[arg(long, conflicts_with = "package", hide = true)]
 		path: Option<String>,
 	},
-	/// Opens an installed app, or launches a desktop binary.
-	#[command(visible_alias = "launch", alias = "open-app")]
-	Open {
+	/// Clears an installed Android app's stored data (`pm clear`).
+	ClearAppData {
 		#[command(flatten)]
 		target: TargetArgs,
 		#[command(flatten)]
 		app: AppArgs,
+	},
+	/// Reads recent system logs.
+	Logs {
 		#[command(flatten)]
-		then: ThenArgs,
+		target: TargetArgs,
+		/// The most recent lines to keep; 500 when unset.
+		#[arg(long)]
+		tail: Option<u64>,
+	},
+	/// Reads the accessibility tree or page source.
+	Source {
+		#[command(flatten)]
+		target: TargetArgs,
+	},
+	/// Boots a simulator or AVD and waits for it to finish.
+	Boot {
+		/// The simulator UDID or AVD name, as `device list` prints it.
+		id: String,
+		/// Configured remote machine name; inferred from the device id when omitted.
+		#[arg(long, conflicts_with = "local")]
+		remote: Option<String>,
+		/// Target this machine only and skip remote discovery.
+		#[arg(long, conflicts_with = "remote")]
+		local: bool,
+	},
+	/// Shuts a simulator down, or stops the emulator behind a serial.
+	Shutdown {
+		/// The simulator UDID or `emulator-PORT` serial.
+		id: String,
+		/// Configured remote machine name; inferred from the device id when omitted.
+		#[arg(long, conflicts_with = "local")]
+		remote: Option<String>,
+		/// Target this machine only and skip remote discovery.
+		#[arg(long, conflicts_with = "remote")]
+		local: bool,
+	},
+	/// Manages configured remote machines (`ssh://` or `adb://`).
+	Remote {
+		#[command(subcommand)]
+		command: RemoteCommand,
 	},
 	/// Installs, opens, and runs tap, long press, pan, and pinch where the
 	/// target can inject them.
@@ -402,12 +403,14 @@ pub enum DeviceCommand {
 	},
 }
 
-/// The help below `device run`.
-/// The loop that whoever drives a device repeats.
+/// The loop that whoever drives a device repeats, above the list of commands.
 pub const HELP: &str = "\
-To control a device, read its screen, act on what it lists, and read it again:
+Controls any app on simulators, emulators, phones, and desktops, and websites.
+
+Read the screen, act on what it lists, and read it again:
 
   lk device list
+  lk device open \"Settings\" --device <ID> --show
   lk device snapshot --device <ID>
   lk device tap @e3 --device <ID> --show
   lk device enter-text \"Email\" \"ada@example.com\" --device <ID> --show
@@ -415,8 +418,9 @@ To control a device, read its screen, act on what it lists, and read it again:
 `@e3` is a ref from the last snapshot; visible text works too. `--show` prints
 the screen after the action. A website takes `--url` in place of `--device`.
 
-`lk skill show testing-and-debugging` has more.";
+`lk skill show device-control` has more.";
 
+/// The help below `device run`.
 const RUN_HELP: &str = "\
 Example, with the target as options:
 

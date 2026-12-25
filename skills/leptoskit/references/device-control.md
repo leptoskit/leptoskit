@@ -1,0 +1,113 @@
+# Controlling Simulators, Emulators, Phones, Desktop Apps & Websites (`lk device`, MCP `control`)
+
+Use this for any task on a device's screen: changing a setting, filling in a form, trying out an app, checking what a person would see, taking a screenshot. The app doesn't have to be made with LeptosKit. The phone's own Settings, Safari, and Contacts work the same way, and no project is needed.
+
+<!-- {=deviceSnapshotLoop} -->
+
+LeptosKit controls simulators, emulators, connected phones, browsers, and desktop windows, whatever app is on them. Read the screen, act on what it lists, and read it again:
+
+1. Take a `snapshot`: the screen as text, with a ref such as `@e3` for everything that takes input. It is cheaper than a `screenshot` and leaves nothing to guess.
+2. Act on a ref or on visible text (`tap`, `enter_text`, `scroll_to`, `press_key`, `back`). Refs stay valid for later commands, and an element that moved or is under the keyboard is found again.
+3. End the action with the new screen: `--show` on the command line, or a `snapshot` step at the end of the MCP `control` call. Several steps in one call save a round trip each.
+4. Take a `screenshot` only to judge how something looks.
+
+<!-- {/deviceSnapshotLoop} -->
+
+## From the command line
+
+```bash
+lk device list                                    # ids of everything attached, booted or not
+lk device boot <id>                               # start a simulator or AVD
+lk device snapshot --device <id>                  # the screen as text, with refs
+lk device apps --device <id>                      # what is installed
+lk device open Settings --device <id> --show      # an app by name or id; --show prints the screen afterwards
+lk device tap @e3 --device <id> --show            # by ref, or by visible text: tap "Sign in"
+lk device enter-text @e5 "ada@example.com" --device <id>     # replaces what the input holds
+lk device scroll-to "Privacy" --device <id>       # scrolls until it is on the screen
+lk device press-key enter --device <id>           # also cmd+a, home, and on Android back
+lk device open-url "myapp://notes/42" --device <id>
+lk device screenshot screen.png --device <id>
+```
+
+`--device` alone is enough: the kind follows from the id. On an iPhone the commands work with the app on the screen, and `--app Calendar` picks another. A website takes `--url https://example.com` in place of `--device`. `lk device <command> --help` has the options.
+
+Several steps in one go are quicker than one command for each, because they share a session:
+
+```bash
+echo '[{"action":"open_app","identifier":"Settings"},{"action":"tap","locator":"General"},{"action":"snapshot"}]' |
+	lk device run --device <id>
+```
+
+## Over MCP
+
+`lk mcp serve` (stdio) and `lk mcp http` have the same abilities as tools: `list_devices`, `control`, `snapshot`, `screenshot`, and `read_logs`. Put the steps that belong together into one `control` call and end it with a `snapshot` step:
+
+```json
+{
+	"target": { "kind": "ios_simulator", "device": "<id>" },
+	"steps": [
+		{ "action": "open_app", "identifier": "Settings" },
+		{ "action": "tap", "locator": "General" },
+		{ "action": "snapshot" }
+	]
+}
+```
+
+When the answer is "Not done yet", make the same call again to get the result. The steps don't run twice.
+
+## Every step
+
+The command line writes them with dashes (`scroll-to`), documents and MCP with underscores (`scroll_to`).
+
+| Step                                                   | What it does                                                                                  |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `snapshot`, `screenshot`, `logs`                       | Read the screen as text, as a picture, or the device's log                                    |
+| `tap`, `hold`                                          | Touch an element: `"@e3"` or its text; `tap --at 120,300` (`tap_point`) for a place           |
+| `enter_text`                                           | Replace an input's text; also sets a slider to `"70%"` and an iPhone picker's wheel to `"15"` |
+| `type_text`, `press_key`                               | Type into what has focus; press `enter`, `tab`, `escape`, `backspace`, an arrow, or `cmd+a`   |
+| `scroll`, `scroll_to`, `swipe`                         | Move the page, move it until a text shows up, or drag from one point to another               |
+| `back`, `rotate`, `set_appearance` (`appearance dark`) | Go back a page, turn the phone, switch light and dark                                         |
+| `list_apps` (`apps`), `open_app` (`open`), `stop_app`  | List, open, and stop apps, by name or id                                                      |
+| `open_url`, `install_app`, `clear_app_data`            | Open a link or deep link, install a build, reset an app (Android)                             |
+| `expect_visible`, `expect_text`, `expect_absent`       | Fail unless the screen says so: for checks in a script                                        |
+
+## Reading a snapshot
+
+```text
+screen 402x874 hash=a5f41b914255
+navbar "General"
+  @e1 button "Settings" id=BackButton
+  heading "General"
+@e2 list scrollable
+  @e3 button "About" id=com.apple.settings.general.about
+… the keyboard is open and covers the screen from y=573
+… below the screen, scroll down to reach: "Fonts", "Keyboard"
+```
+
+- Indentation says what is inside what. With several buttons called "Choose", take the one under the right heading.
+- `checked`, `selected`, and `disabled` say how a control stands. `under-keyboard` needs nothing from you: an action scrolls there first.
+- A web page's drop-down is a `select`: tap it, and the next snapshot lists its choices.
+- Nothing changed after a tap? Take another snapshot before you repeat it, because the first one may have worked and repeating can undo it.
+- An element that a picture shows and the snapshot doesn't can still be tapped with `--at X,Y`, in the snapshot's coordinates and not the picture's pixels.
+
+## What each target needs
+
+| Target                              | Needs                                                                                                                       |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Android phones and emulators        | `adb` only                                                                                                                  |
+| iPhone and iPad simulators, iPhones | A running [Appium](https://appium.io) with `appium driver install xcuitest`; without one the error says how to start it     |
+| Mac apps                            | Appium with `appium driver install mac2`, `--kind macos --app <name>`, and once `automationmodetool` with an admin password |
+| Websites                            | The browser and its driver, such as `chromedriver`. `snapshot` isn't there yet: use `source`                                |
+| Windows and Linux apps              | Their Appium or AT-SPI driver, and `source` in place of `snapshot`                                                          |
+
+## Devices on another machine
+
+A simulator on a Mac across the network works from here like a local one:
+
+```bash
+lk device remote add mac-mini ssh://user@mac-mini.local     # or: lk device remote scan --add
+lk device remote check
+lk device snapshot --remote mac-mini --device <id>
+```
+
+Work on simulators and emulators unless you were asked to use someone's own phone. What you type, delete, or send there is real.

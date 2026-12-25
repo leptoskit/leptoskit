@@ -161,9 +161,10 @@ export function claude(
 			clearTimeout(timer);
 			read(rest);
 			log.end();
-			if (surface === "cli" && ranLk && !shell.used()) {
+			if (surface !== "mcp" && ranLk && !shell.used()) {
 				metrics.escaped = "another lk";
 			}
+			if (surface === "unaided") metrics.found = shell.controlled();
 			done({ answer, metrics });
 		});
 	});

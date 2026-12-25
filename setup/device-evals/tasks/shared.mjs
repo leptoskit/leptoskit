@@ -5,10 +5,15 @@
 export const TRICKY = "Crème brûlée & co: 100% $HOME 'a' \"b\" #1 (50%s) 🍮";
 
 /** Which way in the agent has, and the limits of the shell it runs in. */
+const SHELL =
+	"Your shell takes plain commands and pipes, without variables, loops, or here-documents; write files with the Write tool.";
 export const how = (context) =>
-	context.options.surface === "cli"
-		? "Use LeptosKit's command line tool, `lk`, to control it. Your shell takes plain commands and pipes, without variables, loops, or here-documents; write files with the Write tool."
-		: "Use the leptoskit tools to control it.";
+	({
+		cli: `Use LeptosKit's command line tool, \`lk\`, to control it. ${SHELL}`,
+		mcp: "Use the leptoskit tools to control it.",
+		// Whether an agent finds `lk device` by itself.
+		unaided: SHELL,
+	})[context.options.surface];
 
 const plain = (text) =>
 	text.toLowerCase().replaceAll(/[\s\u00a0\u202f*`_]+/g, " ");
