@@ -76,7 +76,7 @@ const MAX_FOLD_DESCENDANTS: usize = 64;
 /// summary line.
 const OMITTED_TRAILER_RESERVE: usize = 48;
 
-/// Names listed for what lies above or below the screen.
+/// Names listed for what lies on each side of the screen.
 const MAX_OUTSIDE_LABELS: usize = 8;
 
 /// Maximum visible characters kept for one of those names.
@@ -914,8 +914,8 @@ struct WalkFrame<'a, 'input> {
 
 struct FormatBudget<'a> {
 	options: &'a SnapshotOptions,
-	above: Outside,
-	below: Outside,
+	/// What lies above, below, left, and right of the screen.
+	outside: [Outside; 4],
 	next_ref: usize,
 	printed_nodes: usize,
 	output_bytes: usize,
@@ -1093,14 +1093,23 @@ fn repeats_parent(fields: &ElementFields, state: &NodeState) -> bool {
 			})
 }
 
-/// Notes the name of an element above or below the screen.
+/// Notes the name of an element beside the screen: further down the page, or on
+/// the next page of a pager.
 fn note_outside(
 	xml: roxmltree::Node<'_, '_>,
 	ctx: &WalkContext,
 	bounds: Bounds,
 	budget: &mut FormatBudget<'_>,
 ) {
-	if bounds.is_empty() || bounds.x2 <= 0 || bounds.x1 >= ctx.screen_w {
+	let across = bounds.x2 > 0 && bounds.x1 < ctx.screen_w;
+	let along = bounds.y2 > 0 && bounds.y1 < ctx.screen_h;
+	let side = match (across, along) {
+		(true, false) => usize::from(bounds.y1 > 0),
+		(false, true) => 2 + usize::from(bounds.x1 > 0),
+		_ => return,
+	};
+
+	if bounds.is_empty() {
 		return;
 	}
 
@@ -1114,11 +1123,7 @@ fn note_outside(
 	});
 
 	if let Some(label) = label {
-		if bounds.y1 >= ctx.screen_h {
-			budget.below.push(&label);
-		} else if bounds.y2 <= 0 {
-			budget.above.push(&label);
-		}
+		budget.outside[side].push(&label);
 	}
 }
 
@@ -1167,6 +1172,12 @@ fn visit_walk_node<'a, 'input>(
 	}
 
 	let bounds = match parse_node_bounds(xml, ctx.flavor) {
+		// The pages of the home screen have no size of their own, and neither
+		// do some containers in apps; what is in them does.
+		Some(rect) if rect.is_empty() && ctx.flavor == XmlFlavor::Apple => {
+			push_children_frame(stack, budget, xml, state);
+			return;
+		}
 		Some(rect) => match rect.clip_to_screen(ctx.screen_w, ctx.screen_h) {
 			Some(clipped) => Some(clipped),
 			None => {
@@ -1297,8 +1308,7 @@ fn walk_and_format(
 ) {
 	let mut budget = FormatBudget {
 		options,
-		above: Outside::default(),
-		below: Outside::default(),
+		outside: Default::default(),
 		next_ref: 1,
 		printed_nodes: 0,
 		output_bytes: 0,
@@ -1346,19 +1356,25 @@ fn walk_and_format(
 		visit_walk_node(xml, ctx, state, &mut stack, &mut budget);
 	}
 
-	for line in [
-		ctx.layout.keyboard().map(|keyboard| {
-			format!(
-				"… the keyboard is open and covers the screen from y={}",
-				keyboard.y1
-			)
-		}),
-		budget.above.line("above", "up"),
-		budget.below.line("below", "down"),
-	]
-	.into_iter()
-	.flatten()
-	{
+	let keyboard = ctx.layout.keyboard().map(|keyboard| {
+		format!(
+			"… the keyboard is open and covers the screen from y={}",
+			keyboard.y1
+		)
+	});
+	let sides = [
+		("above", "up"),
+		("below", "down"),
+		("left of", "left"),
+		("right of", "right"),
+	];
+	let outside: Vec<String> = std::mem::take(&mut budget.outside)
+		.iter()
+		.zip(sides)
+		.filter_map(|(names, (place, direction))| names.line(place, direction))
+		.collect();
+
+	for line in keyboard.into_iter().chain(outside) {
 		if budget.output_bytes + line.len() + OMITTED_TRAILER_RESERVE < MAX_OUTPUT_BYTES {
 			budget.output_bytes += line.len() + 1;
 			budget.lines.push(line);
@@ -1692,6 +1708,7 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 						| "picker" | "stepper"
 						| "segmented" | "scroll"
 						| "list" | "cell"
+						| "icon"
 				)),
 	);
 
@@ -1827,7 +1844,8 @@ fn normalize_apple_role(element_type: &str) -> String {
 		"Switch" => "switch".to_owned(),
 		"CheckBox" => "checkbox".to_owned(),
 		"RadioButton" => "radio".to_owned(),
-		"Image" | "Icon" => "image".to_owned(),
+		"Image" => "image".to_owned(),
+		"Icon" => "icon".to_owned(),
 		"Slider" => "slider".to_owned(),
 		"ScrollView" => "scroll".to_owned(),
 		"Table" | "CollectionView" => "list".to_owned(),
@@ -1935,6 +1953,37 @@ mod tests {
   </XCUIElementTypeApplication>
 </AppiumAUT>"#;
 
+	#[test]
+	fn home_screen_icons_have_refs_and_other_pages_are_named() {
+		let icon = |label: &str, x: i64| {
+			format!(
+				r#"<XCUIElementTypeIcon type="XCUIElementTypeIcon" name="{label}" label="{label}" enabled="true" x="{x}" y="88" width="69" height="91" traits="UpdatesFrequently"/>"#
+			)
+		};
+		// Each page is an icon without a size.
+		let page = |icons: &str| {
+			format!(
+				r#"<XCUIElementTypeIcon type="XCUIElementTypeIcon" enabled="true" x="0" y="0" width="0" height="0" traits="">{icons}</XCUIElementTypeIcon>"#
+			)
+		};
+		let xml = format!(
+			r#"<AppiumAUT><XCUIElementTypeApplication type="XCUIElementTypeApplication" name=" " label=" " enabled="true" x="0" y="0" width="402" height="874">{}{}{}</XCUIElementTypeApplication></AppiumAUT>"#,
+			page(&(icon("Photos", -282) + &icon("Settings", -97))),
+			page(&icon("Fitness", 28)),
+			page(&icon("Tips", 430)),
+		);
+		let screen = render_snapshot(&xml, &SnapshotOptions::default()).unwrap();
+		let body: Vec<&str> = screen.output.lines().skip(1).collect();
+		assert_eq!(
+			body,
+			[
+				r#"@e1 icon "Fitness""#,
+				r#"… left of the screen, scroll left to reach: "Photos", "Settings""#,
+				r#"… right of the screen, scroll right to reach: "Tips""#,
+			]
+		);
+	}
+
 	fn sample_target(dir: &Path, device: &str, remote: Option<&str>) -> Target {
 		Target {
 			kind: TargetKind::Android,
@@ -1969,6 +2018,7 @@ mod tests {
 			r#"@e4 view "Continue with passkey" id=continue_card"#,
 			"@e5 list id=feed scrollable",
 			r#"  @e6 button "Item one" disabled"#,
+			r#"… right of the screen, scroll right to reach: "Offscreen button""#,
 		]
 		.join("\n");
 		assert_eq!(
@@ -2043,6 +2093,7 @@ mod tests {
 			r#"@e2 textfield "Email" id=email_field value="a@example.com" focused"#,
 			r#"    text "Forgot your password?""#,
 			r#"@e3 switch "Remember me" checked"#,
+			r#"… right of the screen, scroll right to reach: "Offscreen""#,
 		]
 		.join("\n");
 		assert_eq!(
@@ -2283,7 +2334,11 @@ mod tests {
 		assert_eq!(result.refs.len(), 2);
 		assert_eq!(result.refs["e1"].bounds.center(), (20, 30));
 		assert_eq!(result.refs["e2"].bounds.center(), (50, 95));
-		assert!(!result.output.contains("Outside"));
+		assert!(
+			result
+				.output
+				.ends_with("… left of the screen, scroll left to reach: \"Outside\"")
+		);
 	}
 
 	#[test]
