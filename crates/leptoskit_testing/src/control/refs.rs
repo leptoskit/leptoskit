@@ -36,6 +36,9 @@ const MIN_TOUCH_HEIGHT: i64 = 16;
 /// How long to rest between two looks at the screen.
 const POLL: Duration = Duration::from_millis(250);
 
+/// How long an iPhone's animations are waited out after an action.
+const SETTLE: Duration = Duration::from_secs(3);
+
 /// Names an error lists when nothing matched.
 const MAX_LISTED_NAMES: usize = 20;
 
@@ -109,6 +112,38 @@ impl ExecutionContext {
 		Ok((snapshot::render_snapshot(&xml, options)?, source))
 	}
 
+	/// [`Self::read_screen`], once what the last action set in motion is over:
+	/// a page that slides in is somewhere else a moment later. Android's own
+	/// reader already waits for that.
+	pub(super) fn read_settled(
+		&mut self,
+		options: &SnapshotOptions,
+		use_driver: bool,
+	) -> Result<(SnapshotResult, SnapshotSource), Error> {
+		let mut seen = self.read_screen(options, use_driver)?;
+		let animates = matches!(
+			self.target.kind,
+			TargetKind::IosSimulator | TargetKind::IosDevice
+		);
+
+		if std::mem::take(&mut self.moving) && animates {
+			let deadline = Instant::now() + SETTLE;
+
+			while Instant::now() < deadline {
+				std::thread::sleep(POLL);
+				let next = self.read_screen(options, use_driver)?;
+				let rests = next.0.hash == seen.0.hash;
+				seen = next;
+
+				if rests {
+					break;
+				}
+			}
+		}
+
+		Ok(seen)
+	}
+
 	/// Captures a compact accessibility tree with refs and saves the ref table
 	/// for the steps and commands that follow.
 	pub(super) fn capture_snapshot(
@@ -117,7 +152,7 @@ impl ExecutionContext {
 		options: &SnapshotOptions,
 		use_driver: bool,
 	) -> Result<StepValue, Error> {
-		let (rendered, source) = self.read_screen(options, use_driver)?;
+		let (rendered, source) = self.read_settled(options, use_driver)?;
 		let table = snapshot::RefTable {
 			target: snapshot::RefTarget::from_target_and_remote(&self.target, self.remote.as_ref()),
 			source,
@@ -171,7 +206,7 @@ impl ExecutionContext {
 
 		let use_driver = table.source == SnapshotSource::Driver;
 		let look = |context: &mut Self| -> Result<(RefEntry, SnapshotResult), Error> {
-			let (now, _) = context.read_screen(&table.options(), use_driver)?;
+			let (now, _) = context.read_settled(&table.options(), use_driver)?;
 			Ok((table.relocate(&id, &now)?, now))
 		};
 		let found = match look(self) {
@@ -263,7 +298,7 @@ impl ExecutionContext {
 		let deadline = Instant::now() + Duration::from_secs(self.target.wait_seconds);
 
 		loop {
-			let (now, source) = self.read_screen(&SnapshotOptions::default(), false)?;
+			let (now, source) = self.read_settled(&SnapshotOptions::default(), false)?;
 			let matches = matching(&now, locator);
 
 			if let [entry] = matches.as_slice() {

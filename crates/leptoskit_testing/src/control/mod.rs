@@ -655,6 +655,23 @@ pub enum Step {
 }
 
 impl Step {
+	/// Whether the step may set the screen in motion.
+	const fn acts(&self) -> bool {
+		!matches!(
+			self,
+			Self::Wait { .. }
+				| Self::Snapshot { .. }
+				| Self::Source
+				| Self::Screenshot { .. }
+				| Self::DeviceScreenshot { .. }
+				| Self::Logs { .. }
+				| Self::ExpectVisible { .. }
+				| Self::ExpectAbsent { .. }
+				| Self::ExpectText { .. }
+				| Self::AlertText
+		)
+	}
+
 	/// The step's JSON action name.
 	pub fn action_name(&self) -> &'static str {
 		match self {
@@ -1020,7 +1037,7 @@ pub fn run_with_remotes(document: &Document, remotes: &[remote::Remote]) -> Outc
 
 	for (index, step) in document.steps.iter().enumerate() {
 		let result = context.step(step, index);
-
+		context.moving |= step.acts();
 		let action = step.action_name();
 
 		match result {
@@ -1071,6 +1088,8 @@ struct ExecutionContext {
 	tunnel: Option<remote::SshTunnel>,
 	/// The last snapshot's refs, once this run took one or read one.
 	refs: Option<snapshot::RefTable>,
+	/// Whether a step acted on the screen since it was last seen at rest.
+	moving: bool,
 }
 
 impl ExecutionContext {
@@ -1111,6 +1130,7 @@ impl ExecutionContext {
 			driver: None,
 			tunnel: None,
 			refs: None,
+			moving: false,
 		})
 	}
 

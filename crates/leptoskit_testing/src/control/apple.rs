@@ -11,8 +11,8 @@ use roxmltree::NodeId;
 use super::snapshot::Bounds;
 use super::snapshot::apple_bounds;
 
-/// How far above a switch its cell or its outer switch is looked for.
-const MAX_SWITCH_ANCESTORS: usize = 8;
+/// How far above a control the row it is in is looked for.
+const MAX_ROW_DEPTH: usize = 8;
 
 /// One Apple screen's layout, read in a single pass before it is printed.
 #[derive(Debug, Default)]
@@ -73,6 +73,7 @@ impl Layout {
 					layout.hidden.insert(node.id());
 				}
 				"Switch" => layout.read_switch(node),
+				"Button" => layout.read_button(node),
 				"Window" => {
 					let mut layers = node;
 					while let (Some(only), true) =
@@ -113,6 +114,35 @@ impl Layout {
 		layout
 	}
 
+	/// A list row and the button that fills it are one control, which is
+	/// touched on the button. The arrow at a row's end is only a picture.
+	fn read_button(&mut self, button: Node<'_, '_>) {
+		let Some(label) = button.attribute("label").filter(|label| !label.is_empty()) else {
+			return;
+		};
+
+		if label == "chevron" && button.attribute("enabled") == Some("false") {
+			self.hidden.insert(button.id());
+			return;
+		}
+
+		let row = button
+			.ancestors()
+			.skip(1)
+			.filter(Node::is_element)
+			.take(MAX_ROW_DEPTH)
+			.find(|ancestor| matches!(kind(*ancestor), "Cell" | "Switch"));
+
+		if let Some(row) = row.filter(|row| row.attribute("label") == Some(label)) {
+			if kind(row) == "Cell"
+				&& let Some(bounds) = apple_bounds(button).filter(|bounds| !bounds.is_empty())
+			{
+				self.touch.entry(row.id()).or_insert(bounds);
+			}
+			self.skipped.insert(button.id());
+		}
+	}
+
 	/// A row's switch is often two: one as wide as the row, which does nothing
 	/// when its middle is touched, and the real one inside it. The cell around
 	/// them repeats the name and does nothing either.
@@ -123,7 +153,7 @@ impl Layout {
 			.ancestors()
 			.skip(1)
 			.filter(Node::is_element)
-			.take(MAX_SWITCH_ANCESTORS)
+			.take(MAX_ROW_DEPTH)
 		{
 			match kind(ancestor) {
 				"Switch" => {
@@ -133,7 +163,8 @@ impl Layout {
 					}
 				}
 				"Cell" => {
-					if label.is_some() && ancestor.attribute("label") == label {
+					let name = ancestor.attribute("label").filter(|name| !name.is_empty());
+					if name.is_none() || name == label {
 						self.skipped.insert(ancestor.id());
 					}
 					return;
@@ -222,4 +253,109 @@ fn cover(layer: Node<'_, '_>, earlier: &[Node<'_, '_>], sheets: bool) -> Option<
 	}
 
 	None
+}
+
+#[cfg(test)]
+mod tests {
+	use super::super::snapshot::SnapshotOptions;
+	use super::super::snapshot::SnapshotResult;
+	use super::super::snapshot::render_snapshot;
+
+	/// One element: its type, its frame, more attributes, and what is in it.
+	fn element(kind: &str, frame: [i64; 4], attributes: &str, inside: &str) -> String {
+		let [x, y, width, height] = frame;
+		format!(
+			r#"<XCUIElementType{kind} type="XCUIElementType{kind}" enabled="true" x="{x}" y="{y}" width="{width}" height="{height}" {attributes}>{inside}</XCUIElementType{kind}>"#
+		)
+	}
+
+	fn screen(inside: &str) -> SnapshotResult {
+		let window = element("Window", [0, 0, 400, 800], "", inside);
+		let app = element("Application", [0, 0, 400, 800], r#"label="Demo""#, &window);
+		render_snapshot(
+			&format!("<AppiumAUT>{app}</AppiumAUT>"),
+			&SnapshotOptions::default(),
+		)
+		.unwrap()
+	}
+
+	fn body(screen: &SnapshotResult) -> Vec<&str> {
+		screen.output.lines().skip(1).map(str::trim).collect()
+	}
+
+	#[test]
+	fn a_wide_switch_is_touched_where_it_toggles() {
+		let bold = r#"label="Bold Text" value="0""#;
+		let inner = element("Switch", [320, 110, 60, 30], bold, "");
+		let words = element("Button", [20, 110, 200, 30], r#"label="Bold Text""#, "");
+		let outer = element("Switch", [0, 100, 400, 50], bold, &(words + &inner));
+		let row = element("Cell", [0, 100, 400, 50], r#"name="BOLD""#, &outer);
+		let screen = screen(&row);
+		assert_eq!(body(&screen), [r#"@e1 switch "Bold Text""#]);
+		assert_eq!(screen.refs["e1"].bounds.center(), (350, 125));
+	}
+
+	#[test]
+	fn a_row_and_its_button_are_one_element_without_its_arrow() {
+		let motion = r#"label="Motion""#;
+		let button = element("Button", [20, 110, 100, 30], motion, "");
+		let arrow = r#"<XCUIElementTypeButton type="XCUIElementTypeButton" label="chevron" enabled="false" x="370" y="110" width="10" height="30"/>"#;
+		let row = element("Cell", [0, 100, 400, 50], motion, &(button + arrow));
+		let screen = screen(&row);
+		assert_eq!(body(&screen), [r#"@e1 cell "Motion""#]);
+		assert_eq!(screen.refs["e1"].bounds.center(), (70, 125));
+	}
+
+	#[test]
+	fn a_row_with_another_button_keeps_both() {
+		let info = element("Button", [340, 110, 30, 30], r#"label="More Info""#, "");
+		let row = element("Cell", [0, 100, 400, 50], r#"label="Home Network""#, &info);
+		assert_eq!(
+			body(&screen(&row)),
+			[r#"@e1 cell "Home Network""#, r#"@e2 button "More Info""#]
+		);
+	}
+
+	#[test]
+	fn a_sheet_hides_the_page_behind_it() {
+		let behind = element("Button", [20, 300, 100, 40], r#"label="Lists""#, "");
+		let above = element("Button", [20, 20, 100, 40], r#"label="Help""#, "");
+		let page = element("Other", [0, 0, 400, 800], "", &(behind + &above));
+		let grabber = element("Button", [180, 82, 40, 10], r#"name="SheetGrabber""#, "");
+		let save = element("Button", [300, 100, 80, 40], r#"label="Save""#, "");
+		let sheet = element("Other", [0, 80, 400, 720], "", &(grabber + &save));
+		let layer = element("Other", [0, 0, 400, 800], "", &sheet);
+		let shown = screen(&(page + &layer));
+		let printed = body(&shown).join("\n");
+		assert!(
+			printed.contains("Save") && printed.contains("Help"),
+			"{printed}"
+		);
+		assert!(!printed.contains("Lists"), "{printed}");
+	}
+
+	#[test]
+	fn the_keyboard_is_one_line_and_marks_what_it_covers() {
+		let field = element("TextField", [20, 100, 300, 40], r#"label="Name""#, "");
+		let terms = element("Switch", [300, 600, 60, 30], r#"label="Terms" value="0""#, "");
+		let key = element("Key", [0, 500, 40, 40], r#"label="q""#, "");
+		let go = element(
+			"Button",
+			[300, 740, 90, 40],
+			r#"name="Return" label="return" traits="KeyboardKey""#,
+			"",
+		);
+		let keyboard = element("Keyboard", [0, 500, 400, 300], "", &(key + &go));
+		let screen = screen(&(field + &terms + &keyboard));
+		assert_eq!(
+			body(&screen),
+			[
+				r#"@e1 textfield "Name""#,
+				r#"@e2 switch "Terms" under-keyboard"#,
+				r#"@e3 button "return" id=Return"#,
+				"… the keyboard is open and covers the screen from y=500",
+			]
+		);
+		assert_eq!(screen.keyboard.unwrap().y1, 500);
+	}
 }

@@ -166,7 +166,7 @@ impl ExecutionContext {
 					.bounds(),
 			),
 		};
-		let (before, _) = self.read_screen(&SnapshotOptions::default(), false)?;
+		let (before, _) = self.read_settled(&SnapshotOptions::default(), false)?;
 		let area = area.unwrap_or_else(|| page(&before));
 		let mut left = share;
 
@@ -201,7 +201,7 @@ impl ExecutionContext {
 			Some(one) => vec![one],
 			None => vec![Direction::Down, Direction::Up],
 		};
-		let (mut screen, _) = self.read_screen(&SnapshotOptions::default(), false)?;
+		let (mut screen, _) = self.read_settled(&SnapshotOptions::default(), false)?;
 
 		for direction in directions {
 			for _ in 0..MAX_SCROLLS {
@@ -273,7 +273,7 @@ impl ExecutionContext {
 				Ok(StepValue::default())
 			}
 			TargetKind::IosSimulator | TargetKind::IosDevice => {
-				let (screen, _) = self.read_screen(&SnapshotOptions::default(), false)?;
+				let (screen, _) = self.read_settled(&SnapshotOptions::default(), false)?;
 
 				if let Some(button) = screen
 					.shown

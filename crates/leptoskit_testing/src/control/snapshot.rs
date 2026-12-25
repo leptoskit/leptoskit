@@ -987,6 +987,17 @@ impl FormatBudget<'_> {
 		}
 	}
 
+	/// Whether the element was printed already: some controls are in the tree
+	/// twice, in one place.
+	fn has_shown(&self, fields: &ElementFields) -> bool {
+		fields.label.is_some()
+			&& self.shown.iter().any(|entry| {
+				Some(entry.bounds) == fields.bounds
+					&& entry.actionable && entry.label == fields.label
+					&& entry.role.as_ref() == Some(&fields.role)
+			})
+	}
+
 	fn try_print_node(&mut self, fields: &ElementFields, kept_depth: usize) -> bool {
 		if self.printed_nodes >= MAX_PRINTED_NODES {
 			self.budget_exhausted = true;
@@ -1081,7 +1092,10 @@ fn push_children_frame<'a, 'input>(
 /// Whether an element is the same control as the one around it: a button that
 /// fills a cell and repeats its name.
 fn repeats_parent(fields: &ElementFields, state: &NodeState) -> bool {
-	matches!(fields.role.as_str(), "button" | "cell" | "link" | "image")
+	matches!(
+		fields.role.as_str(),
+		"button" | "cell" | "link" | "image" | "icon"
+	)
 		&& fields.value.is_none()
 		&& fields.label.is_some()
 		&& fields.label == state.suppress_duplicate_label
@@ -1211,7 +1225,7 @@ fn visit_walk_node<'a, 'input>(
 	}
 	let actionable = fields.flags.has(NodeFlags::ACTIONABLE);
 
-	if actionable && repeats_parent(&fields, &state) {
+	if actionable && (repeats_parent(&fields, &state) || budget.has_shown(&fields)) {
 		push_children_frame(stack, budget, xml, state);
 		return;
 	}
@@ -1256,11 +1270,12 @@ fn visit_walk_node<'a, 'input>(
 		}
 	}
 
-	let kept = if budget.options.interactive {
-		actionable
-	} else {
-		actionable || fields.label.is_some()
-	};
+	// `toolbar "Toolbar"` says nothing.
+	let named = fields
+		.label
+		.as_deref()
+		.is_some_and(|label| !label.eq_ignore_ascii_case(&fields.role));
+	let kept = actionable || (named && !budget.options.interactive);
 	if !kept {
 		push_children_frame(stack, budget, xml, state);
 		return;

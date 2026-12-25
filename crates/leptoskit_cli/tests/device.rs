@@ -25,6 +25,7 @@ fn target(kind: DeviceKindArg, device: Option<&str>) -> TargetArgs {
 		browser: None,
 		endpoint: None,
 		headful: false,
+		wait: None,
 	}
 }
 
@@ -39,6 +40,7 @@ fn web() -> TargetArgs {
 		browser: Some(BrowserArg::Firefox),
 		endpoint: None,
 		headful: true,
+		wait: None,
 	}
 }
 
@@ -770,6 +772,7 @@ fn resolving_without_any_target_names_the_mistake() {
 		browser: None,
 		endpoint: None,
 		headful: false,
+		wait: None,
 	}
 	.resolve()
 	.unwrap_err();

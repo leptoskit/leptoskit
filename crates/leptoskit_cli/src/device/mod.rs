@@ -534,7 +534,15 @@ pub struct TargetArgs {
 	/// Show the browser window; headless is the default.
 	#[arg(long)]
 	pub headful: bool,
+	/// How long to wait for an element to appear: 15 seconds in a check, 5 in
+	/// an action.
+	#[arg(long, value_name = "SECONDS")]
+	pub wait: Option<u64>,
 }
+
+/// The wait of a single action. Whoever sends one has usually just seen the
+/// screen, so a name that isn't on it is wrong rather than late.
+const ACTION_WAIT_SECONDS: u64 = 5;
 
 /// The CLI mirror of [`TargetKind`], named for humans.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -725,7 +733,7 @@ impl TargetArgs {
 			headless: !self.headful,
 			startup_seconds: 300,
 			command_seconds: 30,
-			wait_seconds: 15,
+			wait_seconds: self.wait.unwrap_or(15),
 			artifacts: PathBuf::from("target/leptoskit-control"),
 		})
 	}
@@ -1340,9 +1348,11 @@ fn action_document(
 		});
 	}
 
+	let mut resolved = target.resolve_with(inventory)?;
+	resolved.wait_seconds = target.wait.unwrap_or(ACTION_WAIT_SECONDS);
 	Ok(Document {
 		schema_version: SCHEMA_VERSION,
-		target: target.resolve_with(inventory)?,
+		target: resolved,
 		steps,
 	})
 }
@@ -1469,6 +1479,7 @@ fn open_url_target(
 		browser: None,
 		endpoint: None,
 		headful: false,
+		wait: None,
 	}
 }
 
@@ -1708,6 +1719,7 @@ pub fn complete_document(
 		("url", serde_json::to_value(&args.url)?),
 		("browser", serde_json::to_value(browser)?),
 		("endpoint", serde_json::to_value(&args.endpoint)?),
+		("wait_seconds", serde_json::to_value(args.wait)?),
 		(
 			"headless",
 			serde_json::to_value(args.headful.then_some(false))?,
@@ -1786,6 +1798,7 @@ mod tests {
 			browser: None,
 			endpoint: None,
 			headful: false,
+			wait: None,
 		}
 	}
 
@@ -2142,6 +2155,7 @@ mod tests {
 					browser: None,
 					endpoint: None,
 					headful: false,
+			wait: None,
 				},
 				interactive: false,
 				depth: None,
@@ -2168,6 +2182,7 @@ mod tests {
 					browser: None,
 					endpoint: None,
 					headful: false,
+			wait: None,
 				},
 				mode: AppearanceArg::Dark,
 			},
@@ -2182,6 +2197,7 @@ mod tests {
 					browser: None,
 					endpoint: None,
 					headful: false,
+			wait: None,
 				},
 				identifier: "dev.example.app".to_owned(),
 			},
