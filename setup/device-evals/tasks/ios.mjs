@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { answered, event, how, siteTasks } from "./shared.mjs";
+import { answered, event, eventually, how, siteTasks } from "./shared.mjs";
 
 const data = (context) =>
 	join(
@@ -82,17 +82,6 @@ const upright = (context) =>
 		"--device",
 		context.device,
 	]);
-
-/** Waits for a value that an app writes a moment after the tap. */
-async function eventually(context, read, accept) {
-	let value;
-	for (let attempt = 0; attempt < 12; attempt += 1) {
-		value = await read();
-		if (accept(value)) return { pass: true, why: "" };
-		await context.sleep(500);
-	}
-	return { pass: false, why: `found ${JSON.stringify(value)}` };
-}
 
 export default {
 	host: "127.0.0.1",

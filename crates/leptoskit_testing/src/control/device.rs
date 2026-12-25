@@ -205,8 +205,9 @@ pub fn start_emulator(
 	Ok(())
 }
 
-/// How long to wait for an Android activity to take focus after `am start`.
-const ANDROID_FOCUS_GRACE: Duration = Duration::from_secs(2);
+/// How long to wait for an Android activity to take focus after `am start`. The
+/// first start of an app after its installation takes several seconds.
+const ANDROID_FOCUS_GRACE: Duration = Duration::from_secs(15);
 
 /// How long to keep waiting after the focus line updates. On an API 35
 /// emulator the activity is named as the focused window a few hundred
@@ -313,18 +314,25 @@ fn wait_until_focused(
 	let deadline = Instant::now() + grace;
 
 	loop {
-		if android_window_focused(remote, serial, package) {
+		let focused = android_focus(remote, serial);
+
+		if focused.as_deref().is_some_and(|focused| {
+			// An app may start by asking for a permission, in a window of the
+			// system's.
+			is_of_package(focused, package) || focused.contains("permissioncontroller/")
+		}) {
 			thread::sleep(ANDROID_FOCUS_SETTLE);
 
 			return Ok(());
 		}
 
 		if Instant::now() >= deadline {
+			let front = focused.unwrap_or_else(|| "nothing".to_owned());
 			return Err(Error::Tool {
 				name: "adb".to_owned(),
 				detail: format!(
-					"{package} never became the focused window; a gesture would hit whatever is \
-					 in front"
+					"{package} never became the focused window; in front is {front}, which is what \
+					 a gesture would hit"
 				),
 			});
 		}
@@ -333,14 +341,11 @@ fn wait_until_focused(
 	}
 }
 
-fn android_window_focused(remote: Option<&Remote>, serial: &str, package: &str) -> bool {
-	let Ok(mut command) = tools::adb_shell_command(remote, serial, &["dumpsys", "window"]) else {
-		return false;
-	};
-	let Ok(output) = tools::run(&mut command, Duration::from_secs(3)) else {
-		return false;
-	};
-	window_focus_contains(&output.stdout, package)
+/// The window that has the focus, as `package/activity` or its title.
+fn android_focus(remote: Option<&Remote>, serial: &str) -> Option<String> {
+	let mut command = tools::adb_shell_command(remote, serial, &["dumpsys", "window"]).ok()?;
+	let output = tools::run(&mut command, Duration::from_secs(3)).ok()?;
+	focused_window(&output.stdout).map(str::to_owned)
 }
 
 fn package_of(identifier: &str) -> &str {
@@ -351,13 +356,18 @@ fn package_of(identifier: &str) -> &str {
 		.unwrap_or(identifier)
 }
 
-/// Whether `dump` from `dumpsys window` shows `package` as the focused window.
-fn window_focus_contains(dump: &str, package: &str) -> bool {
-	let marker = format!("{package}/");
-	dump.lines().any(|line| {
-		let line = line.trim();
-		line.starts_with("mCurrentFocus=") && line.contains(&marker)
-	})
+/// The focused window in a dump of `dumpsys window`: the last word in
+/// `mCurrentFocus=Window{44bded6 u0 com.android.chrome/.Main}`.
+fn focused_window(dump: &str) -> Option<&str> {
+	dump.lines()
+		.filter_map(|line| line.trim().strip_prefix("mCurrentFocus=Window{"))
+		.find_map(|window| window.trim_end_matches('}').splitn(3, ' ').nth(2))
+}
+
+fn is_of_package(window: &str, package: &str) -> bool {
+	window
+		.strip_prefix(package)
+		.is_some_and(|rest| rest.starts_with('/'))
 }
 
 /// Launches an installed app and returns the tool's output, which carries
@@ -2253,15 +2263,14 @@ mod plan_tests {
 	fn window_focus_matches_the_package_component() {
 		let focused =
 			"mCurrentFocus=Window{abc u0 dev.leptoskit.sanity/dev.leptoskit.sanity.MainActivity}\n";
-		assert!(super::window_focus_contains(
-			focused,
-			"dev.leptoskit.sanity"
-		));
-		assert!(!super::window_focus_contains(focused, "dev.other"));
-		assert!(!super::window_focus_contains(
-			"mCurrentFocus=Window{abc u0 com.android.launcher3/com.android.launcher3.Launcher}\n",
-			"dev.leptoskit.sanity",
-		));
+		let window = super::focused_window(focused).unwrap();
+		assert!(super::is_of_package(window, "dev.leptoskit.sanity"));
+		assert!(!super::is_of_package(window, "dev.leptoskit"));
+		assert_eq!(super::focused_window("mCurrentFocus=null\n"), None);
+		assert_eq!(
+			super::focused_window("  mCurrentFocus=Window{1f u0 NotificationShade}\n"),
+			Some("NotificationShade")
+		);
 		assert_eq!(super::parse_emulator_avd_name("api35\nOK\n"), Some("api35"));
 		assert_eq!(
 			super::parse_emulator_avd_name("api35\r\nOK\r\n"),

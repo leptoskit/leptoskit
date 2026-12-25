@@ -20,23 +20,66 @@ const MAX_LISTED: usize = 40;
 struct App {
 	/// Its bundle id or package.
 	identifier: String,
-	/// The name under its icon. `adb` doesn't tell that one.
+	/// The name under its icon. `adb` doesn't tell that one, so on Android it is
+	/// known for [`COMMON`] apps only.
 	name: Option<String>,
 }
 
+/// The names of widespread Android apps whose package says something else.
+const COMMON: &[(&str, &str)] = &[
+	("com.android.camera2", "Camera"),
+	("com.android.dialer", "Phone"),
+	("com.android.documentsui", "Files"),
+	("com.android.messaging", "Messages"),
+	("com.android.mms", "Messages"),
+	("com.android.vending", "Play Store"),
+	("com.google.android.GoogleCamera", "Camera"),
+	("com.google.android.apps.docs", "Drive"),
+	("com.google.android.apps.docs.editors.docs", "Docs"),
+	("com.google.android.apps.docs.editors.sheets", "Sheets"),
+	("com.google.android.apps.docs.editors.slides", "Slides"),
+	("com.google.android.apps.messaging", "Messages"),
+	("com.google.android.apps.nbu.files", "Files by Google"),
+	("com.google.android.apps.safetyhub", "Safety"),
+	("com.google.android.apps.tachyon", "Meet"),
+	("com.google.android.apps.walletnfcrel", "Wallet"),
+	("com.google.android.apps.youtube.music", "YouTube Music"),
+	("com.google.android.dialer", "Phone"),
+	("com.google.android.documentsui", "Files"),
+	("com.google.android.gm", "Gmail"),
+	("com.google.android.googlequicksearchbox", "Google"),
+	("com.google.android.keep", "Keep Notes"),
+	("com.google.android.youtube", "YouTube"),
+	("com.samsung.android.app.contacts", "Contacts"),
+	("com.samsung.android.calendar", "Calendar"),
+	("com.samsung.android.dialer", "Phone"),
+	("com.samsung.android.messaging", "Messages"),
+	("com.sec.android.app.camera", "Camera"),
+	("com.sec.android.app.clockpackage", "Clock"),
+	("com.sec.android.app.myfiles", "My Files"),
+	("com.sec.android.app.sbrowser", "Samsung Internet"),
+	("com.sec.android.gallery3d", "Gallery"),
+];
+
 impl App {
-	/// Whether people may mean this app by `wanted`, in lowercase.
+	/// Whether `wanted`, in lowercase, is what the app is called.
 	fn is_called(&self, wanted: &str) -> bool {
 		self.name
 			.as_ref()
 			.is_some_and(|name| name.to_lowercase() == wanted)
-			// `com.android.settings` is the only name Settings has there.
-			|| (self.name.is_none()
-				&& self
-					.identifier
-					.to_lowercase()
-					.split('.')
-					.any(|part| part == wanted))
+	}
+
+	/// Whether a part of the identifier is `wanted`: `dev.example.my_app` for
+	/// "my app", and `com.android.settings`, which has no other name there.
+	fn has_part(&self, wanted: &str) -> bool {
+		let plain = |text: &str| {
+			text.chars()
+				.filter(|letter| letter.is_alphanumeric())
+				.collect::<String>()
+				.to_lowercase()
+		};
+		let wanted = plain(wanted);
+		self.identifier.split('.').any(|part| plain(part) == wanted)
 	}
 
 	fn shown(&self) -> String {
@@ -128,14 +171,17 @@ fn installed(
 
 fn named(apps: &[App], given: &str) -> Result<String, Error> {
 	let wanted = given.trim().to_lowercase();
-	let called: Vec<&App> = apps.iter().filter(|app| app.is_called(&wanted)).collect();
-	let close: Vec<&App> = if called.is_empty() {
-		apps.iter()
-			.filter(|app| app.shown().to_lowercase().contains(&wanted))
-			.collect()
-	} else {
-		called
-	};
+	// From the surest sign to the vaguest.
+	let signs: [&dyn Fn(&App) -> bool; 3] = [
+		&|app| app.is_called(&wanted),
+		&|app| app.has_part(&wanted),
+		&|app| app.shown().to_lowercase().contains(&wanted),
+	];
+	let close: Vec<&App> = signs
+		.iter()
+		.map(|sign| apps.iter().filter(|app| sign(app)).collect::<Vec<_>>())
+		.find(|found| !found.is_empty())
+		.unwrap_or_default();
 
 	match close.as_slice() {
 		[app] => Ok(app.identifier.clone()),
@@ -259,8 +305,11 @@ fn android_apps(listing: &str) -> Vec<App> {
 		.collect::<BTreeSet<_>>()
 		.into_iter()
 		.map(|identifier| App {
+			name: COMMON
+				.iter()
+				.find(|(package, _)| *package == identifier)
+				.map(|(_, name)| (*name).to_owned()),
 			identifier,
-			name: None,
 		})
 		.collect()
 }
@@ -333,15 +382,24 @@ mod tests {
 	#[test]
 	fn an_android_app_is_found_by_a_part_of_its_package() {
 		let apps = android_apps(
-			"3 activities found:\ncom.android.settings/.Settings\ncom.google.android.\
+			"5 activities found:\ncom.android.settings/.Settings\ncom.google.android.\
 			 deskclock/com.android.deskclock.DeskClock\ncom.android.chrome/com.google.android.apps.\
-			 chrome.Main\ncom.google.android.apps.messaging/.ui.ConversationListActivity\n",
+			 chrome.Main\ncom.google.android.apps.messaging/.ui.ConversationListActivity\n\
+			 dev.example.trail_notes/.MainActivity\n",
 		);
 		assert_eq!(named(&apps, "Settings").unwrap(), "com.android.settings");
 		assert_eq!(named(&apps, "Chrome").unwrap(), "com.android.chrome");
 		assert_eq!(
 			named(&apps, "Clock").unwrap(),
 			"com.google.android.deskclock"
+		);
+		assert_eq!(
+			named(&apps, "Messages").unwrap(),
+			"com.google.android.apps.messaging"
+		);
+		assert_eq!(
+			named(&apps, "Trail Notes").unwrap(),
+			"dev.example.trail_notes"
 		);
 
 		let several = named(&apps, "google").unwrap_err().to_string();

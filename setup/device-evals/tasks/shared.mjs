@@ -45,6 +45,17 @@ export function event(context, name, accept = () => true) {
 	};
 }
 
+/** Waits for a value that an app writes a moment after the tap. */
+export async function eventually(context, read, accept) {
+	let value;
+	for (let attempt = 0; attempt < 12; attempt += 1) {
+		value = await read();
+		if (accept(value)) return { pass: true, why: "" };
+		await context.sleep(500);
+	}
+	return { pass: false, why: `found ${JSON.stringify(value)}` };
+}
+
 /** Browser tasks. The page reports what was done to it to `/event`. */
 export function siteTasks(context, browser) {
 	const open = (page) => `Open ${context.site}/${page} in ${browser}.`;
