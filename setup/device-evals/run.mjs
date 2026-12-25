@@ -43,6 +43,7 @@ const options = {
 	label: "",
 	port: "8790",
 	host: "",
+	app: "",
 };
 
 for (let index = 2; index < process.argv.length; index += 2) {

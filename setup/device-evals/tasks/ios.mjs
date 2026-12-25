@@ -3,6 +3,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { kitTasks } from "./kit.mjs";
 import { answered, event, eventually, how, siteTasks } from "./shared.mjs";
 
 const data = (context) =>
@@ -111,6 +112,9 @@ export default {
 		simctl(context, "erase", context.device);
 		simctl(context, "boot", context.device);
 		simctl(context, "bootstatus", context.device, "-b");
+		if (context.options.app) {
+			simctl(context, "install", context.device, context.options.app);
+		}
 	},
 	async reset(context) {
 		upright(context);
@@ -128,6 +132,7 @@ export default {
 		) {
 			simctl(context, "terminate", context.device, `com.apple.${app}`);
 		}
+		simctl(context, "terminate", context.device, "com.leptoskit.trailmaps");
 	},
 	tasks: (context) => [
 		{
@@ -451,5 +456,6 @@ export default {
 				),
 		},
 		...siteTasks(context, "Safari"),
+		...(context.options.app ? kitTasks(context) : []),
 	],
 };

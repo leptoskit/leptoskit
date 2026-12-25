@@ -2,6 +2,7 @@
 // `adb` in their databases and settings rather than on screen.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { kitTasks } from "./kit.mjs";
 import { answered, event, eventually, how, siteTasks } from "./shared.mjs";
 
 const CLEAN = "lk-clean";
@@ -123,6 +124,9 @@ export default {
 			adb(context, "emu", "avd", "snapshot", "save", CLEAN);
 		}
 		adb(context, "wait-for-device");
+		if (context.options.app) {
+			adb(context, "install", "-r", context.options.app);
+		}
 	},
 	async reset(context) {
 		const { port } = context.options;
@@ -141,6 +145,7 @@ export default {
 					"com.google.android.apps.maps",
 					"com.google.android.dialer",
 					"com.google.android.documentsui",
+					"com.leptoskit.trailmaps",
 				].join(" ")
 			}; do am force-stop $app; done; input keyevent HOME`,
 		);
@@ -534,5 +539,6 @@ export default {
 				),
 		},
 		...siteTasks(context, "Chrome"),
+		...(context.options.app ? kitTasks(context) : []),
 	],
 };
