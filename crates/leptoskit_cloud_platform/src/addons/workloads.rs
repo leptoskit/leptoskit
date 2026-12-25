@@ -106,6 +106,23 @@ fn relay_documents(
 	let domain = config.apps_domain.replace('.', "\\.");
 	let names = format!("HostRegexp(`^(relay|r-[a-z2-7]{{20}}(-before|-after)?)\\.{domain}$`)");
 
+	let mut route = json!({
+		"entryPoints": ["web"],
+		"routes": [{
+			"kind": "Rule",
+			"match": names,
+			"priority": 1000,
+			"services": [{"name": NAME, "port": 80}]
+		}]
+	});
+
+	// The tunnel comes in without TLS, which ended at the edge, and a route
+	// with `tls` only answers what comes in with it.
+	if config.edge.mode != EdgeMode::Tunnel {
+		route["entryPoints"] = json!(["websecure"]);
+		route["tls"] = json!({});
+	}
+
 	vec![
 		own(
 			"apps/v1",
@@ -149,21 +166,7 @@ fn relay_documents(
 		own(
 			"traefik.io/v1alpha1",
 			"IngressRoute",
-			json!({"spec": {
-				// The tunnel comes in without TLS, which ended at the edge.
-				"entryPoints": if config.edge.mode == EdgeMode::Tunnel {
-					json!(["web", "websecure"])
-				} else {
-					json!(["websecure"])
-				},
-				"routes": [{
-					"kind": "Rule",
-					"match": names,
-					"priority": 1000,
-					"services": [{"name": NAME, "port": 80}]
-				}],
-				"tls": {}
-			}}),
+			json!({"spec": route}),
 		),
 	]
 }

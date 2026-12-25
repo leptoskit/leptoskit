@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use leptoskit_cloud_platform::addons;
+use leptoskit_cloud_platform::config::CLOUDFLARE_CIDRS;
+use leptoskit_cloud_platform::config::EdgeMode;
 use leptoskit_cloud_platform::config::PlatformConfig;
 use leptoskit_cloud_platform::config::Registry;
 use serde_json::Value;
@@ -228,9 +230,7 @@ fn invalid_input_is_refused() {
 
 #[test]
 fn https_external_registry_and_environment_credentials() {
-	use leptoskit_cloud_platform::config::CLOUDFLARE_CIDRS;
 	use leptoskit_cloud_platform::config::CredentialRef;
-	use leptoskit_cloud_platform::config::EdgeMode;
 	use leptoskit_cloud_platform::config::Node;
 	use leptoskit_cloud_platform::config::Pool;
 	let mut config = PlatformConfig::parse(include_str!("../examples/launch.toml")).unwrap();
@@ -1775,6 +1775,28 @@ fn named(config: &PlatformConfig) -> BTreeMap<(String, String), Value> {
 			)
 		})
 		.collect()
+}
+
+/// Traefik answers a route with `tls` only over TLS, and a tunnel comes in
+/// without it.
+#[test]
+fn the_relay_answers_the_way_the_edge_comes_in() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	let route = |config: &PlatformConfig| {
+		let spec = named(config)[&("IngressRoute".to_owned(), "relay".to_owned())]["spec"].clone();
+		(spec["entryPoints"].clone(), spec.get("tls").cloned())
+	};
+	assert_eq!(route(&config), (serde_json::json!(["web"]), None));
+
+	config.edge.mode = EdgeMode::Https;
+	config.edge.cloudflare_cidrs = CLOUDFLARE_CIDRS.iter().map(|&cidr| cidr.into()).collect();
+	assert_eq!(
+		route(&config),
+		(
+			serde_json::json!(["websecure"]),
+			Some(serde_json::json!({}))
+		)
+	);
 }
 
 #[test]
