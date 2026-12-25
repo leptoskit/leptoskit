@@ -1570,6 +1570,14 @@ fn focus_visible_variant_emits_web_css_and_is_noop_on_native() {
 
 	// Layout changes under focus-visible are rejected.
 	assert!(Tailwind::parse("focus-visible:p-4").is_err());
+
+	// `focus:` would show after a click too.
+	let error = Tailwind::parse("bg-white focus:bg-sky-100").expect_err("not a variant");
+	assert_eq!(error.class, "focus:bg-sky-100");
+	assert!(
+		error.to_string().ends_with("use `focus-visible`"),
+		"{error}"
+	);
 }
 
 #[test]
