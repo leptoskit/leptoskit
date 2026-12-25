@@ -176,7 +176,7 @@ An environment whose notifications the cluster's hub serves has a second databas
 
 `sslmode=disable` in the administrator's address connects without TLS, for a server on the same machine only. Any other mode, or none, requires TLS, with no fallback to plain text, and a certificate that the webpki roots or `--postgres-ca` vouch for.
 
-Apps check that server too. A release with a shared database gets the certificates from `--postgres-ca` and every `--postgres-shard-ca` in a Secret, `postgres-ca`, that its processes with `DATABASE_URL` read as the file `PGSSLROOTCERT` names. Only certificates are copied, never a key in the same file. The worker reads its files again with each status report, and gives a renewed authority to the environments it follows.
+Apps check that server too. A release with a shared database gets the certificates from `--postgres-ca` and every `--postgres-shard-ca` in a Secret, `postgres-ca`, that its processes with `DATABASE_URL` read as the file `PGSSLROOTCERT` names. Only certificates are copied, never a key in the same file. The worker reads its files again with each status report, and gives a renewed authority to the environments it follows. It can't renew those files itself: keep them up to date, or libpq in an app stops connecting when the old authority ends.
 
 The shared server has no disk quota per environment, and 20 connections for each environment can use up its `max_connections`. Every environment's role can see the names of the others' databases and roles, and who is connected. Keep the administrator's `pg_hba.conf` entry to the worker's address: every environment's pods can reach the server.
 

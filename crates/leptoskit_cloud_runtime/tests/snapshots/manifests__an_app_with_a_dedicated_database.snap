@@ -436,7 +436,7 @@ spec:
         - mountPath: /tmp
           name: tmp
         - mountPath: /etc/leptoskit/postgres-ca
-          name: postgres-ca
+          name: leptoskit-postgres-ca
           readOnly: true
       runtimeClassName: gvisor
       securityContext:
@@ -449,7 +449,7 @@ spec:
       - emptyDir:
           sizeLimit: 128Mi
         name: tmp
-      - name: postgres-ca
+      - name: leptoskit-postgres-ca
         secret:
           items:
           - key: ca.crt

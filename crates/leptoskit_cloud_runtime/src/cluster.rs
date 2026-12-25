@@ -221,12 +221,16 @@ impl Cluster {
 					)
 					.await?;
 				} else if resource.kind != SCALED_OBJECT.kind {
+					let mut params = PatchParams::apply(FIELD_MANAGER);
+
+					// A renewal since the last release owns the certificates it
+					// wrote, and other ones would conflict with those.
+					if resource.kind == "Secret" && name == POSTGRES_CA_SECRET {
+						params = params.force();
+					}
+
 					self.api(resource, &namespace)
-						.patch(
-							name,
-							&PatchParams::apply(FIELD_MANAGER),
-							&Patch::Apply(&value),
-						)
+						.patch(name, &params, &Patch::Apply(&value))
 						.await
 						.map_err(api_error)?;
 				}

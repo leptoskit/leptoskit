@@ -1926,7 +1926,7 @@ fn trust_postgres_ca(spec: &ReleaseSpec, secrets: &SecretValues, objects: &mut [
 			continue;
 		};
 		pod.volumes.get_or_insert_default().push(core::Volume {
-			name: POSTGRES_CA_SECRET.to_owned(),
+			name: POSTGRES_CA_VOLUME.to_owned(),
 			secret: Some(core::SecretVolumeSource {
 				secret_name: Some(secret.to_owned()),
 				// `CloudNativePG` keeps the authority's key in the same Secret.
@@ -1945,7 +1945,7 @@ fn trust_postgres_ca(spec: &ReleaseSpec, secrets: &SecretValues, objects: &mut [
 				.volume_mounts
 				.get_or_insert_default()
 				.push(core::VolumeMount {
-					name: POSTGRES_CA_SECRET.to_owned(),
+					name: POSTGRES_CA_VOLUME.to_owned(),
 					mount_path: POSTGRES_CA_DIRECTORY.to_owned(),
 					read_only: Some(true),
 					..Default::default()
@@ -3022,6 +3022,9 @@ pub(crate) const POSTGRES_CA_SECRET: &str = "postgres-ca";
 
 /// The certificates' key in that Secret, and their file's name.
 pub(crate) const POSTGRES_CA_KEY: &str = "ca.crt";
+
+/// The volume it is mounted from. An app may name one of its own `postgres-ca`.
+const POSTGRES_CA_VOLUME: &str = "leptoskit-postgres-ca";
 
 /// Where a process finds that file, and the variable that says so.
 const POSTGRES_CA_DIRECTORY: &str = "/etc/leptoskit/postgres-ca";

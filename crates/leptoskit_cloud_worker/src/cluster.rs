@@ -547,11 +547,17 @@ impl ClusterRole {
 			let pem = tokio::fs::read_to_string(path).await.map_err(|error| {
 				format!("the Postgres server's certificate authority couldn't be read: {error}")
 			})?;
-			certificates.push_str(&certificates_in(&pem));
-		}
+			let found = certificates_in(&pem);
 
-		if certificates.is_empty() && !self.postgres_cas.is_empty() {
-			return Err("the Postgres server's certificate authority holds no certificate".into());
+			// Left out, only the apps on that server would fail, with nothing
+			// to say why.
+			if found.is_empty() {
+				return Err(
+					"the Postgres server's certificate authority holds no certificate".into(),
+				);
+			}
+
+			certificates.push_str(&found);
 		}
 
 		Ok((!certificates.is_empty()).then_some(certificates))
@@ -2284,16 +2290,25 @@ mod tests {
 		let both = certificate("AAAA") + &certificate("BBBB");
 		assert_eq!(*recording.released.lock().unwrap(), [Some(both), None]);
 
-		// An authority that can't be read stops the release: its app would
-		// only fail to connect.
-		std::fs::remove_file(first).expect("removed");
+		// An authority that is empty or can't be read stops the release: its
+		// app would only fail to connect. The other server's doesn't make up
+		// for it.
 		input.database = release(Vec::new()).database;
-		let outcome = cluster.release(&input, secrets, None, &log).await;
-		assert!(
-			matches!(&outcome, ReleaseOutcome::NotReady { reason, .. }
-				if reason.contains("certificate authority couldn't be read")),
-			"{outcome:?}"
-		);
+		std::fs::write(&first, "").expect("written");
+		let empty = cluster.release(&input, secrets.clone(), None, &log).await;
+		std::fs::remove_file(first).expect("removed");
+		let gone = cluster.release(&input, secrets, None, &log).await;
+
+		for (outcome, why) in [
+			(empty, "certificate authority holds no certificate"),
+			(gone, "certificate authority couldn't be read"),
+		] {
+			assert!(
+				matches!(&outcome, ReleaseOutcome::NotReady { reason, .. } if reason.contains(why)),
+				"{outcome:?}"
+			);
+		}
+
 		assert_eq!(recording.released.lock().unwrap().len(), 2);
 	}
 
