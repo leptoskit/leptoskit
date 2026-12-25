@@ -119,6 +119,17 @@ The adapter records `leptoskit.dev/release`, `leptoskit.dev/revision`, and `lept
 
 Set `LK_DEPLOY_PREFLIGHT=1` (or dispatch `.github/workflows/deploy-cloud-release.yml` on `main` with `preflight_only=true`) to run the same input validation, offline kubeconfig gate, live inspection, stale tag guard, named `kubectl auth can-i` probes, and `--dry-run=server` for every Secret patch, Job create, and Deployment/StatefulSet patch without persisting changes. Both workflows also set `LK_DEPLOY_VERIFY_SMTP=1`, so `preflight_only=true` / `dry_run=true` runs `notify_cloud_secret_change.sh <auth-json> --verify-connectivity` (TCP connect, strict TLS via `SMTP_SSL` or `STARTTLS`, `EHLO`, `AUTH`, `NOOP`, `QUIT` — never `MAIL FROM`, `RCPT TO`, or `DATA`) on the production runner with zero cluster mutations and zero sent emails, reporting only non-secret diagnostics (`scheme`, `port`, error class / SMTP code) on failure. On live runs where an alert is due, the same SMTP preflight runs before any Secret or Deployment is mutated. On normal live rollouts, `deploy-cloud-release.yml` sets `LK_DEPLOY_VERIFY_READYZ=1` so the run also verifies `https://<LEPTOSKIT_CLOUD_ORIGIN>/readyz` returns HTTP 200 after the workloads converge.
 
+### Workers that end when they start
+
+No worker has a probe that tells Kubernetes whether it works, so one that ends whenever it is started is ready each time it is looked at, and its rollout completes. The adapter looks for that itself:
+
+- A preflight names every container of the live workloads that isn't running, or that has restarted, with when it last ended, its exit code and Kubernetes' reason. One that isn't running is a warning on the run. It changes nothing, so it also answers "why does nothing get built?" on a cluster nobody can reach.
+- A rollout looks at the workers again after 20 seconds, and fails when one stopped or restarted.
+
+A build or cluster worker leaves the error it ended with in `/dev/termination-log`, and both show it. The log is public: a worker's errors name paths, settings and the control plane's address, never a key. No other container's last words are shown.
+
+`lk cloud operator workers` shows when each worker last asked the control plane for work, which also covers one that runs and can't reach it.
+
 ## Secrets and migration Job
 
 Secret names and key names are discovered from `Deployment/leptoskit-cloud-control/control`:

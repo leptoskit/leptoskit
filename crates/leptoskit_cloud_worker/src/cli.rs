@@ -395,6 +395,26 @@ pub enum CommandError {
 	Usage(String),
 }
 
+/// Where Kubernetes reads a container's last words, which it keeps with the
+/// pod.
+pub const TERMINATION_LOG: &str = "/dev/termination-log";
+
+/// Leaves why the worker ended where the platform reads it: a worker that
+/// ends whenever it is started is otherwise only seen to restart. Kubernetes
+/// makes the file, so elsewhere there is none and nothing is written.
+pub fn leave_last_words(file: &std::path::Path, error: &CommandError) {
+	use std::io::Write as _;
+
+	if let Ok(mut file) = std::fs::OpenOptions::new()
+		.write(true)
+		.truncate(true)
+		.open(file)
+	{
+		// What wrote nothing is still told by the worker's log.
+		let _ = file.write_all(error.to_string().as_bytes());
+	}
+}
+
 /// The cluster's notifications hub, from `--notifications-namespace`,
 /// `--notifications-host` and `--notifications-port`: all three, or none.
 ///
@@ -1376,6 +1396,18 @@ mod tests {
 				.contains("--build-cache-max-used-percent"),
 			"{refused}"
 		);
+	}
+
+	#[test]
+	fn a_worker_that_ends_leaves_why_only_where_it_is_read() {
+		let directory = tempfile::tempdir().unwrap();
+		let file = directory.path().join("termination-log");
+		let error = CommandError::Usage("no sandbox".to_owned());
+		leave_last_words(&file, &error);
+		assert!(!file.exists(), "a file nothing reads was made");
+		std::fs::write(&file, "what an earlier one said, at length").unwrap();
+		leave_last_words(&file, &error);
+		assert_eq!(std::fs::read_to_string(&file).unwrap(), "no sandbox");
 	}
 
 	#[test]

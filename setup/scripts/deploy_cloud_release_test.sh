@@ -161,7 +161,9 @@ get)
 		rbac_allows "$ns" list pods "" || { printf 'Error from server (Forbidden)\n' >&2; exit 1; }
 		sel_key="${selector%%=*}"
 		sel_val="${selector#*=}"
-		jq --arg ns "$ns" --arg k "$sel_key" --arg v "$sel_val" '
+		reads="$(($(cat "$FAKE_STATE.pod-reads" 2>/dev/null || printf 0) + 1))"
+		printf '%s\n' "$reads" >"$FAKE_STATE.pod-reads"
+		jq --arg crashing "${FAKE_CRASHING:-}" --argjson reads "$reads" --arg ns "$ns" --arg k "$sel_key" --arg v "$sel_val" '
 			{apiVersion:"v1",kind:"PodList",items:[
 				((.deployments // {}) | to_entries[]),
 				((.statefulsets // {}) | to_entries[])
@@ -179,7 +181,19 @@ get)
 							imageID:("containerd://" + .image),
 							ready:(($d.metadata.annotations["fake.test/unready"] // "") != "true"),
 							state:{running:{startedAt:"2026-11-29T00:00:00Z"}}
-						}))
+						}
+						# Started again each time its pod is read: ready whenever
+						# it is looked at, and never working.
+						+ (if $d.metadata.name == $crashing then {
+							restartCount:$reads,
+							lastState:{terminated:{
+								exitCode:1,
+								reason:"Error",
+								finishedAt:"2026-11-29T00:00:00Z",
+								message:"builds need the user ids 65536 to 131071,\nwhich this container does not have"
+							}}
+						} else {} end)
+						+ ($d.metadata.annotations["fake.test/container"] // "{}" | fromjson)))
 					}
 				}
 			]}
@@ -535,6 +549,8 @@ run_adapter() {
 		CLOUD_RELEASE_NOTIFIER="${TEST_NOTIFIER:-$root/setup/scripts/notify_cloud_secret_change.sh}" \
 		CLOUD_RELEASE_READYZ_ATTEMPTS="${TEST_READYZ_ATTEMPTS:-3}" \
 		CLOUD_RELEASE_READYZ_SLEEP_SECONDS="${TEST_READYZ_SLEEP:-0}" \
+		CLOUD_RELEASE_SETTLE_SECONDS=0 \
+		FAKE_CRASHING="${TEST_CRASHING:-}" \
 		GITHUB_STEP_SUMMARY="${TEST_STEP_SUMMARY:-}" \
 		OP_SERVICE_ACCOUNT_TOKEN="CANARY-OP-SERVICE-ACCOUNT-TOKEN" \
 		LK_DEPLOY_KUBECONFIG="$kc" \
@@ -1493,6 +1509,41 @@ else
 	else
 		fail_case "Audited rollback check failed (rc_cas=$rc_cas_mismatch, rc_rb=$rc_rb): $err_cas_mismatch / $(cat "$case_dir/stderr.log")"
 	fi
+fi
+
+# --- Test 31: A worker that ends whenever it starts is found, before and after a rollout ---
+setup_case "worker-stopped"
+jq '
+	.deployments["kube-system/build-worker"].metadata.annotations["fake.test/container"] = ({
+		ready: false,
+		restartCount: 812,
+		state: {waiting: {reason: "CrashLoopBackOff"}},
+		lastState: {terminated: {
+			exitCode: 1, reason: "Error", finishedAt: "2026-11-29T00:00:00Z",
+			message: "builds need the user ids 65536 to 131071,\nwhich this container does not have"
+		}}
+	} | tojson)
+	| .deployments["leptoskit-cloud-control/control"].metadata.annotations["fake.test/container"] = ({
+		restartCount: 1,
+		lastState: {terminated: {exitCode: 137, reason: "OOMKilled", message: "CANARY-CONTROL-LAST-WORDS"}}
+	} | tojson)
+' "$case_dir/state.json" >"$case_dir/state.tmp" && mv "$case_dir/state.tmp" "$case_dir/state.json"
+GITHUB_ACTIONS=true TEST_PREFLIGHT=1 run_adapter
+if [ "$rc" -eq 0 ] && [ ! -s "$case_dir/mutations.log" ] &&
+	grep -Fxq "::warning::Deployment/kube-system/build-worker is not running: build-worker: restarts: 812; last ended at 2026-11-29T00:00:00Z with exit code 1 (Error): builds need the user ids 65536 to 131071, which this container does not have; waiting: CrashLoopBackOff" "$case_dir/stdout.log" &&
+	grep -Fxq "Deployment/leptoskit-cloud-control/control restarted: control: restarts: 1; last ended with exit code 137 (OOMKilled)" "$case_dir/stdout.log"; then
+	setup_case "worker-ends-after-rollout"
+	TEST_CRASHING=build-worker run_adapter
+	if [ "$rc" -ne 0 ] &&
+		grep -Fq "PASS Deployment/kube-system/build-worker is ready" "$case_dir/stdout.log" &&
+		grep -Eq "^build-worker: restarts: [0-9]+; last ended at 2026-11-29T00:00:00Z with exit code 1 \(Error\): builds need the user ids" "$case_dir/stderr.log" &&
+		grep -Fq "Deployment/kube-system/build-worker doesn't keep running on this release" "$case_dir/stderr.log"; then
+		pass_case "A worker that ends whenever it starts is named by a preflight and fails a rollout"
+	else
+		fail_case "a crashing worker passed the rollout (rc=$rc): $(cat "$case_dir/stdout.log" "$case_dir/stderr.log")"
+	fi
+else
+	fail_case "preflight didn't name the stopped worker (rc=$rc): $(cat "$case_dir/stdout.log" "$case_dir/stderr.log")"
 fi
 
 if [ "$failures" -ne 0 ]; then
