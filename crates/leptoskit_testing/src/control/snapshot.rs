@@ -163,6 +163,17 @@ impl Bounds {
 		}
 	}
 
+	/// The part that both rectangles have in common.
+	pub(super) fn overlap(self, other: Self) -> Option<Self> {
+		let common = Self {
+			x1: self.x1.max(other.x1),
+			y1: self.y1.max(other.y1),
+			x2: self.x2.min(other.x2),
+			y2: self.y2.min(other.y2),
+		};
+		(!common.is_empty()).then_some(common)
+	}
+
 	/// Whether the rectangle has zero or negative area.
 	#[must_use]
 	pub fn is_empty(self) -> bool {
@@ -1098,6 +1109,27 @@ struct WalkContext {
 	layout: apple::Layout,
 }
 
+impl WalkContext {
+	/// The part of the screen an element can show in.
+	fn window(&self, xml: roxmltree::Node<'_, '_>) -> Bounds {
+		self.layout.window(xml).unwrap_or(Bounds {
+			x1: 0,
+			y1: 0,
+			x2: self.screen_w,
+			y2: self.screen_h,
+		})
+	}
+
+	/// The part of an element's `bounds` that shows.
+	fn shown_part(&self, xml: roxmltree::Node<'_, '_>, bounds: Bounds) -> Option<Bounds> {
+		let on_screen = bounds.clip_to_screen(self.screen_w, self.screen_h)?;
+		match self.layout.window(xml) {
+			Some(window) => on_screen.overlap(window),
+			None => Some(on_screen),
+		}
+	}
+}
+
 struct NodeState {
 	walk_depth: usize,
 	kept_depth: usize,
@@ -1163,11 +1195,12 @@ fn note_outside(
 	bounds: Bounds,
 	budget: &mut FormatBudget<'_>,
 ) {
-	let across = bounds.x2 > 0 && bounds.x1 < ctx.screen_w;
-	let along = bounds.y2 > 0 && bounds.y1 < ctx.screen_h;
+	let window = ctx.window(xml);
+	let across = bounds.x2 > window.x1 && bounds.x1 < window.x2;
+	let along = bounds.y2 > window.y1 && bounds.y1 < window.y2;
 	let side = match (across, along) {
-		(true, false) => usize::from(bounds.y1 > 0),
-		(false, true) => 2 + usize::from(bounds.x1 > 0),
+		(true, false) => usize::from(bounds.y1 > window.y1),
+		(false, true) => 2 + usize::from(bounds.x1 > window.x1),
 		_ => return,
 	};
 
@@ -1180,7 +1213,7 @@ fn note_outside(
 		xml.descendants()
 			.skip(1)
 			.take(MAX_FOLD_DESCENDANTS)
-			.filter(roxmltree::Node::is_element)
+			.filter(|inner| inner.is_element() && !ctx.layout.is_hidden(*inner))
 			.find_map(|inner| parse_element_fields(inner, ctx.flavor, None).label)
 	});
 
@@ -1197,7 +1230,7 @@ fn note_outside(
 	let room = MAX_BESIDE.saturating_sub(budget.beside.len());
 	budget.beside.extend(
 		xml.descendants()
-			.filter(roxmltree::Node::is_element)
+			.filter(|inner| inner.is_element() && !ctx.layout.is_hidden(*inner))
 			.filter_map(|inner| {
 				let bounds = parse_node_bounds(inner, ctx.flavor)?;
 				let fields = parse_element_fields(inner, ctx.flavor, Some(bounds));
@@ -1212,10 +1245,8 @@ fn reaches_screen(xml: roxmltree::Node<'_, '_>, ctx: &WalkContext) -> bool {
 	xml.descendants()
 		.skip(1)
 		.filter(roxmltree::Node::is_element)
-		.filter_map(|inner| parse_node_bounds(inner, ctx.flavor))
-		.any(|bounds| {
-			!bounds.is_empty() && bounds.clip_to_screen(ctx.screen_w, ctx.screen_h).is_some()
-		})
+		.filter_map(|inner| Some((inner, parse_node_bounds(inner, ctx.flavor)?)))
+		.any(|(inner, bounds)| ctx.shown_part(inner, bounds).is_some())
 }
 
 fn is_suppressed_duplicate_label(
@@ -1270,7 +1301,7 @@ fn visit_walk_node<'a, 'input>(
 			return;
 		}
 		Some(rect) => {
-			let clipped = rect.clip_to_screen(ctx.screen_w, ctx.screen_h);
+			let clipped = ctx.shown_part(xml, rect);
 			// A page in Safari scrolls away with the box it began in, while its
 			// content is longer than that and still here.
 			if clipped.is_none() && ctx.flavor == XmlFlavor::Apple && reaches_screen(xml, ctx) {
@@ -1297,7 +1328,7 @@ fn visit_walk_node<'a, 'input>(
 	if let Some(touch) = ctx
 		.layout
 		.touch(xml)
-		.and_then(|touch| touch.clip_to_screen(ctx.screen_w, ctx.screen_h))
+		.and_then(|touch| ctx.shown_part(xml, touch))
 	{
 		fields.bounds = Some(touch);
 	}
@@ -1457,10 +1488,19 @@ fn walk_and_format(
 
 	// With a hardware keyboard, the one on the screen waits below it.
 	let on_screen = |keyboard: &Bounds| keyboard.y1 < ctx.screen_h;
+	let covers = budget
+		.shown
+		.iter()
+		.any(|entry| entry.actionable && entry.covered);
 	let keyboard = ctx.layout.keyboard().filter(on_screen).map(|keyboard| {
 		format!(
-			"… the keyboard is open and covers the screen from y={}",
-			keyboard.y1
+			"… the keyboard is open and covers the screen from y={}{}",
+			keyboard.y1,
+			if covers {
+				"; just act on what is under it, which uncovers it first"
+			} else {
+				""
+			}
 		)
 	});
 	let sides = [
@@ -2164,7 +2204,7 @@ mod tests {
 @e3 switch "Vibrate" checked
 @e4 textfield "Search"
 @e5 button "Save" under-keyboard
-… the keyboard is open and covers the screen from y=500"#
+… the keyboard is open and covers the screen from y=500; just act on what is under it, which uncovers it first"#
 		);
 	}
 

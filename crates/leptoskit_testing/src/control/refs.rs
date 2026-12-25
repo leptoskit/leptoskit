@@ -775,6 +775,10 @@ fn name(locator: &Locator) -> String {
 	}
 }
 
+fn is_scrollable(entry: &RefEntry) -> bool {
+	matches!(entry.role.as_deref(), Some("scroll" | "list" | "webview"))
+}
+
 fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 	let mut names: Vec<&str> = Vec::new();
 	for label in screen
@@ -804,9 +808,11 @@ fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 
 	if way_to(screen, locator).is_some() {
 		message.push_str(". The page has it beside the screen, but scrolling didn't bring it in");
+	} else if screen.shown.iter().any(is_scrollable) {
+		message.push_str(". `scroll_to` looks for it on the rest of the page");
 	}
 
-	message.push_str(". Take a snapshot to see all of it");
+	message.push_str(". Take a snapshot to see all of the screen");
 	Error::Timeout(message)
 }
 

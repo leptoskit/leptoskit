@@ -85,7 +85,7 @@ navbar "General"
 ```
 
 - Indentation says what is inside what. With several buttons called "Choose", take the one under the right heading.
-- `checked`, `selected`, and `disabled` say how a control stands. `under-keyboard` needs nothing from you: an action scrolls there first.
+- `checked`, `selected`, and `disabled` say how a control stands. `under-keyboard` needs nothing from you: an action uncovers the element first.
 - A web page's drop-down is a `select`: tap it, and the next snapshot lists its choices.
 - Nothing changed after a tap? Take another snapshot before you repeat it, because the first one may have worked and repeating can undo it.
 - An element that a picture shows and the snapshot doesn't can still be tapped with `--at X,Y`, in the snapshot's coordinates and not the picture's pixels.

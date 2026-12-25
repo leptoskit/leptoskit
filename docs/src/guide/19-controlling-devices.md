@@ -43,7 +43,7 @@ leptoskit device sanity --kind android --device emulator-5554 --app dev.example.
 
 `--device` looks the id up in the inventory to pick the target kind; `--url https://example.com` targets a website; `--app` names the app a UI session attaches to (an installed identity, a path with a separator, or `desktop` for the whole screen on Windows and Linux).
 
-Wherever a command takes an app, the name under its icon does too: `open Settings`, `--app Calendar`. Android tells only packages, so there a name is one part of the package, such as `settings` for `com.android.settings`. A name that fits no app, or several, is an error that lists the choices.
+Wherever a command takes an app, the name under its icon does too: `open Settings`, `--app Calendar`. So does a part of the app's id: `open "trail notes"` finds `dev.example.trail_notes`. A name that fits no app, or several, is an error that lists the choices.
 
 ## Reading the screen cheaply and acting by ref
 
@@ -88,7 +88,7 @@ Useful options on `snapshot`:
 
 How each target handles `snapshot`:
 
-- **Android (`android`)**: runs `adb exec-out uiautomator dump /dev/tty` directly — no Appium server needed — unless the document already has a driver session open or sets `driver: true`. Actions by ref, text, or id are then sent through `adb` too. Only text beyond a US keyboard, such as `é`, needs the driver.
+- **Android (`android`)**: reads through `adb` in about half a second, with no Appium server, unless the document already has a driver session open or sets `driver: true`. LeptosKit puts a helper of 11 KB in the device's `/data/local/tmp` the first time, starts it with Android's own `app_process`, and installs nothing. It also reads a screen that never stands still, such as a running timer, where `uiautomator` gives up. Actions by ref, text, or id go through `adb` too, and so does text in any language.
 - **iOS simulator, iOS device, and macOS (`ios_simulator`, `ios_device`, `macos`) — and Android with `--driver`**: reads the accessibility tree through the Appium session (`source`), and actions by ref go through that session. On iOS, leave `--app` out to work with whatever app is on the screen.
 - **Web, Windows, and Linux (`web`, `windows`, `linux`)**: `snapshot` is not supported yet; use `source` instead.
 

@@ -86,7 +86,7 @@ pub enum DeviceCommand {
 		json: bool,
 	},
 	/// Opens an installed app, or launches a desktop binary.
-	#[command(visible_alias = "launch", alias = "open-app")]
+	#[command(visible_alias = "launch", alias = "open-app", alias = "open_app")]
 	Open {
 		#[command(flatten)]
 		target: TargetArgs,
@@ -109,6 +109,7 @@ pub enum DeviceCommand {
 	},
 	/// Replaces the text of an input, or sets a slider (`70%`) or an iPhone's
 	/// picker wheel (`15`).
+	#[command(alias = "enter_text")]
 	EnterText {
 		#[command(flatten)]
 		target: TargetArgs,
@@ -120,6 +121,7 @@ pub enum DeviceCommand {
 		then: ThenArgs,
 	},
 	/// Types after the text of whatever has focus.
+	#[command(alias = "type_text", alias = "type")]
 	TypeText {
 		#[command(flatten)]
 		target: TargetArgs,
@@ -133,6 +135,7 @@ pub enum DeviceCommand {
 	///
 	/// On phones also their buttons: `home`, and on Android `back`, `recents`,
 	/// `volume_up`, and `volume_down`.
+	#[command(alias = "press_key", alias = "press")]
 	PressKey {
 		/// The key.
 		key: String,
@@ -175,6 +178,7 @@ pub enum DeviceCommand {
 		then: ThenArgs,
 	},
 	/// Scrolls until an element is on the screen. Part of its text is enough.
+	#[command(alias = "scroll_to")]
 	ScrollTo {
 		#[command(flatten)]
 		target: TargetArgs,
@@ -263,6 +267,7 @@ pub enum DeviceCommand {
 		target: TargetArgs,
 	},
 	/// Opens a URL or deep link on an Android device or iOS simulator.
+	#[command(alias = "open_url")]
 	OpenUrl {
 		/// What to drive; inferred from `--device` when omitted.
 		#[arg(long, value_enum)]
@@ -286,6 +291,7 @@ pub enum DeviceCommand {
 		then: ThenArgs,
 	},
 	/// Launches an installed app by bundle id or package.
+	#[command(alias = "start_app")]
 	StartApp {
 		#[command(flatten)]
 		target: TargetArgs,
@@ -295,6 +301,7 @@ pub enum DeviceCommand {
 		then: ThenArgs,
 	},
 	/// Terminates an installed app.
+	#[command(alias = "stop_app")]
 	StopApp {
 		#[command(flatten)]
 		target: TargetArgs,
@@ -302,6 +309,7 @@ pub enum DeviceCommand {
 		app: AppArgs,
 	},
 	/// Waits for exactly one visible control.
+	#[command(alias = "expect_visible")]
 	ExpectVisible {
 		#[command(flatten)]
 		target: TargetArgs,
@@ -309,6 +317,7 @@ pub enum DeviceCommand {
 		locator: LocatorArgs,
 	},
 	/// Waits for a control's exact visible text.
+	#[command(alias = "expect_text")]
 	ExpectText {
 		#[command(flatten)]
 		target: TargetArgs,

@@ -456,6 +456,9 @@ export default {
 				),
 		},
 		...siteTasks(context, "Safari"),
-		...(context.options.app ? kitTasks(context) : []),
+		// LeptosKit's gestures don't get the finger on iOS yet.
+		...(context.options.app
+			? kitTasks(context).filter(({ skill }) => skill !== "gesture")
+			: []),
 	],
 };
