@@ -267,8 +267,9 @@ pub enum Command {
 		#[command(subcommand)]
 		command: crate::testing::TestCommand,
 	},
-	/// Controls attached devices, apps, and websites: list, boot, drive, and
-	/// inspect them, one command or one JSON document at a time.
+	/// Controls simulators, emulators, phones, desktop apps, and websites:
+	/// reads what is on the screen, taps, types, and scrolls.
+	#[command(after_help = crate::device::HELP)]
 	Device {
 		#[command(subcommand)]
 		command: crate::device::DeviceCommand,

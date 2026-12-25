@@ -11,15 +11,22 @@ Commands:
   remote          Manages configured remote machines (`ssh://` or `adb://`)
   boot            Boots a simulator or AVD and waits for it to finish
   shutdown        Shuts a simulator down, or stops the emulator behind a serial
-  run             Runs one control document from a file or standard input
+  run             Runs several steps in one go, from a JSON file or standard input
   screenshot      Saves a screenshot: the device's whole screen, or the app's window when `--app` or `--url` names a session
-  tap             Clicks a visible control
-  enter-text      Replaces the text of a visible input
-  type-text       Types into whatever has focus
+  tap             Taps an element, or a point with `--at`
+  hold            Presses an element and keeps holding it: a long press [alias: long-press]
+  enter-text      Replaces the text of an input
+  type-text       Types after the text of whatever has focus
+  press-key       Presses a key: `enter`, `tab`, `escape`, `backspace`, an arrow such as `down`, a character, or a combination such as `cmd+a`
+  scroll          Scrolls the page to show more of it
+  scroll-to       Scrolls until an element is on the screen. Part of its text is enough
+  swipe           Drags a finger from one point to another
+  back            Goes back one page
+  rotate          Turns a phone or tablet upright or on its side
   expect-visible  Waits for exactly one visible control
   expect-text     Waits for a control's exact visible text
   source          Reads the accessibility tree or page source
-  snapshot        Reads a compact screen tree with refs (`@e1`, `@e2`, …) that `tap` and `enter-text` can target via `--locator-ref`
+  snapshot        Prints what is on the screen, with a ref (`@e1`, `@e2`, …) for every element that takes input. The other commands take those refs, as in `tap @e3`
   open-url        Opens a URL or deep link on an Android device or iOS simulator
   appearance      Sets light or dark appearance on an Android device or iOS simulator
   clear-app-data  Clears an installed Android app's stored data (`pm clear`)
@@ -27,7 +34,7 @@ Commands:
   stop-app        Terminates an installed app
   logs            Reads recent system logs
   install         Installs an app package, or checks that a desktop path exists
-  open            Opens an installed app, or launches a desktop binary
+  open            Opens an installed app, or launches a desktop binary [alias: launch]
   sanity          Installs, opens, and runs tap, long press, pan, and pinch where the target can inject them
   help            Print this message or the help of the given subcommand(s)
 

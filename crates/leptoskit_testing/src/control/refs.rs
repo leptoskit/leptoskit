@@ -334,13 +334,13 @@ impl ExecutionContext {
 
 		loop {
 			let (now, source) = self.read_settled(&SnapshotOptions::default(), false)?;
-			let matches = matching(&now, locator);
+			let matches = closest(&now, locator);
 
 			if let [entry] = matches.as_slice() {
 				let entry = entry.clone();
 				let look = |context: &mut Self| -> Result<(RefEntry, SnapshotResult), Error> {
 					let (now, _) = context.read_screen(&SnapshotOptions::default(), false)?;
-					let entry = matching(&now, locator)
+					let entry = closest(&now, locator)
 						.into_iter()
 						.next()
 						.ok_or_else(|| missing(locator, &now))?;
@@ -520,10 +520,59 @@ impl ExecutionContext {
 	}
 }
 
+/// [`matching`], or else what goes by nearly that name: in other capitals, with
+/// typographic quotes, or as the first part of a longer one. iOS reads a row
+/// as "Larger Text, Off".
+fn closest(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
+	let exact = matching(screen, locator);
+	let Locator::Text(text) = locator else {
+		return exact;
+	};
+
+	if !exact.is_empty() {
+		return exact;
+	}
+
+	let wanted = plain(text);
+	let near = |accepts: &dyn Fn(&str) -> bool| {
+		matching_by(screen, |entry| {
+			entry
+				.label
+				.as_deref()
+				.is_some_and(|label| accepts(&plain(label)))
+		})
+	};
+	let same = near(&|label| label == wanted);
+
+	if !same.is_empty() || wanted.is_empty() {
+		return same;
+	}
+
+	near(&|label| {
+		label
+			.strip_prefix(&wanted)
+			.is_some_and(|rest| rest.starts_with(','))
+	})
+}
+
+/// A name the way people type it.
+fn plain(name: &str) -> String {
+	name.trim()
+		.chars()
+		.map(|letter| match letter {
+			'\u{2018}' | '\u{2019}' => '\'',
+			'\u{201c}' | '\u{201d}' => '"',
+			'\u{a0}' | '\u{202f}' => ' ',
+			other => other,
+		})
+		.collect::<String>()
+		.to_lowercase()
+}
+
 /// What the screen shows under the name `locator` gives, without the parts
 /// that only repeat the element around them.
 fn matching(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
-	let is_named = |entry: &RefEntry| match locator {
+	matching_by(screen, |entry| match locator {
 		Locator::Text(text) => {
 			entry.label.as_deref() == Some(text.trim())
 				|| (entry.value.as_deref() == Some(text.trim()) && !entry.actionable)
@@ -536,7 +585,10 @@ fn matching(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
 			entry.id.as_deref() == Some(id.as_str()) || entry.label.as_deref() == Some(id.as_str())
 		}
 		_ => false,
-	};
+	})
+}
+
+fn matching_by(screen: &SnapshotResult, is_named: impl Fn(&RefEntry) -> bool) -> Vec<RefEntry> {
 	let found: Vec<&RefEntry> = screen
 		.shown
 		.iter()
@@ -597,8 +649,71 @@ fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 }
 
 fn ambiguous(locator: &Locator, matches: &[RefEntry]) -> Error {
+	let places = matches
+		.iter()
+		.take(MAX_LISTED_NAMES)
+		.map(|entry| {
+			let (x, y) = entry.bounds.center();
+			format!("{} at {x},{y}", entry.role.as_deref().unwrap_or("element"))
+		})
+		.collect::<Vec<_>>()
+		.join(", ");
 	Error::Ambiguous {
-		selector: name(locator),
+		selector: format!("{} ({places})", name(locator)),
 		count: matches.len(),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn screen(labels: &[&str]) -> SnapshotResult {
+		let rows: String = labels
+			.iter()
+			.enumerate()
+			.map(|(index, label)| {
+				let top = 100 + index * 60;
+				format!(
+					r#"<XCUIElementTypeButton type="XCUIElementTypeButton" label="{label}" enabled="true" x="0" y="{top}" width="400" height="50"/>"#
+				)
+			})
+			.collect();
+		snapshot::render_snapshot(
+			&format!(
+				r#"<AppiumAUT><XCUIElementTypeApplication type="XCUIElementTypeApplication" x="0" y="0" width="400" height="800">{rows}</XCUIElementTypeApplication></AppiumAUT>"#
+			),
+			&SnapshotOptions::default(),
+		)
+		.unwrap()
+	}
+
+	fn found(labels: &[&str], text: &str) -> Vec<String> {
+		closest(&screen(labels), &Locator::Text(text.to_owned()))
+			.into_iter()
+			.filter_map(|entry| entry.label)
+			.collect()
+	}
+
+	#[test]
+	fn a_name_is_found_the_way_people_type_it() {
+		let alert = ["Don’t Allow", "Allow Once", "Larger Text, Off"];
+		assert_eq!(found(&alert, "Don't allow"), ["Don’t Allow"]);
+		assert_eq!(found(&alert, "Larger Text"), ["Larger Text, Off"]);
+		// Another control's name only begins the same way.
+		assert!(found(&alert, "Allow").is_empty());
+		assert!(found(&alert, "Larger").is_empty());
+	}
+
+	#[test]
+	fn the_exact_name_wins_and_two_of_them_are_listed() {
+		assert_eq!(found(&["save", "Save", "Save, draft"], "Save"), ["Save"]);
+		let twice = screen(&["Invite", "Invite"]);
+		let invite = Locator::Text("Invite".to_owned());
+		let message = ambiguous(&invite, &closest(&twice, &invite)).to_string();
+		assert!(
+			message.starts_with(r#""Invite" (button at 200,125, button at 200,185) matched 2"#),
+			"{message}"
+		);
 	}
 }

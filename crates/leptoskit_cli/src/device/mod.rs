@@ -87,6 +87,29 @@ pub enum DeviceCommand {
 		#[arg(long, conflicts_with = "remote")]
 		local: bool,
 	},
+	/// Prints what is on the screen, with a ref (`@e1`, `@e2`, …) for every
+	/// element that takes input. The other commands take those refs, as in
+	/// `tap @e3`.
+	Snapshot {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// Print only actionable elements.
+		#[arg(long)]
+		interactive: bool,
+		/// Maximum kept tree depth.
+		#[arg(long)]
+		depth: Option<u32>,
+		/// Return `unchanged hash=<hex>` without writing an artifact when the
+		/// screen hash matches.
+		#[arg(long)]
+		unchanged_since: Option<String>,
+		/// On Android, read through an Appium driver session instead of `adb`.
+		#[arg(long)]
+		driver: bool,
+		/// Print the full JSON outcome instead of the snapshot text.
+		#[arg(long)]
+		json: bool,
+	},
 	/// Runs several steps in one go, from a JSON file or standard input.
 	#[command(after_help = RUN_HELP)]
 	Run {
@@ -256,29 +279,6 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		target: TargetArgs,
 	},
-	/// Prints what is on the screen, with a ref (`@e1`, `@e2`, …) for every
-	/// element that takes input. The other commands take those refs, as in
-	/// `tap @e3`.
-	Snapshot {
-		#[command(flatten)]
-		target: TargetArgs,
-		/// Print only actionable elements.
-		#[arg(long)]
-		interactive: bool,
-		/// Maximum kept tree depth.
-		#[arg(long)]
-		depth: Option<u32>,
-		/// Return `unchanged hash=<hex>` without writing an artifact when the
-		/// screen hash matches.
-		#[arg(long)]
-		unchanged_since: Option<String>,
-		/// On Android, read through an Appium driver session instead of `adb`.
-		#[arg(long)]
-		driver: bool,
-		/// Print the full JSON outcome instead of the snapshot text.
-		#[arg(long)]
-		json: bool,
-	},
 	/// Opens a URL or deep link on an Android device or iOS simulator.
 	OpenUrl {
 		/// What to drive; inferred from `--device` when omitted.
@@ -383,6 +383,20 @@ pub enum DeviceCommand {
 }
 
 /// The help below `device run`.
+/// The loop that whoever drives a device repeats.
+pub const HELP: &str = "\
+To control a device, read its screen, act on what it lists, and read it again:
+
+  lk device list
+  lk device snapshot --device <ID>
+  lk device tap @e3 --device <ID> --show
+  lk device enter-text \"Email\" \"ada@example.com\" --device <ID> --show
+
+`@e3` is a ref from the last snapshot; visible text works too. `--show` prints
+the screen after the action. A website takes `--url` in place of `--device`.
+
+`lk skill show testing-and-debugging` has more.";
+
 const RUN_HELP: &str = "\
 Example, with the target as options:
 

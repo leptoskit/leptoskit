@@ -4,7 +4,11 @@ expression: "normalize(&stdout(&output), &scratch.path)"
 ---
 Opens an installed app, or launches a desktop binary
 
-Usage: leptoskit device open [OPTIONS]
+Usage: leptoskit device open [OPTIONS] [APP]
+
+Arguments:
+  [APP]
+          The app's bundle id or package, or a path. Defaults to `--app`
 
 Options:
       --app-target <NAME>
@@ -51,8 +55,11 @@ Options:
       --headful
           Show the browser window; headless is the default
 
-      --identifier <IDENTIFIER>
-          Bundle id, package, or path. Defaults to `--app`
+      --wait <SECONDS>
+          How long to wait for an element to appear: 15 seconds in a check, 5 in an action
+
+      --show
+          Print the screen afterwards, as `snapshot` does, instead of the JSON outcome
 
   -h, --help
           Print help (see a summary with '-h')

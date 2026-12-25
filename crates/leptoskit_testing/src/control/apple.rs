@@ -157,7 +157,9 @@ impl Layout {
 			let bounds = apple_bounds(node).filter(|bounds| !bounds.is_empty());
 
 			if let Some(bounds) = bounds
-				&& told && node.attribute("label").is_some_and(|label| !label.is_empty())
+				&& told && ["label", "placeholderValue"]
+				.into_iter()
+				.any(|name| node.attribute(name).is_some_and(|value| !value.is_empty()))
 				&& !self.is_hidden(node)
 				&& !self.is_skipped(node)
 				&& !self.under_keyboard(node, bounds)
@@ -405,7 +407,12 @@ mod tests {
 	#[test]
 	fn a_page_over_another_asks_what_can_be_seen() {
 		let page = |visible: &str| {
-			let more = element("Button", [300, 740, 80, 40], &format!(r#"label="New" {visible}"#), "");
+			let more = element(
+				"Button",
+				[300, 740, 80, 40],
+				&format!(r#"label="New" {visible}"#),
+				"",
+			);
 			let next = element("Button", [20, 730, 360, 60], r#"label="Continue""#, "");
 			let title = element("StaticText", [20, 100, 360, 60], r#"label="Welcome""#, "");
 			let app = element("Other", [0, 0, 400, 800], "", &more);

@@ -51,10 +51,16 @@ Options:
       --headful
           Show the browser window; headless is the default
 
+      --wait <SECONDS>
+          How long to wait for an element to appear: 15 seconds in a check, 5 in an action
+
       --label <LABEL>
           Names the saved file
           
           [default: screenshot]
+
+  -o, --out <PATH>
+          Also copy the picture to this path
 
   -h, --help
           Print help (see a summary with '-h')
