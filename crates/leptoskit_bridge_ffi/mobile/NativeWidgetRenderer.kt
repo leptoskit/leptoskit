@@ -871,8 +871,11 @@ internal class NativeWidgetRenderer(
             val next = editors.getOrNull(index + 1)
             // A text area's return key adds a line, so it names no action.
             if (editor is NativeTextArea) return@forEachIndexed
-            editor.imeOptions = if (next == null) EditorInfo.IME_ACTION_DONE else EditorInfo.IME_ACTION_NEXT
             editor.nextFocusForwardId = next?.id ?: View.NO_ID
+
+            if (nodeOf(editor)?.let(controlProps::get)?.submitLabel == null) {
+                editor.imeOptions = if (next == null) EditorInfo.IME_ACTION_DONE else EditorInfo.IME_ACTION_NEXT
+            }
         }
     }
 
