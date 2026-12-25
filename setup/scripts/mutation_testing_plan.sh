@@ -52,13 +52,6 @@ weekly_packages() {
 
 if [ "$EVENT" = pull_request ]; then
 	parts="$(changed_lines)"
-elif [ "$EVENT" = push ]; then
-	parts="$(
-		part core "package leptoskit_yoga leptoskit_wire leptoskit_reactive leptoskit_config leptoskit_codepush leptoskit_db_schema leptoskit_router leptoskit_query leptoskit_l10n leptoskit_form --limit 8" 60
-		part data "package leptoskit_db leptoskit_auth leptoskit_idp --limit 8" 75
-		part server "package leptoskit_rpc leptoskit_mcp leptoskit_notifications leptoskit_cloud_platform leptoskit_cloud_worker leptoskit_cloud --limit 8" 90
-		part interface "package leptoskit_native leptoskit_web leptoskit_agent_ui leptoskit_wasm leptoskit_bridge leptoskit_bridge_ffi leptoskit_tui --limit 8" 75
-	)"
 elif [ -n "${PACKAGES:-}" ]; then
 	parts="$(named_packages)"
 else

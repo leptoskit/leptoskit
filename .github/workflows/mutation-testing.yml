@@ -13,8 +13,6 @@ name: mutation testing
 # `true` to make it fail on pull requests.
 
 on:
-  push:
-    branches: [claude/project-thread-4sdj1b]
   pull_request:
     paths:
       - crates/**/*.rs
