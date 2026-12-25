@@ -457,6 +457,9 @@ pub(crate) fn private_directory(directory: &Path) -> Result<(), StateError> {
 
 #[cfg(test)]
 mod tests {
+	use std::time::Duration;
+	use std::time::Instant;
+
 	use leptoskit_cloud::workers::BuildOutcome;
 
 	use super::*;
@@ -494,7 +497,18 @@ mod tests {
 		// A second worker can't run from the same directory.
 		assert!(matches!(State::open(&path), Err(StateError::Locked(_))));
 		drop(state);
-		State::open(&path).expect("opens once the first is gone");
+		// A program that another test starts right now holds a copy of the lock
+		// until it runs.
+		let end = Instant::now() + Duration::from_secs(10);
+		let again = loop {
+			match State::open(&path) {
+				Err(StateError::Locked(_)) if Instant::now() < end => {
+					std::thread::sleep(Duration::from_millis(10));
+				}
+				opened => break opened,
+			}
+		};
+		again.expect("opens once the first is gone");
 	}
 
 	#[test]
