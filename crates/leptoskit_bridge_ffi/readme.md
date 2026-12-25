@@ -88,7 +88,7 @@ cargo bench -p leptoskit_bridge_ffi --features app --bench native_roundtrip   # 
 
 - `apple-tests`, `apple-worker-tests`, and `controller-tests` are the SwiftPM test targets. The controller tests exercise the AppKit renderer, button and text painting, and the request executor, and build on macOS only.
 - `android-tests` holds Kotlin and C++ tests for the Android host: service lifecycle and recovery, the activity-result broker, and `BridgeSmoke.kt`, which the JNI task compiles against `android/bridge.cpp` and runs on the JDK. `async-host-tests` holds the foreign-callback fixtures that the Rust `apple_async_lifecycle` and `jni_async_lifecycle` tests compile and drive.
-- `ios-controls` builds a UIKit app that drives the real application controller against a deterministic C fixture, so teardown and update-recovery behavior is proven on a simulator without a Rust service. Its own `README.md` has the commands; CI runs it in the iOS simulator job.
+- `ios-controls` builds a UIKit app that drives the real application controller against a deterministic C fixture, so teardown and update-recovery behavior is proven on a simulator without a Rust service. Its own `README.md` has the commands; CI runs it on main as `ios-controls`.
 - `tests/` holds integration tests for the app runtime, updates, development guests, host access, and ownership (some `--ignored` ones need a JDK or Apple toolchain).
 
 The `native_roundtrip` benchmark measures the transport only. It excludes initialization, OS work, Swift or JNI dispatch, and UI scheduling, so it says nothing about application latency.

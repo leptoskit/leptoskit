@@ -77,6 +77,25 @@ extension UIKitControls {
         try keyboardControls(renderer, host: host, controls: controls, render: render)
         try keyboardViewportControls()
         try lateAnswerControls()
+        try numberFieldControls()
+    }
+
+    private func numberFieldControls() throws {
+        for (props, keyboard, meaning) in [
+            ("{}", UIKeyboardType.numbersAndPunctuation, "a number field asks for digits and a minus sign"),
+            (#"{"keyboard":"number"}"#, .numberPad, "and for the keyboard the app chose, when it did")
+        ] {
+            let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+            let renderer = MobileWidgetRenderer(view: host, devtools: nil)
+            defer { renderer.close() }
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let json = """
+            {"version":1,"root":1,"mutations":[{"Create":{"id":1,"kind":"number_input","props":\(props)}}]}
+            """
+            try renderer.render(decoder.decode(Transaction.self, from: Data(json.utf8)))
+            record((host.subviews.first as? UITextField)?.keyboardType == keyboard, meaning)
+        }
     }
 
     private func keyboardViewportControls() throws {
@@ -217,6 +236,7 @@ extension UIKitControls {
             "selected radio never proposes false")
         record(radio.accessibilityTraits.contains(.selected) && radio.accessibilityValue == nil,
             "radio exposes selection to VoiceOver")
+        record(isClearInTheCorner(radio), "a chosen radio button has no box behind its circle")
         var failure: Error?
         renderer.onEvent = { id, _, payload in
             do {
@@ -228,6 +248,23 @@ extension UIKitControls {
         record(!toggle.isOn && failure == nil, "accepted switch proposal retains synchronous guest state")
         checkbox.sendActions(for: .touchUpInside)
         record(!checkbox.isSelected && failure == nil, "accepted checkbox proposal retains synchronous guest state")
+    }
+
+    /// Whether nothing is drawn in the corner of the button's picture, which a circle leaves free.
+    private func isClearInTheCorner(_ button: UIButton) -> Bool {
+        button.layoutIfNeeded()
+        guard let picture = button.imageView, picture.bounds.width > 1 else { return false }
+        let corner = picture.convert(picture.bounds, to: button).origin
+        var pixel = [UInt8](repeating: 0, count: 4)
+        return pixel.withUnsafeMutableBytes { bytes in
+            guard let context = CGContext(
+                data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.translateBy(x: -corner.x, y: -corner.y)
+            button.layer.render(in: context)
+            return bytes[3] == 0
+        }
     }
 
     private func valueControls(

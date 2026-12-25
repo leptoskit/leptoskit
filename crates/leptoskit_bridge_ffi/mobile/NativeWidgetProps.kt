@@ -432,7 +432,7 @@ internal class NativeWidgetProps(
         if (widget is EditText) {
             val secure = widget.inputType and InputType.TYPE_MASK_VARIATION == InputType.TYPE_TEXT_VARIATION_PASSWORD
             if (!secure) {
-                val keyboard = props.keyboard ?: "text"
+                val keyboard = props.keyboard ?: if (widget is NativeNumberField) "any_number" else "text"
                 val capitalize = props.capitalize ?: "none"
                 val autocorrect = props.autocorrect ?: true
                 var inputType =
@@ -442,6 +442,9 @@ internal class NativeWidgetProps(
                         "url" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
                         "number" -> InputType.TYPE_CLASS_NUMBER
                         "decimal" -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+                        "any_number" -> NativeNumberField.INPUT_TYPE
+                        "date" -> InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_DATE
+                        "time" -> InputType.TYPE_CLASS_DATETIME or InputType.TYPE_DATETIME_VARIATION_TIME
                         else -> InputType.TYPE_CLASS_TEXT
                     }
                 if (inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT) {

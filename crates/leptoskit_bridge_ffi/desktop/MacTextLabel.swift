@@ -106,6 +106,23 @@ final class TextLabel: TablePartView {
         needsDisplay = true
     }
 
+    /// Whether the app has sent the person here, as to the heading of a page they came to. Only then does the text
+    /// take the keyboard, so VoiceOver comes along and Tab goes on from it, and only until they leave.
+    private var isVisited = false
+
+    override var acceptsFirstResponder: Bool { isVisited }
+
+    override func resignFirstResponder() -> Bool {
+        isVisited = false
+
+        return super.resignFirstResponder()
+    }
+
+    func visit() {
+        isVisited = true
+        isVisited = window?.makeFirstResponder(self) == true
+    }
+
     /// What the app says the text is, which a role such as a heading changes.
     var aria: WidgetAria?
     private var isHeading: Bool { aria?.role == "heading" }

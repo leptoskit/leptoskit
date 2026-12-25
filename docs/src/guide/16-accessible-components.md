@@ -194,13 +194,15 @@ fn Account() -> Element {
 		.item("Profile", open_profile)
 		.item("Sign out", sign_out)
 		.placement(Placement::BelowEnd)
+		.list_class("w-48 rounded-lg border border-slate-300 bg-white p-1")
+		.item_class("rounded px-3 py-2 focus-visible:bg-sky-100")
 		.on_toggle(move |next| open.set(next));
 
 	View().class("items-end p-4").child(Element::from(menu))
 }
 ```
 
-`.button(...)` is any control: a `Button`, or a `Pressable` around an avatar. The menu gives it the id `account-button`, tells assistive technology that it opens a menu and whether the menu is open, and toggles on a press. Each `.item(label, on_select)` is one action. Follow an item with `.content(...)` to show an icon beside the words or a second line; the label still names it. `.placement(...)` picks the side of the button the list opens on, and it opens below the button unless told otherwise.
+`.button(...)` is any control: a `Button`, or a `Pressable` around an avatar. The menu gives it the id `account-button`, tells assistive technology that it opens a menu and whether the menu is open, and toggles on a press. Each `.item(label, on_select)` is one action. Follow an item with `.content(...)` to show an icon beside the words or a second line; the label still names it. `.placement(...)` picks the side of the button the list opens on, and it opens below the button unless told otherwise. `.list_class(...)` styles the box around the actions and `.item_class(...)` each action. On the web, `focus-visible:` colors the action the arrow keys are on; native apps show their own focus ring there. Give the list a background: on Android and Linux it has none of its own, and the page would show through.
 
 Your screen owns whether the menu is open. `on_toggle` is called with `true` when the button is pressed while closed, and with `false` when an action is chosen, when the button is pressed while open, and when the person dismisses the menu. Store the value and the next build shows it.
 

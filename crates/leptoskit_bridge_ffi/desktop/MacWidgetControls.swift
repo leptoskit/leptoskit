@@ -482,8 +482,9 @@ enum MacControlStyle {
             control.minValue = state.min
             control.maxValue = state.max
             control.doubleValue = state.value
-            control.setAccessibilityValue(
-                props.aria?.resolvedValueText ?? NSNumber(value: (props.slider ?? .initial).value))
+            control.setAccessibilityValue(NSNumber(value: state.value))
+            // Without words VoiceOver says how far along the slider is, "25%" for 3 of 1 to 9.
+            control.setAccessibilityValueDescription(props.aria?.resolvedValueText ?? state.value.formatted())
         }
 
         if let control = widget as? NSProgressIndicator {

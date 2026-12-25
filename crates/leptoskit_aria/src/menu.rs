@@ -76,6 +76,8 @@ pub struct Menu {
 	button: Option<Element>,
 	items: Vec<Item>,
 	placement: Placement,
+	list_class: Option<String>,
+	item_class: Option<String>,
 	on_toggle: Option<OnToggle>,
 }
 
@@ -106,6 +108,8 @@ impl Menu {
 			button: None,
 			items: Vec::new(),
 			placement: Placement::default(),
+			list_class: None,
+			item_class: None,
 			on_toggle: None,
 		}
 	}
@@ -161,6 +165,22 @@ impl Menu {
 		self
 	}
 
+	/// Classes for the box the items show in: its background, border and
+	/// width.
+	#[must_use]
+	pub fn list_class(mut self, class: impl Into<String>) -> Self {
+		self.list_class = Some(class.into());
+		self
+	}
+
+	/// Classes for every item. On the web, `focus-visible:` classes color the
+	/// one the arrow keys are on; native apps show their own focus ring there.
+	#[must_use]
+	pub fn item_class(mut self, class: impl Into<String>) -> Self {
+		self.item_class = Some(class.into());
+		self
+	}
+
 	/// Calls `on_toggle` with whether the menu should be open: `true` when
 	/// the button is pressed while closed, `false` when the button is
 	/// pressed while open, an item is chosen, or the person dismisses the
@@ -180,6 +200,8 @@ impl From<Menu> for Element {
 			button,
 			items,
 			placement,
+			list_class,
+			item_class,
 			on_toggle,
 		} = menu;
 		let button_id = format!("{id}-button");
@@ -215,7 +237,7 @@ impl From<Menu> for Element {
 			let leave = toggle(false);
 			let requests = Arc::clone(&requests);
 
-			Pressable(label)
+			let element = Pressable(label)
 				.id(item_id(index))
 				.role(Role::MenuItem)
 				// Items are reached with the arrow keys, not with Tab.
@@ -240,7 +262,12 @@ impl From<Menu> for Element {
 					requests[next].request();
 					EventOutcome::Handled
 				})
-				.child(content)
+				.child(content);
+
+			match &item_class {
+				Some(class) => element.class(class),
+				None => element,
+			}
 		});
 		let list = Popover(button_id.clone(), open)
 			.id(menu_id)
@@ -254,6 +281,10 @@ impl From<Menu> for Element {
 			list.initial_focus(item_id(0))
 		} else {
 			list
+		};
+		let list = match list_class {
+			Some(class) => list.class(class),
+			None => list,
 		};
 
 		View().child(button).child(list)

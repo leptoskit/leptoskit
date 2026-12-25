@@ -346,6 +346,8 @@ internal class NativeAccessibility {
                 if (host.text.isEmpty()) {
                     info.text = listOfNotNull(label, host.hint).distinct().joinToString(", ")
                     info.isShowingHintText = true
+                    // TalkBack leaves out the hint of an empty text field, and not of a drop-down list.
+                    if (aria.role == "combobox") info.hintText = null
                 }
             } else if (isGroup(host)) {
                 // A view that has a content description is read as that alone, whatever is inside. The name of a

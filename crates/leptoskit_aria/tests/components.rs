@@ -22,6 +22,7 @@ use leptoskit_native::NativeKind;
 use leptoskit_native::Orientation;
 use leptoskit_native::Placement;
 use leptoskit_native::Role;
+use leptoskit_native::Tailwind;
 use leptoskit_native::Tristate;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Text;
@@ -679,6 +680,40 @@ fn a_menu_list_is_a_popover_hanging_from_its_button() {
 		assert_eq!(overlay.placement, Placement::BelowEnd);
 		assert_eq!(overlay.initial_focus.as_deref(), Some("account-item-0"));
 		assert!(View().child(tree).validate().is_ok());
+	});
+}
+
+#[test]
+fn a_menu_and_its_items_take_classes() {
+	// The classes of the guide's example. A native app stops on one that its
+	// parser doesn't know.
+	const LIST: &str = "w-48 rounded-lg border border-slate-300 bg-white p-1";
+	const ITEM: &str = "rounded px-3 py-2 focus-visible:bg-sky-100";
+
+	for classes in [LIST, ITEM] {
+		assert!(Tailwind::parse(classes).is_ok(), "{classes}");
+	}
+
+	Owner::new().with(|| {
+		let state = ScreenState::new();
+		state.provide();
+		let tree = state.build(|| {
+			Element::from(
+				Menu::new("account", true)
+					.item("Profile", || ())
+					.item("Sign out", || ())
+					.list_class(LIST)
+					.item_class(ITEM),
+			)
+		});
+		let list = &tree.children[1];
+
+		assert_eq!(list.classes(), View().class(LIST).classes());
+		assert!(
+			list.children
+				.iter()
+				.all(|item| item.classes() == View().class(ITEM).classes())
+		);
 	});
 }
 

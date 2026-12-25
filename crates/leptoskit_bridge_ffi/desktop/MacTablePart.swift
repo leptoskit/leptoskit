@@ -13,6 +13,9 @@ class TablePartView: NSView {
     private static let ofCells: Set<Selector> = [
         #selector(NSView.accessibilityRowIndexRange), #selector(NSView.accessibilityColumnIndexRange)
     ]
+    /// VoiceOver holds on to it no more than to a view, so the header does.
+    private var headerWords: NSAccessibilityElement?
+
     private static let ofBoth: Set<Selector> = [
         #selector(NSView.accessibilityColumnHeaderUIElements), #selector(NSView.accessibilityRowHeaderUIElements)
     ]
@@ -67,6 +70,29 @@ class TablePartView: NSView {
             $0[keyPath: side] == place[keyPath: side]
         }
         .filter { $0 !== self }
+        .map { header -> Any in
+            if let words = (header as? TablePartView)?.words() { return words }
+
+            return header
+        }
+    }
+
+    /// The words of a header with a control in it, such as the one that sorts a column. VoiceOver says the header
+    /// before each cell, and would say the control and then its name again. A header that is only text stays itself.
+    private func words() -> NSAccessibilityElement? {
+        guard holdsControl(self) else { return nil }
+        let words = headerWords ?? NSAccessibilityElement()
+        headerWords = words
+        words.setAccessibilityRole(.staticText)
+        words.setAccessibilityParent(self)
+        words.setAccessibilityFrameInParentSpace(bounds)
+        words.setAccessibilityValue(spokenWords)
+
+        return words
+    }
+
+    private func holdsControl(_ view: NSView) -> Bool {
+        view.subviews.contains { $0 is PressView || $0 is NSControl || holdsControl($0) }
     }
 
     private func range(_ side: KeyPath<TableParts.Place, Int>) -> NSRange {
