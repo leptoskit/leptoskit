@@ -1689,13 +1689,13 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 		.clone()
 		.or_else(|| placeholder.clone())
 		.or_else(|| raw_name.clone().filter(|_| !internal));
-	let id = raw_identifier.or_else(|| {
-		raw_name
-			.filter(|name| {
-				(raw_label.is_some() || internal) && Some(name.as_str()) != label.as_deref()
-			})
-			.and_then(|name| clean_id(&name))
-	});
+	let id = raw_identifier
+		.or_else(|| {
+			raw_name
+				.filter(|_| raw_label.is_some() || internal)
+				.and_then(|name| clean_id(&name))
+		})
+		.filter(|id| Some(id) != label.as_ref());
 
 	// A heading's is its level.
 	let raw_value = xml

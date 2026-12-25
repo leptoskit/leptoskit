@@ -29,10 +29,11 @@ const TEXTS: [(&str, &str); 6] = [
 	("placeholderValue", "placeholderValue"),
 	("traits", "traits"),
 ];
-const FLAGS: [(&str, &str); 4] = [
+// `isFocused` is about hardware keyboards and remotes, and true of everything
+// on a web page.
+const FLAGS: [(&str, &str); 3] = [
 	("isEnabled", "enabled"),
 	("isVisible", "visible"),
-	("isFocused", "focused"),
 	("isSelected", "selected"),
 ];
 
