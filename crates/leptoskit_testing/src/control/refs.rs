@@ -108,6 +108,34 @@ pub(super) fn expectation_error() -> Error {
 	)
 }
 
+/// What an element is looked for, which decides between several with one name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wants {
+	/// To touch it: a control rather than the words beside it.
+	Touch,
+	/// To give it a value: an input, a slider, or a picker.
+	Value,
+}
+
+impl Wants {
+	fn pick(self, found: Vec<RefEntry>) -> Vec<RefEntry> {
+		let suits = |entry: &RefEntry| {
+			let role = entry.role.as_deref().unwrap_or_default();
+			entry.actionable
+				&& match self {
+					Self::Touch => role != "text",
+					Self::Value => matches!(role, "textfield" | "slider" | "picker" | "select"),
+				}
+		};
+
+		if found.len() > 1 && found.iter().any(suits) {
+			found.into_iter().filter(suits).collect()
+		} else {
+			found
+		}
+	}
+}
+
 /// An element found on the screen, and how it was read.
 pub(super) struct Found {
 	source: SnapshotSource,
@@ -456,19 +484,20 @@ impl ExecutionContext {
 
 	/// Waits for the one element on the screen that `locator` names, and
 	/// scrolls to it when the page has it further on.
-	fn find_named(&mut self, locator: &Locator) -> Result<Found, Error> {
+	fn find_named(&mut self, locator: &Locator, wants: Wants) -> Result<Found, Error> {
 		let deadline = Instant::now() + Duration::from_secs(self.target.wait_seconds);
 		let mut scrolled = false;
 
 		loop {
 			let (now, source) = self.read_settled(&SnapshotOptions::default(), false)?;
-			let matches = closest(&now.shown, locator);
+			let matches = wants.pick(closest(&now.shown, locator));
 
 			if let [entry] = matches.as_slice() {
 				let entry = entry.clone();
 				let look = |context: &mut Self| -> Result<(RefEntry, SnapshotResult), Error> {
 					let (now, _) = context.read_settled(&SnapshotOptions::default(), false)?;
-					let entry = closest(&now.shown, locator)
+					let entry = wants
+						.pick(closest(&now.shown, locator))
 						.into_iter()
 						.next()
 						.ok_or_else(|| missing(locator, &now))?;
@@ -506,12 +535,16 @@ impl ExecutionContext {
 	/// Finds what a step acts on, or nothing when the driver has to look it up
 	/// itself.
 	pub(super) fn find(&mut self, locator: &Locator) -> Result<Option<Found>, Error> {
+		self.find_for(locator, Wants::Touch)
+	}
+
+	fn find_for(&mut self, locator: &Locator, wants: Wants) -> Result<Option<Found>, Error> {
 		match locator {
 			Locator::Ref(raw) => self.find_ref(raw).map(Some),
 			Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)
 				if self.reads_tree() =>
 			{
-				self.find_named(locator).map(Some)
+				self.find_named(locator, wants).map(Some)
 			}
 			_ => Ok(None),
 		}
@@ -635,7 +668,7 @@ impl ExecutionContext {
 	}
 
 	pub(super) fn enter_text(&mut self, locator: &Locator, text: &str) -> Result<StepValue, Error> {
-		let Some(found) = self.find(locator)? else {
+		let Some(found) = self.find_for(locator, Wants::Value)? else {
 			return self
 				.driver()?
 				.enter_text(locator, text)
@@ -897,6 +930,29 @@ mod tests {
 		assert_eq!(way("fitness"), Some(Direction::Right));
 		assert_eq!(way("Save"), Some(Direction::Down));
 		assert_eq!(way("Search in settings"), None);
+	}
+
+	#[test]
+	fn a_control_wins_over_the_words_beside_it() {
+		let volume = |role: &str| RefEntry {
+			role: Some(role.to_owned()),
+			..screen(&["Media volume"]).shown.remove(0)
+		};
+		let picked = |wants: Wants, roles: &[&str]| -> Vec<String> {
+			wants
+				.pick(roles.iter().map(|role| volume(role)).collect())
+				.into_iter()
+				.filter_map(|entry| entry.role)
+				.collect()
+		};
+
+		assert_eq!(picked(Wants::Touch, &["text", "slider"]), ["slider"]);
+		assert_eq!(
+			picked(Wants::Touch, &["button", "slider"]),
+			["button", "slider"]
+		);
+		assert_eq!(picked(Wants::Value, &["button", "slider"]), ["slider"]);
+		assert_eq!(picked(Wants::Value, &["text"]), ["text"]);
 	}
 
 	#[test]

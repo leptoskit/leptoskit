@@ -692,6 +692,54 @@ impl Step {
 		)
 	}
 
+	/// The step that does the same on an Android device through `adb`, for a
+	/// step that otherwise goes through a driver.
+	fn without_driver(&self) -> Option<Self> {
+		Some(match self {
+			Self::TapPoint { x, y } => Self::DeviceTap { x: *x, y: *y },
+			Self::LongPress { x, y, duration_ms } => Self::InjectLongPress {
+				x: *x,
+				y: *y,
+				duration_ms: *duration_ms,
+			},
+			Self::Swipe {
+				start,
+				end,
+				duration_ms,
+			} => Self::DeviceSwipe {
+				start: *start,
+				end: *end,
+				duration_ms: *duration_ms,
+			},
+			Self::Pan {
+				start,
+				end,
+				duration_ms,
+			} => Self::InjectPan {
+				start: *start,
+				end: *end,
+				duration_ms: *duration_ms,
+			},
+			Self::Pinch {
+				x,
+				y,
+				start_span,
+				end_span,
+				duration_ms,
+			} => Self::InjectPinch {
+				x: *x,
+				y: *y,
+				start_span: *start_span,
+				end_span: *end_span,
+				duration_ms: *duration_ms,
+			},
+			Self::Screenshot { label } => Self::DeviceScreenshot {
+				label: label.clone(),
+			},
+			_ => return None,
+		})
+	}
+
 	/// The step's JSON action name.
 	pub fn action_name(&self) -> &'static str {
 		match self {
@@ -1205,6 +1253,13 @@ impl ExecutionContext {
 	/// itself, not complexity to factor.
 	#[allow(clippy::too_many_lines)]
 	fn step(&mut self, step: &Step, index: usize) -> Result<StepValue, Error> {
+		if self.target.kind == TargetKind::Android
+			&& self.driver.is_none()
+			&& let Some(same) = step.without_driver()
+		{
+			return self.step(&same, index);
+		}
+
 		match step {
 			Step::Tap { locator } => self.tap(locator),
 			Step::EnterText { locator, text } => self.enter_text(locator, text),

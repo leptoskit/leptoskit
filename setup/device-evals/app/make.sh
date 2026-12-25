@@ -18,5 +18,6 @@ cp "$here"/routes/*.rs trail_maps_app/src/routes/
 "$lk" routes
 "$lk" native build "$platform"
 
-package=$(find .leptoskit -name '*.app' -path '*imulator*' -o -name '*.apk' | head -1)
+package=$(find .leptoskit android ios -name '*.app' -path '*imulator*' -o -name '*-debug.apk' | head -1)
+echo "$project/$package"
 "$lk" device install "$package" --device "$device"

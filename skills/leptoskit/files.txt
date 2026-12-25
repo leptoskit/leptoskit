@@ -8,6 +8,7 @@ references/database-and-auth.md
 references/realtime-and-services.md
 references/mcp-and-agents.md
 references/media-and-motion.md
+references/device-control.md
 references/testing-and-debugging.md
 references/cloud-and-infra.md
 references/platforms.md

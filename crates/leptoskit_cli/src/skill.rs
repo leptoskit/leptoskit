@@ -420,6 +420,15 @@ mod tests {
 				"embedded skill file {a_name} differs from skills/leptoskit/{e_name}; resync crates/leptoskit_cli/skill/"
 			);
 		}
+
+		for page in std::fs::read_dir(workspace_dir.join("references")).unwrap() {
+			let page = page.unwrap().file_name();
+			let page = format!("references/{}", page.to_string_lossy());
+			assert!(
+				actual.iter().any(|(name, _)| *name == page),
+				"{page} is not in skills/leptoskit/files.txt, so `lk skill` doesn't have it"
+			);
+		}
 	}
 
 	#[test]
