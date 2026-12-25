@@ -147,8 +147,8 @@ for page in pages:
                 continue
             elif verb == "ime":
                 # The field that has the keyboard, and what its Enter key does.
-                print(shell("dumpsys input_method | grep -E 'mCurAttribute|imeOptions=|fieldId=|mInputShown|mServedView=' | cut -c1-200 | head -12"), flush=True)
-                print(shell(f"dumpsys activity {package} | grep -E ' \\{{?.*[. ]F' | grep EditText | cut -c1-200"), flush=True)
+                print(shell("dumpsys input_method | grep -E 'mInputShown|mServedView=' | cut -c1-200 | head -4"), flush=True)
+                print(shell(f"dumpsys activity {package} | grep -E ' \\{{?.*[. ]F' | cut -c1-200"), flush=True)
                 continue
             elif verb == "wait":
                 time.sleep(int(more) / 1000)
