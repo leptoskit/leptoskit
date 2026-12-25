@@ -837,10 +837,20 @@ class NativeControlsTest {
             instrumentation.waitForIdleSync()
         }
         val corner = IntArray(2)
+        val listed = IntArray(2)
 
         onMain {
             assertTrue("The list shows", popover.showing)
             page.getChildAt(0).getLocationOnScreen(corner)
+            popover.content.getLocationOnScreen(listed)
+            // As Android does to a window that hangs from a view, with the page moved up for the keyboard.
+            checkNotNull(popover.popup).update(0, 0, -1, -1)
+            root.requestLayout()
+        }
+        instrumentation.waitForIdleSync()
+        onMain {
+            val now = IntArray(2).also(popover.content::getLocationOnScreen)
+            assertEquals("The list is back beside its field", listed.toList(), now.toList())
         }
         press(corner[0] + 20f, corner[1] + 20f)
         onMain {
