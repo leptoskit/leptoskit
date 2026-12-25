@@ -2,7 +2,7 @@
 source: crates/leptoskit_cli/tests/snapshots.rs
 expression: "normalize(&stdout(&output), &scratch.path)"
 ---
-Controls attached devices, apps, and websites: list, boot, drive, and inspect them, one command or one JSON document at a time
+Controls simulators, emulators, phones, desktop apps, and websites: reads what is on the screen, taps, types, and scrolls
 
 Usage: leptoskit device [OPTIONS] <COMMAND>
 
@@ -11,6 +11,7 @@ Commands:
   remote          Manages configured remote machines (`ssh://` or `adb://`)
   boot            Boots a simulator or AVD and waits for it to finish
   shutdown        Shuts a simulator down, or stops the emulator behind a serial
+  snapshot        Prints what is on the screen, with a ref (`@e1`, `@e2`, …) for every element that takes input. The other commands take those refs, as in `tap @e3`
   run             Runs several steps in one go, from a JSON file or standard input
   screenshot      Saves a screenshot: the device's whole screen, or the app's window when `--app` or `--url` names a session
   tap             Taps an element, or a point with `--at`
@@ -26,7 +27,6 @@ Commands:
   expect-visible  Waits for exactly one visible control
   expect-text     Waits for a control's exact visible text
   source          Reads the accessibility tree or page source
-  snapshot        Prints what is on the screen, with a ref (`@e1`, `@e2`, …) for every element that takes input. The other commands take those refs, as in `tap @e3`
   open-url        Opens a URL or deep link on an Android device or iOS simulator
   appearance      Sets light or dark appearance on an Android device or iOS simulator
   clear-app-data  Clears an installed Android app's stored data (`pm clear`)
@@ -42,3 +42,15 @@ Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
   -h, --help               Print help
   -V, --version            Print version
+
+To control a device, read its screen, act on what it lists, and read it again:
+
+  lk device list
+  lk device snapshot --device <ID>
+  lk device tap @e3 --device <ID> --show
+  lk device enter-text "Email" "ada@example.com" --device <ID> --show
+
+`@e3` is a ref from the last snapshot; visible text works too. `--show` prints
+the screen after the action. A website takes `--url` in place of `--device`.
+
+`lk skill show testing-and-debugging` has more.

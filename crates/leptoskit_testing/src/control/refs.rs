@@ -669,7 +669,7 @@ mod tests {
 	use super::*;
 
 	fn screen(labels: &[&str]) -> SnapshotResult {
-		let rows: String = labels
+		let rows = labels
 			.iter()
 			.enumerate()
 			.map(|(index, label)| {
@@ -678,7 +678,8 @@ mod tests {
 					r#"<XCUIElementTypeButton type="XCUIElementTypeButton" label="{label}" enabled="true" x="0" y="{top}" width="400" height="50"/>"#
 				)
 			})
-			.collect();
+			.collect::<Vec<_>>()
+			.concat();
 		snapshot::render_snapshot(
 			&format!(
 				r#"<AppiumAUT><XCUIElementTypeApplication type="XCUIElementTypeApplication" x="0" y="0" width="400" height="800">{rows}</XCUIElementTypeApplication></AppiumAUT>"#
