@@ -755,6 +755,45 @@ jobs:
         shell: bash
         run: bash setup/scripts/ios_probe_run.sh
 
+  ios-controls:
+    name: iOS app control checks
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['ios-controls'] }}
+    # GitHub has more of these free than of `macos-latest`, which the jobs below need.
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    env:
+      CONTROLS: crates/leptoskit_bridge_ffi/ios-controls
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: build the app
+        shell: bash
+        run: bash "$CONTROLS/build.sh" "$RUNNER_TEMP/controls"
+
+      - name: boot iPhone simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          udid="$(xcrun simctl create "Leptoskit iOS controls" "iPhone 17")"
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$udid" -b
+
+      - name: run the checks
+        shell: bash
+        run: bash "$CONTROLS/run.sh" "$SIMULATOR_UDID" "$RUNNER_TEMP/controls/Controls.app" "$RUNNER_TEMP/receipt"
+
+      - name: retain the results and a screenshot
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ios-controls
+          path: ${{ runner.temp }}/receipt
+          if-no-files-found: ignore
+
   ios-codepush:
     name: iOS simulator code push and rollback journey
     needs: gate
@@ -1071,6 +1110,7 @@ jobs:
       - windows-cli-lib
       - windows-cli-tests
       - ios-probe
+      - ios-controls
       - ios-codepush
       - android-clippy
       - android-probe

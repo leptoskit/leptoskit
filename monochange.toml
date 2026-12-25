@@ -1391,6 +1391,12 @@ default = "skip"
 packages = [{ name = "platform_probe" }]
 paths = ["setup/scripts/ios_probe_run.sh"]
 
+# `.github/workflows/main-verification.yml`: the Swift of a generated iOS app in
+# a simulator, against a bridge written in C.
+[ci.jobs.ios-controls]
+default = "skip"
+packages = [{ name = "leptoskit_bridge_ffi" }]
+
 # `.github/workflows/main-verification.yml`: full iOS simulator `mobile_codepush`
 # signed OTA update and rollback journey.
 [ci.jobs.ios-codepush]
