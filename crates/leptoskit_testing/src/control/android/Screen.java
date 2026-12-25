@@ -64,7 +64,11 @@ public final class Screen {
 			}
 			status = 0;
 		} catch (Throwable error) {
-			System.err.println("screen: " + error);
+			Throwable cause = error;
+			while (cause.getCause() != null) {
+				cause = cause.getCause();
+			}
+			System.err.println("screen: " + cause);
 		}
 		// Threads of the framework would keep the process alive.
 		System.exit(status);
