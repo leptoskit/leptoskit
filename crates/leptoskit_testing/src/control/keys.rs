@@ -170,30 +170,29 @@ impl KeyPress {
 
 	/// The `adb shell` words that press this key.
 	pub fn android(&self) -> Result<Vec<String>, Error> {
-		let event = match self.android {
-			Some(event) => event.to_owned(),
-			None => {
-				let key = self.key.to_ascii_uppercase();
-				let plain = key.len() == 1 && key.bytes().all(|byte| byte.is_ascii_alphanumeric());
+		let event = if let Some(event) = self.android {
+			event.to_owned()
+		} else {
+			let key = self.key.to_ascii_uppercase();
+			let plain = key.len() == 1 && key.bytes().all(|byte| byte.is_ascii_alphanumeric());
 
-				if !plain {
-					// Any other character has no key event of its own.
-					if self.modifiers.is_empty() {
-						return Ok(["input", "text", &self.key].map(str::to_owned).to_vec());
-					}
-
-					return Err(Error::Configuration(format!(
-						"Android cannot combine {:?} with other keys",
-						self.key
-					)));
-				}
-
+			if !plain {
+				// Any other character has no key event of its own.
 				if self.modifiers.is_empty() {
 					return Ok(["input", "text", &self.key].map(str::to_owned).to_vec());
 				}
 
-				key
+				return Err(Error::Configuration(format!(
+					"Android cannot combine {:?} with other keys",
+					self.key
+				)));
 			}
+
+			if self.modifiers.is_empty() {
+				return Ok(["input", "text", &self.key].map(str::to_owned).to_vec());
+			}
+
+			key
 		};
 
 		if self.modifiers.is_empty() {

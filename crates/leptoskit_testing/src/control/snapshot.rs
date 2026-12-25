@@ -284,6 +284,19 @@ impl RefTarget {
 	}
 }
 
+impl SnapshotResult {
+	/// Whether an iPhone is still opening an app: it shows the app's card, and
+	/// nothing of the app itself.
+	pub(super) fn is_opening_app(&self) -> bool {
+		self.shown.iter().any(|entry| {
+			entry
+				.id
+				.as_deref()
+				.is_some_and(|id| id.starts_with("card:"))
+		})
+	}
+}
+
 /// Parsed snapshot ref, with an optional snapshot hash pin (`e3@<hash>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ParsedRef<'a> {
@@ -1094,7 +1107,7 @@ fn push_children_frame<'a, 'input>(
 fn repeats_parent(fields: &ElementFields, state: &NodeState) -> bool {
 	matches!(
 		fields.role.as_str(),
-		"button" | "cell" | "link" | "image" | "icon"
+		"button" | "cell" | "link" | "image" | "icon" | "text" | "view"
 	)
 		&& fields.value.is_none()
 		&& fields.label.is_some()
@@ -1192,15 +1205,16 @@ fn visit_walk_node<'a, 'input>(
 			push_children_frame(stack, budget, xml, state);
 			return;
 		}
-		Some(rect) => match rect.clip_to_screen(ctx.screen_w, ctx.screen_h) {
-			Some(clipped) => Some(clipped),
-			None => {
+		Some(rect) => {
+			let clipped = rect.clip_to_screen(ctx.screen_w, ctx.screen_h);
+			if clipped.is_none() {
 				if !ctx.layout.is_skipped(xml) {
 					note_outside(xml, ctx, rect, budget);
 				}
 				return;
 			}
-		},
+			clipped
+		}
 		None => None,
 	};
 

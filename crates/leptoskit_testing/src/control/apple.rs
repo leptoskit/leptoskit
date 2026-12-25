@@ -188,7 +188,7 @@ impl Layout {
 
 			for behind in layers[..index]
 				.iter()
-				.flat_map(|earlier| earlier.descendants())
+				.flat_map(Node::descendants)
 				.filter(Node::is_element)
 			{
 				if apple_bounds(behind).is_some_and(|bounds| contains(cover, bounds)) {
@@ -242,7 +242,7 @@ fn cover(layer: Node<'_, '_>, earlier: &[Node<'_, '_>], sheets: bool) -> Option<
 	let bar_behind = || {
 		earlier
 			.iter()
-			.flat_map(|one| one.descendants())
+			.flat_map(Node::descendants)
 			.any(|node| node.is_element() && kind(node) == "NavigationBar")
 	};
 

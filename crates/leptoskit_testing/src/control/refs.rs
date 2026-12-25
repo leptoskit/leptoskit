@@ -36,8 +36,10 @@ const MIN_TOUCH_HEIGHT: i64 = 16;
 /// How long to rest between two looks at the screen.
 const POLL: Duration = Duration::from_millis(250);
 
-/// How long an iPhone's animations are waited out after an action.
+/// How long an iPhone's animations are waited out after an action, and how
+/// long an app may take to open.
 const SETTLE: Duration = Duration::from_secs(3);
+const OPENING: Duration = Duration::from_secs(8);
 
 /// Names an error lists when nothing matched.
 const MAX_LISTED_NAMES: usize = 20;
@@ -126,19 +128,20 @@ impl ExecutionContext {
 			TargetKind::IosSimulator | TargetKind::IosDevice
 		);
 
-		if std::mem::take(&mut self.moving) && animates {
-			let deadline = Instant::now() + SETTLE;
+		if !animates {
+			return Ok(seen);
+		}
 
-			while Instant::now() < deadline {
-				std::thread::sleep(POLL);
-				let next = self.read_screen(options, use_driver)?;
-				let rests = next.0.hash == seen.0.hash;
-				seen = next;
+		let start = Instant::now();
+		let mut rests = !std::mem::take(&mut self.moving);
 
-				if rests {
-					break;
-				}
-			}
+		while (!rests && start.elapsed() < SETTLE)
+			|| (seen.0.is_opening_app() && start.elapsed() < OPENING)
+		{
+			std::thread::sleep(POLL);
+			let next = self.read_screen(options, use_driver)?;
+			rests = next.0.hash == seen.0.hash;
+			seen = next;
 		}
 
 		Ok(seen)
