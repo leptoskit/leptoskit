@@ -16,7 +16,7 @@ Commands:
   screenshot      Saves a screenshot: the device's whole screen, or the app's window when `--app` or `--url` names a session
   tap             Taps an element, or a point with `--at`
   hold            Presses an element and keeps holding it: a long press [alias: long-press]
-  enter-text      Replaces the text of an input
+  enter-text      Replaces the text of an input, or sets a slider (`70%`) or an iPhone's picker wheel (`15`)
   type-text       Types after the text of whatever has focus
   press-key       Presses a key: `enter`, `tab`, `escape`, `backspace`, an arrow such as `down`, a character, or a combination such as `cmd+a`
   scroll          Scrolls the page to show more of it
@@ -28,6 +28,7 @@ Commands:
   expect-text     Waits for a control's exact visible text
   source          Reads the accessibility tree or page source
   open-url        Opens a URL or deep link on an Android device or iOS simulator
+  apps            Lists the apps on an Android device or iOS simulator, with their ids
   appearance      Sets light or dark appearance on an Android device or iOS simulator
   clear-app-data  Clears an installed Android app's stored data (`pm clear`)
   start-app       Launches an installed app by bundle id or package

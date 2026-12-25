@@ -19,6 +19,7 @@ use crate::capture::Screenshot;
 use crate::webdriver::Connection;
 use crate::webdriver::DRIVER_REPORT_MARGIN_SECONDS;
 use crate::webdriver::Limits;
+use crate::webdriver::Selector;
 use crate::webdriver::Session;
 
 static SESSION_NUMBER: AtomicU64 = AtomicU64::new(0);
@@ -39,6 +40,13 @@ pub struct NativeTester {
 impl NativeTester {
 	/// Connects to a provisioned platform driver and launches/attaches the app.
 	pub fn connect(options: Options) -> Result<Self, Error> {
+		let startup = Duration::from_secs(options.startup_seconds);
+		Self::connect_to_running(options, startup)
+	}
+
+	/// Like [`Self::connect`], for a driver that is expected to run already:
+	/// fails when nothing listens on its address after `starting`.
+	pub(crate) fn connect_to_running(options: Options, starting: Duration) -> Result<Self, Error> {
 		let capabilities = options.driver_capabilities()?;
 		let limits = Limits {
 			startup: Duration::from_secs(options.startup_seconds),
@@ -46,6 +54,7 @@ impl NativeTester {
 				options.driver_command_seconds() + DRIVER_REPORT_MARGIN_SECONDS,
 			),
 			wait: Duration::from_secs(options.wait_seconds),
+			starting,
 			implicit_wait_ms: u64::from(options.platform == Platform::Linux) * 100,
 			atspi_quirks: options.platform == Platform::Linux,
 		};
@@ -148,14 +157,7 @@ impl NativeTester {
 		)?;
 		self.session
 			.command(Method::POST, &["element", &id, "clear"], Some(&json!({})))?;
-		self.session.command(
-			Method::POST,
-			&["element", &id, "value"],
-			Some(
-				&json!({"text": text, "value": text.chars().map(|c| c.to_string()).collect::<Vec<_>>()}),
-			),
-		)?;
-		Ok(())
+		self.session.set_value(&id, text)
 	}
 
 	/// Replaces the text of the native input that has focus.
@@ -170,6 +172,44 @@ impl NativeTester {
 			"to be visible",
 			|_, _, _| Ok(true),
 		)
+	}
+
+	/// The driver ids of every element of one native class.
+	pub(crate) fn controls(&self, class: &str) -> Result<Vec<String>, Error> {
+		let selector = Selector::new("class name", class);
+		self.session.elements(&selector, self.session.patience())
+	}
+
+	/// An element's `[x, y, width, height]`.
+	pub(crate) fn rect(&self, id: &str) -> Result<[i64; 4], Error> {
+		let rect = self
+			.session
+			.command(Method::GET, &["element", id, "rect"], None)?;
+		let side = |name: &str| {
+			#[expect(clippy::cast_possible_truncation, reason = "a place on a screen")]
+			rect.get(name)
+				.and_then(Value::as_f64)
+				.map(|length| length.round() as i64)
+				.ok_or_else(|| Error::Response(format!("element rect has no {name}")))
+		};
+		Ok([side("x")?, side("y")?, side("width")?, side("height")?])
+	}
+
+	/// What an element holds: an input's text, a slider's position.
+	pub(crate) fn value(&self, id: &str) -> Result<String, Error> {
+		let value =
+			self.session
+				.command(Method::GET, &["element", id, "attribute", "value"], None)?;
+		Ok(match value {
+			Value::String(text) => text,
+			Value::Null => String::new(),
+			other => other.to_string(),
+		})
+	}
+
+	/// Gives an element its value, without clearing it first.
+	pub(crate) fn set_value(&self, id: &str, value: &str) -> Result<(), Error> {
+		self.session.set_value(id, value)
 	}
 
 	/// Turns the phone or tablet on its side, or upright.

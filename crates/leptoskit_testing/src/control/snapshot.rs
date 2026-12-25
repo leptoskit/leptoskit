@@ -1311,7 +1311,8 @@ fn visit_walk_node<'a, 'input>(
 	}
 
 	let parent_center = fields.bounds.map(Bounds::center);
-	let child_suppress = if actionable && !fields.flags.has(NodeFlags::SCROLLABLE) {
+	let one_thing = actionable && !fields.flags.has(NodeFlags::SCROLLABLE);
+	let child_suppress = if one_thing || fields.role == "heading" {
 		fields.label
 	} else {
 		None
@@ -1385,7 +1386,9 @@ fn walk_and_format(
 		visit_walk_node(xml, ctx, state, &mut stack, &mut budget);
 	}
 
-	let keyboard = ctx.layout.keyboard().map(|keyboard| {
+	// With a hardware keyboard, the one on the screen waits below it.
+	let on_screen = |keyboard: &Bounds| keyboard.y1 < ctx.screen_h;
+	let keyboard = ctx.layout.keyboard().filter(on_screen).map(|keyboard| {
 		format!(
 			"… the keyboard is open and covers the screen from y={}",
 			keyboard.y1
@@ -1544,11 +1547,9 @@ fn format_element_line(
 		line.push_str("  ");
 	}
 	if let Some(id) = ref_id {
-		let _ = write!(line, "@{id} {}", fields.role);
-	} else {
-		// Three spaces where `@eN` would sit, followed by the separator space.
-		let _ = write!(line, "    {}", fields.role);
+		let _ = write!(line, "@{id} ");
 	}
+	line.push_str(&fields.role);
 
 	if let Some(label) = &fields.label {
 		let shown = escape_quoted(&truncate_chars(label, MAX_LABEL_CHARS));
@@ -1663,7 +1664,16 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 		.attribute("type")
 		.filter(|value| !value.is_empty())
 		.unwrap_or_else(|| xml.tag_name().name());
-	let role = normalize_apple_role(raw_type);
+	let role = if apple::is_web_select(xml) {
+		"select".to_owned()
+	} else {
+		let role = normalize_apple_role(raw_type);
+		if matches!(role.as_str(), "view" | "text") && apple::has_trait(xml, "Header") {
+			"heading".to_owned()
+		} else {
+			role
+		}
+	};
 
 	let raw_label = xml
 		.attribute("label")
@@ -1681,15 +1691,19 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 		.clone()
 		.or_else(|| placeholder.clone())
 		.or_else(|| raw_name.clone().filter(|_| !internal));
-	let id = raw_identifier.or_else(|| {
-		raw_name
-			.filter(|name| {
-				(raw_label.is_some() || internal) && Some(name.as_str()) != label.as_deref()
-			})
-			.and_then(|name| clean_id(&name))
-	});
+	let id = raw_identifier
+		.or_else(|| {
+			raw_name
+				.filter(|_| raw_label.is_some() || internal)
+				.and_then(|name| clean_id(&name))
+		})
+		.filter(|id| Some(id) != label.as_ref());
 
-	let raw_value = xml.attribute("value").and_then(clean_text);
+	// A heading's is its level.
+	let raw_value = xml
+		.attribute("value")
+		.and_then(clean_text)
+		.filter(|_| role != "heading");
 	let is_toggle = matches!(role.as_str(), "switch" | "checkbox" | "radio");
 	let checked = xml.attribute("checked") == Some("true")
 		|| (is_toggle && matches!(raw_value.as_deref(), Some("1" | "true")));
@@ -1737,6 +1751,7 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 						| "picker" | "stepper"
 						| "segmented" | "scroll"
 						| "list" | "cell" | "icon"
+						| "select"
 				)),
 	);
 
@@ -1803,7 +1818,9 @@ fn strip_android_resource_prefix(raw: &str) -> Option<String> {
 
 fn clean_id(raw: &str) -> Option<String> {
 	let cleaned = clean_text(raw)?;
-	if cleaned.chars().any(char::is_whitespace) {
+	// One with a query is made up anew each time, as Safari's tabs are.
+	if cleaned.chars().any(char::is_whitespace) || (cleaned.contains('?') && cleaned.contains('='))
+	{
 		return None;
 	}
 	Some(truncate_chars(&cleaned, MAX_ID_CHARS))
@@ -2041,7 +2058,7 @@ mod tests {
 		let expected_body = [
 			r#"@e1 button "Sign in" id=login_button"#,
 			r#"@e2 textfield "Email" id=email_input value="a@example.com" focused"#,
-			r#"    text "Forgot your password?""#,
+			r#"text "Forgot your password?""#,
 			r#"@e3 switch "Remember me" checked"#,
 			r#"@e4 view "Continue with passkey" id=continue_card"#,
 			"@e5 list id=feed scrollable",
@@ -2119,7 +2136,7 @@ mod tests {
 		let expected_body = [
 			r#"@e1 button "Sign in" id=login_button"#,
 			r#"@e2 textfield "Email" id=email_field value="a@example.com" focused"#,
-			r#"    text "Forgot your password?""#,
+			r#"text "Forgot your password?""#,
 			r#"@e3 switch "Remember me" checked"#,
 			r#"… right of the screen, scroll right to reach: "Offscreen""#,
 		]

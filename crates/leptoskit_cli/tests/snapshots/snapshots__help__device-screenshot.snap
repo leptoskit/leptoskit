@@ -4,7 +4,11 @@ expression: "normalize(&stdout(&output), &scratch.path)"
 ---
 Saves a screenshot: the device's whole screen, or the app's window when `--app` or `--url` names a session
 
-Usage: leptoskit device screenshot [OPTIONS]
+Usage: leptoskit device screenshot [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]
+          Save the picture here too, and print only this path
 
 Options:
       --app-target <NAME>
@@ -32,7 +36,7 @@ Options:
           Target this machine only and skip remote discovery
 
       --app <APP>
-          The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen
+          The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen
 
       --url <URL>
           The page a web target opens; implies `--kind web`
@@ -60,7 +64,7 @@ Options:
           [default: screenshot]
 
   -o, --out <PATH>
-          Also copy the picture to this path
+          The same as PATH
 
   -h, --help
           Print help (see a summary with '-h')

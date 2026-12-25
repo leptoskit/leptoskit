@@ -347,7 +347,7 @@
 					]
 				},
 				{
-					"description": "Replace the text of a visible enabled input. A newline (`\\n`) presses\nEnter.",
+					"description": "Replace the text of a visible enabled input. A newline (`\\n`) presses\nEnter. Also turns an iPhone's picker wheel to a value, such as `15`, and\nmoves a slider, to `70%`.",
 					"type": "object",
 					"properties": {
 						"action": {
@@ -355,11 +355,11 @@
 							"const": "enter_text"
 						},
 						"locator": {
-							"description": "The input to write into.",
+							"description": "The input to write into, or the wheel or slider to set.",
 							"$ref": "#/$defs/Locator"
 						},
 						"text": {
-							"description": "The full replacement text.",
+							"description": "The full replacement text, or the value.",
 							"type": "string"
 						}
 					},
@@ -684,13 +684,13 @@
 						},
 						"label": {
 							"description": "Names the saved file.",
-							"type": "string"
+							"type": "string",
+							"default": "screenshot"
 						}
 					},
 					"additionalProperties": false,
 					"required": [
-						"action",
-						"label"
+						"action"
 					]
 				},
 				{
@@ -802,6 +802,20 @@
 					"required": [
 						"action",
 						"mode"
+					]
+				},
+				{
+					"description": "List the apps on an Android device or iOS simulator, with the ids that\nopen them.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "list_apps"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action"
 					]
 				},
 				{
@@ -983,13 +997,13 @@
 						},
 						"label": {
 							"description": "Names the saved file.",
-							"type": "string"
+							"type": "string",
+							"default": "screenshot"
 						}
 					},
 					"additionalProperties": false,
 					"required": [
-						"action",
-						"label"
+						"action"
 					]
 				},
 				{

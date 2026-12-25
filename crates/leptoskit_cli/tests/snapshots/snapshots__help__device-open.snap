@@ -8,7 +8,7 @@ Usage: leptoskit device open [OPTIONS] [APP]
 
 Arguments:
   [APP]
-          The app's bundle id or package, or a path. Defaults to `--app`
+          The app's name, such as `Settings`, its bundle id or package, or a path. Defaults to `--app`
 
 Options:
       --app-target <NAME>
@@ -36,7 +36,7 @@ Options:
           Target this machine only and skip remote discovery
 
       --app <APP>
-          The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen
+          The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen
 
       --url <URL>
           The page a web target opens; implies `--kind web`

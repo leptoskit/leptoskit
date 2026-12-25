@@ -22,6 +22,9 @@
 
 use std::io::BufRead;
 use std::io::Write;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -31,16 +34,17 @@ use serde_json::json;
 
 pub(crate) mod app;
 pub(crate) mod cloud;
+mod control;
 pub(crate) mod devtools;
 mod doctor;
 mod enable;
 mod export;
 mod review;
+mod runs;
 pub(crate) mod trace;
 
-/// Default maximum pixel length of the longest edge for inline MCP
-/// screenshots (0 returns original resolution).
-const DEFAULT_SCREENSHOT_MAX_EDGE: u32 = 1568;
+use control::Answer;
+use runs::Run;
 
 /// The protocol revisions this server speaks.
 const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -192,32 +196,44 @@ fn stdio() -> Result<()> {
 }
 
 /// Answers newline-delimited JSON-RPC read from `input`, one response per
-/// line on `output`, until `input` ends.
-fn serve(input: impl BufRead, mut output: impl Write) -> Result<()> {
-	for line in input.lines() {
-		let line = line.context("reading a message from standard input")?;
+/// line on `output`, until `input` ends. A call that keeps a device busy
+/// doesn't hold up the messages after it.
+fn serve(input: impl BufRead, output: impl Write + Send) -> Result<()> {
+	let output = &Mutex::new(output);
+	let write = |response: &Value| -> std::io::Result<()> {
+		let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
+		writeln!(output, "{response}")?;
+		output.flush()
+	};
 
-		if line.trim().is_empty() {
-			continue;
-		}
+	std::thread::scope(|scope| {
+		for line in input.lines() {
+			let line = line.context("reading a message from standard input")?;
 
-		let message: Value = match serde_json::from_str(&line) {
-			Ok(message) => message,
-			Err(error) => {
-				let response = error_response(&Value::Null, -32700, &error.to_string());
-				writeln!(output, "{response}")?;
-				output.flush()?;
+			if line.trim().is_empty() {
 				continue;
 			}
-		};
 
-		if let Some(response) = dispatch(&message) {
-			writeln!(output, "{response}")?;
-			output.flush()?;
+			let message: Value = match serde_json::from_str(&line) {
+				Ok(message) => message,
+				Err(error) => {
+					write(&error_response(&Value::Null, -32700, &error.to_string()))?;
+					continue;
+				}
+			};
+
+			match begin(&message) {
+				None => {}
+				Some(Reply::Ready(response)) => write(&response)?,
+				Some(running) => {
+					// A client that hung up doesn't read the answer.
+					scope.spawn(move || drop(write(&running.wait())));
+				}
+			}
 		}
-	}
 
-	Ok(())
+		Ok(())
+	})
 }
 
 /// The HTTP transport's app: one route, the dispatcher behind it, and the
@@ -285,13 +301,13 @@ fn http_router(
 		)
 		.with_state(Dispatcher(dispatcher))
 		.layer(axum::middleware::from_fn_with_state(
-			std::sync::Arc::new(hosts),
+			Arc::new(hosts),
 			refuse_web_pages,
 		))
 		// The last layer wraps the rest, so the token is checked before a
 		// request reaches the page guard or the tools.
 		.layer(axum::middleware::from_fn_with_state(
-			std::sync::Arc::new(token.to_owned()),
+			Arc::new(token.to_owned()),
 			require_bearer_token,
 		))
 }
@@ -303,7 +319,7 @@ fn http_router(
 /// which this server never answers; and the `Host` check stops a rebound DNS
 /// name from reading the replies.
 async fn refuse_web_pages(
-	axum::extract::State(hosts): axum::extract::State<std::sync::Arc<Option<Vec<String>>>>,
+	axum::extract::State(hosts): axum::extract::State<Arc<Option<Vec<String>>>>,
 	request: axum::extract::Request,
 	next: axum::middleware::Next,
 ) -> axum::response::Response {
@@ -350,7 +366,7 @@ async fn refuse_web_pages(
 /// local user or a sandboxed process, must not run them. The token lives in
 /// a private file (`http_token`), so reaching the port is not enough.
 async fn require_bearer_token(
-	axum::extract::State(expected): axum::extract::State<std::sync::Arc<String>>,
+	axum::extract::State(expected): axum::extract::State<Arc<String>>,
 	request: axum::extract::Request,
 	next: axum::middleware::Next,
 ) -> axum::response::Response {
@@ -575,8 +591,32 @@ fn check_private(path: &std::path::Path, mode: u32) -> Result<()> {
 
 /// Answers one JSON-RPC message, returning [`None`] for notifications.
 fn dispatch(message: &Value) -> Option<Value> {
+	begin(message).map(Reply::wait)
+}
+
+/// The reply to one JSON-RPC message, which a device may still be working on.
+enum Reply {
+	Ready(Value),
+	Running { id: Value, run: Arc<Run> },
+}
+
+impl Reply {
+	/// The response itself, once there is one.
+	fn wait(self) -> Value {
+		match self {
+			Self::Ready(response) => response,
+			Self::Running { id, run } => {
+				json!({"jsonrpc": "2.0", "id": id, "result": run.answer()})
+			}
+		}
+	}
+}
+
+/// Answers one JSON-RPC message, or starts the work that will.
+fn begin(message: &Value) -> Option<Reply> {
 	// Notifications carry no id; there is nothing to answer.
 	let id = message.get("id").cloned()?;
+	let refuse = |code, message: &str| Some(Reply::Ready(error_response(&id, code, message)));
 	let method = message.get("method").and_then(Value::as_str).unwrap_or("");
 	let params = message.get("params");
 
@@ -602,20 +642,17 @@ fn dispatch(message: &Value) -> Option<Value> {
 		"ping" => json!({}),
 		"tools/list" => json!({"tools": tools()}),
 		"tools/call" => match call_tool(params) {
-			Ok(result) => result,
-			Err(error) => return Some(error_response(&id, -32602, &error)),
+			Ok(Answer::Ready(result)) => result,
+			Ok(Answer::Running(run)) => return Some(Reply::Running { id, run }),
+			Err(error) => return refuse(-32602, &error),
 		},
-		"" => return Some(error_response(&id, -32600, "not a request")),
-		other => {
-			return Some(error_response(
-				&id,
-				-32601,
-				&format!("unknown method {other:?}"),
-			));
-		}
+		"" => return refuse(-32600, "not a request"),
+		other => return refuse(-32601, &format!("unknown method {other:?}")),
 	};
 
-	Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
+	Some(Reply::Ready(
+		json!({"jsonrpc": "2.0", "id": id, "result": result}),
+	))
 }
 
 fn error_response(id: &Value, code: i64, message: &str) -> Value {
@@ -626,9 +663,9 @@ fn error_response(id: &Value, code: i64, message: &str) -> Value {
 	})
 }
 
-/// The tool list, with the control document's own schema on `control`.
+/// Every tool this server has.
 fn tools() -> Value {
-	let mut tools = control_tools();
+	let mut tools = control::tools();
 
 	if let Value::Array(tools) = &mut tools {
 		tools.extend(devtools::tools());
@@ -640,227 +677,8 @@ fn tools() -> Value {
 	tools
 }
 
-/// The device control tools.
-fn control_tools() -> Value {
-	json!([
-		{
-			"name": "list_devices",
-			"description": "Lists everything attached right now, locally and on configured \
-				remote machines: iOS simulators and devices, Android devices and emulators, \
-				installed AVDs, desktops, and local browsers with drivers installed. Pass \
-				`local: true` to skip remotes, or `remotes: [\"name\", ...]` to query only those \
-				configured remotes alongside local devices. Every entry's id and optional \
-				remote are what a control document's target.device and target.remote use.",
-			"inputSchema": {
-				"type": "object",
-				"properties": {
-					"local": {
-						"type": "boolean",
-						"description": "When true, list local devices only and skip configured remotes.",
-					},
-					"remotes": {
-						"type": "array",
-						"items": {"type": "string"},
-						"description": "Limit remote discovery to these configured remote names (in addition to local devices).",
-					},
-				},
-				"additionalProperties": false,
-			},
-		},
-		{
-			"name": "control",
-			"description": "Runs a leptoskit control document: a target — a local or remote \
-				device, a native app, or a website — and ordered steps that snapshot the screen \
-				with refs (`@e1`, `@e2`, ...), tap, hold, and enter text by ref or visible text, \
-				press keys, scroll (also until a text shows up), go back, rotate, swipe, wait, \
-				open URLs, switch light/dark appearance, clear Android app data, read state, \
-				screenshot, launch and stop apps, boot simulators and emulators, and read logs. \
-				End the steps with a `snapshot` to see what they did. Set target.remote to a configured remote name (never a \
-				URL) to drive devices on another machine. Steps stop at the first failure; the \
-				reply reports each step and every artifact path. Driver steps need an Appium \
-				endpoint for native targets (environment LEPTOSKIT_APPIUM_ENDPOINT, default \
-				http://127.0.0.1:4723, or forwarded over SSH for ssh:// remotes) and spawn the \
-				browser's own driver for websites.",
-			"inputSchema": document_schema_value(),
-		},
-		{
-			"name": "snapshot",
-			"description": "Reads a compact accessibility tree of what is on screen with short \
-				refs (`@e1`, `@e2`, ...) for actionable elements. Later `control` steps take a \
-				ref as their locator, as in `{\"action\": \"tap\", \"locator\": \"@e1\"}`. On Android \
-				this reads directly via `adb` with no Appium session unless `driver: true` is \
-				set; on iOS and macOS it reads through the driver session. Pass `interactive`, \
-				`depth`, or `unchanged_since` to narrow or poll the snapshot.",
-			"inputSchema": snapshot_input_schema(),
-		},
-		{
-			"name": "screenshot",
-			"description": "Captures one screenshot and returns it as image content, with the \
-				saved full-resolution path, original size, returned size, and coordinate scale \
-				factor. The inline image is scaled so its longest edge is at most `max_edge` \
-				pixels (default 1568; 0 keeps original resolution; small images are never \
-				upscaled). The target fields are the control document's (including optional \
-				`remote` for a configured remote machine); without an application this captures \
-				the whole device screen.",
-			"inputSchema": screenshot_input_schema(),
-		},
-		{
-			"name": "read_logs",
-			"description": "Reads recent system logs from an Android device or an iOS simulator \
-				(locally or on a configured remote machine). `kind` is android or \
-				ios_simulator, `device` is the adb serial or simulator UDID, `remote` is an \
-				optional configured remote name (never a URL), and `tail` is how many lines to \
-				keep (500 when omitted).",
-			"inputSchema": {
-				"type": "object",
-				"properties": {
-					"kind": {"type": "string", "enum": ["android", "ios_simulator"]},
-					"device": {"type": "string"},
-					"remote": {
-						"type": "string",
-						"description": "Configured remote machine name; omit for local devices.",
-					},
-					"tail": {"type": "integer", "minimum": 1},
-				},
-				"required": ["kind", "device"],
-				"additionalProperties": false,
-			},
-		},
-	])
-}
-
-/// The screenshot tool's arguments: the control target, plus `label` and
-/// `max_edge`.
-///
-/// The target in the document schema is a `$ref`. Copying that ref alone
-/// leaves `#/$defs/Target` with nothing to point at, and a client that
-/// resolves the tool schema rejects the call.
-fn screenshot_input_schema() -> Value {
-	let document = document_schema_value();
-	let defs = document.get("$defs").cloned().unwrap_or_else(|| json!({}));
-	let mut schema = defs
-		.get("Target")
-		.cloned()
-		.unwrap_or_else(|| json!({"type": "object"}));
-
-	if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
-		properties.insert(
-			"label".to_owned(),
-			json!({
-				"type": "string",
-				"description": "Names the saved screenshot.",
-			}),
-		);
-		properties.insert(
-			"max_edge".to_owned(),
-			json!({
-				"type": "integer",
-				"minimum": 0,
-				"default": DEFAULT_SCREENSHOT_MAX_EDGE,
-				"description": "Maximum longest-edge pixels for the inline image (default 1568; 0 keeps original size; never upscales). The saved artifact on disk stays full resolution.",
-			}),
-		);
-	}
-
-	with_used_definitions(schema, &defs)
-}
-
-/// The snapshot tool's arguments: the control target, plus the `snapshot`
-/// step's options.
-fn snapshot_input_schema() -> Value {
-	let document = document_schema_value();
-	let defs = document.get("$defs").cloned().unwrap_or_else(|| json!({}));
-	let mut schema = defs
-		.get("Target")
-		.cloned()
-		.unwrap_or_else(|| json!({"type": "object"}));
-
-	if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
-		properties.insert(
-			"interactive".to_owned(),
-			json!({
-				"type": "boolean",
-				"default": false,
-				"description": "When true, print only actionable elements.",
-			}),
-		);
-		properties.insert(
-			"depth".to_owned(),
-			json!({
-				"type": "integer",
-				"minimum": 0,
-				"description": "Optional maximum kept tree depth.",
-			}),
-		);
-		properties.insert(
-			"unchanged_since".to_owned(),
-			json!({
-				"type": "string",
-				"description": "Hash from a previous snapshot; returns `unchanged hash=<hex>` with no artifact when equal.",
-			}),
-		);
-		properties.insert(
-			"driver".to_owned(),
-			json!({
-				"type": "boolean",
-				"default": false,
-				"description": "On Android, read through an Appium driver session instead of `adb`.",
-			}),
-		);
-	}
-
-	with_used_definitions(schema, &defs)
-}
-
-/// Adds to `schema` the definitions it points at, and those they point at. The
-/// steps of the whole document stay out, since every client pays for them on
-/// every request.
-fn with_used_definitions(mut schema: Value, all: &Value) -> Value {
-	fn names(value: &Value, found: &mut Vec<String>) {
-		match value {
-			Value::Object(fields) => {
-				if let Some(name) = fields
-					.get("$ref")
-					.and_then(Value::as_str)
-					.and_then(|path| path.strip_prefix("#/$defs/"))
-				{
-					found.push(name.to_owned());
-				}
-				fields.values().for_each(|value| names(value, found));
-			}
-			Value::Array(items) => items.iter().for_each(|value| names(value, found)),
-			_ => {}
-		}
-	}
-
-	let mut used = serde_json::Map::new();
-	let mut open = Vec::new();
-	names(&schema, &mut open);
-
-	while let Some(name) = open.pop() {
-		if used.contains_key(&name) {
-			continue;
-		}
-		if let Some(definition) = all.get(&name) {
-			names(definition, &mut open);
-			used.insert(name, definition.clone());
-		}
-	}
-
-	schema["$defs"] = used.into();
-	schema
-}
-
-/// The published control document schema, as plain JSON.
-fn document_schema_value() -> Value {
-	serde_json::to_value(leptoskit_testing::control::document_schema(
-		"https://leptoskit.dev/schemas/control.schema.json",
-	))
-	.expect("schemas serialize")
-}
-
-/// Runs one tool call; the error is an JSON-RPC error message.
-fn call_tool(params: Option<&Value>) -> Result<Value, String> {
+/// Runs one tool call, or starts it; the error is a JSON-RPC error message.
+fn call_tool(params: Option<&Value>) -> Result<Answer, String> {
 	let Some(params) = params else {
 		return Err("tools/call needs parameters".to_owned());
 	};
@@ -871,353 +689,27 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 	let arguments = params.get("arguments").cloned().unwrap_or(json!({}));
 
 	if devtools::NAMES.contains(&name) {
-		return Ok(devtools::call(name, &arguments));
+		return Ok(Answer::Ready(devtools::call(name, &arguments)));
 	}
 
 	if review::NAMES.contains(&name) {
-		return Ok(review::call(name, &arguments));
+		return Ok(Answer::Ready(review::call(name, &arguments)));
 	}
 
 	if trace::NAMES.contains(&name) {
-		return Ok(trace::call(name, &arguments));
+		return Ok(Answer::Ready(trace::call(name, &arguments)));
 	}
 
 	if cloud::NAMES.contains(&name) {
-		return Ok(cloud::call(name, &arguments));
+		return Ok(Answer::Ready(cloud::call(name, &arguments)));
 	}
 
-	match name {
-		"list_devices" => list_devices_tool(&arguments),
-		"control" => {
-			let document = leptoskit_testing::control::Document::from_json(arguments)
-				.map_err(|error| error.to_string())?;
-			let remotes =
-				crate::device::config::load_remotes().map_err(|error| error.to_string())?;
-			let outcome = leptoskit_testing::control::run_with_remotes(&document, &remotes);
-			let passed = outcome.passed;
-			let text = serde_json::to_string_pretty(&outcome).unwrap();
-			Ok(json!({
-				"content": [{"type": "text", "text": text}],
-				"isError": !passed,
-			}))
-		}
-		"snapshot" => snapshot_tool(arguments),
-		"screenshot" => {
-			// `label` and `max_edge` are tool options rather than target fields,
-			// so lift them out before parsing `Target`.
-			let mut arguments = arguments;
-			let label = match arguments
-				.as_object_mut()
-				.and_then(|fields| fields.remove("label"))
-			{
-				None | Some(Value::Null) => "screenshot".to_owned(),
-				Some(Value::String(label)) => label,
-				Some(_) => return Err("screenshot `label` must be a string".to_owned()),
-			};
-			let max_edge = match arguments
-				.as_object_mut()
-				.and_then(|fields| fields.remove("max_edge"))
-			{
-				None | Some(Value::Null) => DEFAULT_SCREENSHOT_MAX_EDGE,
-				Some(value) => value
-					.as_u64()
-					.and_then(|n| u32::try_from(n).ok())
-					.ok_or_else(|| {
-						"screenshot `max_edge` must be a non-negative integer".to_owned()
-					})?,
-			};
-			let target = leptoskit_testing::control::target_from_json(arguments)
-				.map_err(|error| error.to_string())?;
-			let step = if target.application.is_none()
-				&& target.kind != leptoskit_testing::control::TargetKind::Web
-				&& matches!(
-					target.kind,
-					leptoskit_testing::control::TargetKind::IosSimulator
-						| leptoskit_testing::control::TargetKind::Android
-				) {
-				leptoskit_testing::control::Step::DeviceScreenshot { label }
-			} else {
-				leptoskit_testing::control::Step::Screenshot { label }
-			};
-			let document = leptoskit_testing::control::Document {
-				schema_version: leptoskit_testing::control::SCHEMA_VERSION,
-				target,
-				steps: vec![step],
-			};
-			let remotes =
-				crate::device::config::load_remotes().map_err(|error| error.to_string())?;
-			let outcome = leptoskit_testing::control::run_with_remotes(&document, &remotes);
-			let Some(artifact) = outcome.steps.first().and_then(|step| step.artifact.clone())
-			else {
-				return Ok(json!({
-					"content": [{
-						"type": "text",
-						"text": serde_json::to_string_pretty(&outcome).unwrap(),
-					}],
-					"isError": true,
-				}));
-			};
-			let bytes = std::fs::read(&artifact).map_err(|error| error.to_string())?;
-			let scaled = scale_screenshot_png(&bytes, max_edge)?;
-			use base64::Engine;
-			let encoded = base64::engine::general_purpose::STANDARD.encode(&scaled.png_bytes);
-			let summary = format!(
-				"{}\noriginal: {}x{} returned: {}x{} scale_x: {:.4} scale_y: {:.4} (multiply x by \
-				 {:.4} and y by {:.4} to get device pixels)",
-				artifact.display(),
-				scaled.original_width,
-				scaled.original_height,
-				scaled.returned_width,
-				scaled.returned_height,
-				scaled.scale_x,
-				scaled.scale_y,
-				scaled.scale_x,
-				scaled.scale_y,
-			);
-			Ok(json!({
-				"content": [
-					{"type": "image", "data": encoded, "mimeType": "image/png"},
-					{"type": "text", "text": summary},
-				],
-				"isError": !outcome.passed,
-			}))
-		}
-		"read_logs" => read_logs(&arguments),
-		other => Err(format!("unknown tool {other:?}")),
-	}
+	control::call(name, arguments).unwrap_or_else(|| Err(format!("unknown tool {name:?}")))
 }
 
-/// Inline screenshot bytes paired with original/returned dimensions and
-/// per-axis device-pixel scale factors.
-#[derive(Debug, Clone)]
-struct ScaledScreenshot {
-	png_bytes: Vec<u8>,
-	original_width: u32,
-	original_height: u32,
-	returned_width: u32,
-	returned_height: u32,
-	scale_x: f64,
-	scale_y: f64,
-}
-
-/// Scales `bytes` so the longest edge is at most `max_edge` pixels (`0` keeps
-/// the original image; smaller images are never upscaled).
-fn scale_screenshot_png(bytes: &[u8], max_edge: u32) -> Result<ScaledScreenshot, String> {
-	use image::GenericImageView as _;
-
-	let decoded = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
-		.map_err(|error| format!("decoding screenshot png: {error}"))?;
-	let (original_width, original_height) = decoded.dimensions();
-	let longest = original_width.max(original_height);
-
-	if max_edge == 0 || longest <= max_edge {
-		return Ok(ScaledScreenshot {
-			png_bytes: bytes.to_vec(),
-			original_width,
-			original_height,
-			returned_width: original_width,
-			returned_height: original_height,
-			scale_x: 1.0,
-			scale_y: 1.0,
-		});
-	}
-
-	let resized = decoded.resize(max_edge, max_edge, image::imageops::FilterType::Triangle);
-	let (returned_width, returned_height) = resized.dimensions();
-	let scale_x = f64::from(original_width) / f64::from(returned_width.max(1));
-	let scale_y = f64::from(original_height) / f64::from(returned_height.max(1));
-
-	let mut png_bytes = Vec::new();
-	resized
-		.write_to(
-			&mut std::io::Cursor::new(&mut png_bytes),
-			image::ImageFormat::Png,
-		)
-		.map_err(|error| format!("encoding scaled screenshot png: {error}"))?;
-
-	Ok(ScaledScreenshot {
-		png_bytes,
-		original_width,
-		original_height,
-		returned_width,
-		returned_height,
-		scale_x,
-		scale_y,
-	})
-}
-
-/// Captures a compact accessibility snapshot and returns its text.
-fn snapshot_tool(mut arguments: Value) -> Result<Value, String> {
-	let interactive = match arguments
-		.as_object_mut()
-		.and_then(|fields| fields.remove("interactive"))
-	{
-		None | Some(Value::Null) => false,
-		Some(Value::Bool(flag)) => flag,
-
-		Some(_) => return Err("snapshot `interactive` must be a boolean".to_owned()),
-	};
-
-	let depth = match arguments
-		.as_object_mut()
-		.and_then(|fields| fields.remove("depth"))
-	{
-		None | Some(Value::Null) => None,
-
-		Some(value) => Some(
-			value
-				.as_u64()
-				.and_then(|n| u32::try_from(n).ok())
-				.ok_or_else(|| "snapshot `depth` must be a non-negative integer".to_owned())?,
-		),
-	};
-
-	let unchanged_since = match arguments
-		.as_object_mut()
-		.and_then(|fields| fields.remove("unchanged_since"))
-	{
-		None | Some(Value::Null) => None,
-		Some(Value::String(hash)) => Some(hash),
-
-		Some(_) => return Err("snapshot `unchanged_since` must be a string".to_owned()),
-	};
-
-	let driver = match arguments
-		.as_object_mut()
-		.and_then(|fields| fields.remove("driver"))
-	{
-		None | Some(Value::Null) => false,
-		Some(Value::Bool(flag)) => flag,
-
-		Some(_) => return Err("snapshot `driver` must be a boolean".to_owned()),
-	};
-
-	let target = leptoskit_testing::control::target_from_json(arguments)
-		.map_err(|error| error.to_string())?;
-	let document = leptoskit_testing::control::Document {
-		schema_version: leptoskit_testing::control::SCHEMA_VERSION,
-		target,
-		steps: vec![leptoskit_testing::control::Step::Snapshot {
-			interactive,
-			depth,
-			unchanged_since,
-			driver,
-		}],
-	};
-	let remotes = crate::device::config::load_remotes().map_err(|error| error.to_string())?;
-	let outcome = leptoskit_testing::control::run_with_remotes(&document, &remotes);
-
-	if outcome.passed
-		&& let Some(text) = outcome
-			.steps
-			.first()
-			.and_then(|step| step.value.as_ref())
-			.and_then(Value::as_str)
-	{
-		return Ok(json!({
-			"content": [{"type": "text", "text": text}],
-			"isError": false,
-		}));
-	}
-
-	Ok(json!({
-		"content": [{"type": "text", "text": serde_json::to_string_pretty(&outcome).unwrap()}],
-		"isError": true,
-	}))
-}
-
-/// Lists local and/or configured remote devices.
-fn list_devices_tool(arguments: &Value) -> Result<Value, String> {
-	let local = match arguments.get("local") {
-		None | Some(Value::Null) => false,
-		Some(Value::Bool(flag)) => *flag,
-		Some(_) => return Err("list_devices `local` must be a boolean".to_owned()),
-	};
-
-	let remotes: Vec<String> = match arguments.get("remotes") {
-		None | Some(Value::Null) => Vec::new(),
-		Some(Value::Array(items)) => items
-			.iter()
-			.map(|item| {
-				item.as_str()
-					.map(str::to_owned)
-					.ok_or_else(|| "list_devices `remotes` entries must be strings".to_owned())
-			})
-			.collect::<Result<Vec<_>, _>>()?,
-		Some(_) => return Err("list_devices `remotes` must be an array of strings".to_owned()),
-	};
-
-	if local && !remotes.is_empty() {
-		return Err("list_devices cannot combine `local: true` with `remotes`".to_owned());
-	}
-
-	let inventory =
-		crate::device::list_inventory(local, &remotes).map_err(|error| error.to_string())?;
-	Ok(text_result(
-		&serde_json::to_string_pretty(&inventory).unwrap(),
-	))
-}
-
-/// Recent device logs, as one control step.
-fn read_logs(arguments: &Value) -> Result<Value, String> {
-	let kind = arguments
-		.get("kind")
-		.and_then(Value::as_str)
-		.ok_or("read_logs needs kind")?;
-	let device = arguments
-		.get("device")
-		.and_then(Value::as_str)
-		.filter(|device| !device.trim().is_empty())
-		.ok_or("read_logs needs device")?
-		.to_owned();
-
-	let remote = match arguments.get("remote") {
-		None | Some(Value::Null) => None,
-		Some(Value::String(name)) => {
-			leptoskit_testing::control::remote::validate_name(name)
-				.map_err(|error| error.to_string())?;
-			Some(name.clone())
-		}
-		Some(_) => return Err("read_logs `remote` must be a string".to_owned()),
-	};
-
-	let kind = match kind {
-		"android" => leptoskit_testing::control::TargetKind::Android,
-		"ios_simulator" => leptoskit_testing::control::TargetKind::IosSimulator,
-		other => return Err(format!("read_logs does not read {other:?} logs")),
-	};
-
-	let tail = arguments.get("tail").and_then(Value::as_u64);
-	let document = leptoskit_testing::control::Document {
-		schema_version: leptoskit_testing::control::SCHEMA_VERSION,
-		target: leptoskit_testing::control::Target {
-			kind,
-			device: Some(device),
-			remote,
-			application: None,
-			url: None,
-			browser: None,
-			endpoint: None,
-			capabilities: std::collections::BTreeMap::new(),
-			headless: true,
-			startup_seconds: 30,
-			command_seconds: 30,
-			wait_seconds: 15,
-			artifacts: std::path::PathBuf::from("target/leptoskit-control"),
-		},
-		steps: vec![leptoskit_testing::control::Step::Logs {
-			tail,
-			minutes: None,
-		}],
-	};
-	let remotes = crate::device::config::load_remotes().map_err(|error| error.to_string())?;
-	let outcome = leptoskit_testing::control::run_with_remotes(&document, &remotes);
-
-	let passed = outcome.passed;
-	Ok(json!({
-		"content": [{"type": "text", "text": serde_json::to_string_pretty(&outcome).unwrap()}],
-		"isError": !passed,
-	}))
+/// A tool result that says why the call failed.
+fn failure(text: &str) -> Value {
+	json!({"content": [{"type": "text", "text": text}], "isError": true})
 }
 
 fn text_result(text: &str) -> Value {
@@ -1462,11 +954,11 @@ mod tests {
 		}))
 		.unwrap();
 		assert_eq!(outcome["result"]["isError"], false);
-		let parsed: Value =
-			serde_json::from_str(outcome["result"]["content"][0]["text"].as_str().unwrap())
-				.unwrap();
-
-		assert_eq!(parsed["passed"], true);
+		let content = &outcome["result"]["content"];
+		let said = content[0]["text"].as_str().unwrap();
+		assert!(said.starts_with("1. screenshot: "), "{said}");
+		assert!(said.contains("original: 2x1"), "{said}");
+		assert_eq!(content[1]["data"], json!(encoded));
 
 		let (endpoint, screenshot_server) = fake_driver(replies(encoded));
 		let shot = dispatch(&json!({
@@ -1816,74 +1308,6 @@ mod tests {
 	}
 
 	#[test]
-	fn screenshot_scaling_resizes_tall_phone_keeps_small_and_respects_zero() {
-		fn solid_png(width: u32, height: u32) -> Vec<u8> {
-			let img = image::RgbImage::from_pixel(width, height, image::Rgb([12, 34, 56]));
-			let mut out = Vec::new();
-			image::DynamicImage::ImageRgb8(img)
-				.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-				.unwrap();
-			out
-		}
-
-		// Tall phone screenshot (1200x2670) scales longest edge to 1568 and
-		// reports exact per-axis factors from the actual returned dimensions.
-		let tall_bytes = solid_png(1200, 2670);
-		let tall = scale_screenshot_png(&tall_bytes, DEFAULT_SCREENSHOT_MAX_EDGE).unwrap();
-		assert_eq!((tall.original_width, tall.original_height), (1200, 2670));
-		assert_eq!(tall.returned_height, 1568);
-		assert!(
-			(704..=706).contains(&tall.returned_width),
-			"width={}",
-			tall.returned_width
-		);
-		let expected_x = 1200.0 / f64::from(tall.returned_width);
-		let expected_y = 2670.0 / f64::from(tall.returned_height);
-		assert!((tall.scale_x - expected_x).abs() < 1e-9);
-
-		assert!((tall.scale_y - expected_y).abs() < 1e-9);
-		assert!(
-			(tall.scale_x - tall.scale_y).abs() > 1e-4,
-			"expected distinct rounded per-axis factors: x={} y={}",
-			tall.scale_x,
-			tall.scale_y
-		);
-		let decoded = image::load_from_memory(&tall.png_bytes).unwrap();
-		assert_eq!(
-			image::GenericImageView::dimensions(&decoded),
-			(tall.returned_width, tall.returned_height)
-		);
-
-		// Extreme aspect ratio (3x10000) rounds width to 1 while height scales
-		// to 1568, yielding very different x and y factors.
-		let skinny_bytes = solid_png(3, 10_000);
-		let skinny = scale_screenshot_png(&skinny_bytes, DEFAULT_SCREENSHOT_MAX_EDGE).unwrap();
-		assert_eq!((skinny.original_width, skinny.original_height), (3, 10_000));
-		assert_eq!((skinny.returned_width, skinny.returned_height), (1, 1568));
-		assert!((skinny.scale_x - 3.0).abs() < 1e-9);
-		assert!((skinny.scale_y - (10_000.0 / 1568.0)).abs() < 1e-9);
-
-		// Small image (400x600) is never upscaled.
-		let small_bytes = solid_png(400, 600);
-		let small = scale_screenshot_png(&small_bytes, DEFAULT_SCREENSHOT_MAX_EDGE).unwrap();
-		assert_eq!((small.original_width, small.original_height), (400, 600));
-		assert_eq!((small.returned_width, small.returned_height), (400, 600));
-		assert!((small.scale_x - 1.0).abs() < 1e-9);
-		assert!((small.scale_y - 1.0).abs() < 1e-9);
-		assert_eq!(small.png_bytes, small_bytes);
-
-		// max_edge: 0 returns original resolution untouched.
-		let original = scale_screenshot_png(&tall_bytes, 0).unwrap();
-		assert_eq!(
-			(original.returned_width, original.returned_height),
-			(1200, 2670)
-		);
-		assert!((original.scale_x - 1.0).abs() < 1e-9);
-		assert!((original.scale_y - 1.0).abs() < 1e-9);
-		assert_eq!(original.png_bytes, tall_bytes);
-	}
-
-	#[test]
 	fn list_devices_answers_with_the_inventory() {
 		let response = dispatch(&json!({
 			"jsonrpc": "2.0",
@@ -1948,9 +1372,8 @@ mod tests {
 		// The document runs, fails for want of a driver, and reports the
 		// outcome — through the session step, not the device camera.
 		assert_eq!(shot["result"]["isError"], true);
-		let outcome: Value =
-			serde_json::from_str(shot["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-		assert_eq!(outcome["steps"][0]["action"], "screenshot");
+		let said = shot["result"]["content"][0]["text"].as_str().unwrap();
+		assert!(said.starts_with("1. screenshot: failed: "), "{said}");
 	}
 
 	#[test]
@@ -1974,10 +1397,8 @@ mod tests {
 		}))
 		.unwrap();
 		assert_eq!(response["result"]["isError"], true);
-		let outcome: Value =
-			serde_json::from_str(response["result"]["content"][0]["text"].as_str().unwrap())
-				.unwrap();
-		assert_eq!(outcome["passed"], false);
+		let said = response["result"]["content"][0]["text"].as_str().unwrap();
+		assert!(said.starts_with("1. boot: failed: "), "{said}");
 
 		// A screenshot that cannot be taken reports its outcome the same way.
 		let shot = dispatch(&json!({
@@ -1996,6 +1417,32 @@ mod tests {
 		.unwrap();
 		assert_eq!(shot["result"]["isError"], true);
 		assert_eq!(shot["result"]["content"][0]["type"], "text");
+	}
+
+	#[test]
+	fn a_busy_device_does_not_hold_up_other_messages() {
+		let waiting = json!({
+			"jsonrpc": "2.0",
+			"id": "slow",
+			"method": "tools/call",
+			"params": {
+				"name": "control",
+				"arguments": {
+					"target": {"kind": "web", "url": "http://127.0.0.1:1/"},
+					"steps": [{"action": "wait", "milliseconds": 300}],
+				},
+			},
+		});
+		let ping = json!({"jsonrpc": "2.0", "id": "quick", "method": "ping"});
+		let mut output = Vec::new();
+		serve(format!("{waiting}\n{ping}\n").as_bytes(), &mut output).unwrap();
+
+		let answered: Vec<Value> = String::from_utf8(output)
+			.unwrap()
+			.lines()
+			.map(|line| serde_json::from_str::<Value>(line).unwrap()["id"].clone())
+			.collect();
+		assert_eq!(answered, ["quick", "slow"]);
 	}
 
 	#[test]

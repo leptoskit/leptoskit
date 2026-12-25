@@ -12,7 +12,10 @@
 //! commands, from JSON piped to the CLI, and from the `leptoskit mcp`
 //! server's tools, so agents compose journeys once and run them anywhere.
 
+mod adjust;
+mod appium;
 mod apple;
+mod apps;
 mod device;
 mod document;
 mod gestures;
@@ -24,6 +27,7 @@ pub mod remote;
 mod scroll;
 pub mod snapshot;
 mod tools;
+mod wda;
 mod web;
 
 use std::collections::BTreeMap;
@@ -336,11 +340,12 @@ pub enum Step {
 		locator: Locator,
 	},
 	/// Replace the text of a visible enabled input. A newline (`\n`) presses
-	/// Enter.
+	/// Enter. Also turns an iPhone's picker wheel to a value, such as `15`, and
+	/// moves a slider, to `70%`.
 	EnterText {
-		/// The input to write into.
+		/// The input to write into, or the wheel or slider to set.
 		locator: Locator,
-		/// The full replacement text.
+		/// The full replacement text, or the value.
 		text: String,
 	},
 	/// Type into whatever currently has focus, after the text it holds.
@@ -395,8 +400,10 @@ pub enum Step {
 	/// Drag from one point to another.
 	Swipe {
 		/// Where the gesture starts.
+		#[serde(alias = "from")]
 		start: Point,
 		/// Where the gesture ends.
+		#[serde(alias = "to")]
 		end: Point,
 		/// How long the move takes; a short default when unset.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -429,6 +436,7 @@ pub enum Step {
 	/// web — and record the artifact path.
 	Screenshot {
 		/// Names the saved file.
+		#[serde(default = "default_label")]
 		label: String,
 	},
 	/// Read the accessibility tree (native) or page source (web).
@@ -467,6 +475,9 @@ pub enum Step {
 		/// Target color mode (`light` or `dark`).
 		mode: Appearance,
 	},
+	/// List the apps on an Android device or iOS simulator, with the ids that
+	/// open them.
+	ListApps,
 	/// Clear an installed Android app's stored data (`pm clear`).
 	ClearAppData {
 		/// The Android package name.
@@ -522,6 +533,7 @@ pub enum Step {
 	/// driver needed.
 	DeviceScreenshot {
 		/// Names the saved file.
+		#[serde(default = "default_label")]
 		label: String,
 	},
 	/// Tap absolute screenshot pixels with the platform input tool; Android
@@ -536,8 +548,10 @@ pub enum Step {
 	/// tool; Android only.
 	DeviceSwipe {
 		/// Where the gesture starts.
+		#[serde(alias = "from")]
 		start: Point,
 		/// Where the gesture ends.
+		#[serde(alias = "to")]
 		end: Point,
 		/// How long the move takes; a short default when unset.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -580,8 +594,10 @@ pub enum Step {
 	/// Drag between two viewport points.
 	Pan {
 		/// Where the gesture starts.
+		#[serde(alias = "from")]
 		start: Point,
 		/// Where the gesture ends.
+		#[serde(alias = "to")]
 		end: Point,
 		/// How long the move takes; 300 milliseconds when unset.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -631,8 +647,10 @@ pub enum Step {
 	/// Pan with `adb` or `xdotool`, without a UI session.
 	InjectPan {
 		/// Where the gesture starts.
+		#[serde(alias = "from")]
 		start: Point,
 		/// Where the gesture ends.
+		#[serde(alias = "to")]
 		end: Point,
 		/// How long the move takes; 300 milliseconds when unset.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -665,6 +683,7 @@ impl Step {
 				| Self::Screenshot { .. }
 				| Self::DeviceScreenshot { .. }
 				| Self::Logs { .. }
+				| Self::ListApps
 				| Self::ExpectVisible { .. }
 				| Self::ExpectAbsent { .. }
 				| Self::ExpectText { .. }
@@ -697,6 +716,7 @@ impl Step {
 			Self::Wait { .. } => "wait",
 			Self::OpenUrl { .. } => "open_url",
 			Self::SetAppearance { .. } => "set_appearance",
+			Self::ListApps => "list_apps",
 			Self::ClearAppData { .. } => "clear_app_data",
 			Self::NativeCommand { .. } => "native_command",
 			Self::PerformActions { .. } => "perform_actions",
@@ -737,6 +757,10 @@ pub struct Document {
 	/// The steps, in order, stopping on the first failure. Empty documents
 	/// are connectivity checks.
 	pub steps: Vec<Step>,
+}
+
+fn default_label() -> String {
+	"screenshot".to_owned()
 }
 
 fn default_schema_version() -> u8 {
@@ -884,6 +908,20 @@ pub trait ControlDriver {
 	fn perform_actions(&self, sources: &Value) -> Result<(), Error>;
 	/// Executes a driver extension or script.
 	fn execute(&self, script: &str, arguments: &Value) -> Result<Value, Error>;
+	/// The controls of one native class that the app has now.
+	fn controls(&self, _class: &str) -> Result<Vec<adjust::Control>, Error> {
+		Err(Error::Configuration(
+			"only a phone's pickers and sliders are set this way".to_owned(),
+		))
+	}
+	/// Gives such a control its value, by the driver's id for it.
+	fn set_control(&self, _id: &str, _value: &str) -> Result<(), Error> {
+		Ok(())
+	}
+	/// What such a control shows.
+	fn control_value(&self, _id: &str) -> Result<String, Error> {
+		Ok(String::new())
+	}
 	/// Closes the session. `failure` names the step error that ended the run,
 	/// so native sessions can retain their evidence.
 	fn close(self: Box<Self>, failure: Option<&Error>) -> Result<(), Error>;
@@ -964,6 +1002,23 @@ pub struct StepOutcome {
 	pub error: Option<String>,
 }
 
+impl StepOutcome {
+	/// What the step read, as a person would like it: without the process ids
+	/// and intents that the tools which open an app print.
+	#[must_use]
+	pub fn text(&self) -> Option<String> {
+		if matches!(self.action, "start_app" | "open_app") {
+			return None;
+		}
+
+		match self.value.as_ref()? {
+			Value::Null => None,
+			Value::String(text) => Some(text.trim_end().to_owned()),
+			value => Some(value.to_string()),
+		}
+	}
+}
+
 /// A document run's complete report.
 #[derive(Debug, Serialize)]
 pub struct Outcome {
@@ -1037,7 +1092,9 @@ pub fn run_with_remotes(document: &Document, remotes: &[remote::Remote]) -> Outc
 
 	for (index, step) in document.steps.iter().enumerate() {
 		let result = context.step(step, index);
-		context.moving |= step.acts();
+		if step.acts() {
+			context.acted();
+		}
 		let action = step.action_name();
 
 		match result {
@@ -1088,8 +1145,10 @@ struct ExecutionContext {
 	tunnel: Option<remote::SshTunnel>,
 	/// The last snapshot's refs, once this run took one or read one.
 	refs: Option<snapshot::RefTable>,
-	/// Whether a step acted on the screen since it was last seen at rest.
-	moving: bool,
+	/// What a step did to the screen since it was last seen at rest.
+	motion: Option<refs::Motion>,
+	/// The screen as it was last read.
+	seen: Option<refs::Seen>,
 }
 
 impl ExecutionContext {
@@ -1130,7 +1189,8 @@ impl ExecutionContext {
 			driver: None,
 			tunnel: None,
 			refs: None,
-			moving: false,
+			motion: None,
+			seen: None,
 		})
 	}
 
@@ -1262,10 +1322,11 @@ impl ExecutionContext {
 				self.tool_timeout(),
 			)
 			.map(|()| StepValue::default()),
+			Step::ListApps => self.list_apps(),
 			Step::ClearAppData { identifier } => device::clear_app_data(
 				&self.target,
 				self.remote.as_ref(),
-				identifier,
+				&self.app_identifier(identifier)?,
 				self.tool_timeout(),
 			)
 			.map(|value| StepValue {
@@ -1304,7 +1365,7 @@ impl ExecutionContext {
 			} => device::start_app(
 				&self.target,
 				self.remote.as_ref(),
-				identifier,
+				&self.app_identifier(identifier)?,
 				arguments,
 				environment,
 				self.tool_timeout(),
@@ -1316,7 +1377,7 @@ impl ExecutionContext {
 			Step::StopApp { identifier } => device::stop_app(
 				&self.target,
 				self.remote.as_ref(),
-				identifier,
+				&self.app_identifier(identifier)?,
 				self.tool_timeout(),
 			)
 			.map(|()| StepValue::default()),
@@ -1411,7 +1472,7 @@ impl ExecutionContext {
 			Step::OpenApp { identifier } => device::open_app(
 				&self.target,
 				self.remote.as_ref(),
-				identifier,
+				&self.app_identifier(identifier)?,
 				self.tool_timeout(),
 			)
 			.map(|value| StepValue {
@@ -1551,7 +1612,28 @@ impl ExecutionContext {
 			)));
 		}
 
-		self.driver()?.rotate(orientation)
+		let turned = self.driver()?.rotate(orientation);
+
+		// The phone turned, but not the app on it. Left like that, the next
+		// app would open sideways.
+		if turned
+			.as_ref()
+			.is_err_and(|error| error.to_string().contains("Unable To Rotate"))
+		{
+			let back = match orientation {
+				Orientation::Portrait => Orientation::Landscape,
+				Orientation::Landscape => Orientation::Portrait,
+			};
+			drop(self.driver()?.rotate(back));
+
+			return Err(Error::Configuration(
+				"the app on the screen doesn't turn with the phone: it supports only the way it \
+				 is shown now. Other apps, such as Safari, do"
+					.to_owned(),
+			));
+		}
+
+		turned
 	}
 
 	/// Validates the PNG and writes it under a sanitized label.
@@ -1578,6 +1660,11 @@ impl ExecutionContext {
 
 	fn driver(&mut self) -> Result<&mut dyn ControlDriver, Error> {
 		if self.driver.is_none() {
+			if let Some(Application::Identifier(name)) = &self.target.application {
+				let identifier = self.app_identifier(name)?;
+				self.target.application = Some(Application::Identifier(identifier));
+			}
+
 			let (driver, tunnel) = connect_driver(&self.target, self.remote.as_ref())?;
 			self.tunnel = tunnel;
 			self.driver = Some(driver);
@@ -1645,16 +1732,42 @@ fn connect_driver(
 		(endpoint, None)
 	};
 
-	let mut options = NativeOptions::new(endpoint, platform, application);
+	let mut options = NativeOptions::new(endpoint.clone(), platform, application);
 	options.device.clone_from(&target.device);
-	options.capabilities.clone_from(&target.capabilities);
+	options.capabilities = capabilities(target);
 
 	options.startup_seconds = target.startup_seconds;
 	options.command_seconds = target.command_seconds;
 	options.wait_seconds = target.wait_seconds;
 	options.artifacts.clone_from(&target.artifacts);
-	let tester = NativeTester::connect(options)?;
+	let forwarded = remote.filter(|_| tunnel.is_some());
+	let tester = NativeTester::connect_to_running(options, appium::STARTING)
+		.map_err(|error| appium::explain(error, &endpoint, target, forwarded))?;
 	Ok((Box::new(tester), tunnel))
+}
+
+/// The target's own capabilities, and what makes a session for a command or
+/// two quick to open and to use.
+fn capabilities(target: &Target) -> BTreeMap<String, Value> {
+	let mut capabilities = BTreeMap::new();
+
+	if matches!(
+		target.kind,
+		TargetKind::IosSimulator | TargetKind::IosDevice
+	) {
+		// Reading the device's log takes a second to start, and `logs` doesn't
+		// need it.
+		capabilities.insert("appium:skipLogCapture".to_owned(), Value::Bool(true));
+		// The screen is looked at until it rests, so the driver needn't wait for
+		// animations too.
+		capabilities.insert(
+			"appium:settings[animationCoolOffTimeout]".to_owned(),
+			Value::from(0),
+		);
+	}
+
+	capabilities.extend(target.capabilities.clone());
+	capabilities
 }
 
 impl ControlDriver for NativeTester {
@@ -1680,6 +1793,33 @@ impl ControlDriver for NativeTester {
 			self,
 			&gestures::hold_element_actions(native_pointer_type(self), &element, duration_ms)?,
 		)
+	}
+
+	fn controls(&self, class: &str) -> Result<Vec<adjust::Control>, Error> {
+		NativeTester::controls(self, class)?
+			.into_iter()
+			.map(|id| {
+				let [x, y, width, height] = NativeTester::rect(self, &id)?;
+				Ok(adjust::Control {
+					bounds: snapshot::Bounds {
+						x1: x,
+						y1: y,
+						x2: x + width,
+						y2: y + height,
+					},
+					value: self.control_value(&id)?,
+					id,
+				})
+			})
+			.collect()
+	}
+
+	fn set_control(&self, id: &str, value: &str) -> Result<(), Error> {
+		NativeTester::set_value(self, id, value).map_err(Error::from)
+	}
+
+	fn control_value(&self, id: &str) -> Result<String, Error> {
+		NativeTester::value(self, id).map_err(Error::from)
 	}
 
 	fn rotate(&self, orientation: Orientation) -> Result<(), Error> {
@@ -2155,6 +2295,27 @@ mod tests {
 			crate::webdriver::Selector::new("xpath", "//a")
 		);
 		assert!(Locator::Ref("e1".to_owned()).web().is_err());
+	}
+
+	#[test]
+	fn steps_may_leave_out_a_label_and_name_ends_like_the_command() {
+		let steps: Vec<Step> = serde_json::from_str(
+			r#"[
+				{"action": "screenshot"},
+				{"action": "swipe", "from": [437, 340], "to": [437, 60]}
+			]"#,
+		)
+		.unwrap();
+
+		assert!(matches!(&steps[0], Step::Screenshot { label } if label == "screenshot"));
+		assert!(matches!(
+			steps[1],
+			Step::Swipe {
+				start: Point { x: 437, y: 340 },
+				end: Point { x: 437, y: 60 },
+				duration_ms: None,
+			}
+		));
 	}
 
 	#[test]

@@ -71,6 +71,18 @@ const reminders = (context, sql) =>
 const photos = (context, sql) =>
 	query(context, join(data(context), "Media/PhotoData/Photos.sqlite"), sql);
 
+/** Turns the phone back, which a task may have left on its side. */
+const upright = (context) =>
+	context.lk([
+		"device",
+		"rotate",
+		"portrait",
+		"--kind",
+		"ios-simulator",
+		"--device",
+		context.device,
+	]);
+
 /** Waits for a value that an app writes a moment after the tap. */
 async function eventually(context, read, accept) {
 	let value;
@@ -112,6 +124,7 @@ export default {
 		simctl(context, "bootstatus", context.device, "-b");
 	},
 	async reset(context) {
+		upright(context);
 		for (
 			const app of [
 				"Preferences",
@@ -416,7 +429,7 @@ export default {
 			app: "Device",
 			skill: "rotate",
 			prompt:
-				"Open the Settings app and turn the phone to landscape, so that the app shows sideways.",
+				"Open the Safari app and turn the phone to landscape, so that the app shows sideways.",
 			check: () => {
 				const screen = context.lk([
 					"device",
@@ -426,7 +439,7 @@ export default {
 					"--device",
 					context.device,
 					"--app",
-					"com.apple.Preferences",
+					"com.apple.mobilesafari",
 				]);
 				const [, width, height] = screen.out.match(/screen (\d+)x(\d+)/) ?? [];
 				return {

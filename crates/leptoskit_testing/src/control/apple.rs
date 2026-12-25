@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::collections::HashSet;
+use std::ops::Range;
 
 use roxmltree::Node;
 use roxmltree::NodeId;
@@ -28,6 +29,9 @@ const TAKES_INPUT: [&str; 10] = [
 	"TextView",
 ];
 
+/// How far apart the keyboard and the bar on top of it can be.
+const MAX_BAR_GAP: i64 = 24;
+
 /// The most elements that are compared with each other for overlaps.
 const MAX_OVERLAP_CHECKS: usize = 800;
 
@@ -42,6 +46,9 @@ pub(super) struct Layout {
 	touch: HashMap<NodeId, Bounds>,
 	/// The part of the screen under the on-screen keyboard.
 	keyboard: Option<Bounds>,
+	/// The elements of the bar on top of the keyboard, by where the tree has
+	/// them.
+	keyboard_bar: Range<usize>,
 	/// Whether elements lie over each other, without word of which can be seen.
 	overlapping: bool,
 }
@@ -58,6 +65,20 @@ fn kind<'a>(node: Node<'a, '_>) -> &'a str {
 pub(super) fn has_trait(node: Node<'_, '_>, name: &str) -> bool {
 	node.attribute("traits")
 		.is_some_and(|traits| traits.split(',').any(|one| one.trim() == name))
+}
+
+/// Whether this is a `<select>` on a web page. Safari tells only that it has a
+/// name and a value.
+pub(super) fn is_web_select(node: Node<'_, '_>) -> bool {
+	let says = |name: &str| node.attribute(name).is_some_and(|value| !value.is_empty());
+
+	kind(node) == "Other"
+		&& says("label")
+		&& says("value")
+		&& node.attribute("traits") == Some("")
+		&& node
+			.ancestors()
+			.any(|outer| outer.is_element() && kind(outer) == "WebView")
 }
 
 /// `XCUITest` adds an element for each scroll bar, named after its position.
@@ -77,6 +98,24 @@ fn contains(outer: Bounds, inner: Bounds) -> bool {
 	(outer.x1..outer.x2).contains(&x) && (outer.y1..outer.y2).contains(&y)
 }
 
+/// The elements around those that can be seen.
+fn holding_visible(root: Node<'_, '_>) -> HashSet<NodeId> {
+	let mut holding = HashSet::new();
+
+	for node in root
+		.descendants()
+		.filter(|node| node.attribute("visible") == Some("true"))
+	{
+		for around in node.ancestors().skip(1) {
+			if !holding.insert(around.id()) {
+				break;
+			}
+		}
+	}
+
+	holding
+}
+
 impl Layout {
 	pub(super) fn read(root: Node<'_, '_>) -> Self {
 		let mut layout = Self::default();
@@ -86,6 +125,7 @@ impl Layout {
 			.descendants()
 			.any(|node| node.attribute("visible").is_some());
 		let mut input_view: Option<Bounds> = None;
+		let holding = holding_visible(root);
 
 		for node in root.descendants().filter(Node::is_element) {
 			match kind(node) {
@@ -122,7 +162,9 @@ impl Layout {
 			if other_key || is_scroll_bar(node) {
 				layout.hidden.insert(node.id());
 			}
-			if node.attribute("visible") == Some("false") {
+			// What holds something visible tells what that belongs to, though
+			// its own middle may be off the screen.
+			if node.attribute("visible") == Some("false") && !holding.contains(&node.id()) {
 				layout.skipped.insert(node.id());
 			}
 		}
@@ -138,8 +180,39 @@ impl Layout {
 			},
 			_ => keys,
 		});
+		layout.read_keyboard_bar(root);
 		layout.overlapping = !tells_visible && layout.overlaps(root);
 		layout
+	}
+
+	/// Counts the bar with "Done" on it as a part of the keyboard. `XCUITest`
+	/// says its buttons can't be seen, but they can be touched.
+	fn read_keyboard_bar(&mut self, root: Node<'_, '_>) {
+		let Some(keyboard) = self.keyboard else {
+			return;
+		};
+
+		let bar = root
+			.descendants()
+			.filter(|node| node.is_element() && kind(*node) == "Toolbar")
+			.filter_map(|node| Some((node, apple_bounds(node)?)))
+			.find(|(_, bounds)| {
+				bounds.y1 < keyboard.y1
+					&& bounds.y2 > bounds.y1
+					&& (keyboard.y1 - bounds.y2).abs() <= MAX_BAR_GAP
+			});
+
+		if let Some((bar, bounds)) = bar {
+			for node in bar.descendants() {
+				self.skipped.remove(&node.id());
+			}
+
+			self.keyboard_bar = bar.range();
+			self.keyboard = Some(Bounds {
+				y1: bounds.y1,
+				..keyboard
+			});
+		}
 	}
 
 	/// Whether two elements that a person would read or touch are in the same
@@ -316,6 +389,7 @@ impl Layout {
 		self.keyboard
 			.is_some_and(|keyboard| contains(keyboard, bounds))
 			&& !has_trait(node, "KeyboardKey")
+			&& !self.keyboard_bar.contains(&node.range().start)
 			&& !matches!(kind(node), "Keyboard" | "Alert" | "Sheet")
 	}
 }
@@ -502,5 +576,95 @@ mod tests {
 			]
 		);
 		assert_eq!(screen.keyboard.unwrap().y1, 500);
+	}
+
+	#[test]
+	fn the_bar_on_the_keyboard_covers_and_can_be_touched() {
+		let email = element("TextField", [20, 150, 300, 40], r#"label="Email""#, "");
+		let done = element(
+			"Button",
+			[340, 160, 40, 36],
+			r#"label="Done" visible="false""#,
+			"",
+		);
+		let bar = element("Toolbar", [0, 156, 400, 48], r#"label="Toolbar""#, &done);
+		let keyboard = element("Keyboard", [0, 212, 400, 300], "", "");
+		let screen = screen(&(email + &bar + &keyboard));
+		let lines = body(&screen);
+		assert!(
+			lines.contains(&r#"@e1 textfield "Email" under-keyboard"#),
+			"{lines:?}"
+		);
+		assert!(
+			lines.iter().any(|line| line.ends_with(r#"button "Done""#)),
+			"{lines:?}"
+		);
+		assert_eq!(screen.keyboard.unwrap().y1, 156);
+	}
+
+	#[test]
+	fn a_button_is_under_the_name_of_its_card_when_that_is_scrolled_away() {
+		let card = |name: &str, y: i64, visible: bool| {
+			let title = element(
+				"StaticText",
+				[10, y, 80, 20],
+				&format!(r#"label="{name}" visible="{visible}" traits="Header, StaticText""#),
+				"",
+			);
+			let heading = element(
+				"Other",
+				[10, y, 300, 20],
+				&format!(r#"label="{name}" value="2" visible="{visible}" traits="Header""#),
+				&title,
+			);
+			let choose = element(
+				"Button",
+				[10, y + 60, 80, 40],
+				r#"label="Choose" visible="true""#,
+				"",
+			);
+			element(
+				"Other",
+				[10, y, 300, 100],
+				&format!(r#"label="{name}, article" visible="{visible}""#),
+				&format!("{heading}{choose}"),
+			)
+		};
+
+		let shown = screen(&format!(
+			"{}{}",
+			card("Sketch", -50, false),
+			card("Studio", 60, true)
+		));
+
+		let lines: Vec<&str> = shown.output.lines().skip(1).take(5).collect();
+		assert_eq!(
+			lines,
+			[
+				"view \"Sketch, article\"",
+				"  @e1 button \"Choose\"",
+				"view \"Studio, article\"",
+				"  heading \"Studio\"",
+				"  @e2 button \"Choose\"",
+			]
+		);
+	}
+
+	#[test]
+	fn a_web_pages_drop_down_takes_input() {
+		let plan = r#"label="Plan" value="Solo" traits="""#;
+		let heading = r#"label="Sign up" value="1" traits="Header""#;
+		let page = element("Other", [16, 300, 300, 33], plan, "")
+			+ &element("Other", [16, 100, 300, 50], heading, "");
+		let web = element("WebView", [0, 60, 400, 700], "", &page);
+		let shown = screen(&web);
+		assert!(
+			body(&shown).contains(&r#"@e1 select "Plan" value="Solo""#),
+			"{:?}",
+			body(&shown)
+		);
+		// Elsewhere it is only a view that says something.
+		let outside = screen(&element("Other", [16, 300, 300, 33], plan, ""));
+		assert!(outside.refs.is_empty());
 	}
 }

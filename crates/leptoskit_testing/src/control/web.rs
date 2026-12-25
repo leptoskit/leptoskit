@@ -146,8 +146,10 @@ impl WebSession {
 			(format!("http://127.0.0.1:{port}"), Some(guard))
 		};
 
+		let startup = Duration::from_secs(target.startup_seconds.min(120));
 		let limits = Limits {
-			startup: Duration::from_secs(target.startup_seconds.min(120)),
+			startup,
+			starting: startup,
 			command: Duration::from_secs(
 				target.command_seconds.max(target.wait_seconds) + DRIVER_REPORT_MARGIN_SECONDS,
 			),

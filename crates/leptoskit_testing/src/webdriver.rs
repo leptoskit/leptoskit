@@ -117,6 +117,8 @@ pub(crate) struct Limits {
 	/// Deadline for observable UI conditions, including every read the wait
 	/// makes.
 	pub wait: Duration,
+	/// How long nothing at all may listen on the driver's address.
+	pub starting: Duration,
 	/// The implicit wait the driver itself applies. KDE's AT-SPI driver needs
 	/// a positive interval to traverse the tree; every other driver gets zero
 	/// so the client's outer wait owns the deadline.
@@ -150,7 +152,7 @@ impl Session {
 				.filter(|duration| !duration.is_zero())
 				.ok_or_else(|| Error::Timeout("session startup".to_owned()))
 		};
-		connection.wait_ready(remaining()?)?;
+		connection.wait_ready(remaining()?, limits.starting)?;
 		let response =
 			connection.request(Method::POST, &["session"], Some(capabilities), remaining()?)?;
 		let id = response
@@ -292,17 +294,23 @@ impl Session {
 			Some(&serde_json::json!({})),
 		)?;
 
-		if !text.is_empty() {
-			self.command(
-				Method::POST,
-				&["element", &element, "value"],
-				Some(&serde_json::json!({
-					"text": text,
-					"value": text.chars().map(|c| c.to_string()).collect::<Vec<_>>()
-				})),
-			)?;
+		if text.is_empty() {
+			return Ok(());
 		}
 
+		self.set_value(&element, text)
+	}
+
+	/// Sends `text` to one element.
+	pub fn set_value(&self, id: &str, text: &str) -> Result<(), Error> {
+		self.command(
+			Method::POST,
+			&["element", id, "value"],
+			Some(&serde_json::json!({
+				"text": text,
+				"value": text.chars().map(|c| c.to_string()).collect::<Vec<_>>()
+			})),
+		)?;
 		Ok(())
 	}
 
@@ -317,31 +325,48 @@ impl Session {
 			.ok_or_else(|| Error::Response(format!("element {property} is not boolean")))
 	}
 
+	/// How long one command may take.
+	pub(crate) fn patience(&self) -> Duration {
+		self.command
+	}
+
+	/// The ids of every element that `selector` matches, shown or not.
+	pub(crate) fn elements(
+		&self,
+		selector: &Selector,
+		timeout: Duration,
+	) -> Result<Vec<String>, Error> {
+		let body = serde_json::to_value(selector)?;
+		self.request(Method::POST, &["elements"], Some(&body), timeout)?
+			.as_array()
+			.ok_or_else(|| Error::Response("elements is not an array".to_owned()))?
+			.iter()
+			.map(|element| {
+				element
+					.get(ELEMENT_KEY)
+					.and_then(Value::as_str)
+					.map(str::to_owned)
+					.ok_or_else(|| Error::Response("missing W3C element ID".to_owned()))
+			})
+			.collect()
+	}
+
 	pub(crate) fn visible_elements(
 		&self,
 		selector: &Selector,
 		timeout: Duration,
 	) -> Result<Vec<String>, Error> {
 		let start = Instant::now();
-		let body = serde_json::to_value(selector)?;
-		let value = self.request(Method::POST, &["elements"], Some(&body), timeout)?;
-		let elements = value
-			.as_array()
-			.ok_or_else(|| Error::Response("elements is not an array".to_owned()))?;
 		let mut visible = Vec::new();
 
-		for element in elements {
-			let id = element
-				.get(ELEMENT_KEY)
-				.and_then(Value::as_str)
-				.ok_or_else(|| Error::Response("missing W3C element ID".to_owned()))?;
+		for id in self.elements(selector, timeout)? {
 			let remaining = timeout
 				.checked_sub(start.elapsed())
 				.filter(|time| !time.is_zero())
 				.ok_or_else(|| Error::Timeout(format!("resolving {selector:?}")))?;
 
-			if self.element_bool(id, "displayed", remaining)? {
-				visible.push(id.to_owned());
+			if self.element_bool(&id, "displayed", remaining)? {
+				visible.push(id);
 			}
 		}
 
@@ -444,8 +469,12 @@ pub(crate) struct Connection {
 }
 
 impl Connection {
-	pub fn wait_ready(&self, timeout: Duration) -> Result<(), Error> {
-		let deadline = Instant::now() + timeout;
+	/// Waits until the driver says it is ready, for at most `timeout`. An
+	/// address that still refuses connections after `starting` is given up on:
+	/// nobody started a driver there.
+	pub fn wait_ready(&self, timeout: Duration, starting: Duration) -> Result<(), Error> {
+		let began = Instant::now();
+		let deadline = began + timeout;
 
 		loop {
 			let remaining = deadline
@@ -475,7 +504,8 @@ impl Connection {
 					));
 				}
 
-				Err(Error::Transport(error)) if error.is_connect() || error.is_timeout() => {}
+				Err(Error::Transport(error))
+					if (error.is_connect() && began.elapsed() < starting) || error.is_timeout() => {}
 
 				Err(error) => return Err(error),
 			}
