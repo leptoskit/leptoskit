@@ -15,6 +15,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Point;
 import android.graphics.Rect;
+import android.graphics.Region;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -30,6 +31,8 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeoutException;
 
 public final class Screen {
@@ -48,15 +51,16 @@ public final class Screen {
 		try (PrintStream out =
 			new PrintStream(new BufferedOutputStream(System.out), false, "UTF-8")) {
 			String command = args.length > 0 ? args[0] : "";
+			String argument = args.length > 1 ? decoded(args[1]) : "";
 			switch (command) {
 				case "tree":
 					tree(out);
 					break;
 				case "type":
-					type(decoded(args[1]), false);
+					type(argument, false);
 					break;
 				case "replace":
-					type(decoded(args[1]), true);
+					type(argument, true);
 					break;
 				case "apps":
 					apps(out);
@@ -78,6 +82,19 @@ public final class Screen {
 
 	private static String decoded(String argument) {
 		return new String(Base64.decode(argument, Base64.DEFAULT), StandardCharsets.UTF_8);
+	}
+
+	/** The part of the screen that a window takes touches on. */
+	private static Rect touchable(AccessibilityWindowInfo window) {
+		Rect bounds = new Rect();
+		if (Build.VERSION.SDK_INT >= 33) {
+			Region region = new Region();
+			window.getRegionInScreen(region);
+			region.getBounds(bounds);
+		} else {
+			window.getBoundsInScreen(bounds);
+		}
+		return bounds;
 	}
 
 	/**
@@ -165,20 +182,25 @@ public final class Screen {
 		attribute(xml, "rotation", String.valueOf(display.getRotation()));
 		attribute(xml, "width", String.valueOf(size.x));
 		attribute(xml, "height", String.valueOf(size.y));
+		Rect screen = new Rect(0, 0, size.x, size.y);
+		List<AccessibilityNodeInfo> layers = new ArrayList<>();
+		layers.add(root);
+		AccessibilityWindowInfo front = root.getWindow();
 		for (AccessibilityWindowInfo window : automation.getWindows()) {
 			if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
-				Rect keyboard = new Rect();
-				window.getBoundsInScreen(keyboard);
-				AccessibilityNodeInfo keys = window.getRoot();
-				if (keys != null) {
-					// The window can be taller than what is drawn in it.
-					keys.getBoundsInScreen(keyboard);
-				}
-				attribute(xml, "keyboard", keyboard.toShortString());
+				attribute(xml, "keyboard", touchable(window).toShortString());
+			} else if (window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
+				&& front != null
+				&& window.getLayer() > front.getLayer()
+				&& window.getRoot() != null) {
+				// A list of suggestions lies over the app without being in front.
+				layers.add(window.getRoot());
 			}
 		}
 		xml.append('>');
-		node(xml, root, 0, 0, new Rect(0, 0, size.x, size.y));
+		for (int layer = 0; layer < layers.size(); layer += 1) {
+			node(xml, layers.get(layer), layer, 0, screen);
+		}
 		xml.append("</hierarchy>");
 		out.println(xml);
 	}
@@ -275,12 +297,7 @@ public final class Screen {
 
 	/** Puts text into the focused input, after what it holds or in its place. */
 	private static void type(String text, boolean replace) throws Exception {
-		UiAutomation automation = connect();
-		settle(automation);
-		AccessibilityNodeInfo input = root(automation).findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-		if (input == null || !input.isEditable()) {
-			throw new IllegalStateException("no input has the focus");
-		}
+		AccessibilityNodeInfo input = focused(connect());
 
 		String before = "";
 		boolean empty =
@@ -296,6 +313,19 @@ public final class Screen {
 		if (!input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
 			throw new IllegalStateException("the focused input takes no text");
 		}
+	}
+
+	/** The focused input. It may only just have been touched. */
+	private static AccessibilityNodeInfo focused(UiAutomation automation) throws Exception {
+		for (int attempt = 0; attempt < 10; attempt += 1) {
+			AccessibilityNodeInfo input =
+				root(automation).findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+			if (input != null && input.isEditable()) {
+				return input;
+			}
+			Thread.sleep(100);
+		}
+		throw new IllegalStateException("no input has the focus");
 	}
 
 	/** Prints every app with an icon: its package, a tab, and its name. */
