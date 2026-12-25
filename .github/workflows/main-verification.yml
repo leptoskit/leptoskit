@@ -243,12 +243,6 @@ jobs:
           npx --yes @guidepup/setup@0.29.3 setup --ci
           cd scratch/hear && npm init -y >/dev/null && npm install --no-audit --no-fund @guidepup/guidepup@0.40.0
           npx --yes @guidepup/setup@0.29.3 install
-      - name: links in a plain app
-        run: |
-          mkdir -p Jump.app/Contents/MacOS && cp scratch/hear/jump/Info.plist Jump.app/Contents/
-          swiftc -swift-version 5 scratch/hear/jump/main.swift -o Jump.app/Contents/MacOS/Jump
-          codesign -s - -f Jump.app
-          node scratch/hear/mac.js "$PWD/Jump.app" hear-textedit "case@1=until:Go_there act wait:3000 shot:case1 next" "case@2=until:Go_there act wait:3000 shot:case2 next" "case@3=until:Go_there act wait:3000 shot:case3 next" "case@4=until:Go_there act wait:3000 shot:case4 next" "case@5=until:Go_there act wait:3000 shot:case5 next" "case@6=until:Go_there act wait:3000 shot:case6 next" "case@7=until:Go_there act wait:3000 shot:case7 next" "case@8=until:Go_there act wait:3000 shot:case8 next" "case@9=until:Go_there act wait:3000 shot:case9 next"
       - name: the app of an earlier run
         id: app
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -292,9 +286,22 @@ jobs:
           defaults read -g AppleKeyboardUIMode; swift -e "$enabled"
           (sleep 45; swift -e "$enabled") &
           node scratch/hear/mac.js "$PWD/$app" hear \
-            "act=until:Lists act wait:1500 until:Open_room_12 act wait:2500 shot:act key:Escape wait:1500 next*2" \
-            "space=until:Lists act wait:1500 until:Open_room_12 key:Space wait:2500 until:Back act wait:2500 next shot:back"
+            "link@plain=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:plain next key:Escape wait:1000 next" \
+            "link@async=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:async next key:Escape wait:1000 next" \
+            "link@later1=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:later1 next key:Escape wait:1000 next" \
+            "link@later3=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:later3 next key:Escape wait:1000 next" \
+            "link@later6=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:later6 next key:Escape wait:1000 next" \
+            "link@unlinked=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:unlinked next key:Escape wait:1000 next" \
+            "link@button=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:button next key:Escape wait:1000 next" \
+            "again@plain=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:again next key:Escape wait:1000 next" \
+            "space=until:Lists act wait:1500 until:Open_room_12 key:Space wait:3000 next until:Back act wait:2500 next shot:back"
 
+      - name: pack the app
+        run: tar czf app.tgz scratch/spoken/.leptoskit/macos/App.app
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mac-app
+          path: app.tgz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
