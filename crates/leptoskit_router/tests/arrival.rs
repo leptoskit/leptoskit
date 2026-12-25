@@ -7,6 +7,7 @@ use leptoskit_native::Mutation;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeSurface;
 use leptoskit_native::components::Heading;
+use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 use leptoskit_reactive::Owner;
 use leptoskit_router::__private::decode;
@@ -58,7 +59,13 @@ impl Routable for Screen {
 impl Render for Screen {
 	fn render(&self, navigation: &Router<Self>) -> Element {
 		let page = View().child(Heading(2, "Hotel")).child(match self {
-			Self::Rooms => Heading(1, "Rooms"),
+			Self::Rooms => View()
+				.child(Heading(1, "Rooms"))
+				.children([12, 14].map(|number| {
+					navigation
+						.link(room(number), format!("Open room {number}"))
+						.child(Text("Open"))
+				})),
 			Self::Room(room) => Heading(1, format!("Room {}", room.room)),
 			// Its data is still on the way.
 			Self::Bill => View(),
@@ -102,7 +109,11 @@ impl App {
 		let log = self.surface.backend_mut().take_log();
 		let mut asked = log.iter().filter_map(|mutation| match mutation {
 			Mutation::Create { props, .. } | Mutation::UpdateProps { props, .. } => {
-				props.focus_request.and(props.text.as_deref())
+				let words = props
+					.text
+					.as_deref()
+					.or(props.accessibility_label.as_deref());
+				props.focus_request.and(words)
 			}
 			_ => None,
 		});
@@ -145,6 +156,37 @@ fn going_to_a_screen_and_back_leads_to_its_heading() {
 }
 
 #[test]
+fn going_back_leads_to_the_link_that_was_followed() {
+	let mut app = App::new();
+	app.router.navigate(room(14));
+	app.shows();
+
+	assert!(app.router.back());
+	assert_eq!(app.shows().as_deref(), Some("Open room 14"));
+	assert_eq!(
+		app.shows(),
+		None,
+		"once is enough, and the heading stays out of it"
+	);
+
+	app.router.navigate(room(16));
+	app.shows();
+	assert!(app.router.back());
+	assert_eq!(app.shows().as_deref(), Some("Rooms"), "no link leads there");
+	assert_eq!(app.shows(), None);
+}
+
+#[test]
+fn a_tab_is_not_the_link_that_was_followed() {
+	let mut app = App::new();
+	app.router.navigate(Screen::Bill);
+	app.shows();
+
+	assert!(app.router.back());
+	assert_eq!(app.shows().as_deref(), Some("Rooms"));
+}
+
+#[test]
 fn a_filter_stays_on_its_screen() {
 	let mut app = App::new();
 	app.router.navigate(room(12));
@@ -155,6 +197,9 @@ fn a_filter_stays_on_its_screen() {
 		view: Some("sea".to_owned()),
 	}));
 	assert_eq!(app.shows(), None);
+
+	assert!(app.router.back());
+	assert_eq!(app.shows(), None, "nor does going back move anyone");
 }
 
 #[test]

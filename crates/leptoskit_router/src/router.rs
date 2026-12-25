@@ -14,6 +14,7 @@ use std::task::Waker;
 
 use leptoskit_native::Arrival;
 use leptoskit_native::Element;
+use leptoskit_native::Role;
 use leptoskit_native::components::Pressable;
 use leptoskit_reactive::ArcRwSignal;
 use leptoskit_reactive::Executor;
@@ -62,12 +63,26 @@ struct Inner<R: 'static> {
 	/// How someone came to the current route, for the heading of its screen.
 	/// In a browser the page's title is said instead.
 	arrival: Mutex<Arrival>,
+	/// Where the last call of back leads on its screen.
+	landing: Mutex<Landing>,
 	/// Whether the router shows a page of a website, in a browser or on the
 	/// server that writes the page first, rather than an app of its own.
 	on_page: bool,
 	/// Bumped whenever an async/lazy page finishes loading so reactive
 	/// renderers re-render the resolved screen automatically.
 	lazy_revision: ArcRwSignal<u64>,
+}
+
+/// Where someone lands on the screen they have come to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Landing {
+	#[default]
+	Heading,
+	/// They came back from this link's target. The screen that is built next
+	/// has the link, or it leads to its heading like any other.
+	Looking(String),
+	/// On the link with this target. A later build leaves the heading alone.
+	Link(String),
 }
 
 enum History<R> {
@@ -125,6 +140,7 @@ where
 				drawer_open: ArcRwSignal::new(false),
 				navigation_epoch: AtomicU64::new(0),
 				arrival: Mutex::default(),
+				landing: Mutex::default(),
 				on_page: true,
 				lazy_revision: ArcRwSignal::new(0),
 			}),
@@ -140,6 +156,7 @@ where
 				drawer_open: ArcRwSignal::new(false),
 				navigation_epoch: AtomicU64::new(0),
 				arrival: Mutex::default(),
+				landing: Mutex::default(),
 				on_page,
 				lazy_revision: ArcRwSignal::new(0),
 			}),
@@ -231,11 +248,16 @@ where
 	}
 
 	/// Has a screen reader read where someone is once the screen at `to`
-	/// shows. A change of the query alone, such as a filter, stays there.
-	fn arrive(&self, to: &R) {
-		if self.inner.current.get_untracked().href().path() != to.href().path() {
+	/// shows. A change of the query alone, such as a filter, stays there, and
+	/// this returns `false`.
+	fn arrive(&self, to: &R) -> bool {
+		let moves = self.inner.current.get_untracked().href().path() != to.href().path();
+
+		if moves {
 			self.set_arrival(Arrival::now());
 		}
+
+		moves
 	}
 
 	fn set_arrival(&self, arrival: Arrival) {
@@ -244,6 +266,15 @@ where
 			.arrival
 			.lock()
 			.unwrap_or_else(PoisonError::into_inner) = arrival;
+		self.land(Landing::Heading);
+	}
+
+	fn land(&self, landing: Landing) {
+		*self
+			.inner
+			.landing
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner) = landing;
 	}
 
 	/// Whether [`back`](Self::back) has a route to return to.
@@ -272,7 +303,11 @@ where
 			History::Memory(earlier) => {
 				let previous = earlier.lock().unwrap_or_else(PoisonError::into_inner).pop();
 				previous.is_some_and(|previous| {
-					self.arrive(&previous);
+					let left = self.inner.current.get_untracked().href();
+
+					if self.arrive(&previous) {
+						self.land(Landing::Looking(left.as_str().to_owned()));
+					}
 					leptoskit_reactive::flight_recorder::record(
 						leptoskit_reactive::flight_recorder::FlightEventKind::RouteChange,
 						leptoskit_reactive::graph::current_tx(),
@@ -377,22 +412,50 @@ where
 	}
 
 	/// The current route's page inside its layouts.
+	///
+	/// In an app, a screen reader is led to the page's level 1 heading when
+	/// the route changes. After [`back`](Self::back) it goes to the link that
+	/// was followed from the page, if the page still has it, so someone in a
+	/// long list goes on from where they were.
 	pub fn render(&self) -> Element
 	where
 		R: Render,
 	{
 		let route = self.current();
 
-		if !self.on_page() {
-			let arrival = *self
-				.inner
-				.arrival
-				.lock()
-				.unwrap_or_else(PoisonError::into_inner);
-			provide_context(arrival);
+		if self.on_page() {
+			return route.render(self);
+		}
+		let arrival = *self
+			.inner
+			.arrival
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner);
+		let landing = self
+			.inner
+			.landing
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.clone();
+		let to_link = matches!(landing, Landing::Link(_));
+		provide_context(if to_link { Arrival::default() } else { arrival });
+		let mut page = route.render(self);
+
+		if let Landing::Looking(left) | Landing::Link(left) = landing {
+			let followed = |element: &Element| {
+				element.props.href() == Some(&*left) && element.props.aria().role != Some(Role::Tab)
+			};
+
+			if arrival.lead_to(&mut page, followed) {
+				// Nor to a heading that is built after this.
+				provide_context(Arrival::default());
+				self.land(Landing::Link(left));
+			} else if !to_link {
+				self.land(Landing::Heading);
+			}
 		}
 
-		route.render(self)
+		page
 	}
 
 	fn id(&self) -> u64 {
