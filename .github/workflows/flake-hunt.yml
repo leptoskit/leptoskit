@@ -1,0 +1,412 @@
+name: flake hunt (temporary)
+'on':
+  push:
+    branches:
+    - claude/project-thread-nmozn8
+    paths:
+    - .github/workflows/flake-hunt.yml
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: '10'
+  CARGO_BUILD_JOBS: '4'
+concurrency:
+  group: flake-hunt-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux-shards:
+    name: Linux ${{ matrix.shard }} x10
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+        - shard: workspace
+          cache: workspace
+        - shard: cloud-core-deployments
+          cache: cloud-core
+        - shard: cloud-core-rest
+          cache: cloud-core
+        - shard: cloud-control-authorization
+          cache: cloud-control
+        - shard: cloud-control-control
+          cache: cloud-control
+        - shard: cloud-apps
+          cache: cloud-apps
+        - shard: services
+          cache: services
+        - shard: plugins
+          cache: plugins
+        - shard: examples
+          cache: examples
+        - shard: cli
+          cache: cli
+        - shard: database
+          cache: database
+        - shard: compile-errors
+          cache: compile-errors
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CC: gcc
+      CXX: g++
+      LEPTOSKIT_REQUIRE_POSTGRES: '1'
+      LEPTOSKIT_REQUIRE_POSTGRES_EXTENSIONS: postgis,vector
+      LEPTOSKIT_REQUIRE_NATS: '1'
+      SHARD: ${{ matrix.shard }}
+    steps:
+    - name: free disk space
+      run: |
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+        df -h /
+    - name: checkout repository
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: name the apt download cache
+      id: apt-key
+      shell: bash
+      run: |
+        set -euo pipefail
+        case "$SHARD" in
+          compile-errors | plugins) set_name=base ;;
+          *) set_name=services ;;
+        esac
+        mkdir -p "$RUNNER_TEMP/apt-archives/partial"
+        {
+          echo "set=$set_name"
+          echo "key=main-linux-apt-$set_name-${ImageOS:-image}-${ImageVersion:-unknown}-$RUNNER_ARCH"
+        } >> "$GITHUB_OUTPUT"
+    - name: restore apt downloads
+      id: apt-cache
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ${{ runner.temp }}/apt-archives
+        key: ${{ steps.apt-key.outputs.key }}
+    - name: install native libraries and test services
+      shell: bash
+      env:
+        APT_SET: ${{ steps.apt-key.outputs.set }}
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        packages=(
+          build-essential pkg-config libssl-dev cmake clang libclang-dev
+          libgtk-4-dev libasound2-dev xvfb dbus-x11 xdotool at-spi2-core fonts-dejavu-core
+        )
+        if [ "$APT_SET" = services ]; then
+          # Extension packages follow the image's default major. ubuntu-latest
+          # is 26.04, whose `postgresql` metapackage is 18; the 16 packages
+          # from 24.04 are not in that archive.
+          pg_major="$(
+            apt-cache show --no-all-versions postgresql |
+              sed -n 's/^Depends:.*postgresql-\([0-9][0-9]*\).*/\1/p' |
+              head -n 1
+          )"
+          test -n "$pg_major"
+          packages+=(
+            postgresql
+            "postgresql-${pg_major}-postgis-3"
+            "postgresql-${pg_major}-pgvector"
+            nats-server
+          )
+        fi
+        archives="$RUNNER_TEMP/apt-archives"
+        # apt downloads as `_apt`, which needs to own the partial directory.
+        sudo chown _apt "$archives/partial"
+        sudo apt-get install -y --no-install-recommends \
+          -o "Dir::Cache::Archives=$archives" \
+          -o APT::Keep-Downloaded-Packages=true \
+          "${packages[@]}"
+        # The cache save runs as the runner user.
+        sudo rm -rf "$archives/partial" "$archives/lock"
+        sudo chown -R "$(id -u):$(id -g)" "$archives"
+    - name: install rust
+      uses: ./.github/actions/rust
+    - name: cache rust artifacts
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      with:
+        prefix-key: main-linux-${{ matrix.cache }}
+        save-if: false
+        cache-on-failure: false
+    - name: fetch crates for offline tests
+      shell: bash
+      run: |
+        set -euo pipefail
+        test_host="$(rustc -vV | sed -n 's/^host: //p')"
+        cargo fetch --locked --target "$test_host" --target wasm32-unknown-unknown
+    - name: install nextest
+      uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0
+      with:
+        tool: cargo-nextest
+    - name: run it 10 times
+      shell: bash
+      run: "set -uo pipefail\nmkdir -p \"$RUNNER_TEMP/flakes\"\n\nsed -e 's/^exec cargo test/exec cargo nextest run/' -e 's/^[[:space:]]*cargo test .*--doc.*$/true/' setup/scripts/test-shard.sh > setup/scripts/test-shard-nextest.sh\ndisplay=(bash setup/scripts/run_displayed.sh)\none() {\n  local script=\"$1\"; shift\n  case \"$SHARD\" in\n    cloud-core-deployments) \"${T[@]}\" --package leptoskit_cloud --test deployments \"$@\" ;;\n    cloud-core-rest)\n      targets=(--lib --bins)\n      for t in $(cargo metadata --locked --no-deps --format-version 1 | jq -r '.packages[] | select(.name == \"leptoskit_cloud\") | .targets[] | select(.kind[] == \"test\") | .name | select(. != \"authorization\" and . != \"control\" and . != \"deployments\")'); do targets+=(--test \"$t\"); done\n      \"${T[@]}\" --package leptoskit_cloud \"${targets[@]}\" \"$@\" ;;\n    cloud-control-authorization) \"${T[@]}\" --package leptoskit_cloud --test authorization \"$@\" ;;\n    cloud-control-control) \"${T[@]}\"\
+        \ --package leptoskit_cloud --test control \"$@\" ;;\n    workspace|plugins|examples) \"${display[@]}\" bash \"$script\" \"$SHARD\" \"$@\" ;;\n    *) bash \"$script\" \"$SHARD\" \"$@\" ;;\n  esac\n}\nexport -f one\nT=(cargo test --locked --all-features)\nstart=$(date +%s)\none setup/scripts/test-shard.sh --no-run > \"$RUNNER_TEMP/flakes/build.log\" 2>&1 || { tail -50 \"$RUNNER_TEMP/flakes/build.log\"; exit 1; }\necho \"build seconds $(( $(date +%s) - start ))\" | tee -a \"$RUNNER_TEMP/flakes/summary.txt\"\n\nfor i in $(seq 1 10); do\n  start=$(date +%s)\n  ( set -euo pipefail\n    one setup/scripts/test-shard.sh --no-fail-fast\n    if [ \"$SHARD\" = cloud-core-rest ]; then cargo test --locked --all-features --package leptoskit_cloud --doc; fi\n    if [ \"$SHARD\" = examples ]; then\n      bash setup/scripts/run_displayed.sh cargo test --locked --manifest-path examples/file_routes/Cargo.toml\n      cargo test --locked --manifest-path examples/dev_client/Cargo.toml\n      cargo test\
+        \ --locked --manifest-path devtools/Cargo.toml\n    fi\n  ) > \"$RUNNER_TEMP/flakes/run-$i.log\" 2>&1\n  status=$?\n  echo \"run $i exit $status seconds $(( $(date +%s) - start ))\" | tee -a \"$RUNNER_TEMP/flakes/summary.txt\"\n  grep -aE '^test .* FAILED|^error: test failed|\u2718|error: -\\[|Executed .* tests' \"$RUNNER_TEMP/flakes/run-$i.log\" | sort -u | head -40 || true\ndone\n\n# The same tests once more, each in a process of its own, for the time each takes.\nsed -i 's|^# path = \"junit.xml\"|path = \"junit.xml\"|' .config/nextest.toml\nT=(cargo nextest run --locked --all-features)\none setup/scripts/test-shard-nextest.sh --no-fail-fast > \"$RUNNER_TEMP/flakes/nextest.log\" 2>&1\necho \"nextest exit $?\" | tee -a \"$RUNNER_TEMP/flakes/summary.txt\"\ntail -30 \"$RUNNER_TEMP/flakes/nextest.log\"\ncp target/nextest/default/junit.xml \"$RUNNER_TEMP/flakes/\" || true\n"
+    - name: keep the logs
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: flakes-linux-${{ matrix.shard }}
+        path: ${{ runner.temp }}/flakes
+        if-no-files-found: ignore
+  linux-guests-and-jni:
+    name: Linux guests and JNI x10
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CC: gcc
+      CXX: g++
+    steps:
+    - name: free disk space
+      run: |
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+        df -h /
+    - name: checkout repository
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: install native libraries
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential pkg-config libssl-dev cmake clang libclang-dev \
+          libgtk-4-dev libasound2-dev xvfb dbus-x11 at-spi2-core fonts-dejavu-core
+    - name: install rust
+      uses: ./.github/actions/rust
+    - name: cache rust artifacts
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      with:
+        prefix-key: main-linux-guests-jni
+        save-if: false
+        cache-on-failure: false
+    - name: run it 10 times
+      shell: bash
+      run: "set -uo pipefail\nmkdir -p \"$RUNNER_TEMP/flakes\"\n\nfor i in $(seq 1 10); do\n  start=$(date +%s)\n  ( set -euo pipefail\n    cargo test --locked --all-features --package leptoskit_codepush\n    cargo test --locked --package leptoskit_bridge --package leptoskit_bridge_ffi \\\n      --package leptoskit_plugin_http --package leptoskit_plugin_websocket \\\n      --features leptoskit_bridge/async-host,leptoskit_bridge_ffi/async-host,leptoskit_plugin_http/async-host,leptoskit_plugin_websocket/async-host\n\n    cargo check --locked --target wasm32-unknown-unknown --no-default-features \\\n      --package leptoskit_bridge --package leptoskit_plugin_http --package leptoskit_plugin_websocket \\\n      --features leptoskit_bridge/guest,leptoskit_plugin_http/guest,leptoskit_plugin_websocket/guest\n    guest_tree=\"$(cargo tree --locked --target wasm32-unknown-unknown \\\n      --no-default-features --edges normal --prefix none --format '{p}' \\\n      --package leptoskit_bridge --package\
+        \ leptoskit_plugin_http --package leptoskit_plugin_websocket \\\n      --features leptoskit_bridge/guest,leptoskit_plugin_http/guest,leptoskit_plugin_websocket/guest)\"\n    if grep -Eq '^(tokio|tokio-util|wasm-bindgen|js-sys|web-sys) v' <<< \"$guest_tree\"; then\n      echo \"Interpreter guest acquired an async host or browser dependency\" >&2\n      exit 1\n    fi\n    bridge_tree=\"$(cargo tree --locked --package leptoskit_bridge \\\n      --no-default-features --edges normal --prefix none --format '{p}')\"\n    if grep -Eq '^(tokio|tokio-util) v' <<< \"$bridge_tree\"; then\n      echo \"Default bridge acquired an async runtime dependency\" >&2\n      exit 1\n    fi\n    cargo test --locked --package leptoskit_bridge --no-default-features --test allocations\n    cargo test --locked -p leptoskit_native --features guest,rive,serde_json/arbitrary_precision wire_tests\n    cargo test --locked -p leptoskit_trace -p leptoskit_wasm --features serde_json/arbitrary_precision\n\n    guest_target=\"\
+        $PWD/target\"\n    cargo build --locked --release --target wasm32-unknown-unknown --package plugin_guest_probe\n    LEPTOSKIT_PLUGIN_GUEST=\"$guest_target/wasm32-unknown-unknown/release/plugin_guest_probe.wasm\" \\\n      cargo test --locked --package leptoskit_wasm --test plugins compiled_rust_guest\n    cargo build --locked --release --target wasm32-unknown-unknown --package plugin_replies_probe\n    LEPTOSKIT_PLUGIN_REPLY_GUEST=\"$guest_target/wasm32-unknown-unknown/release/plugin_replies_probe.wasm\" \\\n      cargo test --locked --package leptoskit_wasm --test plugin_replies\n    cargo build --locked --release --target wasm32-unknown-unknown --package analytics_guest_probe\n    analytics_probes=\"$(mktemp -d)\"\n    trap 'rm -rf \"$analytics_probes\"' EXIT\n    cp \"$guest_target/wasm32-unknown-unknown/release/analytics_guest_probe.wasm\" \"$analytics_probes/plain.wasm\"\n    cargo build --locked --release --target wasm32-unknown-unknown --package analytics_guest_probe --features\
+        \ typed\n    LEPTOSKIT_ANALYTICS_GUEST=\"$analytics_probes/plain.wasm\" \\\n      LEPTOSKIT_ANALYTICS_TYPED_GUEST=\"$guest_target/wasm32-unknown-unknown/release/analytics_guest_probe.wasm\" \\\n      cargo test --locked --package leptoskit_wasm --test analytics_guest\n    cargo build --locked --release --target wasm32-unknown-unknown --package timer_guest_probe\n    LEPTOSKIT_TIMER_GUEST=\"$guest_target/wasm32-unknown-unknown/release/timer_guest_probe.wasm\" \\\n      cargo test --locked --package leptoskit_wasm --test timers compiled_rust_guest\n    cargo build --locked --release --target wasm32-unknown-unknown --package notifications_guest_probe\n    LEPTOSKIT_NOTIFICATIONS_GUEST=\"$guest_target/wasm32-unknown-unknown/release/notifications_guest_probe.wasm\" \\\n      cargo test --locked --package leptoskit_wasm --test notifications_guest\n    cargo build --locked --target wasm32-unknown-unknown --package hooks_guest_probe\n    LEPTOSKIT_HOOKS_GUEST=\"$guest_target/wasm32-unknown-unknown/debug/hooks_guest_probe.wasm\"\
+        \ \\\n      cargo test --locked --package leptoskit_wasm --test hooks_guest\n    cargo build --locked --target wasm32-unknown-unknown --package rebuild_guest_probe\n    LEPTOSKIT_REBUILD_GUEST=\"$guest_target/wasm32-unknown-unknown/debug/rebuild_guest_probe.wasm\" \\\n      cargo test --locked --package leptoskit_wasm --test rebuild_guest\n    cargo build --locked --target wasm32-unknown-unknown --package plain_guest_probe\n    LEPTOSKIT_PLAIN_GUEST=\"$guest_target/wasm32-unknown-unknown/debug/plain_guest_probe.wasm\" \\\n      cargo test --locked --package leptoskit_wasm --test plain_guest\n    cargo build --locked --target wasm32-unknown-unknown --package agent_ui_guest_probe\n    LEPTOSKIT_AGENT_UI_GUEST=\"$guest_target/wasm32-unknown-unknown/debug/agent_ui_guest_probe.wasm\" \\\n      cargo test --locked --package leptoskit_wasm --test agent_ui_guest\n    cargo build --locked --target wasm32-unknown-unknown --package soundboard_example\n    LEPTOSKIT_SOUNDBOARD_GUEST=\"$guest_target/wasm32-unknown-unknown/debug/soundboard_example.wasm\"\
+        \ \\\n      cargo test --locked --package leptoskit_plugin_audio --test soundboard_guest\n    cargo build --locked --target wasm32-unknown-unknown --package hooks_guest_probe \\\n      --features devtools --target-dir \"$guest_target/devtools-guest\"\n    LEPTOSKIT_DEVTOOLS_GUEST=\"$guest_target/devtools-guest/wasm32-unknown-unknown/debug/hooks_guest_probe.wasm\" \\\n      cargo test --locked --package leptoskit_bridge_ffi --features devtools --test devtools_guest\n\n    LEPTOSKIT_REQUIRE_JNI_TESTS=1 \\\n      cargo test --locked --package leptoskit_bridge_ffi --features app,async-host \\\n        --test jni_async_lifecycle\n    cargo build --locked --package leptoskit_bridge_ffi\n    mkdir -p target/plugin-jni\n    task_jdk=\"${JAVA_HOME:-$(dirname \"$(dirname \"$(realpath \"$(command -v javac)\")\")\")}\"\n    g++ -std=c++20 -Wall -Wextra -Werror -fPIC \\\n      -I \"$task_jdk/include\" -I \"$task_jdk/include/linux\" \\\n      crates/leptoskit_bridge_ffi/android/bridge.cpp \\\n\
+        \      target/debug/libleptoskit_bridge_ffi.a \\\n      -shared -ldl -lpthread -lm -o target/plugin-jni/libleptoskit_bridge_jni.so\n    kotlinc crates/leptoskit_bridge_ffi/android/NativePlugin.kt \\\n      crates/leptoskit_bridge_ffi/android-tests/BridgeSmoke.kt \\\n      -include-runtime -d target/plugin-jni/smoke.jar\n    java -Djava.library.path=target/plugin-jni -jar target/plugin-jni/smoke.jar\n\n    bash setup/scripts/run_displayed.sh \\\n      cargo run --locked -p leptoskit_gtk --example grid_parity_gtk -- \"$RUNNER_TEMP/grid-parity-gtk\"\n  ) > \"$RUNNER_TEMP/flakes/run-$i.log\" 2>&1\n  status=$?\n  echo \"run $i exit $status seconds $(( $(date +%s) - start ))\" | tee -a \"$RUNNER_TEMP/flakes/summary.txt\"\n  grep -aE '^test .* FAILED|^error: test failed|\u2718|error: -\\[|Executed .* tests' \"$RUNNER_TEMP/flakes/run-$i.log\" | sort -u | head -40 || true\ndone\n"
+    - name: keep the logs
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: flakes-linux-guests
+        path: ${{ runner.temp }}/flakes
+        if-no-files-found: ignore
+  linux-wasm-and-browser:
+    name: Browser suites x10
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CC: gcc
+      CXX: g++
+    steps:
+    - name: free disk space
+      run: |
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+        df -h /
+    - name: checkout repository
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: install native libraries
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential pkg-config libssl-dev cmake clang libclang-dev \
+          libgtk-4-dev libasound2-dev
+    - name: install rust
+      uses: ./.github/actions/rust
+    - name: cache rust artifacts
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      with:
+        prefix-key: main-wasm-browser
+        save-if: false
+        cache-on-failure: false
+    - name: setup Node
+      uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      with:
+        node-version: 24.21.0
+    - name: setup Deno
+      uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+      with:
+        deno-version: 2.9.8
+    - name: install wasm-bindgen-cli
+      uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0
+      with:
+        tool: wasm-bindgen-cli@0.2.129
+    - name: run it 10 times
+      shell: bash
+      run: "set -uo pipefail\nmkdir -p \"$RUNNER_TEMP/flakes\"\n\nfor i in $(seq 1 10); do\n  start=$(date +%s)\n  ( set -euo pipefail\n    deno test crates/leptoskit_rive/tests/lifecycle.mjs\n    deno test crates/leptoskit_app/tests/landing.mjs\n    deno test --allow-read docs/site/tests/play_frame.mjs\n    cargo test --locked --package leptoskit_rive --package leptoskit_native \\\n      --package leptoskit_wasm --package leptoskit_bridge_ffi \\\n      --features leptoskit_rive/native,leptoskit_rive/serde,leptoskit_native/rive,leptoskit_native/serde,leptoskit_wasm/rive,leptoskit_bridge_ffi/app \\\n      --lib --test native --test asset --test rive\n\n    driver=\"${CHROMEWEBDRIVER:+${CHROMEWEBDRIVER}/chromedriver}\"\n    if [ -z \"$driver\" ] || [ ! -x \"$driver\" ]; then\n      driver=\"$(command -v chromedriver)\"\n    fi\n    export CHROMEDRIVER=\"$driver\"\n    WASM_BINDGEN_TEST_WEBDRIVER_JSON=\"$(bash setup/scripts/chrome_for_tests.sh)\"\n    export WASM_BINDGEN_TEST_WEBDRIVER_JSON\n\
+        \n    cargo test --locked --target wasm32-unknown-unknown \\\n      --package leptoskit_plugin_audio \\\n      --package leptoskit_plugin_camera \\\n      --package leptoskit_plugin_cellular \\\n      --package leptoskit_plugin_dialog \\\n      --package leptoskit_plugin_document_picker \\\n      --package leptoskit_plugin_image_manipulator \\\n      --package leptoskit_plugin_image_picker \\\n      --package leptoskit_plugin_location \\\n      --package leptoskit_plugin_sharing \\\n      --package leptoskit_plugin_speech \\\n      --package leptoskit_plugin_video \\\n      --package leptoskit_sensor\n    cargo test --locked --target wasm32-unknown-unknown \\\n      --package leptoskit_router --features web --lib\n  ) > \"$RUNNER_TEMP/flakes/run-$i.log\" 2>&1\n  status=$?\n  echo \"run $i exit $status seconds $(( $(date +%s) - start ))\" | tee -a \"$RUNNER_TEMP/flakes/summary.txt\"\n  grep -aE '^test .* FAILED|^error: test failed|\u2718|error: -\\[|Executed .* tests' \"$RUNNER_TEMP/flakes/run-$i.log\"\
+        \ | sort -u | head -40 || true\ndone\n"
+    - name: keep the logs
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: flakes-browser
+        path: ${{ runner.temp }}/flakes
+        if-no-files-found: ignore
+  windows-tests:
+    name: windows-tests x10
+    runs-on: windows-latest
+    timeout-minutes: 240
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+    - name: checkout repository
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: install rust
+      uses: ./.github/actions/rust
+    - name: cache rust artifacts
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      with:
+        prefix-key: main-windows-tests
+        save-if: false
+        cache-on-failure: false
+    - name: run it 10 times
+      shell: bash
+      run: "set -uo pipefail\nmkdir -p \"$RUNNER_TEMP/flakes\"\nif [ -d /c/Strawberry/perl/bin ]; then export PATH=\"/c/Strawberry/perl/bin:$PATH\"; fi\nfor i in $(seq 1 10); do\n  start=$(date +%s)\n  ( set -euo pipefail\n    bash setup/scripts/test-shard.sh windows --no-fail-fast\n  ) > \"$RUNNER_TEMP/flakes/run-$i.log\" 2>&1\n  status=$?\n  echo \"run $i exit $status seconds $(( $(date +%s) - start ))\" | tee -a \"$RUNNER_TEMP/flakes/summary.txt\"\n  grep -aE '^test .* FAILED|^error: test failed|\u2718|error: -\\[|Executed .* tests' \"$RUNNER_TEMP/flakes/run-$i.log\" | sort -u | head -40 || true\ndone\n"
+    - name: keep the logs
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: flakes-windows-tests
+        path: ${{ runner.temp }}/flakes
+        if-no-files-found: ignore
+  windows-cli-lib:
+    name: windows-cli-lib x10
+    runs-on: windows-latest
+    timeout-minutes: 240
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+    - name: checkout repository
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: install rust
+      uses: ./.github/actions/rust
+    - name: cache rust artifacts
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      with:
+        prefix-key: main-windows-cli-lib
+        save-if: false
+        cache-on-failure: false
+    - name: run it 10 times
+      shell: bash
+      run: "set -uo pipefail\nmkdir -p \"$RUNNER_TEMP/flakes\"\nif [ -d /c/Strawberry/perl/bin ]; then export PATH=\"/c/Strawberry/perl/bin:$PATH\"; fi\nfor i in $(seq 1 10); do\n  start=$(date +%s)\n  ( set -euo pipefail\n    bash setup/scripts/test-shard.sh windows-cli --lib --bins --no-fail-fast\n  ) > \"$RUNNER_TEMP/flakes/run-$i.log\" 2>&1\n  status=$?\n  echo \"run $i exit $status seconds $(( $(date +%s) - start ))\" | tee -a \"$RUNNER_TEMP/flakes/summary.txt\"\n  grep -aE '^test .* FAILED|^error: test failed|\u2718|error: -\\[|Executed .* tests' \"$RUNNER_TEMP/flakes/run-$i.log\" | sort -u | head -40 || true\ndone\n"
+    - name: keep the logs
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: flakes-windows-cli-lib
+        path: ${{ runner.temp }}/flakes
+        if-no-files-found: ignore
+  windows-cli-tests:
+    name: windows-cli-tests x10
+    runs-on: windows-latest
+    timeout-minutes: 240
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+    - name: checkout repository
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: install rust
+      uses: ./.github/actions/rust
+    - name: cache rust artifacts
+      uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+      with:
+        prefix-key: main-windows-cli-tests
+        save-if: false
+        cache-on-failure: false
+    - name: run it 10 times
+      shell: bash
+      run: "set -uo pipefail\nmkdir -p \"$RUNNER_TEMP/flakes\"\nif [ -d /c/Strawberry/perl/bin ]; then export PATH=\"/c/Strawberry/perl/bin:$PATH\"; fi\nfor i in $(seq 1 10); do\n  start=$(date +%s)\n  ( set -euo pipefail\n    bash setup/scripts/test-shard.sh windows-cli --tests --no-fail-fast\n  ) > \"$RUNNER_TEMP/flakes/run-$i.log\" 2>&1\n  status=$?\n  echo \"run $i exit $status seconds $(( $(date +%s) - start ))\" | tee -a \"$RUNNER_TEMP/flakes/summary.txt\"\n  grep -aE '^test .* FAILED|^error: test failed|\u2718|error: -\\[|Executed .* tests' \"$RUNNER_TEMP/flakes/run-$i.log\" | sort -u | head -40 || true\ndone\n"
+    - name: keep the logs
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: flakes-windows-cli-tests
+        path: ${{ runner.temp }}/flakes
+        if-no-files-found: ignore
+  mac-widgets:
+    name: Mac app widgets x10
+    runs-on: macos-26-intel
+    timeout-minutes: 240
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+    - name: checkout repository
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: install rust
+      uses: ./.github/actions/rust
+    - name: run it 10 times
+      shell: bash
+      run: "set -uo pipefail\nmkdir -p \"$RUNNER_TEMP/flakes\"\n\nfor i in $(seq 1 10); do\n  start=$(date +%s)\n  ( set -euo pipefail\n    cargo build --locked --package leptoskit_bridge_ffi --features async-host\n    swift test --package-path crates/leptoskit_bridge_ffi -Xlinker -L -Xlinker \"$PWD/target/debug\"\n  ) > \"$RUNNER_TEMP/flakes/run-$i.log\" 2>&1\n  status=$?\n  echo \"run $i exit $status seconds $(( $(date +%s) - start ))\" | tee -a \"$RUNNER_TEMP/flakes/summary.txt\"\n  grep -aE '^test .* FAILED|^error: test failed|\u2718|error: -\\[|Executed .* tests' \"$RUNNER_TEMP/flakes/run-$i.log\" | sort -u | head -40 || true\ndone\n"
+    - name: keep the logs
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: flakes-mac-widgets
+        path: ${{ runner.temp }}/flakes
+        if-no-files-found: ignore
+  ios-controls:
+    name: iOS controls x10
+    runs-on: macos-26-intel
+    timeout-minutes: 180
+    env:
+      CONTROLS: crates/leptoskit_bridge_ffi/ios-controls
+    steps:
+    - name: checkout repository
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      with:
+        persist-credentials: false
+    - name: build the app
+      shell: bash
+      run: bash "$CONTROLS/build.sh" "$RUNNER_TEMP/controls"
+    - name: boot iPhone simulator
+      shell: bash
+      run: |
+        set -euo pipefail
+        udid="$(xcrun simctl create "Leptoskit iOS controls" "iPhone 17")"
+        echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+        xcrun simctl bootstatus "$udid" -b
+    - name: run it 10 times
+      shell: bash
+      run: "set -uo pipefail\nmkdir -p \"$RUNNER_TEMP/flakes\"\n\nfor i in $(seq 1 10); do\n  start=$(date +%s)\n  ( set -euo pipefail\n    bash \"$CONTROLS/run.sh\" \"$SIMULATOR_UDID\" \"$RUNNER_TEMP/controls/Controls.app\" \"$RUNNER_TEMP/flakes/receipt-$i\"\n  ) > \"$RUNNER_TEMP/flakes/run-$i.log\" 2>&1\n  status=$?\n  echo \"run $i exit $status seconds $(( $(date +%s) - start ))\" | tee -a \"$RUNNER_TEMP/flakes/summary.txt\"\n  grep -aE '^test .* FAILED|^error: test failed|\u2718|error: -\\[|Executed .* tests' \"$RUNNER_TEMP/flakes/run-$i.log\" | sort -u | head -40 || true\ndone\n"
+    - name: keep the logs
+      if: always()
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: flakes-ios-controls
+        path: ${{ runner.temp }}/flakes
+        if-no-files-found: ignore
+
