@@ -504,6 +504,9 @@ pub struct SnapshotResult {
 	pub shown: Vec<RefEntry>,
 	/// The part of the screen under the on-screen keyboard, if one is open.
 	pub keyboard: Option<Bounds>,
+	/// Whether elements lie over each other and the tree doesn't say which of
+	/// them can be seen.
+	pub overlapping: bool,
 }
 
 /// Parses a ref string (`"e3"`, `"@e3"`, `"e3@<hash>"`, or `"@e3@<hash>"`).
@@ -742,6 +745,7 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 		unchanged,
 		shown,
 		keyboard: ctx.layout.keyboard(),
+		overlapping: ctx.layout.is_overlapping(),
 	})
 }
 
@@ -1363,10 +1367,7 @@ fn walk_and_format(
 		};
 		frame.next = next_element_sibling(xml);
 
-		if !xml.is_element()
-			|| xml.attribute("visible") == Some("false")
-			|| ctx.layout.is_hidden(xml)
-		{
+		if !xml.is_element() || ctx.layout.is_hidden(xml) {
 			continue;
 		}
 		if budget.budget_exhausted {

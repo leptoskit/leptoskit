@@ -28,6 +28,9 @@ const TAKES_INPUT: [&str; 10] = [
 	"TextView",
 ];
 
+/// The most elements that are compared with each other for overlaps.
+const MAX_OVERLAP_CHECKS: usize = 800;
+
 /// One Apple screen's layout, read in a single pass before it is printed.
 #[derive(Debug, Default)]
 pub(super) struct Layout {
@@ -39,6 +42,8 @@ pub(super) struct Layout {
 	touch: HashMap<NodeId, Bounds>,
 	/// The part of the screen under the on-screen keyboard.
 	keyboard: Option<Bounds>,
+	/// Whether elements lie over each other, without word of which can be seen.
+	overlapping: bool,
 }
 
 fn kind<'a>(node: Node<'a, '_>) -> &'a str {
@@ -76,6 +81,10 @@ impl Layout {
 	pub(super) fn read(root: Node<'_, '_>) -> Self {
 		let mut layout = Self::default();
 		let mut keyboard: Option<Bounds> = None;
+		// Asking for this takes the driver longer, so most trees come without.
+		let tells_visible = root
+			.descendants()
+			.any(|node| node.attribute("visible").is_some());
 		let mut input_view: Option<Bounds> = None;
 
 		for node in root.descendants().filter(Node::is_element) {
@@ -113,6 +122,9 @@ impl Layout {
 			if other_key || is_scroll_bar(node) {
 				layout.hidden.insert(node.id());
 			}
+			if node.attribute("visible") == Some("false") {
+				layout.skipped.insert(node.id());
+			}
 		}
 
 		// The input view adds the bar above the keys. It is there without a
@@ -126,7 +138,49 @@ impl Layout {
 			},
 			_ => keys,
 		});
+		layout.overlapping = !tells_visible && layout.overlaps(root);
 		layout
+	}
+
+	/// Whether two elements that a person would read or touch are in the same
+	/// place, as when a welcome page covers the app. A system alert is left
+	/// out: it is always on top, and asking what is visible can stall there.
+	fn overlaps(&self, root: Node<'_, '_>) -> bool {
+		let mut placed: Vec<(Node<'_, '_>, Bounds)> = Vec::new();
+
+		for node in root.descendants().filter(Node::is_element) {
+			if node.attribute("bundleId") == Some("com.apple.springboard") {
+				return false;
+			}
+
+			let told = TAKES_INPUT.contains(&kind(node)) || kind(node) == "StaticText";
+			let bounds = apple_bounds(node).filter(|bounds| !bounds.is_empty());
+
+			if let Some(bounds) = bounds
+				&& told && node.attribute("label").is_some_and(|label| !label.is_empty())
+				&& !self.is_hidden(node)
+				&& !self.is_skipped(node)
+				&& !self.under_keyboard(node, bounds)
+			{
+				placed.push((node, bounds));
+			}
+		}
+
+		placed.truncate(MAX_OVERLAP_CHECKS);
+		placed.iter().enumerate().any(|(index, (below, under))| {
+			let inside = below.range();
+			placed[index + 1..]
+				.iter()
+				.filter(|(above, _)| !inside.contains(&above.range().start))
+				.any(|(above, over)| {
+					(contains(*over, *under) || contains(*under, *over))
+						&& above.attribute("label") != below.attribute("label")
+				})
+		})
+	}
+
+	pub(super) fn is_overlapping(&self) -> bool {
+		self.overlapping
 	}
 
 	/// A row without a name of its own only holds the controls in it. One
@@ -343,8 +397,28 @@ mod tests {
 		let arrow = r#"<XCUIElementTypeButton type="XCUIElementTypeButton" label="chevron" enabled="false" x="370" y="110" width="10" height="30"/>"#;
 		let row = element("Cell", [0, 100, 400, 50], motion, &(button + arrow));
 		let screen = screen(&row);
+		assert!(!screen.overlapping);
 		assert_eq!(body(&screen), [r#"@e1 cell "Motion""#]);
 		assert_eq!(screen.refs["e1"].bounds.center(), (70, 125));
+	}
+
+	#[test]
+	fn a_page_over_another_asks_what_can_be_seen() {
+		let page = |visible: &str| {
+			let more = element("Button", [300, 740, 80, 40], &format!(r#"label="New" {visible}"#), "");
+			let next = element("Button", [20, 730, 360, 60], r#"label="Continue""#, "");
+			let title = element("StaticText", [20, 100, 360, 60], r#"label="Welcome""#, "");
+			let app = element("Other", [0, 0, 400, 800], "", &more);
+			let welcome = element("ScrollView", [0, 40, 400, 760], "", &(title + &next));
+			screen(&(app + &welcome))
+		};
+		let guess = page("");
+		assert!(guess.overlapping);
+		assert!(guess.output.contains(r#"button "New""#));
+		let told = page(r#"visible="false""#);
+		assert!(!told.overlapping);
+		assert!(!told.output.contains(r#"button "New""#));
+		assert!(told.output.contains(r#"button "Continue""#));
 	}
 
 	#[test]

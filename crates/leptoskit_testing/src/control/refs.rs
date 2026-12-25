@@ -91,6 +91,42 @@ impl ExecutionContext {
 		options: &SnapshotOptions,
 		use_driver: bool,
 	) -> Result<(SnapshotResult, SnapshotSource), Error> {
+		let (seen, source) = self.read_tree(options, use_driver)?;
+		Ok((self.without_covered(seen, options), source))
+	}
+
+	/// The same screen without the elements that others cover. An iPhone tells
+	/// which those are, but only when asked, and that takes it longer.
+	fn without_covered(
+		&mut self,
+		seen: SnapshotResult,
+		options: &SnapshotOptions,
+	) -> SnapshotResult {
+		if !seen.overlapping || !self.is_apple_phone() {
+			return seen;
+		}
+
+		let asked = serde_json::json!({"format": "xml", "excludedAttributes": "accessible"});
+		self.driver()
+			.ok()
+			.and_then(|driver| driver.execute("mobile: source", &asked).ok())
+			.and_then(|tree| snapshot::render_snapshot(tree.as_str()?, options).ok())
+			.unwrap_or(seen)
+	}
+
+	fn is_apple_phone(&self) -> bool {
+		matches!(
+			self.target.kind,
+			TargetKind::IosSimulator | TargetKind::IosDevice
+		)
+	}
+
+	/// Reads the screen as the device lists it, covered elements included.
+	fn read_tree(
+		&mut self,
+		options: &SnapshotOptions,
+		use_driver: bool,
+	) -> Result<(SnapshotResult, SnapshotSource), Error> {
 		let (xml, source) = match self.target.kind {
 			TargetKind::Android if self.driver.is_none() && !use_driver => (
 				device::android_uiautomator_dump(
@@ -122,13 +158,9 @@ impl ExecutionContext {
 		options: &SnapshotOptions,
 		use_driver: bool,
 	) -> Result<(SnapshotResult, SnapshotSource), Error> {
-		let mut seen = self.read_screen(options, use_driver)?;
-		let animates = matches!(
-			self.target.kind,
-			TargetKind::IosSimulator | TargetKind::IosDevice
-		);
+		let mut seen = self.read_tree(options, use_driver)?;
 
-		if !animates {
+		if !self.is_apple_phone() {
 			return Ok(seen);
 		}
 
@@ -139,12 +171,12 @@ impl ExecutionContext {
 			|| (seen.0.is_opening_app() && start.elapsed() < OPENING)
 		{
 			std::thread::sleep(POLL);
-			let next = self.read_screen(options, use_driver)?;
+			let next = self.read_tree(options, use_driver)?;
 			rests = next.0.hash == seen.0.hash;
 			seen = next;
 		}
 
-		Ok(seen)
+		Ok((self.without_covered(seen.0, options), seen.1))
 	}
 
 	/// Captures a compact accessibility tree with refs and saves the ref table
