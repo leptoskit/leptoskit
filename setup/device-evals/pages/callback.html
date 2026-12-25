@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Call me back</title>
+		<link rel="stylesheet" href="style.css" />
+		<script src="send.js"></script>
+	</head>
+	<body>
+		<main>
+			<h1>Call me back</h1>
+			<form id="form">
+				<label>Phone <input name="phone" type="tel" autocomplete="off" /></label>
+				<button>Send</button>
+			</form>
+			<p id="done" role="status"></p>
+			<script>
+				form.addEventListener("submit", (event) => {
+					event.preventDefault();
+					send("callback", { phone: form.phone.value });
+					done.textContent = "Thanks";
+				});
+			</script>
+		</main>
+	</body>
+</html>

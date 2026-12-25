@@ -1,0 +1,205 @@
+// Runs small agents against `lk device` and `lk mcp`, and checks on the
+// device itself whether each one did what it was asked.
+//
+//   node setup/device-evals/run.mjs --suite ios --device <udid> --surface cli
+//
+// `readme.md` beside this file explains the suites, the surfaces, and what a
+// machine needs.
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import {
+	appendFileSync,
+	cpSync,
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { setTimeout as sleep } from "node:timers/promises";
+import { claude } from "./agents/claude.mjs";
+import { opencode } from "./agents/opencode.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const AGENTS = { claude, opencode };
+
+const options = {
+	suite: "ios",
+	surface: "cli",
+	agent: "claude",
+	model: "claude-haiku-5-5",
+	effort: "low",
+	device: "",
+	remote: "",
+	filter: "",
+	repeat: "1",
+	turns: "60",
+	minutes: "10",
+	lk: "lk",
+	out: "target/device-evals",
+	label: "",
+	port: "8790",
+	host: "",
+};
+
+for (let index = 2; index < process.argv.length; index += 2) {
+	const name = process.argv[index].replace(/^--/, "");
+	if (!(name in options) || process.argv[index + 1] === undefined) {
+		console.error(`unknown or empty option ${process.argv[index]}`);
+		console.error(`options: ${Object.keys(options).map((key) => `--${key}`).join(" ")}`);
+		process.exit(2);
+	}
+	options[name] = process.argv[index + 1];
+}
+
+/** Runs one program and returns its output, without throwing. */
+function sh(program, args = [], extra = {}) {
+	const done = spawnSync(program, args, {
+		encoding: "utf8",
+		timeout: 120_000,
+		maxBuffer: 64 * 1024 * 1024,
+		...extra,
+	});
+	return {
+		ok: done.status === 0,
+		out: (done.stdout ?? "").trim(),
+		err: (done.stderr ?? done.error?.message ?? "").trim(),
+	};
+}
+
+/**
+ * The page and event server the tasks use. Pages come from `pages/`; whatever
+ * a page or an app sends to `/event` is kept, so a check can ask what really
+ * happened rather than what the agent said.
+ */
+function startSite(port) {
+	const events = [];
+	const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+	const server = createServer((request, response) => {
+		const url = new URL(request.url, `http://127.0.0.1:${port}`);
+		response.setHeader("access-control-allow-origin", "*");
+		response.setHeader("access-control-allow-headers", "*");
+		if (request.method === "OPTIONS") return response.writeHead(204).end();
+		if (url.pathname === "/event") {
+			let body = "";
+			request.on("data", (part) => (body += part));
+			request.on("end", () => {
+				let data = Object.fromEntries(url.searchParams);
+				try {
+					if (body) data = { ...data, ...JSON.parse(body) };
+				} catch {
+					data.body = body;
+				}
+				events.push({ at: Date.now(), ...data });
+				response.writeHead(200, { "content-type": "application/json" }).end("{}");
+			});
+			return;
+		}
+		events.push({ at: Date.now(), event: "visit", path: url.pathname });
+		const name = url.pathname === "/" ? "/index.html" : url.pathname;
+		const file = join(here, "pages", name.replaceAll("..", ""));
+		if (!existsSync(file)) return response.writeHead(404).end("not found");
+		const type = types[file.slice(file.lastIndexOf("."))] ?? "application/octet-stream";
+		response.writeHead(200, { "content-type": `${type}; charset=utf-8` });
+		response.end(readFileSync(file));
+	});
+	return new Promise((done) => {
+		server.listen(Number(port), "0.0.0.0", () => done({ events, stop: () => server.close() }));
+	});
+}
+
+const loaded = await import(pathToFileURL(join(here, "tasks", `${options.suite}.mjs`)));
+const suite = loaded.default;
+const site = await startSite(options.port);
+const lk = existsSync(options.lk) ? resolve(options.lk) : options.lk;
+const stamp = new Date().toISOString().replaceAll(/[:.]/g, "-").slice(0, 19);
+const label = options.label || `${options.suite}-${options.surface}-${options.agent}`;
+const out = resolve(options.out, `${stamp}-${label}`);
+mkdirSync(out, { recursive: true });
+
+const context = {
+	options,
+	device: options.device,
+	remote: options.remote,
+	site: `http://${options.host || suite.host || "127.0.0.1"}:${options.port}`,
+	events: site.events,
+	sh,
+	sleep,
+	lk: (args) => sh(lk, args),
+	here,
+};
+
+const wanted = options.filter ? new RegExp(options.filter) : undefined;
+const tasks = suite.tasks(context).filter((task) => !wanted || wanted.test(task.id));
+const results = [];
+
+if (suite.before) await suite.before(context);
+
+for (const task of tasks) {
+	for (let round = 1; round <= Number(options.repeat); round += 1) {
+		const name = Number(options.repeat) > 1 ? `${task.id}.${round}` : task.id;
+		const directory = join(out, name);
+		const work = join(directory, "work");
+		mkdirSync(work, { recursive: true });
+		context.work = work;
+		site.events.length = 0;
+		if (suite.reset) await suite.reset(context, task);
+		if (task.setup) await task.setup(context);
+
+		const prompt = [suite.preamble(context, task), task.prompt].filter(Boolean).join("\n\n");
+		writeFileSync(join(directory, "prompt.txt"), prompt);
+		const started = Date.now();
+		const run = await AGENTS[options.agent]({ ...options, lk, prompt, work, directory, spawn });
+		const seconds = Math.round((Date.now() - started) / 1000);
+
+		let verdict;
+		try {
+			verdict = await task.check(context, run.answer ?? "");
+		} catch (error) {
+			verdict = { pass: false, why: `check failed: ${error.message}` };
+		}
+		const result = {
+			task: name,
+			app: task.app,
+			skill: task.skill,
+			pass: verdict.pass === true,
+			why: verdict.why ?? "",
+			seconds,
+			...run.metrics,
+			answer: (run.answer ?? "").slice(0, 600),
+		};
+		results.push(result);
+		appendFileSync(join(out, "results.jsonl"), `${JSON.stringify(result)}\n`);
+		console.log(
+			`${result.pass ? "PASS" : "FAIL"} ${name.padEnd(34)} ${String(seconds).padStart(4)}s ` +
+				`${String(result.calls ?? 0).padStart(3)} calls ${String(result.errors ?? 0).padStart(3)} errors` +
+				`${result.pass ? "" : `  ${result.why}`}`,
+		);
+	}
+}
+
+if (suite.after) await suite.after(context);
+site.stop();
+
+const passed = results.filter((result) => result.pass).length;
+const total = (key) => results.reduce((sum, result) => sum + (result[key] ?? 0), 0);
+const summary = {
+	label,
+	suite: options.suite,
+	surface: options.surface,
+	agent: options.agent,
+	model: options.model,
+	effort: options.effort,
+	passed,
+	of: results.length,
+	calls: total("calls"),
+	errors: total("errors"),
+	seconds: total("seconds"),
+	cost: Number(total("cost").toFixed(4)),
+};
+writeFileSync(join(out, "summary.json"), JSON.stringify(summary, null, "\t"));
+console.log(JSON.stringify(summary));
+console.log(out);
+process.exit(0);
