@@ -123,6 +123,9 @@ internal class NativeWidgetRenderer(
     private var cursor: View? = null
     private val screenReaders = context.getSystemService(AccessibilityManager::class.java)
 
+    /** Whether TalkBack, or a screen reader like it, moves a cursor of its own over the page. */
+    internal var explored: () -> Boolean = { screenReaders?.isTouchExplorationEnabled == true }
+
     /** The control TalkBack goes back to once the menu that hung from it is gone. */
     private var returning: View? = null
     var onRiveViewportChange: (() -> Unit)? = null
@@ -251,7 +254,7 @@ internal class NativeWidgetRenderer(
 
     fun render(batch: RenderBatch) {
         applying = true
-        cursor = widgets.values.takeIf { screenReaders?.isTouchExplorationEnabled == true }?.firstOrNull { it.isAccessibilityFocused }
+        cursor = widgets.values.takeIf { explored() }?.firstOrNull { it.isAccessibilityFocused }
         try {
             for (mutation in batch.mutations) applyMutation(mutation)
             installRoot(batch.root)
@@ -922,9 +925,10 @@ internal class NativeWidgetRenderer(
         input.addTextChangedListener(InputWatcher({ applying }) { text -> edit(id, text) })
         input.imeOptions = EditorInfo.IME_ACTION_DONE
         input.setOnEditorActionListener { _, action, key ->
-            val enter = action == EditorInfo.IME_NULL && key?.keyCode == android.view.KeyEvent.KEYCODE_ENTER
+            // From Android 15 on, a key comes with the field's own action, both as it goes down and as it comes up.
             // Consume the down as well: EditText otherwise performs its own focus search first.
-            if (enter && key?.action == android.view.KeyEvent.ACTION_DOWN) return@setOnEditorActionListener true
+            if (key?.action == KeyEvent.ACTION_DOWN) return@setOnEditorActionListener true
+            val enter = key != null
             val requested = if (enter) input.imeOptions and EditorInfo.IME_MASK_ACTION else action
             when (requested) {
                 EditorInfo.IME_ACTION_NEXT -> {
@@ -932,7 +936,9 @@ internal class NativeWidgetRenderer(
                 }
 
                 EditorInfo.IME_ACTION_DONE, EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_SEND, EditorInfo.IME_ACTION_SEARCH -> {
-                    dismissEditor(root, input)
+                    // A keyboard with keys goes on from the field, and TalkBack stays on it: it would follow focus
+                    // to the root, and read out all of it.
+                    if (enter || explored()) hideKeyboard(input) else dismissEditor(root, input)
                     event(id, SUBMIT, input.text.toString())
                     true
                 }
@@ -2004,7 +2010,11 @@ internal fun dismissEditor(
     root.isFocusableInTouchMode = true
     root.requestFocus()
     editor.clearFocus()
-    (root.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+    hideKeyboard(editor)
+}
+
+private fun hideKeyboard(editor: EditText) {
+    (editor.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
         .hideSoftInputFromWindow(editor.windowToken, 0)
 }
 

@@ -530,6 +530,9 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
             let scroll = MobileScrollView()
             scroll.delegate = self
             scroll.keyboardDismissMode = .interactive
+            // VoiceOver goes by place on the screen, and a scrolled page lies under the bars around it: all of the
+            // page comes before what is beside it.
+            scroll.shouldGroupAccessibilityChildren = true
             widget = scroll
         case "image", "Image": widget = UIImageView()
         case "vector", "Vector": widget = VectorView()

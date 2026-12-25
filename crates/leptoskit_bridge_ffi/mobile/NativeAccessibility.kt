@@ -14,6 +14,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.AdapterView
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.RadioButton
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
@@ -394,9 +395,8 @@ internal class NativeAccessibility {
                     if (Build.VERSION.SDK_INT >= 30) info.stateDescription = spoken(host, mixedLabel)
                 }
 
-                // Android's own switches and toggle buttons say their state in words.
-                if (Build.VERSION.SDK_INT >= 30 && info.stateDescription == null && info.className in TOGGLES) {
-                    info.stateDescription = ToggleButton(host.context).run { if (checked == "true") textOn else textOff }
+                if (Build.VERSION.SDK_INT >= 30 && info.stateDescription == null) {
+                    info.stateDescription = stateWord(host, info.className, checked == "true")
                 }
             }
             aria.expanded?.let { expanded ->
@@ -418,6 +418,18 @@ internal class NativeAccessibility {
 
             if (aria.readOnly == true && host is EditText) info.isEditable = false
         }
+
+        /** What Android's own switches, toggle buttons and radio buttons say of their state. */
+        private fun stateWord(
+            host: View,
+            name: CharSequence?,
+            on: Boolean,
+        ): CharSequence? =
+            when (name) {
+                in TOGGLES -> ToggleButton(host.context).run { if (on) textOn else textOff }
+                RADIO -> RadioButton(host.context).apply { isChecked = on }.stateDescription
+                else -> null
+            }
 
         private fun hints(
             host: View,
@@ -600,10 +612,11 @@ internal class NativeAccessibility {
 
         /**
          * Whether a text is a stop of its own. TalkBack joins the texts of a container that is directly inside
-         * a scrolling view, which would read a whole section of a page in one go.
+         * a scrolling view, which would read a whole section of a page in one go. It would stop at an empty text
+         * as well, without a word or with a guess at what is on the screen there.
          */
         fun standsAlone(text: View): Boolean {
-            if (Build.VERSION.SDK_INT < 29) return false
+            if (Build.VERSION.SDK_INT < 29 || words(text).isBlank()) return false
             val around = generateSequence(text.parent as? View) { it.parent as? View }.toList()
 
             return around.any { it.accessibilityDelegate is AriaDelegate } &&
@@ -630,6 +643,7 @@ internal class NativeAccessibility {
 
         /** The classes TalkBack reads as on or off. */
         val TOGGLES = setOf("android.widget.Switch", "android.widget.ToggleButton")
+        const val RADIO = "android.widget.RadioButton"
 
         /**
          * Roles that no class of Android's stands for. `ComponentLabels` holds an app's own words, and these are

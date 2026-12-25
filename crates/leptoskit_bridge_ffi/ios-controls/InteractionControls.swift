@@ -123,6 +123,7 @@ extension UIKitControls {
             return
         }
 
+        record(scroll.shouldGroupAccessibilityChildren, "VoiceOver goes through a scrolled page in one go")
         record(field.becomeFirstResponder(), "the lower editor receives focus")
         host.frame.size.height = 320
         try render("""

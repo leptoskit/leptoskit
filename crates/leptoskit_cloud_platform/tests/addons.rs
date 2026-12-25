@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 
 use leptoskit_cloud_platform::addons;
 use leptoskit_cloud_platform::config::PlatformConfig;
+use leptoskit_cloud_platform::config::Registry;
 use serde_json::Value;
 
 fn snapshot(name: &str, input: &str) {
@@ -232,7 +233,6 @@ fn https_external_registry_and_environment_credentials() {
 	use leptoskit_cloud_platform::config::EdgeMode;
 	use leptoskit_cloud_platform::config::Node;
 	use leptoskit_cloud_platform::config::Pool;
-	use leptoskit_cloud_platform::config::Registry;
 	let mut config = PlatformConfig::parse(include_str!("../examples/launch.toml")).unwrap();
 	config.edge.mode = EdgeMode::Https;
 	config.edge.cloudflare_cidrs = CLOUDFLARE_CIDRS.iter().map(|s| (*s).into()).collect();
@@ -310,13 +310,13 @@ fn cert_manager_http01_cold_s3_and_zot_ingress_opt_in() {
 	use leptoskit_cloud_platform::config::ColdObjectStorage;
 	use leptoskit_cloud_platform::config::CredentialRef;
 	use leptoskit_cloud_platform::config::CustomDomains;
-	use leptoskit_cloud_platform::config::Registry;
 
 	let mut config = PlatformConfig::parse(include_str!("../examples/launch.toml")).unwrap();
 	config.edge.custom_domains = CustomDomains::CertManager;
 	config.registry = Registry::Zot {
 		auth_secret: "registry-auth".into(),
 		expose_ingress: true,
+		frozen: false,
 	};
 	config.object_storage.cold = Some(ColdObjectStorage {
 		endpoint: "https://s3.us-west-004.backblazeb2.com".into(),
@@ -1653,9 +1653,10 @@ fn a_build_reaches_the_internet_but_no_other_part_of_the_platform() {
 
 	// With a Zot of the platform's own, a build worker from before the
 	// control plane kept images still pushes there.
-	config.registry = leptoskit_cloud_platform::config::Registry::Zot {
+	config.registry = Registry::Zot {
 		auth_secret: "registry-auth".into(),
 		expose_ingress: false,
+		frozen: false,
 	};
 	assert_eq!(
 		platform_a_build_reaches(&config),
@@ -1711,8 +1712,6 @@ fn platform_a_build_reaches(config: &PlatformConfig) -> Vec<String> {
 /// of their own.
 #[test]
 fn the_control_plane_is_told_where_images_go() {
-	use leptoskit_cloud_platform::config::Registry;
-
 	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
 	let told = |config: &PlatformConfig| -> Vec<(String, String)> {
 		addons::generate(config)
@@ -1742,6 +1741,7 @@ fn the_control_plane_is_told_where_images_go() {
 	config.registry = Registry::Zot {
 		auth_secret: "registry-auth".into(),
 		expose_ingress: false,
+		frozen: false,
 	};
 	assert_eq!(told(&config), cloud);
 
@@ -1759,6 +1759,89 @@ fn the_control_plane_is_told_where_images_go() {
 			),
 		]
 	);
+}
+
+/// The documents of a declaration, by kind and name.
+fn named(config: &PlatformConfig) -> BTreeMap<(String, String), Value> {
+	addons::generate(config)
+		.unwrap()
+		.values()
+		.map(|text| {
+			let document: Value = serde_json::from_str(text).unwrap();
+			let said = |value: &Value| value.as_str().unwrap().to_owned();
+			(
+				(said(&document["kind"]), said(&document["metadata"]["name"])),
+				document,
+			)
+		})
+		.collect()
+}
+
+#[test]
+fn a_frozen_zot_is_left_alone_and_still_let_through() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	let zot = |frozen| Registry::Zot {
+		auth_secret: "registry-auth".into(),
+		expose_ingress: false,
+		frozen,
+	};
+	config.registry = zot(false);
+	let mut managed = named(&config);
+	config.registry = zot(true);
+	let frozen = named(&config);
+
+	let chart = ("HelmChart".to_owned(), "zot".to_owned());
+	assert!(managed.remove(&chart).is_some());
+	assert_eq!(frozen, managed);
+}
+
+#[test]
+fn the_control_plane_s_backups_can_have_a_key_of_their_own() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.control_plane.as_mut().unwrap().backup_secret = Some("control-backups".into());
+	let documents = named(&config);
+	let keys = |cluster: &str| {
+		documents[&("Cluster".to_owned(), cluster.to_owned())]["spec"]["backup"]["barmanObjectStore"]
+			["s3Credentials"]
+			.clone()
+	};
+	assert_eq!(
+		keys("control"),
+		serde_json::json!({
+			"accessKeyId": {"name": "control-backups", "key": "ACCESS_KEY_ID"},
+			"secretAccessKey": {"name": "control-backups", "key": "SECRET_ACCESS_KEY"}
+		})
+	);
+	assert_eq!(keys("shared")["accessKeyId"]["name"], "object-storage");
+	assert!(
+		documents[&("ConfigMap".to_owned(), "required-secrets".to_owned())]["data"]
+			["requirements.json"]
+			.as_str()
+			.unwrap()
+			.contains("control-backups")
+	);
+}
+
+#[test]
+fn a_tunnel_that_ends_tls_needs_no_certificate_at_the_origin() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.addons.cloudflare_api_secret = None;
+	let documents = named(&config);
+
+	for kind in ["ClusterIssuer", "Certificate", "TLSStore"] {
+		assert!(documents.keys().all(|(of, _)| of != kind), "{kind}");
+	}
+	let secrets = &documents[&("ConfigMap".to_owned(), "required-secrets".to_owned())]["data"]["requirements.json"];
+	assert!(!secrets.as_str().unwrap().contains("api-token"));
+	assert!(secrets.as_str().unwrap().contains("cloudflare-tunnel"));
+
+	config.registry = Registry::Zot {
+		auth_secret: "registry-auth".into(),
+		expose_ingress: true,
+		frozen: false,
+	};
+	let error = addons::generate(&config).unwrap_err().to_string();
+	assert!(error.contains("cloudflare_api_secret"), "{error}");
 }
 
 #[test]

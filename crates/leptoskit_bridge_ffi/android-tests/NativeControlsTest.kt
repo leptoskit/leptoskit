@@ -402,6 +402,29 @@ class NativeControlsTest {
             assertEquals(listOf(4, 2), events)
         }
 
+    /** TalkBack would follow focus to the root, and read out the whole page. A keyboard's Tab would start over. */
+    @Test
+    fun enterStaysInTheFieldForTalkBackAndAKeyboard() =
+        onMain {
+            val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
+            val events = mutableListOf<Int>()
+            val renderer = NativeWidgetRenderer(root, { _, kind, _ -> events.add(kind) })
+            renderer.render(RenderBatch(1, listOf(RenderMutation.Create(1, "text_input", WidgetProps(value = "hello")))))
+            val editor = root.getChildAt(0) as EditText
+            editor.isFocusableInTouchMode = true
+            assertTrue(editor.requestFocus())
+            events.clear()
+            editor.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+            editor.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            assertTrue(editor.hasFocus())
+            assertEquals(listOf(2), events)
+
+            renderer.explored = { true }
+            editor.onEditorAction(EditorInfo.IME_ACTION_DONE)
+            assertTrue(editor.hasFocus())
+            assertEquals(listOf(2, 2), events)
+        }
+
     @Test
     fun nextMovesToPasswordWithoutSubmitting() =
         onMain {
