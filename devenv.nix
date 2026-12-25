@@ -45,6 +45,7 @@ in
       binaryen
       cargo-binstall
       cargo-deny
+      cargo-mutants
       cargo-nextest
       cargo-run-bin
       chromedriver
@@ -697,6 +698,17 @@ in
         bash setup/scripts/harmonyos_plugins_build.sh
       '';
       description = "Build every plugin crate for arm64 HarmonyOS with the public SDK (requires OHOS_SDK_HOME and the aarch64-unknown-linux-ohos target).";
+      binary = "bash";
+    };
+    "test:mutants" = {
+      exec = ''
+        set -euo pipefail
+        if [ "$#" -eq 0 ]; then
+          set -- changed
+        fi
+        exec cargo run --locked --quiet -p mutation_testing -- "$@"
+      '';
+      description = "Change the code a little at a time and name the changes that no test notices: this branch's code, or `package <name>`.";
       binary = "bash";
     };
     "test:widgets:gtk" = {

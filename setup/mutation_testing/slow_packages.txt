@@ -1,0 +1,5 @@
+# Packages that the check of a pull request leaves out, one `name: reason` per
+# line. Their mutants can still be tested by hand:
+#
+#     devenv shell -- test:mutants package <name> --limit 20
+leptoskit_cli: its tests build whole apps

@@ -1,0 +1,19 @@
+# Mutation testing with cargo-mutants (https://mutants.rs). Start it through
+# `devenv shell -- test:mutants`, which leaves out the code that this machine
+# doesn't build; docs/agents/mutation-testing.md explains the rest.
+
+all_features = true
+
+# `--tests` is the unit and integration tests, without doc tests: they show how
+# to use an item more than they check it, and take the longest to build. The
+# compile-fail tests build whole fixtures for each mutant.
+additional_cargo_test_args = ["--tests", "--", "--skip", "compile_errors"]
+
+# Only what ships in a crate.
+examine_globs = ["crates/*/src/**/*.rs"]
+
+# A checkout holds caches and build output that a copy of it doesn't need.
+gitignore = true
+
+# No test should depend on how `{:?}` reads.
+exclude_re = ["<impl (fmt::|std::fmt::|core::fmt::)?Debug for "]
