@@ -1117,6 +1117,10 @@ class WidgetHost(
                     // A text area keeps Enter for a new line and never submits.
                     if (kind == "text_area") {
                         false
+                    } else if (event?.action == KeyEvent.ACTION_DOWN) {
+                        // From Android 15 on, a key comes with the field's own action, as it goes down and as it
+                        // comes up.
+                        true
                     } else if (action in
                         listOf(
                             EditorInfo.IME_ACTION_DONE,
