@@ -192,3 +192,19 @@ fn a_run_without_a_plan_is_an_error() {
 
 	assert!(Report::default().add(directory.path()).is_err());
 }
+
+#[test]
+fn a_long_list_is_cut_short() {
+	let named = |count: usize| {
+		let mut outcomes = vec![baseline("Success")];
+		outcomes.extend((1..=count).map(|line| mutant("MissedMutant", line, "one")));
+		let plan = json!({ "name": "a", "planned": count, "candidates": count, "left_out": 0 });
+
+		report(&[run(&plan, &outcomes)]).markdown(None)
+	};
+
+	assert!(!named(50).contains("more"));
+	let long = named(53);
+	assert!(long.contains("- and 3 more, in the run's results"));
+	assert_eq!(long.matches("`one`").count(), 50);
+}

@@ -50,6 +50,9 @@ struct Arguments {
 }
 
 impl Arguments {
+	/// Reads every option for every command, because the ones that a command
+	/// has no use for do no harm. The two that would be ignored, `--base` and
+	/// one of `--limit` and `--shard`, are errors.
 	fn parse(mut args: impl Iterator<Item = String>) -> Result<Self, String> {
 		let command = args.next().ok_or("a command is required")?;
 		let mut names = Vec::new();
@@ -93,34 +96,40 @@ impl Arguments {
 			return Err("--limit and --shard both pick a part of the mutants: use one".into());
 		}
 
-		let task = match command.as_str() {
-			"changed" if names.is_empty() => {
-				options.scope = Scope::Changed {
-					base: base.take().unwrap_or_else(|| "origin/main".to_owned()),
-				};
-				Task::Run(options)
-			}
-			"changed" => return Err(format!("`changed` takes no names, but got `{}`", names[0])),
-			"package" | "report" if names.is_empty() => {
-				return Err(format!("`{command}` needs a name"));
-			}
-			"package" => {
-				options.scope = Scope::Packages(names);
-				Task::Run(options)
-			}
-			"report" => Task::Report(names.into_iter().map(PathBuf::from).collect()),
-			other => return Err(format!("unknown command `{other}`")),
-		};
-
-		if base.is_some() {
-			return Err("--base only goes with `changed`".into());
-		}
-
 		Ok(Self {
-			task,
+			task: task(&command, names, base, options)?,
 			markdown,
 			strict,
 		})
+	}
+}
+
+/// What `command` does with the names and options after it.
+fn task(
+	command: &str,
+	names: Vec<String>,
+	base: Option<String>,
+	mut options: Options,
+) -> Result<Task, String> {
+	if base.is_some() && command != "changed" {
+		return Err("--base only goes with `changed`".into());
+	}
+
+	match (command, names.first()) {
+		("changed", None) => {
+			options.scope = Scope::Changed {
+				base: base.unwrap_or_else(|| "origin/main".to_owned()),
+			};
+			Ok(Task::Run(options))
+		}
+		("changed", Some(name)) => Err(format!("`changed` takes no names, but got `{name}`")),
+		("package" | "report", None) => Err(format!("`{command}` needs a name")),
+		("package", Some(_)) => {
+			options.scope = Scope::Packages(names);
+			Ok(Task::Run(options))
+		}
+		("report", Some(_)) => Ok(Task::Report(names.into_iter().map(PathBuf::from).collect())),
+		(other, _) => Err(format!("unknown command `{other}`")),
 	}
 }
 

@@ -8,6 +8,7 @@ use syn::ExprLit;
 use syn::Lit;
 use syn::Meta;
 use syn::MetaList;
+use syn::MetaNameValue;
 use syn::Token;
 use syn::punctuated::Punctuated;
 
@@ -22,8 +23,8 @@ const FROM_RUSTC: [&str; 5] = ["debug_assertions", "panic", "proc_macro", "unix"
 /// Whether a predicate holds in the build that runs the tests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Holds {
-	Yes,
-	No,
+	True,
+	False,
 	/// It holds in one part of the build and not in another, like `test`, or
 	/// it's set by something that this crate doesn't know about.
 	Unknown,
@@ -31,33 +32,33 @@ pub enum Holds {
 
 impl Holds {
 	fn from_bool(holds: bool) -> Self {
-		if holds { Self::Yes } else { Self::No }
+		if holds { Self::True } else { Self::False }
 	}
 
 	fn not(self) -> Self {
 		match self {
-			Self::Yes => Self::No,
-			Self::No => Self::Yes,
+			Self::True => Self::False,
+			Self::False => Self::True,
 			Self::Unknown => Self::Unknown,
 		}
 	}
 
-	/// The result of `all(...)`: one `No` decides it.
+	/// The result of `all(...)`: one `False` decides it.
 	fn all(parts: impl IntoIterator<Item = Self>) -> Self {
-		let mut result = Self::Yes;
+		let mut result = Self::True;
 
 		for part in parts {
 			match part {
-				Self::No => return Self::No,
+				Self::False => return Self::False,
 				Self::Unknown => result = Self::Unknown,
-				Self::Yes => {}
+				Self::True => {}
 			}
 		}
 
 		result
 	}
 
-	/// The result of `any(...)`: one `Yes` decides it.
+	/// The result of `any(...)`: one `True` decides it.
 	fn any(parts: impl IntoIterator<Item = Self>) -> Self {
 		Self::all(parts.into_iter().map(Self::not)).not()
 	}
@@ -104,7 +105,7 @@ impl Target {
 			.iter()
 			.filter(|attribute| attribute.path().is_ident("cfg"))
 			.filter_map(|attribute| attribute.parse_args::<Meta>().ok())
-			.any(|predicate| self.holds(&predicate) == Holds::No || needs_test(&predicate))
+			.any(|predicate| self.holds(&predicate) == Holds::False || needs_test(&predicate))
 	}
 
 	pub fn holds(&self, predicate: &Meta) -> Holds {
@@ -112,40 +113,42 @@ impl Target {
 			Meta::Path(path) => path
 				.get_ident()
 				.map_or(Holds::Unknown, |flag| self.flag(&flag.to_string())),
-			Meta::NameValue(pair) => match (pair.path.get_ident(), &pair.value) {
-				(
-					Some(key),
-					Expr::Lit(ExprLit {
-						lit: Lit::Str(value),
-						..
-					}),
-				) => self.value(&key.to_string(), &value.value()),
-				_ => Holds::Unknown,
-			},
-			Meta::List(list) => {
-				let Ok(parts) = parts(list) else {
-					return Holds::Unknown;
-				};
-				let parts = parts.iter().map(|part| self.holds(part));
-
-				if list.path.is_ident("all") {
-					Holds::all(parts)
-				} else if list.path.is_ident("any") {
-					Holds::any(parts)
-				} else if list.path.is_ident("not") {
-					Holds::all(parts).not()
-				} else {
-					Holds::Unknown
-				}
-			}
+			Meta::NameValue(pair) => self.pair(pair).unwrap_or(Holds::Unknown),
+			Meta::List(list) => self.list(list).unwrap_or(Holds::Unknown),
 		}
+	}
+
+	/// `all(...)`, `any(...)`, or `not(...)`.
+	fn list(&self, list: &MetaList) -> Option<Holds> {
+		let parts = parts(list)?;
+		let parts = parts.iter().map(|part| self.holds(part));
+
+		match list.path.get_ident()?.to_string().as_str() {
+			"all" => Some(Holds::all(parts)),
+			"any" => Some(Holds::any(parts)),
+			"not" => Some(Holds::all(parts).not()),
+			_ => None,
+		}
+	}
+
+	/// `target_os = "linux"`.
+	fn pair(&self, pair: &MetaNameValue) -> Option<Holds> {
+		let Expr::Lit(ExprLit {
+			lit: Lit::Str(value),
+			..
+		}) = &pair.value
+		else {
+			return None;
+		};
+
+		Some(self.value(&pair.path.get_ident()?.to_string(), &value.value()))
 	}
 
 	fn flag(&self, name: &str) -> Holds {
 		if self.flags.contains(name) {
-			Holds::Yes
+			Holds::True
 		} else if NEVER_SET.contains(&name) || FROM_RUSTC.contains(&name) {
-			Holds::No
+			Holds::False
 		} else {
 			Holds::Unknown
 		}
@@ -153,7 +156,7 @@ impl Target {
 
 	fn value(&self, key: &str, value: &str) -> Holds {
 		if key == "feature" {
-			Holds::Yes
+			Holds::True
 		} else if key.starts_with("target_") || FROM_RUSTC.contains(&key) {
 			Holds::from_bool(self.values.contains(&(key.to_owned(), value.to_owned())))
 		} else {
@@ -167,24 +170,26 @@ impl Target {
 fn needs_test(predicate: &Meta) -> bool {
 	match predicate {
 		Meta::Path(path) => path.is_ident("test"),
-		Meta::List(list) => {
-			let Ok(parts) = parts(list) else {
-				return false;
-			};
-
-			if list.path.is_ident("all") {
-				parts.iter().any(needs_test)
-			} else {
-				list.path.is_ident("any") && !parts.is_empty() && parts.iter().all(needs_test)
-			}
-		}
+		Meta::List(list) => list_needs_test(list),
 		Meta::NameValue(_) => false,
 	}
 }
 
+fn list_needs_test(list: &MetaList) -> bool {
+	let Some(parts) = parts(list) else {
+		return false;
+	};
+
+	if list.path.is_ident("all") {
+		return parts.iter().any(needs_test);
+	}
+
+	list.path.is_ident("any") && !parts.is_empty() && parts.iter().all(needs_test)
+}
+
 /// The predicates between the parentheses of `all(...)`.
-fn parts(list: &MetaList) -> syn::Result<Punctuated<Meta, Token![,]>> {
-	list.parse_args_with(Punctuated::parse_terminated)
+fn parts(list: &MetaList) -> Option<Punctuated<Meta, Token![,]>> {
+	list.parse_args_with(Punctuated::parse_terminated).ok()
 }
 
 #[cfg(test)]
@@ -206,19 +211,25 @@ mod tests {
 	#[test]
 	fn the_target_decides_platform_predicates() {
 		for (predicate, expected) in [
-			("unix", Holds::Yes),
-			("windows", Holds::No),
-			("debug_assertions", Holds::Yes),
-			(r#"target_os = "linux""#, Holds::Yes),
-			(r#"target_os = "macos""#, Holds::No),
-			(r#"target_arch = "wasm32""#, Holds::No),
-			(r#"panic = "abort""#, Holds::No),
-			(r#"not(target_arch = "wasm32")"#, Holds::Yes),
-			(r#"any(target_os = "ios", target_os = "linux")"#, Holds::Yes),
-			(r#"any(target_os = "ios", target_os = "macos")"#, Holds::No),
+			("unix", Holds::True),
+			("windows", Holds::False),
+			("debug_assertions", Holds::True),
+			(r#"target_os = "linux""#, Holds::True),
+			(r#"target_os = "macos""#, Holds::False),
+			(r#"target_arch = "wasm32""#, Holds::False),
+			(r#"panic = "abort""#, Holds::False),
+			(r#"not(target_arch = "wasm32")"#, Holds::True),
+			(
+				r#"any(target_os = "ios", target_os = "linux")"#,
+				Holds::True,
+			),
+			(
+				r#"any(target_os = "ios", target_os = "macos")"#,
+				Holds::False,
+			),
 			(
 				r#"all(target_os = "linux", not(target_env = "ohos"))"#,
-				Holds::Yes,
+				Holds::True,
 			),
 		] {
 			assert_eq!(holds(predicate), expected, "{predicate}");
@@ -227,8 +238,8 @@ mod tests {
 
 	#[test]
 	fn every_feature_is_on() {
-		assert_eq!(holds(r#"feature = "guest""#), Holds::Yes);
-		assert_eq!(holds(r#"not(feature = "guest")"#), Holds::No);
+		assert_eq!(holds(r#"feature = "guest""#), Holds::True);
+		assert_eq!(holds(r#"not(feature = "guest")"#), Holds::False);
 	}
 
 	#[test]
@@ -238,8 +249,8 @@ mod tests {
 		// Unit tests build this one, so it has to stay.
 		assert_eq!(holds("any(windows, test)"), Holds::Unknown);
 		// Nothing on Linux builds this one.
-		assert_eq!(holds("all(windows, test)"), Holds::No);
-		assert_eq!(holds("any(unix, test)"), Holds::Yes);
+		assert_eq!(holds("all(windows, test)"), Holds::False);
+		assert_eq!(holds("any(unix, test)"), Holds::True);
 	}
 
 	#[test]
@@ -247,7 +258,7 @@ mod tests {
 		assert_eq!(holds("set_by_a_build_script"), Holds::Unknown);
 		assert_eq!(holds(r#"set_by_a_build_script = "yes""#), Holds::Unknown);
 		assert_eq!(holds("accessible(std::mem)"), Holds::Unknown);
-		assert_eq!(holds("fuzzing"), Holds::No);
+		assert_eq!(holds("fuzzing"), Holds::False);
 	}
 
 	fn left_out(source: &str) -> bool {

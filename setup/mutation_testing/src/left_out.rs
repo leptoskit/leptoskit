@@ -387,12 +387,15 @@ mod tests {
 		let fixture = Fixture::new(&[
 			(
 				"src/lib.rs",
-				"#[cfg(windows)]\nmod windows;\nmod shared;\n#[cfg(windows)]\nmod inline {\n\tmod inner;\n}\n",
+				"#[cfg(windows)]\nmod windows;\n#[doc = \"Shared.\"]\nmod shared;\n#[cfg(windows)]\nmod inline {\n\tmod inner;\n}\n",
 			),
 			("src/windows/mod.rs", "mod menu;\nfn one() -> u8 { 1 }\n"),
 			("src/windows/menu.rs", "fn two() -> u8 { 2 }\n"),
 			("src/shared.rs", "mod part;\nfn three() -> u8 { 3 }\n"),
-			("src/shared/part.rs", "fn four() -> u8 { 4 }\n"),
+			(
+				"src/shared/part.rs",
+				"#[cfg(windows)]\nfn four() -> u8 { 4 }\nfn six() -> u8 { 6 }\n",
+			),
 			("src/inline/inner.rs", "fn five() -> u8 { 5 }\n"),
 		]);
 
@@ -400,7 +403,7 @@ mod tests {
 		assert!(fixture.leaves_out("src/windows/menu.rs", 1));
 		assert!(fixture.leaves_out("src/inline/inner.rs", 1));
 		assert!(!fixture.leaves_out("src/shared.rs", 2));
-		assert!(!fixture.leaves_out("src/shared/part.rs", 1));
+		assert_eq!(fixture.lines("src/shared/part.rs"), [1, 2]);
 	}
 
 	#[test]
