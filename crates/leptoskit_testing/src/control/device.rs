@@ -15,6 +15,7 @@ use super::Orientation;
 use super::Point;
 use super::Target;
 use super::TargetKind;
+use super::android;
 use super::remote;
 use super::remote::Remote;
 use super::snapshot;
@@ -818,15 +819,22 @@ pub(crate) fn snapshot_dump_command(
 	)
 }
 
-/// Captures the Android accessibility XML via `adb exec-out uiautomator dump
-/// /dev/tty`, retrying once after a short pause if the screen is animating.
-pub fn android_uiautomator_dump(
+/// Reads the Android accessibility tree as XML, with Android's own
+/// `uiautomator` where the helper doesn't start. That one gives up on a screen
+/// that never stands still.
+pub fn android_screen(
 	target: &Target,
 	remote: Option<&Remote>,
 	timeout: Duration,
 ) -> Result<String, Error> {
-	only(target, TargetKind::Android, "android uiautomator dump")?;
+	only(target, TargetKind::Android, "the Android screen reader")?;
 	let serial = device_id(target)?;
+
+	match android::tree(remote, serial, timeout) {
+		Ok(tree) => return Ok(tree),
+		Err(error @ Error::Timeout(_)) => return Err(error),
+		Err(_) => {}
+	}
 
 	for attempt in 0..2 {
 		let mut command = snapshot_dump_command(remote, serial)?;
@@ -960,9 +968,9 @@ pub(crate) fn input_text_commands(
 	Ok(commands)
 }
 
-/// Types text into the focused Android input via `adb shell input text`.
-/// Types at the current cursor position without clearing existing text;
-/// newlines send Enter (`keyevent 66`).
+/// Types text into the focused Android input, after what it holds. The keys of
+/// a US keyboard are pressed one by one, newlines as Enter (`keyevent 66`);
+/// other characters are put in at once.
 pub fn input_text(
 	target: &Target,
 	remote: Option<&Remote>,
@@ -972,11 +980,30 @@ pub fn input_text(
 	only(target, TargetKind::Android, "device text input")?;
 	let serial = device_id(target)?;
 
+	if !text.is_ascii() {
+		return android::enter(remote, serial, text, false, timeout);
+	}
+
 	for mut command in input_text_commands(remote, serial, text)? {
 		tools::run_checked(remote, "adb", &mut command, timeout)?;
 	}
 
 	Ok(())
+}
+
+/// Types text into the focused Android input in place of what it holds.
+pub fn replace_text(
+	target: &Target,
+	remote: Option<&Remote>,
+	text: &str,
+	timeout: Duration,
+) -> Result<(), Error> {
+	if !text.is_ascii() {
+		return android::enter(remote, device_id(target)?, text, true, timeout);
+	}
+
+	clear_text(target, remote, timeout)?;
+	input_text(target, remote, text, timeout)
 }
 
 /// Builds the platform command for [`open_url`].

@@ -101,7 +101,7 @@ pub struct SnapshotOptions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SnapshotSource {
-	/// Captured directly via `adb exec-out uiautomator dump /dev/tty`.
+	/// Captured directly through `adb`.
 	Adb,
 	/// Captured via an Appium / W3C driver `source()` call.
 	Driver,
@@ -713,7 +713,11 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 	let (width, height) = detect_screen_size(root, flavor);
 	let layout = match flavor {
 		XmlFlavor::Apple => apple::Layout::read(root),
-		XmlFlavor::Android => apple::Layout::default(),
+		XmlFlavor::Android => apple::Layout::with_keyboard(
+			root.attribute("keyboard")
+				.and_then(parse_android_bounds)
+				.filter(|bounds| !bounds.is_empty()),
+		),
 	};
 
 	let mut lines = Vec::new();
@@ -835,6 +839,10 @@ fn detect_flavor(root: roxmltree::Node<'_, '_>) -> XmlFlavor {
 fn detect_screen_size(root: roxmltree::Node<'_, '_>, flavor: XmlFlavor) -> (i64, i64) {
 	match flavor {
 		XmlFlavor::Android => {
+			let told = |name: &str| root.attribute(name)?.parse::<i64>().ok();
+			if let (Some(width), Some(height)) = (told("width"), told("height")) {
+				return (width.max(0), height.max(0));
+			}
 			let mut max_x = 0i64;
 			let mut max_y = 0i64;
 			if let Some(bounds) = parse_node_bounds(root, flavor) {
@@ -1661,7 +1669,12 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 		.attribute("class")
 		.filter(|value| !value.is_empty())
 		.unwrap_or_else(|| xml.tag_name().name());
-	let role = normalize_android_role(raw_class);
+	let role = match normalize_android_role(raw_class) {
+		role if matches!(role.as_str(), "text" | "view") && xml.attribute("heading").is_some() => {
+			"heading".to_owned()
+		}
+		role => role,
+	};
 
 	let text = xml.attribute("text").and_then(clean_text);
 	let desc = xml.attribute("content-desc").and_then(clean_text);
@@ -1676,7 +1689,7 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 			(text.or(desc).or(hint), None)
 		}
 	} else {
-		(text.or(desc), None)
+		(text.or(desc), android_state(xml))
 	};
 
 	let id = xml
@@ -1718,6 +1731,25 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 		flags,
 		bounds,
 	}
+}
+
+/// What a control says about itself besides its name: "Expanded", or where a
+/// slider is. That a switch is on shows without it.
+fn android_state(xml: roxmltree::Node<'_, '_>) -> Option<String> {
+	if xml.attribute("checkable") == Some("true") {
+		return None;
+	}
+
+	xml.attribute("state").and_then(clean_text).or_else(|| {
+		let mut numbers = xml
+			.attribute("range")?
+			.split(',')
+			.map(str::parse::<f32>)
+			.map(Result::ok);
+		let (from, to, at) = (numbers.next()??, numbers.next()??, numbers.next()??);
+		let share = (at - from) / (to - from) * 100.0;
+		share.is_finite().then(|| format!("{share:.0}%"))
+	})
 }
 
 fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> ElementFields {
@@ -2106,6 +2138,34 @@ mod tests {
 			wait_seconds: 15,
 			artifacts: dir.to_path_buf(),
 		}
+	}
+
+	#[test]
+	fn what_the_android_helper_adds_is_shown() {
+		let screen = r#"<hierarchy rotation="0" width="400" height="800" keyboard="[0,500][400,800]">
+  <node class="android.widget.FrameLayout" bounds="[0,0][400,700]">
+    <node class="android.widget.TextView" text="Sound" heading="true" bounds="[0,0][400,40]" />
+    <node class="android.widget.SeekBar" content-desc="Media volume" focusable="true" clickable="true" range="0.0,15.0,6.0" bounds="[0,50][400,100]" />
+    <node class="android.widget.Button" text="More" clickable="true" state="Collapsed" bounds="[0,100][400,150]" />
+    <node class="android.widget.Switch" text="Vibrate" clickable="true" checkable="true" checked="true" state="On" bounds="[0,150][400,200]" />
+    <node class="android.widget.EditText" text="Search" hint="Search" showing-hint="true" focusable="true" clickable="true" bounds="[0,200][400,250]" />
+    <node class="android.widget.Button" text="Save" clickable="true" bounds="[0,600][400,650]" />
+  </node>
+</hierarchy>"#;
+		let result = render_snapshot(screen, &SnapshotOptions::default()).unwrap();
+		let (first, lines) = result.output.split_once('\n').unwrap();
+
+		assert!(first.starts_with("screen 400x800 "), "{first}");
+		assert_eq!(
+			lines,
+			r#"heading "Sound"
+@e1 slider "Media volume" value="40%"
+@e2 button "More" value="Collapsed"
+@e3 switch "Vibrate" checked
+@e4 textfield "Search"
+@e5 button "Save" under-keyboard
+… the keyboard is open and covers the screen from y=500"#
+		);
 	}
 
 	#[test]

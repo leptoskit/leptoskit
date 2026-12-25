@@ -82,6 +82,11 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+	/// Whether the screen has changed since the action, or has had the time to.
+	fn has_shown(self, now: Option<&Seen>) -> bool {
+		now != self.before.as_ref() || self.since.elapsed() >= SLOW_REACTION
+	}
+
 	/// Whether a screen that no longer changes has reacted to the action, or
 	/// has had the time to.
 	fn is_over(self, now: Option<&Seen>) -> bool {
@@ -182,11 +187,7 @@ impl ExecutionContext {
 	) -> Result<(SnapshotResult, SnapshotSource), Error> {
 		let (xml, source) = match self.target.kind {
 			TargetKind::Android if self.driver.is_none() && !use_driver => (
-				device::android_uiautomator_dump(
-					&self.target,
-					self.remote.as_ref(),
-					self.tool_timeout(),
-				)?,
+				device::android_screen(&self.target, self.remote.as_ref(), self.tool_timeout())?,
 				SnapshotSource::Adb,
 			),
 			TargetKind::IosSimulator | TargetKind::IosDevice => {
@@ -223,21 +224,29 @@ impl ExecutionContext {
 	}
 
 	/// [`Self::read_screen`], once what the last action set in motion is over:
-	/// a page that slides in is somewhere else a moment later. Android's own
-	/// reader already waits for that.
+	/// a page that slides in is somewhere else a moment later.
 	pub(super) fn read_settled(
 		&mut self,
 		options: &SnapshotOptions,
 		use_driver: bool,
 	) -> Result<(SnapshotResult, SnapshotSource), Error> {
 		let mut seen = self.read_tree(options, use_driver)?;
+		let start = Instant::now();
+		let motion = self.motion.take();
+
+		// Android's reader waits until nothing moves, but what was done may not
+		// have shown by then.
+		while self.target.kind == TargetKind::Android
+			&& motion.is_some_and(|motion| !motion.has_shown(self.seen.as_ref()))
+		{
+			std::thread::sleep(POLL);
+			seen = self.read_tree(options, use_driver)?;
+		}
 
 		if !self.is_apple_phone() {
 			return Ok(seen);
 		}
 
-		let start = Instant::now();
-		let motion = self.motion.take();
 		let mut rests = motion.is_none();
 
 		while (!rests && start.elapsed() < SETTLE)
@@ -341,8 +350,7 @@ impl ExecutionContext {
 		})
 	}
 
-	/// Scrolls an element out from under the keyboard, and says where to touch
-	/// it.
+	/// Gets an element out from under the keyboard, and says where to touch it.
 	fn uncover(
 		&mut self,
 		mut entry: RefEntry,
@@ -363,6 +371,10 @@ impl ExecutionContext {
 			if above.y2 - above.y1 >= MIN_TOUCH_HEIGHT {
 				let (x, y) = above.center();
 				return Ok((entry, x, y));
+			}
+
+			if !self.is_apple_phone() {
+				break;
 			}
 
 			let x = first.width / 2;
@@ -408,11 +420,24 @@ impl ExecutionContext {
 		Ok((entry, x, y))
 	}
 
-	/// Taps the "Done" on top of an iPhone's keyboard, if there is one.
+	/// Closes the keyboard: with Android's back button, or the "Done" that some
+	/// apps have on top of an iPhone's.
 	fn close_keyboard(&mut self, screen: &SnapshotResult) -> Result<bool, Error> {
 		let Some(keys) = screen.keyboard else {
 			return Ok(false);
 		};
+
+		if self.target.kind == TargetKind::Android {
+			device::key(
+				&self.target,
+				self.remote.as_ref(),
+				"BACK",
+				self.tool_timeout(),
+			)?;
+			self.acted();
+			return Ok(true);
+		}
+
 		let done = screen.shown.iter().find(|entry| {
 			let y = entry.bounds.center().1;
 			entry.actionable
@@ -624,17 +649,13 @@ impl ExecutionContext {
 		self.touch(&found)?;
 
 		match found.source {
-			// `input text` knows only the characters of a US keyboard.
-			SnapshotSource::Adb if text.is_ascii() => {
-				device::clear_text(&self.target, self.remote.as_ref(), self.tool_timeout())?;
-				device::input_text(
-					&self.target,
-					self.remote.as_ref(),
-					text,
-					self.tool_timeout(),
-				)?;
-			}
-			_ => self.driver()?.replace_focused_text(text)?,
+			SnapshotSource::Adb => device::replace_text(
+				&self.target,
+				self.remote.as_ref(),
+				text,
+				self.tool_timeout(),
+			)?,
+			SnapshotSource::Driver => self.driver()?.replace_focused_text(text)?,
 		}
 		Ok(found.report("typed into"))
 	}

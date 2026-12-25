@@ -13,6 +13,7 @@
 //! server's tools, so agents compose journeys once and run them anywhere.
 
 mod adjust;
+mod android;
 mod appium;
 mod apple;
 mod apps;
@@ -1531,7 +1532,11 @@ impl ExecutionContext {
 
 	/// Saves the driver's source while keeping the returned text bounded.
 	fn capture_source(&mut self, index: usize) -> Result<StepValue, Error> {
-		let source = self.driver()?.source()?;
+		let source = if self.target.kind == TargetKind::Android && self.driver.is_none() {
+			device::android_screen(&self.target, self.remote.as_ref(), self.tool_timeout())?
+		} else {
+			self.driver()?.source()?
+		};
 		let path = self.artifacts.join(format!("{index:02}-source"));
 		std::fs::write(&path, &source)?;
 		Ok(StepValue {
@@ -1540,10 +1545,9 @@ impl ExecutionContext {
 		})
 	}
 
-	/// Types after what the focused input holds. Android's own tool knows the
-	/// characters of a US keyboard; the driver types the others.
+	/// Types after what the focused input holds.
 	fn type_text(&mut self, text: &str) -> Result<(), Error> {
-		if self.target.kind == TargetKind::Android && self.driver.is_none() && text.is_ascii() {
+		if self.target.kind == TargetKind::Android && self.driver.is_none() {
 			return device::input_text(
 				&self.target,
 				self.remote.as_ref(),
@@ -2454,7 +2458,7 @@ mod tests {
 				wait_seconds: 5,
 				artifacts: std::env::temp_dir().join("leptoskit-control-remote-tests"),
 			},
-			steps: vec![Step::Source],
+			steps: vec![Step::AcceptAlert],
 		};
 		// URLs are rejected in target.remote.
 		assert!(doc.validate().is_err());

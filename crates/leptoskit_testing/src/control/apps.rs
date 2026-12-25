@@ -9,6 +9,7 @@ use super::ExecutionContext;
 use super::StepValue;
 use super::Target;
 use super::TargetKind;
+use super::android;
 use super::remote::Remote;
 use super::tools;
 
@@ -20,46 +21,9 @@ const MAX_LISTED: usize = 40;
 struct App {
 	/// Its bundle id or package.
 	identifier: String,
-	/// The name under its icon. `adb` doesn't tell that one, so on Android it is
-	/// known for [`COMMON`] apps only.
+	/// The name under its icon.
 	name: Option<String>,
 }
-
-/// The names of widespread Android apps whose package says something else.
-const COMMON: &[(&str, &str)] = &[
-	("com.android.camera2", "Camera"),
-	("com.android.dialer", "Phone"),
-	("com.android.documentsui", "Files"),
-	("com.android.messaging", "Messages"),
-	("com.android.mms", "Messages"),
-	("com.android.vending", "Play Store"),
-	("com.google.android.GoogleCamera", "Camera"),
-	("com.google.android.apps.docs", "Drive"),
-	("com.google.android.apps.docs.editors.docs", "Docs"),
-	("com.google.android.apps.docs.editors.sheets", "Sheets"),
-	("com.google.android.apps.docs.editors.slides", "Slides"),
-	("com.google.android.apps.messaging", "Messages"),
-	("com.google.android.apps.nbu.files", "Files by Google"),
-	("com.google.android.apps.safetyhub", "Safety"),
-	("com.google.android.apps.tachyon", "Meet"),
-	("com.google.android.apps.walletnfcrel", "Wallet"),
-	("com.google.android.apps.youtube.music", "YouTube Music"),
-	("com.google.android.dialer", "Phone"),
-	("com.google.android.documentsui", "Files"),
-	("com.google.android.gm", "Gmail"),
-	("com.google.android.googlequicksearchbox", "Google"),
-	("com.google.android.keep", "Keep Notes"),
-	("com.google.android.youtube", "YouTube"),
-	("com.samsung.android.app.contacts", "Contacts"),
-	("com.samsung.android.calendar", "Calendar"),
-	("com.samsung.android.dialer", "Phone"),
-	("com.samsung.android.messaging", "Messages"),
-	("com.sec.android.app.camera", "Camera"),
-	("com.sec.android.app.clockpackage", "Clock"),
-	("com.sec.android.app.myfiles", "My Files"),
-	("com.sec.android.app.sbrowser", "Samsung Internet"),
-	("com.sec.android.gallery3d", "Gallery"),
-];
 
 impl App {
 	/// Whether `wanted`, in lowercase, is what the app is called.
@@ -70,16 +34,19 @@ impl App {
 	}
 
 	/// Whether a part of the identifier is `wanted`: `dev.example.my_app` for
-	/// "my app", and `com.android.settings`, which has no other name there.
+	/// "my app".
 	fn has_part(&self, wanted: &str) -> bool {
-		let plain = |text: &str| {
-			text.chars()
-				.filter(|letter| letter.is_alphanumeric())
-				.collect::<String>()
-				.to_lowercase()
-		};
-		let wanted = plain(wanted);
-		self.identifier.split('.').any(|part| plain(part) == wanted)
+		let wanted = letters(wanted);
+		self.identifier
+			.split('.')
+			.any(|part| letters(part) == wanted)
+	}
+
+	/// Whether `wanted` is somewhere in the name or, across its parts, in the
+	/// identifier: "YouTube Music" is `com.google.android.apps.youtube.music`.
+	fn mentions(&self, wanted: &str) -> bool {
+		self.shown().to_lowercase().contains(wanted)
+			|| letters(&self.identifier).contains(&letters(wanted))
 	}
 
 	fn shown(&self) -> String {
@@ -118,6 +85,14 @@ impl ExecutionContext {
 	}
 }
 
+/// The letters and digits of a name, in lowercase.
+fn letters(text: &str) -> String {
+	text.chars()
+		.filter(|letter| letter.is_alphanumeric())
+		.collect::<String>()
+		.to_lowercase()
+}
+
 /// Bundle ids and packages have dots, paths have slashes, and names neither.
 fn is_a_name(given: &str) -> bool {
 	!given.trim().is_empty() && !given.contains(['.', '/', '\\'])
@@ -133,13 +108,17 @@ fn installed(
 		.as_deref()
 		.ok_or_else(|| Error::Configuration("this needs target.device".to_owned()))?;
 
-	let mut apps = match target.kind {
+	let apps = match target.kind {
 		TargetKind::IosSimulator => {
 			let mut command = tools::simctl_command(remote, &["listapps", device], &[])?;
 			let listing = tools::run_checked(remote, "simctl", &mut command, timeout)?.stdout;
 			simulator_apps(&listing)
 		}
 		TargetKind::Android => {
+			if let Ok(listing) = android::apps(remote, device, timeout) {
+				return Ok(sorted(android_apps(&listing)));
+			}
+
 			let mut command = tools::adb_shell_command(
 				remote,
 				device,
@@ -156,7 +135,7 @@ fn installed(
 				],
 			)?;
 			let listing = tools::run_checked(remote, "adb", &mut command, timeout)?.stdout;
-			android_apps(&listing)
+			android_packages(&listing)
 		}
 		kind => {
 			return Err(Error::Configuration(format!(
@@ -165,8 +144,12 @@ fn installed(
 			)));
 		}
 	};
+	Ok(sorted(apps))
+}
+
+fn sorted(mut apps: Vec<App>) -> Vec<App> {
 	apps.sort_by_key(|app| app.shown().to_lowercase());
-	Ok(apps)
+	apps
 }
 
 fn named(apps: &[App], given: &str) -> Result<String, Error> {
@@ -175,7 +158,7 @@ fn named(apps: &[App], given: &str) -> Result<String, Error> {
 	let signs: [&dyn Fn(&App) -> bool; 3] = [
 		&|app| app.is_called(&wanted),
 		&|app| app.has_part(&wanted),
-		&|app| app.shown().to_lowercase().contains(&wanted),
+		&|app| app.mentions(&wanted),
 	];
 	let close: Vec<&App> = signs
 		.iter()
@@ -294,8 +277,26 @@ fn unquoted(text: &str) -> String {
 	String::from_utf16_lossy(&units)
 }
 
-/// Reads the launcher's activities, one `package/.Activity` on each line.
+/// Reads the helper's list: a package, a tab, and a name on each line. An app
+/// with two icons is there twice, and is called what the first one says.
 fn android_apps(listing: &str) -> Vec<App> {
+	let mut apps: Vec<App> = Vec::new();
+
+	for (package, name) in listing.lines().filter_map(|line| line.split_once('\t')) {
+		if !apps.iter().any(|app| app.identifier == package) {
+			apps.push(App {
+				identifier: package.to_owned(),
+				name: Some(name.trim().to_owned()).filter(|name| !name.is_empty()),
+			});
+		}
+	}
+
+	apps
+}
+
+/// Reads the launcher's activities, one `package/.Activity` on each line. The
+/// names under the icons aren't there.
+fn android_packages(listing: &str) -> Vec<App> {
 	listing
 		.lines()
 		.map(str::trim)
@@ -305,11 +306,8 @@ fn android_apps(listing: &str) -> Vec<App> {
 		.collect::<BTreeSet<_>>()
 		.into_iter()
 		.map(|identifier| App {
-			name: COMMON
-				.iter()
-				.find(|(package, _)| *package == identifier)
-				.map(|(_, name)| (*name).to_owned()),
 			identifier,
+			name: None,
 		})
 		.collect()
 }
@@ -380,30 +378,42 @@ mod tests {
 	}
 
 	#[test]
-	fn an_android_app_is_found_by_a_part_of_its_package() {
+	fn an_android_app_is_found_by_its_name_or_a_part_of_its_package() {
 		let apps = android_apps(
-			"5 activities found:\ncom.android.settings/.Settings\ncom.google.android.\
-			 deskclock/com.android.deskclock.DeskClock\ncom.android.chrome/com.google.android.apps.\
-			 chrome.Main\ncom.google.android.apps.messaging/.ui.ConversationListActivity\n\
-			 dev.example.trail_notes/.MainActivity\n",
+			"com.android.settings\tSettings\ncom.google.android.apps.docs\tDrive\n\
+			 com.google.android.apps.messaging\tMessages\n\
+			 com.google.android.apps.youtube.music\tYT Music\n\
+			 com.google.android.youtube\tYouTube\ndev.example.trail_notes\tMeine Wege\n\
+			 dev.example.trail_notes\tMeine Karten\n",
 		);
-		assert_eq!(named(&apps, "Settings").unwrap(), "com.android.settings");
-		assert_eq!(named(&apps, "Chrome").unwrap(), "com.android.chrome");
-		assert_eq!(
-			named(&apps, "Clock").unwrap(),
-			"com.google.android.deskclock"
-		);
-		assert_eq!(
-			named(&apps, "Messages").unwrap(),
-			"com.google.android.apps.messaging"
-		);
-		assert_eq!(
-			named(&apps, "Trail Notes").unwrap(),
-			"dev.example.trail_notes"
-		);
+		assert_eq!(apps.len(), 6);
+
+		for (name, package) in [
+			("settings", "com.android.settings"),
+			("Drive", "com.google.android.apps.docs"),
+			("YouTube", "com.google.android.youtube"),
+			("YT Music", "com.google.android.apps.youtube.music"),
+			("YouTube Music", "com.google.android.apps.youtube.music"),
+			("Meine Wege", "dev.example.trail_notes"),
+			("Trail Notes", "dev.example.trail_notes"),
+		] {
+			assert_eq!(named(&apps, name).unwrap(), package, "{name}");
+		}
 
 		let several = named(&apps, "google").unwrap_err().to_string();
 		assert!(several.contains("several apps"), "{several}");
+	}
+
+	#[test]
+	fn without_names_android_apps_go_by_their_packages() {
+		let apps = android_packages(
+			"3 activities found:\n  com.android.settings/.Settings\n  \
+			 dev.example.trail_notes/.MainActivity\n  dev.example.trail_notes/.Second\n",
+		);
+		let shown: Vec<String> = apps.iter().map(App::shown).collect();
+
+		assert_eq!(shown, ["com.android.settings", "dev.example.trail_notes"]);
+		assert_eq!(named(&apps, "Settings").unwrap(), "com.android.settings");
 	}
 
 	#[test]

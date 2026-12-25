@@ -185,6 +185,14 @@ impl Layout {
 		layout
 	}
 
+	/// A screen of which only the keyboard's place is known.
+	pub(super) fn with_keyboard(keyboard: Option<Bounds>) -> Self {
+		Self {
+			keyboard,
+			..Self::default()
+		}
+	}
+
 	/// Counts the bar with "Done" on it as a part of the keyboard. `XCUITest`
 	/// says its buttons can't be seen, but they can be touched.
 	fn read_keyboard_bar(&mut self, root: Node<'_, '_>) {
