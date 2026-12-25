@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
+import android.widget.RadioButton
 import androidx.test.platform.app.InstrumentationRegistry
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -114,6 +115,12 @@ class AccessibilityTest {
 
             if (Build.VERSION.SDK_INT >= 30) {
                 assertEquals("OFF", info(press).stateDescription.toString())
+                val native = RadioButton(root.context)
+                for (checked in listOf(false, true)) {
+                    native.isChecked = checked
+                    update(1, """{"accessibility_label":"Week","aria":{"role":"radio","aria_checked":"$checked"}}""")
+                    assertEquals("in the words of Android's own", native.stateDescription, info(press).stateDescription)
+                }
                 update(1, """{"accessibility_label":"Rating","aria":{"aria_value_text":"4 of 5"}}""")
                 assertEquals("4 of 5", info(press).stateDescription)
             }
@@ -221,6 +228,19 @@ class AccessibilityTest {
             assertNull(info(root.getChildAt(0)).contentDescription)
             update(1, """{"accessibility_label":"Copenhagen, Capital",$region}""")
             assertEquals("Copenhagen, Capital", info(root.getChildAt(0)).contentDescription)
+        }
+
+    /** A list of toasts keeps such a text for what comes next, and TalkBack stopped at it without a word. */
+    @Test
+    fun anEmptyTextIsNoStop() =
+        scene {
+            if (Build.VERSION.SDK_INT < 29) return@scene
+            create(1, "view", """{"aria":{"role":"status","aria_live":"polite"}}""")
+            create(2, "text", """{"text":""}""", 1)
+            val text = (root.getChildAt(0) as ViewGroup).getChildAt(0)
+            assertFalse(info(text).isScreenReaderFocusable)
+            update(2, """{"text":"Saved"}""")
+            assertTrue(info(text).isScreenReaderFocusable)
         }
 
     private fun pause(info: AccessibilityNodeInfo): Long =
