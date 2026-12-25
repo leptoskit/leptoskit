@@ -593,8 +593,11 @@ impl ExecutionContext {
 				.first()
 				.map(|entry| entry.value.as_ref().or(entry.label.as_ref()).cloned());
 
+			// A text of several lines may be given on one.
+			let one_line = |shown: &str| shown == text || shown.replace('\n', " ") == text;
+
 			if shown.as_ref().is_some_and(|shown| {
-				shown.as_deref() == Some(text) || matches[0].label.as_deref() == Some(text)
+				shown.as_deref().is_some_and(one_line) || matches[0].label.as_deref() == Some(text)
 			}) {
 				return Ok(());
 			}

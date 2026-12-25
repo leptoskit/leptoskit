@@ -1761,6 +1761,14 @@ fn connect_driver(
 	let application = match (&target.application, target.kind) {
 		(Some(application), _) => application.clone(),
 		(None, TargetKind::IosSimulator | TargetKind::IosDevice) => Application::Foreground,
+		(None, TargetKind::Android) => {
+			return Err(Error::Configuration(
+				"this step goes through an Appium driver on Android, which needs target.application: \
+				 a path or an installed identity. Reading the screen, tapping, typing, and \
+				 scrolling need neither, in dialogs too"
+					.to_owned(),
+			));
+		}
 		(None, kind) => {
 			return Err(Error::Configuration(format!(
 				"this step needs target.application on {}: a path, an installed identity, or \

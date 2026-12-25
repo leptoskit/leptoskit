@@ -1721,7 +1721,11 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 		role => role,
 	};
 
-	let text = xml.attribute("text").and_then(clean_text);
+	let text = xml.attribute("text").and_then(if role == "textfield" {
+		clean_lines
+	} else {
+		clean_text
+	});
 	let desc = xml.attribute("content-desc").and_then(clean_text);
 	let hint = xml.attribute("hint").and_then(clean_text);
 
@@ -1840,7 +1844,11 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 	// A heading's is its level.
 	let raw_value = xml
 		.attribute("value")
-		.and_then(clean_text)
+		.and_then(if role == "textfield" {
+			clean_lines
+		} else {
+			clean_text
+		})
 		.filter(|_| role != "heading");
 	let is_toggle = matches!(role.as_str(), "switch" | "checkbox" | "radio");
 	let checked = xml.attribute("checked") == Some("true")
@@ -2073,6 +2081,18 @@ fn clean_text(raw: &str) -> Option<String> {
 	if out.is_empty() { None } else { Some(out) }
 }
 
+/// Like [`clean_text`], and keeps the line breaks: in what someone typed they
+/// tell whether Enter made a new line.
+fn clean_lines(raw: &str) -> Option<String> {
+	let lines: Vec<String> = raw
+		.trim()
+		.lines()
+		.map(|line| clean_text(line).unwrap_or_default())
+		.collect();
+	let text = lines.join("\n");
+	(!text.is_empty()).then_some(text)
+}
+
 fn truncate_chars(text: &str, max_chars: usize) -> String {
 	if text.chars().count() <= max_chars {
 		return text.to_owned();
@@ -2088,6 +2108,7 @@ fn escape_quoted(text: &str) -> String {
 		match ch {
 			'\\' => out.push_str("\\\\"),
 			'"' => out.push_str("\\\""),
+			'\n' => out.push_str("\\n"),
 			other => out.push(other),
 		}
 	}
@@ -2385,7 +2406,25 @@ mod tests {
 			Some("hi [31mthere end")
 		);
 		assert_eq!(clean_id("bad\u{0007}id"), None);
+		// What was typed keeps its lines, written so that they stay on one.
+		assert_eq!(
+			clean_lines("  First  line\r\n\u{0007}\nThird\n").as_deref(),
+			Some("First line\n\nThird")
+		);
+		assert_eq!(clean_lines(" \n "), None);
 		assert_eq!(sanitize_role(&"A".repeat(80)).len(), MAX_ROLE_CHARS);
+	}
+
+	#[test]
+	fn an_input_shows_where_its_lines_end() {
+		for xml in [
+			r#"<hierarchy><node class="android.widget.EditText" hint="Note" text="First&#10;Second" focusable="true" bounds="[0,0][400,200]"/></hierarchy>"#,
+			r#"<AppiumAUT><XCUIElementTypeTextView type="XCUIElementTypeTextView" label="Note" value="First&#10;Second" enabled="true" visible="true" x="0" y="0" width="400" height="200"/></AppiumAUT>"#,
+		] {
+			let shown = render_snapshot(xml, &SnapshotOptions::default()).unwrap();
+			let wanted = r#"textfield "Note" value="First\nSecond""#;
+			assert!(shown.output.contains(wanted), "{}", shown.output);
+		}
 	}
 
 	#[test]

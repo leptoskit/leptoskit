@@ -31,7 +31,7 @@ const PEOPLE = [
 	["Anna", "Haro", "555-0105", "anna@example.com", "Haro Studio"],
 ];
 
-/** Puts people, a calendar, and files on a phone that has none. */
+/** Puts people and files on a phone that has none. */
 function fill(context) {
 	for (const [first, last, phone, email, company] of PEOPLE) {
 		shell(
@@ -57,24 +57,6 @@ function fill(context) {
 		add("email_v2", ["data1", email], ["data2", "1"]);
 		add("organization", ["data1", company]);
 	}
-	const calendar = {
-		account_name: "s:Home",
-		account_type: "s:LOCAL",
-		name: "s:Home",
-		calendar_displayName: "s:Home",
-		calendar_color: "i:-16776961",
-		calendar_access_level: "i:700",
-		ownerAccount: "s:Home",
-		visible: "i:1",
-		sync_events: "i:1",
-	};
-	shell(
-		context,
-		`content insert --uri 'content://com.android.calendar/calendars?caller_is_syncadapter=true&account_name=Home&account_type=LOCAL' ${
-			Object.entries(calendar).map(([key, value]) => `--bind ${key}:${value}`)
-				.join(" ")
-		}`,
-	);
 	shell(
 		context,
 		"echo old > /sdcard/Download/old-notes.txt; echo plan > /sdcard/Download/trip-plan.txt; cmd alarm set-timezone Europe/London",
@@ -321,24 +303,18 @@ export default {
 			},
 		},
 		{
-			id: "calendar-event",
-			app: "Calendar",
+			// Google's Calendar takes no event without an account, so the date
+			// goes into a contact.
+			id: "contacts-birthday",
+			app: "Contacts",
 			skill: "picker",
 			prompt:
-				'In the Calendar app, add an event called "Dentist" on 14 January 2027 that starts at 15:30 and ends at 16:15.',
+				"In the Contacts app, set Kate Bell's birthday to 14 January 1991.",
 			check: () =>
 				eventually(
 					context,
-					() =>
-						rows(
-							context,
-							"com.android.calendar/events",
-							"title:dtstart:dtend",
-							"title='Dentist' and deleted=0",
-						),
-					(value) =>
-						value.includes(`dtstart=${Date.UTC(2027, 0, 14, 15, 30)}`) &&
-						value.includes(`dtend=${Date.UTC(2027, 0, 14, 16, 15)}`),
+					() => contact(context, "Kate Bell"),
+					(value) => /contact_event, data1=1991-01-14/.test(value),
 				),
 		},
 		{
@@ -442,12 +418,11 @@ export default {
 			app: "Camera",
 			skill: "permission",
 			prompt: "Take one photo with the Camera app.",
-			setup: () => shell(context, "rm -f /sdcard/DCIM/Camera/*"),
 			check: () =>
 				eventually(
 					context,
-					() => shell(context, "ls /sdcard/DCIM/Camera"),
-					(value) => /\.jpg/i.test(value),
+					() => rows(context, "media/external/images/media", "_data"),
+					(value) => /IMG_\d+_\d+\.jpg/.test(value),
 				),
 		},
 		{

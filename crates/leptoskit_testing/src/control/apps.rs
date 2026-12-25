@@ -43,7 +43,7 @@ impl App {
 	}
 
 	/// Whether `wanted` is somewhere in the name or, across its parts, in the
-	/// identifier: "YouTube Music" is `com.google.android.apps.youtube.music`.
+	/// identifier: "Trail Notes" is `dev.example.trail.notes`.
 	fn mentions(&self, wanted: &str) -> bool {
 		self.shown().to_lowercase().contains(wanted)
 			|| letters(&self.identifier).contains(&letters(wanted))

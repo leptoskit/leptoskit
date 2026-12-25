@@ -81,6 +81,10 @@ pub enum DeviceCommand {
 		/// On Android, read through an Appium driver session instead of `adb`.
 		#[arg(long)]
 		driver: bool,
+		/// Accepted because the other commands take it: a snapshot always shows
+		/// the screen.
+		#[arg(long, hide = true)]
+		show: bool,
 		/// Print the full JSON outcome instead of the snapshot text.
 		#[arg(long)]
 		json: bool,
@@ -1265,6 +1269,7 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			depth,
 			unchanged_since,
 			driver,
+			show: _,
 			json: _,
 		} => one_step(
 			&target,
@@ -2313,6 +2318,7 @@ mod tests {
 				depth: None,
 				unchanged_since: None,
 				driver: false,
+				show: false,
 				json: false,
 			},
 			|local: bool, remote: Option<String>, device: &str| DeviceCommand::OpenUrl {

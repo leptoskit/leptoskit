@@ -11,3 +11,4 @@
 - `tap --at`, `hold --at`, `swipe`, `pan`, `pinch`, and `screenshot` steps work on Android through `adb` alone. They asked for an Appium driver.
 - Commands can be written the way the steps are: `lk device enter_text` and `scroll_to`, and also `type` and `press`.
 - `lk skill show device-control` prints the page about all this. The installed skill pointed to it without having it.
+- An input's value shows where its lines end, as in `value="First\nSecond"`. A line break looked like a space, so an agent took the input for a single line.
