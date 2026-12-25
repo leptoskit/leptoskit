@@ -14,6 +14,7 @@ use leptoskit_cloud_platform::update::Session;
 use serde_json::Value;
 use serde_json::json;
 
+const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
 const REVISION: &str = "0123456789abcdef0123456789abcdef01234567";
 
 fn declaration() -> String {
@@ -65,6 +66,8 @@ struct Cluster {
 	setup_fails: Option<&'static str>,
 	/// Whether migrations fail.
 	migration_fails: bool,
+	/// What was said to be applied already.
+	taken_over: Vec<Value>,
 }
 
 impl Cluster {
@@ -154,6 +157,7 @@ fn same(live: &Value, wanted: &Value) -> bool {
 			.and_then(Value::as_object_mut)
 		{
 			annotations.remove("deployment.kubernetes.io/revision");
+			annotations.remove(LAST_APPLIED);
 			if annotations.is_empty() {
 				metadata.remove("annotations");
 			}
@@ -187,7 +191,27 @@ impl CommandRunner for Cluster {
 		}
 
 		match words.as_slice() {
-			["apply" | "create", "-f", file, only_try @ ..] => {
+			[
+				"apply",
+				"set-last-applied",
+				"--create-annotation",
+				"-f",
+				file,
+			] => {
+				let text = std::fs::read_to_string(file).unwrap();
+				let object: Value = serde_json::from_str(&text).unwrap();
+				let said = |value: &Value| value.as_str().unwrap().to_owned();
+				let (kind, metadata) = (said(&object["kind"]), &object["metadata"]);
+				let (namespace, name) = (said(&metadata["namespace"]), said(&metadata["name"]));
+				self.changes
+					.push(format!("take over {}/{name}", kind.to_lowercase()));
+				self.objects
+					.get_mut(&key(&kind, &namespace, &name))
+					.unwrap()["metadata"]["annotations"][LAST_APPLIED] = json!(text);
+				self.taken_over.push(object);
+				Ok(String::new())
+			}
+			[verb @ ("apply" | "create"), "-f", file, only_try @ ..] => {
 				let object: Value =
 					serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
 				let kind = object["kind"].as_str().unwrap().to_lowercase();
@@ -199,17 +223,21 @@ impl CommandRunner for Cluster {
 					return refuse(&format!("namespaces \"{namespace}\" not found"));
 				}
 
-				let verb = match self.objects.get(&key) {
+				let outcome = match self.objects.get(&key) {
 					Some(live) if same(live, &object) => "unchanged",
 					Some(_) => "configured",
 					None => "created",
 				};
 
-				if only_try.is_empty() && verb != "unchanged" {
+				if only_try.is_empty() && outcome != "unchanged" {
 					self.changes.push(format!("{kind}/{name}"));
-					self.store(key, object.clone());
+					let mut object = object.clone();
+					if *verb == "apply" {
+						object["metadata"]["annotations"][LAST_APPLIED] = json!(object.to_string());
+					}
+					self.store(key, object);
 				}
-				Ok(format!("{kind}/{name} {verb}\n"))
+				Ok(format!("{kind}/{name} {outcome}\n"))
 			}
 			["get", "nodes", ..] => {
 				let nodes: Vec<&Value> = self
@@ -446,6 +474,57 @@ fn an_update_sets_the_node_up_migrates_and_rolls_out_in_order() {
 	);
 	// Its scripts name the administrators' addresses.
 	assert!(!cluster.has("configmap", "leptoskit-platform", "node-setup-box-0"));
+}
+
+#[test]
+fn what_a_workload_was_given_by_hand_counts_as_applied() {
+	let mut cluster = cluster();
+	let by_hand = json!({
+		"apiVersion": "apps/v1",
+		"kind": "Deployment",
+		"metadata": {"name": "build-worker", "namespace": "kube-system", "uid": "1", "annotations": {}},
+		"spec": {"template": {
+			"metadata": {"labels": {"app": "x"}, "annotations": {"mark": "kept"}},
+			"spec": {"initContainers": [{"name": "by-hand"}]}
+		}},
+		"status": {"readyReplicas": 0}
+	});
+	cluster.put("Deployment", "kube-system", "build-worker", by_hand);
+	let (_, result) = update(&mut cluster, &release());
+	result.unwrap();
+
+	assert!(
+		cluster.order("take over deployment/build-worker")
+			< cluster.order("deployment/build-worker")
+	);
+	assert_eq!(
+		cluster.taken_over,
+		[json!({
+			"apiVersion": "apps/v1",
+			"kind": "Deployment",
+			"metadata": {"name": "build-worker", "namespace": "kube-system"},
+			"spec": {"template": {
+				"metadata": {"labels": {"app": "x"}},
+				"spec": {"initContainers": [{"name": "by-hand"}]}
+			}}
+		})]
+	);
+	// Made by the update, so there was nothing to take over.
+	assert!(!cluster.changed("take over deployment/control"));
+
+	cluster.changes.clear();
+	let mut next = release();
+	next.name = "v1.2.4".into();
+	update(&mut cluster, &next).1.unwrap();
+	assert!(cluster.changed("deployment/build-worker"));
+	assert!(
+		cluster
+			.changes
+			.iter()
+			.all(|change| !change.starts_with("take over")),
+		"{:#?}",
+		cluster.changes
+	);
 }
 
 #[test]
@@ -794,14 +873,15 @@ fn an_update_waits_for_the_one_before_it() {
 
 #[test]
 fn what_is_said_names_no_address_account_or_person() {
-	let config = PlatformConfig::parse(&declaration()).unwrap();
+	let mut config = PlatformConfig::parse(&declaration()).unwrap();
+	config.ssh_cidrs = vec!["198.51.100.7/32".into(), "0.0.0.0/0".into()];
 	let private = update::private_words(&config);
 	let line = update::redacted(
-		"Service at 203.0.113.10 refused operator@example.com from 192.0.2.0/24 through s3.example.com",
+		"Service at 203.0.113.10 refused operator@example.com from 192.0.2.0/24 and 198.51.100.7 through s3.example.com to 0.0.0.0",
 		&private,
 	);
 	assert_eq!(
 		line,
-		"Service at [private] refused [private] from [private]/24 through [private]"
+		"Service at [private] refused [private] from [private]/24 and [private] through [private] to 0.0.0.0"
 	);
 }

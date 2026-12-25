@@ -387,6 +387,70 @@ fn set_image(cluster: &mut Value, image: Option<&str>) {
 	}
 }
 
+/// The certificates of the origin's own, and who issues them. A tunnel that
+/// ends TLS at the edge needs none (see `addons.cloudflare_api_secret`).
+fn certificates(config: &PlatformConfig) -> Documents {
+	let Some(secret) = &config.addons.cloudflare_api_secret else {
+		return Vec::new();
+	};
+	let issuer = |name: &str, account: &str, solver: Value| {
+		(
+			"30-certificates",
+			object(
+				"cert-manager.io/v1",
+				"ClusterIssuer",
+				name,
+				None,
+				json!({"spec":{"acme":{
+					"server":"https://acme-v02.api.letsencrypt.org/directory",
+					"email":config.addons.acme_email,
+					"privateKeySecretRef":{"name":account},
+					"solvers":[solver]
+				}}}),
+			),
+		)
+	};
+	let mut documents = vec![issuer(
+		"apps",
+		"apps-acme-account",
+		json!({"dns01":{"cloudflare":{"apiTokenSecretRef":{"name":secret,"key":"api-token"}}}}),
+	)];
+
+	if config.edge.custom_domains == CustomDomains::CertManager {
+		documents.push(issuer(
+			"apps-http01",
+			"apps-http01-acme-account",
+			json!({"http01":{"ingress":{"ingressClassName":"traefik"}}}),
+		));
+	}
+
+	documents.push((
+		"30-certificates",
+		object(
+			"cert-manager.io/v1",
+			"Certificate",
+			"apps-wildcard",
+			Some("kube-system"),
+			json!({"spec":{
+				"secretName":"apps-wildcard-tls",
+				"issuerRef":{"name":"apps","kind":"ClusterIssuer"},
+				"dnsNames":[format!("*.{}",config.apps_domain)]
+			}}),
+		),
+	));
+	documents.push((
+		"30-certificates",
+		object(
+			"traefik.io/v1alpha1",
+			"TLSStore",
+			"default",
+			Some("kube-system"),
+			json!({"spec":{"defaultCertificate":{"secretName":"apps-wildcard-tls"}}}),
+		),
+	));
+	documents
+}
+
 /// Generate independent, ordered YAML documents per cluster without resolving
 /// secrets or contacting chart repositories.
 #[expect(
@@ -471,23 +535,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 						&traefik,
 					)?,
 				));
-				documents.push(("30-certificates",object("cert-manager.io/v1","ClusterIssuer","apps",None,json!({"spec":{"acme":{"server":"https://acme-v02.api.letsencrypt.org/directory","email":config.addons.acme_email,"privateKeySecretRef":{"name":"apps-acme-account"},"solvers":[{"dns01":{"cloudflare":{"apiTokenSecretRef":{"name":config.addons.cloudflare_api_secret,"key":"api-token"}}}}]}}}))));
-
-				if config.edge.custom_domains == CustomDomains::CertManager {
-					documents.push(("30-certificates",object("cert-manager.io/v1","ClusterIssuer","apps-http01",None,json!({"spec":{"acme":{"server":"https://acme-v02.api.letsencrypt.org/directory","email":config.addons.acme_email,"privateKeySecretRef":{"name":"apps-http01-acme-account"},"solvers":[{"http01":{"ingress":{"ingressClassName":"traefik"}}}]}}}))));
-				}
-
-				documents.push(("30-certificates",object("cert-manager.io/v1","Certificate","apps-wildcard",Some("kube-system"),json!({"spec":{"secretName":"apps-wildcard-tls","issuerRef":{"name":"apps","kind":"ClusterIssuer"},"dnsNames":[format!("*.{}",config.apps_domain)]}}))));
-				documents.push((
-					"30-certificates",
-					object(
-						"traefik.io/v1alpha1",
-						"TLSStore",
-						"default",
-						Some("kube-system"),
-						json!({"spec":{"defaultCertificate":{"secretName":"apps-wildcard-tls"}}}),
-					),
-				));
+				documents.extend(certificates(config));
 
 				if config.edge.mode == EdgeMode::Tunnel {
 					let cf_replicas = config.scaling.cloudflared_replicas.unwrap_or(2);
@@ -517,6 +565,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				&& let Registry::Zot {
 					auth_secret,
 					expose_ingress,
+					..
 				} = &config.registry
 			{
 				required.push(json!({"namespace":"registry","name":auth_secret,"keys":["htpasswd"],"purpose":"Authenticated registry push and pull","source":"operator bcrypt htpasswd file","createdBy":"operator"}));
@@ -527,8 +576,8 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				}
 			}
 
-			if runs_edge {
-				required.push(json!({"namespace":"cert-manager","name":config.addons.cloudflare_api_secret,"keys":["api-token"],"purpose":"DNS-01 challenge","source":"Cloudflare token with zone DNS edit and zone read","createdBy":"operator"}));
+			if runs_edge && let Some(secret) = &config.addons.cloudflare_api_secret {
+				required.push(json!({"namespace":"cert-manager","name":secret,"keys":["api-token"],"purpose":"DNS-01 challenge","source":"Cloudflare token with zone DNS edit and zone read","createdBy":"operator"}));
 				required.push(json!({"namespace":"cert-manager","name":"apps-acme-account","keys":["tls.key"],"purpose":"ACME account key","source":"cert-manager generates this; do not precreate","createdBy":"cert-manager"}));
 
 				if config.edge.custom_domains == CustomDomains::CertManager {
@@ -536,10 +585,10 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				}
 
 				required.push(json!({"namespace":"kube-system","name":"apps-wildcard-tls","keys":["tls.crt","tls.key"],"purpose":"Ingress default wildcard certificate","source":"Certificate apps-wildcard generates this; do not precreate","createdBy":"cert-manager"}));
+			}
 
-				if config.edge.mode == EdgeMode::Tunnel {
-					required.push(json!({"namespace":"kube-system","name":"cloudflare-tunnel","keys":["token"],"purpose":"Tunnel connector","source":"sensitive OpenTofu tunnel_token output","createdBy":"operator"}));
-				}
+			if runs_edge && config.edge.mode == EdgeMode::Tunnel {
+				required.push(json!({"namespace":"kube-system","name":"cloudflare-tunnel","keys":["token"],"purpose":"Tunnel connector","source":"sensitive OpenTofu tunnel_token output","createdBy":"operator"}));
 			}
 
 			if primary_edge && let Some(cp) = &config.control_plane {

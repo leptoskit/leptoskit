@@ -65,6 +65,9 @@ pub const CLOUDFLARE_CIDRS: &[&str] = &[
 	"2c0f:f248::/32",
 ];
 
+/// Every address there is.
+pub(crate) const ANYWHERE: [&str; 2] = ["0.0.0.0/0", "::/0"];
+
 /// Complete offline platform declaration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,6 +96,11 @@ pub struct PlatformConfig {
 	pub addons: Addons,
 	/// SSH/API administrators, never an unrestricted default.
 	pub admin_cidrs: Vec<String>,
+	/// Where SSH is answered instead, for an administrator whose address
+	/// changes: `["0.0.0.0/0"]` is anywhere. Nodes only take keys over SSH.
+	/// The cluster's API keeps to `admin_cidrs`.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub ssh_cidrs: Vec<String>,
 	/// Optional in-cluster `LeptosKit` Cloud control plane deployment
 	/// (`50-control-plane` manifests).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -155,6 +163,11 @@ pub struct ControlPlaneConfig {
 	/// (`LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub bootstrap_operator_email: Option<String>,
+	/// Secret with the key that writes this database's backups, where the
+	/// control plane's own key can't. It names its entries as the object
+	/// storage's credentials do.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub backup_secret: Option<String>,
 	/// Whether S3 checksum headers are sent
 	/// (`LEPTOSKIT_CLOUD_S3_CHECKSUM_HEADERS`).
 	#[serde(default = "default_true")]
@@ -921,6 +934,11 @@ pub enum Registry {
 		/// and avoid Cloudflare's 100 MiB upload limit and hairpin loops.
 		#[serde(default)]
 		expose_ingress: bool,
+		/// Leave the Zot that runs as it is, because its logins or its rules
+		/// were changed by hand: its chart isn't applied, and what is around
+		/// it is.
+		#[serde(default)]
+		frozen: bool,
 	},
 	/// Operator-managed registry.
 	External {
@@ -958,8 +976,11 @@ pub struct Addons {
 	pub zot: String,
 	/// ACME account contact supplied by the operator.
 	pub acme_email: String,
-	/// Existing Cloudflare DNS API secret.
-	pub cloudflare_api_secret: String,
+	/// Existing Cloudflare DNS API secret, which the origin's certificates are
+	/// issued with. Leave it out behind a tunnel that ends TLS at the edge:
+	/// nothing asks the origin for a certificate then, and none is made.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cloudflare_api_secret: Option<String>,
 }
 
 fn cloudnative_pg_chart() -> String {
@@ -1140,6 +1161,15 @@ impl PlatformConfig {
 		Ok(config)
 	}
 
+	/// Where nodes answer SSH.
+	pub(crate) fn ssh_sources(&self) -> &[String] {
+		if self.ssh_cidrs.is_empty() {
+			&self.admin_cidrs
+		} else {
+			&self.ssh_cidrs
+		}
+	}
+
 	/// Enforce supported topology, safe rendering and explicit operational
 	/// inputs.
 	pub fn validate(&self) -> Result<(), PlatformError> {
@@ -1151,8 +1181,24 @@ impl PlatformConfig {
 			"gVisor release and checksum must match the supported verified artifact",
 		)?;
 		require(
-			self.admin_cidrs.iter().any(|cidr| !cidr.contains(':')),
-			"IPv4-only node addressing requires at least one IPv4 admin CIDR",
+			[&self.admin_cidrs[..], self.ssh_sources()]
+				.iter()
+				.all(|cidrs| cidrs.iter().any(|cidr| !cidr.contains(':'))),
+			"IPv4-only node addressing requires at least one IPv4 admin and SSH CIDR",
+		)?;
+		require(
+			self.addons.cloudflare_api_secret.is_some()
+				|| (self.edge.mode == EdgeMode::Tunnel
+					&& self.edge.custom_domains == CustomDomains::CloudflareSaas
+					&& !matches!(
+						self.registry,
+						Registry::Zot {
+							expose_ingress: true,
+							..
+						}
+					)),
+			"addons.cloudflare_api_secret may only be left out where nothing uses a certificate of \
+			 the origin's: behind a tunnel, with Cloudflare's custom domains and no public registry",
 		)?;
 		validate_strings(&serde_json::to_value(self)?)?;
 		require(
@@ -1226,6 +1272,11 @@ impl PlatformConfig {
 		)?;
 		for value in self.admin_cidrs.iter().chain(&self.edge.cloudflare_cidrs) {
 			cidr(value)?;
+		}
+		for value in &self.ssh_cidrs {
+			if !ANYWHERE.contains(&value.as_str()) {
+				cidr(value)?;
+			}
 		}
 		self.validate_isolation()?;
 		require(
@@ -1313,6 +1364,10 @@ impl PlatformConfig {
 			require(
 				slug(&cp.secret_name),
 				"control_plane.secret_name must be a valid Kubernetes secret slug",
+			)?;
+			require(
+				cp.backup_secret.as_deref().is_none_or(slug),
+				"control_plane.backup_secret must be a valid Kubernetes secret slug",
 			)?;
 			require(
 				!cp.client_ip_header.eq_ignore_ascii_case("x-forwarded-for")
