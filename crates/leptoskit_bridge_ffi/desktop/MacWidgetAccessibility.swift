@@ -113,7 +113,8 @@ enum MacWidgetAccessibility {
         if !(widget is TextLabel) {
             if let role = role(aria.role) { widget.setAccessibilityRole(role) }
 
-            if let value = aria.resolvedValueText { widget.setAccessibilityValue(value) }
+            // A slider keeps its number, and says these words with it.
+            if let value = aria.resolvedValueText, !(widget is NSSlider) { widget.setAccessibilityValue(value) }
         }
         applyStates(aria, to: widget)
     }

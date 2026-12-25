@@ -693,8 +693,12 @@ internal class NativeWidgetRenderer(
                     ProgressBar(context)
                 }
 
-                "text_input", "TextInput", "number_input", "NumberInput" -> {
+                "text_input", "TextInput" -> {
                     textInput(id, secure = false)
+                }
+
+                "number_input", "NumberInput" -> {
+                    textInput(id, secure = false, NativeNumberField(context))
                 }
 
                 "password_input", "PasswordInput" -> {
@@ -903,8 +907,8 @@ internal class NativeWidgetRenderer(
     private fun textInput(
         id: Long,
         secure: Boolean,
+        input: EditText = EditText(context),
     ): EditText {
-        val input = EditText(context)
         input.id = View.generateViewId()
         input.isSingleLine = true
         // Layout decides how tall a field is, and the theme's own space could cut its text off.
@@ -1284,6 +1288,16 @@ internal class NativeTextArea(
     companion object {
         const val INPUT_TYPE =
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    }
+}
+
+/** A field for a number. The type tells the renderer to ask for the keyboard with digits. */
+internal class NativeNumberField(
+    context: Context,
+) : EditText(context) {
+    companion object {
+        const val INPUT_TYPE =
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
     }
 }
 

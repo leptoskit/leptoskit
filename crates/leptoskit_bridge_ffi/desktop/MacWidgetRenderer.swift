@@ -103,6 +103,11 @@ final class MacTextField: NSTextField {
         set { super.cellClass = newValue }
     }
 
+    /// Password autofill asks for these two a moment after the field got the keyboard. In a window that isn't on
+    /// screen, AppKit raises an exception over it.
+    override var previousValidKeyView: NSView? { window?.isVisible == true ? super.previousValidKeyView : nil }
+    override var nextValidKeyView: NSView? { window?.isVisible == true ? super.nextValidKeyView : nil }
+
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
 
@@ -120,6 +125,11 @@ final class MacSecureTextField: NSSecureTextField {
         get { MacSecureTextFieldCell.self }
         set { super.cellClass = newValue }
     }
+
+    /// Password autofill asks for these two a moment after the field got the keyboard. In a window that isn't on
+    /// screen, AppKit raises an exception over it.
+    override var previousValidKeyView: NSView? { window?.isVisible == true ? super.previousValidKeyView : nil }
+    override var nextValidKeyView: NSView? { window?.isVisible == true ? super.nextValidKeyView : nil }
 
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
@@ -461,17 +471,15 @@ final class MacWidgetRenderer: NSObject, NSTextFieldDelegate, NativeRiveSink {
 
     /// Carries out a one-shot focus request by making the widget the window's
     /// first responder. macOS gives buttons and toggles key focus only while
-    /// Keyboard Navigation is on, and never gives it to text or containers,
-    /// so those requests leave focus where it was. VoiceOver says the text
-    /// instead, such as the heading of a screen someone came to.
+    /// Keyboard Navigation is on, and never gives it to containers, so those
+    /// requests leave focus where it was. A text has it until the person moves
+    /// on, such as the heading of a page they came to.
     private func moveFocus() {
         defer { focusTarget = nil }
         guard let id = focusTarget, let widget = widgets[id] else { return }
         let target = widget.keyboardTarget
 
-        if widget is TextLabel, let props = properties[id] {
-            MacWidgetAccessibility.say(props.accessibilityLabel ?? props.text ?? "", .medium, for: widget)
-        }
+        if let text = widget as? TextLabel { return text.visit() }
 
         // Focusing a field again would select its text, which the next key would replace.
         guard target.acceptsFirstResponder, (widget as? NSTextField)?.currentEditor() == nil else { return }

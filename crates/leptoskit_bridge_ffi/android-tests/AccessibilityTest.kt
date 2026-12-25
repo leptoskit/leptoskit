@@ -369,6 +369,17 @@ class AccessibilityTest {
                 assertFalse(it.isShowingHintText)
             }
             assertEquals("typing goes on at the end", 15, (field as android.widget.EditText).selectionStart)
+            // One with suggestions is a drop-down list to TalkBack, which would say an empty one's name twice.
+            update(1, """{"accessibility_label":"City","value":"","aria":{"role":"combobox"}}""")
+            info(field).let {
+                assertEquals("City", it.text.toString())
+                assertNull(it.hintText)
+            }
+            update(1, """{"accessibility_label":"City","value":"Oslo","aria":{"role":"combobox"}}""")
+            info(field).let {
+                assertEquals("Oslo", it.text.toString())
+                assertEquals("City", it.hintText)
+            }
         }
 
     @Test

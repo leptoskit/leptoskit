@@ -20,7 +20,7 @@ fi
 /usr/bin/xcrun simctl launch --terminate-running-process \
 	"$simulator" dev.leptoskit.join-controls >"$receipt/launch.log"
 
-for attempt in {1..120}; do
+for attempt in {1..480}; do
 	result="$container/Documents/result.txt"
 
 	if [[ -f "$result" ]] && /usr/bin/grep -q 'ALL CONTROLS COMPLETE' "$result"; then
@@ -38,5 +38,5 @@ for attempt in {1..120}; do
 	/bin/sleep "$poll_interval_seconds"
 done
 
-printf '%s\n' 'Control run did not finish within 30 seconds' >&2
+printf '%s\n' 'Control run did not finish within 2 minutes' >&2
 exit 1

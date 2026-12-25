@@ -134,6 +134,29 @@ struct MacTabKeyTests {
         #expect((renderer.widgets[3] as? MacTextArea)?.text.string == "One line")
     }
 
+    /// A page someone came to asks for focus on its heading, so VoiceOver goes there and Tab goes on from it.
+    @Test func tabGoesOnFromTheHeadingOfANewPage() throws {
+        defer { window.close() }
+        window.orderFront(nil)
+        try render("""
+        {"Create":{"id":1,"kind":"view","props":{}}},
+        {"Create":{"id":2,"kind":"text_input","props":{}}},
+        {"Create":{"id":3,"kind":"text","props":{"text":"Room 12","focus_request":7}}},
+        {"Create":{"id":4,"kind":"text_input","props":{}}},
+        {"InsertChild":{"parent":1,"child":2,"index":0}},
+        {"InsertChild":{"parent":1,"child":3,"index":1}},
+        {"InsertChild":{"parent":1,"child":4,"index":2}},
+        {"UpdateLayout":{"id":1,"x":0,"y":0,"width":300,"height":300}},
+        {"UpdateLayout":{"id":2,"x":0,"y":0,"width":300,"height":40}},
+        {"UpdateLayout":{"id":3,"x":0,"y":50,"width":300,"height":40}},
+        {"UpdateLayout":{"id":4,"x":0,"y":100,"width":300,"height":40}}
+        """, root: 1)
+        let heading = try #require(renderer.widgets[3])
+        #expect(window.firstResponder === heading)
+        #expect(tab(3) == [4, 2, 4], "a text has the keyboard only once")
+        #expect(!heading.acceptsFirstResponder)
+    }
+
     private func render(_ mutations: String, root: Int? = nil) throws {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase

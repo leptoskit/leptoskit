@@ -16,6 +16,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.Window
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.PopupWindow
 import org.json.JSONObject
@@ -430,7 +431,7 @@ internal class NativeOverlayView(
             }
         val place = Rect(corner.x, corner.y, corner.x + frame.width(), corner.y + frame.height())
 
-        if (popup.isShowing && place == placed && anchor === hangsFrom?.first) return
+        if (popup.isShowing && place == placed && anchor === hangsFrom?.first && !moved()) return
 
         if (anchor != null) {
             hang(popup, anchor, place.left, place.top)
@@ -439,6 +440,16 @@ internal class NativeOverlayView(
         }
         popup.update(place.left, place.top, place.width(), place.height())
         placed.set(place)
+    }
+
+    /**
+     * Whether Android has moved the popup window from where it was put. It does so to one that hangs from a view
+     * after a layout, and goes by where that view would be if the page had not made room for the keyboard.
+     */
+    private fun moved(): Boolean {
+        val window = content.rootView.layoutParams as? WindowManager.LayoutParams ?: return false
+
+        return window.x != placed.left || window.y != placed.top
     }
 
     private fun unfollow() {

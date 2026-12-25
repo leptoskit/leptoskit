@@ -518,8 +518,13 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         case "text", "text_run", "Text", "TextRun", "rich_text", "RichText": widget = makeLabel()
         case "button", "Button": widget = makeButton(item.id)
         case "pressable", "Pressable": widget = makePressable(item.id)
-        case "text_input", "TextInput", "password_input", "PasswordInput", "number_input", "NumberInput":
-            widget = makeTextField(item.id, secure: ["password_input", "PasswordInput"].contains(item.kind))
+        case "text_input", "TextInput": widget = makeTextField(item.id)
+        case "password_input", "PasswordInput": widget = makeTextField(item.id, secure: true)
+        case "number_input", "NumberInput":
+            let field = makeTextField(item.id)
+            // The keyboard Safari shows for one: the pads have no minus sign.
+            field.keyboardType = .numbersAndPunctuation
+            widget = field
         case "text_area", "TextArea": widget = makeTextArea()
         case "scroll_view", "ScrollView":
             let scroll = MobileScrollView()
@@ -703,7 +708,12 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     /// Sends what a person typed. The guest may refuse or rewrite it, so once it has answered, the field
     /// shows the guest's value. Until then the field keeps the typed text: comparing it with the last value
     /// at once would drop each letter typed before the answer.
+    ///
+    /// The keyboard of iOS 26 can report an edit for text the app has just put into the field. Nobody typed that,
+    /// and the guest won't answer it.
     func edit(_ node: Int, _ text: String) {
+        guard !applying else { return }
+
         if answersLater { edited.insert(node) }
         event(node, 1, text)
         if !answersLater { restoreText(node) }
