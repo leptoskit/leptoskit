@@ -1587,7 +1587,8 @@ impl ExecutionContext {
 			),
 			TargetKind::IosSimulator | TargetKind::IosDevice if press.has_modifiers() => {
 				Err(Error::Configuration(
-					"an iPhone's keyboard has no key combinations; use the app's own menus"
+					"an iPhone's keyboard has no key combinations; `home` goes to the home screen, and \
+					 `open_app` opens an app by its name"
 						.to_owned(),
 				))
 			}

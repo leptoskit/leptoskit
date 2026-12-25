@@ -4,32 +4,125 @@ import { createWriteStream, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { shellWith } from "./shell.mjs";
 
+/** Shell commands an agent may use beside `lk` to read and shape its output. */
+const SHELL = [
+	"lk",
+	"leptoskit",
+	"cat",
+	"head",
+	"tail",
+	"grep",
+	"jq",
+	"sed",
+	"sort",
+	"wc",
+	"ls",
+	"sleep",
+	"echo",
+	"printf",
+	"mkdir",
+	"cd",
+	"pwd",
+	"which",
+];
+
+/** OpenCode 2 has other names for its settings and a server in the background. */
+const isSecond = (environment) =>
+	/^2\./.test(
+		spawnSync("opencode", ["--version"], { env: environment, encoding: "utf8" })
+			.stdout.trim().replace(/^\D*/, ""),
+	);
+
+/** What the agent may do, as OpenCode 1 and OpenCode 2 want it written. */
+function settingsFor(surface, lk, second) {
+	const server = { type: "local", command: [lk, "mcp", "serve"] };
+	const isMcp = surface === "mcp";
+	const $schema = "https://opencode.ai/config.json";
+
+	if (second) {
+		const rule = (action, resource, effect) => ({ action, resource, effect });
+		const allowed = isMcp ? [rule("leptoskit_*", "*", "allow")] : [
+			// Matches the command without arguments too.
+			...SHELL.map((name) => rule("shell", `${name} *`, "allow")),
+			...["read", "edit", "skill"].map((action) => rule(action, "*", "allow")),
+		];
+		return {
+			$schema,
+			permissions: [rule("*", "*", "deny"), ...allowed],
+			...(isMcp ? { mcp: { servers: { leptoskit: server } } } : {}),
+		};
+	}
+
+	if (isMcp) {
+		return {
+			$schema,
+			permission: { "*": "deny", "leptoskit_*": "allow" },
+			mcp: { leptoskit: { ...server, enabled: true } },
+		};
+	}
+	const bash = Object.fromEntries(
+		SHELL.flatMap((name) => [[name, "allow"], [`${name} *`, "allow"]]),
+	);
+	return {
+		$schema,
+		permission: {
+			"*": "deny",
+			bash: { "*": "deny", ...bash },
+			read: "allow",
+			edit: "allow",
+			skill: "allow",
+		},
+	};
+}
+
 /**
  * Stops before the agent starts unless OpenCode itself says that it read the
  * limits: an agent without them has the whole machine.
  */
-function refuseWithoutLimits(environment, work, surface) {
-	const shown = spawnSync("opencode", ["debug", "config"], {
-		cwd: work,
-		env: environment,
-		encoding: "utf8",
-		timeout: 60_000,
-	});
-	let permission;
-	try {
-		permission =
-			JSON.parse(shown.stdout.slice(shown.stdout.indexOf("{"))).permission;
-	} catch {
-		permission = undefined;
+function refuseWithoutLimits(environment, work, settings) {
+	const ask = (...args) => {
+		const shown = spawnSync("opencode", args, {
+			cwd: work,
+			env: environment,
+			encoding: "utf8",
+			timeout: 60_000,
+		});
+		try {
+			return JSON.parse(shown.stdout.slice(shown.stdout.search(/[{[]/)));
+		} catch {
+			return undefined;
+		}
+	};
+	let reported;
+	let limited;
+
+	if (settings.permissions) {
+		const same = (one) => (other) =>
+			["action", "resource", "effect"].every((key) => one[key] === other[key]);
+		const [everything] = settings.permissions;
+		reported = ask("debug", "agents", "--standalone")?.find((agent) =>
+			agent.id === "build"
+		)?.permissions;
+		// The last rule that fits counts, so nothing but the limits themselves may
+		// follow the one that denies everything.
+		const last = reported?.findLastIndex(same(everything)) ?? -1;
+		limited = last >= 0 &&
+			reported.slice(last + 1).every((one) =>
+				one.effect === "deny" || settings.permissions.some(same(one))
+			);
+	} else {
+		reported = ask("debug", "config")?.permission;
+		const shell = settings.permission.bash
+			? reported?.bash?.["*"]
+			: (reported?.bash ?? "deny");
+		limited = reported?.["*"] === "deny" && shell === "deny";
 	}
-	const shell = surface === "mcp"
-		? (permission?.bash ?? "deny")
-		: permission?.bash?.["*"];
-	if (permission?.["*"] !== "deny" || shell !== "deny") {
+
+	if (!limited) {
 		throw new Error(
 			`OpenCode didn't take the tool limits; it reports ${
-				JSON.stringify(permission)
-			} ${shown.stderr ?? ""}`,
+				JSON.stringify(reported)
+			}`,
 		);
 	}
 }
@@ -37,54 +130,12 @@ function refuseWithoutLimits(environment, work, surface) {
 export function opencode(
 	{ surface, model, effort, minutes, lk, prompt, work, directory, spawn },
 ) {
-	const shell = Object.fromEntries(
-		[
-			"lk",
-			"leptoskit",
-			"cat",
-			"head",
-			"tail",
-			"grep",
-			"jq",
-			"sed",
-			"sort",
-			"wc",
-			"ls",
-			"sleep",
-			"echo",
-			"printf",
-			"mkdir",
-			"cd",
-			"pwd",
-			"which",
-		].flatMap((name) => [
-			[name, "allow"],
-			[`${name} *`, "allow"],
-		]),
-	);
-	const config = {
-		$schema: "https://opencode.ai/config.json",
-		permission: {
-			"*": "deny",
-			bash: { "*": "deny", ...shell },
-			read: "allow",
-			edit: "allow",
-			skill: "allow",
-		},
-	};
+	const programs = shellWith(lk, directory);
+	const environment = { ...process.env, ...programs.environment };
+	const second = isSecond(environment);
+	const config = settingsFor(surface, lk, second);
 
-	if (surface === "mcp") {
-		config.mcp = {
-			leptoskit: {
-				type: "local",
-				command: [lk, "mcp", "serve"],
-				enabled: true,
-			},
-		};
-		config.permission = { "*": "deny", "leptoskit_*": "allow" };
-	} else {
-		spawnSync(lk, ["skill", "install"], { cwd: work });
-	}
+	if (surface !== "mcp") spawnSync(lk, ["skill", "install"], { cwd: work });
 
 	// A project of its own, so OpenCode doesn't look for one further up.
 	spawnSync("git", ["init", "-q"], { cwd: work });
@@ -100,22 +151,18 @@ export function opencode(
 		"run",
 		"--format",
 		"json",
-		"--model",
-		model,
-		"--variant",
-		effort,
+		...(second
+			? ["--standalone", "--model", `${model}#${effort}`]
+			: ["--model", model, "--variant", effort]),
 		prompt,
 	];
-	const programs = shellWith(lk, directory);
-	const environment = {
-		...process.env,
-		...programs.environment,
+	Object.assign(environment, {
 		XDG_CONFIG_HOME: settings,
 		OPENCODE_CONFIG: join(work, "opencode.json"),
 		// OpenCode takes its project from here, not from the working directory.
 		PWD: work,
-	};
-	refuseWithoutLimits(environment, work, surface);
+	});
+	refuseWithoutLimits(environment, work, config);
 
 	return new Promise((done) => {
 		const child = spawn("opencode", args, {
@@ -181,9 +228,10 @@ export function opencode(
 			clearTimeout(timer);
 			read(rest);
 			log.end();
-			if (surface === "cli" && ranLk && !programs.used()) {
+			if (surface !== "mcp" && ranLk && !programs.used()) {
 				metrics.escaped = "another lk";
 			}
+			if (surface === "unaided") metrics.found = programs.controlled();
 			done({ answer: texts.at(-1) ?? "", metrics });
 		});
 	});

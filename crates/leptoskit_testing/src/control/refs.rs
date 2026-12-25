@@ -21,6 +21,7 @@ use super::StepValue;
 use super::TargetKind;
 use super::device;
 use super::gestures;
+use super::scroll::Direction;
 use super::snapshot;
 use super::snapshot::Bounds;
 use super::snapshot::RefEntry;
@@ -428,19 +429,21 @@ impl ExecutionContext {
 		Ok(true)
 	}
 
-	/// Waits for the one element on the screen that `locator` names.
+	/// Waits for the one element on the screen that `locator` names, and
+	/// scrolls to it when the page has it further on.
 	fn find_named(&mut self, locator: &Locator) -> Result<Found, Error> {
 		let deadline = Instant::now() + Duration::from_secs(self.target.wait_seconds);
+		let mut scrolled = false;
 
 		loop {
 			let (now, source) = self.read_settled(&SnapshotOptions::default(), false)?;
-			let matches = closest(&now, locator);
+			let matches = closest(&now.shown, locator);
 
 			if let [entry] = matches.as_slice() {
 				let entry = entry.clone();
 				let look = |context: &mut Self| -> Result<(RefEntry, SnapshotResult), Error> {
 					let (now, _) = context.read_settled(&SnapshotOptions::default(), false)?;
-					let entry = closest(&now, locator)
+					let entry = closest(&now.shown, locator)
 						.into_iter()
 						.next()
 						.ok_or_else(|| missing(locator, &now))?;
@@ -458,6 +461,13 @@ impl ExecutionContext {
 
 			if matches.len() > 1 {
 				return Err(ambiguous(locator, &matches));
+			}
+
+			if let Some(way) = way_to(&now, locator).filter(|_| !scrolled) {
+				scrolled = true;
+				// Without luck the wait goes on: it may still move in by itself.
+				let _ = self.scroll_to(locator, Some(way));
+				continue;
 			}
 
 			if Instant::now() >= deadline {
@@ -489,7 +499,7 @@ impl ExecutionContext {
 
 		loop {
 			let (now, _) = self.read_screen(&SnapshotOptions::default(), false)?;
-			let matches = matching(&now, locator);
+			let matches = matching(&now.shown, locator);
 
 			match (present, matches.len()) {
 				(true, 1) | (false, 0) => return Ok(()),
@@ -515,7 +525,7 @@ impl ExecutionContext {
 
 		loop {
 			let (now, _) = self.read_screen(&SnapshotOptions::default(), false)?;
-			let matches = matching(&now, locator);
+			let matches = matching(&now.shown, locator);
 
 			if matches.len() > 1 {
 				return Err(ambiguous(locator, &matches));
@@ -633,8 +643,8 @@ impl ExecutionContext {
 /// [`matching`], or else what goes by nearly that name: in other capitals, with
 /// typographic quotes, or as the first part of a longer one. iOS reads a row
 /// as "Larger Text, Off".
-fn closest(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
-	let exact = matching(screen, locator);
+pub(super) fn closest(entries: &[RefEntry], locator: &Locator) -> Vec<RefEntry> {
+	let exact = matching(entries, locator);
 	let Locator::Text(text) = locator else {
 		return exact;
 	};
@@ -645,7 +655,7 @@ fn closest(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
 
 	let wanted = plain(text);
 	let near = |accepts: &dyn Fn(&str) -> bool| {
-		matching_by(screen, |entry| {
+		matching_by(entries, |entry| {
 			let name = entry.label.as_ref();
 			let name = name.or_else(|| entry.value.as_ref().filter(|_| is_picker(entry)));
 			name.is_some_and(|name| accepts(&plain(name)))
@@ -662,6 +672,22 @@ fn closest(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
 			.strip_prefix(&wanted)
 			.is_some_and(|rest| rest.starts_with(','))
 	})
+}
+
+/// Which way to scroll for what `locator` names, when the page has that beside
+/// the screen.
+pub(super) fn way_to(screen: &SnapshotResult, locator: &Locator) -> Option<Direction> {
+	let beside: Vec<RefEntry> = screen
+		.beside
+		.iter()
+		.map(|(_, entry)| entry.clone())
+		.collect();
+	let first = closest(&beside, locator).into_iter().next()?;
+	screen
+		.beside
+		.iter()
+		.find(|(_, entry)| *entry == first)
+		.map(|(way, _)| *way)
 }
 
 /// A name the way people type it.
@@ -685,8 +711,8 @@ fn is_picker(entry: &RefEntry) -> bool {
 
 /// What the screen shows under the name `locator` gives, without the parts
 /// that only repeat the element around them.
-fn matching(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
-	matching_by(screen, |entry| match locator {
+fn matching(entries: &[RefEntry], locator: &Locator) -> Vec<RefEntry> {
+	matching_by(entries, |entry| match locator {
 		Locator::Text(text) => {
 			entry.label.as_deref() == Some(text.trim())
 				|| (entry.value.as_deref() == Some(text.trim())
@@ -703,12 +729,8 @@ fn matching(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
 	})
 }
 
-fn matching_by(screen: &SnapshotResult, is_named: impl Fn(&RefEntry) -> bool) -> Vec<RefEntry> {
-	let found: Vec<&RefEntry> = screen
-		.shown
-		.iter()
-		.filter(|entry| is_named(entry))
-		.collect();
+fn matching_by(entries: &[RefEntry], is_named: impl Fn(&RefEntry) -> bool) -> Vec<RefEntry> {
+	let found: Vec<&RefEntry> = entries.iter().filter(|entry| is_named(entry)).collect();
 	let touchable: Vec<&RefEntry> = found
 		.iter()
 		.copied()
@@ -759,6 +781,10 @@ fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 		}
 	}
 
+	if way_to(screen, locator).is_some() {
+		message.push_str(". The page has it beside the screen, but scrolling didn't bring it in");
+	}
+
 	message.push_str(". Take a snapshot to see all of it");
 	Error::Timeout(message)
 }
@@ -805,7 +831,7 @@ mod tests {
 	}
 
 	fn found(labels: &[&str], text: &str) -> Vec<String> {
-		closest(&screen(labels), &Locator::Text(text.to_owned()))
+		closest(&screen(labels).shown, &Locator::Text(text.to_owned()))
 			.into_iter()
 			.filter_map(|entry| entry.label)
 			.collect()
@@ -822,11 +848,36 @@ mod tests {
 	}
 
 	#[test]
+	fn what_lies_beside_the_screen_names_the_way_to_it() {
+		let button = |label: &str, x: i64, y: i64| {
+			format!(
+				r#"<XCUIElementTypeButton type="XCUIElementTypeButton" label="{label}" enabled="true" x="{x}" y="{y}" width="300" height="50"/>"#
+			)
+		};
+		let home = snapshot::render_snapshot(
+			&format!(
+				r#"<AppiumAUT><XCUIElementTypeApplication type="XCUIElementTypeApplication" x="0" y="0" width="400" height="800">{}{}{}{}</XCUIElementTypeApplication></AppiumAUT>"#,
+				button("Search in settings", 0, 100),
+				button("Settings", -400, 200),
+				button("Fitness", 400, 200),
+				button("Save", 0, 1200),
+			),
+			&SnapshotOptions::default(),
+		)
+		.unwrap();
+		let way = |text: &str| way_to(&home, &Locator::Text(text.to_owned()));
+		assert_eq!(way("Settings"), Some(Direction::Left));
+		assert_eq!(way("fitness"), Some(Direction::Right));
+		assert_eq!(way("Save"), Some(Direction::Down));
+		assert_eq!(way("Search in settings"), None);
+	}
+
+	#[test]
 	fn the_exact_name_wins_and_two_of_them_are_listed() {
 		assert_eq!(found(&["save", "Save", "Save, draft"], "Save"), ["Save"]);
 		let twice = screen(&["Invite", "Invite"]);
 		let invite = Locator::Text("Invite".to_owned());
-		let message = ambiguous(&invite, &closest(&twice, &invite)).to_string();
+		let message = ambiguous(&invite, &closest(&twice.shown, &invite)).to_string();
 		assert!(
 			message.starts_with(r#""Invite" (button at 200,125, button at 200,185) matched 2"#),
 			"{message}"

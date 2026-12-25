@@ -594,6 +594,21 @@ fn dispatch(message: &Value) -> Option<Value> {
 	begin(message).map(Reply::wait)
 }
 
+/// What a client's agent reads about this server before it needs any tool.
+const INSTRUCTIONS: &str = concat!(
+	"LeptosKit's developer tools.\n\n",
+	"To see or control the screen of a device, whatever app is on it, use `list_devices`, ",
+	"`snapshot`, and `control`: they work with iOS simulators, Android emulators, phones, ",
+	"desktop apps, and websites, with or without a LeptosKit project. Use them to change a ",
+	"setting, fill in a form, try out an app, or check what a person would see. `snapshot` ",
+	"prints the screen as text with a ref such as `@e3` for everything that takes input. Put ",
+	"the steps that belong together into one `control` call and end it with a `snapshot` ",
+	"step.\n\n",
+	"To find out why a LeptosKit app looks or behaves as it does, start with ",
+	"`devtools_sessions`. The `trace_` tools replay a crash, and the `cloud_` tools manage ",
+	"LeptosKit Cloud.",
+);
+
 /// The reply to one JSON-RPC message, which a device may still be working on.
 enum Reply {
 	Ready(Value),
@@ -637,6 +652,7 @@ fn begin(message: &Value) -> Option<Reply> {
 					"name": "leptoskit",
 					"version": env!("CARGO_PKG_VERSION"),
 				},
+				"instructions": INSTRUCTIONS,
 			})
 		}
 		"ping" => json!({}),
@@ -757,6 +773,9 @@ mod tests {
 		let response = dispatch(&request).unwrap();
 		assert_eq!(response["result"]["protocolVersion"], PROTOCOL_VERSION);
 		assert_eq!(response["result"]["serverInfo"]["name"], "leptoskit");
+		let instructions = response["result"]["instructions"].as_str().unwrap();
+		assert!(instructions.contains("`control`"), "{instructions}");
+		assert!(!instructions.contains("  "), "{instructions}");
 	}
 
 	#[test]

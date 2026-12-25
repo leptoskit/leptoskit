@@ -264,6 +264,7 @@ const summary = {
 	unfinished,
 	calls: total("calls"),
 	errors: total("errors"),
+	...(options.surface === "unaided" ? { found: total("found") } : {}),
 	seconds: total("seconds"),
 	cost: Number(total("cost").toFixed(4)),
 };

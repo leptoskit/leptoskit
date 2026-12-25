@@ -124,6 +124,10 @@ Start the CLI's built-in MCP server for coding agents:
 - `lk mcp serve` — stdio transport (standard for Claude Code, Cursor, VS Code, Codex, Gemini CLI)
 - `lk mcp http` — authenticated loopback HTTP POST (`127.0.0.1:7331`, bearer token in `$XDG_CONFIG_HOME/leptoskit/mcp-http.token` with `0o600` permissions)
 
+### Device tools
+
+`list_devices`, `snapshot`, `control`, `screenshot`, and `read_logs` read and control any app on a simulator, emulator, phone, desktop, or website. [device-control.md](device-control.md) has the steps and examples.
+
 ### Local DevTools & reactive-graph tools
 
 <!-- {=mcpDevtoolsTools} -->

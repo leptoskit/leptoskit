@@ -13,6 +13,8 @@ use super::Point;
 use super::StepValue;
 use super::TargetKind;
 use super::device;
+use super::refs::closest;
+use super::refs::way_to;
 use super::snapshot::Bounds;
 use super::snapshot::RefEntry;
 use super::snapshot::SnapshotOptions;
@@ -197,21 +199,27 @@ impl ExecutionContext {
 			));
 		}
 
-		let directions = match direction {
+		let (mut screen, _) = self.read_settled(&SnapshotOptions::default(), false)?;
+		// The name itself further on is meant more likely than a sentence here
+		// that has the word.
+		let way = way_to(&screen, locator).filter(|_| closest(&screen.shown, locator).is_empty());
+		let directions = match direction.or(way) {
 			Some(one) => vec![one],
 			None => vec![Direction::Down, Direction::Up],
 		};
-		let (mut screen, _) = self.read_settled(&SnapshotOptions::default(), false)?;
 
 		for direction in directions {
 			for _ in 0..MAX_SCROLLS {
 				let area = page(&screen);
-
-				if let Some(entry) = screen
-					.shown
+				let named = closest(&screen.shown, locator);
+				let on_screen = named
 					.iter()
-					.find(|entry| mentions(entry, locator) && !entry.covered)
-				{
+					.chain(screen.shown.iter().filter(|entry| {
+						way_to(&screen, locator).is_none() && mentions(entry, locator)
+					}))
+					.find(|entry| !entry.covered);
+
+				if let Some(entry) = on_screen {
 					let (x, y) = entry.bounds.center();
 					// Out from under a bar at the edge, if there is more to
 					// scroll.

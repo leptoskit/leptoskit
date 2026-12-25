@@ -112,7 +112,8 @@ build`), file routing, database migrations, RPC codegen, app and developer MCP s
 | `lk rpc ...`                                  | Export RPC contract specs and generate TypeScript, Python, Dart, Go, Rust, OpenAPI, or CLI clients                                                  |
 | `lk mcp ...`                                  | Run the CLI developer MCP server (`serve`/`http`) or manage your app's MCP server (`enable`, `spec`, `list`, `doctor`, `plugin`, `install`, `call`) |
 | `lk skill [list\|show\|install]`              | Read or install the offline-embedded LeptosKit agent skill (all domains & references)                                                               |
-| `lk debug ...` / `lk device ...` / `lk test`  | Run component/device tests, inspect live DevTools, control devices, or replay `.lktrace` crashes                                                    |
+| `lk device ...`                               | Control any app on simulators, emulators, phones, desktops, and websites: read the screen, tap, type, scroll, take screenshots                      |
+| `lk debug ...` / `lk test`                    | Run component/device tests, inspect live DevTools, or replay `.lktrace` crashes                                                                     |
 | `lk codepush ...`                             | Keygen, bundle, Ed25519-sign, publish, and roll back over-the-air native Wasm releases                                                              |
 | `lk publish ...`                              | Build, sign, and upload to App Store Connect, Google Play, Meta Horizon, Solana dApp Store, and browser extension stores                            |
 | `lk cloud ...` / `lk infra ...` / `lk deploy` | Deploy to managed LeptosKit Cloud or self-host on your own VMs with OpenTofu + Kamal                                                                |
