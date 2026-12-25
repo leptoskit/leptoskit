@@ -352,7 +352,7 @@ mod tests {
 		let words = element("Cell", [0, 180, 400, 50], "", &words);
 		assert_eq!(
 			body(&screen(&(field + &gap + &words))),
-			[r#"@e1 textfield "Name""#, "@e2 cell", r#"text "Ringtone""#]
+			[r#"@e1 textfield "Name""#, r#"@e2 cell "Ringtone""#]
 		);
 	}
 
