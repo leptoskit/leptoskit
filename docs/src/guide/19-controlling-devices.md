@@ -22,13 +22,18 @@ Every action command prints a JSON outcome and exits non-zero when its step fail
 ```sh
 leptoskit device boot "278DD3BE-CDCE-4D60-B5CE-A998A979A078"   # a simulator UDID or AVD name
 leptoskit device snapshot --device SM02E4060324957             # compact screen tree with refs
-leptoskit device tap --device SM02E4060324957 --locator-ref e1 # tap ref from the last snapshot
+leptoskit device tap @e1 --device SM02E4060324957             # tap a ref from that snapshot
+leptoskit device tap "Sign in" --device SM02E4060324957 --snapshot   # or a text, and print the new screen
+leptoskit device enter-text @e2 --device SM02E4060324957 --text "ada@example.com"
+leptoskit device press-key enter --device SM02E4060324957
+leptoskit device scroll-to "Privacy" --device SM02E4060324957
+leptoskit device back --device SM02E4060324957
+leptoskit device rotate landscape --device SM02E4060324957
 leptoskit device screenshot --device SM02E4060324957           # the whole screen, no driver needed
 leptoskit device start-app --device SM02E4060324957 --identifier dev.example.app
 leptoskit device open-url --device SM02E4060324957 --url "https://example.com"
 leptoskit device appearance --device SM02E4060324957 --mode dark
 leptoskit device clear-app-data --device SM02E4060324957 --identifier dev.example.app
-leptoskit device tap --device emulator-5554 --app dev.example.app --locator-text "Sign in"
 leptoskit device expect-text --device emulator-5554 --app dev.example.app --locator-id title --text "Welcome"
 leptoskit device logs --device SM02E4060324957 --tail 100
 leptoskit device install --kind android --device emulator-5554 --path app.apk
@@ -62,7 +67,11 @@ screen 1080x2400 hash=7c3a91e04b12
 @e3 switch "Remember me" checked
 ```
 
-When `enter-text` (or `enter_text`) targets a ref, it taps the element and types at the cursor without clearing text that is already in the field, and each newline (`\n`) sends Enter.
+Below the tree, a snapshot says what else matters: that a keyboard is open and from which height it covers the screen, and which elements are further down the page.
+
+`enter-text` (or `enter_text`) replaces what the input holds. To add to it, tap the input and use `type-text`. A newline (`\n`) in either presses Enter.
+
+Add `--snapshot` to an action to print the screen as it is afterwards, in place of a second command.
 
 Useful options on `snapshot`:
 
@@ -74,11 +83,11 @@ Useful options on `snapshot`:
 
 How each target handles `snapshot`:
 
-- **Android (`android`)**: runs `adb exec-out uiautomator dump /dev/tty` directly — no Appium server needed — unless the document already has a driver session open or sets `driver: true`. Follow-up `tap` and `enter_text` by ref inject input through `adb` directly, and `adb` ref tables are persisted under `<target.artifacts>/refs/` so separate CLI commands can reuse them.
-- **iOS simulator, iOS device, and macOS (`ios_simulator`, `ios_device`, `macos`) — and Android with `--driver`**: reads the accessibility tree through the Appium session (`source`), and follow-up ref actions dispatch pointer taps and keystrokes through that session. Driver snapshot refs live only in memory for the current run and are **not** persisted across commands (closing a driver session can quit and relaunch the app, invalidating coordinates); put `snapshot` and its follow-up ref actions in one `device run` document.
+- **Android (`android`)**: runs `adb exec-out uiautomator dump /dev/tty` directly — no Appium server needed — unless the document already has a driver session open or sets `driver: true`. Actions by ref, text, or id are then sent through `adb` too. Only text beyond a US keyboard, such as `é`, needs the driver.
+- **iOS simulator, iOS device, and macOS (`ios_simulator`, `ios_device`, `macos`) — and Android with `--driver`**: reads the accessibility tree through the Appium session (`source`), and actions by ref go through that session. On iOS, leave `--app` out to work with whatever app is on the screen.
 - **Web, Windows, and Linux (`web`, `windows`, `linux`)**: `snapshot` is not supported yet; use `source` instead.
 
-Refs are recorded positions from the last snapshot, not live element handles. Take a new `snapshot` whenever the screen changes (or pass `eN@<hash>` to reject stale refs). Ref locators only support `tap` and `enter_text`; use `text`, `id`, or `accessibility_id` locators for `expect_visible`, `expect_absent`, and `expect_text`.
+Refs stay valid for the commands that follow; the last snapshot's table is saved under `<target.artifacts>/refs/`. An action looks at the screen again before it touches an element: one that moved is found where it is now, one under the keyboard is scrolled into the open, and one that is gone is an error that asks for a new snapshot. Pass `eN@<hash>` to accept only the refs of one particular snapshot. A ref names something already found, so `expect_visible`, `expect_absent`, and `expect_text` take a `text`, `id`, or `accessibility_id` instead.
 
 ## One document for whole journeys
 
@@ -112,15 +121,24 @@ The unit of composition is the [control document](https://leptoskit.dev/schemas/
 ```
 
 ```sh
-leptoskit device run --from journey.json
-cat journey.json | leptoskit device run --from -
+leptoskit device run journey.json
+cat journey.json | leptoskit device run
+```
+
+A file can also hold only the steps, with the target as options, and both `application` and `locator` have a short form: `"@e3"` is a ref from the last snapshot, and any other string is visible text.
+
+```sh
+echo '[{"action": "tap", "locator": "Sign in"}, {"action": "snapshot"}]' |
+	leptoskit device run --device emulator-5554 --app dev.example.app
 ```
 
 The reply reports every step with its status, any text it read, and its artifact paths; screenshots are real pixels and sources are the real accessibility tree or DOM.
 
 ### The steps
 
-Driver steps work through one W3C session per run: `tap`, `enter_text`, `type_text`, `press_key`, `swipe`, `expect_visible`, `expect_absent`, `expect_text`, `alert_text`, `accept_alert`, `dismiss_alert`, `screenshot`, `source`, `native_command`, and `perform_actions` for raw W3C action sequences. `locator` picks controls by `accessibility_id`, `text`, `id`, `xpath` everywhere, `css` on websites, or `ref` (`e1` / `@e1` from the last `snapshot`) for `tap` and `enter_text`.
+Driver steps work through one W3C session per run: `tap`, `hold`, `enter_text`, `type_text`, `press_key`, `scroll`, `scroll_to`, `back`, `rotate`, `swipe`, `expect_visible`, `expect_absent`, `expect_text`, `alert_text`, `accept_alert`, `dismiss_alert`, `screenshot`, `source`, `native_command`, and `perform_actions` for raw W3C action sequences. `locator` picks controls by `accessibility_id`, `text`, `id`, `xpath` everywhere, `css` on websites, or `ref` (`e1` / `@e1` from the last `snapshot`) for `tap`, `hold`, `enter_text`, and the `within` of `scroll`. On Android these steps run through `adb`, without a session, unless the document needs one for something else.
+
+`press_key` takes `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, the arrows (`up`, `down`, `left`, `right`), `pageup`, `pagedown`, `home`, `end`, one character, or a combination such as `cmd+a`. On phones it also presses their buttons: `home`, and on Android `back`, `recents`, `volume_up`, and `volume_down`. `scroll` moves 0.6 of a screen unless `pages` says otherwise, and reports when nothing moved. `scroll_to` stops when part of an element's text or its id is on the screen.
 
 Device steps need no driver at all: `boot` and `shutdown` manage simulators and emulators, `start_emulator` boots an AVD detached and waits for it, `start_app` and `stop_app` launch and terminate installed apps, `install_app` installs an `.apk`, `.ipa`, or `.app` (on the desktop it checks that the path exists), `open_app` launches that app, `snapshot` captures a compact accessibility tree with refs via `adb` on Android (or through the driver session on iOS, macOS, and when `driver: true`), `wait` sleeps up to 60,000 milliseconds, `open_url` opens a URL or deep link on Android and iOS simulators, `set_appearance` switches `light` or `dark` mode on Android and iOS simulators, `clear_app_data` runs `pm clear` on Android, `device_screenshot` captures the whole screen, `device_tap`, `device_swipe`, and `device_key` inject input on Android, and `logs` reads recent `logcat` or unified logs.
 

@@ -2,10 +2,10 @@
 //!
 //! Parses Android (`uiautomator dump` / `UiAutomator2`) and Apple (`XCUITest` /
 //! Mac2) XML accessibility trees into an indented text summary where every
-//! actionable node gets a short ref (`@e1`, `@e2`, …). For `adb` snapshots a
-//! ref table is saved alongside the run's artifacts so a later command can
-//! `tap` or `enter_text` by ref without holding a daemon open; `driver`
-//! snapshot refs live only in memory for the current run.
+//! actionable node gets a short ref (`@e1`, `@e2`, …). The refs are saved
+//! alongside the run's artifacts, so a later command can act on one without
+//! holding a daemon open. A ref names an element rather than a place: acting
+//! on it reads the screen again and finds that element where it is by then.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -20,7 +20,9 @@ use serde::Serialize;
 use super::Error;
 use super::Target;
 use super::TargetKind;
+use super::apple;
 use super::remote::Remote;
+use crate::native::Application;
 
 /// Maximum raw accessibility XML size accepted for parsing (16 MiB).
 ///
@@ -73,6 +75,12 @@ const MAX_FOLD_DESCENDANTS: usize = 64;
 /// Bytes reserved at the end of [`MAX_OUTPUT_BYTES`] for the trailing omission
 /// summary line.
 const OMITTED_TRAILER_RESERVE: usize = 48;
+
+/// Names listed for what lies above or below the screen.
+const MAX_OUTSIDE_LABELS: usize = 8;
+
+/// Maximum visible characters kept for one of those names.
+const MAX_OUTSIDE_LABEL_CHARS: usize = 40;
 
 /// Options controlling how a snapshot is rendered.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -178,6 +186,40 @@ pub struct RefEntry {
 	/// Visible label at snapshot time, if any.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub label: Option<String>,
+	/// Accessibility identifier or resource id at snapshot time, if any.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub id: Option<String>,
+	/// What the element held at snapshot time, such as an input's text.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub value: Option<String>,
+	/// Whether the element takes input, and so has a ref.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub actionable: bool,
+	/// Whether the element was disabled.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub disabled: bool,
+	/// Whether the on-screen keyboard was over it.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub covered: bool,
+}
+
+impl RefEntry {
+	/// Whether both entries describe the same kind of element with the same
+	/// name, wherever they are on the screen.
+	fn is_like(&self, other: &Self) -> bool {
+		self.role == other.role && self.label == other.label && self.id == other.id
+	}
+
+}
+
+/// `button "Save"`, for messages.
+pub(super) fn describe(entry: &RefEntry) -> String {
+	let mut out = sanitize_role(entry.role.as_deref().unwrap_or("element"));
+	if let Some(label) = entry.label.as_deref().and_then(clean_text) {
+		let shown = escape_quoted(&truncate_chars(&label, MAX_LABEL_CHARS));
+		let _ = write!(out, " \"{shown}\"");
+	}
+	out
 }
 
 /// Target identity persisted inside a ref table so mismatched targets fail
@@ -267,9 +309,91 @@ pub struct RefTable {
 	pub height: i64,
 	/// Actionable elements keyed by normalized ref (`"e1"`, `"e2"`, …).
 	pub refs: BTreeMap<String, RefEntry>,
+	/// The app the snapshot was taken of, for later commands that name none.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub application: Option<Application>,
+	/// Whether the snapshot listed only actionable elements.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub interactive: bool,
+	/// The depth the snapshot was limited to, if it was.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub depth: Option<u32>,
+}
+
+/// Entries like `entry`, in the order they were printed.
+fn alike<'a>(refs: &'a BTreeMap<String, RefEntry>, entry: &RefEntry) -> Vec<(usize, &'a RefEntry)> {
+	let mut found: Vec<_> = refs
+		.iter()
+		.filter(|(_, other)| other.is_like(entry))
+		.filter_map(|(id, other)| Some((id.strip_prefix('e')?.parse().ok()?, other)))
+		.collect();
+	found.sort_by_key(|(number, _)| *number);
+	found
 }
 
 impl RefTable {
+	/// The options that print the same screen the same way again.
+	#[must_use]
+	pub fn options(&self) -> SnapshotOptions {
+		SnapshotOptions {
+			interactive: self.interactive,
+			depth: self.depth,
+			unchanged_since: None,
+		}
+	}
+
+	/// Finds the element that `ref_id` names on the screen as it is now, since
+	/// it may have moved: a keyboard opened, or a row was added above it.
+	///
+	/// An element is the same one if its role, label, and id are. Where several
+	/// share those, there must be as many as before, and its place among them
+	/// decides; otherwise only one that has not moved will do.
+	pub fn relocate(&self, ref_id: &str, now: &SnapshotResult) -> Result<RefEntry, Error> {
+		let before = self
+			.refs
+			.get(ref_id)
+			.ok_or_else(|| Error::Configuration(format!("unknown ref {ref_id:?}")))?;
+
+		if now.hash == self.hash
+			&& let Some(same) = now.refs.get(ref_id)
+		{
+			return Ok(same.clone());
+		}
+
+		let then = alike(&self.refs, before);
+		let found = alike(&now.refs, before);
+		let place = then
+			.iter()
+			.position(|(number, _)| ref_id.strip_prefix('e') == Some(number.to_string().as_str()));
+
+		if then.len() == found.len()
+			&& let Some((_, entry)) = place.and_then(|place| found.get(place))
+		{
+			return Ok((*entry).clone());
+		}
+
+		if let Some((_, entry)) = found
+			.iter()
+			.find(|(_, entry)| entry.bounds == before.bounds)
+		{
+			return Ok((*entry).clone());
+		}
+
+		let what = describe(before);
+		Err(Error::Configuration(if found.is_empty() {
+			format!(
+				"the screen changed since the snapshot: @{ref_id} {what} is no longer on it; take \
+				 a new snapshot"
+			)
+		} else {
+			format!(
+				"the screen changed since the snapshot: {} elements are now like @{ref_id} {what}; \
+				 take a new snapshot to pick one",
+				found.len()
+			)
+		}))
+	}
+
 	/// Looks up a ref (accepting `"e3"`, `"@e3"`, `"e3@<hash>"`, or
 	/// `"@e3@<hash>"`), validating that the table belongs to `expected_target`
 	/// and that any hash pin matches this snapshot.
@@ -333,15 +457,17 @@ impl RefTable {
 /// typed into (e.g. `tapped e3 button "Save" at 600,1210`).
 #[must_use]
 pub fn format_ref_action(verb: &str, ref_id: &str, entry: &RefEntry, x: i64, y: i64) -> String {
-	let mut out = format!("{verb} {ref_id}");
-	if let Some(role) = &entry.role {
-		let _ = write!(out, " {}", sanitize_role(role));
+	let mut out = verb.to_owned();
+	if !ref_id.is_empty() {
+		let _ = write!(out, " {ref_id}");
 	}
-	if let Some(label) = entry.label.as_deref().and_then(clean_text) {
-		let shown = escape_quoted(&truncate_chars(&label, MAX_LABEL_CHARS));
-		let _ = write!(out, " \"{shown}\"");
+	if entry.role.is_some() || entry.label.is_some() {
+		let _ = write!(out, " {}", describe(entry));
 	}
 	let _ = write!(out, " at {x},{y}");
+	if entry.disabled {
+		out.push_str(", which is disabled");
+	}
 	out
 }
 
@@ -362,6 +488,10 @@ pub struct SnapshotResult {
 	pub refs: BTreeMap<String, RefEntry>,
 	/// Whether `unchanged_since` matched `hash`.
 	pub unchanged: bool,
+	/// Every printed element in document order, with or without a ref.
+	pub shown: Vec<RefEntry>,
+	/// The part of the screen under the on-screen keyboard, if one is open.
+	pub keyboard: Option<Bounds>,
 }
 
 /// Parses a ref string (`"e3"`, `"@e3"`, `"e3@<hash>"`, or `"@e3@<hash>"`).
@@ -469,24 +599,6 @@ pub fn target_storage_key(target: &RefTarget) -> String {
 	format!("{prefix}-{hash16}")
 }
 
-/// On-disk marker written when the most recent snapshot for a target was a
-/// driver snapshot. Carries no refs or coordinates so driver refs are never
-/// persisted across runs, while allowing a later standalone ref command to
-/// report why no persisted refs exist.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct DriverOnlyMarker {
-	driver_only: bool,
-	target: RefTarget,
-}
-
-/// Persisted on-disk representation of a target's ref-table file.
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum PersistedRefFile {
-	DriverOnly(DriverOnlyMarker),
-	Table(RefTable),
-}
-
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 	static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -511,67 +623,29 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 	Ok(())
 }
 
-/// Saves an `adb` [`RefTable`] atomically to `path`, creating parent
+/// Saves a [`RefTable`] atomically to `path`, creating parent
 /// directories as needed.
 pub fn save_ref_table(path: &Path, table: &RefTable) -> Result<(), Error> {
 	let json = serde_json::to_vec_pretty(table)?;
 	write_atomic(path, &json)
 }
 
-/// Records that the last snapshot for `target` was a driver snapshot without
-/// persisting any refs or bounds (replacing any older `adb` ref table on disk).
-pub fn save_driver_snapshot_marker(path: &Path, target: &RefTarget) -> Result<(), Error> {
-	let marker = DriverOnlyMarker {
-		driver_only: true,
-		target: target.clone(),
-	};
-	let json = serde_json::to_vec_pretty(&marker)?;
-	write_atomic(path, &json)
-}
-
-/// Error returned when a caller tries to reuse driver snapshot refs in a later
-/// standalone run.
-pub(crate) fn driver_refs_not_persisted_error() -> Error {
-	driver_refs_not_persisted_error_for(None)
-}
-
-fn driver_refs_not_persisted_error_for(target: Option<&RefTarget>) -> Error {
-	match target {
-		Some(target) => Error::Configuration(format!(
-			"the last snapshot for {} was a driver snapshot, whose refs are only valid inside the \
-			 same run; put `snapshot` and the action in one `device run` document",
-			target.describe()
-		)),
-		None => Error::Configuration(
-			"the last snapshot for this target was a driver snapshot, whose refs are only valid \
-			 inside the same run; put `snapshot` and the action in one `device run` document"
-				.to_owned(),
-		),
-	}
-}
-
-/// Loads a [`RefTable`] from `path`, returning a clear error when missing or
-/// when the last snapshot for this target was a driver snapshot.
+/// Loads the [`RefTable`] of the last snapshot from `path`.
 pub fn load_ref_table(path: &Path) -> Result<RefTable, Error> {
-	let bytes = match std::fs::read(path) {
-		Ok(bytes) => bytes,
-		Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-			return Err(Error::Configuration(
-				"no snapshot ref table for this target; take a `snapshot` first".to_owned(),
-			));
-		}
-		Err(error) => return Err(Error::Io(error)),
-	};
-	match serde_json::from_slice::<PersistedRefFile>(&bytes)? {
-		PersistedRefFile::DriverOnly(marker) if marker.driver_only => {
-			Err(driver_refs_not_persisted_error_for(Some(&marker.target)))
-		}
-		PersistedRefFile::DriverOnly(_) => Err(driver_refs_not_persisted_error()),
-		PersistedRefFile::Table(table) if table.source == SnapshotSource::Driver => {
-			Err(driver_refs_not_persisted_error_for(Some(&table.target)))
-		}
-		PersistedRefFile::Table(table) => Ok(table),
+	match std::fs::read(path) {
+		// A table this version can't read is as good as none.
+		Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| no_snapshot_error()),
+		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(no_snapshot_error()),
+		Err(error) => Err(Error::Io(error)),
 	}
+}
+
+fn no_snapshot_error() -> Error {
+	Error::Configuration(
+		"refs come from a snapshot, and there is none of this target yet; take a `snapshot` first, \
+		 from the same directory"
+			.to_owned(),
+	)
 }
 
 /// Strips the trailing `UI hierchary dumped to: /dev/tty` line (sic) that
@@ -615,10 +689,21 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 	let root = doc.root_element();
 	let flavor = detect_flavor(root);
 	let (width, height) = detect_screen_size(root, flavor);
+	let layout = match flavor {
+		XmlFlavor::Apple => apple::Layout::read(root),
+		XmlFlavor::Android => apple::Layout::default(),
+	};
 
 	let mut lines = Vec::new();
 	let mut refs = BTreeMap::new();
-	walk_and_format(root, flavor, width, height, options, &mut refs, &mut lines);
+	let ctx = WalkContext {
+		flavor,
+		screen_w: width,
+		screen_h: height,
+		layout,
+	};
+	let mut shown = Vec::new();
+	walk_and_format(root, &ctx, options, &mut refs, &mut shown, &mut lines);
 
 	let body = lines.join("\n");
 	let hash = snapshot_hash(&body, width, height, &refs);
@@ -643,6 +728,8 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 		height,
 		refs,
 		unchanged,
+		shown,
+		keyboard: ctx.layout.keyboard(),
 	})
 }
 
@@ -760,6 +847,7 @@ impl NodeFlags {
 	const DISABLED: u8 = 1 << 3;
 	const SCROLLABLE: u8 = 1 << 4;
 	const ACTIONABLE: u8 = 1 << 5;
+	const COVERED: u8 = 1 << 6;
 
 	fn has(self, mask: u8) -> bool {
 		(self.0 & mask) != 0
@@ -821,17 +909,57 @@ struct WalkFrame<'a, 'input> {
 	kept_depth: usize,
 	actionable_only: bool,
 	suppress_duplicate_label: Option<String>,
+	parent_center: Option<(i64, i64)>,
 }
 
 struct FormatBudget<'a> {
 	options: &'a SnapshotOptions,
+	above: Outside,
+	below: Outside,
 	next_ref: usize,
 	printed_nodes: usize,
 	output_bytes: usize,
 	omitted_nodes: usize,
 	budget_exhausted: bool,
 	refs: &'a mut BTreeMap<String, RefEntry>,
+	shown: &'a mut Vec<RefEntry>,
 	lines: &'a mut Vec<String>,
+}
+
+/// Names of elements that are part of the page but not on the screen.
+#[derive(Default)]
+struct Outside {
+	labels: Vec<String>,
+	more: usize,
+}
+
+impl Outside {
+	fn push(&mut self, label: &str) {
+		let shown = escape_quoted(&truncate_chars(label, MAX_OUTSIDE_LABEL_CHARS));
+		if self.labels.contains(&shown) {
+			return;
+		}
+		if self.labels.len() < MAX_OUTSIDE_LABELS {
+			self.labels.push(shown);
+		} else {
+			self.more += 1;
+		}
+	}
+
+	fn line(&self, place: &str, direction: &str) -> Option<String> {
+		if self.labels.is_empty() {
+			return None;
+		}
+		let more = if self.more > 0 {
+			format!(" and {} more", self.more)
+		} else {
+			String::new()
+		};
+		Some(format!(
+			"… {place} the screen, scroll {direction} to reach: \"{}\"{more}",
+			self.labels.join("\", \"")
+		))
+	}
 }
 
 impl FormatBudget<'_> {
@@ -876,18 +1004,24 @@ impl FormatBudget<'_> {
 			return false;
 		}
 
-		if let Some(id) = ref_id {
+		if ref_id.is_some() {
 			self.next_ref += 1;
-			if let Some(bounds) = fields.bounds {
-				self.refs.insert(
-					id,
-					RefEntry {
-						bounds,
-						role: Some(fields.role.clone()),
-						label: fields.label.clone(),
-					},
-				);
+		}
+		if let Some(bounds) = fields.bounds {
+			let entry = RefEntry {
+				bounds,
+				role: Some(fields.role.clone()),
+				label: fields.label.clone(),
+				id: fields.id.clone(),
+				value: fields.value.clone(),
+				actionable,
+				disabled: fields.flags.has(NodeFlags::DISABLED),
+				covered: fields.flags.has(NodeFlags::COVERED),
+			};
+			if let Some(id) = ref_id {
+				self.refs.insert(id, entry.clone());
 			}
+			self.shown.push(entry);
 		}
 
 		self.lines.push(line);
@@ -901,6 +1035,7 @@ struct WalkContext {
 	flavor: XmlFlavor,
 	screen_w: i64,
 	screen_h: i64,
+	layout: apple::Layout,
 }
 
 struct NodeState {
@@ -908,6 +1043,9 @@ struct NodeState {
 	kept_depth: usize,
 	actionable_only: bool,
 	suppress_duplicate_label: Option<String>,
+	/// The middle of the actionable element whose label is suppressed below
+	/// it, where a touch on it lands.
+	parent_center: Option<(i64, i64)>,
 }
 
 fn push_children_frame<'a, 'input>(
@@ -936,7 +1074,52 @@ fn push_children_frame<'a, 'input>(
 		kept_depth: state.kept_depth,
 		actionable_only: state.actionable_only,
 		suppress_duplicate_label: state.suppress_duplicate_label,
+		parent_center: state.parent_center,
 	});
+}
+
+/// Whether an element is the same control as the one around it: a button that
+/// fills a cell and repeats its name.
+fn repeats_parent(fields: &ElementFields, state: &NodeState) -> bool {
+	matches!(fields.role.as_str(), "button" | "cell" | "link" | "image")
+		&& fields.value.is_none()
+		&& fields.label.is_some()
+		&& fields.label == state.suppress_duplicate_label
+		&& state
+			.parent_center
+			.zip(fields.bounds)
+			.is_some_and(|((x, y), bounds)| {
+				(bounds.x1..bounds.x2).contains(&x) && (bounds.y1..bounds.y2).contains(&y)
+			})
+}
+
+/// Notes the name of an element above or below the screen.
+fn note_outside(
+	xml: roxmltree::Node<'_, '_>,
+	ctx: &WalkContext,
+	bounds: Bounds,
+	budget: &mut FormatBudget<'_>,
+) {
+	if bounds.is_empty() || bounds.x2 <= 0 || bounds.x1 >= ctx.screen_w {
+		return;
+	}
+
+	let fields = parse_element_fields(xml, ctx.flavor, Some(bounds));
+	let label = fields.label.or_else(|| {
+		xml.descendants()
+			.skip(1)
+			.take(MAX_FOLD_DESCENDANTS)
+			.filter(roxmltree::Node::is_element)
+			.find_map(|inner| parse_element_fields(inner, ctx.flavor, None).label)
+	});
+
+	if let Some(label) = label {
+		if bounds.y1 >= ctx.screen_h {
+			budget.below.push(&label);
+		} else if bounds.y2 <= 0 {
+			budget.above.push(&label);
+		}
+	}
 }
 
 fn is_suppressed_duplicate_label(
@@ -976,6 +1159,7 @@ fn visit_walk_node<'a, 'input>(
 			xml,
 			NodeState {
 				suppress_duplicate_label: None,
+				parent_center: None,
 				..state
 			},
 		);
@@ -985,13 +1169,41 @@ fn visit_walk_node<'a, 'input>(
 	let bounds = match parse_node_bounds(xml, ctx.flavor) {
 		Some(rect) => match rect.clip_to_screen(ctx.screen_w, ctx.screen_h) {
 			Some(clipped) => Some(clipped),
-			None => return,
+			None => {
+				if !ctx.layout.is_skipped(xml) {
+					note_outside(xml, ctx, rect, budget);
+				}
+				return;
+			}
 		},
 		None => None,
 	};
 
+	if ctx.layout.is_skipped(xml) {
+		push_children_frame(stack, budget, xml, state);
+		return;
+	}
+
 	let mut fields = parse_element_fields(xml, ctx.flavor, bounds);
+	if let Some(touch) = ctx
+		.layout
+		.touch(xml)
+		.and_then(|touch| touch.clip_to_screen(ctx.screen_w, ctx.screen_h))
+	{
+		fields.bounds = Some(touch);
+	}
+	if fields
+		.bounds
+		.is_some_and(|bounds| ctx.layout.under_keyboard(xml, bounds))
+	{
+		fields.flags.set(NodeFlags::COVERED, true);
+	}
 	let actionable = fields.flags.has(NodeFlags::ACTIONABLE);
+
+	if actionable && repeats_parent(&fields, &state) {
+		push_children_frame(stack, budget, xml, state);
+		return;
+	}
 
 	if state.actionable_only && !actionable {
 		push_children_frame(
@@ -1055,6 +1267,7 @@ fn visit_walk_node<'a, 'input>(
 		return;
 	}
 
+	let parent_center = fields.bounds.map(Bounds::center);
 	let child_suppress = if actionable && !fields.flags.has(NodeFlags::SCROLLABLE) {
 		fields.label
 	} else {
@@ -1069,32 +1282,30 @@ fn visit_walk_node<'a, 'input>(
 			kept_depth: state.kept_depth + 1,
 			actionable_only: child_actionable_only,
 			suppress_duplicate_label: child_suppress,
+			parent_center,
 		},
 	);
 }
 
 fn walk_and_format(
 	root: roxmltree::Node<'_, '_>,
-	flavor: XmlFlavor,
-	screen_w: i64,
-	screen_h: i64,
+	ctx: &WalkContext,
 	options: &SnapshotOptions,
 	refs: &mut BTreeMap<String, RefEntry>,
+	shown: &mut Vec<RefEntry>,
 	lines: &mut Vec<String>,
 ) {
-	let ctx = WalkContext {
-		flavor,
-		screen_w,
-		screen_h,
-	};
 	let mut budget = FormatBudget {
 		options,
+		above: Outside::default(),
+		below: Outside::default(),
 		next_ref: 1,
 		printed_nodes: 0,
 		output_bytes: 0,
 		omitted_nodes: 0,
 		budget_exhausted: false,
 		refs,
+		shown,
 		lines,
 	};
 
@@ -1104,6 +1315,7 @@ fn walk_and_format(
 		kept_depth: 0,
 		actionable_only: false,
 		suppress_duplicate_label: None,
+		parent_center: None,
 	}];
 
 	while let Some(frame) = stack.last_mut() {
@@ -1113,7 +1325,10 @@ fn walk_and_format(
 		};
 		frame.next = next_element_sibling(xml);
 
-		if !xml.is_element() || xml.attribute("visible") == Some("false") {
+		if !xml.is_element()
+			|| xml.attribute("visible") == Some("false")
+			|| ctx.layout.is_hidden(xml)
+		{
 			continue;
 		}
 		if budget.budget_exhausted {
@@ -1126,8 +1341,28 @@ fn walk_and_format(
 			kept_depth: frame.kept_depth,
 			actionable_only: frame.actionable_only,
 			suppress_duplicate_label: frame.suppress_duplicate_label.clone(),
+			parent_center: frame.parent_center,
 		};
-		visit_walk_node(xml, &ctx, state, &mut stack, &mut budget);
+		visit_walk_node(xml, ctx, state, &mut stack, &mut budget);
+	}
+
+	for line in [
+		ctx.layout.keyboard().map(|keyboard| {
+			format!(
+				"… the keyboard is open and covers the screen from y={}",
+				keyboard.y1
+			)
+		}),
+		budget.above.line("above", "up"),
+		budget.below.line("below", "down"),
+	]
+	.into_iter()
+	.flatten()
+	{
+		if budget.output_bytes + line.len() + OMITTED_TRAILER_RESERVE < MAX_OUTPUT_BYTES {
+			budget.output_bytes += line.len() + 1;
+			budget.lines.push(line);
+		}
 	}
 
 	if budget.omitted_nodes > 0 {
@@ -1296,6 +1531,9 @@ fn format_element_line(
 	if fields.flags.has(NodeFlags::SCROLLABLE) {
 		line.push_str(" scrollable");
 	}
+	if ref_id.is_some() && fields.flags.has(NodeFlags::COVERED) {
+		line.push_str(" under-keyboard");
+	}
 
 	line
 }
@@ -1388,11 +1626,21 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 		.or_else(|| xml.attribute("title").and_then(clean_text));
 	let raw_name = xml.attribute("name").and_then(clean_text);
 	let raw_identifier = xml.attribute("identifier").and_then(clean_id);
+	let placeholder = xml.attribute("placeholderValue").and_then(clean_text);
 
-	let label = raw_label.clone().or_else(|| raw_name.clone());
+	// Without a label, `name` is an identifier the app's code gave a view. Only
+	// a bar's or an alert's is its title.
+	let titled = matches!(role.as_str(), "navbar" | "alert" | "tabbar");
+	let internal = raw_label.is_none() && xml.attribute("label").is_none() && !titled;
+	let label = raw_label
+		.clone()
+		.or_else(|| placeholder.clone())
+		.or_else(|| raw_name.clone().filter(|_| !internal));
 	let id = raw_identifier.or_else(|| {
 		raw_name
-			.filter(|name| raw_label.is_some() && Some(name.as_str()) != label.as_deref())
+			.filter(|name| {
+				(raw_label.is_some() || internal) && Some(name.as_str()) != label.as_deref()
+			})
 			.and_then(|name| clean_id(&name))
 	});
 
@@ -1402,7 +1650,7 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 		|| (is_toggle && matches!(raw_value.as_deref(), Some("1" | "true")));
 	let value = if is_toggle && matches!(raw_value.as_deref(), Some("0" | "1" | "true" | "false")) {
 		None
-	} else if raw_value.is_some() && raw_value != label {
+	} else if raw_value.is_some() && raw_value != label && raw_value != placeholder {
 		raw_value
 	} else {
 		None
@@ -1412,7 +1660,7 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 	flags.set(NodeFlags::CHECKED, checked);
 	flags.set(
 		NodeFlags::SELECTED,
-		xml.attribute("selected") == Some("true"),
+		xml.attribute("selected") == Some("true") || apple::has_trait(xml, "Selected"),
 	);
 	flags.set(
 		NodeFlags::FOCUSED,
@@ -1431,6 +1679,9 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 		NodeFlags::ACTIONABLE,
 		bounds.is_some()
 			&& (xml.attribute("clickable") == Some("true")
+				|| ["Button", "Link", "Adjustable", "ToggleButton"]
+					.into_iter()
+					.any(|name| apple::has_trait(xml, name))
 				|| matches!(
 					role.as_str(),
 					"button"
@@ -1457,22 +1708,25 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 fn parse_node_bounds(xml: roxmltree::Node<'_, '_>, flavor: XmlFlavor) -> Option<Bounds> {
 	match flavor {
 		XmlFlavor::Android => xml.attribute("bounds").and_then(parse_android_bounds),
-		XmlFlavor::Apple => {
-			let x = xml.attribute("x")?.trim().parse::<f64>().ok()?;
-			let y = xml.attribute("y")?.trim().parse::<f64>().ok()?;
-			let width = xml.attribute("width")?.trim().parse::<f64>().ok()?;
-			let height = xml.attribute("height")?.trim().parse::<f64>().ok()?;
-			if ![x, y, width, height].into_iter().all(f64::is_finite) {
-				return None;
-			}
-			Some(Bounds {
-				x1: x.round() as i64,
-				y1: y.round() as i64,
-				x2: (x + width).round() as i64,
-				y2: (y + height).round() as i64,
-			})
-		}
+		XmlFlavor::Apple => apple_bounds(xml),
 	}
+}
+
+/// An Apple element's frame, in points.
+pub(super) fn apple_bounds(xml: roxmltree::Node<'_, '_>) -> Option<Bounds> {
+	let x = xml.attribute("x")?.trim().parse::<f64>().ok()?;
+	let y = xml.attribute("y")?.trim().parse::<f64>().ok()?;
+	let width = xml.attribute("width")?.trim().parse::<f64>().ok()?;
+	let height = xml.attribute("height")?.trim().parse::<f64>().ok()?;
+	if ![x, y, width, height].into_iter().all(f64::is_finite) {
+		return None;
+	}
+	Some(Bounds {
+		x1: x.round() as i64,
+		y1: y.round() as i64,
+		x2: (x + width).round() as i64,
+		y2: (y + height).round() as i64,
+	})
 }
 
 /// Parses an Android `bounds="[x1,y1][x2,y2]"` string.
@@ -2059,7 +2313,7 @@ mod tests {
 	}
 
 	#[test]
-	fn ref_table_roundtrips_pins_hashes_checks_full_identity_and_handles_driver_markers() {
+	fn ref_table_roundtrips_pins_hashes_and_checks_full_identity() {
 		let dir =
 			std::env::temp_dir().join(format!("leptoskit-refs-test-{}-full", std::process::id()));
 		let _ = std::fs::remove_dir_all(&dir);
@@ -2086,6 +2340,11 @@ mod tests {
 				},
 				role: Some("button".to_owned()),
 				label: Some("Sign in".to_owned()),
+				id: None,
+				value: None,
+				actionable: true,
+				disabled: false,
+				covered: false,
 			},
 		);
 		refs.insert(
@@ -2099,6 +2358,11 @@ mod tests {
 				},
 				role: Some("button".to_owned()),
 				label: Some("Next".to_owned()),
+				id: None,
+				value: None,
+				actionable: true,
+				disabled: false,
+				covered: false,
 			},
 		);
 		let expected = RefTarget::from_target_and_remote(&target, Some(&remote_a));
@@ -2109,6 +2373,9 @@ mod tests {
 			width: 1080,
 			height: 2400,
 			refs,
+			application: None,
+			interactive: false,
+			depth: None,
 		};
 		save_ref_table(&path, &table).unwrap();
 
@@ -2172,14 +2439,6 @@ mod tests {
 		let summary = format_ref_action("tapped", "e1", &loaded.refs["e1"], 60, 50);
 		assert_eq!(summary, r#"tapped e1 button "Sign in" at 60,50"#);
 
-		// Writing a driver marker replaces persisted ADB refs and rejects later loads.
-		save_driver_snapshot_marker(&path, &expected).unwrap();
-		let driver_err = load_ref_table(&path).unwrap_err();
-		assert!(
-			driver_err.to_string().contains("device run"),
-			"{driver_err}"
-		);
-
 		let _ = std::fs::remove_dir_all(&dir);
 	}
 
@@ -2205,6 +2464,9 @@ mod tests {
 			width: 100,
 			height: 200,
 			refs: BTreeMap::new(),
+			application: None,
+			interactive: true,
+			depth: Some(4),
 		};
 		save_ref_table(&long_path, &table).unwrap();
 		assert_eq!(load_ref_table(&long_path).unwrap(), table);
@@ -2233,6 +2495,9 @@ mod tests {
 							width: 100,
 							height: 200,
 							refs: BTreeMap::new(),
+							application: None,
+							interactive: false,
+							depth: None,
 						};
 						save_ref_table(&path, &t).unwrap();
 					}

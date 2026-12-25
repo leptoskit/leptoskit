@@ -671,10 +671,11 @@ fn control_tools() -> Value {
 			"name": "control",
 			"description": "Runs a leptoskit control document: a target — a local or remote \
 				device, a native app, or a website — and ordered steps that snapshot the screen \
-				with refs (`@e1`, `@e2`, ...), tap and enter text (including by snapshot ref), \
-				type, swipe, wait, open URLs, switch light/dark appearance, clear Android app \
-				data, read state, screenshot, launch and stop apps, boot simulators and \
-				emulators, and read logs. Set target.remote to a configured remote name (never a \
+				with refs (`@e1`, `@e2`, ...), tap, hold, and enter text by ref or visible text, \
+				press keys, scroll (also until a text shows up), go back, rotate, swipe, wait, \
+				open URLs, switch light/dark appearance, clear Android app data, read state, \
+				screenshot, launch and stop apps, boot simulators and emulators, and read logs. \
+				End the steps with a `snapshot` to see what they did. Set target.remote to a configured remote name (never a \
 				URL) to drive devices on another machine. Steps stop at the first failure; the \
 				reply reports each step and every artifact path. Driver steps need an Appium \
 				endpoint for native targets (environment LEPTOSKIT_APPIUM_ENDPOINT, default \
@@ -685,8 +686,8 @@ fn control_tools() -> Value {
 		{
 			"name": "snapshot",
 			"description": "Reads a compact accessibility tree of what is on screen with short \
-				refs (`@e1`, `@e2`, ...) for actionable elements so later `tap` and `enter_text` \
-				steps can target them via `{ \"by\": \"ref\", \"value\": \"e1\" }`. On Android \
+				refs (`@e1`, `@e2`, ...) for actionable elements. Later `control` steps take a \
+				ref as their locator, as in `{\"action\": \"tap\", \"locator\": \"@e1\"}`. On Android \
 				this reads directly via `adb` with no Appium session unless `driver: true` is \
 				set; on iOS and macOS it reads through the driver session. Pass `interactive`, \
 				`depth`, or `unchanged_since` to narrow or poll the snapshot.",
@@ -761,8 +762,7 @@ fn screenshot_input_schema() -> Value {
 		);
 	}
 
-	schema["$defs"] = defs;
-	schema
+	with_used_definitions(schema, &defs)
 }
 
 /// The snapshot tool's arguments: the control target, plus the `snapshot`
@@ -809,7 +809,45 @@ fn snapshot_input_schema() -> Value {
 		);
 	}
 
-	schema["$defs"] = defs;
+	with_used_definitions(schema, &defs)
+}
+
+/// Adds to `schema` the definitions it points at, and those they point at. The
+/// steps of the whole document stay out, since every client pays for them on
+/// every request.
+fn with_used_definitions(mut schema: Value, all: &Value) -> Value {
+	fn names(value: &Value, found: &mut Vec<String>) {
+		match value {
+			Value::Object(fields) => {
+				if let Some(name) = fields
+					.get("$ref")
+					.and_then(Value::as_str)
+					.and_then(|path| path.strip_prefix("#/$defs/"))
+				{
+					found.push(name.to_owned());
+				}
+				fields.values().for_each(|value| names(value, found));
+			}
+			Value::Array(items) => items.iter().for_each(|value| names(value, found)),
+			_ => {}
+		}
+	}
+
+	let mut used = serde_json::Map::new();
+	let mut open = Vec::new();
+	names(&schema, &mut open);
+
+	while let Some(name) = open.pop() {
+		if used.contains_key(&name) {
+			continue;
+		}
+		if let Some(definition) = all.get(&name) {
+			names(definition, &mut open);
+			used.insert(name, definition.clone());
+		}
+	}
+
+	schema["$defs"] = used.into();
 	schema
 }
 
@@ -851,8 +889,8 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 	match name {
 		"list_devices" => list_devices_tool(&arguments),
 		"control" => {
-			let document: leptoskit_testing::control::Document =
-				serde_json::from_value(arguments).map_err(|error| error.to_string())?;
+			let document = leptoskit_testing::control::Document::from_json(arguments)
+				.map_err(|error| error.to_string())?;
 			let remotes =
 				crate::device::config::load_remotes().map_err(|error| error.to_string())?;
 			let outcome = leptoskit_testing::control::run_with_remotes(&document, &remotes);
@@ -888,8 +926,8 @@ fn call_tool(params: Option<&Value>) -> Result<Value, String> {
 						"screenshot `max_edge` must be a non-negative integer".to_owned()
 					})?,
 			};
-			let target: leptoskit_testing::control::Target =
-				serde_json::from_value(arguments).map_err(|error| error.to_string())?;
+			let target = leptoskit_testing::control::target_from_json(arguments)
+				.map_err(|error| error.to_string())?;
 			let step = if target.application.is_none()
 				&& target.kind != leptoskit_testing::control::TargetKind::Web
 				&& matches!(
@@ -1054,8 +1092,8 @@ fn snapshot_tool(mut arguments: Value) -> Result<Value, String> {
 		Some(_) => return Err("snapshot `driver` must be a boolean".to_owned()),
 	};
 
-	let target: leptoskit_testing::control::Target =
-		serde_json::from_value(arguments).map_err(|error| error.to_string())?;
+	let target = leptoskit_testing::control::target_from_json(arguments)
+		.map_err(|error| error.to_string())?;
 	let document = leptoskit_testing::control::Document {
 		schema_version: leptoskit_testing::control::SCHEMA_VERSION,
 		target,

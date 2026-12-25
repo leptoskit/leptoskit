@@ -24,9 +24,12 @@ use clap::Subcommand;
 use clap::ValueEnum;
 use leptoskit_testing::control::Appearance;
 use leptoskit_testing::control::Browser;
+use leptoskit_testing::control::Direction;
 use leptoskit_testing::control::Document;
 use leptoskit_testing::control::Injector;
 use leptoskit_testing::control::Locator;
+use leptoskit_testing::control::Orientation;
+use leptoskit_testing::control::Point;
 use leptoskit_testing::control::SCHEMA_VERSION;
 use leptoskit_testing::control::Step;
 use leptoskit_testing::control::SuiteRequest;
@@ -84,11 +87,18 @@ pub enum DeviceCommand {
 		#[arg(long, conflicts_with = "remote")]
 		local: bool,
 	},
-	/// Runs one control document from a file or standard input.
+	/// Runs several steps in one go, from a JSON file or standard input.
+	#[command(after_help = RUN_HELP)]
 	Run {
-		/// The document's path, or `-` for standard input.
-		#[arg(long, default_value = "-")]
-		from: String,
+		/// The file's path, or `-` for standard input.
+		#[arg(default_value = "-")]
+		file: String,
+		/// The same path as an option.
+		#[arg(long, conflicts_with = "file", hide = true)]
+		from: Option<String>,
+		/// What the steps run on, instead of the file's own `target`.
+		#[command(flatten)]
+		target: TargetArgs,
 	},
 	/// Saves a screenshot: the device's whole screen, or the app's window
 	/// when `--app` or `--url` names a session.
@@ -98,31 +108,134 @@ pub enum DeviceCommand {
 		/// Names the saved file.
 		#[arg(long, default_value = "screenshot")]
 		label: String,
+		/// Also copy the picture to this path.
+		#[arg(long, short, value_name = "PATH")]
+		out: Option<PathBuf>,
 	},
-	/// Clicks a visible control.
+	/// Taps an element, or a point with `--at`.
 	Tap {
 		#[command(flatten)]
 		target: TargetArgs,
 		#[command(flatten)]
 		locator: LocatorArgs,
+		/// Tap this point, in the coordinates `snapshot` prints.
+		#[arg(long, value_name = "X,Y", value_parser = point)]
+		at: Option<Point>,
+		#[command(flatten)]
+		then: ThenArgs,
 	},
-	/// Replaces the text of a visible input.
+	/// Presses an element and keeps holding it: a long press.
+	#[command(visible_alias = "long-press")]
+	Hold {
+		#[command(flatten)]
+		target: TargetArgs,
+		#[command(flatten)]
+		locator: LocatorArgs,
+		/// Hold this point, in the coordinates `snapshot` prints.
+		#[arg(long, value_name = "X,Y", value_parser = point)]
+		at: Option<Point>,
+		/// How long to hold, in milliseconds.
+		#[arg(long, value_name = "MILLISECONDS", default_value_t = 600)]
+		duration: u64,
+		#[command(flatten)]
+		then: ThenArgs,
+	},
+	/// Replaces the text of an input.
 	EnterText {
 		#[command(flatten)]
 		target: TargetArgs,
 		#[command(flatten)]
 		locator: LocatorArgs,
-		/// The full replacement text.
+		/// The full replacement text. A newline in it presses Enter.
 		#[arg(long)]
 		text: String,
+		#[command(flatten)]
+		then: ThenArgs,
 	},
-	/// Types into whatever has focus.
+	/// Types after the text of whatever has focus.
 	TypeText {
 		#[command(flatten)]
 		target: TargetArgs,
-		/// The text to send as keystrokes.
+		/// The text to send as keystrokes. A newline in it presses Enter.
 		#[arg(long)]
 		text: String,
+		#[command(flatten)]
+		then: ThenArgs,
+	},
+	/// Presses a key: `enter`, `tab`, `escape`, `backspace`, an arrow such as
+	/// `down`, a character, or a combination such as `cmd+a`.
+	///
+	/// On phones also their buttons: `home`, and on Android `back`, `recents`,
+	/// `volume_up`, and `volume_down`.
+	PressKey {
+		/// The key.
+		key: String,
+		#[command(flatten)]
+		target: TargetArgs,
+		#[command(flatten)]
+		then: ThenArgs,
+	},
+	/// Scrolls the page to show more of it.
+	Scroll {
+		/// The part of the page to show: `down` shows what comes next.
+		#[arg(value_enum, default_value = "down")]
+		direction: DirectionArg,
+		#[command(flatten)]
+		target: TargetArgs,
+		/// The list or area to scroll, as its ref from the last snapshot;
+		/// otherwise the middle of the screen.
+		#[arg(long, value_name = "REF")]
+		within: Option<String>,
+		/// How far to scroll, in screens.
+		#[arg(long, default_value_t = 0.6)]
+		pages: f64,
+		#[command(flatten)]
+		then: ThenArgs,
+	},
+	/// Scrolls until an element is on the screen. Part of its text is enough.
+	ScrollTo {
+		#[command(flatten)]
+		target: TargetArgs,
+		#[command(flatten)]
+		locator: LocatorArgs,
+		/// Look only this way, instead of down to the end and then up.
+		#[arg(long, value_enum)]
+		direction: Option<DirectionArg>,
+		#[command(flatten)]
+		then: ThenArgs,
+	},
+	/// Drags a finger from one point to another.
+	Swipe {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// Where the finger goes down, in the coordinates `snapshot` prints.
+		#[arg(long, value_name = "X,Y", value_parser = point)]
+		from: Point,
+		/// Where the finger is lifted.
+		#[arg(long, value_name = "X,Y", value_parser = point)]
+		to: Point,
+		/// How long the drag takes, in milliseconds.
+		#[arg(long, value_name = "MILLISECONDS")]
+		duration: Option<u64>,
+		#[command(flatten)]
+		then: ThenArgs,
+	},
+	/// Goes back one page.
+	Back {
+		#[command(flatten)]
+		target: TargetArgs,
+		#[command(flatten)]
+		then: ThenArgs,
+	},
+	/// Turns a phone or tablet upright or on its side.
+	Rotate {
+		/// How to hold it.
+		#[arg(value_enum)]
+		orientation: OrientationArg,
+		#[command(flatten)]
+		target: TargetArgs,
+		#[command(flatten)]
+		then: ThenArgs,
 	},
 	/// Waits for exactly one visible control.
 	ExpectVisible {
@@ -146,8 +259,9 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		target: TargetArgs,
 	},
-	/// Reads a compact screen tree with refs (`@e1`, `@e2`, …) that `tap` and
-	/// `enter-text` can target via `--locator-ref`.
+	/// Prints what is on the screen, with a ref (`@e1`, `@e2`, …) for every
+	/// element that takes input. The other commands take those refs, as in
+	/// `tap @e3`.
 	Snapshot {
 		#[command(flatten)]
 		target: TargetArgs,
@@ -185,6 +299,8 @@ pub enum DeviceCommand {
 		/// The URL to open.
 		#[arg(long)]
 		url: String,
+		#[command(flatten)]
+		then: ThenArgs,
 	},
 	/// Sets light or dark appearance on an Android device or iOS simulator.
 	Appearance {
@@ -209,6 +325,8 @@ pub enum DeviceCommand {
 		/// The bundle identifier or package name.
 		#[arg(long)]
 		identifier: String,
+		#[command(flatten)]
+		then: ThenArgs,
 	},
 	/// Terminates an installed app.
 	StopApp {
@@ -241,6 +359,8 @@ pub enum DeviceCommand {
 		/// Bundle id, package, or path. Defaults to `--app`.
 		#[arg(long)]
 		identifier: Option<String>,
+		#[command(flatten)]
+		then: ThenArgs,
 	},
 	/// Installs, opens, and runs tap, long press, pan, and pinch where the
 	/// target can inject them.
@@ -259,10 +379,38 @@ pub enum DeviceCommand {
 	},
 }
 
-/// How one locator is selected: exactly one flag per command.
+/// The help below `device run`.
+const RUN_HELP: &str = "\
+Example, with the target as options:
+
+  lk device run --device <ID> --app com.example.app steps.json
+
+where steps.json holds the steps, which stop at the first failure:
+
+  [
+    {\"action\": \"tap\", \"locator\": \"Sign in\"},
+    {\"action\": \"enter_text\", \"locator\": \"@e4\", \"text\": \"ada@example.com\"},
+    {\"action\": \"press_key\", \"key\": \"enter\"},
+    {\"action\": \"expect_visible\", \"locator\": \"Welcome\"},
+    {\"action\": \"snapshot\"}
+  ]
+
+A locator is \"@e4\" for a ref from the last snapshot, any other string for
+visible text, or {\"by\": \"id\", \"value\": \"email\"} (also accessibility_id, css,
+xpath). The other actions: hold, type_text, scroll, scroll_to, back, swipe,
+rotate, tap_point, long_press, pan, pinch, wait, expect_absent, expect_text,
+screenshot, source, start_app, stop_app, open_app, install_app, open_url,
+set_appearance, clear_app_data, logs. A file can name its own target, as in
+{\"target\": {\"kind\": \"android\", \"device\": \"<ID>\"}, \"steps\": [...]}.
+Every field: https://leptoskit.dev/schemas/control.schema.json";
+
+/// Which element a command acts on: one of these, at most.
 #[derive(Debug, Default, Args)]
-#[group(required = true, multiple = false)]
+#[group(multiple = false)]
 pub struct LocatorArgs {
+	/// The element: `@e3` for a ref from the last snapshot, or its visible
+	/// text, such as `Save`.
+	pub element: Option<String>,
 	/// Accessibility identifier, `AutomationId`, content description, or on
 	/// the web `aria-label`/`data-testid`.
 	#[arg(long)]
@@ -279,41 +427,76 @@ pub struct LocatorArgs {
 	/// An explicit `XPath` into the native tree or the DOM.
 	#[arg(long)]
 	pub locator_xpath: Option<String>,
-	/// A ref from the last `snapshot` (`e3` or `@e3`); supported by `tap` and `enter-text`.
+	/// A ref from the last snapshot, `@e3` or `e3`.
 	#[arg(long)]
 	pub locator_ref: Option<String>,
 }
 
 impl LocatorArgs {
-	fn locator(&self) -> Locator {
-		match self {
-			Self {
-				locator_accessibility_id: Some(value),
-				..
-			} => Locator::AccessibilityId(value.clone()),
-			Self {
-				locator_text: Some(value),
-				..
-			} => Locator::Text(value.clone()),
-			Self {
-				locator_id: Some(value),
-				..
-			} => Locator::Id(value.clone()),
-			Self {
-				locator_css: Some(value),
-				..
-			} => Locator::Css(value.clone()),
-			Self {
-				locator_xpath: Some(value),
-				..
-			} => Locator::Xpath(value.clone()),
-			Self {
-				locator_ref: Some(value),
-				..
-			} => Locator::Ref(value.clone()),
-			_ => unreachable!("clap requires exactly one locator flag"),
+	fn given(&self) -> Option<Locator> {
+		let strategies: [(&Option<String>, fn(String) -> Locator); 6] = [
+			(&self.locator_accessibility_id, Locator::AccessibilityId),
+			(&self.locator_text, Locator::Text),
+			(&self.locator_id, Locator::Id),
+			(&self.locator_css, Locator::Css),
+			(&self.locator_xpath, Locator::Xpath),
+			(&self.locator_ref, Locator::Ref),
+		];
+		self.element
+			.as_deref()
+			.map(Locator::from_short)
+			.or_else(|| {
+				strategies
+					.into_iter()
+					.find_map(|(value, strategy)| value.clone().map(strategy))
+			})
+	}
+
+	fn locator(&self) -> Result<Locator> {
+		self.given().context(
+			"say which element: `@e3` for a ref from the last snapshot, or its visible text",
+		)
+	}
+
+	/// The element, or the point given instead of one.
+	fn or_point(&self, at: Option<Point>) -> Result<Place> {
+		match (self.given(), at) {
+			(Some(_), Some(_)) => bail!("pass an element or --at, not both"),
+			(Some(locator), None) => Ok(Place::Element(locator)),
+			(None, Some(point)) => Ok(Place::Point(point)),
+			(None, None) => bail!(
+				"say where: `@e3` for a ref from the last snapshot, a visible text, or a point \
+				 with --at X,Y"
+			),
 		}
 	}
+}
+
+/// Where a finger goes down.
+enum Place {
+	Element(Locator),
+	Point(Point),
+}
+
+/// Reads `X,Y`.
+fn point(text: &str) -> Result<Point, String> {
+	text.split_once(',')
+		.and_then(|(x, y)| {
+			Some(Point {
+				x: x.trim().parse().ok()?,
+				y: y.trim().parse().ok()?,
+			})
+		})
+		.ok_or_else(|| "a point is two whole numbers, such as 200,640".to_owned())
+}
+
+/// What an action prints afterwards.
+#[derive(Debug, Default, Args)]
+pub struct ThenArgs {
+	/// Print the screen afterwards, as `snapshot` does, instead of the JSON
+	/// outcome.
+	#[arg(long)]
+	pub snapshot: bool,
 }
 
 /// The target every action command shares.
@@ -402,6 +585,48 @@ impl From<AppearanceArg> for Appearance {
 	}
 }
 
+/// The CLI mirror of [`Direction`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum DirectionArg {
+	/// Towards the start.
+	Up,
+	/// Towards the end.
+	Down,
+	/// Towards what is left of the screen.
+	Left,
+	/// Towards what is right of the screen.
+	Right,
+}
+
+impl From<DirectionArg> for Direction {
+	fn from(direction: DirectionArg) -> Self {
+		match direction {
+			DirectionArg::Up => Self::Up,
+			DirectionArg::Down => Self::Down,
+			DirectionArg::Left => Self::Left,
+			DirectionArg::Right => Self::Right,
+		}
+	}
+}
+
+/// The CLI mirror of [`Orientation`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum OrientationArg {
+	/// Upright.
+	Portrait,
+	/// On its side.
+	Landscape,
+}
+
+impl From<OrientationArg> for Orientation {
+	fn from(orientation: OrientationArg) -> Self {
+		match orientation {
+			OrientationArg::Portrait => Self::Portrait,
+			OrientationArg::Landscape => Self::Landscape,
+		}
+	}
+}
+
 /// The CLI mirror of [`Browser`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum BrowserArg {
@@ -420,19 +645,6 @@ impl From<BrowserArg> for Browser {
 			BrowserArg::Firefox => Self::Firefox,
 			BrowserArg::Safari => Self::Safari,
 		}
-	}
-}
-
-/// Whether `--app` means a path, an installed identity, or the desktop.
-/// Separators decide, because identifiers like `dev.example.app` end in the
-/// same suffixes artifact paths do.
-fn application(value: &str) -> Application {
-	if value == "desktop" {
-		Application::Desktop
-	} else if value.contains('/') || value.contains('\\') {
-		Application::Path(value.to_owned())
-	} else {
-		Application::Identifier(value.to_owned())
 	}
 }
 
@@ -503,7 +715,7 @@ impl TargetArgs {
 			kind,
 			device: self.device.clone(),
 			remote,
-			application: self.app.as_deref().map(application),
+			application: self.app.as_deref().map(Application::from_short),
 			url: self.url.clone(),
 			browser: self.browser.map(Into::into),
 			endpoint: self.endpoint.clone(),
@@ -669,41 +881,89 @@ pub fn run(command: DeviceCommand) -> Result<()> {
 		}
 		DeviceCommand::Remote { command } => remote::run(command),
 		command @ DeviceCommand::Sanity { .. } => execute_sanity(command),
-		command @ DeviceCommand::Snapshot { .. } => execute_snapshot(command),
-		other => execute(&document(other)?),
+		command @ DeviceCommand::Snapshot { json: false, .. } => print_screen(&document(command)?),
+		DeviceCommand::Screenshot {
+			target,
+			label,
+			out: Some(out),
+		} => save_screenshot(target, label, &out),
+		command => {
+			let shows_screen = shows_screen(&command);
+			let built = document(command)?;
+
+			if shows_screen {
+				print_screen(&built)
+			} else {
+				execute(&built)
+			}
+		}
 	}
 }
 
-/// Runs `device snapshot`, printing the snapshot text itself on stdout unless
-/// `--json` is passed.
-fn execute_snapshot(command: DeviceCommand) -> Result<()> {
-	let json = matches!(command, DeviceCommand::Snapshot { json: true, .. });
-	let built = document(command)?;
-
-	if json {
-		return execute(&built);
+/// Whether an action was asked to print the screen afterwards.
+fn shows_screen(command: &DeviceCommand) -> bool {
+	match command {
+		DeviceCommand::Tap { then, .. }
+		| DeviceCommand::Hold { then, .. }
+		| DeviceCommand::EnterText { then, .. }
+		| DeviceCommand::TypeText { then, .. }
+		| DeviceCommand::PressKey { then, .. }
+		| DeviceCommand::Scroll { then, .. }
+		| DeviceCommand::ScrollTo { then, .. }
+		| DeviceCommand::Swipe { then, .. }
+		| DeviceCommand::Back { then, .. }
+		| DeviceCommand::Rotate { then, .. }
+		| DeviceCommand::OpenUrl { then, .. }
+		| DeviceCommand::StartApp { then, .. }
+		| DeviceCommand::Open { then, .. } => then.snapshot,
+		_ => false,
 	}
+}
 
-	let configured = config::load_remotes()?;
-	let outcome = leptoskit_testing::control::run_with_remotes(&built, &configured);
+/// Runs `device screenshot --out`, copying the picture to `out`.
+fn save_screenshot(target: TargetArgs, label: String, out: &std::path::Path) -> Result<()> {
+	let built = document(DeviceCommand::Screenshot {
+		target,
+		label,
+		out: None,
+	})?;
+	let outcome = leptoskit_testing::control::run_with_remotes(&built, &config::load_remotes()?);
 
-	if !outcome.passed {
-		let message = outcome
-			.error
-			.unwrap_or_else(|| "snapshot failed".to_owned());
-
-		eprintln!("{message}");
-		std::process::exit(1);
-	}
-
-	if let Some(text) = outcome
+	let Some(artifact) = outcome
 		.steps
 		.first()
-		.and_then(|step| step.value.as_ref())
-		.and_then(serde_json::Value::as_str)
+		.and_then(|step| step.artifact.as_ref())
+		.filter(|_| outcome.passed)
+	else {
+		eprintln!("{}", outcome.error.as_deref().unwrap_or("no screenshot"));
+		std::process::exit(1);
+	};
+
+	std::fs::copy(artifact, out).with_context(|| format!("writing {}", out.display()))?;
+	println!("{}", out.display());
+	Ok(())
+}
+
+/// Runs a document that ends in a snapshot, and prints what its steps said:
+/// what an action touched, and then the screen.
+fn print_screen(document: &Document) -> Result<()> {
+	let configured = config::load_remotes()?;
+	let outcome = leptoskit_testing::control::run_with_remotes(document, &configured);
+
+	for text in outcome
+		.steps
+		.iter()
+		.filter_map(|step| step.value.as_ref())
+		.filter_map(serde_json::Value::as_str)
 	{
 		println!("{text}");
 	}
+
+	if !outcome.passed {
+		eprintln!("{}", outcome.error.as_deref().unwrap_or("the step failed"));
+		std::process::exit(1);
+	}
+
 	Ok(())
 }
 
@@ -758,18 +1018,23 @@ pub fn document(command: DeviceCommand) -> Result<Document> {
 	document_with(command, &inventory)
 }
 
-fn command_local_only(command: &DeviceCommand) -> bool {
+/// The target options of the commands that share them.
+fn target_args(command: &DeviceCommand) -> Option<&TargetArgs> {
 	match command {
-		DeviceCommand::Boot { local, .. }
-		| DeviceCommand::Shutdown { local, .. }
-		| DeviceCommand::OpenUrl { local, .. } => *local,
 		DeviceCommand::Screenshot { target, .. }
 		| DeviceCommand::Tap { target, .. }
+		| DeviceCommand::Hold { target, .. }
 		| DeviceCommand::EnterText { target, .. }
 		| DeviceCommand::TypeText { target, .. }
+		| DeviceCommand::PressKey { target, .. }
+		| DeviceCommand::Scroll { target, .. }
+		| DeviceCommand::ScrollTo { target, .. }
+		| DeviceCommand::Swipe { target, .. }
+		| DeviceCommand::Back { target, .. }
+		| DeviceCommand::Rotate { target, .. }
 		| DeviceCommand::ExpectVisible { target, .. }
 		| DeviceCommand::ExpectText { target, .. }
-		| DeviceCommand::Source { target, .. }
+		| DeviceCommand::Source { target }
 		| DeviceCommand::Snapshot { target, .. }
 		| DeviceCommand::Appearance { target, .. }
 		| DeviceCommand::ClearAppData { target, .. }
@@ -778,10 +1043,22 @@ fn command_local_only(command: &DeviceCommand) -> bool {
 		| DeviceCommand::Logs { target, .. }
 		| DeviceCommand::Install { target, .. }
 		| DeviceCommand::Open { target, .. }
-		| DeviceCommand::Sanity { target, .. } => target.local,
-		DeviceCommand::List { .. } | DeviceCommand::Remote { .. } | DeviceCommand::Run { .. } => {
-			false
-		}
+		| DeviceCommand::Run { target, .. }
+		| DeviceCommand::Sanity { target, .. } => Some(target),
+		DeviceCommand::List { .. }
+		| DeviceCommand::Remote { .. }
+		| DeviceCommand::Boot { .. }
+		| DeviceCommand::Shutdown { .. }
+		| DeviceCommand::OpenUrl { .. } => None,
+	}
+}
+
+fn command_local_only(command: &DeviceCommand) -> bool {
+	match command {
+		DeviceCommand::Boot { local, .. }
+		| DeviceCommand::Shutdown { local, .. }
+		| DeviceCommand::OpenUrl { local, .. } => *local,
+		other => target_args(other).is_some_and(|target| target.local),
 	}
 }
 
@@ -790,34 +1067,13 @@ fn command_remote_filter(command: &DeviceCommand) -> Option<&str> {
 		DeviceCommand::Boot { remote, .. }
 		| DeviceCommand::Shutdown { remote, .. }
 		| DeviceCommand::OpenUrl { remote, .. } => remote.as_deref(),
-		DeviceCommand::Screenshot { target, .. }
-		| DeviceCommand::Tap { target, .. }
-		| DeviceCommand::EnterText { target, .. }
-		| DeviceCommand::TypeText { target, .. }
-		| DeviceCommand::ExpectVisible { target, .. }
-		| DeviceCommand::ExpectText { target, .. }
-		| DeviceCommand::Source { target, .. }
-		| DeviceCommand::Snapshot { target, .. }
-		| DeviceCommand::Appearance { target, .. }
-		| DeviceCommand::ClearAppData { target, .. }
-		| DeviceCommand::StartApp { target, .. }
-		| DeviceCommand::StopApp { target, .. }
-		| DeviceCommand::Logs { target, .. }
-		| DeviceCommand::Install { target, .. }
-		| DeviceCommand::Open { target, .. }
-		| DeviceCommand::Sanity { target, .. } => target.remote.as_deref(),
-		DeviceCommand::List { .. } | DeviceCommand::Remote { .. } | DeviceCommand::Run { .. } => {
-			None
-		}
+		other => target_args(other).and_then(|target| target.remote.as_deref()),
 	}
 }
 
 /// Whether building `command`'s document needs the device listing.
 fn needs_inventory(command: &DeviceCommand) -> bool {
 	match command {
-		DeviceCommand::List { .. } | DeviceCommand::Remote { .. } | DeviceCommand::Run { .. } => {
-			false
-		}
 		DeviceCommand::Boot { .. } | DeviceCommand::Shutdown { .. } => true,
 		DeviceCommand::OpenUrl {
 			kind,
@@ -826,22 +1082,7 @@ fn needs_inventory(command: &DeviceCommand) -> bool {
 			local,
 			..
 		} => open_url_target(*kind, device.clone(), remote.clone(), *local).needs_inventory(),
-		DeviceCommand::Screenshot { target, .. }
-		| DeviceCommand::Tap { target, .. }
-		| DeviceCommand::EnterText { target, .. }
-		| DeviceCommand::TypeText { target, .. }
-		| DeviceCommand::ExpectVisible { target, .. }
-		| DeviceCommand::ExpectText { target, .. }
-		| DeviceCommand::Source { target, .. }
-		| DeviceCommand::Snapshot { target, .. }
-		| DeviceCommand::Appearance { target, .. }
-		| DeviceCommand::ClearAppData { target, .. }
-		| DeviceCommand::StartApp { target, .. }
-		| DeviceCommand::StopApp { target, .. }
-		| DeviceCommand::Logs { target, .. }
-		| DeviceCommand::Install { target, .. }
-		| DeviceCommand::Open { target, .. }
-		| DeviceCommand::Sanity { target, .. } => target.needs_inventory(),
+		other => target_args(other).is_some_and(TargetArgs::needs_inventory),
 	}
 }
 
@@ -857,8 +1098,16 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 		DeviceCommand::Shutdown { id, remote, local } => {
 			shutdown_document(id, local, remote.as_deref(), inventory)
 		}
-		DeviceCommand::Run { from } => read_document(&from),
-		DeviceCommand::Screenshot { target, label } => {
+		DeviceCommand::Run { file, from, target } => {
+			let from = from.unwrap_or(file);
+			complete_document(read_json(&from)?, &target, inventory)
+				.with_context(|| format!("reading {from} as a control document"))
+		}
+		DeviceCommand::Screenshot {
+			target,
+			label,
+			out: _,
+		} => {
 			let resolved = target.resolve_with(inventory)?;
 			let step = if resolved.application.is_none()
 				&& resolved.kind != TargetKind::Web
@@ -876,35 +1125,106 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 				steps: vec![step],
 			})
 		}
-		DeviceCommand::Tap { target, locator } => Ok(Document {
-			schema_version: SCHEMA_VERSION,
-			target: target.resolve_with(inventory)?,
-			steps: vec![Step::Tap {
-				locator: locator.locator(),
-			}],
-		}),
+		DeviceCommand::Tap {
+			target,
+			locator,
+			at,
+			then,
+		} => {
+			let step = match locator.or_point(at)? {
+				Place::Element(locator) => Step::Tap { locator },
+				Place::Point(Point { x, y }) => Step::TapPoint { x, y },
+			};
+			action_document(&target, step, &then, inventory)
+		}
+		DeviceCommand::Hold {
+			target,
+			locator,
+			at,
+			duration,
+			then,
+		} => {
+			let duration_ms = Some(duration);
+			let step = match locator.or_point(at)? {
+				Place::Element(locator) => Step::Hold {
+					locator,
+					duration_ms,
+				},
+				Place::Point(Point { x, y }) => Step::LongPress { x, y, duration_ms },
+			};
+			action_document(&target, step, &then, inventory)
+		}
 		DeviceCommand::EnterText {
 			target,
 			locator,
 			text,
-		} => Ok(Document {
-			schema_version: SCHEMA_VERSION,
-			target: target.resolve_with(inventory)?,
-			steps: vec![Step::EnterText {
-				locator: locator.locator(),
-				text,
-			}],
-		}),
-		DeviceCommand::TypeText { target, text } => Ok(Document {
-			schema_version: SCHEMA_VERSION,
-			target: target.resolve_with(inventory)?,
-			steps: vec![Step::TypeText { text }],
-		}),
+			then,
+		} => {
+			let locator = locator.locator()?;
+			action_document(&target, Step::EnterText { locator, text }, &then, inventory)
+		}
+		DeviceCommand::TypeText { target, text, then } => {
+			action_document(&target, Step::TypeText { text }, &then, inventory)
+		}
+		DeviceCommand::PressKey { key, target, then } => {
+			action_document(&target, Step::PressKey { key }, &then, inventory)
+		}
+		DeviceCommand::Scroll {
+			direction,
+			target,
+			within,
+			pages,
+			then,
+		} => {
+			let step = Step::Scroll {
+				direction: direction.into(),
+				within: within.as_deref().map(Locator::from_short),
+				pages: Some(pages),
+			};
+			action_document(&target, step, &then, inventory)
+		}
+		DeviceCommand::ScrollTo {
+			target,
+			locator,
+			direction,
+			then,
+		} => {
+			let step = Step::ScrollTo {
+				locator: locator.locator()?,
+				direction: direction.map(Into::into),
+			};
+			action_document(&target, step, &then, inventory)
+		}
+		DeviceCommand::Swipe {
+			target,
+			from,
+			to,
+			duration,
+			then,
+		} => {
+			let step = Step::Swipe {
+				start: from,
+				end: to,
+				duration_ms: duration,
+			};
+			action_document(&target, step, &then, inventory)
+		}
+		DeviceCommand::Back { target, then } => {
+			action_document(&target, Step::Back, &then, inventory)
+		}
+		DeviceCommand::Rotate {
+			orientation,
+			target,
+			then,
+		} => {
+			let orientation = orientation.into();
+			action_document(&target, Step::Rotate { orientation }, &then, inventory)
+		}
 		DeviceCommand::ExpectVisible { target, locator } => Ok(Document {
 			schema_version: SCHEMA_VERSION,
 			target: target.resolve_with(inventory)?,
 			steps: vec![Step::ExpectVisible {
-				locator: locator.locator(),
+				locator: locator.locator()?,
 			}],
 		}),
 		DeviceCommand::ExpectText {
@@ -915,7 +1235,7 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			schema_version: SCHEMA_VERSION,
 			target: target.resolve_with(inventory)?,
 			steps: vec![Step::ExpectText {
-				locator: locator.locator(),
+				locator: locator.locator()?,
 				text,
 			}],
 		}),
@@ -947,13 +1267,10 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			remote,
 			local,
 			url,
+			then,
 		} => {
-			let target_args = open_url_target(kind, device, remote, local);
-			Ok(Document {
-				schema_version: SCHEMA_VERSION,
-				target: target_args.resolve_with(inventory)?,
-				steps: vec![Step::OpenUrl { url }],
-			})
+			let target = open_url_target(kind, device, remote, local);
+			action_document(&target, Step::OpenUrl { url }, &then, inventory)
 		}
 		DeviceCommand::Appearance { target, mode } => Ok(Document {
 			schema_version: SCHEMA_VERSION,
@@ -965,15 +1282,18 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			target: target.resolve_with(inventory)?,
 			steps: vec![Step::ClearAppData { identifier }],
 		}),
-		DeviceCommand::StartApp { target, identifier } => Ok(Document {
-			schema_version: SCHEMA_VERSION,
-			target: target.resolve_with(inventory)?,
-			steps: vec![Step::StartApp {
+		DeviceCommand::StartApp {
+			target,
+			identifier,
+			then,
+		} => {
+			let step = Step::StartApp {
 				identifier,
 				arguments: Vec::new(),
 				environment: BTreeMap::default(),
-			}],
-		}),
+			};
+			action_document(&target, step, &then, inventory)
+		}
 		DeviceCommand::StopApp { target, identifier } => Ok(Document {
 			schema_version: SCHEMA_VERSION,
 			target: target.resolve_with(inventory)?,
@@ -981,7 +1301,16 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 		}),
 		DeviceCommand::Logs { target, tail } => logs_document(&target, tail, inventory),
 		DeviceCommand::Install { target, path } => install_document(&target, path, inventory),
-		DeviceCommand::Open { target, identifier } => open_document(&target, identifier, inventory),
+		DeviceCommand::Open {
+			target,
+			identifier,
+			then,
+		} => {
+			let identifier = identifier
+				.or_else(|| target.app.clone())
+				.context("pass --identifier or --app")?;
+			action_document(&target, Step::OpenApp { identifier }, &then, inventory)
+		}
 		DeviceCommand::Sanity {
 			target,
 			path,
@@ -989,6 +1318,31 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			pointer,
 		} => Ok(sanity_suite(&target, path.as_deref(), driver, pointer, inventory)?.document),
 	}
+}
+
+/// The document of one action, and of the snapshot it was asked to end with.
+fn action_document(
+	target: &TargetArgs,
+	step: Step,
+	then: &ThenArgs,
+	inventory: &inventory::Inventory,
+) -> Result<Document> {
+	let mut steps = vec![step];
+
+	if then.snapshot {
+		steps.push(Step::Snapshot {
+			interactive: false,
+			depth: None,
+			unchanged_since: None,
+			driver: false,
+		});
+	}
+
+	Ok(Document {
+		schema_version: SCHEMA_VERSION,
+		target: target.resolve_with(inventory)?,
+		steps,
+	})
 }
 
 fn boot_document(
@@ -1062,21 +1416,6 @@ fn install_document(
 		schema_version: SCHEMA_VERSION,
 		target: target.resolve_with(inventory)?,
 		steps: vec![Step::InstallApp { path }],
-	})
-}
-
-fn open_document(
-	target: &TargetArgs,
-	identifier: Option<String>,
-	inventory: &inventory::Inventory,
-) -> Result<Document> {
-	let identifier = identifier
-		.or_else(|| target.app.clone())
-		.context("pass --identifier or --app")?;
-	Ok(Document {
-		schema_version: SCHEMA_VERSION,
-		target: target.resolve_with(inventory)?,
-		steps: vec![Step::OpenApp { identifier }],
 	})
 }
 
@@ -1309,30 +1648,84 @@ pub fn infer_kind(id: &str, inventory: &inventory::Inventory) -> Result<TargetKi
 	resolve_bootable(id, false, None, inventory).map(|(_, kind)| kind)
 }
 
-/// Reads a document from a path, or standard input for `-`.
-fn read_document(from: &str) -> Result<Document> {
-	if from == "-" {
-		read_document_from(std::io::stdin().lock(), from)
-	} else {
-		read_document_from(
-			std::fs::File::open(from).with_context(|| format!("reading {from}"))?,
-			from,
-		)
-	}
-}
-
-/// Reads a document from any reader; `from` names it in errors.
-pub fn read_document_from(mut reader: impl Read, from: &str) -> Result<Document> {
+/// Reads JSON from a path, or standard input for `-`.
+fn read_json(from: &str) -> Result<serde_json::Value> {
 	let mut bytes = Vec::new();
-	reader
-		.read_to_end(&mut bytes)
-		.with_context(|| format!("reading {from}"))?;
-	parse_document(&bytes, from)
+
+	if from == "-" {
+		std::io::stdin().lock().read_to_end(&mut bytes)
+	} else {
+		std::fs::File::open(from).and_then(|mut file| file.read_to_end(&mut bytes))
+	}
+	.with_context(|| format!("reading {from}"))?;
+
+	serde_json::from_slice(&bytes).with_context(|| format!("{from} isn't JSON"))
 }
 
-/// Parses one document, naming its source in errors.
+/// Builds the document a file stands for: a whole one, or only its steps, with
+/// the command's own target options laid over the file's.
+pub fn complete_document(
+	written: serde_json::Value,
+	args: &TargetArgs,
+	inventory: &inventory::Inventory,
+) -> Result<Document> {
+	let mut document = match written {
+		serde_json::Value::Object(fields) => fields,
+		steps => serde_json::Map::from_iter([("steps".to_owned(), steps)]),
+	};
+	let mut target = match document.remove("target") {
+		Some(serde_json::Value::Object(fields)) => fields,
+		Some(_) => bail!("`target` is an object, such as {{\"kind\": \"android\"}}"),
+		None => serde_json::Map::new(),
+	};
+	let is_named = |name: &str| target.contains_key(name);
+
+	if args.kind.is_some() || args.device.is_some() || args.url.is_some() {
+		let resolved = args.resolve_with(inventory)?;
+		target.insert("kind".to_owned(), serde_json::to_value(resolved.kind)?);
+		target.remove("remote");
+		if let Some(remote) = resolved.remote {
+			target.insert("remote".to_owned(), remote.into());
+		}
+	} else if !is_named("kind") && is_named("url") {
+		target.insert("kind".to_owned(), "web".into());
+	} else if !is_named("kind") {
+		bail!(
+			"say what to run on: pass --device, or give the file a `target` with a `kind`; `{} \
+			 device list` shows every device",
+			crate::cli::invoked_name()
+		);
+	}
+
+	let application = args.app.as_deref().map(Application::from_short);
+	let browser = args.browser.map(Browser::from);
+
+	for (name, value) in [
+		("device", serde_json::to_value(&args.device)?),
+		("application", serde_json::to_value(application)?),
+		("url", serde_json::to_value(&args.url)?),
+		("browser", serde_json::to_value(browser)?),
+		("endpoint", serde_json::to_value(&args.endpoint)?),
+		(
+			"headless",
+			serde_json::to_value(args.headful.then_some(false))?,
+		),
+	] {
+		if !value.is_null() {
+			target.insert(name.to_owned(), value);
+		}
+	}
+
+	document.insert("target".to_owned(), target.into());
+	Ok(Document::from_json(document.into())?)
+}
+
+/// Parses one whole document, naming its source in errors.
 pub fn parse_document(bytes: &[u8], source: &str) -> Result<Document> {
-	serde_json::from_slice(bytes).with_context(|| format!("parsing {source} as a control document"))
+	serde_json::from_slice(bytes)
+		.map_err(anyhow::Error::from)
+		.and_then(|value| Ok(Document::from_json(value)?))
+		.with_context(|| format!("parsing {source} as a control document"))
 }
 
 /// Runs one document, prints its outcome, and fails the command on a failed
@@ -1354,25 +1747,9 @@ mod tests {
 	use super::*;
 
 	#[test]
-	fn apps_resolve_by_shape() {
-		assert!(matches!(
-			application("dev.example.app"),
-			Application::Identifier(id) if id == "dev.example.app"
-		));
-		assert!(matches!(
-			application("build/App.app"),
-			Application::Path(path) if path == "build/App.app"
-		));
-		assert!(matches!(
-			application("C:/Apps/App.exe"),
-			Application::Path(path) if path == "C:/Apps/App.exe"
-		));
-		assert!(matches!(application("desktop"), Application::Desktop));
-	}
-
-	#[test]
 	fn exactly_one_locator_flag_builds_its_locator() {
-		let locator = |args: LocatorArgs| args.locator();
+		let locator = |args: LocatorArgs| args.locator().unwrap();
+		assert!(LocatorArgs::default().locator().is_err());
 		assert_eq!(
 			locator(LocatorArgs {
 				locator_accessibility_id: Some("save".to_owned()),
@@ -1436,6 +1813,7 @@ mod tests {
 		assert!(!needs_inventory(&DeviceCommand::Screenshot {
 			target: target_args(None, Some("https://example.com")),
 			label: "page".to_owned(),
+			out: None,
 		}));
 
 		assert_eq!(inventory::Inventory::empty().devices, Vec::new());
@@ -1775,6 +2153,7 @@ mod tests {
 				remote,
 				local,
 				url: "https://example.com".to_owned(),
+				then: ThenArgs::default(),
 			},
 			|local: bool, remote: Option<String>, device: &str| DeviceCommand::Appearance {
 				target: TargetArgs {

@@ -42,14 +42,10 @@ pub enum Platform {
 }
 
 /// An application artifact, installed identity, or the whole desktop.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-	tag = "kind",
-	content = "value",
-	rename_all = "snake_case",
-	deny_unknown_fields
-)]
+///
+/// Documents write it as an object or as [`Application::from_short`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Application {
 	/// An app path on the driver host: .app/.ipa, .apk, .exe, or Linux command.
 	/// macOS needs an application bundle, not a bare executable.
@@ -59,6 +55,78 @@ pub enum Application {
 	Identifier(String),
 	/// The desktop accessibility root, including dialogs from other processes.
 	Desktop,
+}
+
+/// The object form of an application, which is also what options serialize to.
+#[derive(Deserialize)]
+#[serde(
+	tag = "kind",
+	content = "value",
+	rename_all = "snake_case",
+	deny_unknown_fields
+)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+enum ApplicationObject {
+	/// An app path on the driver host: .app/.ipa, .apk, .exe, or Linux command.
+	/// macOS needs an application bundle, not a bare executable.
+	Path(String),
+	/// Installed bundle/package identity.
+	Identifier(String),
+	/// The desktop accessibility root, including dialogs from other processes.
+	Desktop,
+}
+
+impl Application {
+	/// Reads the short form: `desktop`, a path if it has a separator, and
+	/// otherwise an installed identity.
+	///
+	/// Separators decide, because identities like `dev.example.app` end in the
+	/// same suffixes artifact paths do.
+	#[must_use]
+	pub fn from_short(value: &str) -> Self {
+		if value == "desktop" {
+			Self::Desktop
+		} else if value.contains(['/', '\\']) {
+			Self::Path(value.to_owned())
+		} else {
+			Self::Identifier(value.to_owned())
+		}
+	}
+}
+
+impl<'de> Deserialize<'de> for Application {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		match Value::deserialize(deserializer)? {
+			Value::String(short) => Ok(Self::from_short(&short)),
+			value => serde_json::from_value(value)
+				.map(|object| match object {
+					ApplicationObject::Path(path) => Self::Path(path),
+					ApplicationObject::Identifier(identifier) => Self::Identifier(identifier),
+					ApplicationObject::Desktop => Self::Desktop,
+				})
+				.map_err(|error| {
+					serde::de::Error::custom(format!(
+						"{error}; an application is \"com.example.app\", a path, or \"desktop\""
+					))
+				}),
+		}
+	}
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for Application {
+	fn schema_name() -> std::borrow::Cow<'static, str> {
+		"Application".into()
+	}
+
+	fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+		let object = ApplicationObject::json_schema(generator);
+		schemars::json_schema!({
+			"description": "The app: an installed identity such as `com.example.app`, a path, or \
+				`desktop` for the whole Windows or Linux screen.",
+			"anyOf": [{ "type": "string" }, object],
+		})
+	}
 }
 
 /// Session setup. Paths refer to the driver host, which may be a remote

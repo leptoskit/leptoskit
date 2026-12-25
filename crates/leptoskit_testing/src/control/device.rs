@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use super::Appearance;
 use super::Error;
+use super::Orientation;
 use super::Point;
 use super::Target;
 use super::TargetKind;
@@ -726,6 +727,62 @@ pub fn key(
 	let mut command = key_command(remote, device_id(target)?, key)?;
 	tools::run_checked(remote, "adb", &mut command, timeout)?;
 	Ok(())
+}
+
+/// Runs the `input` words of one key press on an Android device.
+pub(super) fn press(
+	target: &Target,
+	remote: Option<&Remote>,
+	words: &[String],
+	timeout: Duration,
+) -> Result<(), Error> {
+	only(target, TargetKind::Android, "key presses")?;
+	let words: Vec<&str> = words.iter().map(String::as_str).collect();
+	let mut command = tools::adb_shell_command(remote, device_id(target)?, &words)?;
+	tools::run_checked(remote, "adb", &mut command, timeout)?;
+	Ok(())
+}
+
+/// Turns an Android device, and keeps it from turning back by itself.
+pub(super) fn rotate(
+	target: &Target,
+	remote: Option<&Remote>,
+	orientation: Orientation,
+	timeout: Duration,
+) -> Result<(), Error> {
+	only(target, TargetKind::Android, "rotation")?;
+	let serial = device_id(target)?;
+	let turn = match orientation {
+		Orientation::Portrait => "0",
+		Orientation::Landscape => "1",
+	};
+
+	for (setting, value) in [("accelerometer_rotation", "0"), ("user_rotation", turn)] {
+		let mut command = tools::adb_shell_command(
+			remote,
+			serial,
+			&["settings", "put", "system", setting, value],
+		)?;
+		tools::run_checked(remote, "adb", &mut command, timeout)?;
+	}
+
+	Ok(())
+}
+
+/// Empties the focused Android input: selects all of it, then deletes.
+pub(super) fn clear_text(
+	target: &Target,
+	remote: Option<&Remote>,
+	timeout: Duration,
+) -> Result<(), Error> {
+	let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+	press(
+		target,
+		remote,
+		&words(&["input", "keycombination", "CTRL_LEFT", "A"]),
+		timeout,
+	)?;
+	press(target, remote, &words(&["input", "keyevent", "DEL"]), timeout)
 }
 
 /// Builds the `adb exec-out uiautomator dump /dev/tty` command for Android
