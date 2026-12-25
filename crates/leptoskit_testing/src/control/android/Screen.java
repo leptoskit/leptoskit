@@ -42,6 +42,8 @@ public final class Screen {
 	private static final int MAX_DEPTH = 120;
 
 	public static void main(String[] args) {
+		// The framework's own classes expect a process to have one.
+		Looper.prepareMainLooper();
 		int status = 1;
 		try (PrintStream out =
 			new PrintStream(new BufferedOutputStream(System.out), false, "UTF-8")) {
@@ -308,9 +310,6 @@ public final class Screen {
 
 	/** The context of the system itself: this process belongs to no app. */
 	private static Context context() throws Exception {
-		if (Looper.getMainLooper() == null) {
-			Looper.prepareMainLooper();
-		}
 		Class<?> type = Class.forName("android.app.ActivityThread");
 		Constructor<?> constructor = type.getDeclaredConstructor();
 		constructor.setAccessible(true);
