@@ -68,6 +68,10 @@ impl Found {
 		self.entry.bounds
 	}
 
+	pub(super) fn entry(&self) -> &RefEntry {
+		&self.entry
+	}
+
 	fn report(&self, verb: &str) -> StepValue {
 		let text = snapshot::format_ref_action(verb, &self.id, &self.entry, self.x, self.y);
 		StepValue::text(text)
@@ -307,6 +311,7 @@ impl ExecutionContext {
 				},
 				600,
 			)?;
+			self.moving = true;
 			let (next, now) = look(self)?;
 			keyboard = now.keyboard;
 			entry = next;
@@ -314,6 +319,11 @@ impl ExecutionContext {
 			if entry.bounds == before {
 				break;
 			}
+		}
+
+		// Where nothing scrolls far enough, the keyboard has to go.
+		if entry.covered && self.close_keyboard(first)? {
+			(entry, _) = look(self)?;
 		}
 
 		if entry.covered {
@@ -328,6 +338,27 @@ impl ExecutionContext {
 		Ok((entry, x, y))
 	}
 
+	/// Taps the "Done" on top of an iPhone's keyboard, if there is one.
+	fn close_keyboard(&mut self, screen: &SnapshotResult) -> Result<bool, Error> {
+		let Some(keys) = screen.keyboard else {
+			return Ok(false);
+		};
+		let done = screen.shown.iter().find(|entry| {
+			let y = entry.bounds.center().1;
+			entry.actionable
+				&& entry.label.as_deref() == Some("Done")
+				&& (keys.y1..keys.y2).contains(&y)
+		});
+
+		let Some(done) = done else {
+			return Ok(false);
+		};
+		let (x, y) = done.bounds.center();
+		self.driver()?.tap_at(x, y)?;
+		self.moving = true;
+		Ok(true)
+	}
+
 	/// Waits for the one element on the screen that `locator` names.
 	fn find_named(&mut self, locator: &Locator) -> Result<Found, Error> {
 		let deadline = Instant::now() + Duration::from_secs(self.target.wait_seconds);
@@ -339,7 +370,7 @@ impl ExecutionContext {
 			if let [entry] = matches.as_slice() {
 				let entry = entry.clone();
 				let look = |context: &mut Self| -> Result<(RefEntry, SnapshotResult), Error> {
-					let (now, _) = context.read_screen(&SnapshotOptions::default(), false)?;
+					let (now, _) = context.read_settled(&SnapshotOptions::default(), false)?;
 					let entry = closest(&now, locator)
 						.into_iter()
 						.next()
@@ -447,15 +478,20 @@ impl ExecutionContext {
 	}
 
 	fn touch(&mut self, found: &Found) -> Result<(), Error> {
+		self.touch_at(found, found.x)
+	}
+
+	/// Touches an element at `x` instead of its middle.
+	pub(super) fn touch_at(&mut self, found: &Found, x: i64) -> Result<(), Error> {
 		match found.source {
 			SnapshotSource::Adb => device::tap_point(
 				&self.target,
 				self.remote.as_ref(),
-				found.x,
+				x,
 				found.y,
 				self.tool_timeout(),
 			),
-			SnapshotSource::Driver => self.driver()?.tap_at(found.x, found.y),
+			SnapshotSource::Driver => self.driver()?.tap_at(x, found.y),
 		}
 	}
 
@@ -501,6 +537,11 @@ impl ExecutionContext {
 				.enter_text(locator, text)
 				.map(|()| StepValue::default());
 		};
+
+		if let Some(set) = self.adjust(&found, text)? {
+			return Ok(set);
+		}
+
 		self.touch(&found)?;
 
 		match found.source {
@@ -536,10 +577,9 @@ fn closest(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
 	let wanted = plain(text);
 	let near = |accepts: &dyn Fn(&str) -> bool| {
 		matching_by(screen, |entry| {
-			entry
-				.label
-				.as_deref()
-				.is_some_and(|label| accepts(&plain(label)))
+			let name = entry.label.as_ref();
+			let name = name.or_else(|| entry.value.as_ref().filter(|_| is_picker(entry)));
+			name.is_some_and(|name| accepts(&plain(name)))
 		})
 	};
 	let same = near(&|label| label == wanted);
@@ -556,7 +596,7 @@ fn closest(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
 }
 
 /// A name the way people type it.
-fn plain(name: &str) -> String {
+pub(super) fn plain(name: &str) -> String {
 	name.trim()
 		.chars()
 		.map(|letter| match letter {
@@ -569,13 +609,19 @@ fn plain(name: &str) -> String {
 		.to_lowercase()
 }
 
+/// A picker wheel has no name but what it shows.
+fn is_picker(entry: &RefEntry) -> bool {
+	entry.role.as_deref() == Some("picker") && entry.label.is_none()
+}
+
 /// What the screen shows under the name `locator` gives, without the parts
 /// that only repeat the element around them.
 fn matching(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
 	matching_by(screen, |entry| match locator {
 		Locator::Text(text) => {
 			entry.label.as_deref() == Some(text.trim())
-				|| (entry.value.as_deref() == Some(text.trim()) && !entry.actionable)
+				|| (entry.value.as_deref() == Some(text.trim())
+					&& (!entry.actionable || is_picker(entry)))
 		}
 		Locator::Id(id) => {
 			let short = id.split_once(":id/").map_or(id.as_str(), |(_, rest)| rest);

@@ -67,6 +67,7 @@ fn every_action_command_builds_its_document() {
 			DeviceCommand::Screenshot {
 				target: target(DeviceKindArg::Android, Some("emulator-5554")),
 				label: "home".to_owned(),
+				path: None,
 				out: None,
 			},
 			"device_screenshot",
@@ -76,6 +77,7 @@ fn every_action_command_builds_its_document() {
 			DeviceCommand::Screenshot {
 				target: web(),
 				label: "page".to_owned(),
+				path: None,
 				out: None,
 			},
 			"screenshot",
@@ -387,6 +389,7 @@ fn every_new_step_has_its_command() {
 		("scroll", "scroll"),
 		("scroll up --within @e2 --pages 1.5", "scroll"),
 		("scroll-to Bluetooth --direction down", "scroll_to"),
+		("swipe 10,20 30,40", "swipe"),
 		("swipe --from 10,20 --to 30,40", "swipe"),
 		("hold Row --duration 900", "hold"),
 		("long-press --at 10,20", "long_press"),
@@ -645,6 +648,7 @@ fn run_executes_documents_and_prints_their_outcome() {
 			..web()
 		},
 		label: "journey".to_owned(),
+		path: None,
 		out: None,
 	})
 	.unwrap();
@@ -866,6 +870,7 @@ fn screenshots_of_desktop_targets_use_the_session_camera() {
 	let built = document(DeviceCommand::Screenshot {
 		target: target(DeviceKindArg::Macos, None),
 		label: "window".to_owned(),
+		path: None,
 		out: None,
 	})
 	.unwrap();

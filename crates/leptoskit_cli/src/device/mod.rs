@@ -131,7 +131,10 @@ pub enum DeviceCommand {
 		/// Names the saved file.
 		#[arg(long, default_value = "screenshot")]
 		label: String,
-		/// Also copy the picture to this path.
+		/// Save the picture here too, and print only this path.
+		#[arg(value_name = "PATH", conflicts_with = "out")]
+		path: Option<PathBuf>,
+		/// The same as PATH.
 		#[arg(long, short, alias = "output", value_name = "PATH")]
 		out: Option<PathBuf>,
 	},
@@ -163,7 +166,8 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		then: ThenArgs,
 	},
-	/// Replaces the text of an input.
+	/// Replaces the text of an input, or sets a slider (`70%`) or an iPhone's
+	/// picker wheel (`15`).
 	EnterText {
 		#[command(flatten)]
 		target: TargetArgs,
@@ -229,12 +233,22 @@ pub enum DeviceCommand {
 	Swipe {
 		#[command(flatten)]
 		target: TargetArgs,
-		/// Where the finger goes down, in the coordinates `snapshot` prints.
-		#[arg(long, value_name = "X,Y", value_parser = point)]
-		from: Point,
-		/// Where the finger is lifted.
-		#[arg(long, value_name = "X,Y", value_parser = point)]
-		to: Point,
+		/// Where the finger goes down and where it is lifted, in the
+		/// coordinates `snapshot` prints.
+		#[arg(
+			value_names = ["X,Y", "X,Y"],
+			num_args = 2,
+			value_parser = point,
+			required_unless_present_all = ["from", "to"],
+			conflicts_with_all = ["from", "to"]
+		)]
+		points: Vec<Point>,
+		/// Where the finger goes down, instead of as an argument.
+		#[arg(long, value_name = "X,Y", value_parser = point, requires = "to")]
+		from: Option<Point>,
+		/// Where the finger is lifted, instead of as an argument.
+		#[arg(long, value_name = "X,Y", value_parser = point, requires = "from")]
+		to: Option<Point>,
 		/// How long the drag takes, in milliseconds.
 		#[arg(long, value_name = "MILLISECONDS")]
 		duration: Option<u64>,
@@ -302,6 +316,11 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		then: ThenArgs,
 	},
+	/// Lists the apps on an Android device or iOS simulator, with their ids.
+	Apps {
+		#[command(flatten)]
+		target: TargetArgs,
+	},
 	/// Sets light or dark appearance on an Android device or iOS simulator.
 	Appearance {
 		#[command(flatten)]
@@ -356,7 +375,7 @@ pub enum DeviceCommand {
 		path: Option<String>,
 	},
 	/// Opens an installed app, or launches a desktop binary.
-	#[command(visible_alias = "launch")]
+	#[command(visible_alias = "launch", alias = "open-app")]
 	Open {
 		#[command(flatten)]
 		target: TargetArgs,
@@ -417,7 +436,7 @@ visible text, or {\"by\": \"id\", \"value\": \"email\"} (also accessibility_id, 
 xpath). The other actions: hold, type_text, scroll, scroll_to, back, swipe,
 rotate, tap_point, long_press, pan, pinch, wait, expect_absent, expect_text,
 screenshot, source, start_app, stop_app, open_app, install_app, open_url,
-set_appearance, clear_app_data, logs. A file can name its own target, as in
+set_appearance, list_apps, clear_app_data, logs. A file can name its own target, as in
 {\"target\": {\"kind\": \"android\", \"device\": \"<ID>\"}, \"steps\": [...]}.
 Every field: https://leptoskit.dev/schemas/control.schema.json";
 
@@ -535,9 +554,9 @@ pub struct TargetArgs {
 	/// Target this machine only and skip remote discovery.
 	#[arg(long, conflicts_with = "remote")]
 	pub local: bool,
-	/// The app a session launches or attaches to: an installed identity, a
-	/// path containing a separator, or `desktop` for the whole Windows or
-	/// Linux screen.
+	/// The app a session launches or attaches to: its name, bundle id or
+	/// package, a path containing a separator, or `desktop` for the whole
+	/// Windows or Linux screen.
 	#[arg(long)]
 	pub app: Option<String>,
 	/// The page a web target opens; implies `--kind web`.
@@ -581,7 +600,8 @@ impl TextArgs {
 /// An app given as an argument, after `--identifier`, or by `--app`.
 #[derive(Args, Clone, Debug, Default)]
 pub struct AppArgs {
-	/// The app's bundle id or package, or a path. Defaults to `--app`.
+	/// The app's name, such as `Settings`, its bundle id or package, or a path.
+	/// Defaults to `--app`.
 	#[arg(value_name = "APP")]
 	pub name: Option<String>,
 	/// The same as an option.
@@ -594,7 +614,7 @@ impl AppArgs {
 		self.name
 			.or(self.identifier)
 			.or_else(|| target.app.clone())
-			.context("say which app: its bundle id or package, such as `com.apple.Preferences`")
+			.context("say which app, such as `Settings` or `com.apple.Preferences`")
 	}
 }
 
@@ -949,11 +969,20 @@ pub fn run(command: DeviceCommand) -> Result<()> {
 		}
 		DeviceCommand::Remote { command } => remote::run(command),
 		command @ DeviceCommand::Sanity { .. } => execute_sanity(command),
-		command @ DeviceCommand::Snapshot { json: false, .. } => print_screen(&document(command)?),
+		command @ (DeviceCommand::Snapshot { json: false, .. } | DeviceCommand::Apps { .. }) => {
+			print_screen(&document(command)?)
+		}
 		DeviceCommand::Screenshot {
 			target,
 			label,
+			path: Some(out),
+			..
+		}
+		| DeviceCommand::Screenshot {
+			target,
+			label,
 			out: Some(out),
+			..
 		} => save_screenshot(target, label, &out),
 		command => {
 			let shows_screen = shows_screen(&command);
@@ -993,6 +1022,7 @@ fn save_screenshot(target: TargetArgs, label: String, out: &std::path::Path) -> 
 	let built = document(DeviceCommand::Screenshot {
 		target,
 		label,
+		path: None,
 		out: None,
 	})?;
 	let outcome = leptoskit_testing::control::run_with_remotes(&built, &config::load_remotes()?);
@@ -1103,6 +1133,7 @@ fn target_args(command: &DeviceCommand) -> Option<&TargetArgs> {
 		| DeviceCommand::ExpectVisible { target, .. }
 		| DeviceCommand::ExpectText { target, .. }
 		| DeviceCommand::Source { target }
+		| DeviceCommand::Apps { target }
 		| DeviceCommand::Snapshot { target, .. }
 		| DeviceCommand::Appearance { target, .. }
 		| DeviceCommand::ClearAppData { target, .. }
@@ -1171,11 +1202,7 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			complete_document(read_json(&from)?, &target, inventory)
 				.with_context(|| format!("reading {from} as a control document"))
 		}
-		DeviceCommand::Screenshot {
-			target,
-			label,
-			out: _,
-		} => {
+		DeviceCommand::Screenshot { target, label, .. } => {
 			let resolved = target.resolve_with(inventory)?;
 			let step = if resolved.application.is_none()
 				&& resolved.kind != TargetKind::Web
@@ -1241,6 +1268,7 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			inventory,
 		),
 		command @ (DeviceCommand::OpenUrl { .. }
+		| DeviceCommand::Apps { .. }
 		| DeviceCommand::Appearance { .. }
 		| DeviceCommand::ClearAppData { .. }
 		| DeviceCommand::StartApp { .. }
@@ -1336,14 +1364,19 @@ fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> R
 		}
 		DeviceCommand::Swipe {
 			target,
+			points,
 			from,
 			to,
 			duration,
 			then,
 		} => {
+			let mut ends = points.into_iter().chain(from).chain(to);
+			let (Some(start), Some(end)) = (ends.next(), ends.next()) else {
+				bail!("a swipe goes from one point to another: `lk device swipe 200,600 200,200`");
+			};
 			let step = Step::Swipe {
-				start: from,
-				end: to,
+				start,
+				end,
 				duration_ms: duration,
 			};
 			action_document(&target, step, &then, inventory)
@@ -1379,6 +1412,7 @@ fn system_document(command: DeviceCommand, inventory: &inventory::Inventory) -> 
 			let target = open_url_target(kind, device, remote, local);
 			action_document(&target, Step::OpenUrl { url }, &then, inventory)
 		}
+		DeviceCommand::Apps { target } => one_step(&target, Step::ListApps, inventory),
 		DeviceCommand::Appearance {
 			target,
 			colors,
@@ -1936,6 +1970,7 @@ mod tests {
 		assert!(!needs_inventory(&DeviceCommand::Screenshot {
 			target: target_args(None, Some("https://example.com")),
 			label: "page".to_owned(),
+			path: None,
 			out: None,
 		}));
 

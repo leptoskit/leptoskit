@@ -10129,7 +10129,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -10422,7 +10422,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -10627,7 +10627,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -10743,7 +10743,20 @@
               "canonical_name": "--out",
               "hidden": false,
               "global": false,
-              "summary": "Also copy the picture to this path",
+              "summary": "The same as PATH",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "path",
+              "hidden": false,
+              "summary": "Save the picture here too, and print only this path",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -10850,7 +10863,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -11181,7 +11194,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -11435,7 +11448,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Replaces the text of an input",
+          "summary": "Replaces the text of an input, or sets a slider (`70%`) or an iPhone's picker wheel (`15`)",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -11525,7 +11538,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -11864,7 +11877,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -12103,7 +12116,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -12326,7 +12339,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -12587,7 +12600,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -12921,7 +12934,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -13020,10 +13033,10 @@
               "canonical_name": "--from",
               "hidden": false,
               "global": false,
-              "summary": "Where the finger goes down, in the coordinates `snapshot` prints",
+              "summary": "Where the finger goes down, instead of as an argument",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
@@ -13035,10 +13048,10 @@
               "canonical_name": "--to",
               "hidden": false,
               "global": false,
-              "summary": "Where the finger is lifted",
+              "summary": "Where the finger is lifted, instead of as an argument",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
@@ -13075,6 +13088,19 @@
                   "true",
                   "false"
                 ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "points",
+              "hidden": false,
+              "summary": "Where the finger goes down and where it is lifted, in the coordinates `snapshot` prints",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": true
               }
             }
           ]
@@ -13176,7 +13202,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -13386,7 +13412,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -13613,7 +13639,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -13907,7 +13933,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -14227,7 +14253,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -14463,6 +14489,197 @@
         {
           "path": [
             "device",
+            "apps"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Lists the apps on an Android device or iOS simulator, with their ids",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--kind"
+              ],
+              "canonical_name": "--kind",
+              "hidden": false,
+              "global": false,
+              "summary": "What to drive; inferred from `--device` or `--url` when omitted",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "ios-simulator",
+                  "ios-device",
+                  "android",
+                  "macos",
+                  "windows",
+                  "linux",
+                  "web"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--device"
+              ],
+              "canonical_name": "--device",
+              "hidden": false,
+              "global": false,
+              "summary": "The simulator UDID, device UDID, or adb serial",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--remote"
+              ],
+              "canonical_name": "--remote",
+              "hidden": false,
+              "global": false,
+              "summary": "Configured remote machine name; omit to infer from `--device` or target locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--local"
+              ],
+              "canonical_name": "--local",
+              "hidden": false,
+              "global": false,
+              "summary": "Target this machine only and skip remote discovery",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--app"
+              ],
+              "canonical_name": "--app",
+              "hidden": false,
+              "global": false,
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--url"
+              ],
+              "canonical_name": "--url",
+              "hidden": false,
+              "global": false,
+              "summary": "The page a web target opens; implies `--kind web`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--browser"
+              ],
+              "canonical_name": "--browser",
+              "hidden": false,
+              "global": false,
+              "summary": "The browser a web target uses",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "chrome",
+                  "firefox",
+                  "safari"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--endpoint"
+              ],
+              "canonical_name": "--endpoint",
+              "hidden": false,
+              "global": false,
+              "summary": "A W3C endpoint instead of the default: the Appium server, or a remote browser driver that is then not spawned locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--headful"
+              ],
+              "canonical_name": "--headful",
+              "hidden": false,
+              "global": false,
+              "summary": "Show the browser window; headless is the default",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "device",
             "appearance"
           ],
           "hidden": false,
@@ -14557,7 +14774,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -14784,7 +15001,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -14896,7 +15113,7 @@
             {
               "name": "name",
               "hidden": false,
-              "summary": "The app's bundle id or package, or a path. Defaults to `--app`",
+              "summary": "The app's name, such as `Settings`, its bundle id or package, or a path. Defaults to `--app`",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -15003,7 +15220,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -15134,7 +15351,7 @@
             {
               "name": "name",
               "hidden": false,
-              "summary": "The app's bundle id or package, or a path. Defaults to `--app`",
+              "summary": "The app's name, such as `Settings`, its bundle id or package, or a path. Defaults to `--app`",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -15241,7 +15458,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -15353,7 +15570,7 @@
             {
               "name": "name",
               "hidden": false,
-              "summary": "The app's bundle id or package, or a path. Defaults to `--app`",
+              "summary": "The app's name, such as `Settings`, its bundle id or package, or a path. Defaults to `--app`",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -15460,7 +15677,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -15666,7 +15883,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -15888,7 +16105,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -16019,7 +16236,7 @@
             {
               "name": "name",
               "hidden": false,
-              "summary": "The app's bundle id or package, or a path. Defaults to `--app`",
+              "summary": "The app's name, such as `Settings`, its bundle id or package, or a path. Defaults to `--app`",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -16126,7 +16343,7 @@
               "canonical_name": "--app",
               "hidden": false,
               "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "summary": "The app a session launches or attaches to: its name, bundle id or package, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
               "value": {
                 "kind": "string",
                 "required": false,

@@ -1663,7 +1663,11 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 		.attribute("type")
 		.filter(|value| !value.is_empty())
 		.unwrap_or_else(|| xml.tag_name().name());
-	let role = normalize_apple_role(raw_type);
+	let role = if apple::is_web_select(xml) {
+		"select".to_owned()
+	} else {
+		normalize_apple_role(raw_type)
+	};
 
 	let raw_label = xml
 		.attribute("label")
@@ -1737,6 +1741,7 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 						| "picker" | "stepper"
 						| "segmented" | "scroll"
 						| "list" | "cell" | "icon"
+						| "select"
 				)),
 	);
 
@@ -1803,7 +1808,9 @@ fn strip_android_resource_prefix(raw: &str) -> Option<String> {
 
 fn clean_id(raw: &str) -> Option<String> {
 	let cleaned = clean_text(raw)?;
-	if cleaned.chars().any(char::is_whitespace) {
+	// One with a query is made up anew each time, as Safari's tabs are.
+	if cleaned.chars().any(char::is_whitespace) || (cleaned.contains('?') && cleaned.contains('='))
+	{
 		return None;
 	}
 	Some(truncate_chars(&cleaned, MAX_ID_CHARS))
