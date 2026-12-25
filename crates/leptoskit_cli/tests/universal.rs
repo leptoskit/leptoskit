@@ -395,12 +395,11 @@ fn generated_application_shares_behavior_and_selects_platform_overrides() {
 	.expect("shared heading");
 	let index = project.join("counter_app/src/routes/index.rs");
 	let source = fs::read_to_string(&index).expect("home route");
+	let greeting = "\"Hello, leptoskit\"";
+	assert!(source.contains(greeting), "{source}");
 	fs::write(
 		&index,
-		source.replace(
-			"Text(\"Hello, leptoskit\")",
-			"Text(crate::components::heading::text())",
-		),
+		source.replace(greeting, "crate::components::heading::text()"),
 	)
 	.expect("route uses the heading module");
 	assert_counter(&compile_guest(&project, "ios"), "Hello, leptoskit");
