@@ -3,7 +3,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { answered, event, siteTasks } from "./shared.mjs";
+import { answered, event, how, siteTasks } from "./shared.mjs";
 
 const data = (context) => join(homedir(), "Library/Developer/CoreSimulator/Devices", context.device, "data");
 const simctl = (context, ...args) => context.sh("xcrun", ["simctl", ...args]);
@@ -46,7 +46,7 @@ export default {
 	host: "127.0.0.1",
 	preamble: (context) =>
 		`The iPhone simulator with id ${context.device} is booted on this machine${context.remote ? ` (remote ${context.remote})` : ""}. ` +
-		`${context.options.surface === "cli" ? "Use LeptosKit's command line tool, `lk`, to control it." : "Use the leptoskit tools to control it."} ` +
+		`${how(context)} ` +
 		"Do the task on the device itself, then reply with one short sentence that says what you did or found.",
 	/**
 	 * Starts every run from the same phone: erased, then booted. Only a
@@ -88,8 +88,8 @@ export default {
 			check: (_, answer) => {
 				const version = JSON.parse(simctl(context, "list", "devices", "--json").out);
 				const [runtime] = Object.entries(version.devices).find(([, list]) => list.some((one) => one.udid === context.device));
-				const name = version.devices[runtime].find((one) => one.udid === context.device).name;
-				return answered(answer, runtime.split("iOS-")[1].replaceAll("-", "."), name.replace(/^lk.*/, ""));
+				const model = version.devices[runtime].find((one) => one.udid === context.device).deviceTypeIdentifier;
+				return answered(answer, runtime.split("iOS-")[1].replaceAll("-", "."), model.split(".").at(-1).replaceAll("-", " "));
 			},
 		},
 		{
