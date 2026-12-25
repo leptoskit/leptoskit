@@ -24,6 +24,10 @@ pub struct Control {
 const WHEEL: &str = "XCUIElementTypePickerWheel";
 const SLIDER: &str = "XCUIElementTypeSlider";
 
+/// How wide the thumb of a slider on a web page is, whose middle never gets to
+/// the very ends of the track.
+const THUMB: i64 = 28;
+
 impl ExecutionContext {
 	/// Sets the control that was found to `wanted`, or answers nothing when it
 	/// is something to type into.
@@ -38,17 +42,10 @@ impl ExecutionContext {
 				self.turn_wheel(found, wanted)?
 			}
 			(TargetKind::IosSimulator | TargetKind::IosDevice, Some("slider")) => {
-				let position = position(wanted)?;
-				let slider = only_one(self.driver()?.controls(SLIDER)?, found)?;
-				let driver = self.driver()?;
-				driver.set_control(&slider.id, &position.to_string())?;
-				driver.control_value(&slider.id)?
+				self.slide(found, position(wanted)?)?
 			}
 			(TargetKind::Android, Some("slider")) => {
-				let Bounds { x1, x2, .. } = found.bounds();
-				#[expect(clippy::cast_possible_truncation, reason = "a place on a screen")]
-				let along = ((x2 - x1) as f64 * position(wanted)?) as i64;
-				self.touch_at(found, x1 + along)?;
+				self.touch_at(found, along(found.bounds(), position(wanted)?, 0))?;
 				return Ok(Some(StepValue::text(format!(
 					"set {}",
 					snapshot::describe(found.entry())
@@ -61,6 +58,30 @@ impl ExecutionContext {
 			"set {} to {shown:?}",
 			snapshot::describe(found.entry())
 		))))
+	}
+
+	fn slide(&mut self, found: &Found, position: f64) -> Result<String, Error> {
+		let slider = only_one(self.driver()?.controls(SLIDER)?, found)?;
+		let driver = self.driver()?;
+		driver.set_control(&slider.id, &position.to_string())?;
+		let value = driver.control_value(&slider.id)?;
+
+		if value != slider.value || reads(&value, position) {
+			return Ok(value);
+		}
+
+		// One on a web page ignores that, but follows a touch on its track.
+		self.touch_at(found, along(slider.bounds, position, THUMB))?;
+		let value = self.driver()?.control_value(&slider.id)?;
+
+		if value != slider.value || reads(&value, position) {
+			return Ok(value);
+		}
+
+		Err(Error::Configuration(format!(
+			"{} stays at {value:?}; swipe from its thumb to the place it should be at",
+			snapshot::describe(found.entry())
+		)))
 	}
 
 	fn turn_wheel(&mut self, found: &Found, wanted: &str) -> Result<String, Error> {
@@ -165,6 +186,28 @@ fn split_number(value: &str) -> (&str, &str) {
 	value.split_at(end)
 }
 
+/// Where on a slider `position` is, from its left end.
+fn along(track: Bounds, position: f64, thumb: i64) -> i64 {
+	let length = (track.x2 - track.x1 - thumb).max(0);
+	#[expect(
+		clippy::cast_possible_truncation,
+		clippy::cast_precision_loss,
+		reason = "a place on a screen"
+	)]
+	let part = (length as f64 * position).round() as i64;
+	track.x1 + thumb / 2 + part
+}
+
+/// Whether a slider's value is `position` in percent, give or take one.
+fn reads(value: &str, position: f64) -> bool {
+	value
+		.trim()
+		.trim_end_matches('%')
+		.trim()
+		.parse::<f64>()
+		.is_ok_and(|value| (value - position * 100.0).abs() <= 1.0)
+}
+
 /// A slider's position from 0 to 1, from `70%`, `70`, or `0.7`.
 fn position(wanted: &str) -> Result<f64, Error> {
 	let text = wanted.trim();
@@ -209,6 +252,23 @@ mod tests {
 		assert_eq!(wheel_titles("AM", "PM"), ["PM"]);
 		assert_eq!(wheel_titles("Today", "Thu 14 Jan"), ["Thu 14 Jan"]);
 		assert!(!shows("2 days", "2 weeks"));
+	}
+
+	#[test]
+	fn a_slider_is_touched_where_its_thumb_should_be() {
+		let track = Bounds {
+			x1: 18,
+			y1: 211,
+			x2: 388,
+			y2: 228,
+		};
+		assert_eq!(along(track, 0.0, THUMB), 32);
+		assert_eq!(along(track, 1.0, THUMB), 374);
+		assert_eq!(along(track, 0.5, 0), 203);
+		assert!(reads("70.00", 0.7));
+		assert!(reads("70 %", 0.7));
+		assert!(!reads("20.00", 0.7));
+		assert!(!reads("quiet", 0.7));
 	}
 
 	#[test]

@@ -1386,7 +1386,9 @@ fn walk_and_format(
 		visit_walk_node(xml, ctx, state, &mut stack, &mut budget);
 	}
 
-	let keyboard = ctx.layout.keyboard().map(|keyboard| {
+	// With a hardware keyboard, the one on the screen waits below it.
+	let on_screen = |keyboard: &Bounds| keyboard.y1 < ctx.screen_h;
+	let keyboard = ctx.layout.keyboard().filter(on_screen).map(|keyboard| {
 		format!(
 			"… the keyboard is open and covers the screen from y={}",
 			keyboard.y1
