@@ -1,3 +1,15 @@
 # The packages whose code is tested in full every Saturday, and how many jobs
-# share each.
+# share each. A job stops after five hours, so a package needs one for about
+# every four hours of its mutants. Measured on GitHub's machines when this was
+# written, a mutant took 10 seconds in leptoskit_config, 13 in
+# leptoskit_db_schema, and at most 6 in the others.
+leptoskit_codepush 1
+leptoskit_config 2
+leptoskit_db_schema 2
+leptoskit_form 1
+leptoskit_l10n 1
+leptoskit_query 1
+leptoskit_reactive 1
+leptoskit_router 1
+leptoskit_wire 1
 leptoskit_yoga 1
