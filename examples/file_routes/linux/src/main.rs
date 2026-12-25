@@ -434,7 +434,9 @@ mod application {
 
 #[cfg(target_os = "linux")]
 fn main() -> runtime::AppResult<()> {
-	application::run()
+	application::run().inspect_err(|error| {
+		leptoskit::gtk::show_stopped("file_routes_example", &error.to_string());
+	})
 }
 
 #[cfg(not(target_os = "linux"))]
