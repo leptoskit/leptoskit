@@ -16,6 +16,7 @@ mod support;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
+use std::time::Instant;
 
 use leptoskit_cloud::archive;
 use leptoskit_cloud::workers::BuildOutcome;
@@ -31,6 +32,7 @@ use leptoskit_cloud_worker::RunError;
 use leptoskit_cloud_worker::Saved;
 use leptoskit_cloud_worker::Settings;
 use leptoskit_cloud_worker::State;
+use leptoskit_cloud_worker::StateError;
 use leptoskit_cloud_worker::Step;
 use leptoskit_cloud_worker::Worker;
 use serde_json::json;
@@ -134,8 +136,20 @@ impl Bench {
 		self.directory.path().join("workspace")
 	}
 
+	/// Opens the state again after the last one was dropped. Its lock can
+	/// outlive it for a moment: a program that another test starts holds a copy
+	/// of every open file until it runs.
 	fn state(&self) -> State {
-		State::open(&self.state_directory()).expect("the state opens")
+		let directory = self.state_directory();
+		let end = Instant::now() + Duration::from_secs(10);
+		loop {
+			match State::open(&directory) {
+				Err(StateError::Locked(_)) if Instant::now() < end => {
+					std::thread::sleep(Duration::from_millis(10));
+				}
+				opened => return opened.expect("the state opens"),
+			}
+		}
 	}
 
 	fn control(&self) -> Control {
@@ -540,7 +554,7 @@ async fn cancelling_a_deployment_stops_its_build() {
 			.await
 			.expect(200);
 	};
-	let started = std::time::Instant::now();
+	let started = Instant::now();
 	let (step, ()) = tokio::join!(worker.step(), cancel);
 	assert_eq!(reported(&step.expect("a step")), &BuildOutcome::Stopped);
 	assert!(started.elapsed() < Duration::from_secs(60));

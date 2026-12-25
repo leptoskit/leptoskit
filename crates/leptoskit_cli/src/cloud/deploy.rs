@@ -2,6 +2,7 @@
 //! `status`, `logs`, `estimate`, and `open`.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::io::IsTerminal as _;
 use std::io::Write as _;
@@ -23,6 +24,7 @@ use leptoskit_cloud::deployments::DeployConfig;
 use leptoskit_cloud::deployments::HostedService;
 use leptoskit_cloud::deployments::ServiceFacts;
 use leptoskit_cloud::projects;
+use leptoskit_cloud::size::DatabaseExtension;
 use leptoskit_config::DbDialect;
 use leptoskit_config::DbLiveCapture;
 use leptoskit_config::LeptoskitConfig;
@@ -233,16 +235,15 @@ fn detect_rust_toolchain(dir: &Path) -> Option<String> {
 #[cfg(test)]
 #[must_use]
 pub(crate) fn app_facts(config: &LeptoskitConfig) -> AppFacts {
-	app_facts_with_layout(config, None)
+	app_facts_with_layout(config, None).unwrap()
 }
 
 /// Derives control-plane [`AppFacts`] from a loaded `leptoskit.toml` and an
 /// optional resolved monorepo [`BuildLayout`].
-#[must_use]
 pub(crate) fn app_facts_with_layout(
 	config: &LeptoskitConfig,
 	layout: Option<&BuildLayout>,
-) -> AppFacts {
+) -> Result<AppFacts> {
 	let database = config.db.as_ref().map(|db| match db.dialect {
 		DbDialect::Sqlite => DatabaseDialect::Sqlite,
 		DbDialect::Postgres => DatabaseDialect::Postgres,
@@ -279,15 +280,50 @@ pub(crate) fn app_facts_with_layout(
 			)
 		})
 		.collect();
-	AppFacts {
+	let extensions = match (&config.db, layout) {
+		(Some(db), Some(layout)) if db.dialect == DbDialect::Postgres => {
+			let root = layout.app_dir.as_ref().map_or_else(
+				|| layout.context_root.clone(),
+				|dir| layout.context_root.join(dir),
+			);
+			migrated_extensions(&root.join(&db.migrations))?
+		}
+		_ => BTreeSet::new(),
+	};
+	Ok(AppFacts {
 		database,
+		extensions,
 		live,
 		services,
 		port: Some(config.serve.port),
 		app_dir: layout.and_then(|resolved| resolved.app_dir.clone()),
 		dockerfile: layout.and_then(|resolved| resolved.dockerfile.clone()),
 		toolchain: layout.and_then(|resolved| resolved.toolchain.clone()),
+	})
+}
+
+/// The extensions the migrations in `directory` create that the cloud must
+/// create for them. An app may not have a migration yet.
+fn migrated_extensions(directory: &Path) -> Result<BTreeSet<DatabaseExtension>> {
+	let mut extensions = BTreeSet::new();
+
+	if !directory.is_dir() {
+		return Ok(extensions);
 	}
+
+	for entry in std::fs::read_dir(directory)
+		.with_context(|| format!("Could not read {}.", directory.display()))?
+	{
+		let file = entry?.path().join("migration.sql");
+
+		if file.is_file() {
+			let sql = std::fs::read_to_string(&file)
+				.with_context(|| format!("Could not read {}.", file.display()))?;
+			extensions.extend(DatabaseExtension::created_by(&sql));
+		}
+	}
+
+	Ok(extensions)
 }
 
 /// The service the cloud serves itself that `service` is, if any: a
@@ -353,7 +389,7 @@ pub(super) fn estimate(args: &CloudArgs, context: &Context) -> Result<Value> {
 			environment,
 			config: Some(DeployConfig {
 				cloud: cloud.clone(),
-				app: app_facts_with_layout(&full_config, layout.as_ref()),
+				app: app_facts_with_layout(&full_config, layout.as_ref())?,
 			}),
 			rollback_to: None,
 		}) {
@@ -461,7 +497,7 @@ pub(super) fn launch(
 	let env_name = environment(args);
 	let deploy_config = DeployConfig {
 		cloud,
-		app: app_facts_with_layout(&full_config, Some(&layout)),
+		app: app_facts_with_layout(&full_config, Some(&layout))?,
 	};
 
 	let preview = context
@@ -558,7 +594,7 @@ pub(super) fn deploy(args: &CloudArgs, context: &Context, detach: bool) -> Resul
 	let env_name = environment(args);
 	let deploy_config = DeployConfig {
 		cloud,
-		app: app_facts_with_layout(&full_config, Some(&layout)),
+		app: app_facts_with_layout(&full_config, Some(&layout))?,
 	};
 
 	ship(
@@ -1753,6 +1789,35 @@ url = "https://api.example.com"
 	}
 
 	#[test]
+	fn app_facts_name_the_extensions_postgres_migrations_create() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path();
+		let migration = root.join("backend/migrations/20261224T080000_places");
+		std::fs::create_dir_all(&migration).unwrap();
+		std::fs::write(
+			migration.join("migration.sql"),
+			"CREATE EXTENSION IF NOT EXISTS postgis;\n",
+		)
+		.unwrap();
+		let extensions = |dialect: &str| {
+			let toml = format!(
+				"schema_version = 0\n[app]\nname = \"demo\"\n[db]\ndialect = \
+				 \"{dialect}\"\nmigrations = \"backend/migrations\"\n"
+			);
+			let config = LeptoskitConfig::from_toml(&toml, root).unwrap();
+			let layout = resolve_build_layout(root, &config).unwrap();
+			app_facts_with_layout(&config, Some(&layout))
+				.unwrap()
+				.extensions
+		};
+		assert_eq!(
+			extensions("postgres"),
+			BTreeSet::from([DatabaseExtension::Postgis])
+		);
+		assert_eq!(extensions("sqlite"), BTreeSet::new());
+	}
+
+	#[test]
 	fn resolve_build_layout_handles_explicit_context_and_workspace_auto_detection() {
 		let dir = tempfile::tempdir().unwrap();
 		let root = dir.path();
@@ -1799,7 +1864,7 @@ project = "canvist-cloud"
 		);
 		assert_eq!(auto_layout.toolchain.as_deref(), Some("1.96.0"));
 
-		let facts = app_facts_with_layout(&auto_cfg, Some(&auto_layout));
+		let facts = app_facts_with_layout(&auto_cfg, Some(&auto_layout)).unwrap();
 		assert_eq!(facts.port, Some(8080));
 		assert_eq!(facts.app_dir.as_deref(), Some("services/cloud"));
 		assert_eq!(

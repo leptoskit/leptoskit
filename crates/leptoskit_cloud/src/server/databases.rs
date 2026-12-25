@@ -230,6 +230,7 @@ pub(crate) async fn step(
 			storage_limit_bytes,
 			dedicated,
 			shard,
+			extensions: row.settings.0.extensions,
 		}
 	}))
 }

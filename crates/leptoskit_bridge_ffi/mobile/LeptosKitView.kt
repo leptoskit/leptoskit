@@ -11,6 +11,7 @@ import android.os.Looper
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.TextView
 import dev.leptoskit.bridge.NativeBridge
@@ -43,8 +44,8 @@ internal object NativeFailureView {
     /** White: 17:1 against [BACKGROUND]. */
     const val TEXT: Int = 0xFFFFFFFF.toInt()
 
-    /** Identifies the view to tests and accessibility tools. */
-    const val DESCRIPTION = "leptoskit-error"
+    /** Identifies the view to tests and accessibility tools. It is neither shown nor said. */
+    const val ID = "leptoskit-error"
 
     private const val PADDING_DP = 24
     private const val TEXT_SP = 16f
@@ -55,7 +56,8 @@ internal object NativeFailureView {
     ): TextView =
         TextView(context).apply {
             text = message
-            contentDescription = DESCRIPTION
+            // Not a `contentDescription`: TalkBack would say that instead of the message.
+            accessibilityDelegate = Identified
             setTextColor(TEXT)
             setBackgroundColor(BACKGROUND)
             textSize = TEXT_SP
@@ -69,6 +71,16 @@ internal object NativeFailureView {
                     FrameLayout.LayoutParams.MATCH_PARENT,
                 )
         }
+
+    private object Identified : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(
+            host: View,
+            info: AccessibilityNodeInfo,
+        ) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.viewIdResourceName = ID
+        }
+    }
 }
 
 /** The app's lifecycle, as `lk_app_enable_lifecycle` defines it. */

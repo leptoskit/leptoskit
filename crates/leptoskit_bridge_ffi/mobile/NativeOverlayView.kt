@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityManager
 import android.widget.FrameLayout
 import android.widget.PopupWindow
 import org.json.JSONObject
@@ -208,6 +209,8 @@ internal class NativeOverlayView(
     /** The overlay's frame, in pixels from the viewport's corner. */
     private val frame = Rect()
 
+    private val screenReaders = context.getSystemService(AccessibilityManager::class.java)
+
     /** Set while the renderer takes the window down, so that is not reported as a request to close. */
     private var closing = false
     var dialog: Dialog? = null
@@ -366,7 +369,7 @@ internal class NativeOverlayView(
                                     (event.x < 0 || event.y < 0 || event.x >= view.width || event.y >= view.height)
                             )
 
-                    if (outside && !(beside && onAnchor(event))) dismissed()
+                    if (outside && !(beside && isForAnchor(event))) dismissed()
                     // Taken either way: a popup window closes itself on a touch outside that nobody takes.
                     outside
                 }
@@ -480,17 +483,31 @@ internal class NativeOverlayView(
     }
 
     /**
-     * Whether a touch is on the control the popover hangs from. A popover that leaves input focus alone lets the
+     * Whether a touch presses the control the popover hangs from. A popover that leaves input focus alone lets the
      * touch through to that control, which answers it itself.
+     *
+     * With TalkBack on ([explored]) a double tap anywhere presses what its cursor is on, and Android says that
+     * the tap was at 0, 0. The cursor tells what is pressed, which may be something in the popover too.
      */
-    private fun onAnchor(event: MotionEvent): Boolean {
-        val anchor = anchor?.takeIf { it.isAttachedToWindow } ?: return false
+    internal fun isForAnchor(
+        event: MotionEvent,
+        explored: Boolean = screenReaders?.isTouchExplorationEnabled == true,
+    ): Boolean {
+        val anchor = anchor ?: return false
+
+        if (explored && (hasCursor(anchor) || hasCursor(content))) return true
+
+        if (!anchor.isAttachedToWindow) return false
         val corner = IntArray(2).also(anchor::getLocationOnScreen)
         val x = event.rawX - corner[0]
         val y = event.rawY - corner[1]
 
         return x >= 0 && y >= 0 && x < anchor.width && y < anchor.height
     }
+
+    /** Whether TalkBack's cursor is on a view or on something in it. */
+    private fun hasCursor(view: View): Boolean =
+        view.isAccessibilityFocused || (view is ViewGroup && (0 until view.childCount).any { hasCursor(view.getChildAt(it)) })
 
     /**
      * Ties the popup window to the view it hangs from. A screen reader then goes from that view into the popup

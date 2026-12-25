@@ -38,6 +38,7 @@
 //! The sheet's fine print says what the release won't do.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use leptoskit_cloud_runtime::ReleaseSpec;
 use leptoskit_config::cloud::CloudConfig;
@@ -53,6 +54,7 @@ use crate::archive::Digest;
 use crate::archive::Limits;
 use crate::deployment::DeploymentState;
 use crate::deployment::Source;
+use crate::size::DatabaseExtension;
 use crate::workers::BuiltImage;
 use crate::workers::JobKind;
 use crate::workers::RuntimeValue;
@@ -199,6 +201,10 @@ impl HostedService {
 pub struct AppFacts {
 	/// `[db] dialect`, when the app has a database.
 	pub database: Option<DatabaseDialect>,
+	/// The extensions the app's Postgres migrations create that its own
+	/// database role may not.
+	#[serde(skip_serializing_if = "BTreeSet::is_empty")]
+	pub extensions: BTreeSet<DatabaseExtension>,
 	/// Whether the app serves live queries.
 	pub live: bool,
 	/// `[services]`, by name.

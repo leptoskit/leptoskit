@@ -1951,6 +1951,7 @@ mod tests {
 			storage_limit_bytes: None,
 			dedicated: false,
 			shard: None,
+			extensions: BTreeSet::new(),
 		}
 	}
 
@@ -2072,6 +2073,7 @@ mod tests {
 			storage_limit_bytes: None,
 			dedicated: true,
 			shard: None,
+			extensions: BTreeSet::new(),
 		});
 
 		let mut secrets = BTreeMap::from([
