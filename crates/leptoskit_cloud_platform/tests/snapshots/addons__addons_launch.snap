@@ -902,6 +902,7 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
     "cluster": {
       "name": "shared"
     },
+    "immediate": true,
     "method": "barmanObjectStore",
     "schedule": "0 0 2 * * *"
   }

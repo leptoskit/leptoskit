@@ -1777,6 +1777,32 @@ fn named(config: &PlatformConfig) -> BTreeMap<(String, String), Value> {
 		.collect()
 }
 
+/// A write-ahead log alone restores nothing.
+#[test]
+fn every_database_is_backed_up_in_full() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.postgres.shards = 2;
+	let documents = named(&config);
+	let databases = documents
+		.iter()
+		.filter(|((kind, _), document)| {
+			kind == "Cluster" && document["apiVersion"] == "postgresql.cnpg.io/v1"
+		})
+		.map(|((_, name), database)| (name, database))
+		.collect::<Vec<_>>();
+	assert_eq!(databases.len(), 3);
+
+	for (name, database) in databases {
+		let backup = &documents[&("ScheduledBackup".to_owned(), format!("{name}-daily"))];
+		assert_eq!(
+			backup["metadata"]["namespace"],
+			database["metadata"]["namespace"]
+		);
+		assert_eq!(backup["spec"]["cluster"]["name"], **name);
+		assert_eq!(backup["spec"]["immediate"], true);
+	}
+}
+
 /// Traefik answers a route with `tls` only over TLS, and a tunnel comes in
 /// without it.
 #[test]

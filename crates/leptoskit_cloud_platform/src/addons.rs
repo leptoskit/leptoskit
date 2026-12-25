@@ -387,6 +387,26 @@ fn set_image(cluster: &mut Value, image: Option<&str>) {
 	}
 }
 
+/// Backs `cluster` up in full every day, and once as soon as this is there: its
+/// write-ahead log can only be replayed on top of a full backup.
+fn daily_backup(namespace: &str, cluster: &str, schedule: &str) -> Value {
+	object(
+		"postgresql.cnpg.io/v1",
+		"ScheduledBackup",
+		&format!("{cluster}-daily"),
+		Some(namespace),
+		json!({
+			"spec": {
+				"schedule": schedule,
+				"immediate": true,
+				"backupOwnerReference": "self",
+				"cluster": {"name": cluster},
+				"method": "barmanObjectStore"
+			}
+		}),
+	)
+}
+
 /// The certificates of the origin's own, and who issues them. A tunnel that
 /// ends TLS at the edge needs none (see `addons.cloudflare_api_secret`).
 fn certificates(config: &PlatformConfig) -> Documents {
@@ -649,7 +669,6 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 					format!("shared-{shard}")
 				};
 
-				let backup_name = format!("{cluster_name}-daily");
 				let destination_path = if shard == 1 {
 					format!("s3://{}/{region}/{name}", config.postgres.wal_bucket)
 				} else {
@@ -703,20 +722,7 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 				documents.push(("30-database", shared));
 				documents.push((
 					"30-database",
-					object(
-						"postgresql.cnpg.io/v1",
-						"ScheduledBackup",
-						&backup_name,
-						Some("database"),
-						json!({
-							"spec": {
-								"schedule": "0 0 2 * * *",
-								"backupOwnerReference": "self",
-								"cluster": {"name": cluster_name},
-								"method": "barmanObjectStore"
-							}
-						}),
-					),
+					daily_backup("database", &cluster_name, "0 0 2 * * *"),
 				));
 
 				if config.postgres.pooler.enabled {
