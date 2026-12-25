@@ -1,6 +1,13 @@
 // Runs one task with OpenCode and reads its JSON events.
 import { spawnSync } from "node:child_process";
-import { createWriteStream, mkdirSync, writeFileSync } from "node:fs";
+import {
+	cpSync,
+	createWriteStream,
+	existsSync,
+	mkdirSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { shellWith } from "./shell.mjs";
 
@@ -147,6 +154,14 @@ export function opencode(
 	// sign-in is in OpenCode's data directory and is still found.
 	const settings = join(directory, "config");
 	mkdirSync(settings, { recursive: true });
+	// `lk` keeps its remotes in the same place.
+	const remotes = join(
+		environment.XDG_CONFIG_HOME || join(homedir(), ".config"),
+		"leptoskit",
+	);
+	if (existsSync(remotes)) {
+		cpSync(remotes, join(settings, "leptoskit"), { recursive: true });
+	}
 	const args = [
 		"run",
 		"--format",

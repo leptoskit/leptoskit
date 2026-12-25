@@ -184,14 +184,21 @@ impl Layout {
 		}
 
 		// The input view adds the bar above the keys. It is there without a
-		// keyboard too, empty or off the screen.
+		// keyboard too, empty or off the screen, and for a moment after typing
+		// it is as large as the screen.
 		layout.keyboard = keyboard.map(|keys| match input_view {
-			Some(view) if view.y1 < keys.y2 && view.y2 > keys.y1 => Bounds {
-				x1: keys.x1.min(view.x1),
-				y1: keys.y1.min(view.y1),
-				x2: keys.x2.max(view.x2),
-				y2: keys.y2.max(view.y2),
-			},
+			Some(view)
+				if view.y1 < keys.y2
+					&& view.y2 > keys.y1
+					&& keys.y1 - view.y1 <= keys.y2 - keys.y1 =>
+			{
+				Bounds {
+					x1: keys.x1.min(view.x1),
+					y1: keys.y1.min(view.y1),
+					x2: keys.x2.max(view.x2),
+					y2: keys.y2.max(view.y2),
+				}
+			}
 			_ => keys,
 		});
 		layout.read_keyboard_bar(root);
@@ -650,6 +657,19 @@ mod tests {
 			]
 		);
 		assert_eq!(screen.keyboard.unwrap().y1, 500);
+	}
+
+	#[test]
+	fn an_input_view_as_large_as_the_screen_covers_nothing() {
+		let keys = element("Keyboard", [0, 590, 402, 226], "", "");
+		let done = element("Button", [340, 80, 40, 36], r#"label="Done""#, "");
+		let covered_from = |view: [i64; 4]| {
+			let view = element("Other", view, r#"name="inputView""#, "");
+			screen(&(done.clone() + &view + &keys)).keyboard.unwrap().y1
+		};
+
+		assert_eq!(covered_from([0, 573, 402, 301]), 573);
+		assert_eq!(covered_from([0, 0, 402, 874]), 590);
 	}
 
 	#[test]
