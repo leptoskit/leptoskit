@@ -418,7 +418,9 @@ mod application {
 
 #[cfg(target_os = "windows")]
 fn main() -> runtime::AppResult<()> {
-	application::run()
+	application::run().inspect_err(|error| {
+		leptoskit::windows::show_stopped("__NAME__", &error.to_string());
+	})
 }
 
 #[cfg(not(target_os = "windows"))]

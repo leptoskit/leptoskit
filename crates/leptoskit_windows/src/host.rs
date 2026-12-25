@@ -40,6 +40,32 @@ struct HostState {
 	settings_changed: Cell<bool>,
 }
 
+/// Says that an application stopped and why, in a message box, and returns
+/// once the person closes it.
+///
+/// An application calls this after its window closed over an error, which
+/// otherwise only reaches a terminal.
+pub fn show_stopped(application: &str, reason: &str) {
+	let (title, text) = (wide(application), wide(reason));
+
+	// SAFETY: Both strings end in a zero and outlive the call, which returns
+	// once the box is closed.
+	unsafe {
+		let mut message = MSG::default();
+
+		// The closed window left a request to quit, which would close the box
+		// as it opens.
+		while PeekMessageW(&raw mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE).as_bool() {}
+
+		MessageBoxW(
+			None,
+			PCWSTR(text.as_ptr()),
+			PCWSTR(title.as_ptr()),
+			MB_OK | MB_ICONERROR | MB_SETFOREGROUND,
+		);
+	}
+}
+
 /// An owned Win32 top-level window and message loop on the current UI thread.
 pub struct WindowsWindow {
 	hwnd: HWND,
