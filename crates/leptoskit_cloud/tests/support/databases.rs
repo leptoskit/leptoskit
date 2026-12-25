@@ -64,10 +64,13 @@ pub async fn staging(shop: &Shop<'_>) {
 /// Deploys `bytes`, a Postgres app, to `environment` and builds it, leaving
 /// its release queued. Returns the deployment's number.
 async fn build(shop: &Shop<'_>, environment: &str, bytes: &[u8]) -> u64 {
+	build_app(shop, environment, json!({ "database": "postgres" }), bytes).await
+}
+
+/// Builds `bytes` as the app that `facts` describe.
+async fn build_app(shop: &Shop<'_>, environment: &str, facts: Value, bytes: &[u8]) -> u64 {
 	let digest = shop.upload(bytes).await;
-	let deployed = shop
-		.deploy(environment, &digest, json!({ "database": "postgres" }))
-		.await;
+	let deployed = shop.deploy(environment, &digest, facts).await;
 	let number = deployed.expect(200).json()["number"]
 		.as_u64()
 		.expect("a number");
@@ -642,6 +645,25 @@ pub async fn a_shared_database_routes_through_the_pooler_and_carries_its_quota(a
 	assert!(
 		url.contains(&format!("@{pooler_host}:6432/{name}?sslmode=require")),
 		"expected app DATABASE_URL to route through pooler: {url}"
+	);
+	shop.cluster.finish(&release, applied()).await.expect(200);
+}
+
+/// The extensions an app's migrations create that only an administrator may
+/// reach the cluster's worker with the release that first needs them, though
+/// the environment's database was made before.
+pub async fn a_shared_database_carries_the_extensions_its_app_needs(app: &App) {
+	let shop = Shop::open(app).await;
+	with_postgres(&shop, 5432).await;
+	let (_, release) = ship(&shop, "production", b"no places").await;
+	assert!(release["input"]["database"].get("extensions").is_none());
+
+	let facts = json!({ "database": "postgres", "extensions": ["postgis"] });
+	let _ = build_app(&shop, "production", facts, b"places").await;
+	let release = shop.cluster.take().await;
+	assert_eq!(
+		release["input"]["database"]["extensions"],
+		json!(["postgis"])
 	);
 	shop.cluster.finish(&release, applied()).await.expect(200);
 }
