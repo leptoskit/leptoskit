@@ -719,6 +719,19 @@ pub fn generate(config: &PlatformConfig) -> Result<Generated, PlatformError> {
 					}),
 				);
 				set_image(&mut shared, config.postgres.image.as_deref());
+
+				if config.postgres.pooler.enabled {
+					// The pooler answers apps with the server's certificate,
+					// which CloudNativePG makes for the server's own Services
+					// alone. An app checks the name it connected to.
+					let pooler = format!("{cluster_name}-pooler-rw");
+					shared["spec"]["certificates"]["serverAltDNSNames"] = json!([
+						pooler,
+						format!("{pooler}.database"),
+						format!("{pooler}.database.svc"),
+						format!("{pooler}.database.svc.cluster.local"),
+					]);
+				}
 				documents.push(("30-database", shared));
 				documents.push((
 					"30-database",

@@ -215,8 +215,9 @@ pub struct ClusterPostgres {
 	pub host: String,
 	pub port: u16,
 	/// Whether it takes TLS connections: every `DATABASE_URL` ends
-	/// `?sslmode=require` or `?sslmode=disable`. It must be said. `require`
-	/// encrypts and doesn't check the server's certificate.
+	/// `?sslmode=require` or `?sslmode=disable`. It must be said. Whether
+	/// `require` checks the server's certificate is up to the client:
+	/// `leptoskit_db` does, with the authority the cluster's worker gives it.
 	pub tls: bool,
 	/// Optional `PgBouncer` pooler Service host (such as
 	/// `shared-pooler-rw.leptoskit-postgres.svc`). When set, app processes

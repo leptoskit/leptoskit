@@ -650,6 +650,7 @@ fn validate_toleration(toleration: &TolerationSpec) -> Result<(), ManifestError>
 pub struct SecretValues {
 	inner: BTreeMap<String, String>,
 	image_pull: Option<RegistryLogin>,
+	postgres_ca: Option<String>,
 }
 
 /// How a registry is signed in to, to pull a release's images.
@@ -667,6 +668,7 @@ impl SecretValues {
 		Self {
 			inner,
 			image_pull: None,
+			postgres_ca: None,
 		}
 	}
 
@@ -685,6 +687,22 @@ impl SecretValues {
 			password: password.into(),
 		});
 		self
+	}
+
+	/// These values, and `certificates`: the authorities, in PEM, that signed
+	/// the certificate of the shared Postgres server the release's
+	/// `DATABASE_URL` names. They are no secret, only what an app needs to
+	/// check that server before it sends its password.
+	#[must_use]
+	pub fn with_postgres_ca(mut self, certificates: impl Into<String>) -> Self {
+		self.postgres_ca = Some(certificates.into());
+		self
+	}
+
+	/// The certificates [`with_postgres_ca`](Self::with_postgres_ca) added.
+	#[must_use]
+	pub fn postgres_ca(&self) -> Option<&str> {
+		self.postgres_ca.as_deref()
 	}
 
 	/// The value one key holds, for the one place a Secret is written.
@@ -991,6 +1009,7 @@ pub struct CnpgCluster {
 pub struct CnpgClusterSpec {
 	pub instances: u16,
 	pub enable_superuser_access: bool,
+	pub certificates: CnpgCertificates,
 	pub bootstrap: CnpgBootstrap,
 	pub postgresql: CnpgPostgresqlConfig,
 	pub resources: core::ResourceRequirements,
@@ -999,6 +1018,13 @@ pub struct CnpgClusterSpec {
 	pub affinity: Option<CnpgAffinity>,
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub backup: Option<CnpgBackup>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CnpgCertificates {
+	/// Names the server's certificate is good for, besides its own Services'.
+	#[serde(rename = "serverAltDNSNames")]
+	pub server_alt_dns_names: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1150,7 +1176,9 @@ pub fn manifests(
 	objects.extend(dedicated_database_objects(
 		spec, cluster, &namespace, &labels,
 	));
-	objects.extend(deployment_objects(spec, cluster, &namespace, &labels)?);
+	objects.extend(deployment_objects(
+		spec, cluster, secrets, &namespace, &labels,
+	)?);
 	objects.extend(service_objects(spec, &namespace, &labels));
 	objects.extend(platform_objects(spec, &namespace, &labels));
 
@@ -1251,21 +1279,7 @@ pub fn manifests(
 		}
 
 		if !process.secret_env.is_empty() {
-			let mut checksum = Sha256::new();
-
-			for key in process.secret_env.values() {
-				let value = secrets
-					.get(key)
-					.ok_or_else(|| ManifestError::MissingSecret {
-						process: process.name.clone(),
-						key: key.clone(),
-						variable: String::new(),
-					})?;
-				checksum.update((key.len() as u64).to_be_bytes());
-				checksum.update(key);
-				checksum.update((value.len() as u64).to_be_bytes());
-				checksum.update(value);
-			}
+			let checksum = secrets_checksum(process, secrets)?;
 
 			if let Some(deployment_spec) = &mut deployment.spec {
 				deployment_spec
@@ -1274,15 +1288,34 @@ pub fn manifests(
 					.get_or_insert_default()
 					.annotations
 					.get_or_insert_default()
-					.insert(
-						"leptoskit.cloud/secrets-checksum".to_owned(),
-						format!("{:x}", checksum.finalize()),
-					);
+					.insert("leptoskit.cloud/secrets-checksum".to_owned(), checksum);
 			}
 		}
 	}
 
 	Ok(objects)
+}
+
+/// What changes when any value `process` reads does, so that a new value
+/// starts new pods.
+fn secrets_checksum(process: &Process, secrets: &SecretValues) -> Result<String, ManifestError> {
+	let mut checksum = Sha256::new();
+
+	for key in process.secret_env.values() {
+		let value = secrets
+			.get(key)
+			.ok_or_else(|| ManifestError::MissingSecret {
+				process: process.name.clone(),
+				key: key.clone(),
+				variable: String::new(),
+			})?;
+		checksum.update((key.len() as u64).to_be_bytes());
+		checksum.update(key);
+		checksum.update((value.len() as u64).to_be_bytes());
+		checksum.update(value);
+	}
+
+	Ok(format!("{:x}", checksum.finalize()))
 }
 
 /// The labels every object of the release carries: who manages it and which
@@ -1845,6 +1878,87 @@ fn service_account_object(namespace: &str, labels: &BTreeMap<String, String>) ->
 	})
 }
 
+/// The Secret holding the authority behind the release's `DATABASE_URL`, when
+/// one of its processes has that address and the authority is known. A
+/// dedicated server's is the one `CloudNativePG` keeps beside it.
+fn postgres_ca_secret(spec: &ReleaseSpec, secrets: &SecretValues) -> Option<&'static str> {
+	if !spec.processes.iter().any(trusts_postgres_ca) {
+		return None;
+	}
+
+	if spec.database.is_some() {
+		return Some("db-ca");
+	}
+
+	(spec.policy.database.is_some() && secrets.postgres_ca.is_some()).then_some(POSTGRES_CA_SECRET)
+}
+
+/// Whether `process` is given the authority: it has the database's address,
+/// and names no authority of its own.
+fn trusts_postgres_ca(process: &Process) -> bool {
+	process.secret_env.contains_key("DATABASE_URL")
+		&& !process.env.contains_key(POSTGRES_CA_VARIABLE)
+		&& !process.secret_env.contains_key(POSTGRES_CA_VARIABLE)
+}
+
+/// Gives the processes in `objects` that have the database's address the
+/// certificates of its authority, as a file that `leptoskit_db` and libpq read
+/// by themselves. The whole directory is mounted, because a file mounted alone
+/// never sees the authority's renewal.
+fn trust_postgres_ca(spec: &ReleaseSpec, secrets: &SecretValues, objects: &mut [Object]) {
+	let Some(secret) = postgres_ca_secret(spec, secrets) else {
+		return;
+	};
+
+	for object in objects {
+		let Object::Deployment(deployment) = object else {
+			continue;
+		};
+		let trusts = spec.processes.iter().any(|process| {
+			Some(&process.name) == deployment.metadata.name.as_ref() && trusts_postgres_ca(process)
+		});
+		let Some(pod) = deployment
+			.spec
+			.as_mut()
+			.and_then(|deployment| deployment.template.spec.as_mut())
+			.filter(|_| trusts)
+		else {
+			continue;
+		};
+		pod.volumes.get_or_insert_default().push(core::Volume {
+			name: POSTGRES_CA_SECRET.to_owned(),
+			secret: Some(core::SecretVolumeSource {
+				secret_name: Some(secret.to_owned()),
+				// `CloudNativePG` keeps the authority's key in the same Secret.
+				items: Some(vec![core::KeyToPath {
+					key: POSTGRES_CA_KEY.to_owned(),
+					path: POSTGRES_CA_KEY.to_owned(),
+					mode: None,
+				}]),
+				..Default::default()
+			}),
+			..Default::default()
+		});
+
+		for container in &mut pod.containers {
+			container
+				.volume_mounts
+				.get_or_insert_default()
+				.push(core::VolumeMount {
+					name: POSTGRES_CA_SECRET.to_owned(),
+					mount_path: POSTGRES_CA_DIRECTORY.to_owned(),
+					read_only: Some(true),
+					..Default::default()
+				});
+			container.env.get_or_insert_default().push(core::EnvVar {
+				name: POSTGRES_CA_VARIABLE.to_owned(),
+				value: Some(format!("{POSTGRES_CA_DIRECTORY}/{POSTGRES_CA_KEY}")),
+				value_from: None,
+			});
+		}
+	}
+}
+
 /// One Secret per process that reads any, plus `db-credentials` when the
 /// release provisions a dedicated CNPG database — with the values
 /// base64-encoded into the data, the only place a secret value ever appears.
@@ -1913,6 +2027,21 @@ fn secret_objects(
 		}));
 	}
 
+	if let Some(certificates) = &secrets.postgres_ca
+		&& postgres_ca_secret(spec, secrets) == Some(POSTGRES_CA_SECRET)
+	{
+		objects.push(Object::Secret(core::Secret {
+			metadata: object_meta(Some(namespace), POSTGRES_CA_SECRET, labels),
+			type_: Some("Opaque".to_owned()),
+			data: Some(BTreeMap::from([(
+				POSTGRES_CA_KEY.to_owned(),
+				ByteString(certificates.as_bytes().to_vec()),
+			)])),
+			immutable: None,
+			string_data: None,
+		}));
+	}
+
 	if let Some(login) = &secrets.image_pull {
 		let config = serde_json::json!({
 			"auths": {
@@ -1962,6 +2091,16 @@ fn claim_objects(
 	}
 
 	objects
+}
+
+/// The names a Service answers to within its cluster.
+fn service_names(service: &str, namespace: &str) -> Vec<String> {
+	vec![
+		service.to_owned(),
+		format!("{service}.{namespace}"),
+		format!("{service}.{namespace}.svc"),
+		format!("{service}.{namespace}.svc.cluster.local"),
+	]
 }
 
 fn dedicated_database_objects(
@@ -2041,6 +2180,11 @@ fn dedicated_cnpg_cluster(
 		spec: CnpgClusterSpec {
 			instances: db.instances,
 			enable_superuser_access: false,
+			certificates: CnpgCertificates {
+				// The pooler answers with the server's certificate, which
+				// CloudNativePG makes for the server's own Services alone.
+				server_alt_dns_names: service_names("db-pooler", namespace),
+			},
 			bootstrap: CnpgBootstrap {
 				initdb: CnpgInitDb {
 					database: db.name.clone(),
@@ -2147,13 +2291,17 @@ fn dedicated_cnpg_pooler(
 fn deployment_objects(
 	spec: &ReleaseSpec,
 	cluster: &ClusterProfile,
+	secrets: &SecretValues,
 	namespace: &str,
 	labels: &BTreeMap<String, String>,
 ) -> Result<Vec<Object>, ManifestError> {
-	spec.processes
+	let mut objects = spec
+		.processes
 		.iter()
 		.map(|process| deployment(spec, cluster, process, namespace, labels))
-		.collect()
+		.collect::<Result<Vec<_>, _>>()?;
+	trust_postgres_ca(spec, secrets, &mut objects);
+	Ok(objects)
 }
 
 fn deployment(
@@ -2867,6 +3015,17 @@ fn host_tls(
 /// The Secret that holds the login a release's images are pulled with. No
 /// process's own Secret has this name: those end in `-secrets`.
 const IMAGE_PULL_SECRET: &str = "image-pull";
+
+/// The Secret an environment's processes read their shared Postgres server's
+/// authority from.
+pub(crate) const POSTGRES_CA_SECRET: &str = "postgres-ca";
+
+/// The certificates' key in that Secret, and their file's name.
+pub(crate) const POSTGRES_CA_KEY: &str = "ca.crt";
+
+/// Where a process finds that file, and the variable that says so.
+const POSTGRES_CA_DIRECTORY: &str = "/etc/leptoskit/postgres-ca";
+const POSTGRES_CA_VARIABLE: &str = "PGSSLROOTCERT";
 
 fn secret_name(process: &Process) -> String {
 	format!("{}-secrets", process.name)

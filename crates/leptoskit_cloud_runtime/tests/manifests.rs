@@ -1361,6 +1361,16 @@ fn an_app_with_a_dedicated_database_renders_cnpg_cluster_pooler_and_policy() {
 	let yaml = as_yaml(&objects);
 	insta::assert_snapshot!("an_app_with_a_dedicated_database", yaml);
 
+	// The authority CloudNativePG keeps beside its key, and not that key; and
+	// a certificate good for the name the address gives.
+	assert_eq!(
+		authority_of(&pod_of(&objects, "app")),
+		Some((
+			"/etc/leptoskit/postgres-ca/ca.crt".to_owned(),
+			"db-ca".to_owned()
+		))
+	);
+
 	// Structural checks: Cluster/db, Pooler/db-pooler, Secret/db-credentials,
 	// and NetworkPolicy.
 	assert!(
@@ -1447,4 +1457,105 @@ fn uploaded_assets_redirect_only_this_releases_hosts_to_the_immutable_directory(
 			)
 		);
 	}
+}
+
+const AUTHORITY: &str = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+
+/// `name`'s Deployment, and the pod it makes.
+fn pod_of(objects: &[Object], name: &str) -> serde_json::Value {
+	let deployment = objects
+		.iter()
+		.find(|object| object.kind() == "Deployment" && object.name() == Some(name))
+		.expect("its Deployment");
+	serde_json::to_value(deployment).expect("json")["spec"]["template"]["spec"].clone()
+}
+
+/// The file `pod`'s container is told to read the authority from, when the
+/// pod really has it: the mount, and the one key of the Secret behind it.
+fn authority_of(pod: &serde_json::Value) -> Option<(String, String)> {
+	let container = &pod["containers"][0];
+	let file = container["env"]
+		.as_array()?
+		.iter()
+		.find(|variable| variable["name"] == "PGSSLROOTCERT")?["value"]
+		.as_str()?;
+	let (directory, key) = file.rsplit_once('/')?;
+	let mount = container["volumeMounts"]
+		.as_array()?
+		.iter()
+		.find(|mount| mount["mountPath"] == directory)?;
+	assert_eq!(mount["readOnly"], true);
+	// A file mounted by `subPath` never sees its Secret change.
+	assert_eq!(mount["subPath"], serde_json::Value::Null);
+	let secret = &pod["volumes"]
+		.as_array()?
+		.iter()
+		.find(|volume| volume["name"] == mount["name"])?["secret"];
+	assert_eq!(
+		secret["items"],
+		serde_json::json!([{"key": key, "path": key}])
+	);
+	Some((file.to_owned(), secret["secretName"].as_str()?.to_owned()))
+}
+
+#[test]
+fn an_app_on_the_shared_server_is_given_its_authority() {
+	let (mut spec, cluster, _) = app_with_services();
+	spec.processes[0].secret_env =
+		BTreeMap::from([("DATABASE_URL".to_owned(), "DATABASE_URL".to_owned())]);
+	spec.policy.database = Some(DatabaseAccess {
+		namespace: "database".to_owned(),
+		port: 5432,
+		pooler_port: None,
+	});
+	let values = || {
+		SecretValues::new(BTreeMap::from([
+			(
+				"DATABASE_URL".to_owned(),
+				"postgres://env:pw@shared-pooler-rw.database.svc:5432/env?sslmode=require"
+					.to_owned(),
+			),
+			("search-token".to_owned(), "token".to_owned()),
+		]))
+	};
+	let secret = |objects: &[Object]| {
+		objects
+			.iter()
+			.find(|object| object.kind() == "Secret" && object.name() == Some("postgres-ca"))
+			.map(|object| serde_json::to_value(object).expect("json"))
+	};
+
+	// Without one, on a cluster whose server a public authority signed,
+	// nothing is said about it.
+	let objects = build(&spec, &cluster, &values());
+	assert_eq!(authority_of(&pod_of(&objects, "app")), None);
+	assert_eq!(secret(&objects), None);
+
+	let objects = build(&spec, &cluster, &values().with_postgres_ca(AUTHORITY));
+	assert_eq!(
+		authority_of(&pod_of(&objects, "app")),
+		Some((
+			"/etc/leptoskit/postgres-ca/ca.crt".to_owned(),
+			"postgres-ca".to_owned()
+		))
+	);
+	assert_eq!(
+		secret(&objects).expect("its Secret")["data"],
+		serde_json::json!({
+			"ca.crt": serde_json::to_value(ByteString(AUTHORITY.into())).unwrap()
+		})
+	);
+	// A service without the address isn't told of it.
+	assert_eq!(authority_of(&pod_of(&objects, "search")), None);
+
+	// An app that names its own authority keeps it.
+	spec.processes[0].env =
+		BTreeMap::from([("PGSSLROOTCERT".to_owned(), "/app/own.crt".to_owned())]);
+	let objects = build(&spec, &cluster, &values().with_postgres_ca(AUTHORITY));
+	let pod = pod_of(&objects, "app");
+	assert_eq!(
+		pod["containers"][0]["env"],
+		serde_json::json!([{"name": "PGSSLROOTCERT", "value": "/app/own.crt"}])
+	);
+	assert_eq!(secret(&objects), None);
 }

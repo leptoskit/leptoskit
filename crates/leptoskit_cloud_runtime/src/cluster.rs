@@ -10,6 +10,7 @@ use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::apps::v1::ReplicaSet;
 use k8s_openapi::api::core::v1::Namespace;
 use k8s_openapi::api::core::v1::Pod;
+use k8s_openapi::api::core::v1::Secret;
 use kube::Client;
 use kube::Config;
 use kube::ResourceExt;
@@ -37,6 +38,8 @@ use crate::Runtime;
 use crate::RuntimeError;
 use crate::RuntimeFuture;
 use crate::SecretValues;
+use crate::kubernetes::POSTGRES_CA_KEY;
+use crate::kubernetes::POSTGRES_CA_SECRET;
 use crate::manifests;
 
 const MANAGED: &str = "app.kubernetes.io/managed-by";
@@ -711,6 +714,27 @@ impl Runtime for Cluster {
 				.map_err(|_| {
 					RuntimeError::Other("namespace deletion deadline exceeded".to_owned())
 				})?
+		})
+	}
+
+	fn renew_postgres_ca(
+		&self,
+		environment: &EnvironmentRef,
+		certificates: &str,
+	) -> RuntimeFuture<'_, Result<(), RuntimeError>> {
+		let namespace = environment.namespace();
+		let renewed = serde_json::json!({"stringData": {POSTGRES_CA_KEY: certificates}});
+		Box::pin(async move {
+			// A merge changes a Secret that is there and never makes one.
+			deleted(
+				Api::<Secret>::namespaced(self.client.clone(), &namespace)
+					.patch(
+						POSTGRES_CA_SECRET,
+						&PatchParams::default(),
+						&Patch::Merge(&renewed),
+					)
+					.await,
+			)
 		})
 	}
 

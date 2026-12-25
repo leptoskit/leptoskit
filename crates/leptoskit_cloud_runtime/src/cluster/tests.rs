@@ -356,6 +356,37 @@ async fn status_logs_destroy_and_already_absent_destroy() {
 }
 
 #[tokio::test]
+async fn a_renewed_postgres_authority_changes_only_a_secret_that_is_there() {
+	let environment = fixture().environment;
+
+	for (code, renewed) in [(None, true), (Some(404), true), (Some(403), false)] {
+		let (cluster, script, task) = server(Script {
+			code,
+			..Script::default()
+		})
+		.await;
+		let answer = cluster.renew_postgres_ca(&environment, "renewed").await;
+		assert_eq!(answer.is_ok(), renewed, "{code:?}: {answer:?}");
+
+		let requests = script.lock().unwrap().requests.clone();
+		assert_eq!(requests.len(), 1);
+		let (method, uri, headers, body) = &requests[0];
+		assert_eq!(method, Method::PATCH);
+		assert_eq!(
+			uri.trim_end_matches('?'),
+			format!(
+				"/api/v1/namespaces/{}/secrets/postgres-ca",
+				environment.namespace()
+			)
+		);
+		// A merge, which never creates: server-side apply would.
+		assert_eq!(headers["content-type"], "application/merge-patch+json");
+		assert_eq!(body, &json!({"stringData": {"ca.crt": "renewed"}}));
+		task.abort();
+	}
+}
+
+#[tokio::test]
 async fn rollout_failures_name_process_and_real_reason() {
 	for reason in [
 		"ImagePullBackOff",

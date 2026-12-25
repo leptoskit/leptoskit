@@ -863,6 +863,14 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
       },
       "retentionPolicy": "30d"
     },
+    "certificates": {
+      "serverAltDNSNames": [
+        "shared-pooler-rw",
+        "shared-pooler-rw.database",
+        "shared-pooler-rw.database.svc",
+        "shared-pooler-rw.database.svc.cluster.local"
+      ]
+    },
     "enableSuperuserAccess": true,
     "env": [
       {
