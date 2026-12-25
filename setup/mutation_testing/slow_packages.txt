@@ -3,3 +3,4 @@
 #
 #     devenv shell -- test:mutants package <name> --limit 20
 leptoskit_cli: its tests build whole apps
+leptoskit_cloud: its tests take 14 minutes

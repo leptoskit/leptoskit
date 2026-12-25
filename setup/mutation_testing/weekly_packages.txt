@@ -3,6 +3,9 @@
 # every four hours of its mutants. Measured on GitHub's machines when this was
 # written, a mutant took 10 seconds in leptoskit_config, 13 in
 # leptoskit_db_schema, and at most 6 in the others.
+#
+# leptoskit_agent_ui, leptoskit_bridge, leptoskit_tui and leptoskit_web are as
+# quick, and would add about five hours in all.
 leptoskit_codepush 1
 leptoskit_config 2
 leptoskit_db_schema 2

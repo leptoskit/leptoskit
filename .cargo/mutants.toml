@@ -7,7 +7,7 @@ all_features = true
 # `--tests` is the unit and integration tests, without doc tests: they show how
 # to use an item more than they check it, and take the longest to build. The
 # compile-fail tests build whole fixtures for each mutant.
-additional_cargo_test_args = ["--tests", "--", "--skip", "compile_errors"]
+additional_cargo_test_args = ["--tests", "--", "--skip", "compile_errors", "--skip", "compile_outcomes"]
 
 # Only what ships in a crate.
 examine_globs = ["crates/*/src/**/*.rs"]

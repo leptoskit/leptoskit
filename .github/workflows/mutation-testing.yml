@@ -153,6 +153,10 @@ jobs:
           prefix-key: mutation-testing
           save-if: false
 
+      # Some tests build generated projects with `cargo --offline`.
+      - name: fetch the crates
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu --target wasm32-unknown-unknown
+
       - name: install cargo-mutants
         uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
         with:
