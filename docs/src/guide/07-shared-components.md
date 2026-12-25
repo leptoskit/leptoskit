@@ -268,6 +268,7 @@ pub fn ClipRow(title: String) -> Element {
 ```
 
 - **`hover:` classes** change colours, opacity, and the cursor while the pointer rests on the element. A row stays lit while the pointer is on a button inside it.
+- **`focus-visible:` classes** change the same things on the web, while the control has the focus and was reached with the keyboard. Native apps ignore them and draw the platform's own focus ring. There is no `focus:` variant.
 - **`.tooltip(…)`** shows a short hint after the pointer rests a moment. It suits icon-only buttons. A keyboard or a finger cannot open it, so give the button its full name too, as `Pressable` takes above.
 - **`.on_context_menu(…)`** reports a right-click, with the point in the window. Open a [`Menu`](https://docs.rs/leptoskit_aria/latest/leptoskit_aria/struct.Menu.html) there, and keep every action reachable another way.
 
@@ -331,8 +332,8 @@ pub fn panel(classes: &str) -> Result<Element, ClassError> {
 }
 
 let error =
-	panel("md:hover:bg-red-500").expect_err("hover styles are unsupported");
-assert_eq!(error.class, "md:hover:bg-red-500");
+	panel("md:focus:bg-red-500").expect_err("`focus-visible` is the variant");
+assert_eq!(error.class, "md:focus:bg-red-500");
 ```
 
-The compiler validates inactive variants too. An unsupported `2xl:shadow-lg` returns an error even in a narrow viewport. It rejects unknown utilities, invalid values, unsupported variants, and empty breakpoint ranges.
+The compiler validates inactive variants too. An unsupported `2xl:columns-2` returns an error even in a narrow viewport. It rejects unknown utilities, invalid values, unsupported variants, and empty breakpoint ranges.

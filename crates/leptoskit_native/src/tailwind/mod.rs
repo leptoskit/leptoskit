@@ -1463,6 +1463,10 @@ impl Rule {
 					return Ok(Self::passthrough(class));
 				}
 
+				if variant == "focus" {
+					return Err("unsupported variant `focus`, use `focus-visible`".to_owned());
+				}
+
 				return Err(format!("unsupported variant `{variant}`"));
 			};
 			conditions.min_width = Some(
