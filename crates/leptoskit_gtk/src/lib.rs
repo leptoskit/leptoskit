@@ -88,3 +88,35 @@ pub fn run_application() {
 		context.iteration(true);
 	}
 }
+
+/// Says that an application stopped and why, in a dialog of its own, and
+/// returns once the person closes it.
+///
+/// An application calls this after its window closed over an error, which
+/// otherwise only reaches the terminal. Without a display there is nobody to
+/// tell, and it returns at once.
+#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+pub fn show_stopped(application: &str, reason: &str) {
+	use gtk::prelude::*;
+
+	if !gtk::is_initialized() {
+		return;
+	}
+
+	let dialog = gtk::MessageDialog::new(
+		None::<&gtk::Window>,
+		gtk::DialogFlags::empty(),
+		gtk::MessageType::Error,
+		gtk::ButtonsType::Close,
+		application,
+	);
+	dialog.set_title(Some(application));
+	dialog.set_secondary_text(Some(reason));
+	dialog.connect_response(|dialog, _| dialog.destroy());
+	dialog.present();
+	let context = gtk::glib::MainContext::default();
+
+	while dialog.is_visible() {
+		context.iteration(true);
+	}
+}

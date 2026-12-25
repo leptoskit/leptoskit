@@ -49,4 +49,6 @@ pub use events::EventListener;
 #[cfg(target_os = "windows")]
 pub use host::WindowsWindow;
 #[cfg(target_os = "windows")]
+pub use host::show_stopped;
+#[cfg(target_os = "windows")]
 pub use keys::KeyListener;

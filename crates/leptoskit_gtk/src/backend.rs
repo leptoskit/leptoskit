@@ -3481,6 +3481,28 @@ mod gtk_tests {
 		a_popover_opens_beside_its_anchor_every_time();
 		a_list_leaves_the_field_it_hangs_from_alone();
 		the_app_hears_of_focus_a_closed_popover_gives_back();
+		a_stopped_application_says_why_until_it_is_closed();
+	}
+
+	fn a_stopped_application_says_why_until_it_is_closed() {
+		let said = Rc::new(RefCell::new(None));
+		let reader = Rc::clone(&said);
+		gtk::glib::idle_add_local_once(move || {
+			let dialog = gtk::Window::list_toplevels()
+				.into_iter()
+				.find_map(|window| window.downcast::<gtk::MessageDialog>().ok())
+				.unwrap();
+			reader.replace(Some((dialog.text(), dialog.secondary_text())));
+			dialog.response(gtk::ResponseType::Close);
+		});
+		crate::show_stopped("Stopped App", "The list ran out of memory.");
+		assert_eq!(
+			said.take(),
+			Some((
+				Some("Stopped App".into()),
+				Some("The list ran out of memory.".into())
+			))
+		);
 	}
 
 	fn keys_reach_the_app_before_the_control() {
