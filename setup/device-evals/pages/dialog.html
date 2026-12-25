@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Project</title>
+		<link rel="stylesheet" href="style.css" />
+		<script src="send.js"></script>
+	</head>
+	<body>
+		<main>
+			<h1>Project Falcon</h1>
+			<button id="remove">Delete project</button>
+			<p id="done" role="status"></p>
+			<script>
+				remove.addEventListener("click", () => {
+					if (!confirm("Delete Project Falcon?")) return;
+					send("deleted", {});
+					done.textContent = "Deleted. Your code is QX-4471.";
+				});
+			</script>
+		</main>
+	</body>
+</html>

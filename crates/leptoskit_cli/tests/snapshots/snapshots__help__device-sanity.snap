@@ -51,6 +51,9 @@ Options:
       --headful
           Show the browser window; headless is the default
 
+      --wait <SECONDS>
+          How long to wait for an element to appear: 15 seconds in a check, 5 in an action
+
       --path <PATH>
           A package to install before the app is opened
 

@@ -1,13 +1,18 @@
 //! The device command surface: every action command builds the document it
 //! stands for, without needing a device attached.
 
+use leptoskit_cli::device::AppArgs;
 use leptoskit_cli::device::AppearanceArg;
 use leptoskit_cli::device::BrowserArg;
 use leptoskit_cli::device::DeviceCommand;
 use leptoskit_cli::device::DeviceKindArg;
 use leptoskit_cli::device::LocatorArgs;
 use leptoskit_cli::device::TargetArgs;
+use leptoskit_cli::device::TextArgs;
+use leptoskit_cli::device::ThenArgs;
 use leptoskit_cli::device::document;
+use leptoskit_testing::control::Locator;
+use leptoskit_testing::control::Point;
 use leptoskit_testing::control::Step;
 use leptoskit_testing::control::TargetKind;
 
@@ -22,6 +27,21 @@ fn target(kind: DeviceKindArg, device: Option<&str>) -> TargetArgs {
 		browser: None,
 		endpoint: None,
 		headful: false,
+		wait: None,
+	}
+}
+
+fn words(text: &str) -> TextArgs {
+	TextArgs {
+		words: Some(text.to_owned()),
+		text: None,
+	}
+}
+
+fn app(name: &str) -> AppArgs {
+	AppArgs {
+		name: Some(name.to_owned()),
+		identifier: None,
 	}
 }
 
@@ -36,6 +56,7 @@ fn web() -> TargetArgs {
 		browser: Some(BrowserArg::Firefox),
 		endpoint: None,
 		headful: true,
+		wait: None,
 	}
 }
 
@@ -46,6 +67,7 @@ fn every_action_command_builds_its_document() {
 			DeviceCommand::Screenshot {
 				target: target(DeviceKindArg::Android, Some("emulator-5554")),
 				label: "home".to_owned(),
+				out: None,
 			},
 			"device_screenshot",
 			TargetKind::Android,
@@ -54,6 +76,7 @@ fn every_action_command_builds_its_document() {
 			DeviceCommand::Screenshot {
 				target: web(),
 				label: "page".to_owned(),
+				out: None,
 			},
 			"screenshot",
 			TargetKind::Web,
@@ -65,6 +88,8 @@ fn every_action_command_builds_its_document() {
 					locator_text: Some("Go".to_owned()),
 					..Default::default()
 				},
+				at: None,
+				then: ThenArgs::default(),
 			},
 			"tap",
 			TargetKind::Web,
@@ -76,7 +101,8 @@ fn every_action_command_builds_its_document() {
 					locator_css: Some("#name".to_owned()),
 					..Default::default()
 				},
-				text: "hi".to_owned(),
+				text: words("hi"),
+				then: ThenArgs::default(),
 			},
 			"enter_text",
 			TargetKind::Web,
@@ -84,7 +110,8 @@ fn every_action_command_builds_its_document() {
 		(
 			DeviceCommand::TypeText {
 				target: web(),
-				text: "hi".to_owned(),
+				text: words("hi"),
+				then: ThenArgs::default(),
 			},
 			"type_text",
 			TargetKind::Web,
@@ -107,7 +134,7 @@ fn every_action_command_builds_its_document() {
 					locator_id: Some("title".to_owned()),
 					..Default::default()
 				},
-				text: "Welcome".to_owned(),
+				text: words("Welcome"),
 			},
 			"expect_text",
 			TargetKind::Web,
@@ -120,7 +147,8 @@ fn every_action_command_builds_its_document() {
 		(
 			DeviceCommand::StartApp {
 				target: target(DeviceKindArg::IosSimulator, Some("udid")),
-				identifier: "dev.app".to_owned(),
+				app: app("dev.app"),
+				then: ThenArgs::default(),
 			},
 			"start_app",
 			TargetKind::IosSimulator,
@@ -128,7 +156,7 @@ fn every_action_command_builds_its_document() {
 		(
 			DeviceCommand::StopApp {
 				target: target(DeviceKindArg::Android, Some("serial")),
-				identifier: "dev.app".to_owned(),
+				app: app("dev.app"),
 			},
 			"stop_app",
 			TargetKind::Android,
@@ -172,7 +200,9 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 				device: Some("serial".to_owned()),
 				remote: None,
 				local: false,
-				url: "https://example.com/?a=1&b=two".to_owned(),
+				address: Some("https://example.com/?a=1&b=two".to_owned()),
+				url: None,
+				then: ThenArgs::default(),
 			},
 			"open_url",
 			TargetKind::Android,
@@ -180,7 +210,8 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 		(
 			DeviceCommand::Appearance {
 				target: target(DeviceKindArg::IosSimulator, Some("udid")),
-				mode: AppearanceArg::Dark,
+				colors: Some(AppearanceArg::Dark),
+				mode: None,
 			},
 			"set_appearance",
 			TargetKind::IosSimulator,
@@ -188,7 +219,7 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 		(
 			DeviceCommand::ClearAppData {
 				target: target(DeviceKindArg::Android, Some("serial")),
-				identifier: "dev.example.app".to_owned(),
+				app: app("dev.example.app"),
 			},
 			"clear_app_data",
 			TargetKind::Android,
@@ -200,6 +231,8 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 					locator_ref: Some("e3".to_owned()),
 					..Default::default()
 				},
+				at: None,
+				then: ThenArgs::default(),
 			},
 			"tap",
 			TargetKind::Android,
@@ -211,7 +244,8 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 					locator_ref: Some("@e2".to_owned()),
 					..Default::default()
 				},
-				text: "hello".to_owned(),
+				text: words("hello"),
+				then: ThenArgs::default(),
 			},
 			"enter_text",
 			TargetKind::Android,
@@ -238,21 +272,210 @@ fn web_targets_carry_their_browser_and_headful_choice() {
 }
 
 #[test]
-fn run_reads_documents_from_stdin_shape() {
-	// The parse itself is covered by the testing crate; here the reader must
-	// reject a file that does not exist.
-	let error = document(DeviceCommand::Run {
-		from: "leptoskit-no-such-journey.json".to_owned(),
-	})
+fn run_reads_a_file_with_only_its_steps() {
+	let path = std::env::temp_dir().join(format!("leptoskit-steps-{}.json", std::process::id()));
+	std::fs::write(
+		&path,
+		r#"[{"action": "tap", "locator": "Sign in"}, {"action": "snapshot"}]"#,
+	)
+	.unwrap();
+	let run = |file: String, target: TargetArgs| {
+		document(DeviceCommand::Run {
+			file,
+			from: None,
+			target,
+		})
+	};
+	let file = path.display().to_string();
+	let mut phone = target(DeviceKindArg::Android, Some("emulator-5554"));
+	phone.app = Some("dev.example.app".to_owned());
+	let built = run(file.clone(), phone).unwrap();
+	assert_eq!(built.target.device.as_deref(), Some("emulator-5554"));
+	assert_eq!(
+		built.target.application,
+		Some(leptoskit_testing::native::Application::Identifier(
+			"dev.example.app".to_owned()
+		))
+	);
+	let names: Vec<_> = built.steps.iter().map(Step::action_name).collect();
+	assert_eq!(names, ["tap", "snapshot"]);
+
+	let nowhere = TargetArgs {
+		kind: None,
+		..target(DeviceKindArg::Android, None)
+	};
+	let error = format!("{:#}", run(file, nowhere).unwrap_err());
+	assert!(error.contains("--device"), "{error}");
+	std::fs::remove_file(path).unwrap();
+
+	let missing = run(
+		"leptoskit-no-such-journey.json".to_owned(),
+		target(DeviceKindArg::Android, None),
+	)
 	.unwrap_err();
-	assert!(error.to_string().contains("reading"));
+	assert!(missing.to_string().contains("reading"), "{missing}");
+}
+
+#[test]
+fn run_options_win_over_the_files_target() {
+	let written = serde_json::json!({
+		"target": {
+			"kind": "ios_simulator",
+			"device": "A",
+			"remote": "studio",
+			"application": "dev.example.one",
+			"wait_seconds": 3,
+		},
+		"steps": [],
+	});
+	let none = leptoskit_testing::control::inventory::Inventory::empty();
+	let bare = TargetArgs {
+		kind: None,
+		..target(DeviceKindArg::Android, None)
+	};
+	let complete = leptoskit_cli::device::complete_document;
+	let kept = complete(written.clone(), &bare, &none).unwrap();
+	assert_eq!(kept.target.device.as_deref(), Some("A"));
+	assert_eq!(kept.target.remote.as_deref(), Some("studio"));
+
+	let other = target(DeviceKindArg::Android, Some("emulator-5554"));
+	let changed = complete(written, &other, &none).unwrap();
+	assert_eq!(changed.target.kind, TargetKind::Android);
+	assert_eq!(changed.target.device.as_deref(), Some("emulator-5554"));
+	assert_eq!(changed.target.remote, None);
+	assert_eq!(changed.target.wait_seconds, 3);
+}
+
+#[test]
+fn an_action_can_end_with_the_screen_and_take_a_point() {
+	let phone = || target(DeviceKindArg::IosSimulator, Some("udid"));
+	let tap = |element: Option<&str>, at: Option<Point>| {
+		document(DeviceCommand::Tap {
+			target: phone(),
+			locator: LocatorArgs {
+				element: element.map(str::to_owned),
+				..Default::default()
+			},
+			at,
+			then: ThenArgs { show: true },
+		})
+	};
+	let by_ref = tap(Some("@e3"), None).unwrap();
+	assert!(matches!(
+		&by_ref.steps[..],
+		[Step::Tap { locator: Locator::Ref(id) }, Step::Snapshot { .. }] if id == "@e3"
+	));
+	let by_text = tap(Some("Save"), None).unwrap();
+	assert!(matches!(
+		&by_text.steps[0],
+		Step::Tap { locator: Locator::Text(text) } if text == "Save"
+	));
+	let place = Point { x: 20, y: 40 };
+	let by_point = tap(None, Some(place)).unwrap();
+	assert!(matches!(by_point.steps[0], Step::TapPoint { x: 20, y: 40 }));
+	assert!(tap(Some("Save"), Some(place)).is_err());
+	let nowhere = tap(None, None).unwrap_err().to_string();
+	assert!(nowhere.contains("--at"), "{nowhere}");
+}
+
+#[test]
+fn every_new_step_has_its_command() {
+	use clap::Parser;
+
+	for (line, action) in [
+		("press-key cmd+a", "press_key"),
+		("scroll", "scroll"),
+		("scroll up --within @e2 --pages 1.5", "scroll"),
+		("scroll-to Bluetooth --direction down", "scroll_to"),
+		("swipe --from 10,20 --to 30,40", "swipe"),
+		("hold Row --duration 900", "hold"),
+		("long-press --at 10,20", "long_press"),
+		("back", "back"),
+		("rotate landscape", "rotate"),
+		("tap Save", "tap"),
+		("tap --at 10,20", "tap_point"),
+	] {
+		let words = ["lk", "device"].into_iter().chain(line.split(' ')).chain([
+			"--kind",
+			"ios-simulator",
+			"--device",
+			"udid",
+			"--show",
+		]);
+		let cli = leptoskit_cli::cli::Cli::try_parse_from(words)
+			.unwrap_or_else(|error| panic!("{line}: {error}"));
+		let leptoskit_cli::cli::Command::Device { command } = cli.command else {
+			panic!("{line}");
+		};
+		let built = document(command).unwrap_or_else(|error| panic!("{line}: {error}"));
+		let names: Vec<_> = built.steps.iter().map(Step::action_name).collect();
+		assert_eq!(names, [action, "snapshot"], "{line}");
+	}
+}
+
+#[test]
+fn a_command_takes_its_value_with_or_without_the_option() {
+	use clap::Parser;
+
+	let steps = |line: &[&str]| {
+		let words = ["lk", "device"]
+			.iter()
+			.chain(line)
+			.chain(&["--kind", "android", "--device", "serial"]);
+		let cli = leptoskit_cli::cli::Cli::try_parse_from(words)
+			.unwrap_or_else(|error| panic!("{line:?}: {error}"));
+		let leptoskit_cli::cli::Command::Device { command } = cli.command else {
+			panic!("{line:?}");
+		};
+		let built = document(command).unwrap_or_else(|error| panic!("{line:?}: {error}"));
+		serde_json::to_value(built.steps).unwrap()
+	};
+
+	for (plain, option) in [
+		(
+			&["enter-text", "Name", "Ada Lovelace"][..],
+			&["enter-text", "Name", "--text", "Ada Lovelace"][..],
+		),
+		(&["type-text", "Ada"], &["type-text", "--text", "Ada"]),
+		(
+			&["expect-text", "@e1", "Ada"],
+			&["expect-text", "--locator-ref", "@e1", "--text", "Ada"],
+		),
+		(
+			&["open-url", "https://example.com/?a=1"],
+			&["open-url", "--url", "https://example.com/?a=1"],
+		),
+		(&["appearance", "dark"], &["appearance", "--mode", "dark"]),
+		(
+			&["open", "com.example.app"],
+			&["launch", "--identifier", "com.example.app"],
+		),
+		(
+			&["start-app", "com.example.app"],
+			&["start-app", "--app", "com.example.app"],
+		),
+		(
+			&["stop-app", "com.example.app"],
+			&["stop-app", "--identifier", "com.example.app"],
+		),
+		(&["install", "app.apk"], &["install", "--path", "app.apk"]),
+	] {
+		assert_eq!(steps(plain), steps(option), "{plain:?}");
+	}
+
+	// Text that starts with a dash needs the option.
+	assert_eq!(
+		steps(&["enter-text", "Discount", "--text", "-5%"])[0]["text"],
+		"-5%"
+	);
 }
 
 #[test]
 fn install_open_and_sanity_build_documents() {
 	let install = document(DeviceCommand::Install {
 		target: target(DeviceKindArg::Android, Some("emulator-5554")),
-		path: "app.apk".to_owned(),
+		package: Some("app.apk".to_owned()),
+		path: None,
 	})
 	.unwrap();
 	assert_eq!(install.steps[0].action_name(), "install_app");
@@ -261,14 +484,16 @@ fn install_open_and_sanity_build_documents() {
 	open_target.app = Some("dev.example.app".to_owned());
 	let open = document(DeviceCommand::Open {
 		target: open_target,
-		identifier: None,
+		app: AppArgs::default(),
+		then: ThenArgs::default(),
 	})
 	.unwrap();
 	assert_eq!(open.steps[0].action_name(), "open_app");
 	assert!(
 		document(DeviceCommand::Open {
 			target: target(DeviceKindArg::Android, Some("emulator-5554")),
-			identifier: None,
+			app: AppArgs::default(),
+			then: ThenArgs::default(),
 		})
 		.is_err()
 	);
@@ -420,6 +645,7 @@ fn run_executes_documents_and_prints_their_outcome() {
 			..web()
 		},
 		label: "journey".to_owned(),
+		out: None,
 	})
 	.unwrap();
 	leptoskit_cli::device::execute(&built).unwrap();
@@ -576,18 +802,6 @@ fn commands_resolve_against_a_given_inventory() {
 }
 
 #[test]
-fn documents_read_from_any_reader() {
-	let document = leptoskit_cli::device::read_document_from(
-		std::io::Cursor::new(
-			br#"{"schema_version":1,"target":{"kind":"web","url":"https://example.com"},"steps":[]}"#,
-		),
-		"the pipe",
-	)
-	.unwrap();
-	assert_eq!(document.target.url.as_deref(), Some("https://example.com"));
-}
-
-#[test]
 fn every_kind_and_browser_argument_maps_to_its_target() {
 	use leptoskit_cli::device::BrowserArg;
 	use leptoskit_cli::device::DeviceKindArg;
@@ -634,6 +848,7 @@ fn resolving_without_any_target_names_the_mistake() {
 		browser: None,
 		endpoint: None,
 		headful: false,
+		wait: None,
 	}
 	.resolve()
 	.unwrap_err();
@@ -651,6 +866,7 @@ fn screenshots_of_desktop_targets_use_the_session_camera() {
 	let built = document(DeviceCommand::Screenshot {
 		target: target(DeviceKindArg::Macos, None),
 		label: "window".to_owned(),
+		out: None,
 	})
 	.unwrap();
 	assert!(matches!(built.steps[0], Step::Screenshot { .. }));

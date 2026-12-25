@@ -37,7 +37,12 @@ fn reply(path: &'static str, value: Value) -> Reply {
 
 /// One request per reply; panics on anything unexpected.
 fn server(replies: Vec<Reply>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
-	let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+	server_at("http://127.0.0.1:0", replies)
+}
+
+/// [`server`] at an address an earlier one had, as a driver that stays up.
+fn server_at(endpoint: &str, replies: Vec<Reply>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+	let listener = TcpListener::bind(endpoint.trim_start_matches("http://")).unwrap();
 	listener.set_nonblocking(true).unwrap();
 	let endpoint = format!("http://{}", listener.local_addr().unwrap());
 	let handle = std::thread::spawn(move || {
@@ -763,7 +768,7 @@ fn macos_driver_target(endpoint: String, artifacts_root: &std::path::Path) -> Ta
 }
 
 #[test]
-fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
+fn driver_snapshot_refs_work_in_the_same_run_and_the_next_one() {
 	let artifacts_root =
 		std::env::temp_dir().join(format!("leptoskit-driver-snapshot-{}", std::process::id()));
 	let _ = std::fs::remove_dir_all(&artifacts_root);
@@ -772,17 +777,25 @@ fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
 		reply("GET /status ", json!({"ready": true})),
 		reply("POST /session ", json!({"sessionId": "s"})),
 		reply("POST /session/s/timeouts ", Value::Null),
-		// First snapshot reads source.
 		reply("GET /session/s/source ", json!(DRIVER_SNAPSHOT_XML)),
-		// tap @e1 -> pointer tap at center of (100..300, 200..260) = (200, 230).
+		// tap @e1 looks where the button is now: at the center of
+		// (100..300, 200..260).
+		reply("GET /session/s/source ", json!(DRIVER_SNAPSHOT_XML)),
 		reply("POST /session/s/actions ", Value::Null),
-		// enter_text e2 -> pointer tap at center of (100..500, 300..340) = (300, 320), then type_text.
+		// enter_text e2 taps the center of (100..500, 300..340), then replaces
+		// what the focused input holds.
+		reply("GET /session/s/source ", json!(DRIVER_SNAPSHOT_XML)),
 		reply("POST /session/s/actions ", Value::Null),
-		reply("POST /session/s/actions ", Value::Null),
+		reply(
+			"GET /session/s/element/active ",
+			json!({ ELEMENT_KEY: "field" }),
+		),
+		reply("POST /session/s/element/field/clear ", Value::Null),
+		reply("POST /session/s/element/field/value ", Value::Null),
 		reply("DELETE /session/s ", Value::Null),
 	]);
 
-	let target = macos_driver_target(endpoint, &artifacts_root);
+	let target = macos_driver_target(endpoint.clone(), &artifacts_root);
 	let document = Document {
 		schema_version: 1,
 		target: target.clone(),
@@ -832,41 +845,56 @@ fn driver_snapshot_saves_refs_and_subsequent_ref_actions_tap_and_type() {
 			.ends_with("00-snapshot.txt")
 	);
 
-	// Driver snapshot refs are kept only in memory and not persisted to disk.
-	let ref_file = leptoskit_testing::control::snapshot::ref_table_path(&target);
-	let persisted_text = std::fs::read_to_string(&ref_file).unwrap();
-	assert!(persisted_text.contains("driver_only"), "{persisted_text}");
-	assert!(!persisted_text.contains("\"refs\""), "{persisted_text}");
-
 	let requests = server1.join().unwrap();
-	// Check tap @e1 coordinates (200, 230).
-	let tap_move = &requests[4]["actions"][0]["actions"][0];
-	assert_eq!(tap_move["x"], 200);
-	assert_eq!(tap_move["y"], 230);
-	// Check enter_text e2 focus tap coordinates (300, 320).
-	let focus_move = &requests[5]["actions"][0]["actions"][0];
-	assert_eq!(focus_move["x"], 300);
-	assert_eq!(focus_move["y"], 320);
+	let tap_move = &requests[5]["actions"][0]["actions"][0];
+	assert_eq!((&tap_move["x"], &tap_move["y"]), (&json!(200), &json!(230)));
+	let focus_move = &requests[7]["actions"][0]["actions"][0];
+	assert_eq!(
+		(&focus_move["x"], &focus_move["y"]),
+		(&json!(300), &json!(320))
+	);
+	assert_eq!(requests[10]["text"], "rust");
 
-	// A separate run cannot reuse a driver snapshot's refs; it fails telling
-	// the caller to put `snapshot` and the action in one `device run` document.
-	let doc3 = Document {
+	// The next command uses the same refs. The button moved down since, and a
+	// new one took its place.
+	let moved = DRIVER_SNAPSHOT_XML.replace(
+		r#"<XCUIElementTypeButton type="XCUIElementTypeButton" name="go_btn" label="Go" enabled="true" visible="true" x="100" y="200" width="200" height="60" />"#,
+		r#"<XCUIElementTypeButton type="XCUIElementTypeButton" name="stop_btn" label="Stop" enabled="true" visible="true" x="100" y="200" width="200" height="60" />
+		<XCUIElementTypeButton type="XCUIElementTypeButton" name="go_btn" label="Go" enabled="true" visible="true" x="100" y="400" width="200" height="60" />"#,
+	);
+	let step = |source: String| {
+		vec![
+			reply("GET /status ", json!({"ready": true})),
+			reply("POST /session ", json!({"sessionId": "s"})),
+			reply("POST /session/s/timeouts ", Value::Null),
+			reply("GET /session/s/source ", json!(source)),
+			reply("POST /session/s/actions ", Value::Null),
+			reply("DELETE /session/s ", Value::Null),
+		]
+	};
+	let (endpoint, server2) = server_at(&endpoint, step(moved));
+	assert_eq!(Some(&endpoint), target.endpoint.as_ref());
+	let next = Document {
 		schema_version: 1,
-		target,
+		// The snapshot knows which app it showed.
+		target: Target {
+			application: None,
+			..target
+		},
 		steps: vec![Step::Tap {
 			locator: Locator::Ref("e1".to_owned()),
 		}],
 	};
-	let outcome3 = leptoskit_testing::control::run(&doc3);
-	assert!(!outcome3.passed);
-	assert!(
-		outcome3
-			.error
-			.as_deref()
-			.unwrap_or_default()
-			.contains("device run"),
-		"{:?}",
-		outcome3.error
+	let outcome = leptoskit_testing::control::run(&next);
+	assert!(outcome.passed, "{:?}", outcome.error);
+	assert_eq!(
+		outcome.steps[0].value.as_ref().and_then(Value::as_str),
+		Some(r#"tapped e1 button "Go" at 200,430"#)
+	);
+	let requests = server2.join().unwrap();
+	assert_eq!(
+		requests[1]["capabilities"]["alwaysMatch"]["appium:bundleId"],
+		"dev.example.app"
 	);
 	let _ = std::fs::remove_dir_all(&artifacts_root);
 }
@@ -925,6 +953,7 @@ fn driver_snapshot_unchanged_and_pinned_ref_enforcement() {
 		reply("GET /status ", json!({"ready": true})),
 		reply("POST /session ", json!({"sessionId": "s4"})),
 		reply("POST /session/s4/timeouts ", Value::Null),
+		reply("GET /session/s4/source ", json!(DRIVER_SNAPSHOT_XML)),
 		reply("GET /session/s4/source ", json!(DRIVER_SNAPSHOT_XML)),
 		reply("POST /session/s4/actions ", Value::Null),
 		// Failure evidence captured by NativeTester::close on step 2's error.

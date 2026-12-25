@@ -2,9 +2,13 @@
 source: crates/leptoskit_cli/tests/snapshots.rs
 expression: "normalize(&stdout(&output), &scratch.path)"
 ---
-Clicks a visible control
+Taps an element, or a point with `--at`
 
-Usage: leptoskit device tap [OPTIONS] <--locator-accessibility-id <LOCATOR_ACCESSIBILITY_ID>|--locator-text <LOCATOR_TEXT>|--locator-id <LOCATOR_ID>|--locator-css <LOCATOR_CSS>|--locator-xpath <LOCATOR_XPATH>|--locator-ref <LOCATOR_REF>>
+Usage: leptoskit device tap [OPTIONS] [ELEMENT]
+
+Arguments:
+  [ELEMENT]
+          The element: `@e3` for a ref from the last snapshot, or its visible text, such as `Save`
 
 Options:
       --app-target <NAME>
@@ -51,6 +55,9 @@ Options:
       --headful
           Show the browser window; headless is the default
 
+      --wait <SECONDS>
+          How long to wait for an element to appear: 15 seconds in a check, 5 in an action
+
       --locator-accessibility-id <LOCATOR_ACCESSIBILITY_ID>
           Accessibility identifier, `AutomationId`, content description, or on the web `aria-label`/`data-testid`
 
@@ -67,7 +74,13 @@ Options:
           An explicit `XPath` into the native tree or the DOM
 
       --locator-ref <LOCATOR_REF>
-          A ref from the last `snapshot` (`e3` or `@e3`); supported by `tap` and `enter-text`
+          A ref from the last snapshot, `@e3` or `e3`
+
+      --at <X,Y>
+          Tap this point, in the coordinates `snapshot` prints
+
+      --show
+          Print the screen afterwards, as `snapshot` does, instead of the JSON outcome
 
   -h, --help
           Print help (see a summary with '-h')

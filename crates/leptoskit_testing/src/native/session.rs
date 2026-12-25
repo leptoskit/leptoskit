@@ -158,6 +158,31 @@ impl NativeTester {
 		Ok(())
 	}
 
+	/// Replaces the text of the native input that has focus.
+	pub fn replace_focused_text(&self, text: &str) -> Result<(), Error> {
+		self.session.replace_focused_text(text)
+	}
+
+	/// Waits for one visible control and returns its driver id.
+	pub(crate) fn find(&self, locator: &Locator) -> Result<String, Error> {
+		self.session.wait_for(
+			&locator.wire(self.options.platform),
+			"to be visible",
+			|_, _, _| Ok(true),
+		)
+	}
+
+	/// Turns the phone or tablet on its side, or upright.
+	pub(crate) fn rotate(&self, landscape: bool) -> Result<(), Error> {
+		let orientation = if landscape { "LANDSCAPE" } else { "PORTRAIT" };
+		self.session.command(
+			Method::POST,
+			&["orientation"],
+			Some(&json!({"orientation": orientation})),
+		)?;
+		Ok(())
+	}
+
 	/// Waits for one visible control, rejecting ambiguous matches.
 	pub fn expect_visible(&self, locator: &Locator) -> Result<(), Error> {
 		self.session.wait_for(

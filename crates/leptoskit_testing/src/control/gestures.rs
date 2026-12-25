@@ -612,6 +612,35 @@ pub fn long_press_actions_with(
 	))
 }
 
+/// W3C actions that hold the middle of a driver's element for `duration_ms`.
+///
+/// # Errors
+///
+/// The duration is zero.
+pub(super) fn hold_element_actions(
+	pointer_type: &str,
+	element: &str,
+	duration_ms: u64,
+) -> Result<Value, Error> {
+	positive_duration(duration_ms)?;
+	Ok(pointer(
+		pointer_type,
+		"leptoskit-hold",
+		&json!([
+			{
+				"type": "pointerMove",
+				"duration": 0,
+				"origin": { crate::webdriver::ELEMENT_KEY: element },
+				"x": 0,
+				"y": 0
+			},
+			{"type": "pointerDown", "button": 0},
+			{"type": "pause", "duration": duration_ms},
+			{"type": "pointerUp", "button": 0}
+		]),
+	))
+}
+
 /// W3C actions for a one-pointer drag.
 ///
 /// # Errors

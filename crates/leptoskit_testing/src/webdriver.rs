@@ -274,6 +274,38 @@ impl Session {
 		Ok(())
 	}
 
+	/// Replaces the text of the input that has focus.
+	pub fn replace_focused_text(&self, text: &str) -> Result<(), Error> {
+		let element = self.wait("an input to take the focus", |remaining| {
+			match self.request(Method::GET, &["element", "active"], None, remaining) {
+				Ok(value) => Ok(value
+					.get(ELEMENT_KEY)
+					.and_then(Value::as_str)
+					.map(str::to_owned)),
+				Err(Error::Driver { code, .. }) if code == "no such element" => Ok(None),
+				Err(error) => Err(error),
+			}
+		})?;
+		self.command(
+			Method::POST,
+			&["element", &element, "clear"],
+			Some(&serde_json::json!({})),
+		)?;
+
+		if !text.is_empty() {
+			self.command(
+				Method::POST,
+				&["element", &element, "value"],
+				Some(&serde_json::json!({
+					"text": text,
+					"value": text.chars().map(|c| c.to_string()).collect::<Vec<_>>()
+				})),
+			)?;
+		}
+
+		Ok(())
+	}
+
 	pub(crate) fn element_bool(
 		&self,
 		id: &str,

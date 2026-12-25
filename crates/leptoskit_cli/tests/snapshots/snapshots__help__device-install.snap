@@ -4,7 +4,11 @@ expression: "normalize(&stdout(&output), &scratch.path)"
 ---
 Installs an app package, or checks that a desktop path exists
 
-Usage: leptoskit device install [OPTIONS] --path <PATH>
+Usage: leptoskit device install [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]
+          The `.apk`, `.ipa`, `.app`, or desktop path
 
 Options:
       --app-target <NAME>
@@ -51,8 +55,8 @@ Options:
       --headful
           Show the browser window; headless is the default
 
-      --path <PATH>
-          The `.apk`, `.ipa`, `.app`, or desktop path
+      --wait <SECONDS>
+          How long to wait for an element to appear: 15 seconds in a check, 5 in an action
 
   -h, --help
           Print help (see a summary with '-h')

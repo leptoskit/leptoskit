@@ -1,0 +1,720 @@
+//! Finding elements on the screen, by snapshot ref or by name, and acting on
+//! them where they are.
+//!
+//! Phones are read the way `snapshot` prints them, so whatever a snapshot
+//! shows can be named: a wide switch is touched where it toggles, a cell and
+//! the button that fills it are one element, and what a sheet covers isn't
+//! there. Desktops and browsers look names up in their driver.
+
+use std::fmt::Write as _;
+use std::time::Duration;
+use std::time::Instant;
+
+use super::Error;
+use super::ExecutionContext;
+use super::Locator;
+use super::Point;
+use super::StepValue;
+use super::TargetKind;
+use super::device;
+use super::gestures;
+use super::snapshot;
+use super::snapshot::Bounds;
+use super::snapshot::RefEntry;
+use super::snapshot::SnapshotOptions;
+use super::snapshot::SnapshotResult;
+use super::snapshot::SnapshotSource;
+
+/// How often an element under the keyboard is scrolled towards the open part
+/// of the screen.
+const MAX_UNCOVER_SCROLLS: usize = 4;
+
+/// The least height of an element's part above the keyboard that a finger
+/// still hits.
+const MIN_TOUCH_HEIGHT: i64 = 16;
+
+/// How long to rest between two looks at the screen.
+const POLL: Duration = Duration::from_millis(250);
+
+/// How long an iPhone's animations are waited out after an action, and how
+/// long an app may take to open.
+const SETTLE: Duration = Duration::from_secs(3);
+const OPENING: Duration = Duration::from_secs(8);
+
+/// Names an error lists when nothing matched.
+const MAX_LISTED_NAMES: usize = 20;
+
+/// The answer to a ref where only a name can be waited for.
+pub(super) fn expectation_error() -> Error {
+	Error::Configuration(
+		"a ref names an element that a snapshot already found, so there is nothing to wait for; \
+		 expect a `text` or `id` instead"
+			.to_owned(),
+	)
+}
+
+/// An element found on the screen, and how it was read.
+pub(super) struct Found {
+	source: SnapshotSource,
+	/// `e3`, or nothing for an element found by name.
+	id: String,
+	entry: RefEntry,
+	x: i64,
+	y: i64,
+}
+
+impl Found {
+	pub(super) fn bounds(&self) -> Bounds {
+		self.entry.bounds
+	}
+
+	fn report(&self, verb: &str) -> StepValue {
+		let text = snapshot::format_ref_action(verb, &self.id, &self.entry, self.x, self.y);
+		StepValue::text(text)
+	}
+}
+
+impl ExecutionContext {
+	/// Whether names are looked up in the snapshot's own tree: always on
+	/// iPhones, and on Android until a step needs the driver.
+	pub(super) fn reads_tree(&self) -> bool {
+		match self.target.kind {
+			TargetKind::IosSimulator | TargetKind::IosDevice => true,
+			TargetKind::Android => self.driver.is_none(),
+			_ => false,
+		}
+	}
+
+	/// Reads the screen and prints it with `options`.
+	pub(super) fn read_screen(
+		&mut self,
+		options: &SnapshotOptions,
+		use_driver: bool,
+	) -> Result<(SnapshotResult, SnapshotSource), Error> {
+		let (seen, source) = self.read_tree(options, use_driver)?;
+		Ok((self.without_covered(seen, options), source))
+	}
+
+	/// The same screen without the elements that others cover. An iPhone tells
+	/// which those are, but only when asked, and that takes it longer.
+	fn without_covered(
+		&mut self,
+		seen: SnapshotResult,
+		options: &SnapshotOptions,
+	) -> SnapshotResult {
+		if !seen.overlapping || !self.is_apple_phone() {
+			return seen;
+		}
+
+		let asked = serde_json::json!({"format": "xml", "excludedAttributes": "accessible"});
+		self.driver()
+			.ok()
+			.and_then(|driver| driver.execute("mobile: source", &asked).ok())
+			.and_then(|tree| snapshot::render_snapshot(tree.as_str()?, options).ok())
+			.unwrap_or(seen)
+	}
+
+	fn is_apple_phone(&self) -> bool {
+		matches!(
+			self.target.kind,
+			TargetKind::IosSimulator | TargetKind::IosDevice
+		)
+	}
+
+	/// Reads the screen as the device lists it, covered elements included.
+	fn read_tree(
+		&mut self,
+		options: &SnapshotOptions,
+		use_driver: bool,
+	) -> Result<(SnapshotResult, SnapshotSource), Error> {
+		let (xml, source) = match self.target.kind {
+			TargetKind::Android if self.driver.is_none() && !use_driver => (
+				device::android_uiautomator_dump(
+					&self.target,
+					self.remote.as_ref(),
+					self.tool_timeout(),
+				)?,
+				SnapshotSource::Adb,
+			),
+			TargetKind::Android
+			| TargetKind::IosSimulator
+			| TargetKind::IosDevice
+			| TargetKind::Macos => (self.driver()?.source()?, SnapshotSource::Driver),
+			kind => {
+				return Err(Error::Configuration(format!(
+					"snapshot is not supported on {} targets; use the `source` step instead",
+					kind.as_str()
+				)));
+			}
+		};
+		Ok((snapshot::render_snapshot(&xml, options)?, source))
+	}
+
+	/// [`Self::read_screen`], once what the last action set in motion is over:
+	/// a page that slides in is somewhere else a moment later. Android's own
+	/// reader already waits for that.
+	pub(super) fn read_settled(
+		&mut self,
+		options: &SnapshotOptions,
+		use_driver: bool,
+	) -> Result<(SnapshotResult, SnapshotSource), Error> {
+		let mut seen = self.read_tree(options, use_driver)?;
+
+		if !self.is_apple_phone() {
+			return Ok(seen);
+		}
+
+		let start = Instant::now();
+		let mut rests = !std::mem::take(&mut self.moving);
+
+		while (!rests && start.elapsed() < SETTLE)
+			|| (seen.0.is_opening_app() && start.elapsed() < OPENING)
+		{
+			std::thread::sleep(POLL);
+			let next = self.read_tree(options, use_driver)?;
+			rests = next.0.hash == seen.0.hash;
+			seen = next;
+		}
+
+		Ok((self.without_covered(seen.0, options), seen.1))
+	}
+
+	/// Captures a compact accessibility tree with refs and saves the ref table
+	/// for the steps and commands that follow.
+	pub(super) fn capture_snapshot(
+		&mut self,
+		index: usize,
+		options: &SnapshotOptions,
+		use_driver: bool,
+	) -> Result<StepValue, Error> {
+		let (rendered, source) = self.read_settled(options, use_driver)?;
+		let table = snapshot::RefTable {
+			target: snapshot::RefTarget::from_target_and_remote(&self.target, self.remote.as_ref()),
+			source,
+			hash: rendered.hash,
+			width: rendered.width,
+			height: rendered.height,
+			refs: rendered.refs,
+			application: self.target.application.clone(),
+			interactive: options.interactive,
+			depth: options.depth,
+		};
+
+		let artifact = if rendered.unchanged {
+			None
+		} else {
+			snapshot::save_ref_table(&snapshot::ref_table_path(&self.target), &table)?;
+			let path = self.artifacts.join(format!("{index:02}-snapshot.txt"));
+			std::fs::write(&path, &rendered.output)?;
+			Some(path)
+		};
+		self.refs = Some(table);
+
+		Ok(StepValue {
+			artifact,
+			..StepValue::text(rendered.output)
+		})
+	}
+
+	/// Finds the element behind a ref on the screen as it is now.
+	fn find_ref(&mut self, raw: &str) -> Result<Found, Error> {
+		let target =
+			snapshot::RefTarget::from_target_and_remote(&self.target, self.remote.as_ref());
+		let table = match self.refs.take() {
+			Some(table) => table,
+			None => snapshot::load_ref_table(&snapshot::ref_table_path(&self.target))?,
+		};
+		let resolved = table
+			.resolve_with_id(&target, raw)
+			.map(|(id, entry)| (id.to_owned(), entry.clone()));
+		let (id, before) = match resolved {
+			Ok(found) => found,
+			Err(error) => {
+				self.refs = Some(table);
+				return Err(error);
+			}
+		};
+
+		if self.target.application.is_none() {
+			self.target.application.clone_from(&table.application);
+		}
+
+		let use_driver = table.source == SnapshotSource::Driver;
+		let look = |context: &mut Self| -> Result<(RefEntry, SnapshotResult), Error> {
+			let (now, _) = context.read_settled(&table.options(), use_driver)?;
+			Ok((table.relocate(&id, &now)?, now))
+		};
+		let found = match look(self) {
+			Ok((entry, now)) => self.uncover(entry, &now, look),
+			// `uiautomator` can't read a screen that never stops moving, such as
+			// a video. The element is then where it was.
+			Err(Error::Tool { .. }) if table.source == SnapshotSource::Adb => {
+				let (x, y) = before.bounds.center();
+				Ok((before, x, y))
+			}
+			Err(error) => Err(error),
+		};
+		let source = table.source;
+		self.refs = Some(table);
+		let (entry, x, y) = found?;
+
+		Ok(Found {
+			source,
+			id,
+			entry,
+			x,
+			y,
+		})
+	}
+
+	/// Scrolls an element out from under the keyboard, and says where to touch
+	/// it.
+	fn uncover(
+		&mut self,
+		mut entry: RefEntry,
+		first: &SnapshotResult,
+		mut look: impl FnMut(&mut Self) -> Result<(RefEntry, SnapshotResult), Error>,
+	) -> Result<(RefEntry, i64, i64), Error> {
+		let mut keyboard = first.keyboard;
+
+		for _ in 0..MAX_UNCOVER_SCROLLS {
+			let Some(keys) = keyboard.filter(|_| entry.covered) else {
+				break;
+			};
+			let above = Bounds {
+				y2: entry.bounds.y2.min(keys.y1),
+				..entry.bounds
+			};
+
+			if above.y2 - above.y1 >= MIN_TOUCH_HEIGHT {
+				let (x, y) = above.center();
+				return Ok((entry, x, y));
+			}
+
+			let x = first.width / 2;
+			let from = keys.y1 - 24;
+			let distance = (entry.bounds.center().1 - keys.y1 + 60).min(from - first.height / 6);
+			if distance <= 0 {
+				break;
+			}
+
+			let before = entry.bounds;
+			self.driver()?.pan(
+				Point { x, y: from },
+				Point {
+					x,
+					y: from - distance,
+				},
+				600,
+			)?;
+			let (next, now) = look(self)?;
+			keyboard = now.keyboard;
+			entry = next;
+
+			if entry.bounds == before {
+				break;
+			}
+		}
+
+		if entry.covered {
+			return Err(Error::Configuration(format!(
+				"{} is under the keyboard and doesn't scroll into view; close the keyboard first, \
+				 with its return key or a tap on an empty place",
+				snapshot::describe(&entry)
+			)));
+		}
+
+		let (x, y) = entry.bounds.center();
+		Ok((entry, x, y))
+	}
+
+	/// Waits for the one element on the screen that `locator` names.
+	fn find_named(&mut self, locator: &Locator) -> Result<Found, Error> {
+		let deadline = Instant::now() + Duration::from_secs(self.target.wait_seconds);
+
+		loop {
+			let (now, source) = self.read_settled(&SnapshotOptions::default(), false)?;
+			let matches = closest(&now, locator);
+
+			if let [entry] = matches.as_slice() {
+				let entry = entry.clone();
+				let look = |context: &mut Self| -> Result<(RefEntry, SnapshotResult), Error> {
+					let (now, _) = context.read_screen(&SnapshotOptions::default(), false)?;
+					let entry = closest(&now, locator)
+						.into_iter()
+						.next()
+						.ok_or_else(|| missing(locator, &now))?;
+					Ok((entry, now))
+				};
+				let (entry, x, y) = self.uncover(entry, &now, look)?;
+				return Ok(Found {
+					source,
+					id: String::new(),
+					entry,
+					x,
+					y,
+				});
+			}
+
+			if matches.len() > 1 {
+				return Err(ambiguous(locator, &matches));
+			}
+
+			if Instant::now() >= deadline {
+				return Err(missing(locator, &now));
+			}
+
+			std::thread::sleep(POLL);
+		}
+	}
+
+	/// Finds what a step acts on, or nothing when the driver has to look it up
+	/// itself.
+	pub(super) fn find(&mut self, locator: &Locator) -> Result<Option<Found>, Error> {
+		match locator {
+			Locator::Ref(raw) => self.find_ref(raw).map(Some),
+			Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)
+				if self.reads_tree() =>
+			{
+				self.find_named(locator).map(Some)
+			}
+			_ => Ok(None),
+		}
+	}
+
+	/// Whether the screen shows what `locator` names, waiting until it does or,
+	/// for `present == false`, until it is gone.
+	pub(super) fn expect(&mut self, locator: &Locator, present: bool) -> Result<(), Error> {
+		let deadline = Instant::now() + Duration::from_secs(self.target.wait_seconds);
+
+		loop {
+			let (now, _) = self.read_screen(&SnapshotOptions::default(), false)?;
+			let matches = matching(&now, locator);
+
+			match (present, matches.len()) {
+				(true, 1) | (false, 0) => return Ok(()),
+				(true, 0) if Instant::now() >= deadline => return Err(missing(locator, &now)),
+				(true, 0) => {}
+				(true, _) => return Err(ambiguous(locator, &matches)),
+				(false, _) if Instant::now() >= deadline => {
+					return Err(Error::Timeout(format!(
+						"{} is still on the screen",
+						name(locator)
+					)));
+				}
+				(false, _) => {}
+			}
+
+			std::thread::sleep(POLL);
+		}
+	}
+
+	/// Waits until the element that `locator` names shows exactly `text`.
+	pub(super) fn expect_shown(&mut self, locator: &Locator, text: &str) -> Result<(), Error> {
+		let deadline = Instant::now() + Duration::from_secs(self.target.wait_seconds);
+
+		loop {
+			let (now, _) = self.read_screen(&SnapshotOptions::default(), false)?;
+			let matches = matching(&now, locator);
+
+			if matches.len() > 1 {
+				return Err(ambiguous(locator, &matches));
+			}
+
+			let shown = matches
+				.first()
+				.map(|entry| entry.value.as_ref().or(entry.label.as_ref()).cloned());
+
+			if shown.as_ref().is_some_and(|shown| {
+				shown.as_deref() == Some(text) || matches[0].label.as_deref() == Some(text)
+			}) {
+				return Ok(());
+			}
+
+			if Instant::now() >= deadline {
+				return Err(match shown {
+					None => missing(locator, &now),
+					Some(shown) => Error::Timeout(format!(
+						"{} shows {:?}, not {text:?}",
+						name(locator),
+						shown.unwrap_or_default()
+					)),
+				});
+			}
+
+			std::thread::sleep(POLL);
+		}
+	}
+
+	fn touch(&mut self, found: &Found) -> Result<(), Error> {
+		match found.source {
+			SnapshotSource::Adb => device::tap_point(
+				&self.target,
+				self.remote.as_ref(),
+				found.x,
+				found.y,
+				self.tool_timeout(),
+			),
+			SnapshotSource::Driver => self.driver()?.tap_at(found.x, found.y),
+		}
+	}
+
+	pub(super) fn tap(&mut self, locator: &Locator) -> Result<StepValue, Error> {
+		let Some(found) = self.find(locator)? else {
+			return self.driver()?.tap(locator).map(|()| StepValue::default());
+		};
+		self.touch(&found)?;
+		Ok(found.report("tapped"))
+	}
+
+	pub(super) fn hold(
+		&mut self,
+		locator: &Locator,
+		duration_ms: Option<u64>,
+	) -> Result<StepValue, Error> {
+		let duration = duration_ms.unwrap_or(gestures::HOLD_MS);
+		let Some(found) = self.find(locator)? else {
+			return self
+				.driver()?
+				.hold(locator, duration)
+				.map(|()| StepValue::default());
+		};
+
+		match found.source {
+			SnapshotSource::Adb => device::inject_long_press(
+				&self.target,
+				self.remote.as_ref(),
+				found.x,
+				found.y,
+				duration,
+				self.tool_timeout() + Duration::from_millis(duration),
+			)?,
+			SnapshotSource::Driver => self.driver()?.long_press_at(found.x, found.y, duration)?,
+		}
+		Ok(found.report("held"))
+	}
+
+	pub(super) fn enter_text(&mut self, locator: &Locator, text: &str) -> Result<StepValue, Error> {
+		let Some(found) = self.find(locator)? else {
+			return self
+				.driver()?
+				.enter_text(locator, text)
+				.map(|()| StepValue::default());
+		};
+		self.touch(&found)?;
+
+		match found.source {
+			// `input text` knows only the characters of a US keyboard.
+			SnapshotSource::Adb if text.is_ascii() => {
+				device::clear_text(&self.target, self.remote.as_ref(), self.tool_timeout())?;
+				device::input_text(
+					&self.target,
+					self.remote.as_ref(),
+					text,
+					self.tool_timeout(),
+				)?;
+			}
+			_ => self.driver()?.replace_focused_text(text)?,
+		}
+		Ok(found.report("typed into"))
+	}
+}
+
+/// [`matching`], or else what goes by nearly that name: in other capitals, with
+/// typographic quotes, or as the first part of a longer one. iOS reads a row
+/// as "Larger Text, Off".
+fn closest(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
+	let exact = matching(screen, locator);
+	let Locator::Text(text) = locator else {
+		return exact;
+	};
+
+	if !exact.is_empty() {
+		return exact;
+	}
+
+	let wanted = plain(text);
+	let near = |accepts: &dyn Fn(&str) -> bool| {
+		matching_by(screen, |entry| {
+			entry
+				.label
+				.as_deref()
+				.is_some_and(|label| accepts(&plain(label)))
+		})
+	};
+	let same = near(&|label| label == wanted);
+
+	if !same.is_empty() || wanted.is_empty() {
+		return same;
+	}
+
+	near(&|label| {
+		label
+			.strip_prefix(&wanted)
+			.is_some_and(|rest| rest.starts_with(','))
+	})
+}
+
+/// A name the way people type it.
+fn plain(name: &str) -> String {
+	name.trim()
+		.chars()
+		.map(|letter| match letter {
+			'\u{2018}' | '\u{2019}' => '\'',
+			'\u{201c}' | '\u{201d}' => '"',
+			'\u{a0}' | '\u{202f}' => ' ',
+			other => other,
+		})
+		.collect::<String>()
+		.to_lowercase()
+}
+
+/// What the screen shows under the name `locator` gives, without the parts
+/// that only repeat the element around them.
+fn matching(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
+	matching_by(screen, |entry| match locator {
+		Locator::Text(text) => {
+			entry.label.as_deref() == Some(text.trim())
+				|| (entry.value.as_deref() == Some(text.trim()) && !entry.actionable)
+		}
+		Locator::Id(id) => {
+			let short = id.split_once(":id/").map_or(id.as_str(), |(_, rest)| rest);
+			entry.id.as_deref() == Some(short)
+		}
+		Locator::AccessibilityId(id) => {
+			entry.id.as_deref() == Some(id.as_str()) || entry.label.as_deref() == Some(id.as_str())
+		}
+		_ => false,
+	})
+}
+
+fn matching_by(screen: &SnapshotResult, is_named: impl Fn(&RefEntry) -> bool) -> Vec<RefEntry> {
+	let found: Vec<&RefEntry> = screen
+		.shown
+		.iter()
+		.filter(|entry| is_named(entry))
+		.collect();
+	let touchable: Vec<&RefEntry> = found
+		.iter()
+		.copied()
+		.filter(|entry| entry.actionable)
+		.collect();
+	// "Save" the button wins over "Save" the heading.
+	let found = if touchable.is_empty() {
+		found
+	} else {
+		touchable
+	};
+	found.into_iter().cloned().collect()
+}
+
+fn name(locator: &Locator) -> String {
+	match locator {
+		Locator::Id(id) => format!("id {id:?}"),
+		Locator::AccessibilityId(id) => format!("accessibility id {id:?}"),
+		Locator::Text(text) => format!("{text:?}"),
+		Locator::Css(value) | Locator::Xpath(value) | Locator::Ref(value) => value.clone(),
+	}
+}
+
+fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
+	let mut names: Vec<&str> = Vec::new();
+	for label in screen
+		.shown
+		.iter()
+		.filter(|entry| entry.actionable)
+		.filter_map(|entry| entry.label.as_deref())
+	{
+		if !names.contains(&label) {
+			names.push(label);
+		}
+	}
+	let mut message = format!("nothing on the screen is named {}", name(locator));
+
+	if !names.is_empty() {
+		let listed = names
+			.iter()
+			.take(MAX_LISTED_NAMES)
+			.map(|label| format!("{label:?}"))
+			.collect::<Vec<_>>()
+			.join(", ");
+		let _ = write!(message, "; it shows {listed}");
+		if names.len() > MAX_LISTED_NAMES {
+			let _ = write!(message, " and {} more", names.len() - MAX_LISTED_NAMES);
+		}
+	}
+
+	message.push_str(". Take a snapshot to see all of it");
+	Error::Timeout(message)
+}
+
+fn ambiguous(locator: &Locator, matches: &[RefEntry]) -> Error {
+	let places = matches
+		.iter()
+		.take(MAX_LISTED_NAMES)
+		.map(|entry| {
+			let (x, y) = entry.bounds.center();
+			format!("{} at {x},{y}", entry.role.as_deref().unwrap_or("element"))
+		})
+		.collect::<Vec<_>>()
+		.join(", ");
+	Error::Ambiguous {
+		selector: format!("{} ({places})", name(locator)),
+		count: matches.len(),
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	fn screen(labels: &[&str]) -> SnapshotResult {
+		let rows = labels
+			.iter()
+			.enumerate()
+			.map(|(index, label)| {
+				let top = 100 + index * 60;
+				format!(
+					r#"<XCUIElementTypeButton type="XCUIElementTypeButton" label="{label}" enabled="true" x="0" y="{top}" width="400" height="50"/>"#
+				)
+			})
+			.collect::<Vec<_>>()
+			.concat();
+		snapshot::render_snapshot(
+			&format!(
+				r#"<AppiumAUT><XCUIElementTypeApplication type="XCUIElementTypeApplication" x="0" y="0" width="400" height="800">{rows}</XCUIElementTypeApplication></AppiumAUT>"#
+			),
+			&SnapshotOptions::default(),
+		)
+		.unwrap()
+	}
+
+	fn found(labels: &[&str], text: &str) -> Vec<String> {
+		closest(&screen(labels), &Locator::Text(text.to_owned()))
+			.into_iter()
+			.filter_map(|entry| entry.label)
+			.collect()
+	}
+
+	#[test]
+	fn a_name_is_found_the_way_people_type_it() {
+		let alert = ["Don’t Allow", "Allow Once", "Larger Text, Off"];
+		assert_eq!(found(&alert, "Don't allow"), ["Don’t Allow"]);
+		assert_eq!(found(&alert, "Larger Text"), ["Larger Text, Off"]);
+		// Another control's name only begins the same way.
+		assert!(found(&alert, "Allow").is_empty());
+		assert!(found(&alert, "Larger").is_empty());
+	}
+
+	#[test]
+	fn the_exact_name_wins_and_two_of_them_are_listed() {
+		assert_eq!(found(&["save", "Save", "Save, draft"], "Save"), ["Save"]);
+		let twice = screen(&["Invite", "Invite"]);
+		let invite = Locator::Text("Invite".to_owned());
+		let message = ambiguous(&invite, &closest(&twice, &invite)).to_string();
+		assert!(
+			message.starts_with(r#""Invite" (button at 200,125, button at 200,185) matched 2"#),
+			"{message}"
+		);
+	}
+}

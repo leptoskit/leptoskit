@@ -1,0 +1,506 @@
+//! What an Apple accessibility tree says that a person looking at the screen
+//! would not: keyboard keys, scroll bar stand-ins, whatever lies behind a
+//! sheet, and switches whose frame is wider than the part that toggles.
+
+use std::collections::HashMap;
+use std::collections::HashSet;
+
+use roxmltree::Node;
+use roxmltree::NodeId;
+
+use super::snapshot::Bounds;
+use super::snapshot::apple_bounds;
+
+/// How far above a control the row it is in is looked for.
+const MAX_ROW_DEPTH: usize = 8;
+
+/// Elements a row is only the frame of.
+const TAKES_INPUT: [&str; 10] = [
+	"Button",
+	"DatePicker",
+	"Link",
+	"Picker",
+	"SearchField",
+	"SecureTextField",
+	"Slider",
+	"Switch",
+	"TextField",
+	"TextView",
+];
+
+/// The most elements that are compared with each other for overlaps.
+const MAX_OVERLAP_CHECKS: usize = 800;
+
+/// One Apple screen's layout, read in a single pass before it is printed.
+#[derive(Debug, Default)]
+pub(super) struct Layout {
+	/// Elements left out with everything inside them.
+	hidden: HashSet<NodeId>,
+	/// Elements left out while their children are still read.
+	skipped: HashSet<NodeId>,
+	/// Where to touch an element, when that isn't the middle of its frame.
+	touch: HashMap<NodeId, Bounds>,
+	/// The part of the screen under the on-screen keyboard.
+	keyboard: Option<Bounds>,
+	/// Whether elements lie over each other, without word of which can be seen.
+	overlapping: bool,
+}
+
+fn kind<'a>(node: Node<'a, '_>) -> &'a str {
+	let kind = node
+		.attribute("type")
+		.filter(|value| !value.is_empty())
+		.unwrap_or_else(|| node.tag_name().name());
+	kind.strip_prefix("XCUIElementType").unwrap_or(kind)
+}
+
+/// Whether the element has this accessibility trait, as `XCUITest` names it.
+pub(super) fn has_trait(node: Node<'_, '_>, name: &str) -> bool {
+	node.attribute("traits")
+		.is_some_and(|traits| traits.split(',').any(|one| one.trim() == name))
+}
+
+/// `XCUITest` adds an element for each scroll bar, named after its position.
+fn is_scroll_bar(node: Node<'_, '_>) -> bool {
+	node.attribute("label").is_some_and(|label| {
+		(label.starts_with("Vertical scroll bar, ") || label.starts_with("Horizontal scroll bar, "))
+			&& (label.ends_with(" page") || label.ends_with(" pages"))
+	})
+}
+
+fn elements<'a, 'input>(node: Node<'a, 'input>) -> impl Iterator<Item = Node<'a, 'input>> {
+	node.children().filter(Node::is_element)
+}
+
+fn contains(outer: Bounds, inner: Bounds) -> bool {
+	let (x, y) = inner.center();
+	(outer.x1..outer.x2).contains(&x) && (outer.y1..outer.y2).contains(&y)
+}
+
+impl Layout {
+	pub(super) fn read(root: Node<'_, '_>) -> Self {
+		let mut layout = Self::default();
+		let mut keyboard: Option<Bounds> = None;
+		// Asking for this takes the driver longer, so most trees come without.
+		let tells_visible = root
+			.descendants()
+			.any(|node| node.attribute("visible").is_some());
+		let mut input_view: Option<Bounds> = None;
+
+		for node in root.descendants().filter(Node::is_element) {
+			match kind(node) {
+				"Keyboard" => {
+					keyboard = apple_bounds(node).filter(|bounds| !bounds.is_empty());
+				}
+				"Key" => {
+					layout.hidden.insert(node.id());
+				}
+				"Switch" => layout.read_switch(node),
+				"Button" => layout.read_button(node),
+				"Cell" => layout.read_cell(node),
+				"Window" => {
+					let mut layers = node;
+					while let (Some(only), true) =
+						(elements(layers).next(), elements(layers).nth(1).is_none())
+					{
+						layers = only;
+					}
+					layout.read_layers(&elements(layers).collect::<Vec<_>>(), true);
+				}
+				"Application" => {
+					layout.read_layers(&elements(node).collect::<Vec<_>>(), false);
+				}
+				_ if node.attribute("name") == Some("inputView") => {
+					input_view = apple_bounds(node).filter(|bounds| !bounds.is_empty());
+				}
+				_ => {}
+			}
+
+			let other_key =
+				has_trait(node, "KeyboardKey") && node.attribute("name") != Some("Return");
+
+			if other_key || is_scroll_bar(node) {
+				layout.hidden.insert(node.id());
+			}
+			if node.attribute("visible") == Some("false") {
+				layout.skipped.insert(node.id());
+			}
+		}
+
+		// The input view adds the bar above the keys. It is there without a
+		// keyboard too, empty or off the screen.
+		layout.keyboard = keyboard.map(|keys| match input_view {
+			Some(view) if view.y1 < keys.y2 && view.y2 > keys.y1 => Bounds {
+				x1: keys.x1.min(view.x1),
+				y1: keys.y1.min(view.y1),
+				x2: keys.x2.max(view.x2),
+				y2: keys.y2.max(view.y2),
+			},
+			_ => keys,
+		});
+		layout.overlapping = !tells_visible && layout.overlaps(root);
+		layout
+	}
+
+	/// Whether two elements that a person would read or touch are in the same
+	/// place, as when a welcome page covers the app. A system alert is left
+	/// out: it is always on top, and asking what is visible can stall there.
+	fn overlaps(&self, root: Node<'_, '_>) -> bool {
+		let mut placed: Vec<(Node<'_, '_>, Bounds)> = Vec::new();
+
+		for node in root.descendants().filter(Node::is_element) {
+			if node.attribute("bundleId") == Some("com.apple.springboard") {
+				return false;
+			}
+
+			let told = TAKES_INPUT.contains(&kind(node)) || kind(node) == "StaticText";
+			let bounds = apple_bounds(node).filter(|bounds| !bounds.is_empty());
+
+			if let Some(bounds) = bounds
+				&& told && ["label", "placeholderValue"]
+				.into_iter()
+				.any(|name| node.attribute(name).is_some_and(|value| !value.is_empty()))
+				&& !self.is_hidden(node)
+				&& !self.is_skipped(node)
+				&& !self.under_keyboard(node, bounds)
+			{
+				placed.push((node, bounds));
+			}
+		}
+
+		placed.truncate(MAX_OVERLAP_CHECKS);
+		placed.iter().enumerate().any(|(index, (below, under))| {
+			let inside = below.range();
+			placed[index + 1..]
+				.iter()
+				.filter(|(above, _)| !inside.contains(&above.range().start))
+				.any(|(above, over)| {
+					(contains(*over, *under) || contains(*under, *over))
+						&& above.attribute("label") != below.attribute("label")
+				})
+		})
+	}
+
+	pub(super) fn is_overlapping(&self) -> bool {
+		self.overlapping
+	}
+
+	/// A row without a name of its own only holds the controls in it. One
+	/// with nothing in it either is a gap between groups.
+	fn read_cell(&mut self, cell: Node<'_, '_>) {
+		let named = |node: Node<'_, '_>| {
+			["label", "name", "value"]
+				.into_iter()
+				.any(|name| node.attribute(name).is_some_and(|value| !value.is_empty()))
+		};
+
+		if cell
+			.attribute("label")
+			.is_some_and(|label| !label.is_empty())
+		{
+			return;
+		}
+
+		let mut inside = cell.descendants().filter(Node::is_element).skip(1);
+
+		if inside.clone().any(|node| TAKES_INPUT.contains(&kind(node))) {
+			self.skipped.insert(cell.id());
+		} else if !named(cell) && !inside.any(named) {
+			self.hidden.insert(cell.id());
+		}
+	}
+
+	/// A list row and the button that fills it are one control, which is
+	/// touched on the button. The arrow at a row's end is only a picture.
+	fn read_button(&mut self, button: Node<'_, '_>) {
+		let Some(label) = button.attribute("label").filter(|label| !label.is_empty()) else {
+			return;
+		};
+
+		if label == "chevron" && button.attribute("enabled") == Some("false") {
+			self.hidden.insert(button.id());
+			return;
+		}
+
+		let row = button
+			.ancestors()
+			.skip(1)
+			.filter(Node::is_element)
+			.take(MAX_ROW_DEPTH)
+			.find(|ancestor| matches!(kind(*ancestor), "Cell" | "Switch"));
+
+		if let Some(row) = row.filter(|row| row.attribute("label") == Some(label)) {
+			if kind(row) == "Cell"
+				&& let Some(bounds) = apple_bounds(button).filter(|bounds| !bounds.is_empty())
+			{
+				self.touch.entry(row.id()).or_insert(bounds);
+			}
+			self.skipped.insert(button.id());
+		}
+	}
+
+	/// A row's switch is often two: one as wide as the row, which does nothing
+	/// when its middle is touched, and the real one inside it. The cell around
+	/// them repeats the name and does nothing either.
+	fn read_switch(&mut self, switch: Node<'_, '_>) {
+		let label = switch.attribute("label").filter(|label| !label.is_empty());
+
+		for ancestor in switch
+			.ancestors()
+			.skip(1)
+			.filter(Node::is_element)
+			.take(MAX_ROW_DEPTH)
+		{
+			match kind(ancestor) {
+				"Switch" => {
+					if let Some(bounds) = apple_bounds(switch).filter(|bounds| !bounds.is_empty()) {
+						self.touch.insert(ancestor.id(), bounds);
+						self.hidden.insert(switch.id());
+					}
+				}
+				"Cell" => {
+					let name = ancestor.attribute("label").filter(|name| !name.is_empty());
+					if name.is_none() || name == label {
+						self.skipped.insert(ancestor.id());
+					}
+					return;
+				}
+				_ => {}
+			}
+		}
+	}
+
+	/// Leaves out what a later layer covers: the page behind a sheet, a full
+	/// screen of its own, or an alert.
+	fn read_layers(&mut self, layers: &[Node<'_, '_>], sheets: bool) {
+		if layers.len() < 2 {
+			return;
+		}
+
+		for (index, layer) in layers.iter().enumerate().skip(1) {
+			let Some(cover) = cover(*layer, &layers[..index], sheets) else {
+				continue;
+			};
+
+			for behind in layers[..index]
+				.iter()
+				.flat_map(Node::descendants)
+				.filter(Node::is_element)
+			{
+				if apple_bounds(behind).is_some_and(|bounds| contains(cover, bounds)) {
+					self.skipped.insert(behind.id());
+				}
+			}
+		}
+	}
+
+	pub(super) fn is_hidden(&self, node: Node<'_, '_>) -> bool {
+		self.hidden.contains(&node.id())
+	}
+
+	pub(super) fn is_skipped(&self, node: Node<'_, '_>) -> bool {
+		self.skipped.contains(&node.id())
+	}
+
+	pub(super) fn touch(&self, node: Node<'_, '_>) -> Option<Bounds> {
+		self.touch.get(&node.id()).copied()
+	}
+
+	pub(super) fn keyboard(&self) -> Option<Bounds> {
+		self.keyboard
+	}
+
+	/// Whether the middle of `bounds` is under the keyboard. The keyboard's
+	/// own keys are not.
+	pub(super) fn under_keyboard(&self, node: Node<'_, '_>, bounds: Bounds) -> bool {
+		self.keyboard
+			.is_some_and(|keyboard| contains(keyboard, bounds))
+			&& !has_trait(node, "KeyboardKey")
+			&& !matches!(kind(node), "Keyboard" | "Alert" | "Sheet")
+	}
+}
+
+/// The part of the screen `layer` takes from the ones before it, if it is a
+/// sheet, an alert, or a page presented over another.
+fn cover(layer: Node<'_, '_>, earlier: &[Node<'_, '_>], sheets: bool) -> Option<Bounds> {
+	let mut bar = None;
+
+	for node in layer.descendants().filter(Node::is_element) {
+		match kind(node) {
+			"Alert" => return apple_bounds(layer),
+			"NavigationBar" => bar = bar.or(Some(node)),
+			"Button" if sheets && node.attribute("name") == Some("SheetGrabber") => {
+				return node.parent_element().and_then(apple_bounds);
+			}
+			_ => {}
+		}
+	}
+
+	let bar_behind = || {
+		earlier
+			.iter()
+			.flat_map(Node::descendants)
+			.any(|node| node.is_element() && kind(node) == "NavigationBar")
+	};
+
+	// Two navigation bars mean two pages; side by side, neither covers the
+	// other's elements.
+	if sheets && bar.is_some() && bar_behind() {
+		return apple_bounds(layer);
+	}
+
+	None
+}
+
+#[cfg(test)]
+mod tests {
+	use super::super::snapshot::SnapshotOptions;
+	use super::super::snapshot::SnapshotResult;
+	use super::super::snapshot::render_snapshot;
+
+	/// One element: its type, its frame, more attributes, and what is in it.
+	fn element(kind: &str, frame: [i64; 4], attributes: &str, inside: &str) -> String {
+		let [x, y, width, height] = frame;
+		format!(
+			r#"<XCUIElementType{kind} type="XCUIElementType{kind}" enabled="true" x="{x}" y="{y}" width="{width}" height="{height}" {attributes}>{inside}</XCUIElementType{kind}>"#
+		)
+	}
+
+	fn screen(inside: &str) -> SnapshotResult {
+		let window = element("Window", [0, 0, 400, 800], "", inside);
+		let app = element("Application", [0, 0, 400, 800], r#"label="Demo""#, &window);
+		render_snapshot(
+			&format!("<AppiumAUT>{app}</AppiumAUT>"),
+			&SnapshotOptions::default(),
+		)
+		.unwrap()
+	}
+
+	fn body(screen: &SnapshotResult) -> Vec<&str> {
+		screen.output.lines().skip(1).map(str::trim).collect()
+	}
+
+	#[test]
+	fn a_wide_switch_is_touched_where_it_toggles() {
+		let bold = r#"label="Bold Text" value="0""#;
+		let inner = element("Switch", [320, 110, 60, 30], bold, "");
+		let words = element("Button", [20, 110, 200, 30], r#"label="Bold Text""#, "");
+		let outer = element("Switch", [0, 100, 400, 50], bold, &(words + &inner));
+		let row = element("Cell", [0, 100, 400, 50], r#"name="BOLD""#, &outer);
+		let screen = screen(&row);
+		assert_eq!(body(&screen), [r#"@e1 switch "Bold Text""#]);
+		assert_eq!(screen.refs["e1"].bounds.center(), (350, 125));
+	}
+
+	#[test]
+	fn a_row_and_its_button_are_one_element_without_its_arrow() {
+		let motion = r#"label="Motion""#;
+		let button = element("Button", [20, 110, 100, 30], motion, "");
+		let arrow = r#"<XCUIElementTypeButton type="XCUIElementTypeButton" label="chevron" enabled="false" x="370" y="110" width="10" height="30"/>"#;
+		let row = element("Cell", [0, 100, 400, 50], motion, &(button + arrow));
+		let screen = screen(&row);
+		assert!(!screen.overlapping);
+		assert_eq!(body(&screen), [r#"@e1 cell "Motion""#]);
+		assert_eq!(screen.refs["e1"].bounds.center(), (70, 125));
+	}
+
+	#[test]
+	fn a_page_over_another_asks_what_can_be_seen() {
+		let page = |visible: &str| {
+			let more = element(
+				"Button",
+				[300, 740, 80, 40],
+				&format!(r#"label="New" {visible}"#),
+				"",
+			);
+			let next = element("Button", [20, 730, 360, 60], r#"label="Continue""#, "");
+			let title = element("StaticText", [20, 100, 360, 60], r#"label="Welcome""#, "");
+			let app = element("Other", [0, 0, 400, 800], "", &more);
+			let welcome = element("ScrollView", [0, 40, 400, 760], "", &(title + &next));
+			screen(&(app + &welcome))
+		};
+		let guess = page("");
+		assert!(guess.overlapping);
+		assert!(guess.output.contains(r#"button "New""#));
+		let told = page(r#"visible="false""#);
+		assert!(!told.overlapping);
+		assert!(!told.output.contains(r#"button "New""#));
+		assert!(told.output.contains(r#"button "Continue""#));
+	}
+
+	#[test]
+	fn a_row_without_a_name_gives_way_to_what_is_in_it() {
+		let name = element(
+			"TextField",
+			[20, 110, 300, 30],
+			r#"placeholderValue="Name""#,
+			"",
+		);
+		let field = element("Cell", [0, 100, 400, 50], "", &name);
+		let gap = element("Cell", [0, 150, 400, 30], "", "");
+		let words = element("StaticText", [20, 190, 300, 30], r#"label="Ringtone""#, "");
+		let words = element("Cell", [0, 180, 400, 50], "", &words);
+		assert_eq!(
+			body(&screen(&(field + &gap + &words))),
+			[r#"@e1 textfield "Name""#, r#"@e2 cell "Ringtone""#]
+		);
+	}
+
+	#[test]
+	fn a_row_with_another_button_keeps_both() {
+		let info = element("Button", [340, 110, 30, 30], r#"label="More Info""#, "");
+		let row = element("Cell", [0, 100, 400, 50], r#"label="Home Network""#, &info);
+		assert_eq!(
+			body(&screen(&row)),
+			[r#"@e1 cell "Home Network""#, r#"@e2 button "More Info""#]
+		);
+	}
+
+	#[test]
+	fn a_sheet_hides_the_page_behind_it() {
+		let behind = element("Button", [20, 300, 100, 40], r#"label="Lists""#, "");
+		let above = element("Button", [20, 20, 100, 40], r#"label="Help""#, "");
+		let page = element("Other", [0, 0, 400, 800], "", &(behind + &above));
+		let grabber = element("Button", [180, 82, 40, 10], r#"name="SheetGrabber""#, "");
+		let save = element("Button", [300, 100, 80, 40], r#"label="Save""#, "");
+		let sheet = element("Other", [0, 80, 400, 720], "", &(grabber + &save));
+		let layer = element("Other", [0, 0, 400, 800], "", &sheet);
+		let shown = screen(&(page + &layer));
+		let printed = body(&shown).join("\n");
+		assert!(
+			printed.contains("Save") && printed.contains("Help"),
+			"{printed}"
+		);
+		assert!(!printed.contains("Lists"), "{printed}");
+	}
+
+	#[test]
+	fn the_keyboard_is_one_line_and_marks_what_it_covers() {
+		let field = element("TextField", [20, 100, 300, 40], r#"label="Name""#, "");
+		let terms = element(
+			"Switch",
+			[300, 600, 60, 30],
+			r#"label="Terms" value="0""#,
+			"",
+		);
+		let key = element("Key", [0, 500, 40, 40], r#"label="q""#, "");
+		let go = element(
+			"Button",
+			[300, 740, 90, 40],
+			r#"name="Return" label="return" traits="KeyboardKey""#,
+			"",
+		);
+		let keyboard = element("Keyboard", [0, 500, 400, 300], "", &(key + &go));
+		let screen = screen(&(field + &terms + &keyboard));
+		assert_eq!(
+			body(&screen),
+			[
+				r#"@e1 textfield "Name""#,
+				r#"@e2 switch "Terms" under-keyboard"#,
+				r#"@e3 button "return" id=Return"#,
+				"… the keyboard is open and covers the screen from y=500",
+			]
+		);
+		assert_eq!(screen.keyboard.unwrap().y1, 500);
+	}
+}

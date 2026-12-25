@@ -9545,7 +9545,7 @@
       ],
       "hidden": false,
       "max_bump": "major",
-      "summary": "Controls attached devices, apps, and websites: list, boot, drive, and inspect them, one command or one JSON document at a time",
+      "summary": "Controls simulators, emulators, phones, desktop apps, and websites: reads what is on the screen, taps, types, and scrolls",
       "parser": {
         "flags_are_posix_noncompliant": false,
         "options_must_precede_arguments": false,
@@ -10035,11 +10035,289 @@
         {
           "path": [
             "device",
+            "snapshot"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Prints what is on the screen, with a ref (`@e1`, `@e2`, …) for every element that takes input. The other commands take those refs, as in `tap @e3`",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--kind"
+              ],
+              "canonical_name": "--kind",
+              "hidden": false,
+              "global": false,
+              "summary": "What to drive; inferred from `--device` or `--url` when omitted",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "ios-simulator",
+                  "ios-device",
+                  "android",
+                  "macos",
+                  "windows",
+                  "linux",
+                  "web"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--device"
+              ],
+              "canonical_name": "--device",
+              "hidden": false,
+              "global": false,
+              "summary": "The simulator UDID, device UDID, or adb serial",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--remote"
+              ],
+              "canonical_name": "--remote",
+              "hidden": false,
+              "global": false,
+              "summary": "Configured remote machine name; omit to infer from `--device` or target locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--local"
+              ],
+              "canonical_name": "--local",
+              "hidden": false,
+              "global": false,
+              "summary": "Target this machine only and skip remote discovery",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--app"
+              ],
+              "canonical_name": "--app",
+              "hidden": false,
+              "global": false,
+              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--url"
+              ],
+              "canonical_name": "--url",
+              "hidden": false,
+              "global": false,
+              "summary": "The page a web target opens; implies `--kind web`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--browser"
+              ],
+              "canonical_name": "--browser",
+              "hidden": false,
+              "global": false,
+              "summary": "The browser a web target uses",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "chrome",
+                  "firefox",
+                  "safari"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--endpoint"
+              ],
+              "canonical_name": "--endpoint",
+              "hidden": false,
+              "global": false,
+              "summary": "A W3C endpoint instead of the default: the Appium server, or a remote browser driver that is then not spawned locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--headful"
+              ],
+              "canonical_name": "--headful",
+              "hidden": false,
+              "global": false,
+              "summary": "Show the browser window; headless is the default",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--interactive"
+              ],
+              "canonical_name": "--interactive",
+              "hidden": false,
+              "global": false,
+              "summary": "Print only actionable elements",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--depth"
+              ],
+              "canonical_name": "--depth",
+              "hidden": false,
+              "global": false,
+              "summary": "Maximum kept tree depth",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--unchanged-since"
+              ],
+              "canonical_name": "--unchanged-since",
+              "hidden": false,
+              "global": false,
+              "summary": "Return `unchanged hash=<hex>` without writing an artifact when the screen hash matches",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--driver"
+              ],
+              "canonical_name": "--driver",
+              "hidden": false,
+              "global": false,
+              "summary": "On Android, read through an Appium driver session instead of `adb`",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--json"
+              ],
+              "canonical_name": "--json",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the full JSON outcome instead of the snapshot text",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "device",
             "run"
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Runs one control document from a file or standard input",
+          "summary": "Runs several steps in one go, from a JSON file or standard input",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -10054,9 +10332,194 @@
                 "--from"
               ],
               "canonical_name": "--from",
+              "hidden": true,
+              "global": false,
+              "summary": "The same path as an option",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--kind"
+              ],
+              "canonical_name": "--kind",
               "hidden": false,
               "global": false,
-              "summary": "The document's path, or `-` for standard input",
+              "summary": "What to drive; inferred from `--device` or `--url` when omitted",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "ios-simulator",
+                  "ios-device",
+                  "android",
+                  "macos",
+                  "windows",
+                  "linux",
+                  "web"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--device"
+              ],
+              "canonical_name": "--device",
+              "hidden": false,
+              "global": false,
+              "summary": "The simulator UDID, device UDID, or adb serial",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--remote"
+              ],
+              "canonical_name": "--remote",
+              "hidden": false,
+              "global": false,
+              "summary": "Configured remote machine name; omit to infer from `--device` or target locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--local"
+              ],
+              "canonical_name": "--local",
+              "hidden": false,
+              "global": false,
+              "summary": "Target this machine only and skip remote discovery",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--app"
+              ],
+              "canonical_name": "--app",
+              "hidden": false,
+              "global": false,
+              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--url"
+              ],
+              "canonical_name": "--url",
+              "hidden": false,
+              "global": false,
+              "summary": "The page a web target opens; implies `--kind web`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--browser"
+              ],
+              "canonical_name": "--browser",
+              "hidden": false,
+              "global": false,
+              "summary": "The browser a web target uses",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "chrome",
+                  "firefox",
+                  "safari"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--endpoint"
+              ],
+              "canonical_name": "--endpoint",
+              "hidden": false,
+              "global": false,
+              "summary": "A W3C endpoint instead of the default: the Appium server, or a remote browser driver that is then not spawned locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--headful"
+              ],
+              "canonical_name": "--headful",
+              "hidden": false,
+              "global": false,
+              "summary": "Show the browser window; headless is the default",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "file",
+              "hidden": false,
+              "summary": "The file's path, or `-` for standard input",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -10243,6 +10706,21 @@
             },
             {
               "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
                 "--label"
               ],
               "canonical_name": "--label",
@@ -10256,6 +10734,22 @@
                 "variadic": false,
                 "default": "screenshot"
               }
+            },
+            {
+              "names": [
+                "--out",
+                "-o"
+              ],
+              "canonical_name": "--out",
+              "hidden": false,
+              "global": false,
+              "summary": "Also copy the picture to this path",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
             }
           ]
         },
@@ -10266,7 +10760,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Clicks a visible control",
+          "summary": "Taps an element, or a point with `--at`",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -10435,6 +10929,21 @@
             },
             {
               "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
                 "--locator-accessibility-id"
               ],
               "canonical_name": "--locator-accessibility-id",
@@ -10515,7 +11024,401 @@
               "canonical_name": "--locator-ref",
               "hidden": false,
               "global": false,
-              "summary": "A ref from the last `snapshot` (`e3` or `@e3`); supported by `tap` and `enter-text`",
+              "summary": "A ref from the last snapshot, `@e3` or `e3`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--at"
+              ],
+              "canonical_name": "--at",
+              "hidden": false,
+              "global": false,
+              "summary": "Tap this point, in the coordinates `snapshot` prints",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the screen afterwards, as `snapshot` does, instead of the JSON outcome",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "element",
+              "hidden": false,
+              "summary": "The element: `@e3` for a ref from the last snapshot, or its visible text, such as `Save`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "device",
+            "hold"
+          ],
+          "aliases": [
+            "long-press"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Presses an element and keeps holding it: a long press",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--kind"
+              ],
+              "canonical_name": "--kind",
+              "hidden": false,
+              "global": false,
+              "summary": "What to drive; inferred from `--device` or `--url` when omitted",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "ios-simulator",
+                  "ios-device",
+                  "android",
+                  "macos",
+                  "windows",
+                  "linux",
+                  "web"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--device"
+              ],
+              "canonical_name": "--device",
+              "hidden": false,
+              "global": false,
+              "summary": "The simulator UDID, device UDID, or adb serial",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--remote"
+              ],
+              "canonical_name": "--remote",
+              "hidden": false,
+              "global": false,
+              "summary": "Configured remote machine name; omit to infer from `--device` or target locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--local"
+              ],
+              "canonical_name": "--local",
+              "hidden": false,
+              "global": false,
+              "summary": "Target this machine only and skip remote discovery",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--app"
+              ],
+              "canonical_name": "--app",
+              "hidden": false,
+              "global": false,
+              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--url"
+              ],
+              "canonical_name": "--url",
+              "hidden": false,
+              "global": false,
+              "summary": "The page a web target opens; implies `--kind web`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--browser"
+              ],
+              "canonical_name": "--browser",
+              "hidden": false,
+              "global": false,
+              "summary": "The browser a web target uses",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "chrome",
+                  "firefox",
+                  "safari"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--endpoint"
+              ],
+              "canonical_name": "--endpoint",
+              "hidden": false,
+              "global": false,
+              "summary": "A W3C endpoint instead of the default: the Appium server, or a remote browser driver that is then not spawned locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--headful"
+              ],
+              "canonical_name": "--headful",
+              "hidden": false,
+              "global": false,
+              "summary": "Show the browser window; headless is the default",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locator-accessibility-id"
+              ],
+              "canonical_name": "--locator-accessibility-id",
+              "hidden": false,
+              "global": false,
+              "summary": "Accessibility identifier, `AutomationId`, content description, or on the web `aria-label`/`data-testid`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locator-text"
+              ],
+              "canonical_name": "--locator-text",
+              "hidden": false,
+              "global": false,
+              "summary": "Visible text or accessible name",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locator-id"
+              ],
+              "canonical_name": "--locator-id",
+              "hidden": false,
+              "global": false,
+              "summary": "Native resource or HTML element id",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locator-css"
+              ],
+              "canonical_name": "--locator-css",
+              "hidden": false,
+              "global": false,
+              "summary": "A CSS selector; web targets only",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locator-xpath"
+              ],
+              "canonical_name": "--locator-xpath",
+              "hidden": false,
+              "global": false,
+              "summary": "An explicit `XPath` into the native tree or the DOM",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locator-ref"
+              ],
+              "canonical_name": "--locator-ref",
+              "hidden": false,
+              "global": false,
+              "summary": "A ref from the last snapshot, `@e3` or `e3`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--at"
+              ],
+              "canonical_name": "--at",
+              "hidden": false,
+              "global": false,
+              "summary": "Hold this point, in the coordinates `snapshot` prints",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--duration"
+              ],
+              "canonical_name": "--duration",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to hold, in milliseconds",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "600"
+              }
+            },
+            {
+              "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the screen afterwards, as `snapshot` does, instead of the JSON outcome",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "element",
+              "hidden": false,
+              "summary": "The element: `@e3` for a ref from the last snapshot, or its visible text, such as `Save`",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -10532,7 +11435,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Replaces the text of a visible input",
+          "summary": "Replaces the text of an input",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -10697,6 +11600,21 @@
                   "true",
                   "false"
                 ]
+              }
+            },
+            {
+              "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
               }
             },
             {
@@ -10781,7 +11699,7 @@
               "canonical_name": "--locator-ref",
               "hidden": false,
               "global": false,
-              "summary": "A ref from the last `snapshot` (`e3` or `@e3`); supported by `tap` and `enter-text`",
+              "summary": "A ref from the last snapshot, `@e3` or `e3`",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -10796,10 +11714,53 @@
               "canonical_name": "--text",
               "hidden": false,
               "global": false,
-              "summary": "The full replacement text",
+              "summary": "The text as an option, for one that starts with a dash",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the screen afterwards, as `snapshot` does, instead of the JSON outcome",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "element",
+              "hidden": false,
+              "summary": "The element: `@e3` for a ref from the last snapshot, or its visible text, such as `Save`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "name": "words",
+              "hidden": false,
+              "summary": "The text. A newline in it presses Enter when it is typed",
+              "value": {
+                "kind": "string",
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
@@ -10813,7 +11774,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Types into whatever has focus",
+          "summary": "Types after the text of whatever has focus",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -10982,17 +11943,1575 @@
             },
             {
               "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
                 "--text"
               ],
               "canonical_name": "--text",
               "hidden": false,
               "global": false,
-              "summary": "The text to send as keystrokes",
+              "summary": "The text as an option, for one that starts with a dash",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the screen afterwards, as `snapshot` does, instead of the JSON outcome",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "words",
+              "hidden": false,
+              "summary": "The text. A newline in it presses Enter when it is typed",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "device",
+            "press-key"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Presses a key: `enter`, `tab`, `escape`, `backspace`, an arrow such as `down`, a character, or a combination such as `cmd+a`",
+          "description": "Presses a key: `enter`, `tab`, `escape`, `backspace`, an arrow such as `down`, a character, or a combination such as `cmd+a`.\n\nOn phones also their buttons: `home`, and on Android `back`, `recents`, `volume_up`, and `volume_down`.",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--kind"
+              ],
+              "canonical_name": "--kind",
+              "hidden": false,
+              "global": false,
+              "summary": "What to drive; inferred from `--device` or `--url` when omitted",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "ios-simulator",
+                  "ios-device",
+                  "android",
+                  "macos",
+                  "windows",
+                  "linux",
+                  "web"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--device"
+              ],
+              "canonical_name": "--device",
+              "hidden": false,
+              "global": false,
+              "summary": "The simulator UDID, device UDID, or adb serial",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--remote"
+              ],
+              "canonical_name": "--remote",
+              "hidden": false,
+              "global": false,
+              "summary": "Configured remote machine name; omit to infer from `--device` or target locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--local"
+              ],
+              "canonical_name": "--local",
+              "hidden": false,
+              "global": false,
+              "summary": "Target this machine only and skip remote discovery",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--app"
+              ],
+              "canonical_name": "--app",
+              "hidden": false,
+              "global": false,
+              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--url"
+              ],
+              "canonical_name": "--url",
+              "hidden": false,
+              "global": false,
+              "summary": "The page a web target opens; implies `--kind web`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--browser"
+              ],
+              "canonical_name": "--browser",
+              "hidden": false,
+              "global": false,
+              "summary": "The browser a web target uses",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "chrome",
+                  "firefox",
+                  "safari"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--endpoint"
+              ],
+              "canonical_name": "--endpoint",
+              "hidden": false,
+              "global": false,
+              "summary": "A W3C endpoint instead of the default: the Appium server, or a remote browser driver that is then not spawned locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--headful"
+              ],
+              "canonical_name": "--headful",
+              "hidden": false,
+              "global": false,
+              "summary": "Show the browser window; headless is the default",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the screen afterwards, as `snapshot` does, instead of the JSON outcome",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "key",
+              "hidden": false,
+              "summary": "The key",
               "value": {
                 "kind": "string",
                 "required": true,
                 "repeatable": true,
                 "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "device",
+            "scroll"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Scrolls the page to show more of it",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--kind"
+              ],
+              "canonical_name": "--kind",
+              "hidden": false,
+              "global": false,
+              "summary": "What to drive; inferred from `--device` or `--url` when omitted",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "ios-simulator",
+                  "ios-device",
+                  "android",
+                  "macos",
+                  "windows",
+                  "linux",
+                  "web"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--device"
+              ],
+              "canonical_name": "--device",
+              "hidden": false,
+              "global": false,
+              "summary": "The simulator UDID, device UDID, or adb serial",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--remote"
+              ],
+              "canonical_name": "--remote",
+              "hidden": false,
+              "global": false,
+              "summary": "Configured remote machine name; omit to infer from `--device` or target locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--local"
+              ],
+              "canonical_name": "--local",
+              "hidden": false,
+              "global": false,
+              "summary": "Target this machine only and skip remote discovery",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--app"
+              ],
+              "canonical_name": "--app",
+              "hidden": false,
+              "global": false,
+              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--url"
+              ],
+              "canonical_name": "--url",
+              "hidden": false,
+              "global": false,
+              "summary": "The page a web target opens; implies `--kind web`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--browser"
+              ],
+              "canonical_name": "--browser",
+              "hidden": false,
+              "global": false,
+              "summary": "The browser a web target uses",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "chrome",
+                  "firefox",
+                  "safari"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--endpoint"
+              ],
+              "canonical_name": "--endpoint",
+              "hidden": false,
+              "global": false,
+              "summary": "A W3C endpoint instead of the default: the Appium server, or a remote browser driver that is then not spawned locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--headful"
+              ],
+              "canonical_name": "--headful",
+              "hidden": false,
+              "global": false,
+              "summary": "Show the browser window; headless is the default",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--within"
+              ],
+              "canonical_name": "--within",
+              "hidden": false,
+              "global": false,
+              "summary": "The list or area to scroll, as its ref from the last snapshot; otherwise the middle of the screen",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--pages"
+              ],
+              "canonical_name": "--pages",
+              "hidden": false,
+              "global": false,
+              "summary": "How far to scroll, in screens",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "default": "0.6"
+              }
+            },
+            {
+              "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the screen afterwards, as `snapshot` does, instead of the JSON outcome",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "direction",
+              "hidden": false,
+              "summary": "The part of the page to show: `down` shows what comes next",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "up",
+                  "down",
+                  "left",
+                  "right"
+                ],
+                "default": "down"
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "device",
+            "scroll-to"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Scrolls until an element is on the screen. Part of its text is enough",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--kind"
+              ],
+              "canonical_name": "--kind",
+              "hidden": false,
+              "global": false,
+              "summary": "What to drive; inferred from `--device` or `--url` when omitted",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "ios-simulator",
+                  "ios-device",
+                  "android",
+                  "macos",
+                  "windows",
+                  "linux",
+                  "web"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--device"
+              ],
+              "canonical_name": "--device",
+              "hidden": false,
+              "global": false,
+              "summary": "The simulator UDID, device UDID, or adb serial",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--remote"
+              ],
+              "canonical_name": "--remote",
+              "hidden": false,
+              "global": false,
+              "summary": "Configured remote machine name; omit to infer from `--device` or target locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--local"
+              ],
+              "canonical_name": "--local",
+              "hidden": false,
+              "global": false,
+              "summary": "Target this machine only and skip remote discovery",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--app"
+              ],
+              "canonical_name": "--app",
+              "hidden": false,
+              "global": false,
+              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--url"
+              ],
+              "canonical_name": "--url",
+              "hidden": false,
+              "global": false,
+              "summary": "The page a web target opens; implies `--kind web`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--browser"
+              ],
+              "canonical_name": "--browser",
+              "hidden": false,
+              "global": false,
+              "summary": "The browser a web target uses",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "chrome",
+                  "firefox",
+                  "safari"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--endpoint"
+              ],
+              "canonical_name": "--endpoint",
+              "hidden": false,
+              "global": false,
+              "summary": "A W3C endpoint instead of the default: the Appium server, or a remote browser driver that is then not spawned locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--headful"
+              ],
+              "canonical_name": "--headful",
+              "hidden": false,
+              "global": false,
+              "summary": "Show the browser window; headless is the default",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locator-accessibility-id"
+              ],
+              "canonical_name": "--locator-accessibility-id",
+              "hidden": false,
+              "global": false,
+              "summary": "Accessibility identifier, `AutomationId`, content description, or on the web `aria-label`/`data-testid`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locator-text"
+              ],
+              "canonical_name": "--locator-text",
+              "hidden": false,
+              "global": false,
+              "summary": "Visible text or accessible name",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locator-id"
+              ],
+              "canonical_name": "--locator-id",
+              "hidden": false,
+              "global": false,
+              "summary": "Native resource or HTML element id",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locator-css"
+              ],
+              "canonical_name": "--locator-css",
+              "hidden": false,
+              "global": false,
+              "summary": "A CSS selector; web targets only",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locator-xpath"
+              ],
+              "canonical_name": "--locator-xpath",
+              "hidden": false,
+              "global": false,
+              "summary": "An explicit `XPath` into the native tree or the DOM",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--locator-ref"
+              ],
+              "canonical_name": "--locator-ref",
+              "hidden": false,
+              "global": false,
+              "summary": "A ref from the last snapshot, `@e3` or `e3`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--direction"
+              ],
+              "canonical_name": "--direction",
+              "hidden": false,
+              "global": false,
+              "summary": "Look only this way, instead of down to the end and then up",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "up",
+                  "down",
+                  "left",
+                  "right"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the screen afterwards, as `snapshot` does, instead of the JSON outcome",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "element",
+              "hidden": false,
+              "summary": "The element: `@e3` for a ref from the last snapshot, or its visible text, such as `Save`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "device",
+            "swipe"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Drags a finger from one point to another",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--kind"
+              ],
+              "canonical_name": "--kind",
+              "hidden": false,
+              "global": false,
+              "summary": "What to drive; inferred from `--device` or `--url` when omitted",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "ios-simulator",
+                  "ios-device",
+                  "android",
+                  "macos",
+                  "windows",
+                  "linux",
+                  "web"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--device"
+              ],
+              "canonical_name": "--device",
+              "hidden": false,
+              "global": false,
+              "summary": "The simulator UDID, device UDID, or adb serial",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--remote"
+              ],
+              "canonical_name": "--remote",
+              "hidden": false,
+              "global": false,
+              "summary": "Configured remote machine name; omit to infer from `--device` or target locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--local"
+              ],
+              "canonical_name": "--local",
+              "hidden": false,
+              "global": false,
+              "summary": "Target this machine only and skip remote discovery",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--app"
+              ],
+              "canonical_name": "--app",
+              "hidden": false,
+              "global": false,
+              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--url"
+              ],
+              "canonical_name": "--url",
+              "hidden": false,
+              "global": false,
+              "summary": "The page a web target opens; implies `--kind web`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--browser"
+              ],
+              "canonical_name": "--browser",
+              "hidden": false,
+              "global": false,
+              "summary": "The browser a web target uses",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "chrome",
+                  "firefox",
+                  "safari"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--endpoint"
+              ],
+              "canonical_name": "--endpoint",
+              "hidden": false,
+              "global": false,
+              "summary": "A W3C endpoint instead of the default: the Appium server, or a remote browser driver that is then not spawned locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--headful"
+              ],
+              "canonical_name": "--headful",
+              "hidden": false,
+              "global": false,
+              "summary": "Show the browser window; headless is the default",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--from"
+              ],
+              "canonical_name": "--from",
+              "hidden": false,
+              "global": false,
+              "summary": "Where the finger goes down, in the coordinates `snapshot` prints",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--to"
+              ],
+              "canonical_name": "--to",
+              "hidden": false,
+              "global": false,
+              "summary": "Where the finger is lifted",
+              "value": {
+                "kind": "string",
+                "required": true,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--duration"
+              ],
+              "canonical_name": "--duration",
+              "hidden": false,
+              "global": false,
+              "summary": "How long the drag takes, in milliseconds",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the screen afterwards, as `snapshot` does, instead of the JSON outcome",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "device",
+            "back"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Goes back one page",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--kind"
+              ],
+              "canonical_name": "--kind",
+              "hidden": false,
+              "global": false,
+              "summary": "What to drive; inferred from `--device` or `--url` when omitted",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "ios-simulator",
+                  "ios-device",
+                  "android",
+                  "macos",
+                  "windows",
+                  "linux",
+                  "web"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--device"
+              ],
+              "canonical_name": "--device",
+              "hidden": false,
+              "global": false,
+              "summary": "The simulator UDID, device UDID, or adb serial",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--remote"
+              ],
+              "canonical_name": "--remote",
+              "hidden": false,
+              "global": false,
+              "summary": "Configured remote machine name; omit to infer from `--device` or target locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--local"
+              ],
+              "canonical_name": "--local",
+              "hidden": false,
+              "global": false,
+              "summary": "Target this machine only and skip remote discovery",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--app"
+              ],
+              "canonical_name": "--app",
+              "hidden": false,
+              "global": false,
+              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--url"
+              ],
+              "canonical_name": "--url",
+              "hidden": false,
+              "global": false,
+              "summary": "The page a web target opens; implies `--kind web`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--browser"
+              ],
+              "canonical_name": "--browser",
+              "hidden": false,
+              "global": false,
+              "summary": "The browser a web target uses",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "chrome",
+                  "firefox",
+                  "safari"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--endpoint"
+              ],
+              "canonical_name": "--endpoint",
+              "hidden": false,
+              "global": false,
+              "summary": "A W3C endpoint instead of the default: the Appium server, or a remote browser driver that is then not spawned locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--headful"
+              ],
+              "canonical_name": "--headful",
+              "hidden": false,
+              "global": false,
+              "summary": "Show the browser window; headless is the default",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the screen afterwards, as `snapshot` does, instead of the JSON outcome",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "path": [
+            "device",
+            "rotate"
+          ],
+          "hidden": false,
+          "max_bump": "major",
+          "summary": "Turns a phone or tablet upright or on its side",
+          "parser": {
+            "flags_are_posix_noncompliant": false,
+            "options_must_precede_arguments": false,
+            "option_arg_separators": [
+              " ",
+              "="
+            ]
+          },
+          "options": [
+            {
+              "names": [
+                "--kind"
+              ],
+              "canonical_name": "--kind",
+              "hidden": false,
+              "global": false,
+              "summary": "What to drive; inferred from `--device` or `--url` when omitted",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "ios-simulator",
+                  "ios-device",
+                  "android",
+                  "macos",
+                  "windows",
+                  "linux",
+                  "web"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--device"
+              ],
+              "canonical_name": "--device",
+              "hidden": false,
+              "global": false,
+              "summary": "The simulator UDID, device UDID, or adb serial",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--remote"
+              ],
+              "canonical_name": "--remote",
+              "hidden": false,
+              "global": false,
+              "summary": "Configured remote machine name; omit to infer from `--device` or target locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--local"
+              ],
+              "canonical_name": "--local",
+              "hidden": false,
+              "global": false,
+              "summary": "Target this machine only and skip remote discovery",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--app"
+              ],
+              "canonical_name": "--app",
+              "hidden": false,
+              "global": false,
+              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--url"
+              ],
+              "canonical_name": "--url",
+              "hidden": false,
+              "global": false,
+              "summary": "The page a web target opens; implies `--kind web`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--browser"
+              ],
+              "canonical_name": "--browser",
+              "hidden": false,
+              "global": false,
+              "summary": "The browser a web target uses",
+              "value": {
+                "kind": "enum",
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "chrome",
+                  "firefox",
+                  "safari"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--endpoint"
+              ],
+              "canonical_name": "--endpoint",
+              "hidden": false,
+              "global": false,
+              "summary": "A W3C endpoint instead of the default: the Appium server, or a remote browser driver that is then not spawned locally",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--headful"
+              ],
+              "canonical_name": "--headful",
+              "hidden": false,
+              "global": false,
+              "summary": "Show the browser window; headless is the default",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the screen afterwards, as `snapshot` does, instead of the JSON outcome",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "orientation",
+              "hidden": false,
+              "summary": "How to hold it",
+              "value": {
+                "kind": "enum",
+                "required": true,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "portrait",
+                  "landscape"
+                ]
               }
             }
           ]
@@ -11173,6 +13692,21 @@
             },
             {
               "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
                 "--locator-accessibility-id"
               ],
               "canonical_name": "--locator-accessibility-id",
@@ -11253,7 +13787,20 @@
               "canonical_name": "--locator-ref",
               "hidden": false,
               "global": false,
-              "summary": "A ref from the last `snapshot` (`e3` or `@e3`); supported by `tap` and `enter-text`",
+              "summary": "A ref from the last snapshot, `@e3` or `e3`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "element",
+              "hidden": false,
+              "summary": "The element: `@e3` for a ref from the last snapshot, or its visible text, such as `Save`",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -11439,6 +13986,21 @@
             },
             {
               "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
                 "--locator-accessibility-id"
               ],
               "canonical_name": "--locator-accessibility-id",
@@ -11519,7 +14081,7 @@
               "canonical_name": "--locator-ref",
               "hidden": false,
               "global": false,
-              "summary": "A ref from the last `snapshot` (`e3` or `@e3`); supported by `tap` and `enter-text`",
+              "summary": "A ref from the last snapshot, `@e3` or `e3`",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -11534,10 +14096,34 @@
               "canonical_name": "--text",
               "hidden": false,
               "global": false,
-              "summary": "The text it must show",
+              "summary": "The text as an option, for one that starts with a dash",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "element",
+              "hidden": false,
+              "summary": "The element: `@e3` for a ref from the last snapshot, or its visible text, such as `Save`",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "name": "words",
+              "hidden": false,
+              "summary": "The text. A newline in it presses Enter when it is typed",
+              "value": {
+                "kind": "string",
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
@@ -11717,268 +14303,20 @@
                   "false"
                 ]
               }
-            }
-          ]
-        },
-        {
-          "path": [
-            "device",
-            "snapshot"
-          ],
-          "hidden": false,
-          "max_bump": "major",
-          "summary": "Reads a compact screen tree with refs (`@e1`, `@e2`, …) that `tap` and `enter-text` can target via `--locator-ref`",
-          "parser": {
-            "flags_are_posix_noncompliant": false,
-            "options_must_precede_arguments": false,
-            "option_arg_separators": [
-              " ",
-              "="
-            ]
-          },
-          "options": [
-            {
-              "names": [
-                "--kind"
-              ],
-              "canonical_name": "--kind",
-              "hidden": false,
-              "global": false,
-              "summary": "What to drive; inferred from `--device` or `--url` when omitted",
-              "value": {
-                "kind": "enum",
-                "required": false,
-                "repeatable": true,
-                "variadic": false,
-                "enum_values": [
-                  "ios-simulator",
-                  "ios-device",
-                  "android",
-                  "macos",
-                  "windows",
-                  "linux",
-                  "web"
-                ]
-              }
             },
             {
               "names": [
-                "--device"
+                "--wait"
               ],
-              "canonical_name": "--device",
+              "canonical_name": "--wait",
               "hidden": false,
               "global": false,
-              "summary": "The simulator UDID, device UDID, or adb serial",
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
               "value": {
                 "kind": "string",
                 "required": false,
                 "repeatable": true,
                 "variadic": false
-              }
-            },
-            {
-              "names": [
-                "--remote"
-              ],
-              "canonical_name": "--remote",
-              "hidden": false,
-              "global": false,
-              "summary": "Configured remote machine name; omit to infer from `--device` or target locally",
-              "value": {
-                "kind": "string",
-                "required": false,
-                "repeatable": true,
-                "variadic": false
-              }
-            },
-            {
-              "names": [
-                "--local"
-              ],
-              "canonical_name": "--local",
-              "hidden": false,
-              "global": false,
-              "summary": "Target this machine only and skip remote discovery",
-              "value": {
-                "kind": "flag",
-                "required": false,
-                "repeatable": false,
-                "variadic": false,
-                "enum_values": [
-                  "true",
-                  "false"
-                ]
-              }
-            },
-            {
-              "names": [
-                "--app"
-              ],
-              "canonical_name": "--app",
-              "hidden": false,
-              "global": false,
-              "summary": "The app a session launches or attaches to: an installed identity, a path containing a separator, or `desktop` for the whole Windows or Linux screen",
-              "value": {
-                "kind": "string",
-                "required": false,
-                "repeatable": true,
-                "variadic": false
-              }
-            },
-            {
-              "names": [
-                "--url"
-              ],
-              "canonical_name": "--url",
-              "hidden": false,
-              "global": false,
-              "summary": "The page a web target opens; implies `--kind web`",
-              "value": {
-                "kind": "string",
-                "required": false,
-                "repeatable": true,
-                "variadic": false
-              }
-            },
-            {
-              "names": [
-                "--browser"
-              ],
-              "canonical_name": "--browser",
-              "hidden": false,
-              "global": false,
-              "summary": "The browser a web target uses",
-              "value": {
-                "kind": "enum",
-                "required": false,
-                "repeatable": true,
-                "variadic": false,
-                "enum_values": [
-                  "chrome",
-                  "firefox",
-                  "safari"
-                ]
-              }
-            },
-            {
-              "names": [
-                "--endpoint"
-              ],
-              "canonical_name": "--endpoint",
-              "hidden": false,
-              "global": false,
-              "summary": "A W3C endpoint instead of the default: the Appium server, or a remote browser driver that is then not spawned locally",
-              "value": {
-                "kind": "string",
-                "required": false,
-                "repeatable": true,
-                "variadic": false
-              }
-            },
-            {
-              "names": [
-                "--headful"
-              ],
-              "canonical_name": "--headful",
-              "hidden": false,
-              "global": false,
-              "summary": "Show the browser window; headless is the default",
-              "value": {
-                "kind": "flag",
-                "required": false,
-                "repeatable": false,
-                "variadic": false,
-                "enum_values": [
-                  "true",
-                  "false"
-                ]
-              }
-            },
-            {
-              "names": [
-                "--interactive"
-              ],
-              "canonical_name": "--interactive",
-              "hidden": false,
-              "global": false,
-              "summary": "Print only actionable elements",
-              "value": {
-                "kind": "flag",
-                "required": false,
-                "repeatable": false,
-                "variadic": false,
-                "enum_values": [
-                  "true",
-                  "false"
-                ]
-              }
-            },
-            {
-              "names": [
-                "--depth"
-              ],
-              "canonical_name": "--depth",
-              "hidden": false,
-              "global": false,
-              "summary": "Maximum kept tree depth",
-              "value": {
-                "kind": "string",
-                "required": false,
-                "repeatable": true,
-                "variadic": false
-              }
-            },
-            {
-              "names": [
-                "--unchanged-since"
-              ],
-              "canonical_name": "--unchanged-since",
-              "hidden": false,
-              "global": false,
-              "summary": "Return `unchanged hash=<hex>` without writing an artifact when the screen hash matches",
-              "value": {
-                "kind": "string",
-                "required": false,
-                "repeatable": true,
-                "variadic": false
-              }
-            },
-            {
-              "names": [
-                "--driver"
-              ],
-              "canonical_name": "--driver",
-              "hidden": false,
-              "global": false,
-              "summary": "On Android, read through an Appium driver session instead of `adb`",
-              "value": {
-                "kind": "flag",
-                "required": false,
-                "repeatable": false,
-                "variadic": false,
-                "enum_values": [
-                  "true",
-                  "false"
-                ]
-              }
-            },
-            {
-              "names": [
-                "--json"
-              ],
-              "canonical_name": "--json",
-              "hidden": false,
-              "global": false,
-              "summary": "Print the full JSON outcome instead of the snapshot text",
-              "value": {
-                "kind": "flag",
-                "required": false,
-                "repeatable": false,
-                "variadic": false,
-                "enum_values": [
-                  "true",
-                  "false"
-                ]
               }
             }
           ]
@@ -12078,12 +14416,44 @@
                 "--url"
               ],
               "canonical_name": "--url",
+              "hidden": true,
+              "global": false,
+              "summary": "The same as an option",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
               "hidden": false,
               "global": false,
+              "summary": "Print the screen afterwards, as `snapshot` does, instead of the JSON outcome",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "address",
+              "hidden": false,
               "summary": "The URL to open",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
@@ -12266,15 +14636,47 @@
             },
             {
               "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
                 "--mode"
               ],
               "canonical_name": "--mode",
-              "hidden": false,
+              "hidden": true,
               "global": false,
-              "summary": "Target color mode (`light` or `dark`)",
+              "summary": "The same as an option",
               "value": {
                 "kind": "enum",
-                "required": true,
+                "required": false,
+                "repeatable": true,
+                "variadic": false,
+                "enum_values": [
+                  "light",
+                  "dark"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "colors",
+              "hidden": false,
+              "summary": "The colours to show",
+              "value": {
+                "kind": "enum",
+                "required": false,
                 "repeatable": true,
                 "variadic": false,
                 "enum_values": [
@@ -12461,15 +14863,43 @@
             },
             {
               "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
                 "--identifier"
               ],
               "canonical_name": "--identifier",
-              "hidden": false,
+              "hidden": true,
               "global": false,
-              "summary": "The Android package name",
+              "summary": "The same as an option",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "name",
+              "hidden": false,
+              "summary": "The app's bundle id or package, or a path. Defaults to `--app`",
+              "value": {
+                "kind": "string",
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
@@ -12652,15 +15082,62 @@
             },
             {
               "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
                 "--identifier"
               ],
               "canonical_name": "--identifier",
-              "hidden": false,
+              "hidden": true,
               "global": false,
-              "summary": "The bundle identifier or package name",
+              "summary": "The same as an option",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
+              "hidden": false,
+              "global": false,
+              "summary": "Print the screen afterwards, as `snapshot` does, instead of the JSON outcome",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "name",
+              "hidden": false,
+              "summary": "The app's bundle id or package, or a path. Defaults to `--app`",
+              "value": {
+                "kind": "string",
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
@@ -12843,15 +15320,43 @@
             },
             {
               "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
                 "--identifier"
               ],
               "canonical_name": "--identifier",
-              "hidden": false,
+              "hidden": true,
               "global": false,
-              "summary": "The bundle identifier or package name",
+              "summary": "The same as an option",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "name",
+              "hidden": false,
+              "summary": "The app's bundle id or package, or a path. Defaults to `--app`",
+              "value": {
+                "kind": "string",
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
@@ -13030,6 +15535,21 @@
                   "true",
                   "false"
                 ]
+              }
+            },
+            {
+              "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
               }
             },
             {
@@ -13225,15 +15745,43 @@
             },
             {
               "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
                 "--path"
               ],
               "canonical_name": "--path",
-              "hidden": false,
+              "hidden": true,
               "global": false,
+              "summary": "The same as an option",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "package",
+              "hidden": false,
               "summary": "The `.apk`, `.ipa`, `.app`, or desktop path",
               "value": {
                 "kind": "string",
-                "required": true,
+                "required": false,
                 "repeatable": true,
                 "variadic": false
               }
@@ -13244,6 +15792,9 @@
           "path": [
             "device",
             "open"
+          ],
+          "aliases": [
+            "launch"
           ],
           "hidden": false,
           "max_bump": "major",
@@ -13416,12 +15967,59 @@
             },
             {
               "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
                 "--identifier"
               ],
               "canonical_name": "--identifier",
+              "hidden": true,
+              "global": false,
+              "summary": "The same as an option",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
               "hidden": false,
               "global": false,
-              "summary": "Bundle id, package, or path. Defaults to `--app`",
+              "summary": "Print the screen afterwards, as `snapshot` does, instead of the JSON outcome",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            }
+          ],
+          "positionals": [
+            {
+              "name": "name",
+              "hidden": false,
+              "summary": "The app's bundle id or package, or a path. Defaults to `--app`",
               "value": {
                 "kind": "string",
                 "required": false,
@@ -13603,6 +16201,21 @@
                   "true",
                   "false"
                 ]
+              }
+            },
+            {
+              "names": [
+                "--wait"
+              ],
+              "canonical_name": "--wait",
+              "hidden": false,
+              "global": false,
+              "summary": "How long to wait for an element to appear: 15 seconds in a check, 5 in an action",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
               }
             },
             {

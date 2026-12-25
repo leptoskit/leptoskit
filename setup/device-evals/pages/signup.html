@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Sign up</title>
+		<link rel="stylesheet" href="style.css" />
+		<script src="send.js"></script>
+	</head>
+	<body>
+		<main>
+			<h1>Sign up</h1>
+			<form id="form">
+				<label>Name <input name="name" autocomplete="off" /></label>
+				<label>Email <input name="email" type="email" autocomplete="off" /></label>
+				<label>Plan
+					<select name="plan">
+						<option value="solo">Solo</option>
+						<option value="team">Team</option>
+						<option value="business">Business</option>
+					</select>
+				</label>
+				<label class="row"><input name="terms" type="checkbox" /> I accept the terms</label>
+				<button>Create account</button>
+			</form>
+			<p id="done" role="status"></p>
+			<script>
+				form.addEventListener("submit", (event) => {
+					event.preventDefault();
+					const data = new FormData(form);
+					send("signup", { name: data.get("name"), email: data.get("email"), plan: data.get("plan"), terms: form.terms.checked });
+					done.textContent = "Account created";
+				});
+			</script>
+		</main>
+	</body>
+</html>

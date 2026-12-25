@@ -42,14 +42,10 @@ pub enum Platform {
 }
 
 /// An application artifact, installed identity, or the whole desktop.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(
-	tag = "kind",
-	content = "value",
-	rename_all = "snake_case",
-	deny_unknown_fields
-)]
+///
+/// Documents write it as an object or as [`Application::from_short`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "value", rename_all = "snake_case")]
 pub enum Application {
 	/// An app path on the driver host: .app/.ipa, .apk, .exe, or Linux command.
 	/// macOS needs an application bundle, not a bare executable.
@@ -59,6 +55,83 @@ pub enum Application {
 	Identifier(String),
 	/// The desktop accessibility root, including dialogs from other processes.
 	Desktop,
+	/// Whatever app an iPhone or iPad shows, and its home screen.
+	Foreground,
+}
+
+/// The object form of an application, which is also what options serialize to.
+#[derive(Deserialize)]
+#[serde(
+	tag = "kind",
+	content = "value",
+	rename_all = "snake_case",
+	deny_unknown_fields
+)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+enum ApplicationObject {
+	/// An app path on the driver host: .app/.ipa, .apk, .exe, or Linux command.
+	/// macOS needs an application bundle, not a bare executable.
+	Path(String),
+	/// Installed bundle/package identity.
+	Identifier(String),
+	/// The desktop accessibility root, including dialogs from other processes.
+	Desktop,
+	/// Whatever app an iPhone or iPad shows, and its home screen.
+	Foreground,
+}
+
+impl Application {
+	/// Reads the short form: `desktop`, a path if it has a separator, and
+	/// otherwise an installed identity.
+	///
+	/// Separators decide, because identities like `dev.example.app` end in the
+	/// same suffixes artifact paths do.
+	#[must_use]
+	pub fn from_short(value: &str) -> Self {
+		if value == "desktop" {
+			Self::Desktop
+		} else if value.contains(['/', '\\']) {
+			Self::Path(value.to_owned())
+		} else {
+			Self::Identifier(value.to_owned())
+		}
+	}
+}
+
+impl<'de> Deserialize<'de> for Application {
+	fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+		match Value::deserialize(deserializer)? {
+			Value::String(short) => Ok(Self::from_short(&short)),
+			value => serde_json::from_value(value)
+				.map(|object| match object {
+					ApplicationObject::Path(path) => Self::Path(path),
+					ApplicationObject::Identifier(identifier) => Self::Identifier(identifier),
+					ApplicationObject::Desktop => Self::Desktop,
+					ApplicationObject::Foreground => Self::Foreground,
+				})
+				.map_err(|error| {
+					serde::de::Error::custom(format!(
+						"{error}; an application is \"com.example.app\", a path, or \"desktop\""
+					))
+				}),
+		}
+	}
+}
+
+#[cfg(feature = "schema")]
+impl schemars::JsonSchema for Application {
+	fn schema_name() -> std::borrow::Cow<'static, str> {
+		"Application".into()
+	}
+
+	fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+		let object = ApplicationObject::json_schema(generator);
+		schemars::json_schema!({
+			"description": "The app: an installed identity such as `com.example.app`, a path, or \
+				`desktop` for the whole Windows or Linux screen.",
+			"anyOf": [{ "type": "string" }, object],
+		})
+	}
 }
 
 /// Session setup. Paths refer to the driver host, which may be a remote
@@ -240,6 +313,13 @@ impl Options {
 					capabilities.insert("appium:shouldCloseApp".to_owned(), json!(false));
 				}
 			}
+			Application::Foreground => {
+				if self.platform != Platform::Ios {
+					return Err(Error::Configuration(
+						"foreground sessions require iOS; name the application".to_owned(),
+					));
+				}
+			}
 		}
 
 		Ok(())
@@ -277,10 +357,23 @@ impl Options {
 		);
 		capabilities.insert("appium:autoAcceptAlerts".to_owned(), json!(false));
 		capabilities.insert("appium:autoDismissAlerts".to_owned(), json!(false));
+		// The first session on a simulator that just booted waits for its test
+		// runner, which takes far longer than any later command.
 		capabilities.insert(
 			"appium:commandTimeouts".to_owned(),
-			json!((self.driver_command_seconds() * 1000).to_string()),
+			json!(
+				json!({
+					"createSession": self.startup_seconds.max(self.driver_command_seconds()) * 1000,
+					"default": self.driver_command_seconds() * 1000,
+				})
+				.to_string()
+			),
 		);
+
+		if let Some(device) = &self.device {
+			capabilities.insert("appium:wdaLocalPort".to_owned(), json!(runner_port(device)));
+		}
+
 		// Before each action XCTest waits for the app to go idle. System
 		// animations settle well within a second, while continuous ones (a
 		// focused field's caret) never do, so a longer wait only adds a fixed
@@ -321,6 +414,22 @@ impl Options {
 
 		Ok(())
 	}
+}
+
+/// The port a device's test runner listens on.
+///
+/// Simulators share this machine's ports, so a second one on the driver's own
+/// default would answer for the first.
+fn runner_port(device: &str) -> u64 {
+	const FIRST: u64 = 18_100;
+	const COUNT: u64 = 1_800;
+
+	// FNV-1a: the same device gets the same port in every run, and so finds
+	// the runner that is already there.
+	let hash = device.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+		(hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+	});
+	FIRST + hash % COUNT
 }
 
 /// Whether a capability is one the typed session fields already set.
@@ -465,7 +574,10 @@ mod tests {
 		options.wait_seconds = 60;
 		assert_eq!(options.driver_command_seconds(), 60);
 		let ios = always_match(&options);
-		assert_eq!(ios["appium:commandTimeouts"], "60000");
+		assert_eq!(
+			ios["appium:commandTimeouts"],
+			r#"{"createSession":300000,"default":60000}"#
+		);
 		assert_eq!(ios["appium:waitForIdleTimeout"], 1);
 		options
 			.capabilities
@@ -477,6 +589,35 @@ mod tests {
 			.capabilities
 			.insert("appium:waitForIdleTimeout".to_owned(), json!(3));
 		assert_eq!(always_match(&options)["appium:waitForIdleTimeout"], 3);
+	}
+
+	#[test]
+	fn simulators_side_by_side_get_test_runners_of_their_own() {
+		let port = |device: &str| {
+			let mut options = Options::new(
+				"http://localhost:4723",
+				Platform::Ios,
+				Application::Foreground,
+			);
+			options.device = Some(device.to_owned());
+			always_match(&options)["appium:wdaLocalPort"].clone()
+		};
+		let one = port("D45DAAEE-2EE4-4B3B-8918-18675D478095");
+		assert_eq!(one, port("D45DAAEE-2EE4-4B3B-8918-18675D478095"));
+		assert_ne!(one, port("F71BA4A3-8353-403A-B475-C6807031D38E"));
+	}
+
+	#[test]
+	fn only_ios_sessions_take_the_app_on_the_screen() {
+		let mut options = Options::new(
+			"http://localhost:4723",
+			Platform::Ios,
+			Application::Foreground,
+		);
+		options.device = Some("device".to_owned());
+		assert!(always_match(&options).get("appium:bundleId").is_none());
+		options.platform = Platform::Macos;
+		assert!(configuration_error(&options).contains("require iOS"));
 	}
 
 	#[test]
