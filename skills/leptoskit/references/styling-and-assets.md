@@ -17,7 +17,8 @@ leptoskit compiles Tailwind utility classes directly in Rust—no Node.js, PostC
 | `dark:`                                | Follows system `prefers-color-scheme` or `leptoskit::appearance::set(Appearance::Dark\|Light\|System)`         |
 | `active:`                              | Pressed state on `Button` and `Pressable` across web and native (overrides responsive/dark)                    |
 | `disabled:`                            | A disabled control and what is inside it, across web and native (overrides `active:`)                          |
-| `hover:` / `focus-visible:`            | Colors, opacity, and cursor on web (`@media (hover:hover)`); accepted and ignored on native                    |
+| `hover:`                               | Colors, opacity, and cursor on web (`@media (hover:hover)`) and in macOS, Windows, and Linux windows           |
+| `focus-visible:`                       | Colors, opacity, and cursor on web; native apps draw their own focus ring. `focus:` is an error                |
 | `starting:`                            | CSS `@starting-style` enter pose for transitions on web, iOS, macOS, and Android                               |
 
 ### Supported vs. unsupported CSS features
