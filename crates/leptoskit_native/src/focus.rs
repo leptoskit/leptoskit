@@ -36,6 +36,7 @@ use leptoskit_reactive::RwSignal;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::use_context;
 
+use crate::Element;
 use crate::remember::remember;
 
 /// A handle that moves keyboard focus to one widget, once per request.
@@ -104,7 +105,8 @@ impl FocusRequest {
 /// the new screen's level 1 heading asks for focus once. That moves the cursor
 /// of a phone's screen reader there, and has a computer's say the heading, so
 /// someone who doesn't see the screen knows where they are. A heading that has
-/// to wait for its data asks when it shows.
+/// to wait for its data asks when it shows. After going back the router leads
+/// to the link that was followed instead, with [`lead_to`](Self::lead_to).
 ///
 /// On the web the router leaves this alone and says the page's title.
 ///
@@ -133,6 +135,47 @@ impl Arrival {
 		Self {
 			serial: NEXT.fetch_add(1, Ordering::Relaxed),
 		}
+	}
+
+	/// Leads to the first element of `screen` that is `wanted`, instead of to
+	/// its heading, and returns whether there is one. A router uses it for the
+	/// link someone comes back to.
+	pub fn lead_to(self, screen: &mut Element, wanted: impl Fn(&Element) -> bool) -> bool {
+		fn find<'a>(
+			element: &'a mut Element,
+			wanted: &impl Fn(&Element) -> bool,
+		) -> Option<&'a mut Element> {
+			if wanted(element) {
+				return Some(element);
+			}
+
+			element
+				.children
+				.iter_mut()
+				.find_map(|child| find(child, wanted))
+		}
+
+		fn leave(element: &mut Element, request: Option<u64>) {
+			if element.props.focus_request == request {
+				element.props.focus_request = None;
+			}
+
+			for child in &mut element.children {
+				leave(child, request);
+			}
+		}
+
+		if self.serial == 0 || find(screen, &wanted).is_none() {
+			return false;
+		}
+		let request = Some(self.serial);
+		leave(screen, request);
+
+		if let Some(element) = find(screen, &wanted) {
+			element.props.focus_request = request;
+		}
+
+		true
 	}
 
 	/// The focus request for the heading of the screen being built.

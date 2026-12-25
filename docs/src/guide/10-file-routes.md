@@ -393,7 +393,7 @@ On the server that is the page's `<title>`, in place of the one the app's shell 
 When a screen changes, someone who doesn't see it has to be told where they are. The router does that, and a screen needs only a title and a level 1 heading, `Heading(1, "Kit")`:
 
 - **Web:** a browser has a screen reader say the title of each page it loads, but going from one route to another loads nothing. Once the new screen shows, the router has its title said, or its level 1 heading when the title stays the same. It says nothing for a screen whose heading your app focuses, because that is read out already.
-- **iOS and Android:** the cursor of VoiceOver or TalkBack moves to the new screen's level 1 heading. After a press on a tab it stays on the tab, as in the phone's own tab bars.
+- **iOS and Android:** the cursor of VoiceOver or TalkBack moves to the new screen's level 1 heading. After a press on a tab it stays on the tab, as in the phone's own tab bars. After going back it moves to the link that was followed from the screen, if that is still there, so someone in a long list goes on from where they were.
 - **macOS, Windows and Linux:** the screen reader says the heading, and the keyboard stays where it is.
 - **Terminal:** the cursor waits on the heading until the next key.
 
