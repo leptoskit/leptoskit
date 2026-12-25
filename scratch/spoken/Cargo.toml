@@ -1,0 +1,28 @@
+[package]
+name = "spoken"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+resolver = "2"
+members = ["android", "ios", "linux", "macos", "spoken_app", "spoken_backend", "spoken_shared", "tui", "windows"]
+default-members = ["."]
+
+[features]
+default = ["ssr"]
+ssr = ["spoken_app/web", "spoken_app/ssr", "leptoskit/ssr", "leptoskit_router/ssr"]
+
+[dependencies]
+leptoskit = { version = "=0.5.1", default-features = false, path = "../../crates/leptoskit", features = ["server", "rpc-ssr"] }
+leptoskit_router = { version = "=0.5.1", default-features = false, path = "../../crates/leptoskit_router" }
+spoken_app = { path = "spoken_app", default-features = false }
+spoken_backend = { path = "spoken_backend" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Keep host proc-macros loadable on macOS 27 (rust-lang/rust#157750).
+[profile.release.build-override]
+strip = "none"

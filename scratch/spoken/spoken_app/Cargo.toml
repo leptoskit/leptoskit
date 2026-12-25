@@ -1,0 +1,35 @@
+[package]
+name = "spoken_app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+web = ["leptoskit/web", "leptoskit_l10n/web", "leptoskit_router/web", "dep:wasm-bindgen"]
+native = ["leptoskit/guest"]
+ios = ["native", "leptoskit/ios"]
+android = ["native", "leptoskit/android"]
+macos = ["native", "leptoskit/macos"]
+windows = ["native", "leptoskit/windows"]
+linux = ["native", "leptoskit/linux"]
+tui = ["native", "leptoskit/tui"]
+csr = ["web", "leptoskit/csr"]
+hydrate = ["web", "leptoskit/hydrate"]
+ssr = ["web", "leptoskit/ssr", "leptoskit_router/ssr"]
+# The DevTools agents; `leptoskit dev` turns this on, `leptoskit build` never does.
+devtools = ["leptoskit/devtools"]
+
+[dependencies]
+leptoskit = { version = "=0.5.1", default-features = false, path = "../../../crates/leptoskit", features = ["aria", "query", "table"] }
+leptoskit_l10n = { version = "=0.5.1", path = "../../../crates/leptoskit_l10n" }
+leptoskit_router = { version = "=0.5.1", default-features = false, path = "../../../crates/leptoskit_router" }
+spoken_shared = { path = "../spoken_shared" }
+# The embedded wasm-bindgen CLI accepts exactly its matching library version.
+wasm-bindgen = { version = "=0.2.129", optional = true }
+
+[build-dependencies]
+leptoskit_build = { version = "=0.5.1", default-features = false, path = "../../../crates/leptoskit_build" }

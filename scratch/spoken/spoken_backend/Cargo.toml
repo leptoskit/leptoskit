@@ -1,0 +1,10 @@
+[package]
+name = "spoken_backend"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+leptoskit = { version = "=0.5.1", default-features = false, path = "../../../crates/leptoskit", features = ["server", "rpc-ssr"] }
+leptoskit_rpc = { version = "=0.5.1", default-features = false, path = "../../../crates/leptoskit_rpc", features = ["ssr"] }
+spoken_shared = { path = "../spoken_shared", features = ["server"] }

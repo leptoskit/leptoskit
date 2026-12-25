@@ -1,0 +1,57 @@
+From 05a0f35ea7143f569dba0f0f9a5bd39cf7c53c64 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 16:10:58 +0000
+Subject: [PATCH] fix(android): say a form's error once
+
+A form that fails tells each field what is wrong with it and moves focus
+to the first of them. TalkBack read the error on the field and once more
+from the event that carried the new description.
+---
+ .changeset/android-form-error-once.md                    | 7 +++++++
+ .../leptoskit_bridge_ffi/mobile/NativeAccessibility.kt   | 9 +++++++--
+ 2 files changed, 14 insertions(+), 2 deletions(-)
+ create mode 100644 .changeset/android-form-error-once.md
+
+diff --git a/.changeset/android-form-error-once.md b/.changeset/android-form-error-once.md
+new file mode 100644
+index 000000000..868967d1b
+--- /dev/null
++++ b/.changeset/android-form-error-once.md
+@@ -0,0 +1,7 @@
++---
++"leptoskit_bridge_ffi": patch
++---
++
++# Say a form's error once on Android
++
++When a form is sent with a mistake in it, the app usually moves focus to the field that is wrong. TalkBack then read the error twice: once on the field, and once more because the field's description had changed. A changed `aria_description` is now announced only while TalkBack is on that element, as for a column that is sorted another way.
+diff --git a/crates/leptoskit_bridge_ffi/mobile/NativeAccessibility.kt b/crates/leptoskit_bridge_ffi/mobile/NativeAccessibility.kt
+index f8c01e348..55453cafb 100644
+--- a/crates/leptoskit_bridge_ffi/mobile/NativeAccessibility.kt
++++ b/crates/leptoskit_bridge_ffi/mobile/NativeAccessibility.kt
+@@ -178,7 +178,9 @@ internal class NativeAccessibility {
+ 
+     /**
+      * TalkBack says the state of the view it is on again when that state changes. A description is no state to
+-     * it, so the new one goes with the event: it is how a column says that it is sorted.
++     * it, so the new one goes with the event: it is how a column says that it is sorted. A view that TalkBack is
++     * not on yet keeps its description to itself. A form that fails moves focus to the field that is wrong, and
++     * TalkBack reads what is wrong with it there.
+      */
+     private fun announceState(
+         widget: View,
+@@ -197,7 +199,10 @@ internal class NativeAccessibility {
+             } else {
+                 AccessibilityEvent.CONTENT_CHANGE_TYPE_UNDEFINED
+             }
+-        aria.description?.takeIf { it != before.description }?.let { event.text.add(spoken(widget, it)) }
++
++        if (widget.isAccessibilityFocused) {
++            aria.description?.takeIf { it != before.description }?.let { event.text.add(spoken(widget, it)) }
++        }
+         widget.sendAccessibilityEventUnchecked(event)
+     }
+ 
+-- 
+2.43.0
+

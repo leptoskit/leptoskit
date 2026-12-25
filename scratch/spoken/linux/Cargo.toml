@@ -1,0 +1,21 @@
+[package]
+name = "spoken_linux"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "leptoskit_app"
+crate-type = ["staticlib"]
+
+[features]
+dev-reload = ["leptoskit/codepush-http"]
+rive = ["leptoskit/rive"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+leptoskit_bridge_ffi = { version = "=0.5.1", default-features = false, path = "../../../crates/leptoskit_bridge_ffi", features = ["app-core"] }
+leptoskit = { version = "=0.5.1", default-features = false, path = "../../../crates/leptoskit", features = ["wasm", "gtk"] }
+
+[[bin]]
+name = "spoken-linux"
+path = "src/main.rs"

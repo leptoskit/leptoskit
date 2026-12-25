@@ -1,0 +1,20 @@
+{
+	"@@locale": "en",
+	"title": "Your trip",
+	"greeting": "Welcome back, {name}",
+	"days": "{count, plural, =0 {No days left} one {# day left} other {# days left}}",
+	"leaves": "Leaves on {when, date, full}",
+	"price": "Costs {amount, number, ::currency/EUR}",
+	"daysLabel": "Days",
+	"note": "Note for the driver",
+	"noteHint": "Write a short note",
+	"alerts": "Tell me about delays",
+	"book": "Book the trip",
+	"booked": "Booked",
+	"notBooked": "Not booked yet",
+	"tabs": "Sections",
+	"previous": "Previous",
+	"next": "Next",
+	"pages": "Pages",
+	"switchLanguage": "العربية"
+}
