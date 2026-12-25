@@ -161,6 +161,8 @@ export function opencode(
 		OPENCODE_CONFIG: join(work, "opencode.json"),
 		// OpenCode takes its project from here, not from the working directory.
 		PWD: work,
+		// The one shell that reads `BASH_ENV`, and so finds the `lk` under test.
+		SHELL: "/bin/bash",
 	});
 	refuseWithoutLimits(environment, work, config);
 
