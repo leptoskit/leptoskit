@@ -1134,8 +1134,10 @@ unsafe fn send_integer_traits(field: &objc2::runtime::NSObject, traits: &[(Sel, 
 }
 
 /// The keyboard layout a field asks for, from its `keyboard` prop.
-fn keyboard_type(keyboard: Option<Keyboard>) -> UIKeyboardType {
+fn keyboard_type(kind: NativeKind, keyboard: Option<Keyboard>) -> UIKeyboardType {
 	match keyboard {
+		// The keyboard Safari shows for one: the pads have no minus sign.
+		None if kind == NativeKind::NumberInput => UIKeyboardType::NumbersAndPunctuation,
 		Some(Keyboard::Email) => UIKeyboardType::EmailAddress,
 		Some(Keyboard::Number) => UIKeyboardType::NumberPad,
 		Some(Keyboard::Decimal) => UIKeyboardType::DecimalPad,
@@ -1356,7 +1358,10 @@ fn apply_input_props(
 	// and masking is the one keyboard shape that matters there.
 	if kind != NativeKind::PasswordInput {
 		let mut traits = vec![
-			(sel!(setKeyboardType:), keyboard_type(props.keyboard).0),
+			(
+				sel!(setKeyboardType:),
+				keyboard_type(kind, props.keyboard).0,
+			),
 			(
 				sel!(setAutocapitalizationType:),
 				autocapitalization(props.capitalize).0,

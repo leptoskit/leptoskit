@@ -181,7 +181,7 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         return press
     }
 
-    func makeTextField(_ id: Int, secure: Bool) -> UITextField {
+    func makeTextField(_ id: Int, secure: Bool = false) -> UITextField {
         let field = MobileTextField()
         field.delegate = self
 

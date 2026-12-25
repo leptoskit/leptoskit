@@ -518,8 +518,13 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
         case "text", "text_run", "Text", "TextRun", "rich_text", "RichText": widget = makeLabel()
         case "button", "Button": widget = makeButton(item.id)
         case "pressable", "Pressable": widget = makePressable(item.id)
-        case "text_input", "TextInput", "password_input", "PasswordInput", "number_input", "NumberInput":
-            widget = makeTextField(item.id, secure: ["password_input", "PasswordInput"].contains(item.kind))
+        case "text_input", "TextInput": widget = makeTextField(item.id)
+        case "password_input", "PasswordInput": widget = makeTextField(item.id, secure: true)
+        case "number_input", "NumberInput":
+            let field = makeTextField(item.id)
+            // The keyboard Safari shows for one: the pads have no minus sign.
+            field.keyboardType = .numbersAndPunctuation
+            widget = field
         case "text_area", "TextArea": widget = makeTextArea()
         case "scroll_view", "ScrollView":
             let scroll = MobileScrollView()

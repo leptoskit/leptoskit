@@ -77,6 +77,25 @@ extension UIKitControls {
         try keyboardControls(renderer, host: host, controls: controls, render: render)
         try keyboardViewportControls()
         try lateAnswerControls()
+        try numberFieldControls()
+    }
+
+    private func numberFieldControls() throws {
+        for (props, keyboard, meaning) in [
+            ("{}", UIKeyboardType.numbersAndPunctuation, "a number field asks for digits and a minus sign"),
+            (#"{"keyboard":"number"}"#, .numberPad, "and for the keyboard the app chose, when it did")
+        ] {
+            let host = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 640))
+            let renderer = MobileWidgetRenderer(view: host, devtools: nil)
+            defer { renderer.close() }
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let json = """
+            {"version":1,"root":1,"mutations":[{"Create":{"id":1,"kind":"number_input","props":\(props)}}]}
+            """
+            try renderer.render(decoder.decode(Transaction.self, from: Data(json.utf8)))
+            record((host.subviews.first as? UITextField)?.keyboardType == keyboard, meaning)
+        }
     }
 
     private func keyboardViewportControls() throws {

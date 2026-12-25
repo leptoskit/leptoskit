@@ -528,6 +528,33 @@ class NativeControlsTest {
         }
 
     @Test
+    fun aNumberFieldAsksForDigits() =
+        onMain {
+            fun field(
+                kind: String,
+                props: WidgetProps,
+            ): EditText {
+                val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
+                NativeWidgetRenderer(root, { _, _, _ -> }).render(RenderBatch(1, listOf(RenderMutation.Create(1, kind, props))))
+
+                return root.getChildAt(0) as EditText
+            }
+
+            val number = field("number_input", WidgetProps(value = "-1.5"))
+            assertEquals(InputType.TYPE_CLASS_NUMBER, number.inputType and InputType.TYPE_MASK_CLASS)
+            assertEquals("-1.5", number.text.toString())
+            // Letters of a real keyboard don't get in.
+            val empty = field("number_input", WidgetProps())
+            empty.text.append("o2")
+            assertEquals("2", empty.text.toString())
+            assertEquals(InputType.TYPE_CLASS_PHONE, field("number_input", WidgetProps(keyboard = "phone")).inputType)
+            val day = field("text_input", WidgetProps(keyboard = "date", value = "2026-12-24"))
+            assertEquals(InputType.TYPE_CLASS_DATETIME, day.inputType and InputType.TYPE_MASK_CLASS)
+            assertEquals("2026-12-24", day.text.toString())
+            assertEquals(InputType.TYPE_CLASS_TEXT, field("text_input", WidgetProps()).inputType)
+        }
+
+    @Test
     fun aTextAreaKeepsEnterForANewLine() =
         onMain {
             val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
