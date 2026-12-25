@@ -98,6 +98,24 @@ fn contains(outer: Bounds, inner: Bounds) -> bool {
 	(outer.x1..outer.x2).contains(&x) && (outer.y1..outer.y2).contains(&y)
 }
 
+/// The elements around those that can be seen.
+fn holding_visible(root: Node<'_, '_>) -> HashSet<NodeId> {
+	let mut holding = HashSet::new();
+
+	for node in root
+		.descendants()
+		.filter(|node| node.attribute("visible") == Some("true"))
+	{
+		for around in node.ancestors().skip(1) {
+			if !holding.insert(around.id()) {
+				break;
+			}
+		}
+	}
+
+	holding
+}
+
 impl Layout {
 	pub(super) fn read(root: Node<'_, '_>) -> Self {
 		let mut layout = Self::default();
@@ -107,6 +125,7 @@ impl Layout {
 			.descendants()
 			.any(|node| node.attribute("visible").is_some());
 		let mut input_view: Option<Bounds> = None;
+		let holding = holding_visible(root);
 
 		for node in root.descendants().filter(Node::is_element) {
 			match kind(node) {
@@ -143,7 +162,9 @@ impl Layout {
 			if other_key || is_scroll_bar(node) {
 				layout.hidden.insert(node.id());
 			}
-			if node.attribute("visible") == Some("false") {
+			// What holds something visible tells what that belongs to, though
+			// its own middle may be off the screen.
+			if node.attribute("visible") == Some("false") && !holding.contains(&node.id()) {
 				layout.skipped.insert(node.id());
 			}
 		}
@@ -579,6 +600,54 @@ mod tests {
 			"{lines:?}"
 		);
 		assert_eq!(screen.keyboard.unwrap().y1, 156);
+	}
+
+	#[test]
+	fn a_button_is_under_the_name_of_its_card_when_that_is_scrolled_away() {
+		let card = |name: &str, y: i64, visible: bool| {
+			let title = element(
+				"StaticText",
+				[10, y, 80, 20],
+				&format!(r#"label="{name}" visible="{visible}" traits="Header, StaticText""#),
+				"",
+			);
+			let heading = element(
+				"Other",
+				[10, y, 300, 20],
+				&format!(r#"label="{name}" value="2" visible="{visible}" traits="Header""#),
+				&title,
+			);
+			let choose = element(
+				"Button",
+				[10, y + 60, 80, 40],
+				r#"label="Choose" visible="true""#,
+				"",
+			);
+			element(
+				"Other",
+				[10, y, 300, 100],
+				&format!(r#"label="{name}, article" visible="{visible}""#),
+				&format!("{heading}{choose}"),
+			)
+		};
+
+		let shown = screen(&format!(
+			"{}{}",
+			card("Sketch", -50, false),
+			card("Studio", 60, true)
+		));
+
+		let lines: Vec<&str> = shown.output.lines().skip(1).take(5).collect();
+		assert_eq!(
+			lines,
+			[
+				"view \"Sketch, article\"",
+				"  @e1 button \"Choose\"",
+				"view \"Studio, article\"",
+				"  heading \"Studio\"",
+				"  @e2 button \"Choose\"",
+			]
+		);
 	}
 
 	#[test]

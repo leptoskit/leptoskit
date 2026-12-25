@@ -1311,7 +1311,8 @@ fn visit_walk_node<'a, 'input>(
 	}
 
 	let parent_center = fields.bounds.map(Bounds::center);
-	let child_suppress = if actionable && !fields.flags.has(NodeFlags::SCROLLABLE) {
+	let one_thing = actionable && !fields.flags.has(NodeFlags::SCROLLABLE);
+	let child_suppress = if one_thing || fields.role == "heading" {
 		fields.label
 	} else {
 		None
@@ -1544,11 +1545,9 @@ fn format_element_line(
 		line.push_str("  ");
 	}
 	if let Some(id) = ref_id {
-		let _ = write!(line, "@{id} {}", fields.role);
-	} else {
-		// Three spaces where `@eN` would sit, followed by the separator space.
-		let _ = write!(line, "    {}", fields.role);
+		let _ = write!(line, "@{id} ");
 	}
+	line.push_str(&fields.role);
 
 	if let Some(label) = &fields.label {
 		let shown = escape_quoted(&truncate_chars(label, MAX_LABEL_CHARS));
@@ -1666,7 +1665,12 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 	let role = if apple::is_web_select(xml) {
 		"select".to_owned()
 	} else {
-		normalize_apple_role(raw_type)
+		let role = normalize_apple_role(raw_type);
+		if matches!(role.as_str(), "view" | "text") && apple::has_trait(xml, "Header") {
+			"heading".to_owned()
+		} else {
+			role
+		}
 	};
 
 	let raw_label = xml
@@ -1693,7 +1697,11 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 			.and_then(|name| clean_id(&name))
 	});
 
-	let raw_value = xml.attribute("value").and_then(clean_text);
+	// A heading's is its level.
+	let raw_value = xml
+		.attribute("value")
+		.and_then(clean_text)
+		.filter(|_| role != "heading");
 	let is_toggle = matches!(role.as_str(), "switch" | "checkbox" | "radio");
 	let checked = xml.attribute("checked") == Some("true")
 		|| (is_toggle && matches!(raw_value.as_deref(), Some("1" | "true")));
@@ -2048,7 +2056,7 @@ mod tests {
 		let expected_body = [
 			r#"@e1 button "Sign in" id=login_button"#,
 			r#"@e2 textfield "Email" id=email_input value="a@example.com" focused"#,
-			r#"    text "Forgot your password?""#,
+			r#"text "Forgot your password?""#,
 			r#"@e3 switch "Remember me" checked"#,
 			r#"@e4 view "Continue with passkey" id=continue_card"#,
 			"@e5 list id=feed scrollable",
@@ -2126,7 +2134,7 @@ mod tests {
 		let expected_body = [
 			r#"@e1 button "Sign in" id=login_button"#,
 			r#"@e2 textfield "Email" id=email_field value="a@example.com" focused"#,
-			r#"    text "Forgot your password?""#,
+			r#"text "Forgot your password?""#,
 			r#"@e3 switch "Remember me" checked"#,
 			r#"… right of the screen, scroll right to reach: "Offscreen""#,
 		]

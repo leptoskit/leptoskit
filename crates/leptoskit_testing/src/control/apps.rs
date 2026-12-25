@@ -190,10 +190,18 @@ fn simulator_apps(listing: &str) -> Vec<App> {
 			continue;
 		}
 
-		if key.trim() == "CFBundleDisplayName"
-			&& let Some(app) = apps.last_mut()
-		{
-			app.name = Some(unquoted(value.trim_end_matches(';')));
+		let value = value.trim_end_matches(';');
+		match key.trim() {
+			"CFBundleDisplayName" => {
+				if let Some(app) = apps.last_mut() {
+					app.name = Some(unquoted(value));
+				}
+			}
+			// What runs behind the screen has a name too, but no icon.
+			"Path" if value.contains("/System/Library/CoreServices/") => {
+				apps.pop();
+			}
+			_ => {}
 		}
 	}
 
@@ -296,6 +304,10 @@ mod tests {
     };
     "com.apple.springboard" =     {
         CFBundleDisplayName = SpringBoard;
+    };
+    "com.apple.assistivetouchd" =     {
+        CFBundleDisplayName = AssistiveTouch;
+        Path = "/Runtimes/iOS 27.3.simruntime/RuntimeRoot/System/Library/CoreServices/AssistiveTouch.app";
     };
     "com.example.lena" =     {
         CFBundleDisplayName = "Lena\U2019s \"Caf\U00e9\"";

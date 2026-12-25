@@ -27,6 +27,7 @@ pub mod remote;
 mod scroll;
 pub mod snapshot;
 mod tools;
+mod wda;
 mod web;
 
 use std::collections::BTreeMap;
@@ -1001,6 +1002,23 @@ pub struct StepOutcome {
 	pub error: Option<String>,
 }
 
+impl StepOutcome {
+	/// What the step read, as a person would like it: without the process ids
+	/// and intents that the tools which open an app print.
+	#[must_use]
+	pub fn text(&self) -> Option<String> {
+		if matches!(self.action, "start_app" | "open_app") {
+			return None;
+		}
+
+		match self.value.as_ref()? {
+			Value::Null => None,
+			Value::String(text) => Some(text.trim_end().to_owned()),
+			value => Some(value.to_string()),
+		}
+	}
+}
+
 /// A document run's complete report.
 #[derive(Debug, Serialize)]
 pub struct Outcome {
@@ -1074,7 +1092,9 @@ pub fn run_with_remotes(document: &Document, remotes: &[remote::Remote]) -> Outc
 
 	for (index, step) in document.steps.iter().enumerate() {
 		let result = context.step(step, index);
-		context.moving |= step.acts();
+		if step.acts() {
+			context.acted();
+		}
 		let action = step.action_name();
 
 		match result {
@@ -1125,8 +1145,10 @@ struct ExecutionContext {
 	tunnel: Option<remote::SshTunnel>,
 	/// The last snapshot's refs, once this run took one or read one.
 	refs: Option<snapshot::RefTable>,
-	/// Whether a step acted on the screen since it was last seen at rest.
-	moving: bool,
+	/// What a step did to the screen since it was last seen at rest.
+	motion: Option<refs::Motion>,
+	/// The screen as it was last read.
+	seen: Option<refs::Seen>,
 }
 
 impl ExecutionContext {
@@ -1167,7 +1189,8 @@ impl ExecutionContext {
 			driver: None,
 			tunnel: None,
 			refs: None,
-			moving: false,
+			motion: None,
+			seen: None,
 		})
 	}
 
@@ -1711,7 +1734,7 @@ fn connect_driver(
 
 	let mut options = NativeOptions::new(endpoint.clone(), platform, application);
 	options.device.clone_from(&target.device);
-	options.capabilities.clone_from(&target.capabilities);
+	options.capabilities = capabilities(target);
 
 	options.startup_seconds = target.startup_seconds;
 	options.command_seconds = target.command_seconds;
@@ -1721,6 +1744,30 @@ fn connect_driver(
 	let tester = NativeTester::connect_to_running(options, appium::STARTING)
 		.map_err(|error| appium::explain(error, &endpoint, target, forwarded))?;
 	Ok((Box::new(tester), tunnel))
+}
+
+/// The target's own capabilities, and what makes a session for a command or
+/// two quick to open and to use.
+fn capabilities(target: &Target) -> BTreeMap<String, Value> {
+	let mut capabilities = BTreeMap::new();
+
+	if matches!(
+		target.kind,
+		TargetKind::IosSimulator | TargetKind::IosDevice
+	) {
+		// Reading the device's log takes a second to start, and `logs` doesn't
+		// need it.
+		capabilities.insert("appium:skipLogCapture".to_owned(), Value::Bool(true));
+		// The screen is looked at until it rests, so the driver needn't wait for
+		// animations too.
+		capabilities.insert(
+			"appium:settings[animationCoolOffTimeout]".to_owned(),
+			Value::from(0),
+		);
+	}
+
+	capabilities.extend(target.capabilities.clone());
+	capabilities
 }
 
 impl ControlDriver for NativeTester {

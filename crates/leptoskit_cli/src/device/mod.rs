@@ -32,6 +32,7 @@ use leptoskit_testing::control::Orientation;
 use leptoskit_testing::control::Point;
 use leptoskit_testing::control::SCHEMA_VERSION;
 use leptoskit_testing::control::Step;
+use leptoskit_testing::control::StepOutcome;
 use leptoskit_testing::control::SuiteRequest;
 use leptoskit_testing::control::Target;
 use leptoskit_testing::control::TargetKind;
@@ -1048,12 +1049,7 @@ fn print_screen(document: &Document) -> Result<()> {
 	let configured = config::load_remotes()?;
 	let outcome = leptoskit_testing::control::run_with_remotes(document, &configured);
 
-	for text in outcome
-		.steps
-		.iter()
-		.filter_map(|step| step.value.as_ref())
-		.filter_map(serde_json::Value::as_str)
-	{
+	for text in outcome.steps.iter().filter_map(StepOutcome::text) {
 		println!("{text}");
 	}
 

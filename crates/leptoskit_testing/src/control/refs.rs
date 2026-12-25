@@ -7,6 +7,9 @@
 //! there. Desktops and browsers look names up in their driver.
 
 use std::fmt::Write as _;
+use std::hash::DefaultHasher;
+use std::hash::Hash;
+use std::hash::Hasher;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -24,6 +27,7 @@ use super::snapshot::RefEntry;
 use super::snapshot::SnapshotOptions;
 use super::snapshot::SnapshotResult;
 use super::snapshot::SnapshotSource;
+use super::wda;
 
 /// How often an element under the keyboard is scrolled towards the open part
 /// of the screen.
@@ -41,8 +45,53 @@ const POLL: Duration = Duration::from_millis(250);
 const SETTLE: Duration = Duration::from_secs(3);
 const OPENING: Duration = Duration::from_secs(8);
 
+/// How long after an action the screen is looked at again before it counts as
+/// at rest, and how long when nothing on it has changed yet.
+const REACTION: Duration = Duration::from_millis(400);
+const SLOW_REACTION: Duration = Duration::from_millis(1200);
+
 /// Names an error lists when nothing matched.
 const MAX_LISTED_NAMES: usize = 20;
+
+/// What tells one reading of the screen from the next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Seen {
+	fingerprint: u64,
+	/// Whether Safari is still loading the page.
+	loading: bool,
+}
+
+impl Seen {
+	fn new(tree: &str) -> Self {
+		let mut hasher = DefaultHasher::new();
+		tree.hash(&mut hasher);
+		Self {
+			fingerprint: hasher.finish(),
+			loading: tree.contains("IsPageLoaded=false"),
+		}
+	}
+}
+
+/// What an action set in motion.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Motion {
+	since: Instant,
+	/// The screen as it was last read before the action.
+	before: Option<Seen>,
+}
+
+impl Motion {
+	/// Whether a screen that no longer changes has reacted to the action, or
+	/// has had the time to.
+	fn is_over(self, now: Option<&Seen>) -> bool {
+		let needed = if now == self.before.as_ref() {
+			SLOW_REACTION
+		} else {
+			REACTION
+		};
+		self.since.elapsed() >= needed && now.is_none_or(|now| !now.loading)
+	}
+}
 
 /// The answer to a ref where only a name can be waited for.
 pub(super) fn expectation_error() -> Error {
@@ -110,11 +159,10 @@ impl ExecutionContext {
 			return seen;
 		}
 
-		let asked = serde_json::json!({"format": "xml", "excludedAttributes": "accessible"});
 		self.driver()
 			.ok()
-			.and_then(|driver| driver.execute("mobile: source", &asked).ok())
-			.and_then(|tree| snapshot::render_snapshot(tree.as_str()?, options).ok())
+			.and_then(|driver| wda::tree(driver, true).ok())
+			.and_then(|tree| snapshot::render_snapshot(&tree, options).ok())
 			.unwrap_or(seen)
 	}
 
@@ -140,10 +188,19 @@ impl ExecutionContext {
 				)?,
 				SnapshotSource::Adb,
 			),
-			TargetKind::Android
-			| TargetKind::IosSimulator
-			| TargetKind::IosDevice
-			| TargetKind::Macos => (self.driver()?.source()?, SnapshotSource::Driver),
+			TargetKind::IosSimulator | TargetKind::IosDevice => {
+				let driver = self.driver()?;
+				let tree = match wda::tree(driver, false) {
+					// What the driver can't do in time it can't do more slowly.
+					Err(error @ Error::Timeout(_)) => return Err(error),
+					Err(_) => driver.source()?,
+					Ok(tree) => tree,
+				};
+				(tree, SnapshotSource::Driver)
+			}
+			TargetKind::Android | TargetKind::Macos => {
+				(self.driver()?.source()?, SnapshotSource::Driver)
+			}
 			kind => {
 				return Err(Error::Configuration(format!(
 					"snapshot is not supported on {} targets; use the `source` step instead",
@@ -151,7 +208,17 @@ impl ExecutionContext {
 				)));
 			}
 		};
+		self.seen = Some(Seen::new(&xml));
 		Ok((snapshot::render_snapshot(&xml, options)?, source))
+	}
+
+	/// Notes that something was just done to the screen, which shows a moment
+	/// later.
+	pub(super) fn acted(&mut self) {
+		self.motion = Some(Motion {
+			since: Instant::now(),
+			before: self.seen,
+		});
 	}
 
 	/// [`Self::read_screen`], once what the last action set in motion is over:
@@ -169,14 +236,16 @@ impl ExecutionContext {
 		}
 
 		let start = Instant::now();
-		let mut rests = !std::mem::take(&mut self.moving);
+		let motion = self.motion.take();
+		let mut rests = motion.is_none();
 
 		while (!rests && start.elapsed() < SETTLE)
 			|| (seen.0.is_opening_app() && start.elapsed() < OPENING)
 		{
 			std::thread::sleep(POLL);
 			let next = self.read_tree(options, use_driver)?;
-			rests = next.0.hash == seen.0.hash;
+			rests = next.0.hash == seen.0.hash
+				&& motion.is_none_or(|motion| motion.is_over(self.seen.as_ref()));
 			seen = next;
 		}
 
@@ -311,7 +380,7 @@ impl ExecutionContext {
 				},
 				600,
 			)?;
-			self.moving = true;
+			self.acted();
 			let (next, now) = look(self)?;
 			keyboard = now.keyboard;
 			entry = next;
@@ -355,7 +424,7 @@ impl ExecutionContext {
 		};
 		let (x, y) = done.bounds.center();
 		self.driver()?.tap_at(x, y)?;
-		self.moving = true;
+		self.acted();
 		Ok(true)
 	}
 

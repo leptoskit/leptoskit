@@ -120,11 +120,7 @@ fn said(step: &StepOutcome, images: &mut Vec<Value>) -> String {
 		return format!("failed: {error}");
 	}
 
-	let read = match &step.value {
-		None | Some(Value::Null) => None,
-		Some(Value::String(text)) => Some(text.trim_end().to_owned()),
-		Some(value) => Some(value.to_string()),
-	};
+	let read = step.text();
 
 	let is_picture = step
 		.artifact

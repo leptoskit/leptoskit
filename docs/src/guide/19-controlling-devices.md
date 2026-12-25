@@ -63,7 +63,7 @@ Example `snapshot` output:
 screen 1080x2400 hash=7c3a91e04b12
 @e1 button "Sign in" id=login_button
 @e2 textfield "Email" value="a@example.com" focused
-    text "Forgot your password?"
+text "Forgot your password?"
 @e3 switch "Remember me" checked
 ```
 
