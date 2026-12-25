@@ -147,7 +147,8 @@ impl KeyPress {
 
 	/// The W3C key action source that presses and releases this key.
 	pub fn actions(&self) -> Value {
-		let event = |kind: &str, character: char| json!({"type": kind, "value": character.to_string()});
+		let event =
+			|kind: &str, character: char| json!({"type": kind, "value": character.to_string()});
 		let mut steps: Vec<Value> = self
 			.modifiers
 			.iter()

@@ -24,20 +24,19 @@ leptoskit device boot "278DD3BE-CDCE-4D60-B5CE-A998A979A078"   # a simulator UDI
 leptoskit device snapshot --device SM02E4060324957             # compact screen tree with refs
 leptoskit device tap @e1 --device SM02E4060324957             # tap a ref from that snapshot
 leptoskit device tap "Sign in" --device SM02E4060324957 --show   # or a text, and print the new screen
-leptoskit device enter-text @e2 --device SM02E4060324957 --text "ada@example.com"
+leptoskit device enter-text @e2 "ada@example.com" --device SM02E4060324957
 leptoskit device press-key enter --device SM02E4060324957
 leptoskit device scroll-to "Privacy" --device SM02E4060324957
 leptoskit device back --device SM02E4060324957
 leptoskit device rotate landscape --device SM02E4060324957
 leptoskit device screenshot --device SM02E4060324957           # the whole screen, no driver needed
-leptoskit device start-app --device SM02E4060324957 --identifier dev.example.app
-leptoskit device open-url --device SM02E4060324957 --url "https://example.com"
-leptoskit device appearance --device SM02E4060324957 --mode dark
-leptoskit device clear-app-data --device SM02E4060324957 --identifier dev.example.app
-leptoskit device expect-text --device emulator-5554 --app dev.example.app --locator-id title --text "Welcome"
+leptoskit device open dev.example.app --device SM02E4060324957
+leptoskit device open-url "https://example.com" --device SM02E4060324957
+leptoskit device appearance dark --device SM02E4060324957
+leptoskit device clear-app-data dev.example.app --device SM02E4060324957
+leptoskit device expect-text --locator-id title --text "Welcome" --device emulator-5554
 leptoskit device logs --device SM02E4060324957 --tail 100
-leptoskit device install --kind android --device emulator-5554 --path app.apk
-leptoskit device open --kind android --device emulator-5554 --app dev.example.app
+leptoskit device install app.apk --device emulator-5554
 leptoskit device sanity --kind android --device emulator-5554 --app dev.example.app --path app.apk
 ```
 
@@ -49,11 +48,12 @@ A full-resolution screenshot or a raw accessibility XML `source` dump can cost t
 
 <!-- {=deviceSnapshotLoop} -->
 
-Prefer `snapshot` over `screenshot` when driving simulators, emulators, or desktop windows:
+LeptosKit controls simulators, emulators, connected phones, browsers, and desktop windows, whatever app is on them. Read the screen, act on what it lists, and read it again:
 
-1. Call `snapshot` to capture the accessibility tree with stable `@eN` locator refs (and `eN@<hash>` drift guards). Pass `unchanged_since` to skip redundant payload transfer when the UI has not changed.
-2. Call `control` using the `@eN` ref (press, type, scroll, back, deep link) rather than fragile pixel coordinates.
-3. Fall back to `screenshot` only when inspecting visual styling or pixel layout; `max_edge` defaults to `1568` px (pass `0` for native resolution) and returns `scale_x` / `scale_y` factors when mapping coordinates.
+1. Take a `snapshot`: the screen as text, with a ref such as `@e3` for everything that takes input. It is cheaper than a `screenshot` and leaves nothing to guess.
+2. Act on a ref or on visible text (`tap`, `enter_text`, `scroll_to`, `press_key`, `back`). Refs stay valid for later commands, and an element that moved or is under the keyboard is found again.
+3. End the action with the new screen: `--show` on the command line, or a `snapshot` step at the end of the MCP `control` call. Several steps in one call save a round trip each.
+4. Take a `screenshot` only to judge how something looks.
 
 <!-- {/deviceSnapshotLoop} -->
 

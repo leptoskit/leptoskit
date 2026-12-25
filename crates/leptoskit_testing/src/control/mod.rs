@@ -1182,16 +1182,13 @@ impl ExecutionContext {
 				..
 			} => Err(refs::expectation_error()),
 			Step::ExpectVisible {
-				locator:
-					locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
+				locator: locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
 			} if self.reads_tree() => self.expect(locator, true).map(|()| StepValue::default()),
 			Step::ExpectAbsent {
-				locator:
-					locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
+				locator: locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
 			} if self.reads_tree() => self.expect(locator, false).map(|()| StepValue::default()),
 			Step::ExpectText {
-				locator:
-					locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
+				locator: locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
 				text,
 			} if self.reads_tree() => self
 				.expect_shown(locator, text)

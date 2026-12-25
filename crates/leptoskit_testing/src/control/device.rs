@@ -775,14 +775,24 @@ pub(super) fn clear_text(
 	remote: Option<&Remote>,
 	timeout: Duration,
 ) -> Result<(), Error> {
-	let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+	let words = |words: &[&str]| {
+		words
+			.iter()
+			.map(|word| (*word).to_owned())
+			.collect::<Vec<_>>()
+	};
 	press(
 		target,
 		remote,
 		&words(&["input", "keycombination", "CTRL_LEFT", "A"]),
 		timeout,
 	)?;
-	press(target, remote, &words(&["input", "keyevent", "DEL"]), timeout)
+	press(
+		target,
+		remote,
+		&words(&["input", "keyevent", "DEL"]),
+		timeout,
+	)
 }
 
 /// Builds the `adb exec-out uiautomator dump /dev/tty` command for Android

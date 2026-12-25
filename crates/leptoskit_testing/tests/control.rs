@@ -41,10 +41,7 @@ fn server(replies: Vec<Reply>) -> (String, std::thread::JoinHandle<Vec<Value>>) 
 }
 
 /// [`server`] at an address an earlier one had, as a driver that stays up.
-fn server_at(
-	endpoint: &str,
-	replies: Vec<Reply>,
-) -> (String, std::thread::JoinHandle<Vec<Value>>) {
+fn server_at(endpoint: &str, replies: Vec<Reply>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
 	let listener = TcpListener::bind(endpoint.trim_start_matches("http://")).unwrap();
 	listener.set_nonblocking(true).unwrap();
 	let endpoint = format!("http://{}", listener.local_addr().unwrap());

@@ -437,7 +437,9 @@ pub struct LocatorArgs {
 
 impl LocatorArgs {
 	fn given(&self) -> Option<Locator> {
-		let strategies: [(&Option<String>, fn(String) -> Locator); 6] = [
+		type Strategy = fn(String) -> Locator;
+
+		let strategies: [(&Option<String>, Strategy); 6] = [
 			(&self.locator_accessibility_id, Locator::AccessibilityId),
 			(&self.locator_text, Locator::Text),
 			(&self.locator_id, Locator::Id),
@@ -1177,6 +1179,73 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 				steps: vec![step],
 			})
 		}
+		command @ (DeviceCommand::Tap { .. }
+		| DeviceCommand::Hold { .. }
+		| DeviceCommand::EnterText { .. }
+		| DeviceCommand::TypeText { .. }
+		| DeviceCommand::PressKey { .. }
+		| DeviceCommand::Scroll { .. }
+		| DeviceCommand::ScrollTo { .. }
+		| DeviceCommand::Swipe { .. }
+		| DeviceCommand::Back { .. }
+		| DeviceCommand::Rotate { .. }) => input_document(command, inventory),
+		DeviceCommand::ExpectVisible { target, locator } => one_step(
+			&target,
+			Step::ExpectVisible {
+				locator: locator.locator()?,
+			},
+			inventory,
+		),
+		DeviceCommand::ExpectText {
+			target,
+			locator,
+			text,
+		} => one_step(
+			&target,
+			Step::ExpectText {
+				locator: locator.locator()?,
+				text: text.given()?,
+			},
+			inventory,
+		),
+		DeviceCommand::Source { target } => one_step(&target, Step::Source, inventory),
+		DeviceCommand::Snapshot {
+			target,
+			interactive,
+			depth,
+			unchanged_since,
+			driver,
+			json: _,
+		} => one_step(
+			&target,
+			Step::Snapshot {
+				interactive,
+				depth,
+				unchanged_since,
+				driver,
+			},
+			inventory,
+		),
+		command @ (DeviceCommand::OpenUrl { .. }
+		| DeviceCommand::Appearance { .. }
+		| DeviceCommand::ClearAppData { .. }
+		| DeviceCommand::StartApp { .. }
+		| DeviceCommand::StopApp { .. }
+		| DeviceCommand::Logs { .. }
+		| DeviceCommand::Install { .. }
+		| DeviceCommand::Open { .. }) => system_document(command, inventory),
+		DeviceCommand::Sanity {
+			target,
+			path,
+			driver,
+			pointer,
+		} => Ok(sanity_suite(&target, path.as_deref(), driver, pointer, inventory)?.document),
+	}
+}
+
+/// What a finger or a keyboard does.
+fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> Result<Document> {
+	match command {
 		DeviceCommand::Tap {
 			target,
 			locator,
@@ -1276,47 +1345,13 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			let orientation = orientation.into();
 			action_document(&target, Step::Rotate { orientation }, &then, inventory)
 		}
-		DeviceCommand::ExpectVisible { target, locator } => Ok(Document {
-			schema_version: SCHEMA_VERSION,
-			target: target.resolve_with(inventory)?,
-			steps: vec![Step::ExpectVisible {
-				locator: locator.locator()?,
-			}],
-		}),
-		DeviceCommand::ExpectText {
-			target,
-			locator,
-			text,
-		} => Ok(Document {
-			schema_version: SCHEMA_VERSION,
-			target: target.resolve_with(inventory)?,
-			steps: vec![Step::ExpectText {
-				locator: locator.locator()?,
-				text: text.given()?,
-			}],
-		}),
-		DeviceCommand::Source { target } => Ok(Document {
-			schema_version: SCHEMA_VERSION,
-			target: target.resolve_with(inventory)?,
-			steps: vec![Step::Source],
-		}),
-		DeviceCommand::Snapshot {
-			target,
-			interactive,
-			depth,
-			unchanged_since,
-			driver,
-			json: _,
-		} => Ok(Document {
-			schema_version: SCHEMA_VERSION,
-			target: target.resolve_with(inventory)?,
-			steps: vec![Step::Snapshot {
-				interactive,
-				depth,
-				unchanged_since,
-				driver,
-			}],
-		}),
+		_ => unreachable!("only the commands above are input"),
+	}
+}
+
+/// What is asked of the device rather than of the app on its screen.
+fn system_document(command: DeviceCommand, inventory: &inventory::Inventory) -> Result<Document> {
+	match command {
 		DeviceCommand::OpenUrl {
 			kind,
 			device,
@@ -1334,20 +1369,20 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			target,
 			colors,
 			mode,
-		} => Ok(Document {
-			schema_version: SCHEMA_VERSION,
-			target: target.resolve_with(inventory)?,
-			steps: vec![Step::SetAppearance {
+		} => one_step(
+			&target,
+			Step::SetAppearance {
 				mode: colors.or(mode).context("say `light` or `dark`")?.into(),
-			}],
-		}),
-		DeviceCommand::ClearAppData { target, app } => Ok(Document {
-			schema_version: SCHEMA_VERSION,
-			target: target.resolve_with(inventory)?,
-			steps: vec![Step::ClearAppData {
+			},
+			inventory,
+		),
+		DeviceCommand::ClearAppData { target, app } => one_step(
+			&target,
+			Step::ClearAppData {
 				identifier: app.given(&target)?,
-			}],
-		}),
+			},
+			inventory,
+		),
 		DeviceCommand::StartApp { target, app, then } => {
 			let step = Step::StartApp {
 				identifier: app.given(&target)?,
@@ -1356,13 +1391,13 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			};
 			action_document(&target, step, &then, inventory)
 		}
-		DeviceCommand::StopApp { target, app } => Ok(Document {
-			schema_version: SCHEMA_VERSION,
-			target: target.resolve_with(inventory)?,
-			steps: vec![Step::StopApp {
+		DeviceCommand::StopApp { target, app } => one_step(
+			&target,
+			Step::StopApp {
 				identifier: app.given(&target)?,
-			}],
-		}),
+			},
+			inventory,
+		),
 		DeviceCommand::Logs { target, tail } => logs_document(&target, tail, inventory),
 		DeviceCommand::Install {
 			target,
@@ -1376,13 +1411,17 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			let identifier = app.given(&target)?;
 			action_document(&target, Step::OpenApp { identifier }, &then, inventory)
 		}
-		DeviceCommand::Sanity {
-			target,
-			path,
-			driver,
-			pointer,
-		} => Ok(sanity_suite(&target, path.as_deref(), driver, pointer, inventory)?.document),
+		_ => unreachable!("only the commands above are for the device"),
 	}
+}
+
+/// The document of one step that isn't an action on the screen.
+fn one_step(target: &TargetArgs, step: Step, inventory: &inventory::Inventory) -> Result<Document> {
+	Ok(Document {
+		schema_version: SCHEMA_VERSION,
+		target: target.resolve_with(inventory)?,
+		steps: vec![step],
+	})
 }
 
 /// The document of one action, and of the snapshot it was asked to end with.
@@ -2210,7 +2249,7 @@ mod tests {
 					browser: None,
 					endpoint: None,
 					headful: false,
-			wait: None,
+					wait: None,
 				},
 				interactive: false,
 				depth: None,
@@ -2238,7 +2277,7 @@ mod tests {
 					browser: None,
 					endpoint: None,
 					headful: false,
-			wait: None,
+					wait: None,
 				},
 				colors: Some(AppearanceArg::Dark),
 				mode: None,
@@ -2254,7 +2293,7 @@ mod tests {
 					browser: None,
 					endpoint: None,
 					headful: false,
-			wait: None,
+					wait: None,
 				},
 				app: AppArgs {
 					name: Some("dev.example.app".to_owned()),

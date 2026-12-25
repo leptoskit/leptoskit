@@ -394,8 +394,7 @@ impl ExecutionContext {
 				.map(|entry| entry.value.as_ref().or(entry.label.as_ref()).cloned());
 
 			if shown.as_ref().is_some_and(|shown| {
-				shown.as_deref() == Some(text)
-					|| matches[0].label.as_deref() == Some(text)
+				shown.as_deref() == Some(text) || matches[0].label.as_deref() == Some(text)
 			}) {
 				return Ok(());
 			}
@@ -506,7 +505,11 @@ fn matching(screen: &SnapshotResult, locator: &Locator) -> Vec<RefEntry> {
 		}
 		_ => false,
 	};
-	let found: Vec<&RefEntry> = screen.shown.iter().filter(|entry| is_named(entry)).collect();
+	let found: Vec<&RefEntry> = screen
+		.shown
+		.iter()
+		.filter(|entry| is_named(entry))
+		.collect();
 	let touchable: Vec<&RefEntry> = found
 		.iter()
 		.copied()

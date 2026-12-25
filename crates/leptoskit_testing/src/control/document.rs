@@ -130,7 +130,10 @@ mod tests {
 		assert!(error(json!({"target": target})).contains("`steps`"));
 		assert!(error(json!({"steps": []})).contains("`target`"));
 		let kind = error(json!({"target": {"kind": "iphone"}, "steps": []}));
-		assert!(kind.contains("target: ") && kind.contains("ios_simulator"), "{kind}");
+		assert!(
+			kind.contains("target: ") && kind.contains("ios_simulator"),
+			"{kind}"
+		);
 		assert!(error(json!([])).contains("object"));
 	}
 }

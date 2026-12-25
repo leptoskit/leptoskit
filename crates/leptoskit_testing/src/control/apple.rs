@@ -138,7 +138,10 @@ impl Layout {
 				.any(|name| node.attribute(name).is_some_and(|value| !value.is_empty()))
 		};
 
-		if cell.attribute("label").is_some_and(|label| !label.is_empty()) {
+		if cell
+			.attribute("label")
+			.is_some_and(|label| !label.is_empty())
+		{
 			return;
 		}
 
@@ -254,7 +257,8 @@ impl Layout {
 	/// Whether the middle of `bounds` is under the keyboard. The keyboard's
 	/// own keys are not.
 	pub(super) fn under_keyboard(&self, node: Node<'_, '_>, bounds: Bounds) -> bool {
-		self.keyboard.is_some_and(|keyboard| contains(keyboard, bounds))
+		self.keyboard
+			.is_some_and(|keyboard| contains(keyboard, bounds))
 			&& !has_trait(node, "KeyboardKey")
 			&& !matches!(kind(node), "Keyboard" | "Alert" | "Sheet")
 	}
@@ -345,7 +349,12 @@ mod tests {
 
 	#[test]
 	fn a_row_without_a_name_gives_way_to_what_is_in_it() {
-		let name = element("TextField", [20, 110, 300, 30], r#"placeholderValue="Name""#, "");
+		let name = element(
+			"TextField",
+			[20, 110, 300, 30],
+			r#"placeholderValue="Name""#,
+			"",
+		);
 		let field = element("Cell", [0, 100, 400, 50], "", &name);
 		let gap = element("Cell", [0, 150, 400, 30], "", "");
 		let words = element("StaticText", [20, 190, 300, 30], r#"label="Ringtone""#, "");
@@ -387,7 +396,12 @@ mod tests {
 	#[test]
 	fn the_keyboard_is_one_line_and_marks_what_it_covers() {
 		let field = element("TextField", [20, 100, 300, 40], r#"label="Name""#, "");
-		let terms = element("Switch", [300, 600, 60, 30], r#"label="Terms" value="0""#, "");
+		let terms = element(
+			"Switch",
+			[300, 600, 60, 30],
+			r#"label="Terms" value="0""#,
+			"",
+		);
 		let key = element("Key", [0, 500, 40, 40], r#"label="q""#, "");
 		let go = element(
 			"Button",

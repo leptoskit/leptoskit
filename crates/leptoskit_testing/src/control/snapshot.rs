@@ -209,7 +209,6 @@ impl RefEntry {
 	fn is_like(&self, other: &Self) -> bool {
 		self.role == other.role && self.label == other.label && self.id == other.id
 	}
-
 }
 
 /// `button "Save"`, for messages.
@@ -1006,7 +1005,8 @@ impl FormatBudget<'_> {
 		fields.label.is_some()
 			&& self.shown.iter().any(|entry| {
 				Some(entry.bounds) == fields.bounds
-					&& entry.actionable && entry.label == fields.label
+					&& entry.actionable
+					&& entry.label == fields.label
 					&& entry.role.as_ref() == Some(&fields.role)
 			})
 	}
@@ -1108,8 +1108,7 @@ fn repeats_parent(fields: &ElementFields, state: &NodeState) -> bool {
 	matches!(
 		fields.role.as_str(),
 		"button" | "cell" | "link" | "image" | "icon" | "text" | "view"
-	)
-		&& fields.value.is_none()
+	) && fields.value.is_none()
 		&& fields.label.is_some()
 		&& fields.label == state.suppress_duplicate_label
 		&& state
@@ -1736,8 +1735,7 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 						| "tab" | "menuitem"
 						| "picker" | "stepper"
 						| "segmented" | "scroll"
-						| "list" | "cell"
-						| "icon"
+						| "list" | "cell" | "icon"
 				)),
 	);
 

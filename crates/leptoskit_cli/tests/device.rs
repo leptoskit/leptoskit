@@ -372,10 +372,7 @@ fn an_action_can_end_with_the_screen_and_take_a_point() {
 	));
 	let place = Point { x: 20, y: 40 };
 	let by_point = tap(None, Some(place)).unwrap();
-	assert!(matches!(
-		by_point.steps[0],
-		Step::TapPoint { x: 20, y: 40 }
-	));
+	assert!(matches!(by_point.steps[0], Step::TapPoint { x: 20, y: 40 }));
 	assert!(tap(Some("Save"), Some(place)).is_err());
 	let nowhere = tap(None, None).unwrap_err().to_string();
 	assert!(nowhere.contains("--at"), "{nowhere}");
@@ -398,10 +395,13 @@ fn every_new_step_has_its_command() {
 		("tap Save", "tap"),
 		("tap --at 10,20", "tap_point"),
 	] {
-		let words = ["lk", "device"]
-			.into_iter()
-			.chain(line.split(' '))
-			.chain(["--kind", "ios-simulator", "--device", "udid", "--show"]);
+		let words = ["lk", "device"].into_iter().chain(line.split(' ')).chain([
+			"--kind",
+			"ios-simulator",
+			"--device",
+			"udid",
+			"--show",
+		]);
 		let cli = leptoskit_cli::cli::Cli::try_parse_from(words)
 			.unwrap_or_else(|error| panic!("{line}: {error}"));
 		let leptoskit_cli::cli::Command::Device { command } = cli.command else {
@@ -458,10 +458,7 @@ fn a_command_takes_its_value_with_or_without_the_option() {
 			&["stop-app", "com.example.app"],
 			&["stop-app", "--identifier", "com.example.app"],
 		),
-		(
-			&["install", "app.apk"],
-			&["install", "--path", "app.apk"],
-		),
+		(&["install", "app.apk"], &["install", "--path", "app.apk"]),
 	] {
 		assert_eq!(steps(plain), steps(option), "{plain:?}");
 	}
