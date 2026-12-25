@@ -1204,7 +1204,12 @@ fn note_outside(
 		_ => return,
 	};
 
-	if bounds.is_empty() {
+	// A keyboard that slides in or out is no part of the page.
+	let is_page = |node: &roxmltree::Node<'_, '_>| {
+		node.is_element() && !ctx.layout.is_hidden(*node) && !apple::has_trait(*node, "KeyboardKey")
+	};
+
+	if bounds.is_empty() || !is_page(&xml) {
 		return;
 	}
 
@@ -1213,7 +1218,7 @@ fn note_outside(
 		xml.descendants()
 			.skip(1)
 			.take(MAX_FOLD_DESCENDANTS)
-			.filter(|inner| inner.is_element() && !ctx.layout.is_hidden(*inner))
+			.filter(is_page)
 			.find_map(|inner| parse_element_fields(inner, ctx.flavor, None).label)
 	});
 
@@ -1230,7 +1235,7 @@ fn note_outside(
 	let room = MAX_BESIDE.saturating_sub(budget.beside.len());
 	budget.beside.extend(
 		xml.descendants()
-			.filter(|inner| inner.is_element() && !ctx.layout.is_hidden(*inner))
+			.filter(is_page)
 			.filter_map(|inner| {
 				let bounds = parse_node_bounds(inner, ctx.flavor)?;
 				let fields = parse_element_fields(inner, ctx.flavor, Some(bounds));

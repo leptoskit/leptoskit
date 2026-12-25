@@ -32,6 +32,9 @@ const THUMB: i64 = 28;
 /// How far off a slider can be when `XCUITest` has set it.
 const NEAR: f64 = 0.12;
 
+/// How often its thumb is dragged after that.
+const MAX_NUDGES: usize = 3;
+
 impl ExecutionContext {
 	/// Sets the control that was found to `wanted`, or answers nothing when it
 	/// is something to type into.
@@ -79,21 +82,8 @@ impl ExecutionContext {
 			// One on a web page ignores that, but follows a touch on its track.
 			self.touch_at(found, along(slider.bounds, position, THUMB))?;
 			value = self.driver()?.control_value(&slider.id)?;
-		} else if let Some(near) = near(&value, position) {
-			// `XCUITest` lets go a few percent off. From there the thumb is
-			// taken the rest of the way.
-			let y = slider.bounds.center().1;
-			self.drag(
-				Point {
-					x: along(slider.bounds, near, THUMB),
-					y,
-				},
-				Point {
-					x: along(slider.bounds, position, THUMB),
-					y,
-				},
-			)?;
-			value = self.driver()?.control_value(&slider.id)?;
+		} else {
+			value = self.nudge(&slider, value, position)?;
 		}
 
 		if value != slider.value || near(&value, position).is_some() || reads(&value, position) {
@@ -104,6 +94,33 @@ impl ExecutionContext {
 			"{} stays at {value:?}; swipe from its thumb to the place it should be at",
 			snapshot::describe(found.entry())
 		)))
+	}
+
+	/// Drags the thumb the rest of the way, because `XCUITest` lets go of it a
+	/// few percent off. In a page that scrolls the thumb follows only after
+	/// some way, so what one drag loses the next one goes further.
+	fn nudge(
+		&mut self,
+		slider: &Control,
+		mut value: String,
+		position: f64,
+	) -> Result<String, Error> {
+		let y = slider.bounds.center().1;
+		let place = |share: f64| along(slider.bounds, share, THUMB);
+		let mut lost = 0;
+
+		for _ in 0..MAX_NUDGES {
+			let Some(from) = near(&value, position).map(place) else {
+				break;
+			};
+			let to = place(position) + lost;
+			self.drag(Point { x: from, y }, Point { x: to, y })?;
+			value = self.driver()?.control_value(&slider.id)?;
+			let now = near(&value, position).map_or(place(position), place);
+			lost = (to - from) - (now - from);
+		}
+
+		Ok(value)
 	}
 
 	fn turn_wheel(&mut self, found: &Found, wanted: &str) -> Result<String, Error> {
