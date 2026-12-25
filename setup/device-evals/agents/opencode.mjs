@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { createWriteStream, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { shellWith } from "./shell.mjs";
 
 /**
  * Stops before the agent starts unless OpenCode itself says that it read the
@@ -105,9 +106,10 @@ export function opencode(
 		effort,
 		prompt,
 	];
+	const programs = shellWith(lk, directory);
 	const environment = {
 		...process.env,
-		PATH: `${join(lk, "..")}:${process.env.PATH}`,
+		...programs.environment,
 		XDG_CONFIG_HOME: settings,
 		OPENCODE_CONFIG: join(work, "opencode.json"),
 		// OpenCode takes its project from here, not from the working directory.
@@ -132,6 +134,7 @@ export function opencode(
 			timeout: false,
 		};
 		const texts = [];
+		let ranLk = false;
 		let rest = "";
 		const read = (line) => {
 			if (!line.trim()) return;
@@ -143,6 +146,7 @@ export function opencode(
 			}
 			if (event.type === "tool_use") {
 				metrics.calls += 1;
+				ranLk ||= /\blk\b/.test(event.part?.state?.input?.command ?? "");
 				if (
 					surface === "mcp" && !event.part?.tool?.startsWith("leptoskit_") &&
 					event.part?.state?.status !== "error"
@@ -177,6 +181,9 @@ export function opencode(
 			clearTimeout(timer);
 			read(rest);
 			log.end();
+			if (surface === "cli" && ranLk && !programs.used()) {
+				metrics.escaped = "another lk";
+			}
 			done({ answer: texts.at(-1) ?? "", metrics });
 		});
 	});

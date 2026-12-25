@@ -2,6 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { createWriteStream, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { shellWith } from "./shell.mjs";
 
 /** Shell commands an agent may use beside `lk` to read and shape its output. */
 const SHELL = [
@@ -87,10 +88,8 @@ export function claude(
 		);
 	}
 
-	const environment = {
-		...process.env,
-		PATH: `${join(lk, "..")}:${process.env.PATH}`,
-	};
+	const shell = shellWith(lk, directory);
+	const environment = { ...process.env, ...shell.environment };
 	for (const name of Object.keys(environment)) {
 		if (name.startsWith("CLAUDE_CODE_") || name === "CLAUDECODE") {
 			delete environment[name];
@@ -114,6 +113,7 @@ export function claude(
 			timeout: false,
 		};
 		let answer = "";
+		let ranLk = false;
 		let rest = "";
 		const read = (line) => {
 			if (!line.trim()) return;
@@ -131,7 +131,10 @@ export function claude(
 			}
 			if (event.error === "rate_limit") metrics.limited ??= "unknown";
 			for (const part of event.message?.content ?? []) {
-				if (part.type === "tool_use") metrics.calls += 1;
+				if (part.type === "tool_use") {
+					metrics.calls += 1;
+					ranLk ||= /\blk\b/.test(part.input?.command ?? "");
+				}
 				if (part.type === "tool_result" && part.is_error) metrics.errors += 1;
 			}
 			if (event.type === "result") {
@@ -158,6 +161,9 @@ export function claude(
 			clearTimeout(timer);
 			read(rest);
 			log.end();
+			if (surface === "cli" && ranLk && !shell.used()) {
+				metrics.escaped = "another lk";
+			}
 			done({ answer, metrics });
 		});
 	});
