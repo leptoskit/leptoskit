@@ -1401,6 +1401,14 @@ fn apply_control(control: &mut Control, props: &NativeProps) {
 			slider.setDoubleValue(state.value());
 			slider.setAltIncrementValue(state.step().unwrap_or((state.max() - state.min()) / 10.0));
 			slider.setEnabled(enabled);
+			// Without words `VoiceOver` says how far along the slider is, "25%"
+			// for 3 of 1 to 9.
+			let words = props
+				.aria()
+				.value_text
+				.as_deref()
+				.map_or_else(|| state.value().to_string(), str::to_owned);
+			slider.setAccessibilityValueDescription(Some(&NSString::from_str(&words)));
 		}
 		Control::Progress {
 			indicator,
