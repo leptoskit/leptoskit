@@ -708,7 +708,12 @@ final class MobileWidgetRenderer: NSObject, UIScrollViewDelegate, NativeRiveSink
     /// Sends what a person typed. The guest may refuse or rewrite it, so once it has answered, the field
     /// shows the guest's value. Until then the field keeps the typed text: comparing it with the last value
     /// at once would drop each letter typed before the answer.
+    ///
+    /// The keyboard of iOS 26 can report an edit for text the app has just put into the field. Nobody typed that,
+    /// and the guest won't answer it.
     func edit(_ node: Int, _ text: String) {
+        guard !applying else { return }
+
         if answersLater { edited.insert(node) }
         event(node, 1, text)
         if !answersLater { restoreText(node) }
