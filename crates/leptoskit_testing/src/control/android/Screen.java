@@ -1,0 +1,308 @@
+// What `adb` alone can't do on an Android device: read a screen that never
+// stands still, type text in any language, and tell the apps' names.
+//
+// `build.sh` compiles this into `screen.dex`, which LeptosKit puts on the device
+// and starts with `app_process`, as the shell user and without installing
+// anything. It works through the same accessibility interface as
+// `uiautomator dump`, whose format it also writes.
+package dev.leptoskit;
+
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.UiAutomation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Point;
+import android.graphics.Rect;
+import android.hardware.display.DisplayManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.util.Base64;
+import android.view.Display;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import java.io.BufferedOutputStream;
+import java.io.PrintStream;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeoutException;
+
+public final class Screen {
+	// A screen counts as still after this long without a change, and is read
+	// after `PATIENCE` whether it is still or not.
+	private static final long STILL = 400;
+	private static final long PATIENCE = 3000;
+
+	// Trees of web pages can be endless.
+	private static final int MAX_DEPTH = 120;
+
+	public static void main(String[] args) {
+		int status = 1;
+		try (PrintStream out =
+			new PrintStream(new BufferedOutputStream(System.out), false, "UTF-8")) {
+			String command = args.length > 0 ? args[0] : "";
+			switch (command) {
+				case "tree":
+					tree(out);
+					break;
+				case "type":
+					type(decoded(args[1]), false);
+					break;
+				case "replace":
+					type(decoded(args[1]), true);
+					break;
+				case "apps":
+					apps(out);
+					break;
+				default:
+					throw new IllegalArgumentException("unknown command " + command);
+			}
+			status = 0;
+		} catch (Throwable error) {
+			System.err.println("screen: " + error);
+		}
+		// Threads of the framework would keep the process alive.
+		System.exit(status);
+	}
+
+	private static String decoded(String argument) {
+		return new String(Base64.decode(argument, Base64.DEFAULT), StandardCharsets.UTF_8);
+	}
+
+	/** Connects to the accessibility interface the way `uiautomator` does. */
+	private static UiAutomation connect() throws Exception {
+		HandlerThread thread = new HandlerThread("screen");
+		thread.start();
+		Class<?> connection = Class.forName("android.app.IUiAutomationConnection");
+		Constructor<?> constructor =
+			UiAutomation.class.getDeclaredConstructor(Looper.class, connection);
+		constructor.setAccessible(true);
+		UiAutomation automation =
+			(UiAutomation)
+				constructor.newInstance(
+					thread.getLooper(),
+					Class.forName("android.app.UiAutomationConnection")
+						.getDeclaredConstructor()
+						.newInstance());
+
+		if (Build.VERSION.SDK_INT >= 24) {
+			// A screen reader that is on stays on.
+			Method connect = UiAutomation.class.getDeclaredMethod("connect", int.class);
+			connect.setAccessible(true);
+			connect.invoke(automation, UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES);
+		} else {
+			Method connect = UiAutomation.class.getDeclaredMethod("connect");
+			connect.setAccessible(true);
+			connect.invoke(automation);
+		}
+
+		AccessibilityServiceInfo info = automation.getServiceInfo();
+		info.flags |=
+			AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
+				| AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+		automation.setServiceInfo(info);
+		return automation;
+	}
+
+	private static void settle(UiAutomation automation) {
+		try {
+			automation.waitForIdle(STILL, PATIENCE);
+		} catch (TimeoutException moving) {
+			// A clock, a video, or a spinner: what it shows now is good enough.
+		}
+	}
+
+	private static AccessibilityNodeInfo root(UiAutomation automation) throws Exception {
+		for (int attempt = 0; attempt < 20; attempt += 1) {
+			AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+			if (root != null) {
+				return root;
+			}
+			Thread.sleep(100);
+		}
+		throw new IllegalStateException("no window is in front");
+	}
+
+	private static void tree(PrintStream out) throws Exception {
+		UiAutomation automation = connect();
+		settle(automation);
+		AccessibilityNodeInfo root = root(automation);
+		Display display =
+			((DisplayManager) context().getSystemService(Context.DISPLAY_SERVICE))
+				.getDisplay(Display.DEFAULT_DISPLAY);
+		Point size = new Point();
+		display.getRealSize(size);
+
+		StringBuilder xml = new StringBuilder(64 * 1024);
+		xml.append("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy");
+		attribute(xml, "rotation", String.valueOf(display.getRotation()));
+		attribute(xml, "width", String.valueOf(size.x));
+		attribute(xml, "height", String.valueOf(size.y));
+		for (AccessibilityWindowInfo window : automation.getWindows()) {
+			if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
+				Rect keyboard = new Rect();
+				window.getBoundsInScreen(keyboard);
+				AccessibilityNodeInfo keys = window.getRoot();
+				if (keys != null) {
+					// The window can be taller than what is drawn in it.
+					keys.getBoundsInScreen(keyboard);
+				}
+				attribute(xml, "keyboard", keyboard.toShortString());
+			}
+		}
+		xml.append('>');
+		node(xml, root, 0, 0, new Rect(0, 0, size.x, size.y));
+		xml.append("</hierarchy>");
+		out.println(xml);
+	}
+
+	private static void node(
+		StringBuilder xml, AccessibilityNodeInfo node, int index, int depth, Rect screen) {
+		Rect bounds = new Rect();
+		node.getBoundsInScreen(bounds);
+		if (!bounds.intersect(screen)) {
+			bounds.setEmpty();
+		}
+		xml.append("<node");
+		attribute(xml, "index", String.valueOf(index));
+		attribute(xml, "text", node.getText());
+		attribute(xml, "resource-id", node.getViewIdResourceName());
+		attribute(xml, "class", node.getClassName());
+		attribute(xml, "package", node.getPackageName());
+		attribute(xml, "content-desc", node.getContentDescription());
+		attribute(xml, "checkable", node.isCheckable());
+		attribute(xml, "checked", node.isChecked());
+		attribute(xml, "clickable", node.isClickable());
+		attribute(xml, "enabled", node.isEnabled());
+		attribute(xml, "focusable", node.isFocusable());
+		attribute(xml, "focused", node.isFocused());
+		attribute(xml, "scrollable", node.isScrollable());
+		attribute(xml, "long-clickable", node.isLongClickable());
+		attribute(xml, "password", node.isPassword());
+		attribute(xml, "selected", node.isSelected());
+		attribute(xml, "bounds", bounds.toShortString());
+		if (Build.VERSION.SDK_INT >= 26 && node.getHintText() != null) {
+			attribute(xml, "hint", node.getHintText());
+			attribute(xml, "showing-hint", node.isShowingHintText());
+		}
+		if (Build.VERSION.SDK_INT >= 28 && node.isHeading()) {
+			attribute(xml, "heading", true);
+		}
+		if (Build.VERSION.SDK_INT >= 30 && node.getStateDescription() != null) {
+			attribute(xml, "state", node.getStateDescription());
+		}
+		AccessibilityNodeInfo.RangeInfo range = node.getRangeInfo();
+		if (range != null) {
+			attribute(
+				xml, "range", range.getMin() + "," + range.getMax() + "," + range.getCurrent());
+		}
+		xml.append('>');
+
+		int children = depth < MAX_DEPTH ? node.getChildCount() : 0;
+		for (int child = 0; child < children; child += 1) {
+			AccessibilityNodeInfo inner = node.getChild(child);
+			if (inner != null && inner.isVisibleToUser()) {
+				node(xml, inner, child, depth + 1, screen);
+			}
+		}
+		xml.append("</node>");
+	}
+
+	private static void attribute(StringBuilder xml, String name, boolean value) {
+		attribute(xml, name, String.valueOf(value));
+	}
+
+	private static void attribute(StringBuilder xml, String name, CharSequence value) {
+		xml.append(' ').append(name).append("=\"");
+		String text = value == null ? "" : value.toString();
+		for (int at = 0; at < text.length(); ) {
+			int letter = text.codePointAt(at);
+			at += Character.charCount(letter);
+			switch (letter) {
+				case '&':
+					xml.append("&amp;");
+					break;
+				case '<':
+					xml.append("&lt;");
+					break;
+				case '>':
+					xml.append("&gt;");
+					break;
+				case '"':
+					xml.append("&quot;");
+					break;
+				case '\n':
+					xml.append("&#10;");
+					break;
+				default:
+					boolean allowed =
+						letter >= 0x20
+							&& letter != 0xFFFE
+							&& letter != 0xFFFF
+							&& !(letter >= 0xD800 && letter <= 0xDFFF);
+					xml.appendCodePoint(allowed ? letter : ' ');
+			}
+		}
+		xml.append('"');
+	}
+
+	/** Puts text into the focused input, after what it holds or in its place. */
+	private static void type(String text, boolean replace) throws Exception {
+		UiAutomation automation = connect();
+		settle(automation);
+		AccessibilityNodeInfo input = root(automation).findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+		if (input == null || !input.isEditable()) {
+			throw new IllegalStateException("no input has the focus");
+		}
+
+		String before = "";
+		boolean empty =
+			input.getText() == null
+				|| (Build.VERSION.SDK_INT >= 26 && input.isShowingHintText());
+		if (!replace && !empty) {
+			before = input.getText().toString();
+		}
+
+		Bundle arguments = new Bundle();
+		arguments.putCharSequence(
+			AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, before + text);
+		if (!input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
+			throw new IllegalStateException("the focused input takes no text");
+		}
+	}
+
+	/** Prints every app with an icon: its package, a tab, and its name. */
+	private static void apps(PrintStream out) throws Exception {
+		PackageManager packages = context().getPackageManager();
+		Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+		for (ResolveInfo app : packages.queryIntentActivities(launcher, 0)) {
+			String name = String.valueOf(app.loadLabel(packages)).replaceAll("\\s+", " ");
+			out.println(app.activityInfo.packageName + "\t" + name);
+		}
+	}
+
+	/** The context of the system itself: this process belongs to no app. */
+	private static Context context() throws Exception {
+		if (Looper.getMainLooper() == null) {
+			Looper.prepareMainLooper();
+		}
+		Class<?> type = Class.forName("android.app.ActivityThread");
+		Constructor<?> constructor = type.getDeclaredConstructor();
+		constructor.setAccessible(true);
+		Object thread = constructor.newInstance();
+		Field current = type.getDeclaredField("sCurrentActivityThread");
+		current.setAccessible(true);
+		current.set(null, thread);
+		Field system = type.getDeclaredField("mSystemThread");
+		system.setAccessible(true);
+		system.setBoolean(thread, true);
+		Method context = type.getDeclaredMethod("getSystemContext");
+		context.setAccessible(true);
+		return (Context) context.invoke(thread);
+	}
+}
