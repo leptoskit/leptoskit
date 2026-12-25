@@ -447,6 +447,10 @@ impl UIKitBackend {
 				scroll.setContentInsetAdjustmentBehavior(
 					UIScrollViewContentInsetAdjustmentBehavior::Never,
 				);
+				// VoiceOver goes by place on the screen, and a scrolled page lies
+				// under the bars around it: all of the page comes before what is
+				// beside it.
+				scroll.setShouldGroupAccessibilityChildren(true, self.mtm);
 				let target = target();
 				// SAFETY: Widget owns the delegate while this scroll view
 				// lives.
