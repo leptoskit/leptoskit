@@ -3,6 +3,24 @@ import { spawnSync } from "node:child_process";
 import { createWriteStream, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+/**
+ * Stops before the agent starts unless OpenCode itself says that it read the
+ * limits: an agent without them has the whole machine.
+ */
+function refuseWithoutLimits(environment, work, surface) {
+	const shown = spawnSync("opencode", ["debug", "config"], { cwd: work, env: environment, encoding: "utf8", timeout: 60_000 });
+	let permission;
+	try {
+		permission = JSON.parse(shown.stdout.slice(shown.stdout.indexOf("{"))).permission;
+	} catch {
+		permission = undefined;
+	}
+	const shell = surface === "mcp" ? (permission?.bash ?? "deny") : permission?.bash?.["*"];
+	if (permission?.["*"] !== "deny" || shell !== "deny") {
+		throw new Error(`OpenCode didn't take the tool limits; it reports ${JSON.stringify(permission)} ${shown.stderr ?? ""}`);
+	}
+}
+
 export function opencode({ surface, model, effort, minutes, lk, prompt, work, directory, spawn }) {
 	const shell = Object.fromEntries(
 		["lk", "leptoskit", "cat", "head", "tail", "grep", "jq", "sed", "sort", "wc", "ls", "sleep", "echo", "printf", "mkdir", "cd", "pwd", "which"].flatMap((name) => [
@@ -30,13 +48,18 @@ export function opencode({ surface, model, effort, minutes, lk, prompt, work, di
 	const settings = join(directory, "config");
 	mkdirSync(settings, { recursive: true });
 	const args = ["run", "--format", "json", "--model", model, "--variant", effort, prompt];
+	const environment = {
+		...process.env,
+		PATH: `${join(lk, "..")}:${process.env.PATH}`,
+		XDG_CONFIG_HOME: settings,
+		OPENCODE_CONFIG: join(work, "opencode.json"),
+		// OpenCode takes its project from here, not from the working directory.
+		PWD: work,
+	};
+	refuseWithoutLimits(environment, work, surface);
 
 	return new Promise((done) => {
-		const child = spawn("opencode", args, {
-			cwd: work,
-			env: { ...process.env, PATH: `${join(lk, "..")}:${process.env.PATH}`, XDG_CONFIG_HOME: settings },
-			stdio: ["ignore", "pipe", "pipe"],
-		});
+		const child = spawn("opencode", args, { cwd: work, env: environment, stdio: ["ignore", "pipe", "pipe"] });
 		const log = createWriteStream(join(directory, "transcript.jsonl"));
 		const metrics = { calls: 0, errors: 0, turns: 0, cost: 0, tokens: 0, denied: 0, timeout: false };
 		const texts = [];
@@ -51,6 +74,10 @@ export function opencode({ surface, model, effort, minutes, lk, prompt, work, di
 			}
 			if (event.type === "tool_use") {
 				metrics.calls += 1;
+				if (surface === "mcp" && !event.part?.tool?.startsWith("leptoskit_") && event.part?.state?.status !== "error") {
+					metrics.escaped = event.part?.tool ?? "unknown";
+					child.kill("SIGTERM");
+				}
 				if (event.part?.state?.status === "error") metrics.errors += 1;
 			}
 			if (event.type === "text" && event.part?.text) texts.push(event.part.text);

@@ -14,6 +14,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	renameSync,
 	writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -137,22 +138,51 @@ const results = [];
 
 if (suite.before) await suite.before(context);
 
-for (const task of tasks) {
+/** Minutes to wait before a task runs again that the account's limit cut off. */
+const PAUSES = [2, 5, 10, 20];
+let unfinished = 0;
+
+/** Prepares the device and runs one agent on one task. */
+async function attempt(task, directory) {
+	const work = join(directory, "work");
+	mkdirSync(work, { recursive: true });
+	context.work = work;
+	site.events.length = 0;
+	if (suite.reset) await suite.reset(context, task);
+	if (task.setup) await task.setup(context);
+
+	const prompt = [suite.preamble(context, task), task.prompt].filter(Boolean).join("\n\n");
+	writeFileSync(join(directory, "prompt.txt"), prompt);
+	const started = Date.now();
+	const run = await AGENTS[options.agent]({ ...options, lk, prompt, work, directory, spawn });
+	return { run, seconds: Math.round((Date.now() - started) / 1000) };
+}
+
+rounds: for (const task of tasks) {
 	for (let round = 1; round <= Number(options.repeat); round += 1) {
 		const name = Number(options.repeat) > 1 ? `${task.id}.${round}` : task.id;
 		const directory = join(out, name);
-		const work = join(directory, "work");
-		mkdirSync(work, { recursive: true });
-		context.work = work;
-		site.events.length = 0;
-		if (suite.reset) await suite.reset(context, task);
-		if (task.setup) await task.setup(context);
+		let { run, seconds } = await attempt(task, directory);
 
-		const prompt = [suite.preamble(context, task), task.prompt].filter(Boolean).join("\n\n");
-		writeFileSync(join(directory, "prompt.txt"), prompt);
-		const started = Date.now();
-		const run = await AGENTS[options.agent]({ ...options, lk, prompt, work, directory, spawn });
-		const seconds = Math.round((Date.now() - started) / 1000);
+		// An agent that its account cut off says nothing about LeptosKit. Too
+		// many sessions at once passes; a spent allowance doesn't.
+		for (const pause of PAUSES) {
+			if (run.metrics.limited !== "concurrents") break;
+			console.log(`WAIT ${name.padEnd(34)} ${pause} minutes: too many sessions at once`);
+			await sleep(pause * 60_000);
+			renameSync(directory, `${directory}.cut-off-${Date.now()}`);
+			({ run, seconds } = await attempt(task, directory));
+		}
+		if (run.metrics.limited) {
+			unfinished = tasks.length * Number(options.repeat) - results.length;
+			console.log(`STOP ${name}: the account's limit (${run.metrics.limited}); ${unfinished} runs left out`);
+			break rounds;
+		}
+		if (run.metrics.escaped) {
+			console.log(`STOP ${name}: the agent used ${run.metrics.escaped}, which it wasn't given`);
+			unfinished = tasks.length * Number(options.repeat) - results.length;
+			break rounds;
+		}
 
 		let verdict;
 		try {
@@ -194,6 +224,7 @@ const summary = {
 	effort: options.effort,
 	passed,
 	of: results.length,
+	unfinished,
 	calls: total("calls"),
 	errors: total("errors"),
 	seconds: total("seconds"),

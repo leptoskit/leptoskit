@@ -61,6 +61,10 @@ export function claude({ surface, model, effort, minutes, lk, prompt, work, dire
 			} catch {
 				return;
 			}
+			if (event.type === "rate_limit_event" && event.rate_limit_info?.status === "rejected") {
+				metrics.limited = event.rate_limit_info.rateLimitType ?? "unknown";
+			}
+			if (event.error === "rate_limit") metrics.limited ??= "unknown";
 			for (const part of event.message?.content ?? []) {
 				if (part.type === "tool_use") metrics.calls += 1;
 				if (part.type === "tool_result" && part.is_error) metrics.errors += 1;
