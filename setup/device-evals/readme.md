@@ -1,0 +1,40 @@
+# Device evals
+
+These evals ask a small model to do ordinary things on a phone, with only LeptosKit to do them. They answer one question: is `lk device`, or the MCP server that `lk mcp serve` starts, clear enough for an agent that has never seen it?
+
+Each task is one sentence, such as "add a contact named Ada Lovelace". The runner prepares the device, starts the agent, and then checks the result itself: in the app's database, in the system's settings, or in what a page sent to the runner's own server. What the agent says about its work doesn't count.
+
+## Run them
+
+```sh
+xcrun simctl create lk-evals "iPhone 17"
+node setup/device-evals/run.mjs --suite ios --surface cli --device <udid> --lk target/debug/lk
+```
+
+The iOS suite erases its simulator first, so it only takes one whose name starts with `lk-`. It needs an Appium server on port 4723; `setup/native-ui` holds the version that CI uses.
+
+| Option               | Meaning                                                                            |
+| -------------------- | ---------------------------------------------------------------------------------- |
+| `--suite`            | A file in `tasks/`                                                                 |
+| `--surface`          | `cli` gives the agent a shell with `lk` and its skill, `mcp` only the MCP tools    |
+| `--agent`            | `claude` (Claude Code) or `opencode`; either has to be signed in                   |
+| `--model` `--effort` | `claude-haiku-5-5` and `low` unless given                                          |
+| `--remote`           | The name of a machine from `lk device remote`, for a device that is attached there |
+| `--filter`           | Only the tasks whose id matches this pattern                                       |
+| `--repeat`           | How many times each task runs                                                      |
+
+## Read the results
+
+Every run gets a directory under `target/device-evals` with `results.jsonl`, `summary.json`, and one directory for each task. `show.mjs` prints what the agent did in it:
+
+```sh
+node setup/device-evals/show.mjs target/device-evals/<run>/contacts-create
+```
+
+A failure is worth reading, and so is a pass that took thirty calls. Look for commands the agent expected to exist, for errors that didn't say what to do instead, and for elements the snapshot left out or named badly. Those are what to fix.
+
+## Limits
+
+An agent gets `lk` and a few programs that read text, and nothing else. The runner doesn't start OpenCode unless OpenCode reports the same limits, and it stops a run in which an agent used something it wasn't given. When the model's account has too many sessions open, the runner waits and repeats the task.
+
+Keep an agent away from devices and apps with a person's own data in them. The tasks change contacts, reminders, and settings.

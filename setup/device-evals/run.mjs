@@ -6,7 +6,6 @@
 // `readme.md` beside this file explains the suites, the surfaces, and what a
 // machine needs.
 import { spawn, spawnSync } from "node:child_process";
-import { createServer } from "node:http";
 import {
 	appendFileSync,
 	cpSync,
@@ -17,9 +16,10 @@ import {
 	renameSync,
 	writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { claude } from "./agents/claude.mjs";
 import { opencode } from "./agents/opencode.mjs";
 
@@ -49,7 +49,9 @@ for (let index = 2; index < process.argv.length; index += 2) {
 	const name = process.argv[index].replace(/^--/, "");
 	if (!(name in options) || process.argv[index + 1] === undefined) {
 		console.error(`unknown or empty option ${process.argv[index]}`);
-		console.error(`options: ${Object.keys(options).map((key) => `--${key}`).join(" ")}`);
+		console.error(
+			`options: ${Object.keys(options).map((key) => `--${key}`).join(" ")}`,
+		);
 		process.exit(2);
 	}
 	options[name] = process.argv[index + 1];
@@ -77,7 +79,11 @@ function sh(program, args = [], extra = {}) {
  */
 function startSite(port) {
 	const events = [];
-	const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+	const types = {
+		".html": "text/html",
+		".js": "text/javascript",
+		".css": "text/css",
+	};
 	const server = createServer((request, response) => {
 		const url = new URL(request.url, `http://127.0.0.1:${port}`);
 		response.setHeader("access-control-allow-origin", "*");
@@ -94,7 +100,9 @@ function startSite(port) {
 					data.body = body;
 				}
 				events.push({ at: Date.now(), ...data });
-				response.writeHead(200, { "content-type": "application/json" }).end("{}");
+				response.writeHead(200, { "content-type": "application/json" }).end(
+					"{}",
+				);
 			});
 			return;
 		}
@@ -102,21 +110,29 @@ function startSite(port) {
 		const name = url.pathname === "/" ? "/index.html" : url.pathname;
 		const file = join(here, "pages", name.replaceAll("..", ""));
 		if (!existsSync(file)) return response.writeHead(404).end("not found");
-		const type = types[file.slice(file.lastIndexOf("."))] ?? "application/octet-stream";
+		const type = types[file.slice(file.lastIndexOf("."))] ??
+			"application/octet-stream";
 		response.writeHead(200, { "content-type": `${type}; charset=utf-8` });
 		response.end(readFileSync(file));
 	});
 	return new Promise((done) => {
-		server.listen(Number(port), "0.0.0.0", () => done({ events, stop: () => server.close() }));
+		server.listen(
+			Number(port),
+			"0.0.0.0",
+			() => done({ events, stop: () => server.close() }),
+		);
 	});
 }
 
-const loaded = await import(pathToFileURL(join(here, "tasks", `${options.suite}.mjs`)));
+const loaded = await import(
+	pathToFileURL(join(here, "tasks", `${options.suite}.mjs`))
+);
 const suite = loaded.default;
 const site = await startSite(options.port);
 const lk = existsSync(options.lk) ? resolve(options.lk) : options.lk;
 const stamp = new Date().toISOString().replaceAll(/[:.]/g, "-").slice(0, 19);
-const label = options.label || `${options.suite}-${options.surface}-${options.agent}`;
+const label = options.label ||
+	`${options.suite}-${options.surface}-${options.agent}`;
 const out = resolve(options.out, `${stamp}-${label}`);
 mkdirSync(out, { recursive: true });
 
@@ -133,7 +149,9 @@ const context = {
 };
 
 const wanted = options.filter ? new RegExp(options.filter) : undefined;
-const tasks = suite.tasks(context).filter((task) => !wanted || wanted.test(task.id));
+const tasks = suite.tasks(context).filter((task) =>
+	!wanted || wanted.test(task.id)
+);
 const results = [];
 
 if (suite.before) await suite.before(context);
@@ -151,10 +169,18 @@ async function attempt(task, directory) {
 	if (suite.reset) await suite.reset(context, task);
 	if (task.setup) await task.setup(context);
 
-	const prompt = [suite.preamble(context, task), task.prompt].filter(Boolean).join("\n\n");
+	const prompt = [suite.preamble(context, task), task.prompt].filter(Boolean)
+		.join("\n\n");
 	writeFileSync(join(directory, "prompt.txt"), prompt);
 	const started = Date.now();
-	const run = await AGENTS[options.agent]({ ...options, lk, prompt, work, directory, spawn });
+	const run = await AGENTS[options.agent]({
+		...options,
+		lk,
+		prompt,
+		work,
+		directory,
+		spawn,
+	});
 	return { run, seconds: Math.round((Date.now() - started) / 1000) };
 }
 
@@ -168,18 +194,24 @@ rounds: for (const task of tasks) {
 		// many sessions at once passes; a spent allowance doesn't.
 		for (const pause of PAUSES) {
 			if (run.metrics.limited !== "concurrents") break;
-			console.log(`WAIT ${name.padEnd(34)} ${pause} minutes: too many sessions at once`);
+			console.log(
+				`WAIT ${name.padEnd(34)} ${pause} minutes: too many sessions at once`,
+			);
 			await sleep(pause * 60_000);
 			renameSync(directory, `${directory}.cut-off-${Date.now()}`);
 			({ run, seconds } = await attempt(task, directory));
 		}
 		if (run.metrics.limited) {
 			unfinished = tasks.length * Number(options.repeat) - results.length;
-			console.log(`STOP ${name}: the account's limit (${run.metrics.limited}); ${unfinished} runs left out`);
+			console.log(
+				`STOP ${name}: the account's limit (${run.metrics.limited}); ${unfinished} runs left out`,
+			);
 			break rounds;
 		}
 		if (run.metrics.escaped) {
-			console.log(`STOP ${name}: the agent used ${run.metrics.escaped}, which it wasn't given`);
+			console.log(
+				`STOP ${name}: the agent used ${run.metrics.escaped}, which it wasn't given`,
+			);
 			unfinished = tasks.length * Number(options.repeat) - results.length;
 			break rounds;
 		}
@@ -203,8 +235,12 @@ rounds: for (const task of tasks) {
 		results.push(result);
 		appendFileSync(join(out, "results.jsonl"), `${JSON.stringify(result)}\n`);
 		console.log(
-			`${result.pass ? "PASS" : "FAIL"} ${name.padEnd(34)} ${String(seconds).padStart(4)}s ` +
-				`${String(result.calls ?? 0).padStart(3)} calls ${String(result.errors ?? 0).padStart(3)} errors` +
+			`${result.pass ? "PASS" : "FAIL"} ${name.padEnd(34)} ${
+				String(seconds).padStart(4)
+			}s ` +
+				`${String(result.calls ?? 0).padStart(3)} calls ${
+					String(result.errors ?? 0).padStart(3)
+				} errors` +
 				`${result.pass ? "" : `  ${result.why}`}`,
 		);
 	}
@@ -214,7 +250,8 @@ if (suite.after) await suite.after(context);
 site.stop();
 
 const passed = results.filter((result) => result.pass).length;
-const total = (key) => results.reduce((sum, result) => sum + (result[key] ?? 0), 0);
+const total = (key) =>
+	results.reduce((sum, result) => sum + (result[key] ?? 0), 0);
 const summary = {
 	label,
 	suite: options.suite,

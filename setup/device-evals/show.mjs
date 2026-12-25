@@ -6,14 +6,22 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [directory, limit = "700"] = process.argv.slice(2);
-const cut = (text) => (text.length > Number(limit) ? `${text.slice(0, Number(limit))} … (${text.length} characters)` : text);
+const cut = (
+	text,
+) => (text.length > Number(limit)
+	? `${text.slice(0, Number(limit))} … (${text.length} characters)`
+	: text);
 const words = (content) =>
-	typeof content === "string"
-		? content
-		: (content ?? []).map((part) => (part.type === "text" ? part.text : `[${part.type}]`)).join("\n");
+	typeof content === "string" ? content : (content ?? []).map((
+		part,
+	) => (part.type === "text" ? part.text : `[${part.type}]`)).join("\n");
 
 console.log(readFileSync(join(directory, "prompt.txt"), "utf8"));
-for (const line of readFileSync(join(directory, "transcript.jsonl"), "utf8").split("\n")) {
+for (
+	const line of readFileSync(join(directory, "transcript.jsonl"), "utf8").split(
+		"\n",
+	)
+) {
 	let event;
 	try {
 		event = JSON.parse(line);
@@ -23,14 +31,26 @@ for (const line of readFileSync(join(directory, "transcript.jsonl"), "utf8").spl
 	// Claude Code.
 	for (const part of event.message?.content ?? []) {
 		if (part.type === "text") console.log(`\n· ${part.text}`);
-		if (part.type === "tool_use") console.log(`\n→ ${part.name} ${part.input.command ?? JSON.stringify(part.input)}`);
-		if (part.type === "tool_result") console.log(`${part.is_error ? "✗" : "←"} ${cut(words(part.content))}`);
+		if (part.type === "tool_use") {
+			console.log(
+				`\n→ ${part.name} ${part.input.command ?? JSON.stringify(part.input)}`,
+			);
+		}
+		if (part.type === "tool_result") {
+			console.log(`${part.is_error ? "✗" : "←"} ${cut(words(part.content))}`);
+		}
 	}
 	// OpenCode.
 	if (event.type === "text") console.log(`\n· ${event.part.text}`);
 	if (event.type === "tool_use") {
 		const { tool, state } = event.part;
-		console.log(`\n→ ${tool} ${state.input?.command ?? JSON.stringify(state.input)}`);
-		console.log(`${state.status === "error" ? "✗" : "←"} ${cut(String(state.output ?? state.error ?? ""))}`);
+		console.log(
+			`\n→ ${tool} ${state.input?.command ?? JSON.stringify(state.input)}`,
+		);
+		console.log(
+			`${state.status === "error" ? "✗" : "←"} ${
+				cut(String(state.output ?? state.error ?? ""))
+			}`,
+		);
 	}
 }
