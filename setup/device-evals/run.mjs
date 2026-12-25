@@ -43,6 +43,7 @@ const options = {
 	label: "",
 	port: "8790",
 	host: "",
+	app: "",
 };
 
 for (let index = 2; index < process.argv.length; index += 2) {
@@ -136,17 +137,48 @@ const label = options.label ||
 const out = resolve(options.out, `${stamp}-${label}`);
 mkdirSync(out, { recursive: true });
 
+/** `sh` for the machine that `lk device remote` knows as `name`. */
+function shOn(name) {
+	const { out } = sh(lk, ["device", "remote", "list", "--json"]);
+	const remote = JSON.parse(out || "[]").find((one) => one.name === name);
+	const url = remote && new URL(remote.url);
+	if (url?.protocol !== "ssh:") {
+		console.error(`lk device remote has no machine ${name} reached with ssh`);
+		process.exit(2);
+	}
+	const destination = url.username
+		? `${url.username}@${url.hostname}`
+		: url.hostname;
+	const port = url.port ? ["-p", url.port] : [];
+	const path = remote.path?.length
+		? `export PATH='${remote.path.join(":")}':"$PATH"\n`
+		: "";
+	const quoted = (word) => `'${`${word}`.replaceAll("'", "'\\''")}'`;
+
+	return (program, args = []) =>
+		sh("ssh", ["-o", "BatchMode=yes", ...port, destination, "sh", "-s"], {
+			input: `${path}exec ${
+				[program, ...args].map(quoted).join(" ")
+			} < /dev/null\n`,
+		});
+}
+
 const context = {
 	options,
 	device: options.device,
 	remote: options.remote,
 	site: `http://${options.host || suite.host || "127.0.0.1"}:${options.port}`,
 	events: site.events,
-	sh,
+	sh: options.remote ? shOn(options.remote) : sh,
 	sleep,
 	lk: (args) => sh(lk, args),
 	here,
 };
+
+if (options.app && !context.sh("ls", ["-d", options.app]).ok) {
+	console.error(`--app takes the path of a built .app or .apk: ${options.app}`);
+	process.exit(2);
+}
 
 const wanted = options.filter ? new RegExp(options.filter) : undefined;
 const tasks = suite.tasks(context).filter((task) =>

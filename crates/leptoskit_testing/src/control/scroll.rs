@@ -106,7 +106,7 @@ fn mentions(entry: &RefEntry, locator: &Locator) -> bool {
 }
 
 impl ExecutionContext {
-	fn drag(&mut self, start: Point, end: Point) -> Result<(), Error> {
+	pub(super) fn drag(&mut self, start: Point, end: Point) -> Result<(), Error> {
 		if self.reads_tree() && self.target.kind == TargetKind::Android {
 			device::swipe(
 				&self.target,

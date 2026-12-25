@@ -43,7 +43,7 @@ leptoskit device sanity --kind android --device emulator-5554 --app dev.example.
 
 `--device` looks the id up in the inventory to pick the target kind; `--url https://example.com` targets a website; `--app` names the app a UI session attaches to (an installed identity, a path with a separator, or `desktop` for the whole screen on Windows and Linux).
 
-Wherever a command takes an app, the name under its icon does too: `open Settings`, `--app Calendar`. Android tells only packages, so there a name is one part of the package, such as `settings` for `com.android.settings`. A name that fits no app, or several, is an error that lists the choices.
+Wherever a command takes an app, the name under its icon does too: `open Settings`, `--app Calendar`. So does a part of the app's id: `open "trail notes"` finds `dev.example.trail_notes`. A name that fits no app, or several, is an error that lists the choices.
 
 ## Reading the screen cheaply and acting by ref
 
@@ -88,7 +88,7 @@ Useful options on `snapshot`:
 
 How each target handles `snapshot`:
 
-- **Android (`android`)**: runs `adb exec-out uiautomator dump /dev/tty` directly — no Appium server needed — unless the document already has a driver session open or sets `driver: true`. Actions by ref, text, or id are then sent through `adb` too. Only text beyond a US keyboard, such as `é`, needs the driver.
+- **Android (`android`)**: reads through `adb` in about half a second, with no Appium server, unless the document already has a driver session open or sets `driver: true`. LeptosKit puts a helper of 11 KB in the device's `/data/local/tmp` the first time, starts it with Android's own `app_process`, and installs nothing. It also reads a screen that never stands still, such as a running timer, where `uiautomator` gives up. Actions by ref, text, or id go through `adb` too, and so does text in any language.
 - **iOS simulator, iOS device, and macOS (`ios_simulator`, `ios_device`, `macos`) — and Android with `--driver`**: reads the accessibility tree through the Appium session (`source`), and actions by ref go through that session. On iOS, leave `--app` out to work with whatever app is on the screen.
 - **Web, Windows, and Linux (`web`, `windows`, `linux`)**: `snapshot` is not supported yet; use `source` instead.
 
@@ -147,7 +147,7 @@ Driver steps work through one W3C session per run: `tap`, `hold`, `enter_text`, 
 
 Device steps need no driver at all: `boot` and `shutdown` manage simulators and emulators, `start_emulator` boots an AVD detached and waits for it, `start_app` and `stop_app` launch and terminate installed apps, `install_app` installs an `.apk`, `.ipa`, or `.app` (on the desktop it checks that the path exists), `open_app` launches that app, `snapshot` captures a compact accessibility tree with refs via `adb` on Android (or through the driver session on iOS, macOS, and when `driver: true`), `wait` sleeps up to 60,000 milliseconds, `open_url` opens a URL or deep link on Android and iOS simulators, `set_appearance` switches `light` or `dark` mode on Android and iOS simulators, `clear_app_data` runs `pm clear` on Android, `device_screenshot` captures the whole screen, `device_tap`, `device_swipe`, and `device_key` inject input on Android, and `logs` reads recent `logcat` or unified logs.
 
-`tap_point`, `long_press`, `pan`, and `pinch` are driver steps. A tap does not move. A long press holds for 600 milliseconds when you leave the duration out, which is past a 500 millisecond long press. A pan drags from `start` to `end`. A pinch moves two pointers from `start_span` apart to `end_span` apart around one point. `inject_tap`, `inject_long_press`, `inject_pan`, and `inject_pinch` do the same without a UI session: `adb` on Android, including a two-finger pinch, and `xdotool` on Linux for the one-pointer gestures. `xdotool` cannot pinch.
+`tap_point`, `long_press`, `pan`, and `pinch` are driver steps, and on Android they go through `adb` like the others. A tap does not move. A long press holds for 600 milliseconds when you leave the duration out, which is past a 500 millisecond long press. A pan drags from `start` to `end`. A pinch moves two pointers from `start_span` apart to `end_span` apart around one point. `inject_tap`, `inject_long_press`, `inject_pan`, and `inject_pinch` do the same without a UI session: `adb` on Android, including a two-finger pinch, and `xdotool` on Linux for the one-pointer gestures. `xdotool` cannot pinch.
 
 ## A sanity pass
 

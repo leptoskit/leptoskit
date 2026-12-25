@@ -49,6 +49,9 @@ pub(super) struct Layout {
 	/// The elements of the bar on top of the keyboard, by where the tree has
 	/// them.
 	keyboard_bar: Range<usize>,
+	/// The part of the screen that shows an element inside something that
+	/// scrolls.
+	windows: HashMap<NodeId, Bounds>,
 	/// Whether elements lie over each other, without word of which can be seen.
 	overlapping: bool,
 }
@@ -76,9 +79,7 @@ pub(super) fn is_web_select(node: Node<'_, '_>) -> bool {
 		&& says("label")
 		&& says("value")
 		&& node.attribute("traits") == Some("")
-		&& node
-			.ancestors()
-			.any(|outer| outer.is_element() && kind(outer) == "WebView")
+		&& is_on_web_page(node)
 }
 
 /// `XCUITest` adds an element for each scroll bar, named after its position.
@@ -87,6 +88,15 @@ fn is_scroll_bar(node: Node<'_, '_>) -> bool {
 		(label.starts_with("Vertical scroll bar, ") || label.starts_with("Horizontal scroll bar, "))
 			&& (label.ends_with(" page") || label.ends_with(" pages"))
 	})
+}
+
+fn is_scroller(node: Node<'_, '_>) -> bool {
+	matches!(kind(node), "ScrollView" | "Table" | "CollectionView")
+}
+
+fn is_on_web_page(node: Node<'_, '_>) -> bool {
+	node.ancestors()
+		.any(|outer| outer.is_element() && kind(outer) == "WebView")
 }
 
 fn elements<'a, 'input>(node: Node<'a, 'input>) -> impl Iterator<Item = Node<'a, 'input>> {
@@ -126,6 +136,7 @@ impl Layout {
 			.any(|node| node.attribute("visible").is_some());
 		let mut input_view: Option<Bounds> = None;
 		let holding = holding_visible(root);
+		layout.read_windows(root);
 
 		for node in root.descendants().filter(Node::is_element) {
 			match kind(node) {
@@ -164,7 +175,10 @@ impl Layout {
 			}
 			// What holds something visible tells what that belongs to, though
 			// its own middle may be off the screen.
-			if node.attribute("visible") == Some("false") && !holding.contains(&node.id()) {
+			if node.attribute("visible") == Some("false")
+				&& !holding.contains(&node.id())
+				&& !layout.is_further_on(node, &holding)
+			{
 				layout.skipped.insert(node.id());
 			}
 		}
@@ -183,6 +197,59 @@ impl Layout {
 		layout.read_keyboard_bar(root);
 		layout.overlapping = !tells_visible && layout.overlaps(root);
 		layout
+	}
+
+	/// A screen of which only the keyboard's place is known.
+	pub(super) fn with_keyboard(keyboard: Option<Bounds>) -> Self {
+		Self {
+			keyboard,
+			..Self::default()
+		}
+	}
+
+	/// Notes where on the screen the content of each scroll view shows. What
+	/// is beyond, a tab bar covers or nothing draws.
+	fn read_windows(&mut self, root: Node<'_, '_>) {
+		for node in root.descendants().filter(Node::is_element) {
+			let Some(around) = node.parent_element() else {
+				continue;
+			};
+			let outer = self.window(around);
+			// Frames on a web page don't move with its scrolling.
+			let own = Some(around)
+				.filter(|around| is_scroller(*around) && !is_on_web_page(*around))
+				.and_then(apple_bounds);
+			let window = match (outer, own) {
+				(Some(outer), Some(own)) => outer.overlap(own).or(Some(outer)),
+				(outer, own) => outer.or(own).filter(|window| !window.is_empty()),
+			};
+
+			if let Some(window) = window {
+				self.windows.insert(node.id(), window);
+			}
+		}
+	}
+
+	/// The part of the screen that an element can show in, when that isn't all
+	/// of it.
+	pub(super) fn window(&self, node: Node<'_, '_>) -> Option<Bounds> {
+		self.windows.get(&node.id()).copied()
+	}
+
+	/// Whether an element can't be seen because the page around it, of which
+	/// something can be, has to be scrolled first.
+	fn is_further_on(&self, node: Node<'_, '_>, holding: &HashSet<NodeId>) -> bool {
+		let (Some(window), Some(bounds)) = (self.window(node), apple_bounds(node)) else {
+			return false;
+		};
+
+		!bounds.is_empty()
+			&& bounds.overlap(window).is_none()
+			&& node
+				.ancestors()
+				.skip(1)
+				.find(|outer| outer.is_element() && is_scroller(*outer))
+				.is_some_and(|scroller| holding.contains(&scroller.id()))
 	}
 
 	/// Counts the bar with "Done" on it as a part of the keyboard. `XCUITest`
@@ -227,7 +294,12 @@ impl Layout {
 			}
 
 			let told = TAKES_INPUT.contains(&kind(node)) || kind(node) == "StaticText";
-			let bounds = apple_bounds(node).filter(|bounds| !bounds.is_empty());
+			let bounds = apple_bounds(node)
+				.and_then(|bounds| match self.window(node) {
+					Some(window) => bounds.overlap(window),
+					None => Some(bounds),
+				})
+				.filter(|bounds| !bounds.is_empty());
 
 			if let Some(bounds) = bounds
 				&& told && ["label", "placeholderValue"]
@@ -428,6 +500,7 @@ fn cover(layer: Node<'_, '_>, earlier: &[Node<'_, '_>], sheets: bool) -> Option<
 
 #[cfg(test)]
 mod tests {
+	use super::super::scroll::Direction;
 	use super::super::snapshot::SnapshotOptions;
 	use super::super::snapshot::SnapshotResult;
 	use super::super::snapshot::render_snapshot;
@@ -572,7 +645,8 @@ mod tests {
 				r#"@e1 textfield "Name""#,
 				r#"@e2 switch "Terms" under-keyboard"#,
 				r#"@e3 button "return" id=Return"#,
-				"… the keyboard is open and covers the screen from y=500",
+				"… the keyboard is open and covers the screen from y=500; just act on what is \
+				 under it, which uncovers it first",
 			]
 		);
 		assert_eq!(screen.keyboard.unwrap().y1, 500);
@@ -648,6 +722,83 @@ mod tests {
 				"  @e2 button \"Choose\"",
 			]
 		);
+	}
+
+	#[test]
+	fn what_a_scroll_view_does_not_show_is_further_on() {
+		let page = |visible: [&str; 2]| {
+			let [seen, unseen] = visible;
+			let name = element(
+				"TextField",
+				[20, 640, 360, 80],
+				&format!(r#"label="Name" {seen}"#),
+				"",
+			);
+			let notes = element(
+				"TextField",
+				[20, 730, 360, 40],
+				&format!(r#"label="Notes" {unseen}"#),
+				"",
+			);
+			let send = element(
+				"Button",
+				[20, 900, 360, 40],
+				&format!(r#"label="Send" {unseen}"#),
+				"",
+			);
+			let form = element("Other", [0, 60, 400, 1000], seen, &(name + &notes + &send));
+			let form = element("ScrollView", [0, 60, 400, 640], seen, &form);
+			let tab = element(
+				"Button",
+				[0, 700, 400, 60],
+				&format!(r#"label="Home" {seen}"#),
+				"",
+			);
+			screen(&(form + &element("TabBar", [0, 700, 400, 60], "", &tab)))
+		};
+
+		for told in [["", ""], [r#"visible="true""#, r#"visible="false""#]] {
+			let shown = page(told);
+			assert!(!shown.overlapping);
+			assert_eq!(
+				body(&shown),
+				[
+					"@e1 scroll scrollable",
+					r#"@e2 textfield "Name""#,
+					r#"@e3 button "Home""#,
+					r#"… below the screen, scroll down to reach: "Notes", "Send""#,
+				]
+			);
+			// The part of it above the tab bar is what can be touched.
+			assert_eq!(shown.refs["e2"].bounds.center(), (200, 670));
+		}
+	}
+
+	#[test]
+	fn a_long_web_page_stays_when_its_first_screen_is_scrolled_away() {
+		let row = |name: &str, y: i64| {
+			element(
+				"StaticText",
+				[16, y, 200, 40],
+				&format!(r#"label="{name}""#),
+				"",
+			)
+		};
+		let people = element(
+			"Other",
+			[0, -933, 402, 3934],
+			r#"label="People""#,
+			&[row("Ana", -815), row("Bo", 100), row("Zara", 2845)].concat(),
+		);
+		let seen = screen(&element("Other", [0, -933, 402, 874], "", &people));
+		assert!(
+			seen.output.contains(r#"text "Bo""#) && !seen.output.contains(r#"text "Ana""#),
+			"{}",
+			seen.output
+		);
+		assert!(seen.beside.iter().any(|(way, entry)| {
+			*way == Direction::Down && entry.label.as_deref() == Some("Zara")
+		}));
 	}
 
 	#[test]

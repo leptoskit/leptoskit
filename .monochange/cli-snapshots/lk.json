@@ -9887,6 +9887,25 @@
             },
             {
               "names": [
+                "--show"
+              ],
+              "canonical_name": "--show",
+              "hidden": true,
+              "global": false,
+              "summary": "Accepted because the other commands take it: a snapshot always shows the screen",
+              "value": {
+                "kind": "flag",
+                "required": false,
+                "repeatable": false,
+                "variadic": false,
+                "enum_values": [
+                  "true",
+                  "false"
+                ]
+              }
+            },
+            {
+              "names": [
                 "--json"
               ],
               "canonical_name": "--json",

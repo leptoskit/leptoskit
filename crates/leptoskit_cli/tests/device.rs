@@ -191,6 +191,7 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 				depth: Some(2),
 				unchanged_since: Some("0123456789ab".to_owned()),
 				driver: false,
+				show: false,
 				json: false,
 			},
 			"snapshot",
@@ -892,6 +893,62 @@ fn the_cli_dispatch_reaches_the_device_section() {
 		},
 	})
 	.unwrap();
+}
+
+/// Gestures on an Android device need no app, and no driver.
+#[cfg(unix)]
+#[test]
+fn cli_gestures_on_android_go_through_adb_alone() {
+	use std::os::unix::fs::PermissionsExt as _;
+	use std::process::Command;
+
+	let temp = tempfile::tempdir().unwrap();
+	let calls = temp.path().join("calls");
+	let adb = temp.path().join("adb");
+	std::fs::write(
+		&adb,
+		format!(
+			"#!/bin/sh\n\
+			 if [ \"$1\" = devices ]; then\n\
+			   printf 'List of devices attached\\nemulator-5554 device model:Test\\n'\n\
+			   exit 0\n\
+			 fi\n\
+			 case \"$*\" in *'wm size'*) echo 'Physical size: 1080x2400';; esac\n\
+			 echo \"$@\" >> '{}'\n",
+			calls.display()
+		),
+	)
+	.unwrap();
+	std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
+	let path = format!(
+		"{}:{}",
+		temp.path().display(),
+		std::env::var("PATH").unwrap_or_default()
+	);
+
+	for (arguments, sent) in [
+		(
+			&["swipe", "540,1900", "540,600"][..],
+			"input swipe 540 1900 540 600",
+		),
+		(&["tap", "--at", "540,300"], "input tap 540 300"),
+		(&["hold", "--at", "540,300"], "input swipe 540 300 540 300"),
+	] {
+		std::fs::write(&calls, "").unwrap();
+		let ran = Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+			.current_dir(temp.path())
+			.env("XDG_CONFIG_HOME", temp.path().join("xdg"))
+			.env("PATH", &path)
+			.arg("device")
+			.args(arguments)
+			.args(["--device", "emulator-5554"])
+			.output()
+			.unwrap();
+		let calls = std::fs::read_to_string(&calls).unwrap();
+
+		assert!(ran.status.success(), "{arguments:?}: {ran:?}");
+		assert!(calls.contains(sent), "{arguments:?} sent {calls}");
+	}
 }
 
 #[cfg(unix)]

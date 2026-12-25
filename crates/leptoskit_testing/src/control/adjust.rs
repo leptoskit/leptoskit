@@ -6,6 +6,7 @@
 
 use super::Error;
 use super::ExecutionContext;
+use super::Point;
 use super::StepValue;
 use super::TargetKind;
 use super::refs::Found;
@@ -27,6 +28,12 @@ const SLIDER: &str = "XCUIElementTypeSlider";
 /// How wide the thumb of a slider on a web page is, whose middle never gets to
 /// the very ends of the track.
 const THUMB: i64 = 28;
+
+/// How far off a slider can be when `XCUITest` has set it.
+const NEAR: f64 = 0.12;
+
+/// How often its thumb is dragged after that.
+const MAX_NUDGES: usize = 3;
 
 impl ExecutionContext {
 	/// Sets the control that was found to `wanted`, or answers nothing when it
@@ -62,19 +69,24 @@ impl ExecutionContext {
 
 	fn slide(&mut self, found: &Found, position: f64) -> Result<String, Error> {
 		let slider = only_one(self.driver()?.controls(SLIDER)?, found)?;
-		let driver = self.driver()?;
-		driver.set_control(&slider.id, &position.to_string())?;
-		let value = driver.control_value(&slider.id)?;
 
-		if value != slider.value || reads(&value, position) {
-			return Ok(value);
+		if reads(&slider.value, position) {
+			return Ok(slider.value);
 		}
 
-		// One on a web page ignores that, but follows a touch on its track.
-		self.touch_at(found, along(slider.bounds, position, THUMB))?;
-		let value = self.driver()?.control_value(&slider.id)?;
+		let driver = self.driver()?;
+		driver.set_control(&slider.id, &position.to_string())?;
+		let mut value = driver.control_value(&slider.id)?;
 
-		if value != slider.value || reads(&value, position) {
+		if value == slider.value {
+			// One on a web page ignores that, but follows a touch on its track.
+			self.touch_at(found, along(slider.bounds, position, THUMB))?;
+			value = self.driver()?.control_value(&slider.id)?;
+		} else {
+			value = self.nudge(&slider, value, position)?;
+		}
+
+		if value != slider.value || near(&value, position).is_some() || reads(&value, position) {
 			return Ok(value);
 		}
 
@@ -82,6 +94,33 @@ impl ExecutionContext {
 			"{} stays at {value:?}; swipe from its thumb to the place it should be at",
 			snapshot::describe(found.entry())
 		)))
+	}
+
+	/// Drags the thumb the rest of the way, because `XCUITest` lets go of it a
+	/// few percent off. In a page that scrolls the thumb follows only after
+	/// some way, so what one drag loses the next one goes further.
+	fn nudge(
+		&mut self,
+		slider: &Control,
+		mut value: String,
+		position: f64,
+	) -> Result<String, Error> {
+		let y = slider.bounds.center().1;
+		let place = |share: f64| along(slider.bounds, share, THUMB);
+		let mut lost = 0;
+
+		for _ in 0..MAX_NUDGES {
+			let Some(from) = near(&value, position).map(place) else {
+				break;
+			};
+			let to = place(position) + lost;
+			self.drag(Point { x: from, y }, Point { x: to, y })?;
+			value = self.driver()?.control_value(&slider.id)?;
+			let now = near(&value, position).map_or(place(position), place);
+			lost = (to - from) - (now - from);
+		}
+
+		Ok(value)
 	}
 
 	fn turn_wheel(&mut self, found: &Found, wanted: &str) -> Result<String, Error> {
@@ -208,6 +247,16 @@ fn reads(value: &str, position: f64) -> bool {
 		.is_ok_and(|value| (value - position * 100.0).abs() <= 1.0)
 }
 
+/// Where a slider that was just set stands instead of at `position`, when it is
+/// close: its value says so in percent or as a part of one.
+fn near(value: &str, position: f64) -> Option<f64> {
+	let number: f64 = value.trim().trim_end_matches('%').trim().parse().ok()?;
+	[number / 100.0, number]
+		.into_iter()
+		.find(|share| (share - position).abs() <= NEAR)
+		.filter(|_| !reads(value, position))
+}
+
 /// A slider's position from 0 to 1, from `70%`, `70`, or `0.7`.
 fn position(wanted: &str) -> Result<f64, Error> {
 	let text = wanted.trim();
@@ -269,6 +318,19 @@ mod tests {
 		assert!(reads("70 %", 0.7));
 		assert!(!reads("20.00", 0.7));
 		assert!(!reads("quiet", 0.7));
+	}
+
+	#[test]
+	fn a_slider_that_was_set_a_little_off_is_taken_the_rest_of_the_way() {
+		let near = |value: &str| near(value, 0.35).map(|share| (share * 100.0).round());
+
+		assert_eq!(near("38.356686"), Some(38.0));
+		assert_eq!(near("31%"), Some(31.0));
+		assert_eq!(near("0.38"), Some(38.0));
+		assert_eq!(near("35.4"), None);
+		// A volume from 0 to 11 doesn't tell where its thumb is.
+		assert_eq!(near("4"), None);
+		assert_eq!(near("quiet"), None);
 	}
 
 	#[test]

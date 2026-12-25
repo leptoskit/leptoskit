@@ -82,6 +82,11 @@ pub(super) struct Motion {
 }
 
 impl Motion {
+	/// Whether the screen has changed since the action, or has had the time to.
+	fn has_shown(self, now: Option<&Seen>) -> bool {
+		now != self.before.as_ref() || self.since.elapsed() >= SLOW_REACTION
+	}
+
 	/// Whether a screen that no longer changes has reacted to the action, or
 	/// has had the time to.
 	fn is_over(self, now: Option<&Seen>) -> bool {
@@ -101,6 +106,34 @@ pub(super) fn expectation_error() -> Error {
 		 expect a `text` or `id` instead"
 			.to_owned(),
 	)
+}
+
+/// What an element is looked for, which decides between several with one name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wants {
+	/// To touch it: a control rather than the words beside it.
+	Touch,
+	/// To give it a value: an input, a slider, or a picker.
+	Value,
+}
+
+impl Wants {
+	fn pick(self, found: Vec<RefEntry>) -> Vec<RefEntry> {
+		let suits = |entry: &RefEntry| {
+			let role = entry.role.as_deref().unwrap_or_default();
+			entry.actionable
+				&& match self {
+					Self::Touch => role != "text",
+					Self::Value => matches!(role, "textfield" | "slider" | "picker" | "select"),
+				}
+		};
+
+		if found.len() > 1 && found.iter().any(suits) {
+			found.into_iter().filter(suits).collect()
+		} else {
+			found
+		}
+	}
 }
 
 /// An element found on the screen, and how it was read.
@@ -182,11 +215,7 @@ impl ExecutionContext {
 	) -> Result<(SnapshotResult, SnapshotSource), Error> {
 		let (xml, source) = match self.target.kind {
 			TargetKind::Android if self.driver.is_none() && !use_driver => (
-				device::android_uiautomator_dump(
-					&self.target,
-					self.remote.as_ref(),
-					self.tool_timeout(),
-				)?,
+				device::android_screen(&self.target, self.remote.as_ref(), self.tool_timeout())?,
 				SnapshotSource::Adb,
 			),
 			TargetKind::IosSimulator | TargetKind::IosDevice => {
@@ -223,21 +252,29 @@ impl ExecutionContext {
 	}
 
 	/// [`Self::read_screen`], once what the last action set in motion is over:
-	/// a page that slides in is somewhere else a moment later. Android's own
-	/// reader already waits for that.
+	/// a page that slides in is somewhere else a moment later.
 	pub(super) fn read_settled(
 		&mut self,
 		options: &SnapshotOptions,
 		use_driver: bool,
 	) -> Result<(SnapshotResult, SnapshotSource), Error> {
 		let mut seen = self.read_tree(options, use_driver)?;
+		let start = Instant::now();
+		let motion = self.motion.take();
+
+		// Android's reader waits until nothing moves, but what was done may not
+		// have shown by then.
+		while self.target.kind == TargetKind::Android
+			&& motion.is_some_and(|motion| !motion.has_shown(self.seen.as_ref()))
+		{
+			std::thread::sleep(POLL);
+			seen = self.read_tree(options, use_driver)?;
+		}
 
 		if !self.is_apple_phone() {
 			return Ok(seen);
 		}
 
-		let start = Instant::now();
-		let motion = self.motion.take();
 		let mut rests = motion.is_none();
 
 		while (!rests && start.elapsed() < SETTLE)
@@ -341,8 +378,7 @@ impl ExecutionContext {
 		})
 	}
 
-	/// Scrolls an element out from under the keyboard, and says where to touch
-	/// it.
+	/// Gets an element out from under the keyboard, and says where to touch it.
 	fn uncover(
 		&mut self,
 		mut entry: RefEntry,
@@ -363,6 +399,10 @@ impl ExecutionContext {
 			if above.y2 - above.y1 >= MIN_TOUCH_HEIGHT {
 				let (x, y) = above.center();
 				return Ok((entry, x, y));
+			}
+
+			if !self.is_apple_phone() {
+				break;
 			}
 
 			let x = first.width / 2;
@@ -408,11 +448,24 @@ impl ExecutionContext {
 		Ok((entry, x, y))
 	}
 
-	/// Taps the "Done" on top of an iPhone's keyboard, if there is one.
+	/// Closes the keyboard: with Android's back button, or the "Done" that some
+	/// apps have on top of an iPhone's.
 	fn close_keyboard(&mut self, screen: &SnapshotResult) -> Result<bool, Error> {
 		let Some(keys) = screen.keyboard else {
 			return Ok(false);
 		};
+
+		if self.target.kind == TargetKind::Android {
+			device::key(
+				&self.target,
+				self.remote.as_ref(),
+				"BACK",
+				self.tool_timeout(),
+			)?;
+			self.acted();
+			return Ok(true);
+		}
+
 		let done = screen.shown.iter().find(|entry| {
 			let y = entry.bounds.center().1;
 			entry.actionable
@@ -431,19 +484,20 @@ impl ExecutionContext {
 
 	/// Waits for the one element on the screen that `locator` names, and
 	/// scrolls to it when the page has it further on.
-	fn find_named(&mut self, locator: &Locator) -> Result<Found, Error> {
+	fn find_named(&mut self, locator: &Locator, wants: Wants) -> Result<Found, Error> {
 		let deadline = Instant::now() + Duration::from_secs(self.target.wait_seconds);
 		let mut scrolled = false;
 
 		loop {
 			let (now, source) = self.read_settled(&SnapshotOptions::default(), false)?;
-			let matches = closest(&now.shown, locator);
+			let matches = wants.pick(closest(&now.shown, locator));
 
 			if let [entry] = matches.as_slice() {
 				let entry = entry.clone();
 				let look = |context: &mut Self| -> Result<(RefEntry, SnapshotResult), Error> {
 					let (now, _) = context.read_settled(&SnapshotOptions::default(), false)?;
-					let entry = closest(&now.shown, locator)
+					let entry = wants
+						.pick(closest(&now.shown, locator))
 						.into_iter()
 						.next()
 						.ok_or_else(|| missing(locator, &now))?;
@@ -481,12 +535,16 @@ impl ExecutionContext {
 	/// Finds what a step acts on, or nothing when the driver has to look it up
 	/// itself.
 	pub(super) fn find(&mut self, locator: &Locator) -> Result<Option<Found>, Error> {
+		self.find_for(locator, Wants::Touch)
+	}
+
+	fn find_for(&mut self, locator: &Locator, wants: Wants) -> Result<Option<Found>, Error> {
 		match locator {
 			Locator::Ref(raw) => self.find_ref(raw).map(Some),
 			Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)
 				if self.reads_tree() =>
 			{
-				self.find_named(locator).map(Some)
+				self.find_named(locator, wants).map(Some)
 			}
 			_ => Ok(None),
 		}
@@ -535,8 +593,11 @@ impl ExecutionContext {
 				.first()
 				.map(|entry| entry.value.as_ref().or(entry.label.as_ref()).cloned());
 
+			// A text of several lines may be given on one.
+			let one_line = |shown: &str| shown == text || shown.replace('\n', " ") == text;
+
 			if shown.as_ref().is_some_and(|shown| {
-				shown.as_deref() == Some(text) || matches[0].label.as_deref() == Some(text)
+				shown.as_deref().is_some_and(one_line) || matches[0].label.as_deref() == Some(text)
 			}) {
 				return Ok(());
 			}
@@ -610,7 +671,7 @@ impl ExecutionContext {
 	}
 
 	pub(super) fn enter_text(&mut self, locator: &Locator, text: &str) -> Result<StepValue, Error> {
-		let Some(found) = self.find(locator)? else {
+		let Some(found) = self.find_for(locator, Wants::Value)? else {
 			return self
 				.driver()?
 				.enter_text(locator, text)
@@ -624,17 +685,13 @@ impl ExecutionContext {
 		self.touch(&found)?;
 
 		match found.source {
-			// `input text` knows only the characters of a US keyboard.
-			SnapshotSource::Adb if text.is_ascii() => {
-				device::clear_text(&self.target, self.remote.as_ref(), self.tool_timeout())?;
-				device::input_text(
-					&self.target,
-					self.remote.as_ref(),
-					text,
-					self.tool_timeout(),
-				)?;
-			}
-			_ => self.driver()?.replace_focused_text(text)?,
+			SnapshotSource::Adb => device::replace_text(
+				&self.target,
+				self.remote.as_ref(),
+				text,
+				self.tool_timeout(),
+			)?,
+			SnapshotSource::Driver => self.driver()?.replace_focused_text(text)?,
 		}
 		Ok(found.report("typed into"))
 	}
@@ -754,6 +811,10 @@ fn name(locator: &Locator) -> String {
 	}
 }
 
+fn is_scrollable(entry: &RefEntry) -> bool {
+	matches!(entry.role.as_deref(), Some("scroll" | "list" | "webview"))
+}
+
 fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 	let mut names: Vec<&str> = Vec::new();
 	for label in screen
@@ -783,9 +844,11 @@ fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 
 	if way_to(screen, locator).is_some() {
 		message.push_str(". The page has it beside the screen, but scrolling didn't bring it in");
+	} else if screen.shown.iter().any(is_scrollable) {
+		message.push_str(". `scroll_to` looks for it on the rest of the page");
 	}
 
-	message.push_str(". Take a snapshot to see all of it");
+	message.push_str(". Take a snapshot to see all of the screen");
 	Error::Timeout(message)
 }
 
@@ -870,6 +933,29 @@ mod tests {
 		assert_eq!(way("fitness"), Some(Direction::Right));
 		assert_eq!(way("Save"), Some(Direction::Down));
 		assert_eq!(way("Search in settings"), None);
+	}
+
+	#[test]
+	fn a_control_wins_over_the_words_beside_it() {
+		let volume = |role: &str| RefEntry {
+			role: Some(role.to_owned()),
+			..screen(&["Media volume"]).shown.remove(0)
+		};
+		let picked = |wants: Wants, roles: &[&str]| -> Vec<String> {
+			wants
+				.pick(roles.iter().map(|role| volume(role)).collect())
+				.into_iter()
+				.filter_map(|entry| entry.role)
+				.collect()
+		};
+
+		assert_eq!(picked(Wants::Touch, &["text", "slider"]), ["slider"]);
+		assert_eq!(
+			picked(Wants::Touch, &["button", "slider"]),
+			["button", "slider"]
+		);
+		assert_eq!(picked(Wants::Value, &["button", "slider"]), ["slider"]);
+		assert_eq!(picked(Wants::Value, &["text"]), ["text"]);
 	}
 
 	#[test]

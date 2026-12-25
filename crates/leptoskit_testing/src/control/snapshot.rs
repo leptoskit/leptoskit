@@ -101,7 +101,7 @@ pub struct SnapshotOptions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SnapshotSource {
-	/// Captured directly via `adb exec-out uiautomator dump /dev/tty`.
+	/// Captured directly through `adb`.
 	Adb,
 	/// Captured via an Appium / W3C driver `source()` call.
 	Driver,
@@ -161,6 +161,17 @@ impl Bounds {
 		} else {
 			Some(self)
 		}
+	}
+
+	/// The part that both rectangles have in common.
+	pub(super) fn overlap(self, other: Self) -> Option<Self> {
+		let common = Self {
+			x1: self.x1.max(other.x1),
+			y1: self.y1.max(other.y1),
+			x2: self.x2.min(other.x2),
+			y2: self.y2.min(other.y2),
+		};
+		(!common.is_empty()).then_some(common)
 	}
 
 	/// Whether the rectangle has zero or negative area.
@@ -713,7 +724,11 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 	let (width, height) = detect_screen_size(root, flavor);
 	let layout = match flavor {
 		XmlFlavor::Apple => apple::Layout::read(root),
-		XmlFlavor::Android => apple::Layout::default(),
+		XmlFlavor::Android => apple::Layout::with_keyboard(
+			root.attribute("keyboard")
+				.and_then(parse_android_bounds)
+				.filter(|bounds| !bounds.is_empty()),
+		),
 	};
 
 	let mut lines = Vec::new();
@@ -835,6 +850,10 @@ fn detect_flavor(root: roxmltree::Node<'_, '_>) -> XmlFlavor {
 fn detect_screen_size(root: roxmltree::Node<'_, '_>, flavor: XmlFlavor) -> (i64, i64) {
 	match flavor {
 		XmlFlavor::Android => {
+			let told = |name: &str| root.attribute(name)?.parse::<i64>().ok();
+			if let (Some(width), Some(height)) = (told("width"), told("height")) {
+				return (width.max(0), height.max(0));
+			}
 			let mut max_x = 0i64;
 			let mut max_y = 0i64;
 			if let Some(bounds) = parse_node_bounds(root, flavor) {
@@ -1090,6 +1109,27 @@ struct WalkContext {
 	layout: apple::Layout,
 }
 
+impl WalkContext {
+	/// The part of the screen an element can show in.
+	fn window(&self, xml: roxmltree::Node<'_, '_>) -> Bounds {
+		self.layout.window(xml).unwrap_or(Bounds {
+			x1: 0,
+			y1: 0,
+			x2: self.screen_w,
+			y2: self.screen_h,
+		})
+	}
+
+	/// The part of an element's `bounds` that shows.
+	fn shown_part(&self, xml: roxmltree::Node<'_, '_>, bounds: Bounds) -> Option<Bounds> {
+		let on_screen = bounds.clip_to_screen(self.screen_w, self.screen_h)?;
+		match self.layout.window(xml) {
+			Some(window) => on_screen.overlap(window),
+			None => Some(on_screen),
+		}
+	}
+}
+
 struct NodeState {
 	walk_depth: usize,
 	kept_depth: usize,
@@ -1155,15 +1195,21 @@ fn note_outside(
 	bounds: Bounds,
 	budget: &mut FormatBudget<'_>,
 ) {
-	let across = bounds.x2 > 0 && bounds.x1 < ctx.screen_w;
-	let along = bounds.y2 > 0 && bounds.y1 < ctx.screen_h;
+	let window = ctx.window(xml);
+	let across = bounds.x2 > window.x1 && bounds.x1 < window.x2;
+	let along = bounds.y2 > window.y1 && bounds.y1 < window.y2;
 	let side = match (across, along) {
-		(true, false) => usize::from(bounds.y1 > 0),
-		(false, true) => 2 + usize::from(bounds.x1 > 0),
+		(true, false) => usize::from(bounds.y1 > window.y1),
+		(false, true) => 2 + usize::from(bounds.x1 > window.x1),
 		_ => return,
 	};
 
-	if bounds.is_empty() {
+	// A keyboard that slides in or out is no part of the page.
+	let is_page = |node: &roxmltree::Node<'_, '_>| {
+		node.is_element() && !ctx.layout.is_hidden(*node) && !apple::has_trait(*node, "KeyboardKey")
+	};
+
+	if bounds.is_empty() || !is_page(&xml) {
 		return;
 	}
 
@@ -1172,7 +1218,7 @@ fn note_outside(
 		xml.descendants()
 			.skip(1)
 			.take(MAX_FOLD_DESCENDANTS)
-			.filter(roxmltree::Node::is_element)
+			.filter(is_page)
 			.find_map(|inner| parse_element_fields(inner, ctx.flavor, None).label)
 	});
 
@@ -1189,7 +1235,7 @@ fn note_outside(
 	let room = MAX_BESIDE.saturating_sub(budget.beside.len());
 	budget.beside.extend(
 		xml.descendants()
-			.filter(roxmltree::Node::is_element)
+			.filter(is_page)
 			.filter_map(|inner| {
 				let bounds = parse_node_bounds(inner, ctx.flavor)?;
 				let fields = parse_element_fields(inner, ctx.flavor, Some(bounds));
@@ -1197,6 +1243,15 @@ fn note_outside(
 			})
 			.take(room),
 	);
+}
+
+/// Whether something in `xml` is on the screen, when `xml` itself is not.
+fn reaches_screen(xml: roxmltree::Node<'_, '_>, ctx: &WalkContext) -> bool {
+	xml.descendants()
+		.skip(1)
+		.filter(roxmltree::Node::is_element)
+		.filter_map(|inner| Some((inner, parse_node_bounds(inner, ctx.flavor)?)))
+		.any(|(inner, bounds)| ctx.shown_part(inner, bounds).is_some())
 }
 
 fn is_suppressed_duplicate_label(
@@ -1251,7 +1306,13 @@ fn visit_walk_node<'a, 'input>(
 			return;
 		}
 		Some(rect) => {
-			let clipped = rect.clip_to_screen(ctx.screen_w, ctx.screen_h);
+			let clipped = ctx.shown_part(xml, rect);
+			// A page in Safari scrolls away with the box it began in, while its
+			// content is longer than that and still here.
+			if clipped.is_none() && ctx.flavor == XmlFlavor::Apple && reaches_screen(xml, ctx) {
+				push_children_frame(stack, budget, xml, state);
+				return;
+			}
 			if clipped.is_none() {
 				if !ctx.layout.is_skipped(xml) {
 					note_outside(xml, ctx, rect, budget);
@@ -1272,7 +1333,7 @@ fn visit_walk_node<'a, 'input>(
 	if let Some(touch) = ctx
 		.layout
 		.touch(xml)
-		.and_then(|touch| touch.clip_to_screen(ctx.screen_w, ctx.screen_h))
+		.and_then(|touch| ctx.shown_part(xml, touch))
 	{
 		fields.bounds = Some(touch);
 	}
@@ -1432,10 +1493,19 @@ fn walk_and_format(
 
 	// With a hardware keyboard, the one on the screen waits below it.
 	let on_screen = |keyboard: &Bounds| keyboard.y1 < ctx.screen_h;
+	let covers = budget
+		.shown
+		.iter()
+		.any(|entry| entry.actionable && entry.covered);
 	let keyboard = ctx.layout.keyboard().filter(on_screen).map(|keyboard| {
 		format!(
-			"… the keyboard is open and covers the screen from y={}",
-			keyboard.y1
+			"… the keyboard is open and covers the screen from y={}{}",
+			keyboard.y1,
+			if covers {
+				"; just act on what is under it, which uncovers it first"
+			} else {
+				""
+			}
 		)
 	});
 	let sides = [
@@ -1644,9 +1714,18 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 		.attribute("class")
 		.filter(|value| !value.is_empty())
 		.unwrap_or_else(|| xml.tag_name().name());
-	let role = normalize_android_role(raw_class);
+	let role = match normalize_android_role(raw_class) {
+		role if matches!(role.as_str(), "text" | "view") && xml.attribute("heading").is_some() => {
+			"heading".to_owned()
+		}
+		role => role,
+	};
 
-	let text = xml.attribute("text").and_then(clean_text);
+	let text = xml.attribute("text").and_then(if role == "textfield" {
+		clean_lines
+	} else {
+		clean_text
+	});
 	let desc = xml.attribute("content-desc").and_then(clean_text);
 	let hint = xml.attribute("hint").and_then(clean_text);
 
@@ -1659,7 +1738,7 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 			(text.or(desc).or(hint), None)
 		}
 	} else {
-		(text.or(desc), None)
+		(text.or(desc), android_state(xml))
 	};
 
 	let id = xml
@@ -1701,6 +1780,25 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 		flags,
 		bounds,
 	}
+}
+
+/// What a control says about itself besides its name: "Expanded", or where a
+/// slider is. That a switch is on shows without it.
+fn android_state(xml: roxmltree::Node<'_, '_>) -> Option<String> {
+	if xml.attribute("checkable") == Some("true") {
+		return None;
+	}
+
+	xml.attribute("state").and_then(clean_text).or_else(|| {
+		let mut numbers = xml
+			.attribute("range")?
+			.split(',')
+			.map(str::parse::<f32>)
+			.map(Result::ok);
+		let (from, to, at) = (numbers.next()??, numbers.next()??, numbers.next()??);
+		let share = (at - from) / (to - from) * 100.0;
+		share.is_finite().then(|| format!("{share:.0}%"))
+	})
 }
 
 fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> ElementFields {
@@ -1746,7 +1844,11 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 	// A heading's is its level.
 	let raw_value = xml
 		.attribute("value")
-		.and_then(clean_text)
+		.and_then(if role == "textfield" {
+			clean_lines
+		} else {
+			clean_text
+		})
 		.filter(|_| role != "heading");
 	let is_toggle = matches!(role.as_str(), "switch" | "checkbox" | "radio");
 	let checked = xml.attribute("checked") == Some("true")
@@ -1979,6 +2081,18 @@ fn clean_text(raw: &str) -> Option<String> {
 	if out.is_empty() { None } else { Some(out) }
 }
 
+/// Like [`clean_text`], and keeps the line breaks: in what someone typed they
+/// tell whether Enter made a new line.
+fn clean_lines(raw: &str) -> Option<String> {
+	let lines: Vec<String> = raw
+		.trim()
+		.lines()
+		.map(|line| clean_text(line).unwrap_or_default())
+		.collect();
+	let text = lines.join("\n");
+	(!text.is_empty()).then_some(text)
+}
+
 fn truncate_chars(text: &str, max_chars: usize) -> String {
 	if text.chars().count() <= max_chars {
 		return text.to_owned();
@@ -1994,6 +2108,7 @@ fn escape_quoted(text: &str) -> String {
 		match ch {
 			'\\' => out.push_str("\\\\"),
 			'"' => out.push_str("\\\""),
+			'\n' => out.push_str("\\n"),
 			other => out.push(other),
 		}
 	}
@@ -2089,6 +2204,34 @@ mod tests {
 			wait_seconds: 15,
 			artifacts: dir.to_path_buf(),
 		}
+	}
+
+	#[test]
+	fn what_the_android_helper_adds_is_shown() {
+		let screen = r#"<hierarchy rotation="0" width="400" height="800" keyboard="[0,500][400,800]">
+  <node class="android.widget.FrameLayout" bounds="[0,0][400,700]">
+    <node class="android.widget.TextView" text="Sound" heading="true" bounds="[0,0][400,40]" />
+    <node class="android.widget.SeekBar" content-desc="Media volume" focusable="true" clickable="true" range="0.0,15.0,6.0" bounds="[0,50][400,100]" />
+    <node class="android.widget.Button" text="More" clickable="true" state="Collapsed" bounds="[0,100][400,150]" />
+    <node class="android.widget.Switch" text="Vibrate" clickable="true" checkable="true" checked="true" state="On" bounds="[0,150][400,200]" />
+    <node class="android.widget.EditText" text="Search" hint="Search" showing-hint="true" focusable="true" clickable="true" bounds="[0,200][400,250]" />
+    <node class="android.widget.Button" text="Save" clickable="true" bounds="[0,600][400,650]" />
+  </node>
+</hierarchy>"#;
+		let result = render_snapshot(screen, &SnapshotOptions::default()).unwrap();
+		let (first, lines) = result.output.split_once('\n').unwrap();
+
+		assert!(first.starts_with("screen 400x800 "), "{first}");
+		assert_eq!(
+			lines,
+			r#"heading "Sound"
+@e1 slider "Media volume" value="40%"
+@e2 button "More" value="Collapsed"
+@e3 switch "Vibrate" checked
+@e4 textfield "Search"
+@e5 button "Save" under-keyboard
+… the keyboard is open and covers the screen from y=500; just act on what is under it, which uncovers it first"#
+		);
 	}
 
 	#[test]
@@ -2263,7 +2406,25 @@ mod tests {
 			Some("hi [31mthere end")
 		);
 		assert_eq!(clean_id("bad\u{0007}id"), None);
+		// What was typed keeps its lines, written so that they stay on one.
+		assert_eq!(
+			clean_lines("  First  line\r\n\u{0007}\nThird\n").as_deref(),
+			Some("First line\n\nThird")
+		);
+		assert_eq!(clean_lines(" \n "), None);
 		assert_eq!(sanitize_role(&"A".repeat(80)).len(), MAX_ROLE_CHARS);
+	}
+
+	#[test]
+	fn an_input_shows_where_its_lines_end() {
+		for xml in [
+			r#"<hierarchy><node class="android.widget.EditText" hint="Note" text="First&#10;Second" focusable="true" bounds="[0,0][400,200]"/></hierarchy>"#,
+			r#"<AppiumAUT><XCUIElementTypeTextView type="XCUIElementTypeTextView" label="Note" value="First&#10;Second" enabled="true" visible="true" x="0" y="0" width="400" height="200"/></AppiumAUT>"#,
+		] {
+			let shown = render_snapshot(xml, &SnapshotOptions::default()).unwrap();
+			let wanted = r#"textfield "Note" value="First\nSecond""#;
+			assert!(shown.output.contains(wanted), "{}", shown.output);
+		}
 	}
 
 	#[test]

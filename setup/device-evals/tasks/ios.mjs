@@ -1,9 +1,10 @@
 // The iPhone simulator: the system's own apps, checked in their databases and
 // preferences rather than on screen.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { answered, event, how, siteTasks } from "./shared.mjs";
+import { kitTasks } from "./kit.mjs";
+import { answered, event, eventually, how, siteTasks } from "./shared.mjs";
 
 const data = (context) =>
 	join(
@@ -83,17 +84,6 @@ const upright = (context) =>
 		context.device,
 	]);
 
-/** Waits for a value that an app writes a moment after the tap. */
-async function eventually(context, read, accept) {
-	let value;
-	for (let attempt = 0; attempt < 12; attempt += 1) {
-		value = await read();
-		if (accept(value)) return { pass: true, why: "" };
-		await context.sleep(500);
-	}
-	return { pass: false, why: `found ${JSON.stringify(value)}` };
-}
-
 export default {
 	host: "127.0.0.1",
 	preamble: (context) =>
@@ -122,6 +112,9 @@ export default {
 		simctl(context, "erase", context.device);
 		simctl(context, "boot", context.device);
 		simctl(context, "bootstatus", context.device, "-b");
+		if (context.options.app) {
+			simctl(context, "install", context.device, context.options.app);
+		}
 	},
 	async reset(context) {
 		upright(context);
@@ -139,6 +132,7 @@ export default {
 		) {
 			simctl(context, "terminate", context.device, `com.apple.${app}`);
 		}
+		simctl(context, "terminate", context.device, "com.leptoskit.trailmaps");
 	},
 	tasks: (context) => [
 		{
@@ -462,5 +456,9 @@ export default {
 				),
 		},
 		...siteTasks(context, "Safari"),
+		// LeptosKit's gestures don't get the finger on iOS yet.
+		...(context.options.app
+			? kitTasks(context).filter(({ skill }) => skill !== "gesture")
+			: []),
 	],
 };

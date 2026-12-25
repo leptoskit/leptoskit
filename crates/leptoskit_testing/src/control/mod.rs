@@ -13,6 +13,7 @@
 //! server's tools, so agents compose journeys once and run them anywhere.
 
 mod adjust;
+mod android;
 mod appium;
 mod apple;
 mod apps;
@@ -691,6 +692,54 @@ impl Step {
 		)
 	}
 
+	/// The step that does the same on an Android device through `adb`, for a
+	/// step that otherwise goes through a driver.
+	fn without_driver(&self) -> Option<Self> {
+		Some(match self {
+			Self::TapPoint { x, y } => Self::DeviceTap { x: *x, y: *y },
+			Self::LongPress { x, y, duration_ms } => Self::InjectLongPress {
+				x: *x,
+				y: *y,
+				duration_ms: *duration_ms,
+			},
+			Self::Swipe {
+				start,
+				end,
+				duration_ms,
+			} => Self::DeviceSwipe {
+				start: *start,
+				end: *end,
+				duration_ms: *duration_ms,
+			},
+			Self::Pan {
+				start,
+				end,
+				duration_ms,
+			} => Self::InjectPan {
+				start: *start,
+				end: *end,
+				duration_ms: *duration_ms,
+			},
+			Self::Pinch {
+				x,
+				y,
+				start_span,
+				end_span,
+				duration_ms,
+			} => Self::InjectPinch {
+				x: *x,
+				y: *y,
+				start_span: *start_span,
+				end_span: *end_span,
+				duration_ms: *duration_ms,
+			},
+			Self::Screenshot { label } => Self::DeviceScreenshot {
+				label: label.clone(),
+			},
+			_ => return None,
+		})
+	}
+
 	/// The step's JSON action name.
 	pub fn action_name(&self) -> &'static str {
 		match self {
@@ -1204,6 +1253,13 @@ impl ExecutionContext {
 	/// itself, not complexity to factor.
 	#[allow(clippy::too_many_lines)]
 	fn step(&mut self, step: &Step, index: usize) -> Result<StepValue, Error> {
+		if self.target.kind == TargetKind::Android
+			&& self.driver.is_none()
+			&& let Some(same) = step.without_driver()
+		{
+			return self.step(&same, index);
+		}
+
 		match step {
 			Step::Tap { locator } => self.tap(locator),
 			Step::EnterText { locator, text } => self.enter_text(locator, text),
@@ -1531,7 +1587,11 @@ impl ExecutionContext {
 
 	/// Saves the driver's source while keeping the returned text bounded.
 	fn capture_source(&mut self, index: usize) -> Result<StepValue, Error> {
-		let source = self.driver()?.source()?;
+		let source = if self.target.kind == TargetKind::Android && self.driver.is_none() {
+			device::android_screen(&self.target, self.remote.as_ref(), self.tool_timeout())?
+		} else {
+			self.driver()?.source()?
+		};
 		let path = self.artifacts.join(format!("{index:02}-source"));
 		std::fs::write(&path, &source)?;
 		Ok(StepValue {
@@ -1540,10 +1600,9 @@ impl ExecutionContext {
 		})
 	}
 
-	/// Types after what the focused input holds. Android's own tool knows the
-	/// characters of a US keyboard; the driver types the others.
+	/// Types after what the focused input holds.
 	fn type_text(&mut self, text: &str) -> Result<(), Error> {
-		if self.target.kind == TargetKind::Android && self.driver.is_none() && text.is_ascii() {
+		if self.target.kind == TargetKind::Android && self.driver.is_none() {
 			return device::input_text(
 				&self.target,
 				self.remote.as_ref(),
@@ -1702,6 +1761,14 @@ fn connect_driver(
 	let application = match (&target.application, target.kind) {
 		(Some(application), _) => application.clone(),
 		(None, TargetKind::IosSimulator | TargetKind::IosDevice) => Application::Foreground,
+		(None, TargetKind::Android) => {
+			return Err(Error::Configuration(
+				"this step goes through an Appium driver on Android, which needs target.application: \
+				 a path or an installed identity. Reading the screen, tapping, typing, and \
+				 scrolling need neither, in dialogs too"
+					.to_owned(),
+			));
+		}
 		(None, kind) => {
 			return Err(Error::Configuration(format!(
 				"this step needs target.application on {}: a path, an installed identity, or \
@@ -2454,7 +2521,7 @@ mod tests {
 				wait_seconds: 5,
 				artifacts: std::env::temp_dir().join("leptoskit-control-remote-tests"),
 			},
-			steps: vec![Step::Source],
+			steps: vec![Step::AcceptAlert],
 		};
 		// URLs are rejected in target.remote.
 		assert!(doc.validate().is_err());

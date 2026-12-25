@@ -11,6 +11,19 @@ xcrun simctl create lk-evals "iPhone 17"
 node setup/device-evals/run.mjs --suite ios --surface cli --device <udid> --lk target/debug/lk
 ```
 
+The Android suite takes an emulator whose AVD is named `lk-…`, with Google's apps and root access:
+
+```sh
+sdkmanager "system-images;android-36;google_apis;arm64-v8a"
+avdmanager create avd -n lk-evals -k "system-images;android-36;google_apis;arm64-v8a" -d pixel_8
+emulator -avd lk-evals -no-window &
+node setup/device-evals/run.mjs --suite android --surface mcp --device emulator-5554 --lk target/debug/lk
+```
+
+Both can drive an app made with LeptosKit too: `app/make.sh` builds it and prints its path, and `--app <path>` adds its tasks.
+
+A device can also be attached to another machine that `lk device remote` reaches with `ssh`. Pass its name with `--remote`, and with `--host` an address of this machine that the device can open.
+
 The iOS suite erases its simulator first, so it only takes one whose name starts with `lk-`. It needs an Appium server on port 4723; `setup/native-ui` holds the version that CI uses.
 
 | Option               | Meaning                                                                                                                                |
@@ -21,6 +34,8 @@ The iOS suite erases its simulator first, so it only takes one whose name starts
 | `--model` `--effort` | `claude-haiku-5-5` and `low` unless given                                                                                              |
 | `--remote`           | The name of a machine from `lk device remote`, for a device that is attached there                                                     |
 | `--filter`           | Only the tasks whose id matches this pattern                                                                                           |
+| `--host`             | The address of this machine as the device sees it, when the device is somewhere else                                                   |
+| `--app`              | The path of the app that `app/make.sh` builds, as it prints it; adds the tasks in it                                                   |
 | `--repeat`           | How many times each task runs                                                                                                          |
 
 ## Read the results
