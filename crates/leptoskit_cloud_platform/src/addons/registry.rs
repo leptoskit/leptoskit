@@ -19,11 +19,12 @@ pub(super) fn documents(
 	let Registry::Zot {
 		auth_secret,
 		expose_ingress,
+		frozen,
 	} = &config.registry
 	else {
 		return Ok(Vec::new());
 	};
-	if !edge {
+	if !edge || *frozen {
 		return Ok(Vec::new());
 	}
 	let (secret, access, key) = credential_keys(&config.object_storage.credentials, false);

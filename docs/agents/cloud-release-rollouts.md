@@ -45,6 +45,16 @@ Once per cluster, as an administrator of it:
 2. Create the pull Secret in `leptoskit-platform`, `kube-system`, `leptoskit-cloud-control` and `leptoskit-notifications`, and renew it there before its token ends.
 3. Run `leptoskit-cloud-platform up`. On a cluster that has drifted from its declaration, apply the generated files whose names start with `00-namespaces` and `70-updates` instead, and dispatch the deploy workflow with `preflight_only=true` to see what a release would change.
 
+Where a cluster was changed by hand, an update puts back what the declaration says. So compare the two before turning updates on (`kubectl diff -f` with what `generate` writes), and put every change that should stay into the declaration. These settings are there for that:
+
+- `[registry] frozen = true` leaves a Zot alone whose logins or rules were changed by hand.
+- `[control_plane] backup_secret` names the Secret with the key for the control plane's backups, if that isn't the object storage's own.
+- `ssh_cidrs` says where nodes answer SSH, if not only `admin_cidrs`. The first update writes the firewall anew.
+- `[addons] cloudflare_api_secret` can be left out behind a tunnel that ends TLS at Cloudflare. No certificate is made for the origin then.
+- `[postgres] image` is the image of the shared databases.
+
+An update removes what a workload it rolls out was given by hand, such as a second container. Annotations on its pods stay, and so does anything on other objects.
+
 To change the declaration later, edit `ConfigMap/platform-config`; the next release applies it.
 
 ## Targets and image discovery

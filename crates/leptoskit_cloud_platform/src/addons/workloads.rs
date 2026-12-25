@@ -213,6 +213,7 @@ pub(super) fn control_plane_documents(
 		config.object_storage.backups_store();
 	let uses_cold = config.object_storage.cold.is_some();
 	let (db_secret, db_access, db_key) = credential_keys(backups_cred_ref, uses_cold);
+	let db_secret = cp.backup_secret.as_deref().unwrap_or(db_secret);
 
 	let control_host = url::Url::parse(&config.control_origin)
 		.ok()

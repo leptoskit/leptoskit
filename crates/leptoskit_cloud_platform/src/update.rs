@@ -43,6 +43,9 @@ const UPDATE_LABEL: &str = "leptoskit.dev/update";
 /// The Job the control plane's database was first migrated by.
 const MIGRATION_TEMPLATE: &str = "control-migrate";
 
+/// Where `kubectl apply` keeps what it applied.
+const LAST_APPLIED: &str = "kubectl.kubernetes.io/last-applied-configuration";
+
 /// How long is waited between two looks at something.
 const POLL: Duration = Duration::from_secs(5);
 
@@ -853,15 +856,49 @@ impl Session<'_> {
 		self.create(&template)
 	}
 
+	/// Has what a workload runs with now count as applied, if it was made some
+	/// other way. `kubectl` only removes what it knows was applied, so what a
+	/// release no longer has, such as a second container, would stay for good.
+	fn take_over(&mut self, live: &Value) -> Result<(), PlatformError> {
+		if live["metadata"]["annotations"][LAST_APPLIED].is_string() {
+			return Ok(());
+		}
+
+		let metadata = &live["metadata"];
+		let mut applied = json!({
+			"apiVersion": live["apiVersion"],
+			"kind": live["kind"],
+			"metadata": {"name": metadata["name"], "namespace": metadata["namespace"]},
+			"spec": live["spec"]
+		});
+
+		// Whatever else marks the pods goes on doing so.
+		if let Some(pods) = applied["spec"]["template"]["metadata"].as_object_mut() {
+			pods.remove("annotations");
+		}
+
+		let file = self.write("live.json", &applied)?;
+		self.kubectl(&[
+			"apply",
+			"set-last-applied",
+			"--create-annotation",
+			"-f",
+			&file.to_string_lossy(),
+		])?;
+		Ok(())
+	}
+
 	/// Applies a workload and waits until it is ready, or puts it back.
 	fn roll_out(&mut self, document: &Document) -> Result<(), PlatformError> {
 		let (namespace, name) = (document.namespace(), document.name());
 		let kind = document.kind().to_lowercase();
 		let workload = format!("{kind}/{name}");
-		let before = self
-			.get(namespace, &kind, name)?
-			.as_ref()
-			.and_then(revision_of);
+		let live = self.get(namespace, &kind, name)?;
+		let before = live.as_ref().and_then(revision_of);
+
+		if let Some(live) = &live {
+			self.take_over(live)?;
+		}
 
 		if let Some(changed) = self.apply(&document.file, false)? {
 			(self.say)(&format!("changed {changed}"));
@@ -1059,6 +1096,8 @@ pub fn private_words(config: &PlatformConfig) -> Vec<String> {
 		config
 			.admin_cidrs
 			.iter()
+			.chain(&config.ssh_cidrs)
+			.filter(|cidr| !crate::config::ANYWHERE.contains(&cidr.as_str()))
 			.map(|cidr| cidr.split('/').next().unwrap_or(cidr).to_owned()),
 	);
 

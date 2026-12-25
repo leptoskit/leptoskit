@@ -81,6 +81,7 @@ fn required_values_and_rendering_boundaries() {
 		("/admin_cidrs", serde_json::json!(["2001:db8::/32"])),
 		("/admin_cidrs", serde_json::json!(["192.0.2.1/24"])),
 		("/admin_cidrs", serde_json::json!(["192.0.2.0/33"])),
+		("/admin_cidrs", serde_json::json!(["0.0.0.0/0"])),
 		("/isolation/runtime_class", serde_json::json!("runc")),
 		("/isolation/sha512", serde_json::json!("unverified")),
 		("/isolation/release", serde_json::json!("latest")),

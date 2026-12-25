@@ -108,6 +108,33 @@ fn firewall_has_exact_public_wireguard_peers() {
 }
 
 #[test]
+fn ssh_can_be_answered_from_more_places_than_the_api() {
+	let declaration = include_str!("../examples/launch.toml");
+	let with = |ssh: &str| {
+		PlatformConfig::parse(&declaration.replacen(
+			"admin_cidrs = [\"192.0.2.0/24\"]",
+			&format!("admin_cidrs = [\"192.0.2.0/24\"]\nssh_cidrs = {ssh}"),
+			1,
+		))
+	};
+	let config = with("[\"0.0.0.0/0\", \"::/0\"]").unwrap();
+	let files = bootstrap::generate(&config, None).unwrap();
+	let (_, script) = files
+		.iter()
+		.find(|(path, _)| path.ends_with("box-0.sh"))
+		.unwrap();
+	assert!(script.contains("ip saddr 0.0.0.0/0 tcp dport 22 accept"));
+	assert!(script.contains("ip6 saddr ::/0 tcp dport 22 accept"));
+	assert!(!script.contains("192.0.2.0/24 tcp dport 22"));
+	assert!(script.contains("ip saddr 192.0.2.0/24 tcp dport 6443 accept"));
+	assert_eq!(script.matches("dport 6443").count(), 1);
+
+	for wrong in ["[\"::/0\"]", "[\"192.0.2.1/0\"]", "[\"192.0.2.1/24\"]"] {
+		assert!(with(wrong).is_err(), "{wrong}");
+	}
+}
+
+#[test]
 fn sysctl_tuning_emits_scale_conf_and_valid_shell() {
 	let mut config = PlatformConfig::parse(include_str!("../examples/launch.toml")).unwrap();
 	let baseline = bootstrap::generate(&config, None).unwrap();
