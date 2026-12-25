@@ -33,6 +33,10 @@ const PEOPLE = [
 
 /** Puts people and files on a phone that has none. */
 function fill(context) {
+	shell(
+		context,
+		"content delete --uri content://com.android.contacts/raw_contacts",
+	);
 	for (const [first, last, phone, email, company] of PEOPLE) {
 		shell(
 			context,

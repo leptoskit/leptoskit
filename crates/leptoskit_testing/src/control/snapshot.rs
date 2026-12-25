@@ -1769,7 +1769,9 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 			&& (clickable
 				|| long_clickable
 				|| checkable || scrollable
-				|| (role == "textfield" && focusable)),
+				// Android calls neither clickable when only their app does more
+				// with a tap than the control itself.
+				|| (matches!(role.as_str(), "textfield" | "slider") && focusable)),
 	);
 
 	ElementFields {
@@ -2211,7 +2213,7 @@ mod tests {
 		let screen = r#"<hierarchy rotation="0" width="400" height="800" keyboard="[0,500][400,800]">
   <node class="android.widget.FrameLayout" bounds="[0,0][400,700]">
     <node class="android.widget.TextView" text="Sound" heading="true" bounds="[0,0][400,40]" />
-    <node class="android.widget.SeekBar" content-desc="Media volume" focusable="true" clickable="true" range="0.0,15.0,6.0" bounds="[0,50][400,100]" />
+    <node class="android.widget.SeekBar" content-desc="Media volume" focusable="true" range="0.0,15.0,6.0" bounds="[0,50][400,100]" />
     <node class="android.widget.Button" text="More" clickable="true" state="Collapsed" bounds="[0,100][400,150]" />
     <node class="android.widget.Switch" text="Vibrate" clickable="true" checkable="true" checked="true" state="On" bounds="[0,150][400,200]" />
     <node class="android.widget.EditText" text="Search" hint="Search" showing-hint="true" focusable="true" clickable="true" bounds="[0,200][400,250]" />

@@ -1725,7 +1725,18 @@ impl ExecutionContext {
 				self.target.application = Some(Application::Identifier(identifier));
 			}
 
-			let (driver, tunnel) = connect_driver(&self.target, self.remote.as_ref())?;
+			let (driver, tunnel) =
+				connect_driver(&self.target, self.remote.as_ref()).map_err(|error| {
+					match (self.target.kind, error) {
+						(TargetKind::Android, error @ Error::Configuration(_)) => error,
+						(TargetKind::Android, error) => Error::Configuration(format!(
+							"this step goes through an Appium driver on Android, as xpath locators \
+							 do, and none could start; a ref, a text, or an id needs no driver \
+							 ({error})"
+						)),
+						(_, error) => error,
+					}
+				})?;
 			self.tunnel = tunnel;
 			self.driver = Some(driver);
 		}
