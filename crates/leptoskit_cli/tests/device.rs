@@ -414,6 +414,66 @@ fn every_new_step_has_its_command() {
 }
 
 #[test]
+fn a_command_takes_its_value_with_or_without_the_option() {
+	use clap::Parser;
+
+	let steps = |line: &[&str]| {
+		let words = ["lk", "device"]
+			.iter()
+			.chain(line)
+			.chain(&["--kind", "android", "--device", "serial"]);
+		let cli = leptoskit_cli::cli::Cli::try_parse_from(words)
+			.unwrap_or_else(|error| panic!("{line:?}: {error}"));
+		let leptoskit_cli::cli::Command::Device { command } = cli.command else {
+			panic!("{line:?}");
+		};
+		let built = document(command).unwrap_or_else(|error| panic!("{line:?}: {error}"));
+		serde_json::to_value(built.steps).unwrap()
+	};
+
+	for (plain, option) in [
+		(
+			&["enter-text", "Name", "Ada Lovelace"][..],
+			&["enter-text", "Name", "--text", "Ada Lovelace"][..],
+		),
+		(&["type-text", "Ada"], &["type-text", "--text", "Ada"]),
+		(
+			&["expect-text", "@e1", "Ada"],
+			&["expect-text", "--locator-ref", "@e1", "--text", "Ada"],
+		),
+		(
+			&["open-url", "https://example.com/?a=1"],
+			&["open-url", "--url", "https://example.com/?a=1"],
+		),
+		(&["appearance", "dark"], &["appearance", "--mode", "dark"]),
+		(
+			&["open", "com.example.app"],
+			&["launch", "--identifier", "com.example.app"],
+		),
+		(
+			&["start-app", "com.example.app"],
+			&["start-app", "--app", "com.example.app"],
+		),
+		(
+			&["stop-app", "com.example.app"],
+			&["stop-app", "--identifier", "com.example.app"],
+		),
+		(
+			&["install", "app.apk"],
+			&["install", "--path", "app.apk"],
+		),
+	] {
+		assert_eq!(steps(plain), steps(option), "{plain:?}");
+	}
+
+	// Text that starts with a dash needs the option.
+	assert_eq!(
+		steps(&["enter-text", "Discount", "--text", "-5%"])[0]["text"],
+		"-5%"
+	);
+}
+
+#[test]
 fn install_open_and_sanity_build_documents() {
 	let install = document(DeviceCommand::Install {
 		target: target(DeviceKindArg::Android, Some("emulator-5554")),
