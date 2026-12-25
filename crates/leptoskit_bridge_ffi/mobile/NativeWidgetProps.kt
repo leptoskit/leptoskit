@@ -485,12 +485,14 @@ internal class NativeWidgetProps(
             }
 
             // What the return key is named. A text area's return key adds a
-            // line, so it names no action.
+            // line, so it names no action. Without a name from the app the
+            // renderer chooses, by whether another field follows.
             val ime =
                 if (widget is NativeTextArea) {
                     EditorInfo.IME_FLAG_NO_ENTER_ACTION
                 } else {
-                    when (props.submitLabel ?: "done") {
+                    when (props.submitLabel) {
+                        null -> widget.imeOptions
                         "go" -> EditorInfo.IME_ACTION_GO
                         "next" -> EditorInfo.IME_ACTION_NEXT
                         "search" -> EditorInfo.IME_ACTION_SEARCH
