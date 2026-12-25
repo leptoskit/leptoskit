@@ -158,6 +158,7 @@ int32_t lk_bridge_grant(lk_bridge *bridge, uint32_t plugin, uint32_t method, boo
 }
 int32_t lk_app_start(lk_app *app, float width, float height) { return 0; }
 int32_t lk_app_resize(lk_app *app, float width, float height, bool dark) { return 0; }
+int32_t lk_app_set_scroll_bar_width(lk_app *app, float width) { return 0; }
 int32_t lk_app_wake(lk_app *app) { return 0; }
 /* The fixture guest never schedules a timer. */
 int32_t lk_app_enable_timers(lk_app *app) { return 0; }
