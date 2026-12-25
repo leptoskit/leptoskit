@@ -23,7 +23,7 @@ Every action command prints a JSON outcome and exits non-zero when its step fail
 leptoskit device boot "278DD3BE-CDCE-4D60-B5CE-A998A979A078"   # a simulator UDID or AVD name
 leptoskit device snapshot --device SM02E4060324957             # compact screen tree with refs
 leptoskit device tap @e1 --device SM02E4060324957             # tap a ref from that snapshot
-leptoskit device tap "Sign in" --device SM02E4060324957 --snapshot   # or a text, and print the new screen
+leptoskit device tap "Sign in" --device SM02E4060324957 --show   # or a text, and print the new screen
 leptoskit device enter-text @e2 --device SM02E4060324957 --text "ada@example.com"
 leptoskit device press-key enter --device SM02E4060324957
 leptoskit device scroll-to "Privacy" --device SM02E4060324957
@@ -71,7 +71,7 @@ Below the tree, a snapshot says what else matters: that a keyboard is open and f
 
 `enter-text` (or `enter_text`) replaces what the input holds. To add to it, tap the input and use `type-text`. A newline (`\n`) in either presses Enter.
 
-Add `--snapshot` to an action to print the screen as it is afterwards, in place of a second command.
+Add `--show` to an action to print the screen as it is afterwards, in place of a second command.
 
 Useful options on `snapshot`:
 

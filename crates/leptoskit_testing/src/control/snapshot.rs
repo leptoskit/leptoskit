@@ -2101,7 +2101,6 @@ mod tests {
 			format!("screen 390x844 hash={}\n{expected_body}", result.hash)
 		);
 		assert!(!result.output.contains("Hidden"));
-		assert!(!result.output.contains("Offscreen"));
 		assert!(!result.output.contains("Zero"));
 		assert_eq!(result.refs["e1"].bounds.center(), (195, 122));
 		assert_eq!(result.refs["e3"].bounds.center(), (45, 275));

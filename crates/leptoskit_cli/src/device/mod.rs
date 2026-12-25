@@ -495,8 +495,10 @@ fn point(text: &str) -> Result<Point, String> {
 pub struct ThenArgs {
 	/// Print the screen afterwards, as `snapshot` does, instead of the JSON
 	/// outcome.
+	// Not `--snapshot`: at the end of any command that prints the command's own
+	// description.
 	#[arg(long)]
-	pub snapshot: bool,
+	pub show: bool,
 }
 
 /// The target every action command shares.
@@ -915,7 +917,7 @@ fn shows_screen(command: &DeviceCommand) -> bool {
 		| DeviceCommand::Rotate { then, .. }
 		| DeviceCommand::OpenUrl { then, .. }
 		| DeviceCommand::StartApp { then, .. }
-		| DeviceCommand::Open { then, .. } => then.snapshot,
+		| DeviceCommand::Open { then, .. } => then.show,
 		_ => false,
 	}
 }
@@ -1329,7 +1331,7 @@ fn action_document(
 ) -> Result<Document> {
 	let mut steps = vec![step];
 
-	if then.snapshot {
+	if then.show {
 		steps.push(Step::Snapshot {
 			interactive: false,
 			depth: None,

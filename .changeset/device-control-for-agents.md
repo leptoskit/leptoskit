@@ -9,11 +9,11 @@
 
 ```sh
 lk device snapshot --device "$ID" --app com.example.app
-lk device tap @e3 --device "$ID" --snapshot
+lk device tap @e3 --device "$ID" --show
 lk device enter-text @e5 --device "$ID" --text "ada@example.com"
 ```
 
-Before it touches an element, a command finds where that element is now. It scrolls it out from under the keyboard, and it taps a wide settings row on its switch. `--snapshot` prints the screen afterwards.
+Before it touches an element, a command finds where that element is now. It scrolls it out from under the keyboard, and it taps a wide settings row on its switch. `--show` prints the screen afterwards.
 
 - New commands and steps: `press-key`, `scroll`, `scroll-to`, `hold`, `back`, `rotate`, and `swipe`; `tap --at X,Y`; `screenshot --out PATH`.
 - `lk device run` takes the file as its argument, a file with only the steps, and the target as options. A locator can be `"@e3"` or `"Save"`, and an application `"com.example.app"`.

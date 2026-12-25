@@ -337,7 +337,7 @@ fn an_action_can_end_with_the_screen_and_take_a_point() {
 				..Default::default()
 			},
 			at,
-			then: ThenArgs { snapshot: true },
+			then: ThenArgs { show: true },
 		})
 	};
 	let by_ref = tap(Some("@e3"), None).unwrap();
@@ -381,7 +381,7 @@ fn every_new_step_has_its_command() {
 		let words = ["lk", "device"]
 			.into_iter()
 			.chain(line.split(' '))
-			.chain(["--kind", "ios-simulator", "--device", "udid", "--snapshot"]);
+			.chain(["--kind", "ios-simulator", "--device", "udid", "--show"]);
 		let cli = leptoskit_cli::cli::Cli::try_parse_from(words)
 			.unwrap_or_else(|error| panic!("{line}: {error}"));
 		let leptoskit_cli::cli::Command::Device { command } = cli.command else {
