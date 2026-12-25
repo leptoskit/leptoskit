@@ -1,0 +1,20 @@
+{
+	"@@locale": "ar",
+	"title": "رحلتك",
+	"greeting": "أهلًا بعودتك يا {name}",
+	"days": "{count, plural, zero {لم يبق أي يوم} one {بقي يوم واحد} two {بقي يومان} few {بقيت # أيام} many {بقي # يومًا} other {بقي # يوم}}",
+	"leaves": "المغادرة يوم {when, date, full}",
+	"price": "السعر {amount, number, ::currency/EUR}",
+	"daysLabel": "الأيام",
+	"note": "ملاحظة للسائق",
+	"noteHint": "اكتب ملاحظة قصيرة",
+	"alerts": "أخبرني عن التأخير",
+	"book": "احجز الرحلة",
+	"booked": "تم الحجز",
+	"notBooked": "لم يتم الحجز بعد",
+	"tabs": "الأقسام",
+	"previous": "السابق",
+	"next": "التالي",
+	"pages": "الصفحات",
+	"switchLanguage": "English"
+}
