@@ -137,6 +137,19 @@ for page in pages:
                 print(shell("logcat -d -v time -s HEARFILL:I | tail -5"), flush=True)
                 print(shell("dumpsys window windows | grep -iE 'Window #.*(popup|autofill)' | cut -c1-200"), flush=True)
                 continue
+            elif verb == "tree":
+                # The views on the screen, as Android draws them and as it tells them to a screen reader.
+                print(shell(f"dumpsys activity {package} | sed -n '/View Hierarchy/,/Looper/p' | cut -c1-220 | head -150"), flush=True)
+                shell("uiautomator dump /sdcard/tree.xml")
+                for node in re.findall(r"<node [^>]*>", shell("cat /sdcard/tree.xml")):
+                    say = dict(re.findall(r'([a-z-]+)="([^"]*)"', node))
+                    print(say["class"].split(".")[-1], say["bounds"], repr(say["text"]), repr(say["content-desc"]), "focusable" * (say["focusable"] == "true"), "clickable" * (say["clickable"] == "true"), "scrollable" * (say["scrollable"] == "true"), flush=True)
+                continue
+            elif verb == "ime":
+                # The field that has the keyboard, and what its Enter key does.
+                print(shell("dumpsys input_method | grep -E 'mCurAttribute|imeOptions=|fieldId=|mInputShown|mServedView=' | cut -c1-200 | head -12"), flush=True)
+                print(shell(f"dumpsys activity {package} | grep -E ' \\{{?.*[. ]F' | grep EditText | cut -c1-200"), flush=True)
+                continue
             elif verb == "wait":
                 time.sleep(int(more) / 1000)
             elif verb == "shot":
