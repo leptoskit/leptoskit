@@ -8865,6 +8865,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
+name = "mutation_testing"
+version = "0.5.1"
+dependencies = [
+ "proc-macro2",
+ "serde",
+ "serde_json",
+ "syn 3.0.10",
+ "tempfile",
+]
+
+[[package]]
 name = "naga"
 version = "30.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

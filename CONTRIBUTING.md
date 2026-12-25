@@ -23,6 +23,7 @@ A Cursor cloud agent prepares the same shell with `.cursor/install.sh`: single-u
 | `test:sdk`             | Runs all generated clients against the live server; missing toolchains fail.   |
 | `test:projects`        | Runs generated DB, auth and universal apps; missing tools or journeys fail.    |
 | `test:browser`         | Runs the `leptoskit_testing_library` suite in Chrome.                          |
+| `test:mutants`         | Names the changes to this branch's code that no test notices (below).          |
 | `coverage:all`         | Workspace coverage, held to the coverage gate (below).                         |
 | `docs:build`           | Builds the docs site into `docs/dist`.                                         |
 | `docs:serve`           | Serves the docs site on port 4400, rebuilt and reloaded on edits.              |
@@ -72,6 +73,12 @@ The `coverage gate` job merges both Linux reports with the browser, iOS, and And
 `leptoskit_use` is held to 100% separately, natively (`coverage:use`) and in the browser (`coverage:use:browser`).
 
 The Windows and macOS desktop suites, the Firefox runs, and the other iOS and Android steps (the platform probe, the widget journey, the generated app tests, and code push) are not instrumented: their failures fail CI, but their coverage is not counted, so code that only compiles for Windows or macOS shows up in the job summary as changed files without a coverage record.
+
+## Mutation testing
+
+Coverage shows which lines run, not whether a test would notice a mistake in them. `devenv shell -- test:mutants` changes this branch's code a little at a time, such as `<` for `<=`, and names the changes that no test notices. Give it `package <name>` for a whole package.
+
+GitHub does the same for the lines that a pull request changes under `crates/`. The report is in the run's summary, with a warning beside each line, and doesn't fail the check. Every Saturday it tests all the code of the core packages. [docs/agents/mutation-testing.md](docs/agents/mutation-testing.md) says what to do with the result and what is left out.
 
 ## Snapshot tests
 

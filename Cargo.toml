@@ -56,6 +56,7 @@ members = [
 	"setup/coverage_gate",
 	"setup/harmonyos_plugins",
 	"setup/markup_ui_tests",
+	"setup/mutation_testing",
 	"setup/services_echo",
 ]
 default-members = ["crates/*"]

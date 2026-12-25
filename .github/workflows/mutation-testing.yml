@@ -1,0 +1,229 @@
+name: mutation testing
+
+# Changes the code a little at a time, such as `<` for `<=`, and names the
+# changes that no test notices (docs/agents/mutation-testing.md):
+#
+# - on a pull request, in the lines that it changes under crates/;
+# - every Saturday, in all the code of the packages listed in
+#   setup/mutation_testing/weekly_packages.txt.
+#
+# The result is a report in the run's summary, with a warning beside each line
+# of the pull request that the tests let slip. An unnoticed change doesn't fail
+# the check. Set the `LEPTOSKIT_REQUIRE_CAUGHT_MUTANTS` repository variable to
+# `true` to make it fail on pull requests.
+
+on:
+  pull_request:
+    paths:
+      - crates/**/*.rs
+      - setup/mutation_testing/**
+      - .cargo/mutants.toml
+      - .github/workflows/mutation-testing.yml
+  schedule:
+    - cron: "23 2 * * 6"
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: The packages to test, separated by spaces (empty for the weekly ones)
+        default: ""
+      limit:
+        description: Test at most this many mutants of each named package (empty for all)
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_RETRY: 10
+  CARGO_BUILD_JOBS: "4"
+
+concurrency:
+  group: mutation-testing-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    name: choose the mutants
+    # A release pull request rewrites version numbers and changelogs.
+    if: github.head_ref != 'monochange/release/release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      parts: ${{ steps.plan.outputs.parts }}
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # A pull request is checked out as its merge commit, whose first
+          # parent is the base.
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: mutation-testing-plan
+          cache-on-failure: false
+
+      - name: install cargo-mutants
+        uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
+        with:
+          tool: cargo-mutants@27.1.0
+
+      - name: choose the mutants
+        id: plan
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          PACKAGES: ${{ inputs.packages }}
+          LIMIT: ${{ inputs.limit }}
+        run: bash setup/scripts/mutation_testing_plan.sh
+
+  mutants:
+    name: ${{ matrix.part.name }}
+    needs: plan
+    if: needs.plan.outputs.parts != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      # Leaves runners for the jobs that somebody is waiting for.
+      max-parallel: 2
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    env:
+      CARGO_INCREMENTAL: "1"
+      CC: gcc
+      CXX: g++
+      LEPTOSKIT_REQUIRE_POSTGRES: "1"
+      LEPTOSKIT_REQUIRE_POSTGRES_EXTENSIONS: "postgis,vector"
+      LEPTOSKIT_REQUIRE_NATS: "1"
+    steps:
+      - name: free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      # The packages that `linux-shards` in main-verification.yml installs, from
+      # the download cache that it fills.
+      - name: restore apt downloads
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-archives
+          key: main-linux-apt-services-
+          restore-keys: main-linux-apt-services-
+
+      - name: install native libraries and test services
+        shell: bash
+        run: |
+          set -euo pipefail
+          archives="$RUNNER_TEMP/apt-archives"
+          mkdir -p "$archives/partial"
+          sudo chown _apt "$archives/partial"
+          sudo apt-get update
+          pg_major="$(
+            apt-cache show --no-all-versions postgresql |
+              sed -n 's/^Depends:.*postgresql-\([0-9][0-9]*\).*/\1/p' |
+              head -n 1
+          )"
+          test -n "$pg_major"
+          sudo apt-get install -y --no-install-recommends \
+            -o "Dir::Cache::Archives=$archives" \
+            build-essential pkg-config libssl-dev cmake clang libclang-dev \
+            libgtk-4-dev libasound2-dev xvfb dbus-x11 xdotool at-spi2-core fonts-dejavu-core \
+            postgresql "postgresql-${pg_major}-postgis-3" "postgresql-${pg_major}-pgvector" \
+            nats-server
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: mutation-testing
+          save-if: false
+
+      # Some tests build generated projects with `cargo --offline`.
+      - name: fetch the crates
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu --target wasm32-unknown-unknown
+
+      - name: install cargo-mutants
+        uses: taiki-e/install-action@e407f7bafb71fd004bc5c2da3032e5470cbb6ef0 # v2.87.24
+        with:
+          tool: cargo-mutants@27.1.0
+
+      # The results are kept up to date while it runs, so running out of time
+      # costs only the mutants that are left.
+      - name: test the mutants
+        id: test
+        shell: bash
+        continue-on-error: true
+        timeout-minutes: ${{ matrix.part.minutes }}
+        env:
+          PART: ${{ matrix.part.arguments }}
+        run: |
+          set -euo pipefail
+          read -ra arguments <<< "$PART"
+          bash setup/scripts/run_displayed.sh \
+            cargo run --locked --package mutation_testing -- "${arguments[@]}" --in-place
+
+      - name: write the report
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          STRICT: ${{ github.event_name == 'pull_request' && vars.LEPTOSKIT_REQUIRE_CAUGHT_MUTANTS == 'true' }}
+        run: |
+          set -euo pipefail
+          options=(--markdown "$GITHUB_STEP_SUMMARY")
+          if [ "$STRICT" = true ]; then options+=(--strict); fi
+          cargo run --locked --package mutation_testing -- report target/mutants "${options[@]}"
+
+      - name: keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mutants-${{ strategy.job-index }}
+          path: |
+            target/mutants/plan.json
+            target/mutants/*/mutants.out
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # One report for every job of a weekly or manual run.
+  report:
+    name: report
+    needs: mutants
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.mutants.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: fetch the results
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: mutants-*
+          path: ${{ runner.temp }}/mutants
+
+      - name: write the report
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo run --locked --package mutation_testing -- \
+            report "$RUNNER_TEMP"/mutants/* --markdown "$GITHUB_STEP_SUMMARY"

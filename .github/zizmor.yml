@@ -34,6 +34,7 @@ rules:
       - docs.yml
       - hosted-pilot.yml
       - main-verification.yml
+      - mutation-testing.yml
       - native-ui.yml
       - notifications-native.yml
       - publish.yml
