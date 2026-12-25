@@ -43,6 +43,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
@@ -600,6 +601,36 @@ class WidgetHost(
         }
     }
 
+    /**
+     * Whether a touch beside a popover presses the control it hangs from. A popover that leaves input focus alone
+     * lets the touch through to that control, which answers it itself.
+     *
+     * With TalkBack on, a double tap anywhere presses what its cursor is on, and Android says that the tap was at
+     * 0, 0. The cursor tells what is pressed, which may be something in the popover too.
+     */
+    private fun isForAnchor(
+        node: Node,
+        presented: Presented,
+        event: MotionEvent,
+    ): Boolean {
+        val name = node.props.optJSONObject("overlay")?.string("anchor") ?: return false
+        val anchor = nodes.values.firstOrNull { it.props.string("id") == name }?.outer ?: return false
+        val isExplored = context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
+
+        if (isExplored && (hasCursor(anchor) || hasCursor(presented.frame))) return true
+
+        if (!anchor.isAttachedToWindow) return false
+        val corner = IntArray(2).also(anchor::getLocationOnScreen)
+        val x = event.rawX - corner[0]
+        val y = event.rawY - corner[1]
+
+        return x >= 0 && y >= 0 && x < anchor.width && y < anchor.height
+    }
+
+    /** Whether TalkBack's cursor is on a view or on something in it. */
+    private fun hasCursor(view: View): Boolean =
+        view.isAccessibilityFocused || (view is ViewGroup && (0 until view.childCount).any { hasCursor(view.getChildAt(it)) })
+
     /** The Activity this host draws in, which a dialog needs. */
     private fun activity(): Activity? =
         generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
@@ -683,14 +714,15 @@ class WidgetHost(
                 popup.isOutsideTouchable = true
                 // A touch outside asks the app, and the popup stays until the app closes it.
                 popup.setTouchInterceptor { view, event ->
+                    val beside = event.actionMasked == MotionEvent.ACTION_OUTSIDE
                     val outside =
-                        event.actionMasked == MotionEvent.ACTION_OUTSIDE ||
+                        beside ||
                             (
                                 event.actionMasked == MotionEvent.ACTION_DOWN &&
                                     (event.x < 0 || event.y < 0 || event.x >= view.width || event.y >= view.height)
                             )
 
-                    if (outside) emit(node.id, DISMISS)
+                    if (outside && !(beside && isForAnchor(node, presented, event))) emit(node.id, DISMISS)
                     outside
                 }
                 // Back closes a popup window itself. That is reported as a

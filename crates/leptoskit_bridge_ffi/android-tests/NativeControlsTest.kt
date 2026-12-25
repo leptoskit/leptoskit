@@ -779,6 +779,35 @@ class NativeControlsTest {
         assertEquals(OverlayPlacement.BELOW_START, props("""{"overlay":{"open":true}}""").overlay?.placement)
     }
 
+    /**
+     * With TalkBack on, Android says that a double tap was at 0, 0, wherever it was. A hint asked to close because
+     * of it, and the button the tap pressed opened it again.
+     */
+    @Test
+    fun aDoubleTapPressesWhatTalkBackIsOn() =
+        onMain {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+
+            class Read(
+                var read: Boolean,
+            ) : View(context) {
+                override fun isAccessibilityFocused() = read
+            }
+            val button = Read(true)
+            val option = Read(false)
+            val elsewhere = MotionEvent.obtain(0, 0, MotionEvent.ACTION_OUTSIDE, 0f, 0f, 0)
+            val hint = NativeOverlayView(context, true) {}
+            hint.anchor = FrameLayout(context).apply { addView(button) }
+            hint.content.addView(option)
+
+            assertTrue("The button closes its hint itself", hint.isForAnchor(elsewhere, explored = true))
+            assertFalse("Without TalkBack the place of the touch counts", hint.isForAnchor(elsewhere, explored = false))
+            button.read = false
+            assertFalse("Pressing anything else closes the hint", hint.isForAnchor(elsewhere, explored = true))
+            option.read = true
+            assertTrue("A press in a list is not beside it", hint.isForAnchor(elsewhere, explored = true))
+        }
+
     /** Needs real windows and real touches, so it is left out where the app can't be started. */
     @Test
     fun aPressOnAFieldLeavesItsListOpen() {
