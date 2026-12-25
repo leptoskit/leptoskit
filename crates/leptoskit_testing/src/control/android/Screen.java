@@ -7,7 +7,9 @@
 // `uiautomator dump`, whose format it also writes.
 package dev.leptoskit;
 
+import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.ActivityManager;
 import android.app.UiAutomation;
 import android.content.Context;
 import android.content.Intent;
@@ -21,18 +23,24 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Base64;
 import android.view.Display;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.io.BufferedOutputStream;
+import java.io.File;
+import java.io.IOException;
 import java.io.PrintStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Scanner;
+import java.util.Set;
 import java.util.concurrent.TimeoutException;
 
 public final class Screen {
@@ -40,6 +48,11 @@ public final class Screen {
 	// after `PATIENCE` whether it is still or not.
 	private static final long STILL = 400;
 	private static final long PATIENCE = 3000;
+
+	// How long a hidden web page gets to show itself again, and where the window
+	// is noted in which it didn't.
+	private static final long RETURN = 2500;
+	private static final File BLANK = new File("/data/local/tmp/leptoskit-screen-blank");
 
 	// Trees of web pages can be endless.
 	private static final int MAX_DEPTH = 120;
@@ -171,6 +184,9 @@ public final class Screen {
 		UiAutomation automation = connect();
 		settle(automation);
 		AccessibilityNodeInfo root = root(automation);
+		if (hidesPage(root)) {
+			root = uncover(automation, root);
+		}
 		Display display =
 			((DisplayManager) context().getSystemService(Context.DISPLAY_SERVICE))
 				.getDisplay(Display.DEFAULT_DISPLAY);
@@ -203,6 +219,127 @@ public final class Screen {
 		}
 		xml.append("</hierarchy>");
 		out.println(xml);
+	}
+
+	/**
+	 * Whether a web page is in front whose elements Chromium keeps to itself. It
+	 * stops telling them five seconds after the first look, unless a screen
+	 * reader is on, and starts again when its app comes back to the front.
+	 */
+	private static boolean hidesPage(AccessibilityNodeInfo root) {
+		return Build.VERSION.SDK_INT >= 29
+			&& hiddenPage(root, browsers().contains(String.valueOf(root.getPackageName())), 0);
+	}
+
+	private static boolean hiddenPage(AccessibilityNodeInfo node, boolean browser, int depth) {
+		int children = depth < MAX_DEPTH ? node.getChildCount() : 0;
+		if (children == 0) {
+			String type = String.valueOf(node.getClassName());
+			boolean page =
+				type.equals("android.webkit.WebView")
+					|| (browser
+						&& type.equals("android.widget.FrameLayout")
+						&& node.isFocusable()
+						&& node.getContentDescription() != null);
+			// Chromium marks what it tells about a page, an empty one too.
+			return page && !node.getExtras().containsKey("AccessibilityNodeInfo.chromeRole");
+		}
+		for (int child = 0; child < children; child += 1) {
+			AccessibilityNodeInfo inner = node.getChild(child);
+			if (inner != null && inner.isVisibleToUser() && hiddenPage(inner, browser, depth + 1)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** The packages that open web pages. */
+	private static Set<String> browsers() {
+		Set<String> browsers = new HashSet<>();
+		Intent browser = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER);
+		try {
+			for (ResolveInfo app : context().getPackageManager().queryIntentActivities(browser, 0)) {
+				browsers.add(app.activityInfo.packageName);
+			}
+		} catch (Exception unknown) {
+			// Then only web pages inside of apps are found.
+		}
+		return browsers;
+	}
+
+	/** Goes to the home screen and straight back, once for a window it doesn't help. */
+	private static AccessibilityNodeInfo uncover(
+		UiAutomation automation, AccessibilityNodeInfo hidden) throws Exception {
+		String window = hidden.getPackageName() + " " + hidden.getWindowId();
+		if (window.equals(noted())) {
+			return hidden;
+		}
+		int task = frontTask();
+		automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
+		awaitFront(automation, hidden.getPackageName(), false);
+		toFront(task);
+		awaitFront(automation, hidden.getPackageName(), true);
+
+		long end = SystemClock.uptimeMillis() + RETURN;
+		AccessibilityNodeInfo root = root(automation);
+		while (hidesPage(root) && SystemClock.uptimeMillis() < end) {
+			Thread.sleep(100);
+			automation.clearCache();
+			root = root(automation);
+		}
+		if (hidesPage(root)) {
+			note(root.getPackageName() + " " + root.getWindowId());
+		} else {
+			settle(automation);
+			root = root(automation);
+		}
+		return root;
+	}
+
+	private static void awaitFront(UiAutomation automation, CharSequence name, boolean there)
+		throws Exception {
+		for (int attempt = 0; attempt < 30; attempt += 1) {
+			AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+			if (root != null && name.equals(root.getPackageName()) == there) {
+				return;
+			}
+			Thread.sleep(50);
+		}
+	}
+
+	private static String noted() {
+		try (Scanner note = new Scanner(BLANK, "UTF-8")) {
+			return note.hasNextLine() ? note.nextLine() : "";
+		} catch (IOException none) {
+			return "";
+		}
+	}
+
+	private static void note(String window) throws IOException {
+		try (PrintStream note = new PrintStream(BLANK, "UTF-8")) {
+			note.println(window);
+		}
+	}
+
+	private static int frontTask() throws Exception {
+		ActivityManager activities =
+			(ActivityManager) context().getSystemService(Context.ACTIVITY_SERVICE);
+		return activities.getRunningTasks(1).get(0).taskId;
+	}
+
+	private static void toFront(int task) throws Exception {
+		Object service =
+			Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+		service
+			.getClass()
+			.getMethod(
+				"moveTaskToFront",
+				Class.forName("android.app.IApplicationThread"),
+				String.class,
+				int.class,
+				int.class,
+				Bundle.class)
+			.invoke(service, null, "com.android.shell", task, 0, null);
 	}
 
 	private static void node(
@@ -338,8 +475,13 @@ public final class Screen {
 		}
 	}
 
+	private static Context context;
+
 	/** The context of the system itself: this process belongs to no app. */
 	private static Context context() throws Exception {
+		if (context != null) {
+			return context;
+		}
 		Class<?> type = Class.forName("android.app.ActivityThread");
 		Constructor<?> constructor = type.getDeclaredConstructor();
 		constructor.setAccessible(true);
@@ -350,8 +492,9 @@ public final class Screen {
 		Field system = type.getDeclaredField("mSystemThread");
 		system.setAccessible(true);
 		system.setBoolean(thread, true);
-		Method context = type.getDeclaredMethod("getSystemContext");
-		context.setAccessible(true);
-		return (Context) context.invoke(thread);
+		Method method = type.getDeclaredMethod("getSystemContext");
+		method.setAccessible(true);
+		context = (Context) method.invoke(thread);
+		return context;
 	}
 }
