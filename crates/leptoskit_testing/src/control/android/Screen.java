@@ -68,7 +68,7 @@ public final class Screen {
 			while (cause.getCause() != null) {
 				cause = cause.getCause();
 			}
-			System.err.println("screen: " + cause);
+			System.err.println("screen: " + String.valueOf(cause).split("\n")[0]);
 		}
 		// Threads of the framework would keep the process alive.
 		System.exit(status);
@@ -78,8 +78,24 @@ public final class Screen {
 		return new String(Base64.decode(argument, Base64.DEFAULT), StandardCharsets.UTF_8);
 	}
 
-	/** Connects to the accessibility interface the way `uiautomator` does. */
+	/**
+	 * Connects to the accessibility interface the way `uiautomator` does. It
+	 * serves one program at a time, so another one may have to finish first.
+	 */
 	private static UiAutomation connect() throws Exception {
+		for (int attempt = 0; ; attempt += 1) {
+			try {
+				return connectOnce();
+			} catch (Exception taken) {
+				if (attempt == 15) {
+					throw taken;
+				}
+				Thread.sleep(200);
+			}
+		}
+	}
+
+	private static UiAutomation connectOnce() throws Exception {
 		HandlerThread thread = new HandlerThread("screen");
 		thread.start();
 		Class<?> connection = Class.forName("android.app.IUiAutomationConnection");
