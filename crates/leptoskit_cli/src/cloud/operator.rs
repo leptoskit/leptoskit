@@ -1,6 +1,6 @@
 //! Operator-only `lk cloud operator` CLI commands: cloud invite
-//! administration, plan grants, the waitlist, and local-keypair Solana
-//! Subscriptions pull collection.
+//! administration, plan grants, the waitlist, the workers and their jobs,
+//! and local-keypair Solana Subscriptions pull collection.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -13,7 +13,10 @@ use anyhow::ensure;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use clap::Subcommand;
+use clap::builder::PossibleValuesParser;
+use clap::builder::TypedValueParser as _;
 use leptoskit_cloud::operator;
+use leptoskit_cloud::operator::JobState;
 use leptoskit_cloud::solana::PlanAccount;
 use leptoskit_cloud::solana::RecurringAllowance;
 use leptoskit_cloud::solana::SolanaAddress;
@@ -60,6 +63,23 @@ pub enum OperatorCommand {
 	Waitlist {
 		#[command(subcommand)]
 		command: OperatorWaitlistCommand,
+	},
+	/// Lists the cloud's workers, newest first, with when each last asked
+	/// for work.
+	///
+	/// A worker that runs asks all the time, so one that hasn't for a few
+	/// minutes is stopped, or can't reach the cloud. Jobs for it wait until
+	/// it is back.
+	Workers,
+	/// Lists the jobs the cloud's workers have yet to finish, newest first.
+	Jobs {
+		/// Only the jobs in this state, those that are over included.
+		#[arg(
+			long,
+			value_parser = PossibleValuesParser::new(JobState::VALUES)
+				.try_map(|state| state.parse::<JobState>())
+		)]
+		state: Option<JobState>,
 	},
 	/// Operates on-chain Solana Subscriptions collection.
 	Solana {
@@ -179,6 +199,10 @@ pub(super) fn run(command: &OperatorCommand, args: &CloudArgs, context: &Context
 		OperatorCommand::Invite { command } => run_invite(command, context),
 		OperatorCommand::Plan { command } => run_plan(command, context),
 		OperatorCommand::Waitlist { command } => run_waitlist(command, context),
+		OperatorCommand::Workers => value(context.client.workers(operator::Workers {})?),
+		OperatorCommand::Jobs { state } => {
+			value(context.client.jobs(operator::Jobs { state: *state })?)
+		}
 		OperatorCommand::Solana { command } => run_solana(command, args, context),
 	}
 }
@@ -906,6 +930,8 @@ pub(super) fn format_output(command: &OperatorCommand, value: &Value) -> String 
 		OperatorCommand::Invite { command } => format_invite(command, value),
 		OperatorCommand::Plan { command } => format_plan(command, value),
 		OperatorCommand::Waitlist { command } => format_waitlist(command, value),
+		OperatorCommand::Workers => format_workers(value),
+		OperatorCommand::Jobs { .. } => format_jobs(value),
 		OperatorCommand::Solana {
 			command: OperatorSolanaCommand::Collect { .. },
 		} => format_collect(value),
@@ -1063,6 +1089,78 @@ fn format_plan(command: &OperatorPlanCommand, value: &Value) -> String {
 			out
 		}
 	}
+}
+
+fn format_workers(value: &Value) -> String {
+	let Some(workers) = value.as_array().filter(|workers| !workers.is_empty()) else {
+		return "No worker is paired, so nothing is built or released.".to_owned();
+	};
+	let mut out = String::from("ID\tNAME\tROLE\tSERVES\tLAST ASKED");
+
+	for worker in workers {
+		let serves = worker["cluster"]
+			.as_str()
+			.map(|cluster| format!("cluster {cluster}"))
+			.or_else(|| {
+				worker["organization"]
+					.as_str()
+					.map(|organization| format!("organization {organization}"))
+			})
+			.unwrap_or_else(|| "everyone".to_owned());
+		let mut last_asked = worker["last_seen_at"]
+			.as_str()
+			.map_or_else(|| "never".to_owned(), super::deploy::when);
+
+		if worker["revoked_at"].is_string() {
+			last_asked.push_str(" (revoked)");
+		}
+
+		let _ = write!(
+			out,
+			"\n{}\t{}\t{}\t{}\t{last_asked}",
+			printable(worker["id"].as_str().unwrap_or("?")),
+			printable(worker["name"].as_str().unwrap_or("?")),
+			printable(worker["role"].as_str().unwrap_or("?")),
+			printable(&serves),
+		);
+	}
+
+	out
+}
+
+fn format_jobs(value: &Value) -> String {
+	let Some(jobs) = value.as_array().filter(|jobs| !jobs.is_empty()) else {
+		return "No jobs.".to_owned();
+	};
+	let mut out = String::from("ID\tKIND\tSTATE\tATTEMPT\tFOR\tWORKER\tQUEUED");
+
+	for job in jobs {
+		let deployment = &job["deployment"];
+		let of = match (
+			deployment["organization"].as_str(),
+			deployment["project"].as_str(),
+			deployment["environment"].as_str(),
+			deployment["number"].as_u64(),
+		) {
+			(Some(organization), Some(project), Some(environment), Some(number)) => {
+				format!("{organization}/{project} {environment} #{number}")
+			}
+			_ => "-".to_owned(),
+		};
+		let _ = write!(
+			out,
+			"\n{}\t{}\t{}\t{}\t{}\t{}\t{}",
+			printable(job["id"].as_str().unwrap_or("?")),
+			printable(job["kind"].as_str().unwrap_or("?")),
+			printable(job["state"].as_str().unwrap_or("?")),
+			job["attempt"].as_u64().unwrap_or_default(),
+			printable(&of),
+			printable(job["worker"].as_str().unwrap_or("-")),
+			super::deploy::when(job["created_at"].as_str().unwrap_or("?")),
+		);
+	}
+
+	out
 }
 
 fn format_waitlist(command: &OperatorWaitlistCommand, value: &Value) -> String {

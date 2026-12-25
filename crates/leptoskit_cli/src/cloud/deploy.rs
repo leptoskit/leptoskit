@@ -1049,8 +1049,9 @@ pub(super) fn failed_text(
 			format!("The build's log is above. Fix what it says, then deploy again: {deploy}")
 		}
 		Blocker::BuilderUnavailable => format!(
-			"Nothing was built. Deploy again in a while ({deploy}); if it happens again, this \
-			 cloud's operators need to add a build worker."
+			"Nothing was built: no build worker asked for the job. Deploy again in a while \
+			 ({deploy}). If it happens again, this cloud's build worker is stopped, or it has \
+			 none: its operators see which with `lk cloud operator workers`."
 		),
 		Blocker::SchemaIncompatible => format!(
 			"Add the migration the new code needs (`lk db migration create <name>`), then deploy again: \

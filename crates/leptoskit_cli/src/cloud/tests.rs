@@ -2239,6 +2239,114 @@ fn refused(args: &[&str]) -> String {
 		.to_string()
 }
 
+/// `lk cloud operator workers` says when each worker last asked for work, and
+/// `jobs` what waits for one: together, why nothing is built.
+#[test]
+fn cloud_operators_see_workers_and_the_jobs_that_wait_for_them() {
+	let id = |last: u8| uuid::Uuid::from_bytes([last; 16]);
+	let worker = move |last: u8, name: &str, role: &str| {
+		json!({
+			"id": id(last),
+			"name": name,
+			"role": role,
+			"prefix": "lkw_0a1b2c3d",
+			"organization": null,
+			"cluster": null,
+			"capabilities": [],
+			"paired_at": "2026-12-01T00:00:00Z",
+			"last_seen_at": null,
+			"revoked_at": null,
+		})
+	};
+	let cloud = server(move |path, auth, body| {
+		assert_eq!(auth, "Bearer known-access");
+		let parsed: Value = serde_json::from_str(body).unwrap();
+		match path {
+			"/rpc/workers" => {
+				let mut build = worker(3, "build-1", "build");
+				build["last_seen_at"] = json!("2026-12-24T18:49:12Z");
+				let mut cluster = worker(2, "eu-1", "cluster");
+				cluster["cluster"] = json!("eu-1");
+				cluster["last_seen_at"] = json!("2026-12-25T19:41:00Z");
+				let mut acme = worker(1, "acme-mac", "build");
+				acme["organization"] = json!("acme");
+				acme["revoked_at"] = json!("2026-12-02T00:00:00Z");
+				json_response(json!([build, cluster, acme]))
+			}
+			"/rpc/jobs" => {
+				let state = parsed["state"].as_str();
+				assert!(matches!(state, None | Some("abandoned")), "{parsed}");
+				json_response(json!([
+					{
+						"id": id(9),
+						"kind": "build_server",
+						"state": state.unwrap_or("queued"),
+						"attempt": 0,
+						"deployment": {
+							"organization": "acme",
+							"project": "shop",
+							"environment": "staging",
+							"number": 3,
+						},
+						"worker": null,
+						"lease_expires_at": null,
+						"created_at": "2026-12-25T01:36:00Z",
+						"updated_at": "2026-12-25T01:36:00Z",
+					},
+					{
+						"id": id(8),
+						"kind": "destroy_environment",
+						"state": state.unwrap_or("leased"),
+						"attempt": 1,
+						"deployment": null,
+						"worker": id(2),
+						"lease_expires_at": "2026-12-25T01:37:00Z",
+						"created_at": "2026-12-25T01:35:00Z",
+						"updated_at": "2026-12-25T01:36:00Z",
+					},
+				]))
+			}
+			other => panic!("unexpected path: {other}"),
+		}
+	});
+
+	let dir = private_directory();
+	let store = Store::new(dir.path(), &cloud.url);
+	store.save(&session(u64::MAX)).unwrap();
+	let ctx = Context {
+		client: Client::new(&cloud.url, dir.path(), None).unwrap(),
+		url: cloud.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+	let printed = |args: &[&str]| {
+		let args = parsed(args);
+		format_human(&args, &execute(&args, &ctx).unwrap())
+	};
+
+	insta::assert_snapshot!(
+		"operator_workers_and_jobs",
+		[
+			printed(&["operator", "workers"]),
+			printed(&["operator", "jobs"]),
+			printed(&["operator", "jobs", "--state", "abandoned"]),
+		]
+		.join("\n\n")
+	);
+	assert_eq!(
+		format_human(&parsed(&["operator", "workers"]), &json!([])),
+		"No worker is paired, so nothing is built or released."
+	);
+	assert_eq!(
+		format_human(&parsed(&["operator", "jobs"]), &json!([])),
+		"No jobs."
+	);
+	assert!(
+		refused(&["operator", "jobs", "--state", "failed"])
+			.contains("queued, leased, unknown, done, abandoned")
+	);
+}
+
 /// `lk cloud waitlist join` and `lk cloud operator waitlist list|admit`
 /// send what they say and print the answer.
 #[test]

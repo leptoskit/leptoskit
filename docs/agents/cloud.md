@@ -1131,6 +1131,7 @@ What repairs itself:
 3. Issue an invite with a month of the paid plan: `lk cloud operator invite issue --email person@example.com --plan pro --plan-days 30`. The code is shown once; send it to the person, who runs `lk cloud invite redeem <code>`.
 4. Offer every new person a month: set `[scaling] trial_plan = "pro"` and `trial_days = 30` (or the two variables) and roll the control plane. `lk cloud operator plan list` shows every live grant and when it ends.
 5. Admit people from the waitlist: `lk cloud operator waitlist list` shows everyone who joined, oldest first, with when they were let in. `lk cloud operator waitlist admit <id>` lets one in on the trial; add `--plan pro --days 30` to give them a month of `pro` instead. They get a mail either way. A named plan never replaces a live grant or a running subscription, and someone already in another way only has their entry marked; the command says when either happens.
+6. When a deployment fails with `builder_unavailable`, or a release stays queued: `lk cloud operator workers` shows when each worker last asked for work, to the minute. One that hasn't for a few minutes is stopped or can't reach the control plane. `lk cloud operator jobs` shows what waits, and which worker holds what.
 
 ### The waitlist as built
 
