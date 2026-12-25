@@ -121,9 +121,13 @@ pub fn NumberInput() -> Element {
 	sized(NativeKind::NumberInput, 140.0, 28.0)
 }
 
-/// A file selection control (`<input type="file">` on web, document picker on
-/// native and terminal). Restrict types with [`Element::accept`] and allow
-/// multi-file picks with [`Element::multiple`].
+/// A file selection control (`<input type="file">` on web, a prompt in the
+/// terminal). Restrict types with [`Element::accept`] and allow multi-file
+/// picks with [`Element::multiple`].
+///
+/// Desktop and mobile apps draw nothing for it yet. Open the system's picker
+/// there from a [`Button`](crate::components::Button), with
+/// `leptoskit_plugin_document_picker`.
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn FileInput() -> Element {
 	sized(NativeKind::FileInput, 220.0, 32.0)
