@@ -246,7 +246,8 @@ jobs:
       - name: links in a plain app
         run: |
           mkdir -p Jump.app/Contents/MacOS && cp scratch/hear/jump/Info.plist Jump.app/Contents/
-          swiftc -swift-version 5 scratch/hear/jump/main.swift -o Jump.app/Contents/MacOS/Jump && codesign -s - -f Jump.app
+          swiftc -swift-version 5 scratch/hear/jump/main.swift -o Jump.app/Contents/MacOS/Jump
+          codesign -s - -f Jump.app
           node scratch/hear/mac.js "$PWD/Jump.app" hear-textedit "case@1=until:Go_there act wait:3000 shot:case1 next" "case@2=until:Go_there act wait:3000 shot:case2 next" "case@3=until:Go_there act wait:3000 shot:case3 next" "case@4=until:Go_there act wait:3000 shot:case4 next" "case@5=until:Go_there act wait:3000 shot:case5 next" "case@6=until:Go_there act wait:3000 shot:case6 next" "case@7=until:Go_there act wait:3000 shot:case7 next" "case@8=until:Go_there act wait:3000 shot:case8 next" "case@9=until:Go_there act wait:3000 shot:case9 next"
       - name: the app of an earlier run
         id: app

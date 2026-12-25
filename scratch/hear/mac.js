@@ -70,7 +70,7 @@ const name = app.replace(/.*\//, "").replace(/\.app$/, "");
 				const wanted = step.slice(6).replaceAll("_", " ").split(",");
 				let at = "";
 				let presses = 0;
-				while (!wanted.some((one) => at.includes(one)) && presses < 40) {
+				while (!wanted.some((one) => at.includes(one)) && presses < 15) {
 					await voiceOver.press("Tab");
 					await sleep(500);
 					at = await voiceOver.itemText();

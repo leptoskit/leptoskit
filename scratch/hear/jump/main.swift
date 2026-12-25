@@ -28,8 +28,8 @@ final class Unlinked: Press {
 }
 final class Page: NSView { override var isFlipped: Bool { true } }
 
-func item(_ label: String, _ role: NSAccessibility.Role, _ y: CGFloat, _ kind: Press.Type = Press.self) -> Press {
-    let view = kind.init(frame: NSRect(x: 20, y: y, width: 300, height: 30))
+func item(_ label: String, _ role: NSAccessibility.Role, _ y: CGFloat, _ view: Press = Press()) -> Press {
+    view.frame = NSRect(x: 20, y: y, width: 300, height: 30)
     view.setAccessibilityElement(true)
     view.setAccessibilityRole(role)
     view.setAccessibilityLabel(label)
@@ -43,7 +43,7 @@ window.title = "probe \(which)"
 let content = Page(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
 window.contentView = content
 
-let link = item("Go there", which == "3" ? .button : .link, 60, which == "5" ? Unlinked.self : Press.self)
+let link = item("Go there", which == "3" ? .button : .link, 60, which == "5" ? Unlinked() : Press())
 if which == "7" { link.setAccessibilityURL(URL(string: "https://example.com/room")) }
 if which == "9" { link.setAccessibilityRole(.button); link.setAccessibilityRoleDescription("link") }
 let first = item("First", .button, 20)
