@@ -461,6 +461,34 @@ class NativeControlsTest {
             assertFalse(events.contains(2))
         }
 
+    /** The guest's answer to a letter puts the field's own text back, which made the return key "Done" again. */
+    @Test
+    fun theReturnKeyKeepsItsNameWhileTyping() =
+        onMain {
+            val root = FrameLayout(InstrumentationRegistry.getInstrumentation().targetContext)
+            val renderer = NativeWidgetRenderer(root, { _, _, _ -> })
+            renderer.render(
+                RenderBatch(
+                    1,
+                    listOf(
+                        RenderMutation.Create(1, "view", WidgetProps()),
+                        RenderMutation.Create(2, "text_input", WidgetProps(value = "")),
+                        RenderMutation.Create(3, "text_input", WidgetProps(value = "", submitLabel = "search")),
+                        RenderMutation.Create(4, "text_input", WidgetProps(value = "")),
+                        RenderMutation.InsertChild(1, 2, 0),
+                        RenderMutation.InsertChild(1, 3, 1),
+                        RenderMutation.InsertChild(1, 4, 2),
+                    ),
+                ),
+            )
+            val fields = (root.getChildAt(0) as FrameLayout).let { content -> (0..2).map { content.getChildAt(it) as EditText } }
+            val names = listOf(EditorInfo.IME_ACTION_NEXT, EditorInfo.IME_ACTION_SEARCH, EditorInfo.IME_ACTION_DONE)
+            assertEquals(names, fields.map { it.imeOptions })
+            fields.forEach { it.setText("a") }
+            renderer.settleEdits()
+            assertEquals(names, fields.map { it.imeOptions })
+        }
+
     @Test
     fun typedTextStaysUntilTheGuestAnswers() =
         onMain {
