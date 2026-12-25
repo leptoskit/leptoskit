@@ -1,6 +1,6 @@
 // Runs one task with OpenCode and reads its JSON events.
 import { spawnSync } from "node:child_process";
-import { createWriteStream, writeFileSync } from "node:fs";
+import { createWriteStream, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export function opencode({ surface, model, effort, minutes, lk, prompt, work, directory, spawn }) {
@@ -25,12 +25,16 @@ export function opencode({ surface, model, effort, minutes, lk, prompt, work, di
 	// A project of its own, so OpenCode doesn't look for one further up.
 	spawnSync("git", ["init", "-q"], { cwd: work });
 	writeFileSync(join(work, "opencode.json"), JSON.stringify(config, null, "\t"));
+	// The person's own instructions and plugins stay out of the run; their
+	// sign-in is in OpenCode's data directory and is still found.
+	const settings = join(directory, "config");
+	mkdirSync(settings, { recursive: true });
 	const args = ["run", "--format", "json", "--model", model, "--variant", effort, prompt];
 
 	return new Promise((done) => {
 		const child = spawn("opencode", args, {
 			cwd: work,
-			env: { ...process.env, PATH: `${join(lk, "..")}:${process.env.PATH}` },
+			env: { ...process.env, PATH: `${join(lk, "..")}:${process.env.PATH}`, XDG_CONFIG_HOME: settings },
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		const log = createWriteStream(join(directory, "transcript.jsonl"));
