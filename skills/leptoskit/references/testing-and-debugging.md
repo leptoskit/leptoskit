@@ -93,17 +93,20 @@ LeptosKit controls simulators, emulators, connected phones, browsers, and deskto
 lk device list                                    # ids of everything attached, booted or not
 lk device boot <id>                               # start a simulator or AVD
 lk device snapshot --device <id>                  # the screen as text, with refs
-lk device open com.apple.Preferences --device <id> --show    # --show prints the screen afterwards
+lk device open Settings --device <id> --show      # an app by name or id; --show prints the screen afterwards
 lk device tap @e3 --device <id> --show            # by ref, or by visible text: tap "Sign in"
 lk device enter-text @e5 "ada@example.com" --device <id>     # replaces what the input holds
+lk device enter-text @e7 "70%" --device <id>      # also sets a slider, or a wheel of an iPhone's picker to "15"
 lk device scroll-to "Privacy" --device <id>       # scrolls until it is on the screen
 lk device press-key enter --device <id>           # also cmd+a, home, and on Android back
 lk device open-url "myapp://notes/42" --device <id>
-lk device screenshot --out screen.png --device <id>
+lk device screenshot screen.png --device <id>
 echo '[{"action":"tap","locator":"Save"},{"action":"snapshot"}]' | lk device run --device <id>   # many steps, one session
 ```
 
-Also `hold`, `swipe`, `scroll`, `back`, `rotate`, `type-text`, `appearance dark`, `clear-app-data`, `stop-app`, `install`, `logs`, `expect-text`, and `sanity`. On an iPhone the commands work with the app on the screen; `--app <bundle id>` picks another. A website takes `--url` in place of `--device`. iPhones, iPads, and Mac apps need a running Appium server; Android needs only `adb`.
+Also `apps` (what is installed), `hold`, `swipe`, `scroll`, `back`, `rotate`, `type-text`, `appearance dark`, `clear-app-data`, `stop-app`, `install`, `logs`, `expect-text`, and `sanity`. On an iPhone the commands work with the app on the screen; `--app <bundle id>` picks another. A website takes `--url` in place of `--device`. iPhones, iPads, and Mac apps need a running Appium server, and the error says how to start one; Android needs only `adb`.
+
+Over MCP the same steps go into one `control` call. When its answer is "Not done yet", make the same call again to get the result: the steps don't run twice.
 
 Remote devices attached to another machine (e.g. a Mac with iOS Simulator):
 

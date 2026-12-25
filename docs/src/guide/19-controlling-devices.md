@@ -29,8 +29,9 @@ leptoskit device press-key enter --device SM02E4060324957
 leptoskit device scroll-to "Privacy" --device SM02E4060324957
 leptoskit device back --device SM02E4060324957
 leptoskit device rotate landscape --device SM02E4060324957
-leptoskit device screenshot --device SM02E4060324957           # the whole screen, no driver needed
-leptoskit device open dev.example.app --device SM02E4060324957
+leptoskit device screenshot home.png --device SM02E4060324957  # the whole screen, no driver needed
+leptoskit device apps --device SM02E4060324957                 # what is installed, by name and id
+leptoskit device open Settings --device SM02E4060324957         # by name, or by id: dev.example.app
 leptoskit device open-url "https://example.com" --device SM02E4060324957
 leptoskit device appearance dark --device SM02E4060324957
 leptoskit device clear-app-data dev.example.app --device SM02E4060324957
@@ -41,6 +42,8 @@ leptoskit device sanity --kind android --device emulator-5554 --app dev.example.
 ```
 
 `--device` looks the id up in the inventory to pick the target kind; `--url https://example.com` targets a website; `--app` names the app a UI session attaches to (an installed identity, a path with a separator, or `desktop` for the whole screen on Windows and Linux).
+
+Wherever a command takes an app, the name under its icon does too: `open Settings`, `--app Calendar`. Android tells only packages, so there a name is one part of the package, such as `settings` for `com.android.settings`. A name that fits no app, or several, is an error that lists the choices.
 
 ## Reading the screen cheaply and acting by ref
 
@@ -70,6 +73,8 @@ text "Forgot your password?"
 Below the tree, a snapshot says what else matters: that a keyboard is open and from which height it covers the screen, and which elements are further down the page.
 
 `enter-text` (or `enter_text`) replaces what the input holds. To add to it, tap the input and use `type-text`. A newline (`\n`) in either presses Enter.
+
+On a phone, `enter-text` also sets controls that take no typing. A slider goes to a part of its length (`enter-text Volume "70%"`), and a wheel of an iPhone's date or time picker goes to a value it has (`enter-text @e11 "15"`), each wheel by its own ref.
 
 Add `--show` to an action to print the screen as it is afterwards, in place of a second command.
 
@@ -173,6 +178,14 @@ Android and Linux feed those pointers into the [gesture arena](38-gestures.md). 
 
 Native UI sessions expect an Appium server at `LEPTOSKIT_APPIUM_ENDPOINT` (default `http://127.0.0.1:4723`) — the same provisioned drivers the native tests use. Website sessions spawn `chromedriver`, `geckodriver`, or `safaridriver` themselves (Safari needs "Allow remote automation" enabled once in Safari's Developer settings), run headless unless `headless` is `false`, and clean both the browser and the driver up when the run ends. Device steps shell out to the platform tools directly, so they work with no Appium server at all.
 
+When no Appium server answers, the error says how to install and start one:
+
+```sh
+npm install --global appium
+appium driver install xcuitest   # iPhones and iPads; mac2 for Mac apps
+appium
+```
+
 HarmonyOS devices cannot be driven yet; the experimental ArkUI host has no automation driver.
 
 ## Devices on other machines
@@ -255,6 +268,20 @@ Current limits for remotes:
 ```
 
 Five tools cover device control: `list_devices` reports the merged local and remote inventory (accepting optional `local` and `remotes` filters), `control` runs a whole document (its JSON Schema ships with the tool, so clients validate journeys before sending them), `snapshot` returns the compact screen tree with `@eN` refs for `tap` and `enter_text`, `screenshot` returns the capture as image content (scaled so its longest edge is at most `max_edge` pixels, default `1568`, `0` for original resolution) alongside the full-resolution artifact path, original and returned dimensions, and per-axis coordinate scale factors (`scale_x` and `scale_y`), and `read_logs` reads recent Android or iOS simulator logs (accepting an optional configured `remote` name).
+
+`control`, `snapshot`, and `read_logs` answer in plain text, with a numbered line for each step and the screen as `snapshot` prints it. The first four screenshots of a run come along as pictures.
+
+```text
+1. open_app: done
+2. tap: tapped button "General" at 201,406
+3. snapshot:
+screen 402x874 hash=a5f41b914255
+navbar "General"
+  @e1 button "Settings" id=BackButton
+…
+```
+
+MCP clients give up on a tool that takes too long, often after a minute, while a first iPhone session can take several. A run that isn't finished after 50 seconds therefore answers "Not done yet" and carries on. The same call again returns its result, without running the steps twice.
 
 `leptoskit mcp http --port 7331` accepts the identical JSON-RPC messages as POST bodies on loopback — no MCP client required. The first start generates a bearer token, prints it once, and keeps it in a private file under your configuration directory; every start after that reuses it. Point your client's HTTP entry at the server with that token in an `Authorization` header:
 
