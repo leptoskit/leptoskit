@@ -685,6 +685,31 @@ jobs:
         shell: pwsh
         run: ./setup/scripts/windows_app_start.ps1
 
+  mac-widgets:
+    name: Mac app widget tests
+    needs: gate
+    if: ${{ !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.decisions)['mac-widgets'] }}
+    # GitHub has more of these free than of `macos-latest`, which the iOS jobs need.
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: test the renderer of generated Mac apps
+        shell: bash
+        run: |
+          cargo build --locked --package leptoskit_bridge_ffi --features async-host
+          swift test --package-path crates/leptoskit_bridge_ffi -Xlinker -L -Xlinker "$PWD/target/debug"
+
   ios-probe:
     name: iOS simulator platform probe
     needs: gate
@@ -1109,6 +1134,7 @@ jobs:
       - windows-probe
       - windows-cli-lib
       - windows-cli-tests
+      - mac-widgets
       - ios-probe
       - ios-controls
       - ios-codepush
