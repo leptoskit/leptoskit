@@ -690,6 +690,7 @@ async fn a_tenant_is_served_from_the_database_the_cluster_worker_made() {
 				storage_limit_bytes: None,
 				dedicated: false,
 				shard: None,
+				extensions: std::collections::BTreeSet::new(),
 			},
 			"tenant-password",
 		)
@@ -756,6 +757,7 @@ async fn a_tenant_is_served_from_the_database_the_cluster_worker_made() {
 		storage_limit_bytes: None,
 		dedicated: false,
 		shard: None,
+		extensions: std::collections::BTreeSet::new(),
 	};
 	leptoskit_cloud_worker::Postgres::new(admin.as_str())
 		.expect("an administrator")

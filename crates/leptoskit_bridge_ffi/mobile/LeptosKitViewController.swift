@@ -176,5 +176,7 @@ public final class LeptosKitViewController: UIViewController, UITextFieldDelegat
             label.topAnchor.constraint(equalTo: view.topAnchor, constant: Self.errorInset.height),
             label.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -Self.errorInset.height)
         ])
+        // What VoiceOver was on is gone, so it goes to the message and says it.
+        UIAccessibility.post(notification: .screenChanged, argument: label)
     }
 }

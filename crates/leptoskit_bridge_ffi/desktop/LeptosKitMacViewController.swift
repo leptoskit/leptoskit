@@ -186,6 +186,8 @@ public final class LeptosKitMacViewController: NSViewController, NSTextFieldDele
             label.topAnchor.constraint(equalTo: view.topAnchor, constant: Self.errorInset.height),
             label.bottomAnchor.constraint(lessThanOrEqualTo: view.bottomAnchor, constant: -Self.errorInset.height)
         ])
+        // What VoiceOver was on is gone, and nothing takes it to the message.
+        MacWidgetAccessibility.say(label.stringValue, .high, for: label)
     }
 
     private func render(_ raw: OpaquePointer) throws {

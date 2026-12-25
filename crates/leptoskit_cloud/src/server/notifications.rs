@@ -480,6 +480,7 @@ pub(crate) async fn step(
 			storage_limit_bytes: None,
 			dedicated: false,
 			shard: None,
+			extensions: BTreeSet::new(),
 		}))
 }
 

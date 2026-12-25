@@ -681,6 +681,11 @@ async fn a_shared_database_routes_through_the_pooler_and_carries_its_quota() {
 }
 
 #[tokio::test]
+async fn a_shared_database_carries_the_extensions_its_app_needs() {
+	databases::a_shared_database_carries_the_extensions_its_app_needs(&support::app().await).await;
+}
+
+#[tokio::test]
 async fn a_dedicated_database_is_planned_leased_and_removed_with_its_namespace() {
 	databases::a_dedicated_database_is_planned_leased_and_removed_with_its_namespace(
 		&support::app().await,
