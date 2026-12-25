@@ -66,5 +66,6 @@ final class MobileApplicationChrome {
             label.bottomAnchor.constraint(
                 equalTo: content.bottomAnchor, constant: -Self.errorInset)
         ])
+        UIAccessibility.post(notification: .screenChanged, argument: label)
     }
 }
