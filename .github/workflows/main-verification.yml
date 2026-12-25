@@ -185,25 +185,95 @@ jobs:
           path: scratch/spoken/.leptoskit/windows/app
           key: hear-windows-${{ hashFiles('crates/leptoskit*/src/**', 'crates/leptoskit_bridge_ffi/**', 'scratch/spoken/**') }}
       - name: install rust
-        if: steps.app.outputs.cache-hit != 'true'
+        if: steps.app.outputs.cache-matched-key == ''
         uses: ./.github/actions/rust
         with:
           targets: wasm32-unknown-unknown
       - name: cache rust artifacts
-        if: steps.app.outputs.cache-hit != 'true'
+        if: steps.app.outputs.cache-matched-key == ''
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: scratch-hear
           cache-on-failure: true
       - name: build the CLI
-        if: steps.app.outputs.cache-hit != 'true'
+        if: steps.app.outputs.cache-matched-key == ''
         run: cargo build --locked -p leptoskit_cli --bin leptoskit
       - name: build the app
-        if: steps.app.outputs.cache-hit != 'true'
+        if: steps.app.outputs.cache-matched-key == ''
         shell: bash
         run: cd scratch/spoken && ../../target/debug/leptoskit build --platform windows
       - name: keep the app
-        if: steps.app.outputs.cache-hit != 'true'
+        if: steps.app.outputs.cache-matched-key == ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: scratch/spoken/.leptoskit/windows/app
+          key: ${{ steps.app.outputs.cache-primary-key }}
+      - name: listen
+        shell: bash
+        run: |
+          ls -R scratch/spoken/.leptoskit/windows/app | head -20
+          app=scratch/spoken/.leptoskit/windows/app/spoken.exe
+          python scratch/hear/windows.py "$app" hear \
+            "read=nvda+num3*26 shot:read" \
+            "press=tab*5 space shift+tab*4 space space shift+tab right shift+tab space shift+tab*2 right shift+tab space shift+tab space shift+tab space shift+tab*2 space shift+tab*2 shot:press" \
+            "fields=tab*6 space shift+tab*3 b down enter shift+tab*9 space shot:fields" \
+            "open=tab*7 space shift+tab*4 space shot:toasts shift+tab space shift+tab space escape space tab shift+tab shot:hint escape shift+tab space tab escape shift+tab space down down escape shift+tab space tab escape shift+tab space tab escape shift+tab shot:open" \
+            "lists=tab*8 space tab*2 shot:lists nvda+num3*45 shot:lists2" \
+            "pages=tab*8 space pagedown shot:down pageup shift+tab*3 shot:up"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: hear-windows
+          path: |
+            hear
+            hear-notepad
+  voiceover:
+    name: VoiceOver on macOS (scratch)
+    if: ${{ inputs.only == '' || inputs.only == 'voiceover' }}
+    runs-on: macos-26-intel
+    timeout-minutes: 150
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: set VoiceOver up
+        run: |
+          sw_vers
+          npx --yes @guidepup/setup@0.29.3 setup --ci
+          cd scratch/hear && npm init -y >/dev/null && npm install --no-audit --no-fund @guidepup/guidepup@0.40.0
+          npx --yes @guidepup/setup@0.29.3 install
+      - name: links in a plain app
+        run: |
+          mkdir -p Jump.app/Contents/MacOS && cp scratch/hear/jump/Info.plist Jump.app/Contents/
+          swiftc -swift-version 5 scratch/hear/jump/main.swift -o Jump.app/Contents/MacOS/Jump && codesign -s - -f Jump.app
+          node scratch/hear/mac.js "$PWD/Jump.app" hear-textedit "case@1=until:Go_there act wait:3000 shot:case1 next" "case@2=until:Go_there act wait:3000 shot:case2 next" "case@3=until:Go_there act wait:3000 shot:case3 next" "case@4=until:Go_there act wait:3000 shot:case4 next" "case@5=until:Go_there act wait:3000 shot:case5 next" "case@6=until:Go_there act wait:3000 shot:case6 next" "case@7=until:Go_there act wait:3000 shot:case7 next" "case@8=until:Go_there act wait:3000 shot:case8 next" "case@9=until:Go_there act wait:3000 shot:case9 next"
+      - name: the app of an earlier run
+        id: app
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: scratch/spoken/.leptoskit/windows/app
+          key: hear-windows-${{ hashFiles('crates/leptoskit*/src/**', 'crates/leptoskit_bridge_ffi/**', 'scratch/spoken/**') }}
+      - name: install rust
+        if: steps.app.outputs.cache-matched-key == ''
+        uses: ./.github/actions/rust
+        with:
+          targets: wasm32-unknown-unknown
+      - name: cache rust artifacts
+        if: steps.app.outputs.cache-matched-key == ''
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: scratch-hear
+          cache-on-failure: true
+      - name: build the CLI
+        if: steps.app.outputs.cache-matched-key == ''
+        run: cargo build --locked -p leptoskit_cli --bin leptoskit
+      - name: build the app
+        if: steps.app.outputs.cache-matched-key == ''
+        shell: bash
+        run: cd scratch/spoken && ../../target/debug/leptoskit build --platform windows
+      - name: keep the app
+        if: steps.app.outputs.cache-matched-key == ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: scratch/spoken/.leptoskit/windows/app
@@ -251,25 +321,26 @@ jobs:
         with:
           path: scratch/spoken/.leptoskit/macos/App.app
           key: hear-mac-${{ hashFiles('crates/leptoskit*/src/**', 'crates/leptoskit_bridge_ffi/**', 'scratch/spoken/**') }}
+          restore-keys: hear-mac-
       - name: install rust
-        if: steps.app.outputs.cache-hit != 'true'
+        if: steps.app.outputs.cache-matched-key == ''
         uses: ./.github/actions/rust
         with:
           targets: wasm32-unknown-unknown
       - name: cache rust artifacts
-        if: steps.app.outputs.cache-hit != 'true'
+        if: steps.app.outputs.cache-matched-key == ''
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: scratch-hear
           cache-on-failure: true
       - name: build the CLI
-        if: steps.app.outputs.cache-hit != 'true'
+        if: steps.app.outputs.cache-matched-key == ''
         run: cargo build --locked -p leptoskit_cli --bin leptoskit
       - name: build the app
-        if: steps.app.outputs.cache-hit != 'true'
+        if: steps.app.outputs.cache-matched-key == ''
         run: cd scratch/spoken && ../../target/debug/leptoskit build --platform macos
       - name: keep the app
-        if: steps.app.outputs.cache-hit != 'true'
+        if: steps.app.outputs.cache-matched-key == ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: scratch/spoken/.leptoskit/macos/App.app
@@ -287,8 +358,8 @@ jobs:
           defaults read -g AppleKeyboardUIMode; swift -e "$enabled"
           (sleep 45; swift -e "$enabled") &
           node scratch/hear/mac.js "$PWD/$app" hear \
-            "back=until:Lists act wait:1500 until:Open_room_12 act wait:2500 until:Back act wait:2500 next shot:back" \
-            "away=until:Press act wait:1500 until:Wi-Fi act wait:1000 until:Lists act wait:1500 next*3"
+            "act=until:Lists act wait:1500 until:Open_room_12 act wait:2500 shot:act key:Escape wait:1500 next*2" \
+            "space=until:Lists act wait:1500 until:Open_room_12 key:Space wait:2500 until:Back act wait:2500 next shot:back"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
