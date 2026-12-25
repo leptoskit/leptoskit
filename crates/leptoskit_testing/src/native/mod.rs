@@ -55,6 +55,8 @@ pub enum Application {
 	Identifier(String),
 	/// The desktop accessibility root, including dialogs from other processes.
 	Desktop,
+	/// Whatever app an iPhone or iPad shows, and its home screen.
+	Foreground,
 }
 
 /// The object form of an application, which is also what options serialize to.
@@ -74,6 +76,8 @@ enum ApplicationObject {
 	Identifier(String),
 	/// The desktop accessibility root, including dialogs from other processes.
 	Desktop,
+	/// Whatever app an iPhone or iPad shows, and its home screen.
+	Foreground,
 }
 
 impl Application {
@@ -103,6 +107,7 @@ impl<'de> Deserialize<'de> for Application {
 					ApplicationObject::Path(path) => Self::Path(path),
 					ApplicationObject::Identifier(identifier) => Self::Identifier(identifier),
 					ApplicationObject::Desktop => Self::Desktop,
+					ApplicationObject::Foreground => Self::Foreground,
 				})
 				.map_err(|error| {
 					serde::de::Error::custom(format!(
@@ -308,6 +313,13 @@ impl Options {
 					capabilities.insert("appium:shouldCloseApp".to_owned(), json!(false));
 				}
 			}
+			Application::Foreground => {
+				if self.platform != Platform::Ios {
+					return Err(Error::Configuration(
+						"foreground sessions require iOS; name the application".to_owned(),
+					));
+				}
+			}
 		}
 
 		Ok(())
@@ -345,10 +357,23 @@ impl Options {
 		);
 		capabilities.insert("appium:autoAcceptAlerts".to_owned(), json!(false));
 		capabilities.insert("appium:autoDismissAlerts".to_owned(), json!(false));
+		// The first session on a simulator that just booted waits for its test
+		// runner, which takes far longer than any later command.
 		capabilities.insert(
 			"appium:commandTimeouts".to_owned(),
-			json!((self.driver_command_seconds() * 1000).to_string()),
+			json!(
+				json!({
+					"createSession": self.startup_seconds.max(self.driver_command_seconds()) * 1000,
+					"default": self.driver_command_seconds() * 1000,
+				})
+				.to_string()
+			),
 		);
+
+		if let Some(device) = &self.device {
+			capabilities.insert("appium:wdaLocalPort".to_owned(), json!(runner_port(device)));
+		}
+
 		// Before each action XCTest waits for the app to go idle. System
 		// animations settle well within a second, while continuous ones (a
 		// focused field's caret) never do, so a longer wait only adds a fixed
@@ -389,6 +414,22 @@ impl Options {
 
 		Ok(())
 	}
+}
+
+/// The port a device's test runner listens on.
+///
+/// Simulators share this machine's ports, so a second one on the driver's own
+/// default would answer for the first.
+fn runner_port(device: &str) -> u64 {
+	const FIRST: u64 = 18_100;
+	const COUNT: u64 = 1_800;
+
+	// FNV-1a: the same device gets the same port in every run, and so finds
+	// the runner that is already there.
+	let hash = device.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+		(hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+	});
+	FIRST + hash % COUNT
 }
 
 /// Whether a capability is one the typed session fields already set.
@@ -533,7 +574,10 @@ mod tests {
 		options.wait_seconds = 60;
 		assert_eq!(options.driver_command_seconds(), 60);
 		let ios = always_match(&options);
-		assert_eq!(ios["appium:commandTimeouts"], "60000");
+		assert_eq!(
+			ios["appium:commandTimeouts"],
+			r#"{"createSession":300000,"default":60000}"#
+		);
 		assert_eq!(ios["appium:waitForIdleTimeout"], 1);
 		options
 			.capabilities
@@ -545,6 +589,35 @@ mod tests {
 			.capabilities
 			.insert("appium:waitForIdleTimeout".to_owned(), json!(3));
 		assert_eq!(always_match(&options)["appium:waitForIdleTimeout"], 3);
+	}
+
+	#[test]
+	fn simulators_side_by_side_get_test_runners_of_their_own() {
+		let port = |device: &str| {
+			let mut options = Options::new(
+				"http://localhost:4723",
+				Platform::Ios,
+				Application::Foreground,
+			);
+			options.device = Some(device.to_owned());
+			always_match(&options)["appium:wdaLocalPort"].clone()
+		};
+		let one = port("D45DAAEE-2EE4-4B3B-8918-18675D478095");
+		assert_eq!(one, port("D45DAAEE-2EE4-4B3B-8918-18675D478095"));
+		assert_ne!(one, port("F71BA4A3-8353-403A-B475-C6807031D38E"));
+	}
+
+	#[test]
+	fn only_ios_sessions_take_the_app_on_the_screen() {
+		let mut options = Options::new(
+			"http://localhost:4723",
+			Platform::Ios,
+			Application::Foreground,
+		);
+		options.device = Some("device".to_owned());
+		assert!(always_match(&options).get("appium:bundleId").is_none());
+		options.platform = Platform::Macos;
+		assert!(configuration_error(&options).contains("require iOS"));
 	}
 
 	#[test]

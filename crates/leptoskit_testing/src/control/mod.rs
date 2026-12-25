@@ -1594,12 +1594,17 @@ fn connect_driver(
 		return Ok((Box::new(web::WebSession::connect(target)?), None));
 	}
 
-	let application = target.application.clone().ok_or_else(|| {
-		Error::Configuration(format!(
-			"{:?} driver steps need target.application: a path, an installed identity, or desktop",
-			target.kind
-		))
-	})?;
+	let application = match (&target.application, target.kind) {
+		(Some(application), _) => application.clone(),
+		(None, TargetKind::IosSimulator | TargetKind::IosDevice) => Application::Foreground,
+		(None, kind) => {
+			return Err(Error::Configuration(format!(
+				"this step needs target.application on {}: a path, an installed identity, or \
+				 desktop",
+				kind.as_str()
+			)));
+		}
+	};
 
 	let platform = match target.kind {
 		TargetKind::IosSimulator | TargetKind::IosDevice => Platform::Ios,
