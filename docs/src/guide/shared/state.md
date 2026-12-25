@@ -66,7 +66,7 @@ pub fn Tasks() -> Element {
 }
 ```
 
-This works the same on the web and on every native platform. Each `remember` call is named by where it is in your code and by how many times that line already ran in the build, so a component used twice keeps two values. Inside `For` the row's key counts too, so a value follows its row when rows move. Rows you build with a loop name their value with `remember_keyed(&task.id, || …)` instead.
+This works the same on the web and on every native platform. Each `remember` call is named by where it is in your code and by how many times that line already ran in the build, so a component used twice keeps two values. Inside `For` the row's key counts too, so a value follows its row when rows move. Rows you build with a loop name their value with `remember_keyed(&task.id, || …)` instead. [File-based routes](../10-file-routes.md) keep each page apart as well, so a search box you use on two pages starts empty on the second; a layout keeps what it remembers.
 
 A value lives as long as the screen keeps asking for it. When a whole rebuild finishes without reaching a `remember` call — you navigated to another route, or a branch stopped rendering — its value is released, and coming back starts from the closure again. State that must outlive a screen, such as a signed-in user, still goes in a signal you create before mounting the app.
 

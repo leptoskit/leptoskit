@@ -135,7 +135,12 @@ impl ::leptoskit_router::Render for Route {
         match self {
             Self::Home => {
                 let view = ::leptoskit_router::__private::IntoView::into_view(
-                    index::Page(),
+                    ::leptoskit_router::__private::on_page(
+                        0,
+                        || ::leptoskit_router::__private::IntoView::into_view(
+                            index::Page(),
+                        ),
+                    ),
                 );
                 ::leptoskit_router::__private::IntoView::into_view({
                     let view = ::leptoskit_router::__private::IntoView::into_view(
@@ -151,7 +156,12 @@ impl ::leptoskit_router::Render for Route {
             }
             Self::Kit => {
                 let view = ::leptoskit_router::__private::IntoView::into_view(
-                    kit::Page(),
+                    ::leptoskit_router::__private::on_page(
+                        1,
+                        || ::leptoskit_router::__private::IntoView::into_view(
+                            kit::Page(),
+                        ),
+                    ),
                 );
                 ::leptoskit_router::__private::IntoView::into_view({
                     let view = ::leptoskit_router::__private::IntoView::into_view(
@@ -167,7 +177,12 @@ impl ::leptoskit_router::Render for Route {
             }
             Self::Platforms => {
                 let view = ::leptoskit_router::__private::IntoView::into_view(
-                    platforms::Page(),
+                    ::leptoskit_router::__private::on_page(
+                        2,
+                        || ::leptoskit_router::__private::IntoView::into_view(
+                            platforms::Page(),
+                        ),
+                    ),
                 );
                 ::leptoskit_router::__private::IntoView::into_view({
                     let view = ::leptoskit_router::__private::IntoView::into_view(
@@ -183,7 +198,12 @@ impl ::leptoskit_router::Render for Route {
             }
             Self::NotFound(_) => {
                 let view = ::leptoskit_router::__private::IntoView::into_view(
-                    not_found::Page(),
+                    ::leptoskit_router::__private::on_page(
+                        3,
+                        || ::leptoskit_router::__private::IntoView::into_view(
+                            not_found::Page(),
+                        ),
+                    ),
                 );
                 ::leptoskit_router::__private::IntoView::into_view({
                     let view = ::leptoskit_router::__private::IntoView::into_view(

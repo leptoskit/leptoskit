@@ -90,13 +90,21 @@ impl ::leptoskit_router::Render for Route {
 	fn render(&self, _navigation: &Navigation) -> ::leptoskit_router::__private::Element {
 		match self {
 			Self::Join => {
-				let view = ::leptoskit_router::__private::IntoView::into_view(index::Page());
+				let view = ::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(0, || {
+						::leptoskit_router::__private::IntoView::into_view(index::Page())
+					}),
+				);
 				::leptoskit_router::__private::IntoView::into_view(layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
 				))
 			}
 			Self::NotFound(_) => {
-				let view = ::leptoskit_router::__private::IntoView::into_view(not_found::Page());
+				let view = ::leptoskit_router::__private::IntoView::into_view(
+					::leptoskit_router::__private::on_page(1, || {
+						::leptoskit_router::__private::IntoView::into_view(not_found::Page())
+					}),
+				);
 				::leptoskit_router::__private::IntoView::into_view(layout::Layout(
 					::leptoskit_router::__private::Fragment::new().with(view),
 				))

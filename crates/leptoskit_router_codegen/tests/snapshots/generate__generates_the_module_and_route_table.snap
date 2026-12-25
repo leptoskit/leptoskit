@@ -191,7 +191,12 @@ impl ::leptoskit_router::Render for Route {
         match self {
             Self::Today => {
                 let view = ::leptoskit_router::__private::IntoView::into_view(
-                    index::page(&Today),
+                    ::leptoskit_router::__private::on_page(
+                        0,
+                        || ::leptoskit_router::__private::IntoView::into_view(
+                            index::page(&Today),
+                        ),
+                    ),
                 );
                 ::leptoskit_router::__private::IntoView::into_view(
                     layout::layout(
@@ -202,7 +207,12 @@ impl ::leptoskit_router::Render for Route {
             }
             Self::Notes => {
                 let view = ::leptoskit_router::__private::IntoView::into_view(
-                    notes::index::page(::core::clone::Clone::clone(navigation)),
+                    ::leptoskit_router::__private::on_page(
+                        1,
+                        || ::leptoskit_router::__private::IntoView::into_view(
+                            notes::index::page(::core::clone::Clone::clone(navigation)),
+                        ),
+                    ),
                 );
                 let view = ::leptoskit_router::__private::IntoView::into_view(
                     notes::layout::Layout(
@@ -220,7 +230,12 @@ impl ::leptoskit_router::Render for Route {
             }
             Self::SignIn => {
                 let view = ::leptoskit_router::__private::IntoView::into_view(
-                    auth::sign_in::page(),
+                    ::leptoskit_router::__private::on_page(
+                        2,
+                        || ::leptoskit_router::__private::IntoView::into_view(
+                            auth::sign_in::page(),
+                        ),
+                    ),
                 );
                 ::leptoskit_router::__private::IntoView::into_view(
                     layout::layout(
@@ -231,7 +246,12 @@ impl ::leptoskit_router::Render for Route {
             }
             Self::Welcome => {
                 let view = ::leptoskit_router::__private::IntoView::into_view(
-                    welcome::page(Welcome),
+                    ::leptoskit_router::__private::on_page(
+                        3,
+                        || ::leptoskit_router::__private::IntoView::into_view(
+                            welcome::page(Welcome),
+                        ),
+                    ),
                 );
                 ::leptoskit_router::__private::IntoView::into_view(
                     layout::layout(
@@ -242,7 +262,15 @@ impl ::leptoskit_router::Render for Route {
             }
             Self::Note(route) => {
                 let view = ::leptoskit_router::__private::IntoView::into_view(
-                    notes::note::Page(::core::clone::Clone::clone(route), navigation),
+                    ::leptoskit_router::__private::on_page(
+                        4,
+                        || ::leptoskit_router::__private::IntoView::into_view(
+                            notes::note::Page(
+                                ::core::clone::Clone::clone(route),
+                                navigation,
+                            ),
+                        ),
+                    ),
                 );
                 let view = ::leptoskit_router::__private::IntoView::into_view(
                     notes::layout::Layout(
@@ -260,7 +288,12 @@ impl ::leptoskit_router::Render for Route {
             }
             Self::NotFound(route) => {
                 let view = ::leptoskit_router::__private::IntoView::into_view(
-                    not_found::page(route, navigation),
+                    ::leptoskit_router::__private::on_page(
+                        5,
+                        || ::leptoskit_router::__private::IntoView::into_view(
+                            not_found::page(route, navigation),
+                        ),
+                    ),
                 );
                 ::leptoskit_router::__private::IntoView::into_view(
                     layout::layout(

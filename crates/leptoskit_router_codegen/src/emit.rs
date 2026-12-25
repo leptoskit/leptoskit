@@ -391,7 +391,7 @@ fn render_code(table: &Table) -> Result<TokenStream, String> {
 	let mut uses_navigation = false;
 	let mut arms = Vec::new();
 
-	for route in &table.routes {
+	for (index, route) in table.routes.iter().enumerate() {
 		let variant = ident(&route.variant)?;
 		let calls = std::iter::once(&route.page_call)
 			.chain(
@@ -498,6 +498,12 @@ fn render_code(table: &Table) -> Result<TokenStream, String> {
 				(Target::Struct { unit: true, .. }, false) | (_, true) => quote!(#page_route),
 				(_, false) => quote!(::core::clone::Clone::clone(#page_route)),
 			})?
+		};
+
+		// A component that two pages use keeps a value for each of them.
+		let index = proc_macro2::Literal::usize_unsuffixed(index);
+		let page = quote! {
+			#private::on_page(#index, || #private::IntoView::into_view(#page))
 		};
 
 		// Each call wraps the one before it; the outermost is the arm's value.
