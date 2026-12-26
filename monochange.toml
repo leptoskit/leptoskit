@@ -1092,6 +1092,7 @@ model = "off"
 events = ["schedule", "workflow_dispatch"]
 branches = ["main", "release/*", "monochange/release/*", "refs/tags/v*"]
 paths = [
+	"Cargo.toml",
 	"Cargo.lock",
 	"rust-toolchain.toml",
 	".github/workflows/**",
@@ -1102,7 +1103,7 @@ paths = [
 [ci.ignore]
 paths = ["**/*.md", "docs/**"]
 
-# The seven jobs in `.github/workflows/ci.yml` stay on for every pull request
+# The eight jobs in `.github/workflows/ci.yml` stay on for every pull request
 # (`release-sdk-acceptance` and `release-project-acceptance` keep their own
 # release-PR guard in the workflow file).
 [ci.jobs.fmt]
@@ -1111,6 +1112,9 @@ always = true
 [ci.jobs.lint]
 always = true
 paths = ["setup/scripts/native_wda_build_test.sh"]
+
+[ci.jobs.repo-lint]
+always = true
 
 [ci.jobs.release-sdk-acceptance]
 always = true
