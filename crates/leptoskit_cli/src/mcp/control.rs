@@ -482,9 +482,10 @@ pub(super) fn tools() -> Value {
 				emulator, Mac, Windows or Linux desktop, or a website: runs `steps` in order \
 				against one `target`. Steps tap, hold, enter text, set pickers and sliders, press \
 				keys, scroll (also until a text shows up), go back, rotate, swipe, drag things \
-				elsewhere (in a list to `{\"after\": \"@e7\"}`), list and open apps, open URLs, switch light and dark, take screenshots, boot simulators and \
-				emulators, and read logs. An element is named by its text, or by a ref from the \
-				last snapshot, which stays valid in later calls. For example: `{\"target\": \
+				elsewhere (in a list to `{\"after\": \"@e7\"}`), list and open apps, open URLs, switch \
+				light and dark, take screenshots, boot simulators and emulators, and read logs. An \
+				element is named by its text, or by a ref from the last snapshot, which stays valid \
+				in later calls. For example: `{\"target\": \
 				{\"kind\": \"ios_simulator\", \"device\": \"<id from list_devices>\"}, \"steps\": \
 				[{\"action\": \"open_app\", \"identifier\": \"Settings\"}, {\"action\": \"tap\", \
 				\"locator\": \"General\"}, {\"action\": \"snapshot\"}]}`, and then `{\"action\": \"tap\", \
