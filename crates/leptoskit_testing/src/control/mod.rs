@@ -19,6 +19,7 @@ mod apple;
 mod apps;
 mod device;
 mod document;
+mod drag;
 mod gestures;
 pub mod inventory;
 mod keys;
@@ -40,6 +41,7 @@ use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
 pub use document::target_from_json;
+pub use drag::DragEnd;
 pub use gestures::Injector;
 pub use gestures::Suite;
 pub use gestures::SuiteRequest;
@@ -398,7 +400,24 @@ pub enum Step {
 		/// How to hold it.
 		orientation: Orientation,
 	},
-	/// Drag from one point to another.
+	/// Pick something up, such as an app's icon or a row of a list, and put it
+	/// down elsewhere. The finger rests before it moves; `swipe` moves at once,
+	/// which scrolls the page.
+	Drag {
+		/// What to pick up.
+		#[serde(alias = "from")]
+		start: DragEnd,
+		/// Where to put it down.
+		#[serde(alias = "to")]
+		end: DragEnd,
+		/// How long the finger rests before it moves; 800 milliseconds when unset.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		hold_ms: Option<u64>,
+		/// How long the move takes; 600 milliseconds when unset.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		duration_ms: Option<u64>,
+	},
+	/// Drag from one point to another, as a flick moves a page.
 	Swipe {
 		/// Where the gesture starts.
 		#[serde(alias = "from")]
@@ -752,6 +771,7 @@ impl Step {
 			Self::ScrollTo { .. } => "scroll_to",
 			Self::Back => "back",
 			Self::Rotate { .. } => "rotate",
+			Self::Drag { .. } => "drag",
 			Self::Swipe { .. } => "swipe",
 			Self::ExpectVisible { .. } => "expect_visible",
 			Self::ExpectAbsent { .. } => "expect_absent",
@@ -935,6 +955,10 @@ pub trait ControlDriver {
 	fn replace_focused_text(&self, text: &str) -> Result<(), Error>;
 	/// Presses and holds one visible control.
 	fn hold(&self, locator: &Locator, duration_ms: u64) -> Result<(), Error>;
+	/// The driver's id for one visible control.
+	fn element(&self, locator: &Locator) -> Result<String, Error>;
+	/// The pointer that picks things up.
+	fn dragging_pointer(&self) -> &'static str;
 	/// Turns the device.
 	fn rotate(&self, orientation: Orientation) -> Result<(), Error>;
 	/// Waits for exactly one visible control.
@@ -1279,6 +1303,12 @@ impl ExecutionContext {
 			Step::Rotate { orientation } => {
 				self.rotate(*orientation).map(|()| StepValue::default())
 			}
+			Step::Drag {
+				start,
+				end,
+				hold_ms,
+				duration_ms,
+			} => self.pick_and_drop(start, end, *hold_ms, *duration_ms),
 			Step::Swipe {
 				start,
 				end,
@@ -1874,6 +1904,14 @@ impl ControlDriver for NativeTester {
 		)
 	}
 
+	fn element(&self, locator: &Locator) -> Result<String, Error> {
+		NativeTester::find(self, &locator.native()?).map_err(Error::from)
+	}
+
+	fn dragging_pointer(&self) -> &'static str {
+		native_pointer_type(self)
+	}
+
 	fn controls(&self, class: &str) -> Result<Vec<adjust::Control>, Error> {
 		NativeTester::controls(self, class)?
 			.into_iter()
@@ -2056,6 +2094,15 @@ impl ControlDriver for web::WebSession {
 			self,
 			&gestures::hold_element_actions("mouse", &element, duration_ms)?,
 		)
+	}
+
+	fn element(&self, locator: &Locator) -> Result<String, Error> {
+		web::WebSession::find(self, locator)
+	}
+
+	/// Pages listen for the mouse when they let something be dragged.
+	fn dragging_pointer(&self) -> &'static str {
+		"mouse"
 	}
 
 	fn rotate(&self, _orientation: Orientation) -> Result<(), Error> {

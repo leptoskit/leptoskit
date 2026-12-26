@@ -141,9 +141,15 @@ The reply reports every step with its status, any text it read, and its artifact
 
 ### The steps
 
-Driver steps work through one W3C session per run: `tap`, `hold`, `enter_text`, `type_text`, `press_key`, `scroll`, `scroll_to`, `back`, `rotate`, `swipe`, `expect_visible`, `expect_absent`, `expect_text`, `alert_text`, `accept_alert`, `dismiss_alert`, `screenshot`, `source`, `native_command`, and `perform_actions` for raw W3C action sequences. `locator` picks controls by `accessibility_id`, `text`, `id`, `xpath` everywhere, `css` on websites, or `ref` (`e1` / `@e1` from the last `snapshot`) for `tap`, `hold`, `enter_text`, and the `within` of `scroll`. On Android these steps run through `adb`, without a session, unless the document needs one for something else.
+Driver steps work through one W3C session per run: `tap`, `hold`, `enter_text`, `type_text`, `press_key`, `scroll`, `scroll_to`, `back`, `rotate`, `swipe`, `drag`, `expect_visible`, `expect_absent`, `expect_text`, `alert_text`, `accept_alert`, `dismiss_alert`, `screenshot`, `source`, `native_command`, and `perform_actions` for raw W3C action sequences. `locator` picks controls by `accessibility_id`, `text`, `id`, `xpath` everywhere, `css` on websites, or `ref` (`e1` / `@e1` from the last `snapshot`) for `tap`, `hold`, `enter_text`, `drag`, and the `within` of `scroll`. On Android these steps run through `adb`, without a session, unless the document needs one for something else.
 
 `press_key` takes `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, the arrows (`up`, `down`, `left`, `right`), `pageup`, `pagedown`, `home`, `end`, one character, or a combination such as `cmd+a`. On phones it also presses their buttons: `home`, and on Android `back`, `recents`, `volume_up`, and `volume_down`. `scroll` moves 0.6 of a screen unless `pages` says otherwise, and reports when nothing moved. `scroll_to` stops when part of an element's text or its id is on the screen.
+
+`swipe` moves at once from one point to another, which scrolls a page or turns it. `drag` picks something up first, such as an app's icon, a row of a list, or a card on a website: the finger rests for 800 milliseconds (`hold_ms`), moves for 600 (`duration_ms`), and rests again before it lets go. Each end of a drag is a locator, or a point as `"200,640"`, `[200, 640]`, or `{"x": 200, "y": 640}`:
+
+```json
+{ "action": "drag", "start": "@e3", "end": "200,640" }
+```
 
 Device steps need no driver at all: `boot` and `shutdown` manage simulators and emulators, `start_emulator` boots an AVD detached and waits for it, `start_app` and `stop_app` launch and terminate installed apps, `install_app` installs an `.apk`, `.ipa`, or `.app` (on the desktop it checks that the path exists), `open_app` launches that app, `snapshot` captures a compact accessibility tree with refs via `adb` on Android (or through the driver session on iOS, macOS, and when `driver: true`), `wait` sleeps up to 60,000 milliseconds, `open_url` opens a URL or deep link on Android and iOS simulators, `set_appearance` switches `light` or `dark` mode on Android and iOS simulators, `clear_app_data` runs `pm clear` on Android, `device_screenshot` captures the whole screen, `device_tap`, `device_swipe`, and `device_key` inject input on Android, and `logs` reads recent `logcat` or unified logs.
 
@@ -162,7 +168,7 @@ Device steps need no driver at all: `boot` and `shutdown` manage simulators and 
 
 `--driver` uses the UI session instead, which is how Linux pinches. A mouse session on macOS or Windows has one pointer, so pinch is reported as omitted rather than run. The reply is one JSON document: the step outcome, plus `gestures`, `omitted`, `arena`, and `notes`.
 
-Android and Linux feed those pointers into the [gesture arena](38-gestures.md). A tap, a 600 millisecond hold, an 80 point drag, and a two-finger pinch are the same gestures `Gesture::tap`, `Gesture::long_press`, `Gesture::pan`, and `Gesture::pinch` recognize. On iOS, macOS, and Windows the widgets still receive presses and clicks; the controller injects the other gestures for the operating system.
+Android's widget backend and Linux feed those pointers into the [gesture arena](38-gestures.md#where-it-runs). A tap, a 600 millisecond hold, an 80 point drag, and a two-finger pinch are the same gestures `Gesture::tap`, `Gesture::long_press`, `Gesture::pan`, and `Gesture::pinch` recognize. On iOS, macOS, and Windows, and in the Android app that `leptoskit build` makes, the widgets still receive presses and clicks; the controller injects the other gestures for the operating system.
 
 ### What each target needs
 
@@ -170,7 +176,7 @@ Android and Linux feed those pointers into the [gesture arena](38-gestures.md). 
 | --------------- | -------------- | ----------------------------------------- | ---------------------------------------------------------------------------- |
 | `ios_simulator` | simulator UDID | Appium with XCUITest                      | boot, shutdown, apps, open_url, set_appearance, screenshot, logs             |
 | `ios_device`    | device UDID    | Appium with XCUITest                      | apps, (snapshot and screenshot via the UI session)                           |
-| `android`       | adb serial     | Appium with UI Automator 2                | everything, including snapshot, ref tap/text, open_url, appearance, and logs |
+| `android`       | adb serial     | nothing more than `adb`                   | everything, including snapshot, ref tap/text, open_url, appearance, and logs |
 | `macos`         | —              | Appium with Mac2, `--app` bundle id       | none; drive the app through the session                                      |
 | `windows`       | —              | Appium driver, `--app` or `--desktop`     | none; drive the app through the session                                      |
 | `linux`         | —              | KDE AT-SPI driver, `--app` or `--desktop` | none; drive the app through the session                                      |

@@ -65,7 +65,8 @@ The command line writes them with dashes (`scroll-to`), documents and MCP with u
 | `tap`, `hold`                                          | Touch an element: `"@e3"` or its text; `tap --at 120,300` (`tap_point`) for a place           |
 | `enter_text`                                           | Replace an input's text; also sets a slider to `"70%"` and an iPhone picker's wheel to `"15"` |
 | `type_text`, `press_key`                               | Type into what has focus; press `enter`, `tab`, `escape`, `backspace`, an arrow, or `cmd+a`   |
-| `scroll`, `scroll_to`, `swipe`                         | Move the page, move it until a text shows up, or drag from one point to another               |
+| `scroll`, `scroll_to`, `swipe`                         | Move the page, move it until a text shows up, or flick from one point to another              |
+| `drag`                                                 | Pick something up and put it down elsewhere, such as an app's icon: `drag "@e3" 200,640`      |
 | `back`, `rotate`, `set_appearance` (`appearance dark`) | Go back a page, turn the phone, switch light and dark                                         |
 | `list_apps` (`apps`), `open_app` (`open`), `stop_app`  | List, open, and stop apps, by name or id                                                      |
 | `open_url`, `install_app`, `clear_app_data`            | Open a link or deep link, install a build, reset an app (Android)                             |

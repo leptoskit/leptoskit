@@ -161,6 +161,20 @@ export function siteTasks(context, browser) {
 				),
 		},
 		{
+			id: "site-drag",
+			app: browser,
+			skill: "drag",
+			prompt: `${
+				open("board.html")
+			} Move the card "Book the band" to the Done column.`,
+			check: () =>
+				event(
+					context,
+					"moved",
+					(sent) => sent.card === "Book the band" && sent.to === "Done",
+				),
+		},
+		{
 			id: "site-same-names",
 			app: browser,
 			skill: "ambiguity",

@@ -26,6 +26,7 @@ use leptoskit_testing::control::Appearance;
 use leptoskit_testing::control::Browser;
 use leptoskit_testing::control::Direction;
 use leptoskit_testing::control::Document;
+use leptoskit_testing::control::DragEnd;
 use leptoskit_testing::control::Injector;
 use leptoskit_testing::control::Locator;
 use leptoskit_testing::control::Orientation;
@@ -194,7 +195,38 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		then: ThenArgs,
 	},
-	/// Drags a finger from one point to another.
+	/// Picks something up and puts it down elsewhere: an app's icon, or a row
+	/// of a list.
+	#[command(aliases = ["drag-and-drop", "drag_and_drop"])]
+	Drag {
+		#[command(flatten)]
+		target: TargetArgs,
+		/// What to pick up and where to put it down, each a ref such as `@e3`,
+		/// visible text, or a point such as `200,640`.
+		#[arg(
+			value_names = ["FROM", "TO"],
+			num_args = 2,
+			value_parser = drag_end,
+			required_unless_present_all = ["from", "to"],
+			conflicts_with_all = ["from", "to"]
+		)]
+		ends: Vec<DragEnd>,
+		/// What to pick up, instead of as an argument.
+		#[arg(long, value_name = "FROM", value_parser = drag_end, requires = "to")]
+		from: Option<DragEnd>,
+		/// Where to put it down, instead of as an argument.
+		#[arg(long, value_name = "TO", value_parser = drag_end, requires = "from")]
+		to: Option<DragEnd>,
+		/// How long the finger rests before it moves, in milliseconds.
+		#[arg(long, value_name = "MILLISECONDS")]
+		hold: Option<u64>,
+		/// How long the move takes, in milliseconds.
+		#[arg(long, value_name = "MILLISECONDS")]
+		duration: Option<u64>,
+		#[command(flatten)]
+		then: ThenArgs,
+	},
+	/// Moves a finger from one point to another at once, as to turn a page.
 	Swipe {
 		#[command(flatten)]
 		target: TargetArgs,
@@ -452,7 +484,7 @@ where steps.json holds the steps, which stop at the first failure:
 A locator is \"@e4\" for a ref from the last snapshot, any other string for
 visible text, or {\"by\": \"id\", \"value\": \"email\"} (also accessibility_id, css,
 xpath). The other actions: hold, type_text, scroll, scroll_to, back, swipe,
-rotate, tap_point, long_press, pan, pinch, wait, expect_absent, expect_text,
+drag, rotate, tap_point, long_press, pan, pinch, wait, expect_absent, expect_text,
 screenshot, source, start_app, stop_app, open_app, install_app, open_url,
 set_appearance, list_apps, clear_app_data, logs. A file can name its own target, as in
 {\"target\": {\"kind\": \"android\", \"device\": \"<ID>\"}, \"steps\": [...]}.
@@ -544,6 +576,12 @@ fn point(text: &str) -> Result<Point, String> {
 			})
 		})
 		.ok_or_else(|| "a point is two whole numbers, such as 200,640".to_owned())
+}
+
+/// An end of a drag. Every text is one: what is no ref and no point is a name.
+#[allow(clippy::unnecessary_wraps)] // clap wants a parser that can fail
+fn drag_end(text: &str) -> Result<DragEnd, String> {
+	Ok(DragEnd::from_short(text))
 }
 
 /// What an action prints afterwards.
@@ -1025,6 +1063,7 @@ fn shows_screen(command: &DeviceCommand) -> bool {
 		| DeviceCommand::PressKey { then, .. }
 		| DeviceCommand::Scroll { then, .. }
 		| DeviceCommand::ScrollTo { then, .. }
+		| DeviceCommand::Drag { then, .. }
 		| DeviceCommand::Swipe { then, .. }
 		| DeviceCommand::Back { then, .. }
 		| DeviceCommand::Rotate { then, .. }
@@ -1140,6 +1179,7 @@ fn target_args(command: &DeviceCommand) -> Option<&TargetArgs> {
 		| DeviceCommand::PressKey { target, .. }
 		| DeviceCommand::Scroll { target, .. }
 		| DeviceCommand::ScrollTo { target, .. }
+		| DeviceCommand::Drag { target, .. }
 		| DeviceCommand::Swipe { target, .. }
 		| DeviceCommand::Back { target, .. }
 		| DeviceCommand::Rotate { target, .. }
@@ -1240,6 +1280,7 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 		| DeviceCommand::PressKey { .. }
 		| DeviceCommand::Scroll { .. }
 		| DeviceCommand::ScrollTo { .. }
+		| DeviceCommand::Drag { .. }
 		| DeviceCommand::Swipe { .. }
 		| DeviceCommand::Back { .. }
 		| DeviceCommand::Rotate { .. }) => input_document(command, inventory),
@@ -1373,6 +1414,27 @@ fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> R
 			let step = Step::ScrollTo {
 				locator: locator.locator()?,
 				direction: direction.map(Into::into),
+			};
+			action_document(&target, step, &then, inventory)
+		}
+		DeviceCommand::Drag {
+			target,
+			ends,
+			from,
+			to,
+			hold,
+			duration,
+			then,
+		} => {
+			let mut ends = ends.into_iter().chain(from).chain(to);
+			let (Some(start), Some(end)) = (ends.next(), ends.next()) else {
+				bail!("a drag goes from one place to another: `lk device drag \"@e3\" 200,640`");
+			};
+			let step = Step::Drag {
+				start,
+				end,
+				hold_ms: hold,
+				duration_ms: duration,
 			};
 			action_document(&target, step, &then, inventory)
 		}

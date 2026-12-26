@@ -156,9 +156,20 @@ impl Found {
 		&self.entry
 	}
 
+	pub(super) fn middle(&self) -> Point {
+		Point {
+			x: self.x,
+			y: self.y,
+		}
+	}
+
+	/// What the element is and where, after `verb`.
+	pub(super) fn words(&self, verb: &str) -> String {
+		snapshot::format_ref_action(verb, &self.id, &self.entry, self.x, self.y)
+	}
+
 	fn report(&self, verb: &str) -> StepValue {
-		let text = snapshot::format_ref_action(verb, &self.id, &self.entry, self.x, self.y);
-		StepValue::text(text)
+		StepValue::text(self.words(verb))
 	}
 }
 
@@ -823,7 +834,7 @@ fn matching_by(entries: &[RefEntry], is_named: impl Fn(&RefEntry) -> bool) -> Ve
 	found.into_iter().cloned().collect()
 }
 
-fn name(locator: &Locator) -> String {
+pub(super) fn name(locator: &Locator) -> String {
 	match locator {
 		Locator::Id(id) => format!("id {id:?}"),
 		Locator::AccessibilityId(id) => format!("accessibility id {id:?}"),

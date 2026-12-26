@@ -31,6 +31,22 @@ li {
 	justify-content: space-between;
 	padding: 0.5rem 0;
 }
+.column {
+	border: 1px solid;
+	border-radius: 0.5rem;
+	margin: 1rem 0;
+	padding: 0 1rem 1rem;
+}
+.card {
+	background: Canvas;
+	border: 1px solid;
+	border-radius: 0.5rem;
+	margin: 0.5rem 0;
+	padding: 0.75rem;
+	-webkit-user-drag: element;
+	user-select: none;
+	-webkit-user-select: none;
+}
 .round {
 	border-radius: 50%;
 	font-size: 2rem;

@@ -441,6 +441,29 @@ export default {
 			},
 		},
 		{
+			id: "home-screen-dock",
+			app: "Home screen",
+			skill: "drag",
+			prompt:
+				"Put the Maps app's icon in the dock at the bottom of the home screen.",
+			check: () =>
+				eventually(
+					context,
+					() => {
+						const { out } = context.sh("plutil", [
+							"-extract",
+							"buttonBar",
+							"json",
+							"-o",
+							"-",
+							join(data(context), "Library/SpringBoard/IconState.plist"),
+						]);
+						return out;
+					},
+					(value) => value.includes("com.apple.Maps"),
+				),
+		},
+		{
 			id: "two-apps",
 			app: "Contacts and Safari",
 			skill: "across apps",
@@ -454,9 +477,6 @@ export default {
 				),
 		},
 		...siteTasks(context, "Safari"),
-		// LeptosKit's gestures don't get the finger on iOS yet.
-		...(context.options.app
-			? kitTasks(context).filter(({ skill }) => skill !== "gesture")
-			: []),
+		...(context.options.app ? kitTasks(context) : []),
 	],
 };
