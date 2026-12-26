@@ -53,6 +53,19 @@ struct MacPressTests {
         #expect(scene.events == [0])
     }
 
+    /// VoiceOver opens an empty menu over the new page when a link changes it at once.
+    @Test func linksFollowOnceVoiceOverIsDoneWithThePress() throws {
+        let scene = try Scene(#"{"accessibility_label":"Open room 12","aria":{"role":"link"}}"#)
+        let press = try scene.press()
+        #expect(press.accessibilityRole() == .link)
+        #expect(press.accessibilityPerformPress())
+        #expect(press.accessibilityPerformPress())
+        #expect(scene.events.isEmpty)
+
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+        #expect(scene.events == [0])
+    }
+
     @Test func disabledPressablesStayFoundButCannotBePressed() throws {
         let scene = try Scene(#"{"accessibility_label":"Collect","enabled":false}"#)
         let press = try scene.press()

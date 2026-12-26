@@ -213,11 +213,23 @@ final class PressView: TablePartView {
         NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
     }
 
+    /// A link waits a moment. When the page changes before VoiceOver is done with the press, VoiceOver opens an
+    /// empty menu of places to jump to, over the new page.
     override func accessibilityPerformPress() -> Bool {
-        guard isAccessibilityEnabled(), let onActivate else { return false }
-        onActivate()
+        guard isAccessibilityEnabled(), onActivate != nil else { return false }
+
+        if accessibilityRole() == .link {
+            NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(followLink), object: nil)
+            perform(#selector(followLink), with: nil, afterDelay: 0.2)
+        } else {
+            onActivate?()
+        }
 
         return true
+    }
+
+    @objc private func followLink() {
+        if superview != nil, isAccessibilityEnabled() { onActivate?() }
     }
 
     override func mouseDown(with event: NSEvent) {
