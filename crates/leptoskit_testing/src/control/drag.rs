@@ -10,6 +10,7 @@ use serde::Deserialize;
 use serde::Deserializer;
 use serde::Serialize;
 use serde::de::Error as _;
+use serde_json::Map;
 use serde_json::Value;
 
 use super::Error;
@@ -33,8 +34,10 @@ const HOLD_IOS_MS: u64 = 450;
 /// How long the move takes.
 const MOVE_MS: u64 = 600;
 
-const HELP: &str = "a drag starts and ends at \"@e3\" for a snapshot ref, any other string for \
-                    visible text, or \"120,300\" for a point";
+/// The part of a row's height by which a drop misses the edge of the row.
+const INSET: i64 = 6;
+
+const HELP: &str = "write \"@e3\" for a snapshot ref, \"120,300\" for a point, or visible text";
 
 /// Where a drag starts or ends.
 ///
@@ -104,7 +107,7 @@ impl Side {
 			0 => row.y2 - row.y1,
 			height => height.min(row.y2 - row.y1),
 		};
-		let inset = (height / 6).max(1);
+		let inset = (height / INSET).max(1);
 
 		let y = match (self, same_list, from_y < middle) {
 			(Self::Above, true, true) => row.y1 - inset,
@@ -121,6 +124,7 @@ impl Side {
 pub(super) fn points(start: Bounds, end: Bounds, side: Option<Side>) -> (Point, Point) {
 	let middle = |bounds: Bounds| {
 		let (x, y) = bounds.center();
+
 		Point { x, y }
 	};
 
@@ -144,6 +148,18 @@ impl DragEnd {
 
 		point.map_or_else(|| Self::Element(Locator::from_short(text)), Self::Point)
 	}
+
+	fn from_fields(mut fields: Map<String, Value>) -> Result<Self, serde_json::Error> {
+		if let Some(row) = fields.remove("before") {
+			return serde_json::from_value(row).map(|before| Self::Before { before });
+		}
+
+		if let Some(row) = fields.remove("after") {
+			return serde_json::from_value(row).map(|after| Self::After { after });
+		}
+
+		serde_json::from_value(Value::Object(fields)).map(Self::Element)
+	}
 }
 
 impl<'de> Deserialize<'de> for DragEnd {
@@ -155,19 +171,7 @@ impl<'de> Deserialize<'de> for DragEnd {
 					.map(Self::Point)
 					.map_err(D::Error::custom)
 			}
-			Value::Object(mut fields) => {
-				let beside = ["before", "after"]
-					.into_iter()
-					.find_map(|side| Some((side, fields.remove(side)?)));
-				let (side, value) = beside.unwrap_or(("", Value::Object(fields)));
-				let locator = serde_json::from_value(value).map_err(D::Error::custom)?;
-
-				Ok(match side {
-					"before" => Self::Before { before: locator },
-					"after" => Self::After { after: locator },
-					_ => Self::Element(locator),
-				})
-			}
+			Value::Object(fields) => Self::from_fields(fields).map_err(D::Error::custom),
 			_ => Err(D::Error::custom(HELP)),
 		}
 	}
@@ -233,6 +237,7 @@ impl ExecutionContext {
 			TargetKind::IosSimulator | TargetKind::IosDevice => HOLD_IOS_MS,
 			_ => HOLD_MS,
 		});
+
 		let duration = duration_ms.unwrap_or(MOVE_MS);
 
 		// The start comes last. Looking for an element can put the keyboard
@@ -246,6 +251,7 @@ impl ExecutionContext {
 				(&from.spot.place, &to.spot.place)
 		{
 			let (start, end) = points(start, end, to.spot.side);
+
 			device::drag(
 				&self.target,
 				self.remote.as_ref(),
