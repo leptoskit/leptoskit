@@ -213,46 +213,23 @@ final class PressView: TablePartView {
         NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
     }
 
-    static let probe = ProcessInfo.processInfo.environment["LK_SAY"] ?? "plain"
-
-    @objc
-    private func probePress() { onActivate?() }
-
+    /// A link waits a moment. When the page changes before VoiceOver is done with the press, VoiceOver opens an
+    /// empty menu of places to jump to, over the new page.
     override func accessibilityPerformPress() -> Bool {
-        guard isAccessibilityEnabled(), let onActivate else { return false }
-        NSLog("LKPROBE press \(Self.probe) role \(String(describing: accessibilityRole()))")
-        switch Self.probe {
-        case "async": perform(#selector(probePress), with: nil, afterDelay: 0)
-        case "later1": perform(#selector(probePress), with: nil, afterDelay: 0.1)
-        case "later3": perform(#selector(probePress), with: nil, afterDelay: 0.3)
-        case "later6": perform(#selector(probePress), with: nil, afterDelay: 0.6)
-        default: onActivate()
+        guard isAccessibilityEnabled(), onActivate != nil else { return false }
+
+        if accessibilityRole() == .link {
+            NSObject.cancelPreviousPerformRequests(withTarget: self, selector: #selector(followLink), object: nil)
+            perform(#selector(followLink), with: nil, afterDelay: 0.2)
+        } else {
+            onActivate?()
         }
 
         return true
     }
 
-    override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
-        if Self.probe == "unlinked", selector == #selector(NSAccessibilityProtocol.accessibilityLinkedUIElements) {
-            return false
-        }
-
-        return super.isAccessibilitySelectorAllowed(selector)
-    }
-
-    override func accessibilityLinkedUIElements() -> [Any]? {
-        Self.probe == "unlinked" ? nil : super.accessibilityLinkedUIElements()
-    }
-
-    override func accessibilityRole() -> NSAccessibility.Role? {
-        let role = super.accessibilityRole()
-
-        return Self.probe == "button" && role == .link ? .button : role
-    }
-
-    override func accessibilityRoleDescription() -> String? {
-        Self.probe == "button" && super.accessibilityRole() == .link
-            ? "link" : super.accessibilityRoleDescription()
+    @objc private func followLink() {
+        if superview != nil, isAccessibilityEnabled() { onActivate?() }
     }
 
     override func mouseDown(with event: NSEvent) {

@@ -249,7 +249,6 @@ jobs:
         with:
           path: scratch/spoken/.leptoskit/macos/App.app
           key: hear-mac-${{ hashFiles('crates/leptoskit*/src/**', 'crates/leptoskit_bridge_ffi/**', 'scratch/spoken/**') }}
-          restore-keys: hear-mac-
       - name: install rust
         if: steps.app.outputs.cache-matched-key == ''
         uses: ./.github/actions/rust
@@ -286,15 +285,11 @@ jobs:
           defaults read -g AppleKeyboardUIMode; swift -e "$enabled"
           (sleep 45; swift -e "$enabled") &
           node scratch/hear/mac.js "$PWD/$app" hear \
-            "link@plain=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:plain next key:Escape wait:1000 next" \
-            "link@async=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:async next key:Escape wait:1000 next" \
-            "link@later1=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:later1 next key:Escape wait:1000 next" \
-            "link@later3=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:later3 next key:Escape wait:1000 next" \
-            "link@later6=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:later6 next key:Escape wait:1000 next" \
-            "link@unlinked=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:unlinked next key:Escape wait:1000 next" \
-            "link@button=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:button next key:Escape wait:1000 next" \
-            "again@plain=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:again next key:Escape wait:1000 next" \
-            "space=until:Lists act wait:1500 until:Open_room_12 key:Space wait:3000 next until:Back act wait:2500 next shot:back"
+            "one=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:one next wait:1000" \
+            "two=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:two next wait:1000" \
+            "three=until:Lists act wait:1500 until:Open_room_12 act wait:3000 shot:three next wait:1000" \
+            "back=until:Lists act wait:1500 until:Open_room_12 act wait:3000 until:Back act wait:2500 next act wait:1500" \
+            "space=until:Lists act wait:1500 until:Open_room_12 key:Space wait:3000 next"
 
       - name: pack the app
         run: tar czf app.tgz scratch/spoken/.leptoskit/macos/App.app
