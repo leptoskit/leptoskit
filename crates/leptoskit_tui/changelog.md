@@ -4,6 +4,116 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+#### Keyboard shortcuts and `on_key` on Linux and Windows
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3df0480](https://github.com/leptoskit/leptoskit/commit/3df04808306e9380da0eb9b95dadd79c989e7c5b)
+
+Linux and Windows apps now hear the keyboard. `on_key` gets each key press before the focused control acts on it, and `use_shortcut` runs wherever focus is, as on the web. The arrow keys work in `Tabs`, `RadioGroup` and `Menu`, and the arrow keys, Enter and Escape work in a `ComboBox` on Linux.
+
+Shortcuts also run in terminal apps, where `Shortcut::primary` means Ctrl on every computer, and `F1` to `F12` reach `on_key` there.
+
+A new app has this from the start. An app made with an earlier version keeps its own `linux/src/main.rs` and `windows/src/main.rs`: compare them with a newly generated app and add the `set_key_listener` call. An app that hosts `GtkBackend` or `WindowsBackend` itself does the same:
+
+```rust
+backend.set_key_listener(move |node, key| {
+	surface.dispatch_event(node, &NativeEvent::Key(key.clone()))
+});
+```
+
+On Linux, a menu that was opened a second time closed again at once. It now stays open.
+
+A recorded trace no longer shows the letters a person typed when it is set to hide text.
+
+#### Native apps say which screen you came to
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [af589bc](https://github.com/leptoskit/leptoskit/commit/af589bca6db995bac589061598c984455f3c578f)
+
+Going to another screen, or back, said nothing to someone who doesn't see it. Now the new screen's level 1 heading is where a screen reader goes. On iOS and Android, VoiceOver and TalkBack move to it. On macOS, Windows and Linux the screen reader says it, and in a terminal the cursor waits on it. A press on a tab leaves the screen reader on the tab, as in a phone's own tab bars.
+
+`Element::focus_on` does the same for any `Text` on a computer, where it did nothing before. A router of your own can provide `leptoskit_native::Arrival` as context for the same effect.
+
+#### Mirror controls, grids, and sideways scrolling
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f788362](https://github.com/leptoskit/leptoskit/commit/f788362c5fc3e41cfba380dfadc617628db8c82c)
+
+In a right-to-left language, sliders and progress bars fill from the right on every platform, the web's `Switch` turns on towards the left, and the left arrow key raises a slider. Grids place their columns from the right on native platforms, as they do in a browser.
+
+A sideways `ScrollView` starts at its right end and reaches everything in it. Its `scroll_offset` and its scroll events count from there too, so a sideways `VirtualList`, `DynamicVirtualList`, or `VirtualGrid` works in either direction without changes.
+
+Generated Android apps declare `android:supportsRtl="true"`, without which Android ignores an app's direction. Set it to `false` in your own manifest to opt out. HarmonyOS apps align and shape right-to-left text.
+
+The terminal now scrolls to a `ScrollView`'s `scroll_offset` and to a revealed element, and so do apps built on the `leptoskit_android` backend.
+
+#### The terminal's cursor follows focus
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [b49b528](https://github.com/leptoskit/leptoskit/commit/b49b528b472345a8743a278e87aaad984e159d94)
+
+Screen readers in a terminal read the text where the cursor is. It was hidden except in a text field, and stayed wherever the last change was drawn, so moving through buttons, checkboxes and list rows with Tab said nothing about them. Each frame now leaves it at the start of the focused control, still hidden.
+
+`Buffer::hidden_cursor` and `Buffer::set_hidden_cursor` hold the place.
+
+### Fixes
+
+#### The caret stays at the text being typed
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [6569644](https://github.com/leptoskit/leptoskit/commit/6569644c11042f78fac39fca7f985189e3bd9169) · _Last updated in:_ [4818358](https://github.com/leptoskit/leptoskit/commit/48183589ff19d01ea792573aec792ce2b438f368)
+
+When your app replaces the text of a field someone is typing in, the caret now stays before the same text as it was. A field that groups the digits of a number keeps the caret at the digit just typed, and picking a suggestion puts it behind the suggestion. On Linux, Windows and in the terminal, and in a Rust app that hosts `leptoskit_android` itself, the caret kept its old distance from the start: typing 12345 into a field that shows 12,345 gave 12,354. On the web it jumped to the end, also when the person was correcting a letter in the middle. Generated iOS and Android apps already did this.
+
+A backend of your own can use the same rule: `leptoskit_native::caret_in_new_text`.
+
+#### Keep typed text in fields without a value
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [5004cec](https://github.com/leptoskit/leptoskit/commit/5004cec9aaf6ca6a67c57167e1bd0648abc49f79)
+
+A text field that you give no `value` now keeps what the person types on every platform. Before, it lost each letter on the web, in the terminal, and on Linux and Windows as soon as the app redrew the screen, for example to show how many letters were typed. Generated iOS, Android, and macOS apps lost the text when anything else about the field changed.
+
+A field with a `value` works as before: it goes back to the value you render. When you take the value away, the field empties once and then belongs to the person typing in it.
+
+`NumberInput` now takes typed numbers in the terminal, where only the Up and Down keys worked, and it shows its value and reports changes on Windows, where it did neither. `NativeKind::is_text_field` tells a backend which kinds a person types into.
+
+On HarmonyOS, submitting a field without a `value` now sends the text in it instead of nothing.
+
+Backends can ask `NativeProps::field_text` and `NativeProps::field_text_after` what to write into a field.
+
+#### Half-ticked checkboxes on every platform
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [70c6bd8](https://github.com/leptoskit/leptoskit/commit/70c6bd8a03da315e669f8554cd0fb0089a6f2ea1)
+
+`Checkbox(false).indeterminate(true)` stands for several other boxes of which some are ticked. Only the web and Linux showed it. Now every platform does, and its screen reader says that the box is mixed. A press proposes the opposite of the box's own value, as on the web.
+
+VoiceOver on iOS also says it in the user's language for a control you drew yourself with `aria_checked` or `aria_pressed`, where it read the English word "mixed".
+
+TalkBack has no word of its own for such a box and called it "not checked". It now says "Partially checked", or what the app puts in the new `partially_checked` of `ComponentLabels`.
+
+#### Scroll an open popover with its anchor
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [0a11dd7](https://github.com/leptoskit/leptoskit/commit/0a11dd734d56619f435e17b2e7d5cf726495c274)
+
+On Linux, on Windows and in the terminal an open `Popover` or `Tooltip` stayed where it was when the page behind it scrolled, so a menu ended up beside something else. It now moves with the element it hangs from, as it already did on macOS, iOS and Android.
+
+A backend whose platform doesn't move popovers itself says so with `NativeBackend::popovers_stay_put`, and a host that owns a `NativeSurface` calls `NativeSurface::follow_scroll` after a scroll. Apps don't need to change anything.
+
+#### Build-time static Tailwind CSS and slimmer Wasm bundles
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bd885d3](https://github.com/leptoskit/leptoskit/commit/bd885d3673faa92a41c0b22df3813f08a82fd065)
+
+- Extract static Tailwind utilities at build time into `pkg/leptoskit-tailwind.css` for release web and browser extension builds, stripping the runtime Tailwind parser, palette tables, and CSS emitter from the `.wasm` binary while automatically falling back when dynamic class parsing (`try_class`, `Tailwind::parse`, `leptoskit_agent_ui`, `leptoskit_auth_ui`) is used.
+- Target-gate `leptoskit_yoga`'s layout solver, `leptoskit_native`'s `NativeSurface` / gesture arena, and `leptoskit`'s `config` / `plugin` crates off `wasm32` targets, and parse SSR hydration payloads without pulling `serde_json` into browser clients.
+- Gate `--emit-relocs` on actual `#[lazy]` / `wasm_split` usage, make `schemars` optional behind `server` in scaffolded `shared` crates, and count `pkg/*.css` honestly in `BundleReport` and `size_bench.ts`.
+
+#### Scroll a terminal page to the control with focus
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [b3972bd](https://github.com/leptoskit/leptoskit/commit/b3972bdeb3fcb4e8017f40e07339d2ec2b96c023)
+
+Tab moved the focus to a control below the edge of a `ScrollView` and the page stayed where it was, so the control that would answer the keys could not be seen. Every page around the control now scrolls as little as it takes to show it, also when the app moves the focus or sends the reader to a heading. A click leaves the page alone.
+
+Focus that moves in a commit from a timer or a finished call is also reported at once. Before, its `Blur` and `Focus` events waited for the next key.
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

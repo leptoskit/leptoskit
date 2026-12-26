@@ -4,6 +4,1950 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+Grouped release for `release`.
+
+### Features
+
+#### Lay out right-to-left languages from the root
+
+_Packages:_ 🟠 _leptoskit_yoga_, 🟠 _leptoskit_native_, 🟠 _leptoskit_web_, 🟠 _leptoskit_l10n_, 🟠 _leptoskit_, 🟢 _leptoskit_appkit_, 🟢 _leptoskit_uikit_, 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bcf6a14](https://github.com/leptoskit/leptoskit/commit/bcf6a14c3c00a863fc8ae62199aaaf688b0ffdbe)
+
+Set the direction once, on the outermost element, and everything inside follows: `View().direction(l10n.locale().direction())`. Before, an Arabic or Hebrew screen had to set `Direction::Rtl` on every element. `Locale::direction` says which way a language runs.
+
+Tailwind's logical utilities work on every platform: `ms-*`, `me-*`, `ps-*`, `pe-*`, `start-*`, `end-*`, `border-s`, `border-e`, and `rounded-s`, `-e`, `-ss`, `-se`, `-es`, `-ee`. The `ltr:` and `rtl:` variants apply a class in one direction only.
+
+On the web, an element that sets its direction gets the HTML `dir` attribute instead of the CSS `direction` property.
+
+`Direction` is in the prelude, and has a third value, `Inherit`, and it is the default. A `match` over it needs one more arm; `Direction::is_rtl` is usually shorter.
+
+#### Mirror controls, grids, and sideways scrolling
+
+_Packages:_ 🟠 _leptoskit_yoga_, 🟠 _leptoskit_native_, 🟠 _leptoskit_testing_, 🟠 _leptoskit_tui_, 🟠 _leptoskit_appkit_, 🟠 _leptoskit_android_, 🟠 _leptoskit_windows_, 🟠 _leptoskit_platform_harmonyos_, 🟠 _leptoskit_web_, 🟠 _leptoskit_virtual_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f788362](https://github.com/leptoskit/leptoskit/commit/f788362c5fc3e41cfba380dfadc617628db8c82c)
+
+In a right-to-left language, sliders and progress bars fill from the right on every platform, the web's `Switch` turns on towards the left, and the left arrow key raises a slider. Grids place their columns from the right on native platforms, as they do in a browser.
+
+A sideways `ScrollView` starts at its right end and reaches everything in it. Its `scroll_offset` and its scroll events count from there too, so a sideways `VirtualList`, `DynamicVirtualList`, or `VirtualGrid` works in either direction without changes.
+
+Generated Android apps declare `android:supportsRtl="true"`, without which Android ignores an app's direction. Set it to `false` in your own manifest to opt out. HarmonyOS apps align and shape right-to-left text.
+
+The terminal now scrolls to a `ScrollView`'s `scroll_offset` and to a revealed element, and so do apps built on the `leptoskit_android` backend.
+
+#### Build-time static Tailwind CSS and slimmer Wasm bundles
+
+_Packages:_ 🟠 _leptoskit_yoga_, 🟠 _leptoskit_native_, 🟠 _leptoskit_web_, 🟠 _leptoskit_cli_, 🟠 _leptoskit_, 🟢 _leptoskit_tui_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bd885d3](https://github.com/leptoskit/leptoskit/commit/bd885d3673faa92a41c0b22df3813f08a82fd065)
+
+- Extract static Tailwind utilities at build time into `pkg/leptoskit-tailwind.css` for release web and browser extension builds, stripping the runtime Tailwind parser, palette tables, and CSS emitter from the `.wasm` binary while automatically falling back when dynamic class parsing (`try_class`, `Tailwind::parse`, `leptoskit_agent_ui`, `leptoskit_auth_ui`) is used.
+- Target-gate `leptoskit_yoga`'s layout solver, `leptoskit_native`'s `NativeSurface` / gesture arena, and `leptoskit`'s `config` / `plugin` crates off `wasm32` targets, and parse SSR hydration payloads without pulling `serde_json` into browser clients.
+- Gate `--emit-relocs` on actual `#[lazy]` / `wasm_split` usage, make `schemars` optional behind `server` in scaffolded `shared` crates, and count `pkg/*.css` honestly in `BundleReport` and `size_bench.ts`.
+
+- **TalkBack says "Link" and "Tab".** Android has no word for a link or a tab, so in generated apps TalkBack called both a button. It now says "Link" and "Tab", or the app's own words: `ComponentLabels` has a `link` and a `tab` for `provide_component_labels`. _Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [2ea36d3](https://github.com/leptoskit/leptoskit/commit/2ea36d3a5df38b252915700026ad3ee32eb335f5)
+
+#### Tell TalkBack about roles and states
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_android_, 🟠 _leptoskit_platform_harmonyos_, 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [126942c](https://github.com/leptoskit/leptoskit/commit/126942c16ccd3d023cc3fed99b47cd075fd87be6)
+
+In a generated Android app, TalkBack now hears each element's role, its place in a list, and whether it is checked, pressed, selected, expanded, required, invalid, or read-only. A person can expand and collapse a control with TalkBack's own actions. Dialogs announce themselves by name, and a named link or picture reads as one item.
+
+Apps built on the `leptoskit_android` backend get the same. Before, that backend ignored every role, state, and live region, and swapped the expand and collapse actions.
+
+`Status` and `Alert` announce their changes in generated apps without `aria_live`. HarmonyOS reads an element's description and value text, and a named link or picture as one item.
+
+#### Fit text, switches and corners to their boxes
+
+_Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_appkit_, 🟢 _leptoskit_uikit_, 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1bb864d](https://github.com/leptoskit/leptoskit/commit/1bb864dc8b1e56934de97935b358021ef623ca2c)
+
+- **Padding on text:** padding and borders set directly on a `Text`, `TextInput`, `PasswordInput`, `NumberInput` or `TextArea` now move the text in from the edges on iOS, Android and macOS. Before, the box grew but the text stayed at its edge. `NativeSurface` passes the space to backends as the new `content_insets` property. Padding given as a percentage still takes its space in layout but does not move the text.
+- **Cut-off text on iOS:** text no longer loses its top or bottom after a screen change. A reused label kept the line height of the text it showed before.
+- **Switches on iOS:** generated apps scale a `Switch` to the space layout gives it, as `leptoskit_uikit` does, so the wider iOS 26 switch no longer runs past its row.
+- **`rounded-full` on macOS:** generated apps limit a corner radius to half the view's shorter side. Before, a larger radius made the view disappear.
+- **Text fields on macOS:** a field taller than its text centres the text and the placeholder.
+- **Placeholders:** on iOS and macOS a placeholder is a faded version of the field's own text colour, so it stays readable on dark fields.
+- **Pressables and VoiceOver:** generated iOS apps left every `Pressable` out of VoiceOver. It is now one button named by its label, on iOS and macOS, unless the app hides it with `aria_hidden`. One that the app stops hiding comes back, and `leptoskit_uikit` no longer shows VoiceOver a hidden one.
+- **The `switch` role:** a `Pressable` with this role is reported as the system's own switch, on or off, on iOS and macOS. Before, iOS and generated Mac apps ignored the role, and `leptoskit_appkit` reported a group.
+- **Popovers on macOS:** a popover opened again while it was still fading out now stays open.
+
+#### Going back leads to the link that was opened
+
+_Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_router_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [302ccb3](https://github.com/leptoskit/leptoskit/commit/302ccb38596653d2cac154301ac84547b1f0559f)
+
+In a native app, going back moved a screen reader's cursor to the heading of the screen, and someone in a long list had to find their place again. It now moves to the link they had followed, or to the heading when the link is gone. Links in a `For` are built later, and there it is still the heading.
+
+`Arrival::lead_to` is new, for an app with a router of its own.
+
+#### The caret stays at the text being typed
+
+_Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_tui_, 🟢 _leptoskit_android_, 🟢 _leptoskit_gtk_, 🟢 _leptoskit_windows_, 🟢 _leptoskit_web_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [6569644](https://github.com/leptoskit/leptoskit/commit/6569644c11042f78fac39fca7f985189e3bd9169) · _Last updated in:_ [4818358](https://github.com/leptoskit/leptoskit/commit/48183589ff19d01ea792573aec792ce2b438f368)
+
+When your app replaces the text of a field someone is typing in, the caret now stays before the same text as it was. A field that groups the digits of a number keeps the caret at the digit just typed, and picking a suggestion puts it behind the suggestion. On Linux, Windows and in the terminal, and in a Rust app that hosts `leptoskit_android` itself, the caret kept its old distance from the start: typing 12345 into a field that shows 12,345 gave 12,354. On the web it jumped to the end, also when the person was correcting a letter in the middle. Generated iOS and Android apps already did this.
+
+A backend of your own can use the same rule: `leptoskit_native::caret_in_new_text`.
+
+#### A `ComboBox` says its suggestions
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_aria_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [fdf7e60](https://github.com/leptoskit/leptoskit/commit/fdf7e60d9c0f5d13c2ab42719a6479d96440c730)
+
+The list of a `ComboBox` opens while focus stays in the field, so screen reader users did not learn that it was there. They now hear how many options it shows, "Suggestions: 3", or that nothing matches. On iOS, Android, macOS, Windows and Linux they also hear each option the arrow keys move to, which only browsers said, and whether it can be picked.
+
+`ComponentLabels` holds these words as `suggestions`, `no_matches`, `loading` and `unavailable`, so an app translates them once. `empty_text` and `loading_text` still set them for a single `ComboBox`. The new `component_labels()` returns the words in force, for component libraries that have built-in words of their own.
+
+#### Translate the words built into components
+
+_Packages:_ 🟠 _leptoskit_native_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [c051089](https://github.com/leptoskit/leptoskit/commit/c0510895fbce46e02ef86f8f5724fea44906b508)
+
+`Pagination`, `Sheet`, `Breadcrumb` and toasts say a few words of their own: "Previous", "Next", "Close", and names for screen readers such as "Dismiss notification". An app can now give them in its own language, once, where it starts:
+
+```rust
+provide_component_labels(move || ComponentLabels {
+	previous: l10n.previous().to_owned(),
+	next: l10n.next().to_owned(),
+	..ComponentLabels::default()
+});
+```
+
+They stay English in an app that provides none.
+
+#### Add DirectHost direct-native runtime and iOS AOT support
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_wasm_, 🟠 _leptoskit_cli_, 🟠 _leptoskit_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [5221fa7](https://github.com/leptoskit/leptoskit/commit/5221fa7f0ef757452a0c75241ac82eed34977ae7)
+
+- Add `leptoskit_native::DirectHost` (re-exported from `leptoskit::native` and `leptoskit::prelude`) to render portable Rust views directly onto `NativeSurface` without linking `wasmi`, `wasmtime`, or the Wasm wire ABI. Supports reactive signals, bindings, `For`/`Show` regions, `remember` screen state, `direct::viewport()`/`direct::unchanged()`, and `Element::memo` subtree skipping.
+- Skip Wasm guest compilation and `app.wasm`/`app.cwasm` bundling in `leptoskit native build` for Linux, Windows, and TUI desktop runners that mount through `DirectHost`.
+- Export `leptoskit::wasm` when `leptoskit/compiled-only` is enabled, and configure Wasmtime explicit bounds checks (`signals_based_traps(false)`, zero guard reservation) for `aarch64-apple-ios` and `aarch64-apple-ios-sim` via `leptoskit_wasm::precompile_ios`.
+- Add the `screen-direct.*` native benchmark suite to `leptoskit_bench` to compare direct-native execution alongside `wasmi` and `wasmtime` across all native targets (including iOS).
+
+#### Say which language a screen is in
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_web_, 🟠 _leptoskit_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [9f39a99](https://github.com/leptoskit/leptoskit/commit/9f39a99a7f283e362c7003d6b938dbb3bf1c655e)
+
+`Element::language` names the language of an element and everything inside it, so a screen reader speaks Arabic with an Arabic voice instead of an English one. Set it on the outermost element, beside the direction:
+
+```rust
+View().language(l10n.locale()).direction(l10n.locale().direction())
+```
+
+On the web it is HTML's `lang` attribute, and the outermost element's is also the `lang` of a server-rendered page. VoiceOver and TalkBack get it in generated iOS and Android apps. Words in another language can name their own.
+
+#### Keep typed text in fields without a value
+
+_Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_tui_, 🟢 _leptoskit_appkit_, 🟢 _leptoskit_uikit_, 🟢 _leptoskit_android_, 🟢 _leptoskit_gtk_, 🟢 _leptoskit_windows_, 🟢 _leptoskit_platform_harmonyos_, 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_web_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [5004cec](https://github.com/leptoskit/leptoskit/commit/5004cec9aaf6ca6a67c57167e1bd0648abc49f79)
+
+A text field that you give no `value` now keeps what the person types on every platform. Before, it lost each letter on the web, in the terminal, and on Linux and Windows as soon as the app redrew the screen, for example to show how many letters were typed. Generated iOS, Android, and macOS apps lost the text when anything else about the field changed.
+
+A field with a `value` works as before: it goes back to the value you render. When you take the value away, the field empties once and then belongs to the person typing in it.
+
+`NumberInput` now takes typed numbers in the terminal, where only the Up and Down keys worked, and it shows its value and reports changes on Windows, where it did neither. `NativeKind::is_text_field` tells a backend which kinds a person types into.
+
+On HarmonyOS, submitting a field without a `value` now sends the text in it instead of nothing.
+
+Backends can ask `NativeProps::field_text` and `NativeProps::field_text_after` what to write into a field.
+
+- **Generated apps know how far a page is scrolled.** In a generated app, layout took every scroll view to be at its start. A `Menu`, a `ComboBox` list or a `Tooltip` on a scrolled page opened too low on Android, `reveal` could scroll a page that already showed the element, and a sideways scroll view in a right-to-left app reported its offset from the wrong end. `NativeSurface::note_scroll` now takes what the platform reports. _Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_wasm_ _Owner:_ Ifiok Jr. · _Introduced in:_ [1d1fa1d](https://github.com/leptoskit/leptoskit/commit/1d1fa1db7805086e7c9eeddff97bcb06365a39d5)
+
+#### Half-ticked checkboxes on every platform
+
+_Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_tui_, 🟢 _leptoskit_appkit_, 🟢 _leptoskit_uikit_, 🟢 _leptoskit_android_, 🟢 _leptoskit_windows_, 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [70c6bd8](https://github.com/leptoskit/leptoskit/commit/70c6bd8a03da315e669f8554cd0fb0089a6f2ea1)
+
+`Checkbox(false).indeterminate(true)` stands for several other boxes of which some are ticked. Only the web and Linux showed it. Now every platform does, and its screen reader says that the box is mixed. A press proposes the opposite of the box's own value, as on the web.
+
+VoiceOver on iOS also says it in the user's language for a control you drew yourself with `aria_checked` or `aria_pressed`, where it read the English word "mixed".
+
+TalkBack has no word of its own for such a box and called it "not checked". It now says "Partially checked", or what the app puts in the new `partially_checked` of `ComponentLabels`.
+
+#### Keyboard shortcuts and `on_key` on Linux and Windows
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_tui_, 🟠 _leptoskit_gtk_, 🟠 _leptoskit_windows_, 🟠 _leptoskit_cli_, 🟢 _leptoskit_wasm_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3df0480](https://github.com/leptoskit/leptoskit/commit/3df04808306e9380da0eb9b95dadd79c989e7c5b)
+
+Linux and Windows apps now hear the keyboard. `on_key` gets each key press before the focused control acts on it, and `use_shortcut` runs wherever focus is, as on the web. The arrow keys work in `Tabs`, `RadioGroup` and `Menu`, and the arrow keys, Enter and Escape work in a `ComboBox` on Linux.
+
+Shortcuts also run in terminal apps, where `Shortcut::primary` means Ctrl on every computer, and `F1` to `F12` reach `on_key` there.
+
+A new app has this from the start. An app made with an earlier version keeps its own `linux/src/main.rs` and `windows/src/main.rs`: compare them with a newly generated app and add the `set_key_listener` call. An app that hosts `GtkBackend` or `WindowsBackend` itself does the same:
+
+```rust
+backend.set_key_listener(move |node, key| {
+	surface.dispatch_event(node, &NativeEvent::Key(key.clone()))
+});
+```
+
+On Linux, a menu that was opened a second time closed again at once. It now stays open.
+
+A recorded trace no longer shows the letters a person typed when it is set to hide text.
+
+#### Linux apps show Select and ColorPicker
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_gtk_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1be9d2a](https://github.com/leptoskit/leptoskit/commit/1be9d2a4f4d59ed23bbb77976974059007bce3e4)
+
+A `Select` and a `ColorPicker` were blank on Linux. A `Select` is now a GTK drop-down: it shows its placeholder until the app has a value, names its groups, greys out options that are off, and tells the app only what a person chooses. A `ColorPicker` is GTK's colour button and reports `#rrggbb`. A screen reader says the name of either and what it shows.
+
+`NativeProps::select_rows` gives other native backends the same list, one `SelectRow` for each line. A `Select` now also carries its padding in `content_insets`, as text fields do.
+
+- **Style disabled controls with `disabled:` classes.** `disabled:opacity-50` and any other utility now apply to a control that is disabled, and to what is inside it, in the browser and in native apps. Until now an app had to choose the look in Rust, or write CSS that native apps never read, so a disabled button of the app's own drawing looked ready to press on a phone. _Packages:_ 🟠 _leptoskit_native_ _Owner:_ Ifiok Jr. · _Introduced in:_ [7cbc838](https://github.com/leptoskit/leptoskit/commit/7cbc8381b88494604152a30bc1c0a271193a2fb3)
+- **Screen readers call a link a link on every platform.** A `Link`, a `Pressable` with an `href` and a router link were read as buttons by screen readers on phones and desktops. They now read as links, as they already did in the browser. The items of a navigator's tab bar and drawer are router links, so they read as links too. An element with a role of its own keeps it. _Packages:_ 🟠 _leptoskit_native_ _Owner:_ Ifiok Jr. · _Introduced in:_ [8f36d8e](https://github.com/leptoskit/leptoskit/commit/8f36d8ee50bf0cb76503245b796b62d3c51f894c)
+
+#### Native apps say which screen you came to
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_tui_, 🟠 _leptoskit_appkit_, 🟠 _leptoskit_gtk_, 🟠 _leptoskit_windows_, 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_router_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [af589bc](https://github.com/leptoskit/leptoskit/commit/af589bca6db995bac589061598c984455f3c578f)
+
+Going to another screen, or back, said nothing to someone who doesn't see it. Now the new screen's level 1 heading is where a screen reader goes. On iOS and Android, VoiceOver and TalkBack move to it. On macOS, Windows and Linux the screen reader says it, and in a terminal the cursor waits on it. A press on a tab leaves the screen reader on the tab, as in a phone's own tab bars.
+
+`Element::focus_on` does the same for any `Text` on a computer, where it did nothing before. A router of your own can provide `leptoskit_native::Arrival` as context for the same effect.
+
+#### Let native apps show as much as they have memory for
+
+_Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_bridge_ffi_, 🟠 _leptoskit_wasm_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f473cd8](https://github.com/leptoskit/leptoskit/commit/f473cd84b59964585dc1e51e46bddfb4ae91384e)
+
+A native app no longer stops with a render limit error because a screen holds a lot. These limits are gone:
+
+- 4,096 elements on the screen
+- 64 KiB of text and other properties in one element, and 4 MiB in all of them
+- 32 MiB of changes waiting to be drawn, and 64 MiB in one update
+- 16 MiB of copied screen reader text. Labels past that are now cut short, and the app keeps running.
+
+An app may now use 512 MiB of memory instead of 64 MiB, and run five times as many instructions in one turn. It still stops if it passes either of them, for example when it changes its interface in a loop that never ends.
+
+When Rust plugins answer many calls in a row and each answer changes much of the screen, the platform now draws in between.
+
+A text with more than 65,535 styled spans, or an animation with more than 255 keyframes, no longer stops the app either. On Android, spans with an underline, a link, or a size of their own now keep their colors and weights.
+
+In `leptoskit_wasm`, `MAX_RENDER_ALLOCATED_NODES`, `MAX_NODE_PROPERTY_BYTES`, and `MAX_RENDER_COMMIT_BYTES` are removed, and `MAX_RENDER_WORK` is a `u64`.
+
+- **Hear focus come and go with `on_focus` and `on_blur`.** `on_focus` runs when focus comes to an element or to one inside it, and `on_blur` when it leaves. Both take a closure, like `on_press`, so a field can check what was typed once the person is done with it. Before, this took `.on(NativeEventSlot::Blur, ..)` and an `EventOutcome`, which still work. _Packages:_ 🟠 _leptoskit_native_ _Owner:_ Ifiok Jr. · _Introduced in:_ [efa84b6](https://github.com/leptoskit/leptoskit/commit/efa84b6028522e2ed1b9041842ce4475a8280ab6)
+
+#### One rule for what screen readers announce
+
+_Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_appkit_, 🟢 _leptoskit_uikit_, 🟢 _leptoskit_gtk_, 🟢 _leptoskit_windows_, 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a50752a](https://github.com/leptoskit/leptoskit/commit/a50752ad5444edebd5f3925b7f2c27e38d57eb82)
+
+A polite live region, such as `Status`, no longer reads itself out on iOS and macOS just because its screen opens. It speaks when its text changes, as it already did on Linux and the web. To announce something new, keep the region on the screen and change its text.
+
+An `Alert` is announced as soon as it appears. In apps that use `leptoskit_appkit` or `leptoskit_windows`, which includes generated Windows apps, it was silent until its text changed.
+
+#### Each page keeps its own remembered state
+
+_Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_router_, 🟢 _leptoskit_router_codegen_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [48707d0](https://github.com/leptoskit/leptoskit/commit/48707d0bf5b96f1d29ef8eadd37487f33189eb87)
+
+A component that calls `remember` and is used on two pages carried its value from one page to the next: text typed into a search box on one page showed up in the box on another, and an open menu stayed open. Generated routes now keep a value for each page, and a layout keeps its own as before. Run `leptoskit routes` once to update `routes.rs`.
+
+An app that writes its `Render` by hand can wrap each page in the new `remember::within`.
+
+#### Tooltips, hover styles and right-clicks in desktop windows
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_testing_, 🟠 _leptoskit_appkit_, 🟠 _leptoskit_gtk_, 🟠 _leptoskit_windows_, 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_wasm_, 🟠 _leptoskit_web_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1bb864d](https://github.com/leptoskit/leptoskit/commit/1bb864dc8b1e56934de97935b358021ef623ca2c)
+
+- `Element::tooltip("Rename")` shows the platform's own tooltip: `title` in a browser, and the system tooltip in macOS, Windows, and Linux windows.
+- `hover:` classes now apply in macOS, Windows, and Linux windows, as they do on the web. The window restyles the element itself, so moving the pointer never runs the app. `NativeSurface::hover` and `NativeSurface::hovered` do the same for a custom host.
+- `Element::on_hover` and `Element::on_context_menu` report from macOS, Windows, and Linux windows, which ignored them before. On Windows the menu key reports as well, and on a Mac so does a Control-click.
+- `DirectHost` now applies `active:` and `hover:` classes too, and `WidgetTester` has `hover` and `leave`.
+- Only elements that use one of these are tracked (`RareProps::tracks_hover`, `tracks_context_menu`, and `tooltip`), and phones and watches are never sent them.
+
+#### Scroll an open popover with its anchor
+
+_Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_tui_, 🟢 _leptoskit_gtk_, 🟢 _leptoskit_windows_, 🟢 _leptoskit_wasm_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [0a11dd7](https://github.com/leptoskit/leptoskit/commit/0a11dd734d56619f435e17b2e7d5cf726495c274)
+
+On Linux, on Windows and in the terminal an open `Popover` or `Tooltip` stayed where it was when the page behind it scrolled, so a menu ended up beside something else. It now moves with the element it hangs from, as it already did on macOS, iOS and Android.
+
+A backend whose platform doesn't move popovers itself says so with `NativeBackend::popovers_stay_put`, and a host that owns a `NativeSurface` calls `NativeSurface::follow_scroll` after a scroll. Apps don't need to change anything.
+
+#### `remember` keeps its value inside `Show` and `For`
+
+_Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_web_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [fcb13fa](https://github.com/leptoskit/leptoskit/commit/fcb13fa90249b9834dd2a45993a5b79a7a8c22af)
+
+A value remembered inside `Show`, `For`, `Suspense` or `ErrorBoundary` started over each time that part of the screen updated on its own, and in the browser each time the screen was rebuilt. A press inside a `Show` that counted, opened something or moved focus could lose its effect at once. Such a part now keeps what was remembered inside it, until it stops asking for it.
+
+This also covers what is built on `remember`: a `FocusRequest`, a `RevealRequest`, `use_shortcut`, and the `Tabs`, `RadioGroup`, `Menu` and `ComboBox` of `leptoskit_aria`.
+
+In a `For`, a remembered value now follows its row when rows move, as `remember_keyed` does. Before, it stayed at its position.
+
+#### Follow the text size people set on their device
+
+_Packages:_ 🟠 _leptoskit_native_, 🟠 _leptoskit_testing_, 🟠 _leptoskit_uikit_, 🟠 _leptoskit_android_, 🟠 _leptoskit_gtk_, 🟠 _leptoskit_windows_, 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_wasm_, 🟠 _leptoskit_trace_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [44c8743](https://github.com/leptoskit/leptoskit/commit/44c8743db6b05324be368d66dcb13a9b677cbd58)
+
+Text in an iOS, Windows, or Linux app now grows with the text size the person chose in their device's settings, as it already did in a generated Android app. The app measures the larger text and lays the screen out again, also when the setting changes while it runs.
+
+A new iOS, Windows, or Linux app does this by itself, and so does an existing iOS app after its next build. In an existing Windows or Linux app, add a line to your host program before it calls `start`:
+
+```rust
+// linux/src/main.rs
+if let Some(settings) = gtk::Settings::default() {
+	host.set_text_scale(leptoskit::gtk::text_scale(&settings));
+}
+
+// windows/src/main.rs
+app.set_text_scale(WindowsWindow::text_scale());
+```
+
+To follow a change while the app runs, call it again from `connect_gtk_xft_dpi_notify` on Linux, or when `WindowsWindow::take_settings_change` returns true on Windows.
+
+`NativeSurface`, `WasmHost`, and `DirectHost` have `set_text_scale`, and `leptoskit_gtk::text_scale`, `WindowsWindow::text_scale`, `AndroidBackend::text_scale`, and `leptoskit_uikit::text_scale` read the setting. `UIKitHost` follows it by itself. `WidgetTester::set_text_scale(2.0)` shows a test what someone with text twice as large sees.
+
+- **Return a plain string from a text closure.** `Text(move || if on.get() { "On" } else { "Off" })` and `Text(move || l10n.app_title())` compile. A closure given to `Text`, `Heading`, `Status`, and the other text components can now return a `&'static str`, or anything else that becomes a `String`, without `.to_owned()`. A closure that ends in `.into()`, `.parse()`, or `.collect()` has to name its type, since `String` is no longer the only choice. _Packages:_ 🟠 _leptoskit_native_ _Owner:_ Ifiok Jr. · _Introduced in:_ [a294f58](https://github.com/leptoskit/leptoskit/commit/a294f584ef70b16775d3cf0dca4466248e7443a5)
+
+#### Run toasts in web and native apps
+
+_Packages:_ 🟠 _leptoskit_native_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e992f17](https://github.com/leptoskit/leptoskit/commit/e992f1786910ace80f77ee2370d2f305b37dd47d)
+
+A `Toaster` moved on with `poll`, which takes an `Instant`. Web apps and generated native apps run as Wasm, where `Instant::now` panics, so no toast could open or leave there by itself.
+
+`Toaster::poll_at` takes the time on any clock as a `Duration`, for example `Duration::from_millis(leptoskit::query::now_ms())`. It returns how long to wait until the next call, so an app sleeps instead of asking again and again. `pause_at` does the same for `pause`. `poll` stays for hosts that have an `Instant`, and returns the wait too.
+
+[Toasts](https://leptoskit.dev/docs/guide/33-toasts.html) shows a screen that runs them.
+
+#### `sr-only` leaves words to screen readers
+
+_Packages:_ 🟠 _leptoskit_native_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [7f6e2cf](https://github.com/leptoskit/leptoskit/commit/7f6e2cfc76ab20e3c407f075f76c6e7534c5be32)
+
+The class `sr-only` takes an element out of sight and out of the layout, and screen readers still get it, on every platform. `not-sr-only` shows it again, as in `sr-only md:not-sr-only`. Both were refused as unknown classes.
+
+`ToastViewport` uses it for the words it has screen readers announce. They used to show as plain text in the corner of the screen, beside the toast itself.
+
+#### Agents find device control, and what is off the screen
+
+_Packages:_ 🟠 _leptoskit_testing_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e884643](https://github.com/leptoskit/leptoskit/commit/e884643d1f716522ddb6ecd9f6cb771bd63fb411)
+
+Agents that use the CLI or its MCP server are now told that LeptosKit controls devices: any app on simulators, emulators, phones, and desktops, and websites. `lk skill show device-control` has it on one page, `lk mcp serve` explains it when an agent connects, and `lk device --help` begins with the loop to follow and the commands used most.
+
+```sh
+lk skill show device-control
+```
+
+A step that names something beside the screen, further down the page or on another page of an iPhone's home screen, now scrolls to it first. `scroll-to "Settings"` on the home screen goes to the page with Settings instead of opening the search.
+
+#### Android screens are read five times faster
+
+_Packages:_ 🟠 _leptoskit_testing_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f1b3092](https://github.com/leptoskit/leptoskit/commit/f1b30922b60974ab6049b0e14a8a3a3b04aa0b29)
+
+`lk device snapshot` and the steps that look for an element take about half a second on Android where they took three, and they also read a screen that never stands still, such as a running timer or the "About phone" page, where `uiautomator` gives up. The snapshot now tells where a slider is, what is a heading, whether a menu is expanded, the suggestions that lie over an app, and what the keyboard covers.
+
+Text in any language and emoji, `source`, and the names of the apps need no driver on Android any more: `lk device open "YT Music" --device <ID>` opens the app that has this name under its icon. LeptosKit puts a small helper in the device's `/data/local/tmp` for this, and installs nothing.
+
+The first start of an app on a slow emulator no longer fails after two seconds, and neither does one that begins by asking for a permission. When an app really doesn't come to the front, the error says what is there instead.
+
+#### Drive phones with refs that stay valid
+
+_Packages:_ 🟠 _leptoskit_testing_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e6b6d2e](https://github.com/leptoskit/leptoskit/commit/e6b6d2ecfcfc43c9752e2e1b7339f0446133a5bf)
+
+`lk device snapshot` prints refs such as `@e3`, and every later command takes them, on iPhones as on Android:
+
+```sh
+lk device snapshot --device "$ID" --app com.example.app
+lk device tap @e3 --device "$ID" --show
+lk device enter-text @e5 "ada@example.com" --device "$ID"
+```
+
+Before it touches an element, a command finds where that element is now. It scrolls it out from under the keyboard, and it taps a wide settings row on its switch. `--show` prints the screen afterwards.
+
+- An app, a text, a URL, and a colour mode are plain arguments: `open com.example.app`, `type-text "Ada"`, `open-url https://example.com`, `appearance dark`. The options still work.
+- New commands and steps: `press-key`, `scroll`, `scroll-to`, `hold`, `back`, `rotate`, and `swipe`; `tap --at X,Y`; `screenshot --out PATH`.
+- `lk device run` takes the file as its argument, a file with only the steps, and the target as options. A locator can be `"@e3"` or `"Save"`, and an application `"com.example.app"`.
+- `enter_text` by ref replaces the text of the input. It used to add to it.
+- Android finds elements by text and id, types, and presses keys without Appium.
+- Snapshots leave out scroll bars, keyboard keys, and what a sheet covers, and say what is further down the page.
+
+#### Control phones faster, by app name, in plain words
+
+_Packages:_ 🟠 _leptoskit_testing_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [ba4f045](https://github.com/leptoskit/leptoskit/commit/ba4f0456212fd175d56bf9815130d24f919d4d6e)
+
+An action that prints the new screen takes 3 to 5 seconds on an iPhone simulator, where it took 8 to 22. The accessibility tree is read as JSON, which WebDriverAgent writes much faster than XML, and a session opens without collecting the device's log.
+
+```sh
+lk device apps --device "$ID"
+lk device open Settings --device "$ID" --show
+lk device enter-text Volume "70%" --device "$ID"
+```
+
+- `lk device apps` (`list_apps` in a document) lists the installed apps. Every command that takes an app also takes its name.
+- `enter-text` sets sliders, and the wheels of an iPhone's date and time pickers.
+- `snapshot` lines up everything on one level, calls headings `heading`, keeps the name of a card that is partly scrolled away, and gives a web page's drop-down a ref.
+- `swipe 200,600 200,200` and `screenshot home.png` work without options.
+- The MCP tools `control`, `snapshot`, and `read_logs` answer in plain text in place of JSON, with up to four screenshots as pictures. A run that takes longer than 50 seconds answers "Not done yet", and the same call again returns its result.
+- When no Appium server answers, the error comes after 10 seconds and says how to install and start one. When a Mac asks for a password before its apps may be controlled, the error says so.
+- `rotate` turns the phone back and says why when the app on the screen has only one orientation.
+
+#### `lk device` finds what is further down a page
+
+_Packages:_ 🟠 _leptoskit_testing_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f1b3092](https://github.com/leptoskit/leptoskit/commit/f1b30922b60974ab6049b0e14a8a3a3b04aa0b29)
+
+- On an iPhone, a snapshot tells what is further down a page that ends above a tab bar or a keyboard, as every LeptosKit app with tabs does. `lk device tap "Place order"` scrolls there. Before, such elements were missing from the snapshot, or were touched through the tab bar.
+- `enter-text Donation 35%` sets an iPhone's slider to within a percent. It stopped a few percent off before.
+- With words and a control of one name on the screen, such as "Media volume" over its slider, commands use the control.
+- `tap --at`, `hold --at`, `swipe`, `pan`, `pinch`, and `screenshot` steps work on Android through `adb` alone. They asked for an Appium driver.
+- Commands can be written the way the steps are: `lk device enter_text` and `scroll_to`, and also `type` and `press`.
+- `lk skill show device-control` prints the page about all this. The installed skill pointed to it without having it.
+- An input's value shows where its lines end, as in `value="First\nSecond"`. A line break looked like a space, so an agent took the input for a single line.
+
+#### The terminal's cursor follows focus
+
+_Packages:_ 🟠 _leptoskit_tui_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [b49b528](https://github.com/leptoskit/leptoskit/commit/b49b528b472345a8743a278e87aaad984e159d94)
+
+Screen readers in a terminal read the text where the cursor is. It was hidden except in a text field, and stayed wherever the last change was drawn, so moving through buttons, checkboxes and list rows with Tab said nothing about them. Each frame now leaves it at the start of the focused control, still hidden.
+
+`Buffer::hidden_cursor` and `Buffer::set_hidden_cursor` hold the place.
+
+#### Tell VoiceOver about roles and states
+
+_Packages:_ 🟠 _leptoskit_appkit_, 🟠 _leptoskit_uikit_, 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a7fe3a9](https://github.com/leptoskit/leptoskit/commit/a7fe3a94b3a079594f25269599e30cbed4f9cbf1)
+
+In a generated macOS or iOS app, VoiceOver now hears the role, states, description, and value text you declare with ARIA: headings, links, tabs, toggle buttons, custom checkboxes and switches, selected and expanded items, dialogs, lists, and landmarks. `Status` and `Alert` announce their changes.
+
+A named view that holds other elements stays a group you can move into, so its contents are no longer hidden from VoiceOver. A named link or picture reads as one item. An `Image` with a description is found on iOS, and one without is skipped.
+
+Apps built on the `leptoskit_appkit` and `leptoskit_uikit` backends get the same. A checkbox on iOS says "on" and "off" as a switch does, and a radio button says that it is selected.
+
+#### Fit text for people who turned on bold text
+
+_Packages:_ 🟠 _leptoskit_uikit_, 🟢 _leptoskit_android_, 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f4dc534](https://github.com/leptoskit/leptoskit/commit/f4dc5343b19966af6f6656b523dd1145b76eac69)
+
+Someone can ask their device for bold text everywhere. iOS and Android 12 and later then draw every label heavier, which also makes it wider.
+
+- An iOS app measures its text again when Bold Text is switched on or off while it runs. Before, the heavier labels were cut off until the app was started again.
+- On iOS, a `TextArea` placeholder that is longer than its line continues on the next one in apps built on `leptoskit_uikit`. Before, it ran out of its box.
+- An Android app measures its text as heavy as Android draws it. Before, long labels lost their end.
+
+An iOS host you wrote around a `NativeSurface` yourself calls `leptoskit_uikit::fonts_changed()` and then `refresh_text_measurer` when `legibilityWeight` changes. `UIKitHost` does this by itself.
+
+#### iOS: suggestions lie on the page, and fields say more
+
+_Packages:_ 🟢 _leptoskit_uikit_, 🟠 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [94bc6df](https://github.com/leptoskit/leptoskit/commit/94bc6df52351acc79efe6122638d27a425693e71)
+
+In generated iOS apps, a popover that leaves the keyboard with its field, such as the list of a `ComboBox`, now lies on the page under the field. iOS showed it over the whole screen before: VoiceOver left the keyboard after each letter that opened it and couldn't go back to the field, and the list could sit behind the keyboard. It now takes the side of the field that has room, scrolls when it is longer than that, and follows the field when the page scrolls.
+
+`Element::focus_on` takes VoiceOver along to a text field, so a form can lead a person to what is wrong in it. Only the keyboard went there before. A `ColorPicker` is called what the app calls it instead of "Color", and the placeholder of an empty `TextArea` is read with the field instead of after it.
+
+After a press on a radio button, a tab or a segment, VoiceOver says that it is the selected one now, as it does in Apple's own apps.
+
+An empty landmark, such as the place toasts appear in, no longer hides the page behind it from VoiceOver.
+
+#### Announce live regions on Linux
+
+_Packages:_ 🟠 _leptoskit_gtk_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [17b50b1](https://github.com/leptoskit/leptoskit/commit/17b50b18c44c73e9f05ba0db37d8c1ab269eb9c0)
+
+A screen reader now says what changed in a `Status`, an `Alert`, or any element with `aria_live`, on systems with GTK 4.14 or newer. Assertive regions interrupt. The function is looked up when the app runs, so apps still start on GTK 4.6.
+
+An element that stops setting an ARIA property, such as `aria_selected` or `aria_expanded`, no longer keeps the old value.
+
+#### Say why a Windows or Linux app stopped
+
+_Packages:_ 🟠 _leptoskit_gtk_, 🟠 _leptoskit_windows_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3e76107](https://github.com/leptoskit/leptoskit/commit/3e761077bfdd9f74dee66cbeb87bb2413f840c8b)
+
+When a new Windows or Linux app can't go on, a message shows the reason after its window closes, and screen readers read it. Until now the window closed without a word, and the reason went only to the terminal.
+
+An app made before this keeps its own `main`, so change the last lines of `windows/src/main.rs` and `linux/src/main.rs`:
+
+```rust
+fn main() -> runtime::AppResult<()> {
+	application::run().inspect_err(|error| {
+		leptoskit::windows::show_stopped("My App", &error.to_string());
+	})
+}
+```
+
+On Linux it is `leptoskit::gtk::show_stopped`.
+
+#### Tell Narrator about roles and states
+
+_Packages:_ 🟠 _leptoskit_windows_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [c88e54d](https://github.com/leptoskit/leptoskit/commit/c88e54d4f8bf2fa678c7c2cc4554a15af8d538ef)
+
+Narrator, NVDA, and JAWS now hear headings and their levels, tabs, menu items, dialogs, and whether something is pressed, selected, expanded, required, or invalid. They can press, expand, collapse, and select through UI Automation, and they hear when a state changes.
+
+Elements with `aria_hidden`, and what a named link or picture holds, no longer reach a screen reader. Views that only arrange others are no longer stops of their own.
+
+Tab and Narrator now go through a screen from the first element to the last. They went the other way, from the bottom up.
+
+- **Scroll a page with the keyboard on Windows.** On Windows a `ScrollView` could only be scrolled with a mouse or a touch pad, so a long text without a control in it could not be read to its end with the keyboard. Page Up, Page Down, Home, End and the up and down arrows now scroll the page around the control with focus, or the first page in the window when there is none around it. Keys that a control uses stay with it: a field keeps Home, End and the arrows, a slider and a drop-down list keep them all, and the application's own key listener still comes first. _Packages:_ 🟠 _leptoskit_windows_ _Owner:_ Ifiok Jr. · _Introduced in:_ [b3d1599](https://github.com/leptoskit/leptoskit/commit/b3d15990079f0063b8f9d26c975030705f6b52a0)
+- **Windows apps show Select and ColorPicker.** A `Select` and a `ColorPicker` were blank on Windows. A `Select` is now a drop-down list of Windows: it shows its placeholder until the app has a value, names its groups, passes over options that are off, and tells the app only what a person chooses. It stays open while the app draws. A `ColorPicker` opens the colour dialog of Windows and reports `#rrggbb`. A screen reader says the name of either and what it shows. _Packages:_ 🟠 _leptoskit_windows_ _Owner:_ Ifiok Jr. · _Introduced in:_ [69dd357](https://github.com/leptoskit/leptoskit/commit/69dd3570f1026858237a0cf8699a0f6095586b45)
+
+#### Keyboard shortcuts and `on_key` on Mac, iPhone and Android
+
+_Packages:_ 🟢 _leptoskit_aria_, 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [7ef8119](https://github.com/leptoskit/leptoskit/commit/7ef81197d0219cca55a3ee3cf2d7a3189fe5742b)
+
+Generated Mac, iPhone, iPad and Android apps now hear the keyboard. `on_key` gets each key press before the focused control acts on it, and `use_shortcut` runs wherever focus is, as on every other platform. The arrow keys work in `Tabs`, `RadioGroup` and `Menu`. iPhone, iPad and Android hear a connected keyboard, not the one on the screen.
+
+A pressable on iPhone and iPad can now take the keys of a connected keyboard, and shows a ring while it has them. Space and Return press it.
+
+`on_focus` and `on_blur` now also run when the app moves focus itself, such as with a `FocusRequest`.
+
+`F1` to `F12` have the names browsers give them.
+
+#### Style a Menu and its items
+
+_Packages:_ 🟠 _leptoskit_aria_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [9cd1f0a](https://github.com/leptoskit/leptoskit/commit/9cd1f0ad76dc79479f110ea1355fe383a1a4c532)
+
+A `Menu` had no way to give its list a background, a border or a width. On Android and Linux, where a popover shows only what the app gives it, the actions lay on top of the page's own text.
+
+`.list_class(...)` styles the box around the actions and `.item_class(...)` each action, as `ComboBox` has for its list and options.
+
+```rust
+Menu::new("account", open.get())
+	.button(Button("Account"))
+	.item("Profile", open_profile)
+	.item("Sign out", sign_out)
+	.list_class("w-48 rounded-lg border border-slate-300 bg-white p-1")
+	.item_class("rounded px-3 py-2 focus-visible:bg-sky-100")
+```
+
+- **Host signed CLI downloads with your Cloud app.** Set `[cli.publish].provider` to `"cloud"` and pin your public key. Run `lk cli publish` to stage a release and `lk deploy` to verify it and serve downloads at `/assets/cli/index.html`. Local, S3 and GitHub releases also include the download page. _Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [1fcb8f4](https://github.com/leptoskit/leptoskit/commit/1fcb8f4e55608f895829d7c25278fb1cff710c67)
+
+#### Build and ship an app command-line client
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_cli_, 🟢 _leptoskit_plugin_, 🟢 _leptoskit_rpc_codegen_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [0d66ae8](https://github.com/leptoskit/leptoskit/commit/0d66ae804386c1cfccca9a5dd8cde3cd73a596a7)
+
+Use `lk cli enable`, `generate`, and `publish` to turn scoped, annotated RPCs into grouped commands with login and offline discovery. Use `[cli].operations` to narrow the selection. The optional native release workflow uses `lk cli spec` to share only the selected operations and schemas across Linux, macOS and Windows builds.
+
+Publish checksummed archives and a signed manifest locally, to S3 or to GitHub Releases. The CLI keeps the signing seed out of the environment of build tools, plugins, the server and upload commands.
+
+#### Account screens keep focus and say what happened
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_auth_ui_, 🟢 _leptoskit_auth_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [52ca98b](https://github.com/leptoskit/leptoskit/commit/52ca98ba2d0b4f4646f64ca2b0b4542c98d5075f)
+
+The drop-in account and organization screens now keep keyboard focus when a form is refused or a row goes away, and announce what was done, such as "Removed ana@example.com". A code can be sent again after 30 seconds, with the wait counted down. A slug is checked as it is typed, and a problem with it names every character that has to go.
+
+`Messages` has new methods for these sentences, each with an English default. `SlugError::characters` in `leptoskit_config` returns the same list for your own forms.
+
+#### Per-environment Test & Seeding MCP for LeptosKit Cloud
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_db_, 🟠 _leptoskit_auth_, 🟠 _leptoskit_mcp_macros_, 🟠 _leptoskit_mcp_, 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_app_, 🟠 _leptoskit_cli_, 🟢 _leptoskit_auth_ui_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [cc9c272](https://github.com/leptoskit/leptoskit/commit/cc9c2728b3d0298ce0fce95949cfca77edd29bbf)
+
+LeptosKit Cloud deployments now provide a dedicated, per-environment Streamable HTTP MCP (`2026-07-28`) endpoint (`/api/{org}/{project}/{env}/test-mcp`) so AI agents and QA teams can create synthetic test users, sign in via one-time browser links or short-lived bearer tokens, read intercepted verification emails, seed backdated historical data with typed `#[mcp::fixture]` handlers, call app RPCs under real row-level security, and clean up entire test runs—while strictly isolating real customer accounts and keeping production locked behind a three-key defense.
+
+- **`leptoskit_db`:** Added `Id::at(Timestamp)` for backdated UUIDv7 primary keys and `insert_row` / `insert_rows` for seeding rows with explicit IDs.
+- **`leptoskit_config`:** Added `[cloud.test_mcp]`, `[cloud.test_mcp.production]`, and non-production `[cloud.environments.<name>].test_mcp` configuration with updated JSON schemas.
+- **`leptoskit_auth`:** Added `auth.test_accounts` synthetic-user tracking, `Purpose::TestSignIn` one-time sign-in links (`/auth/test-sign-in`), in-memory `TestInterceptMailer` / `TestMailbox` isolation, fail-closed `TestEnvironmentKind` detection from `LEPTOSKIT_ENVIRONMENT_KIND`, and `/auth/test/*` platform endpoints that refuse real accounts (`403 not_synthetic_account`).
+- **`leptoskit_mcp` & `leptoskit_mcp_macros`:** Added `#[mcp::fixture(canary = ..., environments = [...])]`, `FixtureCx` (`create_user`, `require_synthetic`, `backdate_days`/`backdate_hours`, `id_at`, `insert_row`/`insert_rows`, `as_synthetic`), and `TestHarness` (`/_leptoskit/test/*`).
+- **`leptoskit_cloud`, `leptoskit_cli` & `leptoskit_cloud_app`:** Added `LEPTOSKIT_ENVIRONMENT_KIND` release injection, environment-bound `test_data` / `test_canary` API tokens, per-environment `EnvironmentTestPolicy` (`Disabled`, `Enabled`, time-boxed `Window`, bounded `Canary`) requiring Owner/Admin fresh-MFA on `Production`, the Streamable HTTP Test MCP server, `lk cloud test {status, enable, disable, token create, mcp-config}`, read-only `cloud_test_status` in `lk mcp`, and the Console UI Test & Seeding MCP card.
+
+#### Drop a macOS app's interface down from the menu bar
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [5756767](https://github.com/leptoskit/leptoskit/commit/575676716a924db10c6458f0fc2db67615b63837)
+
+`[native.panel]` with `mode = "menu-bar"` shows a macOS app in a panel that slides down from its menu-bar item, instead of in a window opened from a menu:
+
+```toml
+[native]
+mode = "menu-bar"
+
+[native.panel]
+width = 360
+height = 480
+symbol = "waveform"
+```
+
+A second click, a click elsewhere, Escape, or another app or Space puts it away. It takes the keyboard without bringing the app forward, stays inside the screen, and fades instead of sliding with Reduce Motion. An app with its own Swift host uses the same class, `MacStatusPanel`, with any view controller, and the build warns when such a host leaves `[native.panel]` unused.
+
+`ConfigError` gains `InvalidPanel`.
+
+#### Home-screen and desktop widgets, described in Rust
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_plugin_home_widgets_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [8b20c1a](https://github.com/leptoskit/leptoskit/commit/8b20c1a3f143fc546b39bafe4107766d7e5c8bed)
+
+Put your app's status and its main buttons on an iPhone's home screen or Lock Screen, a Mac's desktop, or an Android home screen. Describe the widget with `leptoskit_plugin_home_widgets::layout`, declare it in `leptoskit.toml`, and call `HomeWidgets::publish` whenever something it shows changes:
+
+```toml
+[[native.widgets]]
+kind = "status"
+name = "Status"
+sizes = ["small", "medium"]
+```
+
+The build generates the WidgetKit extension or App Widget that draws it, and releases sign it along with the app. `HomeWidgets::next_press` tells a running app which button someone pressed. A Swift host that keeps running without a window can use `LeptosKitWidgetHost` instead.
+
+iOS needs an App Group, set as `app-group` under `[native.ios]`. Build with `--without-widgets` for the Mac App Store, or for iOS with a manual provisioning profile. The new [widgets guide](https://leptoskit.dev/docs/guide/44-widgets.html) covers the rest.
+
+- **Preflight Mac App Store, Microsoft Store and AppGallery.** Add preflight-only `[publish.mac_app_store]`, `[publish.microsoft_store]`, and `[publish.appgallery]` tables and check them with `lk publish --preflight`, reporting them in `preflight_only`. These store names require `--preflight`. To submit a signed package for a sandboxed Mac app, use the separate `lk publish apple --platform macos` command. _Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [8da4765](https://github.com/leptoskit/leptoskit/commit/8da476586b9beabe4eb4275f24e189affff9eb2e) · _Last updated in:_ [db8a992](https://github.com/leptoskit/leptoskit/commit/db8a992bd892402fbcc496873e984f7ad9909c14)
+- **Target updates to an eligible native build.** Set `[codepush.native_track]` with `distribution = "internal"` on iOS or Android, or `"direct"` on Android. Strict releases require a positive `--build-number` and cannot target mobile stores. Archive the generated `codepush.json` and point `baseline` at that file to release a compatible guest. Strict hosts reject updates for a different track, a different major or a version below the native baseline. Existing configurations keep their current channels. Rust callers constructing `UpdateConfiguration` directly can set `track: None` for the existing behavior. _Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_codepush_, 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [722e82b](https://github.com/leptoskit/leptoskit/commit/722e82b3330d719ee6529af5197ce494cb592e97)
+
+#### Web pages draw their first frame in the app's fonts
+
+_Packages:_ 🟠 _leptoskit_config_, 🟠 _leptoskit_web_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [231736b](https://github.com/leptoskit/leptoskit/commit/231736bf1e31f5dbfc219451ff4dd513300fc26b) · _Last updated in:_ [6ae15ca](https://github.com/leptoskit/leptoskit/commit/6ae15ca7027d6eb1dda5a23028feeac83880c2a8)
+
+A page that uses `[theme.fonts]` is drawn in those fonts from its first frame. Before, text showed in a system font until the font file arrived, then changed and moved. There is nothing to change in an app.
+
+The build cuts each family's upright faces nearest weight 400 and 700 down to the Latin letters, digits, and punctuation, about 20 KB for one weight, and puts them in the page's styles. A browser fetches the font file only for other characters or another face. A page carries up to 96 KB of letters, and preloads the file of a body face that doesn't fit. A Content Security Policy has to allow `font-src data:`, or the text waits for the file as before.
+
+Text that does wait for a file no longer moves when it arrives. The build reads each face's letter widths and line height, and declares a fallback of the same size after it: Arial for most fonts, bold Arial from weight 600, and Courier New for a monospace font. The variable that names the family, such as `--hand`, includes the fallback.
+
+The new `preload` key changes how a family loads. Set it to `true` when your pages are in another script, such as Greek or Japanese, to fetch the whole file along with the page too. Set it to `false` for a family that only some pages use, to do neither:
+
+```toml
+[theme.fonts.display]
+preload = false
+faces = [{ file = "fonts/Display.ttf" }]
+```
+
+Server-rendered pages now get their `[theme]` colors, lengths, and fonts. Before, only `index.html` linked them, so a server-rendered app drew `font-[var(--hand)]` in the system font and `bg-brand` without a color unless it served and linked both stylesheets itself. The build writes them to `leptoskit-head.html`, and `ShellOptions::from_env()` puts them inline at the start of every document's `<head>`. If your app links `leptoskit-theme.css` or `leptoskit-fonts.css` by hand, remove those links.
+
+A server that builds its own `ShellOptions` names the file with `theme_head_file`, and one that writes its own document includes `ShellOptions::theme_head()`. `ShellOptions` has a new public field, so code that lists every field needs `theme_head_file` or `..ShellOptions::default()`.
+
+#### Run app-owned Rust services on HarmonyOS
+
+_Packages:_ 🟠 _leptoskit_platform_harmonyos_, 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [6e9731f](https://github.com/leptoskit/leptoskit/commit/6e9731f3049d1f2370d84d6ee2e9716dd593c616)
+
+HarmonyOS apps run app-owned Rust services (`rust-service-factory`), which the build used to leave out with a warning. The generated page starts the service before the guest, pumps when the service has an answer, and lets its work finish after the page closes. A project with its own `Index.ets` adds one line before `runtime.start`:
+
+```ts
+runtime.activate(() => this.wake());
+```
+
+`wake` is the current template's method that pumps and publishes. Starting the guest without it now fails with "the app's Rust service must be activated before the guest starts" on every platform, where the message used to blame the viewport.
+
+- **Check mobile rollout decisions from a Wasm guest.** On iOS and Android, `leptoskit::guest::rollout` lets an app check for a signed deadline, protect an operation before it starts and acknowledge recovery after saving. An explicit disabled reply keeps the app's existing flow. A missing or failed host cannot grant new sensitive work. Cancelling a wait or closing the guest never clears the hold on updates. _Packages:_ 🟠 _leptoskit_bridge_, 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_, 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [cfbf157](https://github.com/leptoskit/leptoskit/commit/cfbf157037ecd8bf7b0d6ffd55f16123e9627e8e)
+- **Android apps show ColorPicker.** A `ColorPicker` was blank in generated Android apps. It is now a button in the app's colour that opens a palette, with a field for any other `#rrggbb`. TalkBack says its label and its colour. Generated Android projects ship one more Kotlin file, `NativeColorButton.kt`. _Packages:_ 🟠 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [0ef70b4](https://github.com/leptoskit/leptoskit/commit/0ef70b43b7de89a4c6c7d5cc1c0fed50e945db93)
+
+#### Review the native app on a phone
+
+_Packages:_ 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_plugin_dev_client_, 🟠 _leptoskit_codepush_, 🟠 _leptoskit_devtools_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [740c3d0](https://github.com/leptoskit/leptoskit/commit/740c3d04de56ebc185bab104e8be70528db4322b)
+
+`lk review --phone` builds the native app of both versions for the LeptosKit app on your phone. Scan the code, and the app in your hand switches between before and after when you or the agent do so on the computer, and stays on the screen you were on.
+
+The phone tells the review what it shows. The page follows it from screen to screen, lists what is different there, and outlines it in the native app. Press **Comment** on the computer and tap an element on the phone to say something about it.
+
+Away from your network, `lk review --host my-mac.tail1234.ts.net` puts your computer's Tailscale name in the link. The LeptosKit app takes addresses of a Tailscale network now.
+
+A server that offers development guests can name a DevTools hub with each one, in the `leptoskit-devtools` header (`leptoskit_codepush::dev::HUB_HEADER`). An app reports to it while it runs that guest, through `Reporter::source_to`. It has to be a path on the server the guest came from. Debug builds of an app with the `dev-client` plugin include the reporter.
+
+- **Protect unfinished work across iOS and Android updates.** The generated controller and application view now expose `rollout` on enabled release tracks. Apps can record edits and operations before they start, see a signed grace deadline or store upgrade option, and defer optional interruptions. The host waits for the app to confirm it has saved or recovered all work before trying a staged release at a later cold start. A security deadline can restrict new sensitive operations while reading, saving, and recovery stay available. _Packages:_ 🟠 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [cfbf157](https://github.com/leptoskit/leptoskit/commit/cfbf157037ecd8bf7b0d6ffd55f16123e9627e8e)
+
+#### Install iOS and Android updates at the next cold start
+
+_Packages:_ 🟠 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [cfbf157](https://github.com/leptoskit/leptoskit/commit/cfbf157037ecd8bf7b0d6ffd55f16123e9627e8e)
+
+When `codepush.json` carries a release `track` object, the generated iOS and Android hosts drop the update bar. Each launch picks one release and keeps it for the whole process, so rotating, reopening a scene, or resuming from the background never swaps the running code or loses what the user typed. After the first confirmed screen, the host checks once in the background and stores any newer release. It installs at the next cold start, as a trial that rolls back if its first screen fails.
+
+While a release waits, a small dismissible card says it installs the next time the app opens. It follows the system's colours and text size, never takes focus, and offers no restart. Configurations without a `track` keep the update bar unchanged.
+
+#### Outline every change in a native app
+
+_Packages:_ 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_devtools_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [b281545](https://github.com/leptoskit/leptoskit/commit/b2815453d08855c688c635468f890a5799133b30)
+
+A guided review on a phone outlined one element and said nothing about it. iOS, Android, and macOS apps now outline everything that changed on the screen, up to twelve elements, with the same colors and words as in the browser: "New", "Changed text, background", "Gone after".
+
+A platform host reads what to draw with the new `lk_devtools_overlay`, next to `lk_devtools_highlight`.
+
+- **Show a download notice only while an update is eligible.** The iOS and Android hosts recheck a staged release without consuming the app's one-time rollout prompts. The notice stays hidden during protected work and snoozes. Dismissing a download hides the same bundle across windows and restarts. _Packages:_ 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_, 🟠 _leptoskit_codepush_ _Owner:_ Ifiok Jr. · _Introduced in:_ [cfbf157](https://github.com/leptoskit/leptoskit/commit/cfbf157037ecd8bf7b0d6ffd55f16123e9627e8e)
+
+#### Lead a guided review from the phone
+
+_Packages:_ 🟠 _leptoskit_bridge_ffi_, 🟠 _leptoskit_devtools_protocol_, 🟠 _leptoskit_devtools_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [466f549](https://github.com/leptoskit/leptoskit/commit/466f5492f0413fb74be54c61b188db7a84c37d58)
+
+`leptoskit review --phone` now shows a card over the app on your phone, so you don't need the computer beside you. It says what changed at each step and what to try there, switches between **Before** and **After**, and takes comments: press **Comment**, tap an element, and write what should be different. After the last step you can approve the change or ask for more.
+
+**Hide** folds the card away, and it can be dragged to the top of the screen. It follows dark mode and the text size of the phone.
+
+The review decides what the card says and what its buttons do, with the new `Command::Panel` and `Event::Pressed`. The LeptosKit app on your phone needs to be built once with this version.
+
+#### Tables say more to screen readers
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_, 🟠 _leptoskit_table_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [d633164](https://github.com/leptoskit/leptoskit/commit/d63316407e7434fefd350ebe1d5d71d680dca417)
+
+The button of a sorted column in a `DataTable` now says which way it sorts, on every platform. Before, only `aria-sort` did, which reaches the web alone and not every browser's screen reader. The words are `ascending` and `descending` in `TableLabels`. An app that names every field of `TableLabels` has to add the two, or end with `..TableLabels::default()`.
+
+In a generated Android app TalkBack knows how many rows and columns a table or grid has, and where each cell is.
+
+The rows of a `VirtualizedDataTable` were items of a list to a screen reader, not rows of the table. They are rows now, and each says which one it is with `aria-rowindex`.
+
+#### Connect the LeptosKit app beyond your Wi-Fi
+
+_Packages:_ 🟠 _leptoskit_plugin_dev_client_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [0130e45](https://github.com/leptoskit/leptoskit/commit/0130e458b32d6d767c16ca145a07c4d2e19ad6a5)
+
+The LeptosKit app takes the address of a computer in the same Tailscale network, by its `.ts.net` name or its `100.64.0.0/10` address, on iOS and Android. The Rust part of the `dev-client` plugin allowed these already, but the Swift and Kotlin parts still refused them.
+
+It also takes a public address, when that is a name with `https`. A code from the internet doesn't open by itself: the app names the host, and you press **Connect** if you trust whoever sent it. `leptoskit_plugin_dev_client::public_host` tells the two kinds apart, for an app of your own with this plugin.
+
+#### Open a review in the LeptosKit app from a link
+
+_Packages:_ 🟠 _leptoskit_plugin_dev_client_, 🟠 _leptoskit_codepush_, 🟠 _leptoskit_review_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [207a34e](https://github.com/leptoskit/leptoskit/commit/207a34e99008bf6929bca9d40df5e91af0563c1e)
+
+With `lk review --phone`, the review's page has **Open in the app** on a phone. One press goes from the browser to the LeptosKit app, which runs the native app before and after the change. So one code is enough: scan it with the phone's camera, look around in the browser, and go on in the app.
+
+The link is `leptoskit://open?url=<address>`, and any page can have one. The LeptosKit app names the computer it leads to, and waits for a press on **Open**. Build the app again from `examples/dev_client` to have it.
+
+#### Scan the code from your computer on an iPhone
+
+_Packages:_ 🟠 _leptoskit_plugin_dev_client_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [cc99e06](https://github.com/leptoskit/leptoskit/commit/cc99e06708988c96438d928b538f7fda84b66ad4)
+
+The LeptosKit app on an iPhone reads the QR code that `lk dev` and `lk review --phone` print. Before, only Android had a scanner, and on an iPhone you had to paste the address.
+
+An iOS app with the `dev-client` plugin now needs a reason for the camera in its `Info.plist`. A build without one stops and says so:
+
+```xml
+<key>NSCameraUsageDescription</key>
+<string>The camera reads the code that opens an app from your computer.</string>
+```
+
+- **Read Huawei health data through Health Service Kit.** The HarmonyOS side of the health plugin now calls Huawei's documented `healthStore`: it loads the kit from Huawei's SDK, initialises it, asks for the exact permissions, and reads in the stretches of 31 days Huawei allows. Phones also answer change tokens. It needs an application Huawei has approved and a `client_id` in the entry module's `module.json5`. It has been tested against a stand-in for the store, not on a device. _Packages:_ 🟠 _leptoskit_plugin_health_ _Owner:_ Ifiok Jr. · _Introduced in:_ [6e9731f](https://github.com/leptoskit/leptoskit/commit/6e9731f3049d1f2370d84d6ee2e9716dd593c616)
+- **Hear about new health data on iOS and watchOS.** `guest::Health::wait_for_change` waits until any of the given types is written to, and says which. HealthKit wakes the app in the background for it, so generated iOS apps call `HealthPlugin.registerLaunchHandlers()` at launch and are signed with the HealthKit background delivery entitlement. A project with its own `App.swift` adds the call to `application(_:didFinishLaunchingWithOptions:)`. Other platforms answer `Unavailable`. _Packages:_ 🟠 _leptoskit_plugin_health_, 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [6e9731f](https://github.com/leptoskit/leptoskit/commit/6e9731f3049d1f2370d84d6ee2e9716dd593c616)
+
+#### Announcements and accessibility settings
+
+_Packages:_ 🟠 _leptoskit_plugin_accessibility_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f5401f0](https://github.com/leptoskit/leptoskit/commit/f5401f00a03c53dba0c183c67eaec8e017c0a15f)
+
+The new `leptoskit_plugin_accessibility` plugin has a screen reader say something that no element on the screen shows, and tells an app what the person chose for their device: a screen reader, less motion, bold text, more contrast, less transparency, and larger text. It works in iOS, Android, macOS, Windows, Linux, HarmonyOS, and browser apps, and terminal apps can read the settings.
+
+```rust
+let accessibility = Accessibility::new()?;
+accessibility.announce("Link copied", Urgency::Polite).await?;
+
+let settings = accessibility.snapshot().await?;
+let autoplay = settings.reduce_motion != Some(true);
+```
+
+`watch` calls back after every change on iOS, Android, macOS, HarmonyOS, and in browsers. A setting that a platform doesn't tell apps about is `None`.
+
+- **Find the user's language in every generated app.** The generated Windows, terminal, and HarmonyOS apps now register the `localization` plugin, so `Localization::new()` works there as it does on iOS, Android, macOS, and Linux. HarmonyOS reports the language the user chose for the app, then the system's languages, with the time zone, 24-hour clock, and first day of the week. No app changes are needed beyond listing `localization` in `native.plugins`. _Packages:_ 🟠 _leptoskit_plugin_localization_ _Owner:_ Ifiok Jr. · _Introduced in:_ [0609c3c](https://github.com/leptoskit/leptoskit/commit/0609c3c1e9810a7b72c0cef8621882cd59f780c1)
+- **Keep a tray icon's menu for the right click.** `TrayHost::set_menu_on_left_click(id, false)` opens the menu on a right click only, so a left click can show something else, such as a panel. Left clicks still arrive as events. On Linux the desktop already works that way. _Packages:_ 🟠 _leptoskit_plugin_tray_ _Owner:_ Ifiok Jr. · _Introduced in:_ [5756767](https://github.com/leptoskit/leptoskit/commit/575676716a924db10c6458f0fc2db67615b63837)
+- **Publish a signed rollout without replacing the release.** Use `lk codepush rollout` to pause, resume, expand or withdraw the latest release and set security deadlines. Publish and pull keep the signed policy with its release in one index. Rust hosts can fetch both with `CodePushClient::latest_with_rollout` even when the release is already installed. Legacy checks refuse governed indexes. _Packages:_ 🟠 _leptoskit_codepush_, 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [83138b7](https://github.com/leptoskit/leptoskit/commit/83138b7e42c5c0434b50adae6dd390fed38a1ff0)
+- **Sign rollout controls and guard update activation.** Publishers can expand, pause or withdraw a rollout without replacing the signed bundle. The new Rust API lets hosts stage silently, protect work across restarts and distinguish a security deadline from a store upgrade. Hosts opt in by evaluating and persisting rollout decisions. _Packages:_ 🟠 _leptoskit_codepush_ _Owner:_ Ifiok Jr. · _Introduced in:_ [1bfbabe](https://github.com/leptoskit/leptoskit/commit/1bfbabed1b07eb6ac5f44b16910b87eba3c17db0)
+- **Enforce signed rollouts for native tracks.** Sign a rollout before publishing to a strict native track. The installer remembers policy changes across restarts, stages eligible updates silently and checks permission again at cold start and health confirmation. Hosts can report protected work and snooze interruptions. Apps without native tracks keep their existing lifecycle. _Packages:_ 🟠 _leptoskit_codepush_, 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [722e82b](https://github.com/leptoskit/leptoskit/commit/722e82b3330d719ee6529af5197ce494cb592e97)
+- **Generate an app CLI from shared RPC operations.** Generate grouped commands with offline schemas, examples, completion scripts and a `SKILL.md` file. Both app commands and flat RPC clients accept plain strings, typed JSON files or stdin, machine-readable results and mutation idempotency keys. Existing generated manifests need `clap_complete = "4"` when regenerating. _Packages:_ 🟠 _leptoskit_rpc_codegen_ _Owner:_ Ifiok Jr. · _Introduced in:_ [52c8dfc](https://github.com/leptoskit/leptoskit/commit/52c8dfc02151274af1d811708b3517d90b9210c6)
+- **Sign in to app CLIs with a device code or scoped token.** Generated CLIs can register a public device client, request additional scopes, keep separate sign-ins per profile and use an app-specific token for automation. App servers can opt into scoped personal access tokens on HTTP RPC routes with `leptoskit_mcp::pat::authorize_rpc`. _Packages:_ 🟠 _leptoskit_rpc_codegen_, 🟠 _leptoskit_mcp_ _Owner:_ Ifiok Jr. · _Introduced in:_ [49594f8](https://github.com/leptoskit/leptoskit/commit/49594f8662d2196beda5f3e8184918a36244c93f)
+- **Inspect command trees offline.** Run `lk snapshot` or append `--snapshot` to a command to get its options and subcommands as MonoChange JSON. Generated RPC CLIs support the same discovery commands without signing in or contacting a server. If you keep an existing generated CLI manifest, add `monochange_snapshot = "0.1.4"` to its dependencies when regenerating. _Packages:_ 🟠 _leptoskit_rpc_codegen_, 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [b239cd7](https://github.com/leptoskit/leptoskit/commit/b239cd76220ddfb37a4a99dd906617f8b942f44d)
+
+#### Check and download signed app CLI releases
+
+_Packages:_ 🟠 _leptoskit_rpc_codegen_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [58613e4](https://github.com/leptoskit/leptoskit/commit/58613e40b3d8c1bca63c081042574e5fb5a2e87d)
+
+Pin `[cli.publish].public_key` to give the generated CLI an `update --check` command. Use `update --download PATH` to save a verified newer archive for the current platform without installing or running it. Cloud builds use the embedded origin by default. Other hosts can supply `--manifest-url`.
+
+For every provider, `lk cli publish` now stops before building if the signing key differs from the pinned public key. Dry runs still use a temporary key.
+
+- **Review app commands in a signed-in browser.** Shared queries and ordinary writes keep working for the app's own authenticated sessions. Delegated calls still require the declared scopes. Set `cli = true` on a confirmed write and enable `Server::cli_approvals()` to let the grant owner review its exact arguments in a browser. Each approval expires after five minutes and works once. _Packages:_ 🟠 _leptoskit_rpc_codegen_, 🟠 _leptoskit_rpc_macros_, 🟠 _leptoskit_rpc_, 🟢 _leptoskit_auth_, 🟢 _leptoskit_mcp_ _Owner:_ Ifiok Jr. · _Introduced in:_ [8d3250c](https://github.com/leptoskit/leptoskit/commit/8d3250c0f717907b0a725375af7a19a3b463e43c)
+
+#### Resume a write after browser approval
+
+_Packages:_ 🟠 _leptoskit_rpc_codegen_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [8d3250c](https://github.com/leptoskit/leptoskit/commit/8d3250c0f717907b0a725375af7a19a3b463e43c)
+
+Generated commands for writes with `cli = true` and `confirm` now show a review link and exit with code 7. After the account owner approves, repeat the same command with `--approval <ID>`. Scripts can read the review URL, ID and lifetime from the `--json` error.
+
+Wire-enabled CLIs now use the published `leptoskit_wire` 0.5 series. Confirmed writes always use JSON.
+
+If a transport setting is invalid, the CLI names the environment variable without printing its value.
+
+- **Share scoped RPC operations with app commands and MCP.** Use `#[api(agent, scope = "notes:read", group = "notes", verb = "list")]` to publish a command description and an MCP tool from one Rust operation. `ApiSpec::app_cli_operations()` selects explicit commands and rejects ambiguous or unsafe exports. Delegated calls require verified scopes on the server. Writes with confirmation default to MCP only. _Packages:_ 🟠 _leptoskit_rpc_codegen_, 🟠 _leptoskit_rpc_macros_, 🟠 _leptoskit_rpc_, 🟠 _leptoskit_mcp_, 🟢 _leptoskit_auth_, 🟢 _leptoskit_mcp_macros_ _Owner:_ Ifiok Jr. · _Introduced in:_ [da6ad95](https://github.com/leptoskit/leptoskit/commit/da6ad95eb1a35f623e9f5ca9a0dc9db33752b72d) · _Last updated in:_ [8d3250c](https://github.com/leptoskit/leptoskit/commit/8d3250c0f717907b0a725375af7a19a3b463e43c)
+
+#### Show a refused query's answer at once
+
+_Packages:_ 🟠 _leptoskit_rpc_, 🟠 _leptoskit_query_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f85d8c8](https://github.com/leptoskit/leptoskit/commit/f85d8c84dd11e754c15f291ab6b51a66a1f4feb7)
+
+A query that your own server answers with an error, such as "not found" or "you may not see this", now shows it straight away, as the guide says. The browser used to ask three more times over seven seconds first, with the page still loading. A lost connection is still tried again, and so is a gateway's error page.
+
+`QueryScope::with_final_errors` does the same for your own scopes: name the errors that asking again won't change. `Retry::decide` still has the last word where you use it.
+
+- **Roll out HTTP protocol upgrades for older clients.** Use `Server::protocol_support` to advertise a supported range and warn older clients before retiring a generation. Existing `ClientConfig` literals and `client::configure(config)` calls keep working on headerless v1. Once every server supports the new generation, opt in with `client::configure_http_protocol(config, 2)?`. _Packages:_ 🟠 _leptoskit_rpc_ _Owner:_ Ifiok Jr. · _Introduced in:_ [aef2f91](https://github.com/leptoskit/leptoskit/commit/aef2f917bef11b1e06f6a7eaf417a21345c9d29e)
+
+#### Give agent interfaces a grammar the server understands
+
+_Packages:_ 🟠 _leptoskit_agent_ui_, 🟢 _leptoskit_mcp_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3366ade](https://github.com/leptoskit/leptoskit/commit/3366ade3771d1d509a4487659316babe8d95f3ca) · _Last updated in:_ [29386e6](https://github.com/leptoskit/leptoskit/commit/29386e67d9191c32dca980b00e6807cb3f90334d)
+
+An app can now declare the actions a document's buttons may send, check a document before showing it, and compose for the app version the user has installed. Nothing an existing app calls has changed.
+
+- `AgentUi::action(ActionSpec)` declares an action and the fields it takes. The reference teaches the agent each one, a button that names anything else is refused, and a button whose value does not fit yet waits disabled. `ActionSpec::check` checks the value again on a server.
+- `AgentUi::inspect` reads a whole document without rendering it, hidden branches included: the actions, data, functions, links, and words it uses, and what is wrong with it.
+- `AgentUi::capabilities` is a short text an app sends its server. `AgentUi::narrowed` limits the server's reference and checks to it. `AgentUi::grammar` returns the reference as data.
+- New components: `Each`, `Item`, `Tabs` with `Tab`, `Details`, `Badge`, `Gauge`, `Sparkline`, `Heatmap`, `Select`, `DateField`, `Checklist`, and `EditList`, which edits a number beside every name and sends only what changed.
+- `Chart` draws `rows`, stacks its series with `stacked`, and compares them with a `target`. `Stat` takes a `trend`, `NumberField` takes `min`, `max`, and `format`, `TextField` takes `max`, and `DataTable` takes `dates`.
+- Formulas take records, `{from: account, amount: 20}`, and gain `take`, `where`, `find`, `sort_by`, `totals`, `keys`, `values`, `date`, and `days_between`. `date` writes a whole date, a month, or only the day, for a chart of a month's days.
+- Reading a field of `null` gives `null`, `<Show>` evaluates its content only while its condition holds, and `date` takes a list, so a document copes with data that has no rows yet. `sum`, `avg`, `min`, and `max` leave `null` out, and nothing is above or below it.
+- `AgentUi::currency` fixes the currency every amount shows in, `AgentUi::finish` restyles what a built-in component draws, `AgentUi::pickers` uses the platform's own picker for `Select`, and `Prop` takes `one_of`, `range`, `whole`, and `max_chars`.
+- A button's label works out the formulas in it, `Move {money(amount)}`, and follows them. `Component::label` gives an app's own component the same.
+- A long name under a chart is cut to its bar's width instead of running into the next one.
+- Month names under a narrow chart are written under every second or third bar instead of being cut to a letter or two.
+- A bar below zero has its value written above the line, and a row below zero has a colour of its own. A chart with a `target` leaves out the values its line would cross.
+- `Heatmap` ranks its squares, so one large day no longer leaves the rest alike, and `<Row equal>` gives its items one height as well as one width.
+- `<Each wrap>` inside a `<Row>` wraps instead of running off a phone's edge, and a pie of percentages writes each one once.
+- A `Stat` whose `delta` is zero shows it quietly, without an arrow.
+- A long sentence with a formula or a link in it wraps inside its card, and a `NumberField` for money starts as `4.50`.
+- A document that grows when the user presses something now stays within `Limits::max_nodes` too.
+- `Text` tags in a `<Row>`, one to a line, are the row's items, so a heading written that way stands above its column. A `class` such as `flex-1` also holds for a component that follows a variable.
+- A `DataTable` gives a column with long words more of the width and sets amounts to the right, `Progress` and `Gauge` write a share once as `42%`, and an input inside a `Card` has a line around it.
+- `AgentUiViews` draws the new inputs in MCP Apps hosts.
+
+- **A native app's tab bar is one to screen readers.** The router's tabs were links to VoiceOver, TalkBack and the screen readers of computers, as they are on a page. In a native app they are tabs now, in a tab bar that says how many there are and which one is selected: "Notes, tab, 2 of 3". A bar of your own gets the same as long as it holds nothing but its tabs. On the web nothing changes: the bar is navigation with links. _Packages:_ 🟠 _leptoskit_router_ _Owner:_ Ifiok Jr. · _Introduced in:_ [9c0611b](https://github.com/leptoskit/leptoskit/commit/9c0611b37e79911cdd9ebe67da7a98028f356a58)
+- **`set_title` titles a server-rendered page too.** `leptoskit_router::set_title` did nothing on the server, so an app had to title its page a second way there or serve every page under one name. With the `ssr` feature it now writes the `<title>` of the page that is being rendered. Call it where the app renders the current route, and the server and the browser agree on the name of every screen. _Packages:_ 🟠 _leptoskit_router_ _Owner:_ Ifiok Jr. · _Introduced in:_ [3998dc7](https://github.com/leptoskit/leptoskit/commit/3998dc7d9dc957ede51fb97c327e20405a27c447)
+
+#### Tab bars and drawers tell screen readers where you are
+
+_Packages:_ 🟠 _leptoskit_router_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [14228cf](https://github.com/leptoskit/leptoskit/commit/14228cf6b2ac550105523f0e4fefa06668351fc3)
+
+A screen reader now hears that the built-in tab bar and drawer are navigation and which entry is the current one, and a drawer's button says whether its panel is open. The current entry is also in bold, not only brighter.
+
+Each tab opens at the top. A layout with one `ScrollView` around every screen used to open the next tab as far down as the last one was scrolled, with its title out of sight.
+
+A screen that is taller than the room above the bar no longer runs under the bar when the layout is a `ScrollView`.
+
+New: `Tabs::class` colors the screen and the bar together, `Drawer::menu_title` and `Stack::back_title` change the two English labels, and the stack's edge target is on the right in right-to-left languages.
+
+- **Screen readers hear which route you came to.** When a web app goes to another route, the browser loads nothing and tells a screen reader nothing, so a pressed link seemed to do nothing. The router now has it say the title of the new screen, or its level 1 heading when the title stays the same. It waits up to a second for a screen that loads its data first, and says nothing when only the query changes or when the app focuses the new heading, which is read out anyway. _Packages:_ 🟠 _leptoskit_router_ _Owner:_ Ifiok Jr. · _Introduced in:_ [5e0dacf](https://github.com/leptoskit/leptoskit/commit/5e0dacf34f218c92e03246601bf3bcb2ceeca75e) · _Last updated in:_ [3998dc7](https://github.com/leptoskit/leptoskit/commit/3998dc7d9dc957ede51fb97c327e20405a27c447)
+- **Style link underlines and solid shadows in emails.** Email classes accept a colour for a link's underline (`decoration-[#fb6a50]`), its distance from the words (`underline-offset-[4px]`), and a box shadow (`shadow-[4px_4px_0_#2a1a40]`). An email client that doesn't draw one of them leaves it out and shows the rest. _Packages:_ 🟠 _leptoskit_email_ _Owner:_ Ifiok Jr. · _Introduced in:_ [d4ba9d8](https://github.com/leptoskit/leptoskit/commit/d4ba9d8d26417469620fc0f4e9adb8f9c3860e5c)
+
+#### Let a role not see an organization's members
+
+_Packages:_ 🟠 _leptoskit_auth_, 🟠 _leptoskit_auth_ui_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [c34fce5](https://github.com/leptoskit/leptoskit/commit/c34fce53f7fdc4936f1b0b767fb7decd031677de)
+
+A role your app adds in `[auth.organizations.roles]` now has only the permissions you list for it. Before, every role could also see who is in the organization. List `members:read` for the roles that should keep it. The organization page leaves Members out for a role without it.
+
+`OnOrganization` also hears `OrganizationChange::Accept` once someone has accepted an invitation, with the membership it gave them.
+
+#### Share a review through LeptosKit Cloud
+
+_Packages:_ 🟠 _leptoskit_idp_, 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_platform_, 🟠 _leptoskit_cloud_app_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [c913f67](https://github.com/leptoskit/leptoskit/commit/c913f67da55242aa58a843c24c4ef4a518a26e71)
+
+`lk review --share` needs no relay of your own any more. Sign in, and the review gets a link that opens anywhere:
+
+```sh
+lk cloud login
+lk review --share
+```
+
+`LEPTOSKIT_RELAY` and `LEPTOSKIT_RELAY_TOKEN` still name another relay, which goes first.
+
+`leptoskit-cloud-control relay` serves the addresses, at the origin `LEPTOSKIT_CLOUD_RELAY` names. It has no database and no secret: it checks the tickets that the new operation `share_review` gives a signed-in computer with the control plane's published keys. An API token needs the `deploy` scope for one. `leptoskit-cloud-platform` generates the relay beside the control plane, and an update of the cluster brings it.
+
+`leptoskit_idp::verify_jwt` checks a token of a named type against a document of published keys, for a service that only has those.
+
+- **Add generated app assets to source archives.** `archive::pack_with_app_assets` adds explicit in-memory, non-executable files relative to an app directory to a deterministic source archive without reading them from disk. Generated paths follow the archive's path, secret, ignore, always-excluded, collision, and size rules, and the legacy pack functions produce unchanged archives. _Packages:_ 🟠 _leptoskit_cloud_ _Owner:_ Ifiok Jr. · _Introduced in:_ [1fcb8f4](https://github.com/leptoskit/leptoskit/commit/1fcb8f4e55608f895829d7c25278fb1cff710c67)
+
+#### Redesign the Cloud console
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_app_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [52ca98b](https://github.com/leptoskit/leptoskit/commit/52ca98ba2d0b4f4646f64ca2b0b4542c98d5075f)
+
+Every screen of the Cloud console has a new layout, from sign-in and first run to projects, environments, deployments, billing, settings and the operator page. Each page leads with what is happening now and what to do about it, commands and codes copy with one press, and a refusal says which field to change or how to make room.
+
+- Phones reach every page. Forms, rows and menus fit from 320px, and controls are at least 44px tall.
+- Keyboards and screen readers get one rule for focus everywhere: a refused form takes you to the field that is wrong, and a finished action says what it did.
+- The operator page sets organisation limits and edits plans and prices beside invites, the waitlist and plan grants.
+- Cloud's emails have a new layout in light and dark, with plain text that says the same thing.
+- An environment stopped for being over its plan's limits starts again as soon as its scale fits the plan. Before, it stayed stopped until the plan changed.
+- Messages about spend caps and plan limits say who can change them, and tell each role only what it can do itself.
+
+#### Deploy apps that use PostGIS or pgvector to LeptosKit Cloud
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_worker_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a119470](https://github.com/leptoskit/leptoskit/commit/a119470f0e662e09947f52f9c790263a8b2aad72)
+
+An app whose migrations run `CREATE EXTENSION IF NOT EXISTS postgis`, `vector` or `pgrouting` now deploys to LeptosKit Cloud without help from the cluster's operator, on a cluster whose Postgres image has them. Only a superuser may create these extensions, so the first migration used to fail.
+
+`lk cloud deploy` reads the extensions from `[db].migrations`, and the cluster worker creates them as the administrator before the app starts. They go in a schema named `extensions` that the app's role can use but not change, on the database's search path. An extension that was added by hand stays where it is.
+
+Backups of such a database can be restored too. `lk cloud db restore` used to fail on the extension, and now creates it in the new copy first.
+
+#### Edit Cloud plans and grant individual limit exceptions
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_platform_, 🟠 _leptoskit_cloud_app_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [5ebda72](https://github.com/leptoskit/leptoskit/commit/5ebda724f6a8abfcbbf23e329168ff15e4ecd97c)
+
+Operators can edit plan prices, included usage, meter rates and limits in the Cloud console. Give one personal organisation unlimited projects while it stays on Hobby, or clear the exception to follow the plan again. Saved settings survive restarts. Run the Cloud migrations before upgrading.
+
+#### Move a Cloud project to another organisation
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a5f6067](https://github.com/leptoskit/leptoskit/commit/a5f6067858f87c28df1005398856a815e14b7464)
+
+`lk cloud project transfer notes --to acme --confirm notes` moves a project, such as one of your own, to another organisation where you may make projects.
+
+- Everything in it moves too: environments, secrets, databases and their backups, domains, notifications and history. What it runs keeps running at the same addresses, and nothing restarts.
+- The new organisation's roles decide who can see it. The roles people had on the project and the API tokens bound to it stop working.
+- What it uses from then on is on the new organisation's bill.
+- It's refused while a deployment or backup is under way, and when the project doesn't fit the new organisation's plan. `--slug` gives it another slug when its own is taken there.
+- The command also changes the link in the folder's `leptoskit.toml`.
+
+Run the Cloud migrations before upgrading.
+
+- **Put the live version back after a failed release.** A release that never becomes ready is now followed by one that applies the live deployment again. Before, the failed version stayed the one the cluster was told to run, so an app that slept and woke, or whose pod moved to another node, came back on it, and an app with a volume stayed down until the next deployment. _Packages:_ 🟠 _leptoskit_cloud_ _Owner:_ Ifiok Jr. · _Introduced in:_ [20e8197](https://github.com/leptoskit/leptoskit/commit/20e8197b7588921f955a37d7e379e6b091c9b6ab)
+
+#### Give people roles on single Cloud projects
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [c34fce5](https://github.com/leptoskit/leptoskit/commit/c34fce53f7fdc4936f1b0b767fb7decd031677de)
+
+Someone in an organisation can now have a role on one project: admin, developer or viewer. It adds to their role in the organisation, and the stronger of the two counts.
+
+- The new contributor role is for people from outside the team. A contributor sees only the projects they're given, and not who else is in the organisation.
+- `lk cloud project access` lists who can see a project and why. `lk cloud project grant <email> --role developer` gives someone a role on it, and `lk cloud project revoke <email>` takes it back. `lk cloud org access` lists every such role in an organisation.
+- `lk cloud org invite acme cy@example.com --role contributor --on web:developer` invites someone to the projects they're for. The email names them.
+- A project's admins say who works on it, without being admins of the organisation.
+- Each request now finds out what its caller may do with one database query. It took up to four before.
+
+Run the Cloud migrations before upgrading.
+
+#### Let Cloud store app images itself
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_runtime_, 🟠 _leptoskit_cloud_platform_, 🟠 _leptoskit_cloud_worker_, 🟠 _leptoskit_cloud_app_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a236bca](https://github.com/leptoskit/leptoskit/commit/a236bcab0bea71c511dbd0de49b6ac3d0f922bad)
+
+LeptosKit Cloud now stores the images of your apps itself, in place of a separate image registry. A new project can be deployed as soon as it exists. Before, its first deployment failed with `403 Forbidden` when the cluster's registry didn't know the project, and only someone with access to the cluster could fix that.
+
+The build worker hands each image over to the control plane, layer by layer and without a registry login, and sends only the layers the project doesn't have. A cluster pulls the image from the control plane's own address with a login that opens that project's images and nothing else.
+
+**For operators:** a control plane that names the platform's Zot in `LEPTOSKIT_CLOUD_REGISTRY` switches when it is updated, with no change to its settings. Update the control plane, then the cluster worker, then the build worker: builds wait for a worker that can hand images over. Apps keep pulling the image they run from Zot until they are deployed again.
+
+- To keep pushing to a registry of your own, set `LEPTOSKIT_CLOUD_IMAGES=registry`. A registry outside the cluster is still used without it.
+- In the platform's configuration, `[registry] kind = "cloud"` runs no registry. Keep `kind = "zot"` until every environment has been deployed again.
+- `ControlConfig::registry` is now an `Option`: `None` has the control plane store images.
+- A build command of your own finds `image_layout` in its input: write the image there as an OCI layout and push nothing.
+- Deploy every environment again before you remove a key from `LEPTOSKIT_CLOUD_VAULT_KEYS`, as its image login comes from the newest one.
+
+#### Make and remove previews with a deploy token
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_app_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [728cc38](https://github.com/leptoskit/leptoskit/commit/728cc387ce48d024be9ee0ad047e9966928d5b18)
+
+`prepare_preview` makes a preview environment, or finds it, and gives it the variables and secrets of another environment that it doesn't have. It never copies production's, or what signs in to the app stores. `remove_preview` deletes a preview. Both need what a deployment needs, so a CI token with the `deploy` scope can run previews. Deleting any other environment still needs the `admin` scope.
+
+The control plane also serves a code to scan for each environment, at `/_leptoskit/codes/<hostname>.svg`, so that a comment on a pull request can show one.
+
+#### Open a shared review by signing in
+
+_Packages:_ 🟠 _leptoskit_cloud_, 🟠 _leptoskit_cloud_app_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1fdb632](https://github.com/leptoskit/leptoskit/commit/1fdb6327d32a8aa1cf27a00e37d8e184b9e8c54f)
+
+The link that `lk review --share` prints has a key in it, so it opens the review for whoever reads it. Now the address without the key works too. It has people sign in to LeptosKit Cloud, and opens for the person who shares the review and for everyone who may deploy the project. So it can go on a public pull request:
+
+```text
+https://r-….example.com          the guided review
+https://r-….example.com/before   the app without the change
+https://r-….example.com/after    the app with it
+https://r-….example.com/code.svg a code to scan, for a comment
+```
+
+The console's new page `/review` asks before it opens one. Behind it are two operations, `open_review` and `admit_reviewer`. A relay of your own knows nobody, so its reviews still open only with the key.
+
+#### Start apps faster and keep failed releases serving
+
+_Packages:_ 🟠 _leptoskit_cloud_runtime_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [20e8197](https://github.com/leptoskit/leptoskit/commit/20e8197b7588921f955a37d7e379e6b091c9b6ab)
+
+Every process now has a startup probe that asks once a second for up to five minutes. Releases, and apps that wake from sleep, take traffic as soon as they answer instead of after a fixed five-second delay, and a server that runs a long migration at start-up is no longer restarted by its liveness probe halfway through.
+
+A release now removes the processes, routes, services and secrets it no longer names only once it is ready, so a release that never becomes ready leaves the version before it whole. A rollout also carries on when the Kubernetes API stops answering for a moment.
+
+- **Start a sleeping app before its release goes live.** A release to an app that sleeps when idle now starts it once and waits until it is ready, then lets it sleep again. Before, a sleeping app's release went live without ever running, and a version that couldn't start failed its first visitor. It now fails the deployment, with the reason. _Packages:_ 🟠 _leptoskit_cloud_runtime_ _Owner:_ Ifiok Jr. · _Introduced in:_ [e0c04dd](https://github.com/leptoskit/leptoskit/commit/e0c04dd3efb697f912732d724c41a345de7d0c3a)
+
+#### Run Cloud builds apart from their worker
+
+_Packages:_ 🟠 _leptoskit_cloud_platform_, 🟠 _leptoskit_cloud_worker_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bfb2582](https://github.com/leptoskit/leptoskit/commit/bfb2582a9e9e560f2d7584e2fcae658822e65f30)
+
+With the `rootless-buildkit` profile, a build worker's pod runs in a user namespace of its own and has two containers. The new `leptoskit-cloud-worker serve-builds` runs builds in one, with the projects' caches and no credentials; the worker keeps its key and credentials in the other, and reaches it with `build-app --daemon <socket>`. Each step of a build has its own processes and can't see the worker.
+
+Deploy this release's builder image, run the generated bootstrap script again on every node that runs builds, then apply the manifests. The script has the node's kubelet give such a pod the 131,072 ids it needs, and a build worker that doesn't have them refuses to start and says so.
+
+#### Limit what Cloud builds can reach
+
+_Packages:_ 🟠 _leptoskit_cloud_platform_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [20e8197](https://github.com/leptoskit/leptoskit/commit/20e8197b7588921f955a37d7e379e6b091c9b6ab)
+
+Build workers get an egress `NetworkPolicy`: DNS, the registry, a control plane in the same cluster, and the internet outside the cluster's private and link-local ranges.
+
+Build workers that use the `rootless-buildkit` profile run without an AppArmor profile, and the nodes they run on allow unprivileged user namespaces, both of which rootless BuildKit needs on Ubuntu 24.04. Run the generated bootstrap script again on existing build nodes.
+
+#### Choose the image of a cluster's shared Postgres
+
+_Packages:_ 🟠 _leptoskit_cloud_platform_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [59324a3](https://github.com/leptoskit/leptoskit/commit/59324a3083621c4cb3aa300b1dd807b758ffc3f5)
+
+`[postgres].image` in the platform configuration sets the image that every shared CloudNativePG cluster runs, so a cluster can offer extensions such as PostGIS:
+
+```toml
+[postgres]
+image = "ghcr.io/cloudnative-pg/postgis:18.7-3.7.0-system-trixie"
+```
+
+The tag starts with the Postgres version, and its major version must be the one the cluster runs already. Applying another image restarts Postgres. Without the setting nothing changes: CloudNativePG picks its default when it creates a cluster.
+
+#### Have a release update the whole Cloud cluster
+
+_Packages:_ 🟠 _leptoskit_cloud_platform_, 🟢 _leptoskit_cloud_worker_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [59d03c6](https://github.com/leptoskit/leptoskit/commit/59d03c64d691aeb8a8386cd3b36a5df1497ed8bb)
+
+A release can now bring a LeptosKit Cloud cluster its settings, chart versions and node setup along with its images, so nothing is left to apply by hand. Add `[updates]` to the platform's configuration and run `leptoskit-cloud-platform up` once. From then on, `setup/scripts/release_cloud.sh`, which the deploy workflows run, has the cluster update itself before it rolls the images out.
+
+- **What a release may do:** start a copy of a Job template the cluster keeps, and say which release it wants. The access that changes the cluster never leaves it.
+- **What happens first:** the cluster tries every setting without applying it, and looks for the Secrets it needs. If something is refused or missing, nothing changes.
+- **When something goes wrong:** a workload that doesn't become ready goes back to what it ran before, and a node whose setup fails gets its files back.
+- **Private images:** `image_pull_secret` names the Secret that pulls them.
+- **Versions:** the ones in `[addons]` can be left out, and then follow the release.
+
+It also fixes clusters set up from generated files:
+
+- `up` waits for the resources a chart brings, where it stopped on a new cluster before.
+- Traefik's chart accepts its values, and the connection pooler its pods.
+- The control plane trusts its database's certificate and gets its mail settings.
+- The workers and the notifications hub can write their state.
+- A node's setup no longer stops at the check of its SSH settings after a restart.
+
+`UpOptions` has a new field, `declaration`: the text of the configuration.
+
+- **Update a cloud that was changed by hand.** A release now removes what a control plane, worker or hub was given by hand, such as a second container, instead of running the old parts beside the new. What should stay goes into the platform declaration, which has settings for it: `ssh_cidrs` for an administrator whose address changes, `[registry] frozen` for a Zot with logins of its own, `[control_plane] backup_secret` for a separate backup key, and `[addons] cloudflare_api_secret` can be left out behind a tunnel that ends TLS at the edge. _Packages:_ 🟠 _leptoskit_cloud_platform_ _Owner:_ Ifiok Jr. · _Introduced in:_ [f70837e](https://github.com/leptoskit/leptoskit/commit/f70837e862335bdc7944ae4c1ff4050a2d0bffb7)
+
+#### Keep build caches and update the build worker's BuildKit
+
+_Packages:_ 🟠 _leptoskit_cloud_worker_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [20e8197](https://github.com/leptoskit/leptoskit/commit/20e8197b7588921f955a37d7e379e6b091c9b6ab)
+
+The build worker image includes everything rootless BuildKit needs to run a build, and moves from BuildKit 0.19.0 to 0.35.2. The built-in builder now keeps each project's own BuildKit state between its builds, so a source change no longer recompiles every dependency. `--build-cache-max-mib` limits it.
+
+A Dockerfile's `# syntax=` line may name only `docker/dockerfile`. Processes a build leaves running are ended before the next job starts.
+
+#### Project roles and moves in the Cloud console
+
+_Packages:_ 🟠 _leptoskit_cloud_app_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [b382baa](https://github.com/leptoskit/leptoskit/commit/b382baae49d4a1b7c2f50aa679aac4f7e0f76792)
+
+A project now has a **Settings** page in the Cloud console, for its admins.
+
+- **People** lists who works on the project and why. Give someone a role on it, change one, or take one back. An address that nobody in the organisation has can be invited from the same form, as a contributor to that project alone.
+- **Move to another organisation** moves the project, with everything it runs, to any organisation you can create projects in. You land on the project in its new place, and it says which roles and tokens were taken back.
+- The organisation's settings have a **Projects** page with the roles given on each project.
+- Every page now follows what you are on that project. A viewer of the organisation who is a developer on one project sees a developer's commands there, and a contributor sees only the projects they were given.
+
+#### Guided reviews of a change with `lk review`
+
+_Packages:_ 🟠 _leptoskit_devtools_protocol_, 🟠 _leptoskit_devtools_, 🟠 _leptoskit_review_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [9dbb975](https://github.com/leptoskit/leptoskit/commit/9dbb9752b553415a562823fd0bd9be99b5faa358)
+
+`lk review` runs your app before and after a change, side by side, and shows you around. Both versions are the app itself: tap through either one, and the other follows. The page lists what is different on the screen you have open and outlines it in both.
+
+```sh
+lk review --open       # this branch, with the edits you haven't committed
+lk review --pr 42      # a pull request, without touching your files
+lk review --expose     # also on your phone, with a code to scan
+```
+
+Press **Comment** and tap an element to say something about it. An agent gets your words with the element, the screen, and the line of code, through `lk review wait` or the new MCP tools `review_status`, `review_wait`, `review_act`, and `review_plan`. When it changes the code, the page in front of you loads the new build.
+
+A tour says what changed and what to try, step by step. It is a small TOML or JSON file, or a code block marked `leptoskit-review` in a pull request's description.
+
+The new `leptoskit_review` crate holds the tour, the conversation, and the comparison of two element trees. Apps report one more DevTools capability, `Annotations`, and draw labelled outlines when they get `Command::Annotate`.
+
+#### Give a review a link that opens anywhere
+
+_Packages:_ 🟠 _leptoskit_relay_, 🟠 _leptoskit_review_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [38c4a64](https://github.com/leptoskit/leptoskit/commit/38c4a64cde61cd108f33026c6cf939da047dab08)
+
+`lk review --share` gives a guided review a public address, also when it runs on a computer nobody can reach, such as an agent's container. The page, the version before, and the version after each get a name at a relay. The link stays the same the next time you review that branch or pull request.
+
+```sh
+export LEPTOSKIT_RELAY=https://reviews.example.com LEPTOSKIT_RELAY_TOKEN=…
+lk review --share
+```
+
+`lk review relay https://reviews.example.com` runs a relay on a server of yours, behind anything that ends TLS for the domain and the names right under it.
+
+The new `leptoskit_relay` crate has both sides. The computer calls the relay, and one WebSocket carries every request back to it, with streaming bodies and WebSockets.
+
+In the review, tapping an element now puts the cursor in the comment. Before, what you typed still went to the app.
+
+- **Start a native app in the user's language.** `leptoskit_l10n::native_locales()` asks the device for the user's languages in a native app, as `browser_locales()` does in the browser, and `L10n::set_preferred_locales` switches to the best one. It needs the `localization` runtime plugin and the crate's `native` feature, which `leptoskit`'s `guest` feature turns on. A message can no longer be named `setPreferredLocales`. _Packages:_ 🟠 _leptoskit_l10n_, 🟠 _leptoskit_, 🟢 _leptoskit_l10n_codegen_ _Owner:_ Ifiok Jr. · _Introduced in:_ [054e903](https://github.com/leptoskit/leptoskit/commit/054e90363eeb77b64aed6ed3416a9c0a641857b1)
+
+#### Write numbers, prices, and dates in every language
+
+_Packages:_ 🟠 _leptoskit_l10n_, 🟠 _leptoskit_l10n_codegen_, 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [7abc91c](https://github.com/leptoskit/leptoskit/commit/7abc91cd173455aa6a7d142fbe4c1538633258a1)
+
+A message can say how to write a placeholder, and each language does it its own way: `{total, number, ::currency/EUR}` is `€1,234.50` in English and `1.234,50 €` in German. There are formats for grouped numbers, percentages, currencies, short forms such as `1.2K`, dates, and times, for more than 600 locales. Flutter's `format` and `optionalParameters` in an `@key` entry work too. A date is a `leptoskit_l10n::DateTime`, and the `chrono` feature converts `chrono`'s types into it.
+
+Messages can use `selectordinal` for places such as `1st` and `22nd`, and `offset:` in a plural.
+
+**Changed:** `#` in a plural now groups large numbers the way the language does, so 1500 items read `1,500 items`. Run `leptoskit l10n` to rewrite your module. A plain `{count}` still shows the number as it is.
+
+**Fixed:** plurals chose the wrong form for some numbers in Belarusian, Lithuanian, Latvian, and Icelandic, and a `many` form in French, Italian, Spanish, Catalan, or Portuguese never showed. The rules now come straight from Unicode's CLDR 49 and pass every sample it publishes, and the `intl_pluralrules` dependency is gone.
+
+#### Give every pull request a preview
+
+_Packages:_ 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [728cc38](https://github.com/leptoskit/leptoskit/commit/728cc387ce48d024be9ee0ad047e9966928d5b18)
+
+`lk cloud preview setup` writes a GitHub workflow that runs each pull request's version of the app at an address of its own on LeptosKit Cloud:
+
+```sh
+lk cloud preview setup --from staging
+```
+
+One comment on the pull request has the address, a code to scan with a phone, and a link to the app without the change. It is kept up to date with each commit. The preview is removed when the pull request closes.
+
+`lk cloud preview deploy` and `lk cloud preview remove` do the same from a computer or another CI.
+
+#### Submit signed iOS and Mac App Store releases
+
+_Packages:_ 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [db8a992](https://github.com/leptoskit/leptoskit/commit/db8a992bd892402fbcc496873e984f7ad9909c14)
+
+Use `lk publish apple` to check a verified IPA or Mac App Store PKG, upload it once and submit the exact build for manual release. Use `--resume` after an interrupted upload. Developer ID downloads still use `lk publish macos`.
+
+The command checks the distribution signature, signing team, embedded App Store profile and disabled CodePush before reading upload credentials. It leaves live privacy policies untouched.
+
+#### Install the released CLI in generated Dockerfiles
+
+_Packages:_ 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [20e8197](https://github.com/leptoskit/leptoskit/commit/20e8197b7588921f955a37d7e379e6b091c9b6ab)
+
+`leptoskit generate deploy` writes a Dockerfile that downloads the released `leptoskit` binary and checks its checksum, instead of compiling the CLI with `cargo install`. The first image build of an app is several minutes shorter. The binaryen download is now pinned by checksum too, as esbuild's is.
+
+An existing Dockerfile keeps its `cargo install` line until you run `leptoskit generate deploy --force`.
+
+#### Cancel a Cloud deployment, and read clearer refusals
+
+_Packages:_ 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [52ca98b](https://github.com/leptoskit/leptoskit/commit/52ca98ba2d0b4f4646f64ca2b0b4542c98d5075f)
+
+`lk cloud cancel <number>` stops a deployment that is still queued or building, before it changes what the environment runs.
+
+`lk cloud env update --process <name>` changes the scale of one of an environment's services. Without it, the app's scale changes, as before.
+
+When Cloud refuses something, `lk` now prints the server's own sentence and the command to run next, with the organisation, project, environment and `--url` you typed already filled in.
+
+- **Deploy whole apps without a Dockerfile.** `lk deploy` now generates a Dockerfile for an app that has none and sends it with the source, so the hosted build includes the browser bundle and the app's services. Before, such an app was built as its server alone. Nothing is written to your project, and a Dockerfile of your own is still used as it is. If one can't be generated, `lk deploy` says why. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [1cff145](https://github.com/leptoskit/leptoskit/commit/1cff1457f376df1a24f4de98684f4e1ad09ca355)
+
+#### See whether a cloud's workers are working
+
+_Packages:_ 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [da8607b](https://github.com/leptoskit/leptoskit/commit/da8607be38f19d28bc33b6a1991df551bda44780)
+
+`lk cloud operator workers` lists the workers paired with a cloud and when each last asked for work, and `lk cloud operator jobs` lists what waits for them:
+
+```sh
+lk cloud operator workers
+lk cloud operator jobs
+```
+
+A running worker asks all the time, so one that hasn't for a few minutes is stopped or can't reach the cloud. A deployment that no build worker picked up now points operators to this list.
+
+- **Package a sandboxed macOS app for App Store Connect.** Use `lk native build macos --release --unsigned --build-number` with a fixed build number, then `lk native package-mac-app-store` to sign a single-executable app and create a verified installer for separate upload. The command requires reviewed sandbox entitlements, a matching distribution profile and both Mac App Store signing identities. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [86be892](https://github.com/leptoskit/leptoskit/commit/86be8927f4972f0e2aba86ed90e03f951cca492c)
+- **Upload a signed Play bundle for draft or managed review.** Use `lk publish play-artifact` to verify a signed Android release with Code Push disabled. Upload a draft or submit an existing production app's update for review after the owner confirms managed publishing is on. The private receipt records the last verified status in `observed`. Use `--resume` to refresh it without repeating uploads or commits. The command flags immediate publication of a new submission so the owner can check Play Console. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [b2afd6c](https://github.com/leptoskit/leptoskit/commit/b2afd6c22006552282b2e3652a05b93aa74f0749)
+- **Check store listings before building a release.** Run `lk publish --preflight` to check local store files without credentials, builds or uploads. Pass `--json` to separate errors from warnings and manual checks in CI. An explicit build number must match the counter in `build.json` when present. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [b50fe45](https://github.com/leptoskit/leptoskit/commit/b50fe457f14160a3179a6a36e85ee3bf6c4d470f)
+
+#### Put a guided review on its pull request
+
+_Packages:_ 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1fdb632](https://github.com/leptoskit/leptoskit/commit/1fdb6327d32a8aa1cf27a00e37d8e184b9e8c54f)
+
+`lk review --comment` writes the review's address on the pull request, with a code to scan and links to the app before and after the change:
+
+```sh
+lk review --pr 42 --comment
+```
+
+There is one comment. It is brought up to date when the review starts again, and says so when it stops. Whoever opens the links signs in first, so nothing in the comment lets anyone in by itself.
+
+- **Capture iOS and Android release evidence.** Run `lk release evidence` from a clean checkout to prepare an unsigned native build and print the receipt path and digest for `lk release plan`. Automatic updates require a verified native track. The plan pins the shipped channel and host configuration together with the candidate Wasm and runtime files. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [1743384](https://github.com/leptoskit/leptoskit/commit/1743384e988928e42346e28c35f6e8e25c48061e)
+- **Plan native releases offline.** Run `lk release plan --input release.json` to compare a release commit with a shipped native build. The JSON decision identifies releases that need store review, rejects incompatible version choices and limits over-the-air updates to verified guest changes on permitted distributions. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [1743384](https://github.com/leptoskit/leptoskit/commit/1743384e988928e42346e28c35f6e8e25c48061e)
+- **Check every supported RPC client baseline.** `lk rpc check --manifest rpc-clients.json` checks the current spec against every still-supported client protocol generation's frozen baseline, including the current generation, and enforces an explicit protocol minimum, staged deprecation, and retirement rules. Protocol generations stay independent of native app releases and code-push bundle versions. `--against` still checks one baseline. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [92ec790](https://github.com/leptoskit/leptoskit/commit/92ec7904a9df2561c7fd8fa2b84cc029f9afbaa7)
+- **Submit a verified APK for Solana dApp Store review.** Run `lk publish solana-artifact --preflight` to verify the Android build, its dedicated signing certificate and disabled CodePush offline. On Unix, `--submit` requires explicit spending and release approvals, persistent private state and a protected executable digest for `solana-kit-publisher` 0.1.5 built from `4dea5e9f7c72e028e1b609fb17b89223163dbb4d`. Approval makes the release public immediately. Use `--submit --resume` only after an acknowledged interruption. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [0409e4f](https://github.com/leptoskit/leptoskit/commit/0409e4ffee2ef29d822b292b58482bda6c0f4a6a)
+
+#### New projects are easier to read and to hear
+
+_Packages:_ 🟠 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [14228cf](https://github.com/leptoskit/leptoskit/commit/14228cf6b2ac550105523f0e4fefa06668351fc3)
+
+The app that `leptoskit new` makes had black tab labels on a nearly black bar on phones, white strips behind the status bar, and screens that ran under the tab bar with large text. Its tabs are now readable, its background covers the whole screen, and every screen scrolls.
+
+Titles are headings, every control has a name for a screen reader, and the notes screen of `--db` and `--auth` projects announces when it is saving, saved, or failed.
+
+- **New projects name every page and mark its main part.** Every page of a project from `leptoskit new` had the app's name as its title, and none had a main landmark, so tabs, history entries and screen readers couldn't tell the pages apart or skip to their content. Each screen has a title now, on the server and in the browser, set by a `title` function in the app crate's `src/lib.rs`. The scroll view in `_layout.rs` is the page's `<main>`, and so is the sign-in screen from `leptoskit generate auth`. The starters pass every check of axe, a common accessibility checker. _Packages:_ 🟠 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [730cd34](https://github.com/leptoskit/leptoskit/commit/730cd34925d6211ca2534d6e230bb95e99c0b099)
+
+### Fixes
+
+#### The lettering switch names what it switches to
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [88f35e8](https://github.com/leptoskit/leptoskit/commit/88f35e87506e85e596873d6db6a9e275f8a4dabb)
+
+The "Aa" switch on leptoskit.dev, in the docs, and in the playground used to look the same whichever lettering was on, so it was hard to tell what pressing it would do. It now names the lettering it switches to, set in that lettering: "Aa Plain" in the system's own face while the hand-drawn lettering is on, and "Aa Drawn" in the hand-drawn face while plain lettering is on. Screen readers hear the same action, "Switch to plain lettering" or "Switch to drawn lettering", and the narrow-screen menu and the docs sidebar name it the same way.
+
+Plain lettering now changes every word on the page, headings included: the landing page's hero and section titles, docs page titles, and playground headings, as well as the platform screens, the hero's fan of cards and its code card, the widget map, and the live demo card. Only the leptoskit wordmark stays hand-drawn.
+
+#### Link underlines are sky blue, not red
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [88f35e8](https://github.com/leptoskit/leptoskit/commit/88f35e87506e85e596873d6db6a9e275f8a4dabb)
+
+On leptoskit.dev, in the docs, and in the playground, the wavy and straight lines under links were coral red, the same colour the site uses for warnings. A red line read as an error, and on the tinted cards it faded below 3:1 (2.7:1 on the deploy section's mint).
+
+Every line that marks a link is now one sky blue: deepened in the light theme so it holds at least 3:1 on the paper and on every tinted card and tile (4.8:1 on the paper, 3.8:1 on the deepest fill), and the site's own sky in the dark theme (7:1 and up). Under a pointer the line deepens and thickens in light and brightens in dark, in the same blue. A docs link's words now stay in ink under the pointer instead of turning red. The breadcrumbs, the Copy Markdown and View Markdown links, and the hero's version and footer source links use the same blue line, and so do the strokes under the current section in the header and the current platform on the stage. Coral stays for what is not a link, such as the chosen tab and the sweep under a page's title.
+
+#### Every platform's screen is drawn in the site's style
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [88f35e8](https://github.com/leptoskit/leptoskit/commit/88f35e87506e85e596873d6db6a9e275f8a4dabb)
+
+On the leptoskit.dev landing page, the "Same tree. Different worlds." stage and the hero's fan of cards draw the example component as each platform shows it. Only the web screen was drawn in the site's own hand-drawn paper and ink; the iOS, Android, macOS, Windows, Linux, terminal, and HarmonyOS screens imitated each system's look, with system fonts, blue buttons, and crisp shadows.
+
+Every screen now uses the same drawing: the same paper, ink, lettering, and sun-yellow button with a hand-drawn outline, laid out the same way, because the component and its classes are the same on every platform. What tells the platforms apart is the outline around the content, drawn in the same hand: a phone's bezel, camera, and home bar, a window's title bar and its controls, the browser's address bar, and the terminal's prompt. The terminal keeps its bracketed button and monospaced lettering on a dark panel. The screens read correctly in light and dark themes.
+
+- **Auto margins center an absolute box.** An absolutely positioned element that is held on both sides and has `auto` margins, such as `absolute inset-x-0 mx-auto w-80`, sat at the left edge in native and terminal apps, and is in the middle now, as in a browser. One `auto` margin takes all the free space. Children of a grid did this already. _Packages:_ 🟢 _leptoskit_yoga_ _Owner:_ Ifiok Jr. · _Introduced in:_ [2001bc0](https://github.com/leptoskit/leptoskit/commit/2001bc007a375ddaa4e64d14edc1d05edda270f2)
+
+#### Shrink Element, NativeProps, WireNode, and VNode layouts
+
+_Packages:_ 🟢 _leptoskit_yoga_, 🟢 _leptoskit_native_, 🟢 _leptoskit_android_, 🟢 _leptoskit_gtk_, 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_web_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3f1c53e](https://github.com/leptoskit/leptoskit/commit/3f1c53e11b281d1694aa32a19e42cc24c9a5afb1)
+
+- Expose `leptoskit_yoga::Style::DEFAULT` and introduce `leptoskit_native::LayoutStyle` (`Option<Box<Style>>`, 1 word) for `Element.style` and `WireNode.style`, eliminating ~256 bytes of inline default-style traffic on every declarative node and making default checks/equality O(1).
+- Move 9 cold/large fields (`source`, `accessibility_label`, `aria`, `id`, `border_width`, `border_color`, `opacity`, `line_height`, `font_family`) from `NativeProps` into `RareProps` (still accessible by name via `Deref`/`DerefMut` and serialized identically on the wire), preserving `LogBudget`'s O(1) fast path for ARIA rows.
+- Box cold `Element` interactive metadata (`handlers`, `gesture`, `bindings`, `region`) into `ElementExtras` and simplify `Element::owns_nothing`, cutting `Element` by ~3.6× on 64-bit (~4.2× on `wasm32`) and cutting Wasmtime AOT guest instruction counts by ~50% and `native.build-1000` by 67% (3× faster).
+- Box `VNode::Island(Box<VIsland>)` in `leptoskit_web` (cutting `VNode` from 112 B to 32 B on 64-bit), outline generic UI kit builders in `components/kit.rs`, and add unit tests locking in `Element`, `NativeProps`, `LayoutStyle`, and `VNode` size bounds.
+
+- **Keep `flex-1` in a column as tall as its content.** On a native host, a child with `flex-1` or `grow` in a column with no height of its own grew to the height of the window, so one card in a list could fill many screens. A browser gives such a column the height of what it holds, and native hosts now do the same. Content that does not fit still shrinks and scrolls, and the root still fills its window. _Packages:_ 🟢 _leptoskit_yoga_ _Owner:_ Ifiok Jr. · _Introduced in:_ [a394d29](https://github.com/leptoskit/leptoskit/commit/a394d29006073cfb776553016c73a6f3ee30c981)
+
+#### Windows pages leave room for their scroll bar
+
+_Packages:_ 🟢 _leptoskit_yoga_, 🟢 _leptoskit_native_, 🟢 _leptoskit_windows_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3625eec](https://github.com/leptoskit/leptoskit/commit/3625eec1e9b953294139d4a3aa4062ca62509f3d)
+
+A page that scrolls was laid out as wide as its window, so the scroll bar covered its right edge and a second bar came up below it to reach what was covered. As in a browser, the content now takes the width beside the bar.
+
+A backend of your own whose bars take room from the content says how much with `NativeBackend::scroll_bar_width`.
+
+- **Say "Loading" in the app's language.** Screen readers call an `ActivityIndicator` without a label, and a `LinearProgressIndicator` without a fraction, by the `loading` word an app gives with `provide_component_labels`. They said the English "Loading" in every language. In apps that host `leptoskit_uikit`, a progress bar keeps the `aria_value_text` its app gives it. _Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_uikit_ _Owner:_ Ifiok Jr. · _Introduced in:_ [6729663](https://github.com/leptoskit/leptoskit/commit/6729663d4bc57bcb3c559b758f95d13c64192776)
+- **Say where `FileInput` works.** The documentation said that `FileInput` opens a document picker in desktop and mobile apps. It draws nothing there. It now says so, and names `leptoskit_plugin_document_picker`, which opens the system's picker in iOS, Android, and macOS apps. _Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [0f32990](https://github.com/leptoskit/leptoskit/commit/0f32990c307977a38361f4bf75b159378bc829bc)
+
+#### Name the right focus variant
+
+_Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [58852ab](https://github.com/leptoskit/leptoskit/commit/58852abf016817fe67d76da7e9834f28e0e77274)
+
+`focus:bg-sky-100` stops an app, because the variant is `focus-visible:`. The error says so now, and the guide and the agent skill list the variant and say which platforms use it.
+
+The skill also said that native apps ignore `hover:`. macOS, Windows and Linux windows show it.
+
+#### Leave room for scroll bars on a Mac with a mouse
+
+_Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_appkit_, 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_wasm_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [684c373](https://github.com/leptoskit/leptoskit/commit/684c37351c27d336797be3202c6b4428627b1705)
+
+With a mouse, or with "Show scroll bars: Always" in System Settings, macOS puts a bar beside the content instead of over it. A page was laid out as if the bar weren't there, so it covered the right edge, and a second bar came up below for what was hidden. Generated Mac apps also showed empty bars around everything that could scroll.
+
+The layout now leaves the bar's width free while there is more content than fits, as a browser does. A generated app follows the setting while it runs, such as when a mouse is plugged in. A bar without anything to scroll is hidden.
+
+`HeadlessBackend::set_scroll_bar_width`, `NativeSurface::scroll_bars_changed` and `lk_app_set_scroll_bar_width` are new, for hosts that draw the widgets themselves.
+
+#### Keep screens with hundreds of lists fast
+
+_Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_reactive_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [ccf3eec](https://github.com/leptoskit/leptoskit/commit/ccf3eecfb5391e9f438a8d182bc5dfd97ce878a6)
+
+When many lists, conditions, or labels follow one signal, updating them now takes time in proportion to how many there are. Each of them used to look through all the others, so a press that changed a dashboard of 256 widgets took over a second, and then stopped the app because it ran out of its instruction budget. The same press now takes a sixth of the time, and one on 1,024 widgets a seventeenth.
+
+`leptoskit_reactive::graph::SourceSet` keeps the sources of a custom subscriber, each once.
+
+- **Let a list's row ask for a render while it is built.** A component or a row of a `For` that called `guest::render`, `guest::flush` or `guest::poll` while it was built stopped a native app. The runtime was still changing the tree the call wanted to read. The call now waits: the row is shown, its tasks run, and the view is built again before the turn ends. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ Ifiok Jr. · _Introduced in:_ [6a28f24](https://github.com/leptoskit/leptoskit/commit/6a28f24dc1672ea8f049f0c42e8c9e2757f9947c)
+
+#### Expand binary render wire and optimize native renderers
+
+_Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [acce059](https://github.com/leptoskit/leptoskit/commit/acce0594f2bf26bc4db8ff76fba46d18a7cdf097)
+
+- Switch the macOS host controller from `lk_app_render` JSON decoding to `lk_app_render_pending` and `lk_app_render_binary`, matching iOS and Android.
+- Expand the `LKB1` binary render transaction (bits 27–30) with typed encodings for `id`, `scroll_offset`, `focused`, `focus_request`, `overlay`, `slider`, `progress`, text-input props (`read_only`, `max_length`, `autocorrect`, `autocomplete`, `keyboard`, `capitalize`, `submit_label`), and all 21 platform-rendered `aria` fields across Rust, Swift, and Kotlin, eliminating `NativeProps::clone()` and JSON serialization on virtualized lists, scroll views, overlays, inputs, and ARIA widgets.
+- Avoid O(N) per-child `NSView.subviews` copies on macOS append (`MacWidgetRenderer`) and track active overlays, scroll views, editors, and Rive nodes in sets on macOS, iOS, and Android so post-commit sweeps are O(1) when absent.
+- Skip redundant release-mode Wasm guest `Element::validate()` (the host validates every assembled tree natively), reuse leaf elements by value without constructing dummy `Element::view()` placeholders, and add `font_family` to `LogBudget`'s O(1) prop-size fast path.
+
+- **Run effects and tasks a native app starts while it opens.** In a native app, an `Effect` or a `leptoskit::reactive::spawn_local` task that a screen started while it was built didn't run until a plugin answered, so an app without a data layer could wait forever. They now run before the turn that queued them ends, whether the app is opening, handling an event, or building a list's rows. `leptoskit::guest::spawn` can be called while a view is built, and its task then starts once the view is on the screen. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ Ifiok Jr. · _Introduced in:_ [80b7e31](https://github.com/leptoskit/leptoskit/commit/80b7e316c26ff9af7caca5e79759be74b510c48d)
+- **Menus open beside their button on phones and Macs.** In a generated iOS, Android or macOS app, a `Popover` inside a container with padding or a place of its own opened too far down and to the right, by as much as the container was from the corner of the screen. That is every `Menu` and `ComboBox`, whose button and list share a container. On Android the list could end up below the screen. `Flattener::for_backend` now picks the flattener that suits how a backend shows overlays. _Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [6c32522](https://github.com/leptoskit/leptoskit/commit/6c325224012b6e28e4f7a6aaa0f0b22c6f9f6209)
+- **Menus open beside their button on a scrolled page.** On Linux, Windows, Android and in the terminal a `Popover` was placed where its anchor is before anyone scrolls. A `Menu`, a `ComboBox` list or a `Tooltip` further down a page opened that much too low, or at the bottom edge of the screen. It now opens beside its anchor wherever the page is scrolled to, and above it only when there is no room below. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ Ifiok Jr. · _Introduced in:_ [16ff9ae](https://github.com/leptoskit/leptoskit/commit/16ff9aeb66d215b4d7e92981005bc03d9356b2e7)
+- **Optimize reactive hot paths and fix effect owner leak.** Eliminates redundant dependency clones on clean memo reads and dirty effect runs, reuses effect child owners in place to fix zombie owner accumulation, replaces per-write subscriber and store-trigger heap allocations with inline storage and a prefix trie, fixes false cycle panics when flushing more than 100 distinct effects, and switches guest slots to `leptoskit_reactive::sync::Mutex`. _Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_reactive_ _Owner:_ Ifiok Jr. · _Introduced in:_ [881290f](https://github.com/leptoskit/leptoskit/commit/881290f8c4c16a6b36eba096e6b967f5b630b57a)
+
+#### Keep busy screens running
+
+_Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_wasm_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [533acd3](https://github.com/leptoskit/leptoskit/commit/533acd31db1a312692f7506383ac40b7640cf474)
+
+An app no longer stops with "render work limit exceeded; reload the guest" when one action changes many parts of a screen, such as a dashboard whose lists and conditions all follow the same data. The screen is now updated once per action, however many parts of it changed, and reordering a long list no longer counts every row again for each row that moves.
+
+A guest that calls `commit` several times in one entry shows the tree as the last of them left it.
+
+- **State kept in an app's own root survives rebuilds.** An app that hydrates makes its state in its first build, under a root owner of its own, as `lk new` writes it. A `FocusRequest`, a `Reveal` or a remembered value made there was disposed by the next build, and the page stopped with "use-after-dispose: get on Signal". Such a value now lives as long as the screen does. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ Ifiok Jr. · _Introduced in:_ [2b2ac22](https://github.com/leptoskit/leptoskit/commit/2b2ac2233639fe469e45a2788ee7e1b87e6d656c)
+- **Give toasts an edge.** A toast is a white pill, and on a white page nothing showed where it began: its words seemed to belong to the page under it. It now has a thin line around it, on every platform. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ Ifiok Jr. · _Introduced in:_ [1a57ed1](https://github.com/leptoskit/leptoskit/commit/1a57ed1c86bc882c30a5b3da308e8298ee21e97c)
+- **Let screen readers find a toast's words once.** Going through a page with VoiceOver, TalkBack or a desktop screen reader met the words of a toast twice: on the toast, and in the invisible live region that announces it. The region even kept them once the toast was gone. `Toaster::poll` now empties `ToasterState::status` and `ToasterState::alert` a second after a toast has come, and they are empty when the last toast goes. _Packages:_ 🟢 _leptoskit_native_ _Owner:_ Ifiok Jr. · _Introduced in:_ [4e71dd7](https://github.com/leptoskit/leptoskit/commit/4e71dd7c22a813f63976805de1eae48de367dd86)
+
+#### Toasts leave the rest of the page alone
+
+_Packages:_ 🟢 _leptoskit_native_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [98e6991](https://github.com/leptoskit/leptoskit/commit/98e6991d2fabbea5ce4242d2b29ec75d49384115)
+
+`ToastViewport` covered the whole page, with or without a toast in it, so buttons behind it could not be pressed in a browser or on iOS, macOS, Windows and Linux, and VoiceOver could not find them. It is as large as its toasts now, and one point while there are none.
+
+A toast at the top or bottom center is in the center in native apps too, where it was at the left. One with much to say wraps on a phone instead of leaving the screen, its progress bar is as long as its progress, and a screen reader says it once.
+
+#### Fine-grained web regions and fast browser DOM patching
+
+_Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_web_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f504dbd](https://github.com/leptoskit/leptoskit/commit/f504dbd31e13a584d1d4f04cbc23802e52810675)
+
+- Keep deferred reactive regions (`For`, `Show`, `ErrorBoundary`, and `Suspense`) isolated in their own child `RenderEffect`s in both `MemoryDom` and browser CSR/hydration, so signal updates inside a region patch only that container without rebuilding the enclosing screen and incrementally adopt newly discovered CSS scopes.
+- Replace intermediate `NodePatch`/`ChildOp`/`VNode::clone()` browser diff allocations with single-pass in-place DOM patching (`patch_browser_node` / `patch_browser_children_keyed`), `DocumentFragment` batch appends, O(1) `textContent = ""` clears, cached inline text-node `CharacterData.data` mutations, and a compact `fast_dom` inline JS bridge that collapses styled `div`/`span` creation and append into one call with zero `instanceof` or `try/catch` overhead.
+- Add per-render scope caching in `leptoskit_web::vdom` for plain `View` and `Text` elements, cache `RootStyles` base stylesheet generation against `Theme::generation()`, short-circuit `Tailwind::arranges_children()` on `FLAG_ARRANGES`, eliminate unnecessary `Element` clones in `mount_html_to_body`/`hydrate_html_body`, and add regression tests locking in zero-rebuild reactive region updates and disposal cleanup.
+
+#### Web text follows the browser's font size
+
+_Packages:_ 🟢 _leptoskit_native_, 🟢 _leptoskit_web_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e6f3ff0](https://github.com/leptoskit/leptoskit/commit/e6f3ff05fd9504f9d4eb4892c075c9b6215a028c)
+
+Text without a size of its own, and text sized in code with `font` or a `TextSpan`, now grows with the font size people set in their browser, as text sized with a class such as `text-sm` already did. The page writes these sizes, and line heights set in code, in `rem` instead of `px`. Nothing changes for someone who left the setting alone.
+
+A size you write in pixels, such as `text-[15px]`, stays as it is.
+
+#### Web pages in Android's Chrome stay readable
+
+_Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [6ee45aa](https://github.com/leptoskit/leptoskit/commit/6ee45aa16034c2b60a9cf198dc79bcf179278079)
+
+Chrome stops telling what is on a web page five seconds after the first look at it, unless a screen reader is on. `lk device snapshot` then showed the toolbar and an empty page. LeptosKit now notices, takes Chrome to the background and back, and reads the page. What was typed and which input has the focus stay as they were.
+
+An Android slider that isn't "clickable" gets a ref too, and its name means the slider even with the same words beside it. When a step does need an Appium driver on Android and none can start, the error says which steps don't.
+
+- **Typing on an iPhone no longer presses the page's Done.** For a moment after typing, iOS reports the keyboard's input view as large as the screen. A command that ran right then took the whole page for covered by the keyboard and pressed "Done" in the navigation bar to close it. In a new contact that saved it half filled in. LeptosKit now goes by the keys. _Packages:_ 🟢 _leptoskit_testing_, 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [6ee45aa](https://github.com/leptoskit/leptoskit/commit/6ee45aa16034c2b60a9cf198dc79bcf179278079)
+- **Screenshots of an iPhone that folds.** `leptoskit device screenshot` failed on a simulated iPhone Duo: it has two displays, and `simctl` takes no picture until it is told which. It now returns the picture of the display that is on, folded or open. _Packages:_ 🟢 _leptoskit_testing_ _Owner:_ Ifiok Jr. · _Introduced in:_ [52f6fab](https://github.com/leptoskit/leptoskit/commit/52f6fab0b8a36ebefd5fc49bf403a25bbe6f77ad)
+- **Long web pages on an iPhone stay readable while scrolled.** `snapshot` and `scroll_to` no longer lose the content of a long page in Safari after its first screen has been scrolled away. _Packages:_ 🟢 _leptoskit_testing_ _Owner:_ Ifiok Jr. · _Introduced in:_ [f1b3092](https://github.com/leptoskit/leptoskit/commit/f1b30922b60974ab6049b0e14a8a3a3b04aa0b29)
+
+#### Scroll a terminal page to the control with focus
+
+_Packages:_ 🟢 _leptoskit_tui_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [b3972bd](https://github.com/leptoskit/leptoskit/commit/b3972bdeb3fcb4e8017f40e07339d2ec2b96c023)
+
+Tab moved the focus to a control below the edge of a `ScrollView` and the page stayed where it was, so the control that would answer the keys could not be seen. Every page around the control now scrolls as little as it takes to show it, also when the app moves the focus or sends the reader to a heading. A click leaves the page alone.
+
+Focus that moves in a commit from a timer or a finished call is also reported at once. Before, its `Blur` and `Focus` events waited for the next key.
+
+#### `ComboBox` works on every native platform
+
+_Packages:_ 🟢 _leptoskit_appkit_, 🟢 _leptoskit_android_, 🟢 _leptoskit_gtk_, 🟢 _leptoskit_windows_, 🟢 _leptoskit_aria_, 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [0a48ef3](https://github.com/leptoskit/leptoskit/commit/0a48ef3e77c3a9b5eb8b3e04413dfad5f22c3a58)
+
+An option of a `ComboBox` could not be picked with a mouse or a finger in a native app, only with the keyboard. It can now.
+
+The list also took the keyboard away from its field on Windows and Android. On Windows it closed as soon as it opened, and on Android the field could not be typed in while it showed. On Linux the field selected its text when the list opened, so the second letter typed replaced the first. Typing now goes on while the list is open, and the arrow keys, Enter and Escape work, on iOS and Android with a keyboard connected.
+
+This holds for any `Popover` whose `initial_focus` names an element outside it: focus stays with that element. A press elsewhere still asks to close it, and so does going to another app on Windows and the Back gesture on Android.
+
+On Linux, under X11 without a compositing window manager, a press in any `Popover` could go to what was behind it, so menus could not be clicked either. That is fixed too.
+
+In generated iPhone and iPad apps, an open `Popover` closed by itself when accessibility software read the screen. It now closes only after a touch outside. A list under a field low on the screen opens above it when the on-screen keyboard leaves no room below.
+
+When a menu closes, focus goes back to its button in generated Mac, iPhone and iPad apps too, and a field that gets focus back on the Mac keeps its caret rather than selecting its text.
+
+- **Tab passes over the scroll bars on a Mac.** With Keyboard Navigation on, AppKit counts a scroll view's bars among the controls that Tab goes to. In a LeptosKit app the way from the last control of a page to the tabs below it went over "vertical scroll bar" and "horizontal scroll bar". They no longer take the keyboard. A page still scrolls to the control that does. _Packages:_ 🟢 _leptoskit_appkit_, 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [7837d77](https://github.com/leptoskit/leptoskit/commit/7837d77e6aedef581872794a57ed76b152cc6c7c)
+
+#### The caret stays while typing on a Mac
+
+_Packages:_ 🟢 _leptoskit_appkit_, 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [4818358](https://github.com/leptoskit/leptoskit/commit/48183589ff19d01ea792573aec792ce2b438f368)
+
+On macOS the caret of a `TextArea` jumped to the end when the app replaced its text, and that of a `TextInput` kept its old distance from the start, so typing 12345 into a field that shows 12,345 gave 12,354. It now stays before the same text as it was, or as far along as the new text reaches, as on every other platform.
+
+In a Rust app that hosts `leptoskit_appkit` itself, the keyboard also goes back to what had it when a `Popover` closes, and a text field gets its caret back with it.
+
+#### Say what a described control is on a Mac
+
+_Packages:_ 🟢 _leptoskit_appkit_, 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bbbcf5e](https://github.com/leptoskit/leptoskit/commit/bbbcf5ef756c813ed2cc005361b3282c063db3e6)
+
+VoiceOver said only the name of a button, field, drop-down or radio button in a generated Mac app once the app said anything more about it, such as a description, an error, or that it is required. "Country" came without "pop up button", and "Seats" without "edit text" or its value. It now says what the control is, as it does for one without a description.
+
+`aria_hidden` had no effect on most of AppKit's controls and on pictures: VoiceOver stopped at a decorative picture without a word. They are left out now, in direct AppKit hosts too.
+
+A `TextArea` gives its name, description and placeholder to the text that takes the keyboard. They were on the scroll view around it, so VoiceOver didn't say them when Tab came to the text.
+
+- **Read a hint out on macOS when it opens.** A `Tooltip` that opened on macOS was silent for a person with VoiceOver: nothing in a hint takes focus, so VoiceOver never came to its words. It now says them when the hint opens, as the screen readers on iOS, Android, Windows and Linux do. _Packages:_ 🟢 _leptoskit_appkit_, 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [d208bea](https://github.com/leptoskit/leptoskit/commit/d208beab6f2f62b3c7cda1225a6d9f1962ea250d)
+- **Open context menus in Mac windows behind another.** Up to macOS 26, a right click on a widget with `on_context_menu` did nothing while its window didn't have the keyboard, such as when another app was in front. Other apps open their menus there, and LeptosKit apps do now. _Packages:_ 🟢 _leptoskit_appkit_, 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [a0c5e29](https://github.com/leptoskit/leptoskit/commit/a0c5e29f7bdd6d69a09ab742d9b42260d0caa9e4)
+- **Say a slider's number on the Mac.** VoiceOver said how far along a slider was, such as "25%" for 3 days of 1 to 9. It now says the number, as on every other platform, or the words of `aria_value_text`. _Packages:_ 🟢 _leptoskit_appkit_, 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [8d9d8a4](https://github.com/leptoskit/leptoskit/commit/8d9d8a4b7cedbab5ebf296119a6af32498df3f10)
+- **Reach views that come later with Tab on macOS.** AppKit works out where the Tab key goes once, as a window opens. In a Mac app everything the app showed after that, such as the next page, a field that a choice brings up, or a dialog's changed content, could be out of the keyboard's reach. The order now follows what the window shows. _Packages:_ 🟢 _leptoskit_appkit_, 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [1061200](https://github.com/leptoskit/leptoskit/commit/106120008e3e5f65eaa736b2a1d9a6c73d42e602)
+- **Leave a text area with Tab on macOS.** Tab in a `TextArea` of a Mac app typed a tab character, so the keyboard couldn't get past the field with the keys that work everywhere else. Tab now goes to the next control and Shift+Tab to the one before, as on the web, Linux and Windows. Option+Tab still types a tab. _Packages:_ 🟢 _leptoskit_appkit_, 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [e1c4003](https://github.com/leptoskit/leptoskit/commit/e1c400340a7e454893013632c5fe66dafa403f4f)
+
+#### Readable plain controls on the Mac
+
+_Packages:_ 🟢 _leptoskit_appkit_, 🟢 _leptoskit_android_, 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [04502f9](https://github.com/leptoskit/leptoskit/commit/04502f9e9e308c506e749929107bf032d21dbf53)
+
+A `TextInput`, `TextArea` or `Button` without a background of its own took the text color of the page but kept the fill of the system's theme. On a dark page under the light theme that was white text on white. On macOS such a control now takes the theme that suits its text: the dark one for light text, and the light one for dark text. A color that shows on either changes nothing. The color of selected text follows too, also in a field that has a background. A plain `Button` of a generated Mac app now shows its title in the app's text color.
+
+In a Rust app that hosts `leptoskit_android` itself, the fill of a plain `Button` suits its text in the same way.
+
+On iPhone and iPad the text cursor now stays in place when the app replaces a letter and its separate accent with one accented letter, or the other way round.
+
+#### Slim native host features, linker flags, and size profiles
+
+_Packages:_ 🟢 _leptoskit_appkit_, 🟢 _leptoskit_uikit_, 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_, 🟢 _leptoskit_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [c4b660e](https://github.com/leptoskit/leptoskit/commit/c4b660e3ecac9dcd9b54d440a2a2a7fbd8c49dd9)
+
+- Generate native host manifests with `leptoskit_bridge_ffi`'s slim `app-core` feature and enable `updates`, `codepush-http`, `dev-reload`, `detailed-errors`, and `rive` only when the app or build mode requires them.
+- Gate desktop runner `dev-reload` and `rive` hooks behind optional features and drop unused `codepush-http` from TUI runners; apply `bundle.optimize` release profiles to Linux, Windows, and TUI desktop runners too.
+- Disable default `wat` and `detailed-errors` features on `leptoskit_wasm` in the `leptoskit` facade crate.
+- Gate the full Rust widget backends in `leptoskit_appkit` and `leptoskit_uikit` behind a default `backend` feature so `leptoskit_bridge_ffi` only compiles `AppKitTextMeasurer` and `UIKitTextMeasurer` for generated macOS and iOS apps.
+- Add `strip = "symbols"` and `opt-level = 3` overrides for hot runtime crates (`wasmi`, `wasmi_core`, `wasmi_ir`, `leptoskit_yoga`, `leptoskit_native`) in `HOST_SMALLEST_PROFILE`.
+- Add `-fvisibility=hidden -fvisibility-inlines-hidden -Wl,--exclude-libs,ALL -Wl,--icf=safe` to Android CMake builds and Swift `-Osize` + whole-module optimization + Clang `-Os` to Apple Release builds.
+
+- **VoiceOver goes through a scrolled page in order.** On iOS, swiping through a page that was scrolled part of the way jumped to the tab bar in the middle of it, and stuck at the page's last element. VoiceOver now goes through all of a `ScrollView` before what is around it. _Packages:_ 🟢 _leptoskit_uikit_, 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [2b856dc](https://github.com/leptoskit/leptoskit/commit/2b856dc24a96010870be973f105f75841f847dad)
+- **Show digits for a number field on phones.** A `NumberInput` brought up the keyboard with letters on iOS and Android unless the app chose another. It now shows digits, a decimal separator and a minus sign, as `<input type="number">` does in a phone's browser. On Android, letters of a hardware keyboard no longer get into it, and `Keyboard::Date` and `Keyboard::Time` bring up digits too. _Packages:_ 🟢 _leptoskit_uikit_, 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [1cab086](https://github.com/leptoskit/leptoskit/commit/1cab086e0cbbb816d1be1adadfa9a0c43ca0c7b4)
+
+#### Popovers and fields on the direct iOS host
+
+_Packages:_ 🟢 _leptoskit_uikit_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [42a6bbf](https://github.com/leptoskit/leptoskit/commit/42a6bbf0db010419c16c33e61f8697a46e1c4c95)
+
+Apps that host `leptoskit_uikit` themselves had some faults the generated iOS app did not, or no longer has.
+
+- A `Popover` closed by itself whenever assistive technology read the screen. Now only a touch outside, Escape or the VoiceOver escape gesture asks to close it.
+- A `Modal` that opened as a `Popover` closed could stay off the screen. It now waits until the other one is gone. An overlay closed while it is still opening goes away.
+- A `Popover` takes the other side of its anchor when only that one has room for it, as above a field that the on-screen keyboard has come up to.
+- When an overlay closes, focus goes back to the text field that had it.
+- The caret stays at the text being typed when the app replaces the text of a `TextInput` or `TextArea`.
+
+- **An image keeps its role on the direct iOS host.** In a Rust app that hosts `leptoskit_uikit` itself, the role an app gives an `Image`, such as `Role::Link`, was ignored, and VoiceOver still called it an image. The role now counts, as in a generated app. _Packages:_ 🟢 _leptoskit_uikit_ _Owner:_ Ifiok Jr. · _Introduced in:_ [de4ce18](https://github.com/leptoskit/leptoskit/commit/de4ce18dcf77b1da616847515873c1fcb0d3d985)
+
+#### Lead VoiceOver back when an overlay closes
+
+_Packages:_ 🟢 _leptoskit_uikit_, 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f0b4fe8](https://github.com/leptoskit/leptoskit/commit/f0b4fe8ec48cbcba0943f5118d23251e84cdf5bc)
+
+On iOS VoiceOver started again at the top of the page after a dialog, a sheet, a menu or a popover had closed. It goes back to the control that opened it now, unless the app sends it somewhere else, as it does with a new page or `Element::focus_on`.
+
+- In a dialog that opens on one of its buttons VoiceOver starts at the title, as in the alerts of the system. It said the name of the button and nothing of the question.
+- A `Tooltip` lies on the page and is read out once. It was a popover that VoiceOver moved into, with the rest of the page out of reach.
+- A sheet keeps clear of a camera on one side of the screen, as on a folded iPhone Duo.
+- An overlay that opens again starts where it did the first time, and not where VoiceOver was when it closed.
+
+- **VoiceOver finds what a press just opened.** After a press opened a part of a page on iOS, VoiceOver's next swipe passed over it, because it still knew the page as it was. It is told now when something comes or goes. A slider says "40" and no longer "40.0". In a generated app, pages also stay clear of the camera on a phone held sideways, and of the clock on a folded iPhone Duo. _Packages:_ 🟢 _leptoskit_uikit_, 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [6be7275](https://github.com/leptoskit/leptoskit/commit/6be7275d23e138a88eee9311b5cbd1072310a8da)
+
+#### Enter submits a field once, and TalkBack stays on it
+
+_Packages:_ 🟢 _leptoskit_android_, 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [7d89a11](https://github.com/leptoskit/leptoskit/commit/7d89a1160c5b46e13ce4f89d44509c077a564e75)
+
+In an Android app, pressing Enter in a text field moved focus to the whole page, and TalkBack read out everything on it. TalkBack now stays on the field. So does focus after Enter on a hardware keyboard, where the next Tab used to start from the top of the page.
+
+On Android 15 and later, Enter on a hardware keyboard also submitted the field twice.
+
+#### Close a hint with the button that opened it
+
+_Packages:_ 🟢 _leptoskit_android_, 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [9759743](https://github.com/leptoskit/leptoskit/commit/97597431b63b2194e82302250f1c14eaa0d4a67a)
+
+On Android with TalkBack on, a second press on a button didn't close its hint: the hint went away and came back at once. Android doesn't tell an app where a double tap was, only that it was at 0, 0. The hint took that for a touch elsewhere and asked to close, and then the button opened it again. The place of TalkBack's cursor decides now. The same goes for a list of suggestions, which no longer asks to close when an option in it is pressed.
+
+Without TalkBack, apps that use `leptoskit_android` directly had this too. A press on the control that a popover hangs from is left to that control there now, as in generated apps.
+
+- **WidgetHost names and counts for TalkBack.** An app that hosts `WidgetHost.kt` itself now reads as a generated Android app does. TalkBack says a field's label with what it holds, and a group's label along with the controls inside instead of in their place. Android 15 and older no longer leave out headings and lists, list items and table cells are one stop each and counted, and a custom switch is called one and says on or off. _Packages:_ 🟢 _leptoskit_android_ _Owner:_ Ifiok Jr. · _Introduced in:_ [5aa682e](https://github.com/leptoskit/leptoskit/commit/5aa682ea16be5143d52148079f89fde6c66ee499)
+
+#### TalkBack says suggestions, and only what is news
+
+_Packages:_ 🟢 _leptoskit_android_, 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a903ec2](https://github.com/leptoskit/leptoskit/commit/a903ec2d6e8157675dd7acba2f7d960549f21e8d)
+
+The arrow keys in a `ComboBox` say the suggestion they are on. TalkBack repeated the number of suggestions instead, as it does for any live region with a name that also holds a text.
+
+A polite live region, such as `Status`, no longer reads itself out just because its screen opens, as on the other platforms. An `Alert` that appears below the visible part of a page is announced too.
+
+- **Have TalkBack say every change it is told about.** TalkBack may leave out what a view has to say for half a minute after it last spoke, so that a clock or a download doesn't talk all the time. That also took the number of suggestions after the first letter, and what a button did when a person pressed it again. Live regions, buttons and sliders ask to be heard every time now. _Packages:_ 🟢 _leptoskit_android_, 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [37fd696](https://github.com/leptoskit/leptoskit/commit/37fd6967a230e099f38e74ddb9e250aff339ad34)
+- **Android: TalkBack stays on a new screen's heading.** For someone with a keyboard, a braille display or a remote, TalkBack left the heading of a new screen at once for the first control, on the way in and after going back. The heading, or any other text that `Element::focus_on` leads to, now holds input focus until the person moves on, and the next Tab goes on from there. _Packages:_ 🟢 _leptoskit_android_, 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [db09de2](https://github.com/leptoskit/leptoskit/commit/db09de2c96056cf1e344b3183c3b528abeefda28)
+
+#### An unreadable picture no longer stops a released app
+
+_Packages:_ 🟢 _leptoskit_android_, 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bdc3d34](https://github.com/leptoskit/leptoskit/commit/bdc3d34eefe1e597c17b1a954f36a331ea95fe3e)
+
+An `Image` whose file was gone, or whose source was a web address, a `data:` URL or a bad `asset://` path, replaced a whole iOS, Android or macOS app with the error screen, in release builds too. A release build now logs the source and leaves the image empty, as it did for a missing asset. A debug build still stops and names the source.
+
+The generated iOS, Android and macOS apps also load a picture by its plain path, and Android by an `android.resource://` URI, as the guide says.
+
+- **`on_focus` hears focus the app moves on Linux and Windows.** Your app moves focus itself when it asks for it with a `FocusRequest`, and when it closes a `Popover` and focus goes back to the control that opened it. On Windows neither reached `on_focus` and `on_blur`, and on Linux the second didn't. Both do now, as on the web and in the terminal. _Packages:_ 🟢 _leptoskit_gtk_, 🟢 _leptoskit_windows_ _Owner:_ Ifiok Jr. · _Introduced in:_ [3187941](https://github.com/leptoskit/leptoskit/commit/3187941e1bd991ac1a88e5d7d6cbb4f561c19d85)
+
+#### Linux screen readers hear the current page and spinners
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e56e830](https://github.com/leptoskit/leptoskit/commit/e56e830794307ee62faedbc869bccea5b3e9468a)
+
+An element with `aria_current`, such as the current tab or breadcrumb, is now read as the selected one on Linux. Before, a screen reader wasn't told.
+
+An `ActivityIndicator` is read as a progress bar with its `aria_label`. Before, it had no name.
+
+- **Read a hint out on Linux when it opens.** A `Tooltip` that opened on Linux was silent for a person with a screen reader: nothing in a hint takes focus, so Orca never came to its words. Orca now says them when the hint opens, as the screen readers on iOS, Android and Windows do. _Packages:_ 🟢 _leptoskit_gtk_ _Owner:_ Ifiok Jr. · _Introduced in:_ [7e87ad4](https://github.com/leptoskit/leptoskit/commit/7e87ad4e23f54f3e1a446142b2d0d5e11b735dff)
+
+#### Linux screen readers read dialogs and controls in full
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3c8695b](https://github.com/leptoskit/leptoskit/commit/3c8695bcb7534bf6342474252aab067759a922ab)
+
+A `Dialog` or a `Sheet` opens as a dialog with its title and description, where it was a window without a name. A `TextArea` says its label, a half-ticked `Checkbox` says that it is partly checked and draws the dash, and a button with `aria_pressed` says whether it is pressed on GTK 4.10 and newer.
+
+A `Slider` reads its value once and leaves out the English range. A `Radio` keeps the description the app gave it instead of "Option 1 of 2". An app that never set its program name is listed under its own name instead of "Unnamed".
+
+#### Keep text inside its padding on Linux and Windows
+
+_Packages:_ 🟢 _leptoskit_gtk_, 🟢 _leptoskit_windows_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [b20f483](https://github.com/leptoskit/leptoskit/commit/b20f483e51189902dfaa100ada302e4dc2f1e6ce)
+
+- **Padding on text:** padding and borders set directly on a `Text`, `TextInput`, `PasswordInput`, `NumberInput` or `TextArea` now move the text in from the edges, as they do on iOS, Android and macOS. Before, the box grew but the text stayed at its edge. A `TextArea`'s scroll bar stays at the edge.
+- **Placeholders:** an empty `TextArea` shows its placeholder, faded from the field's own text colour and wrapped like the text. Before, it looked blank.
+- **Windows fields taller than their text:** the line sits in the middle, and a click on the space around it puts the caret in the field.
+
+#### Readable plain controls on Linux
+
+_Packages:_ 🟢 _leptoskit_gtk_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e01249c](https://github.com/leptoskit/leptoskit/commit/e01249cac2dc2496c1dcd7915510423d4c9071fe)
+
+A `TextInput`, `TextArea` or `Button` without a background of its own took the text color of the page but kept the fill of the desktop's theme. On a dark page under a light theme that was white text on white, and black on black the other way round. The page now shows through, as in the browser, and the control keeps a thin border in the text color.
+
+Selected text in a `TextInput` keeps the field's text color. The theme's own color for it was too dark to read on a dark field, whether or not the field had a background.
+
+A `Button` with only a border or rounded corners no longer has the theme's button drawn behind them.
+
+- **Give the keyboard back when a dialog closes.** On Windows, a dialog, a sheet, a menu or a popover that closed left the keyboard with the window and not with the button that had opened it. Space and Enter did nothing until Tab started again from the top of the page, and a screen reader said the window's name. Focus now goes back to where it was, also when the app takes the dialog out of the page. _Packages:_ 🟢 _leptoskit_windows_ _Owner:_ Ifiok Jr. · _Introduced in:_ [59efa95](https://github.com/leptoskit/leptoskit/commit/59efa95fe1d99654e28b19671d03af2342b512d1)
+- **Leave the keyboard with the button behind a hint on Windows.** On Windows a `Tooltip` took the keyboard from the button it hangs from. Nothing in a hint can be focused, so Tab and every other key went nowhere until the person clicked somewhere. A hint, and any other `Popover` with no control in it, now leaves the keyboard where it is. A screen reader says the hint's words when it opens, and Escape asks it to close. _Packages:_ 🟢 _leptoskit_windows_ _Owner:_ Ifiok Jr. · _Introduced in:_ [2407420](https://github.com/leptoskit/leptoskit/commit/240742076764e06403e60a5dc61ff5e873eb76cf)
+- **Count tabs and list items on Windows.** NVDA and Narrator now say "2 of 6" for a tab, a list item, an option, a radio button, or a menu item on Windows, as they do in a browser. LeptosKit counts the items of the list around it. Values the app sets with `aria_pos_in_set` and `aria_set_size` still win. _Packages:_ 🟢 _leptoskit_windows_ _Owner:_ Ifiok Jr. · _Introduced in:_ [d9999d3](https://github.com/leptoskit/leptoskit/commit/d9999d36642231db0b97c56a8d41ec3e003efcdc)
+- **Keep the keyboard when a control goes away on Windows.** When the control with focus left the page, such as a "Next" button that brings another step, Windows sent every later key to a hidden window. The app didn't hear the keyboard again until a click. The keys now stay with the window, and Tab goes to its first control. _Packages:_ 🟢 _leptoskit_windows_ _Owner:_ Ifiok Jr. · _Introduced in:_ [91a32ab](https://github.com/leptoskit/leptoskit/commit/91a32abbb69d32a9e10be5686eae1d95ebb27810)
+- **Name list items by their text on Windows.** NVDA and Narrator stopped at each item of a list and said only "list item, 3 of 6". The words came one stop later. An item without a label of its own now goes by the text in it: "Apples, list item, 3 of 6". When that is all the item holds, the text is no longer a stop of its own. An item with a button or another control inside stays as it was, so that nothing in it is said twice. _Packages:_ 🟢 _leptoskit_windows_ _Owner:_ Ifiok Jr. · _Introduced in:_ [672256f](https://github.com/leptoskit/leptoskit/commit/672256f54e4a0971d799afc8d6e42a5a1fa711c3)
+
+#### Tell NVDA what a button is on Windows
+
+_Packages:_ 🟢 _leptoskit_windows_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [409ea4f](https://github.com/leptoskit/leptoskit/commit/409ea4f2722cfdf0094f6a185a29e849e18de8f2)
+
+NVDA said "button" for every link, tab, toggle, and disclosure on Windows, and never whether one was selected, pressed, or expanded. It reads any window called `BUTTON` through an old interface that knows none of this. Our buttons now have a window class of their own, so NVDA asks LeptosKit.
+
+NVDA also reads the `aria_description` of fields, check boxes, and sliders, and the `aria_value_text` of a slider. A `Status` region is no longer called a "status bar".
+
+- **A pressable keeps showing what it holds on Windows.** A `Pressable` with rounded corners could open as an empty box, and any other lost its text when it drew itself again, for example under the pointer. The button now leaves out the part of itself that its content covers. _Packages:_ 🟢 _leptoskit_windows_ _Owner:_ Ifiok Jr. · _Introduced in:_ [950debd](https://github.com/leptoskit/leptoskit/commit/950debd0138ea5f97419977a386bd0198735f824)
+- **Scroll a page to the control with focus on Windows.** Tab could move the keyboard to a control further down a `ScrollView`, and the page stayed where it was, so the person couldn't see what they were about to press. The page now scrolls as little as it takes to show the control, as it does in a browser, and so does every `ScrollView` around it. This also holds for focus the application moves with `focus_request`. A mouse press scrolls nothing. _Packages:_ 🟢 _leptoskit_windows_ _Owner:_ Ifiok Jr. · _Introduced in:_ [5d08e69](https://github.com/leptoskit/leptoskit/commit/5d08e69e7f894d06673e96741ad4499ac6b0df54)
+- **Read a table without empty stops on Windows.** A screen reader that goes through a table on Windows stopped at every row and said "data item" without a word, and read each cell twice: once as the cell and once as the text in it. A row that says nothing itself is now passed over, and a text that is all of its cell is no longer a stop of its own. A row with a label or `aria_selected` stays one. _Packages:_ 🟢 _leptoskit_windows_ _Owner:_ Ifiok Jr. · _Introduced in:_ [170df53](https://github.com/leptoskit/leptoskit/commit/170df53a46b46864f3bdfa1555e57009e55812ae)
+- **Tell Windows screen readers about tables.** An element with the role `table`, `grid` or `treegrid` now answers UI Automation's questions about a table: how many rows and columns it has, which cell is where, and which header stands over a cell. Narrator and NVDA use the answers to move through a table by row and column and to say the header when the column changes. `aria-rowindex`, `aria-colindex`, `aria-rowcount` and `aria-colcount` count for a table that has only some of its rows. A cell without a label is named by the text inside it. _Packages:_ 🟢 _leptoskit_windows_ _Owner:_ Ifiok Jr. · _Introduced in:_ [8553222](https://github.com/leptoskit/leptoskit/commit/855322230bf67d9d21cbf5731068441c4215b94d)
+- **Leave a text area with Tab on Windows.** Tab and Shift+Tab stopped in a `TextArea` on Windows: the keyboard could enter it and not leave it again. Escape took the text area off the page. Both now do what they do in every other field: Tab goes on to the next control, and Escape closes the dialog or popover around the field, if there is one. _Packages:_ 🟢 _leptoskit_windows_ _Owner:_ Ifiok Jr. · _Introduced in:_ [8807f1a](https://github.com/leptoskit/leptoskit/commit/8807f1a2df3cc70a9693399a9dd6d855656dee87)
+- **Show the minute under way on the Health page.** In the first second of every minute, the admin's Health page and the deployment console left out the minute that had just begun, so an app with no older measurements showed none. `Service::last_hour` gives the hour up to a moment with that minute, and the analytics API's default range now holds it too. A range you ask for yourself still ends before its `to`. _Packages:_ 🟢 _leptoskit_deploy_console_, 🟢 _leptoskit_admin_ _Owner:_ Ifiok Jr. · _Introduced in:_ [f847ae0](https://github.com/leptoskit/leptoskit/commit/f847ae033836d3400cb1b90756805479c4e98da8)
+- **Match the admin to Skribble's Notebook look.** The admin now uses the same colours and lettering as the website, docs and Cloud: white paper, indigo ink, a yellow main button, and Skribble Noto for everything you read. Text is a little larger, the edges of inputs and buttons are easier to see, and the focus ring is a dashed line clear of the control. A device that asks for more contrast gets its own system lettering. _Packages:_ 🟢 _leptoskit_admin_, 🟢 _leptoskit_admin_pages_ _Owner:_ Ifiok Jr. · _Introduced in:_ [d4ba9d8](https://github.com/leptoskit/leptoskit/commit/d4ba9d8d26417469620fc0f4e9adb8f9c3860e5c)
+- **Wrap admin toolbar controls on narrow phones.** The admin toolbar wraps its controls onto another row when they need more room on narrow phones. _Packages:_ 🟢 _leptoskit_admin_pages_ _Owner:_ Ifiok Jr. · _Introduced in:_ [0104034](https://github.com/leptoskit/leptoskit/commit/01040344684bc242031420c158664b1bc961e6a8)
+- **Project publish stores per named target.** Validate every configured `[publish]` store against the root `app.platforms`, then keep only stores supported by the selected target's platform when resolving a named target. Multi-target apps no longer reject stores for other platforms, while invalid or incompatible root stores still fail validation. _Packages:_ 🟢 _leptoskit_config_ _Owner:_ Ifiok Jr. · _Introduced in:_ [45a95a8](https://github.com/leptoskit/leptoskit/commit/45a95a8d93143287ef2692fc6999cbe452b48c5d)
+- **Say an empty suggestion field's name once on Android.** TalkBack read an empty `ComboBox` as "City, drop-down list, City". It now says the name once. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [d99cdc2](https://github.com/leptoskit/leptoskit/commit/d99cdc25ab4f797378a66e8f7c030a19d50a705d)
+
+#### TalkBack skips empty texts
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1a7068d](https://github.com/leptoskit/leptoskit/commit/1a7068dcdc038d30febff2bdb2aad9f9f8a89854)
+
+An empty `Text` in a labelled part of an Android app was a stop of its own: TalkBack said nothing there, and on Android 16 it read a guess at the whole screen. An app with a `ToastViewport` had two of them.
+
+A radio button drawn by the app, as in `SegmentedControl`, now says "selected" as Android's own does, and not "checked".
+
+- **TalkBack returns to the field it was on.** When an Android app moved focus to a field, as a form does with the first one that is wrong, a password manager's suggestions opened over it. Once they closed, TalkBack went back to the button pressed before instead of the field and its error. _Packages:_ 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [307587c](https://github.com/leptoskit/leptoskit/commit/307587ceeb01252d57db7a50be9a6b30a1250cc6)
+- **Say a form's error once on Android.** When a form is sent with a mistake in it, the app usually moves focus to the field that is wrong. TalkBack then read the error twice: once on the field, and once more because the field's description had changed. A changed `aria_description` is now announced only while TalkBack is on that element, as for a column that is sorted another way. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [b36b9df](https://github.com/leptoskit/leptoskit/commit/b36b9df648f4b2b07de926db8c6ce84ed05eb1a3)
+- **Keep suggestions above the Android keyboard.** The first suggestions of a `ComboBox` could open behind the on-screen keyboard. Android moves a window that hangs from a field without counting how far the page has made room for the keyboard, and the list is now put back. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [c423c76](https://github.com/leptoskit/leptoskit/commit/c423c76f01090b5165cee25eb2764d6c3141feb7)
+- **TalkBack says the page a "Next page" button led to.** On Android 14 the last press on "Next page" switched the button off, and TalkBack said the name of the control that got focus instead of "Page 2 of 2". Focus goes straight to the control beside it now, without a stop at the first one on the page, and a live region that changes while focus moves is read out after the control. The same goes for a page that moves focus with `Element::focus_on` and changes a `Status` at once. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [af92d31](https://github.com/leptoskit/leptoskit/commit/af92d3139a154f9e596c5bf44b8b37c107ce1c5b)
+
+#### Enter goes to the next field on Android
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [eaf5e6b](https://github.com/leptoskit/leptoskit/commit/eaf5e6be4e00648bf8be844165dbe96c54355fe7)
+
+In a form on Android, Enter on a hardware keyboard goes to the next field again after typing. The app's answer to a letter named the return key "Done" once more, so Enter closed the keyboard and submitted the field instead.
+
+`submit_label` now also names the return key in a form. The order of the fields replaced it with "Next" or "Done".
+
+- **Android apps open a `Popover` again.** A generated Android app stopped when it opened a `Popover`, and so a `Menu` or `ComboBox`. The view the popover holds already had a parent, which Android's popup window refuses. It now opens. _Packages:_ 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [87db7c3](https://github.com/leptoskit/leptoskit/commit/87db7c302f045322a5cc969246ef48e98bb202d9)
+
+#### Android popovers stay clear of the keyboard
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [b38798b](https://github.com/leptoskit/leptoskit/commit/b38798b448868be4e905632b775e0c97874f7f28)
+
+In generated Android apps, the list of a `ComboBox` stays beside its field and above the on-screen keyboard, which used to cover it. It moves along when the page scrolls or makes room for the keyboard, and stays on its side of the field when it gets shorter.
+
+A press on the control that a `Tooltip`, a menu or a `ComboBox` list belongs to is left to that control. A button that opens and closes its own hint used to open it again at once, and a press on a field took its suggestions away.
+
+When a menu inside a dialog closes, TalkBack goes back to the button that opened it.
+
+- **Start dark on a dark Android phone.** An Android app that follows the system now starts in dark colours when the phone is dark. Before, it started light and turned dark only when the view changed size or the phone's settings changed. iOS already did this. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [1bb864d](https://github.com/leptoskit/leptoskit/commit/1bb864dc8b1e56934de97935b358021ef623ca2c)
+
+#### Android apps read right with TalkBack
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f5d6c1a](https://github.com/leptoskit/leptoskit/commit/f5d6c1a46ee8ecafeecf5de15dcecda0e1e29784)
+
+TalkBack was run on every page of a test app on Android 14 and 16, and generated Android apps now read what it missed:
+
+- Headings, lists and their positions, which Android 14 left silent, and short texts that both versions skipped.
+- The text inside a group or a tab panel that has a name. The name used to replace it.
+- An `Alert`, whose second event cut off its own words.
+- The label of a text field that holds a value or a placeholder, whether a toggle button is on, and how a table column is sorted, also at the moment it changes.
+- An alert or a status whose text is further down the page than the screen reaches.
+- The value of a `Slider` as "40" instead of "40.0". A swipe moves it by a whole step, also down.
+
+TalkBack says the name of the menu or the list that a popover holds, and goes from a `ComboBox` into its suggestions. A `Tooltip` is read without taking focus. A dialog or menu moves TalkBack to its `initial_focus`. When a button turns off while it has focus, as "Next page" does on the last page, focus goes to the nearest control instead of the first on the page.
+
+A `Select` no longer picks its first option by itself. It shows its placeholder until the app has a value, shows the headings of its groups, marks the chosen option in its list and starts there, does not let a disabled option be picked, and no longer loses a choice when the app draws at the same moment.
+
+A `Modal` opens on the side of the screen the app puts it, so a bottom sheet is at the bottom. A text field without a height class no longer cuts its text off.
+
+Right-to-left pages no longer stack their content against the right edge.
+
+#### Give native controls the app's own light or dark look
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [61d3800](https://github.com/leptoskit/leptoskit/commit/61d3800d8ca65469254f6434dbd960a511da51ab)
+
+An app set to light on a dark Mac or iPhone kept dark native controls: a slider lost its track and a text box its hint. The controls now follow the choice made with `appearance::set`, also in a sheet or a popover.
+
+A long hint in a `TextArea` on a Mac goes on to the next line. It was cut off at the right.
+
+#### Select on iOS and macOS says and shows what is chosen
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [74b53d4](https://github.com/leptoskit/leptoskit/commit/74b53d464c11c99d5a047c3f7c3a0453b0eb3441)
+
+VoiceOver on iOS said only the label of a `Select`, never the chosen option. It now says both. The menu names the groups of the options on iOS and macOS.
+
+On macOS a `Select` without a value showed its first option as if the app had chosen it, let a person pick options that are off, and dropped the first of two options with the same label. It now shows the placeholder until the app has a value.
+
+- **Let a field on iOS follow the app again.** On iOS 26, a text field with the keyboard could stop showing what the app gave it. A message the app cleared after sending it stayed in the field until the next letter. The keyboard sometimes reports an edit for text that the app has just put there, and the field then waited for an answer to it that never came. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [6a70d1f](https://github.com/leptoskit/leptoskit/commit/6a70d1f4beecbbf0c10cee684e3455694c5f6a89)
+- **Show a chosen radio button on iOS without a box.** A chosen `Radio` or `Checkbox` in a generated iOS app had a filled box behind its picture, because UIKit draws one for its own kind of button while it is selected. A chosen radio button is a circle with a dot now, and a ticked box is only the box, as in an app that uses `leptoskit_uikit` directly. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [c364cba](https://github.com/leptoskit/leptoskit/commit/c364cbaa055b717d933cc57343d7c0b634cee0e4)
+- **Keep VoiceOver inside a dialog the app draws.** An element with `aria_modal(true)` now holds VoiceOver on iOS while it is in sight, and VoiceOver goes to it when it opens. Before, the page behind it could still be read and pressed. On macOS the element now says that it is modal. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [7cbc838](https://github.com/leptoskit/leptoskit/commit/7cbc8381b88494604152a30bc1c0a271193a2fb3)
+
+#### Open a modal from a menu on iPhone and iPad
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [7971720](https://github.com/leptoskit/leptoskit/commit/79717200e9f42d9af5c86cfbf425735117314b4f)
+
+On iOS a `Modal` that opened as a `Popover` closed could stay off the screen, as when a menu's item asks "Delete this note?". UIKit shows nothing over a presentation that is on its way out, and takes down whatever is over it. An overlay now waits until the other one is gone, and one that was taken down along with another comes back.
+
+A popover that is opened again while it is still closing comes back too, and one removed from the page while it is still opening no longer stays on screen.
+
+- **Stop a finished pulse from playing on in later iOS screens.** On iOS, a view or label that wore a repeating animation kept it after it left the screen, and passed it to the next element that got the same view. After one pulsing loading line, unrelated buttons, cards and sheets faded in and out for as long as the app ran. A view now leaves its animations behind. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [7859ec5](https://github.com/leptoskit/leptoskit/commit/7859ec5fa34ca22adc4a7e047307d21afc41c145)
+- **Read a labelled row whose parts are hidden on iOS.** A row with an `aria_label` whose parts are all `aria_hidden` was silent in VoiceOver. It is now read once, by its label. A labelled group with parts to read stays a group. A scroll view also moves back when what it holds gets shorter than where it had scrolled to. It used to count its own scroll bar as content, so a page that got shorter kept empty space below it, or went out of sight. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [a394d29](https://github.com/leptoskit/leptoskit/commit/a394d29006073cfb776553016c73a6f3ee30c981)
+- **VoiceOver says a table's new order.** On iOS a press on the header of a sortable column says how the table is sorted now. VoiceOver kept quiet, and the order was heard only on coming back to the header. The same goes for every control but a text field: when a press gives it another `Element::aria_description`, VoiceOver reads that out. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [90d17c3](https://github.com/leptoskit/leptoskit/commit/90d17c344270eda5bda90f20dc4d75c54ee3b854)
+- **Show an iOS switch's knob on a white track.** In a generated iOS app, a `Switch` takes the text colour for its track. On a dark screen with white text, a switch that is on had a white knob on a white track. The knob is now black while the track is nearly white. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [3e22abf](https://github.com/leptoskit/leptoskit/commit/3e22abff13bfb618e89d566b79e5efe863af9b22)
+
+#### Tables for VoiceOver on iOS
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3a5f333](https://github.com/leptoskit/leptoskit/commit/3a5f3331c19c7dc4be2cee2fa290f66693882fb4)
+
+VoiceOver knows a `DataTable`, and any view with the role of a table, as one on iOS: it says the row and the column a cell is in with the column's header, and a cell is one stop for all the text in it. Each text was a stop of its own that said nothing of its column.
+
+A `Slider` whose page turns to a right-to-left language while it is open fills its track from the right side.
+
+- **Survive a Mac field that gets the keyboard off screen.** AppKit's password autofill looks at a text field a moment after it got the keyboard. When the field's window was closed by then, or not shown yet, AppKit could raise an exception that ended the app. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [54d3601](https://github.com/leptoskit/leptoskit/commit/54d36013c1ec21e2a779efe98162d52c804b9440)
+- **Say a sortable column's name once per cell on the Mac.** VoiceOver reads a column's header before each cell, and one with a button in it came out as "Name, button, Name". In a generated Mac app it is now "Name". _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [068b22e](https://github.com/leptoskit/leptoskit/commit/068b22e11346fbf5f4bedbe4b350a9b8d597fd08)
+- **Open a link with VoiceOver on a Mac.** In an app on macOS, opening a link with VoiceOver's own keys (Control, Option and Space) brought up an empty VoiceOver menu called "Jump" over the new page, which stayed until Escape. VoiceOver opens it when the page changes before it has finished pressing the link, so the link now follows a fifth of a second later. A click, Space and Return open it at once, as before. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [690b6a1](https://github.com/leptoskit/leptoskit/commit/690b6a1ff2a7f6af42385bcf58e383d8bfd86bd4)
+- **Take VoiceOver to a new page on the Mac.** When a page asked for focus on its heading, a generated Mac app only said the heading. VoiceOver stayed where the pressed link had been, and its next step went past the page. The heading now takes the keyboard until the person moves on, so VoiceOver reads on from there and so does Tab. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [0dffa09](https://github.com/leptoskit/leptoskit/commit/0dffa09c637428a5087c886e4344a22e62f71bf0)
+- **Open the Mac's password menu under the field.** The menu macOS offers in a password field, with 1Password and Passwords in it, opened on top of what was typed. It now opens just below the field. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [61d3800](https://github.com/leptoskit/leptoskit/commit/61d3800d8ca65469254f6434dbd960a511da51ab)
+- **Scroll a page to the control with focus on macOS.** In a generated Mac app, Tab could move the keyboard to a control further down a `ScrollView` while the page stayed where it was, so the person couldn't see what they were about to press. AppKit doesn't scroll for this by itself. The page now moves as little as it takes to show the control and its focus ring, and so does every `ScrollView` around it. A mouse press scrolls nothing. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [44862b8](https://github.com/leptoskit/leptoskit/commit/44862b8b53a46f37343e958062915adad8d128ff)
+- **Say which tab of how many on a Mac.** VoiceOver says "1 of 6" for a tab in a generated Mac app: a view with `Role::TabList` now names the tabs inside it, however deep they are. Before, VoiceOver said only that it was a tab. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [33f2dd0](https://github.com/leptoskit/leptoskit/commit/33f2dd02fa75f95a8b79a77b0c556b4110b875e3)
+- **Read tables with VoiceOver on macOS.** A `Table` in a generated Mac app was a table by name only: VoiceOver found neither its rows and columns nor the header over a cell. It now tells how large the table is, where each cell is, and which column and row headers belong to it, as it already does on iOS. A `grid` or `treegrid` counts as a table too. _Packages:_ 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [56828ab](https://github.com/leptoskit/leptoskit/commit/56828abed6d2e93d0ec6e03966c7a97935bc4119)
+- **Reach macOS pressables with the keyboard.** With Keyboard Navigation on in System Settings, Tab now stops at a `Pressable` in a macOS app with a Swift host, as it does at a `Button`. Space or Return presses it, a focus ring shows where the keyboard is, and it reports `NativeEvent::Focus` and `NativeEvent::Blur`. Before, Tab passed it by. A click still leaves the keyboard where it was. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [5756767](https://github.com/leptoskit/leptoskit/commit/575676716a924db10c6458f0fc2db67615b63837)
+
+#### Keep every letter typed into a text field on a phone
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1bb864d](https://github.com/leptoskit/leptoskit/commit/1bb864dc8b1e56934de97935b358021ef623ca2c)
+
+Text fields on Android and iOS keep what a person types while the app works out its answer. Before, Android put the old text back after each letter and moved the cursor to the start, so "hello" came out as "olleh". iOS dropped letters typed quickly.
+
+A field still shows the app's own value once the app has answered, so an app can refuse or rewrite what was typed. The cursor then stays where the person was typing. A field without a value keeps its text on Android too.
+
+- **Let plugin calls made at once wait their turn.** An app that allowed large HTTP replies could only have two requests running on a device: a third made at the same time failed at once, although each reply was small. Calls to async plugins now wait for room, in the order they were made, and four of the largest replies fit at a time instead of two. A finished reply keeps only its own size reserved. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [3366ade](https://github.com/leptoskit/leptoskit/commit/3366ade3771d1d509a4487659316babe8d95f3ca)
+
+#### Say why an app stopped
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e3166fc](https://github.com/leptoskit/leptoskit/commit/e3166fc4419afe12fc2586d4748a03a39d810593)
+
+An app that can't go on shows the reason instead of its page, or "This app could not open. Close it and try again." On Android, TalkBack said only "leptoskit-error", a name meant for tests: it was the view's `contentDescription`, which TalkBack says instead of the text. The name is the view's resource id now, so tests find it with `By.res("leptoskit-error")` instead of `By.desc("leptoskit-error")`, and TalkBack says the message.
+
+On iOS, VoiceOver goes to the message when it appears, and on macOS it says it. Until now it stayed on what was no longer there.
+
+#### TalkBack reads the heading after Back, and counts tabs
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [52eeb57](https://github.com/leptoskit/leptoskit/commit/52eeb57e405bcc5d2246c0cd08c65998de7bf272)
+
+In generated Android apps, TalkBack moved to the heading of the screen someone came back to but often said nothing: it ignores a view that gets its cursor back within a second, and the renderer used the text that had it again for the heading. That text is no longer used again.
+
+A `Role::TabList` counts its tabs: "Notes, tab, 2 of 3".
+
+- **Keep roles on Android when a page follows another.** An Android app makes the texts of a new page from those of the last one. Such a text lost what the app says of it, so after the first change of page TalkBack no longer called a heading a heading, and didn't stop there when a person moved from heading to heading. The same went for every other role and state on a text. _Packages:_ 🟢 _leptoskit_bridge_ffi_ _Owner:_ Ifiok Jr. · _Introduced in:_ [df99aeb](https://github.com/leptoskit/leptoskit/commit/df99aeb551e16abbd36334be564d67e6cff512d3)
+
+#### Optional wasmi host feature, cached wasm-opt, fast imports
+
+_Packages:_ 🟢 _leptoskit_bridge_ffi_, 🟢 _leptoskit_wasm_, 🟢 _leptoskit_cli_, 🟢 _leptoskit_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [db5ca1f](https://github.com/leptoskit/leptoskit/commit/db5ca1f729e31d6af861e10b4f169bbba38a4425)
+
+- Make `wasmi` optional behind the default `interpreted` feature on `leptoskit_wasm` and add `compiled-only` features on `leptoskit` and `leptoskit_bridge_ffi` so precompiled Wasmtime AOT hosts without OTA Wasm fallback can omit `wasmi` (~647 KB / 30% smaller stripped host shared library).
+- Cut `leptoskit_wasm` `node_insert` hot-path map lookups from 11 to 4, avoid allocating in `budget::commit_bytes` when no node sets `id` or `aria`, and cache the host `wasmtime::Engine` in a `OnceLock` across precompiled guest loads.
+- Add content-addressed caching (`optimize_guest_cached`) for native guest `wasm-opt` runs under `<target_dir>/leptoskit/cache/guest-opt/`.
+
+#### Correct what watches report
+
+_Packages:_ 🟢 _leptoskit_plugin_wearable_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [6e9731f](https://github.com/leptoskit/leptoskit/commit/6e9731f3049d1f2370d84d6ee2e9716dd593c616)
+
+- On Wear OS 6, heart rate asks for `health.READ_HEART_RATE` instead of `BODY_SENSORS`, which apps that target Android 16 are no longer granted.
+- Passive heart rates on Wear OS carry the time they were measured rather than the time the watch handed them over, which can be many minutes later.
+- Live sessions on Apple Watch report the steps, floors, calories and distance added since the last reading, instead of the running total each time, and only the sensors that were asked for.
+- Passive monitoring on Apple Watch passes on every new sample instead of the newest one, and keeps going in the foreground when background delivery is refused.
+
+- **`wasmtime` is 51.0.2.** `wasmtime` moves from 51.0.1 to 51.0.2, and the 26 crates it ships and compiles with move with it (`cranelift-*`, `pulley-*`, `winch-codegen` and the `wasmtime-*` crates). Wasmtime's runtime runs a native app's guest when the app was compiled ahead of time, and the `leptoskit` CLI's build tools use its compiler. 51.0.1 has three published security advisories: a nested Wasm entry on an async fiber gets a fresh stack limit and lets a guest abort the host (RUSTSEC-2026-0691), Winch's `table.copy`, `table.fill` and `table.init` desynchronise the native stack pointer and can let a guest corrupt host memory (RUSTSEC-2026-0692), and GC on another thread misses Wasm stack roots and corrupts the GC heap, panicking the host (RUSTSEC-2026-0693). 51.0.2 fixes each of them. The patch release changes Wasmtime's internals, not the features leptoskit enables, so nothing in leptoskit's own API changed. Whether any of the advisories was reachable through the way leptoskit uses Wasmtime was not assessed; the update is made because the CLI ships it to users. _Packages:_ 🟢 _leptoskit_wasm_, 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [1c72853](https://github.com/leptoskit/leptoskit/commit/1c72853751d6fbb4472d26cd3ff54c8d49ef7938)
+- **Keep a generated CLI signed in on live connections.** Unscoped watches and channel joins can use a saved device sign-in for the selected server. Automation tokens stay limited to scoped commands, and unscoped HTTP requests remain anonymous. _Packages:_ 🟢 _leptoskit_rpc_codegen_ _Owner:_ Ifiok Jr. · _Introduced in:_ [26d31f2](https://github.com/leptoskit/leptoskit/commit/26d31f2fc0897a26689ff9f0afb379bb1748676c)
+- **Reconnect new live clients when the server drains.** WebSocket and server-sent event clients now receive the reconnect request even when the server starts draining immediately after welcoming them. _Packages:_ 🟢 _leptoskit_rpc_ _Owner:_ Ifiok Jr. · _Introduced in:_ [26d31f2](https://github.com/leptoskit/leptoskit/commit/26d31f2fc0897a26689ff9f0afb379bb1748676c)
+
+#### DevTools shows pages the server rendered
+
+_Packages:_ 🟢 _leptoskit_web_, 🟢 _leptoskit_devtools_, 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [9dbb975](https://github.com/leptoskit/leptoskit/commit/9dbb9752b553415a562823fd0bd9be99b5faa358)
+
+DevTools showed an empty element tree for an app whose first page came from its server, which includes every app `lk new` makes. The page now carries each element's source line, component, and key after it hydrates, so the tree, the inspector, and picking work there.
+
+New apps also tell DevTools about their router, so the route panel can open a screen. In an app that doesn't, DevTools loads the address instead of refusing. Reloading a page no longer leaves its old session in the list for a minute.
+
+#### Keep reordered lists and changing selects right on the web
+
+_Packages:_ 🟢 _leptoskit_web_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3366ade](https://github.com/leptoskit/leptoskit/commit/3366ade3771d1d509a4487659316babe8d95f3ca)
+
+- A keyed list that moved rows and gained a new last row in the same update stopped the page with "the node before which the new node is to be inserted is not a child of this node". The new row is now added first.
+- A `Select` whose options changed together with its value kept showing the option the person had picked before. It now shows its value once the options are in place.
+
+- **Keep docs examples running when a browser extension fails.** Examples on the docs site's Examples page no longer stop with an error when a browser extension, such as a crypto wallet, throws inside their frame. _Packages:_ 🟢 _leptoskit_docs_ _Owner:_ Ifiok Jr. · _Introduced in:_ [30ac46e](https://github.com/leptoskit/leptoskit/commit/30ac46ef2e14a4d66b32060d16e2227e5bb6f163)
+- **Keep docs tree lines and contents bar steady.** On a phone, a note in a file tree that wraps now carries the tree's lines down beside every line it takes, so the lines no longer break. The "On this page" bar stays one line tall, so the page doesn't shift under it when the section changes. _Packages:_ 🟢 _leptoskit_docs_ _Owner:_ Ifiok Jr. · _Introduced in:_ [7f61611](https://github.com/leptoskit/leptoskit/commit/7f61611e87f5131f0514e392d91a76274b154ba1)
+- **Keep writes after an abandoned transaction.** A request that was given up just as its transaction started, such as when a client disconnected, could hand its Postgres connection back to the pool still inside that transaction. A later write outside a transaction on that connection reported success but wasn't committed, and could be lost. The connection is now closed instead. An in-memory SQLite database no longer loses its tables the same way. _Packages:_ 🟢 _leptoskit_db_ _Owner:_ Ifiok Jr. · _Introduced in:_ [e5e8e5e](https://github.com/leptoskit/leptoskit/commit/e5e8e5e2ff4ef61bbeb6759ef3ebd35536d11f9d)
+- **Keep operator account actions visible on narrow screens.** Account actions now wrap below the account details so operators can see the full Delete account button. _Packages:_ 🟢 _leptoskit_auth_ui_ _Owner:_ Ifiok Jr. · _Introduced in:_ [0104034](https://github.com/leptoskit/leptoskit/commit/01040344684bc242031420c158664b1bc961e6a8)
+- **Retry failed Cloud environment resumes.** Cloud keeps a spend-cap or plan-limit suspension recorded until the live release is ready. If a wake fails, the next sweep checks both limits before trying again. Repeated failures delay further attempts by 15 minutes. _Packages:_ 🟢 _leptoskit_cloud_ _Owner:_ Ifiok Jr. · _Introduced in:_ [1c72853](https://github.com/leptoskit/leptoskit/commit/1c72853751d6fbb4472d26cd3ff54c8d49ef7938)
+- **Match Cloud to Skribble's Notebook look.** The Cloud console and the emails it sends now use the same colours and lettering as the website and docs: white paper, indigo ink, a brighter yellow for the main button, and Skribble Noto for everything you read. In the dark appearance the console is a deep indigo. Lines have three weights, so cards, controls and the main action are easier to tell apart. _Packages:_ 🟢 _leptoskit_cloud_, 🟢 _leptoskit_cloud_app_ _Owner:_ Ifiok Jr. · _Introduced in:_ [d4ba9d8](https://github.com/leptoskit/leptoskit/commit/d4ba9d8d26417469620fc0f4e9adb8f9c3860e5c)
+
+#### Give volume-backed applications time to restore data
+
+_Packages:_ 🟢 _leptoskit_cloud_runtime_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bc8316b](https://github.com/leptoskit/leptoskit/commit/bc8316bbd09b60a5fa7befa7ab7e9704cb864f61) · _Last updated in:_ [20e8197](https://github.com/leptoskit/leptoskit/commit/20e8197b7588921f955a37d7e379e6b091c9b6ab)
+
+Cloud Kubernetes deployments with persistent volumes now give non-root containers access through filesystem group 1000 on supported storage drivers. A startup probe allows five minutes for database restore, backup or migration before regular liveness checks begin. Processes without persistent volumes keep their existing groups.
+
+#### Resume suspended environments from zero
+
+_Packages:_ 🟢 _leptoskit_cloud_runtime_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1c72853](https://github.com/leptoskit/leptoskit/commit/1c72853751d6fbb4472d26cd3ff54c8d49ef7938)
+
+Suspending an environment scales its Deployments to zero in place, and resuming quickly brings them back from zero. Resume respects external scaling changes and only recovers Deployments this runtime suspended; autoscaled processes return to their configured minimum, while later scale changes update their autoscalers without resetting running replicas.
+
+Suspending also removes managed autoscalers, including when Kubernetes list items omit individual kinds.
+
+- **Back up the control plane's own database every day.** `Cluster/control`, which holds a cloud's accounts, projects and deployments, archived its write-ahead log but never had a full backup, so it couldn't be restored from what was archived. It has a `ScheduledBackup` now, at 02:30 every day. Every database also gets its first full backup as soon as its schedule is there, where it had to wait for the first night. _Packages:_ 🟢 _leptoskit_cloud_platform_ _Owner:_ Ifiok Jr. · _Introduced in:_ [66414f0](https://github.com/leptoskit/leptoskit/commit/66414f080298a0539a2c5c4d3c539e3b627cd13b)
+- **Let the review relay answer behind a tunnel.** A cloud whose edge is a Cloudflare tunnel answered every request for `relay.<apps domain>` and for a shared review with 404, because its route only took requests that came in over TLS. It takes the ones from the tunnel now. _Packages:_ 🟢 _leptoskit_cloud_platform_ _Owner:_ Ifiok Jr. · _Introduced in:_ [b1d61a5](https://github.com/leptoskit/leptoskit/commit/b1d61a5c15ee00fc54d1f321ef9f78f716f7a778)
+- **Say why a cloud worker stopped.** A worker that ends with an error now leaves it as its container's termination message, so `kubectl get pod` shows why it keeps restarting. The scripts that update a cloud name every container that isn't running, and fail an update after which a worker doesn't keep running. _Packages:_ 🟢 _leptoskit_cloud_worker_ _Owner:_ Ifiok Jr. · _Introduced in:_ [da8607b](https://github.com/leptoskit/leptoskit/commit/da8607be38f19d28bc33b6a1991df551bda44780)
+- **Refresh the Cloud console for smaller screens.** The Cloud console has a refreshed ink-and-paper palette in light and dark mode. On phones, project breadcrumbs leave more room for navigation, billing amounts stay aligned, and account security actions have 44px touch targets. _Packages:_ 🟢 _leptoskit_cloud_app_ _Owner:_ Ifiok Jr. · _Introduced in:_ [0104034](https://github.com/leptoskit/leptoskit/commit/01040344684bc242031420c158664b1bc961e6a8)
+- **Know what runs after a review starts again.** A review remembers what was said when you start it again, and it remembered its builds too. So the page, the phone, and the agent took both versions for running while they were still being built. Now they wait for the new builds. _Packages:_ 🟢 _leptoskit_review_, 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [44e64ee](https://github.com/leptoskit/leptoskit/commit/44e64ee6126830a493823ec30bed6d5c01f7ebed)
+- **`lk dev` keeps the app running while it rebuilds.** `lk dev` used to stop the app's server before it built a change, so the page stopped answering until the build was done, and stayed down when the build failed. The version you have now keeps running until the next one is ready. On Windows, where a running program can't be replaced, it still stops first. _Packages:_ 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [9dbb975](https://github.com/leptoskit/leptoskit/commit/9dbb9752b553415a562823fd0bd9be99b5faa358)
+- **DevTools takes Skribble's Notebook look.** DevTools now matches the website and docs: white paper with deep indigo ink, a deep indigo night, a brighter yellow for the selected row and the main button, and plain Skribble Noto lettering in place of the sketch hand. Card edges, controls and the main button are drawn at three line weights, so the things you press stand out most. In a forced colour theme, as with more contrast, text now sets in the system's own typeface. The plain page the hub serves when it has no DevTools build uses the same colours. _Packages:_ 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [a20fe57](https://github.com/leptoskit/leptoskit/commit/a20fe57a920160862be2e41536b932a85e9021fd)
+- **Build Mac apps behind a compiler cache.** `lk build --platform macos` now tells the compiler where Apple's SDK is. When a compiler cache stood in for Xcode's compiler, a build used to stop with `'os/log.h' file not found` unless you set `SDKROOT` yourself. A value you set still wins. _Packages:_ 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [ad999af](https://github.com/leptoskit/leptoskit/commit/ad999afa476fffefc84f4dcc7deff8446b264bce)
+- **Free the native build lock as soon as a build ends.** `lk` now frees the lock on an app's native build the moment the build or lint ends. If `lk` was starting another program at that instant, the lock could stay held a little longer, and the next step stopped with "another native prepare or build is running for this application". _Packages:_ 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [abc081a](https://github.com/leptoskit/leptoskit/commit/abc081a209fa85da7b7cd66c960bc45a740f74c7)
+- **Release builds keep a `leptoskit_*` app's dynamic classes.** A release web or extension build turns Tailwind classes into a stylesheet ahead of time, and keeps the runtime parser when the app makes classes as it runs, such as `.class(format!("pl-[{}px]", depth * 16))`. That check skipped every package whose name starts with `leptoskit_`, including the app being built, so those classes had no styles. The app being built is now always checked. DevTools was affected: its release build lost the logo mark and the tree's indentation. _Packages:_ 🟢 _leptoskit_cli_ _Owner:_ Ifiok Jr. · _Introduced in:_ [23303a1](https://github.com/leptoskit/leptoskit/commit/23303a1a85b6899006aa66b0456599cfe50ea971)
+
+#### Windows apps start and resize again
+
+_Packages:_ 🟢 _leptoskit_cli_
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [b17f83d](https://github.com/leptoskit/leptoskit/commit/b17f83d26849174049674cdad749c37f6d4189d0)
+
+A generated Windows app stopped with "RefCell already mutably borrowed" as soon as its window got a size, which is when it opens. The runner in `windows/src/main.rs` held on to the app while it mounted it.
+
+Apps that already exist keep their own `windows/src/main.rs`. In `install_viewport`, give the call to the plugins a statement of its own:
+
+```rust
+let pumped = plugins.borrow_mut().pump(&mut host.borrow_mut());
+let result = pumped
+	.map_err(|error| -> Box<dyn std::error::Error> { error.into() })
+	.and_then(|()| remount(&window, &host.borrow(), &mounted));
+```
+
+- **Move `leptoskit_skribble` to the skribble repository.** `leptoskit_skribble` is now maintained and published from the [skribble repository](https://github.com/openbudgetfun/skribble) at `rust/leptoskit`. Version 0.5.1 stays on crates.io, and later versions are published from there. Existing apps need no action. _Packages:_ 🟢 _leptoskit_ _Owner:_ Ifiok Jr. · _Introduced in:_ [2868553](https://github.com/leptoskit/leptoskit/commit/2868553aeca0161b47ceded755e00838eaeb0d73)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 Grouped release for `release`.

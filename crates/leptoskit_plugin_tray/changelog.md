@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+- **Keep a tray icon's menu for the right click.** `TrayHost::set_menu_on_left_click(id, false)` opens the menu on a right click only, so a left click can show something else, such as a panel. Left clicks still arrive as events. On Linux the desktop already works that way. _Owner:_ Ifiok Jr. · _Introduced in:_ [5756767](https://github.com/leptoskit/leptoskit/commit/575676716a924db10c6458f0fc2db67615b63837)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

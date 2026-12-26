@@ -4,6 +4,143 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+#### Agents find device control, and what is off the screen
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e884643](https://github.com/leptoskit/leptoskit/commit/e884643d1f716522ddb6ecd9f6cb771bd63fb411)
+
+Agents that use the CLI or its MCP server are now told that LeptosKit controls devices: any app on simulators, emulators, phones, and desktops, and websites. `lk skill show device-control` has it on one page, `lk mcp serve` explains it when an agent connects, and `lk device --help` begins with the loop to follow and the commands used most.
+
+```sh
+lk skill show device-control
+```
+
+A step that names something beside the screen, further down the page or on another page of an iPhone's home screen, now scrolls to it first. `scroll-to "Settings"` on the home screen goes to the page with Settings instead of opening the search.
+
+#### Android screens are read five times faster
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f1b3092](https://github.com/leptoskit/leptoskit/commit/f1b30922b60974ab6049b0e14a8a3a3b04aa0b29)
+
+`lk device snapshot` and the steps that look for an element take about half a second on Android where they took three, and they also read a screen that never stands still, such as a running timer or the "About phone" page, where `uiautomator` gives up. The snapshot now tells where a slider is, what is a heading, whether a menu is expanded, the suggestions that lie over an app, and what the keyboard covers.
+
+Text in any language and emoji, `source`, and the names of the apps need no driver on Android any more: `lk device open "YT Music" --device <ID>` opens the app that has this name under its icon. LeptosKit puts a small helper in the device's `/data/local/tmp` for this, and installs nothing.
+
+The first start of an app on a slow emulator no longer fails after two seconds, and neither does one that begins by asking for a permission. When an app really doesn't come to the front, the error says what is there instead.
+
+#### Drive phones with refs that stay valid
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e6b6d2e](https://github.com/leptoskit/leptoskit/commit/e6b6d2ecfcfc43c9752e2e1b7339f0446133a5bf)
+
+`lk device snapshot` prints refs such as `@e3`, and every later command takes them, on iPhones as on Android:
+
+```sh
+lk device snapshot --device "$ID" --app com.example.app
+lk device tap @e3 --device "$ID" --show
+lk device enter-text @e5 "ada@example.com" --device "$ID"
+```
+
+Before it touches an element, a command finds where that element is now. It scrolls it out from under the keyboard, and it taps a wide settings row on its switch. `--show` prints the screen afterwards.
+
+- An app, a text, a URL, and a colour mode are plain arguments: `open com.example.app`, `type-text "Ada"`, `open-url https://example.com`, `appearance dark`. The options still work.
+- New commands and steps: `press-key`, `scroll`, `scroll-to`, `hold`, `back`, `rotate`, and `swipe`; `tap --at X,Y`; `screenshot --out PATH`.
+- `lk device run` takes the file as its argument, a file with only the steps, and the target as options. A locator can be `"@e3"` or `"Save"`, and an application `"com.example.app"`.
+- `enter_text` by ref replaces the text of the input. It used to add to it.
+- Android finds elements by text and id, types, and presses keys without Appium.
+- Snapshots leave out scroll bars, keyboard keys, and what a sheet covers, and say what is further down the page.
+
+#### Control phones faster, by app name, in plain words
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [ba4f045](https://github.com/leptoskit/leptoskit/commit/ba4f0456212fd175d56bf9815130d24f919d4d6e)
+
+An action that prints the new screen takes 3 to 5 seconds on an iPhone simulator, where it took 8 to 22. The accessibility tree is read as JSON, which WebDriverAgent writes much faster than XML, and a session opens without collecting the device's log.
+
+```sh
+lk device apps --device "$ID"
+lk device open Settings --device "$ID" --show
+lk device enter-text Volume "70%" --device "$ID"
+```
+
+- `lk device apps` (`list_apps` in a document) lists the installed apps. Every command that takes an app also takes its name.
+- `enter-text` sets sliders, and the wheels of an iPhone's date and time pickers.
+- `snapshot` lines up everything on one level, calls headings `heading`, keeps the name of a card that is partly scrolled away, and gives a web page's drop-down a ref.
+- `swipe 200,600 200,200` and `screenshot home.png` work without options.
+- The MCP tools `control`, `snapshot`, and `read_logs` answer in plain text in place of JSON, with up to four screenshots as pictures. A run that takes longer than 50 seconds answers "Not done yet", and the same call again returns its result.
+- When no Appium server answers, the error comes after 10 seconds and says how to install and start one. When a Mac asks for a password before its apps may be controlled, the error says so.
+- `rotate` turns the phone back and says why when the app on the screen has only one orientation.
+
+#### Tooltips, hover styles and right-clicks in desktop windows
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1bb864d](https://github.com/leptoskit/leptoskit/commit/1bb864dc8b1e56934de97935b358021ef623ca2c)
+
+- `Element::tooltip("Rename")` shows the platform's own tooltip: `title` in a browser, and the system tooltip in macOS, Windows, and Linux windows.
+- `hover:` classes now apply in macOS, Windows, and Linux windows, as they do on the web. The window restyles the element itself, so moving the pointer never runs the app. `NativeSurface::hover` and `NativeSurface::hovered` do the same for a custom host.
+- `Element::on_hover` and `Element::on_context_menu` report from macOS, Windows, and Linux windows, which ignored them before. On Windows the menu key reports as well, and on a Mac so does a Control-click.
+- `DirectHost` now applies `active:` and `hover:` classes too, and `WidgetTester` has `hover` and `leave`.
+- Only elements that use one of these are tracked (`RareProps::tracks_hover`, `tracks_context_menu`, and `tooltip`), and phones and watches are never sent them.
+
+#### Mirror controls, grids, and sideways scrolling
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f788362](https://github.com/leptoskit/leptoskit/commit/f788362c5fc3e41cfba380dfadc617628db8c82c)
+
+In a right-to-left language, sliders and progress bars fill from the right on every platform, the web's `Switch` turns on towards the left, and the left arrow key raises a slider. Grids place their columns from the right on native platforms, as they do in a browser.
+
+A sideways `ScrollView` starts at its right end and reaches everything in it. Its `scroll_offset` and its scroll events count from there too, so a sideways `VirtualList`, `DynamicVirtualList`, or `VirtualGrid` works in either direction without changes.
+
+Generated Android apps declare `android:supportsRtl="true"`, without which Android ignores an app's direction. Set it to `false` in your own manifest to opt out. HarmonyOS apps align and shape right-to-left text.
+
+The terminal now scrolls to a `ScrollView`'s `scroll_offset` and to a revealed element, and so do apps built on the `leptoskit_android` backend.
+
+#### `lk device` finds what is further down a page
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f1b3092](https://github.com/leptoskit/leptoskit/commit/f1b30922b60974ab6049b0e14a8a3a3b04aa0b29)
+
+- On an iPhone, a snapshot tells what is further down a page that ends above a tab bar or a keyboard, as every LeptosKit app with tabs does. `lk device tap "Place order"` scrolls there. Before, such elements were missing from the snapshot, or were touched through the tab bar.
+- `enter-text Donation 35%` sets an iPhone's slider to within a percent. It stopped a few percent off before.
+- With words and a control of one name on the screen, such as "Media volume" over its slider, commands use the control.
+- `tap --at`, `hold --at`, `swipe`, `pan`, `pinch`, and `screenshot` steps work on Android through `adb` alone. They asked for an Appium driver.
+- Commands can be written the way the steps are: `lk device enter_text` and `scroll_to`, and also `type` and `press`.
+- `lk skill show device-control` prints the page about all this. The installed skill pointed to it without having it.
+- An input's value shows where its lines end, as in `value="First\nSecond"`. A line break looked like a space, so an agent took the input for a single line.
+
+#### Follow the text size people set on their device
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [44c8743](https://github.com/leptoskit/leptoskit/commit/44c8743db6b05324be368d66dcb13a9b677cbd58)
+
+Text in an iOS, Windows, or Linux app now grows with the text size the person chose in their device's settings, as it already did in a generated Android app. The app measures the larger text and lays the screen out again, also when the setting changes while it runs.
+
+A new iOS, Windows, or Linux app does this by itself, and so does an existing iOS app after its next build. In an existing Windows or Linux app, add a line to your host program before it calls `start`:
+
+```rust
+// linux/src/main.rs
+if let Some(settings) = gtk::Settings::default() {
+	host.set_text_scale(leptoskit::gtk::text_scale(&settings));
+}
+
+// windows/src/main.rs
+app.set_text_scale(WindowsWindow::text_scale());
+```
+
+To follow a change while the app runs, call it again from `connect_gtk_xft_dpi_notify` on Linux, or when `WindowsWindow::take_settings_change` returns true on Windows.
+
+`NativeSurface`, `WasmHost`, and `DirectHost` have `set_text_scale`, and `leptoskit_gtk::text_scale`, `WindowsWindow::text_scale`, `AndroidBackend::text_scale`, and `leptoskit_uikit::text_scale` read the setting. `UIKitHost` follows it by itself. `WidgetTester::set_text_scale(2.0)` shows a test what someone with text twice as large sees.
+
+### Fixes
+
+#### Web pages in Android's Chrome stay readable
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [6ee45aa](https://github.com/leptoskit/leptoskit/commit/6ee45aa16034c2b60a9cf198dc79bcf179278079)
+
+Chrome stops telling what is on a web page five seconds after the first look at it, unless a screen reader is on. `lk device snapshot` then showed the toolbar and an empty page. LeptosKit now notices, takes Chrome to the background and back, and reads the page. What was typed and which input has the focus stay as they were.
+
+An Android slider that isn't "clickable" gets a ref too, and its name means the slider even with the same words beside it. When a step does need an Appium driver on Android and none can start, the error says which steps don't.
+
+- **Typing on an iPhone no longer presses the page's Done.** For a moment after typing, iOS reports the keyboard's input view as large as the screen. A command that ran right then took the whole page for covered by the keyboard and pressed "Done" in the navigation bar to close it. In a new contact that saved it half filled in. LeptosKit now goes by the keys. _Owner:_ Ifiok Jr. · _Introduced in:_ [6ee45aa](https://github.com/leptoskit/leptoskit/commit/6ee45aa16034c2b60a9cf198dc79bcf179278079)
+- **Screenshots of an iPhone that folds.** `leptoskit device screenshot` failed on a simulated iPhone Duo: it has two displays, and `simctl` takes no picture until it is told which. It now returns the picture of the display that is on, folded or open. _Owner:_ Ifiok Jr. · _Introduced in:_ [52f6fab](https://github.com/leptoskit/leptoskit/commit/52f6fab0b8a36ebefd5fc49bf403a25bbe6f77ad)
+- **Long web pages on an iPhone stay readable while scrolled.** `snapshot` and `scroll_to` no longer lose the content of a long page in Safari after its first screen has been scrolled away. _Owner:_ Ifiok Jr. · _Introduced in:_ [f1b3092](https://github.com/leptoskit/leptoskit/commit/f1b30922b60974ab6049b0e14a8a3a3b04aa0b29)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

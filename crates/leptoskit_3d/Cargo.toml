@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_3d"
-version = "0.5.1"
+version = "0.5.2"
 authors.workspace = true
 categories = ["gui", "graphics", "rendering", "game-development"]
 edition.workspace = true

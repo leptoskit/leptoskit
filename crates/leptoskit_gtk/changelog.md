@@ -4,6 +4,207 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+#### Keyboard shortcuts and `on_key` on Linux and Windows
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3df0480](https://github.com/leptoskit/leptoskit/commit/3df04808306e9380da0eb9b95dadd79c989e7c5b)
+
+Linux and Windows apps now hear the keyboard. `on_key` gets each key press before the focused control acts on it, and `use_shortcut` runs wherever focus is, as on the web. The arrow keys work in `Tabs`, `RadioGroup` and `Menu`, and the arrow keys, Enter and Escape work in a `ComboBox` on Linux.
+
+Shortcuts also run in terminal apps, where `Shortcut::primary` means Ctrl on every computer, and `F1` to `F12` reach `on_key` there.
+
+A new app has this from the start. An app made with an earlier version keeps its own `linux/src/main.rs` and `windows/src/main.rs`: compare them with a newly generated app and add the `set_key_listener` call. An app that hosts `GtkBackend` or `WindowsBackend` itself does the same:
+
+```rust
+backend.set_key_listener(move |node, key| {
+	surface.dispatch_event(node, &NativeEvent::Key(key.clone()))
+});
+```
+
+On Linux, a menu that was opened a second time closed again at once. It now stays open.
+
+A recorded trace no longer shows the letters a person typed when it is set to hide text.
+
+#### Announce live regions on Linux
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [17b50b1](https://github.com/leptoskit/leptoskit/commit/17b50b18c44c73e9f05ba0db37d8c1ab269eb9c0)
+
+A screen reader now says what changed in a `Status`, an `Alert`, or any element with `aria_live`, on systems with GTK 4.14 or newer. Assertive regions interrupt. The function is looked up when the app runs, so apps still start on GTK 4.6.
+
+An element that stops setting an ARIA property, such as `aria_selected` or `aria_expanded`, no longer keeps the old value.
+
+#### Linux apps show Select and ColorPicker
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1be9d2a](https://github.com/leptoskit/leptoskit/commit/1be9d2a4f4d59ed23bbb77976974059007bce3e4)
+
+A `Select` and a `ColorPicker` were blank on Linux. A `Select` is now a GTK drop-down: it shows its placeholder until the app has a value, names its groups, greys out options that are off, and tells the app only what a person chooses. A `ColorPicker` is GTK's colour button and reports `#rrggbb`. A screen reader says the name of either and what it shows.
+
+`NativeProps::select_rows` gives other native backends the same list, one `SelectRow` for each line. A `Select` now also carries its padding in `content_insets`, as text fields do.
+
+#### Native apps say which screen you came to
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [af589bc](https://github.com/leptoskit/leptoskit/commit/af589bca6db995bac589061598c984455f3c578f)
+
+Going to another screen, or back, said nothing to someone who doesn't see it. Now the new screen's level 1 heading is where a screen reader goes. On iOS and Android, VoiceOver and TalkBack move to it. On macOS, Windows and Linux the screen reader says it, and in a terminal the cursor waits on it. A press on a tab leaves the screen reader on the tab, as in a phone's own tab bars.
+
+`Element::focus_on` does the same for any `Text` on a computer, where it did nothing before. A router of your own can provide `leptoskit_native::Arrival` as context for the same effect.
+
+#### Tooltips, hover styles and right-clicks in desktop windows
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1bb864d](https://github.com/leptoskit/leptoskit/commit/1bb864dc8b1e56934de97935b358021ef623ca2c)
+
+- `Element::tooltip("Rename")` shows the platform's own tooltip: `title` in a browser, and the system tooltip in macOS, Windows, and Linux windows.
+- `hover:` classes now apply in macOS, Windows, and Linux windows, as they do on the web. The window restyles the element itself, so moving the pointer never runs the app. `NativeSurface::hover` and `NativeSurface::hovered` do the same for a custom host.
+- `Element::on_hover` and `Element::on_context_menu` report from macOS, Windows, and Linux windows, which ignored them before. On Windows the menu key reports as well, and on a Mac so does a Control-click.
+- `DirectHost` now applies `active:` and `hover:` classes too, and `WidgetTester` has `hover` and `leave`.
+- Only elements that use one of these are tracked (`RareProps::tracks_hover`, `tracks_context_menu`, and `tooltip`), and phones and watches are never sent them.
+
+#### Say why a Windows or Linux app stopped
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3e76107](https://github.com/leptoskit/leptoskit/commit/3e761077bfdd9f74dee66cbeb87bb2413f840c8b)
+
+When a new Windows or Linux app can't go on, a message shows the reason after its window closes, and screen readers read it. Until now the window closed without a word, and the reason went only to the terminal.
+
+An app made before this keeps its own `main`, so change the last lines of `windows/src/main.rs` and `linux/src/main.rs`:
+
+```rust
+fn main() -> runtime::AppResult<()> {
+	application::run().inspect_err(|error| {
+		leptoskit::windows::show_stopped("My App", &error.to_string());
+	})
+}
+```
+
+On Linux it is `leptoskit::gtk::show_stopped`.
+
+#### Follow the text size people set on their device
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [44c8743](https://github.com/leptoskit/leptoskit/commit/44c8743db6b05324be368d66dcb13a9b677cbd58)
+
+Text in an iOS, Windows, or Linux app now grows with the text size the person chose in their device's settings, as it already did in a generated Android app. The app measures the larger text and lays the screen out again, also when the setting changes while it runs.
+
+A new iOS, Windows, or Linux app does this by itself, and so does an existing iOS app after its next build. In an existing Windows or Linux app, add a line to your host program before it calls `start`:
+
+```rust
+// linux/src/main.rs
+if let Some(settings) = gtk::Settings::default() {
+	host.set_text_scale(leptoskit::gtk::text_scale(&settings));
+}
+
+// windows/src/main.rs
+app.set_text_scale(WindowsWindow::text_scale());
+```
+
+To follow a change while the app runs, call it again from `connect_gtk_xft_dpi_notify` on Linux, or when `WindowsWindow::take_settings_change` returns true on Windows.
+
+`NativeSurface`, `WasmHost`, and `DirectHost` have `set_text_scale`, and `leptoskit_gtk::text_scale`, `WindowsWindow::text_scale`, `AndroidBackend::text_scale`, and `leptoskit_uikit::text_scale` read the setting. `UIKitHost` follows it by itself. `WidgetTester::set_text_scale(2.0)` shows a test what someone with text twice as large sees.
+
+### Fixes
+
+#### The caret stays at the text being typed
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [6569644](https://github.com/leptoskit/leptoskit/commit/6569644c11042f78fac39fca7f985189e3bd9169) · _Last updated in:_ [4818358](https://github.com/leptoskit/leptoskit/commit/48183589ff19d01ea792573aec792ce2b438f368)
+
+When your app replaces the text of a field someone is typing in, the caret now stays before the same text as it was. A field that groups the digits of a number keeps the caret at the digit just typed, and picking a suggestion puts it behind the suggestion. On Linux, Windows and in the terminal, and in a Rust app that hosts `leptoskit_android` itself, the caret kept its old distance from the start: typing 12345 into a field that shows 12,345 gave 12,354. On the web it jumped to the end, also when the person was correcting a letter in the middle. Generated iOS and Android apps already did this.
+
+A backend of your own can use the same rule: `leptoskit_native::caret_in_new_text`.
+
+#### `ComboBox` works on every native platform
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [0a48ef3](https://github.com/leptoskit/leptoskit/commit/0a48ef3e77c3a9b5eb8b3e04413dfad5f22c3a58)
+
+An option of a `ComboBox` could not be picked with a mouse or a finger in a native app, only with the keyboard. It can now.
+
+The list also took the keyboard away from its field on Windows and Android. On Windows it closed as soon as it opened, and on Android the field could not be typed in while it showed. On Linux the field selected its text when the list opened, so the second letter typed replaced the first. Typing now goes on while the list is open, and the arrow keys, Enter and Escape work, on iOS and Android with a keyboard connected.
+
+This holds for any `Popover` whose `initial_focus` names an element outside it: focus stays with that element. A press elsewhere still asks to close it, and so does going to another app on Windows and the Back gesture on Android.
+
+On Linux, under X11 without a compositing window manager, a press in any `Popover` could go to what was behind it, so menus could not be clicked either. That is fixed too.
+
+In generated iPhone and iPad apps, an open `Popover` closed by itself when accessibility software read the screen. It now closes only after a touch outside. A list under a field low on the screen opens above it when the on-screen keyboard leaves no room below.
+
+When a menu closes, focus goes back to its button in generated Mac, iPhone and iPad apps too, and a field that gets focus back on the Mac keeps its caret rather than selecting its text.
+
+#### Shrink Element, NativeProps, WireNode, and VNode layouts
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3f1c53e](https://github.com/leptoskit/leptoskit/commit/3f1c53e11b281d1694aa32a19e42cc24c9a5afb1)
+
+- Expose `leptoskit_yoga::Style::DEFAULT` and introduce `leptoskit_native::LayoutStyle` (`Option<Box<Style>>`, 1 word) for `Element.style` and `WireNode.style`, eliminating ~256 bytes of inline default-style traffic on every declarative node and making default checks/equality O(1).
+- Move 9 cold/large fields (`source`, `accessibility_label`, `aria`, `id`, `border_width`, `border_color`, `opacity`, `line_height`, `font_family`) from `NativeProps` into `RareProps` (still accessible by name via `Deref`/`DerefMut` and serialized identically on the wire), preserving `LogBudget`'s O(1) fast path for ARIA rows.
+- Box cold `Element` interactive metadata (`handlers`, `gesture`, `bindings`, `region`) into `ElementExtras` and simplify `Element::owns_nothing`, cutting `Element` by ~3.6× on 64-bit (~4.2× on `wasm32`) and cutting Wasmtime AOT guest instruction counts by ~50% and `native.build-1000` by 67% (3× faster).
+- Box `VNode::Island(Box<VIsland>)` in `leptoskit_web` (cutting `VNode` from 112 B to 32 B on 64-bit), outline generic UI kit builders in `components/kit.rs`, and add unit tests locking in `Element`, `NativeProps`, `LayoutStyle`, and `VNode` size bounds.
+
+#### Keep typed text in fields without a value
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [5004cec](https://github.com/leptoskit/leptoskit/commit/5004cec9aaf6ca6a67c57167e1bd0648abc49f79)
+
+A text field that you give no `value` now keeps what the person types on every platform. Before, it lost each letter on the web, in the terminal, and on Linux and Windows as soon as the app redrew the screen, for example to show how many letters were typed. Generated iOS, Android, and macOS apps lost the text when anything else about the field changed.
+
+A field with a `value` works as before: it goes back to the value you render. When you take the value away, the field empties once and then belongs to the person typing in it.
+
+`NumberInput` now takes typed numbers in the terminal, where only the Up and Down keys worked, and it shows its value and reports changes on Windows, where it did neither. `NativeKind::is_text_field` tells a backend which kinds a person types into.
+
+On HarmonyOS, submitting a field without a `value` now sends the text in it instead of nothing.
+
+Backends can ask `NativeProps::field_text` and `NativeProps::field_text_after` what to write into a field.
+
+- **`on_focus` hears focus the app moves on Linux and Windows.** Your app moves focus itself when it asks for it with a `FocusRequest`, and when it closes a `Popover` and focus goes back to the control that opened it. On Windows neither reached `on_focus` and `on_blur`, and on Linux the second didn't. Both do now, as on the web and in the terminal. _Owner:_ Ifiok Jr. · _Introduced in:_ [3187941](https://github.com/leptoskit/leptoskit/commit/3187941e1bd991ac1a88e5d7d6cbb4f561c19d85)
+
+#### Linux screen readers hear the current page and spinners
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e56e830](https://github.com/leptoskit/leptoskit/commit/e56e830794307ee62faedbc869bccea5b3e9468a)
+
+An element with `aria_current`, such as the current tab or breadcrumb, is now read as the selected one on Linux. Before, a screen reader wasn't told.
+
+An `ActivityIndicator` is read as a progress bar with its `aria_label`. Before, it had no name.
+
+- **Read a hint out on Linux when it opens.** A `Tooltip` that opened on Linux was silent for a person with a screen reader: nothing in a hint takes focus, so Orca never came to its words. Orca now says them when the hint opens, as the screen readers on iOS, Android and Windows do. _Owner:_ Ifiok Jr. · _Introduced in:_ [7e87ad4](https://github.com/leptoskit/leptoskit/commit/7e87ad4e23f54f3e1a446142b2d0d5e11b735dff)
+
+#### Linux screen readers read dialogs and controls in full
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3c8695b](https://github.com/leptoskit/leptoskit/commit/3c8695bcb7534bf6342474252aab067759a922ab)
+
+A `Dialog` or a `Sheet` opens as a dialog with its title and description, where it was a window without a name. A `TextArea` says its label, a half-ticked `Checkbox` says that it is partly checked and draws the dash, and a button with `aria_pressed` says whether it is pressed on GTK 4.10 and newer.
+
+A `Slider` reads its value once and leaves out the English range. A `Radio` keeps the description the app gave it instead of "Option 1 of 2". An app that never set its program name is listed under its own name instead of "Unnamed".
+
+#### Keep text inside its padding on Linux and Windows
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [b20f483](https://github.com/leptoskit/leptoskit/commit/b20f483e51189902dfaa100ada302e4dc2f1e6ce)
+
+- **Padding on text:** padding and borders set directly on a `Text`, `TextInput`, `PasswordInput`, `NumberInput` or `TextArea` now move the text in from the edges, as they do on iOS, Android and macOS. Before, the box grew but the text stayed at its edge. A `TextArea`'s scroll bar stays at the edge.
+- **Placeholders:** an empty `TextArea` shows its placeholder, faded from the field's own text colour and wrapped like the text. Before, it looked blank.
+- **Windows fields taller than their text:** the line sits in the middle, and a click on the space around it puts the caret in the field.
+
+#### One rule for what screen readers announce
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a50752a](https://github.com/leptoskit/leptoskit/commit/a50752ad5444edebd5f3925b7f2c27e38d57eb82)
+
+A polite live region, such as `Status`, no longer reads itself out on iOS and macOS just because its screen opens. It speaks when its text changes, as it already did on Linux and the web. To announce something new, keep the region on the screen and change its text.
+
+An `Alert` is announced as soon as it appears. In apps that use `leptoskit_appkit` or `leptoskit_windows`, which includes generated Windows apps, it was silent until its text changed.
+
+#### Scroll an open popover with its anchor
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [0a11dd7](https://github.com/leptoskit/leptoskit/commit/0a11dd734d56619f435e17b2e7d5cf726495c274)
+
+On Linux, on Windows and in the terminal an open `Popover` or `Tooltip` stayed where it was when the page behind it scrolled, so a menu ended up beside something else. It now moves with the element it hangs from, as it already did on macOS, iOS and Android.
+
+A backend whose platform doesn't move popovers itself says so with `NativeBackend::popovers_stay_put`, and a host that owns a `NativeSurface` calls `NativeSurface::follow_scroll` after a scroll. Apps don't need to change anything.
+
+#### Readable plain controls on Linux
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e01249c](https://github.com/leptoskit/leptoskit/commit/e01249cac2dc2496c1dcd7915510423d4c9071fe)
+
+A `TextInput`, `TextArea` or `Button` without a background of its own took the text color of the page but kept the fill of the desktop's theme. On a dark page under a light theme that was white text on white, and black on black the other way round. The page now shows through, as in the browser, and the control keeps a thin border in the text color.
+
+Selected text in a `TextInput` keeps the field's text color. The theme's own color for it was too dark to read on a dark field, whether or not the field had a background.
+
+A `Button` with only a border or rounded corners no longer has the theme's button drawn behind them.
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

@@ -4,6 +4,65 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+#### A `ComboBox` says its suggestions
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [fdf7e60](https://github.com/leptoskit/leptoskit/commit/fdf7e60d9c0f5d13c2ab42719a6479d96440c730)
+
+The list of a `ComboBox` opens while focus stays in the field, so screen reader users did not learn that it was there. They now hear how many options it shows, "Suggestions: 3", or that nothing matches. On iOS, Android, macOS, Windows and Linux they also hear each option the arrow keys move to, which only browsers said, and whether it can be picked.
+
+`ComponentLabels` holds these words as `suggestions`, `no_matches`, `loading` and `unavailable`, so an app translates them once. `empty_text` and `loading_text` still set them for a single `ComboBox`. The new `component_labels()` returns the words in force, for component libraries that have built-in words of their own.
+
+#### Style a Menu and its items
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [9cd1f0a](https://github.com/leptoskit/leptoskit/commit/9cd1f0ad76dc79479f110ea1355fe383a1a4c532)
+
+A `Menu` had no way to give its list a background, a border or a width. On Android and Linux, where a popover shows only what the app gives it, the actions lay on top of the page's own text.
+
+`.list_class(...)` styles the box around the actions and `.item_class(...)` each action, as `ComboBox` has for its list and options.
+
+```rust
+Menu::new("account", open.get())
+	.button(Button("Account"))
+	.item("Profile", open_profile)
+	.item("Sign out", sign_out)
+	.list_class("w-48 rounded-lg border border-slate-300 bg-white p-1")
+	.item_class("rounded px-3 py-2 focus-visible:bg-sky-100")
+```
+
+### Fixes
+
+#### `ComboBox` works on every native platform
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [0a48ef3](https://github.com/leptoskit/leptoskit/commit/0a48ef3e77c3a9b5eb8b3e04413dfad5f22c3a58)
+
+An option of a `ComboBox` could not be picked with a mouse or a finger in a native app, only with the keyboard. It can now.
+
+The list also took the keyboard away from its field on Windows and Android. On Windows it closed as soon as it opened, and on Android the field could not be typed in while it showed. On Linux the field selected its text when the list opened, so the second letter typed replaced the first. Typing now goes on while the list is open, and the arrow keys, Enter and Escape work, on iOS and Android with a keyboard connected.
+
+This holds for any `Popover` whose `initial_focus` names an element outside it: focus stays with that element. A press elsewhere still asks to close it, and so does going to another app on Windows and the Back gesture on Android.
+
+On Linux, under X11 without a compositing window manager, a press in any `Popover` could go to what was behind it, so menus could not be clicked either. That is fixed too.
+
+In generated iPhone and iPad apps, an open `Popover` closed by itself when accessibility software read the screen. It now closes only after a touch outside. A list under a field low on the screen opens above it when the on-screen keyboard leaves no room below.
+
+When a menu closes, focus goes back to its button in generated Mac, iPhone and iPad apps too, and a field that gets focus back on the Mac keeps its caret rather than selecting its text.
+
+#### Keyboard shortcuts and `on_key` on Mac, iPhone and Android
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [7ef8119](https://github.com/leptoskit/leptoskit/commit/7ef81197d0219cca55a3ee3cf2d7a3189fe5742b)
+
+Generated Mac, iPhone, iPad and Android apps now hear the keyboard. `on_key` gets each key press before the focused control acts on it, and `use_shortcut` runs wherever focus is, as on every other platform. The arrow keys work in `Tabs`, `RadioGroup` and `Menu`. iPhone, iPad and Android hear a connected keyboard, not the one on the screen.
+
+A pressable on iPhone and iPad can now take the keys of a connected keyboard, and shows a ring while it has them. Space and Return press it.
+
+`on_focus` and `on_blur` now also run when the app moves focus itself, such as with a `FocusRequest`.
+
+`F1` to `F12` have the names browsers give them.
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed
