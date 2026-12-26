@@ -733,7 +733,7 @@ pub fn pinch_actions_with(
 }
 
 /// How long a swipe rests at most before it moves. Any longer and a slow swipe
-/// would be a long press, which picks up what it should scroll.
+/// would be a long press, or on an iPhone take twice the time it was given.
 const SWIPE_REST_MS: u64 = 250;
 
 /// One pointer drag, the shape [`Step::Swipe`](super::Step::Swipe) sends.

@@ -250,6 +250,66 @@ fn a_web_journey_navigates_taps_and_keeps_its_screenshot() {
 }
 
 #[test]
+fn a_drag_on_a_website_starts_when_both_ends_are_in_view() {
+	let run = |points: Value, pressed: bool| {
+		let mut replies = connect_replies();
+		// The end is looked up first, the start last.
+		for card in ["done", "card"] {
+			replies.push(reply(
+				"POST /session/s/elements ",
+				json!([{ELEMENT_KEY: card}]),
+			));
+			replies.push(reply(
+				if card == "done" {
+					"GET /session/s/element/done/displayed "
+				} else {
+					"GET /session/s/element/card/displayed "
+				},
+				json!(true),
+			));
+		}
+		replies.push(reply("POST /session/s/execute/sync ", points));
+		if pressed {
+			replies.push(reply("POST /session/s/actions ", Value::Null));
+		}
+		replies.push(reply("DELETE /session/s ", Value::Null));
+
+		let (endpoint, server) = server(replies);
+		let outcome = leptoskit_testing::control::run(&Document {
+			schema_version: 1,
+			target: web_target(&endpoint),
+			steps: vec![
+				serde_json::from_value(json!({"action": "drag", "start": "Cake", "end": "Done"}))
+					.unwrap(),
+			],
+		});
+		std::fs::remove_dir_all(outcome.artifacts.as_ref().unwrap()).unwrap();
+		(outcome, server.join().unwrap())
+	};
+
+	let (outcome, requests) = run(json!([{"x": 10, "y": 20}, {"x": 30, "y": 40}]), true);
+	assert!(outcome.passed, "{:?}", outcome.error);
+	assert_eq!(
+		requests[8]["args"][0][1]["origin"],
+		json!({ELEMENT_KEY: "done"})
+	);
+
+	// Points, because a driver scrolls to an element while the button is down.
+	let moves = requests[9]["actions"][0]["actions"]
+		.as_array()
+		.unwrap()
+		.iter()
+		.filter(|action| action["type"] == "pointerMove")
+		.map(|action| (action["x"].clone(), action["y"].clone()))
+		.collect::<Vec<_>>();
+	assert_eq!(moves, [(json!(10), json!(20)), (json!(30), json!(40))]);
+
+	let (outcome, _) = run(Value::Null, false);
+	assert!(!outcome.passed);
+	assert!(outcome.error.unwrap().contains("both ends"));
+}
+
+#[test]
 fn a_failed_step_stops_the_journey_and_reports_it() {
 	let mut replies = connect_replies();
 	replies.extend([
