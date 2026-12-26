@@ -37,8 +37,10 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Scanner;
 import java.util.Set;
 import java.util.concurrent.TimeoutException;
@@ -214,8 +216,12 @@ public final class Screen {
 			}
 		}
 		xml.append('>');
+		Map<AccessibilityNodeInfo, String> told = new HashMap<>();
+		for (AccessibilityNodeInfo layer : layers) {
+			askPages(layer, null, null, told, 0);
+		}
 		for (int layer = 0; layer < layers.size(); layer += 1) {
-			node(xml, layers.get(layer), layer, 0, screen);
+			node(xml, layers.get(layer), layer, 0, screen, told);
 		}
 		xml.append("</hierarchy>");
 		out.println(xml);
@@ -342,8 +348,40 @@ public final class Screen {
 			.invoke(service, null, "com.android.shell", task, 0, null);
 	}
 
+	/** Collects what web pages say about the controls that their trees say too little of. */
+	private static void askPages(
+		AccessibilityNodeInfo node,
+		AccessibilityNodeInfo page,
+		List<AccessibilityNodeInfo> controls,
+		Map<AccessibilityNodeInfo, String> told,
+		int depth) {
+		boolean starts =
+			page == null && "android.webkit.WebView".equals(String.valueOf(node.getClassName()));
+		if (starts) {
+			page = node;
+			controls = new ArrayList<>();
+		} else if (page != null && (Page.hidesTick(node) || Page.hidesRange(node))) {
+			controls.add(node);
+		}
+		int children = depth < MAX_DEPTH ? node.getChildCount() : 0;
+		for (int child = 0; child < children; child += 1) {
+			AccessibilityNodeInfo inner = node.getChild(child);
+			if (inner != null && inner.isVisibleToUser()) {
+				askPages(inner, page, controls, told, depth + 1);
+			}
+		}
+		if (starts && !controls.isEmpty()) {
+			told.putAll(Page.ask(page, controls));
+		}
+	}
+
 	private static void node(
-		StringBuilder xml, AccessibilityNodeInfo node, int index, int depth, Rect screen) {
+		StringBuilder xml,
+		AccessibilityNodeInfo node,
+		int index,
+		int depth,
+		Rect screen,
+		Map<AccessibilityNodeInfo, String> told) {
 		Rect bounds = new Rect();
 		node.getBoundsInScreen(bounds);
 		if (!bounds.intersect(screen)) {
@@ -356,8 +394,14 @@ public final class Screen {
 		attribute(xml, "class", node.getClassName());
 		attribute(xml, "package", node.getPackageName());
 		attribute(xml, "content-desc", node.getContentDescription());
-		attribute(xml, "checkable", node.isCheckable());
-		attribute(xml, "checked", node.isChecked());
+		String state = told.get(node);
+		if (Page.hidesTick(node)) {
+			attribute(xml, "checkable", true);
+			attribute(xml, "checked", state == null ? "unknown" : state);
+		} else {
+			attribute(xml, "checkable", node.isCheckable());
+			attribute(xml, "checked", node.isChecked());
+		}
 		attribute(xml, "clickable", node.isClickable());
 		attribute(xml, "enabled", node.isEnabled());
 		attribute(xml, "focusable", node.isFocusable());
@@ -378,7 +422,9 @@ public final class Screen {
 			attribute(xml, "state", node.getStateDescription());
 		}
 		AccessibilityNodeInfo.RangeInfo range = node.getRangeInfo();
-		if (range != null) {
+		if (state != null && Page.hidesRange(node)) {
+			attribute(xml, "range", state);
+		} else if (range != null) {
 			attribute(
 				xml, "range", range.getMin() + "," + range.getMax() + "," + range.getCurrent());
 		}
@@ -388,7 +434,7 @@ public final class Screen {
 		for (int child = 0; child < children; child += 1) {
 			AccessibilityNodeInfo inner = node.getChild(child);
 			if (inner != null && inner.isVisibleToUser()) {
-				node(xml, inner, child, depth + 1, screen);
+				node(xml, inner, child, depth + 1, screen, told);
 			}
 		}
 		xml.append("</node>");
