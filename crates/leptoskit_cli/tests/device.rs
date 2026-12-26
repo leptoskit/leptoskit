@@ -899,17 +899,24 @@ fn the_cli_dispatch_reaches_the_device_section() {
 #[cfg(unix)]
 #[test]
 fn cli_gestures_on_android_go_through_adb_alone() {
-	use std::os::unix::fs::PermissionsExt as _;
 	use std::process::Command;
 
 	let temp = tempfile::tempdir().unwrap();
 	let calls = temp.path().join("calls");
-	let adb = temp.path().join("adb");
+	// The launcher runs the script beside it. Starting a file this test had just
+	// written fails now and then: see the launcher.
+	std::os::unix::fs::symlink(
+		concat!(
+			env!("CARGO_MANIFEST_DIR"),
+			"/tests/fixtures/fake_launcher.sh"
+		),
+		temp.path().join("adb"),
+	)
+	.unwrap();
 	std::fs::write(
-		&adb,
+		temp.path().join("adb.sh"),
 		format!(
-			"#!/bin/sh\n\
-			 if [ \"$1\" = devices ]; then\n\
+			"if [ \"$1\" = devices ]; then\n\
 			   printf 'List of devices attached\\nemulator-5554 device model:Test\\n'\n\
 			   exit 0\n\
 			 fi\n\
@@ -919,7 +926,6 @@ fn cli_gestures_on_android_go_through_adb_alone() {
 		),
 	)
 	.unwrap();
-	std::fs::set_permissions(&adb, std::fs::Permissions::from_mode(0o755)).unwrap();
 	let path = format!(
 		"{}:{}",
 		temp.path().display(),
@@ -939,6 +945,9 @@ fn cli_gestures_on_android_go_through_adb_alone() {
 			.current_dir(temp.path())
 			.env("XDG_CONFIG_HOME", temp.path().join("xdg"))
 			.env("PATH", &path)
+			// The adb of an installed SDK goes before the one on the PATH.
+			.env_remove("ANDROID_HOME")
+			.env_remove("ANDROID_SDK_ROOT")
 			.arg("device")
 			.args(arguments)
 			.args(["--device", "emulator-5554"])
