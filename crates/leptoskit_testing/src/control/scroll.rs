@@ -56,12 +56,14 @@ impl Direction {
 	fn drag(self, area: Bounds, share: f64) -> (Point, Point) {
 		let (x, y) = area.center();
 		let half = |length: i64| ((length as f64) * share.clamp(0.05, 0.8) / 2.0).round() as i64;
+
 		let (dx, dy) = match self {
 			Self::Up => (0, -half(area.y2 - area.y1)),
 			Self::Down => (0, half(area.y2 - area.y1)),
 			Self::Left => (-half(area.x2 - area.x1), 0),
 			Self::Right => (half(area.x2 - area.x1), 0),
 		};
+
 		(
 			Point {
 				x: x + dx,
@@ -98,6 +100,7 @@ fn mentions(entry: &RefEntry, locator: &Locator) -> bool {
 			.as_deref()
 			.is_some_and(|field| field.to_lowercase().contains(&text.trim().to_lowercase()))
 	};
+
 	match locator {
 		Locator::Text(text) => has(&entry.label, text) || has(&entry.value, text),
 		Locator::Id(id) | Locator::AccessibilityId(id) => entry.id.as_deref() == Some(id.as_str()),
@@ -118,6 +121,7 @@ impl ExecutionContext {
 			)?;
 			// The content settles after the finger is gone.
 			std::thread::sleep(Duration::from_millis(300));
+
 			return Ok(());
 		}
 
@@ -153,6 +157,7 @@ impl ExecutionContext {
 					Direction::Right => json!([share, 0]),
 				},
 			)?;
+
 			return Ok(scrolled(direction, moved == json!(true)));
 		}
 
@@ -168,6 +173,7 @@ impl ExecutionContext {
 					.bounds(),
 			),
 		};
+
 		let (before, _) = self.read_settled(&SnapshotOptions::default(), false)?;
 		let area = area.unwrap_or_else(|| page(&before));
 		let mut left = share;
@@ -203,6 +209,7 @@ impl ExecutionContext {
 		// The name itself further on is meant more likely than a sentence here
 		// that has the word.
 		let way = way_to(&screen, locator).filter(|_| closest(&screen.shown, locator).is_empty());
+
 		let directions = match direction.or(way) {
 			Some(one) => vec![one],
 			None => vec![Direction::Down, Direction::Up],
@@ -261,6 +268,7 @@ impl ExecutionContext {
 			Locator::Id(id) | Locator::AccessibilityId(id) => format!("the id {id:?}"),
 			_ => "that".to_owned(),
 		};
+
 		Err(Error::Timeout(format!(
 			"scrolled to the end without finding {what}; take a snapshot to see where the screen \
 			 is now"
@@ -363,6 +371,7 @@ mod tests {
 			Direction::Right,
 		] {
 			let (start, end) = direction.drag(PHONE, 5.0);
+
 			for point in [start, end] {
 				assert!((PHONE.x1..PHONE.x2).contains(&point.x), "{point:?}");
 				assert!((PHONE.y1..PHONE.y2).contains(&point.y), "{point:?}");

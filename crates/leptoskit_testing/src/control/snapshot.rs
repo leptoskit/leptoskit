@@ -146,6 +146,7 @@ impl Bounds {
 		if self.is_empty() {
 			return None;
 		}
+
 		if screen_w > 0 && screen_h > 0 {
 			let clipped = Self {
 				x1: self.x1.max(0),
@@ -153,6 +154,7 @@ impl Bounds {
 				x2: self.x2.min(screen_w),
 				y2: self.y2.min(screen_h),
 			};
+
 			if clipped.is_empty() {
 				None
 			} else {
@@ -186,6 +188,7 @@ impl Bounds {
 		if width <= 0 || height <= 0 {
 			return false;
 		}
+
 		self.x2 <= 0 || self.y2 <= 0 || self.x1 >= width || self.y1 >= height
 	}
 }
@@ -229,10 +232,12 @@ impl RefEntry {
 /// `button "Save"`, for messages.
 pub(super) fn describe(entry: &RefEntry) -> String {
 	let mut out = sanitize_role(entry.role.as_deref().unwrap_or("element"));
+
 	if let Some(label) = entry.label.as_deref().and_then(clean_text) {
 		let shown = escape_quoted(&truncate_chars(&label, MAX_LABEL_CHARS));
 		let _ = write!(out, " \"{shown}\"");
 	}
+
 	out
 }
 
@@ -282,18 +287,23 @@ impl RefTarget {
 	#[must_use]
 	pub fn describe(&self) -> String {
 		let mut out = self.kind.as_str().to_owned();
+
 		if let Some(remote) = &self.remote {
 			let _ = write!(out, " remote={remote}");
 		}
+
 		if let Some(remote_url) = &self.remote_url {
 			let _ = write!(out, " remote_url={remote_url}");
 		}
+
 		if let Some(device) = &self.device {
 			let _ = write!(out, " device={device}");
 		}
+
 		if let Some(endpoint) = &self.endpoint {
 			let _ = write!(out, " endpoint={endpoint}");
 		}
+
 		out
 	}
 }
@@ -445,6 +455,7 @@ impl RefTable {
 		}
 
 		let parsed = parse_ref(raw_ref)?;
+
 		if let Some(expected_hash) = parsed.hash
 			&& expected_hash != self.hash
 		{
@@ -485,16 +496,21 @@ impl RefTable {
 #[must_use]
 pub fn format_ref_action(verb: &str, ref_id: &str, entry: &RefEntry, x: i64, y: i64) -> String {
 	let mut out = verb.to_owned();
+
 	if !ref_id.is_empty() {
 		let _ = write!(out, " {ref_id}");
 	}
+
 	if entry.role.is_some() || entry.label.is_some() {
 		let _ = write!(out, " {}", describe(entry));
 	}
+
 	let _ = write!(out, " at {x},{y}");
+
 	if entry.disabled {
 		out.push_str(", which is disabled");
 	}
+
 	out
 }
 
@@ -532,11 +548,13 @@ pub fn parse_ref(raw: &str) -> Result<ParsedRef<'_>, Error> {
 	super::remote::validate_no_nul(raw, "snapshot ref")?;
 	let trimmed = raw.trim();
 	let stripped = trimmed.strip_prefix('@').unwrap_or(trimmed);
+
 	if stripped.is_empty() {
 		return Err(Error::Configuration(
 			"snapshot ref must not be empty (expected e.g. `e1`, `@e1`, or `e1@<hash>`)".to_owned(),
 		));
 	}
+
 	if let Some((id, pin)) = stripped.split_once('@') {
 		if id.is_empty() {
 			return Err(Error::Configuration(
@@ -544,6 +562,7 @@ pub fn parse_ref(raw: &str) -> Result<ParsedRef<'_>, Error> {
 					.to_owned(),
 			));
 		}
+
 		if pin.is_empty() || pin.contains('@') || pin.chars().any(char::is_whitespace) {
 			return Err(Error::Configuration(format!(
 				"invalid snapshot hash pin in {raw:?} (expected e.g. `e1@<hash>`)"
@@ -554,6 +573,7 @@ pub fn parse_ref(raw: &str) -> Result<ParsedRef<'_>, Error> {
 			hash: Some(pin),
 		});
 	}
+
 	Ok(ParsedRef {
 		id: stripped,
 		hash: None,
@@ -581,6 +601,7 @@ pub fn target_storage_key(target: &RefTarget) -> String {
 	let mut canonical = String::new();
 	canonical.push_str(target.kind.as_str());
 	canonical.push('\0');
+
 	match target.remote.as_deref() {
 		Some(name) => {
 			canonical.push_str("R:");
@@ -588,7 +609,9 @@ pub fn target_storage_key(target: &RefTarget) -> String {
 		}
 		None => canonical.push('L'),
 	}
+
 	canonical.push('\0');
+
 	match target.device.as_deref() {
 		Some(id) => {
 			canonical.push_str("D:");
@@ -596,13 +619,16 @@ pub fn target_storage_key(target: &RefTarget) -> String {
 		}
 		None => canonical.push('N'),
 	}
+
 	let hash16 = stable_hash_hex64(&canonical);
 
 	let mut raw_prefix = target.kind.as_str().to_owned();
+
 	if let Some(remote) = target.remote.as_deref() {
 		raw_prefix.push('-');
 		raw_prefix.push_str(remote);
 	}
+
 	if let Some(device) = target.device.as_deref() {
 		raw_prefix.push('-');
 		raw_prefix.push_str(device);
@@ -610,8 +636,10 @@ pub fn target_storage_key(target: &RefTarget) -> String {
 
 	let mut prefix = String::with_capacity(MAX_STORAGE_PREFIX_CHARS);
 	let mut prev_dash = true;
+
 	for ch in raw_prefix.chars() {
 		let lower = ch.to_ascii_lowercase();
+
 		if lower.is_ascii_lowercase() || lower.is_ascii_digit() || lower == '_' {
 			prefix.push(lower);
 			prev_dash = false;
@@ -619,16 +647,20 @@ pub fn target_storage_key(target: &RefTarget) -> String {
 			prefix.push('-');
 			prev_dash = true;
 		}
+
 		if prefix.len() >= MAX_STORAGE_PREFIX_CHARS {
 			break;
 		}
 	}
+
 	while prefix.ends_with(['-', '_']) {
 		prefix.pop();
 	}
+
 	if prefix.is_empty() {
 		prefix.push_str("target");
 	}
+
 	format!("{prefix}-{hash16}")
 }
 
@@ -638,6 +670,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 	if let Some(parent) = path.parent() {
 		std::fs::create_dir_all(parent)?;
 	}
+
 	let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
 	let stem = path
 		.file_name()
@@ -645,14 +678,19 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
 		.unwrap_or("refs");
 	let tmp_name = format!(".{stem}.{}.{seq}.tmp", std::process::id());
 	let tmp_path = path.with_file_name(tmp_name);
+
 	if let Err(error) = std::fs::write(&tmp_path, bytes) {
 		let _ = std::fs::remove_file(&tmp_path);
+
 		return Err(Error::Io(error));
 	}
+
 	if let Err(error) = std::fs::rename(&tmp_path, path) {
 		let _ = std::fs::remove_file(&tmp_path);
+
 		return Err(Error::Io(error));
 	}
+
 	Ok(())
 }
 
@@ -668,6 +706,7 @@ pub fn load_ref_table(path: &Path) -> Result<RefTable, Error> {
 	match std::fs::read(path) {
 		// A table this version can't read is as good as none.
 		Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| no_snapshot_error()),
+
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(no_snapshot_error()),
 		Err(error) => Err(Error::Io(error)),
 	}
@@ -686,8 +725,10 @@ fn no_snapshot_error() -> Error {
 #[must_use]
 pub fn clean_xml(raw: &str) -> &str {
 	let trimmed = raw.trim_start_matches('\u{feff}').trim();
+
 	if let Some(close) = trimmed.rfind('>') {
 		let tail = trimmed[close + 1..].trim();
+
 		if tail.is_empty()
 			|| tail.starts_with("UI hierchary dumped to:")
 			|| tail.starts_with("UI hierarchy dumped to:")
@@ -695,6 +736,7 @@ pub fn clean_xml(raw: &str) -> &str {
 			return &trimmed[..=close];
 		}
 	}
+
 	trimmed
 }
 
@@ -705,11 +747,13 @@ pub fn clean_xml(raw: &str) -> &str {
 /// [`MAX_INDENT_DEPTH`], and [`MAX_OUTPUT_BYTES`] iteratively during the walk.
 pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<SnapshotResult, Error> {
 	let cleaned = clean_xml(raw_xml);
+
 	if cleaned.is_empty() {
 		return Err(Error::Response(
 			"accessibility tree XML was empty".to_owned(),
 		));
 	}
+
 	if cleaned.len() > MAX_XML_BYTES {
 		return Err(Error::Response(format!(
 			"accessibility tree XML exceeds maximum size of {MAX_XML_BYTES} bytes (got {} bytes)",
@@ -722,6 +766,7 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 	let root = doc.root_element();
 	let flavor = detect_flavor(root);
 	let (width, height) = detect_screen_size(root, flavor);
+
 	let layout = match flavor {
 		XmlFlavor::Apple => apple::Layout::read(root),
 		XmlFlavor::Android => apple::Layout::with_keyboard(
@@ -785,10 +830,12 @@ fn snapshot_hash(body: &str, width: i64, height: i64, refs: &BTreeMap<String, Re
 	let mut input = String::with_capacity(body.len() + 64 + refs.len() * 32);
 	input.push_str(body);
 	let _ = write!(input, "\0screen={width}x{height}");
+
 	for (ref_id, entry) in refs {
 		let b = entry.bounds;
 		let _ = write!(input, "\0{ref_id}={},{},{},{}", b.x1, b.y1, b.x2, b.y2);
 	}
+
 	stable_hash_hex(&input)
 }
 
@@ -797,10 +844,12 @@ fn fnv1a_64(bytes: &[u8]) -> u64 {
 	const PRIME: u64 = 0x0000_0100_0000_01b3;
 
 	let mut hash = OFFSET_BASIS;
+
 	for byte in bytes {
 		hash ^= u64::from(*byte);
 		hash = hash.wrapping_mul(PRIME);
 	}
+
 	hash
 }
 
@@ -832,18 +881,23 @@ enum XmlFlavor {
 
 fn detect_flavor(root: roxmltree::Node<'_, '_>) -> XmlFlavor {
 	let tag = root.tag_name().name();
+
 	if tag == "hierarchy" {
 		return XmlFlavor::Android;
 	}
+
 	if tag == "AppiumAUT" || tag.starts_with("XCUIElementType") {
 		return XmlFlavor::Apple;
 	}
+
 	if root.attribute("bounds").is_some() || root.attribute("class").is_some() {
 		return XmlFlavor::Android;
 	}
+
 	if root.attribute("width").is_some() && root.attribute("height").is_some() {
 		return XmlFlavor::Apple;
 	}
+
 	XmlFlavor::Android
 }
 
@@ -854,6 +908,7 @@ fn detect_screen_size(root: roxmltree::Node<'_, '_>, flavor: XmlFlavor) -> (i64,
 			if let (Some(width), Some(height)) = (told("width"), told("height")) {
 				return (width.max(0), height.max(0));
 			}
+
 			let mut max_x = 0i64;
 			let mut max_y = 0i64;
 			if let Some(bounds) = parse_node_bounds(root, flavor) {
@@ -866,6 +921,7 @@ fn detect_screen_size(root: roxmltree::Node<'_, '_>, flavor: XmlFlavor) -> (i64,
 					max_y = max_y.max(bounds.y2);
 				}
 			}
+
 			(max_x.max(0), max_y.max(0))
 		}
 		XmlFlavor::Apple => {
@@ -884,6 +940,7 @@ fn detect_screen_size(root: roxmltree::Node<'_, '_>, flavor: XmlFlavor) -> (i64,
 					max_y = max_y.max(bounds.y2);
 				}
 			}
+
 			(max_x.max(0), max_y.max(0))
 		}
 	}
@@ -948,12 +1005,15 @@ fn first_element_child<'a, 'input>(
 	node: roxmltree::Node<'a, 'input>,
 ) -> Option<roxmltree::Node<'a, 'input>> {
 	let mut cursor = node.first_child();
+
 	while let Some(child) = cursor {
 		if child.is_element() {
 			return Some(child);
 		}
+
 		cursor = child.next_sibling();
 	}
+
 	None
 }
 
@@ -961,12 +1021,15 @@ fn next_element_sibling<'a, 'input>(
 	node: roxmltree::Node<'a, 'input>,
 ) -> Option<roxmltree::Node<'a, 'input>> {
 	let mut cursor = node.next_sibling();
+
 	while let Some(sibling) = cursor {
 		if sibling.is_element() {
 			return Some(sibling);
 		}
+
 		cursor = sibling.next_sibling();
 	}
+
 	None
 }
 
@@ -1004,9 +1067,11 @@ struct Outside {
 impl Outside {
 	fn push(&mut self, label: &str) {
 		let shown = escape_quoted(&truncate_chars(label, MAX_OUTSIDE_LABEL_CHARS));
+
 		if self.labels.contains(&shown) {
 			return;
 		}
+
 		if self.labels.len() < MAX_OUTSIDE_LABELS {
 			self.labels.push(shown);
 		} else {
@@ -1023,6 +1088,7 @@ impl Outside {
 		} else {
 			String::new()
 		};
+
 		Some(format!(
 			"… {place} the screen, scroll {direction} to reach: \"{}\"{more}",
 			self.labels.join("\", \"")
@@ -1035,6 +1101,7 @@ impl FormatBudget<'_> {
 		if self.budget_exhausted {
 			return;
 		}
+
 		if self
 			.options
 			.depth
@@ -1044,11 +1111,14 @@ impl FormatBudget<'_> {
 		}
 		let indent = kept_depth.min(MAX_INDENT_DEPTH);
 		let mut line = String::with_capacity(indent * 2 + 24);
+
 		for _ in 0..indent {
 			line.push_str("  ");
 		}
+
 		line.push_str("… deeper nodes omitted");
 		let added = line.len() + usize::from(!self.lines.is_empty());
+
 		if self.output_bytes + added + OMITTED_TRAILER_RESERVE <= MAX_OUTPUT_BYTES {
 			self.lines.push(line);
 			self.output_bytes += added;
@@ -1071,6 +1141,7 @@ impl FormatBudget<'_> {
 		if self.printed_nodes >= MAX_PRINTED_NODES {
 			self.budget_exhausted = true;
 			self.omitted_nodes += 1;
+
 			return false;
 		}
 
@@ -1078,20 +1149,25 @@ impl FormatBudget<'_> {
 		let ref_id = actionable.then(|| format!("e{}", self.next_ref));
 		let line = format_element_line(fields, kept_depth.min(MAX_INDENT_DEPTH), ref_id.as_deref());
 		let added = line.len() + usize::from(!self.lines.is_empty());
+
 		if self.output_bytes + added + OMITTED_TRAILER_RESERVE > MAX_OUTPUT_BYTES {
 			self.budget_exhausted = true;
 			self.omitted_nodes += 1;
+
 			return false;
 		}
 
 		if ref_id.is_some() {
 			self.next_ref += 1;
 		}
+
 		if let Some(bounds) = fields.bounds {
 			let entry = fields.entry(bounds);
+
 			if let Some(id) = ref_id {
 				self.refs.insert(id, entry.clone());
 			}
+
 			self.shown.push(entry);
 		}
 
@@ -1123,6 +1199,7 @@ impl WalkContext {
 	/// The part of an element's `bounds` that shows.
 	fn shown_part(&self, xml: roxmltree::Node<'_, '_>, bounds: Bounds) -> Option<Bounds> {
 		let on_screen = bounds.clip_to_screen(self.screen_w, self.screen_h)?;
+
 		match self.layout.window(xml) {
 			Some(window) => on_screen.overlap(window),
 			None => Some(on_screen),
@@ -1149,6 +1226,7 @@ fn push_children_frame<'a, 'input>(
 	let Some(first_child) = first_element_child(xml) else {
 		return;
 	};
+
 	if budget
 		.options
 		.depth
@@ -1156,10 +1234,13 @@ fn push_children_frame<'a, 'input>(
 	{
 		return;
 	}
+
 	if state.walk_depth + 1 >= MAX_WALK_DEPTH {
 		budget.push_deeper_omitted(state.kept_depth);
+
 		return;
 	}
+
 	stack.push(WalkFrame {
 		next: Some(first_child),
 		walk_depth: state.walk_depth + 1,
@@ -1198,6 +1279,7 @@ fn note_outside(
 	let window = ctx.window(xml);
 	let across = bounds.x2 > window.x1 && bounds.x1 < window.x2;
 	let along = bounds.y2 > window.y1 && bounds.y1 < window.y2;
+
 	let side = match (across, along) {
 		(true, false) => usize::from(bounds.y1 > window.y1),
 		(false, true) => 2 + usize::from(bounds.x1 > window.x1),
@@ -1295,6 +1377,7 @@ fn visit_walk_node<'a, 'input>(
 				..state
 			},
 		);
+
 		return;
 	}
 
@@ -1305,6 +1388,7 @@ fn visit_walk_node<'a, 'input>(
 			push_children_frame(stack, budget, xml, state);
 			return;
 		}
+
 		Some(rect) => {
 			let clipped = ctx.shown_part(xml, rect);
 			// A page in Safari scrolls away with the box it began in, while its
@@ -1319,6 +1403,7 @@ fn visit_walk_node<'a, 'input>(
 				}
 				return;
 			}
+
 			clipped
 		}
 		None => None,
@@ -1326,10 +1411,12 @@ fn visit_walk_node<'a, 'input>(
 
 	if ctx.layout.is_skipped(xml) {
 		push_children_frame(stack, budget, xml, state);
+
 		return;
 	}
 
 	let mut fields = parse_element_fields(xml, ctx.flavor, bounds);
+
 	if let Some(touch) = ctx
 		.layout
 		.touch(xml)
@@ -1337,6 +1424,7 @@ fn visit_walk_node<'a, 'input>(
 	{
 		fields.bounds = Some(touch);
 	}
+
 	if fields
 		.bounds
 		.is_some_and(|bounds| ctx.layout.under_keyboard(xml, bounds))
@@ -1347,6 +1435,7 @@ fn visit_walk_node<'a, 'input>(
 
 	if actionable && (repeats_parent(&fields, &state) || budget.has_shown(&fields)) {
 		push_children_frame(stack, budget, xml, state);
+
 		return;
 	}
 
@@ -1361,6 +1450,7 @@ fn visit_walk_node<'a, 'input>(
 				..state
 			},
 		);
+
 		return;
 	}
 
@@ -1376,6 +1466,7 @@ fn visit_walk_node<'a, 'input>(
 	}
 
 	let mut child_actionable_only = false;
+
 	if actionable && !fields.flags.has(NodeFlags::SCROLLABLE) && fields.label.is_none() {
 		let collected = collect_non_actionable_labels_iter(
 			xml,
@@ -1384,6 +1475,7 @@ fn visit_walk_node<'a, 'input>(
 			ctx.screen_h,
 			remaining_depth,
 		);
+
 		if !collected.is_empty() {
 			fields.label = Some(collected.join(", "));
 			child_actionable_only = true;
@@ -1396,8 +1488,10 @@ fn visit_walk_node<'a, 'input>(
 		.as_deref()
 		.is_some_and(|label| !label.eq_ignore_ascii_case(&fields.role));
 	let kept = actionable || (named && !budget.options.interactive);
+
 	if !kept {
 		push_children_frame(stack, budget, xml, state);
+
 		return;
 	}
 
@@ -1420,6 +1514,7 @@ fn visit_walk_node<'a, 'input>(
 	} else {
 		None
 	};
+
 	push_children_frame(
 		stack,
 		budget,
@@ -1476,6 +1571,7 @@ fn walk_and_format(
 		if !xml.is_element() || ctx.layout.is_hidden(xml) {
 			continue;
 		}
+
 		if budget.budget_exhausted {
 			budget.omitted_nodes += 1;
 			continue;
@@ -1508,6 +1604,7 @@ fn walk_and_format(
 			}
 		)
 	});
+
 	let sides = [
 		("above", "up"),
 		("below", "down"),
@@ -1533,6 +1630,7 @@ fn walk_and_format(
 		} else {
 			"nodes"
 		};
+
 		budget
 			.lines
 			.push(format!("… {} {noun} omitted", budget.omitted_nodes));
@@ -1547,13 +1645,17 @@ fn collect_non_actionable_labels_iter(
 	max_rel_depth: usize,
 ) -> Vec<String> {
 	let mut out = Vec::new();
+
 	if max_rel_depth == 0 {
 		return out;
 	}
+
 	let mut stack = Vec::new();
+
 	if let Some(first) = first_element_child(parent) {
 		stack.push((Some(first), 1usize));
 	}
+
 	let mut visited = 0usize;
 
 	while let Some((cursor, depth_ref)) = stack.last_mut() {
@@ -1567,27 +1669,34 @@ fn collect_non_actionable_labels_iter(
 		if visited >= MAX_FOLD_DESCENDANTS {
 			break;
 		}
+
 		visited += 1;
 
 		if !xml.is_element() || xml.attribute("visible") == Some("false") {
 			continue;
 		}
+
 		let bounds = match parse_node_bounds(xml, flavor) {
 			Some(rect) => match rect.clip_to_screen(screen_w, screen_h) {
 				Some(clipped) => Some(clipped),
 				None => continue,
 			},
+
 			None => None,
 		};
+
 		let fields = parse_element_fields(xml, flavor, bounds);
+
 		if fields.flags.has(NodeFlags::ACTIONABLE) {
 			continue;
 		}
+
 		if let Some(label) = fields.label
 			&& out.last() != Some(&label)
 		{
 			out.push(label);
 		}
+
 		if depth < max_rel_depth
 			&& let Some(first_child) = first_element_child(xml)
 		{
@@ -1608,10 +1717,13 @@ fn has_actionable_descendant_iter(
 	if max_rel_depth == 0 {
 		return false;
 	}
+
 	let mut stack = Vec::new();
+
 	if let Some(first) = first_element_child(parent) {
 		stack.push((Some(first), 1usize));
 	}
+
 	let mut visited = 0usize;
 
 	while let Some((cursor, depth_ref)) = stack.last_mut() {
@@ -1625,22 +1737,28 @@ fn has_actionable_descendant_iter(
 		if visited >= MAX_FOLD_DESCENDANTS {
 			return true;
 		}
+
 		visited += 1;
 
 		if !xml.is_element() || xml.attribute("visible") == Some("false") {
 			continue;
 		}
+
 		let bounds = match parse_node_bounds(xml, flavor) {
 			Some(rect) => match rect.clip_to_screen(screen_w, screen_h) {
 				Some(clipped) => Some(clipped),
 				None => continue,
 			},
+
 			None => None,
 		};
+
 		let fields = parse_element_fields(xml, flavor, bounds);
+
 		if fields.flags.has(NodeFlags::ACTIONABLE) {
 			return true;
 		}
+
 		if depth < max_rel_depth
 			&& let Some(first_child) = first_element_child(xml)
 		{
@@ -1657,40 +1775,51 @@ fn format_element_line(
 	ref_id: Option<&str>,
 ) -> String {
 	let mut line = String::new();
+
 	for _ in 0..indent_level {
 		line.push_str("  ");
 	}
+
 	if let Some(id) = ref_id {
 		let _ = write!(line, "@{id} ");
 	}
+
 	line.push_str(&fields.role);
 
 	if let Some(label) = &fields.label {
 		let shown = escape_quoted(&truncate_chars(label, MAX_LABEL_CHARS));
 		let _ = write!(line, " \"{shown}\"");
 	}
+
 	if let Some(id) = &fields.id {
 		let _ = write!(line, " id={id}");
 	}
+
 	if let Some(value) = &fields.value {
 		let shown = escape_quoted(&truncate_chars(value, MAX_VALUE_CHARS));
 		let _ = write!(line, " value=\"{shown}\"");
 	}
+
 	if fields.flags.has(NodeFlags::CHECKED) {
 		line.push_str(" checked");
 	}
+
 	if fields.flags.has(NodeFlags::SELECTED) {
 		line.push_str(" selected");
 	}
+
 	if fields.flags.has(NodeFlags::FOCUSED) {
 		line.push_str(" focused");
 	}
+
 	if fields.flags.has(NodeFlags::DISABLED) {
 		line.push_str(" disabled");
 	}
+
 	if fields.flags.has(NodeFlags::SCROLLABLE) {
 		line.push_str(" scrollable");
 	}
+
 	if ref_id.is_some() && fields.flags.has(NodeFlags::COVERED) {
 		line.push_str(" under-keyboard");
 	}
@@ -1714,10 +1843,12 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 		.attribute("class")
 		.filter(|value| !value.is_empty())
 		.unwrap_or_else(|| xml.tag_name().name());
+
 	let role = match normalize_android_role(raw_class) {
 		role if matches!(role.as_str(), "text" | "view") && xml.attribute("heading").is_some() => {
 			"heading".to_owned()
 		}
+
 		role => role,
 	};
 
@@ -1726,6 +1857,7 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 	} else {
 		clean_text
 	});
+
 	let desc = xml.attribute("content-desc").and_then(clean_text);
 	let hint = xml.attribute("hint").and_then(clean_text);
 
@@ -1812,6 +1944,7 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 		"select".to_owned()
 	} else {
 		let role = normalize_apple_role(raw_type);
+
 		if matches!(role.as_str(), "view" | "text") && apple::has_trait(xml, "Header") {
 			"heading".to_owned()
 		} else {
@@ -1926,9 +2059,11 @@ pub(super) fn apple_bounds(xml: roxmltree::Node<'_, '_>) -> Option<Bounds> {
 	let y = xml.attribute("y")?.trim().parse::<f64>().ok()?;
 	let width = xml.attribute("width")?.trim().parse::<f64>().ok()?;
 	let height = xml.attribute("height")?.trim().parse::<f64>().ok()?;
+
 	if ![x, y, width, height].into_iter().all(f64::is_finite) {
 		return None;
 	}
+
 	Some(Bounds {
 		x1: x.round() as i64,
 		y1: y.round() as i64,
@@ -1953,9 +2088,11 @@ pub(crate) fn parse_android_bounds(raw: &str) -> Option<Bounds> {
 
 fn strip_android_resource_prefix(raw: &str) -> Option<String> {
 	let trimmed = raw.trim();
+
 	if trimmed.is_empty() {
 		return None;
 	}
+
 	let short = trimmed
 		.split_once(":id/")
 		.map(|(_, rest)| rest)
@@ -1976,15 +2113,19 @@ fn clean_id(raw: &str) -> Option<String> {
 
 fn sanitize_role(raw: &str) -> String {
 	let mut out = String::new();
+
 	for ch in raw.chars() {
 		let lower = ch.to_ascii_lowercase();
+
 		if lower.is_ascii_lowercase() || lower.is_ascii_digit() || lower == '_' {
 			out.push(lower);
+
 			if out.len() >= MAX_ROLE_CHARS {
 				break;
 			}
 		}
 	}
+
 	if out.is_empty() {
 		"node".to_owned()
 	} else {
@@ -1995,6 +2136,7 @@ fn sanitize_role(raw: &str) -> String {
 fn normalize_android_role(class_name: &str) -> String {
 	let segment = class_name.rsplit('.').next().unwrap_or(class_name);
 	let segment = segment.rsplit('$').next().unwrap_or(segment);
+
 	match segment {
 		"Button"
 		| "ImageButton"
@@ -2030,6 +2172,7 @@ fn normalize_apple_role(element_type: &str) -> String {
 	let stripped = element_type
 		.strip_prefix("XCUIElementType")
 		.unwrap_or(element_type);
+
 	match stripped {
 		"Button" => "button".to_owned(),
 		"StaticText" => "text".to_owned(),
@@ -2066,6 +2209,7 @@ fn normalize_apple_role(element_type: &str) -> String {
 fn clean_text(raw: &str) -> Option<String> {
 	let mut out = String::new();
 	let mut prev_space = true;
+
 	for ch in raw.chars() {
 		if ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}') || ch.is_whitespace() {
 			if !prev_space {
@@ -2077,9 +2221,11 @@ fn clean_text(raw: &str) -> Option<String> {
 			prev_space = false;
 		}
 	}
+
 	if out.ends_with(' ') {
 		out.pop();
 	}
+
 	if out.is_empty() { None } else { Some(out) }
 }
 
@@ -2099,6 +2245,7 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 	if text.chars().count() <= max_chars {
 		return text.to_owned();
 	}
+
 	let mut cut: String = text.chars().take(max_chars).collect();
 	cut.push('…');
 	cut
@@ -2106,6 +2253,7 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 
 fn escape_quoted(text: &str) -> String {
 	let mut out = String::with_capacity(text.len());
+
 	for ch in text.chars() {
 		match ch {
 			'\\' => out.push_str("\\\\"),
@@ -2114,6 +2262,7 @@ fn escape_quoted(text: &str) -> String {
 			other => out.push(other),
 		}
 	}
+
 	out
 }
 
@@ -2363,6 +2512,7 @@ mod tests {
 		// Only real refs (@e1, @e2, @e3) may appear at line starts.
 		for line in &lines[1..] {
 			let trimmed = line.trim_start();
+
 			if let Some(rest) = trimmed.strip_prefix('@') {
 				let token = rest.split_whitespace().next().unwrap_or("");
 				assert!(
@@ -2370,6 +2520,7 @@ mod tests {
 					"forged ref token {token:?} in line {line:?}"
 				);
 			}
+
 			// No control chars or Unicode line/paragraph separators inside a line.
 			assert!(
 				!line
@@ -2434,14 +2585,17 @@ mod tests {
 		// 100,000 deeply nested nodes (both with defaults and depth: Some(0)).
 		let mut nested = String::with_capacity(100_000 * 60);
 		nested.push_str(r#"<hierarchy><node bounds="[0,0][400,800]">"#);
+
 		for _ in 0..100_000 {
 			nested.push_str(
 				r#"<node class="android.widget.Button" text="N" clickable="true" bounds="[0,0][100,50]">"#,
 			);
 		}
+
 		for _ in 0..100_000 {
 			nested.push_str("</node>");
 		}
+
 		nested.push_str("</node></hierarchy>");
 
 		let nested_default = render_snapshot(&nested, &SnapshotOptions::default()).unwrap();
@@ -2452,6 +2606,7 @@ mod tests {
 		);
 		assert!(nested_default.refs.len() <= MAX_WALK_DEPTH);
 		assert!(nested_default.output.len() <= MAX_OUTPUT_BYTES + 128);
+
 		for line in nested_default.output.lines().skip(1) {
 			let leading_spaces = line.bytes().take_while(|&b| b == b' ').count();
 			assert!(
@@ -2474,12 +2629,14 @@ mod tests {
 		// 100,000 sibling clickable nodes (both with defaults and depth: Some(0)).
 		let mut siblings = String::with_capacity(100_000 * 80);
 		siblings.push_str(r#"<hierarchy><node bounds="[0,0][400,800]">"#);
+
 		for i in 0..100_000 {
 			let _ = write!(
 				siblings,
 				r#"<node class="android.widget.Button" text="B{i}" clickable="true" bounds="[0,0][100,50]"/>"#
 			);
 		}
+
 		siblings.push_str("</node></hierarchy>");
 
 		for depth in [None, Some(0)] {
@@ -2810,9 +2967,11 @@ mod tests {
 				})
 			})
 			.collect();
+
 		for handle in handles {
 			handle.join().unwrap();
 		}
+
 		let final_table = load_ref_table(&shared_path).unwrap();
 		assert_eq!(final_table.target, RefTarget::from_target(&shared_target));
 
