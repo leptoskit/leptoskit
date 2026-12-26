@@ -1800,13 +1800,13 @@ fn connect_driver(
 	}
 
 	let application = match (&target.application, target.kind) {
-		(Some(application), _) => application.clone(),
 		(None, TargetKind::IosSimulator | TargetKind::IosDevice) => Application::Foreground,
-		(None, TargetKind::Android) => {
+		// Only an iPhone's driver takes whatever app is open.
+		(None | Some(Application::Foreground), TargetKind::Android) => {
 			return Err(Error::Configuration(
 				"this step goes through an Appium driver on Android, which needs target.application: \
-				 a path or an installed identity. Reading the screen, tapping, typing, and \
-				 scrolling need neither, in dialogs too"
+				 a path or an installed identity. Reading the screen, tapping, typing, scrolling, \
+				 and dragging need neither, in dialogs too"
 					.to_owned(),
 			));
 		}
@@ -1817,6 +1817,7 @@ fn connect_driver(
 				kind.as_str()
 			)));
 		}
+		(Some(application), _) => application.clone(),
 	};
 
 	let platform = match target.kind {
