@@ -25,9 +25,6 @@ final class FlippedView: TablePartView {
     /// VoiceOver asks a list for its tabs, to say which of how many one is.
     override func accessibilityTabs() -> [Any]? { isTabList ? tabs(in: self) : nil }
 
-    @objc
-    private func probePress() { onActivate?() }
-
     override func isAccessibilitySelectorAllowed(_ selector: Selector) -> Bool {
         selector == #selector(accessibilityTabs) ? isTabList : super.isAccessibilitySelectorAllowed(selector)
     }
@@ -217,6 +214,9 @@ final class PressView: TablePartView {
     }
 
     static let probe = ProcessInfo.processInfo.environment["LK_SAY"] ?? "plain"
+
+    @objc
+    private func probePress() { onActivate?() }
 
     override func accessibilityPerformPress() -> Bool {
         guard isAccessibilityEnabled(), let onActivate else { return false }
