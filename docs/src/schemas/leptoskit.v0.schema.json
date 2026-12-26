@@ -1444,6 +1444,14 @@
 			"description": "Settings for `lk cli generate`.",
 			"type": "object",
 			"properties": {
+				"commands": {
+					"description": "Directory of a crate with commands of your own, relative to `leptoskit.toml`. Its `Commands`\njoin the generated ones and run without a server.",
+					"type": [
+						"string",
+						"null"
+					],
+					"default": null
+				},
 				"enabled": {
 					"description": "Allow building this app's CLI.",
 					"type": "boolean",

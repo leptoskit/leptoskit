@@ -1,5 +1,8 @@
 //! App command-line client and release settings.
 
+use std::path::Component;
+use std::path::PathBuf;
+
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -33,6 +36,9 @@ pub struct CliConfig {
 	pub server_url: Option<String>,
 	/// Optional list of exact RPC names. An empty list includes all eligible annotated commands.
 	pub operations: Vec<String>,
+	/// Directory of a crate with commands of your own, relative to `leptoskit.toml`. Its `Commands`
+	/// join the generated ones and run without a server.
+	pub commands: Option<PathBuf>,
 	/// Where to ship releases.
 	pub publish: CliPublish,
 }
@@ -139,6 +145,17 @@ impl CliConfig {
 
 		if let Some(url) = &self.server_url {
 			Self::validate_server(url)?;
+		}
+
+		if self.commands.as_ref().is_some_and(|path| {
+			path.as_os_str().is_empty()
+				|| path
+					.components()
+					.any(|part| matches!(part, Component::Prefix(_) | Component::RootDir))
+		}) {
+			return Err(invalid(
+				"commands must be the directory of a crate, relative to leptoskit.toml",
+			));
 		}
 
 		for target in self.target.iter().chain(&self.publish.targets) {
@@ -268,6 +285,8 @@ mod tests {
 			"server_url = 'https://user:password@notes.example'",
 			"target = 'invalid'",
 			"operations = ['one','one']",
+			"commands = ''",
+			"commands = '/notes/commands'",
 			"[publish]\nprovider = 'github'",
 			"[publish]\nprovider = 'github'\nrepository = '../app'",
 			"[publish]\nprovider = 's3'",
@@ -278,6 +297,8 @@ mod tests {
 			let cli: CliConfig = toml::from_str(raw).unwrap();
 			assert!(cli.validate("notes").is_err(), "{raw}");
 		}
+		let shared: CliConfig = toml::from_str("commands = '../commands'").unwrap();
+		shared.validate("notes").unwrap();
 		CliConfig::validate_server("http://127.0.0.1:3000").unwrap();
 		let github: CliConfig =
 			toml::from_str("[publish]\nprovider = 'github'\nrepository = 'example/notes'").unwrap();
