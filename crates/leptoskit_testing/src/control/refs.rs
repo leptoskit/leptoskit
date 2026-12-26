@@ -466,9 +466,11 @@ impl ExecutionContext {
 			return Ok(true);
 		}
 
+		// A page's own "Done" saves or leaves it.
 		let done = screen.shown.iter().find(|entry| {
 			let y = entry.bounds.center().1;
 			entry.actionable
+				&& !entry.covered
 				&& entry.label.as_deref() == Some("Done")
 				&& (keys.y1..keys.y2).contains(&y)
 		});
