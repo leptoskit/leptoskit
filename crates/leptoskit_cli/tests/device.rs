@@ -395,6 +395,8 @@ fn every_new_step_has_its_command() {
 		("drag @e3 540,1000", "drag"),
 		("drag-and-drop Clock @e9 --hold 1200", "drag"),
 		("drag --from Clock --to 540,1000", "drag"),
+		("drag @e3 --after @e9", "drag"),
+		("drag --from @e3 --before Eggs", "drag"),
 		("hold Row --duration 900", "hold"),
 		("long-press --at 10,20", "long_press"),
 		("back", "back"),
@@ -418,6 +420,43 @@ fn every_new_step_has_its_command() {
 		let names: Vec<_> = built.steps.iter().map(Step::action_name).collect();
 		assert_eq!(names, [action, "snapshot"], "{line}");
 	}
+}
+
+#[test]
+fn a_drag_ends_in_one_place() {
+	use clap::Parser;
+
+	for (line, end) in [
+		("@e3 @e9", Some(serde_json::json!("@e9"))),
+		(
+			"@e3 --before Eggs",
+			Some(serde_json::json!({"before": "Eggs"})),
+		),
+		("@e3 --after @e9", Some(serde_json::json!({"after": "@e9"}))),
+		("@e3", None),
+		("--from @e3", None),
+		("@e3 @e9 --after @e9", None),
+	] {
+		let words = ["lk", "device", "drag", "--device", "emulator-5554"];
+		let cli = leptoskit_cli::cli::Cli::try_parse_from(words.into_iter().chain(line.split(' ')))
+			.unwrap_or_else(|error| panic!("{line}: {error}"));
+		let leptoskit_cli::cli::Command::Device { command } = cli.command else {
+			panic!("{line}");
+		};
+		let built = document(command)
+			.map(|document| serde_json::to_value(&document.steps[0]).unwrap()["end"].clone());
+
+		match end {
+			Some(end) => assert_eq!(built.unwrap(), written(&end), "{line}"),
+			None => assert!(built.unwrap_err().to_string().contains("--after"), "{line}"),
+		}
+	}
+}
+
+/// The long form of an end of a drag.
+fn written(end: &serde_json::Value) -> serde_json::Value {
+	let end: leptoskit_testing::control::DragEnd = serde_json::from_value(end.clone()).unwrap();
+	serde_json::to_value(end).unwrap()
 }
 
 #[test]

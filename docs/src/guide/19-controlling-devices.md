@@ -151,6 +151,14 @@ Driver steps work through one W3C session per run: `tap`, `hold`, `enter_text`, 
 { "action": "drag", "start": "@e3", "end": "200,640" }
 ```
 
+A row that is dropped on another one can end up inside of it, and Reminders in the iOS 27 simulator deleted it. To move a row in its list, end the drag between two rows with `before` or `after`, or on the command line with `--before` or `--after`:
+
+```json
+{ "action": "drag", "start": "Milk", "end": { "after": "Eggs" } }
+```
+
+On an iPhone's home screen, neither LeptosKit nor Apple's own UI tests could move an icon in the iOS 27 simulator: the finger opens the search or turns the page.
+
 Device steps need no driver at all: `boot` and `shutdown` manage simulators and emulators, `start_emulator` boots an AVD detached and waits for it, `start_app` and `stop_app` launch and terminate installed apps, `install_app` installs an `.apk`, `.ipa`, or `.app` (on the desktop it checks that the path exists), `open_app` launches that app, `snapshot` captures a compact accessibility tree with refs via `adb` on Android (or through the driver session on iOS, macOS, and when `driver: true`), `wait` sleeps up to 60,000 milliseconds, `open_url` opens a URL or deep link on Android and iOS simulators, `set_appearance` switches `light` or `dark` mode on Android and iOS simulators, `clear_app_data` runs `pm clear` on Android, `device_screenshot` captures the whole screen, `device_tap`, `device_swipe`, and `device_key` inject input on Android, and `logs` reads recent `logcat` or unified logs.
 
 `tap_point`, `long_press`, `pan`, and `pinch` are driver steps, and on Android they go through `adb` like the others. A tap does not move. A long press holds for 600 milliseconds when you leave the duration out, which is past a 500 millisecond long press. A pan drags from `start` to `end`. A pinch moves two pointers from `start_span` apart to `end_span` apart around one point. `inject_tap`, `inject_long_press`, `inject_pan`, and `inject_pinch` do the same without a UI session: `adb` on Android, including a two-finger pinch, and `xdotool` on Linux for the one-pointer gestures. `xdotool` cannot pinch.

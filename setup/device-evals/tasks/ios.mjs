@@ -310,6 +310,29 @@ export default {
 				),
 		},
 		{
+			id: "reminders-order",
+			app: "Reminders",
+			skill: "drag",
+			prompt:
+				'In the Reminders app, make a list called "Party" with the three reminders "Cake", "Candles" and "Balloons". Then move "Cake" to the end of that list.',
+			check: () =>
+				eventually(
+					context,
+					() =>
+						reminders(
+							context,
+							`select group_concat(title) from (
+								select list.Z_PK as list, reminder.ZTITLE as title
+								from ZREMCDBASELIST list, json_each(cast(list.ZREMINDERIDSMERGEABLEORDERING_V2_JSON as text)) place
+								join ZREMCDREMINDER reminder on hex(reminder.ZIDENTIFIER) = replace(place.value, '-', '')
+								where reminder.ZMARKEDFORDELETION = 0 and list.ZNAME = 'Party'
+								order by list.Z_PK, place.key
+							) group by list`,
+						),
+					(value) => value === "Candles,Balloons,Cake",
+				),
+		},
+		{
 			id: "calendar-event",
 			app: "Calendar",
 			skill: "picker",
@@ -439,29 +462,6 @@ export default {
 					why: `screen ${width}x${height}`,
 				};
 			},
-		},
-		{
-			id: "home-screen-dock",
-			app: "Home screen",
-			skill: "drag",
-			prompt:
-				"Put the Maps app's icon in the dock at the bottom of the home screen.",
-			check: () =>
-				eventually(
-					context,
-					() => {
-						const { out } = context.sh("plutil", [
-							"-extract",
-							"buttonBar",
-							"json",
-							"-o",
-							"-",
-							join(data(context), "Library/SpringBoard/IconState.plist"),
-						]);
-						return out;
-					},
-					(value) => value.includes("com.apple.Maps"),
-				),
 		},
 		{
 			id: "two-apps",

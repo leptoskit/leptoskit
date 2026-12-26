@@ -169,13 +169,37 @@
 			]
 		},
 		"DragEnd": {
-			"description": "Where a drag starts or ends. A string: `@e3` is a ref from the last snapshot, `120,300` a point, and any other string visible text. Or an object.",
+			"description": "Where a drag starts or ends. A string: `@e3` is a ref from the last snapshot, `120,300` a point, and any other string visible text. A drag onto a row can put things inside of it; to move something in a list, end at `{\"before\": \"@e3\"}` or `{\"after\": \"@e3\"}`.",
 			"anyOf": [
 				{
 					"$ref": "#/$defs/Locator"
 				},
 				{
 					"$ref": "#/$defs/Point"
+				},
+				{
+					"type": "object",
+					"properties": {
+						"before": {
+							"$ref": "#/$defs/Locator"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"before"
+					]
+				},
+				{
+					"type": "object",
+					"properties": {
+						"after": {
+							"$ref": "#/$defs/Locator"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"after"
+					]
 				}
 			]
 		},

@@ -42,6 +42,8 @@ use std::time::UNIX_EPOCH;
 
 pub use document::target_from_json;
 pub use drag::DragEnd;
+pub use drag::DragSpot;
+pub use drag::Edge;
 pub use gestures::Injector;
 pub use gestures::Suite;
 pub use gestures::SuiteRequest;
@@ -52,6 +54,7 @@ pub use scroll::Direction;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
+use serde_json::json;
 pub use web::Browser;
 
 use crate::native::Application;
@@ -957,10 +960,14 @@ pub trait ControlDriver {
 	fn hold(&self, locator: &Locator, duration_ms: u64) -> Result<(), Error>;
 	/// The driver's id for one visible control.
 	fn element(&self, locator: &Locator) -> Result<String, Error>;
-	/// Picks up what is at `start` and puts it down at `end`. Each is a W3C
-	/// pointer action's `x` and `y`, with an `origin` for an element.
-	fn drag(&self, start: &Value, end: &Value, hold_ms: u64, duration_ms: u64)
-	-> Result<(), Error>;
+	/// Picks up what is at `start` and puts it down at `end`.
+	fn drag(
+		&self,
+		start: &DragSpot,
+		end: &DragSpot,
+		hold_ms: u64,
+		duration_ms: u64,
+	) -> Result<(), Error>;
 	/// Turns the device.
 	fn rotate(&self, orientation: Orientation) -> Result<(), Error>;
 	/// Waits for exactly one visible control.
@@ -1913,14 +1920,39 @@ impl ControlDriver for NativeTester {
 
 	fn drag(
 		&self,
-		start: &Value,
-		end: &Value,
+		start: &DragSpot,
+		end: &DragSpot,
 		hold_ms: u64,
 		duration_ms: u64,
 	) -> Result<(), Error> {
+		let at = |spot: &DragSpot| -> Result<Value, Error> {
+			let point = match spot {
+				DragSpot::Point(point) => *point,
+				DragSpot::Element { id, edge: None } => {
+					return Ok(json!({
+						"origin": { crate::webdriver::ELEMENT_KEY: id },
+						"x": 0,
+						"y": 0
+					}));
+				}
+				DragSpot::Element {
+					id,
+					edge: Some(edge),
+				} => edge.of(element_bounds(self, id)?),
+			};
+
+			Ok(json!({ "x": point.x, "y": point.y }))
+		};
+
 		ControlDriver::perform_actions(
 			self,
-			&gestures::drag_actions(native_pointer_type(self), start, end, hold_ms, duration_ms)?,
+			&gestures::drag_actions(
+				native_pointer_type(self),
+				&at(start)?,
+				&at(end)?,
+				hold_ms,
+				duration_ms,
+			)?,
 		)
 	}
 
@@ -1928,14 +1960,8 @@ impl ControlDriver for NativeTester {
 		NativeTester::controls(self, class)?
 			.into_iter()
 			.map(|id| {
-				let [x, y, width, height] = NativeTester::rect(self, &id)?;
 				Ok(adjust::Control {
-					bounds: snapshot::Bounds {
-						x1: x,
-						y1: y,
-						x2: x + width,
-						y2: y + height,
-					},
+					bounds: element_bounds(self, &id)?,
 					value: self.control_value(&id)?,
 					id,
 				})
@@ -2070,6 +2096,17 @@ impl ControlDriver for NativeTester {
 	}
 }
 
+fn element_bounds(tester: &NativeTester, id: &str) -> Result<snapshot::Bounds, Error> {
+	let [x, y, width, height] = tester.rect(id)?;
+
+	Ok(snapshot::Bounds {
+		x1: x,
+		y1: y,
+		x2: x + width,
+		y2: y + height,
+	})
+}
+
 /// Mac2 is a mouse. Every other native driver takes touch.
 fn native_pointer_type(tester: &NativeTester) -> &'static str {
 	let kind = match tester.platform() {
@@ -2114,8 +2151,8 @@ impl ControlDriver for web::WebSession {
 
 	fn drag(
 		&self,
-		start: &Value,
-		end: &Value,
+		start: &DragSpot,
+		end: &DragSpot,
 		hold_ms: u64,
 		duration_ms: u64,
 	) -> Result<(), Error> {

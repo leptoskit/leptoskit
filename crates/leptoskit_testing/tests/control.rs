@@ -279,8 +279,10 @@ fn a_drag_on_a_website_starts_when_both_ends_are_in_view() {
 			schema_version: 1,
 			target: web_target(&endpoint),
 			steps: vec![
-				serde_json::from_value(json!({"action": "drag", "start": "Cake", "end": "Done"}))
-					.unwrap(),
+				serde_json::from_value(
+					json!({"action": "drag", "start": "Cake", "end": {"after": "Done"}}),
+				)
+				.unwrap(),
 			],
 		});
 		std::fs::remove_dir_all(outcome.artifacts.as_ref().unwrap()).unwrap();
@@ -290,8 +292,11 @@ fn a_drag_on_a_website_starts_when_both_ends_are_in_view() {
 	let (outcome, requests) = run(json!([{"x": 10, "y": 20}, {"x": 30, "y": 40}]), true);
 	assert!(outcome.passed, "{:?}", outcome.error);
 	assert_eq!(
-		requests[8]["args"][0][1]["origin"],
-		json!({ELEMENT_KEY: "done"})
+		requests[8]["args"][0],
+		json!([
+			{"element": {ELEMENT_KEY: "card"}, "edge": null},
+			{"element": {ELEMENT_KEY: "done"}, "edge": "bottom"}
+		])
 	);
 
 	// Points, because a driver scrolls to an element while the button is down.

@@ -12519,6 +12519,36 @@
             },
             {
               "names": [
+                "--before"
+              ],
+              "canonical_name": "--before",
+              "hidden": false,
+              "global": false,
+              "summary": "Put it down between this row and the one above",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
+                "--after"
+              ],
+              "canonical_name": "--after",
+              "hidden": false,
+              "global": false,
+              "summary": "Put it down between this row and the one below",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
+              }
+            },
+            {
+              "names": [
                 "--hold"
               ],
               "canonical_name": "--hold",
@@ -12571,7 +12601,7 @@
             {
               "name": "ends",
               "hidden": false,
-              "summary": "What to pick up and where to put it down, each a ref such as `@e3`, visible text, or a point such as `200,640`",
+              "summary": "What to pick up and where to put it down, each a ref such as `@e3`, visible text, or a point such as `200,640`. A row that is dropped on another one can end up inside of it: to move it in its list, use `--before` or `--after`",
               "value": {
                 "kind": "string",
                 "required": false,

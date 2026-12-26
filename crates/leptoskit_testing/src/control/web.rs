@@ -15,9 +15,11 @@ use serde_json::json;
 use super::Error;
 use super::Locator;
 use super::Target;
+use super::drag::DragSpot;
 use super::gestures;
 use crate::webdriver::Connection;
 use crate::webdriver::DRIVER_REPORT_MARGIN_SECONDS;
+use crate::webdriver::ELEMENT_KEY;
 use crate::webdriver::Limits;
 use crate::webdriver::Selector;
 use crate::webdriver::Session;
@@ -26,19 +28,21 @@ use crate::webdriver::Session;
 /// of each: null when they don't fit on the screen together. A point stays what
 /// it is, so with one the page isn't scrolled.
 const BOTH_IN_VIEW: &str = r#"
-const ends = arguments[0].map((end) => end.origin ?? null);
-if (!ends.includes(null)) {
-	for (const end of [...ends].reverse()) {
-		end.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+const spots = arguments[0];
+if (spots.every((spot) => spot.element)) {
+	for (const { element } of [...spots].reverse()) {
+		element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
 	}
 }
-const points = ends.map((end, at) => {
-	if (!end) return arguments[0][at];
-	const box = end.getBoundingClientRect();
+const points = spots.map(({ element, edge, point }) => {
+	if (!element) return point;
+	const box = element.getBoundingClientRect();
 	const [left, right] = [Math.max(box.left, 0), Math.min(box.right, innerWidth)];
 	const [top, bottom] = [Math.max(box.top, 0), Math.min(box.bottom, innerHeight)];
-	if (right - left < 1 || bottom - top < 1) return null;
-	return { x: Math.floor((left + right) / 2), y: Math.floor((top + bottom) / 2) };
+	const cut = (edge === "top" && box.top < top) || (edge === "bottom" && box.bottom > bottom);
+	if (cut || right - left < 1 || bottom - top < 1) return null;
+	const y = { top, bottom: bottom - 1 }[edge] ?? (top + bottom) / 2;
+	return { x: Math.floor((left + right) / 2), y: Math.floor(y) };
 });
 return points.includes(null) ? null : points;
 "#;
@@ -355,8 +359,7 @@ impl WebSession {
 		Ok(())
 	}
 
-	/// Picks up what is at `start` and puts it down at `end`, each a W3C
-	/// pointer action's `x` and `y`, with an `origin` for an element.
+	/// Picks up what is at `start` and puts it down at `end`.
 	///
 	/// A driver scrolls to an element when the pointer gets there, which moves
 	/// the page under a button that is already down. So both ends are brought
@@ -367,12 +370,18 @@ impl WebSession {
 	/// The page is too small to show both ends, or a duration is zero.
 	pub fn drag(
 		&self,
-		start: &Value,
-		end: &Value,
+		start: &DragSpot,
+		end: &DragSpot,
 		hold_ms: u64,
 		duration_ms: u64,
 	) -> Result<(), Error> {
-		let ends = self.execute(BOTH_IN_VIEW, &json!([start, end]))?;
+		let spot = |spot: &DragSpot| match spot {
+			DragSpot::Point(point) => json!({ "point": point }),
+			DragSpot::Element { id, edge } => {
+				json!({ "element": { ELEMENT_KEY: id }, "edge": edge })
+			}
+		};
+		let ends = self.execute(BOTH_IN_VIEW, &json!([spot(start), spot(end)]))?;
 		let [start, end] = ends.as_array().map(Vec::as_slice).unwrap_or_default() else {
 			return Err(Error::Configuration(
 				"the page can't show both ends of this drag at once; with a point for one of \
