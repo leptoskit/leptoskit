@@ -1,19 +1,22 @@
 // The iPhone simulator: the system's own apps, checked in their databases and
 // preferences rather than on screen.
 import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { kitTasks } from "./kit.mjs";
 import { answered, event, eventually, how, siteTasks } from "./shared.mjs";
 
-const data = (context) =>
-	join(
-		homedir(),
-		"Library/Developer/CoreSimulator/Devices",
-		context.device,
-		"data",
-	);
 const simctl = (context, ...args) => context.sh("xcrun", ["simctl", ...args]);
+/** The simulator as `simctl` describes it, on whichever machine it is. */
+const simulator = (context) => {
+	const { devices } = JSON.parse(
+		simctl(context, "list", "devices", "--json").out,
+	);
+	return Object.values(devices).flat().find((one) =>
+		one.udid === context.device
+	);
+};
+/** The directory that holds what the simulator has stored. */
+const data = (context) => (context.data ??= simulator(context).dataPath);
 const setting = (context, domain, key) =>
 	simctl(context, "spawn", context.device, "defaults", "read", domain, key).out;
 const set = (context, domain, key, value) =>
@@ -97,13 +100,7 @@ export default {
 	 * simulator made for this, named `lk-…`, is ever erased.
 	 */
 	async before(context) {
-		const { devices } = JSON.parse(
-			simctl(context, "list", "devices", "--json").out,
-		);
-		const phone = Object.values(devices).flat().find((one) =>
-			one.udid === context.device
-		);
-		if (!phone?.name.startsWith("lk-")) {
+		if (!simulator(context)?.name.startsWith("lk-")) {
 			throw new Error(
 				`${context.device} is not a simulator named lk-…; make one with \`xcrun simctl create lk-evals "iPhone 17"\``,
 			);
@@ -116,6 +113,7 @@ export default {
 			simctl(context, "install", context.device, context.options.app);
 		}
 	},
+	attached: (context) => simulator(context)?.state === "Booted",
 	async reset(context) {
 		upright(context);
 		for (

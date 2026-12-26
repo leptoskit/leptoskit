@@ -171,7 +171,8 @@ const context = {
 	events: site.events,
 	sh: options.remote ? shOn(options.remote) : sh,
 	sleep,
-	lk: (args) => sh(lk, args),
+	lk: (args) =>
+		sh(lk, options.remote ? [...args, "--remote", options.remote] : args),
 	here,
 };
 
@@ -244,6 +245,13 @@ rounds: for (const task of tasks) {
 			console.log(
 				`STOP ${name}: the agent used ${run.metrics.escaped}, which it wasn't given`,
 			);
+			unfinished = tasks.length * Number(options.repeat) - results.length;
+			break rounds;
+		}
+
+		// Emulators crash at times. What an agent does without one says nothing.
+		if (!suite.attached(context)) {
+			console.log(`STOP ${name}: ${options.device} is gone`);
 			unfinished = tasks.length * Number(options.repeat) - results.length;
 			break rounds;
 		}
