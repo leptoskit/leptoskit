@@ -392,6 +392,9 @@ fn every_new_step_has_its_command() {
 		("scroll-to Bluetooth --direction down", "scroll_to"),
 		("swipe 10,20 30,40", "swipe"),
 		("swipe --from 10,20 --to 30,40", "swipe"),
+		("drag @e3 540,1000", "drag"),
+		("drag-and-drop Clock @e9 --hold 1200", "drag"),
+		("drag --from Clock --to 540,1000", "drag"),
 		("hold Row --duration 900", "hold"),
 		("long-press --at 10,20", "long_press"),
 		("back", "back"),
@@ -936,6 +939,10 @@ fn cli_gestures_on_android_go_through_adb_alone() {
 		(
 			&["swipe", "540,1900", "540,600"][..],
 			"input swipe 540 1900 540 600",
+		),
+		(
+			&["drag", "416,477", "540,1000"],
+			"input motionevent DOWN 416 477",
 		),
 		(&["tap", "--at", "540,300"], "input tap 540 300"),
 		(&["hold", "--at", "540,300"], "input swipe 540 300 540 300"),

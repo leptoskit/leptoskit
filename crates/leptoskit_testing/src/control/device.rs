@@ -1673,6 +1673,29 @@ pub fn inject_pan(
 	run_plan(remote, &plan, timeout).map(|_| ())
 }
 
+/// Picks up what is at `start` on an Android device and puts it down at `end`.
+pub(super) fn drag(
+	target: &Target,
+	remote: Option<&Remote>,
+	start: Point,
+	end: Point,
+	hold_ms: u64,
+	duration_ms: u64,
+	timeout: Duration,
+) -> Result<(), Error> {
+	only(target, TargetKind::Android, "a drag without a driver")?;
+	let serial = device_id(target)?;
+	require_on_display(
+		remote,
+		serial,
+		&[(start.x, start.y), (end.x, end.y)],
+		timeout,
+	)?;
+	let plan = super::gestures::android_drag(serial, start, end, hold_ms, duration_ms)?;
+
+	run_plan(remote, &plan, timeout).map(|_| ())
+}
+
 fn reject_remote_xdotool(remote: Option<&Remote>, action: &str) -> Result<(), Error> {
 	if let Some(remote) = remote {
 		return Err(Error::Configuration(format!(

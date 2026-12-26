@@ -114,6 +114,7 @@ export default {
 			adb(context, "install", "-r", context.options.app);
 		}
 	},
+	attached: (context) => adb(context, "get-state").out === "device",
 	async reset(context) {
 		const { port } = context.options;
 		adb(context, "reverse", `tcp:${port}`, `tcp:${port}`);

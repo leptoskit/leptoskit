@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Board</title>
+		<link rel="stylesheet" href="style.css" />
+		<script src="send.js"></script>
+	</head>
+	<body>
+		<main>
+			<h1>Party board</h1>
+			<section class="column" aria-label="To do">
+				<h2>To do</h2>
+				<p class="card" draggable="true">Write invitations</p>
+				<p class="card" draggable="true">Book the band</p>
+				<p class="card" draggable="true">Order the cake</p>
+			</section>
+			<section class="column" aria-label="Done">
+				<h2>Done</h2>
+				<p class="card" draggable="true">Set a budget</p>
+			</section>
+			<script>
+				let dragged;
+				for (const card of document.querySelectorAll(".card")) {
+					card.addEventListener("dragstart", (event) => {
+						dragged = card;
+						event.dataTransfer.setData("text/plain", card.textContent);
+						event.dataTransfer.effectAllowed = "move";
+					});
+				}
+				for (const column of document.querySelectorAll(".column")) {
+					column.addEventListener("dragover", (event) => event.preventDefault());
+					column.addEventListener("drop", (event) => {
+						event.preventDefault();
+						column.append(dragged);
+						send("moved", { card: dragged.textContent, to: column.getAttribute("aria-label") });
+					});
+				}
+			</script>
+		</main>
+	</body>
+</html>

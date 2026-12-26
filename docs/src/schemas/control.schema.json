@@ -168,6 +168,17 @@
 				}
 			]
 		},
+		"DragEnd": {
+			"description": "Where a drag starts or ends. A string: `@e3` is a ref from the last snapshot, `120,300` a point, and any other string visible text. Or an object.",
+			"anyOf": [
+				{
+					"$ref": "#/$defs/Locator"
+				},
+				{
+					"$ref": "#/$defs/Point"
+				}
+			]
+		},
 		"Locator": {
 			"description": "What to act on. A string: `@e3` is a ref from the last snapshot, any other string is visible text. Or an object that names its strategy.",
 			"anyOf": [
@@ -538,7 +549,49 @@
 					]
 				},
 				{
-					"description": "Drag from one point to another.",
+					"description": "Pick something up, such as an app's icon or a row of a list, and put it\ndown elsewhere. The finger rests before it moves; `swipe` moves at once,\nwhich scrolls the page.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "drag"
+						},
+						"duration_ms": {
+							"description": "How long the move takes; 600 milliseconds when unset.",
+							"type": [
+								"integer",
+								"null"
+							],
+							"format": "uint64",
+							"minimum": 0
+						},
+						"end": {
+							"description": "Where to put it down.",
+							"$ref": "#/$defs/DragEnd"
+						},
+						"hold_ms": {
+							"description": "How long the finger rests before it moves; 800 milliseconds when unset.",
+							"type": [
+								"integer",
+								"null"
+							],
+							"format": "uint64",
+							"minimum": 0
+						},
+						"start": {
+							"description": "What to pick up.",
+							"$ref": "#/$defs/DragEnd"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"start",
+						"end"
+					]
+				},
+				{
+					"description": "Drag from one point to another, as a flick moves a page.",
 					"type": "object",
 					"properties": {
 						"action": {

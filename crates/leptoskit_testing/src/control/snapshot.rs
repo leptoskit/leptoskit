@@ -1870,7 +1870,7 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 			(text.or(desc).or(hint), None)
 		}
 	} else {
-		(text.or(desc), android_state(xml))
+		(text.or(desc), android_state(xml, &role))
 	};
 
 	let id = xml
@@ -1918,9 +1918,23 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 
 /// What a control says about itself besides its name: "Expanded", or where a
 /// slider is. That a switch is on shows without it.
-fn android_state(xml: roxmltree::Node<'_, '_>) -> Option<String> {
+fn android_state(xml: roxmltree::Node<'_, '_>, role: &str) -> Option<String> {
 	if xml.attribute("checkable") == Some("true") {
-		return None;
+		return match xml.attribute("checked") {
+			Some("mixed") => Some("partly checked".to_owned()),
+			Some("unknown") => Some("state unknown".to_owned()),
+			_ => None,
+		};
+	}
+
+	// Chromium tells it only to a screen reader. Our helper asks the page and
+	// Appium's driver doesn't.
+	if matches!(role, "checkbox" | "radio" | "switch")
+		&& xml
+			.ancestors()
+			.any(|outer| outer.attribute("class") == Some("android.webkit.WebView"))
+	{
+		return Some("state unknown".to_owned());
 	}
 
 	xml.attribute("state").and_then(clean_text).or_else(|| {
@@ -2382,6 +2396,37 @@ mod tests {
 @e4 textfield "Search"
 @e5 button "Save" under-keyboard
 … the keyboard is open and covers the screen from y=500; just act on what is under it, which uncovers it first"#
+		);
+	}
+
+	#[test]
+	fn a_box_on_an_android_page_says_how_it_stands_or_that_nobody_knows() {
+		let screen = r#"<hierarchy rotation="0" width="400" height="800">
+  <node class="android.webkit.WebView" text="Join" bounds="[0,0][400,700]">
+    <node class="android.widget.CheckBox" text="I agree" clickable="true" checkable="true" checked="true" bounds="[0,0][400,40]" />
+    <node class="android.widget.CheckBox" text="News" clickable="true" checkable="true" checked="false" bounds="[0,50][400,90]" />
+    <node class="android.widget.CheckBox" text="All" clickable="true" checkable="true" checked="mixed" bounds="[0,100][400,140]" />
+    <node class="android.widget.CheckBox" text="Offers" clickable="true" checkable="true" checked="unknown" bounds="[0,150][400,190]" />
+    <node class="android.widget.CheckBox" text="Calls" clickable="true" checkable="false" checked="false" bounds="[0,200][400,240]" />
+  </node>
+</hierarchy>"#;
+		let result = render_snapshot(screen, &SnapshotOptions::default()).unwrap();
+		let boxes = result
+			.output
+			.lines()
+			.filter(|line| line.contains("checkbox"))
+			.map(str::trim)
+			.collect::<Vec<_>>();
+
+		assert_eq!(
+			boxes,
+			[
+				r#"@e1 checkbox "I agree" checked"#,
+				r#"@e2 checkbox "News""#,
+				r#"@e3 checkbox "All" value="partly checked""#,
+				r#"@e4 checkbox "Offers" value="state unknown""#,
+				r#"@e5 checkbox "Calls" value="state unknown""#,
+			]
 		);
 	}
 

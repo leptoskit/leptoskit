@@ -15,11 +15,33 @@ use serde_json::json;
 use super::Error;
 use super::Locator;
 use super::Target;
+use super::gestures;
 use crate::webdriver::Connection;
 use crate::webdriver::DRIVER_REPORT_MARGIN_SECONDS;
 use crate::webdriver::Limits;
 use crate::webdriver::Selector;
 use crate::webdriver::Session;
+
+/// Scrolls the elements of a drag into view, and returns a point on what shows
+/// of each: null when they don't fit on the screen together. A point stays what
+/// it is, so with one the page isn't scrolled.
+const BOTH_IN_VIEW: &str = r#"
+const ends = arguments[0].map((end) => end.origin ?? null);
+if (!ends.includes(null)) {
+	for (const end of [...ends].reverse()) {
+		end.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+	}
+}
+const points = ends.map((end, at) => {
+	if (!end) return arguments[0][at];
+	const box = end.getBoundingClientRect();
+	const [left, right] = [Math.max(box.left, 0), Math.min(box.right, innerWidth)];
+	const [top, bottom] = [Math.max(box.top, 0), Math.min(box.bottom, innerHeight)];
+	if (right - left < 1 || bottom - top < 1) return null;
+	return { x: Math.floor((left + right) / 2), y: Math.floor((top + bottom) / 2) };
+});
+return points.includes(null) ? null : points;
+"#;
 
 /// The browser a web target drives.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,6 +353,42 @@ impl WebSession {
 			)
 			.map_err(Error::from)?;
 		Ok(())
+	}
+
+	/// Picks up what is at `start` and puts it down at `end`, each a W3C
+	/// pointer action's `x` and `y`, with an `origin` for an element.
+	///
+	/// A driver scrolls to an element when the pointer gets there, which moves
+	/// the page under a button that is already down. So both ends are brought
+	/// into view first.
+	///
+	/// # Errors
+	///
+	/// The page is too small to show both ends, or a duration is zero.
+	pub fn drag(
+		&self,
+		start: &Value,
+		end: &Value,
+		hold_ms: u64,
+		duration_ms: u64,
+	) -> Result<(), Error> {
+		let ends = self.execute(BOTH_IN_VIEW, &json!([start, end]))?;
+		let [start, end] = ends.as_array().map(Vec::as_slice).unwrap_or_default() else {
+			return Err(Error::Configuration(
+				"the page can't show both ends of this drag at once; with a point for one of \
+				 them, scroll to the other first"
+					.to_owned(),
+			));
+		};
+
+		// Pages listen for the mouse when they let something be dragged.
+		self.perform_actions(&gestures::drag_actions(
+			"mouse",
+			start,
+			end,
+			hold_ms,
+			duration_ms,
+		)?)
 	}
 
 	/// Runs synchronous JavaScript with one JSON argument.

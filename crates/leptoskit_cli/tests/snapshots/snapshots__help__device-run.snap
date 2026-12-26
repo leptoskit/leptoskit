@@ -83,7 +83,7 @@ where steps.json holds the steps, which stop at the first failure:
 A locator is "@e4" for a ref from the last snapshot, any other string for
 visible text, or {"by": "id", "value": "email"} (also accessibility_id, css,
 xpath). The other actions: hold, type_text, scroll, scroll_to, back, swipe,
-rotate, tap_point, long_press, pan, pinch, wait, expect_absent, expect_text,
+drag, rotate, tap_point, long_press, pan, pinch, wait, expect_absent, expect_text,
 screenshot, source, start_app, stop_app, open_app, install_app, open_url,
 set_appearance, list_apps, clear_app_data, logs. A file can name its own target, as in
 {"target": {"kind": "android", "device": "<ID>"}, "steps": [...]}.

@@ -46,8 +46,9 @@ pub(super) struct Layout {
 	touch: HashMap<NodeId, Bounds>,
 	/// The part of the screen under the on-screen keyboard.
 	keyboard: Option<Bounds>,
-	/// The elements of the bar on top of the keyboard, by where the tree has
-	/// them.
+	/// The elements around the keys and those of the bar on top of them, by
+	/// where the tree has them.
+	keyboard_view: Range<usize>,
 	keyboard_bar: Range<usize>,
 	/// The part of the screen that shows an element inside something that
 	/// scrolls.
@@ -134,7 +135,8 @@ impl Layout {
 		let tells_visible = root
 			.descendants()
 			.any(|node| node.attribute("visible").is_some());
-		let mut input_view: Option<Bounds> = None;
+		let mut input_view: Option<(Node<'_, '_>, Bounds)> = None;
+		let mut bottom: Option<i64> = None;
 		let holding = holding_visible(root);
 		layout.read_windows(root);
 
@@ -159,10 +161,13 @@ impl Layout {
 					layout.read_layers(&elements(layers).collect::<Vec<_>>(), true);
 				}
 				"Application" => {
+					bottom = bottom.max(apple_bounds(node).map(|bounds| bounds.y2));
 					layout.read_layers(&elements(node).collect::<Vec<_>>(), false);
 				}
 				_ if node.attribute("name") == Some("inputView") => {
-					input_view = apple_bounds(node).filter(|bounds| !bounds.is_empty());
+					input_view = apple_bounds(node)
+						.filter(|bounds| !bounds.is_empty())
+						.map(|bounds| (node, bounds));
 				}
 				_ => {}
 			}
@@ -173,25 +178,22 @@ impl Layout {
 			if other_key || is_scroll_bar(node) {
 				layout.hidden.insert(node.id());
 			}
-			// What holds something visible tells what that belongs to, though
-			// its own middle may be off the screen.
-			if node.attribute("visible") == Some("false")
-				&& !holding.contains(&node.id())
-				&& !layout.is_further_on(node, &holding)
-			{
-				layout.skipped.insert(node.id());
-			}
 		}
+
+		// One that waits below the screen, as it does with a hardware keyboard
+		// and before it slides in, covers nothing.
+		let keyboard = keyboard.filter(|keys| bottom.is_none_or(|bottom| keys.y1 < bottom));
 
 		// The input view adds the bar above the keys. It is there without a
 		// keyboard too, empty or off the screen, and for a moment after typing
 		// it is as large as the screen.
 		layout.keyboard = keyboard.map(|keys| match input_view {
-			Some(view)
+			Some((node, view))
 				if view.y1 < keys.y2
 					&& view.y2 > keys.y1
 					&& keys.y1 - view.y1 <= keys.y2 - keys.y1 =>
 			{
+				layout.keyboard_view = node.range();
 				Bounds {
 					x1: keys.x1.min(view.x1),
 					y1: keys.y1.min(view.y1),
@@ -201,6 +203,21 @@ impl Layout {
 			}
 			_ => keys,
 		});
+
+		for node in root
+			.descendants()
+			.filter(|node| node.attribute("visible") == Some("false"))
+		{
+			// What holds something visible tells what that belongs to, though
+			// its own middle may be off the screen.
+			if !holding.contains(&node.id())
+				&& !layout.is_further_on(node, &holding)
+				&& !layout.is_behind_keyboard(node, &holding)
+			{
+				layout.skipped.insert(node.id());
+			}
+		}
+
 		layout.read_keyboard_bar(root);
 		layout.overlapping = !tells_visible && layout.overlaps(root);
 		layout
@@ -259,8 +276,20 @@ impl Layout {
 				.is_some_and(|scroller| holding.contains(&scroller.id()))
 	}
 
+	/// Whether an element can't be seen because the keyboard is over it, and not
+	/// because its whole page is behind another.
+	fn is_behind_keyboard(&self, node: Node<'_, '_>, holding: &HashSet<NodeId>) -> bool {
+		apple_bounds(node).is_some_and(|bounds| self.under_keyboard(node, bounds))
+			&& node
+				.ancestors()
+				.skip(1)
+				.find(|outer| outer.is_element() && is_scroller(*outer))
+				.is_some_and(|scroller| holding.contains(&scroller.id()))
+	}
+
 	/// Counts the bar with "Done" on it as a part of the keyboard. `XCUITest`
-	/// says its buttons can't be seen, but they can be touched.
+	/// says its buttons can't be seen, but they can be touched. A page has bars
+	/// of its own, some of them as large as the screen.
 	fn read_keyboard_bar(&mut self, root: Node<'_, '_>) {
 		let Some(keyboard) = self.keyboard else {
 			return;
@@ -273,6 +302,7 @@ impl Layout {
 			.find(|(_, bounds)| {
 				bounds.y1 < keyboard.y1
 					&& bounds.y2 > bounds.y1
+					&& bounds.y2 - bounds.y1 <= keyboard.y2 - keyboard.y1
 					&& (keyboard.y1 - bounds.y2).abs() <= MAX_BAR_GAP
 			});
 
@@ -468,6 +498,7 @@ impl Layout {
 		self.keyboard
 			.is_some_and(|keyboard| contains(keyboard, bounds))
 			&& !has_trait(node, "KeyboardKey")
+			&& !self.keyboard_view.contains(&node.range().start)
 			&& !self.keyboard_bar.contains(&node.range().start)
 			&& !matches!(kind(node), "Keyboard" | "Alert" | "Sheet")
 	}
@@ -670,6 +701,73 @@ mod tests {
 
 		assert_eq!(covered_from([0, 573, 402, 301]), 573);
 		assert_eq!(covered_from([0, 0, 402, 874]), 590);
+	}
+
+	#[test]
+	fn a_keyboard_below_the_screen_covers_nothing() {
+		let done = element("Button", [340, 80, 40, 36], r#"label="Done""#, "");
+		let bar = element("Toolbar", [0, 0, 400, 800], r#"label="Toolbar""#, "");
+		let phone = element("Button", [20, 565, 360, 50], r#"label="add phone""#, "");
+		let screen_with = |keys: [i64; 4]| {
+			let keys = element("Keyboard", keys, "", "");
+			screen(&(done.clone() + &bar + &phone + &keys))
+		};
+
+		let waiting = screen_with([0, 817, 400, 226]);
+		assert!(waiting.keyboard.is_none());
+		assert_eq!(
+			body(&waiting),
+			[r#"@e1 button "Done""#, r#"@e2 button "add phone""#]
+		);
+
+		// Nor is a bar as large as the page a part of the keyboard.
+		let open = screen_with([0, 574, 400, 226]);
+		assert_eq!(open.keyboard.unwrap().y1, 574);
+		assert_eq!(
+			body(&open)[..2],
+			[
+				r#"@e1 button "Done""#,
+				r#"@e2 button "add phone" under-keyboard"#
+			]
+		);
+	}
+
+	#[test]
+	fn what_the_keyboard_hides_is_still_on_the_page() {
+		let row = |name: &str, y: i64, visible: bool| {
+			element(
+				"Button",
+				[20, y, 360, 40],
+				&format!(r#"label="{name}" visible="{visible}""#),
+				"",
+			)
+		};
+		let list = |inside: &str, visible: bool| {
+			element(
+				"Table",
+				[0, 60, 400, 740],
+				&format!(r#"visible="{visible}""#),
+				inside,
+			)
+		};
+		let behind = list(&(row("Kate", 200, false) + &row("Sam", 600, false)), false);
+		let front = list(
+			&(row("Company", 200, true) + &row("Phone", 600, false)),
+			true,
+		);
+		let keys = element("Keyboard", [0, 500, 400, 300], r#"visible="true""#, "");
+		let shown = screen(&(behind + &front + &keys));
+		let names: Vec<&str> = body(&shown)
+			.into_iter()
+			.filter(|line| line.contains("button"))
+			.collect();
+		assert_eq!(
+			names,
+			[
+				r#"@e2 button "Company""#,
+				r#"@e3 button "Phone" under-keyboard"#
+			]
+		);
 	}
 
 	#[test]

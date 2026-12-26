@@ -36,9 +36,7 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Scanner;
 import java.util.Set;
 import java.util.concurrent.TimeoutException;
@@ -54,17 +52,16 @@ public final class Screen {
 	private static final long RETURN = 2500;
 	private static final File BLANK = new File("/data/local/tmp/leptoskit-screen-blank");
 
-	// Trees of web pages can be endless.
-	private static final int MAX_DEPTH = 120;
-
 	public static void main(String[] args) {
 		// The framework's own classes expect a process to have one.
 		Looper.prepareMainLooper();
 		int status = 1;
+
 		try (PrintStream out =
 			new PrintStream(new BufferedOutputStream(System.out), false, "UTF-8")) {
 			String command = args.length > 0 ? args[0] : "";
 			String argument = args.length > 1 ? decoded(args[1]) : "";
+
 			switch (command) {
 				case "tree":
 					tree(out);
@@ -81,14 +78,18 @@ public final class Screen {
 				default:
 					throw new IllegalArgumentException("unknown command " + command);
 			}
+
 			status = 0;
 		} catch (Throwable error) {
 			Throwable cause = error;
+
 			while (cause.getCause() != null) {
 				cause = cause.getCause();
 			}
+
 			System.err.println("screen: " + String.valueOf(cause).split("\n")[0]);
 		}
+
 		// Threads of the framework would keep the process alive.
 		System.exit(status);
 	}
@@ -100,6 +101,7 @@ public final class Screen {
 	/** The part of the screen that a window takes touches on. */
 	private static Rect touchable(AccessibilityWindowInfo window) {
 		Rect bounds = new Rect();
+
 		if (Build.VERSION.SDK_INT >= 33) {
 			Region region = new Region();
 			window.getRegionInScreen(region);
@@ -107,6 +109,7 @@ public final class Screen {
 		} else {
 			window.getBoundsInScreen(bounds);
 		}
+
 		return bounds;
 	}
 
@@ -122,6 +125,7 @@ public final class Screen {
 				if (attempt == 15) {
 					throw taken;
 				}
+
 				Thread.sleep(200);
 			}
 		}
@@ -158,6 +162,7 @@ public final class Screen {
 			AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
 				| AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
 		automation.setServiceInfo(info);
+
 		return automation;
 	}
 
@@ -172,11 +177,14 @@ public final class Screen {
 	private static AccessibilityNodeInfo root(UiAutomation automation) throws Exception {
 		for (int attempt = 0; attempt < 20; attempt += 1) {
 			AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+
 			if (root != null) {
 				return root;
 			}
+
 			Thread.sleep(100);
 		}
+
 		throw new IllegalStateException("no window is in front");
 	}
 
@@ -184,41 +192,34 @@ public final class Screen {
 		UiAutomation automation = connect();
 		settle(automation);
 		AccessibilityNodeInfo root = root(automation);
+
 		if (hidesPage(root)) {
 			root = uncover(automation, root);
 		}
+
 		Display display =
 			((DisplayManager) context().getSystemService(Context.DISPLAY_SERVICE))
 				.getDisplay(Display.DEFAULT_DISPLAY);
 		Point size = new Point();
 		display.getRealSize(size);
 
-		StringBuilder xml = new StringBuilder(64 * 1024);
-		xml.append("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy");
-		attribute(xml, "rotation", String.valueOf(display.getRotation()));
-		attribute(xml, "width", String.valueOf(size.x));
-		attribute(xml, "height", String.valueOf(size.y));
-		Rect screen = new Rect(0, 0, size.x, size.y);
-		List<AccessibilityNodeInfo> layers = new ArrayList<>();
-		layers.add(root);
+		Tree tree = new Tree(new Rect(0, 0, size.x, size.y), display.getRotation());
 		AccessibilityWindowInfo front = root.getWindow();
+		tree.add(root);
+
 		for (AccessibilityWindowInfo window : automation.getWindows()) {
 			if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
-				attribute(xml, "keyboard", touchable(window).toShortString());
+				tree.keyboard(touchable(window));
 			} else if (window.getType() == AccessibilityWindowInfo.TYPE_APPLICATION
 				&& front != null
 				&& window.getLayer() > front.getLayer()
 				&& window.getRoot() != null) {
 				// A list of suggestions lies over the app without being in front.
-				layers.add(window.getRoot());
+				tree.add(window.getRoot());
 			}
 		}
-		xml.append('>');
-		for (int layer = 0; layer < layers.size(); layer += 1) {
-			node(xml, layers.get(layer), layer, 0, screen);
-		}
-		xml.append("</hierarchy>");
-		out.println(xml);
+
+		out.println(tree.written());
 	}
 
 	/**
@@ -232,7 +233,8 @@ public final class Screen {
 	}
 
 	private static boolean hiddenPage(AccessibilityNodeInfo node, boolean browser, int depth) {
-		int children = depth < MAX_DEPTH ? node.getChildCount() : 0;
+		int children = depth < Tree.MAX_DEPTH ? node.getChildCount() : 0;
+
 		if (children == 0) {
 			String type = String.valueOf(node.getClassName());
 			boolean page =
@@ -241,15 +243,19 @@ public final class Screen {
 						&& type.equals("android.widget.FrameLayout")
 						&& node.isFocusable()
 						&& node.getContentDescription() != null);
+
 			// Chromium marks what it tells about a page, an empty one too.
 			return page && !node.getExtras().containsKey("AccessibilityNodeInfo.chromeRole");
 		}
+
 		for (int child = 0; child < children; child += 1) {
 			AccessibilityNodeInfo inner = node.getChild(child);
+
 			if (inner != null && inner.isVisibleToUser() && hiddenPage(inner, browser, depth + 1)) {
 				return true;
 			}
 		}
+
 		return false;
 	}
 
@@ -257,6 +263,7 @@ public final class Screen {
 	private static Set<String> browsers() {
 		Set<String> browsers = new HashSet<>();
 		Intent browser = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER);
+
 		try {
 			for (ResolveInfo app : context().getPackageManager().queryIntentActivities(browser, 0)) {
 				browsers.add(app.activityInfo.packageName);
@@ -264,6 +271,7 @@ public final class Screen {
 		} catch (Exception unknown) {
 			// Then only web pages inside of apps are found.
 		}
+
 		return browsers;
 	}
 
@@ -271,9 +279,11 @@ public final class Screen {
 	private static AccessibilityNodeInfo uncover(
 		UiAutomation automation, AccessibilityNodeInfo hidden) throws Exception {
 		String window = hidden.getPackageName() + " " + hidden.getWindowId();
+
 		if (window.equals(noted())) {
 			return hidden;
 		}
+
 		int task = frontTask();
 		automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
 		awaitFront(automation, hidden.getPackageName(), false);
@@ -282,17 +292,20 @@ public final class Screen {
 
 		long end = SystemClock.uptimeMillis() + RETURN;
 		AccessibilityNodeInfo root = root(automation);
+
 		while (hidesPage(root) && SystemClock.uptimeMillis() < end) {
 			Thread.sleep(100);
 			automation.clearCache();
 			root = root(automation);
 		}
+
 		if (hidesPage(root)) {
 			note(root.getPackageName() + " " + root.getWindowId());
 		} else {
 			settle(automation);
 			root = root(automation);
 		}
+
 		return root;
 	}
 
@@ -300,9 +313,11 @@ public final class Screen {
 		throws Exception {
 		for (int attempt = 0; attempt < 30; attempt += 1) {
 			AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+
 			if (root != null && name.equals(root.getPackageName()) == there) {
 				return;
 			}
+
 			Thread.sleep(50);
 		}
 	}
@@ -324,6 +339,7 @@ public final class Screen {
 	private static int frontTask() throws Exception {
 		ActivityManager activities =
 			(ActivityManager) context().getSystemService(Context.ACTIVITY_SERVICE);
+
 		return activities.getRunningTasks(1).get(0).taskId;
 	}
 
@@ -342,96 +358,6 @@ public final class Screen {
 			.invoke(service, null, "com.android.shell", task, 0, null);
 	}
 
-	private static void node(
-		StringBuilder xml, AccessibilityNodeInfo node, int index, int depth, Rect screen) {
-		Rect bounds = new Rect();
-		node.getBoundsInScreen(bounds);
-		if (!bounds.intersect(screen)) {
-			bounds.setEmpty();
-		}
-		xml.append("<node");
-		attribute(xml, "index", String.valueOf(index));
-		attribute(xml, "text", node.getText());
-		attribute(xml, "resource-id", node.getViewIdResourceName());
-		attribute(xml, "class", node.getClassName());
-		attribute(xml, "package", node.getPackageName());
-		attribute(xml, "content-desc", node.getContentDescription());
-		attribute(xml, "checkable", node.isCheckable());
-		attribute(xml, "checked", node.isChecked());
-		attribute(xml, "clickable", node.isClickable());
-		attribute(xml, "enabled", node.isEnabled());
-		attribute(xml, "focusable", node.isFocusable());
-		attribute(xml, "focused", node.isFocused());
-		attribute(xml, "scrollable", node.isScrollable());
-		attribute(xml, "long-clickable", node.isLongClickable());
-		attribute(xml, "password", node.isPassword());
-		attribute(xml, "selected", node.isSelected());
-		attribute(xml, "bounds", bounds.toShortString());
-		if (Build.VERSION.SDK_INT >= 26 && node.getHintText() != null) {
-			attribute(xml, "hint", node.getHintText());
-			attribute(xml, "showing-hint", node.isShowingHintText());
-		}
-		if (Build.VERSION.SDK_INT >= 28 && node.isHeading()) {
-			attribute(xml, "heading", true);
-		}
-		if (Build.VERSION.SDK_INT >= 30 && node.getStateDescription() != null) {
-			attribute(xml, "state", node.getStateDescription());
-		}
-		AccessibilityNodeInfo.RangeInfo range = node.getRangeInfo();
-		if (range != null) {
-			attribute(
-				xml, "range", range.getMin() + "," + range.getMax() + "," + range.getCurrent());
-		}
-		xml.append('>');
-
-		int children = depth < MAX_DEPTH ? node.getChildCount() : 0;
-		for (int child = 0; child < children; child += 1) {
-			AccessibilityNodeInfo inner = node.getChild(child);
-			if (inner != null && inner.isVisibleToUser()) {
-				node(xml, inner, child, depth + 1, screen);
-			}
-		}
-		xml.append("</node>");
-	}
-
-	private static void attribute(StringBuilder xml, String name, boolean value) {
-		attribute(xml, name, String.valueOf(value));
-	}
-
-	private static void attribute(StringBuilder xml, String name, CharSequence value) {
-		xml.append(' ').append(name).append("=\"");
-		String text = value == null ? "" : value.toString();
-		for (int at = 0; at < text.length(); ) {
-			int letter = text.codePointAt(at);
-			at += Character.charCount(letter);
-			switch (letter) {
-				case '&':
-					xml.append("&amp;");
-					break;
-				case '<':
-					xml.append("&lt;");
-					break;
-				case '>':
-					xml.append("&gt;");
-					break;
-				case '"':
-					xml.append("&quot;");
-					break;
-				case '\n':
-					xml.append("&#10;");
-					break;
-				default:
-					boolean allowed =
-						letter >= 0x20
-							&& letter != 0xFFFE
-							&& letter != 0xFFFF
-							&& !(letter >= 0xD800 && letter <= 0xDFFF);
-					xml.appendCodePoint(allowed ? letter : ' ');
-			}
-		}
-		xml.append('"');
-	}
-
 	/** Puts text into the focused input, after what it holds or in its place. */
 	private static void type(String text, boolean replace) throws Exception {
 		AccessibilityNodeInfo input = focused(connect());
@@ -440,6 +366,7 @@ public final class Screen {
 		boolean empty =
 			input.getText() == null
 				|| (Build.VERSION.SDK_INT >= 26 && input.isShowingHintText());
+
 		if (!replace && !empty) {
 			before = input.getText().toString();
 		}
@@ -447,6 +374,7 @@ public final class Screen {
 		Bundle arguments = new Bundle();
 		arguments.putCharSequence(
 			AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, before + text);
+
 		if (!input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments)) {
 			throw new IllegalStateException("the focused input takes no text");
 		}
@@ -457,11 +385,14 @@ public final class Screen {
 		for (int attempt = 0; attempt < 10; attempt += 1) {
 			AccessibilityNodeInfo input =
 				root(automation).findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+
 			if (input != null && input.isEditable()) {
 				return input;
 			}
+
 			Thread.sleep(100);
 		}
+
 		throw new IllegalStateException("no input has the focus");
 	}
 
@@ -469,6 +400,7 @@ public final class Screen {
 	private static void apps(PrintStream out) throws Exception {
 		PackageManager packages = context().getPackageManager();
 		Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+
 		for (ResolveInfo app : packages.queryIntentActivities(launcher, 0)) {
 			String name = String.valueOf(app.loadLabel(packages)).replaceAll("\\s+", " ");
 			out.println(app.activityInfo.packageName + "\t" + name);
@@ -482,6 +414,7 @@ public final class Screen {
 		if (context != null) {
 			return context;
 		}
+
 		Class<?> type = Class.forName("android.app.ActivityThread");
 		Constructor<?> constructor = type.getDeclaredConstructor();
 		constructor.setAccessible(true);
@@ -495,6 +428,7 @@ public final class Screen {
 		Method method = type.getDeclaredMethod("getSystemContext");
 		method.setAccessible(true);
 		context = (Context) method.invoke(thread);
+
 		return context;
 	}
 }
