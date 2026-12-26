@@ -47,6 +47,11 @@ li {
 	user-select: none;
 	-webkit-user-select: none;
 }
+.step {
+	border-bottom: 1px solid;
+	user-select: none;
+	-webkit-user-select: none;
+}
 .round {
 	border-radius: 50%;
 	font-size: 2rem;

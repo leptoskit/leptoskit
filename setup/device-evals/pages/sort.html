@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Making tea</title>
+		<link rel="stylesheet" href="style.css" />
+		<script src="send.js"></script>
+	</head>
+	<body>
+		<main>
+			<h1>Making tea</h1>
+			<ol>
+				<li class="step">Add the tea</li>
+				<li class="step">Fill the kettle</li>
+				<li class="step">Boil the water</li>
+				<li class="step">Warm the pot</li>
+				<li class="step">Pour the water in</li>
+			</ol>
+			<script>
+				// Follows the pointer itself, as most libraries for sorting do: a step
+				// is picked up after a moment, so that the page can still be scrolled.
+				const list = document.querySelector("ol");
+				let dragged;
+				let start;
+				let timer;
+
+				const pick = (step) => {
+					dragged = step;
+					step.style.opacity = 0.5;
+				};
+				const drop = () => {
+					clearTimeout(timer);
+					if (!dragged) return;
+					dragged.style.opacity = 1;
+					dragged = undefined;
+					send("sorted", { order: Array.from(list.children, (step) => step.textContent) });
+				};
+
+				list.addEventListener("pointerdown", (event) => {
+					start = event.clientY;
+					timer = setTimeout(pick, 200, event.target.closest("li"));
+				});
+				list.addEventListener("contextmenu", (event) => event.preventDefault());
+				document.addEventListener("touchmove", (event) => {
+					if (dragged) event.preventDefault();
+				}, { passive: false });
+				document.addEventListener("pointermove", (event) => {
+					if (!dragged) {
+						if (Math.abs(event.clientY - start) > 8) clearTimeout(timer);
+						return;
+					}
+					const steps = Array.from(list.children);
+					const over = steps.find((step) => {
+						const box = step.getBoundingClientRect();
+						return event.clientY >= box.top && event.clientY < box.bottom;
+					});
+					if (!over || over === dragged) return;
+					if (steps.indexOf(over) > steps.indexOf(dragged)) over.after(dragged);
+					else over.before(dragged);
+				});
+				document.addEventListener("pointerup", drop);
+				document.addEventListener("pointercancel", drop);
+			</script>
+		</main>
+	</body>
+</html>
