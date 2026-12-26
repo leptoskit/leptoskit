@@ -957,8 +957,10 @@ pub trait ControlDriver {
 	fn hold(&self, locator: &Locator, duration_ms: u64) -> Result<(), Error>;
 	/// The driver's id for one visible control.
 	fn element(&self, locator: &Locator) -> Result<String, Error>;
-	/// The pointer that picks things up.
-	fn dragging_pointer(&self) -> &'static str;
+	/// Picks up what is at `start` and puts it down at `end`. Each is a W3C
+	/// pointer action's `x` and `y`, with an `origin` for an element.
+	fn drag(&self, start: &Value, end: &Value, hold_ms: u64, duration_ms: u64)
+	-> Result<(), Error>;
 	/// Turns the device.
 	fn rotate(&self, orientation: Orientation) -> Result<(), Error>;
 	/// Waits for exactly one visible control.
@@ -1909,8 +1911,17 @@ impl ControlDriver for NativeTester {
 		NativeTester::find(self, &locator.native()?).map_err(Error::from)
 	}
 
-	fn dragging_pointer(&self) -> &'static str {
-		native_pointer_type(self)
+	fn drag(
+		&self,
+		start: &Value,
+		end: &Value,
+		hold_ms: u64,
+		duration_ms: u64,
+	) -> Result<(), Error> {
+		ControlDriver::perform_actions(
+			self,
+			&gestures::drag_actions(native_pointer_type(self), start, end, hold_ms, duration_ms)?,
+		)
 	}
 
 	fn controls(&self, class: &str) -> Result<Vec<adjust::Control>, Error> {
@@ -2101,9 +2112,14 @@ impl ControlDriver for web::WebSession {
 		web::WebSession::find(self, locator)
 	}
 
-	/// Pages listen for the mouse when they let something be dragged.
-	fn dragging_pointer(&self) -> &'static str {
-		"mouse"
+	fn drag(
+		&self,
+		start: &Value,
+		end: &Value,
+		hold_ms: u64,
+		duration_ms: u64,
+	) -> Result<(), Error> {
+		web::WebSession::drag(self, start, end, hold_ms, duration_ms)
 	}
 
 	fn rotate(&self, _orientation: Orientation) -> Result<(), Error> {

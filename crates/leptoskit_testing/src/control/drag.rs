@@ -20,7 +20,6 @@ use super::Point;
 use super::StepValue;
 use super::TargetKind;
 use super::device;
-use super::gestures;
 
 /// How long the finger rests before it moves: past the long press of every
 /// platform, half a second at most.
@@ -135,14 +134,8 @@ impl ExecutionContext {
 				self.tool_timeout() + Duration::from_millis(hold + duration),
 			)?;
 		} else {
-			let driver = self.driver()?;
-			driver.perform_actions(&gestures::drag_actions(
-				driver.dragging_pointer(),
-				&from.target,
-				&to.target,
-				hold,
-				duration,
-			)?)?;
+			self.driver()?
+				.drag(&from.target, &to.target, hold, duration)?;
 		}
 
 		Ok(StepValue::text(format!("{} {}", from.words, to.words)))

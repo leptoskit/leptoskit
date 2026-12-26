@@ -1,6 +1,7 @@
 #!/bin/sh
-# Compiles `Screen.java` and `Page.java` into `screen.dex`, which the crate
-# includes. Run it after every change to them; it needs a JDK and an Android SDK.
+# Compiles `Screen.java` and the classes beside it into `screen.dex`, which the
+# crate includes. Run it after every change to them; it needs a JDK and an
+# Android SDK.
 set -eu
 cd "$(dirname "$0")"
 sdk=${ANDROID_HOME:?set ANDROID_HOME to an Android SDK}

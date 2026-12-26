@@ -2,7 +2,7 @@
 //! tools can't do: read a screen that never stands still, type any language,
 //! and tell the apps' names.
 //!
-//! It is `android/Screen.java` and `android/Page.java`, compiled into
+//! It is `android/Screen.java` and the classes beside it, compiled into
 //! `android/screen.dex`. Nothing is installed: the file waits in the shell
 //! user's own directory and Android's `app_process` starts it, the way it
 //! starts `uiautomator`.

@@ -776,18 +776,23 @@ pub(super) fn drag_actions(
 		action["duration"] = json!(duration);
 		action
 	};
-	Ok(pointer(
-		pointer_type,
-		"leptoskit-drag",
-		&json!([
-			to(start, 0),
-			{"type": "pointerDown", "button": 0},
-			{"type": "pause", "duration": hold_ms},
-			to(end, duration_ms),
-			{"type": "pause", "duration": SETTLE_MS},
-			{"type": "pointerUp", "button": 0}
-		]),
-	))
+	let mut actions = vec![
+		to(start, 0),
+		json!({"type": "pointerDown", "button": 0}),
+		json!({"type": "pause", "duration": hold_ms}),
+		to(end, duration_ms),
+		json!({"type": "pause", "duration": SETTLE_MS}),
+		json!({"type": "pointerUp", "button": 0}),
+	];
+
+	// WebDriverAgent leaves a pause out and spreads the next move over it as
+	// well. A move that goes nowhere keeps a finger still on an iPhone. A mouse
+	// in Chrome no longer picks up what a page lets it drag after one.
+	if pointer_type == "touch" {
+		actions.insert(3, to(start, 0));
+	}
+
+	Ok(pointer(pointer_type, "leptoskit-drag", &json!(actions)))
 }
 
 /// How long Android takes to start `input` for one event.
@@ -1708,10 +1713,17 @@ mod tests {
 				{"type": "pointerMove", "duration": 0, "x": 10, "y": 40},
 				{"type": "pointerDown", "button": 0},
 				{"type": "pause", "duration": 800},
+				{"type": "pointerMove", "duration": 0, "x": 10, "y": 40},
 				{"type": "pointerMove", "duration": 600, "x": 90, "y": 40},
 				{"type": "pause", "duration": 300},
 				{"type": "pointerUp", "button": 0}
 			])
+		);
+
+		let mouse = drag_actions("mouse", &place(10), &place(90), 800, 600).unwrap();
+		assert_eq!(
+			mouse[0]["actions"][3],
+			json!({"type": "pointerMove", "duration": 600, "x": 90, "y": 40})
 		);
 
 		assert!(drag_actions("touch", &place(1), &place(2), 0, 600).is_err());
