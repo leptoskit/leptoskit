@@ -99,6 +99,8 @@ final class MobileQuietUpdates: RolloutUpdates {
 
     func observeRollout(_ work: RolloutWork, connectivity: RolloutConnectivity) async throws -> RolloutObservation {
         switch work {
+        case .captureRecovery:
+            return try await releases.observeRollout(work, connectivity: connectivity)
         case .running, .safePoint:
             do {
                 let result = try await releases.observeRollout(work, connectivity: connectivity)
@@ -246,7 +248,7 @@ final class MobileQuietUpdates: RolloutUpdates {
 @MainActor
 final class MobileRolloutPlugin: NativePlugin {
     let name = "leptoskit.rollout"
-    let methods: [UInt32] = [0, 1, 2, 3, 4]
+    let methods: [UInt32] = [0, 1, 2, 3, 4, 5, 6]
     private let updates: (any RolloutUpdates)?
     private var closed = false
 
@@ -260,6 +262,7 @@ final class MobileRolloutPlugin: NativePlugin {
         return try await invoke(method: method, bytes: payload.withUnsafeBytes { Array($0) })
     }
 
+    // Validate the entire request before queueing work, then recheck guest lifetime on delivery.
     func invoke(method: UInt32, bytes: [UInt8]) async throws -> Data {
         guard !closed && !Task.isCancelled else { throw PluginError.cancelled }
 
@@ -282,27 +285,32 @@ final class MobileRolloutPlugin: NativePlugin {
         case 2: connectivity = .storeAvailable
         default: throw PluginError.invalidArgument
         }
-        let work: RolloutWork
-        switch method {
-        case 0 where bytes.count == 2 && bytes[1] <= 1:
-            work = bytes[1] == 0 ? .running : .safePoint
-        case 1 where bytes.count == 3 && bytes[1] <= 1 && bytes[2] <= 1:
-            work = bytes[1] == 0 ? .unsaved(sensitive: bytes[2] == 1) : .inFlight(sensitive: bytes[2] == 1)
-        case 2 where bytes.count > 1:
-            guard let token = String(bytes: bytes.dropFirst(), encoding: .utf8) else {
-                throw PluginError.invalidArgument
-            }
-
-            work = .completed(token: token)
-        case 3 where bytes.count == 1:
-            work = .savedOrRecovered
-        default: throw PluginError.invalidArgument
-        }
+        let work = try Self.decodeWork(method: method, bytes: bytes)
         let observation = try await updates.observeRollout(work, connectivity: connectivity)
 
         guard !closed && !Task.isCancelled else { throw PluginError.cancelled }
 
         return Self.encode(observation)
+    }
+
+    private static func decodeWork(method: UInt32, bytes: [UInt8]) throws -> RolloutWork {
+        switch method {
+        case 0 where bytes.count == 2 && bytes[1] <= 1:
+            return bytes[1] == 0 ? .running : .safePoint
+        case 1 where bytes.count == 3 && bytes[1] <= 1 && bytes[2] <= 1:
+            return bytes[1] == 0 ? .unsaved(sensitive: bytes[2] == 1) : .inFlight(sensitive: bytes[2] == 1)
+        case 2 where bytes.count > 1, 6 where bytes.count == 33:
+            guard let token = String(bytes: bytes.dropFirst(), encoding: .utf8) else {
+                throw PluginError.invalidArgument
+            }
+
+            return method == 2 ? .completed(token: token) : .acknowledgeRecovery(receipt: token)
+        case 3 where bytes.count == 1:
+            return .savedOrRecovered
+        case 5 where bytes == [0]:
+            return .captureRecovery
+        default: throw PluginError.invalidArgument
+        }
     }
 
     // v1 header, then the opaque token. See leptoskit_bridge::guest::rollout.

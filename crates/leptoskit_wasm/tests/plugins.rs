@@ -466,6 +466,22 @@ fn plugin_payload_copies_consume_fuel() {
 	assert!(matches!(error, WasmError::OutOfFuel), "{error}");
 }
 
+fn register_rollout(host: &mut WasmHost<HeadlessBackend>, last: u32) -> leptoskit_bridge::PluginId {
+	let methods = (0..=last).map(MethodId);
+	let plugin = host
+		.plugins()
+		.register("leptoskit.rollout", methods.clone())
+		.unwrap();
+
+	for method in methods {
+		host.plugins().grant(plugin, method, true).unwrap();
+	}
+
+	plugin
+}
+
+/// Drive the same compiled guest against missing, pre-receipt and current hosts.
+/// Every response resumes exactly one step so an implicit fallback fails the next assertion.
 #[test]
 fn compiled_rust_guest_rollout_requires_one_fresh_admission_per_operation() {
 	let Some(wasm) = common::load_guest_fixture(common::GuestFixture {
@@ -492,15 +508,15 @@ fn compiled_rust_guest_rollout_requires_one_fresh_admission_per_operation() {
 	assert_eq!(result.plugin, probe);
 	assert_eq!(result.payload.as_ref(), b"missing");
 
+	let (mut older, probe) = new_host();
+	register_rollout(&mut older, 4);
+	older.start(100.0, 100.0).unwrap();
+	let result = older.plugins().next_request().unwrap();
+	assert_eq!(result.plugin, probe);
+	assert_eq!(result.payload.as_ref(), b"older");
+
 	let (mut host, probe) = new_host();
-	let methods = [0, 1, 2, 3, 4].map(MethodId);
-	let rollout = host
-		.plugins()
-		.register("leptoskit.rollout", methods)
-		.unwrap();
-	for method in methods {
-		host.plugins().grant(rollout, method, true).unwrap();
-	}
+	let rollout = register_rollout(&mut host, 6);
 	host.start(100.0, 100.0).unwrap();
 	let resume = |host: &mut WasmHost<HeadlessBackend>, id, reply| {
 		host.plugins().complete(id, reply).unwrap();
@@ -515,6 +531,21 @@ fn compiled_rust_guest_rollout_requires_one_fresh_admission_per_operation() {
 		assert_eq!(request.payload.as_ref(), bytes);
 		request.id
 	};
+	let empty = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+	let receipt = b"0123456789abcdef0123456789abcdef";
+
+	for reply in [
+		Bytes::from_static(&[0]),
+		Bytes::from([empty.as_slice(), b"malformed"].concat()),
+		Bytes::from([empty.as_slice(), receipt].concat()),
+	] {
+		let id = next(&mut host, rollout, 5, &[0]);
+		resume(&mut host, id, Ok(reply));
+	}
+
+	let id = next(&mut host, rollout, 6, &[&[1][..], receipt].concat());
+	resume(&mut host, id, Ok(Bytes::copy_from_slice(&empty)));
+
 	let denied = [1, 7, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 	for reply in [
 		Ok(Bytes::from_static(&[0])),
@@ -531,7 +562,6 @@ fn compiled_rust_guest_rollout_requires_one_fresh_admission_per_operation() {
 	let barrier = next(&mut host, probe, 0, b"cancel");
 	resume(&mut host, barrier, Ok(Bytes::new()));
 	assert_eq!(host.plugins().next_cancelled(), Some(cancelled));
-	let empty = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 	let granted = Bytes::from([empty.as_slice(), b"old"].concat());
 	assert_eq!(
 		host.plugins().complete(cancelled, Ok(granted)),

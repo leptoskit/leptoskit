@@ -384,7 +384,24 @@ match rollout::begin(Work::InFlight, true, connection).await {
 
 Legacy and development configurations on these hosts answer `Disabled`. An older shell missing this capability returns `Error::Unavailable`. Treat errors as a failed check. Keep a new sensitive operation pending until the user retries. Never retry the side effect on a wake, resume or late reply.
 
-Use `Work::Unsaved` for edits. After successful persistence or settlement, call `rollout::complete(&token, connection).await` once. Call `rollout::saved_or_recovered(connection).await` separately once **all** work is durable. Cancelling a wait or unloading a guest can leave a hold even if no token reached the app. In that case, reconcile from durable records after a cold start. Dropping a future never confirms recovery.
+Use `Work::Unsaved` for edits. After saving or settling, call `rollout::complete(&token, connection).await` once per token. The update hold can survive cancellation or a crash even if the app never received a token. Old tokens expire on restart. Check durable records for earlier payments instead of sending them again.
+
+Once all active tokens have settled, **capture a receipt before reconciling all windows**. Capture leaves the hold in place and cannot authorize a payment. Here the app's `reconcile_and_save_all` checks earlier payments and saves every draft, even if capture failed.
+
+```rust
+let capture = rollout::capture_recovery().await;
+payments.reconcile_and_save_all().await?;
+if let rollout::RecoveryCapture::Captured(receipt) = capture? {
+    let reply = rollout::saved_or_recovered_with(receipt, connection).await?;
+    if let rollout::Observation::Enabled(_) = reply {
+        payments.mark_recovery_confirmed();
+    }
+}
+```
+
+An explicit `RecoveryCapture::Disabled` means protection is off. An older host without the method can return `Error::Unavailable`. Only `Observation::Enabled(_)` confirms acknowledgement. Never fall back to `rollout::saved_or_recovered(connection).await` on failure.
+
+A new capture, grant, acknowledgement or launch invalidates the receipt, **even if the newly granted work has already finished**. Capture again and repeat reconciliation before confirming. The older `saved_or_recovered` call is safe only when a single owner prevents new grants throughout reconciliation and acknowledgement.
 
 On resume, use `rollout::observe(rollout::Point::Running, connection).await` for a fresh decision. Choose `Point::SafePoint` at a natural break. `Observation::Enabled(None)` means the host has no signed offer yet. `rollout::snooze_until(unix_seconds).await` defers optional interruptions, subject to the signed deadline.
 
@@ -408,7 +425,12 @@ _ = try await rollout.observeRollout(.completed(token: token), connectivity: .on
 
 On Android, `rollout.observeRollout(RolloutWork.InFlight(sensitive = true), RolloutConnectivity.ONLINE) { result -> … }` delivers a `Result<RolloutObservation>` on the main thread. Wait for a successful result with a token. After settlement, send `RolloutWork.Completed(token)`. Use `Unsaved` for edits on either platform. Each start gets its own token even when several windows share the same installer.
 
-Completion settles one token. Only after **all** outstanding work has settled and you have durably saved or recovered everything, including work from previous runs, send `.savedOrRecovered` or `RolloutWork.SavedOrRecovered`. A failed save, a background transition and a new launch never count as confirmation. After a crash, the hold survives and the old tokens expire. Use your durable records to reconcile earlier payments and restore drafts before acknowledging recovery. Never replay an old token or issue a blanket acknowledgement at startup.
+After completing all active tokens, capture a receipt before reconciling every window and earlier session. Always pass offline connectivity for capture. The returned `token` is a single-use receipt that cannot authorize work. After saving all drafts and reconciling payments, acknowledge with the current connectivity.
+
+- In Swift, unwrap `token` from `try await rollout.observeRollout(.captureRecovery, connectivity: .offline)`. Confirm with `try await rollout.observeRollout(.acknowledgeRecovery(receipt: receipt), connectivity: connection)`.
+- In Kotlin, read `result.getOrNull()?.token` in `rollout.observeRollout(RolloutWork.CaptureRecovery, RolloutConnectivity.OFFLINE) { result -> … }`. Confirm with `rollout.observeRollout(RolloutWork.AcknowledgeRecovery(receipt), connection) { result -> … }`.
+
+If capture fails or the receipt is missing, keep saving but skip acknowledgement. A grant in another window invalidates the receipt even after that work finishes. Capture again and repeat reconciliation. Never acknowledge automatically at startup. Reserve `.savedOrRecovered` and `RolloutWork.SavedOrRecovered` for a single owner that prevents new grants throughout saving and acknowledgement.
 
 Observe `running` for a passive check or `safePoint` at a natural break. An absent decision means no signed offer yet. A grace deadline uses Unix seconds. After the deadline, a restricted start gets no token for **new sensitive operations only**. Keep reading, saving, finishing existing work and recovery available, even on errors. Supply `offline` when disconnected and `online` when connected. Use `storeAvailable` only after confirming a suitable store build for this installation. Offer a store link on a user tap. A recovery action keeps retry available. Only show an invitation when `prompt` is true.
 

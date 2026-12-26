@@ -10,9 +10,12 @@ use serde_json::{Value, json};
 
 #[derive(Default)]
 pub(super) struct ProtectedWork {
+	strict: bool,
 	launch: Option<String>,
 	next: u64,
 	active: BTreeMap<String, Work>,
+	// Exactly one generation is current. Never persist or derive it from work tokens.
+	recovery: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -65,8 +68,53 @@ fn restricted(decision: Option<Decision>) -> bool {
 }
 
 impl ProtectedWork {
+	pub(super) fn new(strict: bool) -> Self {
+		Self {
+			strict,
+			..Self::default()
+		}
+	}
+
+	pub(super) fn end_launch(&mut self) {
+		self.launch = None;
+		self.recovery = None;
+	}
+
 	pub(super) fn launched(&mut self, receipt: &str) {
 		self.launch = Some(receipt.to_owned());
+	}
+
+	// This never observes policy, writes the store or consumes a prompt.
+	fn capture_recovery(&mut self) -> Result<Vec<u8>, String> {
+		if !self.strict || self.launch.is_none() || !self.active.is_empty() {
+			return Err("recovery requires a quiet, launched rollout session".into());
+		}
+
+		#[cfg(not(target_arch = "wasm32"))]
+		let nonce = leptoskit_codepush::dev::fresh_token();
+		#[cfg(target_arch = "wasm32")]
+		let nonce: Option<String> = None;
+		let receipt = nonce.ok_or("recovery receipt unavailable")?;
+		self.recovery = Some(receipt);
+		Ok(report(None, self.recovery.as_deref()))
+	}
+
+	fn acknowledge(&mut self, receipt: Option<&str>) -> Result<Work, String> {
+		if !self.active.is_empty() {
+			return Err("protected work is still outstanding".into());
+		}
+
+		if let Some(receipt) = receipt
+			&& !self
+				.recovery
+				.as_deref()
+				.is_some_and(|current| leptoskit_codepush::dev::token_matches(receipt, current))
+		{
+			return Err("unknown or expired recovery receipt".into());
+		}
+		// The exclusive worker consumes the receipt before attempting the durable write.
+		self.recovery = None;
+		Ok(Work::SavedOrRecovered)
 	}
 
 	// Keep in-flight operations non-interruptible even while another scene edits.
@@ -80,6 +128,65 @@ impl ProtectedWork {
 		}
 	}
 
+	// Invalidate the snapshot as part of granting work, never on settlement.
+	fn begin(
+		&mut self,
+		work: Work,
+		sensitive: bool,
+		mut observe: impl FnMut(Work) -> Result<Option<Decision>, String>,
+	) -> Result<Vec<u8>, String> {
+		let launch = self.launch.as_ref().ok_or("begin requires a launch")?;
+
+		// A denied request should not manufacture outstanding work.
+		if sensitive {
+			let current = observe(Work::Running)?;
+
+			if restricted(current) {
+				return Ok(report(current, None));
+			}
+		}
+
+		let decision = observe(self.effective_work(work))?;
+
+		// The deadline may have passed during the durable write.
+		if sensitive && restricted(decision) {
+			return Ok(report(decision, None));
+		}
+
+		self.next = self.next.checked_add(1).ok_or("work token exhausted")?;
+		let token = format!("{launch}:{}", self.next);
+		self.recovery = None;
+		self.active.insert(token.clone(), work);
+		Ok(report(decision, Some(&token)))
+	}
+
+	// Both passive queries skip policy observation, including one-time guest prompts.
+	fn passive(
+		&mut self,
+		bundles: &InstalledBundles,
+		request: &Request<'_>,
+	) -> Result<Vec<u8>, String> {
+		if request.connectivity != "offline"
+			|| request.sensitive.is_some()
+			|| request.token.is_some()
+		{
+			return Err("invalid passive rollout request".into());
+		}
+
+		if request.work == "capture_recovery" {
+			return self.capture_recovery();
+		}
+
+		let eligible = if self.active.is_empty() {
+			bundles
+				.eligible_staged_release()
+				.map_err(|e| e.to_string())?
+		} else {
+			None
+		};
+		Ok(json!({"eligible":eligible}).to_string().into_bytes())
+	}
+
 	pub(super) fn observe(
 		&mut self,
 		bundles: &mut InstalledBundles,
@@ -87,22 +194,8 @@ impl ProtectedWork {
 	) -> Result<Vec<u8>, String> {
 		let request: Request<'_> = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
 
-		if request.work == "notice" {
-			if request.connectivity != "offline"
-				|| request.sensitive.is_some()
-				|| request.token.is_some()
-			{
-				return Err("invalid passive notice request".into());
-			}
-			let eligible = if self.active.is_empty() {
-				bundles
-					.eligible_staged_release()
-					.map_err(|e| e.to_string())?
-			} else {
-				None
-			};
-
-			return Ok(json!({"eligible":eligible}).to_string().into_bytes());
+		if matches!(request.work, "notice" | "capture_recovery") {
+			return self.passive(bundles, &request);
 		}
 
 		let connectivity = match request.connectivity {
@@ -121,13 +214,8 @@ impl ProtectedWork {
 		let work = match (request.work, request.sensitive, request.token) {
 			("running", None, None) => Work::Running,
 			("safe_point", None, None) => self.effective_work(Work::SafePoint),
-			("saved_or_recovered", None, None) => {
-				if !self.active.is_empty() {
-					return Err("protected work is still outstanding".into());
-				}
-
-				Work::SavedOrRecovered
-			}
+			("acknowledge_recovery", None, Some(receipt)) => self.acknowledge(Some(receipt))?,
+			("saved_or_recovered", None, None) => self.acknowledge(None)?,
 			("completed", None, Some(token)) => {
 				if !self.active.contains_key(token) {
 					return Err("unknown or already completed work token".into());
@@ -138,32 +226,11 @@ impl ProtectedWork {
 				self.active.remove(token);
 				return Ok(report(decision, None));
 			}
-			("unsaved" | "in_flight", Some(sensitive), None) => {
-				let launch = self.launch.as_ref().ok_or("begin requires a launch")?;
-				// A denied request should not manufacture outstanding work.
-				if sensitive {
-					let current = observe(Work::Running)?;
-
-					if restricted(current) {
-						return Ok(report(current, None));
-					}
-				}
-				let work = if request.work == "in_flight" {
-					Work::InFlight
-				} else {
-					Work::Unsaved
-				};
-
-				let decision = observe(self.effective_work(work))?;
-				// The deadline may have passed during the durable write.
-				if sensitive && restricted(decision) {
-					return Ok(report(decision, None));
-				}
-
-				self.next = self.next.checked_add(1).ok_or("work token exhausted")?;
-				let token = format!("{launch}:{}", self.next);
-				self.active.insert(token.clone(), work);
-				return Ok(report(decision, Some(&token)));
+			("unsaved", Some(sensitive), None) => {
+				return self.begin(Work::Unsaved, sensitive, observe);
+			}
+			("in_flight", Some(sensitive), None) => {
+				return self.begin(Work::InFlight, sensitive, observe);
 			}
 			_ => return Err("invalid rollout work or arguments".into()),
 		};
