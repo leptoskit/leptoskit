@@ -42,6 +42,7 @@ readonly CURL_CMD="${CLOUD_RELEASE_CURL:-curl}"
 readonly GIT_CMD="${CLOUD_RELEASE_GIT:-git}"
 readonly READYZ_ATTEMPTS="${CLOUD_RELEASE_READYZ_ATTEMPTS:-12}"
 readonly READYZ_SLEEP_SECONDS="${CLOUD_RELEASE_READYZ_SLEEP_SECONDS:-5}"
+readonly SETTLE_SECONDS="${CLOUD_RELEASE_SETTLE_SECONDS:-20}"
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 readonly script_dir
@@ -165,6 +166,7 @@ if [ "$verify_readyz" = 1 ] && [ "$preflight" = 0 ]; then
 	[[ "$READYZ_ATTEMPTS" =~ ^[1-9][0-9]*$ ]] || fail "CLOUD_RELEASE_READYZ_ATTEMPTS must be positive"
 	[[ "$READYZ_SLEEP_SECONDS" =~ ^[0-9]+$ ]] || fail "CLOUD_RELEASE_READYZ_SLEEP_SECONDS must not be negative"
 fi
+[[ "$SETTLE_SECONDS" =~ ^[0-9]+$ ]] || fail "CLOUD_RELEASE_SETTLE_SECONDS must not be negative"
 
 verify_smtp="${LK_DEPLOY_VERIFY_SMTP:-0}"
 case "$verify_smtp" in
@@ -661,6 +663,82 @@ kind_label() {
 	statefulset) printf 'StatefulSet' ;;
 	*) printf '%s' "$1" ;;
 	esac
+}
+
+# Writes the pods of the workload declared in `$3` to `$4`.
+read_pods() {
+	local label="$1" ns="$2" file="$3" dest="$4" selector
+	selector="$(jq -er '(.spec.selector.matchLabels // {}) | if length == 0 then error("no matchLabels") else . end | to_entries | sort_by(.key) | map(.key + "=" + .value) | join(",")' "$file" 2>"$work/selector.err")" || {
+		cat "$work/selector.err" >&2
+		fail "$label has no usable selector"
+	}
+	kubectl -n "$ns" get pods -l "$selector" -o json >"$dest" 2>"$work/pods.err" ||
+		fail "cannot read pods of $label"
+}
+
+# What the containers in the pods of `$1` do that they shouldn't, a line
+# each: a word (`stopped`, `restarting` or `restarted`), a tab, and the rest
+# in words. With `$2`, the same pods read earlier, a container that has
+# restarted since is `restarting`.
+#
+# No worker has a probe that tells Kubernetes whether it works: one that ends
+# as soon as it starts is ready each time it is started again. Only a worker's
+# own last words are shown, which it writes to be read here; this log is
+# public.
+JQ_STOPS='
+	def restarts($pods):
+		[($pods.items // [])[] | .metadata as $m
+			| ((.status.initContainerStatuses // []) + (.status.containerStatuses // []))[]
+			| {key: (($m.uid // $m.name // "") + "/" + .name), value: (.restartCount // 0)}]
+		| from_entries;
+	def said($container; $end):
+		if (["build-worker", "cluster-worker"] | index($container)) and (($end.message // "") != "")
+		then ": " + ($end.message | gsub("[[:cntrl:]]+"; " ") | .[0:400]) else "" end;
+	(if $earlier == null then null else restarts($earlier) end) as $before
+	| (.items // [])[]
+	| select((.metadata.deletionTimestamp // null) == null)
+	| .metadata as $m
+	| (((.status.initContainerStatuses // []) | map(select(.name as $n | $beside | index($n)))) + (.status.containerStatuses // []))[]
+	| (.restartCount // 0) as $count
+	| (.lastState.terminated // null) as $last
+	| (.state.terminated // $last) as $end
+	| (if (.state | has("running") | not) then "stopped"
+		elif $before != null and $count > ($before[($m.uid // $m.name // "") + "/" + .name] // 0) then "restarting"
+		elif $count > 0 then "restarted"
+		else empty end) as $what
+	| $what + "\t" + .name + ": restarts: " + ($count | tostring)
+		+ (if $end != null then
+			"; last ended" + (if $end.finishedAt then " at " + $end.finishedAt else "" end)
+			+ " with exit code " + (($end.exitCode // "unknown") | tostring)
+			+ (if ($end.reason // "") != "" then " (" + $end.reason + ")" else "" end)
+			+ said(.name; $end)
+		  else "" end)
+		+ (if ((.state.waiting.reason // "") != "") then "; waiting: " + .state.waiting.reason else "" end)
+'
+readonly JQ_STOPS
+
+stops() {
+	local pods="$1" workload="$2" earlier="${3:-/dev/null}"
+	jq -r --slurpfile earlier_pods "$earlier" --slurpfile workload "$workload" \
+		'($earlier_pods[0] // null) as $earlier
+		| ($workload[0].spec.template.spec.initContainers // [] | map(select(.restartPolicy == "Always") | .name)) as $beside
+		| '"$JQ_STOPS" "$pods"
+}
+
+# Says which of a live workload's containers stopped, and why: what a trial
+# run finds before it changes anything.
+report_stops() {
+	local kind="$1" ns="$2" name="$3" file="$4" label what text
+	label="$(kind_label "$kind")/$ns/$name"
+	read_pods "$label" "$ns" "$file" "$work/$name.live-pods.json"
+	stops "$work/$name.live-pods.json" "$file" >"$work/$name.stops" || fail "cannot read the state of $label"
+	while IFS=$'\t' read -r what text; do
+		if [ "$what" = stopped ] && [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+			printf '::warning::%s is not running: %s\n' "$label" "$text"
+		else
+			note "$label $what: $text"
+		fi
+	done <"$work/$name.stops"
 }
 
 discover_workload() {
@@ -1308,6 +1386,10 @@ if [ "$preflight" = 1 ]; then
 	else
 		note "SKIP Deployment/leptoskit-notifications/hub is not configured on cluster-worker"
 	fi
+	report_stops deployment "$CONTROL_NAMESPACE" control "$work/control.json"
+	report_stops "$worker_kind" "$WORKER_NAMESPACE" cluster-worker "$work/cluster-worker.json"
+	[ "$build_worker_present" = no ] || report_stops "$builder_kind" "$WORKER_NAMESPACE" build-worker "$work/build-worker.json"
+	[ "$notifications_configured" = no ] || report_stops "$hub_kind" "$notifications_namespace" hub "$work/hub.json"
 	if [ -n "$pending_alert_env_csv" ]; then
 		note "preflight: Deployment/$CONTROL_NAMESPACE/control has a pending secret change alert ($pending_alert_env_csv)"
 	fi
@@ -1467,16 +1549,11 @@ fi
 # 9. Roll out & verify workloads (Deployment or StatefulSet).
 verify_workload() {
 	local kind="$1" ns="$2" name="$3" container="$4" image="$5" digest="$6" smtp_secret="$7"
-	local label dep_file="$work/$name.after.json" pods_file="$work/$name.pods.json" selector
+	local label dep_file="$work/$name.after.json" pods_file="$work/$name.pods.json"
 	label="$(kind_label "$kind")"
 
 	read_resource "$ns" "$kind" "$name" "$dep_file" no
-	selector="$(jq -er '(.spec.selector.matchLabels // {}) | if length == 0 then error("no matchLabels") else . end | to_entries | sort_by(.key) | map(.key + "=" + .value) | join(",")' "$dep_file" 2>"$work/selector.err")" || {
-		cat "$work/selector.err" >&2
-		fail "$label/$ns/$name has no usable selector"
-	}
-	kubectl -n "$ns" get pods -l "$selector" -o json >"$pods_file" 2>"$work/pods.err" ||
-		fail "cannot read pods of $label/$ns/$name"
+	read_pods "$label/$ns/$name" "$ns" "$dep_file" "$pods_file"
 
 	if ! jq -ers --arg k "$kind" --arg c "$container" --arg img "$image" --arg d "$digest" --arg s "$smtp_secret" "$JQ_LIB"'
 		.[0] as $w | .[1] as $pods
@@ -1548,6 +1625,28 @@ if [ "$notifications_configured" = yes ]; then
 else
 	note "SKIP Deployment/leptoskit-notifications/hub is not configured on cluster-worker; NOTIFICATIONS_DIGEST has no in-cluster target"
 fi
+
+# A worker that ends soon after it starts passes a rollout, and then no job
+# is taken: look again once it has had time to end.
+keeps_running() {
+	local kind="$1" ns="$2" name="$3" label stopped
+	label="$(kind_label "$kind")/$ns/$name"
+	read_pods "$label" "$ns" "$work/$name.after.json" "$work/$name.settled.json"
+	stops "$work/$name.settled.json" "$work/$name.after.json" "$work/$name.pods.json" >"$work/$name.stops" ||
+		fail "cannot read the state of $label"
+	stopped="$(sed -n -e 's/^stopped\t//p' -e 's/^restarting\t//p' "$work/$name.stops")"
+	[ -z "$stopped" ] || {
+		printf '%s\n' "$stopped" >&2
+		fail "$label doesn't keep running on this release; what it does waits until it is fixed (no automatic rollback)"
+	}
+}
+
+stage="verify: workers keep running"
+sleep "$SETTLE_SECONDS"
+keeps_running "$worker_kind" "$WORKER_NAMESPACE" cluster-worker
+[ "$build_worker_present" = no ] || keeps_running "$builder_kind" "$WORKER_NAMESPACE" build-worker
+[ "$notifications_configured" = no ] || keeps_running "$hub_kind" "$notifications_namespace" hub
+pass "the workers kept running for ${SETTLE_SECONDS}s"
 
 if [ "$verify_readyz" = 1 ]; then
 	stage="verify: readyz"

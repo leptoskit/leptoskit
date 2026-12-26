@@ -591,6 +591,8 @@ operations! {
 	revoke_plan_grant: operator::RevokePlanGrant => operator::PlanGrantSummary,
 	plan_grants: operator::PlanGrants => Vec<operator::PlanGrantSummary>,
 	waitlist: operator::Waitlist => Vec<operator::WaitlistEntrySummary>,
+	workers: operator::Workers => Vec<leptoskit_cloud::workers::WorkerSummary>,
+	jobs: operator::Jobs => Vec<operator::JobSummary>,
 	admit_from_waitlist: operator::AdmitFromWaitlist => operator::WaitlistEntrySummary,
 	solana_collectible_subscriptions: operator::SolanaCollectibleSubscriptions => Vec<operator::CollectibleSolanaSubscription>,
 	reserve_solana_collection: operator::ReserveSolanaCollection => (),

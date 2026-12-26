@@ -10,6 +10,8 @@ Commands:
   invite    Manages cloud invites for invite-only mode
   plan      Puts organisations on a plan without payment, for a while or until revoked
   waitlist  Lets people in from an invite-only cloud's waitlist
+  workers   Lists the cloud's workers, newest first, with when each last asked for work
+  jobs      Lists the jobs the cloud's workers have yet to finish, newest first
   solana    Operates on-chain Solana Subscriptions collection
   help      Print this message or the help of the given subcommand(s)
 
