@@ -4,6 +4,573 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+- **Android apps show ColorPicker.** A `ColorPicker` was blank in generated Android apps. It is now a button in the app's colour that opens a palette, with a field for any other `#rrggbb`. TalkBack says its label and its colour. Generated Android projects ship one more Kotlin file, `NativeColorButton.kt`. _Owner:_ Ifiok Jr. · _Introduced in:_ [0ef70b4](https://github.com/leptoskit/leptoskit/commit/0ef70b43b7de89a4c6c7d5cc1c0fed50e945db93)
+
+#### Tell TalkBack about roles and states
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [126942c](https://github.com/leptoskit/leptoskit/commit/126942c16ccd3d023cc3fed99b47cd075fd87be6)
+
+In a generated Android app, TalkBack now hears each element's role, its place in a list, and whether it is checked, pressed, selected, expanded, required, invalid, or read-only. A person can expand and collapse a control with TalkBack's own actions. Dialogs announce themselves by name, and a named link or picture reads as one item.
+
+Apps built on the `leptoskit_android` backend get the same. Before, that backend ignored every role, state, and live region, and swapped the expand and collapse actions.
+
+`Status` and `Alert` announce their changes in generated apps without `aria_live`. HarmonyOS reads an element's description and value text, and a named link or picture as one item.
+
+#### Tell VoiceOver about roles and states
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a7fe3a9](https://github.com/leptoskit/leptoskit/commit/a7fe3a94b3a079594f25269599e30cbed4f9cbf1)
+
+In a generated macOS or iOS app, VoiceOver now hears the role, states, description, and value text you declare with ARIA: headings, links, tabs, toggle buttons, custom checkboxes and switches, selected and expanded items, dialogs, lists, and landmarks. `Status` and `Alert` announce their changes.
+
+A named view that holds other elements stays a group you can move into, so its contents are no longer hidden from VoiceOver. A named link or picture reads as one item. An `Image` with a description is found on iOS, and one without is skipped.
+
+Apps built on the `leptoskit_appkit` and `leptoskit_uikit` backends get the same. A checkbox on iOS says "on" and "off" as a switch does, and a radio button says that it is selected.
+
+#### Say which language a screen is in
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [9f39a99](https://github.com/leptoskit/leptoskit/commit/9f39a99a7f283e362c7003d6b938dbb3bf1c655e)
+
+`Element::language` names the language of an element and everything inside it, so a screen reader speaks Arabic with an Arabic voice instead of an English one. Set it on the outermost element, beside the direction:
+
+```rust
+View().language(l10n.locale()).direction(l10n.locale().direction())
+```
+
+On the web it is HTML's `lang` attribute, and the outermost element's is also the `lang` of a server-rendered page. VoiceOver and TalkBack get it in generated iOS and Android apps. Words in another language can name their own.
+
+- **Check mobile rollout decisions from a Wasm guest.** On iOS and Android, `leptoskit::guest::rollout` lets an app check for a signed deadline, protect an operation before it starts and acknowledge recovery after saving. An explicit disabled reply keeps the app's existing flow. A missing or failed host cannot grant new sensitive work. Cancelling a wait or closing the guest never clears the hold on updates. _Owner:_ Ifiok Jr. · _Introduced in:_ [cfbf157](https://github.com/leptoskit/leptoskit/commit/cfbf157037ecd8bf7b0d6ffd55f16123e9627e8e)
+
+#### Review the native app on a phone
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [740c3d0](https://github.com/leptoskit/leptoskit/commit/740c3d04de56ebc185bab104e8be70528db4322b)
+
+`lk review --phone` builds the native app of both versions for the LeptosKit app on your phone. Scan the code, and the app in your hand switches between before and after when you or the agent do so on the computer, and stays on the screen you were on.
+
+The phone tells the review what it shows. The page follows it from screen to screen, lists what is different there, and outlines it in the native app. Press **Comment** on the computer and tap an element on the phone to say something about it.
+
+Away from your network, `lk review --host my-mac.tail1234.ts.net` puts your computer's Tailscale name in the link. The LeptosKit app takes addresses of a Tailscale network now.
+
+A server that offers development guests can name a DevTools hub with each one, in the `leptoskit-devtools` header (`leptoskit_codepush::dev::HUB_HEADER`). An app reports to it while it runs that guest, through `Reporter::source_to`. It has to be a path on the server the guest came from. Debug builds of an app with the `dev-client` plugin include the reporter.
+
+#### Run app-owned Rust services on HarmonyOS
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [6e9731f](https://github.com/leptoskit/leptoskit/commit/6e9731f3049d1f2370d84d6ee2e9716dd593c616)
+
+HarmonyOS apps run app-owned Rust services (`rust-service-factory`), which the build used to leave out with a warning. The generated page starts the service before the guest, pumps when the service has an answer, and lets its work finish after the page closes. A project with its own `Index.ets` adds one line before `runtime.start`:
+
+```ts
+runtime.activate(() => this.wake());
+```
+
+`wake` is the current template's method that pumps and publishes. Starting the guest without it now fails with "the app's Rust service must be activated before the guest starts" on every platform, where the message used to blame the viewport.
+
+- **Protect unfinished work across iOS and Android updates.** The generated controller and application view now expose `rollout` on enabled release tracks. Apps can record edits and operations before they start, see a signed grace deadline or store upgrade option, and defer optional interruptions. The host waits for the app to confirm it has saved or recovered all work before trying a staged release at a later cold start. A security deadline can restrict new sensitive operations while reading, saving, and recovery stay available. _Owner:_ Ifiok Jr. · _Introduced in:_ [cfbf157](https://github.com/leptoskit/leptoskit/commit/cfbf157037ecd8bf7b0d6ffd55f16123e9627e8e)
+
+#### Keyboard shortcuts and `on_key` on Mac, iPhone and Android
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [7ef8119](https://github.com/leptoskit/leptoskit/commit/7ef81197d0219cca55a3ee3cf2d7a3189fe5742b)
+
+Generated Mac, iPhone, iPad and Android apps now hear the keyboard. `on_key` gets each key press before the focused control acts on it, and `use_shortcut` runs wherever focus is, as on every other platform. The arrow keys work in `Tabs`, `RadioGroup` and `Menu`. iPhone, iPad and Android hear a connected keyboard, not the one on the screen.
+
+A pressable on iPhone and iPad can now take the keys of a connected keyboard, and shows a ring while it has them. Space and Return press it.
+
+`on_focus` and `on_blur` now also run when the app moves focus itself, such as with a `FocusRequest`.
+
+`F1` to `F12` have the names browsers give them.
+
+#### Drop a macOS app's interface down from the menu bar
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [5756767](https://github.com/leptoskit/leptoskit/commit/575676716a924db10c6458f0fc2db67615b63837)
+
+`[native.panel]` with `mode = "menu-bar"` shows a macOS app in a panel that slides down from its menu-bar item, instead of in a window opened from a menu:
+
+```toml
+[native]
+mode = "menu-bar"
+
+[native.panel]
+width = 360
+height = 480
+symbol = "waveform"
+```
+
+A second click, a click elsewhere, Escape, or another app or Space puts it away. It takes the keyboard without bringing the app forward, stays inside the screen, and fades instead of sliding with Reduce Motion. An app with its own Swift host uses the same class, `MacStatusPanel`, with any view controller, and the build warns when such a host leaves `[native.panel]` unused.
+
+`ConfigError` gains `InvalidPanel`.
+
+#### Install iOS and Android updates at the next cold start
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [cfbf157](https://github.com/leptoskit/leptoskit/commit/cfbf157037ecd8bf7b0d6ffd55f16123e9627e8e)
+
+When `codepush.json` carries a release `track` object, the generated iOS and Android hosts drop the update bar. Each launch picks one release and keeps it for the whole process, so rotating, reopening a scene, or resuming from the background never swaps the running code or loses what the user typed. After the first confirmed screen, the host checks once in the background and stores any newer release. It installs at the next cold start, as a trial that rolls back if its first screen fails.
+
+While a release waits, a small dismissible card says it installs the next time the app opens. It follows the system's colours and text size, never takes focus, and offers no restart. Configurations without a `track` keep the update bar unchanged.
+
+#### Native apps say which screen you came to
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [af589bc](https://github.com/leptoskit/leptoskit/commit/af589bca6db995bac589061598c984455f3c578f)
+
+Going to another screen, or back, said nothing to someone who doesn't see it. Now the new screen's level 1 heading is where a screen reader goes. On iOS and Android, VoiceOver and TalkBack move to it. On macOS, Windows and Linux the screen reader says it, and in a terminal the cursor waits on it. A press on a tab leaves the screen reader on the tab, as in a phone's own tab bars.
+
+`Element::focus_on` does the same for any `Text` on a computer, where it did nothing before. A router of your own can provide `leptoskit_native::Arrival` as context for the same effect.
+
+#### Outline every change in a native app
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [b281545](https://github.com/leptoskit/leptoskit/commit/b2815453d08855c688c635468f890a5799133b30)
+
+A guided review on a phone outlined one element and said nothing about it. iOS, Android, and macOS apps now outline everything that changed on the screen, up to twelve elements, with the same colors and words as in the browser: "New", "Changed text, background", "Gone after".
+
+A platform host reads what to draw with the new `lk_devtools_overlay`, next to `lk_devtools_highlight`.
+
+#### Tooltips, hover styles and right-clicks in desktop windows
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1bb864d](https://github.com/leptoskit/leptoskit/commit/1bb864dc8b1e56934de97935b358021ef623ca2c)
+
+- `Element::tooltip("Rename")` shows the platform's own tooltip: `title` in a browser, and the system tooltip in macOS, Windows, and Linux windows.
+- `hover:` classes now apply in macOS, Windows, and Linux windows, as they do on the web. The window restyles the element itself, so moving the pointer never runs the app. `NativeSurface::hover` and `NativeSurface::hovered` do the same for a custom host.
+- `Element::on_hover` and `Element::on_context_menu` report from macOS, Windows, and Linux windows, which ignored them before. On Windows the menu key reports as well, and on a Mac so does a Control-click.
+- `DirectHost` now applies `active:` and `hover:` classes too, and `WidgetTester` has `hover` and `leave`.
+- Only elements that use one of these are tracked (`RareProps::tracks_hover`, `tracks_context_menu`, and `tooltip`), and phones and watches are never sent them.
+
+#### Lead a guided review from the phone
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [466f549](https://github.com/leptoskit/leptoskit/commit/466f5492f0413fb74be54c61b188db7a84c37d58)
+
+`leptoskit review --phone` now shows a card over the app on your phone, so you don't need the computer beside you. It says what changed at each step and what to try there, switches between **Before** and **After**, and takes comments: press **Comment**, tap an element, and write what should be different. After the last step you can approve the change or ask for more.
+
+**Hide** folds the card away, and it can be dragged to the top of the screen. It follows dark mode and the text size of the phone.
+
+The review decides what the card says and what its buttons do, with the new `Command::Panel` and `Event::Pressed`. The LeptosKit app on your phone needs to be built once with this version.
+
+#### iOS: suggestions lie on the page, and fields say more
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [94bc6df](https://github.com/leptoskit/leptoskit/commit/94bc6df52351acc79efe6122638d27a425693e71)
+
+In generated iOS apps, a popover that leaves the keyboard with its field, such as the list of a `ComboBox`, now lies on the page under the field. iOS showed it over the whole screen before: VoiceOver left the keyboard after each letter that opened it and couldn't go back to the field, and the list could sit behind the keyboard. It now takes the side of the field that has room, scrolls when it is longer than that, and follows the field when the page scrolls.
+
+`Element::focus_on` takes VoiceOver along to a text field, so a form can lead a person to what is wrong in it. Only the keyboard went there before. A `ColorPicker` is called what the app calls it instead of "Color", and the placeholder of an empty `TextArea` is read with the field instead of after it.
+
+After a press on a radio button, a tab or a segment, VoiceOver says that it is the selected one now, as it does in Apple's own apps.
+
+An empty landmark, such as the place toasts appear in, no longer hides the page behind it from VoiceOver.
+
+#### Follow the text size people set on their device
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [44c8743](https://github.com/leptoskit/leptoskit/commit/44c8743db6b05324be368d66dcb13a9b677cbd58)
+
+Text in an iOS, Windows, or Linux app now grows with the text size the person chose in their device's settings, as it already did in a generated Android app. The app measures the larger text and lays the screen out again, also when the setting changes while it runs.
+
+A new iOS, Windows, or Linux app does this by itself, and so does an existing iOS app after its next build. In an existing Windows or Linux app, add a line to your host program before it calls `start`:
+
+```rust
+// linux/src/main.rs
+if let Some(settings) = gtk::Settings::default() {
+	host.set_text_scale(leptoskit::gtk::text_scale(&settings));
+}
+
+// windows/src/main.rs
+app.set_text_scale(WindowsWindow::text_scale());
+```
+
+To follow a change while the app runs, call it again from `connect_gtk_xft_dpi_notify` on Linux, or when `WindowsWindow::take_settings_change` returns true on Windows.
+
+`NativeSurface`, `WasmHost`, and `DirectHost` have `set_text_scale`, and `leptoskit_gtk::text_scale`, `WindowsWindow::text_scale`, `AndroidBackend::text_scale`, and `leptoskit_uikit::text_scale` read the setting. `UIKitHost` follows it by itself. `WidgetTester::set_text_scale(2.0)` shows a test what someone with text twice as large sees.
+
+### Fixes
+
+- **Say an empty suggestion field's name once on Android.** TalkBack read an empty `ComboBox` as "City, drop-down list, City". It now says the name once. _Owner:_ Ifiok Jr. · _Introduced in:_ [d99cdc2](https://github.com/leptoskit/leptoskit/commit/d99cdc25ab4f797378a66e8f7c030a19d50a705d)
+
+#### TalkBack skips empty texts
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1a7068d](https://github.com/leptoskit/leptoskit/commit/1a7068dcdc038d30febff2bdb2aad9f9f8a89854)
+
+An empty `Text` in a labelled part of an Android app was a stop of its own: TalkBack said nothing there, and on Android 16 it read a guess at the whole screen. An app with a `ToastViewport` had two of them.
+
+A radio button drawn by the app, as in `SegmentedControl`, now says "selected" as Android's own does, and not "checked".
+
+#### Enter submits a field once, and TalkBack stays on it
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [7d89a11](https://github.com/leptoskit/leptoskit/commit/7d89a1160c5b46e13ce4f89d44509c077a564e75)
+
+In an Android app, pressing Enter in a text field moved focus to the whole page, and TalkBack read out everything on it. TalkBack now stays on the field. So does focus after Enter on a hardware keyboard, where the next Tab used to start from the top of the page.
+
+On Android 15 and later, Enter on a hardware keyboard also submitted the field twice.
+
+- **TalkBack returns to the field it was on.** When an Android app moved focus to a field, as a form does with the first one that is wrong, a password manager's suggestions opened over it. Once they closed, TalkBack went back to the button pressed before instead of the field and its error. _Owner:_ Ifiok Jr. · _Introduced in:_ [307587c](https://github.com/leptoskit/leptoskit/commit/307587ceeb01252d57db7a50be9a6b30a1250cc6)
+- **Say a form's error once on Android.** When a form is sent with a mistake in it, the app usually moves focus to the field that is wrong. TalkBack then read the error twice: once on the field, and once more because the field's description had changed. A changed `aria_description` is now announced only while TalkBack is on that element, as for a column that is sorted another way. _Owner:_ Ifiok Jr. · _Introduced in:_ [b36b9df](https://github.com/leptoskit/leptoskit/commit/b36b9df648f4b2b07de926db8c6ce84ed05eb1a3)
+
+#### Close a hint with the button that opened it
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [9759743](https://github.com/leptoskit/leptoskit/commit/97597431b63b2194e82302250f1c14eaa0d4a67a)
+
+On Android with TalkBack on, a second press on a button didn't close its hint: the hint went away and came back at once. Android doesn't tell an app where a double tap was, only that it was at 0, 0. The hint took that for a touch elsewhere and asked to close, and then the button opened it again. The place of TalkBack's cursor decides now. The same goes for a list of suggestions, which no longer asks to close when an option in it is pressed.
+
+Without TalkBack, apps that use `leptoskit_android` directly had this too. A press on the control that a popover hangs from is left to that control there now, as in generated apps.
+
+- **TalkBack says "Link" and "Tab".** Android has no word for a link or a tab, so in generated apps TalkBack called both a button. It now says "Link" and "Tab", or the app's own words: `ComponentLabels` has a `link` and a `tab` for `provide_component_labels`. _Owner:_ Ifiok Jr. · _Introduced in:_ [2ea36d3](https://github.com/leptoskit/leptoskit/commit/2ea36d3a5df38b252915700026ad3ee32eb335f5)
+- **Keep suggestions above the Android keyboard.** The first suggestions of a `ComboBox` could open behind the on-screen keyboard. Android moves a window that hangs from a field without counting how far the page has made room for the keyboard, and the list is now put back. _Owner:_ Ifiok Jr. · _Introduced in:_ [c423c76](https://github.com/leptoskit/leptoskit/commit/c423c76f01090b5165cee25eb2764d6c3141feb7)
+- **TalkBack says the page a "Next page" button led to.** On Android 14 the last press on "Next page" switched the button off, and TalkBack said the name of the control that got focus instead of "Page 2 of 2". Focus goes straight to the control beside it now, without a stop at the first one on the page, and a live region that changes while focus moves is read out after the control. The same goes for a page that moves focus with `Element::focus_on` and changes a `Status` at once. _Owner:_ Ifiok Jr. · _Introduced in:_ [af92d31](https://github.com/leptoskit/leptoskit/commit/af92d3139a154f9e596c5bf44b8b37c107ce1c5b)
+
+#### TalkBack says suggestions, and only what is news
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a903ec2](https://github.com/leptoskit/leptoskit/commit/a903ec2d6e8157675dd7acba2f7d960549f21e8d)
+
+The arrow keys in a `ComboBox` say the suggestion they are on. TalkBack repeated the number of suggestions instead, as it does for any live region with a name that also holds a text.
+
+A polite live region, such as `Status`, no longer reads itself out just because its screen opens, as on the other platforms. An `Alert` that appears below the visible part of a page is announced too.
+
+#### Enter goes to the next field on Android
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [eaf5e6b](https://github.com/leptoskit/leptoskit/commit/eaf5e6be4e00648bf8be844165dbe96c54355fe7)
+
+In a form on Android, Enter on a hardware keyboard goes to the next field again after typing. The app's answer to a letter named the return key "Done" once more, so Enter closed the keyboard and submitted the field instead.
+
+`submit_label` now also names the return key in a form. The order of the fields replaced it with "Next" or "Done".
+
+- **Android apps open a `Popover` again.** A generated Android app stopped when it opened a `Popover`, and so a `Menu` or `ComboBox`. The view the popover holds already had a parent, which Android's popup window refuses. It now opens. _Owner:_ Ifiok Jr. · _Introduced in:_ [87db7c3](https://github.com/leptoskit/leptoskit/commit/87db7c302f045322a5cc969246ef48e98bb202d9)
+
+#### Android popovers stay clear of the keyboard
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [b38798b](https://github.com/leptoskit/leptoskit/commit/b38798b448868be4e905632b775e0c97874f7f28)
+
+In generated Android apps, the list of a `ComboBox` stays beside its field and above the on-screen keyboard, which used to cover it. It moves along when the page scrolls or makes room for the keyboard, and stays on its side of the field when it gets shorter.
+
+A press on the control that a `Tooltip`, a menu or a `ComboBox` list belongs to is left to that control. A button that opens and closes its own hint used to open it again at once, and a press on a field took its suggestions away.
+
+When a menu inside a dialog closes, TalkBack goes back to the button that opened it.
+
+- **Start dark on a dark Android phone.** An Android app that follows the system now starts in dark colours when the phone is dark. Before, it started light and turned dark only when the view changed size or the phone's settings changed. iOS already did this. _Owner:_ Ifiok Jr. · _Introduced in:_ [1bb864d](https://github.com/leptoskit/leptoskit/commit/1bb864dc8b1e56934de97935b358021ef623ca2c)
+
+#### Android apps read right with TalkBack
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f5d6c1a](https://github.com/leptoskit/leptoskit/commit/f5d6c1a46ee8ecafeecf5de15dcecda0e1e29784)
+
+TalkBack was run on every page of a test app on Android 14 and 16, and generated Android apps now read what it missed:
+
+- Headings, lists and their positions, which Android 14 left silent, and short texts that both versions skipped.
+- The text inside a group or a tab panel that has a name. The name used to replace it.
+- An `Alert`, whose second event cut off its own words.
+- The label of a text field that holds a value or a placeholder, whether a toggle button is on, and how a table column is sorted, also at the moment it changes.
+- An alert or a status whose text is further down the page than the screen reaches.
+- The value of a `Slider` as "40" instead of "40.0". A swipe moves it by a whole step, also down.
+
+TalkBack says the name of the menu or the list that a popover holds, and goes from a `ComboBox` into its suggestions. A `Tooltip` is read without taking focus. A dialog or menu moves TalkBack to its `initial_focus`. When a button turns off while it has focus, as "Next page" does on the last page, focus goes to the nearest control instead of the first on the page.
+
+A `Select` no longer picks its first option by itself. It shows its placeholder until the app has a value, shows the headings of its groups, marks the chosen option in its list and starts there, does not let a disabled option be picked, and no longer loses a choice when the app draws at the same moment.
+
+A `Modal` opens on the side of the screen the app puts it, so a bottom sheet is at the bottom. A text field without a height class no longer cuts its text off.
+
+Right-to-left pages no longer stack their content against the right edge.
+
+#### Give native controls the app's own light or dark look
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [61d3800](https://github.com/leptoskit/leptoskit/commit/61d3800d8ca65469254f6434dbd960a511da51ab)
+
+An app set to light on a dark Mac or iPhone kept dark native controls: a slider lost its track and a text box its hint. The controls now follow the choice made with `appearance::set`, also in a sheet or a popover.
+
+A long hint in a `TextArea` on a Mac goes on to the next line. It was cut off at the right.
+
+#### Select on iOS and macOS says and shows what is chosen
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [74b53d4](https://github.com/leptoskit/leptoskit/commit/74b53d464c11c99d5a047c3f7c3a0453b0eb3441)
+
+VoiceOver on iOS said only the label of a `Select`, never the chosen option. It now says both. The menu names the groups of the options on iOS and macOS.
+
+On macOS a `Select` without a value showed its first option as if the app had chosen it, let a person pick options that are off, and dropped the first of two options with the same label. It now shows the placeholder until the app has a value.
+
+#### Fit text, switches and corners to their boxes
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1bb864d](https://github.com/leptoskit/leptoskit/commit/1bb864dc8b1e56934de97935b358021ef623ca2c)
+
+- **Padding on text:** padding and borders set directly on a `Text`, `TextInput`, `PasswordInput`, `NumberInput` or `TextArea` now move the text in from the edges on iOS, Android and macOS. Before, the box grew but the text stayed at its edge. `NativeSurface` passes the space to backends as the new `content_insets` property. Padding given as a percentage still takes its space in layout but does not move the text.
+- **Cut-off text on iOS:** text no longer loses its top or bottom after a screen change. A reused label kept the line height of the text it showed before.
+- **Switches on iOS:** generated apps scale a `Switch` to the space layout gives it, as `leptoskit_uikit` does, so the wider iOS 26 switch no longer runs past its row.
+- **`rounded-full` on macOS:** generated apps limit a corner radius to half the view's shorter side. Before, a larger radius made the view disappear.
+- **Text fields on macOS:** a field taller than its text centres the text and the placeholder.
+- **Placeholders:** on iOS and macOS a placeholder is a faded version of the field's own text colour, so it stays readable on dark fields.
+- **Pressables and VoiceOver:** generated iOS apps left every `Pressable` out of VoiceOver. It is now one button named by its label, on iOS and macOS, unless the app hides it with `aria_hidden`. One that the app stops hiding comes back, and `leptoskit_uikit` no longer shows VoiceOver a hidden one.
+- **The `switch` role:** a `Pressable` with this role is reported as the system's own switch, on or off, on iOS and macOS. Before, iOS and generated Mac apps ignored the role, and `leptoskit_appkit` reported a group.
+- **Popovers on macOS:** a popover opened again while it was still fading out now stays open.
+
+#### Fit text for people who turned on bold text
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f4dc534](https://github.com/leptoskit/leptoskit/commit/f4dc5343b19966af6f6656b523dd1145b76eac69)
+
+Someone can ask their device for bold text everywhere. iOS and Android 12 and later then draw every label heavier, which also makes it wider.
+
+- An iOS app measures its text again when Bold Text is switched on or off while it runs. Before, the heavier labels were cut off until the app was started again.
+- On iOS, a `TextArea` placeholder that is longer than its line continues on the next one in apps built on `leptoskit_uikit`. Before, it ran out of its box.
+- An Android app measures its text as heavy as Android draws it. Before, long labels lost their end.
+
+An iOS host you wrote around a `NativeSurface` yourself calls `leptoskit_uikit::fonts_changed()` and then `refresh_text_measurer` when `legibilityWeight` changes. `UIKitHost` does this by itself.
+
+#### `ComboBox` works on every native platform
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [0a48ef3](https://github.com/leptoskit/leptoskit/commit/0a48ef3e77c3a9b5eb8b3e04413dfad5f22c3a58)
+
+An option of a `ComboBox` could not be picked with a mouse or a finger in a native app, only with the keyboard. It can now.
+
+The list also took the keyboard away from its field on Windows and Android. On Windows it closed as soon as it opened, and on Android the field could not be typed in while it showed. On Linux the field selected its text when the list opened, so the second letter typed replaced the first. Typing now goes on while the list is open, and the arrow keys, Enter and Escape work, on iOS and Android with a keyboard connected.
+
+This holds for any `Popover` whose `initial_focus` names an element outside it: focus stays with that element. A press elsewhere still asks to close it, and so does going to another app on Windows and the Back gesture on Android.
+
+On Linux, under X11 without a compositing window manager, a press in any `Popover` could go to what was behind it, so menus could not be clicked either. That is fixed too.
+
+In generated iPhone and iPad apps, an open `Popover` closed by itself when accessibility software read the screen. It now closes only after a touch outside. A list under a field low on the screen opens above it when the on-screen keyboard leaves no room below.
+
+When a menu closes, focus goes back to its button in generated Mac, iPhone and iPad apps too, and a field that gets focus back on the Mac keeps its caret rather than selecting its text.
+
+#### Shrink Element, NativeProps, WireNode, and VNode layouts
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3f1c53e](https://github.com/leptoskit/leptoskit/commit/3f1c53e11b281d1694aa32a19e42cc24c9a5afb1)
+
+- Expose `leptoskit_yoga::Style::DEFAULT` and introduce `leptoskit_native::LayoutStyle` (`Option<Box<Style>>`, 1 word) for `Element.style` and `WireNode.style`, eliminating ~256 bytes of inline default-style traffic on every declarative node and making default checks/equality O(1).
+- Move 9 cold/large fields (`source`, `accessibility_label`, `aria`, `id`, `border_width`, `border_color`, `opacity`, `line_height`, `font_family`) from `NativeProps` into `RareProps` (still accessible by name via `Deref`/`DerefMut` and serialized identically on the wire), preserving `LogBudget`'s O(1) fast path for ARIA rows.
+- Box cold `Element` interactive metadata (`handlers`, `gesture`, `bindings`, `region`) into `ElementExtras` and simplify `Element::owns_nothing`, cutting `Element` by ~3.6× on 64-bit (~4.2× on `wasm32`) and cutting Wasmtime AOT guest instruction counts by ~50% and `native.build-1000` by 67% (3× faster).
+- Box `VNode::Island(Box<VIsland>)` in `leptoskit_web` (cutting `VNode` from 112 B to 32 B on 64-bit), outline generic UI kit builders in `components/kit.rs`, and add unit tests locking in `Element`, `NativeProps`, `LayoutStyle`, and `VNode` size bounds.
+
+#### Lay out right-to-left languages from the root
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bcf6a14](https://github.com/leptoskit/leptoskit/commit/bcf6a14c3c00a863fc8ae62199aaaf688b0ffdbe)
+
+Set the direction once, on the outermost element, and everything inside follows: `View().direction(l10n.locale().direction())`. Before, an Arabic or Hebrew screen had to set `Direction::Rtl` on every element. `Locale::direction` says which way a language runs.
+
+Tailwind's logical utilities work on every platform: `ms-*`, `me-*`, `ps-*`, `pe-*`, `start-*`, `end-*`, `border-s`, `border-e`, and `rounded-s`, `-e`, `-ss`, `-se`, `-es`, `-ee`. The `ltr:` and `rtl:` variants apply a class in one direction only.
+
+On the web, an element that sets its direction gets the HTML `dir` attribute instead of the CSS `direction` property.
+
+`Direction` is in the prelude, and has a third value, `Inherit`, and it is the default. A `match` over it needs one more arm; `Direction::is_rtl` is usually shorter.
+
+#### Keep typed text in fields without a value
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [5004cec](https://github.com/leptoskit/leptoskit/commit/5004cec9aaf6ca6a67c57167e1bd0648abc49f79)
+
+A text field that you give no `value` now keeps what the person types on every platform. Before, it lost each letter on the web, in the terminal, and on Linux and Windows as soon as the app redrew the screen, for example to show how many letters were typed. Generated iOS, Android, and macOS apps lost the text when anything else about the field changed.
+
+A field with a `value` works as before: it goes back to the value you render. When you take the value away, the field empties once and then belongs to the person typing in it.
+
+`NumberInput` now takes typed numbers in the terminal, where only the Up and Down keys worked, and it shows its value and reports changes on Windows, where it did neither. `NativeKind::is_text_field` tells a backend which kinds a person types into.
+
+On HarmonyOS, submitting a field without a `value` now sends the text in it instead of nothing.
+
+Backends can ask `NativeProps::field_text` and `NativeProps::field_text_after` what to write into a field.
+
+#### Half-ticked checkboxes on every platform
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [70c6bd8](https://github.com/leptoskit/leptoskit/commit/70c6bd8a03da315e669f8554cd0fb0089a6f2ea1)
+
+`Checkbox(false).indeterminate(true)` stands for several other boxes of which some are ticked. Only the web and Linux showed it. Now every platform does, and its screen reader says that the box is mixed. A press proposes the opposite of the box's own value, as on the web.
+
+VoiceOver on iOS also says it in the user's language for a control you drew yourself with `aria_checked` or `aria_pressed`, where it read the English word "mixed".
+
+TalkBack has no word of its own for such a box and called it "not checked". It now says "Partially checked", or what the app puts in the new `partially_checked` of `ComponentLabels`.
+
+- **Let a field on iOS follow the app again.** On iOS 26, a text field with the keyboard could stop showing what the app gave it. A message the app cleared after sending it stayed in the field until the next letter. The keyboard sometimes reports an edit for text that the app has just put there, and the field then waited for an answer to it that never came. _Owner:_ Ifiok Jr. · _Introduced in:_ [6a70d1f](https://github.com/leptoskit/leptoskit/commit/6a70d1f4beecbbf0c10cee684e3455694c5f6a89)
+- **Show a chosen radio button on iOS without a box.** A chosen `Radio` or `Checkbox` in a generated iOS app had a filled box behind its picture, because UIKit draws one for its own kind of button while it is selected. A chosen radio button is a circle with a dot now, and a ticked box is only the box, as in an app that uses `leptoskit_uikit` directly. _Owner:_ Ifiok Jr. · _Introduced in:_ [c364cba](https://github.com/leptoskit/leptoskit/commit/c364cbaa055b717d933cc57343d7c0b634cee0e4)
+- **Keep VoiceOver inside a dialog the app draws.** An element with `aria_modal(true)` now holds VoiceOver on iOS while it is in sight, and VoiceOver goes to it when it opens. Before, the page behind it could still be read and pressed. On macOS the element now says that it is modal. _Owner:_ Ifiok Jr. · _Introduced in:_ [7cbc838](https://github.com/leptoskit/leptoskit/commit/7cbc8381b88494604152a30bc1c0a271193a2fb3)
+
+#### Open a modal from a menu on iPhone and iPad
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [7971720](https://github.com/leptoskit/leptoskit/commit/79717200e9f42d9af5c86cfbf425735117314b4f)
+
+On iOS a `Modal` that opened as a `Popover` closed could stay off the screen, as when a menu's item asks "Delete this note?". UIKit shows nothing over a presentation that is on its way out, and takes down whatever is over it. An overlay now waits until the other one is gone, and one that was taken down along with another comes back.
+
+A popover that is opened again while it is still closing comes back too, and one removed from the page while it is still opening no longer stays on screen.
+
+- **Stop a finished pulse from playing on in later iOS screens.** On iOS, a view or label that wore a repeating animation kept it after it left the screen, and passed it to the next element that got the same view. After one pulsing loading line, unrelated buttons, cards and sheets faded in and out for as long as the app ran. A view now leaves its animations behind. _Owner:_ Ifiok Jr. · _Introduced in:_ [7859ec5](https://github.com/leptoskit/leptoskit/commit/7859ec5fa34ca22adc4a7e047307d21afc41c145)
+- **Read a labelled row whose parts are hidden on iOS.** A row with an `aria_label` whose parts are all `aria_hidden` was silent in VoiceOver. It is now read once, by its label. A labelled group with parts to read stays a group. A scroll view also moves back when what it holds gets shorter than where it had scrolled to. It used to count its own scroll bar as content, so a page that got shorter kept empty space below it, or went out of sight. _Owner:_ Ifiok Jr. · _Introduced in:_ [a394d29](https://github.com/leptoskit/leptoskit/commit/a394d29006073cfb776553016c73a6f3ee30c981)
+- **VoiceOver says a table's new order.** On iOS a press on the header of a sortable column says how the table is sorted now. VoiceOver kept quiet, and the order was heard only on coming back to the header. The same goes for every control but a text field: when a press gives it another `Element::aria_description`, VoiceOver reads that out. _Owner:_ Ifiok Jr. · _Introduced in:_ [90d17c3](https://github.com/leptoskit/leptoskit/commit/90d17c344270eda5bda90f20dc4d75c54ee3b854)
+- **VoiceOver goes through a scrolled page in order.** On iOS, swiping through a page that was scrolled part of the way jumped to the tab bar in the middle of it, and stuck at the page's last element. VoiceOver now goes through all of a `ScrollView` before what is around it. _Owner:_ Ifiok Jr. · _Introduced in:_ [2b856dc](https://github.com/leptoskit/leptoskit/commit/2b856dc24a96010870be973f105f75841f847dad)
+- **Show an iOS switch's knob on a white track.** In a generated iOS app, a `Switch` takes the text colour for its track. On a dark screen with white text, a switch that is on had a white knob on a white track. The knob is now black while the track is nearly white. _Owner:_ Ifiok Jr. · _Introduced in:_ [3e22abf](https://github.com/leptoskit/leptoskit/commit/3e22abff13bfb618e89d566b79e5efe863af9b22)
+
+#### Tables for VoiceOver on iOS
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3a5f333](https://github.com/leptoskit/leptoskit/commit/3a5f3331c19c7dc4be2cee2fa290f66693882fb4)
+
+VoiceOver knows a `DataTable`, and any view with the role of a table, as one on iOS: it says the row and the column a cell is in with the column's header, and a cell is one stop for all the text in it. Each text was a stop of its own that said nothing of its column.
+
+A `Slider` whose page turns to a right-to-left language while it is open fills its track from the right side.
+
+- **Survive a Mac field that gets the keyboard off screen.** AppKit's password autofill looks at a text field a moment after it got the keyboard. When the field's window was closed by then, or not shown yet, AppKit could raise an exception that ended the app. _Owner:_ Ifiok Jr. · _Introduced in:_ [54d3601](https://github.com/leptoskit/leptoskit/commit/54d36013c1ec21e2a779efe98162d52c804b9440)
+- **Tab passes over the scroll bars on a Mac.** With Keyboard Navigation on, AppKit counts a scroll view's bars among the controls that Tab goes to. In a LeptosKit app the way from the last control of a page to the tabs below it went over "vertical scroll bar" and "horizontal scroll bar". They no longer take the keyboard. A page still scrolls to the control that does. _Owner:_ Ifiok Jr. · _Introduced in:_ [7837d77](https://github.com/leptoskit/leptoskit/commit/7837d77e6aedef581872794a57ed76b152cc6c7c)
+
+#### The caret stays while typing on a Mac
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [4818358](https://github.com/leptoskit/leptoskit/commit/48183589ff19d01ea792573aec792ce2b438f368)
+
+On macOS the caret of a `TextArea` jumped to the end when the app replaced its text, and that of a `TextInput` kept its old distance from the start, so typing 12345 into a field that shows 12,345 gave 12,354. It now stays before the same text as it was, or as far along as the new text reaches, as on every other platform.
+
+In a Rust app that hosts `leptoskit_appkit` itself, the keyboard also goes back to what had it when a `Popover` closes, and a text field gets its caret back with it.
+
+#### Say what a described control is on a Mac
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bbbcf5e](https://github.com/leptoskit/leptoskit/commit/bbbcf5ef756c813ed2cc005361b3282c063db3e6)
+
+VoiceOver said only the name of a button, field, drop-down or radio button in a generated Mac app once the app said anything more about it, such as a description, an error, or that it is required. "Country" came without "pop up button", and "Seats" without "edit text" or its value. It now says what the control is, as it does for one without a description.
+
+`aria_hidden` had no effect on most of AppKit's controls and on pictures: VoiceOver stopped at a decorative picture without a word. They are left out now, in direct AppKit hosts too.
+
+A `TextArea` gives its name, description and placeholder to the text that takes the keyboard. They were on the scroll view around it, so VoiceOver didn't say them when Tab came to the text.
+
+- **Say a sortable column's name once per cell on the Mac.** VoiceOver reads a column's header before each cell, and one with a button in it came out as "Name, button, Name". In a generated Mac app it is now "Name". _Owner:_ Ifiok Jr. · _Introduced in:_ [068b22e](https://github.com/leptoskit/leptoskit/commit/068b22e11346fbf5f4bedbe4b350a9b8d597fd08)
+- **Read a hint out on macOS when it opens.** A `Tooltip` that opened on macOS was silent for a person with VoiceOver: nothing in a hint takes focus, so VoiceOver never came to its words. It now says them when the hint opens, as the screen readers on iOS, Android, Windows and Linux do. _Owner:_ Ifiok Jr. · _Introduced in:_ [d208bea](https://github.com/leptoskit/leptoskit/commit/d208beab6f2f62b3c7cda1225a6d9f1962ea250d)
+- **Open a link with VoiceOver on a Mac.** In an app on macOS, opening a link with VoiceOver's own keys (Control, Option and Space) brought up an empty VoiceOver menu called "Jump" over the new page, which stayed until Escape. VoiceOver opens it when the page changes before it has finished pressing the link, so the link now follows a fifth of a second later. A click, Space and Return open it at once, as before. _Owner:_ Ifiok Jr. · _Introduced in:_ [690b6a1](https://github.com/leptoskit/leptoskit/commit/690b6a1ff2a7f6af42385bcf58e383d8bfd86bd4)
+- **Open context menus in Mac windows behind another.** Up to macOS 26, a right click on a widget with `on_context_menu` did nothing while its window didn't have the keyboard, such as when another app was in front. Other apps open their menus there, and LeptosKit apps do now. _Owner:_ Ifiok Jr. · _Introduced in:_ [a0c5e29](https://github.com/leptoskit/leptoskit/commit/a0c5e29f7bdd6d69a09ab742d9b42260d0caa9e4)
+- **Take VoiceOver to a new page on the Mac.** When a page asked for focus on its heading, a generated Mac app only said the heading. VoiceOver stayed where the pressed link had been, and its next step went past the page. The heading now takes the keyboard until the person moves on, so VoiceOver reads on from there and so does Tab. _Owner:_ Ifiok Jr. · _Introduced in:_ [0dffa09](https://github.com/leptoskit/leptoskit/commit/0dffa09c637428a5087c886e4344a22e62f71bf0)
+- **Open the Mac's password menu under the field.** The menu macOS offers in a password field, with 1Password and Passwords in it, opened on top of what was typed. It now opens just below the field. _Owner:_ Ifiok Jr. · _Introduced in:_ [61d3800](https://github.com/leptoskit/leptoskit/commit/61d3800d8ca65469254f6434dbd960a511da51ab)
+
+#### Leave room for scroll bars on a Mac with a mouse
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [684c373](https://github.com/leptoskit/leptoskit/commit/684c37351c27d336797be3202c6b4428627b1705)
+
+With a mouse, or with "Show scroll bars: Always" in System Settings, macOS puts a bar beside the content instead of over it. A page was laid out as if the bar weren't there, so it covered the right edge, and a second bar came up below for what was hidden. Generated Mac apps also showed empty bars around everything that could scroll.
+
+The layout now leaves the bar's width free while there is more content than fits, as a browser does. A generated app follows the setting while it runs, such as when a mouse is plugged in. A bar without anything to scroll is hidden.
+
+`HeadlessBackend::set_scroll_bar_width`, `NativeSurface::scroll_bars_changed` and `lk_app_set_scroll_bar_width` are new, for hosts that draw the widgets themselves.
+
+- **Scroll a page to the control with focus on macOS.** In a generated Mac app, Tab could move the keyboard to a control further down a `ScrollView` while the page stayed where it was, so the person couldn't see what they were about to press. AppKit doesn't scroll for this by itself. The page now moves as little as it takes to show the control and its focus ring, and so does every `ScrollView` around it. A mouse press scrolls nothing. _Owner:_ Ifiok Jr. · _Introduced in:_ [44862b8](https://github.com/leptoskit/leptoskit/commit/44862b8b53a46f37343e958062915adad8d128ff)
+- **Say a slider's number on the Mac.** VoiceOver said how far along a slider was, such as "25%" for 3 days of 1 to 9. It now says the number, as on every other platform, or the words of `aria_value_text`. _Owner:_ Ifiok Jr. · _Introduced in:_ [8d9d8a4](https://github.com/leptoskit/leptoskit/commit/8d9d8a4b7cedbab5ebf296119a6af32498df3f10)
+- **Say which tab of how many on a Mac.** VoiceOver says "1 of 6" for a tab in a generated Mac app: a view with `Role::TabList` now names the tabs inside it, however deep they are. Before, VoiceOver said only that it was a tab. _Owner:_ Ifiok Jr. · _Introduced in:_ [33f2dd0](https://github.com/leptoskit/leptoskit/commit/33f2dd02fa75f95a8b79a77b0c556b4110b875e3)
+- **Reach views that come later with Tab on macOS.** AppKit works out where the Tab key goes once, as a window opens. In a Mac app everything the app showed after that, such as the next page, a field that a choice brings up, or a dialog's changed content, could be out of the keyboard's reach. The order now follows what the window shows. _Owner:_ Ifiok Jr. · _Introduced in:_ [1061200](https://github.com/leptoskit/leptoskit/commit/106120008e3e5f65eaa736b2a1d9a6c73d42e602)
+- **Read tables with VoiceOver on macOS.** A `Table` in a generated Mac app was a table by name only: VoiceOver found neither its rows and columns nor the header over a cell. It now tells how large the table is, where each cell is, and which column and row headers belong to it, as it already does on iOS. A `grid` or `treegrid` counts as a table too. _Owner:_ Ifiok Jr. · _Introduced in:_ [56828ab](https://github.com/leptoskit/leptoskit/commit/56828abed6d2e93d0ec6e03966c7a97935bc4119)
+- **Leave a text area with Tab on macOS.** Tab in a `TextArea` of a Mac app typed a tab character, so the keyboard couldn't get past the field with the keys that work everywhere else. Tab now goes to the next control and Shift+Tab to the one before, as on the web, Linux and Windows. Option+Tab still types a tab. _Owner:_ Ifiok Jr. · _Introduced in:_ [e1c4003](https://github.com/leptoskit/leptoskit/commit/e1c400340a7e454893013632c5fe66dafa403f4f)
+- **Reach macOS pressables with the keyboard.** With Keyboard Navigation on in System Settings, Tab now stops at a `Pressable` in a macOS app with a Swift host, as it does at a `Button`. Space or Return presses it, a focus ring shows where the keyboard is, and it reports `NativeEvent::Focus` and `NativeEvent::Blur`. Before, Tab passed it by. A click still leaves the keyboard where it was. _Owner:_ Ifiok Jr. · _Introduced in:_ [5756767](https://github.com/leptoskit/leptoskit/commit/575676716a924db10c6458f0fc2db67615b63837)
+
+#### Expand binary render wire and optimize native renderers
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [acce059](https://github.com/leptoskit/leptoskit/commit/acce0594f2bf26bc4db8ff76fba46d18a7cdf097)
+
+- Switch the macOS host controller from `lk_app_render` JSON decoding to `lk_app_render_pending` and `lk_app_render_binary`, matching iOS and Android.
+- Expand the `LKB1` binary render transaction (bits 27–30) with typed encodings for `id`, `scroll_offset`, `focused`, `focus_request`, `overlay`, `slider`, `progress`, text-input props (`read_only`, `max_length`, `autocorrect`, `autocomplete`, `keyboard`, `capitalize`, `submit_label`), and all 21 platform-rendered `aria` fields across Rust, Swift, and Kotlin, eliminating `NativeProps::clone()` and JSON serialization on virtualized lists, scroll views, overlays, inputs, and ARIA widgets.
+- Avoid O(N) per-child `NSView.subviews` copies on macOS append (`MacWidgetRenderer`) and track active overlays, scroll views, editors, and Rive nodes in sets on macOS, iOS, and Android so post-commit sweeps are O(1) when absent.
+- Skip redundant release-mode Wasm guest `Element::validate()` (the host validates every assembled tree natively), reuse leaf elements by value without constructing dummy `Element::view()` placeholders, and add `font_family` to `LogBudget`'s O(1) prop-size fast path.
+
+#### Let native apps show as much as they have memory for
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f473cd8](https://github.com/leptoskit/leptoskit/commit/f473cd84b59964585dc1e51e46bddfb4ae91384e)
+
+A native app no longer stops with a render limit error because a screen holds a lot. These limits are gone:
+
+- 4,096 elements on the screen
+- 64 KiB of text and other properties in one element, and 4 MiB in all of them
+- 32 MiB of changes waiting to be drawn, and 64 MiB in one update
+- 16 MiB of copied screen reader text. Labels past that are now cut short, and the app keeps running.
+
+An app may now use 512 MiB of memory instead of 64 MiB, and run five times as many instructions in one turn. It still stops if it passes either of them, for example when it changes its interface in a loop that never ends.
+
+When Rust plugins answer many calls in a row and each answer changes much of the screen, the platform now draws in between.
+
+A text with more than 65,535 styled spans, or an animation with more than 255 keyframes, no longer stops the app either. On Android, spans with an underline, a link, or a size of their own now keep their colors and weights.
+
+In `leptoskit_wasm`, `MAX_RENDER_ALLOCATED_NODES`, `MAX_NODE_PROPERTY_BYTES`, and `MAX_RENDER_COMMIT_BYTES` are removed, and `MAX_RENDER_WORK` is a `u64`.
+
+- **Show digits for a number field on phones.** A `NumberInput` brought up the keyboard with letters on iOS and Android unless the app chose another. It now shows digits, a decimal separator and a minus sign, as `<input type="number">` does in a phone's browser. On Android, letters of a hardware keyboard no longer get into it, and `Keyboard::Date` and `Keyboard::Time` bring up digits too. _Owner:_ Ifiok Jr. · _Introduced in:_ [1cab086](https://github.com/leptoskit/leptoskit/commit/1cab086e0cbbb816d1be1adadfa9a0c43ca0c7b4)
+
+#### One rule for what screen readers announce
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a50752a](https://github.com/leptoskit/leptoskit/commit/a50752ad5444edebd5f3925b7f2c27e38d57eb82)
+
+A polite live region, such as `Status`, no longer reads itself out on iOS and macOS just because its screen opens. It speaks when its text changes, as it already did on Linux and the web. To announce something new, keep the region on the screen and change its text.
+
+An `Alert` is announced as soon as it appears. In apps that use `leptoskit_appkit` or `leptoskit_windows`, which includes generated Windows apps, it was silent until its text changed.
+
+#### Keep every letter typed into a text field on a phone
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1bb864d](https://github.com/leptoskit/leptoskit/commit/1bb864dc8b1e56934de97935b358021ef623ca2c)
+
+Text fields on Android and iOS keep what a person types while the app works out its answer. Before, Android put the old text back after each letter and moved the cursor to the start, so "hello" came out as "olleh". iOS dropped letters typed quickly.
+
+A field still shows the app's own value once the app has answered, so an app can refuse or rewrite what was typed. The cursor then stays where the person was typing. A field without a value keeps its text on Android too.
+
+- **Let plugin calls made at once wait their turn.** An app that allowed large HTTP replies could only have two requests running on a device: a third made at the same time failed at once, although each reply was small. Calls to async plugins now wait for room, in the order they were made, and four of the largest replies fit at a time instead of two. A finished reply keeps only its own size reserved. _Owner:_ Ifiok Jr. · _Introduced in:_ [3366ade](https://github.com/leptoskit/leptoskit/commit/3366ade3771d1d509a4487659316babe8d95f3ca)
+- **Menus open beside their button on phones and Macs.** In a generated iOS, Android or macOS app, a `Popover` inside a container with padding or a place of its own opened too far down and to the right, by as much as the container was from the corner of the screen. That is every `Menu` and `ComboBox`, whose button and list share a container. On Android the list could end up below the screen. `Flattener::for_backend` now picks the flattener that suits how a backend shows overlays. _Owner:_ Ifiok Jr. · _Introduced in:_ [6c32522](https://github.com/leptoskit/leptoskit/commit/6c325224012b6e28e4f7a6aaa0f0b22c6f9f6209)
+- **Show a download notice only while an update is eligible.** The iOS and Android hosts recheck a staged release without consuming the app's one-time rollout prompts. The notice stays hidden during protected work and snoozes. Dismissing a download hides the same bundle across windows and restarts. _Owner:_ Ifiok Jr. · _Introduced in:_ [cfbf157](https://github.com/leptoskit/leptoskit/commit/cfbf157037ecd8bf7b0d6ffd55f16123e9627e8e)
+
+#### Readable plain controls on the Mac
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [04502f9](https://github.com/leptoskit/leptoskit/commit/04502f9e9e308c506e749929107bf032d21dbf53)
+
+A `TextInput`, `TextArea` or `Button` without a background of its own took the text color of the page but kept the fill of the system's theme. On a dark page under the light theme that was white text on white. On macOS such a control now takes the theme that suits its text: the dark one for light text, and the light one for dark text. A color that shows on either changes nothing. The color of selected text follows too, also in a field that has a background. A plain `Button` of a generated Mac app now shows its title in the app's text color.
+
+In a Rust app that hosts `leptoskit_android` itself, the fill of a plain `Button` suits its text in the same way.
+
+On iPhone and iPad the text cursor now stays in place when the app replaces a letter and its separate accent with one accented letter, or the other way round.
+
+#### Slim native host features, linker flags, and size profiles
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [c4b660e](https://github.com/leptoskit/leptoskit/commit/c4b660e3ecac9dcd9b54d440a2a2a7fbd8c49dd9)
+
+- Generate native host manifests with `leptoskit_bridge_ffi`'s slim `app-core` feature and enable `updates`, `codepush-http`, `dev-reload`, `detailed-errors`, and `rive` only when the app or build mode requires them.
+- Gate desktop runner `dev-reload` and `rive` hooks behind optional features and drop unused `codepush-http` from TUI runners; apply `bundle.optimize` release profiles to Linux, Windows, and TUI desktop runners too.
+- Disable default `wat` and `detailed-errors` features on `leptoskit_wasm` in the `leptoskit` facade crate.
+- Gate the full Rust widget backends in `leptoskit_appkit` and `leptoskit_uikit` behind a default `backend` feature so `leptoskit_bridge_ffi` only compiles `AppKitTextMeasurer` and `UIKitTextMeasurer` for generated macOS and iOS apps.
+- Add `strip = "symbols"` and `opt-level = 3` overrides for hot runtime crates (`wasmi`, `wasmi_core`, `wasmi_ir`, `leptoskit_yoga`, `leptoskit_native`) in `HOST_SMALLEST_PROFILE`.
+- Add `-fvisibility=hidden -fvisibility-inlines-hidden -Wl,--exclude-libs,ALL -Wl,--icf=safe` to Android CMake builds and Swift `-Osize` + whole-module optimization + Clang `-Os` to Apple Release builds.
+
+#### Say why an app stopped
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e3166fc](https://github.com/leptoskit/leptoskit/commit/e3166fc4419afe12fc2586d4748a03a39d810593)
+
+An app that can't go on shows the reason instead of its page, or "This app could not open. Close it and try again." On Android, TalkBack said only "leptoskit-error", a name meant for tests: it was the view's `contentDescription`, which TalkBack says instead of the text. The name is the view's resource id now, so tests find it with `By.res("leptoskit-error")` instead of `By.desc("leptoskit-error")`, and TalkBack says the message.
+
+On iOS, VoiceOver goes to the message when it appears, and on macOS it says it. Until now it stayed on what was no longer there.
+
+#### Tables say more to screen readers
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [d633164](https://github.com/leptoskit/leptoskit/commit/d63316407e7434fefd350ebe1d5d71d680dca417)
+
+The button of a sorted column in a `DataTable` now says which way it sorts, on every platform. Before, only `aria-sort` did, which reaches the web alone and not every browser's screen reader. The words are `ascending` and `descending` in `TableLabels`. An app that names every field of `TableLabels` has to add the two, or end with `..TableLabels::default()`.
+
+In a generated Android app TalkBack knows how many rows and columns a table or grid has, and where each cell is.
+
+The rows of a `VirtualizedDataTable` were items of a list to a screen reader, not rows of the table. They are rows now, and each says which one it is with `aria-rowindex`.
+
+#### TalkBack reads the heading after Back, and counts tabs
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [52eeb57](https://github.com/leptoskit/leptoskit/commit/52eeb57e405bcc5d2246c0cd08c65998de7bf272)
+
+In generated Android apps, TalkBack moved to the heading of the screen someone came back to but often said nothing: it ignores a view that gets its cursor back within a second, and the renderer used the text that had it again for the heading. That text is no longer used again.
+
+A `Role::TabList` counts its tabs: "Notes, tab, 2 of 3".
+
+- **Keep roles on Android when a page follows another.** An Android app makes the texts of a new page from those of the last one. Such a text lost what the app says of it, so after the first change of page TalkBack no longer called a heading a heading, and didn't stop there when a person moved from heading to heading. The same went for every other role and state on a text. _Owner:_ Ifiok Jr. · _Introduced in:_ [df99aeb](https://github.com/leptoskit/leptoskit/commit/df99aeb551e16abbd36334be564d67e6cff512d3)
+- **Have TalkBack say every change it is told about.** TalkBack may leave out what a view has to say for half a minute after it last spoke, so that a clock or a download doesn't talk all the time. That also took the number of suggestions after the first letter, and what a button did when a person pressed it again. Live regions, buttons and sliders ask to be heard every time now. _Owner:_ Ifiok Jr. · _Introduced in:_ [37fd696](https://github.com/leptoskit/leptoskit/commit/37fd6967a230e099f38e74ddb9e250aff339ad34)
+- **Android: TalkBack stays on a new screen's heading.** For someone with a keyboard, a braille display or a remote, TalkBack left the heading of a new screen at once for the first control, on the way in and after going back. The heading, or any other text that `Element::focus_on` leads to, now holds input focus until the person moves on, and the next Tab goes on from there. _Owner:_ Ifiok Jr. · _Introduced in:_ [db09de2](https://github.com/leptoskit/leptoskit/commit/db09de2c96056cf1e344b3183c3b528abeefda28)
+
+#### An unreadable picture no longer stops a released app
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bdc3d34](https://github.com/leptoskit/leptoskit/commit/bdc3d34eefe1e597c17b1a954f36a331ea95fe3e)
+
+An `Image` whose file was gone, or whose source was a web address, a `data:` URL or a bad `asset://` path, replaced a whole iOS, Android or macOS app with the error screen, in release builds too. A release build now logs the source and leaves the image empty, as it did for a missing asset. A debug build still stops and names the source.
+
+The generated iOS, Android and macOS apps also load a picture by its plain path, and Android by an `android.resource://` URI, as the guide says.
+
+#### Lead VoiceOver back when an overlay closes
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f0b4fe8](https://github.com/leptoskit/leptoskit/commit/f0b4fe8ec48cbcba0943f5118d23251e84cdf5bc)
+
+On iOS VoiceOver started again at the top of the page after a dialog, a sheet, a menu or a popover had closed. It goes back to the control that opened it now, unless the app sends it somewhere else, as it does with a new page or `Element::focus_on`.
+
+- In a dialog that opens on one of its buttons VoiceOver starts at the title, as in the alerts of the system. It said the name of the button and nothing of the question.
+- A `Tooltip` lies on the page and is read out once. It was a popover that VoiceOver moved into, with the rest of the page out of reach.
+- A sheet keeps clear of a camera on one side of the screen, as on a folded iPhone Duo.
+- An overlay that opens again starts where it did the first time, and not where VoiceOver was when it closed.
+
+- **VoiceOver finds what a press just opened.** After a press opened a part of a page on iOS, VoiceOver's next swipe passed over it, because it still knew the page as it was. It is told now when something comes or goes. A slider says "40" and no longer "40.0". In a generated app, pages also stay clear of the camera on a phone held sideways, and of the clock on a folded iPhone Duo. _Owner:_ Ifiok Jr. · _Introduced in:_ [6be7275](https://github.com/leptoskit/leptoskit/commit/6be7275d23e138a88eee9311b5cbd1072310a8da)
+
+#### Optional wasmi host feature, cached wasm-opt, fast imports
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [db5ca1f](https://github.com/leptoskit/leptoskit/commit/db5ca1f729e31d6af861e10b4f169bbba38a4425)
+
+- Make `wasmi` optional behind the default `interpreted` feature on `leptoskit_wasm` and add `compiled-only` features on `leptoskit` and `leptoskit_bridge_ffi` so precompiled Wasmtime AOT hosts without OTA Wasm fallback can omit `wasmi` (~647 KB / 30% smaller stripped host shared library).
+- Cut `leptoskit_wasm` `node_insert` hot-path map lookups from 11 to 4, avoid allocating in `budget::commit_bytes` when no node sets `id` or `aria`, and cache the host `wasmtime::Engine` in a `OnceLock` across precompiled guest loads.
+- Add content-addressed caching (`optimize_guest_cached`) for native guest `wasm-opt` runs under `<target_dir>/leptoskit/cache/guest-opt/`.
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Features

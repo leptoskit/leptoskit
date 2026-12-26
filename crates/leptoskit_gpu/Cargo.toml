@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_gpu"
-version = "0.5.1"
+version = "0.5.2"
 authors.workspace = true
 categories = ["graphics", "rendering", "gui"]
 edition.workspace = true

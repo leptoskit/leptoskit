@@ -4,6 +4,403 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+- **TalkBack says "Link" and "Tab".** Android has no word for a link or a tab, so in generated apps TalkBack called both a button. It now says "Link" and "Tab", or the app's own words: `ComponentLabels` has a `link` and a `tab` for `provide_component_labels`. _Owner:_ Ifiok Jr. · _Introduced in:_ [2ea36d3](https://github.com/leptoskit/leptoskit/commit/2ea36d3a5df38b252915700026ad3ee32eb335f5)
+
+#### Tell TalkBack about roles and states
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [126942c](https://github.com/leptoskit/leptoskit/commit/126942c16ccd3d023cc3fed99b47cd075fd87be6)
+
+In a generated Android app, TalkBack now hears each element's role, its place in a list, and whether it is checked, pressed, selected, expanded, required, invalid, or read-only. A person can expand and collapse a control with TalkBack's own actions. Dialogs announce themselves by name, and a named link or picture reads as one item.
+
+Apps built on the `leptoskit_android` backend get the same. Before, that backend ignored every role, state, and live region, and swapped the expand and collapse actions.
+
+`Status` and `Alert` announce their changes in generated apps without `aria_live`. HarmonyOS reads an element's description and value text, and a named link or picture as one item.
+
+#### Fit text, switches and corners to their boxes
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1bb864d](https://github.com/leptoskit/leptoskit/commit/1bb864dc8b1e56934de97935b358021ef623ca2c)
+
+- **Padding on text:** padding and borders set directly on a `Text`, `TextInput`, `PasswordInput`, `NumberInput` or `TextArea` now move the text in from the edges on iOS, Android and macOS. Before, the box grew but the text stayed at its edge. `NativeSurface` passes the space to backends as the new `content_insets` property. Padding given as a percentage still takes its space in layout but does not move the text.
+- **Cut-off text on iOS:** text no longer loses its top or bottom after a screen change. A reused label kept the line height of the text it showed before.
+- **Switches on iOS:** generated apps scale a `Switch` to the space layout gives it, as `leptoskit_uikit` does, so the wider iOS 26 switch no longer runs past its row.
+- **`rounded-full` on macOS:** generated apps limit a corner radius to half the view's shorter side. Before, a larger radius made the view disappear.
+- **Text fields on macOS:** a field taller than its text centres the text and the placeholder.
+- **Placeholders:** on iOS and macOS a placeholder is a faded version of the field's own text colour, so it stays readable on dark fields.
+- **Pressables and VoiceOver:** generated iOS apps left every `Pressable` out of VoiceOver. It is now one button named by its label, on iOS and macOS, unless the app hides it with `aria_hidden`. One that the app stops hiding comes back, and `leptoskit_uikit` no longer shows VoiceOver a hidden one.
+- **The `switch` role:** a `Pressable` with this role is reported as the system's own switch, on or off, on iOS and macOS. Before, iOS and generated Mac apps ignored the role, and `leptoskit_appkit` reported a group.
+- **Popovers on macOS:** a popover opened again while it was still fading out now stays open.
+
+#### Going back leads to the link that was opened
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [302ccb3](https://github.com/leptoskit/leptoskit/commit/302ccb38596653d2cac154301ac84547b1f0559f)
+
+In a native app, going back moved a screen reader's cursor to the heading of the screen, and someone in a long list had to find their place again. It now moves to the link they had followed, or to the heading when the link is gone. Links in a `For` are built later, and there it is still the heading.
+
+`Arrival::lead_to` is new, for an app with a router of its own.
+
+#### The caret stays at the text being typed
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [6569644](https://github.com/leptoskit/leptoskit/commit/6569644c11042f78fac39fca7f985189e3bd9169) · _Last updated in:_ [4818358](https://github.com/leptoskit/leptoskit/commit/48183589ff19d01ea792573aec792ce2b438f368)
+
+When your app replaces the text of a field someone is typing in, the caret now stays before the same text as it was. A field that groups the digits of a number keeps the caret at the digit just typed, and picking a suggestion puts it behind the suggestion. On Linux, Windows and in the terminal, and in a Rust app that hosts `leptoskit_android` itself, the caret kept its old distance from the start: typing 12345 into a field that shows 12,345 gave 12,354. On the web it jumped to the end, also when the person was correcting a letter in the middle. Generated iOS and Android apps already did this.
+
+A backend of your own can use the same rule: `leptoskit_native::caret_in_new_text`.
+
+#### A `ComboBox` says its suggestions
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [fdf7e60](https://github.com/leptoskit/leptoskit/commit/fdf7e60d9c0f5d13c2ab42719a6479d96440c730)
+
+The list of a `ComboBox` opens while focus stays in the field, so screen reader users did not learn that it was there. They now hear how many options it shows, "Suggestions: 3", or that nothing matches. On iOS, Android, macOS, Windows and Linux they also hear each option the arrow keys move to, which only browsers said, and whether it can be picked.
+
+`ComponentLabels` holds these words as `suggestions`, `no_matches`, `loading` and `unavailable`, so an app translates them once. `empty_text` and `loading_text` still set them for a single `ComboBox`. The new `component_labels()` returns the words in force, for component libraries that have built-in words of their own.
+
+#### Translate the words built into components
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [c051089](https://github.com/leptoskit/leptoskit/commit/c0510895fbce46e02ef86f8f5724fea44906b508)
+
+`Pagination`, `Sheet`, `Breadcrumb` and toasts say a few words of their own: "Previous", "Next", "Close", and names for screen readers such as "Dismiss notification". An app can now give them in its own language, once, where it starts:
+
+```rust
+provide_component_labels(move || ComponentLabels {
+	previous: l10n.previous().to_owned(),
+	next: l10n.next().to_owned(),
+	..ComponentLabels::default()
+});
+```
+
+They stay English in an app that provides none.
+
+#### Add DirectHost direct-native runtime and iOS AOT support
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [5221fa7](https://github.com/leptoskit/leptoskit/commit/5221fa7f0ef757452a0c75241ac82eed34977ae7)
+
+- Add `leptoskit_native::DirectHost` (re-exported from `leptoskit::native` and `leptoskit::prelude`) to render portable Rust views directly onto `NativeSurface` without linking `wasmi`, `wasmtime`, or the Wasm wire ABI. Supports reactive signals, bindings, `For`/`Show` regions, `remember` screen state, `direct::viewport()`/`direct::unchanged()`, and `Element::memo` subtree skipping.
+- Skip Wasm guest compilation and `app.wasm`/`app.cwasm` bundling in `leptoskit native build` for Linux, Windows, and TUI desktop runners that mount through `DirectHost`.
+- Export `leptoskit::wasm` when `leptoskit/compiled-only` is enabled, and configure Wasmtime explicit bounds checks (`signals_based_traps(false)`, zero guard reservation) for `aarch64-apple-ios` and `aarch64-apple-ios-sim` via `leptoskit_wasm::precompile_ios`.
+- Add the `screen-direct.*` native benchmark suite to `leptoskit_bench` to compare direct-native execution alongside `wasmi` and `wasmtime` across all native targets (including iOS).
+
+#### Lay out right-to-left languages from the root
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bcf6a14](https://github.com/leptoskit/leptoskit/commit/bcf6a14c3c00a863fc8ae62199aaaf688b0ffdbe)
+
+Set the direction once, on the outermost element, and everything inside follows: `View().direction(l10n.locale().direction())`. Before, an Arabic or Hebrew screen had to set `Direction::Rtl` on every element. `Locale::direction` says which way a language runs.
+
+Tailwind's logical utilities work on every platform: `ms-*`, `me-*`, `ps-*`, `pe-*`, `start-*`, `end-*`, `border-s`, `border-e`, and `rounded-s`, `-e`, `-ss`, `-se`, `-es`, `-ee`. The `ltr:` and `rtl:` variants apply a class in one direction only.
+
+On the web, an element that sets its direction gets the HTML `dir` attribute instead of the CSS `direction` property.
+
+`Direction` is in the prelude, and has a third value, `Inherit`, and it is the default. A `match` over it needs one more arm; `Direction::is_rtl` is usually shorter.
+
+#### Say which language a screen is in
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [9f39a99](https://github.com/leptoskit/leptoskit/commit/9f39a99a7f283e362c7003d6b938dbb3bf1c655e)
+
+`Element::language` names the language of an element and everything inside it, so a screen reader speaks Arabic with an Arabic voice instead of an English one. Set it on the outermost element, beside the direction:
+
+```rust
+View().language(l10n.locale()).direction(l10n.locale().direction())
+```
+
+On the web it is HTML's `lang` attribute, and the outermost element's is also the `lang` of a server-rendered page. VoiceOver and TalkBack get it in generated iOS and Android apps. Words in another language can name their own.
+
+#### Keep typed text in fields without a value
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [5004cec](https://github.com/leptoskit/leptoskit/commit/5004cec9aaf6ca6a67c57167e1bd0648abc49f79)
+
+A text field that you give no `value` now keeps what the person types on every platform. Before, it lost each letter on the web, in the terminal, and on Linux and Windows as soon as the app redrew the screen, for example to show how many letters were typed. Generated iOS, Android, and macOS apps lost the text when anything else about the field changed.
+
+A field with a `value` works as before: it goes back to the value you render. When you take the value away, the field empties once and then belongs to the person typing in it.
+
+`NumberInput` now takes typed numbers in the terminal, where only the Up and Down keys worked, and it shows its value and reports changes on Windows, where it did neither. `NativeKind::is_text_field` tells a backend which kinds a person types into.
+
+On HarmonyOS, submitting a field without a `value` now sends the text in it instead of nothing.
+
+Backends can ask `NativeProps::field_text` and `NativeProps::field_text_after` what to write into a field.
+
+- **Generated apps know how far a page is scrolled.** In a generated app, layout took every scroll view to be at its start. A `Menu`, a `ComboBox` list or a `Tooltip` on a scrolled page opened too low on Android, `reveal` could scroll a page that already showed the element, and a sideways scroll view in a right-to-left app reported its offset from the wrong end. `NativeSurface::note_scroll` now takes what the platform reports. _Owner:_ Ifiok Jr. · _Introduced in:_ [1d1fa1d](https://github.com/leptoskit/leptoskit/commit/1d1fa1db7805086e7c9eeddff97bcb06365a39d5)
+
+#### Half-ticked checkboxes on every platform
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [70c6bd8](https://github.com/leptoskit/leptoskit/commit/70c6bd8a03da315e669f8554cd0fb0089a6f2ea1)
+
+`Checkbox(false).indeterminate(true)` stands for several other boxes of which some are ticked. Only the web and Linux showed it. Now every platform does, and its screen reader says that the box is mixed. A press proposes the opposite of the box's own value, as on the web.
+
+VoiceOver on iOS also says it in the user's language for a control you drew yourself with `aria_checked` or `aria_pressed`, where it read the English word "mixed".
+
+TalkBack has no word of its own for such a box and called it "not checked". It now says "Partially checked", or what the app puts in the new `partially_checked` of `ComponentLabels`.
+
+#### Keyboard shortcuts and `on_key` on Linux and Windows
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3df0480](https://github.com/leptoskit/leptoskit/commit/3df04808306e9380da0eb9b95dadd79c989e7c5b)
+
+Linux and Windows apps now hear the keyboard. `on_key` gets each key press before the focused control acts on it, and `use_shortcut` runs wherever focus is, as on the web. The arrow keys work in `Tabs`, `RadioGroup` and `Menu`, and the arrow keys, Enter and Escape work in a `ComboBox` on Linux.
+
+Shortcuts also run in terminal apps, where `Shortcut::primary` means Ctrl on every computer, and `F1` to `F12` reach `on_key` there.
+
+A new app has this from the start. An app made with an earlier version keeps its own `linux/src/main.rs` and `windows/src/main.rs`: compare them with a newly generated app and add the `set_key_listener` call. An app that hosts `GtkBackend` or `WindowsBackend` itself does the same:
+
+```rust
+backend.set_key_listener(move |node, key| {
+	surface.dispatch_event(node, &NativeEvent::Key(key.clone()))
+});
+```
+
+On Linux, a menu that was opened a second time closed again at once. It now stays open.
+
+A recorded trace no longer shows the letters a person typed when it is set to hide text.
+
+#### Linux apps show Select and ColorPicker
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1be9d2a](https://github.com/leptoskit/leptoskit/commit/1be9d2a4f4d59ed23bbb77976974059007bce3e4)
+
+A `Select` and a `ColorPicker` were blank on Linux. A `Select` is now a GTK drop-down: it shows its placeholder until the app has a value, names its groups, greys out options that are off, and tells the app only what a person chooses. A `ColorPicker` is GTK's colour button and reports `#rrggbb`. A screen reader says the name of either and what it shows.
+
+`NativeProps::select_rows` gives other native backends the same list, one `SelectRow` for each line. A `Select` now also carries its padding in `content_insets`, as text fields do.
+
+- **Style disabled controls with `disabled:` classes.** `disabled:opacity-50` and any other utility now apply to a control that is disabled, and to what is inside it, in the browser and in native apps. Until now an app had to choose the look in Rust, or write CSS that native apps never read, so a disabled button of the app's own drawing looked ready to press on a phone. _Owner:_ Ifiok Jr. · _Introduced in:_ [7cbc838](https://github.com/leptoskit/leptoskit/commit/7cbc8381b88494604152a30bc1c0a271193a2fb3)
+- **Screen readers call a link a link on every platform.** A `Link`, a `Pressable` with an `href` and a router link were read as buttons by screen readers on phones and desktops. They now read as links, as they already did in the browser. The items of a navigator's tab bar and drawer are router links, so they read as links too. An element with a role of its own keeps it. _Owner:_ Ifiok Jr. · _Introduced in:_ [8f36d8e](https://github.com/leptoskit/leptoskit/commit/8f36d8ee50bf0cb76503245b796b62d3c51f894c)
+
+#### Native apps say which screen you came to
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [af589bc](https://github.com/leptoskit/leptoskit/commit/af589bca6db995bac589061598c984455f3c578f)
+
+Going to another screen, or back, said nothing to someone who doesn't see it. Now the new screen's level 1 heading is where a screen reader goes. On iOS and Android, VoiceOver and TalkBack move to it. On macOS, Windows and Linux the screen reader says it, and in a terminal the cursor waits on it. A press on a tab leaves the screen reader on the tab, as in a phone's own tab bars.
+
+`Element::focus_on` does the same for any `Text` on a computer, where it did nothing before. A router of your own can provide `leptoskit_native::Arrival` as context for the same effect.
+
+- **Hear focus come and go with `on_focus` and `on_blur`.** `on_focus` runs when focus comes to an element or to one inside it, and `on_blur` when it leaves. Both take a closure, like `on_press`, so a field can check what was typed once the person is done with it. Before, this took `.on(NativeEventSlot::Blur, ..)` and an `EventOutcome`, which still work. _Owner:_ Ifiok Jr. · _Introduced in:_ [efa84b6](https://github.com/leptoskit/leptoskit/commit/efa84b6028522e2ed1b9041842ce4475a8280ab6)
+
+#### One rule for what screen readers announce
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a50752a](https://github.com/leptoskit/leptoskit/commit/a50752ad5444edebd5f3925b7f2c27e38d57eb82)
+
+A polite live region, such as `Status`, no longer reads itself out on iOS and macOS just because its screen opens. It speaks when its text changes, as it already did on Linux and the web. To announce something new, keep the region on the screen and change its text.
+
+An `Alert` is announced as soon as it appears. In apps that use `leptoskit_appkit` or `leptoskit_windows`, which includes generated Windows apps, it was silent until its text changed.
+
+#### Each page keeps its own remembered state
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [48707d0](https://github.com/leptoskit/leptoskit/commit/48707d0bf5b96f1d29ef8eadd37487f33189eb87)
+
+A component that calls `remember` and is used on two pages carried its value from one page to the next: text typed into a search box on one page showed up in the box on another, and an open menu stayed open. Generated routes now keep a value for each page, and a layout keeps its own as before. Run `leptoskit routes` once to update `routes.rs`.
+
+An app that writes its `Render` by hand can wrap each page in the new `remember::within`.
+
+#### Tooltips, hover styles and right-clicks in desktop windows
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1bb864d](https://github.com/leptoskit/leptoskit/commit/1bb864dc8b1e56934de97935b358021ef623ca2c)
+
+- `Element::tooltip("Rename")` shows the platform's own tooltip: `title` in a browser, and the system tooltip in macOS, Windows, and Linux windows.
+- `hover:` classes now apply in macOS, Windows, and Linux windows, as they do on the web. The window restyles the element itself, so moving the pointer never runs the app. `NativeSurface::hover` and `NativeSurface::hovered` do the same for a custom host.
+- `Element::on_hover` and `Element::on_context_menu` report from macOS, Windows, and Linux windows, which ignored them before. On Windows the menu key reports as well, and on a Mac so does a Control-click.
+- `DirectHost` now applies `active:` and `hover:` classes too, and `WidgetTester` has `hover` and `leave`.
+- Only elements that use one of these are tracked (`RareProps::tracks_hover`, `tracks_context_menu`, and `tooltip`), and phones and watches are never sent them.
+
+#### Scroll an open popover with its anchor
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [0a11dd7](https://github.com/leptoskit/leptoskit/commit/0a11dd734d56619f435e17b2e7d5cf726495c274)
+
+On Linux, on Windows and in the terminal an open `Popover` or `Tooltip` stayed where it was when the page behind it scrolled, so a menu ended up beside something else. It now moves with the element it hangs from, as it already did on macOS, iOS and Android.
+
+A backend whose platform doesn't move popovers itself says so with `NativeBackend::popovers_stay_put`, and a host that owns a `NativeSurface` calls `NativeSurface::follow_scroll` after a scroll. Apps don't need to change anything.
+
+#### `remember` keeps its value inside `Show` and `For`
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [fcb13fa](https://github.com/leptoskit/leptoskit/commit/fcb13fa90249b9834dd2a45993a5b79a7a8c22af)
+
+A value remembered inside `Show`, `For`, `Suspense` or `ErrorBoundary` started over each time that part of the screen updated on its own, and in the browser each time the screen was rebuilt. A press inside a `Show` that counted, opened something or moved focus could lose its effect at once. Such a part now keeps what was remembered inside it, until it stops asking for it.
+
+This also covers what is built on `remember`: a `FocusRequest`, a `RevealRequest`, `use_shortcut`, and the `Tabs`, `RadioGroup`, `Menu` and `ComboBox` of `leptoskit_aria`.
+
+In a `For`, a remembered value now follows its row when rows move, as `remember_keyed` does. Before, it stayed at its position.
+
+#### Mirror controls, grids, and sideways scrolling
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f788362](https://github.com/leptoskit/leptoskit/commit/f788362c5fc3e41cfba380dfadc617628db8c82c)
+
+In a right-to-left language, sliders and progress bars fill from the right on every platform, the web's `Switch` turns on towards the left, and the left arrow key raises a slider. Grids place their columns from the right on native platforms, as they do in a browser.
+
+A sideways `ScrollView` starts at its right end and reaches everything in it. Its `scroll_offset` and its scroll events count from there too, so a sideways `VirtualList`, `DynamicVirtualList`, or `VirtualGrid` works in either direction without changes.
+
+Generated Android apps declare `android:supportsRtl="true"`, without which Android ignores an app's direction. Set it to `false` in your own manifest to opt out. HarmonyOS apps align and shape right-to-left text.
+
+The terminal now scrolls to a `ScrollView`'s `scroll_offset` and to a revealed element, and so do apps built on the `leptoskit_android` backend.
+
+#### Build-time static Tailwind CSS and slimmer Wasm bundles
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bd885d3](https://github.com/leptoskit/leptoskit/commit/bd885d3673faa92a41c0b22df3813f08a82fd065)
+
+- Extract static Tailwind utilities at build time into `pkg/leptoskit-tailwind.css` for release web and browser extension builds, stripping the runtime Tailwind parser, palette tables, and CSS emitter from the `.wasm` binary while automatically falling back when dynamic class parsing (`try_class`, `Tailwind::parse`, `leptoskit_agent_ui`, `leptoskit_auth_ui`) is used.
+- Target-gate `leptoskit_yoga`'s layout solver, `leptoskit_native`'s `NativeSurface` / gesture arena, and `leptoskit`'s `config` / `plugin` crates off `wasm32` targets, and parse SSR hydration payloads without pulling `serde_json` into browser clients.
+- Gate `--emit-relocs` on actual `#[lazy]` / `wasm_split` usage, make `schemars` optional behind `server` in scaffolded `shared` crates, and count `pkg/*.css` honestly in `BundleReport` and `size_bench.ts`.
+
+#### Follow the text size people set on their device
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [44c8743](https://github.com/leptoskit/leptoskit/commit/44c8743db6b05324be368d66dcb13a9b677cbd58)
+
+Text in an iOS, Windows, or Linux app now grows with the text size the person chose in their device's settings, as it already did in a generated Android app. The app measures the larger text and lays the screen out again, also when the setting changes while it runs.
+
+A new iOS, Windows, or Linux app does this by itself, and so does an existing iOS app after its next build. In an existing Windows or Linux app, add a line to your host program before it calls `start`:
+
+```rust
+// linux/src/main.rs
+if let Some(settings) = gtk::Settings::default() {
+	host.set_text_scale(leptoskit::gtk::text_scale(&settings));
+}
+
+// windows/src/main.rs
+app.set_text_scale(WindowsWindow::text_scale());
+```
+
+To follow a change while the app runs, call it again from `connect_gtk_xft_dpi_notify` on Linux, or when `WindowsWindow::take_settings_change` returns true on Windows.
+
+`NativeSurface`, `WasmHost`, and `DirectHost` have `set_text_scale`, and `leptoskit_gtk::text_scale`, `WindowsWindow::text_scale`, `AndroidBackend::text_scale`, and `leptoskit_uikit::text_scale` read the setting. `UIKitHost` follows it by itself. `WidgetTester::set_text_scale(2.0)` shows a test what someone with text twice as large sees.
+
+- **Return a plain string from a text closure.** `Text(move || if on.get() { "On" } else { "Off" })` and `Text(move || l10n.app_title())` compile. A closure given to `Text`, `Heading`, `Status`, and the other text components can now return a `&'static str`, or anything else that becomes a `String`, without `.to_owned()`. A closure that ends in `.into()`, `.parse()`, or `.collect()` has to name its type, since `String` is no longer the only choice. _Owner:_ Ifiok Jr. · _Introduced in:_ [a294f58](https://github.com/leptoskit/leptoskit/commit/a294f584ef70b16775d3cf0dca4466248e7443a5)
+
+#### Run toasts in web and native apps
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e992f17](https://github.com/leptoskit/leptoskit/commit/e992f1786910ace80f77ee2370d2f305b37dd47d)
+
+A `Toaster` moved on with `poll`, which takes an `Instant`. Web apps and generated native apps run as Wasm, where `Instant::now` panics, so no toast could open or leave there by itself.
+
+`Toaster::poll_at` takes the time on any clock as a `Duration`, for example `Duration::from_millis(leptoskit::query::now_ms())`. It returns how long to wait until the next call, so an app sleeps instead of asking again and again. `pause_at` does the same for `pause`. `poll` stays for hosts that have an `Instant`, and returns the wait too.
+
+[Toasts](https://leptoskit.dev/docs/guide/33-toasts.html) shows a screen that runs them.
+
+#### `sr-only` leaves words to screen readers
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [7f6e2cf](https://github.com/leptoskit/leptoskit/commit/7f6e2cfc76ab20e3c407f075f76c6e7534c5be32)
+
+The class `sr-only` takes an element out of sight and out of the layout, and screen readers still get it, on every platform. `not-sr-only` shows it again, as in `sr-only md:not-sr-only`. Both were refused as unknown classes.
+
+`ToastViewport` uses it for the words it has screen readers announce. They used to show as plain text in the corner of the screen, beside the toast itself.
+
+### Fixes
+
+- **Say "Loading" in the app's language.** Screen readers call an `ActivityIndicator` without a label, and a `LinearProgressIndicator` without a fraction, by the `loading` word an app gives with `provide_component_labels`. They said the English "Loading" in every language. In apps that host `leptoskit_uikit`, a progress bar keeps the `aria_value_text` its app gives it. _Owner:_ Ifiok Jr. · _Introduced in:_ [6729663](https://github.com/leptoskit/leptoskit/commit/6729663d4bc57bcb3c559b758f95d13c64192776)
+
+#### Shrink Element, NativeProps, WireNode, and VNode layouts
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3f1c53e](https://github.com/leptoskit/leptoskit/commit/3f1c53e11b281d1694aa32a19e42cc24c9a5afb1)
+
+- Expose `leptoskit_yoga::Style::DEFAULT` and introduce `leptoskit_native::LayoutStyle` (`Option<Box<Style>>`, 1 word) for `Element.style` and `WireNode.style`, eliminating ~256 bytes of inline default-style traffic on every declarative node and making default checks/equality O(1).
+- Move 9 cold/large fields (`source`, `accessibility_label`, `aria`, `id`, `border_width`, `border_color`, `opacity`, `line_height`, `font_family`) from `NativeProps` into `RareProps` (still accessible by name via `Deref`/`DerefMut` and serialized identically on the wire), preserving `LogBudget`'s O(1) fast path for ARIA rows.
+- Box cold `Element` interactive metadata (`handlers`, `gesture`, `bindings`, `region`) into `ElementExtras` and simplify `Element::owns_nothing`, cutting `Element` by ~3.6× on 64-bit (~4.2× on `wasm32`) and cutting Wasmtime AOT guest instruction counts by ~50% and `native.build-1000` by 67% (3× faster).
+- Box `VNode::Island(Box<VIsland>)` in `leptoskit_web` (cutting `VNode` from 112 B to 32 B on 64-bit), outline generic UI kit builders in `components/kit.rs`, and add unit tests locking in `Element`, `NativeProps`, `LayoutStyle`, and `VNode` size bounds.
+
+- **Say where `FileInput` works.** The documentation said that `FileInput` opens a document picker in desktop and mobile apps. It draws nothing there. It now says so, and names `leptoskit_plugin_document_picker`, which opens the system's picker in iOS, Android, and macOS apps. _Owner:_ Ifiok Jr. · _Introduced in:_ [0f32990](https://github.com/leptoskit/leptoskit/commit/0f32990c307977a38361f4bf75b159378bc829bc)
+
+#### Name the right focus variant
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [58852ab](https://github.com/leptoskit/leptoskit/commit/58852abf016817fe67d76da7e9834f28e0e77274)
+
+`focus:bg-sky-100` stops an app, because the variant is `focus-visible:`. The error says so now, and the guide and the agent skill list the variant and say which platforms use it.
+
+The skill also said that native apps ignore `hover:`. macOS, Windows and Linux windows show it.
+
+#### Leave room for scroll bars on a Mac with a mouse
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [684c373](https://github.com/leptoskit/leptoskit/commit/684c37351c27d336797be3202c6b4428627b1705)
+
+With a mouse, or with "Show scroll bars: Always" in System Settings, macOS puts a bar beside the content instead of over it. A page was laid out as if the bar weren't there, so it covered the right edge, and a second bar came up below for what was hidden. Generated Mac apps also showed empty bars around everything that could scroll.
+
+The layout now leaves the bar's width free while there is more content than fits, as a browser does. A generated app follows the setting while it runs, such as when a mouse is plugged in. A bar without anything to scroll is hidden.
+
+`HeadlessBackend::set_scroll_bar_width`, `NativeSurface::scroll_bars_changed` and `lk_app_set_scroll_bar_width` are new, for hosts that draw the widgets themselves.
+
+#### Keep screens with hundreds of lists fast
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [ccf3eec](https://github.com/leptoskit/leptoskit/commit/ccf3eecfb5391e9f438a8d182bc5dfd97ce878a6)
+
+When many lists, conditions, or labels follow one signal, updating them now takes time in proportion to how many there are. Each of them used to look through all the others, so a press that changed a dashboard of 256 widgets took over a second, and then stopped the app because it ran out of its instruction budget. The same press now takes a sixth of the time, and one on 1,024 widgets a seventeenth.
+
+`leptoskit_reactive::graph::SourceSet` keeps the sources of a custom subscriber, each once.
+
+- **Let a list's row ask for a render while it is built.** A component or a row of a `For` that called `guest::render`, `guest::flush` or `guest::poll` while it was built stopped a native app. The runtime was still changing the tree the call wanted to read. The call now waits: the row is shown, its tasks run, and the view is built again before the turn ends. _Owner:_ Ifiok Jr. · _Introduced in:_ [6a28f24](https://github.com/leptoskit/leptoskit/commit/6a28f24dc1672ea8f049f0c42e8c9e2757f9947c)
+
+#### Expand binary render wire and optimize native renderers
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [acce059](https://github.com/leptoskit/leptoskit/commit/acce0594f2bf26bc4db8ff76fba46d18a7cdf097)
+
+- Switch the macOS host controller from `lk_app_render` JSON decoding to `lk_app_render_pending` and `lk_app_render_binary`, matching iOS and Android.
+- Expand the `LKB1` binary render transaction (bits 27–30) with typed encodings for `id`, `scroll_offset`, `focused`, `focus_request`, `overlay`, `slider`, `progress`, text-input props (`read_only`, `max_length`, `autocorrect`, `autocomplete`, `keyboard`, `capitalize`, `submit_label`), and all 21 platform-rendered `aria` fields across Rust, Swift, and Kotlin, eliminating `NativeProps::clone()` and JSON serialization on virtualized lists, scroll views, overlays, inputs, and ARIA widgets.
+- Avoid O(N) per-child `NSView.subviews` copies on macOS append (`MacWidgetRenderer`) and track active overlays, scroll views, editors, and Rive nodes in sets on macOS, iOS, and Android so post-commit sweeps are O(1) when absent.
+- Skip redundant release-mode Wasm guest `Element::validate()` (the host validates every assembled tree natively), reuse leaf elements by value without constructing dummy `Element::view()` placeholders, and add `font_family` to `LogBudget`'s O(1) prop-size fast path.
+
+- **Run effects and tasks a native app starts while it opens.** In a native app, an `Effect` or a `leptoskit::reactive::spawn_local` task that a screen started while it was built didn't run until a plugin answered, so an app without a data layer could wait forever. They now run before the turn that queued them ends, whether the app is opening, handling an event, or building a list's rows. `leptoskit::guest::spawn` can be called while a view is built, and its task then starts once the view is on the screen. _Owner:_ Ifiok Jr. · _Introduced in:_ [80b7e31](https://github.com/leptoskit/leptoskit/commit/80b7e316c26ff9af7caca5e79759be74b510c48d)
+
+#### Let native apps show as much as they have memory for
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f473cd8](https://github.com/leptoskit/leptoskit/commit/f473cd84b59964585dc1e51e46bddfb4ae91384e)
+
+A native app no longer stops with a render limit error because a screen holds a lot. These limits are gone:
+
+- 4,096 elements on the screen
+- 64 KiB of text and other properties in one element, and 4 MiB in all of them
+- 32 MiB of changes waiting to be drawn, and 64 MiB in one update
+- 16 MiB of copied screen reader text. Labels past that are now cut short, and the app keeps running.
+
+An app may now use 512 MiB of memory instead of 64 MiB, and run five times as many instructions in one turn. It still stops if it passes either of them, for example when it changes its interface in a loop that never ends.
+
+When Rust plugins answer many calls in a row and each answer changes much of the screen, the platform now draws in between.
+
+A text with more than 65,535 styled spans, or an animation with more than 255 keyframes, no longer stops the app either. On Android, spans with an underline, a link, or a size of their own now keep their colors and weights.
+
+In `leptoskit_wasm`, `MAX_RENDER_ALLOCATED_NODES`, `MAX_NODE_PROPERTY_BYTES`, and `MAX_RENDER_COMMIT_BYTES` are removed, and `MAX_RENDER_WORK` is a `u64`.
+
+- **Menus open beside their button on phones and Macs.** In a generated iOS, Android or macOS app, a `Popover` inside a container with padding or a place of its own opened too far down and to the right, by as much as the container was from the corner of the screen. That is every `Menu` and `ComboBox`, whose button and list share a container. On Android the list could end up below the screen. `Flattener::for_backend` now picks the flattener that suits how a backend shows overlays. _Owner:_ Ifiok Jr. · _Introduced in:_ [6c32522](https://github.com/leptoskit/leptoskit/commit/6c325224012b6e28e4f7a6aaa0f0b22c6f9f6209)
+- **Menus open beside their button on a scrolled page.** On Linux, Windows, Android and in the terminal a `Popover` was placed where its anchor is before anyone scrolls. A `Menu`, a `ComboBox` list or a `Tooltip` further down a page opened that much too low, or at the bottom edge of the screen. It now opens beside its anchor wherever the page is scrolled to, and above it only when there is no room below. _Owner:_ Ifiok Jr. · _Introduced in:_ [16ff9ae](https://github.com/leptoskit/leptoskit/commit/16ff9aeb66d215b4d7e92981005bc03d9356b2e7)
+- **Optimize reactive hot paths and fix effect owner leak.** Eliminates redundant dependency clones on clean memo reads and dirty effect runs, reuses effect child owners in place to fix zombie owner accumulation, replaces per-write subscriber and store-trigger heap allocations with inline storage and a prefix trie, fixes false cycle panics when flushing more than 100 distinct effects, and switches guest slots to `leptoskit_reactive::sync::Mutex`. _Owner:_ Ifiok Jr. · _Introduced in:_ [881290f](https://github.com/leptoskit/leptoskit/commit/881290f8c4c16a6b36eba096e6b967f5b630b57a)
+
+#### Keep busy screens running
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [533acd3](https://github.com/leptoskit/leptoskit/commit/533acd31db1a312692f7506383ac40b7640cf474)
+
+An app no longer stops with "render work limit exceeded; reload the guest" when one action changes many parts of a screen, such as a dashboard whose lists and conditions all follow the same data. The screen is now updated once per action, however many parts of it changed, and reordering a long list no longer counts every row again for each row that moves.
+
+A guest that calls `commit` several times in one entry shows the tree as the last of them left it.
+
+- **State kept in an app's own root survives rebuilds.** An app that hydrates makes its state in its first build, under a root owner of its own, as `lk new` writes it. A `FocusRequest`, a `Reveal` or a remembered value made there was disposed by the next build, and the page stopped with "use-after-dispose: get on Signal". Such a value now lives as long as the screen does. _Owner:_ Ifiok Jr. · _Introduced in:_ [2b2ac22](https://github.com/leptoskit/leptoskit/commit/2b2ac2233639fe469e45a2788ee7e1b87e6d656c)
+- **Give toasts an edge.** A toast is a white pill, and on a white page nothing showed where it began: its words seemed to belong to the page under it. It now has a thin line around it, on every platform. _Owner:_ Ifiok Jr. · _Introduced in:_ [1a57ed1](https://github.com/leptoskit/leptoskit/commit/1a57ed1c86bc882c30a5b3da308e8298ee21e97c)
+- **Let screen readers find a toast's words once.** Going through a page with VoiceOver, TalkBack or a desktop screen reader met the words of a toast twice: on the toast, and in the invisible live region that announces it. The region even kept them once the toast was gone. `Toaster::poll` now empties `ToasterState::status` and `ToasterState::alert` a second after a toast has come, and they are empty when the last toast goes. _Owner:_ Ifiok Jr. · _Introduced in:_ [4e71dd7](https://github.com/leptoskit/leptoskit/commit/4e71dd7c22a813f63976805de1eae48de367dd86)
+
+#### Toasts leave the rest of the page alone
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [98e6991](https://github.com/leptoskit/leptoskit/commit/98e6991d2fabbea5ce4242d2b29ec75d49384115)
+
+`ToastViewport` covered the whole page, with or without a toast in it, so buttons behind it could not be pressed in a browser or on iOS, macOS, Windows and Linux, and VoiceOver could not find them. It is as large as its toasts now, and one point while there are none.
+
+A toast at the top or bottom center is in the center in native apps too, where it was at the left. One with much to say wraps on a phone instead of leaving the screen, its progress bar is as long as its progress, and a screen reader says it once.
+
+#### Fine-grained web regions and fast browser DOM patching
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [f504dbd](https://github.com/leptoskit/leptoskit/commit/f504dbd31e13a584d1d4f04cbc23802e52810675)
+
+- Keep deferred reactive regions (`For`, `Show`, `ErrorBoundary`, and `Suspense`) isolated in their own child `RenderEffect`s in both `MemoryDom` and browser CSR/hydration, so signal updates inside a region patch only that container without rebuilding the enclosing screen and incrementally adopt newly discovered CSS scopes.
+- Replace intermediate `NodePatch`/`ChildOp`/`VNode::clone()` browser diff allocations with single-pass in-place DOM patching (`patch_browser_node` / `patch_browser_children_keyed`), `DocumentFragment` batch appends, O(1) `textContent = ""` clears, cached inline text-node `CharacterData.data` mutations, and a compact `fast_dom` inline JS bridge that collapses styled `div`/`span` creation and append into one call with zero `instanceof` or `try/catch` overhead.
+- Add per-render scope caching in `leptoskit_web::vdom` for plain `View` and `Text` elements, cache `RootStyles` base stylesheet generation against `Theme::generation()`, short-circuit `Tailwind::arranges_children()` on `FLAG_ARRANGES`, eliminate unnecessary `Element` clones in `mount_html_to_body`/`hydrate_html_body`, and add regression tests locking in zero-rebuild reactive region updates and disposal cleanup.
+
+#### Web text follows the browser's font size
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [e6f3ff0](https://github.com/leptoskit/leptoskit/commit/e6f3ff05fd9504f9d4eb4892c075c9b6215a028c)
+
+Text without a size of its own, and text sized in code with `font` or a `TextSpan`, now grows with the font size people set in their browser, as text sized with a class such as `text-sm` already did. The page writes these sizes, and line heights set in code, in `rem` instead of `px`. Nothing changes for someone who left the setting alone.
+
+A size you write in pixels, such as `text-[15px]`, stays as it is.
+
+#### Windows pages leave room for their scroll bar
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [3625eec](https://github.com/leptoskit/leptoskit/commit/3625eec1e9b953294139d4a3aa4062ca62509f3d)
+
+A page that scrolls was laid out as wide as its window, so the scroll bar covered its right edge and a second bar came up below it to reach what was covered. As in a browser, the content now takes the width beside the bar.
+
+A backend of your own whose bars take room from the content says how much with `NativeBackend::scroll_bar_width`.
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Features

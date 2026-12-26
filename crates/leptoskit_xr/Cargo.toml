@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_xr"
-version = "0.5.1"
+version = "0.5.2"
 authors.workspace = true
 categories = ["game-development", "graphics", "multimedia"]
 edition.workspace = true

@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Fixes
+
+#### Keep screens with hundreds of lists fast
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [ccf3eec](https://github.com/leptoskit/leptoskit/commit/ccf3eecfb5391e9f438a8d182bc5dfd97ce878a6)
+
+When many lists, conditions, or labels follow one signal, updating them now takes time in proportion to how many there are. Each of them used to look through all the others, so a press that changed a dashboard of 256 widgets took over a second, and then stopped the app because it ran out of its instruction budget. The same press now takes a sixth of the time, and one on 1,024 widgets a seventeenth.
+
+`leptoskit_reactive::graph::SourceSet` keeps the sources of a custom subscriber, each once.
+
+- **Optimize reactive hot paths and fix effect owner leak.** Eliminates redundant dependency clones on clean memo reads and dirty effect runs, reuses effect child owners in place to fix zombie owner accumulation, replaces per-write subscriber and store-trigger heap allocations with inline storage and a prefix trie, fixes false cycle panics when flushing more than 100 distinct effects, and switches guest slots to `leptoskit_reactive::sync::Mutex`. _Owner:_ Ifiok Jr. · _Introduced in:_ [881290f](https://github.com/leptoskit/leptoskit/commit/881290f8c4c16a6b36eba096e6b967f5b630b57a)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Features

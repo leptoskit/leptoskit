@@ -4,6 +4,27 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+#### Share a review through LeptosKit Cloud
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [c913f67](https://github.com/leptoskit/leptoskit/commit/c913f67da55242aa58a843c24c4ef4a518a26e71)
+
+`lk review --share` needs no relay of your own any more. Sign in, and the review gets a link that opens anywhere:
+
+```sh
+lk cloud login
+lk review --share
+```
+
+`LEPTOSKIT_RELAY` and `LEPTOSKIT_RELAY_TOKEN` still name another relay, which goes first.
+
+`leptoskit-cloud-control relay` serves the addresses, at the origin `LEPTOSKIT_CLOUD_RELAY` names. It has no database and no secret: it checks the tickets that the new operation `share_review` gives a signed-in computer with the control plane's published keys. An API token needs the `deploy` scope for one. `leptoskit-cloud-platform` generates the relay beside the control plane, and an update of the cluster brings it.
+
+`leptoskit_idp::verify_jwt` checks a token of a named type against a document of published keys, for a service that only has those.
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

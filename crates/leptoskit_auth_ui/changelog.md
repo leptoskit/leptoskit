@@ -4,6 +4,42 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+#### Let a role not see an organization's members
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [c34fce5](https://github.com/leptoskit/leptoskit/commit/c34fce53f7fdc4936f1b0b767fb7decd031677de)
+
+A role your app adds in `[auth.organizations.roles]` now has only the permissions you list for it. Before, every role could also see who is in the organization. List `members:read` for the roles that should keep it. The organization page leaves Members out for a role without it.
+
+`OnOrganization` also hears `OrganizationChange::Accept` once someone has accepted an invitation, with the membership it gave them.
+
+#### Account screens keep focus and say what happened
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [52ca98b](https://github.com/leptoskit/leptoskit/commit/52ca98ba2d0b4f4646f64ca2b0b4542c98d5075f)
+
+The drop-in account and organization screens now keep keyboard focus when a form is refused or a row goes away, and announce what was done, such as "Removed ana@example.com". A code can be sent again after 30 seconds, with the wait counted down. A slug is checked as it is typed, and a problem with it names every character that has to go.
+
+`Messages` has new methods for these sentences, each with an English default. `SlugError::characters` in `leptoskit_config` returns the same list for your own forms.
+
+### Fixes
+
+#### Per-environment Test & Seeding MCP for LeptosKit Cloud
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [cc9c272](https://github.com/leptoskit/leptoskit/commit/cc9c2728b3d0298ce0fce95949cfca77edd29bbf)
+
+LeptosKit Cloud deployments now provide a dedicated, per-environment Streamable HTTP MCP (`2026-07-28`) endpoint (`/api/{org}/{project}/{env}/test-mcp`) so AI agents and QA teams can create synthetic test users, sign in via one-time browser links or short-lived bearer tokens, read intercepted verification emails, seed backdated historical data with typed `#[mcp::fixture]` handlers, call app RPCs under real row-level security, and clean up entire test runs—while strictly isolating real customer accounts and keeping production locked behind a three-key defense.
+
+- **`leptoskit_db`:** Added `Id::at(Timestamp)` for backdated UUIDv7 primary keys and `insert_row` / `insert_rows` for seeding rows with explicit IDs.
+- **`leptoskit_config`:** Added `[cloud.test_mcp]`, `[cloud.test_mcp.production]`, and non-production `[cloud.environments.<name>].test_mcp` configuration with updated JSON schemas.
+- **`leptoskit_auth`:** Added `auth.test_accounts` synthetic-user tracking, `Purpose::TestSignIn` one-time sign-in links (`/auth/test-sign-in`), in-memory `TestInterceptMailer` / `TestMailbox` isolation, fail-closed `TestEnvironmentKind` detection from `LEPTOSKIT_ENVIRONMENT_KIND`, and `/auth/test/*` platform endpoints that refuse real accounts (`403 not_synthetic_account`).
+- **`leptoskit_mcp` & `leptoskit_mcp_macros`:** Added `#[mcp::fixture(canary = ..., environments = [...])]`, `FixtureCx` (`create_user`, `require_synthetic`, `backdate_days`/`backdate_hours`, `id_at`, `insert_row`/`insert_rows`, `as_synthetic`), and `TestHarness` (`/_leptoskit/test/*`).
+- **`leptoskit_cloud`, `leptoskit_cli` & `leptoskit_cloud_app`:** Added `LEPTOSKIT_ENVIRONMENT_KIND` release injection, environment-bound `test_data` / `test_canary` API tokens, per-environment `EnvironmentTestPolicy` (`Disabled`, `Enabled`, time-boxed `Window`, bounded `Canary`) requiring Owner/Admin fresh-MFA on `Production`, the Streamable HTTP Test MCP server, `lk cloud test {status, enable, disable, token create, mcp-config}`, read-only `cloud_test_status` in `lk mcp`, and the Console UI Test & Seeding MCP card.
+
+- **Keep operator account actions visible on narrow screens.** Account actions now wrap below the account details so operators can see the full Delete account button. _Owner:_ Ifiok Jr. · _Introduced in:_ [0104034](https://github.com/leptoskit/leptoskit/commit/01040344684bc242031420c158664b1bc961e6a8)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

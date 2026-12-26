@@ -4,6 +4,48 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+- **Generate an app CLI from shared RPC operations.** Generate grouped commands with offline schemas, examples, completion scripts and a `SKILL.md` file. Both app commands and flat RPC clients accept plain strings, typed JSON files or stdin, machine-readable results and mutation idempotency keys. Existing generated manifests need `clap_complete = "4"` when regenerating. _Owner:_ Ifiok Jr. · _Introduced in:_ [52c8dfc](https://github.com/leptoskit/leptoskit/commit/52c8dfc02151274af1d811708b3517d90b9210c6)
+- **Sign in to app CLIs with a device code or scoped token.** Generated CLIs can register a public device client, request additional scopes, keep separate sign-ins per profile and use an app-specific token for automation. App servers can opt into scoped personal access tokens on HTTP RPC routes with `leptoskit_mcp::pat::authorize_rpc`. _Owner:_ Ifiok Jr. · _Introduced in:_ [49594f8](https://github.com/leptoskit/leptoskit/commit/49594f8662d2196beda5f3e8184918a36244c93f)
+- **Inspect command trees offline.** Run `lk snapshot` or append `--snapshot` to a command to get its options and subcommands as MonoChange JSON. Generated RPC CLIs support the same discovery commands without signing in or contacting a server. If you keep an existing generated CLI manifest, add `monochange_snapshot = "0.1.4"` to its dependencies when regenerating. _Owner:_ Ifiok Jr. · _Introduced in:_ [b239cd7](https://github.com/leptoskit/leptoskit/commit/b239cd76220ddfb37a4a99dd906617f8b942f44d)
+
+#### Check and download signed app CLI releases
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [58613e4](https://github.com/leptoskit/leptoskit/commit/58613e40b3d8c1bca63c081042574e5fb5a2e87d)
+
+Pin `[cli.publish].public_key` to give the generated CLI an `update --check` command. Use `update --download PATH` to save a verified newer archive for the current platform without installing or running it. Cloud builds use the embedded origin by default. Other hosts can supply `--manifest-url`.
+
+For every provider, `lk cli publish` now stops before building if the signing key differs from the pinned public key. Dry runs still use a temporary key.
+
+- **Review app commands in a signed-in browser.** Shared queries and ordinary writes keep working for the app's own authenticated sessions. Delegated calls still require the declared scopes. Set `cli = true` on a confirmed write and enable `Server::cli_approvals()` to let the grant owner review its exact arguments in a browser. Each approval expires after five minutes and works once. _Owner:_ Ifiok Jr. · _Introduced in:_ [8d3250c](https://github.com/leptoskit/leptoskit/commit/8d3250c0f717907b0a725375af7a19a3b463e43c)
+
+#### Resume a write after browser approval
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [8d3250c](https://github.com/leptoskit/leptoskit/commit/8d3250c0f717907b0a725375af7a19a3b463e43c)
+
+Generated commands for writes with `cli = true` and `confirm` now show a review link and exit with code 7. After the account owner approves, repeat the same command with `--approval <ID>`. Scripts can read the review URL, ID and lifetime from the `--json` error.
+
+Wire-enabled CLIs now use the published `leptoskit_wire` 0.5 series. Confirmed writes always use JSON.
+
+If a transport setting is invalid, the CLI names the environment variable without printing its value.
+
+- **Share scoped RPC operations with app commands and MCP.** Use `#[api(agent, scope = "notes:read", group = "notes", verb = "list")]` to publish a command description and an MCP tool from one Rust operation. `ApiSpec::app_cli_operations()` selects explicit commands and rejects ambiguous or unsafe exports. Delegated calls require verified scopes on the server. Writes with confirmation default to MCP only. _Owner:_ Ifiok Jr. · _Introduced in:_ [da6ad95](https://github.com/leptoskit/leptoskit/commit/da6ad95eb1a35f623e9f5ca9a0dc9db33752b72d) · _Last updated in:_ [8d3250c](https://github.com/leptoskit/leptoskit/commit/8d3250c0f717907b0a725375af7a19a3b463e43c)
+
+### Fixes
+
+#### Build and ship an app command-line client
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [0d66ae8](https://github.com/leptoskit/leptoskit/commit/0d66ae804386c1cfccca9a5dd8cde3cd73a596a7)
+
+Use `lk cli enable`, `generate`, and `publish` to turn scoped, annotated RPCs into grouped commands with login and offline discovery. Use `[cli].operations` to narrow the selection. The optional native release workflow uses `lk cli spec` to share only the selected operations and schemas across Linux, macOS and Windows builds.
+
+Publish checksummed archives and a signed manifest locally, to S3 or to GitHub Releases. The CLI keeps the signing seed out of the environment of build tools, plugins, the server and upload commands.
+
+- **Keep a generated CLI signed in on live connections.** Unscoped watches and channel joins can use a saved device sign-in for the selected server. Automation tokens stay limited to scoped commands, and unscoped HTTP requests remain anonymous. _Owner:_ Ifiok Jr. · _Introduced in:_ [26d31f2](https://github.com/leptoskit/leptoskit/commit/26d31f2fc0897a26689ff9f0afb379bb1748676c)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

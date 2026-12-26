@@ -4,6 +4,113 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+#### Project roles and moves in the Cloud console
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [b382baa](https://github.com/leptoskit/leptoskit/commit/b382baae49d4a1b7c2f50aa679aac4f7e0f76792)
+
+A project now has a **Settings** page in the Cloud console, for its admins.
+
+- **People** lists who works on the project and why. Give someone a role on it, change one, or take one back. An address that nobody in the organisation has can be invited from the same form, as a contributor to that project alone.
+- **Move to another organisation** moves the project, with everything it runs, to any organisation you can create projects in. You land on the project in its new place, and it says which roles and tokens were taken back.
+- The organisation's settings have a **Projects** page with the roles given on each project.
+- Every page now follows what you are on that project. A viewer of the organisation who is a developer on one project sees a developer's commands there, and a contributor sees only the projects they were given.
+
+#### Redesign the Cloud console
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [52ca98b](https://github.com/leptoskit/leptoskit/commit/52ca98ba2d0b4f4646f64ca2b0b4542c98d5075f)
+
+Every screen of the Cloud console has a new layout, from sign-in and first run to projects, environments, deployments, billing, settings and the operator page. Each page leads with what is happening now and what to do about it, commands and codes copy with one press, and a refusal says which field to change or how to make room.
+
+- Phones reach every page. Forms, rows and menus fit from 320px, and controls are at least 44px tall.
+- Keyboards and screen readers get one rule for focus everywhere: a refused form takes you to the field that is wrong, and a finished action says what it did.
+- The operator page sets organisation limits and edits plans and prices beside invites, the waitlist and plan grants.
+- Cloud's emails have a new layout in light and dark, with plain text that says the same thing.
+- An environment stopped for being over its plan's limits starts again as soon as its scale fits the plan. Before, it stayed stopped until the plan changed.
+- Messages about spend caps and plan limits say who can change them, and tell each role only what it can do itself.
+
+#### Edit Cloud plans and grant individual limit exceptions
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [5ebda72](https://github.com/leptoskit/leptoskit/commit/5ebda724f6a8abfcbbf23e329168ff15e4ecd97c)
+
+Operators can edit plan prices, included usage, meter rates and limits in the Cloud console. Give one personal organisation unlimited projects while it stays on Hobby, or clear the exception to follow the plan again. Saved settings survive restarts. Run the Cloud migrations before upgrading.
+
+#### Let Cloud store app images itself
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a236bca](https://github.com/leptoskit/leptoskit/commit/a236bcab0bea71c511dbd0de49b6ac3d0f922bad)
+
+LeptosKit Cloud now stores the images of your apps itself, in place of a separate image registry. A new project can be deployed as soon as it exists. Before, its first deployment failed with `403 Forbidden` when the cluster's registry didn't know the project, and only someone with access to the cluster could fix that.
+
+The build worker hands each image over to the control plane, layer by layer and without a registry login, and sends only the layers the project doesn't have. A cluster pulls the image from the control plane's own address with a login that opens that project's images and nothing else.
+
+**For operators:** a control plane that names the platform's Zot in `LEPTOSKIT_CLOUD_REGISTRY` switches when it is updated, with no change to its settings. Update the control plane, then the cluster worker, then the build worker: builds wait for a worker that can hand images over. Apps keep pulling the image they run from Zot until they are deployed again.
+
+- To keep pushing to a registry of your own, set `LEPTOSKIT_CLOUD_IMAGES=registry`. A registry outside the cluster is still used without it.
+- In the platform's configuration, `[registry] kind = "cloud"` runs no registry. Keep `kind = "zot"` until every environment has been deployed again.
+- `ControlConfig::registry` is now an `Option`: `None` has the control plane store images.
+- A build command of your own finds `image_layout` in its input: write the image there as an OCI layout and push nothing.
+- Deploy every environment again before you remove a key from `LEPTOSKIT_CLOUD_VAULT_KEYS`, as its image login comes from the newest one.
+
+#### Per-environment Test & Seeding MCP for LeptosKit Cloud
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [cc9c272](https://github.com/leptoskit/leptoskit/commit/cc9c2728b3d0298ce0fce95949cfca77edd29bbf)
+
+LeptosKit Cloud deployments now provide a dedicated, per-environment Streamable HTTP MCP (`2026-07-28`) endpoint (`/api/{org}/{project}/{env}/test-mcp`) so AI agents and QA teams can create synthetic test users, sign in via one-time browser links or short-lived bearer tokens, read intercepted verification emails, seed backdated historical data with typed `#[mcp::fixture]` handlers, call app RPCs under real row-level security, and clean up entire test runs—while strictly isolating real customer accounts and keeping production locked behind a three-key defense.
+
+- **`leptoskit_db`:** Added `Id::at(Timestamp)` for backdated UUIDv7 primary keys and `insert_row` / `insert_rows` for seeding rows with explicit IDs.
+- **`leptoskit_config`:** Added `[cloud.test_mcp]`, `[cloud.test_mcp.production]`, and non-production `[cloud.environments.<name>].test_mcp` configuration with updated JSON schemas.
+- **`leptoskit_auth`:** Added `auth.test_accounts` synthetic-user tracking, `Purpose::TestSignIn` one-time sign-in links (`/auth/test-sign-in`), in-memory `TestInterceptMailer` / `TestMailbox` isolation, fail-closed `TestEnvironmentKind` detection from `LEPTOSKIT_ENVIRONMENT_KIND`, and `/auth/test/*` platform endpoints that refuse real accounts (`403 not_synthetic_account`).
+- **`leptoskit_mcp` & `leptoskit_mcp_macros`:** Added `#[mcp::fixture(canary = ..., environments = [...])]`, `FixtureCx` (`create_user`, `require_synthetic`, `backdate_days`/`backdate_hours`, `id_at`, `insert_row`/`insert_rows`, `as_synthetic`), and `TestHarness` (`/_leptoskit/test/*`).
+- **`leptoskit_cloud`, `leptoskit_cli` & `leptoskit_cloud_app`:** Added `LEPTOSKIT_ENVIRONMENT_KIND` release injection, environment-bound `test_data` / `test_canary` API tokens, per-environment `EnvironmentTestPolicy` (`Disabled`, `Enabled`, time-boxed `Window`, bounded `Canary`) requiring Owner/Admin fresh-MFA on `Production`, the Streamable HTTP Test MCP server, `lk cloud test {status, enable, disable, token create, mcp-config}`, read-only `cloud_test_status` in `lk mcp`, and the Console UI Test & Seeding MCP card.
+
+#### Make and remove previews with a deploy token
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [728cc38](https://github.com/leptoskit/leptoskit/commit/728cc387ce48d024be9ee0ad047e9966928d5b18)
+
+`prepare_preview` makes a preview environment, or finds it, and gives it the variables and secrets of another environment that it doesn't have. It never copies production's, or what signs in to the app stores. `remove_preview` deletes a preview. Both need what a deployment needs, so a CI token with the `deploy` scope can run previews. Deleting any other environment still needs the `admin` scope.
+
+The control plane also serves a code to scan for each environment, at `/_leptoskit/codes/<hostname>.svg`, so that a comment on a pull request can show one.
+
+#### Open a shared review by signing in
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [1fdb632](https://github.com/leptoskit/leptoskit/commit/1fdb6327d32a8aa1cf27a00e37d8e184b9e8c54f)
+
+The link that `lk review --share` prints has a key in it, so it opens the review for whoever reads it. Now the address without the key works too. It has people sign in to LeptosKit Cloud, and opens for the person who shares the review and for everyone who may deploy the project. So it can go on a public pull request:
+
+```text
+https://r-….example.com          the guided review
+https://r-….example.com/before   the app without the change
+https://r-….example.com/after    the app with it
+https://r-….example.com/code.svg a code to scan, for a comment
+```
+
+The console's new page `/review` asks before it opens one. Behind it are two operations, `open_review` and `admit_reviewer`. A relay of your own knows nobody, so its reviews still open only with the key.
+
+#### Share a review through LeptosKit Cloud
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [c913f67](https://github.com/leptoskit/leptoskit/commit/c913f67da55242aa58a843c24c4ef4a518a26e71)
+
+`lk review --share` needs no relay of your own any more. Sign in, and the review gets a link that opens anywhere:
+
+```sh
+lk cloud login
+lk review --share
+```
+
+`LEPTOSKIT_RELAY` and `LEPTOSKIT_RELAY_TOKEN` still name another relay, which goes first.
+
+`leptoskit-cloud-control relay` serves the addresses, at the origin `LEPTOSKIT_CLOUD_RELAY` names. It has no database and no secret: it checks the tickets that the new operation `share_review` gives a signed-in computer with the control plane's published keys. An API token needs the `deploy` scope for one. `leptoskit-cloud-platform` generates the relay beside the control plane, and an update of the cluster brings it.
+
+`leptoskit_idp::verify_jwt` checks a token of a named type against a document of published keys, for a service that only has those.
+
+### Fixes
+
+- **Refresh the Cloud console for smaller screens.** The Cloud console has a refreshed ink-and-paper palette in light and dark mode. On phones, project breadcrumbs leave more room for navigation, billing amounts stay aligned, and account security actions have 44px touch targets. _Owner:_ Ifiok Jr. · _Introduced in:_ [0104034](https://github.com/leptoskit/leptoskit/commit/01040344684bc242031420c158664b1bc961e6a8)
+- **Match Cloud to Skribble's Notebook look.** The Cloud console and the emails it sends now use the same colours and lettering as the website and docs: white paper, indigo ink, a brighter yellow for the main button, and Skribble Noto for everything you read. In the dark appearance the console is a deep indigo. Lines have three weights, so cards, controls and the main action are easier to tell apart. _Owner:_ Ifiok Jr. · _Introduced in:_ [d4ba9d8](https://github.com/leptoskit/leptoskit/commit/d4ba9d8d26417469620fc0f4e9adb8f9c3860e5c)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Fixes

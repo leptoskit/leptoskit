@@ -4,6 +4,19 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Fixes
+
+#### Correct what watches report
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [6e9731f](https://github.com/leptoskit/leptoskit/commit/6e9731f3049d1f2370d84d6ee2e9716dd593c616)
+
+- On Wear OS 6, heart rate asks for `health.READ_HEART_RATE` instead of `BODY_SENSORS`, which apps that target Android 16 are no longer granted.
+- Passive heart rates on Wear OS carry the time they were measured rather than the time the watch handed them over, which can be many minutes later.
+- Live sessions on Apple Watch report the steps, floors, calories and distance added since the last reading, instead of the running total each time, and only the sensors that were asked for.
+- Passive monitoring on Apple Watch passes on every new sample instead of the newest one, and keeps going in the foreground when background delivery is refused.
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

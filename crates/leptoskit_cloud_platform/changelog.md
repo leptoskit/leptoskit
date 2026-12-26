@@ -4,6 +4,107 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+#### Run Cloud builds apart from their worker
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bfb2582](https://github.com/leptoskit/leptoskit/commit/bfb2582a9e9e560f2d7584e2fcae658822e65f30)
+
+With the `rootless-buildkit` profile, a build worker's pod runs in a user namespace of its own and has two containers. The new `leptoskit-cloud-worker serve-builds` runs builds in one, with the projects' caches and no credentials; the worker keeps its key and credentials in the other, and reaches it with `build-app --daemon <socket>`. Each step of a build has its own processes and can't see the worker.
+
+Deploy this release's builder image, run the generated bootstrap script again on every node that runs builds, then apply the manifests. The script has the node's kubelet give such a pod the 131,072 ids it needs, and a build worker that doesn't have them refuses to start and says so.
+
+#### Edit Cloud plans and grant individual limit exceptions
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [5ebda72](https://github.com/leptoskit/leptoskit/commit/5ebda724f6a8abfcbbf23e329168ff15e4ecd97c)
+
+Operators can edit plan prices, included usage, meter rates and limits in the Cloud console. Give one personal organisation unlimited projects while it stays on Hobby, or clear the exception to follow the plan again. Saved settings survive restarts. Run the Cloud migrations before upgrading.
+
+#### Limit what Cloud builds can reach
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [20e8197](https://github.com/leptoskit/leptoskit/commit/20e8197b7588921f955a37d7e379e6b091c9b6ab)
+
+Build workers get an egress `NetworkPolicy`: DNS, the registry, a control plane in the same cluster, and the internet outside the cluster's private and link-local ranges.
+
+Build workers that use the `rootless-buildkit` profile run without an AppArmor profile, and the nodes they run on allow unprivileged user namespaces, both of which rootless BuildKit needs on Ubuntu 24.04. Run the generated bootstrap script again on existing build nodes.
+
+#### Choose the image of a cluster's shared Postgres
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [59324a3](https://github.com/leptoskit/leptoskit/commit/59324a3083621c4cb3aa300b1dd807b758ffc3f5)
+
+`[postgres].image` in the platform configuration sets the image that every shared CloudNativePG cluster runs, so a cluster can offer extensions such as PostGIS:
+
+```toml
+[postgres]
+image = "ghcr.io/cloudnative-pg/postgis:18.7-3.7.0-system-trixie"
+```
+
+The tag starts with the Postgres version, and its major version must be the one the cluster runs already. Applying another image restarts Postgres. Without the setting nothing changes: CloudNativePG picks its default when it creates a cluster.
+
+#### Have a release update the whole Cloud cluster
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [59d03c6](https://github.com/leptoskit/leptoskit/commit/59d03c64d691aeb8a8386cd3b36a5df1497ed8bb)
+
+A release can now bring a LeptosKit Cloud cluster its settings, chart versions and node setup along with its images, so nothing is left to apply by hand. Add `[updates]` to the platform's configuration and run `leptoskit-cloud-platform up` once. From then on, `setup/scripts/release_cloud.sh`, which the deploy workflows run, has the cluster update itself before it rolls the images out.
+
+- **What a release may do:** start a copy of a Job template the cluster keeps, and say which release it wants. The access that changes the cluster never leaves it.
+- **What happens first:** the cluster tries every setting without applying it, and looks for the Secrets it needs. If something is refused or missing, nothing changes.
+- **When something goes wrong:** a workload that doesn't become ready goes back to what it ran before, and a node whose setup fails gets its files back.
+- **Private images:** `image_pull_secret` names the Secret that pulls them.
+- **Versions:** the ones in `[addons]` can be left out, and then follow the release.
+
+It also fixes clusters set up from generated files:
+
+- `up` waits for the resources a chart brings, where it stopped on a new cluster before.
+- Traefik's chart accepts its values, and the connection pooler its pods.
+- The control plane trusts its database's certificate and gets its mail settings.
+- The workers and the notifications hub can write their state.
+- A node's setup no longer stops at the check of its SSH settings after a restart.
+
+`UpOptions` has a new field, `declaration`: the text of the configuration.
+
+#### Let Cloud store app images itself
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a236bca](https://github.com/leptoskit/leptoskit/commit/a236bcab0bea71c511dbd0de49b6ac3d0f922bad)
+
+LeptosKit Cloud now stores the images of your apps itself, in place of a separate image registry. A new project can be deployed as soon as it exists. Before, its first deployment failed with `403 Forbidden` when the cluster's registry didn't know the project, and only someone with access to the cluster could fix that.
+
+The build worker hands each image over to the control plane, layer by layer and without a registry login, and sends only the layers the project doesn't have. A cluster pulls the image from the control plane's own address with a login that opens that project's images and nothing else.
+
+**For operators:** a control plane that names the platform's Zot in `LEPTOSKIT_CLOUD_REGISTRY` switches when it is updated, with no change to its settings. Update the control plane, then the cluster worker, then the build worker: builds wait for a worker that can hand images over. Apps keep pulling the image they run from Zot until they are deployed again.
+
+- To keep pushing to a registry of your own, set `LEPTOSKIT_CLOUD_IMAGES=registry`. A registry outside the cluster is still used without it.
+- In the platform's configuration, `[registry] kind = "cloud"` runs no registry. Keep `kind = "zot"` until every environment has been deployed again.
+- `ControlConfig::registry` is now an `Option`: `None` has the control plane store images.
+- A build command of your own finds `image_layout` in its input: write the image there as an OCI layout and push nothing.
+- Deploy every environment again before you remove a key from `LEPTOSKIT_CLOUD_VAULT_KEYS`, as its image login comes from the newest one.
+
+- **Update a cloud that was changed by hand.** A release now removes what a control plane, worker or hub was given by hand, such as a second container, instead of running the old parts beside the new. What should stay goes into the platform declaration, which has settings for it: `ssh_cidrs` for an administrator whose address changes, `[registry] frozen` for a Zot with logins of its own, `[control_plane] backup_secret` for a separate backup key, and `[addons] cloudflare_api_secret` can be left out behind a tunnel that ends TLS at the edge. _Owner:_ Ifiok Jr. · _Introduced in:_ [f70837e](https://github.com/leptoskit/leptoskit/commit/f70837e862335bdc7944ae4c1ff4050a2d0bffb7)
+
+#### Share a review through LeptosKit Cloud
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [c913f67](https://github.com/leptoskit/leptoskit/commit/c913f67da55242aa58a843c24c4ef4a518a26e71)
+
+`lk review --share` needs no relay of your own any more. Sign in, and the review gets a link that opens anywhere:
+
+```sh
+lk cloud login
+lk review --share
+```
+
+`LEPTOSKIT_RELAY` and `LEPTOSKIT_RELAY_TOKEN` still name another relay, which goes first.
+
+`leptoskit-cloud-control relay` serves the addresses, at the origin `LEPTOSKIT_CLOUD_RELAY` names. It has no database and no secret: it checks the tickets that the new operation `share_review` gives a signed-in computer with the control plane's published keys. An API token needs the `deploy` scope for one. `leptoskit-cloud-platform` generates the relay beside the control plane, and an update of the cluster brings it.
+
+`leptoskit_idp::verify_jwt` checks a token of a named type against a document of published keys, for a service that only has those.
+
+### Fixes
+
+- **Back up the control plane's own database every day.** `Cluster/control`, which holds a cloud's accounts, projects and deployments, archived its write-ahead log but never had a full backup, so it couldn't be restored from what was archived. It has a `ScheduledBackup` now, at 02:30 every day. Every database also gets its first full backup as soon as its schedule is there, where it had to wait for the first night. _Owner:_ Ifiok Jr. · _Introduced in:_ [66414f0](https://github.com/leptoskit/leptoskit/commit/66414f080298a0539a2c5c4d3c539e3b627cd13b)
+- **Let the review relay answer behind a tunnel.** A cloud whose edge is a Cloudflare tunnel answered every request for `relay.<apps domain>` and for a shared review with 404, because its route only took requests that came in over TLS. It takes the ones from the tunnel now. _Owner:_ Ifiok Jr. · _Introduced in:_ [b1d61a5](https://github.com/leptoskit/leptoskit/commit/b1d61a5c15ee00fc54d1f321ef9f78f716f7a778)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed
