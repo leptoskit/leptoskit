@@ -21,6 +21,7 @@ use axum::http::Uri;
 use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::routing::any;
+use k8s_openapi::ByteString;
 use kube::Client;
 use kube::Config;
 use serde_json::Value;
@@ -179,10 +180,52 @@ fn dispatch(
 	}
 
 	if *method == Method::PATCH {
+		if refuses_secret(script, uri, headers, patch) {
+			return scripted_failure(StatusCode::CONFLICT.as_u16());
+		}
+
 		return axum::Json(patch.clone()).into_response();
 	}
 
 	route_response(script, method, uri.path())
+}
+
+/// Whether the API server refuses to apply `patch` to a Secret: a merge has
+/// written other values since the last apply, so they are the merge's, and only
+/// a forced apply takes them over.
+fn refuses_secret(script: &Script, uri: &Uri, headers: &HeaderMap, patch: &Value) -> bool {
+	let forced = uri
+		.query()
+		.is_some_and(|query| query.contains("force=true"));
+
+	if !uri.path().contains("/secrets/") || forced || !applies(headers) {
+		return false;
+	}
+
+	// The last request is this one.
+	let earlier = &script.requests[..script.requests.len() - 1];
+
+	earlier
+		.iter()
+		.rev()
+		.find(|(method, address, ..)| {
+			*method == Method::PATCH && address.split('?').next() == Some(uri.path())
+		})
+		.filter(|(_, _, headers, _)| !applies(headers))
+		.and_then(|(.., merged)| merged["stringData"].as_object())
+		.is_some_and(|merged| {
+			merged.iter().any(|(key, value)| {
+				let value = value.as_str().unwrap_or_default().as_bytes().to_vec();
+
+				patch["data"][key] != json!(ByteString(value))
+			})
+		})
+}
+
+fn applies(headers: &HeaderMap) -> bool {
+	headers
+		.get("content-type")
+		.is_some_and(|kind| kind == "application/apply-patch+yaml")
 }
 
 fn deployment_route(

@@ -276,6 +276,12 @@ metadata:
 spec:
   instances: 2
   enableSuperuserAccess: false
+  certificates:
+    serverAltDNSNames:
+    - db-pooler
+    - db-pooler.lk-0b64f478d99c825f63ac
+    - db-pooler.lk-0b64f478d99c825f63ac.svc
+    - db-pooler.lk-0b64f478d99c825f63ac.svc.cluster.local
   bootstrap:
     initdb:
       database: env_00000000000000000000000000000003
@@ -382,6 +388,8 @@ spec:
         env:
         - name: RUST_LOG
           value: info
+        - name: PGSSLROOTCERT
+          value: /etc/leptoskit/postgres-ca/ca.crt
         envFrom:
         - secretRef:
             name: app-secrets
@@ -427,6 +435,9 @@ spec:
         volumeMounts:
         - mountPath: /tmp
           name: tmp
+        - mountPath: /etc/leptoskit/postgres-ca
+          name: leptoskit-postgres-ca
+          readOnly: true
       runtimeClassName: gvisor
       securityContext:
         runAsNonRoot: true
@@ -438,6 +449,12 @@ spec:
       - emptyDir:
           sizeLimit: 128Mi
         name: tmp
+      - name: leptoskit-postgres-ca
+        secret:
+          items:
+          - key: ca.crt
+            path: ca.crt
+          secretName: db-ca
 ---
 apiVersion: v1
 kind: Service

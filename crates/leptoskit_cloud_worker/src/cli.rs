@@ -1039,6 +1039,7 @@ fn build_cluster_worker(
 	};
 	let mut databases = None;
 	let mut shard_databases: Vec<(String, Arc<dyn crate::cluster::Databases>)> = Vec::new();
+	let mut postgres_cas = Vec::new();
 
 	if let Some(address) = arguments.postgres_url {
 		let Some(namespace) = arguments.postgres_namespace else {
@@ -1078,6 +1079,7 @@ fn build_cluster_worker(
 		};
 
 		let primary = build_pg(address.expose(), primary_ca.as_ref())?;
+		postgres_cas.extend(primary_ca.iter().chain(shard_cas.values()).cloned());
 
 		for shard in &arguments.postgres_shards {
 			let env_name = postgres_shard_env_var(shard);
@@ -1125,6 +1127,10 @@ fn build_cluster_worker(
 
 	if let Some(postgres) = databases {
 		cluster = cluster.databases(postgres);
+	}
+
+	for path in postgres_cas {
+		cluster = cluster.postgres_ca(path);
 	}
 
 	for (name, shard_db) in shard_databases {

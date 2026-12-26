@@ -4,6 +4,7 @@ use axum::http::Method;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::any;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 
@@ -356,6 +357,80 @@ async fn status_logs_destroy_and_already_absent_destroy() {
 }
 
 #[tokio::test]
+async fn a_renewed_postgres_authority_changes_only_a_secret_that_is_there() {
+	let environment = fixture().environment;
+
+	for (code, renewed) in [(None, true), (Some(404), true), (Some(403), false)] {
+		let (cluster, script, task) = server(Script {
+			code,
+			..Script::default()
+		})
+		.await;
+		let answer = cluster.renew_postgres_ca(&environment, "renewed").await;
+		assert_eq!(answer.is_ok(), renewed, "{code:?}: {answer:?}");
+
+		let requests = script.lock().unwrap().requests.clone();
+		assert_eq!(requests.len(), 1);
+		let (method, uri, headers, body) = &requests[0];
+		assert_eq!(method, Method::PATCH);
+		assert_eq!(
+			uri.trim_end_matches('?'),
+			format!(
+				"/api/v1/namespaces/{}/secrets/postgres-ca",
+				environment.namespace()
+			)
+		);
+		// A merge, which never creates: server-side apply would.
+		assert_eq!(headers["content-type"], "application/merge-patch+json");
+		assert_eq!(body, &json!({"stringData": {"ca.crt": "renewed"}}));
+		task.abort();
+	}
+}
+
+#[tokio::test]
+async fn a_release_after_a_renewal_may_bring_another_authority() {
+	let mut release = fixture();
+	release.processes[0].secret_env =
+		BTreeMap::from([("DATABASE_URL".to_owned(), "DATABASE_URL".to_owned())]);
+	release.policy.database = Some(crate::DatabaseAccess {
+		namespace: "database".to_owned(),
+		port: 5432,
+		pooler_port: None,
+	});
+	let values = |certificates: &str| {
+		SecretValues::new(BTreeMap::from([(
+			"DATABASE_URL".to_owned(),
+			"postgres://env:pw@shared-rw.database.svc:5432/env?sslmode=require".to_owned(),
+		)]))
+		.with_postgres_ca(certificates)
+	};
+	let (mut cluster, script, task) = server(Script::default()).await;
+
+	cluster.secrets = values("first");
+	cluster.apply(&release).await.unwrap();
+	cluster
+		.renew_postgres_ca(&release.environment, "renewed")
+		.await
+		.unwrap();
+	cluster.secrets = values("renewed again");
+	cluster.apply(&release).await.unwrap();
+
+	// The authority alone is taken over. A conflict anywhere else is news.
+	let requests = script.lock().unwrap().requests.clone();
+	let forced: Vec<_> = requests
+		.iter()
+		.filter(|request| request.1.contains("force=true"))
+		.map(|request| request.1.split('?').next().unwrap())
+		.collect();
+	let authority = format!(
+		"/api/v1/namespaces/{}/secrets/postgres-ca",
+		release.environment.namespace()
+	);
+	assert_eq!(forced, [authority.as_str(), authority.as_str()]);
+	task.abort();
+}
+
+#[tokio::test]
 async fn rollout_failures_name_process_and_real_reason() {
 	for reason in [
 		"ImagePullBackOff",
@@ -561,7 +636,7 @@ fn scheduled_pod(name: &str, node: Option<&str>) -> Value {
 async fn egress_bytes_sums_kubelet_summary_across_nodes_deduplicates_and_isolates_namespaces() {
 	let environment = fixture().environment;
 	let ns = environment.namespace();
-	let mut node_stats = std::collections::BTreeMap::new();
+	let mut node_stats = BTreeMap::new();
 	node_stats.insert(
 		"node-a".to_owned(),
 		(
@@ -667,7 +742,7 @@ async fn egress_bytes_degrades_gracefully_to_none_on_proxy_errors_and_unschedule
 	// 403 Forbidden and 500 Internal Server Error on node proxy never fail
 	// status().
 	for status in [StatusCode::FORBIDDEN, StatusCode::INTERNAL_SERVER_ERROR] {
-		let mut node_stats = std::collections::BTreeMap::new();
+		let mut node_stats = BTreeMap::new();
 		node_stats.insert(
 			"node-a".to_owned(),
 			(
@@ -723,7 +798,7 @@ async fn egress_bytes_scrapes_prometheus_metrics_and_falls_back_to_kubelet_on_er
 		axum::serve(prom_listener, prom_app).await.unwrap();
 	});
 
-	let mut node_stats = std::collections::BTreeMap::new();
+	let mut node_stats = BTreeMap::new();
 	node_stats.insert(
 		"node-a".to_owned(),
 		(
@@ -822,7 +897,7 @@ async fn assert_suspended_release_wakes_from_zero(
 	// and still leave a later apply able to wake the release.
 	let before = deployments.list(&managed).await.map_err(api_error)?;
 	assert_eq!(before.items.len(), 2);
-	let labels: std::collections::BTreeMap<_, _> = before
+	let labels: BTreeMap<_, _> = before
 		.items
 		.iter()
 		.map(|deployment| (deployment.name_any(), deployment.metadata.labels.clone()))

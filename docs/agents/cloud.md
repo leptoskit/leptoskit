@@ -951,7 +951,7 @@ What this slice doesn't do yet:
 
 **The password.** It is sealed with the organisation's data key, as a secret's value is, under a purpose of its own and bound to the organisation, the environment, the database's row and its version: a sealed password copied onto another row opens for nobody, and it never opens as a secret. No operation answers it. `database` answers the name, size, backups setting and whether a release that uses the database has been applied.
 
-**`DATABASE_URL`.** The app's process gets it as a secret, never in the spec's plain environment: `secret_env` names it, and the value is put together when the cluster's worker claims the release, from the cluster's facts as they are then (`postgres://<name>:<password>@<host>:<port>/<name>?sslmode=require`, or `sslmode=disable` when the server takes no TLS; `require` encrypts and doesn't check the server's certificate). It is opened before any lease row is written, and a `secret_leases` row records that it went. When the row, the cluster's fact or the vault's key is missing, or the server has moved since the release was built so that its spec opens the network to somewhere else, the release fails as `secret_unavailable` before any worker is given it. The spec's policy carries the door: the server's namespace and port, which the runtime turns into the one egress rule to it.
+**`DATABASE_URL`.** The app's process gets it as a secret, never in the spec's plain environment: `secret_env` names it, and the value is put together when the cluster's worker claims the release, from the cluster's facts as they are then (`postgres://<name>:<password>@<host>:<port>/<name>?sslmode=require`, or `sslmode=disable` when the server takes no TLS; with `require` it is the client that checks the server's certificate or doesn't, and `leptoskit_db` does). It is opened before any lease row is written, and a `secret_leases` row records that it went. When the row, the cluster's fact or the vault's key is missing, or the server has moved since the release was built so that its spec opens the network to somewhere else, the release fails as `secret_unavailable` before any worker is given it. The spec's policy carries the door: the server's namespace and port, which the runtime turns into the one egress rule to it.
 
 **Rollback.** A rollback to a deployment that used the database is given `database` again, with the door and the address where the server is now. It is refused as `rollback_unavailable` when the cluster no longer says where its server is.
 
@@ -1261,7 +1261,6 @@ An independent review of the commit, reading the code without running it, found 
 
 Known and not fixed:
 
-- `sslmode=require` encrypts without checking the server's certificate. Checking it needs the cluster's CA as a fact;
 - the door opens every process of the environment to every pod in the server's namespace on its port, a service with `trust = "isolated"` included. Only the password stands between such a service and the database;
 - a cluster's `host` isn't tied to its `namespace`: an operator can name a host the door doesn't lead to;
 - `set_cluster_facts` replaces every fact, so a call meant for Postgres can drop the runtime class. The audit row shows it;
