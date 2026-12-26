@@ -289,13 +289,15 @@ fn a_drag_on_a_website_starts_when_both_ends_are_in_view() {
 		(outcome, server.join().unwrap())
 	};
 
-	let (outcome, requests) = run(json!([{"x": 10, "y": 20}, {"x": 30, "y": 40}]), true);
+	let card = json!({"x1": 0, "y1": 0, "x2": 20, "y2": 40});
+	let done = json!({"x1": 0, "y1": 80, "x2": 20, "y2": 120});
+	let (outcome, requests) = run(json!([card, done]), true);
 	assert!(outcome.passed, "{:?}", outcome.error);
 	assert_eq!(
 		requests[8]["args"][0],
 		json!([
-			{"element": {ELEMENT_KEY: "card"}, "edge": null},
-			{"element": {ELEMENT_KEY: "done"}, "edge": "bottom"}
+			{"place": {"element": {ELEMENT_KEY: "card"}}, "side": null},
+			{"place": {"element": {ELEMENT_KEY: "done"}}, "side": "below"}
 		])
 	);
 
@@ -307,7 +309,8 @@ fn a_drag_on_a_website_starts_when_both_ends_are_in_view() {
 		.filter(|action| action["type"] == "pointerMove")
 		.map(|action| (action["x"].clone(), action["y"].clone()))
 		.collect::<Vec<_>>();
-	assert_eq!(moves, [(json!(10), json!(20)), (json!(30), json!(40))]);
+	assert_eq!(moves.first(), Some(&(json!(10), json!(20))));
+	assert_eq!(moves.last(), Some(&(json!(10), json!(114))));
 
 	let (outcome, _) = run(Value::Null, false);
 	assert!(!outcome.passed);

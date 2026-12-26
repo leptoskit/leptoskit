@@ -42,8 +42,9 @@ use std::time::UNIX_EPOCH;
 
 pub use document::target_from_json;
 pub use drag::DragEnd;
+pub use drag::DragPlace;
 pub use drag::DragSpot;
-pub use drag::Edge;
+pub use drag::Side;
 pub use gestures::Injector;
 pub use gestures::Suite;
 pub use gestures::SuiteRequest;
@@ -54,7 +55,6 @@ pub use scroll::Direction;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
-use serde_json::json;
 pub use web::Browser;
 
 use crate::native::Application;
@@ -413,7 +413,8 @@ pub enum Step {
 		/// Where to put it down.
 		#[serde(alias = "to")]
 		end: DragEnd,
-		/// How long the finger rests before it moves; 800 milliseconds when unset.
+		/// How long the finger rests before it moves; when unset, 450 milliseconds
+		/// on an iPhone, which opens a menu after more, and 800 elsewhere.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		hold_ms: Option<u64>,
 		/// How long the move takes; 600 milliseconds when unset.
@@ -1925,34 +1926,15 @@ impl ControlDriver for NativeTester {
 		hold_ms: u64,
 		duration_ms: u64,
 	) -> Result<(), Error> {
-		let at = |spot: &DragSpot| -> Result<Value, Error> {
-			let point = match spot {
-				DragSpot::Point(point) => *point,
-				DragSpot::Element { id, edge: None } => {
-					return Ok(json!({
-						"origin": { crate::webdriver::ELEMENT_KEY: id },
-						"x": 0,
-						"y": 0
-					}));
-				}
-				DragSpot::Element {
-					id,
-					edge: Some(edge),
-				} => edge.of(element_bounds(self, id)?),
-			};
-
-			Ok(json!({ "x": point.x, "y": point.y }))
+		let bounds = |spot: &DragSpot| match &spot.place {
+			DragPlace::Bounds(bounds) => Ok(*bounds),
+			DragPlace::Element(id) => element_bounds(self, id),
 		};
+		let (start, end) = drag::points(bounds(start)?, bounds(end)?, end.side);
 
 		ControlDriver::perform_actions(
 			self,
-			&gestures::drag_actions(
-				native_pointer_type(self),
-				&at(start)?,
-				&at(end)?,
-				hold_ms,
-				duration_ms,
-			)?,
+			&gestures::drag_actions(native_pointer_type(self), start, end, hold_ms, duration_ms)?,
 		)
 	}
 

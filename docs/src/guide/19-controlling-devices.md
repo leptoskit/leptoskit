@@ -80,7 +80,7 @@ Add `--show` to an action to print the screen as it is afterwards, in place of a
 
 Useful options on `snapshot`:
 
-- `--interactive`: print only actionable elements (those that receive a ref).
+- `--interactive`: print only actionable elements (those that receive a ref). A last line says when texts were left out, and the hash changes with them.
 - `--depth <n>`: stop after `n` kept nesting levels.
 - `--unchanged-since <hash>`: return `unchanged hash=<hex>` without writing an artifact when the screen hash has not changed, so polling a loading screen costs almost nothing.
 - `--driver`: on Android, read through an Appium driver session instead of `adb`.
@@ -88,7 +88,7 @@ Useful options on `snapshot`:
 
 How each target handles `snapshot`:
 
-- **Android (`android`)**: reads through `adb` in about half a second, with no Appium server, unless the document already has a driver session open or sets `driver: true`. LeptosKit puts a helper of 25 KB in the device's `/data/local/tmp` the first time, starts it with Android's own `app_process`, and installs nothing. It also reads a screen that never stands still, such as a running timer, where `uiautomator` gives up. Chrome hides the contents of a web page five seconds after the first look at it, unless a screen reader is on; LeptosKit then sends it to the background and back, which takes about a second and keeps what was typed. Chrome also leaves out whether a box is ticked and how far a slider goes, so LeptosKit asks the page itself, over the socket that `chrome://inspect` uses. Where a browser or an app's web view has no such socket, the box says `value="state unknown"`: look at a screenshot. Actions by ref, text, or id go through `adb` too, and so does text in any language.
+- **Android (`android`)**: reads through `adb` in about half a second, with no Appium server, unless the document already has a driver session open or sets `driver: true`. LeptosKit puts a helper of 28 KB in the device's `/data/local/tmp` the first time, starts it with Android's own `app_process`, and installs nothing. It also reads a screen that never stands still, such as a running timer, where `uiautomator` gives up. Chrome hides the contents of a web page five seconds after the first look at it, unless a screen reader is on; LeptosKit then sends it to the background and back, which takes about a second and keeps what was typed. Chrome also leaves out whether a box is ticked and how far a slider goes, so LeptosKit asks the page itself, over the socket that `chrome://inspect` uses. Where a browser or an app's web view has no such socket, the box says `value="state unknown"`: look at a screenshot. Actions by ref, text, or id go through `adb` too, and so does text in any language.
 - **iOS simulator, iOS device, and macOS (`ios_simulator`, `ios_device`, `macos`) — and Android with `--driver`**: reads the accessibility tree through the Appium session (`source`), and actions by ref go through that session. On iOS, leave `--app` out to work with whatever app is on the screen.
 - **Web, Windows, and Linux (`web`, `windows`, `linux`)**: `snapshot` is not supported yet; use `source` instead.
 
@@ -145,13 +145,13 @@ Driver steps work through one W3C session per run: `tap`, `hold`, `enter_text`, 
 
 `press_key` takes `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, the arrows (`up`, `down`, `left`, `right`), `pageup`, `pagedown`, `home`, `end`, one character, or a combination such as `cmd+a`. On phones it also presses their buttons: `home`, and on Android `back`, `recents`, `volume_up`, and `volume_down`. `scroll` moves 0.6 of a screen unless `pages` says otherwise, and reports when nothing moved. `scroll_to` stops when part of an element's text or its id is on the screen.
 
-`swipe` moves at once from one point to another, which scrolls a page or turns it. `drag` picks something up first, such as an app's icon, a row of a list, or a card on a website: the finger rests for 800 milliseconds (`hold_ms`), moves for 600 (`duration_ms`), and rests again before it lets go. Each end of a drag is a locator, or a point as `"200,640"`, `[200, 640]`, or `{"x": 200, "y": 640}`:
+`swipe` moves at once from one point to another, which scrolls a page or turns it. `drag` picks something up first, such as an app's icon, a row of a list, or a card on a website: the finger rests (`hold_ms`), moves for 600 milliseconds (`duration_ms`), and rests again before it lets go. The first rest is 800 milliseconds, and 450 on an iPhone, where a longer one opens a menu under the finger and the drag ends on one of its buttons. Each end of a drag is a locator, or a point as `"200,640"`, `[200, 640]`, or `{"x": 200, "y": 640}`:
 
 ```json
 { "action": "drag", "start": "@e3", "end": "200,640" }
 ```
 
-A row that is dropped on another one can end up inside of it, and Reminders in the iOS 27 simulator deleted it. To move a row in its list, end the drag between two rows with `before` or `after`, or on the command line with `--before` or `--after`:
+A row that is dropped on another one takes its place in some lists and ends up inside of it in others. To move a row in its list, end the drag between two rows with `before` or `after`, or on the command line with `--before` or `--after`:
 
 ```json
 { "action": "drag", "start": "Milk", "end": { "after": "Eggs" } }

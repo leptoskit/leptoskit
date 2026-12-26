@@ -156,10 +156,18 @@ impl Found {
 		&self.entry
 	}
 
-	pub(super) fn middle(&self) -> Point {
-		Point {
-			x: self.x,
-			y: self.y,
+	/// What a finger can press: the element, or a point of it when something
+	/// covers its middle.
+	pub(super) fn touchable(&self) -> Bounds {
+		if self.entry.bounds.center() == (self.x, self.y) {
+			return self.entry.bounds;
+		}
+
+		Bounds {
+			x1: self.x,
+			y1: self.y,
+			x2: self.x,
+			y2: self.y,
 		}
 	}
 

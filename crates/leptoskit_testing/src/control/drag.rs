@@ -25,6 +25,11 @@ use super::snapshot::Bounds;
 /// platform, half a second at most.
 const HOLD_MS: u64 = 800;
 
+/// The same on an iPhone, which lifts a row after about 0.4 seconds and opens
+/// its menu a moment later. With the menu open, the row is dropped on one of
+/// the menu's buttons, and in Reminders that was "Delete".
+const HOLD_IOS_MS: u64 = 450;
+
 /// How long the move takes.
 const MOVE_MS: u64 = 600;
 
@@ -43,53 +48,86 @@ pub enum DragEnd {
 	Point(Point),
 	/// The middle of an element. What is dropped there can end up inside it.
 	Element(Locator),
-	/// The upper edge of a row, so between it and the one above.
+	/// Between a row and the one above.
 	Before {
 		/// The row.
 		before: Locator,
 	},
-	/// The lower edge of a row, so between it and the one below.
+	/// Between a row and the one below.
 	After {
 		/// The row.
 		after: Locator,
 	},
 }
 
-/// The edge of an element at which something is dropped.
+/// The side of a row on which something is dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Edge {
-	/// The upper one.
-	Top,
-	/// The lower one.
-	Bottom,
+pub enum Side {
+	/// Between it and the row above.
+	Above,
+	/// Between it and the row below.
+	Below,
+}
+
+/// What is at one end of a drag.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DragPlace {
+	/// A part of the screen, or a point of it when it has no size.
+	Bounds(Bounds),
+	/// A driver's element, by the driver's id for it.
+	Element(String),
 }
 
 /// An end of a drag as a driver takes it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DragSpot {
-	/// A point on the screen, or in a website's window.
-	Point(Point),
-	/// A driver's element: its middle, or one of its edges.
-	Element {
-		/// The driver's id for it.
-		id: String,
-		/// The edge, where it isn't the middle.
-		edge: Option<Edge>,
-	},
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DragSpot {
+	/// What is there.
+	pub place: DragPlace,
+	/// The side of it, where it isn't the middle.
+	pub side: Option<Side>,
 }
 
-impl Edge {
-	/// The middle of this edge.
-	pub(super) fn of(self, bounds: Bounds) -> Point {
-		Point {
-			x: i64::midpoint(bounds.x1, bounds.x2),
-			y: match self {
-				Self::Top => bounds.y1,
-				Self::Bottom => bounds.y2,
-			},
-		}
+impl Side {
+	/// The point at which `dragged` ends up on this side of `row`.
+	///
+	/// A list closes the gap that a dragged row leaves and opens one where it
+	/// would land. Coming from above, that gap is above the edge between the two
+	/// rows, and coming from below it is below. On the edge itself either of its
+	/// neighbours can win.
+	fn point(self, row: Bounds, dragged: Bounds) -> Point {
+		let (x, middle) = row.center();
+		let (from_x, from_y) = dragged.center();
+		let same_list = (row.x1..=row.x2).contains(&from_x);
+		let height = match dragged.y2 - dragged.y1 {
+			0 => row.y2 - row.y1,
+			height => height.min(row.y2 - row.y1),
+		};
+		let inset = (height / 6).max(1);
+
+		let y = match (self, same_list, from_y < middle) {
+			(Self::Above, true, true) => row.y1 - inset,
+			(Self::Above, ..) => row.y1 + inset,
+			(Self::Below, true, false) => row.y2 + inset,
+			(Self::Below, ..) => row.y2 - inset,
+		};
+
+		Point { x, y }
 	}
+}
+
+/// The points at which a drag starts and ends.
+pub(super) fn points(start: Bounds, end: Bounds, side: Option<Side>) -> (Point, Point) {
+	let middle = |bounds: Bounds| {
+		let (x, y) = bounds.center();
+		Point { x, y }
+	};
+
+	(
+		middle(start),
+		side.map_or_else(|| middle(end), |side| side.point(end, start)),
+	)
 }
 
 impl DragEnd {
@@ -170,8 +208,8 @@ impl schemars::JsonSchema for DragEnd {
 }
 
 /// One end of a drag, found on the screen.
-struct Spot {
-	place: DragSpot,
+struct End {
+	spot: DragSpot,
 	/// `to` or `dragged`, and what is there.
 	words: String,
 }
@@ -191,7 +229,10 @@ impl ExecutionContext {
 			));
 		}
 
-		let hold = hold_ms.unwrap_or(HOLD_MS);
+		let hold = hold_ms.unwrap_or(match self.target.kind {
+			TargetKind::IosSimulator | TargetKind::IosDevice => HOLD_IOS_MS,
+			_ => HOLD_MS,
+		});
 		let duration = duration_ms.unwrap_or(MOVE_MS);
 
 		// The start comes last. Looking for an element can put the keyboard
@@ -201,8 +242,10 @@ impl ExecutionContext {
 
 		if self.target.kind == TargetKind::Android
 			&& self.driver.is_none()
-			&& let (&DragSpot::Point(start), &DragSpot::Point(end)) = (&from.place, &to.place)
+			&& let (&DragPlace::Bounds(start), &DragPlace::Bounds(end)) =
+				(&from.spot.place, &to.spot.place)
 		{
+			let (start, end) = points(start, end, to.spot.side);
 			device::drag(
 				&self.target,
 				self.remote.as_ref(),
@@ -213,41 +256,45 @@ impl ExecutionContext {
 				self.tool_timeout() + Duration::from_millis(hold + duration),
 			)?;
 		} else {
-			self.driver()?
-				.drag(&from.place, &to.place, hold, duration)?;
+			self.driver()?.drag(&from.spot, &to.spot, hold, duration)?;
 		}
 
 		Ok(StepValue::text(format!("{} {}", from.words, to.words)))
 	}
 
-	fn drag_end(&mut self, place: &DragEnd, verb: &str) -> Result<Spot, Error> {
-		let (locator, edge, verb) = match place {
-			DragEnd::Point(point) => {
-				return Ok(Spot {
-					place: DragSpot::Point(*point),
-					words: format!("{verb} {},{}", point.x, point.y),
+	fn drag_end(&mut self, end: &DragEnd, verb: &str) -> Result<End, Error> {
+		let (locator, side, verb) = match end {
+			DragEnd::Point(Point { x, y }) => {
+				return Ok(End {
+					spot: DragSpot {
+						place: DragPlace::Bounds(Bounds {
+							x1: *x,
+							y1: *y,
+							x2: *x,
+							y2: *y,
+						}),
+						side: None,
+					},
+					words: format!("{verb} {x},{y}"),
 				});
 			}
 			DragEnd::Element(locator) => (locator, None, verb),
-			DragEnd::Before { before } => (before, Some(Edge::Top), "before"),
-			DragEnd::After { after } => (after, Some(Edge::Bottom), "after"),
+			DragEnd::Before { before } => (before, Some(Side::Above), "before"),
+			DragEnd::After { after } => (after, Some(Side::Below), "after"),
 		};
 
-		if let Some(found) = self.find(locator)? {
-			let point = edge.map_or_else(|| found.middle(), |edge| edge.of(found.bounds()));
+		let (place, words) = match self.find(locator)? {
+			Some(found) if side.is_some() => (DragPlace::Bounds(found.bounds()), found.words(verb)),
+			Some(found) => (DragPlace::Bounds(found.touchable()), found.words(verb)),
+			None => (
+				DragPlace::Element(self.driver()?.element(locator)?),
+				format!("{verb} {}", super::refs::name(locator)),
+			),
+		};
 
-			return Ok(Spot {
-				place: DragSpot::Point(point),
-				words: found.words(verb),
-			});
-		}
-
-		Ok(Spot {
-			place: DragSpot::Element {
-				id: self.driver()?.element(locator)?,
-				edge,
-			},
-			words: format!("{verb} {}", super::refs::name(locator)),
+		Ok(End {
+			spot: DragSpot { place, side },
+			words,
 		})
 	}
 }
@@ -322,5 +369,60 @@ mod tests {
 		] {
 			assert_eq!(read(serde_json::to_value(&place).unwrap()), Ok(place));
 		}
+	}
+	#[test]
+	fn a_row_lands_in_the_gap_that_the_list_opens() {
+		// Rows of 40 points, one below the other: 0, 1, 2 and so on.
+		let row = |index: i64| Bounds {
+			x1: 0,
+			y1: index * 40,
+			x2: 300,
+			y2: (index + 1) * 40,
+		};
+		let lands = |from: i64, side: Side, to: i64| {
+			let (start, end) = points(row(from), row(to), Some(side));
+			assert_eq!(
+				start,
+				Point {
+					x: 150,
+					y: from * 40 + 20
+				}
+			);
+
+			end.y.div_euclid(40)
+		};
+
+		// Down the list the other rows move up, so the gap is one row higher.
+		assert_eq!(lands(0, Side::Below, 2), 2);
+		assert_eq!(lands(0, Side::Above, 3), 2);
+		// Up the list the rows above stay where they are.
+		assert_eq!(lands(3, Side::Above, 1), 1);
+		assert_eq!(lands(3, Side::Below, 0), 1);
+	}
+
+	#[test]
+	fn what_comes_from_another_list_is_dropped_on_the_row() {
+		let row = Bounds {
+			x1: 0,
+			y1: 100,
+			x2: 100,
+			y2: 180,
+		};
+		let card = Bounds {
+			x1: 200,
+			y1: 300,
+			x2: 300,
+			y2: 340,
+		};
+
+		assert_eq!(
+			points(card, row, Some(Side::Below)).1,
+			Point { x: 50, y: 174 }
+		);
+		assert_eq!(
+			points(card, row, Some(Side::Above)).1,
+			Point { x: 50, y: 106 }
+		);
+		assert_eq!(points(card, row, None).1, Point { x: 50, y: 140 });
 	}
 }

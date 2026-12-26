@@ -437,7 +437,7 @@ fn a_drag_ends_in_one_place() {
 		("--from @e3", None),
 		("@e3 @e9 --after @e9", None),
 	] {
-		let words = ["lk", "device", "drag", "--device", "emulator-5554"];
+		let words = ["lk", "device", "drag", "--kind", "android", "--device", "x"];
 		let cli = leptoskit_cli::cli::Cli::try_parse_from(words.into_iter().chain(line.split(' ')))
 			.unwrap_or_else(|error| panic!("{line}: {error}"));
 		let leptoskit_cli::cli::Command::Device { command } = cli.command else {

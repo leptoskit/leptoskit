@@ -594,7 +594,7 @@
 							"$ref": "#/$defs/DragEnd"
 						},
 						"hold_ms": {
-							"description": "How long the finger rests before it moves; 800 milliseconds when unset.",
+							"description": "How long the finger rests before it moves; when unset, 450 milliseconds\non an iPhone, which opens a menu after more, and 800 elsewhere.",
 							"type": [
 								"integer",
 								"null"

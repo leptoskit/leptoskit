@@ -89,7 +89,8 @@ const MAX_BESIDE: usize = 4000;
 /// Options controlling how a snapshot is rendered.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SnapshotOptions {
-	/// Print only actionable nodes when true.
+	/// Print only actionable nodes when true. The hash still changes when a text
+	/// that isn't printed does.
 	pub interactive: bool,
 	/// Optional maximum kept tree depth (0 keeps only top-level kept nodes).
 	pub depth: Option<u32>,
@@ -786,7 +787,7 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 	};
 	let mut shown = Vec::new();
 	let mut beside = Vec::new();
-	walk_and_format(
+	let left_out = walk_and_format(
 		root,
 		&ctx,
 		options,
@@ -797,7 +798,7 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 	);
 
 	let body = lines.join("\n");
-	let hash = snapshot_hash(&body, width, height, &refs);
+	let hash = snapshot_hash(&format!("{body}{left_out}"), width, height, &refs);
 	let unchanged = options.unchanged_since.as_deref().is_some_and(|since| {
 		let candidate = since.trim();
 		let candidate = candidate.strip_prefix("hash=").unwrap_or(candidate);
@@ -1051,6 +1052,8 @@ struct FormatBudget<'a> {
 	output_bytes: usize,
 	omitted_nodes: usize,
 	budget_exhausted: bool,
+	/// The texts that `interactive` leaves out.
+	left_out: String,
 	refs: &'a mut BTreeMap<String, RefEntry>,
 	shown: &'a mut Vec<RefEntry>,
 	beside: &'a mut Vec<(Direction, RefEntry)>,
@@ -1490,6 +1493,12 @@ fn visit_walk_node<'a, 'input>(
 	let kept = actionable || (named && !budget.options.interactive);
 
 	if !kept {
+		if named {
+			budget
+				.left_out
+				.extend(fields.label.iter().flat_map(|label| ["\0", label]));
+		}
+
 		push_children_frame(stack, budget, xml, state);
 
 		return;
@@ -1537,7 +1546,7 @@ fn walk_and_format(
 	shown: &mut Vec<RefEntry>,
 	beside: &mut Vec<(Direction, RefEntry)>,
 	lines: &mut Vec<String>,
-) {
+) -> String {
 	let mut budget = FormatBudget {
 		options,
 		outside: Default::default(),
@@ -1546,6 +1555,7 @@ fn walk_and_format(
 		output_bytes: 0,
 		omitted_nodes: 0,
 		budget_exhausted: false,
+		left_out: String::new(),
 		refs,
 		shown,
 		beside,
@@ -1617,7 +1627,12 @@ fn walk_and_format(
 		.filter_map(|(names, (place, direction))| names.line(place, direction))
 		.collect();
 
-	for line in keyboard.into_iter().chain(outside) {
+	// Without this, a page that answers a tap with a text looks as if nothing
+	// happened, and an agent taps again.
+	let left_out = (!budget.left_out.is_empty())
+		.then(|| "… there are texts too; `interactive` leaves them out".to_owned());
+
+	for line in keyboard.into_iter().chain(outside).chain(left_out) {
 		if budget.output_bytes + line.len() + OMITTED_TRAILER_RESERVE < MAX_OUTPUT_BYTES {
 			budget.output_bytes += line.len() + 1;
 			budget.lines.push(line);
@@ -1635,6 +1650,8 @@ fn walk_and_format(
 			.lines
 			.push(format!("… {} {noun} omitted", budget.omitted_nodes));
 	}
+
+	budget.left_out
 }
 
 fn collect_non_actionable_labels_iter(
@@ -2488,6 +2505,23 @@ mod tests {
 		)
 		.unwrap();
 		assert!(!interactive.output.contains("Forgot your password?"));
+		assert!(
+			interactive
+				.output
+				.ends_with("… there are texts too; `interactive` leaves them out")
+		);
+
+		// A text that isn't printed still counts as a change of the screen.
+		let answered = render_snapshot(
+			&ANDROID_FIXTURE.replace("Forgot your password?", "We sent you a link"),
+			&SnapshotOptions {
+				interactive: true,
+				unchanged_since: Some(interactive.hash.clone()),
+				..Default::default()
+			},
+		)
+		.unwrap();
+		assert!(!answered.unchanged);
 		assert!(interactive.output.contains(r#"@e1 button "Sign in""#));
 		assert!(
 			interactive

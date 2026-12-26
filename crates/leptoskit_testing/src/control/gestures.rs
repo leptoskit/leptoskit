@@ -755,42 +755,51 @@ pub fn swipe_actions(pointer_type: &str, start: Point, end: Point, duration_ms: 
 /// How long a drag rests at its end, for what is under it to make room.
 const SETTLE_MS: u64 = 300;
 
-/// W3C actions that pick something up at `start` and put it down at `end`,
-/// each a pointer action's `x` and `y`, with an `origin` for an element.
+/// How many moves a mouse makes on the way. A browser's driver sends a move as
+/// one jump, however long it takes, and a page that follows the pointer itself
+/// spends the first one on picking the thing up.
+const MOUSE_MOVES: i64 = 20;
+
+/// W3C actions that pick something up at `start` and put it down at `end`.
 ///
 /// # Errors
 ///
 /// A duration is zero.
 pub(super) fn drag_actions(
 	pointer_type: &str,
-	start: &Value,
-	end: &Value,
+	start: Point,
+	end: Point,
 	hold_ms: u64,
 	duration_ms: u64,
 ) -> Result<Value, Error> {
 	positive_duration(hold_ms)?;
 	positive_duration(duration_ms)?;
-	let to = |place: &Value, duration: u64| {
-		let mut action = place.clone();
-		action["type"] = json!("pointerMove");
-		action["duration"] = json!(duration);
-		action
-	};
+	let to = |place: Point, duration: u64| json!({"type": "pointerMove", "duration": duration, "x": place.x, "y": place.y});
 	let mut actions = vec![
 		to(start, 0),
 		json!({"type": "pointerDown", "button": 0}),
 		json!({"type": "pause", "duration": hold_ms}),
-		to(end, duration_ms),
-		json!({"type": "pause", "duration": SETTLE_MS}),
-		json!({"type": "pointerUp", "button": 0}),
 	];
 
-	// WebDriverAgent leaves a pause out and spreads the next move over it as
-	// well. A move that goes nowhere keeps a finger still on an iPhone. A mouse
-	// in Chrome no longer picks up what a page lets it drag after one.
 	if pointer_type == "touch" {
-		actions.insert(3, to(start, 0));
+		// WebDriverAgent leaves a pause out and spreads the next move over it
+		// as well. A move that goes nowhere keeps a finger still on an iPhone.
+		actions.extend([to(start, 0), to(end, duration_ms)]);
+	} else {
+		let part = |from: i64, to: i64, step: i64| from + (to - from) * step / MOUSE_MOVES;
+		actions.extend((1..=MOUSE_MOVES).map(|step| {
+			let place = Point {
+				x: part(start.x, end.x, step),
+				y: part(start.y, end.y, step),
+			};
+			to(place, duration_ms.div_ceil(MOUSE_MOVES.unsigned_abs()))
+		}));
 	}
+
+	actions.extend([
+		json!({"type": "pause", "duration": SETTLE_MS}),
+		json!({"type": "pointerUp", "button": 0}),
+	]);
 
 	Ok(pointer(pointer_type, "leptoskit-drag", &json!(actions)))
 }
@@ -1705,8 +1714,8 @@ mod tests {
 
 	#[test]
 	fn a_drag_rests_moves_and_rests_again() {
-		let place = |x: i64| json!({"x": x, "y": 40});
-		let drag = drag_actions("touch", &place(10), &place(90), 800, 600).unwrap();
+		let place = |x: i64| Point { x, y: 40 };
+		let drag = drag_actions("touch", place(10), place(90), 800, 600).unwrap();
 		assert_eq!(
 			drag[0]["actions"],
 			json!([
@@ -1720,13 +1729,19 @@ mod tests {
 			])
 		);
 
-		let mouse = drag_actions("mouse", &place(10), &place(90), 800, 600).unwrap();
+		// A page sees a mouse on its way, not only where it arrives.
+		let mouse = drag_actions("mouse", place(10), place(90), 800, 600).unwrap();
 		assert_eq!(
 			mouse[0]["actions"][3],
-			json!({"type": "pointerMove", "duration": 600, "x": 90, "y": 40})
+			json!({"type": "pointerMove", "duration": 30, "x": 14, "y": 40})
 		);
+		assert_eq!(
+			mouse[0]["actions"][22],
+			json!({"type": "pointerMove", "duration": 30, "x": 90, "y": 40})
+		);
+		assert_eq!(mouse[0]["actions"][23]["type"], "pause");
 
-		assert!(drag_actions("touch", &place(1), &place(2), 0, 600).is_err());
+		assert!(drag_actions("touch", place(1), place(2), 0, 600).is_err());
 	}
 
 	#[test]
