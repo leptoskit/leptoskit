@@ -244,6 +244,98 @@ pub(super) fn pin(root: &Path, input: &mut Value) {
 }
 
 #[test]
+fn same_platform_targets_keep_store_builds_isolated_from_internal_evidence() -> Result<()> {
+	for (platform, store) in [("ios", "app-store"), ("android", "google-play")] {
+		let repo = repo();
+		let root = &repo.path().canonicalize()?;
+		// Exercise both directions: the iOS test target must opt in, and
+		// the Android store target must opt out of a legacy root policy.
+		let root_policy = if platform == "android" {
+			format!(
+				"enabled=true\nserver='https://legacy.invalid'\npublic_keys=['{}']",
+				public_key()
+			)
+		} else {
+			"enabled=false".into()
+		};
+		let mut previous = None;
+		let mut input = Value::Null;
+		for build in 1..=2 {
+			let parent = previous
+				.as_ref()
+				.and_then(|prior: &Value| prior["commit"].as_str());
+			input = revision(root, parent, platform, build);
+			let manifest = fs::read_to_string(root.join("leptoskit.toml"))?
+				.replace("[codepush.", "[targets.phone.codepush.")
+				.replace(
+					"[codepush]",
+					&format!(
+						r#"
+[codepush]
+{root_policy}
+[targets.store]
+platform="{platform}"
+frontend="app"
+[targets.store.codepush]
+enabled=false
+[targets.phone.codepush]"#
+					),
+				);
+			write(root, "leptoskit.toml", &manifest);
+			input["candidate"]["commit"] = json!(object(root, parent));
+			if let Some(prior) = previous.take() {
+				input["shipped"] = prior;
+			} else {
+				input["intent"] = json!("bootstrap");
+			}
+			pin(root, &mut input);
+			previous = Some(input["candidate"].clone());
+		}
+		assert_eq!(decide(root, &input)?.route, Route::Ota);
+		let mut public = input.clone();
+		public["distribution"] = json!(store);
+		public["candidate"]["evidence"] = Value::Null;
+		public["shipped"]["evidence"] = Value::Null;
+		assert!(
+			decide(root, &public)
+				.unwrap_err()
+				.to_string()
+				.contains("distribution differs")
+		);
+		public["target"] = json!("store");
+		let plan = decide(root, &public)?;
+		assert_eq!(plan.route, Route::Store);
+		assert!(plan.reasons.contains(&"codepush_disabled"));
+		assert!(plan.ota.is_none());
+		let dir = tempfile::tempdir()?;
+		let dir = &dir.path().canonicalize()?;
+		write(dir, "data.json", r#"{"schema":1}"#);
+		// The generator fixture deliberately emits the internal policy.
+		// It cannot be archived as a store build on the same platform.
+		public["distribution"] = json!("internal");
+		assert!(
+			capture(root, dir, &public, "wrong", |_| {})
+				.unwrap_err()
+				.to_string()
+				.contains("configuration differs")
+		);
+		assert!(!dir.join("wrong").exists());
+		let manifest = fs::read_to_string(root.join("leptoskit.toml"))?;
+		write(
+			root,
+			"leptoskit.toml",
+			&manifest.replace("https://example.invalid", "https://other.invalid"),
+		);
+		input["candidate"]["commit"] = json!(object(root, input["shipped"]["commit"].as_str()));
+		input["candidate"]["evidence"] = Value::Null;
+		let changed = decide(root, &input)?;
+		assert_eq!(changed.route, Route::Reject);
+		assert!(changed.reasons.contains(&"native_change"));
+	}
+	Ok(())
+}
+
+#[test]
 fn each_device_receipt_is_both_a_candidate_and_a_future_host() {
 	for (platform, permission) in [
 		("ios", "App.entitlements"),

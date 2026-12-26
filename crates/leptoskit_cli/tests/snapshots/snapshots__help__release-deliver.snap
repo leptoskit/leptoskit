@@ -1,0 +1,19 @@
+---
+source: crates/leptoskit_cli/tests/snapshots.rs
+expression: "normalize(&stdout(&output), &scratch.path)"
+---
+Signs a verified guest and stages its rollout in a local release store
+
+Usage: leptoskit release deliver [OPTIONS] --input <REQUEST> --request-sha256 <PIN> --store <DIR> --revision <N> --expires-unix <N> --basis-points <N> --policy-approved
+
+Options:
+      --app-target <NAME>     Select a named target from the root leptoskit.toml
+      --input <REQUEST>       Trusted release request in JSON, run from the app's Git root
+      --request-sha256 <PIN>  Independently approved SHA-256 of the exact request bytes
+      --store <DIR>           Persistent local release store directory
+      --revision <N>          Increasing rollout revision for this native track
+      --expires-unix <N>      First Unix second when this approval expires
+      --basis-points <N>      Initial cohort size from 0 to 10000 (100 means 1%)
+      --policy-approved       Confirm this distribution permits this downloaded code
+  -h, --help                  Print help
+  -V, --version               Print version
