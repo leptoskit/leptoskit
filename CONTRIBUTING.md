@@ -36,6 +36,8 @@ A Cursor cloud agent prepares the same shell with `.cursor/install.sh`: single-u
 | `benchmark:docs`       | Reruns the comparison benchmarks and regenerates the docs tables.              |
 | `security:zizmor`      | Audits the GitHub Actions workflows and composite actions offline.             |
 
+Git hooks are installed by devenv. The pre-commit hook scans staged changes for secrets and formats the workspace with `fix:format`; the pre-push hook scans the commits actually being pushed for secrets and checks formatting of the files they change, querying the actual push URL for new branches instead of local tracking refs. CI runs the heavier checks on every pull request. `devenv shell lint:push` runs the full local lint and test suite by hand.
+
 Editor settings live in `setup/editors`. Run `setup:vscode` or `setup:helix` to copy them into place.
 
 Depend on a local checkout from a generated app with `--sdk-path`: `leptoskit new my_app --sdk-path /path/to/leptoskit`. The plugin generator takes `--bridge-path /path/to/crates/leptoskit_bridge` for the same purpose.
@@ -120,7 +122,7 @@ devenv shell schema:check
 devenv shell docs:build
 ```
 
-Do not edit generated JSON by hand. `schema:check` runs in local lint and pre-push checks and in CI. Tests validate real project configurations against the schema, and the docs workflow verifies that the built site contains the exact committed schema bytes.
+Do not edit generated JSON by hand. `schema:check` runs in local lint, `lint:push`, and CI. Tests validate real project configurations against the schema, and the docs workflow verifies that the built site contains the exact committed schema bytes.
 
 When configuration types in `leptoskit_config` change, run `devenv shell schema:update` and verify with `devenv shell schema:check`. When bumping `SCHEMA_VERSION` for a future major schema version:
 
@@ -156,6 +158,6 @@ Every published crate releases together as one version group under a single tag.
 
 Crate summaries in `.templates/crates.t.md` feed both each crate's README and its opening Rust doc comment. `.templates/native-hosts.t.md` owns the limits of generated native hosts; `.templates/badges.t.md` reads the MSRV from `Cargo.toml`. Edit the provider rather than a generated consumer.
 
-Run `devenv shell docs:update` after changing templates or their Cargo data, then `devenv shell lint:docs`. The latter runs `mdt check` and is part of `lint:all` and the pre-push checks. `fix:format` also synchronizes templates. MDT runs dprint on Markdown consumers; provider files are excluded from dprint so formatting cannot rewrite template syntax. Rust consumers use MDT's `linePrefix` transformer to retain doc-comment prefixes.
+Run `devenv shell docs:update` after changing templates or their Cargo data, then `devenv shell lint:docs`. The latter runs `mdt check` and is part of `lint:all`, `lint:push`, and CI. `fix:format` also synchronizes templates. MDT runs dprint on Markdown consumers; provider files are excluded from dprint so formatting cannot rewrite template syntax. Rust consumers use MDT's `linePrefix` transformer to retain doc-comment prefixes.
 
 For a new shared fact, add a named provider to a `*.t.md` file and consumers where that fact is repeated. Keep API-specific item docs next to their code. Do not infer platform support from a shared API: check runtime metadata, registration paths, and the renderer actually used by generated apps.

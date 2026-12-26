@@ -119,6 +119,135 @@ jobs:
           bash setup/scripts/release_cloud_test.sh
           bash setup/scripts/deploy_cloud_release_test.sh
 
+  repo-lint:
+    name: repository lint
+    needs: gate
+    if: ${{ !cancelled() && (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['repo-lint']) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: install rust
+        uses: ./.github/actions/rust
+
+      - name: cache rust artifacts
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: repo-lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
+
+      - name: setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.21.0"
+
+      - name: install repository lint tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/repo-tools"
+          mkdir -p "$tools"
+
+          fetch() {
+            local name="$1" url="$2" sha="$3"
+            curl -fsSL --retry 5 --retry-delay 2 --proto '=https' --tlsv1.2 "$url" -o "$tools/$name"
+            printf '%s  %s\n' "$sha" "$tools/$name" | sha256sum -c -
+          }
+
+          fetch_module() {
+            local name="$1" version="$2" sha="$3"
+            local archive="$tools/$name-$version.tgz"
+            curl -fsSL --retry 5 --retry-delay 2 --proto '=https' --tlsv1.2 \
+              "https://registry.npmjs.org/$name/-/$name-$version.tgz" -o "$archive"
+            printf '%s  %s\n' "$sha" "$archive" | sha256sum -c -
+            mkdir -p "$tools/node_modules/$name"
+            tar -xzf "$archive" -C "$tools/node_modules/$name" --strip-components=1
+            rm "$archive"
+          }
+
+          fetch monostyle \
+            https://github.com/ifiokjr/monostyle/releases/download/v0.3.29/monostyle-x86_64-unknown-linux-musl \
+            d27f03c2981cfeef225f867196186af8bb7bd6045ee48df3c83f3099284098af
+          chmod 0755 "$tools/monostyle"
+
+          fetch mdt.tar.gz \
+            https://github.com/ifiokjr/mdt/releases/download/v0.9.10/mdt-x86_64-unknown-linux-musl-v0.9.10.tar.gz \
+            fe1533a1106d8daf8817fc683674863c870280daf8971fab789439e3c77cf48c
+          tar -xzf "$tools/mdt.tar.gz" -C "$tools"
+          rm "$tools/mdt.tar.gz"
+          chmod 0755 "$tools/mdt"
+
+          fetch ktlint \
+            https://github.com/ktlint/ktlint/releases/download/1.8.0/ktlint \
+            a3fd620207d5c40da6ca789b95e7f823c54e854b7fade7f613e91096a3706d75
+          chmod 0755 "$tools/ktlint"
+
+          fetch dprint.zip \
+            https://github.com/dprint/dprint/releases/download/0.64.3/dprint-x86_64-unknown-linux-gnu.zip \
+            f71cb7e22d6776439eba168d5cb296092d6413fea7148fe4d70684a2702a4fee
+          python3 -m zipfile -e "$tools/dprint.zip" "$tools"
+          rm "$tools/dprint.zip"
+          chmod 0755 "$tools/dprint"
+
+          fetch cargo-deny.tar.gz \
+            https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz \
+            9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f
+          tar -xzf "$tools/cargo-deny.tar.gz" -C "$tools" --strip-components=1
+          rm "$tools/cargo-deny.tar.gz"
+          chmod 0755 "$tools/cargo-deny"
+
+          fetch shfmt \
+            https://github.com/mvdan/sh/releases/download/v3.14.1/shfmt_v3.14.1_linux_amd64 \
+            76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf
+          chmod 0755 "$tools/shfmt"
+
+          fetch_module sql-formatter 15.7.4 c844ac53f813cdb555ca57772c64d4bce643e0175adb6ade2c2ed4cbfb4787ac
+          fetch_module argparse 2.0.1 27903847fc8215e6fc5a33e81490f7baba66403f8aade33771b988cca097728c
+          fetch_module nearley 2.20.1 e81c548b679ef33375709b92be78175139bbebc866c8a9eeb2e34eede953ee9e
+          fetch_module commander 2.20.3 3c02903de017a98d4dc3fe2bed4900beb0d04cf7b679dca0915fd8c759652b55
+          fetch_module moo 0.5.2 cfff9fab6985b432160463caf83161b5294420673c50d5b20d163b8a17b5119e
+          fetch_module railroad-diagrams 1.0.0 89bca8b225095e78a338699f1acb1ef841fa8e7526a45555960a28a09896e722
+          fetch_module randexp 0.4.6 ea473d07093cc57efd482f3287e5add292522acb2c763007ee4b1be5f0e45307
+          fetch_module discontinuous-range 1.0.0 83c983195340a2b6f20509a08a3a1ad57b167d24810940d3200faa0410860a03
+          fetch_module ret 0.1.15 4a7462b50b3184e14d3518cc0438624ad20aa21bafeb30568aede82f07ef69fe
+          printf '%s\n' '#!/usr/bin/env bash' \
+            'exec node "$(dirname "$0")/node_modules/sql-formatter/bin/sql-formatter-cli.cjs" "$@"' \
+            >"$tools/sql-formatter"
+          chmod 0755 "$tools/sql-formatter"
+          echo "$tools" >> "$GITHUB_PATH"
+
+      - name: check tracked images
+        run: bash setup/scripts/check_images.sh
+
+      - name: check documentation drift
+        run: mdt check
+
+      - name: check formatting with dprint
+        run: dprint check
+
+      - name: lint Kotlin sources
+        run: ktlint 'crates/**/*.kt' 'crates/**/*.kts' 'examples/**/*.kt'
+
+      - name: check monostyle scores
+        run: |
+          set -euo pipefail
+          monostyle check . --config monostyle.toml --fail-under 80
+          monostyle check devenv.nix --config monostyle.toml --fail-under 100
+
+      - name: lint examples with leptoskit lint
+        run: |
+          set -euo pipefail
+          cargo run --quiet --locked --package leptoskit_lint --features cli --bin leptoskit-lint -- \
+            --deny-warnings examples
+
+      - name: check dependency advisories and licenses
+        run: cargo deny --workspace --all-features check
+
   swiftlint:
     name: SwiftLint
     needs: gate

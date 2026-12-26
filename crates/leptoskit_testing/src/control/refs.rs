@@ -95,6 +95,7 @@ impl Motion {
 		} else {
 			REACTION
 		};
+
 		self.since.elapsed() >= needed && now.is_none_or(|now| !now.loading)
 	}
 }
@@ -226,6 +227,7 @@ impl ExecutionContext {
 					Err(_) => driver.source()?,
 					Ok(tree) => tree,
 				};
+
 				(tree, SnapshotSource::Driver)
 			}
 			TargetKind::Android | TargetKind::Macos => {
@@ -238,6 +240,7 @@ impl ExecutionContext {
 				)));
 			}
 		};
+
 		self.seen = Some(Seen::new(&xml));
 		Ok((snapshot::render_snapshot(&xml, options)?, source))
 	}
@@ -319,6 +322,7 @@ impl ExecutionContext {
 			std::fs::write(&path, &rendered.output)?;
 			Some(path)
 		};
+
 		self.refs = Some(table);
 
 		Ok(StepValue {
@@ -331,13 +335,16 @@ impl ExecutionContext {
 	fn find_ref(&mut self, raw: &str) -> Result<Found, Error> {
 		let target =
 			snapshot::RefTarget::from_target_and_remote(&self.target, self.remote.as_ref());
+
 		let table = match self.refs.take() {
 			Some(table) => table,
 			None => snapshot::load_ref_table(&snapshot::ref_table_path(&self.target))?,
 		};
+
 		let resolved = table
 			.resolve_with_id(&target, raw)
 			.map(|(id, entry)| (id.to_owned(), entry.clone()));
+
 		let (id, before) = match resolved {
 			Ok(found) => found,
 			Err(error) => {
@@ -355,6 +362,7 @@ impl ExecutionContext {
 			let (now, _) = context.read_settled(&table.options(), use_driver)?;
 			Ok((table.relocate(&id, &now)?, now))
 		};
+
 		let found = match look(self) {
 			Ok((entry, now)) => self.uncover(entry, &now, look),
 			// `uiautomator` can't read a screen that never stops moving, such as
@@ -363,8 +371,10 @@ impl ExecutionContext {
 				let (x, y) = before.bounds.center();
 				Ok((before, x, y))
 			}
+
 			Err(error) => Err(error),
 		};
+
 		let source = table.source;
 		self.refs = Some(table);
 		let (entry, x, y) = found?;
@@ -398,6 +408,7 @@ impl ExecutionContext {
 
 			if above.y2 - above.y1 >= MIN_TOUCH_HEIGHT {
 				let (x, y) = above.center();
+
 				return Ok((entry, x, y));
 			}
 
@@ -408,6 +419,7 @@ impl ExecutionContext {
 			let x = first.width / 2;
 			let from = keys.y1 - 24;
 			let distance = (entry.bounds.center().1 - keys.y1 + 60).min(from - first.height / 6);
+
 			if distance <= 0 {
 				break;
 			}
@@ -463,6 +475,7 @@ impl ExecutionContext {
 				self.tool_timeout(),
 			)?;
 			self.acted();
+
 			return Ok(true);
 		}
 
@@ -563,15 +576,18 @@ impl ExecutionContext {
 
 			match (present, matches.len()) {
 				(true, 1) | (false, 0) => return Ok(()),
+
 				(true, 0) if Instant::now() >= deadline => return Err(missing(locator, &now)),
 				(true, 0) => {}
 				(true, _) => return Err(ambiguous(locator, &matches)),
+
 				(false, _) if Instant::now() >= deadline => {
 					return Err(Error::Timeout(format!(
 						"{} is still on the screen",
 						name(locator)
 					)));
 				}
+
 				(false, _) => {}
 			}
 
@@ -669,6 +685,7 @@ impl ExecutionContext {
 			)?,
 			SnapshotSource::Driver => self.driver()?.long_press_at(found.x, found.y, duration)?,
 		}
+
 		Ok(found.report("held"))
 	}
 
@@ -695,6 +712,7 @@ impl ExecutionContext {
 			)?,
 			SnapshotSource::Driver => self.driver()?.replace_focused_text(text)?,
 		}
+
 		Ok(found.report("typed into"))
 	}
 }
@@ -801,6 +819,7 @@ fn matching_by(entries: &[RefEntry], is_named: impl Fn(&RefEntry) -> bool) -> Ve
 	} else {
 		touchable
 	};
+
 	found.into_iter().cloned().collect()
 }
 
@@ -819,6 +838,7 @@ fn is_scrollable(entry: &RefEntry) -> bool {
 
 fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 	let mut names: Vec<&str> = Vec::new();
+
 	for label in screen
 		.shown
 		.iter()
@@ -839,6 +859,7 @@ fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 			.collect::<Vec<_>>()
 			.join(", ");
 		let _ = write!(message, "; it shows {listed}");
+
 		if names.len() > MAX_LISTED_NAMES {
 			let _ = write!(message, " and {} more", names.len() - MAX_LISTED_NAMES);
 		}
