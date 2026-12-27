@@ -297,7 +297,8 @@ pub struct Run {
 	)]
 	pub reconcile_on_start: bool,
 	/// Seconds between periodic `report_status` scrapes on a cluster worker.
-	/// Set to `0` to disable periodic status reporting.
+	/// Set to `0` to disable periodic status reporting. Running apps then get a
+	/// renewed `--postgres-ca` only with their next deployment.
 	#[arg(
 		long,
 		env = "LEPTOSKIT_CLOUD_WORKER_STATUS_INTERVAL_SECONDS",
