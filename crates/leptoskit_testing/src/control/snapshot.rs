@@ -539,6 +539,8 @@ pub struct SnapshotResult {
 	pub beside: Vec<(Direction, RefEntry)>,
 	/// The part of the screen under the on-screen keyboard, if one is open.
 	pub keyboard: Option<Bounds>,
+	/// The parts of an Apple screen that show a web page.
+	pub pages: Vec<Bounds>,
 	/// Whether elements lie over each other and the tree doesn't say which of
 	/// them can be seen.
 	pub overlapping: bool,
@@ -823,6 +825,7 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 		shown,
 		beside,
 		keyboard: ctx.layout.keyboard(),
+		pages: ctx.layout.pages().to_vec(),
 		overlapping: ctx.layout.is_overlapping(),
 	})
 }

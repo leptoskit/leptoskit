@@ -53,6 +53,8 @@ pub(super) struct Layout {
 	/// The part of the screen that shows an element inside something that
 	/// scrolls.
 	windows: HashMap<NodeId, Bounds>,
+	/// Where web pages are.
+	pages: Vec<Bounds>,
 	/// Whether elements lie over each other, without word of which can be seen.
 	overlapping: bool,
 }
@@ -104,7 +106,7 @@ fn elements<'a, 'input>(node: Node<'a, 'input>) -> impl Iterator<Item = Node<'a,
 	node.children().filter(Node::is_element)
 }
 
-fn contains(outer: Bounds, inner: Bounds) -> bool {
+pub(super) fn contains(outer: Bounds, inner: Bounds) -> bool {
 	let (x, y) = inner.center();
 	(outer.x1..outer.x2).contains(&x) && (outer.y1..outer.y2).contains(&y)
 }
@@ -148,6 +150,7 @@ impl Layout {
 				"Key" => {
 					layout.hidden.insert(node.id());
 				}
+				"WebView" => layout.pages.extend(apple_bounds(node)),
 				"Switch" => layout.read_switch(node),
 				"Button" => layout.read_button(node),
 				"Cell" => layout.read_cell(node),
@@ -363,6 +366,11 @@ impl Layout {
 		})
 	}
 
+	/// Where on the screen web pages are.
+	pub(super) fn pages(&self) -> &[Bounds] {
+		&self.pages
+	}
+
 	pub(super) fn is_overlapping(&self) -> bool {
 		self.overlapping
 	}
@@ -539,6 +547,7 @@ fn cover(layer: Node<'_, '_>, earlier: &[Node<'_, '_>], sheets: bool) -> Option<
 #[cfg(test)]
 mod tests {
 	use super::super::scroll::Direction;
+	use super::super::snapshot::Bounds;
 	use super::super::snapshot::SnapshotOptions;
 	use super::super::snapshot::SnapshotResult;
 	use super::super::snapshot::render_snapshot;
@@ -932,8 +941,16 @@ mod tests {
 			"{:?}",
 			body(&shown)
 		);
+		let place = Bounds {
+			x1: 0,
+			y1: 60,
+			x2: 400,
+			y2: 760,
+		};
+		assert_eq!(shown.pages, [place]);
 		// Elsewhere it is only a view that says something.
 		let outside = screen(&element("Other", [16, 300, 300, 33], plan, ""));
 		assert!(outside.refs.is_empty());
+		assert!(outside.pages.is_empty());
 	}
 }

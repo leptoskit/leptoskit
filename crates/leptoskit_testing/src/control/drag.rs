@@ -19,17 +19,19 @@ use super::Locator;
 use super::Point;
 use super::StepValue;
 use super::TargetKind;
+use super::apple;
 use super::device;
 use super::snapshot::Bounds;
+use super::snapshot::SnapshotOptions;
 
 /// How long the finger rests before it moves: past the long press of every
-/// platform, half a second at most.
+/// platform, half a second at most. A web page on an iPhone needs 700.
 const HOLD_MS: u64 = 800;
 
-/// The same on an iPhone, which lifts a row after about 0.4 seconds and opens
-/// its menu a moment later. With the menu open, the row is dropped on one of
-/// the menu's buttons, and in Reminders that was "Delete".
-const HOLD_IOS_MS: u64 = 450;
+/// The same in an iPhone's apps, which lift a row after about 0.4 seconds and
+/// open its menu a moment later. With the menu open, the row is dropped on one
+/// of the menu's buttons, and in Reminders that was "Delete".
+const HOLD_IN_APP_MS: u64 = 450;
 
 /// How long the move takes.
 const MOVE_MS: u64 = 600;
@@ -211,6 +213,15 @@ impl schemars::JsonSchema for DragEnd {
 	}
 }
 
+fn hold_on_iphone(place: &DragPlace, pages: &[Bounds]) -> u64 {
+	let on_page = pages.iter().any(|page| match place {
+		DragPlace::Bounds(bounds) => apple::contains(*page, *bounds),
+		DragPlace::Element(_) => true,
+	});
+
+	if on_page { HOLD_MS } else { HOLD_IN_APP_MS }
+}
+
 /// One end of a drag, found on the screen.
 struct End {
 	spot: DragSpot,
@@ -233,17 +244,13 @@ impl ExecutionContext {
 			));
 		}
 
-		let hold = hold_ms.unwrap_or(match self.target.kind {
-			TargetKind::IosSimulator | TargetKind::IosDevice => HOLD_IOS_MS,
-			_ => HOLD_MS,
-		});
-
 		let duration = duration_ms.unwrap_or(MOVE_MS);
 
 		// The start comes last. Looking for an element can put the keyboard
 		// away, and the finger has to go down on what is there now.
 		let to = self.drag_end(end, "to")?;
 		let from = self.drag_end(start, "dragged")?;
+		let hold = hold_ms.map_or_else(|| self.hold_for(&from.spot.place), Ok)?;
 
 		if self.target.kind == TargetKind::Android
 			&& self.driver.is_none()
@@ -266,6 +273,20 @@ impl ExecutionContext {
 		}
 
 		Ok(StepValue::text(format!("{} {}", from.words, to.words)))
+	}
+
+	/// How long the finger rests on what it picks up.
+	fn hold_for(&mut self, place: &DragPlace) -> Result<u64, Error> {
+		if !self.is_apple_phone() {
+			return Ok(HOLD_MS);
+		}
+
+		// A point is dragged without a look at the screen.
+		if self.seen.is_none() {
+			self.read_tree(&SnapshotOptions::default(), false)?;
+		}
+
+		Ok(hold_on_iphone(place, &self.pages))
 	}
 
 	fn drag_end(&mut self, end: &DragEnd, verb: &str) -> Result<End, Error> {
@@ -376,6 +397,29 @@ mod tests {
 			assert_eq!(read(serde_json::to_value(&place).unwrap()), Ok(place));
 		}
 	}
+	#[test]
+	fn a_finger_rests_longer_on_a_web_page_than_in_an_app() {
+		let at = |y: i64| {
+			DragPlace::Bounds(Bounds {
+				x1: 100,
+				y1: y,
+				x2: 100,
+				y2: y,
+			})
+		};
+		let page = Bounds {
+			x1: 0,
+			y1: 60,
+			x2: 400,
+			y2: 700,
+		};
+
+		assert_eq!(hold_on_iphone(&at(300), &[]), HOLD_IN_APP_MS);
+		assert_eq!(hold_on_iphone(&at(300), &[page]), HOLD_MS);
+		// The browser's own bar is a part of the app.
+		assert_eq!(hold_on_iphone(&at(750), &[page]), HOLD_IN_APP_MS);
+	}
+
 	#[test]
 	fn a_row_lands_in_the_gap_that_the_list_opens() {
 		// Rows of 40 points, one below the other: 0, 1, 2 and so on.

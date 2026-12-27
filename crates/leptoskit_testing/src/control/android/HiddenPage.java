@@ -1,0 +1,211 @@
+package dev.leptoskit;
+
+import android.accessibilityservice.AccessibilityService;
+import android.app.ActivityManager;
+import android.app.UiAutomation;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.io.File;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.util.HashSet;
+import java.util.Scanner;
+import java.util.Set;
+
+/**
+ * Gets back the elements of a web page that Chromium keeps to itself. It stops
+ * telling them five seconds after the first look, unless a screen reader is on,
+ * and starts again when its app comes back to the front.
+ */
+final class HiddenPage {
+	// How long a page that Chromium tells of gets to show its first element, and
+	// how long one that was hidden gets to show itself again.
+	private static final long ARRIVAL = 800;
+	private static final long RETURN = 2500;
+
+	// Notes the page for which it didn't help, because it is empty.
+	private static final File BLANK = new File("/data/local/tmp/leptoskit-screen-blank");
+
+	private HiddenPage() {}
+
+	/** The window in front, with the elements of its page where there are any. */
+	static AccessibilityNodeInfo shown(UiAutomation automation, AccessibilityNodeInfo front)
+		throws Exception {
+		if (Build.VERSION.SDK_INT < 29) {
+			return front;
+		}
+
+		AccessibilityNodeInfo root = front;
+		AccessibilityNodeInfo page = empty(root);
+
+		// Chromium marks what it tells. A page can still be loading then, but one
+		// that was opened just as Chromium stopped telling stays empty.
+		if (page != null && page.getExtras().containsKey("AccessibilityNodeInfo.chromeRole")) {
+			root = await(automation, root, ARRIVAL);
+			page = empty(root);
+		}
+
+		return page == null ? root : uncover(automation, root, page);
+	}
+
+	/** The page in this window that shows no element, or null. */
+	private static AccessibilityNodeInfo empty(AccessibilityNodeInfo root) {
+		return empty(root, browsers().contains(String.valueOf(root.getPackageName())), 0);
+	}
+
+	private static AccessibilityNodeInfo empty(
+		AccessibilityNodeInfo node, boolean browser, int depth) {
+		int children = depth < Tree.MAX_DEPTH ? node.getChildCount() : 0;
+
+		if (children == 0) {
+			return isPage(node, browser) ? node : null;
+		}
+
+		for (int child = 0; child < children; child += 1) {
+			AccessibilityNodeInfo inner = node.getChild(child);
+			boolean seen = inner != null && inner.isVisibleToUser();
+			AccessibilityNodeInfo page = seen ? empty(inner, browser, depth + 1) : null;
+
+			if (page != null) {
+				return page;
+			}
+		}
+
+		return null;
+	}
+
+	private static boolean isPage(AccessibilityNodeInfo node, boolean browser) {
+		String type = String.valueOf(node.getClassName());
+
+		return type.equals("android.webkit.WebView")
+			|| (browser
+				&& type.equals("android.widget.FrameLayout")
+				&& node.isFocusable()
+				&& node.getContentDescription() != null);
+	}
+
+	/** The packages that open web pages. */
+	private static Set<String> browsers() {
+		Set<String> browsers = new HashSet<>();
+		Intent browser = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER);
+
+		try {
+			PackageManager packages = Screen.context().getPackageManager();
+
+			for (ResolveInfo app : packages.queryIntentActivities(browser, 0)) {
+				browsers.add(app.activityInfo.packageName);
+			}
+		} catch (Exception unknown) {
+			// Then only web pages inside of apps are found.
+		}
+
+		return browsers;
+	}
+
+	/** Goes to the home screen and straight back, once for a page it doesn't help. */
+	private static AccessibilityNodeInfo uncover(
+		UiAutomation automation, AccessibilityNodeInfo hidden, AccessibilityNodeInfo page)
+		throws Exception {
+		if (name(hidden, page).equals(noted())) {
+			return hidden;
+		}
+
+		int task = frontTask();
+		automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
+		awaitFront(automation, hidden.getPackageName(), false);
+		toFront(task);
+		awaitFront(automation, hidden.getPackageName(), true);
+
+		AccessibilityNodeInfo root = await(automation, Screen.root(automation), RETURN);
+		AccessibilityNodeInfo still = empty(root);
+
+		if (still != null) {
+			note(name(root, still));
+
+			return root;
+		}
+
+		Screen.settle(automation);
+
+		return Screen.root(automation);
+	}
+
+	/** Waits until the page shows an element, but not forever. */
+	private static AccessibilityNodeInfo await(
+		UiAutomation automation, AccessibilityNodeInfo front, long patience) throws Exception {
+		long end = SystemClock.uptimeMillis() + patience;
+		AccessibilityNodeInfo root = front;
+
+		while (empty(root) != null && SystemClock.uptimeMillis() < end) {
+			Thread.sleep(100);
+			// Forgets the elements it has read, which `clearCache` does only since
+			// Android 14.
+			automation.setServiceInfo(automation.getServiceInfo());
+			root = Screen.root(automation);
+		}
+
+		return root;
+	}
+
+	/** Tells one page from another, also in the same window. */
+	private static String name(AccessibilityNodeInfo root, AccessibilityNodeInfo page) {
+		int title = String.valueOf(page.getText()).hashCode();
+
+		return root.getPackageName() + " " + root.getWindowId() + " " + title;
+	}
+
+	private static void awaitFront(UiAutomation automation, CharSequence name, boolean there)
+		throws Exception {
+		for (int attempt = 0; attempt < 30; attempt += 1) {
+			AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+
+			if (root != null && name.equals(root.getPackageName()) == there) {
+				return;
+			}
+
+			Thread.sleep(50);
+		}
+	}
+
+	private static String noted() {
+		try (Scanner note = new Scanner(BLANK, "UTF-8")) {
+			return note.hasNextLine() ? note.nextLine() : "";
+		} catch (IOException none) {
+			return "";
+		}
+	}
+
+	private static void note(String page) throws IOException {
+		try (PrintStream note = new PrintStream(BLANK, "UTF-8")) {
+			note.println(page);
+		}
+	}
+
+	private static int frontTask() throws Exception {
+		ActivityManager activities =
+			(ActivityManager) Screen.context().getSystemService(Context.ACTIVITY_SERVICE);
+
+		return activities.getRunningTasks(1).get(0).taskId;
+	}
+
+	private static void toFront(int task) throws Exception {
+		Object service =
+			Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+		service
+			.getClass()
+			.getMethod(
+				"moveTaskToFront",
+				Class.forName("android.app.IApplicationThread"),
+				String.class,
+				int.class,
+				int.class,
+				Bundle.class)
+			.invoke(service, null, "com.android.shell", task, 0, null);
+	}
+}

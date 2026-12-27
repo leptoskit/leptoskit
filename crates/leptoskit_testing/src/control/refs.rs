@@ -220,7 +220,7 @@ impl ExecutionContext {
 			.unwrap_or(seen)
 	}
 
-	fn is_apple_phone(&self) -> bool {
+	pub(super) fn is_apple_phone(&self) -> bool {
 		matches!(
 			self.target.kind,
 			TargetKind::IosSimulator | TargetKind::IosDevice
@@ -228,7 +228,7 @@ impl ExecutionContext {
 	}
 
 	/// Reads the screen as the device lists it, covered elements included.
-	fn read_tree(
+	pub(super) fn read_tree(
 		&mut self,
 		options: &SnapshotOptions,
 		use_driver: bool,
@@ -261,7 +261,10 @@ impl ExecutionContext {
 		};
 
 		self.seen = Some(Seen::new(&xml));
-		Ok((snapshot::render_snapshot(&xml, options)?, source))
+		let shown = snapshot::render_snapshot(&xml, options)?;
+		self.pages.clone_from(&shown.pages);
+
+		Ok((shown, source))
 	}
 
 	/// Notes that something was just done to the screen, which shows a moment

@@ -145,7 +145,7 @@ Driver steps work through one W3C session per run: `tap`, `hold`, `enter_text`, 
 
 `press_key` takes `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, the arrows (`up`, `down`, `left`, `right`), `pageup`, `pagedown`, `home`, `end`, one character, or a combination such as `cmd+a`. On phones it also presses their buttons: `home`, and on Android `back`, `recents`, `volume_up`, and `volume_down`. `scroll` moves 0.6 of a screen unless `pages` says otherwise, and reports when nothing moved. `scroll_to` stops when part of an element's text or its id is on the screen.
 
-`swipe` moves at once from one point to another, which scrolls a page or turns it. `drag` picks something up first, such as an app's icon, a row of a list, or a card on a website: the finger rests (`hold_ms`), moves for 600 milliseconds (`duration_ms`), and rests again before it lets go. The first rest is 800 milliseconds, and 450 on an iPhone, where a longer one opens a menu under the finger and the drag ends on one of its buttons. Each end of a drag is a locator, or a point as `"200,640"`, `[200, 640]`, or `{"x": 200, "y": 640}`:
+`swipe` moves at once from one point to another, which scrolls a page or turns it. `drag` picks something up first, such as an app's icon, a row of a list, or a card on a website: the finger rests (`hold_ms`), moves for 600 milliseconds (`duration_ms`), and rests again before it lets go. The first rest is 800 milliseconds. In an iPhone's apps it is 450, because a longer one opens a menu under the finger and the drag ends on one of its buttons; a web page there needs 700. Each end of a drag is a locator, or a point as `"200,640"`, `[200, 640]`, or `{"x": 200, "y": 640}`:
 
 ```json
 { "action": "drag", "start": "@e3", "end": "200,640" }

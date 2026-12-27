@@ -413,8 +413,8 @@ pub enum Step {
 		/// Where to put it down.
 		#[serde(alias = "to")]
 		end: DragEnd,
-		/// How long the finger rests before it moves; when unset, 450 milliseconds
-		/// on an iPhone, which opens a menu after more, and 800 elsewhere.
+		/// How long the finger rests before it moves; when unset, 800
+		/// milliseconds, or 450 in an iPhone's apps, where more opens a menu.
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		hold_ms: Option<u64>,
 		/// How long the move takes; 600 milliseconds when unset.
@@ -1232,6 +1232,8 @@ struct ExecutionContext {
 	motion: Option<refs::Motion>,
 	/// The screen as it was last read.
 	seen: Option<refs::Seen>,
+	/// Where on it web pages were.
+	pages: Vec<snapshot::Bounds>,
 }
 
 impl ExecutionContext {
@@ -1274,6 +1276,7 @@ impl ExecutionContext {
 			refs: None,
 			motion: None,
 			seen: None,
+			pages: Vec::new(),
 		})
 	}
 
