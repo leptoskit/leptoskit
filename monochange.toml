@@ -1103,10 +1103,11 @@ paths = [
 [ci.ignore]
 paths = ["**/*.md", "docs/**"]
 
-# The nine jobs in `.github/workflows/ci.yml` stay on for every pull request
-# (`release-sdk-acceptance`, `release-project-acceptance` and
-# `release-package-acceptance` keep their own release-PR guard in the workflow
-# file).
+# The six gate-controlled jobs in `.github/workflows/ci.yml` stay on for every
+# pull request. Release validation (`release-validation-plan`,
+# `release-package-acceptance`, `release-sdk-acceptance`,
+# `release-project-acceptance`, and `release-validation-summary`) runs outside
+# the gatekeeper so a gate skip cannot bypass it.
 [ci.jobs.fmt]
 always = true
 
@@ -1115,15 +1116,6 @@ always = true
 paths = ["setup/scripts/native_wda_build_test.sh"]
 
 [ci.jobs.repo-lint]
-always = true
-
-[ci.jobs.release-sdk-acceptance]
-always = true
-
-[ci.jobs.release-project-acceptance]
-always = true
-
-[ci.jobs.release-package-acceptance]
 always = true
 
 [ci.jobs.clippy]
