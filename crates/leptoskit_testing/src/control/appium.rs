@@ -15,6 +15,10 @@ use crate::webdriver::Error as DriverError;
 /// that nobody started one, and waiting longer only hides the reason.
 pub(super) const STARTING: Duration = Duration::from_secs(10);
 
+/// How long a session on a locked Mac may take to start. macOS refuses it, but
+/// the driver keeps trying for a minute.
+pub(super) const LOCKED_STARTUP_SECONDS: u64 = 10;
+
 /// Replaces a session's start failure with the way out, where the failure
 /// says nothing useful itself. `forwarded` is the machine `endpoint` leads to
 /// through an SSH port forward.
@@ -23,6 +27,7 @@ pub(super) fn explain(
 	endpoint: &str,
 	target: &Target,
 	forwarded: Option<&Remote>,
+	is_locked: bool,
 ) -> Error {
 	if nobody_listens(&error, forwarded.is_some()) {
 		return Error::Configuration(missing_server(
@@ -30,6 +35,14 @@ pub(super) fn explain(
 			target.kind,
 			forwarded.map(|remote| remote.name.as_str()),
 		));
+	}
+
+	if is_locked {
+		return Error::Configuration(
+			"this Mac's screen is locked, and macOS lets nothing control its apps until someone \
+			 unlocks it"
+				.to_owned(),
+		);
 	}
 
 	let error = Error::from(error);
@@ -111,23 +124,14 @@ fn advice(message: &str, target: &Target, asks_for_password: impl Fn() -> bool) 
 	None
 }
 
-/// Stops before a session starts on a Mac whose screen is locked. Its driver
-/// would try for a minute and then say only that its own process crashed.
-pub(super) fn refuse_locked_mac(target: &Target, endpoint: &str) -> Result<(), Error> {
+/// Whether the target is an app of this very Mac while its screen is locked.
+pub(super) fn is_on_locked_mac(target: &Target, endpoint: &str) -> bool {
 	let is_here = target.remote.is_none()
 		&& ["//127.0.0.1", "//localhost", "//[::1]"]
 			.iter()
 			.any(|host| endpoint.contains(host));
 
-	if target.kind == TargetKind::Macos && is_here && is_mac_locked() {
-		return Err(Error::Configuration(
-			"this Mac's screen is locked, and macOS lets nothing control its apps until someone \
-			 unlocks it"
-				.to_owned(),
-		));
-	}
-
-	Ok(())
+	target.kind == TargetKind::Macos && is_here && is_mac_locked()
 }
 
 /// Whether the person at this Mac has locked it, as the system's registry says.

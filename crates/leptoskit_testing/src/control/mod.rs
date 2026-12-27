@@ -1865,9 +1865,14 @@ fn connect_driver(
 	options.wait_seconds = target.wait_seconds;
 	options.artifacts.clone_from(&target.artifacts);
 	let forwarded = remote.filter(|_| tunnel.is_some());
-	appium::refuse_locked_mac(target, &endpoint)?;
+	let is_locked = appium::is_on_locked_mac(target, &endpoint);
+
+	if is_locked {
+		options.startup_seconds = options.startup_seconds.min(appium::LOCKED_STARTUP_SECONDS);
+	}
+
 	let tester = NativeTester::connect_to_running(options, appium::STARTING)
-		.map_err(|error| appium::explain(error, &endpoint, target, forwarded))?;
+		.map_err(|error| appium::explain(error, &endpoint, target, forwarded, is_locked))?;
 	Ok((Box::new(tester), tunnel))
 }
 
