@@ -80,7 +80,6 @@ const SITE = Deno.env.get("LEPTOSKIT_CLOUD_SITE");
 const SIGN_IN = Deno.env.get("LEPTOSKIT_CLOUD_SIGN_IN") ?? "ui";
 
 const LOAD_TIMEOUT_MS = 30_000;
-const DOCKER_UID_FALLBACK = 65532;
 /// A registry digest, or the ID of an image built on this machine: either
 /// names one image for good.
 const IMAGE_DIGEST = /^([^\s@]+@)?sha256:[a-f0-9]{64}$/;
@@ -406,9 +405,10 @@ function captureLogs(stream, logs) {
 	);
 }
 
-function dockerArguments(work, catalogue, env) {
-	const uid = Deno.uid() ?? DOCKER_UID_FALLBACK;
-	const gid = Deno.gid() ?? DOCKER_UID_FALLBACK;
+/// The container runs as the owner of `work`, so it can write its database
+/// there. Asking the folder needs no permission beyond reading.
+async function dockerArguments(work, catalogue, env) {
+	const { uid, gid } = await Deno.stat(work);
 	const args = [
 		"--rm",
 		"--network",
@@ -431,7 +431,7 @@ function dockerArguments(work, catalogue, env) {
 async function startImageControlPlane(
 	{ image, work, catalogue, env, upstream, logs },
 ) {
-	const docker = dockerArguments(work, catalogue, env);
+	const docker = await dockerArguments(work, catalogue, env);
 	const migrated = await run("docker", ["run", ...docker, image, "migrate"]);
 	assert(
 		migrated.success,
