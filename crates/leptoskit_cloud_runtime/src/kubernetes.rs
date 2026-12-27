@@ -1890,7 +1890,8 @@ fn postgres_ca_secret(spec: &ReleaseSpec, secrets: &SecretValues) -> Option<&'st
 		return Some("db-ca");
 	}
 
-	(spec.policy.database.is_some() && secrets.postgres_ca.is_some()).then_some(POSTGRES_CA_SECRET)
+	(spec.policy.database.is_some() && secrets.postgres_ca().is_some())
+		.then_some(POSTGRES_CA_SECRET)
 }
 
 /// Whether `process` is given the authority: it has the database's address,
@@ -1899,6 +1900,19 @@ fn trusts_postgres_ca(process: &Process) -> bool {
 	process.secret_env.contains_key("DATABASE_URL")
 		&& !process.env.contains_key(POSTGRES_CA_VARIABLE)
 		&& !process.secret_env.contains_key(POSTGRES_CA_VARIABLE)
+}
+
+/// Keep the usual name or directory unless the app already uses it.
+fn available_ca_location(base: &str, taken: impl Fn(&str) -> bool) -> String {
+	let mut candidate = base.to_owned();
+	let mut suffix = 0;
+
+	while taken(&candidate) {
+		suffix += 1;
+		candidate = format!("{base}-{suffix}");
+	}
+
+	candidate
 }
 
 /// Gives the processes in `objects` that have the database's address the
@@ -1925,8 +1939,13 @@ fn trust_postgres_ca(spec: &ReleaseSpec, secrets: &SecretValues, objects: &mut [
 		else {
 			continue;
 		};
-		pod.volumes.get_or_insert_default().push(core::Volume {
-			name: POSTGRES_CA_VOLUME.to_owned(),
+
+		let volumes = pod.volumes.get_or_insert_default();
+		let name = available_ca_location(POSTGRES_CA_VOLUME, |candidate| {
+			volumes.iter().any(|volume| volume.name == candidate)
+		});
+		volumes.push(core::Volume {
+			name: name.clone(),
 			secret: Some(core::SecretVolumeSource {
 				secret_name: Some(secret.to_owned()),
 				// `CloudNativePG` keeps the authority's key in the same Secret.
@@ -1941,18 +1960,21 @@ fn trust_postgres_ca(spec: &ReleaseSpec, secrets: &SecretValues, objects: &mut [
 		});
 
 		for container in &mut pod.containers {
-			container
-				.volume_mounts
-				.get_or_insert_default()
-				.push(core::VolumeMount {
-					name: POSTGRES_CA_VOLUME.to_owned(),
-					mount_path: POSTGRES_CA_DIRECTORY.to_owned(),
-					read_only: Some(true),
-					..Default::default()
-				});
+			let mounts = container.volume_mounts.get_or_insert_default();
+			let directory = available_ca_location(POSTGRES_CA_DIRECTORY, |candidate| {
+				mounts
+					.iter()
+					.any(|mount| std::path::Path::new(&mount.mount_path).starts_with(candidate))
+			});
+			mounts.push(core::VolumeMount {
+				name: name.clone(),
+				mount_path: directory.clone(),
+				read_only: Some(true),
+				..Default::default()
+			});
 			container.env.get_or_insert_default().push(core::EnvVar {
 				name: POSTGRES_CA_VARIABLE.to_owned(),
-				value: Some(format!("{POSTGRES_CA_DIRECTORY}/{POSTGRES_CA_KEY}")),
+				value: Some(format!("{directory}/{POSTGRES_CA_KEY}")),
 				value_from: None,
 			});
 		}
@@ -2027,7 +2049,7 @@ fn secret_objects(
 		}));
 	}
 
-	if let Some(certificates) = &secrets.postgres_ca
+	if let Some(certificates) = secrets.postgres_ca()
 		&& postgres_ca_secret(spec, secrets) == Some(POSTGRES_CA_SECRET)
 	{
 		objects.push(Object::Secret(core::Secret {

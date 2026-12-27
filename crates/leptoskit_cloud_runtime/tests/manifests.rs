@@ -1559,3 +1559,72 @@ fn an_app_on_the_shared_server_is_given_its_authority() {
 	);
 	assert_eq!(secret(&objects), None);
 }
+
+fn app_with_ca_and_volumes(volumes: &[(&str, &str)]) -> serde_json::Value {
+	let (mut spec, cluster, _) = app_with_services();
+	let app = &mut spec.processes[0];
+	app.scale.min = 1;
+	app.scale.max = 1;
+	app.secret_env
+		.insert("DATABASE_URL".into(), "DATABASE_URL".into());
+	app.volumes = volumes
+		.iter()
+		.map(|&(name, path)| Volume {
+			name: name.to_owned(),
+			mount_path: path.to_owned(),
+			size_gib: 1,
+		})
+		.collect();
+	let values = SecretValues::new(BTreeMap::from([
+		("DATABASE_URL".into(), "postgres://shared/env".into()),
+		("search-token".into(), "token".into()),
+	]))
+	.with_postgres_ca(AUTHORITY);
+	let pod = pod_of(&build(&spec, &cluster, &values), "app");
+	let sources = pod["volumes"].as_array().unwrap();
+	let mounts = pod["containers"][0]["volumeMounts"].as_array().unwrap();
+
+	for &(name, path) in volumes {
+		let mut matching = sources.iter().filter(|source| source["name"] == name);
+		assert_eq!(
+			matching.next().unwrap()["persistentVolumeClaim"]["claimName"],
+			format!("app-{name}")
+		);
+		assert!(matching.next().is_none(), "duplicate volume {name}");
+		let mut at_path = mounts.iter().filter(|mount| mount["mountPath"] == path);
+		assert_eq!(at_path.next().unwrap()["name"], name);
+		assert!(at_path.next().is_none(), "duplicate mount at {path}");
+	}
+
+	pod
+}
+
+#[test]
+fn the_postgres_ca_keeps_an_apps_volume_names_free() {
+	let pod = app_with_ca_and_volumes(&[
+		("leptoskit-postgres-ca", "/data"),
+		("leptoskit-postgres-ca-1", "/more"),
+	]);
+	assert_eq!(
+		authority_of(&pod),
+		Some((
+			"/etc/leptoskit/postgres-ca/ca.crt".to_owned(),
+			"postgres-ca".to_owned()
+		))
+	);
+}
+
+#[test]
+fn the_postgres_ca_uses_a_free_mount_and_tells_the_app_where() {
+	let pod = app_with_ca_and_volumes(&[
+		("data", "/etc/leptoskit/postgres-ca"),
+		("more", "/etc/leptoskit/postgres-ca-1"),
+	]);
+	assert_eq!(
+		authority_of(&pod),
+		Some((
+			"/etc/leptoskit/postgres-ca-2/ca.crt".to_owned(),
+			"postgres-ca".to_owned()
+		))
+	);
+}
