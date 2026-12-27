@@ -1,6 +1,7 @@
 package dev.leptoskit.mobile
 
 import android.content.Context
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import dev.leptoskit.bridge.NativePlugin
@@ -42,6 +43,18 @@ internal object UnavailableRollout : RolloutUpdates {
     ) = completion(Result.failure(PluginException(PluginException.UNAVAILABLE)))
 }
 
+@Suppress("DEPRECATION")
+private fun Context.installedPackageInfo(): PackageInfo? =
+    try {
+        packageManager.getPackageInfo(packageName, 0)
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    } catch (error: RuntimeException) {
+        // The package service can be unavailable even for our own APK.
+        NativeLog.warn(NativeLog.BRIDGE, "Cannot read installed package", error)
+        null
+    }
+
 internal data class InstalledPackage(
     val id: String,
     val version: String,
@@ -50,21 +63,36 @@ internal data class InstalledPackage(
     companion object {
         @Suppress("DEPRECATION")
         fun read(context: Context): InstalledPackage? {
-            val info =
-                try {
-                    context.packageManager.getPackageInfo(context.packageName, 0)
-                } catch (_: PackageManager.NameNotFoundException) {
-                    return null
-                } catch (error: RuntimeException) {
-                    // The package service can be unavailable even for our own APK.
-                    NativeLog.warn(NativeLog.BRIDGE, "Cannot read installed package", error)
-                    return null
-                }
+            val info = context.installedPackageInfo() ?: return null
             val build = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
 
             return InstalledPackage(info.packageName, info.versionName ?: return null, build)
         }
     }
+}
+
+private fun parseSettings(configuration: ByteArray): JSONObject? =
+    try {
+        JSONObject(configuration.toString(Charsets.UTF_8))
+    } catch (_: JSONException) {
+        null
+    }
+
+// Android's optLong also accepts numeric strings and truncates fractional builds.
+private fun JSONObject.nativeBuild(): Long? {
+    val value = opt("native_build")
+
+    if (value !is Int && value !is Long) return null
+
+    return value.toLong()
+}
+
+private fun InstalledPackage.matches(track: JSONObject): Boolean {
+    if (id.isBlank() || track.opt("package_id") != id) return false
+
+    if (version.isBlank() || track.opt("native_version") != version) return false
+
+    return build > 0 && track.nativeBuild() == build
 }
 
 /** Check the installed APK before opening a store or reusing another Activity's session. */
@@ -75,7 +103,11 @@ internal enum class NativeUpdateMode {
     BLOCKED,
     ;
 
-    fun session(open: () -> NativeReleaseStore): NativeQuietUpdates? = if (this == QUIET) NativeQuietUpdates.shared(open) else null
+    fun session(open: () -> NativeReleaseStore): NativeQuietUpdates? {
+        if (this != QUIET) return null
+
+        return NativeQuietUpdates.shared(open)
+    }
 
     companion object {
         fun resolve(
@@ -83,34 +115,35 @@ internal enum class NativeUpdateMode {
             development: Boolean,
             installed: () -> InstalledPackage?,
         ): NativeUpdateMode {
-            val settings =
-                try {
-                    JSONObject(configuration.toString(Charsets.UTF_8))
-                } catch (_: JSONException) {
-                    return BLOCKED
-                }
+            val settings = parseSettings(configuration) ?: return BLOCKED
             val enabled = settings.opt("enabled") as? Boolean ?: return BLOCKED
+
             if (!enabled) return DISABLED
-            val track = settings.opt("track")
-            if (track !is JSONObject) {
-                if (!settings.isNull("track") && track !is String) return BLOCKED
-                if ((settings.opt("channel") as? String)?.startsWith("native-v1-") == true) return BLOCKED
 
-                return if (development) DISABLED else LEGACY
-            }
+            val track = settings.optJSONObject("track") ?: return legacyMode(settings, development)
 
-            val host = settings.optJSONObject("runtime")?.optJSONObject("host")
             val apk = installed() ?: return BLOCKED
-            val build = track.opt("native_build")
-            if (host?.opt("platform") != "android" ||
-                apk.id.isBlank() || track.opt("package_id") != apk.id ||
-                apk.version.isBlank() || track.opt("native_version") != apk.version ||
-                apk.build <= 0 || (build !is Int && build !is Long) || build.toLong() != apk.build
-            ) {
-                return BLOCKED
-            }
 
-            return QUIET
+            return if (settings.targetsAndroid() && apk.matches(track)) QUIET else BLOCKED
+        }
+
+        private fun JSONObject.targetsAndroid(): Boolean {
+            val host = optJSONObject("runtime")?.optJSONObject("host")
+
+            return host?.opt("platform") == "android"
+        }
+
+        private fun legacyMode(
+            settings: JSONObject,
+            development: Boolean,
+        ): NativeUpdateMode {
+            if (!settings.isNull("track") && settings.opt("track") !is String) return BLOCKED
+
+            val channel = settings.opt("channel") as? String
+
+            if (channel?.startsWith("native-v1-") == true) return BLOCKED
+
+            return if (development) DISABLED else LEGACY
         }
     }
 }
@@ -370,7 +403,11 @@ internal class NativeRolloutPlugin(
         closed = true
     }
 
-    // A guest may close while the serialized installer is processing any call.
+    /**
+     * Only a missing session gets the disabled reply. A failed identity check supplies
+     * [UnavailableRollout] so the guest cannot bypass the gate. Check again after each
+     * suspension because a guest may close while the installer processes its call.
+     */
     override suspend fun invoke(
         method: Int,
         payload: ByteBuffer,
