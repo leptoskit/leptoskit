@@ -137,7 +137,7 @@ final class Tree {
 		boolean hides = node.equals(hidden);
 
 		if (hides || type(node).equals("android.webkit.WebView")) {
-			attribute("hidden-page", hides);
+			attribute("hidden-page", hides ? "true" : HiddenPage.isDoubtful(node) ? "doubtful" : "false");
 			attribute("devtools", Sockets.of(String.valueOf(node.getPackageName())));
 		}
 	}

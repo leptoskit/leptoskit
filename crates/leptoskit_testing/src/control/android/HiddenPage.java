@@ -38,6 +38,12 @@ final class HiddenPage {
 	// with elements forgets the note.
 	private static final File BLANK = new File("/data/local/tmp/leptoskit-screen-blank");
 
+	// Chromium 91, which the emulators of Android 11 and 12 come with, leaves out
+	// an element that has changed between two looks. Version 109 is the next one
+	// that was tried, and it doesn't.
+	private static final int REMEMBERS = 109;
+	private static final String WEB_VIEW = "com.google.android.webview";
+
 	private HiddenPage() {}
 
 	/**
@@ -103,6 +109,24 @@ final class HiddenPage {
 				&& type.equals("android.widget.FrameLayout")
 				&& node.isFocusable()
 				&& node.getContentDescription() != null);
+	}
+
+	/**
+	 * Whether the elements of this page may be out of date. Browsers that aren't
+	 * Chrome count their versions differently, so some are doubted for nothing.
+	 */
+	static boolean isDoubtful(AccessibilityNodeInfo page) {
+		String app = String.valueOf(page.getPackageName());
+		String chromium = browsers().contains(app) ? app : WEB_VIEW;
+
+		try {
+			String version =
+				Screen.context().getPackageManager().getPackageInfo(chromium, 0).versionName;
+
+			return Integer.parseInt(version.split("\\.")[0]) < REMEMBERS;
+		} catch (Exception unknown) {
+			return false;
+		}
 	}
 
 	/** The packages that open web pages. */

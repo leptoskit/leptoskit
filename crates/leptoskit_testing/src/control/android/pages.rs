@@ -29,9 +29,10 @@ const READ: &str = include_str!("page.js");
 /// replaces what the input holds.
 const TYPE: &str = include_str!("type.js");
 
-/// The attribute with which the helper marks a page, and says whether its
-/// browser hides what is on it.
+/// The attribute with which the helper marks a page. It says whether the browser
+/// hides what is on it, or tells it but may be out of date.
 const HIDDEN: &str = "hidden-page";
+const DOUBTFUL: &str = "doubtful";
 
 /// What the helper writes where a page may know more.
 const UNKNOWN: &str = "unknown";
@@ -89,9 +90,13 @@ impl Element {
 	}
 }
 
-fn hidden_page<'a>(tree: &'a Document<'a>) -> Option<Node<'a, 'a>> {
+/// The web pages on a screen. A frame on one is part of it.
+fn web_pages<'a>(tree: &'a Document<'a>) -> impl Iterator<Item = Node<'a, 'a>> {
+	let is_page = |node: &Node<'_, '_>| node.has_attribute(HIDDEN);
+
 	tree.descendants()
-		.find(|node| node.attribute(HIDDEN) == Some("true"))
+		.filter(is_page)
+		.filter(move |page| !page.ancestors().skip(1).any(|outer| is_page(&outer)))
 }
 
 /// A screen with what its web pages say themselves.
@@ -109,18 +114,16 @@ pub(super) fn completed(remote: Option<&Remote>, serial: &str, tree: &str) -> Op
 	let mut edits = Vec::new();
 	let mut needs_browser = false;
 
-	for page in document
-		.descendants()
-		.filter(|node| node.has_attribute(HIDDEN))
-	{
+	for page in web_pages(&document) {
 		let hidden = page.attribute(HIDDEN) == Some("true");
+		let replaced = hidden || page.attribute(HIDDEN) == Some(DOUBTFUL);
 
-		if !hidden && unknowns(page).next().is_none() {
+		if !replaced && unknowns(page).next().is_none() {
 			continue;
 		}
 
 		match ask(remote, serial, page, READ) {
-			Reply::Told(mut line, answer) if hidden => {
+			Reply::Told(mut line, answer) if replaced => {
 				let told = until_still(&mut line, answer);
 				edits.extend(told.and_then(|told| shown(page, &told)));
 			}
@@ -139,8 +142,8 @@ pub(super) fn completed(remote: Option<&Remote>, serial: &str, tree: &str) -> Op
 	})
 }
 
-/// Types into the input that has the focus in the hidden page on this screen,
-/// and says whether there was one.
+/// Types into the input that has the focus in the web page on this screen, and
+/// says whether there was one.
 pub(super) fn enter(
 	remote: Option<&Remote>,
 	serial: &str,
@@ -151,7 +154,7 @@ pub(super) fn enter(
 	let Ok(tree) = Document::parse(tree) else {
 		return false;
 	};
-	let Some(page) = hidden_page(&tree) else {
+	let Some(page) = web_pages(&tree).next() else {
 		return false;
 	};
 	let question = typing(text, replace);
@@ -470,10 +473,21 @@ mod tests {
 	}
 
 	#[test]
+	fn a_frame_is_part_of_its_page() {
+		let screen = r#"<hierarchy><node hidden-page="false" index="0"><node><node hidden-page="false" index="1"/></node></node><node hidden-page="doubtful" index="2"/></hierarchy>"#;
+		let tree = Document::parse(screen).unwrap();
+		let pages: Vec<_> = web_pages(&tree)
+			.filter_map(|page| page.attribute("index"))
+			.collect();
+
+		assert_eq!(pages, ["0", "2"]);
+	}
+
+	#[test]
 	fn a_hidden_page_is_written_with_its_elements_below_the_toolbar() {
 		let screen = screen();
 		let tree = Document::parse(&screen).unwrap();
-		let edit = shown(hidden_page(&tree).unwrap(), &told(2152)).unwrap();
+		let edit = shown(web_pages(&tree).next().unwrap(), &told(2152)).unwrap();
 		let new = edited(&screen, vec![edit]);
 
 		let new = Document::parse(&new).unwrap();
@@ -482,7 +496,7 @@ mod tests {
 			.find(|node| node.attribute("text") == Some("Cart & more"))
 			.unwrap();
 		assert_eq!(page.attribute("bounds"), Some("[0,278][1200,2430]"));
-		assert_eq!(hidden_page(&new), None);
+		assert_eq!(web_pages(&new).next(), None);
 		let [group, gift] = page.children().collect::<Vec<_>>()[..] else {
 			panic!("{page:?}");
 		};
@@ -504,7 +518,7 @@ mod tests {
 	fn a_page_that_was_scrolled_starts_where_the_toolbar_was() {
 		let screen = screen();
 		let tree = Document::parse(&screen).unwrap();
-		let place = part_that_shows(hidden_page(&tree).unwrap(), 2559).unwrap();
+		let place = part_that_shows(web_pages(&tree).next().unwrap(), 2559).unwrap();
 
 		assert_eq!((place.y1, place.y2), (110, 2669));
 	}
@@ -526,7 +540,7 @@ mod tests {
 		let fits = |url: &str, bar: &str| {
 			let screen = screen().replace("shop.test/cart", bar);
 			let tree = Document::parse(&screen).unwrap();
-			let page = hidden_page(&tree).unwrap();
+			let page = web_pages(&tree).next().unwrap();
 			fits(&tab("Cart", url), page)
 		};
 
@@ -548,7 +562,7 @@ mod tests {
 		};
 		let covered = |screen: &str| {
 			let tree = Document::parse(screen).unwrap();
-			is_covered(hidden_page(&tree).unwrap())
+			is_covered(web_pages(&tree).next().unwrap())
 		};
 		let with =
 			|node: &str| screen().replacen("</hierarchy>", &format!("{node}</hierarchy>"), 1);

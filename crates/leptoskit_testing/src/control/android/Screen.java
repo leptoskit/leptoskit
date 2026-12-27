@@ -247,15 +247,19 @@ public final class Screen {
 	}
 
 	/**
-	 * The focused input, or null when it can only be in a hidden web page. It may
-	 * only just have been touched.
+	 * The focused input, or null when it can only be in a web page that has to be
+	 * asked itself. It may only just have been touched.
 	 */
 	private static AccessibilityNodeInfo focused(UiAutomation automation) throws Exception {
+		boolean onPage = false;
+
 		for (int attempt = 0; attempt < 10; attempt += 1) {
 			AccessibilityNodeInfo root = root(automation);
-			AccessibilityNodeInfo input = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+			AccessibilityNodeInfo focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+			// Older versions of Chromium name the whole page.
+			AccessibilityNodeInfo input = focus == null ? null : input(focus, 0);
 
-			if (input != null && input.isEditable()) {
+			if (input != null) {
 				return input;
 			}
 
@@ -263,10 +267,34 @@ public final class Screen {
 				return null;
 			}
 
+			onPage = focus != null && "android.webkit.WebView".contentEquals(focus.getClassName());
 			Thread.sleep(100);
 		}
 
+		if (onPage) {
+			return null;
+		}
+
 		throw new IllegalStateException("no input has the focus");
+	}
+
+	private static AccessibilityNodeInfo input(AccessibilityNodeInfo node, int depth) {
+		if (node.isFocused() && node.isEditable()) {
+			return node;
+		}
+
+		int children = depth < Tree.MAX_DEPTH ? node.getChildCount() : 0;
+
+		for (int child = 0; child < children; child += 1) {
+			AccessibilityNodeInfo inner = node.getChild(child);
+			AccessibilityNodeInfo input = inner == null ? null : input(inner, depth + 1);
+
+			if (input != null) {
+				return input;
+			}
+		}
+
+		return null;
 	}
 
 	/** Prints every app with an icon: its package, a tab, and its name. */
