@@ -31,7 +31,7 @@ expression: text
    │  Seats (1–500)                                      Accent color    │  │                                                                     │   
    │                                                                     │  │                                                                     │   
    │  ╭───────────────────────────────────────────────╮  [ #2563eb ]     │  │   Repositories                                                      │   
-   │  │                                               │  │    │ #2563eb  │  │   [ ]                                                               │   
+   │  │                                               │  │    │ #2563eb  │  │   [-]                                                               │   
    │  ╰───────────────────────────────────────────────╯  ╰────╯          │  │       Select all repositories                                       │   
    │                                                                     │  │                                                                     │   
    │  Launch date                      Launch time                       │  │      [x]                 [ ]                                        │   

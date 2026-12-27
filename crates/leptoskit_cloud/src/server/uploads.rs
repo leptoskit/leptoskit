@@ -167,6 +167,7 @@ async fn begin(cx: &rpc::MutationCx, args: BeginUpload) -> rpc::Result<Began> {
 	let size = i64::try_from(args.size).map_err(|_| too_large())?;
 	let organization = access.organization.id;
 	let now = leptoskit_db::now();
+
 	let existing = match archive(cx.tx(), organization, &args.digest).await? {
 		Some(mut archive) if archive.verified_at.is_some() => {
 			let keep = now + delta(settings.archive_keep);
@@ -178,6 +179,7 @@ async fn begin(cx: &rpc::MutationCx, args: BeginUpload) -> rpc::Result<Began> {
 
 			return Ok(Began::Stored(summary(&archive, &args.digest)));
 		}
+
 		// A digest names one sequence of bytes, so it has one size. A
 		// ticket already given out is bound to the size it was begun with:
 		// changing the size here would leave that ticket able to upload
@@ -189,6 +191,7 @@ async fn begin(cx: &rpc::MutationCx, args: BeginUpload) -> rpc::Result<Began> {
 				args.digest, archive.size, args.size
 			)));
 		}
+
 		existing => existing,
 	};
 
@@ -256,6 +259,7 @@ pub(crate) async fn complete_upload(
 			step: Step::Find,
 		})
 		.await?;
+
 	let (organization_id, archive, size) = match found {
 		Completed::Done(summary) => return Ok(summary),
 		Completed::Check {
@@ -264,6 +268,7 @@ pub(crate) async fn complete_upload(
 			size,
 		} => (organization, archive, size),
 	};
+
 	let services = services(cx.context())?;
 	let store = &services.shipping().store;
 	let key = archive_key(organization_id, archive, &digest);

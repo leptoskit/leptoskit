@@ -187,6 +187,7 @@ fn unquote(data: &str) -> String {
 					text.push(escaped);
 				}
 			}
+
 			_ if inside => text.push(character),
 			_ => {}
 		}

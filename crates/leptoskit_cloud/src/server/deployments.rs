@@ -202,7 +202,7 @@ fn summary(row: &Deployment, project: &str, environment: &str) -> DeploymentSumm
 /// `Conflict` (`deployment_in_flight`) while the cloud still carries out an
 /// earlier change to `environment` (a release, a stop or a wake, a backup or
 /// a restore) that isn't a deployment [`refuse_in_flight`] can name.
-fn still_busy(environment: &Environment) -> rpc::Error {
+pub(crate) fn still_busy(environment: &Environment) -> rpc::Error {
 	rpc::Error::conflict(format!(
 		"deployment_in_flight: the cloud is still applying an earlier change to `{}` (a release, \
 		 a backup or a restore), which takes a minute or two; try again then",
@@ -228,6 +228,7 @@ pub(crate) async fn refuse_in_flight(
 		} else {
 			""
 		};
+
 		// Only a queued or building one can be stopped; `deployments`
 		// shows any of them as it goes.
 		let then = if matches!(
@@ -727,6 +728,11 @@ fn rollback_lines(target: &Deployment) -> Vec<Line> {
 }
 
 /// The organisation, project, and environment, by slug and ID.
+///
+/// The organisation is named by its slug now and by the ID of the one the
+/// project was made in ([`Project::made_in`]): the cluster's namespace is made
+/// from the IDs, and a project keeps its own when it moves to another
+/// organisation.
 pub(crate) fn environment_ref(
 	organization: &Org,
 	project: &Project,
@@ -735,7 +741,7 @@ pub(crate) fn environment_ref(
 	EnvironmentRef {
 		organization: NamedRef {
 			slug: organization.slug.clone(),
-			id: organization.id.uuid(),
+			id: project.made_in().uuid(),
 		},
 		project: NamedRef {
 			slug: project.slug.clone(),
@@ -1165,6 +1171,14 @@ pub(crate) async fn deploy(
 	super::billing::refuse_over_cap(cx.tx(), shipping, &access).await?;
 	check_config(&config, &organization, &project)?;
 	let resolved = resolve(&config, &environment)?;
+	if resolved.test_mcp && environment.kind == EnvironmentKind::Production {
+		return Err(rpc::Error::invalid(format!(
+			"invalid_config: environment `{}` has kind `production`, so `test_mcp = true` cannot \
+			 enable it from `leptoskit.toml`; use `lk cloud test enable --window 60m --reason \
+			 <reason>` or `lk cloud test enable --canary --reason <reason>`",
+			environment.name
+		)));
+	}
 	let requested = requested_scale(&resolved, stored_scale(&environment));
 	super::billing::refuse_scale_above_plan(
 		shipping,
@@ -1187,6 +1201,11 @@ pub(crate) async fn deploy(
 		&cluster.facts.0,
 	)
 	.map_err(|error| rpc::Error::invalid(error.to_string()))?;
+
+	if resolved.test_mcp && environment.kind != EnvironmentKind::Production {
+		super::test_mcp::ensure_enabled_from_deploy(cx.tx(), &environment, access.caller.account())
+			.await?;
+	}
 
 	let planned_database = plan.postgres.clone();
 	let planned_notifications = plan.notifications.is_some();
@@ -1271,12 +1290,8 @@ pub(crate) async fn deploy(
 					.clone()
 					.unwrap_or_else(|| TOOLCHAIN.to_owned()),
 				targets: project.detected_targets.0.clone(),
-				image_repository: format!(
-					"{}/{}/{}",
-					shipping.registry,
-					organization.id.uuid(),
-					project.id.uuid()
-				),
+				image_repository: shipping.images.repository(&project),
+				image_upload: shipping.images.stored_here(),
 				app: config.app,
 			},
 		},
@@ -1632,6 +1647,7 @@ async fn rollback_database(
 /// that sets them again.
 fn secrets_wanted(missing: &[String]) -> (String, String) {
 	let names: Vec<String> = missing.iter().map(|name| format!("`{name}`")).collect();
+
 	match names.as_slice() {
 		[one] => (
 			one.clone(),
@@ -2091,6 +2107,7 @@ async fn refuse_suspended_scale(
 	environment: &Environment,
 ) -> rpc::Result<bool> {
 	let lifts = placement.suspended_reason.as_deref() == Some("plan_limit_exceeded");
+
 	match placement.suspended_reason.as_deref() {
 		None | Some("idle_hibernation" | "plan_limit_exceeded") => {}
 		Some("spend_cap_reached") => {
@@ -2107,6 +2124,7 @@ async fn refuse_suspended_scale(
 	if super::billing::environment_has_active_job(tx, environment.id).await? {
 		return Err(still_busy(environment));
 	}
+
 	Ok(lifts)
 }
 
@@ -2210,6 +2228,7 @@ pub(crate) async fn apply_live_scale(
 	if is_held(cx.tx(), environment).await? {
 		return Ok(false);
 	}
+
 	let Some(mut placement) = Placement::query()
 		.filter(|row| row.environment_id.eq(environment_id))
 		.first(cx.tx())
@@ -2352,6 +2371,7 @@ pub(crate) async fn apply_live_scale(
 		placement.suspended_reason = None;
 		placement.save(cx.tx()).await?;
 	}
+
 	let waker = services.clone();
 	cx.after_commit(async move { jobs::wake(&waker) });
 	Ok(true)
@@ -2411,6 +2431,7 @@ pub(crate) async fn cancel_deployment(
 	// Past its build it's changing what runs, and a finished one has
 	// nothing left to stop: the list's words for each.
 	let name = &environment.name;
+
 	match row.state.0 {
 		DeploymentState::Queued | DeploymentState::Building => {}
 		DeploymentState::Migrating | DeploymentState::RollingOut => {
@@ -2590,45 +2611,52 @@ pub(crate) async fn in_flight(
 	.await?;
 	let organization_id = access.organization.id;
 	let bound = access.caller.token().and_then(|token| token.project);
-	let rows = Deployment::query()
+	let mut rows = Deployment::query()
 		.filter(|row| {
 			row.organization_id.eq(organization_id) & row.in_flight_environment.is_not_null()
 		})
 		.order_by(|row| row.created_at.asc())
 		.all(cx.db())
 		.await?;
-	let projects: BTreeMap<Id<Project>, String> = Project::query()
-		.filter(|row| row.organization_id.eq(organization_id))
+	rows.retain(|row| bound.is_none_or(|bound| bound == row.project_id));
+
+	if rows.is_empty() {
+		return Ok(Vec::new());
+	}
+
+	// Someone sees what ships in the projects they see.
+	let projects: BTreeMap<Id<Project>, String> =
+		super::seen::projects(cx.db(), organization_id, access.membership, access.role)
+			.await?
+			.into_iter()
+			.map(|(project, _)| (project.id, project.slug))
+			.collect();
+	let environments: Vec<Id<Environment>> = rows.iter().map(|row| row.environment_id).collect();
+	let environments: BTreeMap<Id<Environment>, String> = Environment::query()
+		.filter(|row| row.id.in_list(environments))
 		.all(cx.db())
 		.await?
 		.into_iter()
-		.map(|row| (row.id, row.slug))
+		.map(|row| (row.id, row.name))
 		.collect();
-	let mut out = Vec::new();
 
-	for row in rows
+	Ok(rows
 		.iter()
-		.filter(|row| bound.is_none_or(|bound| bound == row.project_id))
-	{
-		let environment_id = row.environment_id;
-		let environment = Environment::query()
-			.filter(|environment| environment.id.eq(environment_id))
-			.first(cx.db())
-			.await?
-			.map(|environment| environment.name)
-			.unwrap_or_default();
-		out.push(InFlightDeployment {
-			id: row.id.uuid(),
-			project: projects.get(&row.project_id).cloned().unwrap_or_default(),
-			environment,
-			number: number(row.number),
-			state: row.state.0,
-			unknown: row.unknown,
-			created_at: row.created_at,
-		});
-	}
-
-	Ok(out)
+		.filter_map(|row| {
+			Some(InFlightDeployment {
+				id: row.id.uuid(),
+				project: projects.get(&row.project_id)?.clone(),
+				environment: environments
+					.get(&row.environment_id)
+					.cloned()
+					.unwrap_or_default(),
+				number: number(row.number),
+				state: row.state.0,
+				unknown: row.unknown,
+				created_at: row.created_at,
+			})
+		})
+		.collect())
 }
 
 /// Gives up on `environment`'s resume releases and suspends that no worker
@@ -2888,6 +2916,7 @@ async fn suspended_build_blocker(
 		.filter(|placement| placement.environment_id.eq(environment_id))
 		.one(tx)
 		.await?;
+
 	match placement.suspended_reason.as_deref() {
 		Some(reason @ "spend_cap_reached") => {
 			Ok(Some((reason.to_owned(), Blocker::SpendCapReached)))
@@ -2911,6 +2940,7 @@ async fn suspended_build_blocker(
 			if !fits {
 				return Ok(Some((reason.to_owned(), Blocker::QuotaExceeded)));
 			}
+
 			placement.suspended_reason = None;
 			placement.save(tx).await?;
 			Ok(None)
@@ -2948,6 +2978,20 @@ pub(crate) async fn build_finished(
 					Stamp::Failed,
 					Some(detail(&format!(
 						"the build named the image repository `{stray}`, not the one it was given"
+					))),
+				);
+				fail(&mut changing, Stage::Building, Blocker::BuildFailed)?;
+				changing.save(tx).await?;
+				return Ok(());
+			}
+
+			if let Some(missing) = super::images::unstored(tx, job, output).await? {
+				changing.stamp(
+					&LineKind::Server,
+					Stamp::Failed,
+					Some(detail(&format!(
+						"the build finished without handing over its image {}",
+						short_image(missing)
 					))),
 				);
 				fail(&mut changing, Stage::Building, Blocker::BuildFailed)?;
@@ -3007,13 +3051,8 @@ fn stray_image<'o>(job: &Job, output: &'o BuildServerOutput) -> Option<&'o str> 
 		return Some(output.image.repository.as_str());
 	};
 
-	std::iter::once(&output.image)
-		.chain(
-			output
-				.processes
-				.iter()
-				.filter_map(|process| process.image.as_ref()),
-		)
+	output
+		.images()
 		.map(|image| image.repository.as_str())
 		.find(|repository| *repository != image_repository)
 }
@@ -3080,6 +3119,10 @@ fn stamp_built(changing: &mut Changing, output: &BuildServerOutput) {
 /// A build that succeeded: its spec is made, the schema checked, and its
 /// release queued. The release trusts `issuer`, the cloud's, on its
 /// `/auth/operator` routes.
+#[expect(
+	clippy::too_many_lines,
+	reason = "stamps build output, resolves release spec and environment kind, and enqueues rollout atomically"
+)]
 async fn built(
 	tx: &Tx,
 	mut changing: Changing,
@@ -3113,6 +3156,7 @@ async fn built(
 
 	let target = SpecTarget {
 		environment: environment_ref(&organization, &project, &environment),
+		environment_kind: environment.kind,
 		deployment: number(changing.row.number),
 		hostname: &hostname,
 		cluster: &cluster.facts.0,
@@ -3455,6 +3499,7 @@ pub(crate) async fn wake_environment(
 			if super::billing::environment_has_active_job(cx.tx(), environment_id).await? {
 				return Err(still_busy(&environment));
 			}
+
 			super::billing::refuse_over_cap(cx.tx(), services.shipping(), &access).await?;
 			if Box::pin(apply_live_scale(
 				cx,
@@ -3889,6 +3934,7 @@ async fn restore_live(tx: &Tx, placement: &Placement) -> rpc::Result<()> {
 		.one(tx)
 		.await?;
 	let organization_id = project.organization_id;
+
 	let organization = Org::one(tx, organization_id).await?;
 
 	if queue_resume_release(

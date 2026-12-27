@@ -44,7 +44,11 @@ pub use events::EventListener;
 pub use host::UIKitHost;
 #[cfg(all(target_os = "ios", feature = "backend"))]
 pub use host::run_application;
+#[cfg(all(target_os = "ios", feature = "backend"))]
+pub use host::text_scale;
 #[cfg(target_os = "ios")]
 pub use measure::UIKitTextMeasurer;
+#[cfg(target_os = "ios")]
+pub use measure::fonts_changed;
 #[cfg(target_os = "ios")]
 pub use objc2::MainThreadMarker;

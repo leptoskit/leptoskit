@@ -131,6 +131,7 @@ pub mod desktop {
 				) => Error::Unavailable,
 				_ => Error::Native,
 			})?;
+
 		// The idle-inhibit specification releases every inhibitor owned by a
 		// caller when its private bus connection closes. Holding that
 		// connection avoids a separate fallible UnInhibit roundtrip in drop.

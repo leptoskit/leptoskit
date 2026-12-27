@@ -18,8 +18,12 @@ use leptoskit_cloud::deployments;
 use leptoskit_cloud::domains;
 use leptoskit_cloud::notifications;
 use leptoskit_cloud::operator;
+use leptoskit_cloud::previews;
+use leptoskit_cloud::project_access;
 use leptoskit_cloud::projects;
 use leptoskit_cloud::publishing;
+use leptoskit_cloud::reviews;
+use leptoskit_cloud::test_mcp;
 use leptoskit_cloud::tokens;
 use serde::Deserialize;
 use serde::Serialize;
@@ -530,10 +534,17 @@ operations! {
 	project: projects::Project => projects::ProjectDetail,
 	create_project: projects::CreateProject => projects::CreatedProject,
 	delete_project: projects::DeleteProject => (),
+	transfer_project: projects::TransferProject => projects::TransferredProject,
+	project_access: project_access::ProjectAccess => project_access::ProjectPeople,
+	organization_access: project_access::OrganizationAccess => Vec<project_access::GivenAccess>,
+	set_project_access: project_access::SetProjectAccess => project_access::ProjectPerson,
+	remove_project_access: project_access::RemoveProjectAccess => (),
 	environments: projects::Environments => Vec<projects::EnvironmentSummary>,
 	create_environment: projects::CreateEnvironment => projects::EnvironmentSummary,
 	update_environment: projects::UpdateEnvironment => projects::EnvironmentSummary,
 	delete_environment: projects::DeleteEnvironment => (),
+	prepare_preview: previews::PreparePreview => previews::PreparedPreview,
+	remove_preview: previews::RemovePreview => (),
 	tokens: tokens::Tokens => Vec<tokens::TokenSummary>,
 	create_token: tokens::CreateToken => tokens::CreatedToken,
 	revoke_token: tokens::RevokeToken => (),
@@ -580,9 +591,16 @@ operations! {
 	revoke_plan_grant: operator::RevokePlanGrant => operator::PlanGrantSummary,
 	plan_grants: operator::PlanGrants => Vec<operator::PlanGrantSummary>,
 	waitlist: operator::Waitlist => Vec<operator::WaitlistEntrySummary>,
+	workers: operator::Workers => Vec<leptoskit_cloud::workers::WorkerSummary>,
+	jobs: operator::Jobs => Vec<operator::JobSummary>,
 	admit_from_waitlist: operator::AdmitFromWaitlist => operator::WaitlistEntrySummary,
 	solana_collectible_subscriptions: operator::SolanaCollectibleSubscriptions => Vec<operator::CollectibleSolanaSubscription>,
 	reserve_solana_collection: operator::ReserveSolanaCollection => (),
 	reconcile_solana_collections: operator::ReconcileSolanaCollections => (),
 	record_solana_collection: operator::RecordSolanaCollection => operator::RecordedSolanaCollection,
+	share_review: reviews::ShareReview => reviews::RelayTicket,
+	admit_reviewer: reviews::AdmitReviewer => reviews::Reviewer,
+	test_mcp_policy: test_mcp::TestMcpPolicy => test_mcp::TestMcpPolicyView,
+	configure_test_mcp: test_mcp::ConfigureTestMcp => test_mcp::TestMcpPolicyView,
+	create_test_mcp_token: test_mcp::CreateTestMcpToken => tokens::CreatedToken,
 }

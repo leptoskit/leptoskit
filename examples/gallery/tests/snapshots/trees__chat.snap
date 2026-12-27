@@ -2,47 +2,47 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-View [flex-col h-full w-full] #a8ad385bbb48
-  View [flex-col] #e1e89b151323
-    View [flex-row gap-2 items-center pb-3 pt-safe-offset-3 px-3] #9e720f51cd1f
-      Text "‹" [font-normal text-[34px]] #671e9f37f86a
-      Image [h-10 rounded-[20px] w-10] #86b5782cfc18
-      View [flex-1 flex-col gap-0.5] #a372e689dcc7
-        Text "Kemi Adeyemi" #1f8c17d44075
-        View [flex-row gap-1.5 items-center] #dcdf00039a57
-          View #8244d1c510d8
-          Text "Active now" #f4469076cf13
-      View [items-center justify-center rounded-[22px] size-11] #f9c483db77ae
-        Vector [size-[22px]] #ab28b7f4bb10
-      View [items-center justify-center rounded-[22px] size-11] #f9c483db77ae
-        Vector [size-[22px]] #32e28ac21bbb
-    View [h-[1px]] #48a3fb3d1c1d
-  ScrollView [flex-1] #e8ab7ccacde6
-    View [flex-col gap-1 px-4 py-4] #d2f0e8be72b4
-      View [pb-2] #9105d0a4dde5
-        Text "Today 9:41" [text-center] #c1b36e83f596
-      View [max-w-[75%] px-3.5 py-2.5 rounded-[18px]] #0d9281a57c99
-        Text "Are you still coming to the type walk on Saturday?" #ad6c3de9ae23
-      View [max-w-[75%] px-3.5 py-2.5 rounded-[18px]] #0d9281a57c99
-        Text "Kwame says the Accra foundry is opening its archive room for us 👀" #896174089518
-      View [max-w-[75%] mt-2 px-3.5 py-2.5 rounded-[18px]] #55183a061785
-        Text "Yes! Wouldn't miss it." #8fb3e5d3c7f1
-      View [max-w-[75%] px-3.5 py-2.5 rounded-[18px]] #0ee880dab29d
-        Text "I'm bringing the specimen book so we can compare the old wood type against the scans." #51f9981200d4
-      Image [h-[196px] rounded-[18px] w-[196px]] #869b9455b611
-      View [max-w-[75%] mt-2 px-3.5 py-2.5 rounded-[18px]] #bdce8220a786
-        Text "That cover is beautiful. Meet at the gate at 10?" #da2bf8346acd
-      View [max-w-[75%] mt-2 px-3.5 py-2.5 rounded-[18px]] #55183a061785
-        Text "10 works. I'll save you a coffee ☕\u{fe0f}" #317b216c8cdd
-      Text "Read 9:44" [mt-1 self-end] #8ce37644a8c0
-      View [flex-row gap-1 items-center mt-2 p-3.5 rounded-[18px] self-start] #38900faf759e
-        View [opacity-[0.9]] #ae4099db8478
-        View [opacity-[0.6]] #9701312e0c56
-        View [opacity-[0.35]] #b3642fb16aac
-  View [flex-col] #e1e89b151323
-    View [h-[1px]] #48a3fb3d1c1d
-    View [flex-row gap-2 items-center pb-safe-offset-3 pt-3 px-3] #2105c85f6e99
-      Button "+" [font-normal rounded-[22px] size-11 text-[24px]] #0ddc682e94f9
-      View [flex-1 flex-row h-11 items-center px-3.5 rounded-[22px]] #3004340a6e77
-        TextInput [bg-[#00000000] flex-1 h-11] #cdf404576b29
-      Button "↑" [font-bold rounded-[22px] size-11 text-[22px]] #89ded27d709d
+View [flex-col h-full w-full] #5dcbae715fc5
+  View [flex-col] #cb83cea1ff51
+    View [flex-row gap-2 items-center pb-3 pt-safe-offset-3 px-3] #c5a7f0627fdb
+      Text "‹" [font-normal text-[34px]] #33a390e143c2
+      Image [h-10 rounded-[20px] w-10] #15a0bf9f1e3c
+      View [flex-1 flex-col gap-0.5] #8e465650289b
+        Text "Kemi Adeyemi" #d707948af941
+        View [flex-row gap-1.5 items-center] #0155738d4629
+          View #3f63142ea679
+          Text "Active now" #4b2e7ecbb969
+      View [items-center justify-center rounded-[22px] size-11] #a83896d85158
+        Vector [size-[22px]] #608bc737f4b5
+      View [items-center justify-center rounded-[22px] size-11] #a83896d85158
+        Vector [size-[22px]] #ccb40de7d6d6
+    View [h-[1px]] #783b6e056289
+  ScrollView [flex-1] #6e00753df474
+    View [flex-col gap-1 px-4 py-4] #08badbdc4024
+      View [pb-2] #7ad111309941
+        Text "Today 9:41" [text-center] #f54cb03ccdfe
+      View [max-w-[75%] px-3.5 py-2.5 rounded-[18px]] #28c23b218b24
+        Text "Are you still coming to the type walk on Saturday?" #2b9397d3c051
+      View [max-w-[75%] px-3.5 py-2.5 rounded-[18px]] #28c23b218b24
+        Text "Kwame says the Accra foundry is opening its archive room for us 👀" #6d21eb18ab02
+      View [max-w-[75%] mt-2 px-3.5 py-2.5 rounded-[18px]] #866aed607599
+        Text "Yes! Wouldn't miss it." #e4f7a5304b71
+      View [max-w-[75%] px-3.5 py-2.5 rounded-[18px]] #4bda3587f265
+        Text "I'm bringing the specimen book so we can compare the old wood type against the scans." #f3f4b468f9cb
+      Image [h-[196px] rounded-[18px] w-[196px]] #b3ad4fdc8bba
+      View [max-w-[75%] mt-2 px-3.5 py-2.5 rounded-[18px]] #2d3cc7a21134
+        Text "That cover is beautiful. Meet at the gate at 10?" #212ded88a53d
+      View [max-w-[75%] mt-2 px-3.5 py-2.5 rounded-[18px]] #866aed607599
+        Text "10 works. I'll save you a coffee ☕\u{fe0f}" #4e5b483571c0
+      Text "Read 9:44" [mt-1 self-end] #b4863460a1b7
+      View [flex-row gap-1 items-center mt-2 p-3.5 rounded-[18px] self-start] #d1a312e9c11f
+        View [opacity-[0.9]] #b89b85d0c2d7
+        View [opacity-[0.6]] #f866f04ce211
+        View [opacity-[0.35]] #881dc42b8aee
+  View [flex-col] #cb83cea1ff51
+    View [h-[1px]] #783b6e056289
+    View [flex-row gap-2 items-center pb-safe-offset-3 pt-3 px-3] #00d41c8c2668
+      Button "+" [font-normal rounded-[22px] size-11 text-[24px]] #5a1789b431fb
+      View [flex-1 flex-row h-11 items-center px-3.5 rounded-[22px]] #8632ae4bdff8
+        TextInput [bg-[#00000000] flex-1 h-11] #f07976c7ff15
+      Button "↑" [font-bold rounded-[22px] size-11 text-[22px]] #993a4cb05b03

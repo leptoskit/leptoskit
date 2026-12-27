@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Note</title>
+		<link rel="stylesheet" href="style.css" />
+		<script src="send.js"></script>
+	</head>
+	<body>
+		<main>
+			<h1>Note</h1>
+			<label>Note <textarea id="note" rows="4"></textarea></label>
+			<button id="save">Save</button>
+			<p id="done" role="status"></p>
+			<script>
+				if (!location.search.includes("empty")) note.value = "old text";
+				save.addEventListener("click", () => {
+					send("note", { text: note.value });
+					done.textContent = "Saved";
+				});
+			</script>
+		</main>
+	</body>
+</html>

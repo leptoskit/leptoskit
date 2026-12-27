@@ -84,6 +84,7 @@ impl S3Bucket {
 			.header("if-none-match", "*")
 			.send(bytes)
 			.map_err(|error| request_error("PUT", &name, &error))?;
+
 		if response.status().as_u16() == 412 {
 			let url = self
 				.bucket
@@ -112,6 +113,7 @@ impl S3Bucket {
 				response.status()
 			);
 		}
+
 		Ok(())
 	}
 

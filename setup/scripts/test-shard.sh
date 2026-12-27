@@ -90,6 +90,7 @@ services=(
 compile_errors=(leptoskit leptoskit_rpc)
 windows=(
 	gallery
+	leptoskit_plugin_accessibility
 	leptoskit_plugin_arguments
 	leptoskit_plugin_autostart
 	leptoskit_plugin_dialog
@@ -119,6 +120,7 @@ macos_core=(
 	postcard_example
 )
 macos_plugins=(
+	leptoskit_plugin_accessibility
 	leptoskit_plugin_arguments
 	leptoskit_plugin_autostart
 	leptoskit_plugin_battery
@@ -199,6 +201,7 @@ cloud-control)
 cloud-core)
 	selected=(leptoskit_cloud)
 	targets=(--lib --bins)
+
 	while IFS= read -r test_target; do
 		[ -n "$test_target" ] && targets+=(--test "$test_target")
 	done < <(
@@ -213,18 +216,21 @@ cloud-apps) selected=("${cloud_apps[@]}") ;;
 services) selected=("${services[@]}") ;;
 plugins)
 	selected=()
+
 	while IFS= read -r package; do
 		[ -n "$package" ] && selected+=("$package")
 	done < <(plugin_packages)
 	;;
 examples)
 	selected=()
+
 	while IFS= read -r package; do
 		[ -n "$package" ] && selected+=("$package")
 	done < <(example_packages)
 	;;
 workspace)
 	excluded=()
+
 	while IFS= read -r package; do
 		[ -n "$package" ] && excluded+=("$package")
 	done < <(
@@ -233,6 +239,7 @@ workspace)
 		example_packages
 	)
 	selected=()
+
 	while IFS= read -r package; do
 		[ -n "$package" ] && selected+=("$package")
 	done < <(
@@ -253,6 +260,7 @@ windows-cli) selected=("${windows_cli[@]}") ;;
 macos-cli) selected=("${macos_cli[@]}") ;;
 *)
 	echo "usage: $0 compile-errors|database|cli|cloud-control|cloud-core|cloud-apps|services|plugins|examples|workspace|windows|windows-cli|macos-core|macos-plugins|macos|macos-cli [cargo test arguments...]" >&2
+
 	exit 2
 	;;
 esac
@@ -263,26 +271,31 @@ if [ "${#selected[@]}" -eq 0 ]; then
 fi
 
 packages=()
+
 for package in "${selected[@]}"; do
 	packages+=(--package "$package")
 done
 
 arguments=("$@")
 no_run=false
+
 for argument in "${arguments[@]+"${arguments[@]}"}"; do
 	if [ "$argument" = "--no-run" ]; then no_run=true; fi
 done
 
 if [ "${#skip[@]}" -gt 0 ]; then
 	separated=false
+
 	for argument in "${arguments[@]+"${arguments[@]}"}"; do
 		if [ "$argument" = "--" ]; then separated=true; fi
 	done
+
 	if [ "$separated" = false ]; then arguments+=(--); fi
 	arguments+=("${skip[@]}")
 fi
 
 set -x
+
 if [ "$run_doc" = true ] && [ "$no_run" = false ]; then
 	cargo test --locked --all-features "${packages[@]}" --doc "${arguments[@]+"${arguments[@]}"}"
 fi

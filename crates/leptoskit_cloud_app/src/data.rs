@@ -169,6 +169,7 @@ pub fn plan_terms(
 		} else {
 			format!("Given by this cloud's operators{}.", until(grant))
 		};
+
 		return PlanTerms {
 			headline: name,
 			lead: Some(lead),
@@ -182,6 +183,7 @@ pub fn plan_terms(
 	}
 
 	let currency = plans.and_then(|plans| plans.currency.as_deref());
+
 	let headline = match (plan.and_then(|plan| plan.monthly), currency) {
 		(Some(0), Some(_)) => format!("{name}, free"),
 		(Some(monthly), Some(currency)) => format!(
@@ -190,6 +192,7 @@ pub fn plan_terms(
 		),
 		_ => name,
 	};
+
 	match plan {
 		Some(plan) if plan.monthly == Some(0) => PlanTerms {
 			headline,
@@ -203,6 +206,7 @@ pub fn plan_terms(
 			organization: None,
 			operator: false,
 		},
+
 		// A paid plan: its price is in the headline, its usage on Billing.
 		Some(_) => PlanTerms {
 			headline,

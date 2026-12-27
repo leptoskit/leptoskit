@@ -212,6 +212,7 @@ mod tests {
 			body: vec![],
 		};
 		let encoded = encode_response(&response).unwrap();
+
 		assert_eq!(decode_response(&encoded).unwrap(), response);
 
 		for status in [99, 600, u32::from(u16::MAX) + 1] {

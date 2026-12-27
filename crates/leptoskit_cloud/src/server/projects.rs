@@ -11,6 +11,7 @@ use super::authorize;
 use super::identity::client;
 use super::services;
 use crate::access::Permission;
+use crate::access::ProjectRole;
 use crate::access::RESERVED_ENVIRONMENT_NAMES;
 use crate::access::RESERVED_PROJECT_SLUGS;
 use crate::projects::CreatedProject;
@@ -42,32 +43,35 @@ pub(crate) async fn projects(
 		Permission::ViewOrganization,
 	)
 	.await?;
-	let organization_id = access.organization.id;
 	let bound = access.caller.token().and_then(|token| token.project);
-	let rows = Project::query()
-		.filter(|project| project.organization_id.eq(organization_id))
-		.order_by(|project| project.slug.asc())
-		.all(cx.db())
-		.await?;
+	let rows = super::seen::projects(
+		cx.db(),
+		access.organization.id,
+		access.membership,
+		access.role,
+	)
+	.await?;
 	Ok(rows
 		.iter()
 		// A project-bound token sees its project and no other.
-		.filter(|project| bound.is_none_or(|bound| bound == project.id))
-		.map(summary)
+		.filter(|(project, _)| bound.is_none_or(|bound| bound == project.id))
+		.map(|(project, role)| summary(project, *role))
 		.collect())
 }
 
-fn summary(project: &Project) -> ProjectSummary {
+/// `project`, on which the caller is `role`.
+pub(crate) fn summary(project: &Project, role: ProjectRole) -> ProjectSummary {
 	ProjectSummary {
 		id: project.id.uuid(),
 		slug: project.slug.clone(),
 		name: project.name.clone(),
 		region: project.region.clone(),
+		role,
 		created_at: project.created_at,
 	}
 }
 
-fn environment_summary(environment: &Environment) -> EnvironmentSummary {
+pub(crate) fn environment_summary(environment: &Environment) -> EnvironmentSummary {
 	EnvironmentSummary {
 		id: environment.id.uuid(),
 		name: environment.name.clone(),
@@ -109,7 +113,7 @@ pub(crate) async fn project(
 	organization: &str,
 	project: &str,
 ) -> rpc::Result<ProjectDetail> {
-	let (_, project) = authorize::project(
+	let (access, project) = authorize::project(
 		cx.db(),
 		cx.context(),
 		organization,
@@ -120,7 +124,7 @@ pub(crate) async fn project(
 	Ok(ProjectDetail {
 		environments: environments_of(cx.db(), &project).await?,
 		detected: detected(&project),
-		project: summary(&project),
+		project: summary(&project, access.on_project()),
 	})
 }
 
@@ -136,6 +140,11 @@ fn check_slug(slug: &str, reserved: &[&str], what: &str) -> rpc::Result<()> {
 	}
 
 	Ok(())
+}
+
+/// Checks a slug a project is to have.
+pub(crate) fn check_project_slug(slug: &str) -> rpc::Result<()> {
+	check_slug(slug, &RESERVED_PROJECT_SLUGS, "a project")
 }
 
 pub(crate) async fn create_project(
@@ -155,12 +164,14 @@ pub(crate) async fn create_project(
 	.await?;
 	// A grant past its date decides no limit or cap checked here.
 	let services = &super::plans::settle_for_check(cx, &mut access.organization).await?;
-	check_slug(&slug, &RESERVED_PROJECT_SLUGS, "a project")?;
+	check_project_slug(&slug)?;
 	let name = check_name(&name)?;
+
 	let region = match region {
 		Some(region) => region,
 		None => services.default_region().to_owned(),
 	};
+
 	let region = Region::parse(&region)
 		.map_err(|error| rpc::Error::invalid(format!("invalid_region: {error}")))?;
 	let detected = detected
@@ -183,6 +194,7 @@ pub(crate) async fn create_project(
 		region: region.as_str().to_owned(),
 		detected_targets: Json(detected.targets.clone()),
 		detected_variables: Json(detected.variables.clone()),
+		home_id: None,
 	}
 	.insert(cx.tx())
 	.await
@@ -208,20 +220,19 @@ pub(crate) async fn create_project(
 	.await?;
 
 	Ok(CreatedProject {
-		project: summary(&project),
+		project: summary(&project, access.on_project()),
 		environment: environment_summary(&environment),
 		detected,
 	})
 }
 
-/// `Invalid` unless `confirm` is `expected`, typed back.
-/// `Invalid` (`confirmation_mismatch`) unless `confirm` is `expected`, the
-/// `what` (`slug` or `name`) of the `thing` being deleted. The command line
-/// adds the flag that takes it.
-fn confirmed(confirm: &str, expected: &str, thing: &str, what: &str) -> rpc::Result<()> {
+/// `Invalid` (`confirmation_mismatch`) unless `confirm` is `expected`, typed
+/// back: the `what` (`slug` or `name`) of what is about to be `done`, such as
+/// "delete the project". The command line adds the flag that takes it.
+pub(crate) fn confirmed(confirm: &str, expected: &str, done: &str, what: &str) -> rpc::Result<()> {
 	if confirm != expected {
 		return Err(rpc::Error::invalid(format!(
-			"confirmation_mismatch: to delete the {thing}, confirm with its {what}, `{expected}`"
+			"confirmation_mismatch: to {done}, confirm with its {what}, `{expected}`"
 		)));
 	}
 
@@ -242,11 +253,12 @@ pub(crate) async fn delete_project(
 		Permission::DeleteProject,
 	)
 	.await?;
-	confirmed(confirm, &row.slug, "project", "slug")?;
+	confirmed(confirm, &row.slug, "delete the project", "slug")?;
 	let organization_id = access.organization.id;
 	let project_id = row.id;
 	let removals = before_removal(cx, &access.organization, &row).await?;
 	let target = format!("{} {}", row.id, row.slug);
+	super::images::forget_project(cx.tx(), project_id).await?;
 	// Its environments and the tokens bound to it go with it.
 	row.destroy(cx.tx()).await?;
 	audit::record(
@@ -312,7 +324,24 @@ pub(crate) async fn create_environment(
 		Permission::ManageEnvironments,
 	)
 	.await?;
+	let environment = insert_environment(cx, &access, &project, name, kind).await?;
+	Ok(environment_summary(&environment))
+}
 
+/// Makes the environment `name` in `project`, asleep and without a release.
+/// The caller has checked that `access` may.
+///
+/// # Errors
+///
+/// `Invalid` for a name or a kind it can't have, and `Conflict` when the
+/// name is taken or the project is full.
+pub(crate) async fn insert_environment(
+	cx: &rpc::MutationCx,
+	access: &authorize::Access,
+	project: &Project,
+	name: String,
+	kind: EnvironmentKind,
+) -> rpc::Result<Environment> {
 	if kind == EnvironmentKind::Production || name == PRODUCTION {
 		return Err(rpc::Error::invalid(
 			"invalid_environment: a project has one production environment, `production`, which \
@@ -350,6 +379,7 @@ pub(crate) async fn create_environment(
 		)),
 		other => other.into(),
 	})?;
+
 	audit::record(
 		cx.tx(),
 		&Actor::from(&access.caller),
@@ -360,7 +390,7 @@ pub(crate) async fn create_environment(
 		&client(cx.context()),
 	)
 	.await?;
-	Ok(environment_summary(&environment))
+	Ok(environment)
 }
 
 pub(crate) async fn update_environment(
@@ -405,6 +435,7 @@ pub(crate) async fn update_environment(
 	)?;
 
 	let mut restarts = false;
+
 	if row.scale.0 != scale {
 		row.scale = Json(scale);
 		// The console's scale now differs from the last deployment's
@@ -479,9 +510,25 @@ pub(crate) async fn delete_environment(
 		));
 	}
 
-	confirmed(confirm, &row.name, "environment", "name")?;
+	confirmed(confirm, &row.name, "delete the environment", "name")?;
+	destroy_environment(cx, &access, &project, row).await
+}
+
+/// Deletes `row`, an environment of `project`, and queues its removal from
+/// its cluster. The caller has checked that `access` may, and that it isn't
+/// production.
+///
+/// # Errors
+///
+/// `Conflict` (`deployment_in_flight`) while a release is under way.
+pub(crate) async fn destroy_environment(
+	cx: &rpc::MutationCx,
+	access: &authorize::Access,
+	project: &Project,
+	row: Environment,
+) -> rpc::Result<()> {
 	let removal =
-		super::deployments::before_removal(cx.tx(), &access.organization, &project, &row).await?;
+		super::deployments::before_removal(cx.tx(), &access.organization, project, &row).await?;
 	let target = format!("{} {}", row.id, row.name);
 	row.destroy(cx.tx()).await?;
 	audit::record(

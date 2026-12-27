@@ -11,7 +11,7 @@
 //! - in each organisation it was in, its membership and its role move to
 //!   the survivor, unless the survivor is already in, whose role stands
 //!   when it's the stronger one, so no organisation is left without a
-//!   living owner;
+//!   living owner; and so do its roles on projects, by the same rule;
 //! - its personal organisation carries on as a team's, since the survivor
 //!   already has one of their own;
 //! - and its operator, cloud grant, and waitlist rows move to the
@@ -71,6 +71,7 @@ impl OnMerge for Merging {
 			.filter(|row| row.invited_by.eq(Some(absorbed)) & row.closed_at.is_null())
 			.all(&directory)
 			.await?;
+
 		for invitation in sent {
 			rows.close_invitation(invitation.id, InvitationOutcome::Revoked)
 				.await?;
@@ -93,17 +94,24 @@ impl OnMerge for Merging {
 				.first(&directory)
 				.await?;
 
-			if let Some(theirs) = theirs {
+			let kept = if let Some(theirs) = theirs {
 				let theirs_role = Role::from_auth_name(&theirs.role);
 				let role = stronger(theirs_role, absorbed_role);
 
 				if role != theirs_role {
 					rows.set_role(theirs.id, role.auth_name()).await?;
 				}
+
+				theirs.id
 			} else {
 				rows.add_member(organization_id, survivor, absorbed_role.auth_name())
-					.await?;
-			}
+					.await?
+					.id
+			};
+
+			// Its roles on projects go with the membership, so they move
+			// before it ends.
+			super::project_access::hand_over(tx, membership.id, kept).await?;
 			rows.remove_member(&membership).await?;
 
 			// Its personal organisation carries on as a team's: the
@@ -180,6 +188,7 @@ async fn move_alone(
 				.run(tx)
 				.await?;
 		}
+
 		audit::record_system(tx, "operator.merge", Some(absorbed.to_string())).await?;
 	}
 
@@ -201,6 +210,7 @@ async fn move_alone(
 				theirs.admitted_by = admission.admitted_by;
 				theirs.save(tx).await?;
 			}
+
 			admission.destroy(tx).await?;
 		} else {
 			CloudAdmission::update()

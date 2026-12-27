@@ -78,6 +78,7 @@ pub fn page_title(route: &Route) -> String {
 		Route::Device(_) => "Sign in a terminal".to_owned(),
 		Route::Invitations(_) => "Enter your invite code".to_owned(),
 		Route::Operator => "Operator".to_owned(),
+		Route::Review(_) => "Open a review".to_owned(),
 		Route::Organizations => "Your organisations".to_owned(),
 		Route::SignIn(_) => "Sign in".to_owned(),
 		Route::SignInEmail(_) => "Check your email".to_owned(),
@@ -89,6 +90,9 @@ pub fn page_title(route: &Route) -> String {
 		Route::OrgBilling(route) => format!("Billing · {}", route.org),
 		Route::OrgSettings(route) => format!("Organisation settings · {}", route.org),
 		Route::OrgProject(route) => format!("{} · {}", route.project, route.org),
+		Route::OrgProjectSettings(route) => {
+			format!("Project settings · {} · {}", route.project, route.org)
+		}
 		Route::OrgProjectEnv(route) => format!("{} · {}", route.env, route.project),
 		Route::EnvUsers(route) => format!("App users · {} {}", route.project, route.env),
 		Route::EnvUser(route) => format!("App user · {} {}", route.project, route.env),
@@ -100,6 +104,7 @@ pub fn page_title(route: &Route) -> String {
 		}
 		Route::NotFound(_) => "Page not found".to_owned(),
 	};
+
 	format!("{page} · LeptosKit Cloud")
 }
 
@@ -111,6 +116,7 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 	use crate::console::Load;
 	use crate::screens::environment::EnvironmentFrame;
 	use crate::screens::project::ProjectPage;
+	use crate::screens::project_settings::SettingsPage;
 
 	let missing = match route {
 		Route::Org(_) | Route::OrgNew(_) | Route::OrgBilling(_) | Route::OrgSettings(_) => {
@@ -123,6 +129,12 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 			matches!(
 				ProjectPage::read(console, project),
 				ProjectPage::NotFound(_)
+			)
+		}
+		Route::OrgProjectSettings(settings) => {
+			matches!(
+				SettingsPage::read(console, settings),
+				SettingsPage::NotFound(_)
 			)
 		}
 		Route::OrgProjectEnv(_)
@@ -159,6 +171,7 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 			.map_or_else(|| slug.to_owned(), |organization| organization.name.clone()),
 		_ => slug.to_owned(),
 	};
+
 	// An environment's page knows its project by its own query, before the
 	// rail's list has loaded.
 	let framed = match route {
@@ -170,12 +183,15 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 			EnvironmentFrame::Environment(place) => Some(place.project.name.clone()),
 			_ => None,
 		},
+
 		_ => None,
 	};
+
 	let project = |slug: &str| {
 		if let Some(name) = &framed {
 			return name.clone();
 		}
+
 		console
 			.projects
 			.data()
@@ -187,6 +203,7 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 			})
 			.unwrap_or_else(|| slug.to_owned())
 	};
+
 	let page = match route {
 		Route::Org(route) => format!("Projects · {}", organization(&route.org)),
 		Route::OrgNew(route) => format!("New project · {}", organization(&route.org)),
@@ -197,6 +214,11 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 		Route::OrgProject(route) => {
 			format!("{} · {}", project(&route.project), organization(&route.org))
 		}
+		Route::OrgProjectSettings(route) => format!(
+			"Project settings · {} · {}",
+			project(&route.project),
+			organization(&route.org)
+		),
 		Route::OrgProjectEnv(route) => format!("{} · {}", route.env, project(&route.project)),
 		Route::EnvUsers(route) => format!("App users · {} {}", project(&route.project), route.env),
 		Route::EnvUser(route) => format!("App user · {} {}", project(&route.project), route.env),
@@ -216,6 +238,7 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 		}
 		_ => return page_title(route),
 	};
+
 	format!("{page} · LeptosKit Cloud")
 }
 
@@ -347,6 +370,7 @@ pub fn render_ssr() -> leptoskit::web::HtmlNode {
 					.attr("href", format!("{}/{font}", crate::style::FONT_PATH)),
 			);
 		}
+
 		meta.add_head_node(leptoskit::web::html::style().raw_html(
 			leptoskit::web::RawHtml::trusted(crate::style::document_css()),
 		));

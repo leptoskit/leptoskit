@@ -7,6 +7,7 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.max
@@ -24,9 +25,20 @@ class NativeFailureViewTest {
             val view = NativeFailureView.create(context(), MESSAGE)
 
             assertEquals(MESSAGE, view.text.toString())
-            assertEquals("leptoskit-error", view.contentDescription)
             assertEquals(NativeFailureView.TEXT, view.currentTextColor)
             assertTrue(contrast(NativeFailureView.TEXT, NativeFailureView.BACKGROUND) >= 7.0)
+        }
+
+    /** TalkBack says a `contentDescription` instead of the text, so the name for tools stays out of it. */
+    @Test
+    fun talkBackSaysTheMessage() =
+        onMain {
+            val view = NativeFailureView.create(context(), MESSAGE)
+            val node = view.createAccessibilityNodeInfo()
+
+            assertEquals(MESSAGE, node.text.toString())
+            assertNull(node.contentDescription)
+            assertEquals("leptoskit-error", node.viewIdResourceName)
         }
 
     @Test

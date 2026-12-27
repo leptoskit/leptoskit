@@ -26,17 +26,17 @@ let posture = RwSignal::new(Posture::default());
 let fold = use_posture(posture);
 ```
 
-Then keep the signal up to date. The plugin's `watch` future reports the current posture and every change after it, until you drop it. That is how you react to fold-driven configuration changes: folding updates WindowManager (Android), hinge geometry (iOS), or viewport segments (browsers), and `watch` delivers the new `Posture`. In a native build, set the signal and render after each change, and poll the future from your app's executor, the one its `leptoskit_poll` export drives:
+Then keep the signal up to date. The plugin's `watch` future reports the current posture and every change after it, until you drop it. That is how you react to fold-driven configuration changes: folding updates WindowManager (Android), hinge geometry (iOS), or viewport segments (browsers), and `watch` delivers the new `Posture`. In a native build, spawn it once, beside the signal:
 
 ```rust
-let watching = leptoskit_plugin_posture::guest::DevicePosture::new()?
-	.watch(move |current| {
-		posture.set(current.clone());
-		leptoskit::guest::render();
+if let Ok(device) = leptoskit_plugin_posture::guest::DevicePosture::new() {
+	leptoskit::guest::spawn(async move {
+		let _ = device.watch(|current| posture.set(current.clone())).await;
 	});
+}
 ```
 
-In a browser build, `leptoskit_plugin_posture::web::watch` takes the same callback, and the web renderer updates automatically.
+In a browser build, `leptoskit_plugin_posture::web::watch` takes the same callback. Either way, the views that read the signal update by themselves.
 
 Folding also changes the window size. Combine `use_posture` with `use_window_size` when a layout depends on both. On Android, the generated activity already lists `orientation|screenSize|screenLayout|smallestScreenSize` in `android:configChanges`, so the activity stays alive while the view resizes and the posture plugin reports the new fold.
 

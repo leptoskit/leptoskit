@@ -473,6 +473,7 @@ mod imp {
 			// The interface's Copy buttons write to the clipboard.
 			let _ = iframe.set_attribute("allow", "clipboard-write");
 			let style = iframe.style();
+
 			for (property, value) in [
 				("position", "fixed"),
 				("left", "0"),

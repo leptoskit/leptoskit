@@ -59,6 +59,7 @@ impl DatabaseError {
 				| rusqlite::ErrorCode::DiskFull => Error::TooLarge,
 				_ => Error::Native,
 			},
+
 			_ => Error::Native,
 		}
 	}

@@ -535,6 +535,7 @@ where
 	// ---- reading -----------------------------------------------------------
 	fn with_query<R>(&self, read: impl FnOnce(Option<&Access<T, E>>) -> R) -> R {
 		let query = self.current.get();
+
 		if let Some(query) = &query {
 			Self::hold_suspense(query);
 		}
@@ -737,6 +738,7 @@ mod tests {
 		let weak = Arc::downgrade(&observer);
 		observer.fetch_after_hydration(&query);
 		drop(observer);
+
 		assert!(
 			weak.upgrade().is_none(),
 			"a deferred mount must not retain its observer"

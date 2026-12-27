@@ -45,6 +45,7 @@ pub async fn worker_typed_state(cx: &rpc::JobCx, owner: Option<String>) -> rpc::
 			.is_none()
 	);
 	assert!(!format!("{cx:?}").contains("worker-secret"));
+
 	runtime.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
 
 	if cx.attempt() == 1 {
@@ -86,6 +87,7 @@ async fn typed_worker_state_survives_retries_without_changing_authorization() {
 	)
 	.await
 	.unwrap();
+
 	let jobs = Jobs::new(db.clone())
 		.service(None)
 		.state(impostor)

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use leptoskit_yoga::Direction;
 use leptoskit_yoga::Style;
 
 use crate::Capitalize;
@@ -410,6 +411,7 @@ pub(crate) struct InheritedProps {
 	pub(crate) italic: Option<bool>,
 	pub(crate) font_family: Option<crate::FontFamily>,
 	pub(crate) text_align: Option<TextAlign>,
+	pub(crate) direction: Option<Direction>,
 	pub(crate) disabled: bool,
 	pub(crate) aria_hidden: bool,
 	pub(crate) hidden: bool,
@@ -426,6 +428,7 @@ impl InheritedProps {
 			italic: props.italic,
 			font_family: props.font_family,
 			text_align: props.text_align,
+			direction: props.direction,
 			disabled: props.enabled == Some(false),
 			aria_hidden: props.aria().hidden == Some(true),
 			hidden: props.hidden == Some(true),
@@ -433,8 +436,8 @@ impl InheritedProps {
 	}
 }
 
-/// The padding and borders around the text of a label or a text field, or
-/// `None` for one without any and for every other kind.
+/// The padding and borders around the text of a label, a text field or a
+/// `Select`, or `None` for one without any and for every other kind.
 ///
 /// Containers have no use for it: layout already places their children inside
 /// their padding. A button centers its title in its whole box.
@@ -448,6 +451,7 @@ fn content_insets(kind: NativeKind, style: &Style) -> Option<leptoskit_yoga::Rec
 			| NativeKind::PasswordInput
 			| NativeKind::NumberInput
 			| NativeKind::TextArea
+			| NativeKind::Select
 	) {
 		return None;
 	}
@@ -477,6 +481,70 @@ pub(crate) struct ResolvedOwn {
 	pub(crate) kind: NativeKind,
 	pub(crate) style: Style,
 	pub(crate) props: NativeProps,
+}
+
+/// The most text one render copies into names, descriptions, and
+/// announcements.
+///
+/// An element's text is copied for each one that refers to it, so an app with
+/// long texts and many references could ask for any amount of memory. What
+/// assistive technology reads out is far shorter than this, so the rest is
+/// left out.
+const MAX_ACCESSIBLE_TEXT: usize = 16 * 1024 * 1024;
+
+/// The text of the elements that others are named or described by.
+struct AccessibleNames {
+	by_id: BTreeMap<String, String>,
+	/// How much of [`MAX_ACCESSIBLE_TEXT`] is left.
+	remaining: usize,
+}
+
+impl Default for AccessibleNames {
+	fn default() -> Self {
+		Self {
+			by_id: BTreeMap::new(),
+			remaining: MAX_ACCESSIBLE_TEXT,
+		}
+	}
+}
+
+impl AccessibleNames {
+	/// As much of `text` as there is room for.
+	fn keep(&mut self, text: impl FnOnce() -> String) -> String {
+		if self.remaining == 0 {
+			return String::new();
+		}
+
+		let mut text = text();
+		text.truncate(text.floor_char_boundary(self.remaining));
+		self.remaining -= text.len();
+		text
+	}
+
+	/// The names of `ids` in order, or `None` when none of them has one.
+	fn joined(&mut self, ids: &[String]) -> Option<String> {
+		let mut joined = String::new();
+
+		for name in ids.iter().filter_map(|id| self.by_id.get(id)) {
+			if name.is_empty() {
+				continue;
+			}
+
+			if self.remaining == 0 {
+				break;
+			}
+
+			if !joined.is_empty() {
+				joined.push(' ');
+			}
+
+			let name = &name[..name.floor_char_boundary(self.remaining)];
+			joined.push_str(name);
+			self.remaining -= name.len();
+		}
+
+		(!joined.is_empty()).then_some(joined)
+	}
 }
 
 impl Element {
@@ -1697,6 +1765,12 @@ impl Element {
 			props.aria_mut().hidden = Some(true);
 		}
 
+		// The web renders a pressable with a target as `<a href>`. A screen
+		// reader should call it a link on the other platforms too.
+		if kind == NativeKind::Pressable && props.aria().role.is_none() && props.href().is_some() {
+			props.aria_mut().role = Some(Role::Link);
+		}
+
 		// Disabled controls cannot be pressed, even if a hold began before
 		// the application disabled them.
 		let pressed = is_pressable(self.kind)
@@ -1704,12 +1778,20 @@ impl Element {
 			&& (context.active || pointed.is_some_and(Pointed::presses_here));
 		let hovered = props.enabled != Some(false)
 			&& (context.hover || pointed.is_some_and(Pointed::hovers_here));
+		// Known before the classes apply: some of them name a start or an
+		// end, or hold in one direction only.
+		let direction = style
+			.direction
+			.resolve(parent.direction.unwrap_or(context.direction));
+		style.direction = direction;
+		props.direction = Some(direction);
 		self.classes.apply(
 			&mut style,
 			&mut props,
 			&StyleContext {
 				active: pressed,
 				hover: hovered,
+				direction,
 				..*context
 			},
 		);
@@ -1719,8 +1801,6 @@ impl Element {
 		if self.classes.uses_hover() && props.tracks_hover.is_none() {
 			props.rare.get_mut().tracks_hover = Some(crate::HoverTracking::Style);
 		}
-
-		props.direction = Some(style.direction);
 
 		// Native backends paint fixed colors; `currentColor` becomes the text
 		// color this element inherited or set, else CSS's initial black. The
@@ -1829,6 +1909,7 @@ impl Element {
 			|| previous.italic != next.italic
 			|| previous.font_family != next.font_family
 			|| previous.text_align != next.text_align
+			|| previous.direction != next.direction
 			|| (previous.enabled == Some(false)) != (next.enabled == Some(false))
 			|| (previous.aria().hidden == Some(true)) != (next.aria().hidden == Some(true))
 			|| (previous.hidden == Some(true)) != (next.hidden == Some(true))
@@ -1846,18 +1927,38 @@ impl Element {
 	/// Folds relationships, radio set positions, and live-region text into
 	/// concrete fields, since native accessibility APIs have no id references.
 	fn resolve_accessibility(&mut self) {
-		let mut names = BTreeMap::new();
+		let mut names = AccessibleNames::default();
+		self.collect_references(&mut names);
 		self.collect_names(&mut names);
 		let mut set_sizes = BTreeMap::new();
 		self.count_radios(&mut set_sizes);
 		let mut positions = BTreeMap::new();
-		self.fill_accessibility(&names, &set_sizes, &mut positions);
+		self.fill_accessibility(&mut names, &set_sizes, &mut positions);
 	}
 
-	/// The accessible text of each element with an id.
-	fn collect_names(&self, names: &mut BTreeMap<String, String>) {
-		if let Some(id) = &self.props.id {
-			names.insert(id.clone(), self.text_content());
+	/// The ids other elements are named or described by. Any other id names
+	/// nothing here, and an app may give one to every element.
+	fn collect_references(&self, names: &mut AccessibleNames) {
+		if let Some(aria) = self.props.aria.as_deref() {
+			for id in aria.labelled_by.iter().chain(&aria.described_by) {
+				if !names.by_id.contains_key(id) {
+					names.by_id.insert(id.clone(), String::new());
+				}
+			}
+		}
+
+		for child in &self.children {
+			child.collect_references(names);
+		}
+	}
+
+	/// The accessible text of each element whose id is referenced.
+	fn collect_names(&self, names: &mut AccessibleNames) {
+		if let Some(id) = &self.props.id
+			&& names.by_id.contains_key(id)
+		{
+			let name = names.keep(|| self.text_content());
+			names.by_id.insert(id.clone(), name);
 		}
 
 		for child in &self.children {
@@ -1880,26 +1981,15 @@ impl Element {
 
 	fn fill_accessibility(
 		&mut self,
-		names: &BTreeMap<String, String>,
+		names: &mut AccessibleNames,
 		set_sizes: &BTreeMap<String, u32>,
 		positions: &mut BTreeMap<String, u32>,
 	) {
-		let referenced = |ids: &[String]| {
-			let joined = ids
-				.iter()
-				.filter_map(|id| names.get(id))
-				.filter(|name| !name.is_empty())
-				.cloned()
-				.collect::<Vec<_>>()
-				.join(" ");
-			(!joined.is_empty()).then_some(joined)
-		};
-
-		if let Some(label) = referenced(&self.props.aria().labelled_by) {
+		if let Some(label) = names.joined(&self.props.aria().labelled_by) {
 			self.props.accessibility_label = Some(label);
 		}
 
-		if let Some(description) = referenced(&self.props.aria().described_by) {
+		if let Some(description) = names.joined(&self.props.aria().described_by) {
 			self.props.aria_mut().description = Some(description);
 		}
 
@@ -1914,12 +2004,15 @@ impl Element {
 			aria.set_size = aria.set_size.or(set_size);
 		}
 
-		if self.props.aria().effective_live(self.kind) != Live::Off
-			&& !self.props.aria().is_hidden()
-			&& self.props.hidden != Some(true)
-		{
-			let content = self.text_content();
-			self.props.aria_mut().live_text = Some(content);
+		let live = self.props.aria().effective_live(self.kind);
+
+		if live != Live::Off && !self.props.aria().is_hidden() && self.props.hidden != Some(true) {
+			let content = names.keep(|| self.text_content());
+			let aria = self.props.aria_mut();
+			aria.live_text = Some(content);
+			// A generated app's host sees the properties, not what a role
+			// implies.
+			aria.live = Some(live);
 		}
 
 		for child in &mut self.children {
@@ -1989,6 +2082,45 @@ impl Element {
 		self
 	}
 
+	/// Sets the writing direction for this element and everything inside it:
+	/// rows run from that side, and text starts there. An element inside can
+	/// set its own, as an email address in an Arabic screen does. Without one
+	/// anywhere, the interface runs left to right.
+	///
+	/// On the web this is the HTML `dir` attribute.
+	#[must_use]
+	pub fn direction(mut self, direction: Direction) -> Self {
+		self.style.direction = direction;
+		self
+	}
+
+	/// Says which language this element and everything inside it are in, as a
+	/// language tag such as `ar` or `pt-BR`. A screen reader then speaks the
+	/// words with a voice for that language, instead of reading Arabic with an
+	/// English one. An element inside can name its own, as a quotation does.
+	///
+	/// Name it on the outermost element, beside [`Self::direction`]. On the web
+	/// this is the HTML `lang` attribute, which also picks the quotation marks,
+	/// the hyphenation and the shapes of Chinese and Japanese characters.
+	/// Generated iOS and Android apps pass it to the screen reader. Those of
+	/// macOS, Windows and Linux choose a voice themselves.
+	///
+	/// ```
+	/// use leptoskit_native::components::Text;
+	/// use leptoskit_native::components::View;
+	///
+	/// let page = View()
+	/// 	.language("en")
+	/// 	.child(Text("Her motto:"))
+	/// 	.child(Text("Per aspera ad astra").language("la"));
+	/// assert_eq!(page.props.language(), Some("en"));
+	/// ```
+	#[must_use]
+	pub fn language(mut self, tag: impl std::fmt::Display) -> Self {
+		self.set_extra_nonempty_str(NativeProps::LANGUAGE, tag.to_string());
+		self
+	}
+
 	/// Edits the props in place.
 	#[must_use]
 	pub fn with_props(mut self, edit: impl FnOnce(&mut NativeProps)) -> Self {
@@ -2001,7 +2133,8 @@ impl Element {
 	/// The web renders it as an `<a href>`, so the browser can open it in a
 	/// new tab and crawlers can follow it, while a plain click still runs the
 	/// `on_press` handler instead of leaving the page. Native platforms keep
-	/// it a pressable. With the `links` feature, pressing one that has no
+	/// it a pressable that a screen reader calls a link, unless it has a role
+	/// of its own. With the `links` feature, pressing one that has no
 	/// `on_press` handler opens an absolute link in the person's browser,
 	/// mail or phone app, through `leptoskit_plugin_linking`.
 	///
@@ -2015,7 +2148,32 @@ impl Element {
 	#[must_use]
 	pub fn href(mut self, href: impl Into<String>) -> Self {
 		self.set_extra_str(NativeProps::HREF, href.into());
+
+		if self.props.aria().role.is_none() {
+			self.name_role(Role::Link);
+		}
+
 		self
+	}
+
+	/// Carries the app's word for a role that Android has none for. Without
+	/// one, the host has an English word.
+	#[inline(never)]
+	fn name_role(&mut self, role: Role) {
+		let words = matches!(role, Role::Link | Role::Tab)
+			.then(crate::components::provided_labels)
+			.flatten()
+			.map(|labels| {
+				if role == Role::Tab {
+					labels.tab
+				} else {
+					labels.link
+				}
+			});
+
+		if words.is_some() || self.props.extra.contains_key(NativeProps::ROLE_LABEL) {
+			self.set_extra_nonempty_str(NativeProps::ROLE_LABEL, words.unwrap_or_default());
+		}
 	}
 
 	#[inline(never)]
@@ -2033,6 +2191,16 @@ impl Element {
 			self.props
 				.extra
 				.insert(key.to_owned(), PropValue::Str(value));
+		}
+	}
+
+	/// Carries the app's words for a mixed state to the screen reader that has
+	/// none.
+	#[inline(never)]
+	fn name_mixed(&mut self, mixed: bool) {
+		if mixed {
+			let words = crate::components::component_labels().partially_checked;
+			self.set_extra_nonempty_str(NativeProps::MIXED_LABEL, words);
 		}
 	}
 
@@ -2655,6 +2823,7 @@ impl Element {
 	#[must_use]
 	pub fn role(mut self, role: Role) -> Self {
 		self.props.aria_mut().role = Some(role);
+		self.name_role(role);
 		self
 	}
 
@@ -2726,6 +2895,10 @@ impl Element {
 	#[must_use]
 	pub fn aria_level(mut self, level: u32) -> Self {
 		self.props.aria_mut().level = Some(level);
+
+		if level == 1 && self.props.aria().role == Some(Role::Heading) {
+			self.ask_for_focus(crate::focus::Arrival::request());
+		}
 		self
 	}
 
@@ -2777,6 +2950,7 @@ impl Element {
 	#[inline(never)]
 	fn set_aria_checked(&mut self, checked: Tristate) {
 		self.props.aria_mut().checked = Some(checked);
+		self.name_mixed(checked == Tristate::Mixed);
 	}
 
 	/// Sets the pressed state (`aria-pressed`) of a toggle button.
@@ -2790,6 +2964,7 @@ impl Element {
 	#[inline(never)]
 	fn set_aria_pressed(&mut self, pressed: Tristate) {
 		self.props.aria_mut().pressed = Some(pressed);
+		self.name_mixed(pressed == Tristate::Mixed);
 	}
 
 	/// Sets whether the element is selected (`aria-selected`).
@@ -2978,6 +3153,16 @@ impl Element {
 	/// Sets a text field's controlled value or a form control's submitted
 	/// `value` attribute (for `HiddenInput`, `Checkbox`, `Radio`, `Switch`, and
 	/// `Button`).
+	///
+	/// A field is set back to this value after each change, so it keeps what
+	/// was typed only when the change draws it again with the new value. Read
+	/// the signal with `get`, not `get_untracked`, or use
+	/// [`bind_value`](Self::bind_value) to follow it without drawing the
+	/// screen again.
+	///
+	/// A field without a value keeps what the person types, and `on_change`
+	/// still reports it. Give the field a value and then leave it out again,
+	/// and the field empties once.
 	#[inline]
 	#[must_use]
 	pub fn value(mut self, value: impl Into<String>) -> Self {
@@ -3016,12 +3201,19 @@ impl Element {
 		self
 	}
 
-	/// Sets a `Checkbox`'s mixed / indeterminate state (`aria-checked="mixed"`
-	/// and DOM `.indeterminate = true` on web).
+	/// Shows a `Checkbox` half ticked, as one that stands for several others
+	/// of which some are ticked.
+	///
+	/// A press still proposes the opposite of `checked`. Screen readers say
+	/// that the box is mixed; [`ComponentLabels::partially_checked`] holds the
+	/// words for the one that has none of its own.
+	///
+	/// [`ComponentLabels::partially_checked`]: crate::components::ComponentLabels::partially_checked
 	#[inline]
 	#[must_use]
 	pub fn indeterminate(mut self, indeterminate: bool) -> Self {
 		self.set_extra_bool(NativeProps::INDETERMINATE, indeterminate);
+		self.name_mixed(indeterminate);
 		self
 	}
 
@@ -3202,7 +3394,14 @@ impl Element {
 
 	#[inline(never)]
 	fn set_focus_on(&mut self, request: &crate::FocusRequest) {
-		self.props.focus_request = request.serial();
+		self.ask_for_focus(request.serial());
+	}
+
+	/// The latest of several requests counts.
+	fn ask_for_focus(&mut self, serial: Option<u64>) {
+		if serial > self.props.focus_request {
+			self.props.focus_request = serial;
+		}
 	}
 
 	/// Scrolls this element into view once each time `reveal` is
@@ -3971,6 +4170,9 @@ impl Element {
 	/// when it opens, by `id`. Without one, the first focusable element
 	/// inside does. Pick the safe choice in a confirmation: "Keep it", not
 	/// "Delete".
+	///
+	/// A `Popover` can name an element outside it, which then has focus while
+	/// the popover is open: the field above a list of suggestions.
 	#[inline]
 	#[must_use]
 	pub fn initial_focus(mut self, id: impl Into<String>) -> Self {
@@ -4048,6 +4250,49 @@ impl Element {
 			}),
 		);
 		self
+	}
+
+	/// Runs `handler` when focus comes to this element or to one inside it,
+	/// whether the person moves it or your app does.
+	///
+	/// The elements around this one hear of it too. When focus goes from one
+	/// control inside this element to another, `on_blur` runs for the first
+	/// and `on_focus` for the second.
+	///
+	/// ```
+	/// use leptoskit_native::components::TextInput;
+	/// use leptoskit_native::components::View;
+	/// use leptoskit_reactive::RwSignal;
+	/// use leptoskit_reactive::Set;
+	///
+	/// fn search(focused: RwSignal<bool>) -> leptoskit_native::Element {
+	/// 	View().child(
+	/// 		TextInput()
+	/// 			.aria_label("Search")
+	/// 			.on_focus(move || focused.set(true))
+	/// 			.on_blur(move || focused.set(false)),
+	/// 	)
+	/// }
+	/// ```
+	#[inline]
+	#[must_use]
+	pub fn on_focus(self, handler: impl Fn() + Send + Sync + 'static) -> Self {
+		self.on(NativeEventSlot::Focus, move |_| {
+			handler();
+			crate::props::EventOutcome::Unhandled
+		})
+	}
+
+	/// Runs `handler` when focus leaves this element or one inside it: see
+	/// [`on_focus`](Self::on_focus). A field that checks what was typed does
+	/// it here, once the person is done with it.
+	#[inline]
+	#[must_use]
+	pub fn on_blur(self, handler: impl Fn() + Send + Sync + 'static) -> Self {
+		self.on(NativeEventSlot::Blur, move |_| {
+			handler();
+			crate::props::EventOutcome::Unhandled
+		})
 	}
 
 	/// Handles a boolean control's proposed checked state.

@@ -9,8 +9,8 @@ Generated from the same host support model as `capabilities.json`; do not edit b
 | `ios`              | `ios`       | no           | yes       | yes         | yes        | yes     | yes   | apple   | yes       |
 | `android`          | `android`   | no           | yes       | yes         | yes        | yes     | yes   | android | yes       |
 | `android-x86_64`   | `android`   | no           | yes       | yes         | yes        | yes     | yes   | android | yes       |
-| `harmonyos`        | `harmonyos` | yes          | yes       | no          | no         | no      | yes   | arkts   | no        |
-| `harmonyos-x86_64` | `harmonyos` | yes          | yes       | no          | no         | no      | yes   | arkts   | no        |
+| `harmonyos`        | `harmonyos` | yes          | yes       | no          | no         | yes     | yes   | arkts   | no        |
+| `harmonyos-x86_64` | `harmonyos` | yes          | yes       | no          | no         | yes     | yes   | arkts   | no        |
 | `wearos`           | `wearos`    | yes          | yes       | yes         | yes        | yes     | yes   | android | no        |
 | `watchos`          | `watchos`   | yes          | yes       | yes         | yes        | yes     | yes   | apple   | no        |
 | `windows`          | `windows`   | no           | yes       | yes         | yes        | no      | yes   | —       | no        |

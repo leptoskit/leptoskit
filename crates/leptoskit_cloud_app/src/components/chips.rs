@@ -116,6 +116,7 @@ impl ShippingChip {
 			return None;
 		};
 		let first = releases.first()?;
+
 		let (words, short) = match releases.len() {
 			1 => (
 				format!("{} v{} · {}", first.project, first.number, first.stage),
@@ -267,6 +268,7 @@ impl CostMeter {
 				.test_id("cost-chip")
 				.child(face),
 		};
+
 		match self.description() {
 			Some(description) => chip.aria_description(description),
 			None => chip,

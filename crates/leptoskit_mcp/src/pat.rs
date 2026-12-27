@@ -348,9 +348,11 @@ pub async fn authorize_rpc(
 	use http::header::AUTHORIZATION;
 
 	let headers = request.headers();
+
 	if !headers.contains_key(AUTHORIZATION) {
 		return next.run(request).await;
 	}
+
 	if headers.get_all(AUTHORIZATION).iter().count() != 1 {
 		return StatusCode::UNAUTHORIZED.into_response();
 	}
@@ -361,6 +363,7 @@ pub async fn authorize_rpc(
 		let Some(token) = crate::auth::extract_bearer(headers) else {
 			return StatusCode::UNAUTHORIZED.into_response();
 		};
+
 		match pats.verify(token).await {
 			Ok(Some(pat)) => pat.to_delegation(),
 			Ok(None) => return StatusCode::UNAUTHORIZED.into_response(),
@@ -370,6 +373,7 @@ pub async fn authorize_rpc(
 
 	let required =
 		leptoskit_rpc::spec::scopes_for(request.method(), request.uri().path()).unwrap_or_default();
+
 	if required.is_empty()
 		|| !required
 			.iter()

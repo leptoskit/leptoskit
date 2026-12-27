@@ -17,6 +17,8 @@ mod accessibility;
 #[cfg(target_os = "windows")]
 mod backend;
 #[cfg(target_os = "windows")]
+mod color;
+#[cfg(target_os = "windows")]
 mod drawing;
 #[cfg(target_os = "windows")]
 mod events;
@@ -24,11 +26,17 @@ mod events;
 #[cfg(target_os = "windows")]
 mod host;
 #[cfg(target_os = "windows")]
+mod keys;
+#[cfg(target_os = "windows")]
 mod overlay;
 #[cfg(target_os = "windows")]
 mod pointer;
 #[cfg(target_os = "windows")]
 mod rive;
+#[cfg(target_os = "windows")]
+mod select;
+#[cfg(any(target_os = "windows", test))]
+mod stacking;
 #[cfg(target_os = "windows")]
 mod vector;
 
@@ -40,3 +48,7 @@ pub use drawing::WindowsTextMeasurer;
 pub use events::EventListener;
 #[cfg(target_os = "windows")]
 pub use host::WindowsWindow;
+#[cfg(target_os = "windows")]
+pub use host::show_stopped;
+#[cfg(target_os = "windows")]
+pub use keys::KeyListener;

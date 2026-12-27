@@ -649,13 +649,42 @@ fn validate_toleration(toleration: &TolerationSpec) -> Result<(), ManifestError>
 #[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecretValues {
 	inner: BTreeMap<String, String>,
+	image_pull: Option<RegistryLogin>,
+}
+
+/// How a registry is signed in to, to pull a release's images.
+#[derive(Clone, PartialEq, Eq)]
+struct RegistryLogin {
+	registry: String,
+	username: String,
+	password: String,
 }
 
 impl SecretValues {
 	/// Values keyed the way the spec's `secret_env` names them.
 	#[must_use]
 	pub fn new(inner: BTreeMap<String, String>) -> Self {
-		Self { inner }
+		Self {
+			inner,
+			image_pull: None,
+		}
+	}
+
+	/// These values, and the login the release's pods pull their images from
+	/// `registry` with: the host its images' names start with.
+	#[must_use]
+	pub fn with_image_pull(
+		mut self,
+		registry: impl Into<String>,
+		username: impl Into<String>,
+		password: impl Into<String>,
+	) -> Self {
+		self.image_pull = Some(RegistryLogin {
+			registry: registry.into(),
+			username: username.into(),
+			password: password.into(),
+		});
+		self
 	}
 
 	/// The value one key holds, for the one place a Secret is written.
@@ -668,7 +697,12 @@ impl SecretValues {
 	pub(crate) fn redact(&self, text: &str) -> String {
 		let mut redacted = text.to_owned();
 
-		for value in self.inner.values().filter(|value| !value.is_empty()) {
+		for value in self
+			.inner
+			.values()
+			.chain(self.image_pull.iter().map(|login| &login.password))
+			.filter(|value| !value.is_empty())
+		{
 			redacted = redacted.replace(value, "[redacted]");
 		}
 
@@ -1201,6 +1235,20 @@ pub fn manifests(
 		else {
 			continue;
 		};
+
+		if secrets.image_pull.is_some()
+			&& let Some(pod) = deployment
+				.spec
+				.as_mut()
+				.and_then(|deployment| deployment.template.spec.as_mut())
+		{
+			// Beside the cluster's own, when it has one.
+			pod.image_pull_secrets
+				.get_or_insert_default()
+				.push(core::LocalObjectReference {
+					name: IMAGE_PULL_SECRET.to_owned(),
+				});
+		}
 
 		if !process.secret_env.is_empty() {
 			let mut checksum = Sha256::new();
@@ -1860,6 +1908,24 @@ fn secret_objects(
 			metadata: object_meta(Some(namespace), "db-credentials", labels),
 			type_: Some("kubernetes.io/basic-auth".to_owned()),
 			data: Some(data),
+			immutable: None,
+			string_data: None,
+		}));
+	}
+
+	if let Some(login) = &secrets.image_pull {
+		let config = serde_json::json!({
+			"auths": {
+				&login.registry: { "username": &login.username, "password": &login.password },
+			},
+		});
+		objects.push(Object::Secret(core::Secret {
+			metadata: object_meta(Some(namespace), IMAGE_PULL_SECRET, labels),
+			type_: Some("kubernetes.io/dockerconfigjson".to_owned()),
+			data: Some(BTreeMap::from([(
+				".dockerconfigjson".to_owned(),
+				ByteString(config.to_string().into_bytes()),
+			)])),
 			immutable: None,
 			string_data: None,
 		}));
@@ -2797,6 +2863,10 @@ fn host_tls(
 		}
 	}
 }
+
+/// The Secret that holds the login a release's images are pulled with. No
+/// process's own Secret has this name: those end in `-secrets`.
+const IMAGE_PULL_SECRET: &str = "image-pull";
 
 fn secret_name(process: &Process) -> String {
 	format!("{}-secrets", process.name)

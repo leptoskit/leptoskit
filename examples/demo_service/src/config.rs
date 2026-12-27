@@ -60,9 +60,11 @@ impl Authority {
 	#[must_use]
 	pub fn of_host_header(value: &str) -> Option<Self> {
 		let value = value.trim();
+
 		if value.is_empty() {
 			return None;
 		}
+
 		if let Some(inner) = value.strip_prefix('[') {
 			return Self::bracketed(inner);
 		}
@@ -71,6 +73,7 @@ impl Authority {
 			Some((host, port)) => (host, Some(parse_port(port)?)),
 			None => (value, None),
 		};
+
 		let host = normalize_host(host)?;
 		Some(Self { host, port })
 	}
@@ -86,6 +89,7 @@ impl Authority {
 			"" => None,
 			rest => Some(parse_port(rest.strip_prefix(':')?)?),
 		};
+
 		let address = literal.parse::<Ipv6Addr>().ok()?;
 		Some(Self {
 			host: format!("[{address}]"),
@@ -119,6 +123,7 @@ impl Authority {
 			}
 			None => anyhow::bail!("the origin has no host"),
 		};
+
 		let port = origin
 			.port_or_known_default()
 			.context("the origin's scheme has no default port")?;
@@ -138,6 +143,7 @@ impl Authority {
 			std::net::IpAddr::V4(address) => address.to_string(),
 			std::net::IpAddr::V6(address) => format!("[{address}]"),
 		};
+
 		Self {
 			host,
 			port: Some(bind.port()),
@@ -203,6 +209,7 @@ impl Config {
 		let volume = std::path::PathBuf::from(read("LEPTOSKIT_SERVICE_VOLUME_STATE")?);
 		let site = read("DEMO_SITE_ORIGIN")?;
 		let admin = read("DEMO_ADMIN_ORIGIN")?;
+
 		let client_ip_header = match std::env::var("DEMO_CLIENT_IP_HEADER") {
 			Ok(value) => Some(client_ip_header(&value)?),
 			Err(std::env::VarError::NotPresent) => None,
@@ -210,6 +217,7 @@ impl Config {
 				anyhow::bail!("DEMO_CLIENT_IP_HEADER must be valid text");
 			}
 		};
+
 		let mut config = Self::parse(bind, volume, &site, &admin, client_ip_header)?;
 		// The pages' client is part of the release: a service that could
 		// only render pages nobody can use refuses to start instead.
@@ -339,6 +347,7 @@ fn origin(value: &str) -> Result<(String, Authority)> {
 		url::Host::Domain(domain) => normalize_host(domain)
 			.is_some_and(|host| host == "localhost" || host.ends_with(".localhost")),
 	});
+
 	ensure!(
 		scheme == "https" || (scheme == "http" && loopback),
 		"{value} must be an HTTPS origin; HTTP is only accepted for loopback or localhost \
@@ -355,11 +364,13 @@ fn origin(value: &str) -> Result<(String, Authority)> {
 	ensure!(parsed.port() != Some(0), "{value} must not use port 0");
 
 	let authority = Authority::of_origin(&parsed)?;
+
 	let text = match (scheme, authority.port) {
 		("https", Some(443)) | ("http", Some(80)) => format!("{scheme}://{}", authority.host),
 		(scheme, Some(port)) => format!("{scheme}://{}:{port}", authority.host),
 		(scheme, None) => format!("{scheme}://{}", authority.host),
 	};
+
 	Ok((text, authority))
 }
 
@@ -422,6 +433,7 @@ fn is_token_char(byte: u8) -> bool {
 #[must_use]
 fn normalize_host(host: &str) -> Option<String> {
 	let lowered = host.to_ascii_lowercase();
+
 	if lowered.is_empty()
 		|| lowered
 			.bytes()
@@ -430,9 +442,11 @@ fn normalize_host(host: &str) -> Option<String> {
 		return None;
 	}
 	let host = lowered.strip_suffix('.').unwrap_or(lowered.as_str());
+
 	if host.is_empty() || host.ends_with('.') {
 		return None;
 	}
+
 	url::Host::parse(host).ok().map(|host| host.to_string())
 }
 
@@ -470,14 +484,17 @@ pub fn guard_inherited_descriptors() -> Result<()> {
 			};
 			numbers.push(fd);
 		}
+
 		numbers
 	};
 
 	let mut inherited = Vec::new();
+
 	for fd in numbers {
 		if fd <= 2 {
 			continue;
 		}
+
 		let Some(target) = descriptor_target(Path::new(&format!("/proc/self/fd/{fd}")))? else {
 			continue;
 		};
@@ -500,6 +517,7 @@ pub fn guard_inherited_descriptors() -> Result<()> {
 fn descriptor_target(link: &Path) -> Result<Option<String>> {
 	match std::fs::read_link(link) {
 		Ok(target) => Ok(Some(target.to_string_lossy().into_owned())),
+
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
 		Err(error) => Err(error).with_context(|| format!("inspecting {}", link.display())),
 	}
@@ -558,6 +576,7 @@ mod tests {
 		assert!(origin("https://demo.example?x=1").is_err(), "query");
 		assert!(origin("https://user@demo.example").is_err(), "credentials");
 		assert!(origin("ftp://demo.example").is_err(), "scheme");
+
 		assert!(origin("https://demo.example:0").is_err(), "port 0");
 	}
 
@@ -769,6 +788,7 @@ mod tests {
 			let request = Authority::of_host_header(host).expect("a usable host");
 			assert!(config.authorities.allows(&request), "{host} names the bind");
 		}
+
 		let request = Authority::of_host_header("[::1]").expect("host");
 		assert!(
 			config.authorities.allows(&request),

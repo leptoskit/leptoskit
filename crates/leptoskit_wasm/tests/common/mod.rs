@@ -49,9 +49,11 @@ fn has_wasm32_target() -> bool {
 	else {
 		return false;
 	};
+
 	if !output.status.success() {
 		return false;
 	}
+
 	let libdir = PathBuf::from(String::from_utf8_lossy(&output.stdout).trim());
 	std::fs::read_dir(&libdir).is_ok_and(|mut entries| {
 		entries.any(|entry| {
@@ -89,6 +91,7 @@ pub fn load_guest_fixture(spec: GuestFixture<'_>) -> Option<Vec<u8>> {
 		spec.target_subdir
 	);
 	let mut guard = cache().lock().expect("guest fixture cache lock");
+
 	if let Some(bytes) = guard.get(&cache_key) {
 		return Some(bytes.clone());
 	}
@@ -106,6 +109,7 @@ pub fn load_guest_fixture(spec: GuestFixture<'_>) -> Option<Vec<u8>> {
 			 installed (run `rustup target add wasm32-unknown-unknown`)",
 			spec.package
 		);
+
 		return None;
 	}
 
@@ -136,9 +140,11 @@ pub fn load_guest_fixture(spec: GuestFixture<'_>) -> Option<Vec<u8>> {
 		])
 		.arg("--target-dir")
 		.arg(&fixture_target);
+
 	if spec.release {
 		command.arg("--release");
 	}
+
 	if !spec.features.is_empty() {
 		command.args(["--features", &spec.features.join(",")]);
 	}

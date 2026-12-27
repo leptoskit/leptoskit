@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_appkit"
-version = "0.5.1"
+version = "0.5.3"
 authors.workspace = true
 categories = ["gui", "os::macos-apis", "rendering"]
 edition.workspace = true
@@ -49,8 +49,10 @@ backend = [
 	"objc2-app-kit/NSResponder",
 	"objc2-app-kit/NSRunningApplication",
 	"objc2-app-kit/NSScrollView",
+	"objc2-app-kit/NSScroller",
 	"objc2-app-kit/NSSecureTextField",
 	"objc2-app-kit/NSSlider",
+	"objc2-app-kit/NSSliderCell",
 	"objc2-app-kit/NSSwitch",
 	"objc2-app-kit/NSTextContainer",
 	"objc2-app-kit/NSTextContent",
@@ -58,6 +60,7 @@ backend = [
 	"objc2-app-kit/NSTextFieldCell",
 	"objc2-app-kit/NSTextView",
 	"objc2-app-kit/NSTrackingArea",
+	"objc2-app-kit/NSUserInterfaceLayout",
 	"objc2-app-kit/NSView",
 	"objc2-app-kit/NSViewController",
 	"objc2-app-kit/NSVisualEffectView",

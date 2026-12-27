@@ -18,6 +18,7 @@ use gtk::pango;
 use gtk::prelude::*;
 use gtk::subclass::prelude::*;
 use leptoskit_native::TextAlign;
+use leptoskit_yoga::Rect;
 
 use crate::frame::Frame;
 use crate::frame::FrameImpl;
@@ -33,6 +34,20 @@ pub(crate) struct TextContent {
 	/// The color the text asked for, or `None` for its CSS color, which
 	/// the theme gives a `label` node or the text inherits.
 	pub color: Option<gtk::gdk::RGBA>,
+	/// The space the text keeps from the edges of its widget.
+	pub insets: Rect<f32>,
+	/// Whether this is the hint of an empty field, in a faded color.
+	pub hint: bool,
+}
+
+impl TextContent {
+	/// The width left for the text in a widget `width` pixels wide. GTK gives
+	/// a widget whole pixels, so what is left of one is the text's.
+	fn room(&self, width: i32) -> i32 {
+		(width as f32 - self.insets.left - self.insets.right)
+			.ceil()
+			.max(0.0) as i32
+	}
 }
 
 /// Lays out and draws a [`Text`]'s content. Its frame owns it, so text is
@@ -44,9 +59,22 @@ pub(crate) struct Painter {
 	layout: Option<pango::Layout>,
 	/// The direction the layout was made for.
 	rtl: bool,
+	/// The text of the field this is the hint of. The hint shows while there
+	/// is none.
+	typed: glib::WeakRef<gtk::TextBuffer>,
 }
 
+/// How much of a field's text color its hint keeps.
+const HINT_ALPHA: f32 = 0.6;
+
 impl Painter {
+	/// Shows `content` as the hint of a field while `typed` is empty. The
+	/// field asks its frame to draw again with it, so there is no need to.
+	pub(crate) fn set_hint(&mut self, content: TextContent, typed: &gtk::TextBuffer) {
+		self.typed.set(Some(typed));
+		self.set_content(content);
+	}
+
 	/// Shows `content`, returning whether it changed.
 	fn set_content(&mut self, content: TextContent) -> bool {
 		if self.content.as_ref() == Some(&content) {
@@ -61,10 +89,12 @@ impl Painter {
 	/// Fits the layout to a new width. Setting a new width shapes the text
 	/// again, so a layout keeps its width while its lines stay the same.
 	pub(crate) fn allocate(&self, width: i32) {
-		if let Some(layout) = &self.layout
-			&& !crate::measure::fits(layout, width)
-		{
-			layout.set_width(width * pango::SCALE);
+		if let (Some(layout), Some(content)) = (&self.layout, &self.content) {
+			let width = content.room(width);
+
+			if !crate::measure::fits(layout, width) {
+				layout.set_width(width * pango::SCALE);
+			}
 		}
 	}
 
@@ -76,16 +106,21 @@ impl Painter {
 	/// Draws the text the way `GtkLabel` does: placed with the label's
 	/// alignment rules, in `widget`'s CSS color unless the text set one.
 	pub(crate) fn snapshot(&mut self, widget: &gtk::Widget, snapshot: &gtk::Snapshot) {
+		if self
+			.typed
+			.upgrade()
+			.is_some_and(|typed| typed.char_count() > 0)
+		{
+			return;
+		}
+
 		let Some(layout) = self.layout(widget) else {
 			return;
 		};
-		let (align, color) = self
-			.content
-			.as_ref()
-			.map_or((TextAlign::Start, None), |content| {
-				(content.align, content.color)
-			});
-		let mut xalign = match align {
+		let Some(content) = &self.content else {
+			return;
+		};
+		let mut xalign = match content.align {
 			TextAlign::Start => 0.0,
 			TextAlign::Center => 0.5,
 			TextAlign::End => 1.0,
@@ -95,12 +130,16 @@ impl Painter {
 			xalign = 1.0 - xalign;
 		}
 
-		let x = origin(&layout, widget.width(), xalign);
+		let x = content.insets.left + origin(&layout, content.room(widget.width()), xalign);
 		#[allow(deprecated)]
-		let color = color.unwrap_or_else(|| widget.style_context().color());
+		let color = content
+			.color
+			.unwrap_or_else(|| widget.style_context().color());
+		let alpha = if content.hint { HINT_ALPHA } else { 1.0 };
+		let color = color.with_alpha(color.alpha() * alpha);
 
 		snapshot.save();
-		snapshot.translate(&graphene::Point::new(x, 0.0));
+		snapshot.translate(&graphene::Point::new(x, content.insets.top));
 		snapshot.append_layout(&layout, &color);
 		snapshot.restore();
 	}
@@ -117,7 +156,7 @@ impl Painter {
 			.as_ref()
 			.filter(|content| !content.text.is_empty())?;
 		let rtl = widget.direction() == gtk::TextDirection::Rtl;
-		let width = widget.width();
+		let width = content.room(widget.width());
 		let alignment = alignment(content.align, rtl);
 		// The measurer keeps no layout for text with a line height, which
 		// it measures a line at a time.

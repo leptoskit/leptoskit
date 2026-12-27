@@ -945,6 +945,7 @@ mod tests {
 		let batch = wire::decode(&resent.body, &wire::Limits::default()).unwrap();
 		assert_eq!(batch.entries[0].uuid, uuid);
 		assert_eq!(batch.contexts[batch.entries[0].context as usize], old);
+
 		assert_eq!(
 			batch.entries[0].body,
 			Body::Event {

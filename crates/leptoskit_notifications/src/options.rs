@@ -996,6 +996,7 @@ mod tests {
 		assert_eq!(stored["collapse_key"], "score-update");
 		assert_eq!(stored["push_ttl"], 0);
 		assert_eq!(stored["android"]["raw_channel_id"], "orders");
+
 		assert_eq!(
 			serde_json::from_value::<MessageOptions>(stored).unwrap(),
 			delivery

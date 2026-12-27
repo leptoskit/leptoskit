@@ -154,6 +154,7 @@ impl WalletsState {
 			(Some(apps), _) if apps.is_empty() => {
 				body.push(Text(messages.no_wallet_apps()).class(appearance.class(Part::Hint)));
 			}
+
 			(Some(apps), _) => {
 				let linking = self.link.is_pending();
 				body.push(View().class(appearance.class(Part::RowActions)).children(
@@ -172,6 +173,7 @@ impl WalletsState {
 					}),
 				));
 			}
+
 			(None, Some(_)) => {
 				body.push(Text(messages.wallets_unsupported()).class(appearance.class(Part::Hint)));
 			}
@@ -197,6 +199,7 @@ impl WalletsState {
 		let name = wallet.label.clone().unwrap_or_else(|| address.clone());
 		let shown = wallet.is_public;
 		let signs_in = wallet.can_sign_in;
+
 		// A named wallet shows its address under the name.
 		let details = wallet.label.is_some().then_some(address);
 		let mut badges = vec![messages.wallet_public(shown)];
@@ -261,6 +264,7 @@ impl WalletsState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		let this = *self;
 		self.linked.set(None);
 		self.problem.set(None);
@@ -292,6 +296,7 @@ impl WalletsState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		let this = *self;
 		self.linked.set(None);
 		self.problem.set(None);
@@ -300,6 +305,7 @@ impl WalletsState {
 		} else {
 			Switch::SignsIn
 		};
+
 		self.switched.set(Some((id, switch)));
 		self.update.mutate_with(
 			UpdateWallet {
@@ -322,6 +328,7 @@ impl WalletsState {
 		if untrack(|| self.is_busy()) {
 			return;
 		}
+
 		let this = *self;
 		self.linked.set(None);
 		self.problem.set(None);

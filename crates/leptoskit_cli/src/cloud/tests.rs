@@ -11,6 +11,8 @@ use super::credentials::Session;
 use super::credentials::Store;
 use super::*;
 
+mod previews;
+
 /// Match the private credential directory the real client creates.
 fn private_directory() -> tempfile::TempDir {
 	let directory = tempfile::tempdir().unwrap();
@@ -190,6 +192,7 @@ fn cloud_credentials_are_scoped_per_origin() {
 	assert!(self_hosted.load().unwrap().is_none());
 	self_hosted.save(&session(1)).unwrap();
 	assert_eq!(hosted.load().unwrap().unwrap().expires_at, 0);
+
 	assert_eq!(self_hosted.load().unwrap().unwrap().expires_at, 1);
 }
 
@@ -490,13 +493,18 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 	let id = "00000000-0000-0000-0000-000000000001";
 	let time = "2026-11-18T00:00:00Z";
 	let organization = json!({"id": id, "slug": "team", "name": "Team", "plan": "hobby", "personal": false, "role": "owner"});
-	let project = json!({"id": id, "slug": "notes", "name": "Notes", "region": "eu-central", "created_at": time});
+	let project = json!({"id": id, "slug": "notes", "name": "Notes", "region": "eu-central", "role": "admin", "created_at": time});
+	let transferred = json!({"id": id, "slug": "notebook", "name": "Notes", "region": "eu-central", "role": "admin", "created_at": time});
 	let scale =
 		json!({"app": {"size": "xs", "min": 0, "max": 1, "sleep": "when-idle"}, "services": {}});
 	let environment = json!({"id": id, "name": "staging", "kind": "staging", "scale": scale, "revision": 7, "scale_differs": false, "created_at": time, "updated_at": time});
 	let token = json!({"id": id, "name": "ci", "prefix": "lkc_0123456789ab", "scopes": ["read"], "project": null, "expires_at": time, "last_used_at": null, "created_by": id, "created_at": time});
 
 	let invitation = json!({"id": id, "email": "invite@example.com", "role": "viewer", "invited_by": id, "expires_at": time, "created_at": time});
+	let mut with_projects = invitation.clone();
+	with_projects["role"] = json!("contributor");
+	with_projects["projects"] =
+		json!([{"project": "notes", "role": "developer"}, {"project": "docs", "role": "viewer"}]);
 	vec![
 		(
 			vec!["whoami"],
@@ -554,14 +562,20 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 				"viewer",
 			],
 			"invite_member",
-			json!({"organization": "team", "email": "invite@example.com", "role": "viewer"}),
+			json!({"organization": "team", "email": "invite@example.com", "role": "viewer", "projects": []}),
 			invitation.clone(),
 		),
 		(
 			vec!["org", "invitations", "team"],
 			"invitations",
 			json!({"organization": "team"}),
-			json!([invitation]),
+			json!([with_projects]),
+		),
+		(
+			vec!["org", "access", "team"],
+			"organization_access",
+			json!({"organization": "team"}),
+			json!([{"account": id, "email": "cy@example.com", "project": "notes", "role": "developer", "given_at": time}]),
 		),
 		(
 			vec!["org", "revoke-invitation", "team", id, "--confirm", id],
@@ -598,6 +612,49 @@ fn command_cases() -> Vec<(Vec<&'static str>, &'static str, Value, Value)> {
 			"project",
 			json!({"organization": "team", "project": "notes"}),
 			json!({"project": project, "environments": [environment.clone()], "detected": {"targets": [], "variables": []}}),
+		),
+		(
+			vec!["project", "access"],
+			"project_access",
+			json!({"organization": "team", "project": "notes"}),
+			json!({
+				"people": [
+					{"account": id, "email": "person@example.com", "organization_role": "owner", "given": null, "role": "admin"},
+					{"account": id, "email": "cy@example.com", "organization_role": "contributor", "given": "developer", "role": "developer"},
+					{"account": id, "email": null, "organization_role": "viewer", "given": null, "role": "viewer"},
+				],
+				"invited": [
+					{"invitation": id, "email": "dee@example.com", "organization_role": "contributor", "role": "viewer", "expires_at": time},
+				],
+			}),
+		),
+		(
+			vec!["project", "grant", "cy@example.com", "--role", "developer"],
+			"set_project_access",
+			json!({"organization": "team", "project": "notes", "person": "cy@example.com", "role": "developer"}),
+			json!({"account": id, "email": "cy@example.com", "organization_role": "contributor", "given": "developer", "role": "developer"}),
+		),
+		(
+			vec!["project", "revoke", "cy@example.com"],
+			"remove_project_access",
+			json!({"organization": "team", "project": "notes", "person": "cy@example.com"}),
+			Value::Null,
+		),
+		(
+			vec![
+				"project",
+				"transfer",
+				"notes",
+				"--to",
+				"acme",
+				"--slug",
+				"notebook",
+				"--confirm",
+				"notes",
+			],
+			"transfer_project",
+			json!({"organization": "team", "project": "notes", "to": "acme", "slug": "notebook", "confirm": "notes"}),
+			json!({"organization": "acme", "project": transferred, "revoked_tokens": 2, "removed_roles": 1, "linked": false}),
 		),
 		(
 			vec!["project", "delete", "notes", "--confirm", "notes"],
@@ -852,6 +909,7 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 					"processes": [],
 				}));
 			}
+
 			assert_eq!(path, format!("/rpc/{operation}"));
 			assert_eq!(serde_json::from_str::<Value>(body).unwrap(), expected);
 			*count.lock().unwrap() += 1;
@@ -879,6 +937,7 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 			config: leptoskit_config::cloud::CloudConfig::default(),
 			file: None,
 		};
+
 		let output = execute(&args, &context).unwrap();
 		// A scale change also says whether it changed anything and whether
 		// the environment has shipped, from its status.
@@ -890,6 +949,7 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 		} else {
 			response
 		};
+
 		assert_eq!(output, response);
 		assert_eq!(*seen.lock().unwrap(), 1);
 		// What the person reads: each command's own words where it has
@@ -898,6 +958,7 @@ fn cloud_commands_send_named_arguments_and_render_results() {
 			format!("cloud_output_{operation}"),
 			format_human(&args, &output)
 		);
+
 		for secret in ["known-access", "known-refresh", "known-device"] {
 			assert!(!format_human(&args, &output).contains(secret));
 			assert!(!format!("{output:?}").contains(secret));
@@ -919,6 +980,7 @@ fn cloud_error_codes_are_actionable_and_never_echo_credentials() {
 		"confirmation_mismatch",
 		"production",
 		"slug_taken",
+		"same_organization",
 		"name_taken",
 		"already_member",
 		"last_owner",
@@ -2177,6 +2239,114 @@ fn refused(args: &[&str]) -> String {
 		.to_string()
 }
 
+/// `lk cloud operator workers` says when each worker last asked for work, and
+/// `jobs` what waits for one: together, why nothing is built.
+#[test]
+fn cloud_operators_see_workers_and_the_jobs_that_wait_for_them() {
+	let id = |last: u8| uuid::Uuid::from_bytes([last; 16]);
+	let worker = move |last: u8, name: &str, role: &str| {
+		json!({
+			"id": id(last),
+			"name": name,
+			"role": role,
+			"prefix": "lkw_0a1b2c3d",
+			"organization": null,
+			"cluster": null,
+			"capabilities": [],
+			"paired_at": "2026-12-01T00:00:00Z",
+			"last_seen_at": null,
+			"revoked_at": null,
+		})
+	};
+	let cloud = server(move |path, auth, body| {
+		assert_eq!(auth, "Bearer known-access");
+		let parsed: Value = serde_json::from_str(body).unwrap();
+		match path {
+			"/rpc/workers" => {
+				let mut build = worker(3, "build-1", "build");
+				build["last_seen_at"] = json!("2026-12-24T18:49:12Z");
+				let mut cluster = worker(2, "eu-1", "cluster");
+				cluster["cluster"] = json!("eu-1");
+				cluster["last_seen_at"] = json!("2026-12-25T19:41:00Z");
+				let mut acme = worker(1, "acme-mac", "build");
+				acme["organization"] = json!("acme");
+				acme["revoked_at"] = json!("2026-12-02T00:00:00Z");
+				json_response(json!([build, cluster, acme]))
+			}
+			"/rpc/jobs" => {
+				let state = parsed["state"].as_str();
+				assert!(matches!(state, None | Some("abandoned")), "{parsed}");
+				json_response(json!([
+					{
+						"id": id(9),
+						"kind": "build_server",
+						"state": state.unwrap_or("queued"),
+						"attempt": 0,
+						"deployment": {
+							"organization": "acme",
+							"project": "shop",
+							"environment": "staging",
+							"number": 3,
+						},
+						"worker": null,
+						"lease_expires_at": null,
+						"created_at": "2026-12-25T01:36:00Z",
+						"updated_at": "2026-12-25T01:36:00Z",
+					},
+					{
+						"id": id(8),
+						"kind": "destroy_environment",
+						"state": state.unwrap_or("leased"),
+						"attempt": 1,
+						"deployment": null,
+						"worker": id(2),
+						"lease_expires_at": "2026-12-25T01:37:00Z",
+						"created_at": "2026-12-25T01:35:00Z",
+						"updated_at": "2026-12-25T01:36:00Z",
+					},
+				]))
+			}
+			other => panic!("unexpected path: {other}"),
+		}
+	});
+
+	let dir = private_directory();
+	let store = Store::new(dir.path(), &cloud.url);
+	store.save(&session(u64::MAX)).unwrap();
+	let ctx = Context {
+		client: Client::new(&cloud.url, dir.path(), None).unwrap(),
+		url: cloud.url.clone(),
+		config: leptoskit_config::cloud::CloudConfig::default(),
+		file: None,
+	};
+	let printed = |args: &[&str]| {
+		let args = parsed(args);
+		format_human(&args, &execute(&args, &ctx).unwrap())
+	};
+
+	insta::assert_snapshot!(
+		"operator_workers_and_jobs",
+		[
+			printed(&["operator", "workers"]),
+			printed(&["operator", "jobs"]),
+			printed(&["operator", "jobs", "--state", "abandoned"]),
+		]
+		.join("\n\n")
+	);
+	assert_eq!(
+		format_human(&parsed(&["operator", "workers"]), &json!([])),
+		"No worker is paired, so nothing is built or released."
+	);
+	assert_eq!(
+		format_human(&parsed(&["operator", "jobs"]), &json!([])),
+		"No jobs."
+	);
+	assert!(
+		refused(&["operator", "jobs", "--state", "failed"])
+			.contains("queued, leased, unknown, done, abandoned")
+	);
+}
+
 /// `lk cloud waitlist join` and `lk cloud operator waitlist list|admit`
 /// send what they say and print the answer.
 #[test]
@@ -3067,6 +3237,100 @@ fn a_rename_says_where_the_old_slug_is_still_written() {
 	);
 }
 
+/// A transfer changes the folder's link only when that is what moved, and
+/// keeps whatever else the file says.
+#[test]
+fn a_transfer_takes_the_folders_link_with_it() {
+	let transferred = |link: &str, arguments: &[&str]| {
+		let server = server(|path, _, body| {
+			let body: Value = serde_json::from_str(body).unwrap();
+			json_response(match path {
+				"/rpc/organizations" => json!([
+					{"id": uuid::Uuid::nil(), "slug": "ana", "name": "Ana", "plan": "hobby", "role": "owner", "personal": true},
+					{"id": uuid::Uuid::nil(), "slug": "acme", "name": "Acme", "plan": "hobby", "role": "owner", "personal": false},
+				]),
+				"/rpc/transfer_project" => json!({
+					"organization": body["to"],
+					"project": {
+						"id": uuid::Uuid::nil(),
+						"slug": body["slug"].as_str().unwrap_or("notes"),
+						"name": "Notes",
+						"region": "eu-central",
+						"created_at": "2026-11-18T00:00:00Z",
+						"role": "admin",
+					},
+					"revoked_tokens": 0,
+					"removed_roles": 0,
+				}),
+				other => panic!("unexpected {other}"),
+			})
+		});
+		let folder = tempfile::tempdir().unwrap();
+		let file = folder.path().join("leptoskit.toml");
+		std::fs::write(&file, link).unwrap();
+		let directory = private_directory();
+		let document: toml::Value = toml::from_str(link).unwrap();
+		let mut context = signed_in(&server, &directory, Some(file.clone()));
+		context.config = document["cloud"].clone().try_into().unwrap();
+		context.url = DEFAULT_URL.to_owned();
+		let args = CloudArgs {
+			org: None,
+			..parsed(arguments)
+		};
+		let said = format_human(&args, &execute(&args, &context).unwrap());
+		(std::fs::read_to_string(file).unwrap(), said)
+	};
+	let to_acme = [
+		"project",
+		"transfer",
+		"notes",
+		"--to",
+		"acme",
+		"--confirm",
+		"notes",
+	];
+
+	let (file, said) = transferred("[cloud] # ours\nproject = \"notes\"\n", &to_acme);
+	assert_eq!(
+		file,
+		"[cloud] # ours\nproject = \"notes\"\norganization = \"acme\"\n"
+	);
+	assert_eq!(
+		said,
+		"`notes` is now `notes` in `acme`. What it runs keeps running, at the same \
+		 addresses.\nleptoskit.toml links to it there now: commit that for everyone else."
+	);
+
+	// Back to the personal organization, which a link leaves out.
+	let (file, _) = transferred(
+		"[cloud]\norganization = \"acme\"\nproject = \"site\"\n",
+		&[
+			"project",
+			"transfer",
+			"site",
+			"--to",
+			"ana",
+			"--slug",
+			"notes",
+			"--confirm",
+			"site",
+		],
+	);
+	assert_eq!(file, "[cloud]\nproject = \"notes\"\n");
+
+	// Another project's link stays as it is.
+	let other = "[cloud]\nproject = \"blog\"\n";
+	let (file, said) = transferred(other, &to_acme);
+	assert_eq!(file, other);
+	assert!(
+		said.ends_with(
+			"Where a leptoskit.toml links to it, run `lk cloud link --org acme --project notes \
+			 --force` in its folder."
+		),
+		"{said}"
+	);
+}
+
 #[test]
 fn a_rename_needs_a_slug_or_a_name() {
 	use clap::Parser as _;
@@ -3694,9 +3958,11 @@ fn a_scale_change_says_what_it_did() {
 				"services": {"worker": {"size": "xs", "min": 2, "max": 3, "sleep": "never"}},
 			},
 		});
+
 		for (key, value) in extra.as_object().unwrap() {
 			result[key] = value.clone();
 		}
+
 		result
 	};
 	let app = "Saved production's scale: `app` at `s`, one instance, sleeping when idle.";
@@ -3754,6 +4020,7 @@ fn a_scale_change_says_what_it_did() {
 		} else {
 			""
 		};
+
 		assert_eq!(
 			scale_text("production", None, " --org acme", &result(extra)),
 			format!("{app}\n{then}{lasts}")
@@ -3800,9 +4067,11 @@ fn status_and_deployments_read_as_the_console_says() {
 				process("worker", json!({"state": "sleeping"}), 1),
 			],
 		});
+
 		for (key, value) in extra.as_object().unwrap() {
 			status[key] = value.clone();
 		}
+
 		status
 	};
 	let mut out = String::new();
@@ -3911,6 +4180,7 @@ fn status_and_deployments_read_as_the_console_says() {
 		} else {
 			""
 		};
+
 		writeln!(
 			out,
 			"## {name}\n{}\n",
@@ -3983,6 +4253,7 @@ fn status_and_deployments_read_as_the_console_says() {
 		)
 	)
 	.unwrap();
+
 	writeln!(
 		out,
 		"## deployments of staging, in another organisation\n{}\n",
@@ -4197,6 +4468,7 @@ fn status_and_deployments_read_as_the_console_says() {
 		)
 		.unwrap();
 	}
+
 	// The first deployment: nothing ran before it, so nothing keeps serving
 	// and there's nothing to go back to.
 	writeln!(
@@ -4297,6 +4569,7 @@ fn every_quoted_command_parses() {
 	fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
 		for entry in std::fs::read_dir(dir).unwrap().flatten() {
 			let path = entry.path();
+
 			if path.is_dir() {
 				if path.file_name().is_some_and(|name| name != "snapshots") {
 					sources(&path, out);
@@ -4321,11 +4594,14 @@ fn every_quoted_command_parses() {
 
 	let mut wrong = Vec::new();
 	let mut seen = 0;
+
 	for file in files {
 		let source = std::fs::read_to_string(&file).unwrap();
+
 		for literal in string_literals(&source) {
 			// Each quoted run, between a backtick and the next.
 			let runs: Vec<&str> = literal.split('`').collect();
+
 			for quoted in runs.iter().take(runs.len() - 1).skip(1).step_by(2) {
 				let Some(command) = quoted.strip_prefix("lk ") else {
 					continue;
@@ -4339,12 +4615,14 @@ fn every_quoted_command_parses() {
 					continue;
 				}
 				seen += 1;
+
 				if let Err(kind) = quoted_command_parses(command) {
 					wrong.push(format!("{}: `lk {command}`: {kind}", file.display()));
 				}
 			}
 		}
 	}
+
 	assert!(seen > 100, "only {seen} commands were read");
 	assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 	// A command the line can't take is caught.
@@ -4359,6 +4637,7 @@ fn string_literals(source: &str) -> Vec<String> {
 	let chars: Vec<char> = source.chars().collect();
 	let mut literals = Vec::new();
 	let mut at = 0;
+
 	while at < chars.len() {
 		match chars[at] {
 			'/' if chars.get(at + 1) == Some(&'/') => {
@@ -4366,20 +4645,24 @@ fn string_literals(source: &str) -> Vec<String> {
 					at += 1;
 				}
 			}
+
 			'/' if chars.get(at + 1) == Some(&'*') => {
 				at += 2;
 				while at + 1 < chars.len() && !(chars[at] == '*' && chars[at + 1] == '/') {
 					at += 1;
 				}
+
 				at += 2;
 			}
 			'\'' => {
 				// A character (`'x'`, `'\''`), or a lifetime (`'a`).
 				if chars.get(at + 1) == Some(&'\\') {
 					at += 3;
+
 					while at < chars.len() && chars[at] != '\'' {
 						at += 1;
 					}
+
 					at += 1;
 				} else if chars.get(at + 2) == Some(&'\'') {
 					at += 3;
@@ -4387,20 +4670,25 @@ fn string_literals(source: &str) -> Vec<String> {
 					at += 1;
 				}
 			}
+
 			'r' if matches!(chars.get(at + 1), Some('"' | '#'))
 				&& (at == 0 || !(chars[at - 1].is_alphanumeric() || chars[at - 1] == '_')) =>
 			{
 				let mut hashes = 0;
 				at += 1;
+
 				while chars.get(at) == Some(&'#') {
 					hashes += 1;
 					at += 1;
 				}
+
 				if chars.get(at) != Some(&'"') {
 					continue;
 				}
+
 				at += 1;
 				let mut literal = String::new();
+
 				while at < chars.len() {
 					if chars[at] == '"'
 						&& (1..=hashes).all(|offset| chars.get(at + offset) == Some(&'#'))
@@ -4411,6 +4699,7 @@ fn string_literals(source: &str) -> Vec<String> {
 					literal.push(chars[at]);
 					at += 1;
 				}
+
 				literals.push(literal);
 			}
 			'"' => {
@@ -4419,6 +4708,7 @@ fn string_literals(source: &str) -> Vec<String> {
 				while at < chars.len() && chars[at] != '"' {
 					if chars[at] == '\\' {
 						at += 1;
+
 						match chars.get(at) {
 							// A continued line: its indent isn't part of the text.
 							Some('\n') => {
@@ -4434,21 +4724,25 @@ fn string_literals(source: &str) -> Vec<String> {
 					} else {
 						literal.push(chars[at]);
 					}
+
 					at += 1;
 				}
+
 				at += 1;
 				literals.push(literal);
 			}
 			_ => at += 1,
 		}
 	}
+
 	literals
 }
 
 /// Whether `lk {command}` parses, each `<placeholder>` or lone `{}` filled
 /// with a word of its kind (an ID for an account, an invitation or an
-/// `id`, a role for a role, a number otherwise); a `{}` glued to a word or
-/// after a placeholder stands for flags and is left out.
+/// `id`, a role for a role, a number otherwise), after a `:` too, as in
+/// `--on web:<role>`; a `{}` glued to a word or after a placeholder stands
+/// for flags and is left out.
 fn quoted_command_parses(command: &str) -> Result<(), clap::error::ErrorKind> {
 	use clap::Parser as _;
 	const ID: &str = "00000000-0000-0000-0000-000000000001";
@@ -4456,6 +4750,7 @@ fn quoted_command_parses(command: &str) -> Result<(), clap::error::ErrorKind> {
 		let mut words = String::new();
 		let mut after_placeholder = false;
 		let mut chars = command.chars();
+
 		while let Some(c) = chars.next() {
 			match c {
 				'{' | '<' => {
@@ -4465,9 +4760,11 @@ fn quoted_command_parses(command: &str) -> Result<(), clap::error::ErrorKind> {
 						if inner == close {
 							break;
 						}
+
 						name.push(inner);
 					}
-					let alone = words.is_empty() || words.ends_with(' ');
+
+					let alone = words.is_empty() || words.ends_with([' ', ':']);
 					if alone && !(c == '{' && after_placeholder) {
 						let name = name.to_ascii_lowercase();
 						words.push_str(if name.contains("role") {
@@ -4483,6 +4780,7 @@ fn quoted_command_parses(command: &str) -> Result<(), clap::error::ErrorKind> {
 							"1"
 						});
 					}
+
 					after_placeholder = true;
 				}
 				' ' => words.push(' '),
@@ -4492,6 +4790,7 @@ fn quoted_command_parses(command: &str) -> Result<(), clap::error::ErrorKind> {
 				}
 			}
 		}
+
 		let argv =
 			std::iter::once("lk".to_owned()).chain(words.split_whitespace().map(str::to_owned));
 		crate::cli::Cli::try_parse_from(argv)

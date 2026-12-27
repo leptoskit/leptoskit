@@ -372,6 +372,7 @@ pub fn view(console: &Console, navigation: &Navigation) -> Element {
 /// its owner. Nothing for someone with no organisation of their own.
 fn username(console: &Console) -> Element {
 	let appearance = use_appearance();
+
 	let body = match console.me() {
 		Load::Loading => super::loading("Loading your username", &["h-11 w-full"]),
 		Load::Failed(error) => {
@@ -380,6 +381,7 @@ fn username(console: &Console) -> Element {
 				drop(whoami.refetch());
 			})
 		}
+
 		Load::Ready(_) => match Username::read(console) {
 			Some(username) => super::username::view(console, &username),
 			None => return View(),

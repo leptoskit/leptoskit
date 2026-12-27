@@ -138,6 +138,7 @@ impl DynValue {
 	/// Decodes a dynamic value from `cur` under `limits`.
 	pub fn decode(cur: &mut Cursor<'_>, limits: &Limits, depth: usize) -> Result<Self> {
 		Limits::check("max_depth", depth, limits.max_depth)?;
+
 		match cur.read_u8()? {
 			dtag::NULL => Ok(Self::Null),
 			dtag::FALSE => Ok(Self::Bool(false)),
@@ -164,6 +165,7 @@ impl DynValue {
 				for _ in 0..len {
 					items.push(Self::decode(cur, limits, depth + 1)?);
 				}
+
 				Ok(Self::Seq(items))
 			}
 			dtag::MAP => {
@@ -175,6 +177,7 @@ impl DynValue {
 					let v = Self::decode(cur, limits, depth + 1)?;
 					entries.push((k, v));
 				}
+
 				Ok(Self::Map(entries))
 			}
 			dtag::ENUM => {
@@ -225,8 +228,10 @@ impl DynValue {
 						Self::Str(s) => s.clone(),
 						other => other.to_json().to_string(),
 					};
+
 					map.insert(key, v.to_json());
 				}
+
 				Value::Object(map)
 			}
 			Self::Enum { name, payload, .. } => {

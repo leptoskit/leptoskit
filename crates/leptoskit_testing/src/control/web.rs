@@ -146,8 +146,10 @@ impl WebSession {
 			(format!("http://127.0.0.1:{port}"), Some(guard))
 		};
 
+		let startup = Duration::from_secs(target.startup_seconds.min(120));
 		let limits = Limits {
-			startup: Duration::from_secs(target.startup_seconds.min(120)),
+			startup,
+			starting: startup,
 			command: Duration::from_secs(
 				target.command_seconds.max(target.wait_seconds) + DRIVER_REPORT_MARGIN_SECONDS,
 			),
@@ -208,6 +210,16 @@ impl WebSession {
 			})),
 		)?;
 		Ok(())
+	}
+
+	/// Replaces the text of the input that has focus.
+	pub fn replace_focused_text(&self, text: &str) -> Result<(), Error> {
+		self.session.replace_focused_text(text).map_err(Error::from)
+	}
+
+	/// Waits for exactly one visible element and returns its driver id.
+	pub fn find(&self, locator: &Locator) -> Result<String, Error> {
+		self.wait(locator, "to be visible", |_, _, _| Ok(true))
 	}
 
 	/// Types into whatever has focus.
@@ -390,11 +402,7 @@ impl Locator {
 			)),
 			Self::Css(value) => Ok(Selector::new("css selector", value.clone())),
 			Self::Xpath(value) => Ok(Selector::new("xpath", value.clone())),
-			Self::Ref(_) => Err(Error::Configuration(
-				"ref locators only support `tap` and `enter_text`; use a `text` or `id` locator \
-				 for expectations"
-					.to_owned(),
-			)),
+			Self::Ref(_) => Err(super::refs::expectation_error()),
 		}
 	}
 }

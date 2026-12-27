@@ -18,9 +18,12 @@
 //! whole label ([`hostname_label`]). Slugs have hyphens of their own, so two
 //! environments can still want the same label (`notes-app` in `acme` and
 //! `notes` in `app-acme`); the control plane keeps hostnames unique, and the
-//! second gets [`fallback_label`] instead, from its environment's ID.
+//! second gets [`fallback_label`] instead, from its environment's ID. A label
+//! that could be the address of a shared review ([`crate::reviews`]) gets
+//! `app-` in front.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use leptoskit_cloud_runtime::DatabaseAccess;
 use leptoskit_cloud_runtime::DedicatedDatabase;
@@ -62,6 +65,7 @@ use crate::operator::ClusterFacts;
 use crate::projects::EnvironmentScale;
 use crate::projects::ProcessScale;
 use crate::size::Backups;
+use crate::size::DatabaseExtension;
 use crate::size::DatabaseSize;
 use crate::size::Size;
 use crate::size::Sleep;
@@ -112,6 +116,11 @@ pub fn hostname_label(
 	} else {
 		format!("{environment}-{project}-{organization}")
 	};
+
+	// Those names are the relay's, for reviews.
+	if crate::reviews::is_relay_label(&label) {
+		return format!("app-{label}");
+	}
 
 	shorten(&label)
 }
@@ -519,6 +528,9 @@ pub struct PlannedDatabase {
 	/// this environment when the cluster runs multiple shared Postgres shards.
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub shard: Option<String>,
+	/// The extensions its worker creates in it.
+	#[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+	pub extensions: BTreeSet<DatabaseExtension>,
 }
 
 /// The hosted notifications a plan's environment is a tenant of.
@@ -662,6 +674,7 @@ pub fn plan(
 				size,
 				backups,
 				shard: None,
+				extensions: facts.extensions.clone(),
 			})
 		}
 		ResolvedDatabase::Sqlite { .. } | ResolvedDatabase::None => None,
@@ -732,6 +745,14 @@ pub fn plan(
 				},
 				profile.max_connections,
 			));
+
+			for extension in &planned_db.extensions {
+				fine_print.push(format!(
+					"Its migrations create the extension `{}`, which only a superuser may, and the \
+					 cloud doesn't create it on a dedicated cluster yet: use the shared server.",
+					extension.name()
+				));
+			}
 		}
 	}
 
@@ -987,12 +1008,19 @@ pub struct SpecTarget<'a> {
 	pub notifications: Option<Uuid>,
 	/// Optional shared Postgres shard assigned to this environment's database.
 	pub database_shard: Option<&'a str>,
+	/// The environment's structural kind (`production`, `staging`, or
+	/// `preview`), injected as `LEPTOSKIT_ENVIRONMENT_KIND`.
+	pub environment_kind: crate::projects::EnvironmentKind,
 	/// The cloud's issuer, such as `https://cloud.leptoskit.dev`: the app's
 	/// auth trusts the tokens it signs for this environment on its
 	/// `/auth/operator` routes, so the project's team can help its users
 	/// from the console.
 	pub platform: Option<&'a str>,
 }
+
+/// The environment variable naming the structural environment kind
+/// (`production`, `staging`, or `preview`), injected into every process.
+pub const ENVIRONMENT_KIND: &str = "LEPTOSKIT_ENVIRONMENT_KIND";
 
 /// The environment variable naming the issuer whose tokens the app's auth
 /// takes on its `/auth/operator` routes, as `leptoskit_auth` reads it.
@@ -1186,6 +1214,10 @@ fn build_process_env(
 	env.insert(
 		"LEPTOSKIT_ENVIRONMENT".to_owned(),
 		target.environment.environment.slug.clone(),
+	);
+	env.insert(
+		ENVIRONMENT_KIND.to_owned(),
+		target.environment_kind.as_str().to_owned(),
 	);
 	env.insert(
 		"LEPTOSKIT_DEPLOYMENT".to_owned(),
@@ -1584,6 +1616,7 @@ mod tests {
 				domains: &[],
 				notifications: Some(TENANT),
 				database_shard: None,
+				environment_kind: crate::projects::EnvironmentKind::Production,
 				platform: Some(ISSUER),
 			},
 		)
@@ -1789,6 +1822,7 @@ mod tests {
 				size: DatabaseSize::Shared,
 				backups: Backups::Daily,
 				shard: None,
+				extensions: BTreeSet::new(),
 			})
 		);
 		assert!(
@@ -1884,6 +1918,37 @@ mod tests {
 				.map(String::as_str),
 			Some("12")
 		);
+	}
+
+	#[test]
+	fn a_plan_keeps_the_extensions_the_app_needs() {
+		let facts = AppFacts {
+			extensions: BTreeSet::from([DatabaseExtension::Postgis]),
+			..AppFacts::default()
+		};
+		let mut server = server();
+		server.dedicated_supported = true;
+		let cluster = ClusterFacts {
+			postgres: Some(server),
+			..WAKES
+		};
+
+		for (size, warned) in [("shared", false), ("s", true)] {
+			let cloud = resolve(&format!(
+				"[app]\nname = \"notes\"\n[db]\ndialect = \"postgres\"\n[cloud]\nproject = \
+				 \"notes\"\n[cloud.database]\nsize = \"{size}\"\n"
+			));
+			let plan = plan(production(&cloud), None, &facts, &cluster).unwrap();
+			assert_eq!(plan.postgres.unwrap().extensions, facts.extensions);
+			assert_eq!(
+				plan.fine_print
+					.iter()
+					.any(|line| line.contains("`postgis`")),
+				warned,
+				"{size}: {:?}",
+				plan.fine_print
+			);
+		}
 	}
 
 	#[test]
@@ -2065,6 +2130,7 @@ mod tests {
 				domains: &domains,
 				notifications: Some(TENANT),
 				database_shard: None,
+				environment_kind: crate::projects::EnvironmentKind::Production,
 				platform: None,
 			},
 		)
@@ -2212,6 +2278,7 @@ mod tests {
 					domains: &[],
 					notifications: None,
 					database_shard: None,
+					environment_kind: crate::projects::EnvironmentKind::Production,
 					platform: None,
 				},
 			),
@@ -2310,6 +2377,7 @@ mod tests {
 				domains: &[],
 				notifications: None,
 				database_shard: None,
+				environment_kind: crate::projects::EnvironmentKind::Production,
 				platform: None,
 			},
 		)
@@ -2331,6 +2399,11 @@ mod tests {
 		assert_eq!(
 			hostname_label("acme", "notes", "staging", false),
 			"staging-notes-acme"
+		);
+		// The address of a shared review is the relay's.
+		assert_eq!(
+			hostname_label("after", "abcdefghijklmnopqrst", "r", false),
+			"app-r-abcdefghijklmnopqrst-after"
 		);
 
 		let organization = "o".repeat(40);
@@ -2643,6 +2716,7 @@ mod tests {
 				domains: &domains,
 				notifications: None,
 				database_shard: None,
+				environment_kind: crate::projects::EnvironmentKind::Production,
 				platform: None,
 			},
 		)

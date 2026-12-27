@@ -139,7 +139,9 @@ class CalendarPlugin(
             host.requestNativePermissions(
                 arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR),
             )
+
         if (result.size != 2) throw PluginException(PluginException.NATIVE)
+
         if (closed) throw PluginException(PluginException.CANCELLED)
 
         return encode(if (granted()) GRANTED else DENIED)
@@ -223,6 +225,7 @@ class CalendarPlugin(
                 null,
                 "${CalendarContract.Calendars.CALENDAR_DISPLAY_NAME} ASC",
             )?.use { cursor ->
+
                 while (cursor.moveToNext() && calendars.size < CalendarRecord.MAX_CALENDARS) {
                     val id = cursor.string(CalendarContract.Calendars._ID) ?: continue
                     val title =
@@ -235,6 +238,7 @@ class CalendarPlugin(
                             cursor.getColumnIndexOrThrow(CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL),
                         )
                     val allows =
+
                         access >= CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR
                     calendars.add(CalendarRecord.create(id, title, allows))
                 }
@@ -247,6 +251,7 @@ class CalendarPlugin(
         val calendarId =
             request.calendarId.toLongOrNull()
                 ?: throw PluginException(PluginException.INVALID_ARGUMENT)
+
         if (!calendarAllowsModifications(calendarId)) {
             throw PluginException(PluginException.PERMISSION_DENIED)
         }
@@ -265,6 +270,7 @@ class CalendarPlugin(
             context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
                 ?: throw PluginException(PluginException.NATIVE)
         val id = ContentUris.parseId(uri)
+
         if (id <= 0L) throw PluginException(PluginException.NATIVE)
 
         return id.toString()
@@ -279,6 +285,7 @@ class CalendarPlugin(
                 null,
                 null,
             )?.use { cursor ->
+
                 if (!cursor.moveToFirst()) return false
 
                 val access =
@@ -302,6 +309,7 @@ class CalendarPlugin(
                 null,
                 null,
             )?.use { cursor ->
+
                 if (!cursor.moveToFirst()) throw PluginException(PluginException.INVALID_ARGUMENT)
 
                 return eventFromCursor(cursor)
@@ -321,6 +329,7 @@ class CalendarPlugin(
                 arrayOf(query.startMs.toString(), query.endMs.toString()),
                 "${CalendarContract.Events.DTSTART} ASC",
             )?.use { cursor ->
+
                 while (cursor.moveToNext() && events.size < query.limit) {
                     currentCoroutineContext().ensureActive()
                     events.add(eventFromCursor(cursor))
@@ -341,12 +350,14 @@ class CalendarPlugin(
             cursor.string(CalendarContract.Events.TITLE)?.ifBlank { null } ?: id
         val start = cursor.getLong(cursor.getColumnIndexOrThrow(CalendarContract.Events.DTSTART))
         val endIndex = cursor.getColumnIndexOrThrow(CalendarContract.Events.DTEND)
+
         val end =
             if (cursor.isNull(endIndex)) {
                 start
             } else {
                 cursor.getLong(endIndex).coerceAtLeast(start)
             }
+
         val notes = cursor.string(CalendarContract.Events.DESCRIPTION)?.ifBlank { null }
         val location = cursor.string(CalendarContract.Events.EVENT_LOCATION)?.ifBlank { null }
 
@@ -355,6 +366,7 @@ class CalendarPlugin(
 
     private fun Cursor.string(column: String): String? {
         val index = getColumnIndex(column)
+
         if (index < 0 || isNull(index)) return null
 
         return getString(index)

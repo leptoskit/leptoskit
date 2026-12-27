@@ -253,6 +253,7 @@ pub(crate) async fn claim(
 	cx: &rpc::ActionCx,
 	wait_seconds: Option<u32>,
 	max_in_flight: Option<u32>,
+	image_uploads: bool,
 ) -> rpc::Result<Option<Assignment>> {
 	worker(cx.context())?;
 	let services = services(cx.context())?.clone();
@@ -266,7 +267,12 @@ pub(crate) async fn claim(
 		tokio::pin!(notified);
 		notified.as_mut().enable();
 
-		if let Some(assignment) = Box::pin(cx.mutate(ClaimJob { max_in_flight })).await? {
+		if let Some(assignment) = Box::pin(cx.mutate(ClaimJob {
+			max_in_flight,
+			image_uploads,
+		}))
+		.await?
+		{
 			return Ok(Some(assignment));
 		}
 
@@ -289,6 +295,8 @@ pub(crate) async fn claim(
 struct ClaimJob {
 	#[serde(default)]
 	max_in_flight: Option<u32>,
+	#[serde(default)]
+	image_uploads: bool,
 }
 
 impl rpc::Operation for ClaimJob {
@@ -302,7 +310,7 @@ impl rpc::Operation for ClaimJob {
 		self,
 		cx: &rpc::MutationCx,
 	) -> impl Future<Output = rpc::Result<Option<Assignment>>> + Send {
-		claim_job(cx, self.max_in_flight)
+		claim_job(cx, self)
 	}
 }
 
@@ -375,17 +383,14 @@ async fn busy_environments(
 		.collect())
 }
 
-async fn claim_job(
-	cx: &rpc::MutationCx,
-	max_in_flight: Option<u32>,
-) -> rpc::Result<Option<Assignment>> {
+async fn claim_job(cx: &rpc::MutationCx, asked: ClaimJob) -> rpc::Result<Option<Assignment>> {
 	let caller = worker(cx.context())?;
 	let services = services(cx.context())?;
 	let tx = cx.tx();
 	let row = live_worker(tx, caller).await?;
 	let worker_id = row.id;
 	let settings = services.shipping().settings;
-	ensure_claim_capacity(tx, &row, max_in_flight, &settings).await?;
+	ensure_claim_capacity(tx, &row, asked.max_in_flight, &settings).await?;
 
 	let kinds: Vec<JobKind> = match row.role {
 		// It serves its cluster's tenants, which it asks for itself.
@@ -415,6 +420,7 @@ async fn claim_job(
 		organization: row.organization_id,
 		cluster: row.cluster_id,
 		capabilities: &row.capabilities.0,
+		image_uploads: asked.image_uploads,
 	};
 	// Role, organisation, and cluster are decided by the query, so another
 	// tenant's or another cluster's queue never fills a page; capabilities
@@ -534,6 +540,7 @@ async fn claim_job(
 		lease_seconds: settings.lease_seconds(),
 		input: jobs::assignment_input(services, &job.input.0, tenant, settings.download)?,
 		secrets,
+		image_pull: jobs::image_pull(services, &job.input.0),
 	}))
 }
 
@@ -570,6 +577,22 @@ async fn held(tx: &Tx, caller: &WorkerCaller, id: Uuid) -> rpc::Result<Job> {
 		.first(tx)
 		.await?
 		.ok_or_else(|| not_held(id))
+}
+
+/// The job `id` while this worker holds its run `attempt`.
+pub(crate) async fn held_attempt(
+	tx: &Tx,
+	caller: &WorkerCaller,
+	id: Uuid,
+	attempt: u32,
+) -> rpc::Result<Job> {
+	let job = held(tx, caller, id).await?;
+
+	if i64::from(attempt) != job.attempt {
+		return Err(not_held(id));
+	}
+
+	Ok(job)
 }
 
 pub(crate) async fn renew(cx: &rpc::MutationCx, job: Uuid) -> rpc::Result<Renewed> {
@@ -684,12 +707,7 @@ async fn append_chunk(cx: &rpc::MutationCx, args: AppendChunk) -> rpc::Result<St
 	let caller = worker(cx.context())?;
 	let services = services(cx.context())?;
 	let tx = cx.tx();
-	let mut job = held(tx, caller, args.job).await?;
-
-	if i64::from(args.attempt) != job.attempt {
-		return Err(not_held(args.job));
-	}
-
+	let mut job = held_attempt(tx, caller, args.job, args.attempt).await?;
 	let job_id = job.id;
 	let attempt = job.attempt;
 	let seq = i64::from(args.seq);

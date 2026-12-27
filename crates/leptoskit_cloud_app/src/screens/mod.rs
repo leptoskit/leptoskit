@@ -13,11 +13,15 @@ pub mod invite;
 pub mod join;
 pub mod new_project;
 pub mod operator;
+
 pub mod organization;
 pub mod organizations;
 pub mod project;
+pub mod project_settings;
 pub mod projects;
+pub mod review;
 pub mod sign_in;
+pub mod test_mcp;
 pub mod username;
 pub mod users;
 pub mod welcome;
@@ -53,6 +57,7 @@ pub fn redirect(navigation: &Navigation, href: &str) {
 	#[cfg(feature = "ssr")]
 	if leptoskit::query::is_server() {
 		leptoskit::server::redirect(href);
+
 		return;
 	}
 
@@ -173,6 +178,7 @@ fn signed_in_not_found(chrome: &crate::shell::Chrome) -> Element {
 		),
 		_ => (None, None),
 	};
+
 	let reason = match email {
 		Some(email) => format!(
 			"There's no page at this address, or you can't see it as {email}. Another account \
@@ -377,6 +383,7 @@ pub(crate) fn terminal_card(
 	} else {
 		format!("The other {count} commands")
 	};
+
 	// A short list is no longer than the button that would fold it.
 	let folds = count > 2;
 	let is_shown = is_shown || !folds;
@@ -482,6 +489,7 @@ fn terminal_row(row: TerminalRow, copied: RwSignal<Option<String>>) -> Element {
 			.child(crate::components::prose(&row.what, style::SECONDARY))
 			.children(row.link.map(|(label, href)| link(label, href)));
 	}
+
 	View()
 		.class("flex-col gap-2")
 		.role(Role::ListItem)
@@ -524,6 +532,49 @@ fn terminal_row(row: TerminalRow, copied: RwSignal<Option<String>>) -> Element {
 		.children(row.link.map(|(label, href)| link(label, href)))
 }
 
+/// The sections of an environment or a project, each a page: the words,
+/// where it is, and whether it's the page on screen. They're tabs on a
+/// dashed rule, the current one in ink over a coral bar lying on the rule,
+/// as the shared language marks a chosen tab and as the drop-ins' tabs draw
+/// it: the bar starts on the page's edge and the words sit in by the tab's
+/// padding. It sits a little closer to what's over it than the page's gap:
+/// the 44px targets already leave air between.
+pub(crate) fn section_tabs(
+	console: &Console,
+	label: &str,
+	sections: Vec<(&'static str, String, bool)>,
+) -> Element {
+	let focus = console.focus;
+
+	View().class("flex-col -mt-2").child(
+		View()
+			.class(style::SECTION_TABS)
+			.test_id("section-tabs")
+			.role(Role::Navigation)
+			.accessibility_label(label)
+			.children(sections.into_iter().map(move |(words, href, current)| {
+				let mut item = Pressable(words)
+					.href(href)
+					.class(if current {
+						style::SECTION_TAB_CURRENT
+					} else {
+						style::SECTION_TAB
+					})
+					.child(Text(words));
+
+				if current {
+					item = item.aria_current(leptoskit::native::Current::Page);
+				}
+
+				focus_ring(
+					focus,
+					&format!("section-{}", words.to_lowercase().replace(' ', "-")),
+					item,
+				)
+			})),
+	)
+}
+
 /// `words` with a capital first letter, for a list of roles that starts a
 /// sentence.
 pub(crate) fn capitalised(words: &str) -> String {
@@ -531,6 +582,22 @@ pub(crate) fn capitalised(words: &str) -> String {
 	letters.next().map_or_else(String::new, |first| {
 		first.to_uppercase().chain(letters).collect()
 	})
+}
+
+/// Where to see who's in `organization` and their roles, as a link's words
+/// and address, for those who see them: a contributor doesn't.
+pub(crate) fn members_link(
+	organization: &leptoskit_cloud::account::OrganizationSummary,
+) -> Option<(String, String)> {
+	organization
+		.role
+		.allows(leptoskit_cloud::access::Permission::ViewMembers)
+		.then(|| {
+			(
+				"See the members and their roles in Organisation settings →".to_owned(),
+				format!("/{}/settings/organization", organization.slug),
+			)
+		})
 }
 
 /// One thing to do from the terminal: what it does, its commands, and a
@@ -599,6 +666,7 @@ pub(crate) fn scale_limits(limits: &leptoskit_cloud::billing::PlanLimits) -> Opt
 		Size::S => "size\u{a0}`xs` or `s`".to_owned(),
 		largest => format!("sizes\u{a0}`xs` to `{largest}`"),
 	});
+
 	// A plan that asks for sleep says so with its instances, so a scale
 	// that stays awake reads as what's over.
 	let sleeps = |one: bool| match (limits.require_sleep, one) {
@@ -606,6 +674,7 @@ pub(crate) fn scale_limits(limits: &leptoskit_cloud::billing::PlanLimits) -> Opt
 		(true, true) => " that sleeps when idle",
 		(true, false) => " that sleep when idle",
 	};
+
 	let instances = match limits.max_replicas {
 		Some(1) => Some(format!("one instance{}", sleeps(true))),
 		Some(most) => Some(format!("up to {most} instances{}", sleeps(false))),
@@ -613,6 +682,7 @@ pub(crate) fn scale_limits(limits: &leptoskit_cloud::billing::PlanLimits) -> Opt
 			.require_sleep
 			.then(|| format!("instances{}", sleeps(false))),
 	};
+
 	match (sizes, instances) {
 		(Some(sizes), Some(instances)) => Some(format!("{sizes} and {instances}")),
 		(Some(one), None) | (None, Some(one)) => Some(one),
@@ -732,6 +802,7 @@ pub(crate) fn scale_row(
 		|| format!("on {}, sizes run from `xs` to `{largest}`", plan.name),
 		|allowed| format!("{} allows {allowed}", plan.name),
 	);
+
 	if over_plan(current, &limits) {
 		let fits = current.within_plan(limits.max_size, limits.max_replicas, limits.require_sleep);
 		return TerminalRow::new(
@@ -743,9 +814,11 @@ pub(crate) fn scale_row(
 		)
 		.noting(&lasts(&fits));
 	}
+
 	if let Some(to) = neighbour(largest) {
 		return resize(to, &allows);
 	}
+
 	// One size: the number of instances is what changes, the fewest
 	// brought down with the most where they'd pass it.
 	let to = if current.max > 1 { 1 } else { most };
@@ -754,6 +827,7 @@ pub(crate) fn scale_row(
 	} else {
 		String::new()
 	};
+
 	TerminalRow::new(
 		format!(
 			"Change {its}, such as to {to} instance{} at most, {} than now; {allows}",
@@ -778,6 +852,7 @@ pub(crate) fn scale_table(environment: &str, process: Option<&str>) -> String {
 		Some(name) if name != "app" => {
 			format!("[cloud.environments.{environment}.services.{name}]")
 		}
+
 		_ => format!("[cloud.environments.{environment}]"),
 	}
 }
@@ -793,6 +868,7 @@ pub(crate) fn scale_kept(environment: &str, process: Option<&str>, keys: &[Strin
 		[only] => only.clone(),
 		[rest @ .., last] => format!("{} and {last}", rest.join(", ")),
 	};
+
 	format!(
 		"after that `leptoskit.toml` sets the scale again, so set {what} under `{}` there to keep \
 		 it.",
@@ -805,6 +881,7 @@ pub(crate) fn scale_kept(environment: &str, process: Option<&str>, keys: &[Strin
 /// deployment), then [`scale_kept`].
 fn scale_note(environment: &str, process: Option<&str>, shipped: bool, keys: &[String]) -> String {
 	let kept = scale_kept(environment, process, keys);
+
 	if shipped {
 		format!("It restarts at the new scale now, and the next deployment keeps it; {kept}")
 	} else {
@@ -830,20 +907,24 @@ pub(crate) fn plan_allows(limits: &leptoskit_cloud::billing::PlanLimits) -> Opti
 	// counts follow after a semicolon.
 	let scale = scale_limits(limits).map(|scale| format!("{scale} for each process"));
 	let mut counts = Vec::new();
+
 	if let Some(projects) = limits.projects {
 		counts.push(count(projects, "project", "projects"));
 	}
+
 	match limits.custom_domains {
 		Some(0) => counts.push("no custom domains".to_owned()),
 		Some(domains) => counts.push(count(domains, "custom domain", "custom domains")),
 		None => {}
 	}
+
 	let counts = match counts.as_slice() {
 		[] => None,
 		[one] => Some(one.clone()),
 		[first, second] => Some(format!("{first} and {second}")),
 		[rest @ .., last] => Some(format!("{}, and {last}", rest.join(", "))),
 	};
+
 	// Two sentences, so the scale's own "and" doesn't run into the list.
 	Some(match (scale, counts) {
 		(Some(scale), Some(counts)) => {
@@ -927,6 +1008,7 @@ pub(crate) fn thousands(number: u64) -> String {
 		if index > 0 && (digits.len() - index).is_multiple_of(3) {
 			out.push(',');
 		}
+
 		out.push(digit);
 	}
 

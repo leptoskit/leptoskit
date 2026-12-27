@@ -47,6 +47,7 @@ fn when(text: &str) -> String {
 pub(crate) async fn page(cx: &Context<'_>) -> Shown {
 	let dashboards_tab = cx.params.get("tab").is_some_and(|tab| tab == "dashboards");
 	let (insights, dashboards) = tokio::join!(cx.connection.insights(), cx.connection.dashboards());
+
 	let (insights, dashboards) = match (insights, dashboards) {
 		(Ok(insights), Ok(dashboards)) => (insights, dashboards),
 		(Err(failure), _) | (_, Err(failure)) => {
@@ -101,6 +102,7 @@ pub(crate) async fn dashboard(cx: &Context<'_>, id: Uuid) -> Option<Shown> {
 			return Some(super::unreachable("Dashboard", Section::Library, &failure).into());
 		}
 	};
+
 	let mut tiles = dashboard.tiles.clone();
 	tiles.sort_by_key(|tile| (tile.y, tile.x));
 	let saved =

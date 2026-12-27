@@ -5,6 +5,8 @@ controls=$(cd "$(dirname "$0")" && pwd)
 source_root=$(cd "$controls/.." && pwd)
 output=${1:?Provide a fresh absolute output directory}
 swift_language_version=6
+# As the Mac that runs the simulator: `arm64`, or `x86_64` on one with Intel.
+target="$(/usr/bin/uname -m)-apple-ios17.0-simulator"
 
 [[ "$output" = /* && ! -e "$output/Controls.app" ]]
 mkdir -p "$output/Controls.app" "$output/temporary" "$output/modules"
@@ -15,21 +17,21 @@ sdk=$(/usr/bin/xcrun --sdk iphonesimulator --show-sdk-path)
 
 "$compiler" --version
 
-/usr/bin/xcrun clang -target arm64-apple-ios17.0-simulator \
+/usr/bin/xcrun clang -target "$target" \
 	-isysroot "$sdk" -I "$source_root/include" \
 	-c "$controls/NativeFixture.c" -o "$output/fixture.o"
 
-/usr/bin/xcrun clang -target arm64-apple-ios17.0-simulator \
+/usr/bin/xcrun clang -target "$target" \
 	-isysroot "$sdk" -I "$source_root/include" \
 	-c "$controls/UnusedBoundary.c" -o "$output/unused.o"
 
 "$compiler" -emit-library -static -emit-module -module-name LeptosKitBridge \
-	-swift-version "$swift_language_version" -target arm64-apple-ios17.0-simulator -sdk "$sdk" \
+	-swift-version "$swift_language_version" -target "$target" -sdk "$sdk" \
 	-I "$source_root/include" "$source_root"/apple/*.swift \
 	-o "$output/libLeptosKitBridge.a" \
 	-emit-module-path "$output/LeptosKitBridge.swiftmodule"
 
-"$compiler" -swift-version "$swift_language_version" -target arm64-apple-ios17.0-simulator -sdk "$sdk" \
+"$compiler" -swift-version "$swift_language_version" -target "$target" -sdk "$sdk" \
 	-I "$source_root/include" -I "$output" -L "$output" -lLeptosKitBridge \
 	"$source_root"/mobile/*.swift "$controls"/*.swift \
 	"$output/fixture.o" "$output/unused.o" -o "$output/Controls.app/Controls"

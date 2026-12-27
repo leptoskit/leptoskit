@@ -63,13 +63,15 @@ For each `build_server` job the worker downloads the source archive, checks its 
 
 The command runs with a cleared environment and:
 
-| Variable                 | What it is                                                                                                                                        |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LEPTOSKIT_BUILD_SOURCE` | The source directory, which is also where the command starts.                                                                                     |
-| `LEPTOSKIT_BUILD_INPUT`  | A JSON file: the deployment, the archive's digest, the toolchain, the targets, where to push the image (`image_repository`), and the app's facts. |
-| `LEPTOSKIT_BUILD_OUTPUT` | Where the command writes how the build ended.                                                                                                     |
-| `HOME`, `TMPDIR`         | Empty directories that are deleted with the source.                                                                                               |
-| `PATH`                   | The worker's own, with any variable named by `--build-env`.                                                                                       |
+| Variable                 | What it is                                                                                                                                                                            |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LEPTOSKIT_BUILD_SOURCE` | The source directory, which is also where the command starts.                                                                                                                         |
+| `LEPTOSKIT_BUILD_INPUT`  | A JSON file: the deployment, the archive's digest, the toolchain, the targets, the image's name (`image_repository`), where to leave the image (`image_layout`), and the app's facts. |
+| `LEPTOSKIT_BUILD_OUTPUT` | Where the command writes how the build ended.                                                                                                                                         |
+| `HOME`, `TMPDIR`         | Empty directories that are deleted with the source.                                                                                                                                   |
+| `PATH`                   | The worker's own, with any variable named by `--build-env`.                                                                                                                           |
+
+When the input has an `image_layout`, the cloud stores the image itself: write it to that directory as an [OCI image layout](https://github.com/opencontainers/image-spec/blob/v1.1.1/image-layout.md), one image for one platform with no attestations, and push nothing. The worker hands it over when the command has succeeded, and needs no registry login. `docker buildx build --provenance=false --sbom=false --output type=oci,tar=false,dest=<image_layout>` does it. Without one, the image goes to the operator's registry: push it to `image_repository`.
 
 What the command prints, on either stream, is the build's log. It writes one of these to `LEPTOSKIT_BUILD_OUTPUT`:
 

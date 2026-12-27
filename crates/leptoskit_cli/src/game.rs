@@ -139,6 +139,7 @@ pub(crate) fn plan(command: GameCommand, start: &Path) -> Result<Plan> {
 		root
 	} else {
 		args.push("--manifest-path".to_owned());
+
 		args.push(manifest.display().to_string());
 		game
 	};

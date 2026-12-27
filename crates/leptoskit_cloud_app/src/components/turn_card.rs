@@ -121,6 +121,7 @@ impl Turned {
 			*turns += 1;
 		});
 		self.cards.set(BTreeMap::new());
+
 		if self.has_focus() {
 			self.landing.request();
 		}
@@ -139,6 +140,7 @@ impl Turned {
 				*turns += 1;
 			});
 			self.cards.set(BTreeMap::new());
+
 			if self.has_focus() {
 				self.landing.request();
 			}
@@ -241,6 +243,7 @@ impl TurnCard {
 		} else {
 			self.front_face(turned, take_focus)
 		};
+
 		let face = if turns == 0 {
 			face
 		} else {
@@ -249,6 +252,7 @@ impl TurnCard {
 			} else {
 				TURN_ALL_STAGGER.saturating_mul(u32::try_from(self.index).unwrap_or(u32::MAX))
 			};
+
 			face.motion(
 				Motion::enter(Pose::new().clip(Inset::new(0.0, 0.5, 0.0, 0.5)))
 					.duration(TURN)
@@ -294,6 +298,7 @@ impl TurnCard {
 		} else {
 			Heading(self.level, self.title.clone()).class(style::CARD_TITLE)
 		};
+
 		let title = match &self.href {
 			Some(href) => Pressable(self.title.clone())
 				.href(href.clone())
@@ -325,6 +330,7 @@ impl TurnCard {
 			// squeezed into a narrow column, and a short title keeps its tab.
 			title.class("flex-auto min-w-0")
 		};
+
 		let says_state = self.state.is_some() && self.href.is_none();
 		let header = View()
 			.class(if says_state {
@@ -341,6 +347,7 @@ impl TurnCard {
 			})
 			.child(title)
 			.child(tab.class("ml-auto"));
+
 		let mut front = self.front.iter().cloned();
 		let head = if self.lead {
 			View()
@@ -463,6 +470,7 @@ fn command_row(command: &str, turned: Turned, card: &str) -> Element {
 			super::command_block::copied_note(state, style::UNDERSIDE_COPY_NOTE),
 		)
 	});
+
 	let (copy, note) = match copy {
 		Some((copy, note)) => (Some(copy), Some(note)),
 		None => (None, None),

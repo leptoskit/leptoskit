@@ -17,7 +17,7 @@ Commands:
   migrate      Upgrades leptoskit.toml to the current configuration schema
   native       Builds native application hosts and generates plugin registration
   test         Runs component and device tests with retained failure artifacts
-  device       Controls attached devices, apps, and websites: list, boot, drive, and inspect them, one command or one JSON document at a time
+  device       Controls simulators, emulators, phones, desktop apps, and websites: reads what is on the screen, taps, types, and scrolls
   devtools     Manages the `DevTools` interface that `leptoskit dev`'s hub serves
   debug        Prints how a running app's tree, errors, and commits look, from the devtools hub. `open` prints the hub address for the inspector page
   mcp          Serves LeptosKit's device/devtools MCP server (`serve`, `http`) and manages your app's MCP server, plugins, diagnostics, and client installs
@@ -28,6 +28,7 @@ Commands:
   generate     Generates an application, sign-in screens, a runtime plugin crate, a tooling plugin program, or deployment files
   new          Scaffolds a new project
   dev          Runs every platform you have set up, and rebuilds them on change
+  review       Runs the app before and after a change, side by side, with a guided tour that an agent leads and a person answers
   game         Builds or runs a game: Rust gameplay, leptoskit menus, a wgpu picture
   build        Builds the application or selected deployment graph units
   serve        Serves the built output
@@ -58,7 +59,12 @@ Agent & offline documentation:
   lk skill list             List every embedded documentation topic (100% offline)
   lk skill show <topic>     Read a full guide offline (e.g. components, mcp-and-agents, platforms)
   lk skill install          Install the skill into .claude/skills and .agents/skills
-  lk mcp serve              Start the developer MCP server (DevTools, trace replay, devices, cloud)
+  lk mcp serve              Start the developer MCP server (devices, DevTools, trace replay, cloud)
+
+Control any app on a simulator, emulator, phone, desktop, or website:
+  lk device list            Print the ids of everything attached
+  lk device snapshot --device <ID>            Read the screen as text
+  lk device tap "Sign in" --device <ID> --show   Act on it, and print the new screen
 
 Quick start:
   lk new my_app             Scaffold a universal web + native app (--web-only, --db, --auth, --cloud)

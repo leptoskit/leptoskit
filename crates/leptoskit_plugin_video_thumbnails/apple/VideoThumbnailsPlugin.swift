@@ -19,8 +19,10 @@ public final class VideoThumbnailsPlugin: NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
+
         guard method == 0 else { throw PluginError.unavailable }
         let request = try VideoThumbnailsWire.getThumbnail(payload)
+
         return try await extract(uri: request.uri, timeMs: request.timeMs, quality: request.quality)
     }
 
@@ -36,8 +38,10 @@ public final class VideoThumbnailsPlugin: NativePlugin {
         let time = CMTime(value: CMTimeValue(timeMs), timescale: 1000)
         let cgImage = try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<CGImage, Error>) in
             generator.generateCGImagesAsynchronously(forTimes: [NSValue(time: time)]) { _, image, _, result, error in
+
                 if let error {
                     continuation.resume(throwing: error)
+
                 } else if result == .succeeded, let image {
                     continuation.resume(returning: image)
                 } else {
@@ -45,6 +49,7 @@ public final class VideoThumbnailsPlugin: NativePlugin {
                 }
             }
         }
+
         #if os(macOS)
         let bitmap = NSBitmapImageRep(cgImage: cgImage)
         guard let jpeg = bitmap.representation(
@@ -58,6 +63,7 @@ public final class VideoThumbnailsPlugin: NativePlugin {
         guard let jpeg = image.jpegData(compressionQuality: CGFloat(quality) / 100.0) else {
             throw PluginError.unavailable
         }
+
         #endif
         let directory = FileManager.default.temporaryDirectory
         let file = directory.appendingPathComponent("lk-video-thumb-\(UUID().uuidString).jpg")

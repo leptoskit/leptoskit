@@ -50,7 +50,7 @@ Additional `leptoskit::target` helpers:
 
 <!-- {=generatedHostLimits} -->
 
-Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support all built-in widget kinds, including layout, text, rich text, forms, inputs, pickers, controls, modals, popovers, scroll views, images, vectors, Rive, and media surfaces. Accessible names are forwarded; a labelled `Vector` is an accessible image and `Rive` can be decorative. Some platform-specific roles and states remain narrower than on macOS. Generated Linux, Windows, and terminal apps use the full Rust backends and automatically register Rust runtime plugins (`Sync`, `Worker`, and `Async` flavours); app-owned `Service` plugins still require explicit registration in a custom host. Automatic code push update checks currently run only in generated iOS and Android hosts.
+Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support all built-in widget kinds, including layout, text, rich text, forms, inputs, pickers, controls, modals, popovers, scroll views, images, vectors, Rive, and media surfaces. Names, descriptions, roles, states, and live regions reach each platform's screen reader; a labelled `Vector` is an accessible image and `Rive` can be decorative. Generated Linux, Windows, and terminal apps use the full Rust backends and automatically register Rust runtime plugins (`Sync`, `Worker`, and `Async` flavours); app-owned `Service` plugins still require explicit registration in a custom host. Automatic code push update checks currently run only in generated iOS and Android hosts.
 
 <!-- {/generatedHostLimits} -->
 
@@ -67,6 +67,7 @@ Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `lep
   origins = ["https://api.example.com"]
   ```
 - Enable `leptoskit` Cargo features (`live-activities`, `home-widgets`, `app-shortcuts`, `android-intent`, `menu`, `window-state`, `updater`, or bundles `mobile-surfaces` / `desktop-extras`) to import under `leptoskit::platform::*`. Enabling `leptoskit/guest` forwards `guest` to each enabled runtime plugin; also add each runtime plugin crate as a direct dependency of each native host's `Cargo.toml` and list its runtime name under `native.plugins`.
+- Announce what no element shows, and read the person's settings (screen reader, reduce motion, bold text, contrast, transparency, text scale), with `leptoskit_plugin_accessibility` (`"accessibility"`): `Accessibility::new()?.announce("Link copied", Urgency::Polite).await?`, `snapshot()`, `watch(..)`; in the browser `web::announce(..)`. Text on the screen speaks through `Status`/`Alert` instead.
 - Scaffold custom runtime plugins with `lk generate plugin my-plugin`.
 
 ## Over-the-air updates (Code Push)

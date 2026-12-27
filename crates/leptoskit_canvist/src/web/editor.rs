@@ -403,11 +403,13 @@ impl Editor {
 		let Some(point) = self.point_at(x, y) else {
 			return Ok(None);
 		};
+
 		let unit = match clicks {
 			0 | 1 => Unit::Character,
 			WORD_CLICKS => Unit::Word,
 			_ => Unit::Block,
 		};
+
 		let (from, to) = unit_around(&session.doc, point, unit);
 
 		if extend && unit == Unit::Character {
@@ -417,6 +419,7 @@ impl Editor {
 				from: anchor,
 				to: anchor,
 			});
+
 			return self.extend_to(session, point);
 		}
 
@@ -610,6 +613,7 @@ fn caret(doc: &Doc) -> Option<Caret> {
 		Selection::Text { anchor, head } if anchor == head => {
 			Some(Caret::with_affinity(head, doc.state().affinity().into()))
 		}
+
 		_ => None,
 	}
 }
@@ -626,6 +630,7 @@ fn selection_points(doc: &Doc) -> (Point, Point) {
 					Selection::Text { head, .. } => Some(head),
 					Selection::Blocks { .. } => None,
 				});
+
 			let point = start.unwrap_or(Point::new(document.children(None)[0], 0));
 			(point, point)
 		}

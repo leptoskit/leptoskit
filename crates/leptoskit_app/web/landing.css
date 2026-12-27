@@ -126,10 +126,6 @@
 	/* Ember for small text, which needs more contrast than display type. */
 	--ember-text: var(--sk-coral-text);
 	--warm: var(--sk-sun);
-	/* A wavy link's underline under a pointer: a step darker and thicker on
-	 * light paper, where sun would fade into it; sun on dark paper, where
-	 * it shines. */
-	--link-hover: var(--sk-coral-text);
 	--mint: var(--sk-mint);
 	--line: var(--sk-rule);
 	/* One leading for the page's 16px prose (notes, figures' sentences,
@@ -139,16 +135,10 @@
 	--body: var(--sk-font);
 	--code: var(--sk-mono);
 	--gutter: max(5vw, calc((100vw - 1320px) / 2));
-	/* The screens drawn on the stage: crisp, like the real thing. */
-	--screen: #ffffff;
-	--screen-2: #f5f1fb;
-	--screen-ink: #1f1433;
-	--screen-quiet: #5c4f73;
-	--screen-line: #ddd3e8;
-	--bezel: #2a1a40;
-	--system:
-		-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Cantarell,
-		"Noto Sans", "HarmonyOS Sans", system-ui, sans-serif;
+	/* The terminal drawn on the stage and in the fan: a panel of ink with
+	 * paper lettering, the one dark screen in either theme. */
+	--tty: var(--sk-ink);
+	--tty-ink: var(--sk-paper);
 	--terminal:
 		ui-monospace, "SFMono-Regular", "Cascadia Mono", Menlo, Consolas, monospace;
 	/* How much scrolling each platform on the stage gets. */
@@ -164,39 +154,27 @@
 	--space-card: clamp(1.5rem, 1.1rem + 1.2vw, 2.25rem);
 }
 /* Plain lettering, chosen in either header (theme.js applies it on both
- * sites): text in the system's face, and the card titles a reader scans
- * (steps, features, deploy tracks) in its bold, as the docs set their
- * section headings; the hero and the section titles stay drawn, as the
- * signature, like the docs' page titles. */
+ * sites): every word in the system's faces, the hero, the section titles
+ * and the drawings of the example (the platform screens, the fan, the map,
+ * the live demo) included, and the headings in its bold, as the docs set
+ * theirs. Only the brand's name stays drawn, as the signature. */
 :root[data-lettering="plain"] {
-	--body:
-		-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans",
-		"Helvetica Neue", Arial, system-ui, sans-serif;
-	--code: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+	--display: var(--sk-plain);
+	--body: var(--sk-plain);
+	--code: var(--sk-plain-mono);
 }
-:root[data-lettering="plain"] #site h3 {
-	font-family: var(--body);
+:root[data-lettering="plain"] #site :is(h1, h2, h3) {
 	font-weight: 650;
 }
 @media (prefers-color-scheme: dark) {
 	:root:not([data-theme="light"]) {
-		--link-hover: var(--sk-sun);
-		--screen: #1f183b;
-		--screen-2: #2b2250;
-		--screen-ink: #f7f4ff;
-		--screen-quiet: #bcb1d3;
-		--screen-line: #474266;
-		--bezel: #0d0920;
+		--tty: var(--sk-paper);
+		--tty-ink: var(--sk-ink);
 	}
 }
 :root[data-theme="dark"] {
-	--link-hover: var(--sk-sun);
-	--screen: #1f183b;
-	--screen-2: #2b2250;
-	--screen-ink: #f7f4ff;
-	--screen-quiet: #bcb1d3;
-	--screen-line: #474266;
-	--bezel: #0d0920;
+	--tty: var(--sk-paper);
+	--tty-ink: var(--sk-ink);
 }
 
 * {
@@ -452,7 +430,9 @@ html {
 		background: ButtonText;
 	}
 }
-/* "Aa": plain lettering, as in the docs; the wash marks it switched on. */
+/* "Aa", as in the docs: named for the lettering it switches to, and set
+ * in it, the system's face while the page is drawn and the drawn face
+ * while it is plain. */
 #nav-lettering {
 	display: inline-grid;
 	place-items: center;
@@ -464,8 +444,11 @@ html {
 	border-radius: var(--sk-wobbly-small);
 	background: transparent;
 	color: var(--ink);
-	font: 1.1rem/1 var(--body);
+	font: 1.1rem/1 var(--sk-plain);
 	cursor: pointer;
+}
+:root[data-lettering="plain"] #nav-lettering {
+	font-family: var(--sk-font);
 }
 @media (hover: hover) {
 	#nav-lettering:hover {
@@ -484,16 +467,12 @@ html {
 	content: "Plain";
 	font-size: 0.85em;
 }
-#nav-lettering[aria-pressed="true"] {
-	background: color-mix(in srgb, var(--sk-wash) 35%, transparent);
-}
-/* Switched on, it is underlined in ink as well: a wash alone is too faint
- * to read as a state. */
-#nav-lettering[aria-pressed="true"] {
-	box-shadow: inset 0 -3px 0 var(--ink);
+:root[data-lettering="plain"] #nav-lettering::after {
+	content: "Drawn";
 }
 /* Plain at rest, like the buttons beside it (no transparent wavy underline,
- * which WebKit painted faintly): wavy coral arrives only on hover/focus. */
+ * which WebKit painted faintly): the wavy sky line arrives only on
+ * hover/focus. */
 #nav-github {
 	padding: 0.5rem 0;
 	text-decoration: none;
@@ -502,7 +481,7 @@ html {
 	#nav-github:hover {
 		text-decoration-line: underline;
 		text-decoration-style: wavy;
-		text-decoration-color: var(--ember);
+		text-decoration-color: var(--sk-link-line);
 		text-decoration-thickness: 2px;
 		text-underline-offset: 0.3em;
 	}
@@ -510,7 +489,7 @@ html {
 #nav-github:focus-visible {
 	text-decoration-line: underline;
 	text-decoration-style: wavy;
-	text-decoration-color: var(--ember);
+	text-decoration-color: var(--sk-link-line);
 	text-decoration-thickness: 2px;
 	text-underline-offset: 0.3em;
 }
@@ -537,8 +516,9 @@ html {
 	align-items: center;
 	width: max-content;
 }
+/* The brand's name stays drawn under plain lettering. */
 #brand > span {
-	font-family: var(--display);
+	font-family: var(--sk-font);
 	font-size: 1.65rem;
 	letter-spacing: -0.02em;
 }
@@ -556,7 +536,7 @@ html {
 }
 /* Where a reader's larger text would run the header's words together
  * (landing.mjs marks it `data-crowded`), the name stands aside first,
- * still read as the link's name, then the switch's "Plain". */
+ * still read as the link's name, then the switch's word. */
 #header[data-crowded] #brand > span {
 	position: absolute;
 	width: 1px;
@@ -602,7 +582,7 @@ html {
 	right: 0;
 	bottom: 0.15rem;
 	height: 6px;
-	background: var(--ember);
+	background: var(--sk-link-line);
 	-webkit-mask: url("/docs/_leptoskit/generated/bold-rule-2.svg") center / 100%
 		100% no-repeat;
 	mask: url("/docs/_leptoskit/generated/bold-rule-2.svg") center / 100% 100%
@@ -630,7 +610,7 @@ html {
 	clip-path: inset(0 0 0 0);
 }
 /* A hovered link draws its stroke in the quiet ink, so it never reads as
- * a second current section beside the coral one. */
+ * a second current section beside the blue one. */
 @media (hover: hover) {
 	#nav a:hover::after {
 		clip-path: inset(0 0 0 0);
@@ -897,21 +877,21 @@ html {
 }
 #start-source {
 	padding: 0.9rem 0;
-	text-decoration: underline wavy var(--ember) 2px;
+	text-decoration: underline wavy var(--sk-link-line) 2px;
 	text-underline-offset: 0.3em;
 }
-/* Every wavy link answers a pointer the same way, its underline growing
- * stronger: written once here, above the links' own rules in
- * specificity. */
+/* Every link answers a pointer the same way, its underline growing
+ * stronger, in the same sky (deeper in light, brighter in dark): written
+ * once here, above the links' own rules in specificity. */
 @media (hover: hover) {
 	#site a:hover {
-		text-decoration-color: var(--link-hover);
+		text-decoration-color: var(--sk-link-line-hover);
 		text-decoration-thickness: 3px;
 	}
 }
 @media (hover: hover) {
 	#start-source:hover {
-		text-decoration-color: var(--link-hover);
+		text-decoration-color: var(--sk-link-line-hover);
 		text-decoration-thickness: 3px;
 	}
 }
@@ -1081,14 +1061,16 @@ html {
 	}
 }
 /* The links on are arrow links like every other on this page, in the
- * prose ink with the coral wave; explicit properties keep WebKit wavy
- * underlines crisp, and 0.15rem block padding guarantees >=24px targets. */
+ * prose ink with the sky wave; explicit properties keep WebKit wavy
+ * underlines crisp, and 0.15rem block padding guarantees >=24px targets.
+ * The release and source links are quieter: grey words on a straight
+ * line, which takes the wave under a pointer. */
 #hero-links > a {
 	padding-block: 0.15rem;
 	color: var(--prose);
 	text-decoration-line: underline;
 	text-decoration-style: wavy;
-	text-decoration-color: var(--ember);
+	text-decoration-color: var(--sk-link-line);
 	text-decoration-thickness: 2px;
 	text-underline-offset: 0.3em;
 }
@@ -1096,8 +1078,7 @@ html {
 #footer-source {
 	padding-block: 0.15rem;
 	color: var(--quiet);
-	text-decoration: underline solid
-		color-mix(in srgb, var(--quiet) 80%, transparent) 1.5px;
+	text-decoration: underline solid var(--sk-link-line) 1.5px;
 	text-underline-offset: 0.3em;
 }
 :root[data-lettering="plain"]
@@ -1150,14 +1131,12 @@ html {
 	width: 10.8rem;
 	height: 14.2rem;
 	padding: 0 0.45rem 0.45rem;
-	border-radius: 0.9rem;
+	border-radius: var(--sk-wobbly-small);
 	background: var(--sk-paper);
 	/* Raised as everything here is, on a hard offset block, opaque so two
 	 * cards' blocks never darken where they overlap (translucent, they read
 	 * as a soft blurred shadow). */
-	box-shadow:
-		0 0 0 1.5px var(--ink),
-		0.35rem 0.45rem 0 -0.05rem
+	box-shadow: 0.35rem 0.45rem 0 -0.05rem
 		color-mix(in oklab, var(--ink) 16%, var(--sk-paper));
 	transform-origin: 50% 180%;
 	rotate: calc(var(--angle) * var(--spread, 1));
@@ -1190,48 +1169,54 @@ html {
 #fan-harmonyos {
 	--angle: 42deg;
 }
+/* Each card is drawn round its edge, as the page's cards are. */
+#fan-cards > a::after {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	inset: var(--sk-card-inset);
+	background: var(--frame);
+	-webkit-mask: url("/docs/_leptoskit/generated/card-4.svg") center / 100% 100%
+		no-repeat;
+	mask: url("/docs/_leptoskit/generated/card-4.svg") center / 100% 100%
+		no-repeat;
+}
 @media (hover: hover) {
 	#fan-cards:has(> a:hover) > a:not(:hover) {
 		transform: translateY(0.5rem);
 	}
 	#fan-cards > a:hover {
 		transform: translateY(-1.6rem) scale(1.04);
-		box-shadow:
-			0 0 0 2px var(--ember),
-			0.5rem 0.7rem 0 -0.05rem
+		box-shadow: 0.5rem 0.7rem 0 -0.05rem
 			color-mix(in oklab, var(--ink) 20%, var(--sk-paper));
 		z-index: 2;
+	}
+	#fan-cards > a:hover::after {
+		background: var(--ember);
 	}
 }
 #fan-cards [id$="-device"] {
 	width: 100%;
 	height: auto;
 	flex: 1 1 auto;
-	border-radius: 0.55rem;
-	box-shadow: none;
 	border-width: 0;
 }
-/* Behind the code card the screens' own accent blues would pull the eye
- * from the hero's button: there they are washed toward the paper. */
+/* Inside the card's own outline the screen's lines are lighter, and a
+ * phone, without its bezel, has just the one outline. */
+#fan-cards [id$="-device"]::before {
+	content: none;
+}
+#fan-cards [id$="-device"]::after {
+	inset: var(--sk-card-inset);
+}
+#fan-cards [id$="-device"]::after,
+#fan-cards [id$="-device-chrome"]::after {
+	background: color-mix(in oklab, var(--frame) 55%, var(--sk-paper));
+}
 /* The last card's button would peek out from under the code card as a
- * stray half disc. */
+ * stray half block. */
 #fan-harmonyos [id$="-device-button"] {
 	visibility: hidden;
-}
-#fan-cards [id$="-device-button"] {
-	background: color-mix(in oklch, var(--accent) 45%, var(--sk-paper));
-	color: var(--screen-ink);
-}
-/* The terminal's button is a block of its light text, as on the stage:
- * washed like the others it was ink on the terminal's ink. */
-#fan-cards [id$="-terminal-device-button"] {
-	background: #f7f4ff;
-	color: #181232;
-}
-/* The web's button is the site's own sun, as on the stage. */
-#fan-cards [id$="-web-device-button"] {
-	background: var(--warm);
-	color: var(--sk-on-accent);
 }
 /* Each card's name heads it, above the screen, where the code card in
  * front never covers it. */
@@ -1295,18 +1280,33 @@ html {
 
 /* The screens ------------------------------------------------------------- */
 
-/* Sizes are in em, so the same drawing serves the fan, the stage, and the
+/* Every platform draws the component in the site's own paper and ink: the
+ * tree and its classes are the same everywhere, so the drawing is too, and
+ * only the outline around it (a phone's bezel, a window's title bar, a
+ * browser's address, a terminal's prompt) says which platform it is. Sizes
+ * are in em, so the same drawing serves the fan, the stage, and the
  * side-by-side layout at different scales. */
 [id$="-device"] {
 	position: relative;
 	display: flex;
 	flex-direction: column;
-	overflow: clip;
-	background: var(--screen);
-	color: var(--screen-ink);
-	font-family: var(--system);
-	--accent: #0a5fc4;
-	--on-accent: #ffffff;
+	background: var(--sk-paper);
+	color: var(--ink);
+	font-family: var(--display);
+	/* Each platform's outline and button box is its own drawing, so no two
+	 * screens wobble alike. */
+	--outline: url("/docs/_leptoskit/generated/card-1.svg");
+	--box: url("/docs/_leptoskit/generated/bold-box-2.svg");
+}
+/* Drawn over the edge, as the page's cards are. */
+[id$="-device"]::after {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	inset: var(--sk-card-inset);
+	background: var(--frame);
+	-webkit-mask: var(--outline) center / 100% 100% no-repeat;
+	mask: var(--outline) center / 100% 100% no-repeat;
 }
 [id$="-device-chrome"] {
 	position: relative;
@@ -1319,40 +1319,72 @@ html {
 	padding: 0 1.1em;
 	font-size: 1em;
 }
+/* A browser's or a window's bar ends on a drawn rule. */
+[id$="-web-device-chrome"]::after,
+[id$="-macos-device-chrome"]::after,
+[id$="-windows-device-chrome"]::after,
+[id$="-linux-device-chrome"]::after {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	left: 0;
+	right: 0;
+	bottom: -0.3em;
+	height: 0.6em;
+	background: var(--frame);
+	-webkit-mask: var(--rule, url("/docs/_leptoskit/generated/rule-2.svg")) center
+		/ 100% 100% no-repeat;
+	mask: var(--rule, url("/docs/_leptoskit/generated/rule-2.svg")) center / 100%
+		100% no-repeat;
+}
+/* The same column everywhere: the heading, the count under it, and the
+ * button, at the start of the line. */
 [id$="-device-body"] {
 	display: flex;
 	flex-direction: column;
 	justify-content: center;
+	align-items: flex-start;
 	gap: 0.55em;
 	flex: 1 1 auto;
 	padding: 1.2em 1.6em 1.6em;
 }
 [id$="-device-title"] {
-	font-size: 2em;
-	font-weight: 650;
+	font-size: 2.4em;
+	font-weight: 400;
 	line-height: 1.1;
-	letter-spacing: -0.01em;
 }
 [id$="-device-count"] {
 	font-size: 1.05em;
-	color: var(--screen-quiet);
+	color: var(--quiet);
 }
+/* Square, as the docs' buttons are: the drawn box over it gives the
+ * wobble, and a rounded fill would show notches inside its corners. */
 [id$="-device-button"] {
+	position: relative;
 	display: flex;
 	align-items: center;
 	justify-content: center;
 	margin-top: 0.9em;
 	padding: 0.85em 1.3em;
-	border-radius: 0.5em;
-	background: var(--accent);
-	color: var(--on-accent);
+	background: var(--warm);
+	color: var(--sk-on-accent);
 	font-size: 1em;
-	font-weight: 600;
+	font-weight: 400;
 }
-[id$="-device-time"] {
+[id$="-device-button"]::after {
+	content: "";
+	position: absolute;
+	inset: -0.2em -0.15em;
+	background: var(--ink);
+	-webkit-mask: var(--box) center / 100% 100% no-repeat;
+	mask: var(--box) center / 100% 100% no-repeat;
+}
+[id$="-device-time"],
+[id$="-device-caption"] {
 	font-size: 0.85em;
-	font-weight: 650;
+	color: var(--quiet);
 }
+/* A camera is a dot of ink. */
 [id$="-device-camera"] {
 	position: absolute;
 	left: 50%;
@@ -1361,22 +1393,13 @@ html {
 	height: 0.9em;
 	margin-left: -0.45em;
 	border-radius: 50%;
-	background: var(--bezel);
+	background: var(--ink);
 }
 
-/* The web: leptoskit's own paper and ink. */
+/* The web: a browser's three dots and its address. */
 [id$="-web-device"] {
 	width: 30em;
 	height: 21em;
-	border-radius: 0.6em;
-	background: var(--sk-paper);
-	color: var(--ink);
-	font-family: var(--display);
-	box-shadow: 0 0 0 0.12em var(--ink);
-}
-[id$="-web-device-chrome"] {
-	background: var(--sk-paper-3);
-	border-bottom: 0.1em solid var(--line);
 }
 [id$="-web-device-dots"] {
 	width: 3.2em;
@@ -1399,63 +1422,72 @@ html {
 	);
 }
 [id$="-web-device-address"] {
+	position: relative;
 	flex: 1;
-	padding: 0.25em 0.9em;
-	border-radius: 999px;
-	background: var(--sk-paper);
+	padding: 0.3em 0.9em;
 	color: var(--quiet);
 	font: 0.78em var(--code);
 }
-[id$="-web-device-title"] {
-	font-size: 2.4em;
-	font-weight: 400;
-}
-[id$="-web-device-count"] {
-	color: var(--quiet);
-}
-/* Square, as the docs' buttons are: the drawn box over it gives the
- * wobble, and a rounded fill would show notches inside its corners. */
-[id$="-web-device-button"] {
-	position: relative;
-	align-self: flex-start;
-	border-radius: 0;
-	background: var(--warm);
-	color: var(--sk-on-accent);
-	font-weight: 400;
-}
-[id$="-web-device-button"]::after {
+[id$="-web-device-address"]::after {
 	content: "";
 	position: absolute;
-	inset: -0.2em -0.15em;
-	background: var(--ink);
-	-webkit-mask: url("/docs/_leptoskit/generated/box-2.svg") center / 100% 100%
+	inset: 0;
+	background: var(--line);
+	-webkit-mask: url("/docs/_leptoskit/generated/field-3.svg") center / 100% 100%
 		no-repeat;
-	mask: url("/docs/_leptoskit/generated/box-2.svg") center / 100% 100%
+	mask: url("/docs/_leptoskit/generated/field-3.svg") center / 100% 100%
 		no-repeat;
 }
 
-/* Phones: a bezel, a status bar, and the content beneath. */
+/* Phones: a bezel, a status bar, and a home bar under the content. */
+/* Wide enough for the heading on one line, as on every other screen. */
 [id$="-ios-device"], [id$="-android-device"], [id$="-harmonyos-device"] {
-	width: 16em;
+	width: 17.5em;
 	height: 31em;
-	border: 0.55em solid var(--bezel);
-	border-radius: 2.6em;
-	box-shadow: 0 0 0 0.12em var(--ink);
+	border: 0.55em solid var(--sk-paper);
 }
-[id$="-ios-device-body"],
-[id$="-android-device-body"],
-[id$="-harmonyos-device-body"] {
-	justify-content: flex-start;
-	padding-top: 2.2em;
+/* The outline goes round the bezel, outside the box the border holds. */
+[id$="-ios-device"]::after,
+[id$="-android-device"]::after,
+[id$="-harmonyos-device"]::after {
+	inset: calc(-0.55em - 2%) calc(-0.55em - 1.2%);
 }
-[id$="-ios-device-button"],
-[id$="-android-device-button"],
-[id$="-harmonyos-device-button"] {
-	margin-top: auto;
+/* The screen inside the bezel is drawn too. Both are paper: the two lines
+ * are the bezel. */
+[id$="-ios-device"]::before,
+[id$="-android-device"]::before,
+[id$="-harmonyos-device"]::before {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	inset: 0;
+	background: var(--frame);
+	-webkit-mask: url("/docs/_leptoskit/generated/card-3.svg") center / 100% 100%
+		no-repeat;
+	mask: url("/docs/_leptoskit/generated/card-3.svg") center / 100% 100%
+		no-repeat;
+}
+[id$="-ios-device-body"]::after,
+[id$="-android-device-body"]::after,
+[id$="-harmonyos-device-body"]::after {
+	content: "";
+	position: absolute;
+	left: 50%;
+	bottom: 0.5em;
+	width: 5em;
+	height: 0.6em;
+	margin-left: -2.5em;
+	background: var(--ink);
+	-webkit-mask: url("/docs/_leptoskit/generated/bold-rule-3.svg") center / 100%
+		100% no-repeat;
+	mask: url("/docs/_leptoskit/generated/bold-rule-3.svg") center / 100% 100%
+		no-repeat;
 }
 [id$="-ios-device"] {
-	--accent: #0a5fc4;
+	--outline: url("/docs/_leptoskit/generated/card-2.svg");
+	--box: url("/docs/_leptoskit/generated/bold-box-1.svg");
 }
+/* iOS: a pill of ink for the island. */
 [id$="-ios-device-camera"] {
 	width: 4.6em;
 	height: 1.3em;
@@ -1463,29 +1495,14 @@ html {
 	top: 0.55em;
 	border-radius: 999px;
 }
-[id$="-ios-device-title"] {
-	font-size: 1.95em;
-	font-weight: 750;
-}
-[id$="-ios-device-button"] {
-	border-radius: 999px;
-}
 [id$="-android-device"] {
-	--accent: #5b4596;
-	border-radius: 1.9em;
+	--outline: url("/docs/_leptoskit/generated/card-3.svg");
+	--box: url("/docs/_leptoskit/generated/bold-box-3.svg");
 }
-[id$="-android-device-title"] {
-	font-size: 1.85em;
-	font-weight: 450;
-}
-[id$="-android-device-button"] {
-	align-self: flex-end;
-	border-radius: 999px;
-	padding: 0.85em 1.5em;
-}
+/* HarmonyOS: the camera at the left, the time at the right. */
 [id$="-harmonyos-device"] {
-	--accent: #0a55e6;
-	border-radius: 2.2em;
+	--outline: url("/docs/_leptoskit/generated/card-4.svg");
+	--box: url("/docs/_leptoskit/generated/bold-box-4.svg");
 }
 [id$="-harmonyos-device-camera"] {
 	left: 1.6em;
@@ -1495,37 +1512,37 @@ html {
 [id$="-harmonyos-device-time"] {
 	margin-left: auto;
 }
-[id$="-harmonyos-device-button"] {
-	border-radius: 999px;
-	padding: 1em 1.3em;
-}
 
 /* Desktop windows: a title bar of their own. */
 [id$="-macos-device"], [id$="-windows-device"], [id$="-linux-device"] {
 	width: 29em;
 	height: 19.5em;
-	box-shadow: 0 0 0 0.12em var(--ink), 0 1.2em 2.4em -1.2em rgb(20 12 30 / 45%);
 }
-[id$="-macos-device-body"],
-[id$="-windows-device-body"],
-[id$="-linux-device-body"] {
-	align-items: flex-start;
-}
+/* macOS: three dots at the left of a centred title. */
 [id$="-macos-device"] {
-	--accent: #0a5fc4;
-	border-radius: 0.8em;
-}
-[id$="-macos-device-chrome"] {
-	background: var(--screen-2);
-	border-bottom: 0.08em solid var(--screen-line);
+	--outline: url("/docs/_leptoskit/generated/card-2.svg");
+	--box: url("/docs/_leptoskit/generated/bold-box-3.svg");
+	--rule: url("/docs/_leptoskit/generated/rule-1.svg");
 }
 [id$="-macos-device-controls"] {
 	width: 3.6em;
 	height: 0.9em;
 	background:
-		radial-gradient(circle at 0.45em 50%, #ff5f57 0.4em, transparent 0.44em),
-		radial-gradient(circle at 1.8em 50%, #febc2e 0.4em, transparent 0.44em),
-		radial-gradient(circle at 3.15em 50%, #28c840 0.4em, transparent 0.44em);
+		radial-gradient(
+			circle at 0.45em 50%,
+			var(--ember) 0.36em,
+			transparent 0.4em
+		),
+		radial-gradient(
+		circle at 1.8em 50%,
+		var(--warm) 0.36em,
+		transparent 0.4em
+	),
+		radial-gradient(
+		circle at 3.15em 50%,
+		var(--mint) 0.36em,
+		transparent 0.4em
+	);
 }
 [id$="-macos-device-caption"] {
 	position: absolute;
@@ -1533,19 +1550,13 @@ html {
 	right: 0;
 	text-align: center;
 	justify-content: center;
-	font-size: 0.85em;
-	font-weight: 650;
-	color: var(--screen-quiet);
 }
-[id$="-macos-device-button"] {
-	padding: 0.45em 1.1em;
-	border-radius: 0.45em;
-	font-weight: 500;
-	box-shadow: 0 0.08em 0.15em rgb(0 0 0 / 25%);
-}
+/* Windows: the title at the left, minimise, maximise, and close at the
+ * right. */
 [id$="-windows-device"] {
-	--accent: #005fb8;
-	border-radius: 0.5em;
+	--outline: url("/docs/_leptoskit/generated/card-3.svg");
+	--box: url("/docs/_leptoskit/generated/bold-box-4.svg");
+	--rule: url("/docs/_leptoskit/generated/rule-3.svg");
 }
 [id$="-windows-device-chrome"] {
 	flex-direction: row-reverse;
@@ -1559,45 +1570,23 @@ html {
 	height: 2.6em;
 	padding: 0 1.2em;
 	font-size: 0.85em;
-	color: var(--screen-quiet);
+	color: var(--quiet);
 }
-[id$="-windows-device-caption"] {
-	font-size: 0.85em;
-}
-[id$="-windows-device-title"] {
-	font-weight: 600;
-}
-[id$="-windows-device-button"] {
-	padding: 0.5em 1.4em;
-	border-radius: 0.3em;
-	background: var(--screen-2);
-	color: var(--screen-ink);
-	font-weight: 400;
-	box-shadow:
-		inset 0 0 0 0.08em var(--screen-line),
-		inset 0 -0.12em 0 var(--screen-line);
-}
+/* GTK: a centred title, and a drawn ring round the close cross. */
 [id$="-linux-device"] {
-	--accent: #1a5fb4;
-	border-radius: 0.95em;
+	--outline: url("/docs/_leptoskit/generated/card-4.svg");
+	--box: url("/docs/_leptoskit/generated/bold-box-1.svg");
+	--rule: url("/docs/_leptoskit/generated/rule-4.svg");
 }
 [id$="-linux-device-chrome"] {
 	justify-content: center;
-	background: var(--screen-2);
-	border-bottom: 0.08em solid var(--screen-line);
 	height: 3em;
-}
-[id$="-linux-device-caption"] {
-	font-size: 0.9em;
-	font-weight: 700;
 }
 [id$="-linux-device-controls"] {
 	position: absolute;
 	right: 0.9em;
 	width: 1.5em;
 	height: 1.5em;
-	border-radius: 50%;
-	background: var(--screen-line);
 }
 [id$="-linux-device-controls"]::before {
 	content: "\2715";
@@ -1607,51 +1596,63 @@ html {
 	width: 100%;
 	height: 100%;
 	font-size: 0.7em;
-	font-weight: 700;
-	color: var(--screen-ink);
+	color: var(--quiet);
 }
-[id$="-linux-device-button"] {
-	padding: 0.6em 1.4em;
-	border-radius: 999px;
-	font-weight: 700;
+[id$="-linux-device-controls"]::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	background: var(--line);
+	-webkit-mask: url("/docs/_leptoskit/generated/circle-2.svg") center / 100%
+		100% no-repeat;
+	mask: url("/docs/_leptoskit/generated/circle-2.svg") center / 100% 100%
+		no-repeat;
 }
 
-/* The terminal: a box of cells, the same in either theme. */
+/* The terminal: the site's mono on a panel of ink (paper on the dark
+ * page), its cells in a drawn box, and its button a bracketed label on a
+ * block of sun, as a terminal draws one. */
 [id$="-terminal-device"] {
 	width: 30em;
 	height: 18em;
-	border-radius: 0.5em;
-	background: #181232;
-	color: #f7f4ff;
-	font-family: var(--terminal);
-	box-shadow: 0 0 0 0.12em var(--ink);
+	background: var(--tty);
+	color: var(--tty-ink);
+	font-family: var(--code);
+	--outline: url("/docs/_leptoskit/generated/card-1.svg");
 }
 [id$="-terminal-device-chrome"] {
-	color: #2feda1;
+	color: var(--mint);
 	font-size: 0.85em;
 }
 [id$="-terminal-device-body"] {
-	align-items: flex-start;
+	position: relative;
 	gap: 0.4em;
 	margin: 0 1.1em 1.1em;
 	padding: 1.1em 1.3em;
-	border: 0.1em solid #6f6699;
-	border-radius: 0.2em;
+}
+[id$="-terminal-device-body"]::after {
+	content: "";
+	position: absolute;
+	pointer-events: none;
+	inset: 0;
+	background: color-mix(in oklab, var(--tty-ink) 45%, var(--tty));
+	-webkit-mask: url("/docs/_leptoskit/generated/box-3.svg") center / 100% 100%
+		no-repeat;
+	mask: url("/docs/_leptoskit/generated/box-3.svg") center / 100% 100%
+		no-repeat;
 }
 [id$="-terminal-device-title"] {
 	font-size: 1.35em;
-	font-weight: 700;
-	color: #fadb2c;
+	color: var(--warm);
 }
 [id$="-terminal-device-count"] {
-	color: #dcd3ee;
+	color: color-mix(in oklab, var(--tty-ink) 82%, var(--tty));
 }
 [id$="-terminal-device-button"] {
 	padding: 0.1em 0.2em;
-	border-radius: 0;
-	background: #f7f4ff;
-	color: #181232;
-	font-weight: 700;
+}
+[id$="-terminal-device-button"]::after {
+	content: none;
 }
 
 /* The stage --------------------------------------------------------------- */
@@ -1949,14 +1950,14 @@ html {
 	align-items: center;
 	min-height: 24px;
 	font-size: 0.875rem;
-	text-decoration: underline wavy var(--ember) 2px;
+	text-decoration: underline wavy var(--sk-link-line) 2px;
 	text-underline-offset: 0.3em;
 }
 /* A platform's name answers a pointer with a wavy underline, as every
  * other link on the page does. */
 @media (hover: hover) {
 	#ticker > a[id^="ticker-"]:not(#ticker-more):hover {
-		text-decoration: underline wavy var(--link-hover) 2px;
+		text-decoration: underline wavy var(--sk-link-line-hover) 2px;
 		text-underline-offset: 0.35em;
 	}
 }
@@ -1966,7 +1967,7 @@ html {
 	right: -0.2rem;
 	bottom: -0.1rem;
 	height: 9px;
-	background: var(--ember);
+	background: var(--sk-link-line);
 	-webkit-mask: url("/docs/_leptoskit/generated/underline-3.svg") center / 100%
 		100% no-repeat;
 	mask: url("/docs/_leptoskit/generated/underline-3.svg") center / 100% 100%
@@ -2120,7 +2121,7 @@ html {
 			align-items: center;
 			min-height: 24px;
 			font-size: 0.875rem;
-			text-decoration: underline wavy var(--ember) 2px;
+			text-decoration: underline wavy var(--sk-link-line) 2px;
 			text-underline-offset: 0.3em;
 		}
 		/* The drawn rule starts half a rem inside its box: the box starts
@@ -2327,7 +2328,7 @@ html {
 	align-self: flex-start;
 	color: color-mix(in oklch, var(--quiet) 72%, var(--ink));
 	font-size: 0.95rem;
-	text-decoration: underline wavy var(--ember) 2px;
+	text-decoration: underline wavy var(--sk-link-line) 2px;
 	text-underline-offset: 0.3em;
 }
 /* The links from the code share a row at the pane's foot (wrapping on a
@@ -2634,7 +2635,7 @@ html {
 	align-self: flex-start;
 	padding-block: 0.4rem;
 	font-size: 0.95rem;
-	text-decoration: underline wavy var(--ember) 2px;
+	text-decoration: underline wavy var(--sk-link-line) 2px;
 	text-underline-offset: 0.3em;
 }
 @media (max-width: 700px) {
@@ -2717,7 +2718,7 @@ html {
 	margin-top: auto;
 	padding-top: 0.4rem;
 	font-size: 0.95rem;
-	text-decoration: underline wavy var(--ember) 2px;
+	text-decoration: underline wavy var(--sk-link-line) 2px;
 	text-underline-offset: 0.3em;
 }
 #capability-grid {
@@ -2895,7 +2896,7 @@ a#cloud-note {
 	min-height: 24px;
 	align-self: flex-start;
 	color: var(--ink);
-	text-decoration: underline wavy var(--ember) 2px;
+	text-decoration: underline wavy var(--sk-link-line) 2px;
 	text-underline-offset: 0.3em;
 }
 /* On a touch screen every control and standalone link gets at least a 44x44px
@@ -3066,7 +3067,7 @@ a#cloud-note {
 	flex-direction: row;
 	gap: 0.5rem;
 	align-items: center;
-	font-family: var(--display);
+	font-family: var(--sk-font);
 	font-size: 1.4rem;
 	color: var(--ink);
 }
@@ -3836,8 +3837,8 @@ noscript {
 		padding-top: 0.35rem;
 	}
 	/* The top row's switches, set as the links are, after a dashed rule
-	 * (GitHub's, where it is in the menu). Plain lettering shows a tick
-	 * when it is on. */
+	 * (GitHub's, where it is in the menu). The lettering switch is set in
+	 * the lettering it switches to, as the header's is. */
 	#nav-menu > button {
 		display: block;
 		width: fit-content;
@@ -3851,10 +3852,11 @@ noscript {
 		white-space: nowrap;
 		cursor: pointer;
 	}
-	#nav-menu > #menu-lettering[aria-pressed="true"]::after {
-		content: "✓" / "";
-		margin-inline-start: 0.5rem;
-		color: var(--ember-text);
+	#nav-menu > #menu-lettering {
+		font-family: var(--sk-plain);
+	}
+	:root[data-lettering="plain"] #nav-menu > #menu-lettering {
+		font-family: var(--sk-font);
 	}
 }
 @media (min-width: 30.01rem) {
@@ -4372,7 +4374,14 @@ noscript {
 	#nav a::after,
 	[id^="ticker-"][id$="-ink"],
 	#stage-progress,
-	#stage::after {
+	#stage::after,
+	[id$="-device"]::before,
+	[id$="-device"]::after,
+	[id$="-device"] [id$="-device-chrome"]::after,
+	[id$="-device"] [id$="-device-body"]::after,
+	[id$="-device"] [id$="-device-address"]::after,
+	[id$="-device"] [id$="-device-controls"]::after,
+	[id$="-device"] [id$="-device-button"]::after {
 		display: none !important;
 	}
 	#header {
@@ -4393,9 +4402,13 @@ noscript {
 	#widget-map,
 	#scenes > li,
 	#ownership,
+	[id$="-device"],
 	[id^="feature-"]:not([id$="-icon"]):not([id$="-link"]) {
 		border: 2px solid CanvasText;
 		border-radius: 0;
+	}
+	[id$="-device-button"] {
+		border: 1px solid ButtonText;
 	}
 	#site [data-code],
 	[id^="step-0"][id$="-command"],
@@ -4431,12 +4444,6 @@ noscript {
 	#ticker > a[aria-current="true"] {
 		text-decoration: underline 2px;
 		text-underline-offset: 0.35em;
-	}
-	/* Plain lettering's wash is dropped here: a Highlight edge says it is
-	 * on. */
-	#nav-lettering[aria-pressed="true"] {
-		outline: 2px solid Highlight;
-		outline-offset: -2px;
 	}
 }
 

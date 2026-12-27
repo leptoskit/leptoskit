@@ -514,6 +514,7 @@ impl Server {
 					"this operation requires MCP confirmation support",
 				));
 			}
+
 			return Ok(None);
 		}
 
@@ -641,6 +642,7 @@ impl Server {
 			)
 			.await
 		};
+
 		match result {
 			Ok(value) => Ok(CallToolResult::structured(value)),
 			Err(leptoskit_rpc::Error::RateLimited { retry_after }) => Err(McpError::RateLimited {

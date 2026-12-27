@@ -219,6 +219,7 @@ pub fn suggest_file_components(file: &syn::File) -> Vec<ComponentCandidate> {
 					.last()
 					.is_some_and(|seg| seg.ident == "test")
 			});
+
 			if is_snake
 				&& !is_test && !SKIPPED_SUGGESTION_NAMES.contains(&name.as_str())
 				&& !is_component(&function.attrs)
@@ -235,6 +236,7 @@ pub fn suggest_file_components(file: &syn::File) -> Vec<ComponentCandidate> {
 								_ => "<pattern>".to_owned(),
 							})
 						}
+
 						_ => None,
 					})
 					.collect();

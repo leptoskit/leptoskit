@@ -702,7 +702,6 @@ fn extract_origin_from_url(raw: &str) -> Option<String> {
 // ---------------------------------------------------------------------------
 // Authenticated Personal Access Token management endpoints (`/mcp-tokens`)
 // ---------------------------------------------------------------------------
-
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 fn require_first_party_session(
 	current: Option<&axum::Extension<leptoskit_auth::CurrentSession>>,

@@ -73,6 +73,10 @@ pub trait Messages: Send + Sync {
 	///
 	/// `How {count} counts`
 	fn plural_title(&self, count: &str) -> String;
+	/// The postmark: the day it was sent, and what the stamp cost.
+	///
+	/// `Posted on {when, date, full} with a {postage, number, ::currency/EUR} stamp`
+	fn posted(&self, when: ::leptoskit_l10n::DateTime, postage: f64) -> String;
 	/// `{traveler, select, female {She sends her love} male {He sends his love} other {They send their love}}`
 	fn sign_off(&self, traveler: &str) -> String;
 	/// `{sky, select, sunny {The sun has not stopped shining.} rainy {It has rained every afternoon.} other {The weather keeps changing its mind.}}`
@@ -82,6 +86,65 @@ pub trait Messages: Send + Sync {
 /// The `en` messages, from `locales/en.arb`. The template every other locale translates.
 pub struct En;
 
+/// How this locale writes `{…, number}`.
+static EN_NUMBER: ::leptoskit_l10n::NumberPattern = ::leptoskit_l10n::NumberPattern {
+	zero: '0',
+	decimal: ".",
+	group: ",",
+	grouping: [3, 3, 1],
+	fraction: [0, 3],
+	scale: 0,
+	positive: ["", ""],
+	negative: ["-", ""],
+};
+
+/// How this locale writes `{…, number, ::currency/EUR}`.
+static EN_EUR: ::leptoskit_l10n::NumberPattern = ::leptoskit_l10n::NumberPattern {
+	zero: '0',
+	decimal: ".",
+	group: ",",
+	grouping: [3, 3, 1],
+	fraction: [2, 2],
+	scale: 0,
+	positive: ["€", ""],
+	negative: ["-€", ""],
+};
+
+/// How this locale writes `{…, date, full}`.
+static EN_DATE_FULL: ::leptoskit_l10n::DatePattern = ::leptoskit_l10n::DatePattern {
+	zero: '0',
+	parts: &[
+		::leptoskit_l10n::DatePart::Weekday(&[
+			"Sunday",
+			"Monday",
+			"Tuesday",
+			"Wednesday",
+			"Thursday",
+			"Friday",
+			"Saturday",
+		]),
+		::leptoskit_l10n::DatePart::Text(", "),
+		::leptoskit_l10n::DatePart::MonthName(&[
+			"January",
+			"February",
+			"March",
+			"April",
+			"May",
+			"June",
+			"July",
+			"August",
+			"September",
+			"October",
+			"November",
+			"December",
+		]),
+		::leptoskit_l10n::DatePart::Text(" "),
+		::leptoskit_l10n::DatePart::Day(1),
+		::leptoskit_l10n::DatePart::Text(", "),
+		::leptoskit_l10n::DatePart::Year(1),
+	],
+};
+
 impl Messages for En {
 	fn app_title(&self) -> &'static str {
 		"Postcard"
@@ -90,9 +153,11 @@ impl Messages for En {
 		if days == 0 {
 			"Arrived today".to_owned()
 		} else if days.unsigned_abs() == 1 {
-			format!("{days} day away from home")
+			let days_text = EN_NUMBER.format(days);
+			format!("{days_text} day away from home")
 		} else {
-			format!("{days} days away from home")
+			let days_text = EN_NUMBER.format(days);
+			format!("{days_text} days away from home")
 		}
 	}
 	fn days_label(&self) -> &'static str {
@@ -106,23 +171,23 @@ impl Messages for En {
 	}
 	fn letters_waiting(&self, who: &str, count: i64) -> String {
 		if who == "you" {
-			{
-				let count_form = if count.unsigned_abs() == 1 {
-					format!("{count} letter")
-				} else {
-					format!("{count} letters")
-				};
-				format!("You have {count_form} waiting at home")
-			}
+			let count_form = if count.unsigned_abs() == 1 {
+				let count_text = EN_NUMBER.format(count);
+				format!("{count_text} letter")
+			} else {
+				let count_text = EN_NUMBER.format(count);
+				format!("{count_text} letters")
+			};
+			format!("You have {count_form} waiting at home")
 		} else {
-			{
-				let count_form = if count.unsigned_abs() == 1 {
-					format!("{count} letter")
-				} else {
-					format!("{count} letters")
-				};
-				format!("{who} has {count_form} waiting at home")
-			}
+			let count_form = if count.unsigned_abs() == 1 {
+				let count_text = EN_NUMBER.format(count);
+				format!("{count_text} letter")
+			} else {
+				let count_text = EN_NUMBER.format(count);
+				format!("{count_text} letters")
+			};
+			format!("{who} has {count_form} waiting at home")
 		}
 	}
 	fn photos_label(&self) -> &'static str {
@@ -134,11 +199,17 @@ impl Messages for En {
 		} else if count.unsigned_abs() == 1 {
 			"One photo of the sea".to_owned()
 		} else {
-			format!("{count} photos of the sea")
+			let count_text = EN_NUMBER.format(count);
+			format!("{count_text} photos of the sea")
 		}
 	}
 	fn plural_title(&self, count: &str) -> String {
 		format!("How {count} counts")
+	}
+	fn posted(&self, when: ::leptoskit_l10n::DateTime, postage: f64) -> String {
+		let when_text = EN_DATE_FULL.format(when);
+		let postage_text = EN_EUR.format(postage);
+		format!("Posted on {when_text} with a {postage_text} stamp")
 	}
 	fn sign_off(&self, traveler: &str) -> String {
 		match traveler {
@@ -165,6 +236,65 @@ static AR_PLURALS: ::std::sync::LazyLock<::leptoskit_l10n::PluralRules> =
 		::leptoskit_l10n::PluralRules::for_locale(&::leptoskit_l10n::__private::locale("ar"))
 	});
 
+/// How this locale writes `{…, number}`.
+static AR_NUMBER: ::leptoskit_l10n::NumberPattern = ::leptoskit_l10n::NumberPattern {
+	zero: '0',
+	decimal: ".",
+	group: ",",
+	grouping: [3, 3, 1],
+	fraction: [0, 3],
+	scale: 0,
+	positive: ["", ""],
+	negative: ["\u{200e}-", ""],
+};
+
+/// How this locale writes `{…, number, ::currency/EUR}`.
+static AR_EUR: ::leptoskit_l10n::NumberPattern = ::leptoskit_l10n::NumberPattern {
+	zero: '0',
+	decimal: ".",
+	group: ",",
+	grouping: [3, 3, 1],
+	fraction: [2, 2],
+	scale: 0,
+	positive: ["\u{200f}", "\u{a0}€"],
+	negative: ["\u{200f}\u{200e}-", "\u{a0}€"],
+};
+
+/// How this locale writes `{…, date, full}`.
+static AR_DATE_FULL: ::leptoskit_l10n::DatePattern = ::leptoskit_l10n::DatePattern {
+	zero: '0',
+	parts: &[
+		::leptoskit_l10n::DatePart::Weekday(&[
+			"الأحد",
+			"الاثنين",
+			"الثلاثاء",
+			"الأربعاء",
+			"الخميس",
+			"الجمعة",
+			"السبت",
+		]),
+		::leptoskit_l10n::DatePart::Text("، "),
+		::leptoskit_l10n::DatePart::Day(1),
+		::leptoskit_l10n::DatePart::Text(" "),
+		::leptoskit_l10n::DatePart::MonthName(&[
+			"يناير",
+			"فبراير",
+			"مارس",
+			"أبريل",
+			"مايو",
+			"يونيو",
+			"يوليو",
+			"أغسطس",
+			"سبتمبر",
+			"أكتوبر",
+			"نوفمبر",
+			"ديسمبر",
+		]),
+		::leptoskit_l10n::DatePart::Text(" "),
+		::leptoskit_l10n::DatePart::Year(1),
+	],
+};
+
 impl Messages for Ar {
 	fn app_title(&self) -> &'static str {
 		"بطاقة بريدية"
@@ -175,13 +305,16 @@ impl Messages for Ar {
 			::leptoskit_l10n::PluralCategory::One => "يوم واحد بعيد\u{64b}ا عن البيت".to_owned(),
 			::leptoskit_l10n::PluralCategory::Two => "يومان بعيد\u{64b}ا عن البيت".to_owned(),
 			::leptoskit_l10n::PluralCategory::Few => {
-				format!("{days} أيام بعيد\u{64b}ا عن البيت")
+				let days_text = AR_NUMBER.format(days);
+				format!("{days_text} أيام بعيد\u{64b}ا عن البيت")
 			}
 			::leptoskit_l10n::PluralCategory::Many => {
-				format!("{days} يوم\u{64b}ا بعيد\u{64b}ا عن البيت")
+				let days_text = AR_NUMBER.format(days);
+				format!("{days_text} يوم\u{64b}ا بعيد\u{64b}ا عن البيت")
 			}
 			::leptoskit_l10n::PluralCategory::Other => {
-				format!("{days} يوم بعيد\u{64b}ا عن البيت")
+				let days_text = AR_NUMBER.format(days);
+				format!("{days_text} يوم بعيد\u{64b}ا عن البيت")
 			}
 		}
 	}
@@ -205,14 +338,23 @@ impl Messages for Ar {
 			::leptoskit_l10n::PluralCategory::Zero => "لا صور للبحر بعد".to_owned(),
 			::leptoskit_l10n::PluralCategory::One => "صورة واحدة للبحر".to_owned(),
 			::leptoskit_l10n::PluralCategory::Two => "صورتان للبحر".to_owned(),
-			::leptoskit_l10n::PluralCategory::Few => format!("{count} صور للبحر"),
+			::leptoskit_l10n::PluralCategory::Few => {
+				let count_text = AR_NUMBER.format(count);
+				format!("{count_text} صور للبحر")
+			}
 			::leptoskit_l10n::PluralCategory::Many | ::leptoskit_l10n::PluralCategory::Other => {
-				format!("{count} صورة للبحر")
+				let count_text = AR_NUMBER.format(count);
+				format!("{count_text} صورة للبحر")
 			}
 		}
 	}
 	fn plural_title(&self, count: &str) -> String {
 		format!("كيف ي\u{64f}عد\u{651} {count}")
+	}
+	fn posted(&self, when: ::leptoskit_l10n::DateTime, postage: f64) -> String {
+		let when_text = AR_DATE_FULL.format(when);
+		let postage_text = AR_EUR.format(postage);
+		format!("أ\u{64f}رسلت يوم {when_text} بطابع سعره {postage_text}")
 	}
 	fn sign_off(&self, traveler: &str) -> String {
 		match traveler {
@@ -233,6 +375,52 @@ impl Messages for Ar {
 /// The `ja` messages, from `locales/ja.arb`.
 pub struct Ja;
 
+/// How this locale writes `{…, number}`.
+static JA_NUMBER: ::leptoskit_l10n::NumberPattern = ::leptoskit_l10n::NumberPattern {
+	zero: '0',
+	decimal: ".",
+	group: ",",
+	grouping: [3, 3, 1],
+	fraction: [0, 3],
+	scale: 0,
+	positive: ["", ""],
+	negative: ["-", ""],
+};
+
+/// How this locale writes `{…, number, ::currency/EUR}`.
+static JA_EUR: ::leptoskit_l10n::NumberPattern = ::leptoskit_l10n::NumberPattern {
+	zero: '0',
+	decimal: ".",
+	group: ",",
+	grouping: [3, 3, 1],
+	fraction: [2, 2],
+	scale: 0,
+	positive: ["€", ""],
+	negative: ["-€", ""],
+};
+
+/// How this locale writes `{…, date, full}`.
+static JA_DATE_FULL: ::leptoskit_l10n::DatePattern = ::leptoskit_l10n::DatePattern {
+	zero: '0',
+	parts: &[
+		::leptoskit_l10n::DatePart::Year(1),
+		::leptoskit_l10n::DatePart::Text("年"),
+		::leptoskit_l10n::DatePart::Month(1),
+		::leptoskit_l10n::DatePart::Text("月"),
+		::leptoskit_l10n::DatePart::Day(1),
+		::leptoskit_l10n::DatePart::Text("日"),
+		::leptoskit_l10n::DatePart::Weekday(&[
+			"日曜日",
+			"月曜日",
+			"火曜日",
+			"水曜日",
+			"木曜日",
+			"金曜日",
+			"土曜日",
+		]),
+	],
+};
+
 impl Messages for Ja {
 	fn app_title(&self) -> &'static str {
 		"絵はがき"
@@ -241,7 +429,8 @@ impl Messages for Ja {
 		if days == 0 {
 			"今日到着しました".to_owned()
 		} else {
-			format!("家を離れて{days}日目")
+			let days_text = JA_NUMBER.format(days);
+			format!("家を離れて{days_text}日目")
 		}
 	}
 	fn days_label(&self) -> &'static str {
@@ -255,15 +444,17 @@ impl Messages for Ja {
 	}
 	fn letters_waiting(&self, who: &str, count: i64) -> String {
 		if who == "you" {
-			{
-				let count_form = format!("{count}通");
-				format!("家に手紙が{count_form}届いています")
-			}
+			let count_form = {
+				let count_text = JA_NUMBER.format(count);
+				format!("{count_text}通")
+			};
+			format!("家に手紙が{count_form}届いています")
 		} else {
-			{
-				let count_form = format!("{count}通");
-				format!("{who}さんの家に手紙が{count_form}届いています")
-			}
+			let count_form = {
+				let count_text = JA_NUMBER.format(count);
+				format!("{count_text}通")
+			};
+			format!("{who}さんの家に手紙が{count_form}届いています")
 		}
 	}
 	fn photos_label(&self) -> &'static str {
@@ -273,11 +464,17 @@ impl Messages for Ja {
 		if count == 0 {
 			"海の写真はまだありません".to_owned()
 		} else {
-			format!("海の写真が{count}枚")
+			let count_text = JA_NUMBER.format(count);
+			format!("海の写真が{count_text}枚")
 		}
 	}
 	fn plural_title(&self, count: &str) -> String {
 		format!("{count}の数え方")
+	}
+	fn posted(&self, when: ::leptoskit_l10n::DateTime, postage: f64) -> String {
+		let when_text = JA_DATE_FULL.format(when);
+		let postage_text = JA_EUR.format(postage);
+		format!("{when_text}に{postage_text}の切手で投函")
 	}
 	fn sign_off(&self, _traveler: &str) -> String {
 		"愛をこめて".to_owned()
@@ -300,6 +497,65 @@ static PL_PLURALS: ::std::sync::LazyLock<::leptoskit_l10n::PluralRules> =
 		::leptoskit_l10n::PluralRules::for_locale(&::leptoskit_l10n::__private::locale("pl"))
 	});
 
+/// How this locale writes `{…, number}`.
+static PL_NUMBER: ::leptoskit_l10n::NumberPattern = ::leptoskit_l10n::NumberPattern {
+	zero: '0',
+	decimal: ",",
+	group: "\u{a0}",
+	grouping: [3, 3, 2],
+	fraction: [0, 3],
+	scale: 0,
+	positive: ["", ""],
+	negative: ["-", ""],
+};
+
+/// How this locale writes `{…, number, ::currency/EUR}`.
+static PL_EUR: ::leptoskit_l10n::NumberPattern = ::leptoskit_l10n::NumberPattern {
+	zero: '0',
+	decimal: ",",
+	group: "\u{a0}",
+	grouping: [3, 3, 2],
+	fraction: [2, 2],
+	scale: 0,
+	positive: ["", "\u{a0}€"],
+	negative: ["-", "\u{a0}€"],
+};
+
+/// How this locale writes `{…, date, full}`.
+static PL_DATE_FULL: ::leptoskit_l10n::DatePattern = ::leptoskit_l10n::DatePattern {
+	zero: '0',
+	parts: &[
+		::leptoskit_l10n::DatePart::Weekday(&[
+			"niedziela",
+			"poniedziałek",
+			"wtorek",
+			"środa",
+			"czwartek",
+			"piątek",
+			"sobota",
+		]),
+		::leptoskit_l10n::DatePart::Text(", "),
+		::leptoskit_l10n::DatePart::Day(1),
+		::leptoskit_l10n::DatePart::Text(" "),
+		::leptoskit_l10n::DatePart::MonthName(&[
+			"stycznia",
+			"lutego",
+			"marca",
+			"kwietnia",
+			"maja",
+			"czerwca",
+			"lipca",
+			"sierpnia",
+			"września",
+			"października",
+			"listopada",
+			"grudnia",
+		]),
+		::leptoskit_l10n::DatePart::Text(" "),
+		::leptoskit_l10n::DatePart::Year(1),
+	],
+};
+
 impl Messages for Pl {
 	fn app_title(&self) -> &'static str {
 		"Pocztówka"
@@ -310,12 +566,17 @@ impl Messages for Pl {
 		} else {
 			match PL_PLURALS.category(days) {
 				::leptoskit_l10n::PluralCategory::One => {
-					format!("{days} dzień poza domem")
+					let days_text = PL_NUMBER.format(days);
+					format!("{days_text} dzień poza domem")
 				}
 				::leptoskit_l10n::PluralCategory::Few | ::leptoskit_l10n::PluralCategory::Many => {
-					format!("{days} dni poza domem")
+					let days_text = PL_NUMBER.format(days);
+					format!("{days_text} dni poza domem")
 				}
-				_ => format!("{days} dnia poza domem"),
+				_ => {
+					let days_text = PL_NUMBER.format(days);
+					format!("{days_text} dnia poza domem")
+				}
 			}
 		}
 	}
@@ -330,25 +591,45 @@ impl Messages for Pl {
 	}
 	fn letters_waiting(&self, who: &str, count: i64) -> String {
 		if who == "you" {
-			{
-				let count_form = match PL_PLURALS.category(count) {
-					::leptoskit_l10n::PluralCategory::One => format!("{count} list"),
-					::leptoskit_l10n::PluralCategory::Few => format!("{count} listy"),
-					::leptoskit_l10n::PluralCategory::Many => format!("{count} listów"),
-					_ => format!("{count} listu"),
-				};
-				format!("W domu czeka na ciebie {count_form}")
-			}
+			let count_form = match PL_PLURALS.category(count) {
+				::leptoskit_l10n::PluralCategory::One => {
+					let count_text = PL_NUMBER.format(count);
+					format!("{count_text} list")
+				}
+				::leptoskit_l10n::PluralCategory::Few => {
+					let count_text = PL_NUMBER.format(count);
+					format!("{count_text} listy")
+				}
+				::leptoskit_l10n::PluralCategory::Many => {
+					let count_text = PL_NUMBER.format(count);
+					format!("{count_text} listów")
+				}
+				_ => {
+					let count_text = PL_NUMBER.format(count);
+					format!("{count_text} listu")
+				}
+			};
+			format!("W domu czeka na ciebie {count_form}")
 		} else {
-			{
-				let count_form = match PL_PLURALS.category(count) {
-					::leptoskit_l10n::PluralCategory::One => format!("{count} list"),
-					::leptoskit_l10n::PluralCategory::Few => format!("{count} listy"),
-					::leptoskit_l10n::PluralCategory::Many => format!("{count} listów"),
-					_ => format!("{count} listu"),
-				};
-				format!("W domu na {who} czeka {count_form}")
-			}
+			let count_form = match PL_PLURALS.category(count) {
+				::leptoskit_l10n::PluralCategory::One => {
+					let count_text = PL_NUMBER.format(count);
+					format!("{count_text} list")
+				}
+				::leptoskit_l10n::PluralCategory::Few => {
+					let count_text = PL_NUMBER.format(count);
+					format!("{count_text} listy")
+				}
+				::leptoskit_l10n::PluralCategory::Many => {
+					let count_text = PL_NUMBER.format(count);
+					format!("{count_text} listów")
+				}
+				_ => {
+					let count_text = PL_NUMBER.format(count);
+					format!("{count_text} listu")
+				}
+			};
+			format!("W domu na {who} czeka {count_form}")
 		}
 	}
 	fn photos_label(&self) -> &'static str {
@@ -361,14 +642,23 @@ impl Messages for Pl {
 			match PL_PLURALS.category(count) {
 				::leptoskit_l10n::PluralCategory::One => "Jedno zdjęcie morza".to_owned(),
 				::leptoskit_l10n::PluralCategory::Many => {
-					format!("{count} zdjęć morza")
+					let count_text = PL_NUMBER.format(count);
+					format!("{count_text} zdjęć morza")
 				}
-				_ => format!("{count} zdjęcia morza"),
+				_ => {
+					let count_text = PL_NUMBER.format(count);
+					format!("{count_text} zdjęcia morza")
+				}
 			}
 		}
 	}
 	fn plural_title(&self, count: &str) -> String {
 		format!("Jak liczy się {count}")
+	}
+	fn posted(&self, when: ::leptoskit_l10n::DateTime, postage: f64) -> String {
+		let when_text = PL_DATE_FULL.format(when);
+		let postage_text = PL_EUR.format(postage);
+		format!("Wysłano: {when_text}, znaczek za {postage_text}")
 	}
 	fn sign_off(&self, traveler: &str) -> String {
 		if matches!(traveler, "female" | "male") {
@@ -389,6 +679,65 @@ impl Messages for Pl {
 /// The `pt-BR` messages, from `locales/pt-BR.arb`. Messages it leaves out fall back to `En`: `lettersWaiting`, `photosLabel`, `pluralTitle`, `signOff`, `weather`.
 pub struct PtBr;
 
+/// How this locale writes `{…, number}`.
+static PT_BR_NUMBER: ::leptoskit_l10n::NumberPattern = ::leptoskit_l10n::NumberPattern {
+	zero: '0',
+	decimal: ",",
+	group: ".",
+	grouping: [3, 3, 1],
+	fraction: [0, 3],
+	scale: 0,
+	positive: ["", ""],
+	negative: ["-", ""],
+};
+
+/// How this locale writes `{…, number, ::currency/EUR}`.
+static PT_BR_EUR: ::leptoskit_l10n::NumberPattern = ::leptoskit_l10n::NumberPattern {
+	zero: '0',
+	decimal: ",",
+	group: ".",
+	grouping: [3, 3, 1],
+	fraction: [2, 2],
+	scale: 0,
+	positive: ["€\u{a0}", ""],
+	negative: ["-€\u{a0}", ""],
+};
+
+/// How this locale writes `{…, date, full}`.
+static PT_BR_DATE_FULL: ::leptoskit_l10n::DatePattern = ::leptoskit_l10n::DatePattern {
+	zero: '0',
+	parts: &[
+		::leptoskit_l10n::DatePart::Weekday(&[
+			"domingo",
+			"segunda-feira",
+			"terça-feira",
+			"quarta-feira",
+			"quinta-feira",
+			"sexta-feira",
+			"sábado",
+		]),
+		::leptoskit_l10n::DatePart::Text(", "),
+		::leptoskit_l10n::DatePart::Day(1),
+		::leptoskit_l10n::DatePart::Text(" de "),
+		::leptoskit_l10n::DatePart::MonthName(&[
+			"janeiro",
+			"fevereiro",
+			"março",
+			"abril",
+			"maio",
+			"junho",
+			"julho",
+			"agosto",
+			"setembro",
+			"outubro",
+			"novembro",
+			"dezembro",
+		]),
+		::leptoskit_l10n::DatePart::Text(" de "),
+		::leptoskit_l10n::DatePart::Year(1),
+	],
+};
+
 impl Messages for PtBr {
 	fn app_title(&self) -> &'static str {
 		"Cartão-postal"
@@ -397,9 +746,11 @@ impl Messages for PtBr {
 		if days == 0 {
 			"Cheguei hoje".to_owned()
 		} else if days.unsigned_abs() <= 1 {
-			format!("{days} dia longe de casa")
+			let days_text = PT_BR_NUMBER.format(days);
+			format!("{days_text} dia longe de casa")
 		} else {
-			format!("{days} dias longe de casa")
+			let days_text = PT_BR_NUMBER.format(days);
+			format!("{days_text} dias longe de casa")
 		}
 	}
 	fn days_label(&self) -> &'static str {
@@ -423,11 +774,17 @@ impl Messages for PtBr {
 		} else if count.unsigned_abs() <= 1 {
 			"Uma foto do mar".to_owned()
 		} else {
-			format!("{count} fotos do mar")
+			let count_text = PT_BR_NUMBER.format(count);
+			format!("{count_text} fotos do mar")
 		}
 	}
 	fn plural_title(&self, count: &str) -> String {
 		En.plural_title(count)
+	}
+	fn posted(&self, when: ::leptoskit_l10n::DateTime, postage: f64) -> String {
+		let when_text = PT_BR_DATE_FULL.format(when);
+		let postage_text = PT_BR_EUR.format(postage);
+		format!("Enviado em {when_text}, com selo de {postage_text}")
 	}
 	fn sign_off(&self, traveler: &str) -> String {
 		En.sign_off(traveler)

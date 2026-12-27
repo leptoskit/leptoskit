@@ -612,6 +612,35 @@ pub fn long_press_actions_with(
 	))
 }
 
+/// W3C actions that hold the middle of a driver's element for `duration_ms`.
+///
+/// # Errors
+///
+/// The duration is zero.
+pub(super) fn hold_element_actions(
+	pointer_type: &str,
+	element: &str,
+	duration_ms: u64,
+) -> Result<Value, Error> {
+	positive_duration(duration_ms)?;
+	Ok(pointer(
+		pointer_type,
+		"leptoskit-hold",
+		&json!([
+			{
+				"type": "pointerMove",
+				"duration": 0,
+				"origin": { crate::webdriver::ELEMENT_KEY: element },
+				"x": 0,
+				"y": 0
+			},
+			{"type": "pointerDown", "button": 0},
+			{"type": "pause", "duration": duration_ms},
+			{"type": "pointerUp", "button": 0}
+		]),
+	))
+}
+
 /// W3C actions for a one-pointer drag.
 ///
 /// # Errors
@@ -1549,6 +1578,7 @@ mod tests {
 			MOVE_MS,
 		)
 		.unwrap();
+
 		assert_eq!(pan[0]["actions"][2]["x"], 10 + PAN_DISTANCE);
 		const _: () = assert!(PAN_DISTANCE > 18);
 		const _: () = assert!(HOLD_MS > 500);
@@ -1629,6 +1659,7 @@ mod tests {
 		assert!(injects.len() >= 2, "down and the later positions");
 		let down = injects[0]["events"].as_array().expect("events");
 		assert!(event_has(down, "ABS_MT_SLOT", 0));
+
 		assert!(event_has(down, "ABS_MT_SLOT", 1));
 		assert!(event_has(down, "ABS_MT_POSITION_X", 160));
 		assert!(event_has(down, "ABS_MT_POSITION_X", 240));

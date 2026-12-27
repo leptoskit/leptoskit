@@ -255,6 +255,16 @@ use real system sensors, desktop has no sensor, and the browser uses Generic Sen
 `DeviceMotion`.
 <!-- {/p_accelerometerSummary} -->
 
+<!-- {@p_accessibilitySummary} -->
+Add `{{ plugin_accessibility.package.name }}` as a direct dependency and select the
+`{{ plugin_accessibility.package.metadata.leptoskit.runtime.name }}` plugin in
+`native.plugins`; the generated iOS, Android, macOS, Windows, Linux, terminal, and
+HarmonyOS apps discover it from Cargo metadata and register it. Guests enable the `guest`
+feature and reuse `guest::Accessibility` rather than resolving the plugin on every call. A
+setting the platform doesn't tell apps about is `None`, and an announcement succeeds
+whether or not a screen reader is running.
+<!-- {/p_accessibilitySummary} -->
+
 <!-- {@p_android_alarm_managerSummary} -->
 Add `{{ plugin_android_alarm_manager.package.name }}` as a direct dependency and select
 the `{{ plugin_android_alarm_manager.package.metadata.leptoskit.runtime.name }}` plugin
@@ -744,10 +754,9 @@ outcomes and never invents a success.
 <!-- {@p_localizationSummary} -->
 Add `{{ plugin_localization.package.name }}` as a direct dependency and select the
 `{{ plugin_localization.package.metadata.leptoskit.runtime.name }}` plugin in
-`native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
-Linux, Windows, and terminal hosts automatically register it where it has a Rust
-implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
-explicit registration in a custom host. Guests enable the `guest` feature and reuse
+`native.plugins`; the generated iOS, Android, macOS, Windows, Linux, terminal, and
+HarmonyOS apps discover it from Cargo metadata and register it. A host you wrote yourself
+registers it explicitly. Guests enable the `guest` feature and reuse
 `guest::Localization` rather than resolving the plugin on every call. Each snapshot
 reflects current platform state, no global locale is mutated, and a host should re-query
 after the application resumes.
@@ -1552,6 +1561,12 @@ deterministic record-and-replay of native Wasm guests. It has no platform code, 
 hosts, replayers, CLI commands, and debugger front ends share one format.
 <!-- {/traceSummary} -->
 
+<!-- {@reviewSummary} -->
+Guided reviews for leptoskit apps: the tour of a change, the room that the reviewer
+and the agent share while they walk through it, and what changed on screen between the
+version before the change and the one after it.
+<!-- {/reviewSummary} -->
+
 <!-- {@adminSummary} -->
 Deployable admin web application for a leptoskit site covering product analytics,
 messaging, infrastructure status, accounts, organizations, and interactive guides,
@@ -1679,7 +1694,7 @@ iOS, watchOS, macOS, Android, Wear OS, and HarmonyOS.
 Add `{{ plugin_dev_client.package.name }}` as a direct dependency and select the
 `{{ plugin_dev_client.package.metadata.leptoskit.runtime.name }}` plugin in
 `native.plugins`. Connects a development phone to a local `leptoskit dev` session via
-the run's scoped QR-code capability URL, restricting connections to local network hosts.
+the run's scoped QR-code capability URL, on the local network or over `https`.
 <!-- {/p_dev_clientSummary} -->
 
 <!-- {@p_watch_syncSummary} -->

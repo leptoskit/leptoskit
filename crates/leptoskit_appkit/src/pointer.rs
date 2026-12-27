@@ -25,6 +25,8 @@ use objc2_app_kit::NSGestureRecognizerDelegate;
 use objc2_app_kit::NSTrackingArea;
 use objc2_app_kit::NSTrackingAreaOptions;
 use objc2_app_kit::NSView;
+use objc2_app_kit::NSWindow;
+use objc2_foundation::NSPoint;
 use objc2_foundation::NSRect;
 use objc2_foundation::NSString;
 
@@ -63,25 +65,9 @@ define_class!(
 
 		#[unsafe(method(secondaryClick:))]
 		fn secondary_click(&self, click: &NSClickGestureRecognizer) {
-			// The surface counts from the top left corner of the window's
-			// content, which is flipped as every view here is.
-			let content = click
-				.view()
-				.and_then(|view| view.window())
-				.and_then(|window| window.contentView());
-			let Some(content) = content else {
-				return;
-			};
-			let point = click.locationInView(Some(&content));
-			let y = if content.isFlipped() {
-				point.y
-			} else {
-				content.bounds().size.height - point.y
-			};
-			self.emit(&NativeEvent::ContextMenu {
-				x: point.x as f32,
-				y: y as f32,
-			});
+			if let Some(window) = click.view().and_then(|view| view.window()) {
+				self.ask_for_menu(&window, click.locationInView(None));
+			}
 		}
 	}
 
@@ -89,10 +75,19 @@ define_class!(
 
 	// SAFETY: the method has the selector and types the protocol declares.
 	unsafe impl NSGestureRecognizerDelegate for PointerTarget {
-		/// Leaves the primary button to the view, except with Control held.
+		/// Leaves the primary button to the view, except with Control held,
+		/// and the secondary one to [`open_menu`] in a window without the
+		/// keyboard.
 		#[unsafe(method(gestureRecognizer:shouldAttemptToRecognizeWithEvent:))]
-		fn should_attempt(&self, _recognizer: &NSGestureRecognizer, event: &NSEvent) -> bool {
-			event.modifierFlags().contains(NSEventModifierFlags::Control)
+		fn should_attempt(&self, recognizer: &NSGestureRecognizer, event: &NSEvent) -> bool {
+			if is_secondary(recognizer) {
+				recognizer
+					.view()
+					.and_then(|view| view.window())
+					.is_some_and(|window| window.isKeyWindow())
+			} else {
+				event.modifierFlags().contains(NSEventModifierFlags::Control)
+			}
 		}
 	}
 );
@@ -104,11 +99,74 @@ impl PointerTarget {
 		unsafe { msg_send![super(this), init] }
 	}
 
+	/// Reports a secondary click at `place`, in the window's coordinates.
+	fn ask_for_menu(&self, window: &NSWindow, place: NSPoint) {
+		let Some(content) = window.contentView() else {
+			return;
+		};
+		// The surface counts from the top left corner of the window's content,
+		// which is flipped as every view here is.
+		let point = content.convertPoint_fromView(place, None);
+		let y = if content.isFlipped() {
+			point.y
+		} else {
+			content.bounds().size.height - point.y
+		};
+		self.emit(&NativeEvent::ContextMenu {
+			x: point.x as f32,
+			y: y as f32,
+		});
+	}
+
 	fn emit(&self, event: &NativeEvent) {
 		// A listener may replace the view that owns this target.
 		let _keep_alive = self.retain();
 		self.ivars().sink.emit(self.ivars().node, event);
 	}
+}
+
+/// Whether a recognizer listens to the secondary button.
+fn is_secondary(recognizer: &NSGestureRecognizer) -> bool {
+	recognizer
+		.downcast_ref::<NSClickGestureRecognizer>()
+		.is_some_and(|click| click.buttonMask() == SECONDARY_BUTTON)
+}
+
+/// Opens the menu under the pointer in a window that doesn't have the
+/// keyboard, and returns whether there is one. Up to macOS 26, no recognizer
+/// hears of the secondary button there, and the click goes to the views.
+pub(crate) fn open_menu(event: &NSEvent, window: &NSWindow) -> bool {
+	if window.isKeyWindow() {
+		return false;
+	}
+
+	let place = event.locationInWindow();
+	let mut next = window.contentView().and_then(|content| {
+		// SAFETY: the superview of a window's content is its frame, which
+		// lives as long as the window.
+		let frame = unsafe { content.superview() };
+		content.hitTest(frame.map_or(place, |frame| frame.convertPoint_fromView(place, None)))
+	});
+
+	while let Some(view) = next {
+		let target = view
+			.gestureRecognizers()
+			.iter()
+			.find(|click| is_secondary(click))
+			.and_then(|click| click.target())
+			.and_then(|target| target.downcast::<PointerTarget>().ok());
+
+		if let Some(target) = target {
+			target.ask_for_menu(window, place);
+
+			return true;
+		}
+
+		// SAFETY: the view was just found in the window, which keeps it.
+		next = unsafe { view.superview() };
+	}
+
+	false
 }
 
 /// What one view has in place for the pointer now.
@@ -166,6 +224,8 @@ impl Pointer {
 			self.stop_menu(view);
 		} else if self.menu.is_none() {
 			let target = PointerTarget::new(mtm, node, Rc::clone(sink));
+			// AppKit reports a Control-click as a click of the primary button,
+			// so it needs its own recognizer.
 			let clicks = [SECONDARY_BUTTON, PRIMARY_BUTTON].map(|button| {
 				// SAFETY: `secondaryClick:` takes the recognizer that sends
 				// it, and `menu` keeps the target for as long as the view has
@@ -178,13 +238,7 @@ impl Pointer {
 					)
 				};
 				click.setButtonMask(button);
-
-				// AppKit reports a Control-click as a click of the primary
-				// button, so it needs its own recognizer.
-				if button == PRIMARY_BUTTON {
-					click.setDelegate(Some(ProtocolObject::from_ref(&*target)));
-				}
-
+				click.setDelegate(Some(ProtocolObject::from_ref(&*target)));
 				view.addGestureRecognizer(&click);
 				click
 			});

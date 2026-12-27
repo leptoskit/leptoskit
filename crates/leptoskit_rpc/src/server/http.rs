@@ -327,6 +327,7 @@ impl Server {
 			}
 
 			let mut prefixes = vec![self.inner.route_prefix.clone()];
+
 			if self.inner.transports.json && self.inner.route_prefix != LEGACY_ROUTE_PREFIX {
 				prefixes.push(LEGACY_ROUTE_PREFIX.to_owned());
 			}
@@ -362,6 +363,7 @@ impl Server {
 			Ok(identity) => identity,
 			Err(error) => return failure(&error),
 		};
+
 		let guards = &self.inner.guards;
 		let checked = guards
 			.check(&super::Call {
@@ -599,6 +601,7 @@ impl Server {
 			crate::wire::Transport::Json,
 			request_id,
 		);
+
 		match guards.within(&registration.limits, run).await? {
 			crate::wire::WireBody::Json(value) => Ok(value),
 			crate::wire::WireBody::Wire(bytes) => leptoskit_wire::to_json_value(&bytes)

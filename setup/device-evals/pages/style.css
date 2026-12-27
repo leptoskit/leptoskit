@@ -1,0 +1,42 @@
+body {
+	font: 18px/1.5 system-ui;
+	margin: 0;
+}
+main {
+	margin: auto;
+	max-width: 40rem;
+	padding: 1rem;
+}
+label {
+	display: block;
+	margin: 1rem 0;
+}
+label.row input {
+	width: auto;
+}
+input,
+select,
+textarea {
+	box-sizing: border-box;
+	font: inherit;
+	width: 100%;
+}
+button {
+	font: inherit;
+	padding: 0.5rem 1rem;
+}
+li {
+	align-items: center;
+	display: flex;
+	justify-content: space-between;
+	padding: 0.5rem 0;
+}
+.round {
+	border-radius: 50%;
+	font-size: 2rem;
+	height: 6rem;
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+	width: 6rem;
+}

@@ -212,6 +212,7 @@ fn problem(start: Option<Start>) -> Option<Element> {
 pub(crate) fn page(viewer: &Viewer, sign_in: &SignIn, start: Option<Start>) -> Element {
 	let site = &sign_in.site;
 	let busy = start.is_some_and(|start| start.provider.is_pending());
+
 	let go = move |button: Element, switch: bool| match start {
 		Some(start) => button.on_press(move || start.go(switch)),
 		None => button,
@@ -269,6 +270,7 @@ pub(crate) fn page(viewer: &Viewer, sign_in: &SignIn, start: Option<Start>) -> E
 				Some(who) => format!("You're signed in as {who}, but this account isn't an admin."),
 				None => format!("The account you signed in with on {site} isn't an admin here."),
 			};
+
 			View()
 				.class("flex-col gap-5")
 				.test_id("refusal")

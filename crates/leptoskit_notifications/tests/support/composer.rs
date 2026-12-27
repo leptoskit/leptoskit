@@ -329,7 +329,6 @@ fn field<'a>(items: &'a [Value], name: &str) -> Vec<&'a str> {
 }
 
 // ── Send history ──────────────────────────────────────────────────────
-
 /// Seven sends come back newest first, three to a page, in three pages,
 /// each send once; a state filter keeps only the sends in that state.
 pub async fn the_list_pages_newest_first(service: &Service) {
@@ -1236,7 +1235,6 @@ pub async fn several_sends_are_counted_at_once(service: &Service) {
 }
 
 // ── Audience catalogue ────────────────────────────────────────────────
-
 /// Marks `endpoint` as its provider would on answering that the device is
 /// gone.
 async fn invalidate(service: &Service, endpoint: Uuid) {
@@ -1858,7 +1856,6 @@ pub async fn only_the_app_reads_the_catalogue(service: &Service) {
 }
 
 // ── Campaigns ─────────────────────────────────────────────────────────
-
 /// Who acts in these checks, as the app's server would name them.
 const ADA: &str = "ada@example.test";
 const GRACE: &str = "grace@example.test";
@@ -3036,7 +3033,6 @@ pub async fn racing_saves_keep_one(service: &Service) {
 }
 
 // ── Recurring sends ───────────────────────────────────────────────────
-
 /// A recurrence that can be created as it is: a reminder for
 /// `recipients`, every day at 09:00 UTC.
 fn daily(name: &str, recipients: &[Uuid]) -> Value {
@@ -3680,6 +3676,7 @@ pub async fn recurrences_are_bounded_and_refused_by_name(service: &Service) {
 		"note",
 	)
 	.await;
+
 	assert_eq!(
 		counted(&service.db, "SELECT count(*) FROM recurrences".to_owned()).await,
 		0,

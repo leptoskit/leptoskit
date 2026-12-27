@@ -20,8 +20,8 @@ name: deploy cloud candidate
 #     review gate), shares the `cloud-production` concurrency lock
 #     (`cancel-in-progress: false`) with `deploy-cloud-release.yml` and
 #     `sync-cloud-secrets.yml`, re-checks release ordering immediately before
-#     reading `OP_SERVICE_ACCOUNT_TOKEN`, and delegates to `deploy_cloud_release.sh`
-#     in `LK_DEPLOY_MODE=candidate`.
+#     reading `OP_SERVICE_ACCOUNT_TOKEN`, and delegates to `release_cloud.sh` in
+#     `LK_DEPLOY_MODE=candidate`. A rollback is of the images alone.
 on:
   workflow_dispatch:
     inputs:
@@ -50,7 +50,7 @@ on:
         default: ""
         type: string
       preflight_only:
-        description: "Run server-side dry-run + TLS SMTP connectivity preflight only (default true; zero cluster mutations)"
+        description: "Only find out whether it could be rolled out: server-side dry-runs and TLS SMTP connectivity (default true; what serves is not changed)"
         required: false
         default: true
         type: boolean
@@ -228,4 +228,4 @@ jobs:
           WORKER_DIGEST: ${{ needs.preflight.outputs.worker_digest }}
           BUILDER_DIGEST: ${{ needs.preflight.outputs.builder_digest }}
           NOTIFICATIONS_DIGEST: ${{ needs.preflight.outputs.notifications_digest }}
-        run: bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/deploy_cloud_release.sh
+        run: bash setup/scripts/with_cloud_release_secrets.sh bash setup/scripts/release_cloud.sh

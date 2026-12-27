@@ -181,6 +181,7 @@ mod queries;
 mod query;
 mod retry;
 mod scope;
+
 mod signal;
 
 mod state;
@@ -265,6 +266,7 @@ pub use query::FetchOptions;
 pub use query::QueryInfo;
 pub use query::QuerySignals;
 pub use retry::Backoff;
+pub use retry::FinalErrors;
 pub use retry::Retry;
 pub use retry::RetryDelay;
 pub use retry::RetryPolicy;

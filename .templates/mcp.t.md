@@ -29,6 +29,15 @@ Edit these blocks, then run `mdt update` (`devenv shell docs:update`).
 | `trace_inspect` | `lk debug replay <trace> --until <step>` | Replays up to before a tape step and prints the committed element tree at that moment |
 <!-- {/mcpTraceTools} -->
 
+<!-- {@mcpReviewTools} -->
+| Tool | CLI equivalent | What it does |
+| --- | --- | --- |
+| `review_plan` | `lk review plan <file>` | Writes the tour the reviewer follows, or replaces it |
+| `review_status` | `lk review status` | Says where the review stands: both builds, the screen the reviewer is on, what is different there, and what they asked for |
+| `review_wait` | `lk review wait --after <entry>` | Waits until the reviewer comments, marks a step, or gives a verdict, and says what they did |
+| `review_act` | `lk review say`, `go`, `show`, and `answer` | Speaks to the reviewer, takes them to a step or a version, or answers a comment |
+<!-- {/mcpReviewTools} -->
+
 <!-- {@mcpCloudTools} -->
 | Tool | What it does |
 | --- | --- |
@@ -37,6 +46,7 @@ Edit these blocks, then run `mdt update` (`devenv shell docs:update`).
 | `cloud_status` | Reads environment state, readiness, live URL, and replica health |
 | `cloud_logs` | Fetches recent runtime logs for an environment |
 | `cloud_secrets_list` | Lists secret **names** only (never reveals secret values) |
+| `cloud_test_status` | Reads an environment's Test & Seeding MCP policy, limits, and endpoint URL (read-only) |
 | `cloud_invite_redeem` | Redeems an operator invite code for invite-only clouds |
 | `cloud_env_wake` | Wakes a hibernated preview or scale-to-zero environment |
 | `cloud_billing_status` | Checks current plan, usage metering, and payment status |
@@ -55,11 +65,12 @@ Edit these blocks, then run `mdt update` (`devenv shell docs:update`).
 <!-- {/mcpCloudSecurityRules} -->
 
 <!-- {@deviceSnapshotLoop} -->
-Prefer `snapshot` over `screenshot` when driving simulators, emulators, or desktop windows:
+LeptosKit controls simulators, emulators, connected phones, browsers, and desktop windows, whatever app is on them. Read the screen, act on what it lists, and read it again:
 
-1. Call `snapshot` to capture the accessibility tree with stable `@eN` locator refs (and `eN@<hash>` drift guards). Pass `unchanged_since` to skip redundant payload transfer when the UI has not changed.
-2. Call `control` using the `@eN` ref (press, type, scroll, back, deep link) rather than fragile pixel coordinates.
-3. Fall back to `screenshot` only when inspecting visual styling or pixel layout; `max_edge` defaults to `1568` px (pass `0` for native resolution) and returns `scale_x` / `scale_y` factors when mapping coordinates.
+1. Take a `snapshot`: the screen as text, with a ref such as `@e3` for everything that takes input. It is cheaper than a `screenshot` and leaves nothing to guess.
+2. Act on a ref or on visible text (`tap`, `enter_text`, `scroll_to`, `press_key`, `back`). Refs stay valid for later commands, and an element that moved or is under the keyboard is found again.
+3. End the action with the new screen: `--show` on the command line, or a `snapshot` step at the end of the MCP `control` call. Several steps in one call save a round trip each.
+4. Take a `screenshot` only to judge how something looks.
 <!-- {/deviceSnapshotLoop} -->
 
 <!-- {@mcpAppBestPractices} -->

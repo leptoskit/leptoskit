@@ -969,7 +969,6 @@ fn all_transports() -> config::PushConfig {
 }
 
 // Enrollment.
-
 #[tokio::test(flavor = "multi_thread")]
 async fn enrollment_is_authenticated_and_bounded() {
 	let mock = Mock::new();
@@ -1227,7 +1226,6 @@ async fn revocation_is_owner_only_and_ends_queued_deliveries() {
 }
 
 // Endpoint identity, rotation, and re-registration.
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_browser_that_rotates_its_keys_keeps_its_endpoint() {
 	let mock = Mock::new();
@@ -1547,7 +1545,6 @@ async fn the_endpoint_list_is_bounded_and_paginated() {
 }
 
 // The app's status query.
-
 #[tokio::test(flavor = "multi_thread")]
 async fn only_the_app_reads_delivery_status() {
 	let mock = Mock::new();
@@ -1602,7 +1599,6 @@ async fn only_the_app_reads_delivery_status() {
 }
 
 // The fanout and the wire.
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_send_fans_out_one_delivery_per_endpoint() {
 	let mock = Mock::new();
@@ -2736,7 +2732,6 @@ async fn two_services_in_one_process_keep_their_own_credentials() {
 }
 
 // Transient failures and retries.
-
 #[tokio::test(flavor = "multi_thread")]
 async fn transient_failures_retry_and_recover() {
 	let mock = Mock::new();
@@ -2853,7 +2848,6 @@ async fn eight_attempts_are_eight_not_nine() {
 }
 
 // Permanent failures and invalidation.
-
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unregistered_credential_ends_and_invalidates() {
 	let mock = Mock::new();
@@ -3019,7 +3013,6 @@ async fn the_web_push_gone_answers_invalidate_too() {
 }
 
 // Payload limits, on the encoded bytes.
-
 #[tokio::test(flavor = "multi_thread")]
 async fn oversized_payloads_drop_data_first_and_end_clearly() {
 	let mock = Mock::new();
@@ -3151,7 +3144,6 @@ async fn oversized_payloads_drop_data_first_and_end_clearly() {
 
 // The schedule, cancellation, expiry, and the latest opt-out, at the
 // attempt.
-
 #[tokio::test(flavor = "multi_thread")]
 async fn cancelled_sends_never_push() {
 	let mock = Mock::new();
@@ -3459,7 +3451,6 @@ async fn an_opt_out_made_in_the_queue_decides_at_the_attempt() {
 }
 
 // Durability.
-
 #[test]
 fn push_job_arguments_ignore_the_old_instance_field() {
 	let job: leptoskit_notifications::push::PushSend = serde_json::from_value(json!({
@@ -3600,7 +3591,6 @@ async fn one_failing_endpoint_never_holds_its_peers() {
 
 // The fenced outcome writes: races between attempts, revocations, and
 // replayed rounds. The held boundary makes each one deterministic.
-
 #[tokio::test(flavor = "multi_thread")]
 async fn a_revocation_during_an_in_flight_attempt_never_resurrects() {
 	let mock = Mock::new();
@@ -3830,7 +3820,6 @@ async fn a_siblings_invalidations_do_not_stomp_an_answered_peer() {
 }
 
 // Where credentials never appear.
-
 #[tokio::test(flavor = "multi_thread")]
 async fn credentials_never_appear_in_answers_or_debugs() {
 	let mock = Mock::new();
@@ -3894,7 +3883,6 @@ async fn credentials_never_appear_in_answers_or_debugs() {
 }
 
 // The push-host policy at enrollment.
-
 #[tokio::test(flavor = "multi_thread")]
 async fn web_push_enrollment_refuses_hosts_the_policy_wont_push_to() {
 	let mock = Mock::new();
@@ -3982,7 +3970,6 @@ async fn a_stale_extra_host_resolution_is_a_transient_retry() {
 }
 
 // Operator configuration.
-
 #[test]
 fn partial_provider_config_is_named_and_refused() {
 	let vars = [
@@ -4088,7 +4075,6 @@ fn a_malformed_extra_host_is_refused_by_name_at_the_build() {
 }
 
 // Message options on the wire.
-
 /// The APNs wire carries every option where Apple reads it: priority in
 /// the header, sound, badge, and link in the payload, the Apple
 /// overrides in `aps`, and an image under the mutable-content flag.
@@ -4817,7 +4803,6 @@ async fn payload_limits_degrade_options_in_the_documented_order() {
 }
 
 // Provider rules, as each provider documents them.
-
 /// Real browsers' subscriptions enroll: Chrome's FCM endpoint, Firefox's
 /// autopush, Safari's Apple Web Push service on a `push.apple.com`
 /// subdomain, and Edge's Windows Push Notification Services channel on a
@@ -5312,6 +5297,7 @@ async fn credential_generations(db: Db) {
 		.await
 		.unwrap();
 	assert_eq!(mock.requests_to(WEB_HOST).len(), sent);
+
 	assert_eq!(
 		delivery_status(&service, "wrong-notification-owner").await[0]["state"],
 		"skipped"
@@ -5494,6 +5480,7 @@ async fn reactivation_capacity(db: Db) {
 	let mut codes = [a.0, b.0];
 	codes.sort_unstable();
 	assert_eq!(codes, [200, 400], "{a:?} {b:?}");
+
 	assert_eq!(
 		endpoints_of(&service, ALICE)
 			.await
@@ -5643,6 +5630,7 @@ async fn auth_requests_are_bounded_and_oauth_failures_have_a_horizon() {
 	let status = delivery_status(&service, "oauth-horizon").await;
 	assert_eq!(status[0]["reason"], "horizon_exceeded");
 	assert_eq!(status[0]["attempts"], 0);
+
 	assert_eq!(mock.requests_to(FCM_TOKEN_HOST).len(), 1);
 	assert!(mock.requests_to(FCM_HOST).is_empty());
 }
@@ -5730,13 +5718,13 @@ async fn revoke_receipts_replay_without_crossing_accounts_or_new_enrollments() {
 	// args.
 	assert_eq!(revoke(BOB).await.unwrap().status().as_u16(), 404);
 	let bob = endpoints_of(&service, BOB).await;
+
 	assert_eq!(bob.len(), 1);
 	assert_eq!(bob[0]["id"], new["id"]);
 }
 
 // The round engine: every fanout batch pushed, rounds bounded, and one
 // delivery's failure kept to itself.
-
 /// A topic send larger than two batches pushes every batch, however its
 /// jobs interleave. With one worker running them one at a time, the first
 /// batch's round runs — and finds nothing left waiting — before the second
@@ -6078,7 +6066,6 @@ async fn an_earlier_visible_at_is_now() {
 }
 
 // Previews.
-
 /// One case of [`a_preview_is_the_bytes_each_provider_is_sent`]: a spec,
 /// and what the preview should say was trimmed on each platform — APNs,
 /// FCM, Web Push — or `None` where the push never goes out.

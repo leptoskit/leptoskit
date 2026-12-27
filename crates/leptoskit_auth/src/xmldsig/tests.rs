@@ -16,6 +16,7 @@ const PREFIX_LIST_SIGNED: &str = include_str!("../../tests/data/saml/prefix-list
 const SHA1_SIGNED: &str = include_str!("../../tests/data/saml/sha1-signed.xml");
 const OTHER_KEY_SIGNED: &str = include_str!("../../tests/data/saml/other-key-signed.xml");
 const UNSIGNED: &str = include_str!("../../tests/data/saml/unsigned.xml");
+
 const RSA_CERTIFICATE: &str = include_str!("../../tests/data/saml/idp-rsa.pem");
 const EC_CERTIFICATE: &str = include_str!("../../tests/data/saml/idp-ec.pem");
 const SAML: &str = "urn:oasis:names:tc:SAML:2.0:assertion";
@@ -207,6 +208,7 @@ fn a_changed_signed_info_is_refused() {
 			.expect("digest"),
 	)
 	.expect("text");
+
 	let forged = changed_xml.replacen(old, &digest, 1);
 
 	assert_eq!(

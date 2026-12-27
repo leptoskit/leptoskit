@@ -87,10 +87,35 @@ final class MacPointer: NSObject {
     }
 
     @objc private func secondaryClicked(_ click: NSClickGestureRecognizer) {
-        guard let widget = click.view, let id = node(widget),
-              let content = widget.window?.contentView
-        else { return }
-        let point = click.location(in: content)
+        if let widget = click.view { askForMenu(of: widget, at: click.location(in: nil)) }
+    }
+
+    /// Opens the menu under the pointer in a window that doesn't have the keyboard. Up to macOS 26, no recognizer
+    /// hears of the right button there, and the click goes to the views.
+    static func openMenu(for event: NSEvent, in window: NSWindow?) -> Bool {
+        let place = event.locationInWindow
+        guard let window, !window.isKeyWindow, let content = window.contentView,
+              let hit = content.hitTest(content.superview?.convert(place, from: nil) ?? place)
+        else { return false }
+
+        for view in sequence(first: hit, next: \.superview) {
+            let click = view.gestureRecognizers.first { recognizer in
+                (recognizer as? NSClickGestureRecognizer)?.buttonMask == secondaryButton
+            }
+
+            if let pointer = click?.target as? MacPointer {
+                pointer.askForMenu(of: view, at: place)
+
+                return true
+            }
+        }
+
+        return false
+    }
+
+    private func askForMenu(of widget: NSView, at place: NSPoint) {
+        guard let id = node(widget), let content = widget.window?.contentView else { return }
+        let point = content.convert(place, from: nil)
         // The guest counts from the top left corner of the window's content.
         let top = content.isFlipped ? point.y : content.bounds.height - point.y
         onEvent?(id, Self.contextMenu, "{\"x\":\(point.x),\"y\":\(top)}")
@@ -102,9 +127,9 @@ extension MacPointer: NSGestureRecognizerDelegate {
     func gestureRecognizer(
         _ recognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent
     ) -> Bool {
-        guard let click = recognizer as? NSClickGestureRecognizer, let view = click.view,
-              click.buttonMask == Self.primaryButton
-        else { return true }
+        guard let click = recognizer as? NSClickGestureRecognizer, let view = click.view else { return true }
+        // Without the keyboard, the views get the click: see `openMenu(for:in:)`.
+        guard click.buttonMask == Self.primaryButton else { return view.window?.isKeyWindow == true }
         let control = event.modifierFlags.contains(.control)
 
         return click.target === self ? control : !(control && opensMenu(view))

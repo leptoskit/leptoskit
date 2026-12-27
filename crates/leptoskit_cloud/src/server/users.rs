@@ -368,7 +368,14 @@ impl Users {
 		}
 
 		let token = self
-			.token(&acting, environment.id.to_string(), &call, reason)
+			.token(
+				&acting,
+				environment.id.to_string(),
+				environment.kind,
+				environment.name.clone(),
+				&call,
+				reason,
+			)
 			.await?;
 		let query = parts
 			.uri
@@ -430,6 +437,8 @@ impl Users {
 		&self,
 		acting: &Acting,
 		audience: String,
+		environment_kind: EnvironmentKind,
+		environment_name: String,
 		call: &Call,
 		reason: Option<String>,
 	) -> Result<String, Refusal> {
@@ -458,6 +467,13 @@ impl Users {
 			jti: super::secret::random_hex(16).map_err(|_| server_error())?,
 			operation: call.operation,
 			reason,
+			env_kind: Some(match environment_kind {
+				EnvironmentKind::Production => leptoskit_auth::TestEnvironmentKind::Production,
+				EnvironmentKind::Staging => leptoskit_auth::TestEnvironmentKind::Staging,
+				EnvironmentKind::Preview => leptoskit_auth::TestEnvironmentKind::Preview,
+			}),
+			env_name: Some(environment_name),
+			test_policy: None,
 		};
 
 		let claims = serde_json::to_value(&claims).map_err(|_| server_error())?;

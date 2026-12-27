@@ -22,7 +22,7 @@ use super::shipping::register_cluster;
 const HUB_HOST: &str = "hub.leptoskit-notifications.svc.cluster.local";
 
 /// The app's `[services.notifications]`, as the CLI reports it.
-fn with_notifications() -> Value {
+pub fn with_notifications() -> Value {
 	json!({
 		"database": "sqlite",
 		"services": {
@@ -38,7 +38,7 @@ fn with_notifications() -> Value {
 
 /// Tells the control plane `cluster` has a Postgres server and a
 /// notifications hub.
-async fn with_hub(shop: &Shop<'_>, cluster: &str) {
+pub async fn with_hub(shop: &Shop<'_>, cluster: &str) {
 	shop.app
 		.call(
 			"set_cluster_facts",
@@ -67,7 +67,7 @@ async fn with_hub(shop: &Shop<'_>, cluster: &str) {
 }
 
 /// Pairs `cluster`'s notifications hub.
-async fn hub<'a>(shop: &Shop<'a>, cluster: &str) -> Worker<'a> {
+pub async fn hub<'a>(shop: &Shop<'a>, cluster: &str) -> Worker<'a> {
 	pair(
 		shop.app,
 		&shop.ops,
@@ -111,7 +111,7 @@ async fn set(shop: &Shop<'_>, operation: &str, name: &str, value: &str) {
 }
 
 /// What the hub is told, holding `known`.
-async fn ask(hub: &Worker<'_>, known: Value) -> Value {
+pub async fn ask(hub: &Worker<'_>, known: Value) -> Value {
 	hub.call("notification_tenants", json!({ "known": known }))
 		.await
 		.expect(200)
@@ -252,6 +252,7 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 			"LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN"
 		]
 	);
+
 	let token = secrets["LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN"]
 		.as_str()
 		.expect("a token")
@@ -307,6 +308,7 @@ pub async fn an_app_with_notifications_is_served_by_the_hub(app: &App) {
 		})
 	);
 	let version = given["version"].as_i64().expect("a version");
+
 	let given_leases = NotificationLease::query()
 		.all(&system)
 		.await
@@ -594,7 +596,7 @@ pub async fn a_hub_serves_only_its_own_cluster(app: &App) {
 }
 
 /// The token and database address a release was given.
-fn values_of(release: &Value) -> (String, String) {
+pub fn values_of(release: &Value) -> (String, String) {
 	let secrets = &release["secrets"];
 	(
 		secrets["LEPTOSKIT_SERVICE_NOTIFICATIONS_TOKEN"]
@@ -694,6 +696,7 @@ pub async fn revoking_a_worker_gives_its_tenants_new_values(app: &App) {
 		next_address.starts_with(&format!("postgres://{database}:")),
 		"{next_address}"
 	);
+
 	let leases = NotificationLease::query()
 		.all(&app.system())
 		.await

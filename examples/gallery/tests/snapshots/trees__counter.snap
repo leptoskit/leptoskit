@@ -2,44 +2,44 @@
 source: examples/gallery/tests/trees.rs
 expression: "lines.join(\"\\n\")"
 ---
-ScrollView [h-full w-full] #a84865602543
-  View [flex-col gap-4 min-h-full pb-safe-offset-5 pt-safe-offset-6 px-5] #e6d7152d3b86
-    View [gap-1] #3fb61919ec55
-      Text "LEPTOSKIT" [font-bold text-xs] #3312811a36cb
-      Text "Daily taps" [font-bold text-[34px]] #061a2999ccfc
-    View [flex-1] #c8ff91d02cfb
-    View [gap-3 items-center px-5 py-9 rounded-[32px]] #dbd468407cbe
-      Text "TODAY" [font-bold text-sm] #1387de4e8e5c
-      Text "12" [font-bold text-[124px] text-center] #aa7bfbc08eb9
-      Text "8 taps to go" [font-medium text-[18px]] #13f2f5b6bbcf
-      View [gap-3 pt-7 self-stretch] #b0eb5fb050bb
-        View [flex-row gap-1 self-stretch] #0901c667a44d
-          View [flex-1 h-8 rounded-[4px]] #8da17e53e95d
-          View [flex-1 h-8 rounded-[4px]] #8da17e53e95d
-          View [flex-1 h-8 rounded-[4px]] #8da17e53e95d
-          View [flex-1 h-8 rounded-[4px]] #8da17e53e95d
-          View [flex-1 h-8 rounded-[4px]] #8da17e53e95d
-          View [flex-1 h-8 rounded-[4px]] #8da17e53e95d
-          View [flex-1 h-8 rounded-[4px]] #8da17e53e95d
-          View [flex-1 h-8 rounded-[4px]] #8da17e53e95d
-          View [flex-1 h-8 rounded-[4px]] #8da17e53e95d
-          View [flex-1 h-8 rounded-[4px]] #8da17e53e95d
-          View [flex-1 h-8 rounded-[4px]] #8da17e53e95d
-          View [flex-1 h-8 rounded-[4px]] #8da17e53e95d
-          View [flex-1 h-8 rounded-[4px]] #8f3afa5d27c3
-          View [flex-1 h-8 rounded-[4px]] #8f3afa5d27c3
-          View [flex-1 h-8 rounded-[4px]] #8f3afa5d27c3
-          View [flex-1 h-8 rounded-[4px]] #8f3afa5d27c3
-          View [flex-1 h-8 rounded-[4px]] #8f3afa5d27c3
-          View [flex-1 h-8 rounded-[4px]] #8f3afa5d27c3
-          View [flex-1 h-8 rounded-[4px]] #8f3afa5d27c3
-          View [flex-1 h-8 rounded-[4px]] #8f3afa5d27c3
-        View [flex-row items-center justify-between] #6e6bc6d4cc8f
-          Text "12 of 20" [font-medium text-[15px]] #29c1c47828c4
-          Text "60%" [font-bold text-[15px]] #39ff8c14a348
-    View [flex-1] #c8ff91d02cfb
-    View [flex-row gap-3 items-center] #d8eaf30680c8
-      Button "−" [font-medium h-[72px] rounded-[36px] text-[32px] w-[72px]] #4ba21de51dd6
-      Button "Add one" [flex-1 font-bold h-[72px] rounded-[36px] text-[19px]] #4513b5432f85
-    Button "Reset" [font-semibold h-11 px-5 rounded-[22px] self-center text-[15px]] #3d48afd83c58
-    Text "One leptoskit screen, on every platform" [text-[13px] text-center] #c2b3a4c89641
+ScrollView [h-full w-full] #fe49f8e57ef4
+  View [flex-col gap-4 min-h-full pb-safe-offset-5 pt-safe-offset-6 px-5] #00f16dc704ec
+    View [gap-1] #b4219c03caa1
+      Text "LEPTOSKIT" [font-bold text-xs] #42a5ceedddab
+      Text "Daily taps" [font-bold text-[34px]] #5d234b1f6bc2
+    View [flex-1] #f0513a6f55bb
+    View [gap-3 items-center px-5 py-9 rounded-[32px]] #6b0b420d6390
+      Text "TODAY" [font-bold text-sm] #6f86c400bc7a
+      Text "12" [font-bold text-[124px] text-center] #01408f7c7b7e
+      Text "8 taps to go" [font-medium text-[18px]] #698d0356df63
+      View [gap-3 pt-7 self-stretch] #79b57f696f63
+        View [flex-row gap-1 self-stretch] #58579fef462c
+          View [flex-1 h-8 rounded-[4px]] #04ab8acd200a
+          View [flex-1 h-8 rounded-[4px]] #04ab8acd200a
+          View [flex-1 h-8 rounded-[4px]] #04ab8acd200a
+          View [flex-1 h-8 rounded-[4px]] #04ab8acd200a
+          View [flex-1 h-8 rounded-[4px]] #04ab8acd200a
+          View [flex-1 h-8 rounded-[4px]] #04ab8acd200a
+          View [flex-1 h-8 rounded-[4px]] #04ab8acd200a
+          View [flex-1 h-8 rounded-[4px]] #04ab8acd200a
+          View [flex-1 h-8 rounded-[4px]] #04ab8acd200a
+          View [flex-1 h-8 rounded-[4px]] #04ab8acd200a
+          View [flex-1 h-8 rounded-[4px]] #04ab8acd200a
+          View [flex-1 h-8 rounded-[4px]] #04ab8acd200a
+          View [flex-1 h-8 rounded-[4px]] #f7f9d17a0478
+          View [flex-1 h-8 rounded-[4px]] #f7f9d17a0478
+          View [flex-1 h-8 rounded-[4px]] #f7f9d17a0478
+          View [flex-1 h-8 rounded-[4px]] #f7f9d17a0478
+          View [flex-1 h-8 rounded-[4px]] #f7f9d17a0478
+          View [flex-1 h-8 rounded-[4px]] #f7f9d17a0478
+          View [flex-1 h-8 rounded-[4px]] #f7f9d17a0478
+          View [flex-1 h-8 rounded-[4px]] #f7f9d17a0478
+        View [flex-row items-center justify-between] #ee6852125a5c
+          Text "12 of 20" [font-medium text-[15px]] #92fbb069147b
+          Text "60%" [font-bold text-[15px]] #780a99271646
+    View [flex-1] #f0513a6f55bb
+    View [flex-row gap-3 items-center] #20cae61e8a26
+      Button "−" [font-medium h-[72px] rounded-[36px] text-[32px] w-[72px]] #a2faebf9981e
+      Button "Add one" [flex-1 font-bold h-[72px] rounded-[36px] text-[19px]] #3a0df6208786
+    Button "Reset" [font-semibold h-11 px-5 rounded-[22px] self-center text-[15px]] #cedfcc1bb4f6
+    Text "One leptoskit screen, on every platform" [text-[13px] text-center] #6f0586a2542b

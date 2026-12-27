@@ -69,6 +69,7 @@ async fn start(db: Db) -> Service {
 	let jobs = leptoskit_notifications::service::workers(db.clone())
 		.poll(Duration::from_millis(50))
 		.start();
+
 	Service {
 		address,
 		db,
@@ -232,6 +233,7 @@ impl Screen {
 			} if request == id => value,
 			other => panic!("the subscription's first value: {other:?}"),
 		};
+
 		self.values.insert(id, value.clone());
 		self.changes.insert(id, 0);
 
@@ -264,6 +266,7 @@ impl Screen {
 				other => panic!("a transition for subscription {id}: {other:?}"),
 			}
 		};
+
 		self.values.insert(id, value.clone());
 
 		value
@@ -275,6 +278,7 @@ impl Screen {
 			let Some(mut current) = self.values.get(&update.id).cloned() else {
 				continue;
 			};
+
 			let value = match &update.update {
 				Update::Ok(value) => value.clone(),
 				Update::Patch(patch) => patched(&current, patch),

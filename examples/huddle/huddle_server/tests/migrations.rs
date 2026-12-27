@@ -39,6 +39,7 @@ async fn sign_in_on_the_first_release(db: &Db) -> (Id<()>, SessionToken) {
 	} else {
 		("\"auth_accounts\"", "\"auth_sessions\"", "?")
 	};
+
 	let system = db.system("test: an older release");
 	system
 		.execute(Statement {

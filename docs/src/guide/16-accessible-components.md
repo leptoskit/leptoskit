@@ -88,7 +88,7 @@ fn Settings() -> Element {
 Left and Right move to the previous and next tab and wrap at the ends. Home and End go to the first and last. Moving selects the tab and takes focus with it. Enter and Space activate the focused tab. For tabs stacked in a column, call `.orientation(Orientation::Vertical)` on the `Tabs`; Up and Down move instead, and the list reports `aria-orientation`.
 
 - **Web and terminal:** as described. Only the selected tab is in the Tab order.
-- **macOS, iOS, Android, Windows and Linux (GTK):** these backends do not deliver key presses to the app yet, so the arrow keys do nothing there. Every tab stays reachable with Tab, as before.
+- **macOS, iOS, Android, Windows and Linux (GTK):** the keys work as described, on iOS and Android with a keyboard connected. Every tab is in the Tab order, not only the selected one.
 
 ### RadioGroup
 
@@ -123,7 +123,7 @@ Each option is a pressable with the `radio` role, named by its label, with its c
 The group is one stop for the Tab key: Tab lands on the checked option, or on the first when none is checked. Any arrow key moves to the next or previous option and wraps at the ends, Home and End go to the first and last, and moving chooses the option and takes focus with it. Enter and Space choose the focused option.
 
 - **Web and terminal:** as described.
-- **macOS, iOS, Android, Windows and Linux (GTK):** the arrow keys do nothing yet, and every option stays reachable with Tab.
+- **macOS, iOS, Android, Windows and Linux (GTK):** the keys work as described, on iOS and Android with a keyboard connected. Every option is in the Tab order, not only the checked one.
 
 The prelude already exports a `RadioGroup`: the name that ties native `Radio` controls together. Import this one by name, `use leptoskit::aria::RadioGroup;`, so the two do not collide.
 
@@ -194,13 +194,15 @@ fn Account() -> Element {
 		.item("Profile", open_profile)
 		.item("Sign out", sign_out)
 		.placement(Placement::BelowEnd)
+		.list_class("w-48 rounded-lg border border-slate-300 bg-white p-1")
+		.item_class("rounded px-3 py-2 focus-visible:bg-sky-100")
 		.on_toggle(move |next| open.set(next));
 
 	View().class("items-end p-4").child(Element::from(menu))
 }
 ```
 
-`.button(...)` is any control: a `Button`, or a `Pressable` around an avatar. The menu gives it the id `account-button`, tells assistive technology that it opens a menu and whether the menu is open, and toggles on a press. Each `.item(label, on_select)` is one action. Follow an item with `.content(...)` to show an icon beside the words or a second line; the label still names it. `.placement(...)` picks the side of the button the list opens on, and it opens below the button unless told otherwise.
+`.button(...)` is any control: a `Button`, or a `Pressable` around an avatar. The menu gives it the id `account-button`, tells assistive technology that it opens a menu and whether the menu is open, and toggles on a press. Each `.item(label, on_select)` is one action. Follow an item with `.content(...)` to show an icon beside the words or a second line; the label still names it. `.placement(...)` picks the side of the button the list opens on, and it opens below the button unless told otherwise. `.list_class(...)` styles the box around the actions and `.item_class(...)` each action. On the web, `focus-visible:` colors the action the arrow keys are on; native apps show their own focus ring there. Give the list a background: on Android and Linux it has none of its own, and the page would show through.
 
 Your screen owns whether the menu is open. `on_toggle` is called with `true` when the button is pressed while closed, and with `false` when an action is chosen, when the button is pressed while open, and when the person dismisses the menu. Store the value and the next build shows it.
 
@@ -209,11 +211,11 @@ Opening moves focus to the first action. Up and Down move between actions and wr
 The list is a [`Popover`](shared/overlays.md#show-a-dialog-or-a-menu-above-the-screen) with the `menu` role, and each action is a pressable with the `menuitem` role.
 
 - **Web and terminal:** as described.
-- **macOS:** the list opens in an `NSPopover` at the button. A press on an action runs it, and Escape or a press outside closes the menu. The arrow keys do nothing yet, because macOS does not deliver key presses to the app.
-- **iOS:** the list opens in a popover at the button. A press on an action runs it, and a press outside closes the menu. The arrow keys do nothing yet, because iOS does not deliver key presses to the app.
-- **Android:** the list opens in a popup window at the button. A press on an action runs it, and a touch outside or the Back gesture closes the menu. The arrow keys do nothing yet, because Android does not deliver key presses to the app.
-- **Linux (GTK):** the list opens in a popover at the button, with focus on the first action. A press on an action runs it, and Escape or a press outside closes the menu. The arrow keys do nothing yet, because the GTK backend does not deliver key presses to the app.
-- **Windows:** the list opens in a popup window at the button, with focus on the first action. A press on an action runs it, and Escape or a press outside closes the menu. The arrow keys do nothing yet, because the Windows backend does not deliver key presses to the app.
+- **macOS:** the list opens in an `NSPopover` at the button. The keys work as described, and a press outside closes the menu. Focus goes back to the button only while Keyboard Navigation is on in System Settings, because macOS buttons don't take it otherwise.
+- **iOS:** the list opens in a popover at the button. A press on an action runs it, and a press outside closes the menu. With a keyboard connected, the keys work as described, and focus goes back to the button if it is a `Pressable`. A `Button` cannot hold it there.
+- **Android:** the list opens in a popup window at the button. A press on an action runs it, and a touch outside or the Back gesture closes the menu. With a keyboard connected, the keys work as described.
+- **Linux (GTK):** the list opens in a popover at the button, and the keys work as described.
+- **Windows:** the list opens in a popup window at the button, and the keys work as described.
 
 A menu is for actions. For a choice that stays chosen, such as a theme or a sort order, use a `RadioGroup`.
 
@@ -264,21 +266,21 @@ The keys follow the WAI-ARIA combobox pattern, and focus stays in the field the 
 - Tab closes the list and moves on.
 - Pressing an option picks it, and focus goes back to the field.
 
-Options that come from a server are fetched as the person types. `on_input` hears the text, so start the fetch there, debounced with `use_debounce_fn`. Show the answer with `.filter(false)`, since the server has already matched it, and `.loading(true)` until it arrives: the list is marked busy and says "Loading…". A list with nothing to show says "No matches". `.empty_text(...)` and `.loading_text(...)` change either message.
+Options that come from a server are fetched as the person types. `on_input` hears the text, so start the fetch there, debounced with `use_debounce_fn`. Show the answer with `.filter(false)`, since the server has already matched it, and `.loading(true)` until it arrives: the list is marked busy and says "Loading…". A list with nothing to show says "No matches". `.empty_text(...)` and `.loading_text(...)` change either message for one combobox, and [`ComponentLabels`](19-localization.md#translate-the-built-in-components) for all of them.
 
 By default the person must pick one of the options, and Enter on text that names none does nothing. `.allow_custom(true)` lets Enter pick the text itself, as `ComboBoxPick::Custom(text)`, for a value the list doesn't know yet. Text that names a disabled option is never picked.
 
 The field has the `combobox` role and says whether the list is open (`aria-expanded`), which list it controls (`aria-controls`) and which option is active (`aria-activedescendant`). The list is a [`Popover`](shared/overlays.md#show-a-dialog-or-a-menu-above-the-screen) with the `listbox` role, and each option has the `option` role.
 
+The list opens without taking focus, so a screen reader is told what is in it: "Suggestions: 3", "No matches" or "Loading…". Native screen readers don't know `aria-activedescendant`. On those platforms the combobox has them say each option the arrow keys move to, with its detail, and "Unavailable" after a disabled one.
+
 - **Web:** as described. The list is a `popover` element in the browser's top layer, and the field keeps focus while it shows. A press anywhere outside the list, including in the field, closes it.
 - **Terminal:** the keys work as described.
-- **macOS:** the list opens in an `NSPopover` at the field, and a press on an option picks it. The arrow keys, Enter and Escape do nothing, because macOS does not deliver key presses to the app. VoiceOver is not told which option is active. Typing with the list open has not been tried.
-- **iOS:** the list opens in a popover at the field, and a press on an option picks it. The arrow keys do nothing, and VoiceOver is not told which option is active. Typing with the list open has not been tried.
-- **Android:** the list opens in a popup window that takes focus from the field, so the field can't be typed in while the list shows. A press on an option picks it. The arrow keys do nothing, and TalkBack is not told which option is active.
-- **Linux (GTK):** the list opens in a popover at the field, and focus stays in the field, so typing filters. A press on an option picks it. The arrow keys do nothing, because the GTK backend does not deliver key presses to the app.
-- **Windows:** the list opens in a popup window that takes activation from the app's window. Giving focus back to the field takes it away again, and a popover that loses activation asks to close, so expect the list to close as soon as it opens.
-
-None of the native platforms has been run with a combobox yet: the notes above follow from how each one presents a `Popover` and delivers keys.
+- **macOS:** the list opens in an `NSPopover` at the field, and focus stays in the field, so the keys work as described.
+- **iOS:** the list opens in a popover at the field, above it when the on-screen keyboard leaves no room below, and focus stays in the field, so typing goes on. A press on an option picks it, and a press outside closes the list. The keys of a connected keyboard work as described.
+- **Android:** the list opens in a popup window at the field, and focus stays in the field, so typing goes on. A press on an option picks it. A touch outside or the Back gesture closes the list. The keys of a connected keyboard work as described.
+- **Linux (GTK):** the list opens in a popover at the field, and focus stays in the field. Typing, the keys and a press on an option all work as described.
+- **Windows:** the list opens in a popup window at the field, and focus stays in the field. Typing, the keys and a press on an option work as described. A press elsewhere or going to another app closes the list.
 
 ## Testing
 

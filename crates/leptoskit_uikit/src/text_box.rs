@@ -2,14 +2,17 @@
 //!
 //! Layout hands a widget its border box. A container's children are already
 //! placed inside its padding, but a label or a field draws its own text, so
-//! it has to leave the space itself.
+//! it has to leave the space itself. The app's text is written into fields
+//! here too.
 
 use std::cell::Cell;
 
+use leptoskit_native::caret_in_new_text;
 use leptoskit_yoga::Rect;
 use objc2::DefinedClass;
 use objc2::MainThreadMarker;
 use objc2::MainThreadOnly;
+use objc2::Message;
 use objc2::define_class;
 use objc2::msg_send;
 use objc2::rc::Retained;
@@ -17,11 +20,13 @@ use objc2::runtime::NSObject;
 use objc2_core_foundation::CGPoint;
 use objc2_core_foundation::CGRect;
 use objc2_core_foundation::CGSize;
+use objc2_foundation::NSString;
 use objc2_ui_kit::UIControl;
 use objc2_ui_kit::UIEdgeInsets;
 use objc2_ui_kit::UILabel;
 use objc2_ui_kit::UIResponder;
 use objc2_ui_kit::UITextField;
+use objc2_ui_kit::UITextInput;
 use objc2_ui_kit::UITextView;
 use objc2_ui_kit::UIView;
 
@@ -132,7 +137,7 @@ impl PaddedField {
 
 /// Places a text view's text inside `insets`, or inside UIKit's own when
 /// unset. Returns where its first line starts.
-pub(crate) fn pad_area(text: &UITextView, insets: Option<Rect<f32>>) -> CGPoint {
+fn pad_area(text: &UITextView, insets: Option<Rect<f32>>) -> CGPoint {
 	let inset = insets.map_or(AREA_INSETS, |insets| UIEdgeInsets {
 		top: f64::from(insets.top),
 		left: f64::from(insets.left),
@@ -155,4 +160,74 @@ pub(crate) fn pad_area(text: &UITextView, insets: Option<Rect<f32>>) -> CGPoint 
 	}
 
 	CGPoint::new(inset.left + padding, inset.top)
+}
+
+/// Places a placeholder where the text would be: inside the container's inset
+/// and its line fragment padding, on as many lines as it needs.
+pub(crate) fn fit_placeholder(text: &UITextView, placeholder: &UILabel, insets: Option<Rect<f32>>) {
+	let origin = pad_area(text, insets);
+	let right = text.textContainerInset().right + text.textContainer().lineFragmentPadding();
+	let width = (text.bounds().size.width - origin.x - right).max(0.0);
+	let height = placeholder
+		.sizeThatFits(CGSize::new(width, f64::MAX))
+		.height;
+
+	placeholder.setFrame(CGRect::new(origin, CGSize::new(width, height)));
+}
+
+/// Writes the app's `value` into a text field, unless it holds that already.
+pub(crate) fn write_field(field: &UITextField, value: &str) {
+	let old = field
+		.text()
+		.map(|text| text.to_string())
+		.unwrap_or_default();
+
+	if old != value {
+		let caret = caret(field);
+		field.setText(Some(&NSString::from_str(value)));
+		put_caret_back(field, caret, &old, value);
+	}
+}
+
+/// Writes the app's `value` into a text area, unless it holds that already.
+pub(crate) fn write_area(area: &UITextView, value: &str) {
+	let old = area.text().to_string();
+
+	if old != value {
+		let caret = caret(area);
+		area.setText(Some(&NSString::from_str(value)));
+		put_caret_back(area, caret, &old, value);
+	}
+}
+
+/// Where the caret is, in UTF-16 code units, while someone types in `input`.
+fn caret<T: UITextInput + AsRef<UIResponder> + Message>(input: &T) -> Option<usize> {
+	if !input.as_ref().isFirstResponder() {
+		return None;
+	}
+
+	let selected = input.selectedTextRange()?;
+	let caret = input.offsetFromPosition_toPosition(&input.beginningOfDocument(), &selected.end());
+
+	usize::try_from(caret).ok()
+}
+
+/// Puts the caret back at the text being typed. `UIKit` moves it to the end of
+/// a text that is written.
+fn put_caret_back(
+	input: &(impl UITextInput + Message),
+	caret: Option<usize>,
+	old: &str,
+	new: &str,
+) {
+	let units = |text: &str| text.encode_utf16().collect::<Vec<_>>();
+	let place = caret
+		.map(|caret| caret_in_new_text(&units(old), caret, &units(new)))
+		.and_then(|caret| isize::try_from(caret).ok())
+		.and_then(|caret| input.positionFromPosition_offset(&input.beginningOfDocument(), caret));
+
+	if let Some(place) = place {
+		let range = input.textRangeFromPosition_toPosition(&place, &place);
+		input.setSelectedTextRange(range.as_deref());
+	}
 }

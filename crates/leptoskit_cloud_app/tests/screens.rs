@@ -32,12 +32,17 @@ use leptoskit_cloud::account::Organizations;
 use leptoskit_cloud::account::WhoAmI;
 use leptoskit_cloud::account::Whoami;
 use leptoskit_cloud::deployments::EnvironmentStatus;
+use leptoskit_cloud::project_access;
 use leptoskit_cloud::projects;
 use leptoskit_cloud::projects::EnvironmentKind;
 use leptoskit_cloud::projects::EnvironmentSummary;
 use leptoskit_cloud::projects::ProjectDetail;
 use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_cloud::projects::Projects;
+use leptoskit_cloud::reviews::OpenReview;
+use leptoskit_cloud::test_mcp::TestMcpMode;
+use leptoskit_cloud::test_mcp::TestMcpPolicy;
+use leptoskit_cloud::test_mcp::TestMcpPolicyView;
 use leptoskit_cloud_app::components::CommandBlock;
 use leptoskit_cloud_app::components::Connection;
 use leptoskit_cloud_app::components::CostMeter;
@@ -59,13 +64,16 @@ use leptoskit_cloud_app::routes::Navigation;
 use leptoskit_cloud_app::routes::Org;
 use leptoskit_cloud_app::routes::OrgProject;
 use leptoskit_cloud_app::routes::OrgProjectEnv;
+use leptoskit_cloud_app::routes::OrgProjectSettings;
 use leptoskit_cloud_app::routes::OrgSettings;
+use leptoskit_cloud_app::routes::Review;
 use leptoskit_cloud_app::routes::Route;
 use leptoskit_cloud_app::routes::Setup;
 use leptoskit_cloud_app::routes::SignIn;
 use leptoskit_cloud_app::routes::SignInEmail;
 use leptoskit_cloud_app::screens::device::DeviceSheet;
 use leptoskit_cloud_app::screens::invite;
+use leptoskit_cloud_app::screens::review;
 use leptoskit_cloud_app::screens::username::refusal;
 use leptoskit_cloud_app::style;
 use leptoskit_cloud_app::style::Appearance;
@@ -160,6 +168,7 @@ fn project(slug: &str, name: &str) -> ProjectSummary {
 		"slug": slug,
 		"name": name,
 		"region": "eu-central",
+		"role": "admin",
 		"created_at": "2026-11-02T10:00:00Z",
 	}))
 	.expect("a project")
@@ -191,9 +200,16 @@ struct World {
 	/// What an environment's cluster said, by its organisation's slug and
 	/// its project's.
 	status: Option<(String, String, EnvironmentStatus)>,
+	/// Who works on a project, by its organisation's slug and its own.
+	people: Option<(String, String, serde_json::Value)>,
+	/// The roles given on single projects of an organisation, by its slug.
+	given: Option<(String, serde_json::Value)>,
 	/// An environment's app's users and organizations, as the cloud's
 	/// operator routes for it answer.
 	app: Option<AppLists>,
+	/// An environment's Test & Seeding MCP policy, by its organisation's slug
+	/// and its project's.
+	test_mcp: Option<(String, String, TestMcpPolicyView)>,
 	organizations: Option<Vec<OrganizationSummary>>,
 	device: Option<DeviceRequest>,
 	/// Whether the account panel's lists are in the cache.
@@ -325,6 +341,10 @@ impl World {
 		}
 	}
 
+	#[expect(
+		clippy::too_many_lines,
+		reason = "populates every Console screen query cache entry for headless snapshot tests"
+	)]
 	fn fill(&self, client: &QueryClient) {
 		use leptoskit::auth::client;
 
@@ -381,8 +401,43 @@ impl World {
 			);
 		}
 
+		if let Some((organization, project, people)) = &self.people {
+			client.set_query_data(
+				&query_scope::<project_access::ProjectAccess>(),
+				Args::new(project_access::ProjectAccess {
+					organization: organization.clone(),
+					project: project.clone(),
+				}),
+				serde_json::from_value::<project_access::ProjectPeople>(people.clone())
+					.expect("a project's people"),
+			);
+		}
+
+		if let Some((organization, given)) = &self.given {
+			client.set_query_data(
+				&query_scope::<project_access::OrganizationAccess>(),
+				Args::new(project_access::OrganizationAccess {
+					organization: organization.clone(),
+				}),
+				serde_json::from_value::<Vec<project_access::GivenAccess>>(given.clone())
+					.expect("the roles given"),
+			);
+		}
+
 		if let Some(app) = &self.app {
 			app.fill(client);
+		}
+
+		if let Some((organization, project, policy)) = &self.test_mcp {
+			client.set_query_data(
+				&query_scope::<TestMcpPolicy>(),
+				Args::new(TestMcpPolicy {
+					organization: organization.clone(),
+					project: project.clone(),
+					environment: policy.environment.clone(),
+				}),
+				policy.clone(),
+			);
 		}
 
 		if let Some(organizations) = &self.organizations {
@@ -807,6 +862,7 @@ fn hex(color: Color) -> String {
 fn luminance(color: Color) -> f64 {
 	let channel = |shift: u32| {
 		let value = f64::from((color.0 >> shift) & 0xff) / 255.0;
+
 		if value <= 0.039_28 {
 			value / 12.92
 		} else {
@@ -942,6 +998,7 @@ fn an_address_with_single_sign_on_continues_with_its_organisation() {
 	assert_snapshot!("sign_in_sso_semantics", screen.semantics());
 	let semantics = screen.semantics();
 	assert!(semantics.contains("Acme signs you in with Okta."));
+
 	assert!(!semantics.contains("Continue with GitHub"));
 	let okta = semantics.find("Continue with Okta").expect("Okta");
 	let code = semantics.find("Email me a code instead").expect("a code");
@@ -1069,6 +1126,55 @@ fn device_without_a_code_asks_for_one() {
 	assert_snapshot!("device_enter_semantics", screen.semantics());
 }
 
+fn shared_review(at: &str) -> Review {
+	Review {
+		at: Some(at.to_owned()),
+		organization: Some("acme".to_owned()),
+		project: Some("web".to_owned()),
+		version: None,
+	}
+}
+
+#[test]
+fn a_shared_review_asks_before_it_opens() {
+	let world = World::ana(Vec::new());
+	snapshot_screen("review", |width| {
+		Screen::open(shared_review("r-abcdefghij234567klmn"), &world, width)
+	});
+}
+
+#[test]
+fn a_shared_review_says_why_it_does_not_open() {
+	let refused = Screen::view(&World::ana(Vec::new()), PHONE, |console, navigation| {
+		review::view(
+			console,
+			navigation,
+			&review::ReviewSheet {
+				open: OpenReview {
+					review: "r-abcdefghij234567klmn".to_owned(),
+					organization: None,
+					project: None,
+					version: None,
+				},
+				email: None,
+				opening: false,
+				problem: Some("This cloud doesn't share reviews.".to_owned()),
+			},
+		)
+	});
+	refused.shows("This cloud doesn't share reviews.");
+	refused.shows("It opens for the person who shares it.");
+	refused.shows("You're signed in. The review learns that it's you.");
+}
+
+#[test]
+fn an_address_that_names_no_review_opens_none() {
+	for at in ["www", "r-", "https://example.com"] {
+		let screen = Screen::open(shared_review(at), &World::ana(Vec::new()), PHONE);
+		screen.shows("There's no review here.");
+	}
+}
+
 #[test]
 fn device_after_a_decision() {
 	let world = World::ana(vec![project("notes", "notes")]);
@@ -1141,6 +1247,7 @@ fn projects_are_cards_with_workings() {
 		.tap(&Finder::label("Turn back: Blog"))
 		.expect("the card turns back");
 	screen.tester.pump();
+
 	assert!(
 		!screen.says("heading(2) \"Workings: Blog\""),
 		"the card is on its front again"
@@ -1158,6 +1265,34 @@ fn an_organisation_with_no_projects_offers_three_ways_in() {
 			width,
 		)
 	});
+}
+
+#[test]
+fn a_new_team_says_how_to_bring_a_project_that_is_already_yours() {
+	const BRING: &str = "Have a project of your own already? Move it here from its Settings";
+
+	let open = |org: &str| {
+		let world = World {
+			me: Some(me(&[
+				organization("ana", "ana", true, "owner"),
+				organization("acme", "Acme", false, "owner"),
+			])),
+			projects: Some((org.to_owned(), Vec::new())),
+			..World::ana(Vec::new())
+		};
+		Screen::open(
+			Org {
+				org: org.to_owned(),
+			},
+			&world,
+			DESKTOP,
+		)
+	};
+	assert_eq!(href(&open("acme"), BRING), "/ana");
+	assert!(
+		!open("ana").says(BRING),
+		"there's nothing to bring to your own organisation"
+	);
 }
 
 #[test]
@@ -1321,6 +1456,7 @@ fn fill_account(client: &QueryClient) {
 		]))
 		.expect("an account fixture"),
 	);
+
 	let mut browser = serde_json::to_value(session()).expect("a session");
 	browser["current"] = json!(true);
 	browser["browser"] = json!("Firefox");
@@ -1884,6 +2020,7 @@ fn billing_shows_solana_subscription_without_stripe_portal() {
 	screen.shows("Paid with Solana Subscriptions (devnet)");
 	screen.shows("Subscriber");
 	screen.shows("11111111111111111111111111111111");
+
 	screen.shows("7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV");
 	screen.shows("lk cloud billing solana cancel --org acme");
 	assert!(
@@ -2306,12 +2443,14 @@ fn acme_granted(subscription: serde_json::Value) -> World {
 			"projects": [],
 		}),
 	);
+
 	if let Some((_, current, plans, _)) = world.billing.as_mut() {
 		*current = subscription;
 		plans["plans"].as_array_mut().expect("plans").push(json!(
 			{"id": "staff", "name": "Staff", "monthly": null, "included_usage": 0, "allowances": [], "limits": {"organizations": null, "projects": null, "custom_domains": null}, "spend_cap": null}
 		));
 	}
+
 	world
 }
 
@@ -2471,11 +2610,13 @@ fn invite_json(id: &str, prefix: &str, note: &str, rest: serde_json::Value) -> s
 		"plan": null,
 		"plan_days": null,
 	});
+
 	if let serde_json::Value::Object(fields) = rest {
 		for (key, value) in fields {
 			invite[key] = value;
 		}
 	}
+
 	invite
 }
 
@@ -2603,11 +2744,14 @@ fn the_operator_screen_has_invites_the_waitlist_and_plan_grants() {
 				"Leaked on a forum",
 			],
 		);
+
 		for stamp in ["Used up", "Expired", "Revoked"] {
 			assert!(semantics.contains(stamp), "{stamp}");
 		}
+
 		screen.shows("expires 31 January 2099");
 		screen.shows("lki_9f2c41d0…");
+
 		assert!(semantics.contains("Revoke the invite for Beta group"));
 		assert!(semantics.contains("Revoke the invite for Mara at Fjord"));
 		assert!(!semantics.contains("Revoke the invite for Conference"));
@@ -2934,15 +3078,18 @@ fn letting_someone_in_chooses_their_plan_in_their_row() {
 			.tester
 			.tap(&Finder::label("Let early@example.com in"))
 			.expect("Let in");
+
 		if width == DESKTOP {
 			assert_snapshot!("operator_admitting_semantics", screen.semantics());
 			readable(screen.palette(Appearance::Light));
 			readable(screen.palette(Appearance::Dark));
 		}
+
 		screen
 			.tester
 			.tap(&Finder::test_id(format!("operator-admit-{early}-plan-pro")))
 			.expect("choosing Pro");
+
 		screen
 			.tester
 			.enter_text(
@@ -3159,6 +3306,7 @@ fn granting_a_plan_says_why_the_server_refused() {
 			"They pay for the Pro plan; a grant is not given to an organisation that pays.",
 		),
 	];
+
 	for (said, shown) in refusals {
 		screen
 			.console
@@ -3168,6 +3316,7 @@ fn granting_a_plan_says_why_the_server_refused() {
 		screen.tester.pump();
 		screen.shows(shown);
 	}
+
 	assert_snapshot!("operator_grant_refused_semantics", screen.semantics());
 }
 
@@ -3538,6 +3687,7 @@ fn fill_settings(cache: &QueryClient, working: Working) {
 			"connection": null,
 		})),
 	);
+
 	cache.set_query_data(
 		&client::organization_directory(),
 		ana,
@@ -3615,7 +3765,7 @@ fn organisation_settings_are_the_drop_in_page_in_the_console_s_look() {
 	let mut screen = Screen::open(settings_of("ana"), &world, DESKTOP);
 	let semantics = screen.semantics();
 	for shown in [
-		"button \"Settings for ana\" [current=page]",
+		"link \"Settings for ana\" [current=page]",
 		"heading(3) \"Single sign-on\"",
 		"heading(3) \"Sign-in policy\"",
 		"heading(3) \"Directory sync\"",
@@ -3637,9 +3787,11 @@ fn organisation_settings_are_the_drop_in_page_in_the_console_s_look() {
 		.expect("the Members page");
 	let members = screen.semantics();
 	assert_snapshot!("organization_settings_members_semantics", members);
+
 	for shown in ["ben@example.com", "cara@example.com"] {
 		assert!(members.contains(shown), "{shown} in {members}");
 	}
+
 	assert!(!members.contains("rganization"), "{members}");
 }
 
@@ -3968,10 +4120,45 @@ fn a_project_card_opens_the_project() {
 	assert_eq!(href(&screen, "Blog"), "/ana/blog");
 }
 
+fn test_mcp_policy_view(env: &str, kind: EnvironmentKind, mode: TestMcpMode) -> TestMcpPolicyView {
+	let is_prod = kind == EnvironmentKind::Production;
+	TestMcpPolicyView {
+		organization: "ana".to_owned(),
+		project: "notes".to_owned(),
+		environment: env.to_owned(),
+		environment_kind: kind,
+		mode,
+		active: mode != TestMcpMode::Disabled,
+		window_expires_at: None,
+		allowed_domains: vec![if is_prod {
+			"canary.invalid".to_owned()
+		} else {
+			"test.invalid".to_owned()
+		}],
+		max_active_users: if is_prod { 10 } else { 200 },
+		max_ttl_minutes: if is_prod { 60 } else { 4320 },
+		allow_rpc_bridge: !is_prod,
+		reason: None,
+		updated_at: None,
+		endpoint_path: format!("/api/ana/notes/{env}/test-mcp"),
+		endpoint_url: format!("https://cloud.example.test/api/ana/notes/{env}/test-mcp"),
+		swept_accounts: None,
+	}
+}
+
 #[test]
 fn an_environment_says_what_runs_and_its_switch_keeps_the_page() {
 	let world = World {
 		app: Some(notes_app("production")),
+		test_mcp: Some((
+			"ana".to_owned(),
+			"notes".to_owned(),
+			test_mcp_policy_view(
+				"production",
+				EnvironmentKind::Production,
+				TestMcpMode::Disabled,
+			),
+		)),
 		..ana_s_notes(Some(production_running()))
 	};
 	snapshot_screen("environment", |width| {
@@ -3987,6 +4174,26 @@ fn an_environment_says_what_runs_and_its_switch_keeps_the_page() {
 	);
 	screen.shows("ready: 2 of 2 instances (restarted once).");
 	screen.shows("asleep: the next request wakes it.");
+	screen.shows("Test & Seeding MCP");
+	screen.shows("Open 1h break-glass window");
+	screen.shows("Enable canary mode");
+}
+
+#[test]
+fn an_environment_shows_test_mcp_controls_for_staging() {
+	let mut staging_running = production_running();
+	staging_running.environment = "staging".to_owned();
+	let world = World {
+		test_mcp: Some((
+			"ana".to_owned(),
+			"notes".to_owned(),
+			test_mcp_policy_view("staging", EnvironmentKind::Staging, TestMcpMode::Disabled),
+		)),
+		..ana_s_notes(Some(staging_running))
+	};
+	let screen = Screen::open(notes_in("staging"), &world, DESKTOP);
+	screen.shows("Test & Seeding MCP");
+	screen.shows("Enable Test MCP");
 }
 
 #[test]
@@ -4022,8 +4229,8 @@ fn an_environment_sums_up_its_app_s_users_for_those_who_see_them() {
 
 	// A viewer doesn't see the app's users, so there's no card.
 	let world = World {
-		me: Some(me(&[organization("ana", "ana", true, "viewer")])),
-		..world
+		app: world.app,
+		..notes_in_role("viewer", None, Some(production_running()))
 	};
 	let screen = Screen::open(notes_in("production"), &world, DESKTOP);
 	let semantics = screen.semantics();
@@ -4160,9 +4367,35 @@ fn notes_app(env: &str) -> AppLists {
 /// Ana's notes in `role`, with production running and its app's users.
 fn notes_users(role: &str) -> World {
 	World {
-		me: Some(me(&[organization("ana", "ana", true, role)])),
 		app: Some(notes_app("production")),
-		..ana_s_notes(Some(production_running()))
+		..notes_in_role(role, None, Some(production_running()))
+	}
+}
+
+/// Ana's notes for someone with `role` in her organisation, and `given` on
+/// notes alone when it is.
+fn notes_in_role(role: &str, given: Option<&str>, status: Option<EnvironmentStatus>) -> World {
+	use leptoskit_cloud::access::ProjectRole;
+
+	let organization = organization("ana", "ana", true, role);
+	let given = given.map(|given| from!(json!(given)));
+	let role = ProjectRole::stronger(organization.role.in_projects(), given)
+		.expect("they see the project");
+	let world = ana_s_notes(status);
+	let mut notes = notes();
+	notes.project.role = role;
+	let mut projects = vec![notes.project.clone()];
+	if let Some(reaches) = organization.role.in_projects() {
+		let mut blog = project("blog", "Blog");
+		blog.role = reaches;
+		projects.push(blog);
+	}
+
+	World {
+		me: Some(me(&[organization])),
+		projects: Some(("ana".to_owned(), projects)),
+		project: Some(("ana".to_owned(), notes)),
+		..world
 	}
 }
 
@@ -4184,7 +4417,7 @@ fn an_environment_s_users_are_the_app_s_own() {
 	let mut screen = Screen::open(notes_users_in("production"), &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"App users\" [current=page]"),
+		semantics.contains("link \"App users\" [current=page]"),
 		"{semantics}"
 	);
 	assert_eq!(
@@ -4224,7 +4457,7 @@ fn signing_in_as_a_production_user_waits_for_a_reason() {
 	let mut screen = Screen::open(route.clone(), &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"App users\" [current=page]"),
+		semantics.contains("link \"App users\" [current=page]"),
 		"{semantics}"
 	);
 	screen.shows("Member");
@@ -4312,7 +4545,7 @@ fn a_viewer_does_not_see_the_app_s_users() {
 		DESKTOP,
 	);
 	let semantics = screen.semantics();
-	screen.shows("As a viewer in ana, you don't see the app's users.");
+	screen.shows("As a viewer on notes, you don't see the app's users.");
 	assert!(!semantics.contains("button \"Users\""), "{semantics}");
 	assert!(!semantics.contains("bo@example.com"), "{semantics}");
 }
@@ -4354,7 +4587,7 @@ fn an_environment_s_organisations_are_the_app_s_own() {
 	let screen = Screen::open(route, &world, DESKTOP);
 	let semantics = screen.semantics();
 	assert!(
-		semantics.contains("button \"App orgs\" [current=page]"),
+		semantics.contains("link \"App orgs\" [current=page]"),
 		"{semantics}"
 	);
 	assert!(semantics.contains("Bo's Bakery"), "{semantics}");
@@ -4393,6 +4626,7 @@ fn operator_can_remove_only_the_project_limit() {
 			.save_limits
 			.variables()
 			.expect("limits");
+
 		assert_eq!(request.previous.projects, Ceiling::Inherit);
 		assert_eq!(request.overrides.projects, Ceiling::Unlimited);
 		assert_eq!(request.overrides.custom_domains, Ceiling::Set(3));
@@ -4424,6 +4658,7 @@ fn operator_edits_the_deployment_catalogue() {
 	let changed: serde_json::Value = serde_json::from_str(&form.json.expect("JSON")).expect("json");
 	assert_eq!(changed["plans"][0]["limits"]["projects"], 7);
 	assert_eq!(changed["plans"][0]["monthly"], 0);
+
 	let edited = r#"{"currency":"usd","plans":[{"id":"hobby","name":"Free","monthly":0}]}"#;
 	screen
 		.tester
@@ -4441,4 +4676,521 @@ fn operator_edits_the_deployment_catalogue() {
 		.expect("catalogue");
 	assert_eq!(request.revision, None);
 	assert_eq!(request.json.as_deref(), Some(edited));
+}
+
+/// Acme's storefront, in someone's role: Ana works on it for Acme, Cy and
+/// Dee have a role on it alone, and Eve is invited with one.
+fn storefront(organization_role: &str, role: &str) -> World {
+	let mut acme = organization("acme", "Acme", false, organization_role);
+	"pro".clone_into(&mut acme.plan);
+	let mut storefront = notes();
+	storefront.project = project("storefront", "Storefront");
+	storefront.project.role = from!(json!(role));
+
+	let mut organizations = [
+		organization("ana", "ana", true, "owner"),
+		acme,
+		organization("labs", "Labs", false, "developer"),
+		organization("globex", "Globex", false, "viewer"),
+	];
+	for (id, organization) in (1..).zip(&mut organizations) {
+		organization.id = uuid::Uuid::from_u128(id);
+	}
+
+	World {
+		me: Some(me(&organizations)),
+		projects: Some(("acme".to_owned(), vec![storefront.project.clone()])),
+		project: Some(("acme".to_owned(), storefront)),
+		people: Some((
+			"acme".to_owned(),
+			"storefront".to_owned(),
+			json!({
+				"people": [
+					{ "account": ANA, "email": "ana@example.com", "organization_role": "owner",
+						"given": null, "role": "admin" },
+					{ "account": CY, "email": "cy@agency.example", "organization_role": "contributor",
+						"given": "developer", "role": "developer" },
+					{ "account": DEE, "email": "dee@example.com", "organization_role": "viewer",
+						"given": "admin", "role": "admin" },
+					{ "account": BO, "email": "bo@example.com", "organization_role": "billing",
+						"given": null, "role": "viewer" },
+				],
+				"invited": [
+					{ "invitation": EVE_INVITATION, "email": "eve@agency.example",
+						"organization_role": "contributor", "role": "viewer",
+						"expires_at": "2026-12-30T10:00:00Z" },
+				],
+			}),
+		)),
+		..World::ana(Vec::new())
+	}
+}
+
+/// The account `me` gives Ana.
+const ANA: &str = "00000000-0000-4000-8000-000000000002";
+const CY: &str = "01952083-c710-7000-8000-00000000000c";
+const DEE: &str = "01952083-c710-7000-8000-00000000000d";
+const EVE_INVITATION: &str = "01952083-c710-7000-8000-00000000000e";
+
+fn storefront_settings() -> OrgProjectSettings {
+	OrgProjectSettings {
+		org: "acme".to_owned(),
+		project: "storefront".to_owned(),
+	}
+}
+
+fn open_settings(world: &World, width: f32) -> Screen {
+	Screen::open_sized(storefront_settings(), world, width, 2_400.0)
+}
+
+#[test]
+fn a_project_s_settings_say_who_works_on_it_and_where_it_can_go() {
+	let world = storefront("owner", "admin");
+	snapshot_screen("project_settings", |width| open_settings(&world, width));
+
+	let screen = open_settings(&world, DESKTOP);
+	for words in [
+		"cy@agency.example",
+		"Contributor in Acme, so sees only the projects they're given",
+		"Viewer in Acme",
+		"eve@agency.example",
+		"Invited to Acme as a contributor, until 30 December 2026",
+		"ana@example.com (you), owner",
+		"bo@example.com, billing",
+		"Move to another organisation",
+	] {
+		screen.shows(words);
+	}
+	// It goes where the person may make projects: not to where it is, nor
+	// where they only look.
+	let semantics = screen.semantics();
+	for (name, there) in [("ana", true), ("Labs", true), ("Globex", false)] {
+		assert_eq!(
+			semantics.contains(&format!("radio \"{name}\"")),
+			there,
+			"{name} in {semantics}"
+		);
+	}
+	assert_eq!(href(&screen, "Overview"), "/acme/storefront");
+	assert_eq!(href(&screen, "Settings"), "/acme/storefront/settings");
+}
+
+#[test]
+fn a_project_s_own_admin_chooses_who_works_on_it_and_does_not_move_it() {
+	let screen = open_settings(&storefront("contributor", "admin"), DESKTOP);
+	let semantics = screen.semantics();
+
+	screen.shows("cy@agency.example");
+	assert!(
+		!semantics.contains("Move to another organisation"),
+		"{semantics}"
+	);
+	assert!(
+		!semantics.contains("Revoke the invitation"),
+		"only who manages Acme's members takes an invitation back: {semantics}"
+	);
+	// A contributor has no part in the bill, and doesn't see who's in Acme.
+	for hidden in ["\"Billing\"", "See the members and their roles"] {
+		assert!(!semantics.contains(hidden), "{hidden} in {semantics}");
+	}
+}
+
+#[test]
+fn a_project_s_settings_are_its_admins() {
+	for (organization_role, role, said) in [
+		(
+			"developer",
+			"developer",
+			"As a developer on Storefront, you don't choose who works on it.",
+		),
+		(
+			"contributor",
+			"viewer",
+			"As a viewer on Storefront, you don't choose who works on it.",
+		),
+	] {
+		let world = storefront(organization_role, role);
+		let screen = open_settings(&world, DESKTOP);
+		screen.shows("Admins only");
+		screen.shows(said);
+		assert!(!screen.says("cy@agency.example"));
+
+		// Nor does the overview offer them.
+		let overview = Screen::open(
+			OrgProject {
+				org: "acme".to_owned(),
+				project: "storefront".to_owned(),
+			},
+			&world,
+			DESKTOP,
+		);
+		assert!(
+			overview
+				.tester
+				.find(&Finder::test_id("section-tabs"))
+				.is_err()
+		);
+	}
+}
+
+#[test]
+fn giving_someone_a_role_checks_the_address_then_asks_the_server() {
+	use leptoskit_cloud::access::ProjectRole;
+
+	let mut screen = open_settings(&storefront("owner", "admin"), DESKTOP);
+	let state = screen.console.project_settings;
+	screen
+		.tester
+		.tap(&Finder::label("Give role"))
+		.expect("Give role");
+	screen.shows("Enter their email address.");
+	assert!(state.give.variables().is_none());
+
+	state.email.set("fay".to_owned());
+	screen.tester.pump();
+	screen
+		.tester
+		.tap(&Finder::label("Give role"))
+		.expect("Give role");
+	screen.shows("That doesn't look like an email address.");
+	assert!(state.give.variables().is_none());
+
+	state.email.set(" fay@example.com ".to_owned());
+	screen.tester.pump();
+	screen
+		.tester
+		.tap(&Finder::test_id("project-person-role-admin"))
+		.expect("Admin");
+	screen.shows("Everything a developer does here, and choosing who works on it and deleting it.");
+	screen
+		.tester
+		.tap(&Finder::label("Give role"))
+		.expect("Give role");
+	let sent = state.give.variables().expect("it was asked");
+	assert_eq!(
+		(
+			sent.organization.as_str(),
+			sent.project.as_str(),
+			sent.person.as_str(),
+			sent.role
+		),
+		("acme", "storefront", "fay@example.com", ProjectRole::Admin)
+	);
+}
+
+#[test]
+fn someone_new_is_invited_to_the_project_alone() {
+	use leptoskit_cloud::access::ProjectRole;
+	use leptoskit_cloud::access::Role;
+
+	let mut screen = open_settings(&storefront("admin", "admin"), DESKTOP);
+	let state = screen.console.project_settings;
+	state.email.set("fay@example.com".to_owned());
+	// What the server's "nobody in Acme has that address" does.
+	state.stranger.set(Some("fay@example.com".to_owned()));
+	screen.tester.pump();
+	assert_snapshot!("project_settings_inviting_semantics", screen.semantics());
+	screen.shows("Nobody in Acme has the address fay@example.com. Invite them?");
+	assert!(
+		state.invite.variables().is_none(),
+		"nothing's sent by asking"
+	);
+
+	screen
+		.tester
+		.tap(&Finder::label("Send invitation"))
+		.expect("Send invitation");
+	let sent = state.invite.variables().expect("it was asked");
+	assert_eq!(
+		(sent.organization.as_str(), sent.email.as_str(), sent.role),
+		("acme", "fay@example.com", Role::Contributor)
+	);
+	assert_eq!(
+		sent.projects
+			.iter()
+			.map(|given| (given.project.as_str(), given.role))
+			.collect::<Vec<_>>(),
+		[("storefront", ProjectRole::Developer)]
+	);
+}
+
+#[test]
+fn a_role_is_changed_and_taken_back_in_its_row() {
+	use leptoskit_cloud::access::ProjectRole;
+	use leptoskit_cloud_app::console::project::PersonControl;
+	use leptoskit_cloud_app::console::project::PersonEdit;
+
+	let dee: uuid::Uuid = DEE.parse().expect("an id");
+	let mut screen = open_settings(&storefront("owner", "admin"), DESKTOP);
+	let state = screen.console.project_settings;
+	screen
+		.tester
+		.tap(&Finder::label("Change role: dee@example.com"))
+		.expect("Change role");
+	let semantics = screen.semantics();
+	assert_snapshot!("project_settings_changing_semantics", semantics);
+	assert!(
+		screen
+			.tester
+			.find(&Finder::test_id(format!(
+				"project-person-{DEE}-role-viewer"
+			)))
+			.is_err(),
+		"a viewer in Acme is one here already: {semantics}"
+	);
+	screen
+		.tester
+		.tap(&Finder::test_id(format!(
+			"project-person-{DEE}-role-developer"
+		)))
+		.expect("Developer");
+	screen.tester.tap(&Finder::label("Save")).expect("Save");
+	assert_eq!(
+		state
+			.change
+			.variables()
+			.map(|sent| (sent.person, sent.role)),
+		Some((DEE.to_owned(), ProjectRole::Developer))
+	);
+
+	screen
+		.tester
+		.press_key(&Finder::label("Cancel"), KeyPress::new("Escape"))
+		.expect("Escape");
+	assert_eq!(state.edit.get_untracked(), PersonEdit::Idle);
+	assert_eq!(
+		state.back.get_untracked(),
+		Some(PersonControl::Change(dee)),
+		"focus goes back to Change role"
+	);
+
+	screen
+		.tester
+		.tap(&Finder::label("Take back the role of dee@example.com"))
+		.expect("the bin");
+	screen.shows("Take back the role of dee@example.com?");
+	screen.shows("As a viewer in Acme, they're still a viewer here.");
+	assert!(state.remove.variables().is_none(), "asking takes nothing");
+	screen
+		.tester
+		.tap(&Finder::label("Take back"))
+		.expect("Take back");
+	assert_eq!(
+		state.remove.variables().map(|sent| sent.person),
+		Some(DEE.to_owned())
+	);
+}
+
+#[test]
+fn moving_a_project_asks_where_to_and_for_its_slug() {
+	let mut screen = open_settings(&storefront("owner", "admin"), DESKTOP);
+	let state = screen.console.project_settings.transfer;
+	let press = |screen: &mut Screen| {
+		screen
+			.tester
+			.tap(&Finder::label("Move project"))
+			.expect("Move project");
+	};
+	press(&mut screen);
+	screen.shows("Choose the organisation it goes to.");
+	screen.shows("Type storefront, its slug now.");
+	assert!(state.send.variables().is_none());
+
+	screen
+		.tester
+		.tap(&Finder::test_id("project-move-to-labs"))
+		.expect("Labs");
+	screen.shows("Labs is on the Hobby plan, and pays for Storefront once it's there.");
+	state.confirm.set("notes".to_owned());
+	screen.tester.pump();
+	press(&mut screen);
+	assert!(state.send.variables().is_none(), "another project's slug");
+
+	state.slug.set(Some("settings".to_owned()));
+	state.confirm.set("storefront".to_owned());
+	screen.tester.pump();
+	press(&mut screen);
+	screen.shows("That slug is one of the console's own addresses; choose another.");
+	assert!(state.send.variables().is_none());
+
+	state.slug.set(Some("shop".to_owned()));
+	screen.tester.pump();
+	press(&mut screen);
+	let sent = state.send.variables().expect("it was asked");
+	assert_eq!(
+		(
+			sent.organization.as_str(),
+			sent.project.as_str(),
+			sent.to.as_str(),
+			sent.slug.as_deref(),
+			sent.confirm.as_str()
+		),
+		("acme", "storefront", "labs", Some("shop"), "storefront")
+	);
+}
+
+#[test]
+fn a_project_that_moved_says_so_where_it_is_now_and_is_forgotten_where_it_was() {
+	use leptoskit_cloud_app::console::project::Moved;
+	use leptoskit_cloud_app::console::project::project_moved;
+
+	let screen = open_settings(&storefront("owner", "admin"), DESKTOP);
+	let client = screen.console.projects.client().expect("a client");
+	let here = |organization: &str, slug: &str| {
+		Args::new(projects::Project {
+			organization: organization.to_owned(),
+			slug: slug.to_owned(),
+		})
+	};
+	let mut there = project("shop", "Storefront");
+	there.role = from!(json!("developer"));
+	let went = std::cell::Cell::new(false);
+	project_moved(
+		&client,
+		"acme",
+		"storefront",
+		&projects::TransferredProject {
+			organization: "labs".to_owned(),
+			project: there.clone(),
+			revoked_tokens: 1,
+			removed_roles: 2,
+		},
+		|| {
+			went.set(true);
+			assert!(
+				client
+					.get_query_data(&query_scope::<projects::Project>(), &here("labs", "shop"))
+					.is_some_and(
+						|detail| detail.project == there && !detail.environments.is_empty()
+					),
+				"the page it goes to has what it shows"
+			);
+		},
+	);
+	assert!(went.get());
+	assert!(
+		client
+			.get_query_data(
+				&query_scope::<projects::Project>(),
+				&here("acme", "storefront")
+			)
+			.is_none(),
+		"nothing asks for it where it was"
+	);
+
+	let mut screen = Screen::open(
+		OrgProject {
+			org: "acme".to_owned(),
+			project: "storefront".to_owned(),
+		},
+		&storefront("owner", "admin"),
+		DESKTOP,
+	);
+	screen
+		.console
+		.project_settings
+		.transfer
+		.moved
+		.set(Some(Moved {
+			from: "ana".to_owned(),
+			organization: "acme".to_owned(),
+			project: "storefront".to_owned(),
+			revoked_tokens: 1,
+			removed_roles: 2,
+		}));
+	screen.tester.pump();
+	screen.shows("Moved from ana: it's Acme's now, and kept running all the while.");
+	screen.shows(
+		"The API token bound to it was revoked, and the 2 roles given on it were taken back.",
+	);
+}
+
+#[test]
+fn a_contributor_sees_what_they_may_do_on_the_project_they_were_given() {
+	// Their role on the project decides, not the one in the organisation,
+	// which gives them nothing.
+	let screen = Screen::open(
+		notes_overview(),
+		&notes_in_role("contributor", Some("developer"), None),
+		DESKTOP,
+	);
+	let semantics = screen.semantics();
+	screen.shows("Ship to production");
+	assert!(
+		!semantics.contains("lk cloud project delete"),
+		"a developer doesn't delete it: {semantics}"
+	);
+	assert!(!semantics.contains("\"Billing\""), "{semantics}");
+
+	let reads = Screen::open(
+		notes_overview(),
+		&notes_in_role("contributor", Some("viewer"), None),
+		DESKTOP,
+	);
+	assert!(!reads.says("Ship to production"));
+	assert!(
+		!reads.says("See the members and their roles"),
+		"a contributor doesn't see who's in the organisation"
+	);
+
+	let users = Screen::open(
+		notes_users_in("production"),
+		&World {
+			app: Some(notes_app("production")),
+			..notes_in_role("contributor", Some("admin"), Some(production_running()))
+		},
+		DESKTOP,
+	);
+	users.shows("bo@example.com");
+}
+
+#[test]
+fn a_contributor_with_no_project_yet_is_told_who_gives_them_one() {
+	let world = World {
+		me: Some(me(&[organization("acme", "Acme", false, "contributor")])),
+		projects: Some(("acme".to_owned(), Vec::new())),
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(
+		Org {
+			org: "acme".to_owned(),
+		},
+		&world,
+		DESKTOP,
+	);
+	screen.shows("As a contributor in Acme, you see the projects you're given a role on");
+	assert!(!screen.says("New project"));
+	assert!(!screen.says("See the members and their roles"));
+}
+
+#[test]
+fn organisation_settings_list_the_roles_on_each_project() {
+	let world = World {
+		projects: Some((
+			"ana".to_owned(),
+			vec![project("notes", "Notes"), project("blog", "Blog")],
+		)),
+		given: Some((
+			"ana".to_owned(),
+			json!([{
+				"account": CY,
+				"email": "cy@agency.example",
+				"project": "notes",
+				"role": "developer",
+				"given_at": "2026-12-20T10:00:00Z",
+			}]),
+		)),
+		..ana_s_settings(Working::In("ana", "ana"))
+	};
+	let mut screen = Screen::open(settings_of("ana"), &world, DESKTOP);
+	screen
+		.tester
+		.tap(&Finder::role(NativeKind::Button, "Projects"))
+		.or_else(|_| screen.tester.tap(&Finder::text("Projects")))
+		.expect("the Projects page");
+	let page = screen.semantics();
+	assert_snapshot!("organization_settings_projects_semantics", page);
+	screen.shows("cy@agency.example, developer");
+	screen.shows("Nobody has a role on it alone.");
+	assert_eq!(href(&screen, "People on Notes"), "/ana/notes/settings");
 }

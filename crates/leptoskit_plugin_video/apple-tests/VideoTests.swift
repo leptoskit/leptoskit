@@ -22,6 +22,7 @@ private func buffer(_ bytes: Data = Data()) throws -> NativeBuffer {
     #expect(call > 0)
     var request = lk_request()
     #expect(lk_bridge_next_request(bridge, &request) == 1)
+
     return NativeBuffer(taking: request.payload)
 }
 
@@ -60,12 +61,14 @@ struct VideoTests {
         append(&data, 1)
         append(&data, UInt32(url.utf8.count))
         data.append(contentsOf: url.utf8)
+
         return data
     }
 
     private func player(_ id: UInt32) -> Data {
         var data = Data()
         append(&data, id)
+
         return data
     }
 
@@ -73,6 +76,7 @@ struct VideoTests {
         var data = Data()
         append(&data, id)
         append(&data, thousandths)
+
         return data
     }
 
@@ -83,6 +87,7 @@ struct VideoTests {
 
     private func readU32(_ data: Data) throws -> UInt32 {
         guard data.count == 4 else { throw PluginError.invalidArgument }
+
         return data.withUnsafeBytes { $0.load(as: UInt32.self).littleEndian }
     }
 }

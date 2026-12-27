@@ -29,6 +29,7 @@ class BackgroundTaskPlugin(
         payload: ByteBuffer,
     ): ByteArray {
         if (closed) throw PluginException(PluginException.CANCELLED)
+
         return when (method) {
             0 -> {
                 if (payload.hasRemaining()) throw PluginException(PluginException.INVALID_ARGUMENT)
@@ -62,6 +63,7 @@ class BackgroundTaskPlugin(
 
             3 -> {
                 val name = BackgroundTaskWire.name(payload)
+
                 if (!tasks.containsKey(name)) throw PluginException(PluginException.INVALID_ARGUMENT)
                 ByteArray(0)
             }
@@ -75,9 +77,11 @@ class BackgroundTaskPlugin(
     override fun close() {
         closed = true
         val manager = WorkManager.getInstance(hostContext)
+
         for (name in tasks.keys.toList()) {
             manager.cancelUniqueWork(name)
         }
+
         tasks.clear()
     }
 }

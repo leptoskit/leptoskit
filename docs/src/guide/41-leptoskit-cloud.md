@@ -4,10 +4,11 @@ Most full-stack Rust apps slow down at the same place: you already have a workin
 
 **LeptosKit Cloud** ships your app straight from the `leptoskit.toml` you already have. One command creates and links the project, previews the monthly cost, uploads a deterministic source archive, builds an OCI image, provisions managed Postgres when `[db]` is configured, and serves the app over HTTPS with optional scale-to-zero.
 
-This page takes you from the first deploy to the commands you run every day. To weigh Cloud against running the app on servers you own, see [Choosing how to deploy](39-choosing-how-to-deploy.md). Two subjects have pages of their own:
+This page takes you from the first deploy to the commands you run every day. To weigh Cloud against running the app on servers you own, see [Choosing how to deploy](39-choosing-how-to-deploy.md). Three subjects have pages of their own:
 
 - [Plans, invites, and billing](cloud/billing.md): invite-only clouds, and paid plans through Stripe or Solana Subscriptions with a hard spend cap.
 - [Managed Postgres](cloud/postgres.md): the database tiers, backups, and what happens when an idle environment hibernates.
+- [Test & Seeding MCP](cloud/test-mcp.md): synthetic test users, backdated `#[mcp::fixture]` seeding, intercepted verification emails, and three-key production safety.
 
 ## Join the pilot
 
@@ -82,22 +83,24 @@ Every `lk cloud` subcommand accepts `--json`, `--org <slug>`, `--project <slug>`
 
 <!-- {=cloudCommands} -->
 
-| Command                                                         | What it does                                                                                              |
-| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `lk cloud login` / `logout` / `whoami`                          | Authenticate with the control plane (device code) and inspect current identity and organizations          |
-| `lk cloud launch`                                               | Create, link, preview cost, and ship the first deployment in one step                                     |
-| `lk cloud project ...` / `lk cloud link <slug>`                 | Manage projects or bind `leptoskit.toml` to an existing cloud project                                     |
-| `lk deploy` / `lk cloud deploy` / `status` / `logs --follow`    | Ship a release, inspect readiness/URL/metrics, and stream runtime logs                                    |
-| `lk cloud deployments` / `rollback` / `cancel`                  | List recent deployments, roll back to an earlier one, or stop one that is still queued or building        |
-| `lk cloud env ...`                                              | Manage production and preview environments (`create`, `update`, `wake`, `list`, `delete`)                 |
-| `lk cloud var ...` / `lk cloud secret ...`                      | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`) |
-| `lk cloud domain ...`                                           | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS                                |
-| `lk cloud db ...`                                               | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`)   |
-| `lk cloud notifications` / `lk cloud users ...`                 | Inspect hosted notifications and manage hosted app users                                                  |
-| `lk cloud publish` / `lk cloud publications`                    | Build and upload store artifacts on a remote build worker using environment secrets                       |
-| `lk cloud billing ...` / `lk cloud usage` / `lk cloud estimate` | Preview plan cost, inspect monthly usage, and manage Stripe or Solana Subscriptions billing               |
-| `lk cloud invite redeem <code>` / `lk cloud waitlist join`      | Redeem an operator invite code or join an invite-only cloud's waitlist                                    |
-| `lk cloud token ...` / `lk cloud org ...` / `lk cloud open`     | Create scoped CI tokens, manage organizations, or open the live HTTPS URL in a browser                    |
+| Command                                                         | What it does                                                                                                  |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `lk cloud login` / `logout` / `whoami`                          | Authenticate with the control plane (device code) and inspect current identity and organizations              |
+| `lk cloud launch`                                               | Create, link, preview cost, and ship the first deployment in one step                                         |
+| `lk cloud project ...` / `lk cloud link <slug>`                 | Manage projects or bind `leptoskit.toml` to an existing cloud project                                         |
+| `lk deploy` / `lk cloud deploy` / `status` / `logs --follow`    | Ship a release, inspect readiness/URL/metrics, and stream runtime logs                                        |
+| `lk cloud deployments` / `rollback` / `cancel`                  | List recent deployments, roll back to an earlier one, or stop one that is still queued or building            |
+| `lk cloud env ...`                                              | Manage production and preview environments (`create`, `update`, `wake`, `list`, `delete`)                     |
+| `lk cloud preview ...`                                          | Run each pull request's version of the app at its own address (`setup`, `deploy`, `remove`)                   |
+| `lk cloud var ...` / `lk cloud secret ...`                      | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`)     |
+| `lk cloud domain ...`                                           | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS                                    |
+| `lk cloud db ...`                                               | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`)       |
+| `lk cloud notifications` / `lk cloud users ...`                 | Inspect hosted notifications and manage hosted app users                                                      |
+| `lk cloud test ...`                                             | Configure per-environment Test & Seeding MCP, mint environment-bound test tokens, and print MCP client config |
+| `lk cloud publish` / `lk cloud publications`                    | Build and upload store artifacts on a remote build worker using environment secrets                           |
+| `lk cloud billing ...` / `lk cloud usage` / `lk cloud estimate` | Preview plan cost, inspect monthly usage, and manage Stripe or Solana Subscriptions billing                   |
+| `lk cloud invite redeem <code>` / `lk cloud waitlist join`      | Redeem an operator invite code or join an invite-only cloud's waitlist                                        |
+| `lk cloud token ...` / `lk cloud org ...` / `lk cloud open`     | Create scoped CI tokens, manage organizations, or open the live HTTPS URL in a browser                        |
 
 <!-- {/cloudCommands} -->
 
@@ -110,6 +113,47 @@ Like `cargo`, `lk cloud` also dispatches external subcommands: any executable na
 `lk cloud secret set` never takes a secret value as a positional argument. Pipe the value over standard input (`printf '%s' "$VALUE" | lk cloud secret set STRIPE_KEY`) or pass `--from-env STRIPE_KEY`. Secret values are never printed back in JSON or logs. Secret values of eight bytes or more are hidden from runtime logs when a process prints one. A value you replace or remove after a process has started is not hidden in that process's logs until it runs the new release.
 
 </Callout>
+
+## A preview for every pull request
+
+A preview is the app as a pull request would leave it, running at an address of its own. Whoever reviews the pull request opens it on their computer, or scans a code and uses it on their phone. If your project is on GitHub, one command sets this up:
+
+```sh
+lk cloud preview setup --from staging
+lk cloud token create previews --scope deploy
+gh secret set LEPTOSKIT_CLOUD_TOKEN
+```
+
+The first command writes `.github/workflows/preview.yml`. The other two make a token that can deploy the project and give it to the repository, with [GitHub's command line tool](https://cli.github.com). Commit the workflow, and from then on:
+
+- **When a pull request opens or gets new commits**, its version is built and deployed to a preview called `pr-<number>`.
+- **On the pull request**, one comment has the address, a code to scan, and a link to the app as it is in production, to compare. It says what is being built, which commit runs, and when a build failed.
+- **When the pull request closes**, the preview is removed, with its database.
+
+Each preview is an environment, so it has its own database if your app has one, starts empty, sleeps while nobody uses it, and counts towards your [usage](cloud/billing.md). `lk cloud logs -e pr-42` and every other command about an environment work on it.
+
+`--from staging` gives each preview the variables and secrets of your `staging` environment that it doesn't have yet. Leave it out if your app needs none. A preview runs code that nobody has merged, so it can never get production's. What signs in to the app stores is left out too. If `staging` has the address of a database or a service of yours, the previews use that one as well.
+
+<Callout kind="warning" title="A preview is public">
+
+Anyone who has a preview's address can open it, as with any app you deploy. Don't fill one with real customers' data.
+
+</Callout>
+
+GitHub gives a workflow no secrets for a pull request from a fork, so those get no preview. To make one, check the pull request out, read it, and deploy it yourself.
+
+### From your own computer or another CI
+
+The workflow runs two commands that work anywhere:
+
+```sh
+lk cloud preview deploy --pr 42 --from staging --comment
+lk cloud preview remove --pr 42 --comment
+```
+
+`deploy` ships what is in the folder, edits included, so an agent can show you its work before it commits. Without `--pr`, it finds the open pull request of the branch you are on. Without `--comment`, it only prints the address. To make a preview that has nothing to do with a pull request, name it: `lk cloud preview deploy -e new-checkout`.
+
+To have an agent lead you through the change, with both versions side by side, start a [guided review](45-guided-reviews.md).
 
 ## Notifications
 
@@ -177,6 +221,70 @@ An API token with the `users` scope reads them, so a script or an agent can look
 
 The live release needs `leptoskit`'s `auth-platform` feature for the cloud to reach its users. Without it, the commands say so.
 
+## Working with a team
+
+Your first projects belong to your personal organisation. Make an organisation to share projects with other people:
+
+```sh
+lk cloud org create Acme
+lk cloud org invite acme sam@example.com --role developer
+```
+
+The invitation is an email with a link. Someone's role in the organisation decides what they can do in all of its projects:
+
+| Role          | What they can do                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------- |
+| `owner`       | Everything, including the plan, renaming the organisation, and choosing other owners              |
+| `admin`       | Everything but that: members, API tokens, and creating and deleting projects                      |
+| `developer`   | Create projects, ship them, and change their environments, variables, secrets and domains         |
+| `billing`     | See every project, and look after usage, the bill and the spend cap                               |
+| `viewer`      | See every project, but never the values of secrets                                                |
+| `contributor` | Nothing until they're given a project. They see only those projects, and not who else is a member |
+
+### Give someone a role on one project
+
+Someone can also have a role on a single project: `admin`, `developer` or `viewer`. It adds to their role in the organisation, and the stronger of the two counts. So a viewer of the organisation can be a developer on one project, and a role on a project never takes anything away.
+
+In the console, open the project and choose **Settings**. **People** lists everyone who has a role on it, and everyone who sees it because of their role in the organisation. You can give a role, change one or take one back there. In the organisation's own settings, **Projects** lists the roles on all of its projects.
+
+From a terminal, run these in the project's folder, or name it with `--org` and `--project`:
+
+```sh
+lk cloud project access                                     # who can see it, and why
+lk cloud project grant sam@example.com --role developer     # give or change a role on it
+lk cloud project revoke sam@example.com                     # take it back
+```
+
+Owners and admins of the organisation can do this for every project, and a project's own admins can do it for theirs. `lk cloud org access acme` lists every role on a single project in the organisation.
+
+For someone from outside the team, such as a contractor, invite them as a contributor to the projects they'll work on. The console offers this when you give a role to an address nobody in the organisation has. From a terminal, one invitation can name several projects:
+
+```sh
+lk cloud org invite acme cy@example.com --role contributor --on web:developer --on docs-site:viewer
+```
+
+They have those roles as soon as they accept. To them, the organisation's other projects don't exist: they aren't listed, and asking for one says it isn't found.
+
+An API token can never do more than the person who made it. When someone's role gets weaker, their tokens lose the same things.
+
+### Move a project to another organisation
+
+A project that started as your own can move to your team's organisation, with everything in it. In the console, open the project's **Settings** and use **Move to another organisation**. From a terminal:
+
+```sh
+lk cloud project transfer notes --to acme --confirm notes
+```
+
+What it runs keeps running, at the same addresses, and nothing restarts. Its environments, secrets, database, backups, domains and history move with it. You need to be an owner or admin of the organisation it leaves, and able to create projects in the one it joins.
+
+A few things change:
+
+- The new organisation's roles decide who can see it. Roles people had been given on the project are taken back, and API tokens bound to it are revoked.
+- The new organisation pays for what it uses from then on. What it used before stays on the old organisation's bill.
+- The first build after the move is slower, because an organisation's build cache is never shared.
+
+The move waits for a deployment or backup that's under way, and is refused when the project doesn't fit the new organisation's plan. If that organisation already has a project with the same slug, `--slug` gives it another one there. The console asks for one in the same form.
+
 ## Configuring `[cloud]` in `leptoskit.toml`
 
 Add a `[cloud]` table when you want version-controlled control over region, sizing, autoscaling, scale-to-zero, managed Postgres, or object storage buckets:
@@ -224,21 +332,22 @@ Every key in `[cloud]` is optional. Without `[cloud.environments.production]`, n
 
 <!-- {=mcpCloudTools} -->
 
-| Tool                                  | What it does                                                                |
-| ------------------------------------- | --------------------------------------------------------------------------- |
-| `cloud_estimate`                      | Estimates monthly cost from `[cloud]` in `leptoskit.toml` without deploying |
-| `cloud_deploy`                        | Archives source and triggers a rolling deployment to LeptosKit Cloud        |
-| `cloud_status`                        | Reads environment state, readiness, live URL, and replica health            |
-| `cloud_logs`                          | Fetches recent runtime logs for an environment                              |
-| `cloud_secrets_list`                  | Lists secret **names** only (never reveals secret values)                   |
-| `cloud_invite_redeem`                 | Redeems an operator invite code for invite-only clouds                      |
-| `cloud_env_wake`                      | Wakes a hibernated preview or scale-to-zero environment                     |
-| `cloud_billing_status`                | Checks current plan, usage metering, and payment status                     |
-| `cloud_billing_solana_prepare`        | Builds an unsigned Solana Subscriptions transaction for wallet approval     |
-| `cloud_billing_solana_verify`         | Verifies a signed Solana billing transaction on-chain                       |
-| `cloud_billing_solana_cancel_prepare` | Builds an unsigned Solana subscription cancellation transaction             |
-| `cloud_billing_solana_resume_prepare` | Builds an unsigned Solana subscription resume transaction                   |
-| `db_check`                            | Validates Rust database schemas and migration drift before deploying        |
+| Tool                                  | What it does                                                                           |
+| ------------------------------------- | -------------------------------------------------------------------------------------- |
+| `cloud_estimate`                      | Estimates monthly cost from `[cloud]` in `leptoskit.toml` without deploying            |
+| `cloud_deploy`                        | Archives source and triggers a rolling deployment to LeptosKit Cloud                   |
+| `cloud_status`                        | Reads environment state, readiness, live URL, and replica health                       |
+| `cloud_logs`                          | Fetches recent runtime logs for an environment                                         |
+| `cloud_secrets_list`                  | Lists secret **names** only (never reveals secret values)                              |
+| `cloud_test_status`                   | Reads an environment's Test & Seeding MCP policy, limits, and endpoint URL (read-only) |
+| `cloud_invite_redeem`                 | Redeems an operator invite code for invite-only clouds                                 |
+| `cloud_env_wake`                      | Wakes a hibernated preview or scale-to-zero environment                                |
+| `cloud_billing_status`                | Checks current plan, usage metering, and payment status                                |
+| `cloud_billing_solana_prepare`        | Builds an unsigned Solana Subscriptions transaction for wallet approval                |
+| `cloud_billing_solana_verify`         | Verifies a signed Solana billing transaction on-chain                                  |
+| `cloud_billing_solana_cancel_prepare` | Builds an unsigned Solana subscription cancellation transaction                        |
+| `cloud_billing_solana_resume_prepare` | Builds an unsigned Solana subscription resume transaction                              |
+| `db_check`                            | Validates Rust database schemas and migration drift before deploying                   |
 
 <!-- {/mcpCloudTools} -->
 

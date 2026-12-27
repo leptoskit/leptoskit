@@ -2,8 +2,8 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: chips.semantics()
 ---
-button "Shipping: notes v42 · Building 1:12"
+link "Shipping: notes v42 · Building 1:12"
 status "Hobby plan" description="Billing shows this month's spend." live=polite atomic
-button "$4.12 of $20.00 spent this month, against the cap. On course to pass it."
+link "$4.12 of $20.00 spent this month, against the cap. On course to pass it."
 status "Reconnecting. What's shown may be out of date." live=polite atomic
 status "" live=polite atomic

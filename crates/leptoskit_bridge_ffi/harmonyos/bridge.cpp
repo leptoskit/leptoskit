@@ -123,12 +123,88 @@ struct RiveImage {
     ~RiveImage() { if (pixels) OH_PixelmapNative_Release(pixels); }
 };
 
+// Carries wakes from the app's Rust services and timers to the UI thread, and
+// keeps polling a closed app's services there until their work has stopped.
+//
+// Rust and the thread-safe function each hold a reference of their own, so a
+// wake that arrives after the page has gone still finds live storage.
+struct Turns {
+    napi_threadsafe_function queue = nullptr;
+    // Whether the page still wants to hear; read and written on its thread.
+    bool open = true;
+    std::vector<lk_closing_app *> closing;
+
+    void Request() const {
+        napi_call_threadsafe_function(queue, nullptr, napi_tsfn_nonblocking);
+    }
+
+    void PollClosing() {
+        std::vector<lk_closing_app *> pending;
+        pending.swap(closing);
+
+        for (lk_closing_app *owner : pending) {
+            if (lk_app_close_poll(owner) == 0) {
+                closing.push_back(owner);
+            } else {
+                lk_app_close_release(owner);
+            }
+        }
+    }
+};
+
+using TurnsOwner = std::shared_ptr<Turns>;
+
+void ServiceWake(void *context) { (*static_cast<TurnsOwner *>(context))->Request(); }
+
+void ServiceClose(void *context, lk_closing_app *owner) {
+    const auto &turns = *static_cast<TurnsOwner *>(context);
+    turns->closing.push_back(owner);
+    // Rust may be tearing the app down right now; poll on a turn of its own.
+    turns->Request();
+}
+
+void ServiceRelease(void *context) {
+    std::unique_ptr<TurnsOwner> turns(static_cast<TurnsOwner *>(context));
+    // The queue goes away once the wakes already in it have been delivered.
+    napi_release_threadsafe_function((*turns)->queue, napi_tsfn_release);
+}
+
+void FinalizeTurns(napi_env, void *data, void *) { delete static_cast<TurnsOwner *>(data); }
+
+// Runs on the UI thread. `env` is null when the page's engine is shutting down.
+void Turn(napi_env env, napi_value callback, void *context, void *) {
+    // Held for the whole turn: releasing a closed app can drop the others.
+    const TurnsOwner turns = *static_cast<TurnsOwner *>(context);
+    turns->PollClosing();
+
+    if (!env || !callback || !turns->open) return;
+    napi_handle_scope scope;
+
+    if (napi_open_handle_scope(env, &scope) != napi_ok) return;
+    napi_value receiver;
+
+    if (napi_get_undefined(env, &receiver) == napi_ok) {
+        // The page reports its own failures; nothing awaits this call.
+        napi_call_function(env, receiver, callback, 0, nullptr, nullptr);
+    }
+
+    napi_close_handle_scope(env, scope);
+}
+
 struct Runtime {
     lk_app *app = nullptr;
+    TurnsOwner turns;
     // Plugins registered from ArkTS; every other request fails closed.
     std::unordered_set<uint32_t> plugins;
     const std::thread::id thread = std::this_thread::get_id();
-    ~Runtime() { lk_app_destroy(app); }
+    ~Runtime() { Destroy(); }
+
+    // A running service outlives this: `Turns` polls it until it has stopped.
+    void Destroy() {
+        if (turns) turns->open = false;
+        lk_app_destroy(app);
+        app = nullptr;
+    }
 
     void Live() const {
         if (thread != std::this_thread::get_id()) {
@@ -142,10 +218,12 @@ struct Runtime {
         if (status < 0) throw std::runtime_error(Take(lk_app_error(app)));
     }
 
-    // Drains cancellations, then requests, before rendering, so a page
-    // dispatches a whole UI turn's plugin work with the tree it produced.
+    // Polls services, then drains the cancellations and requests they left,
+    // before rendering, so a page dispatches a whole UI turn's plugin work
+    // with the tree it produced.
     napi_value Render(napi_env env) {
         Status(lk_app_poll_timers(app));
+        Status(lk_app_poll_service(app));
         napi_value cancelled, requests;
         Check(napi_create_array(env, &cancelled));
         Check(napi_create_array(env, &requests));
@@ -330,6 +408,32 @@ napi_value Create(napi_env env, napi_callback_info info) {
     });
 }
 
+// Starts the app's Rust services. `wake` runs on a UI turn of its own, on
+// which the page pumps.
+napi_value Activate(napi_env env, napi_callback_info info) {
+    return Guard(env, [&]() {
+        napi_value wake, name, result;
+        auto *runtime = Unwrap(env, info, 1, &wake);
+        if (runtime->turns) throw std::runtime_error("Services are already active");
+        napi_valuetype type = napi_undefined;
+        Check(napi_typeof(env, wake, &type));
+        if (type != napi_function) throw std::runtime_error("Expected a wake callback");
+        Check(napi_create_string_utf8(env, "leptoskit", NAPI_AUTO_LENGTH, &name));
+
+        auto turns = std::make_shared<Turns>();
+        auto queued = std::make_unique<TurnsOwner>(turns);
+        Check(napi_create_threadsafe_function(env, wake, nullptr, name, 0, 1,
+            queued.get(), FinalizeTurns, queued.get(), Turn, &turns->queue));
+        queued.release();
+        runtime->turns = turns;
+        // This always-valid table consumes its context on every return path.
+        runtime->Status(lk_app_activate_service(runtime->app,
+            {new TurnsOwner(turns), ServiceWake, ServiceClose, ServiceRelease}));
+        Check(napi_get_undefined(env, &result));
+        return result;
+    });
+}
+
 napi_value Start(napi_env env, napi_callback_info info) {
     return Guard(env, [&]() {
         napi_value args[2];
@@ -486,8 +590,7 @@ napi_value Close(napi_env env, napi_callback_info info) {
             throw std::runtime_error("Runtime must stay on its UI thread");
         }
 
-        lk_app_destroy(runtime->app);
-        runtime->app = nullptr;
+        runtime->Destroy();
         napi_value result;
         Check(napi_get_undefined(env, &result));
         return result;
@@ -497,6 +600,7 @@ napi_value Close(napi_env env, napi_callback_info info) {
 napi_value Init(napi_env env, napi_value exports) {
     return Guard(env, [&]() {
         const napi_property_descriptor methods[] = {
+            {"activate", nullptr, Activate, nullptr, nullptr, nullptr, napi_default, nullptr},
             {"start", nullptr, Start, nullptr, nullptr, nullptr, napi_default, nullptr},
             {"resize", nullptr, Resize, nullptr, nullptr, nullptr, napi_default, nullptr},
             {"event", nullptr, Event, nullptr, nullptr, nullptr, napi_default, nullptr},

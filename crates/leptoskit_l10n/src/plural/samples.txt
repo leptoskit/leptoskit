@@ -1,0 +1,1132 @@
+cardinal af one 1
+cardinal af one 1.0 1.00 1.000 1.0000
+cardinal af other 0 2~16 100 1000 10000 100000 1000000
+cardinal af other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ak one 0 1
+cardinal ak one 0.0 1.0 0.00 1.00 0.000 1.000 0.0000 1.0000
+cardinal ak other 2~17 100 1000 10000 100000 1000000
+cardinal ak other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal am one 0 1
+cardinal am one 0.0~1.0 0.00~0.04
+cardinal am other 2~17 100 1000 10000 100000 1000000
+cardinal am other 1.1~2.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal an one 1
+cardinal an one 1.0 1.00 1.000 1.0000
+cardinal an other 0 2~16 100 1000 10000 100000 1000000
+cardinal an other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ar few 3~10 103~110 1003
+cardinal ar few 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 103.0 1003.0
+cardinal ar many 11~26 111 1011
+cardinal ar many 11.0 12.0 13.0 14.0 15.0 16.0 17.0 18.0 111.0 1011.0
+cardinal ar one 1
+cardinal ar one 1.0 1.00 1.000 1.0000
+cardinal ar other 100~102 200~202 300~302 400~402 500~502 600 1000 10000 100000 1000000
+cardinal ar other 0.1~0.9 1.1~1.7 10.1 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ar two 2
+cardinal ar two 2.0 2.00 2.000 2.0000
+cardinal ar zero 0
+cardinal ar zero 0.0 0.00 0.000 0.0000
+cardinal ars few 3~10 103~110 1003
+cardinal ars few 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 103.0 1003.0
+cardinal ars many 11~26 111 1011
+cardinal ars many 11.0 12.0 13.0 14.0 15.0 16.0 17.0 18.0 111.0 1011.0
+cardinal ars one 1
+cardinal ars one 1.0 1.00 1.000 1.0000
+cardinal ars other 100~102 200~202 300~302 400~402 500~502 600 1000 10000 100000 1000000
+cardinal ars other 0.1~0.9 1.1~1.7 10.1 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ars two 2
+cardinal ars two 2.0 2.00 2.000 2.0000
+cardinal ars zero 0
+cardinal ars zero 0.0 0.00 0.000 0.0000
+cardinal as one 0 1
+cardinal as one 0.0~1.0 0.00~0.04
+cardinal as other 2~17 100 1000 10000 100000 1000000
+cardinal as other 1.1~2.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal asa one 1
+cardinal asa one 1.0 1.00 1.000 1.0000
+cardinal asa other 0 2~16 100 1000 10000 100000 1000000
+cardinal asa other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ast one 1
+cardinal ast other 0 2~16 100 1000 10000 100000 1000000
+cardinal ast other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal az one 1
+cardinal az one 1.0 1.00 1.000 1.0000
+cardinal az other 0 2~16 100 1000 10000 100000 1000000
+cardinal az other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal bal one 1
+cardinal bal one 1.0 1.00 1.000 1.0000
+cardinal bal other 0 2~16 100 1000 10000 100000 1000000
+cardinal bal other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal be few 2~4 22~24 32~34 42~44 52~54 62 102 1002
+cardinal be few 2.0 3.0 4.0 22.0 23.0 24.0 32.0 33.0 102.0 1002.0
+cardinal be many 0 5~19 100 1000 10000 100000 1000000
+cardinal be many 0.0 5.0 6.0 7.0 8.0 9.0 10.0 11.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal be one 1 21 31 41 51 61 71 81 101 1001
+cardinal be one 1.0 21.0 31.0 41.0 51.0 61.0 71.0 81.0 101.0 1001.0
+cardinal be other 0.1~0.9 1.1~1.7 10.1 100.1 1000.1
+cardinal bem one 1
+cardinal bem one 1.0 1.00 1.000 1.0000
+cardinal bem other 0 2~16 100 1000 10000 100000 1000000
+cardinal bem other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal bez one 1
+cardinal bez one 1.0 1.00 1.000 1.0000
+cardinal bez other 0 2~16 100 1000 10000 100000 1000000
+cardinal bez other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal bg one 1
+cardinal bg one 1.0 1.00 1.000 1.0000
+cardinal bg other 0 2~16 100 1000 10000 100000 1000000
+cardinal bg other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal bho one 0 1
+cardinal bho one 0.0 1.0 0.00 1.00 0.000 1.000 0.0000 1.0000
+cardinal bho other 2~17 100 1000 10000 100000 1000000
+cardinal bho other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal blo one 1
+cardinal blo one 1.0 1.00 1.000 1.0000
+cardinal blo other 2~17 100 1000 10000 100000 1000000
+cardinal blo other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal blo zero 0
+cardinal blo zero 0.0 0.00 0.000 0.0000
+cardinal bm other 0~15 100 1000 10000 100000 1000000
+cardinal bm other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal bn one 0 1
+cardinal bn one 0.0~1.0 0.00~0.04
+cardinal bn other 2~17 100 1000 10000 100000 1000000
+cardinal bn other 1.1~2.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal bo other 0~15 100 1000 10000 100000 1000000
+cardinal bo other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal br few 3 4 9 23 24 29 33 34 39 43 44 49 103 1003
+cardinal br few 3.0 4.0 9.0 23.0 24.0 29.0 33.0 34.0 103.0 1003.0
+cardinal br many 1000000
+cardinal br many 1000000.0 1000000.00 1000000.000 1000000.0000
+cardinal br one 1 21 31 41 51 61 81 101 1001
+cardinal br one 1.0 21.0 31.0 41.0 51.0 61.0 81.0 101.0 1001.0
+cardinal br other 0 5~8 10~20 100 1000 10000 100000
+cardinal br other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0
+cardinal br two 2 22 32 42 52 62 82 102 1002
+cardinal br two 2.0 22.0 32.0 42.0 52.0 62.0 82.0 102.0 1002.0
+cardinal brx one 1
+cardinal brx one 1.0 1.00 1.000 1.0000
+cardinal brx other 0 2~16 100 1000 10000 100000 1000000
+cardinal brx other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal bs few 2~4 22~24 32~34 42~44 52~54 62 102 1002
+cardinal bs few 0.2~0.4 1.2~1.4 2.2~2.4 3.2~3.4 4.2~4.4 5.2 10.2 100.2 1000.2
+cardinal bs one 1 21 31 41 51 61 71 81 101 1001
+cardinal bs one 0.1 1.1 2.1 3.1 4.1 5.1 6.1 7.1 10.1 100.1 1000.1
+cardinal bs other 0 5~19 100 1000 10000 100000 1000000
+cardinal bs other 0.0 0.5~1.0 1.5~2.0 2.5~2.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ca many 1000000
+cardinal ca many 
+cardinal ca one 1
+cardinal ca other 0 2~16 100 1000 10000 100000
+cardinal ca other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ce one 1
+cardinal ce one 1.0 1.00 1.000 1.0000
+cardinal ce other 0 2~16 100 1000 10000 100000 1000000
+cardinal ce other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ceb one 0~3 5 7 8 10~13 15 17 18 20 21 100 1000 10000 100000 1000000
+cardinal ceb one 0.0~0.3 0.5 0.7 0.8 1.0~1.3 1.5 1.7 1.8 2.0 2.1 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ceb other 4 6 9 14 16 19 24 26 104 1004
+cardinal ceb other 0.4 0.6 0.9 1.4 1.6 1.9 2.4 2.6 10.4 100.4 1000.4
+cardinal cgg one 1
+cardinal cgg one 1.0 1.00 1.000 1.0000
+cardinal cgg other 0 2~16 100 1000 10000 100000 1000000
+cardinal cgg other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal chr one 1
+cardinal chr one 1.0 1.00 1.000 1.0000
+cardinal chr other 0 2~16 100 1000 10000 100000 1000000
+cardinal chr other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ckb one 1
+cardinal ckb one 1.0 1.00 1.000 1.0000
+cardinal ckb other 0 2~16 100 1000 10000 100000 1000000
+cardinal ckb other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal cs few 2~4
+cardinal cs many 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal cs one 1
+cardinal cs other 0 5~19 100 1000 10000 100000 1000000
+cardinal csw one 0 1
+cardinal csw one 0.0 1.0 0.00 1.00 0.000 1.000 0.0000 1.0000
+cardinal csw other 2~17 100 1000 10000 100000 1000000
+cardinal csw other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal cv one 1
+cardinal cv one 1.0 1.00 1.000 1.0000
+cardinal cv other 2~17 100 1000 10000 100000 1000000
+cardinal cv other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal cv zero 0
+cardinal cv zero 0.0 0.00 0.000 0.0000
+cardinal cy few 3
+cardinal cy few 3.0 3.00 3.000 3.0000
+cardinal cy many 6
+cardinal cy many 6.0 6.00 6.000 6.0000
+cardinal cy one 1
+cardinal cy one 1.0 1.00 1.000 1.0000
+cardinal cy other 4 5 7~20 100 1000 10000 100000 1000000
+cardinal cy other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal cy two 2
+cardinal cy two 2.0 2.00 2.000 2.0000
+cardinal cy zero 0
+cardinal cy zero 0.0 0.00 0.000 0.0000
+cardinal da one 1
+cardinal da one 0.1~1.6
+cardinal da other 0 2~16 100 1000 10000 100000 1000000
+cardinal da other 0.0 2.0~3.4 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal de one 1
+cardinal de other 0 2~16 100 1000 10000 100000 1000000
+cardinal de other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal doi one 0 1
+cardinal doi one 0.0~1.0 0.00~0.04
+cardinal doi other 2~17 100 1000 10000 100000 1000000
+cardinal doi other 1.1~2.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal dsb few 3 4 103 104 203 204 303 304 403 404 503 504 603 604 703 704 1003
+cardinal dsb few 0.3 0.4 1.3 1.4 2.3 2.4 3.3 3.4 4.3 4.4 5.3 5.4 6.3 6.4 7.3 7.4 10.3 100.3 1000.3
+cardinal dsb one 1 101 201 301 401 501 601 701 1001
+cardinal dsb one 0.1 1.1 2.1 3.1 4.1 5.1 6.1 7.1 10.1 100.1 1000.1
+cardinal dsb other 0 5~19 100 1000 10000 100000 1000000
+cardinal dsb other 0.0 0.5~1.0 1.5~2.0 2.5~2.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal dsb two 2 102 202 302 402 502 602 702 1002
+cardinal dsb two 0.2 1.2 2.2 3.2 4.2 5.2 6.2 7.2 10.2 100.2 1000.2
+cardinal dv one 1
+cardinal dv one 1.0 1.00 1.000 1.0000
+cardinal dv other 0 2~16 100 1000 10000 100000 1000000
+cardinal dv other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal dz other 0~15 100 1000 10000 100000 1000000
+cardinal dz other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ee one 1
+cardinal ee one 1.0 1.00 1.000 1.0000
+cardinal ee other 0 2~16 100 1000 10000 100000 1000000
+cardinal ee other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal el one 1
+cardinal el one 1.0 1.00 1.000 1.0000
+cardinal el other 0 2~16 100 1000 10000 100000 1000000
+cardinal el other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal en one 1
+cardinal en other 0 2~16 100 1000 10000 100000 1000000
+cardinal en other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal eo one 1
+cardinal eo one 1.0 1.00 1.000 1.0000
+cardinal eo other 0 2~16 100 1000 10000 100000 1000000
+cardinal eo other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal es many 1000000
+cardinal es many 
+cardinal es one 1
+cardinal es one 1.0 1.00 1.000 1.0000
+cardinal es other 0 2~16 100 1000 10000 100000
+cardinal es other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal et one 1
+cardinal et other 0 2~16 100 1000 10000 100000 1000000
+cardinal et other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal eu one 1
+cardinal eu one 1.0 1.00 1.000 1.0000
+cardinal eu other 0 2~16 100 1000 10000 100000 1000000
+cardinal eu other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal fa one 0 1
+cardinal fa one 0.0~1.0 0.00~0.04
+cardinal fa other 2~17 100 1000 10000 100000 1000000
+cardinal fa other 1.1~2.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ff one 0 1
+cardinal ff one 0.0~1.5
+cardinal ff other 2~17 100 1000 10000 100000 1000000
+cardinal ff other 2.0~3.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal fi one 1
+cardinal fi other 0 2~16 100 1000 10000 100000 1000000
+cardinal fi other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal fil one 0~3 5 7 8 10~13 15 17 18 20 21 100 1000 10000 100000 1000000
+cardinal fil one 0.0~0.3 0.5 0.7 0.8 1.0~1.3 1.5 1.7 1.8 2.0 2.1 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal fil other 4 6 9 14 16 19 24 26 104 1004
+cardinal fil other 0.4 0.6 0.9 1.4 1.6 1.9 2.4 2.6 10.4 100.4 1000.4
+cardinal fo one 1
+cardinal fo one 1.0 1.00 1.000 1.0000
+cardinal fo other 0 2~16 100 1000 10000 100000 1000000
+cardinal fo other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal fr many 1000000
+cardinal fr many 
+cardinal fr one 0 1
+cardinal fr one 0.0~1.5
+cardinal fr other 2~17 100 1000 10000 100000
+cardinal fr other 2.0~3.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal fur one 1
+cardinal fur one 1.0 1.00 1.000 1.0000
+cardinal fur other 0 2~16 100 1000 10000 100000 1000000
+cardinal fur other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal fy one 1
+cardinal fy other 0 2~16 100 1000 10000 100000 1000000
+cardinal fy other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ga few 3~6
+cardinal ga few 3.0 4.0 5.0 6.0 3.00 4.00 5.00 6.00 3.000 4.000 5.000 6.000 3.0000 4.0000 5.0000 6.0000
+cardinal ga many 7~10
+cardinal ga many 7.0 8.0 9.0 10.0 7.00 8.00 9.00 10.00 7.000 8.000 9.000 10.000 7.0000 8.0000 9.0000 10.0000
+cardinal ga one 1
+cardinal ga one 1.0 1.00 1.000 1.0000
+cardinal ga other 0 11~25 100 1000 10000 100000 1000000
+cardinal ga other 0.0~0.9 1.1~1.6 10.1 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ga two 2
+cardinal ga two 2.0 2.00 2.000 2.0000
+cardinal gd few 3~10 13~19
+cardinal gd few 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 13.0 14.0 15.0 16.0 17.0 18.0 19.0 3.00
+cardinal gd one 1 11
+cardinal gd one 1.0 11.0 1.00 11.00 1.000 11.000 1.0000
+cardinal gd other 0 20~34 100 1000 10000 100000 1000000
+cardinal gd other 0.0~0.9 1.1~1.6 10.1 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal gd two 2 12
+cardinal gd two 2.0 12.0 2.00 12.00 2.000 12.000 2.0000
+cardinal gl many 1000000
+cardinal gl many 
+cardinal gl one 1
+cardinal gl other 0 2~16 100 1000 10000 100000
+cardinal gl other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal gsw one 1
+cardinal gsw one 1.0 1.00 1.000 1.0000
+cardinal gsw other 0 2~16 100 1000 10000 100000 1000000
+cardinal gsw other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal gu one 0 1
+cardinal gu one 0.0~1.0 0.00~0.04
+cardinal gu other 2~17 100 1000 10000 100000 1000000
+cardinal gu other 1.1~2.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal guw one 0 1
+cardinal guw one 0.0 1.0 0.00 1.00 0.000 1.000 0.0000 1.0000
+cardinal guw other 2~17 100 1000 10000 100000 1000000
+cardinal guw other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal gv few 0 20 40 60 80 100 120 140 1000 10000 100000 1000000
+cardinal gv many 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal gv one 1 11 21 31 41 51 61 71 101 1001
+cardinal gv other 3~10 13~19 23 103 1003
+cardinal gv two 2 12 22 32 42 52 62 72 102 1002
+cardinal ha one 1
+cardinal ha one 1.0 1.00 1.000 1.0000
+cardinal ha other 0 2~16 100 1000 10000 100000 1000000
+cardinal ha other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal haw one 1
+cardinal haw one 1.0 1.00 1.000 1.0000
+cardinal haw other 0 2~16 100 1000 10000 100000 1000000
+cardinal haw other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal he one 1
+cardinal he one 0.0~0.9 0.00~0.05
+cardinal he other 0 3~17 100 1000 10000 100000 1000000
+cardinal he other 1.0~2.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal he two 2
+cardinal hi one 0 1
+cardinal hi one 0.0~1.0 0.00~0.04
+cardinal hi other 2~17 100 1000 10000 100000 1000000
+cardinal hi other 1.1~2.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal hnj other 0~15 100 1000 10000 100000 1000000
+cardinal hnj other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal hr few 2~4 22~24 32~34 42~44 52~54 62 102 1002
+cardinal hr few 0.2~0.4 1.2~1.4 2.2~2.4 3.2~3.4 4.2~4.4 5.2 10.2 100.2 1000.2
+cardinal hr one 1 21 31 41 51 61 71 81 101 1001
+cardinal hr one 0.1 1.1 2.1 3.1 4.1 5.1 6.1 7.1 10.1 100.1 1000.1
+cardinal hr other 0 5~19 100 1000 10000 100000 1000000
+cardinal hr other 0.0 0.5~1.0 1.5~2.0 2.5~2.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal hsb few 3 4 103 104 203 204 303 304 403 404 503 504 603 604 703 704 1003
+cardinal hsb few 0.3 0.4 1.3 1.4 2.3 2.4 3.3 3.4 4.3 4.4 5.3 5.4 6.3 6.4 7.3 7.4 10.3 100.3 1000.3
+cardinal hsb one 1 101 201 301 401 501 601 701 1001
+cardinal hsb one 0.1 1.1 2.1 3.1 4.1 5.1 6.1 7.1 10.1 100.1 1000.1
+cardinal hsb other 0 5~19 100 1000 10000 100000 1000000
+cardinal hsb other 0.0 0.5~1.0 1.5~2.0 2.5~2.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal hsb two 2 102 202 302 402 502 602 702 1002
+cardinal hsb two 0.2 1.2 2.2 3.2 4.2 5.2 6.2 7.2 10.2 100.2 1000.2
+cardinal hu one 1
+cardinal hu one 1.0 1.00 1.000 1.0000
+cardinal hu other 0 2~16 100 1000 10000 100000 1000000
+cardinal hu other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal hy one 0 1
+cardinal hy one 0.0~1.5
+cardinal hy other 2~17 100 1000 10000 100000 1000000
+cardinal hy other 2.0~3.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ia one 1
+cardinal ia other 0 2~16 100 1000 10000 100000 1000000
+cardinal ia other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal id other 0~15 100 1000 10000 100000 1000000
+cardinal id other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ie one 1
+cardinal ie other 0 2~16 100 1000 10000 100000 1000000
+cardinal ie other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ig other 0~15 100 1000 10000 100000 1000000
+cardinal ig other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ii other 0~15 100 1000 10000 100000 1000000
+cardinal ii other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal io one 1
+cardinal io other 0 2~16 100 1000 10000 100000 1000000
+cardinal io other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal is one 1 21 31 41 51 61 71 81 101 1001
+cardinal is one 0.1 1.0 1.1 2.1 3.1 4.1 5.1 6.1 7.1 10.1 100.1 1000.1
+cardinal is other 0 2~16 100 1000 10000 100000 1000000
+cardinal is other 0.0 0.2~0.9 1.2~1.8 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal it many 1000000
+cardinal it many 
+cardinal it one 1
+cardinal it other 0 2~16 100 1000 10000 100000
+cardinal it other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal iu one 1
+cardinal iu one 1.0 1.00 1.000 1.0000
+cardinal iu other 0 3~17 100 1000 10000 100000 1000000
+cardinal iu other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal iu two 2
+cardinal iu two 2.0 2.00 2.000 2.0000
+cardinal ja other 0~15 100 1000 10000 100000 1000000
+cardinal ja other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal jbo other 0~15 100 1000 10000 100000 1000000
+cardinal jbo other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal jgo one 1
+cardinal jgo one 1.0 1.00 1.000 1.0000
+cardinal jgo other 0 2~16 100 1000 10000 100000 1000000
+cardinal jgo other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal jmc one 1
+cardinal jmc one 1.0 1.00 1.000 1.0000
+cardinal jmc other 0 2~16 100 1000 10000 100000 1000000
+cardinal jmc other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal jv other 0~15 100 1000 10000 100000 1000000
+cardinal jv other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal jw other 0~15 100 1000 10000 100000 1000000
+cardinal jw other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ka one 1
+cardinal ka one 1.0 1.00 1.000 1.0000
+cardinal ka other 0 2~16 100 1000 10000 100000 1000000
+cardinal ka other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal kab one 0 1
+cardinal kab one 0.0~1.5
+cardinal kab other 2~17 100 1000 10000 100000 1000000
+cardinal kab other 2.0~3.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal kaj one 1
+cardinal kaj one 1.0 1.00 1.000 1.0000
+cardinal kaj other 0 2~16 100 1000 10000 100000 1000000
+cardinal kaj other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal kcg one 1
+cardinal kcg one 1.0 1.00 1.000 1.0000
+cardinal kcg other 0 2~16 100 1000 10000 100000 1000000
+cardinal kcg other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal kde other 0~15 100 1000 10000 100000 1000000
+cardinal kde other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal kea other 0~15 100 1000 10000 100000 1000000
+cardinal kea other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal kk one 1
+cardinal kk one 1.0 1.00 1.000 1.0000
+cardinal kk other 0 2~16 100 1000 10000 100000 1000000
+cardinal kk other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal kkj one 1
+cardinal kkj one 1.0 1.00 1.000 1.0000
+cardinal kkj other 0 2~16 100 1000 10000 100000 1000000
+cardinal kkj other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal kl one 1
+cardinal kl one 1.0 1.00 1.000 1.0000
+cardinal kl other 0 2~16 100 1000 10000 100000 1000000
+cardinal kl other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal km other 0~15 100 1000 10000 100000 1000000
+cardinal km other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal kn one 0 1
+cardinal kn one 0.0~1.0 0.00~0.04
+cardinal kn other 2~17 100 1000 10000 100000 1000000
+cardinal kn other 1.1~2.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ko other 0~15 100 1000 10000 100000 1000000
+cardinal ko other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal kok one 0 1
+cardinal kok one 0.0~1.0 0.00~0.04
+cardinal kok other 2~17 100 1000 10000 100000 1000000
+cardinal kok other 1.1~2.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ks one 1
+cardinal ks one 1.0 1.00 1.000 1.0000
+cardinal ks other 0 2~16 100 1000 10000 100000 1000000
+cardinal ks other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ksb one 1
+cardinal ksb one 1.0 1.00 1.000 1.0000
+cardinal ksb other 0 2~16 100 1000 10000 100000 1000000
+cardinal ksb other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ksh one 1
+cardinal ksh one 1.0 1.00 1.000 1.0000
+cardinal ksh other 2~17 100 1000 10000 100000 1000000
+cardinal ksh other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ksh zero 0
+cardinal ksh zero 0.0 0.00 0.000 0.0000
+cardinal ku one 1
+cardinal ku one 1.0 1.00 1.000 1.0000
+cardinal ku other 0 2~16 100 1000 10000 100000 1000000
+cardinal ku other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal kw few 3 23 43 63 83 103 123 143 1003
+cardinal kw few 3.0 23.0 43.0 63.0 83.0 103.0 123.0 143.0 1003.0
+cardinal kw many 21 41 61 81 101 121 141 161 1001
+cardinal kw many 21.0 41.0 61.0 81.0 101.0 121.0 141.0 161.0 1001.0
+cardinal kw one 1
+cardinal kw one 1.0 1.00 1.000 1.0000
+cardinal kw other 4~19 100 1004 1000000
+cardinal kw other 0.1~0.9 1.1~1.7 10.0 100.0 1000.1 1000000.0
+cardinal kw two 2 22 42 62 82 102 122 142 1000 10000 100000
+cardinal kw two 2.0 22.0 42.0 62.0 82.0 102.0 122.0 142.0 1000.0 10000.0 100000.0
+cardinal kw zero 0
+cardinal kw zero 0.0 0.00 0.000 0.0000
+cardinal ky one 1
+cardinal ky one 1.0 1.00 1.000 1.0000
+cardinal ky other 0 2~16 100 1000 10000 100000 1000000
+cardinal ky other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal lag one 1
+cardinal lag one 0.1~1.6
+cardinal lag other 2~17 100 1000 10000 100000 1000000
+cardinal lag other 2.0~3.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal lag zero 0
+cardinal lag zero 0.0 0.00 0.000 0.0000
+cardinal lb one 1
+cardinal lb one 1.0 1.00 1.000 1.0000
+cardinal lb other 0 2~16 100 1000 10000 100000 1000000
+cardinal lb other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal lg one 1
+cardinal lg one 1.0 1.00 1.000 1.0000
+cardinal lg other 0 2~16 100 1000 10000 100000 1000000
+cardinal lg other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal lij one 1
+cardinal lij other 0 2~16 100 1000 10000 100000 1000000
+cardinal lij other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal lkt other 0~15 100 1000 10000 100000 1000000
+cardinal lkt other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal lld many 1000000
+cardinal lld many 
+cardinal lld one 1
+cardinal lld other 0 2~16 100 1000 10000 100000
+cardinal lld other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ln one 0 1
+cardinal ln one 0.0 1.0 0.00 1.00 0.000 1.000 0.0000 1.0000
+cardinal ln other 2~17 100 1000 10000 100000 1000000
+cardinal ln other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal lo other 0~15 100 1000 10000 100000 1000000
+cardinal lo other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal lt few 2~9 22~29 102 1002
+cardinal lt few 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 22.0 102.0 1002.0
+cardinal lt many 0.1~0.9 1.1~1.7 10.1 100.1 1000.1
+cardinal lt one 1 21 31 41 51 61 71 81 101 1001
+cardinal lt one 1.0 21.0 31.0 41.0 51.0 61.0 71.0 81.0 101.0 1001.0
+cardinal lt other 0 10~20 30 40 50 60 100 1000 10000 100000 1000000
+cardinal lt other 0.0 10.0 11.0 12.0 13.0 14.0 15.0 16.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal lv one 1 21 31 41 51 61 71 81 101 1001
+cardinal lv one 0.1 1.0 1.1 2.1 3.1 4.1 5.1 6.1 7.1 10.1 100.1 1000.1
+cardinal lv other 2~9 22~29 102 1002
+cardinal lv other 0.2~0.9 1.2~1.9 10.2 100.2 1000.2
+cardinal lv zero 0 10~20 30 40 50 60 100 1000 10000 100000 1000000
+cardinal lv zero 0.0 10.0 11.0 12.0 13.0 14.0 15.0 16.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal mas one 1
+cardinal mas one 1.0 1.00 1.000 1.0000
+cardinal mas other 0 2~16 100 1000 10000 100000 1000000
+cardinal mas other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal mg one 0 1
+cardinal mg one 0.0 1.0 0.00 1.00 0.000 1.000 0.0000 1.0000
+cardinal mg other 2~17 100 1000 10000 100000 1000000
+cardinal mg other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal mgo one 1
+cardinal mgo one 1.0 1.00 1.000 1.0000
+cardinal mgo other 0 2~16 100 1000 10000 100000 1000000
+cardinal mgo other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal mk one 1 21 31 41 51 61 71 81 101 1001
+cardinal mk one 0.1 1.1 2.1 3.1 4.1 5.1 6.1 7.1 10.1 100.1 1000.1
+cardinal mk other 0 2~16 100 1000 10000 100000 1000000
+cardinal mk other 0.0 0.2~1.0 1.2~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ml one 1
+cardinal ml one 1.0 1.00 1.000 1.0000
+cardinal ml other 0 2~16 100 1000 10000 100000 1000000
+cardinal ml other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal mn one 1
+cardinal mn one 1.0 1.00 1.000 1.0000
+cardinal mn other 0 2~16 100 1000 10000 100000 1000000
+cardinal mn other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal mo few 0 2~16 101 1001
+cardinal mo few 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal mo one 1
+cardinal mo other 20~35 100 1000 10000 100000 1000000
+cardinal mr one 1
+cardinal mr one 1.0 1.00 1.000 1.0000
+cardinal mr other 0 2~16 100 1000 10000 100000 1000000
+cardinal mr other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ms other 0~15 100 1000 10000 100000 1000000
+cardinal ms other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal mt few 0 3~10 103~109 1003
+cardinal mt few 0.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 103.0 1003.0
+cardinal mt many 11~19 111~117 1011
+cardinal mt many 11.0 12.0 13.0 14.0 15.0 16.0 17.0 18.0 111.0 1011.0
+cardinal mt one 1
+cardinal mt one 1.0 1.00 1.000 1.0000
+cardinal mt other 20~35 100 1000 10000 100000 1000000
+cardinal mt other 0.1~0.9 1.1~1.7 10.1 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal mt two 2
+cardinal mt two 2.0 2.00 2.000 2.0000
+cardinal my other 0~15 100 1000 10000 100000 1000000
+cardinal my other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal nah one 1
+cardinal nah one 1.0 1.00 1.000 1.0000
+cardinal nah other 0 2~16 100 1000 10000 100000 1000000
+cardinal nah other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal naq one 1
+cardinal naq one 1.0 1.00 1.000 1.0000
+cardinal naq other 0 3~17 100 1000 10000 100000 1000000
+cardinal naq other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal naq two 2
+cardinal naq two 2.0 2.00 2.000 2.0000
+cardinal nb one 1
+cardinal nb one 1.0 1.00 1.000 1.0000
+cardinal nb other 0 2~16 100 1000 10000 100000 1000000
+cardinal nb other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal nd one 1
+cardinal nd one 1.0 1.00 1.000 1.0000
+cardinal nd other 0 2~16 100 1000 10000 100000 1000000
+cardinal nd other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ne one 1
+cardinal ne one 1.0 1.00 1.000 1.0000
+cardinal ne other 0 2~16 100 1000 10000 100000 1000000
+cardinal ne other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal nl one 1
+cardinal nl other 0 2~16 100 1000 10000 100000 1000000
+cardinal nl other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal nn one 1
+cardinal nn one 1.0 1.00 1.000 1.0000
+cardinal nn other 0 2~16 100 1000 10000 100000 1000000
+cardinal nn other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal nnh one 1
+cardinal nnh one 1.0 1.00 1.000 1.0000
+cardinal nnh other 0 2~16 100 1000 10000 100000 1000000
+cardinal nnh other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal no one 1
+cardinal no one 1.0 1.00 1.000 1.0000
+cardinal no other 0 2~16 100 1000 10000 100000 1000000
+cardinal no other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal nqo other 0~15 100 1000 10000 100000 1000000
+cardinal nqo other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal nr one 1
+cardinal nr one 1.0 1.00 1.000 1.0000
+cardinal nr other 0 2~16 100 1000 10000 100000 1000000
+cardinal nr other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal nso one 0 1
+cardinal nso one 0.0 1.0 0.00 1.00 0.000 1.000 0.0000 1.0000
+cardinal nso other 2~17 100 1000 10000 100000 1000000
+cardinal nso other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ny one 1
+cardinal ny one 1.0 1.00 1.000 1.0000
+cardinal ny other 0 2~16 100 1000 10000 100000 1000000
+cardinal ny other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal nyn one 1
+cardinal nyn one 1.0 1.00 1.000 1.0000
+cardinal nyn other 0 2~16 100 1000 10000 100000 1000000
+cardinal nyn other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal om one 1
+cardinal om one 1.0 1.00 1.000 1.0000
+cardinal om other 0 2~16 100 1000 10000 100000 1000000
+cardinal om other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal or one 1
+cardinal or one 1.0 1.00 1.000 1.0000
+cardinal or other 0 2~16 100 1000 10000 100000 1000000
+cardinal or other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal os one 1
+cardinal os one 1.0 1.00 1.000 1.0000
+cardinal os other 0 2~16 100 1000 10000 100000 1000000
+cardinal os other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal osa other 0~15 100 1000 10000 100000 1000000
+cardinal osa other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal pa one 0 1
+cardinal pa one 0.0 1.0 0.00 1.00 0.000 1.000 0.0000 1.0000
+cardinal pa other 2~17 100 1000 10000 100000 1000000
+cardinal pa other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal pap one 1
+cardinal pap one 1.0 1.00 1.000 1.0000
+cardinal pap other 0 2~16 100 1000 10000 100000 1000000
+cardinal pap other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal pcm one 0 1
+cardinal pcm one 0.0~1.0 0.00~0.04
+cardinal pcm other 2~17 100 1000 10000 100000 1000000
+cardinal pcm other 1.1~2.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal pl few 2~4 22~24 32~34 42~44 52~54 62 102 1002
+cardinal pl many 0 5~19 100 1000 10000 100000 1000000
+cardinal pl one 1
+cardinal pl other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal prg one 1 21 31 41 51 61 71 81 101 1001
+cardinal prg one 0.1 1.0 1.1 2.1 3.1 4.1 5.1 6.1 7.1 10.1 100.1 1000.1
+cardinal prg other 2~9 22~29 102 1002
+cardinal prg other 0.2~0.9 1.2~1.9 10.2 100.2 1000.2
+cardinal prg zero 0 10~20 30 40 50 60 100 1000 10000 100000 1000000
+cardinal prg zero 0.0 10.0 11.0 12.0 13.0 14.0 15.0 16.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ps one 1
+cardinal ps one 1.0 1.00 1.000 1.0000
+cardinal ps other 0 2~16 100 1000 10000 100000 1000000
+cardinal ps other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal pt many 1000000
+cardinal pt many 
+cardinal pt one 0 1
+cardinal pt one 0.0~1.5
+cardinal pt other 2~17 100 1000 10000 100000
+cardinal pt other 2.0~3.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal pt-PT many 1000000
+cardinal pt-PT many 
+cardinal pt-PT one 1
+cardinal pt-PT other 0 2~16 100 1000 10000 100000
+cardinal pt-PT other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal rm one 1
+cardinal rm one 1.0 1.00 1.000 1.0000
+cardinal rm other 0 2~16 100 1000 10000 100000 1000000
+cardinal rm other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ro few 0 2~16 101 1001
+cardinal ro few 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ro one 1
+cardinal ro other 20~35 100 1000 10000 100000 1000000
+cardinal rof one 1
+cardinal rof one 1.0 1.00 1.000 1.0000
+cardinal rof other 0 2~16 100 1000 10000 100000 1000000
+cardinal rof other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ru few 2~4 22~24 32~34 42~44 52~54 62 102 1002
+cardinal ru many 0 5~19 100 1000 10000 100000 1000000
+cardinal ru one 1 21 31 41 51 61 71 81 101 1001
+cardinal ru other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal rwk one 1
+cardinal rwk one 1.0 1.00 1.000 1.0000
+cardinal rwk other 0 2~16 100 1000 10000 100000 1000000
+cardinal rwk other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sah other 0~15 100 1000 10000 100000 1000000
+cardinal sah other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal saq one 1
+cardinal saq one 1.0 1.00 1.000 1.0000
+cardinal saq other 0 2~16 100 1000 10000 100000 1000000
+cardinal saq other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sat one 1
+cardinal sat one 1.0 1.00 1.000 1.0000
+cardinal sat other 0 3~17 100 1000 10000 100000 1000000
+cardinal sat other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sat two 2
+cardinal sat two 2.0 2.00 2.000 2.0000
+cardinal sc one 1
+cardinal sc other 0 2~16 100 1000 10000 100000 1000000
+cardinal sc other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal scn many 1000000
+cardinal scn many 
+cardinal scn one 1
+cardinal scn other 0 2~16 100 1000 10000 100000
+cardinal scn other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sd one 1
+cardinal sd one 1.0 1.00 1.000 1.0000
+cardinal sd other 0 2~16 100 1000 10000 100000 1000000
+cardinal sd other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sdh one 1
+cardinal sdh one 1.0 1.00 1.000 1.0000
+cardinal sdh other 0 2~16 100 1000 10000 100000 1000000
+cardinal sdh other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal se one 1
+cardinal se one 1.0 1.00 1.000 1.0000
+cardinal se other 0 3~17 100 1000 10000 100000 1000000
+cardinal se other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal se two 2
+cardinal se two 2.0 2.00 2.000 2.0000
+cardinal seh one 1
+cardinal seh one 1.0 1.00 1.000 1.0000
+cardinal seh other 0 2~16 100 1000 10000 100000 1000000
+cardinal seh other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ses other 0~15 100 1000 10000 100000 1000000
+cardinal ses other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sg other 0~15 100 1000 10000 100000 1000000
+cardinal sg other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sgs few 3~9 22~29 32 102 1002
+cardinal sgs few 3.0 4.0 5.0 6.0 7.0 8.0 9.0 22.0 102.0 1002.0
+cardinal sgs many 0.1~0.9 1.1~1.7 10.1 100.1 1000.1
+cardinal sgs one 1 21 31 41 51 61 71 81 101 1001
+cardinal sgs one 1.0 21.0 31.0 41.0 51.0 61.0 71.0 81.0 101.0 1001.0
+cardinal sgs other 0 10~20 30 40 50 60 100 1000 10000 100000 1000000
+cardinal sgs other 0.0 10.0 11.0 12.0 13.0 14.0 15.0 16.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sgs two 2
+cardinal sgs two 2.0 2.00 2.000 2.0000
+cardinal sh few 2~4 22~24 32~34 42~44 52~54 62 102 1002
+cardinal sh few 0.2~0.4 1.2~1.4 2.2~2.4 3.2~3.4 4.2~4.4 5.2 10.2 100.2 1000.2
+cardinal sh one 1 21 31 41 51 61 71 81 101 1001
+cardinal sh one 0.1 1.1 2.1 3.1 4.1 5.1 6.1 7.1 10.1 100.1 1000.1
+cardinal sh other 0 5~19 100 1000 10000 100000 1000000
+cardinal sh other 0.0 0.5~1.0 1.5~2.0 2.5~2.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal shi few 2~10
+cardinal shi few 2.0 3.0 4.0 5.0 6.0 7.0 8.0 9.0 10.0 2.00 3.00 4.00 5.00 6.00 7.00 8.00
+cardinal shi one 0 1
+cardinal shi one 0.0~1.0 0.00~0.04
+cardinal shi other 11~26 100 1000 10000 100000 1000000
+cardinal shi other 1.1~1.9 2.1~2.7 10.1 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal si one 0 1
+cardinal si one 0.0 0.1 1.0 0.00 0.01 1.00 0.000 0.001 1.000 0.0000 0.0001 1.0000
+cardinal si other 2~17 100 1000 10000 100000 1000000
+cardinal si other 0.2~0.9 1.1~1.8 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sk few 2~4
+cardinal sk many 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sk one 1
+cardinal sk other 0 5~19 100 1000 10000 100000 1000000
+cardinal sl few 3 4 103 104 203 204 303 304 403 404 503 504 603 604 703 704 1003
+cardinal sl few 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sl one 1 101 201 301 401 501 601 701 1001
+cardinal sl other 0 5~19 100 1000 10000 100000 1000000
+cardinal sl two 2 102 202 302 402 502 602 702 1002
+cardinal sma one 1
+cardinal sma one 1.0 1.00 1.000 1.0000
+cardinal sma other 0 3~17 100 1000 10000 100000 1000000
+cardinal sma other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sma two 2
+cardinal sma two 2.0 2.00 2.000 2.0000
+cardinal smi one 1
+cardinal smi one 1.0 1.00 1.000 1.0000
+cardinal smi other 0 3~17 100 1000 10000 100000 1000000
+cardinal smi other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal smi two 2
+cardinal smi two 2.0 2.00 2.000 2.0000
+cardinal smj one 1
+cardinal smj one 1.0 1.00 1.000 1.0000
+cardinal smj other 0 3~17 100 1000 10000 100000 1000000
+cardinal smj other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal smj two 2
+cardinal smj two 2.0 2.00 2.000 2.0000
+cardinal smn one 1
+cardinal smn one 1.0 1.00 1.000 1.0000
+cardinal smn other 0 3~17 100 1000 10000 100000 1000000
+cardinal smn other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal smn two 2
+cardinal smn two 2.0 2.00 2.000 2.0000
+cardinal sms one 1
+cardinal sms one 1.0 1.00 1.000 1.0000
+cardinal sms other 0 3~17 100 1000 10000 100000 1000000
+cardinal sms other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sms two 2
+cardinal sms two 2.0 2.00 2.000 2.0000
+cardinal sn one 1
+cardinal sn one 1.0 1.00 1.000 1.0000
+cardinal sn other 0 2~16 100 1000 10000 100000 1000000
+cardinal sn other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal so one 1
+cardinal so one 1.0 1.00 1.000 1.0000
+cardinal so other 0 2~16 100 1000 10000 100000 1000000
+cardinal so other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sq one 1
+cardinal sq one 1.0 1.00 1.000 1.0000
+cardinal sq other 0 2~16 100 1000 10000 100000 1000000
+cardinal sq other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sr few 2~4 22~24 32~34 42~44 52~54 62 102 1002
+cardinal sr few 0.2~0.4 1.2~1.4 2.2~2.4 3.2~3.4 4.2~4.4 5.2 10.2 100.2 1000.2
+cardinal sr one 1 21 31 41 51 61 71 81 101 1001
+cardinal sr one 0.1 1.1 2.1 3.1 4.1 5.1 6.1 7.1 10.1 100.1 1000.1
+cardinal sr other 0 5~19 100 1000 10000 100000 1000000
+cardinal sr other 0.0 0.5~1.0 1.5~2.0 2.5~2.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ss one 1
+cardinal ss one 1.0 1.00 1.000 1.0000
+cardinal ss other 0 2~16 100 1000 10000 100000 1000000
+cardinal ss other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ssy one 1
+cardinal ssy one 1.0 1.00 1.000 1.0000
+cardinal ssy other 0 2~16 100 1000 10000 100000 1000000
+cardinal ssy other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal st one 1
+cardinal st one 1.0 1.00 1.000 1.0000
+cardinal st other 0 2~16 100 1000 10000 100000 1000000
+cardinal st other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal su other 0~15 100 1000 10000 100000 1000000
+cardinal su other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sv one 1
+cardinal sv other 0 2~16 100 1000 10000 100000 1000000
+cardinal sv other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal sw one 1
+cardinal sw other 0 2~16 100 1000 10000 100000 1000000
+cardinal sw other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal syr one 1
+cardinal syr one 1.0 1.00 1.000 1.0000
+cardinal syr other 0 2~16 100 1000 10000 100000 1000000
+cardinal syr other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ta one 1
+cardinal ta one 1.0 1.00 1.000 1.0000
+cardinal ta other 0 2~16 100 1000 10000 100000 1000000
+cardinal ta other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal te one 1
+cardinal te one 1.0 1.00 1.000 1.0000
+cardinal te other 0 2~16 100 1000 10000 100000 1000000
+cardinal te other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal teo one 1
+cardinal teo one 1.0 1.00 1.000 1.0000
+cardinal teo other 0 2~16 100 1000 10000 100000 1000000
+cardinal teo other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal tg one 0 1
+cardinal tg one 0.0~1.0 0.00~0.04
+cardinal tg other 2~17 100 1000 10000 100000 1000000
+cardinal tg other 1.1~2.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal th other 0~15 100 1000 10000 100000 1000000
+cardinal th other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ti one 0 1
+cardinal ti one 0.0 1.0 0.00 1.00 0.000 1.000 0.0000 1.0000
+cardinal ti other 2~17 100 1000 10000 100000 1000000
+cardinal ti other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal tig one 1
+cardinal tig one 1.0 1.00 1.000 1.0000
+cardinal tig other 0 2~16 100 1000 10000 100000 1000000
+cardinal tig other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal tk one 1
+cardinal tk one 1.0 1.00 1.000 1.0000
+cardinal tk other 0 2~16 100 1000 10000 100000 1000000
+cardinal tk other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal tl one 0~3 5 7 8 10~13 15 17 18 20 21 100 1000 10000 100000 1000000
+cardinal tl one 0.0~0.3 0.5 0.7 0.8 1.0~1.3 1.5 1.7 1.8 2.0 2.1 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal tl other 4 6 9 14 16 19 24 26 104 1004
+cardinal tl other 0.4 0.6 0.9 1.4 1.6 1.9 2.4 2.6 10.4 100.4 1000.4
+cardinal tn one 1
+cardinal tn one 1.0 1.00 1.000 1.0000
+cardinal tn other 0 2~16 100 1000 10000 100000 1000000
+cardinal tn other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal to other 0~15 100 1000 10000 100000 1000000
+cardinal to other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal tpi other 0~15 100 1000 10000 100000 1000000
+cardinal tpi other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal tr one 1
+cardinal tr one 1.0 1.00 1.000 1.0000
+cardinal tr other 0 2~16 100 1000 10000 100000 1000000
+cardinal tr other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ts one 1
+cardinal ts one 1.0 1.00 1.000 1.0000
+cardinal ts other 0 2~16 100 1000 10000 100000 1000000
+cardinal ts other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal tzm one 0 1 11~24
+cardinal tzm one 0.0 1.0 11.0 12.0 13.0 14.0 15.0 16.0 17.0 18.0 19.0 20.0 21.0 22.0 23.0 24.0
+cardinal tzm other 2~10 100~106 1000 10000 100000 1000000
+cardinal tzm other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ug one 1
+cardinal ug one 1.0 1.00 1.000 1.0000
+cardinal ug other 0 2~16 100 1000 10000 100000 1000000
+cardinal ug other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal uk few 2~4 22~24 32~34 42~44 52~54 62 102 1002
+cardinal uk many 0 5~19 100 1000 10000 100000 1000000
+cardinal uk one 1 21 31 41 51 61 71 81 101 1001
+cardinal uk other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ur one 1
+cardinal ur other 0 2~16 100 1000 10000 100000 1000000
+cardinal ur other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal uz one 1
+cardinal uz one 1.0 1.00 1.000 1.0000
+cardinal uz other 0 2~16 100 1000 10000 100000 1000000
+cardinal uz other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal ve one 1
+cardinal ve one 1.0 1.00 1.000 1.0000
+cardinal ve other 0 2~16 100 1000 10000 100000 1000000
+cardinal ve other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal vec many 1000000
+cardinal vec many 
+cardinal vec one 1
+cardinal vec other 0 2~16 100 1000 10000 100000
+cardinal vec other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal vi one 0 1
+cardinal vi one 0.0~1.0 0.00~0.04
+cardinal vi other 2~17 100 1000 10000 100000 1000000
+cardinal vi other 1.1~2.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal vo one 1
+cardinal vo one 1.0 1.00 1.000 1.0000
+cardinal vo other 0 2~16 100 1000 10000 100000 1000000
+cardinal vo other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal vun one 1
+cardinal vun one 1.0 1.00 1.000 1.0000
+cardinal vun other 0 2~16 100 1000 10000 100000 1000000
+cardinal vun other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal wa one 0 1
+cardinal wa one 0.0 1.0 0.00 1.00 0.000 1.000 0.0000 1.0000
+cardinal wa other 2~17 100 1000 10000 100000 1000000
+cardinal wa other 0.1~0.9 1.1~1.7 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal wae one 1
+cardinal wae one 1.0 1.00 1.000 1.0000
+cardinal wae other 0 2~16 100 1000 10000 100000 1000000
+cardinal wae other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal wo other 0~15 100 1000 10000 100000 1000000
+cardinal wo other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal xh one 1
+cardinal xh one 1.0 1.00 1.000 1.0000
+cardinal xh other 0 2~16 100 1000 10000 100000 1000000
+cardinal xh other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal xog one 1
+cardinal xog one 1.0 1.00 1.000 1.0000
+cardinal xog other 0 2~16 100 1000 10000 100000 1000000
+cardinal xog other 0.0~0.9 1.1~1.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal yi one 1
+cardinal yi other 0 2~16 100 1000 10000 100000 1000000
+cardinal yi other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal yo other 0~15 100 1000 10000 100000 1000000
+cardinal yo other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal yue other 0~15 100 1000 10000 100000 1000000
+cardinal yue other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal zh other 0~15 100 1000 10000 100000 1000000
+cardinal zh other 0.0~1.5 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+cardinal zu one 0 1
+cardinal zu one 0.0~1.0 0.00~0.04
+cardinal zu other 2~17 100 1000 10000 100000 1000000
+cardinal zu other 1.1~2.6 10.0 100.0 1000.0 10000.0 100000.0 1000000.0
+ordinal af few 2~17 102 1002
+ordinal af other 0 1 20~33 100 1000 10000 100000 1000000
+ordinal am other 0~15 100 1000 10000 100000 1000000
+ordinal an other 0~15 100 1000 10000 100000 1000000
+ordinal ar other 0~15 100 1000 10000 100000 1000000
+ordinal as few 4
+ordinal as many 6
+ordinal as one 1 5 7~10
+ordinal as other 0 11~25 100 1000 10000 100000 1000000
+ordinal as two 2 3
+ordinal ast other 0~15 100 1000 10000 100000 1000000
+ordinal az few 3 4 13 14 23 24 33 34 43 44 53 54 63 64 73 74 100 1003
+ordinal az many 0 6 16 26 36 40 46 56 106 1006
+ordinal az one 1 2 5 7 8 11 12 15 17 18 20~22 25 101 1001
+ordinal az other 9 10 19 29 30 39 49 59 69 79 109 1000 10000 100000 1000000
+ordinal bal one 1
+ordinal bal other 0 2~16 100 1000 10000 100000 1000000
+ordinal be few 2 3 22 23 32 33 42 43 52 53 62 63 72 73 82 83 102 1002
+ordinal be other 0 1 4~17 100 1000 10000 100000 1000000
+ordinal bg few 3 4 23 24 33 34 43 44 53 54 63 64 73 74 83 84 103 1003
+ordinal bg one 1 21 31 41 51 61 71 81 101 1001
+ordinal bg other 0 5~19 100 1000 10000 100000 1000000
+ordinal bg two 2 22 32 42 52 62 72 82 102 1002
+ordinal blo few 2~6
+ordinal blo one 1
+ordinal blo other 7~22 100 1000 10000 100000 1000000
+ordinal blo zero 0
+ordinal bn few 4
+ordinal bn many 6
+ordinal bn one 1 5 7~10
+ordinal bn other 0 11~25 100 1000 10000 100000 1000000
+ordinal bn two 2 3
+ordinal bs other 0~15 100 1000 10000 100000 1000000
+ordinal ca few 4
+ordinal ca one 1 3
+ordinal ca other 0 5~19 100 1000 10000 100000 1000000
+ordinal ca two 2
+ordinal ce other 0~15 100 1000 10000 100000 1000000
+ordinal cs other 0~15 100 1000 10000 100000 1000000
+ordinal cv other 0~15 100 1000 10000 100000 1000000
+ordinal cy few 3 4
+ordinal cy many 5 6
+ordinal cy one 1
+ordinal cy other 10~25 100 1000 10000 100000 1000000
+ordinal cy two 2
+ordinal cy zero 0 7~9
+ordinal da other 0~15 100 1000 10000 100000 1000000
+ordinal de other 0~15 100 1000 10000 100000 1000000
+ordinal dsb other 0~15 100 1000 10000 100000 1000000
+ordinal el other 0~15 100 1000 10000 100000 1000000
+ordinal en few 3 23 33 43 53 63 73 83 103 1003
+ordinal en one 1 21 31 41 51 61 71 81 101 1001
+ordinal en other 0 4~18 100 1000 10000 100000 1000000
+ordinal en two 2 22 32 42 52 62 72 82 102 1002
+ordinal es one 1 3 13 21 23 31 33 41 101 1001
+ordinal es other 0 2 4~12 14~18 100 1000 10000 100000 1000000
+ordinal et other 0~15 100 1000 10000 100000 1000000
+ordinal eu other 0~15 100 1000 10000 100000 1000000
+ordinal fa other 0~15 100 1000 10000 100000 1000000
+ordinal fi other 0~15 100 1000 10000 100000 1000000
+ordinal fil one 1
+ordinal fil other 0 2~16 100 1000 10000 100000 1000000
+ordinal fr one 1
+ordinal fr other 0 2~16 100 1000 10000 100000 1000000
+ordinal fy other 0~15 100 1000 10000 100000 1000000
+ordinal ga one 1
+ordinal ga other 0 2~16 100 1000 10000 100000 1000000
+ordinal gd few 3 13
+ordinal gd one 1 11
+ordinal gd other 0 4~10 14~21 100 1000 10000 100000 1000000
+ordinal gd two 2 12
+ordinal gl other 0~15 100 1000 10000 100000 1000000
+ordinal gsw other 0~15 100 1000 10000 100000 1000000
+ordinal gu few 4
+ordinal gu many 6
+ordinal gu one 1
+ordinal gu other 0 5 7~20 100 1000 10000 100000 1000000
+ordinal gu two 2 3
+ordinal he other 0~15 100 1000 10000 100000 1000000
+ordinal hi few 4
+ordinal hi many 6
+ordinal hi one 1
+ordinal hi other 0 5 7~20 100 1000 10000 100000 1000000
+ordinal hi two 2 3
+ordinal hr other 0~15 100 1000 10000 100000 1000000
+ordinal hsb other 0~15 100 1000 10000 100000 1000000
+ordinal hu one 1 5
+ordinal hu other 0 2~4 6~17 100 1000 10000 100000 1000000
+ordinal hy one 1
+ordinal hy other 0 2~16 100 1000 10000 100000 1000000
+ordinal ia other 0~15 100 1000 10000 100000 1000000
+ordinal id other 0~15 100 1000 10000 100000 1000000
+ordinal ie other 0~15 100 1000 10000 100000 1000000
+ordinal is other 0~15 100 1000 10000 100000 1000000
+ordinal it many 8 11 80 800
+ordinal it other 0~7 9 10 12~17 100 1000 10000 100000 1000000
+ordinal ja other 0~15 100 1000 10000 100000 1000000
+ordinal ka many 0 2~16 102 1002
+ordinal ka one 1
+ordinal ka other 21~36 100 1000 10000 100000 1000000
+ordinal kk many 6 9 10 16 19 20 26 29 30 36 39 40 100 1000 10000 100000 1000000
+ordinal kk other 0~5 7 8 11~15 17 18 21 101 1001
+ordinal km other 0~15 100 1000 10000 100000 1000000
+ordinal kn other 0~15 100 1000 10000 100000 1000000
+ordinal ko other 0~15 100 1000 10000 100000 1000000
+ordinal kok few 4
+ordinal kok one 1
+ordinal kok other 0 5~19 100 1000 10000 100000 1000000
+ordinal kok two 2 3
+ordinal kw many 5 105 205 305 405 505 605 705 1005
+ordinal kw one 1~4 21~24 41~44 61~64 101 1001
+ordinal kw other 0 6~20 100 1000 10000 100000 1000000
+ordinal ky other 0~15 100 1000 10000 100000 1000000
+ordinal lij many 8 11 80~89 800~803
+ordinal lij other 0~7 9 10 12~17 100 1000 10000 100000 1000000
+ordinal lld many 8 11 80 800
+ordinal lld other 0~7 9 10 12~17 100 1000 10000 100000 1000000
+ordinal lo one 1
+ordinal lo other 0 2~16 100 1000 10000 100000 1000000
+ordinal lt other 0~15 100 1000 10000 100000 1000000
+ordinal lv other 0~15 100 1000 10000 100000 1000000
+ordinal mk many 7 8 27 28 37 38 47 48 57 58 67 68 77 78 87 88 107 1007
+ordinal mk one 1 21 31 41 51 61 71 81 101 1001
+ordinal mk other 0 3~6 9~19 100 1000 10000 100000 1000000
+ordinal mk two 2 22 32 42 52 62 72 82 102 1002
+ordinal ml other 0~15 100 1000 10000 100000 1000000
+ordinal mn other 0~15 100 1000 10000 100000 1000000
+ordinal mo one 1
+ordinal mo other 0 2~16 100 1000 10000 100000 1000000
+ordinal mr few 4
+ordinal mr one 1
+ordinal mr other 0 5~19 100 1000 10000 100000 1000000
+ordinal mr two 2 3
+ordinal ms one 1
+ordinal ms other 0 2~16 100 1000 10000 100000 1000000
+ordinal my other 0~15 100 1000 10000 100000 1000000
+ordinal nb other 0~15 100 1000 10000 100000 1000000
+ordinal ne one 1~4
+ordinal ne other 0 5~19 100 1000 10000 100000 1000000
+ordinal nl other 0~15 100 1000 10000 100000 1000000
+ordinal no other 0~15 100 1000 10000 100000 1000000
+ordinal or few 4
+ordinal or many 6
+ordinal or one 1 5 7~9
+ordinal or other 0 10~24 100 1000 10000 100000 1000000
+ordinal or two 2 3
+ordinal pa other 0~15 100 1000 10000 100000 1000000
+ordinal pl other 0~15 100 1000 10000 100000 1000000
+ordinal prg other 0~15 100 1000 10000 100000 1000000
+ordinal ps other 0~15 100 1000 10000 100000 1000000
+ordinal pt other 0~15 100 1000 10000 100000 1000000
+ordinal ro one 1
+ordinal ro other 0 2~16 100 1000 10000 100000 1000000
+ordinal ru other 0~15 100 1000 10000 100000 1000000
+ordinal sc many 8 11 80 800
+ordinal sc other 0~7 9 10 12~17 100 1000 10000 100000 1000000
+ordinal scn many 8 11 80~89 800~803
+ordinal scn other 0~7 9 10 12~17 100 1000 10000 100000 1000000
+ordinal sd other 0~15 100 1000 10000 100000 1000000
+ordinal sh other 0~15 100 1000 10000 100000 1000000
+ordinal si other 0~15 100 1000 10000 100000 1000000
+ordinal sk other 0~15 100 1000 10000 100000 1000000
+ordinal sl other 0~15 100 1000 10000 100000 1000000
+ordinal sq many 4 24 34 44 54 64 74 84 104 1004
+ordinal sq one 1
+ordinal sq other 0 2 3 5~17 100 1000 10000 100000 1000000
+ordinal sr other 0~15 100 1000 10000 100000 1000000
+ordinal sv one 1 2 21 22 31 32 41 42 51 52 61 62 71 72 81 82 101 1001
+ordinal sv other 0 3~17 100 1000 10000 100000 1000000
+ordinal sw other 0~15 100 1000 10000 100000 1000000
+ordinal ta other 0~15 100 1000 10000 100000 1000000
+ordinal te other 0~15 100 1000 10000 100000 1000000
+ordinal tg other 0~15 100 1000 10000 100000 1000000
+ordinal th other 0~15 100 1000 10000 100000 1000000
+ordinal tk few 6 9 10 16 19 26 29 36 39 106 1006
+ordinal tk other 0~5 7 8 11~15 17 18 20 100 1000 10000 100000 1000000
+ordinal tl one 1
+ordinal tl other 0 2~16 100 1000 10000 100000 1000000
+ordinal tpi other 0~15 100 1000 10000 100000 1000000
+ordinal tr other 0~15 100 1000 10000 100000 1000000
+ordinal uk few 3 23 33 43 53 63 73 83 103 1003
+ordinal uk other 0~2 4~16 100 1000 10000 100000 1000000
+ordinal ur other 0~15 100 1000 10000 100000 1000000
+ordinal uz other 0~15 100 1000 10000 100000 1000000
+ordinal vec many 8 11 80 800
+ordinal vec other 0~7 9 10 12~17 100 1000 10000 100000 1000000
+ordinal vi one 1
+ordinal vi other 0 2~16 100 1000 10000 100000 1000000
+ordinal yue other 0~15 100 1000 10000 100000 1000000
+ordinal zh other 0~15 100 1000 10000 100000 1000000
+ordinal zu other 0~15 100 1000 10000 100000 1000000

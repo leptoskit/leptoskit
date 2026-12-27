@@ -1,13 +1,13 @@
 //! The control plane's tables: what it keeps about each organisation
 //! beside auth's own rows for it, its members, and its invitations; API
-//! tokens, projects, environments, operators, and the audit log; source
-//! archives, deployments and their events, clusters and where environments
-//! are placed on them, workers and their pairing codes, jobs, log chunks,
-//! and what clusters report; variables, secrets and the keys they are
-//! sealed with, and the leases that say where a secret's value went;
-//! managed databases and the backups taken of them; what each organisation
-//! used each month, and its spend cap; and the plans granted to
-//! organisations without payment.
+//! tokens, projects and who has a role on one, environments, operators,
+//! and the audit log; source archives, deployments and their events,
+//! clusters and where environments are placed on them, workers and their
+//! pairing codes, jobs, log chunks, and what clusters report; variables,
+//! secrets and the keys they are sealed with, and the leases that say where
+//! a secret's value went; managed databases and the backups taken of them;
+//! what each organisation used each month, and its spend cap; and the plans
+//! granted to organisations without payment.
 //!
 //! Every key is a UUID v7, so rows order by creation. People are
 //! `Id<Account>`s from `leptoskit_auth`, stored without a foreign key: a
@@ -23,12 +23,15 @@
 // Tables are server-only; client types are plain serde types and operations
 // never return rows.
 use leptoskit_auth::Account;
+use leptoskit_auth::Invitation;
+use leptoskit_auth::Membership;
 use leptoskit_auth::Organization;
 use leptoskit_db::Id;
 use leptoskit_db::Json;
 use leptoskit_db::Timestamp;
 use leptoskit_db::table;
 
+use crate::access::ProjectRole;
 use crate::access::TokenScope;
 use crate::databases::BackupKind;
 use crate::databases::BackupState;
@@ -96,6 +99,10 @@ pub struct ApiToken {
 	/// The one project it may touch, when it is bound to one.
 	#[db(on_delete = cascade)]
 	pub project_id: Option<Id<Project>>,
+	/// The one environment it may touch, when it is bound to one (required for
+	/// `test_data` and `test_canary` tokens).
+	#[db(on_delete = cascade)]
+	pub environment_id: Option<Id<Environment>>,
 	#[db(min_len = 1, max_len = 64)]
 	pub name: String,
 	pub scopes: Json<Vec<TokenScope>>,
@@ -135,8 +142,62 @@ pub struct Project {
 	/// The variable names `lk cloud launch` noticed in `.env`, never their
 	/// values.
 	pub detected_variables: Json<Vec<String>>,
+	/// The organisation it was made in, once it has moved to another
+	/// ([`made_in`](Self::made_in)). It may be gone since.
+	#[db(no_foreign_key)]
+	pub home_id: Option<Id<Organization>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
+}
+
+impl Project {
+	/// The organisation it was made in, wherever it is now. A cluster finds
+	/// each environment by an ID made from this one, so what runs stays
+	/// where it is when the project moves to another organisation.
+	pub(crate) fn made_in(&self) -> Id<Organization> {
+		self.home_id.unwrap_or(self.organization_id)
+	}
+}
+
+/// Someone's role on one project, beside their role in its organisation:
+/// the stronger of the two decides what they may do there. It belongs to
+/// their membership, so it goes however they leave the organisation, and
+/// coming back starts without it.
+#[table(
+	name = "project_access",
+	unique(membership_id, project_id),
+	index(project_id)
+)]
+pub struct ProjectAccess {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub membership_id: Id<Membership>,
+	#[db(on_delete = cascade)]
+	pub project_id: Id<Project>,
+	pub role: ProjectRole,
+	/// Who gave it.
+	#[db(no_foreign_key)]
+	pub granted_by: Id<Account>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// A project an invitation to its organisation comes with, and the role
+/// on it: whoever accepts gets a [`ProjectAccess`] for each.
+#[table(
+	name = "invitation_projects",
+	unique(invitation_id, project_id),
+	index(project_id)
+)]
+pub struct InvitationProject {
+	pub id: Id<Self>,
+	#[db(on_delete = cascade)]
+	pub invitation_id: Id<Invitation>,
+	#[db(on_delete = cascade)]
+	pub project_id: Id<Project>,
+	pub role: ProjectRole,
 }
 
 /// A running copy of a project, such as `production`. Its scale is stored
@@ -158,6 +219,30 @@ pub struct Environment {
 	/// Whether the scale was changed here since the last deployment's
 	/// `leptoskit.toml`, which the next deployment should be told about.
 	pub scale_differs: bool,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+	#[db(updated_at)]
+	pub updated_at: Timestamp,
+}
+
+/// Per-environment Test & Seeding MCP policy, break-glass window, and bounded
+/// production Canary Mode configuration. All environments default to disabled
+/// when no row exists.
+#[table(name = "environment_test_policies")]
+pub struct EnvironmentTestPolicy {
+	pub id: Id<Self>,
+	#[db(unique, on_delete = cascade)]
+	pub environment_id: Id<Environment>,
+	pub mode: crate::test_mcp::TestMcpMode,
+	pub window_expires_at: Option<Timestamp>,
+	pub allowed_domains: Json<Vec<String>>,
+	pub max_active_users: i32,
+	pub max_ttl_minutes: i32,
+	pub allow_rpc_bridge: bool,
+	#[db(max_len = 200)]
+	pub reason: Option<String>,
+	#[db(no_foreign_key)]
+	pub updated_by: Option<Id<Account>>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 	#[db(updated_at)]
@@ -241,6 +326,37 @@ pub struct SourceArchive {
 	pub expires_at: Timestamp,
 	#[db(no_foreign_key)]
 	pub created_by: Id<Account>,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
+/// One piece of an app's image that the cloud stores itself: a layer, a
+/// configuration, or a manifest, kept under `images/<organization>/<row
+/// id>/<hex>` in the sources bucket, a key of its own so a deleted row's
+/// object is never a later row's. Unique by project and digest: a project's
+/// images share the layers they have in common, and no two projects do.
+/// Until `stored_at` is set it is an upload in progress.
+#[table(name = "image_objects", unique(project_id, digest), index(expires_at))]
+pub struct ImageObject {
+	pub id: Id<Self>,
+	/// Not a foreign key, and nor is `project_id`: the row outlives them
+	/// until the sweeper has deleted its object.
+	#[db(no_foreign_key)]
+	pub organization_id: Id<Organization>,
+	#[db(no_foreign_key)]
+	pub project_id: Id<Project>,
+	/// `sha256:<hex>`.
+	#[db(min_len = 71, max_len = 71)]
+	pub digest: String,
+	/// Its size in bytes, as it was promised and then checked.
+	pub size: i64,
+	/// What a manifest is served as. `None` for a layer or a configuration.
+	#[db(min_len = 1, max_len = 255)]
+	pub media_type: Option<String>,
+	pub stored_at: Option<Timestamp>,
+	/// When it is deleted: an upload nobody finished, or an image whose
+	/// project is gone. `None` while its project may still run it.
+	pub expires_at: Option<Timestamp>,
 	#[db(created_at)]
 	pub created_at: Timestamp,
 }

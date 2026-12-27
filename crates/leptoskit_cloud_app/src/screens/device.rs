@@ -179,12 +179,14 @@ impl DeviceSheet {
 					(Load::Ready(me), _) if me.email.is_some() => {
 						me.email.clone().unwrap_or_default()
 					}
+
 					_ => "you".to_owned(),
 				};
 				let new_account = match &me {
 					Load::Ready(me) => looks_new(me, console.projects.data().as_deref()),
 					_ => false,
 				};
+
 				let decision_error = flow.decide.error();
 
 				if decision_error
@@ -208,6 +210,7 @@ impl DeviceSheet {
 						.map(|error| device_problem(&error)),
 				}))
 			}
+
 			(None, Some(error)) if error.error == "not_found" => Self::Expired { code },
 			(None, Some(error)) => Self::Failed {
 				code,
@@ -316,6 +319,7 @@ fn enter(console: &Console, navigation: &Navigation, problem_text: Option<&str>)
 			if code.is_empty() {
 				flow.empty.set(true);
 				crate::focus::again(code_field);
+
 				return;
 			}
 
@@ -510,6 +514,7 @@ fn answer(flow: DeviceFlow, land: FocusRequest, decision: DeviceDecision) {
 					}
 					_ => return,
 				};
+
 				let retry = again.clone();
 				flow.confirm
 					.refused(&args.error, Some(why.to_owned()), move || {

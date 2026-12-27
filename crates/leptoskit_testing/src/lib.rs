@@ -313,6 +313,13 @@ impl<B: NativeBackend> WidgetTester<B> {
 		Ok(())
 	}
 
+	/// Lays the widget out as for a person who chose a larger or smaller text
+	/// size, where `1.0` is the standard one and `2.0` twice as large.
+	pub fn set_text_scale(&mut self, factor: f32) {
+		self.surface
+			.set_text_scale(leptoskit_native::TextScale::new(factor));
+	}
+
 	/// Read-only access for backend-specific assertions and screenshots.
 	pub fn surface(&self) -> &NativeSurface<B> {
 		&self.surface
@@ -543,7 +550,9 @@ impl<B: NativeBackend> WidgetTester<B> {
 		self.dispatch(id, &NativeEvent::Blur, finder)
 	}
 
-	/// Dispatches a scroll offset to a scroll view and pumps once.
+	/// Dispatches a scroll offset to a scroll view and pumps once. The offset
+	/// counts from where the content starts, which is at the right in a
+	/// right-to-left language.
 	///
 	/// The component must render the resulting state; this does not emulate a
 	/// native scroll view's internal content offset.
@@ -557,7 +566,7 @@ impl<B: NativeBackend> WidgetTester<B> {
 		self.dispatch(
 			id,
 			&NativeEvent::Scroll {
-				offset_x: x,
+				offset_x: self.surface.platform_scroll_x(id, x),
 				offset_y: y,
 			},
 			finder,
@@ -845,15 +854,33 @@ impl<B: NativeBackend> WidgetTester<B> {
 		}
 	}
 
-	fn absolute_frame(&self, id: NodeId) -> Frame {
+	/// A widget's frame within its parent, before anyone scrolls. A
+	/// right-to-left scroll view starts at the right end of its content, so
+	/// its platform widget has everything further to the right than it shows.
+	fn frame_in_parent(&self, id: NodeId) -> Frame {
 		let mut frame = self.surface.frame(id).expect("reachable nodes have frames");
+		let shifted = self.surface.parent(id).is_some_and(|parent| {
+			self.surface.kind(parent) == NativeKind::ScrollView
+				&& self.surface.props(parent).is_rtl()
+		});
+
+		if shifted
+			&& !matches!(
+				self.surface.kind(id),
+				NativeKind::Modal | NativeKind::Popover
+			) {
+			frame.x = self.surface.layout(id).x;
+		}
+
+		frame
+	}
+
+	fn absolute_frame(&self, id: NodeId) -> Frame {
+		let mut frame = self.frame_in_parent(id);
 		let mut parent = self.surface.parent(id);
 
 		while let Some(id) = parent {
-			let offset = self
-				.surface
-				.frame(id)
-				.expect("reachable parents have frames");
+			let offset = self.frame_in_parent(id);
 			frame.x += offset.x;
 			frame.y += offset.y;
 			parent = self.surface.parent(id);

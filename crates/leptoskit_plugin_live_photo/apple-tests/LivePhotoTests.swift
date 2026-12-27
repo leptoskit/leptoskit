@@ -22,6 +22,7 @@ private func buffer(_ bytes: Data = Data()) throws -> NativeBuffer {
     #expect(call > 0)
     var request = lk_request()
     #expect(lk_bridge_next_request(bridge, &request) == 1)
+
     return NativeBuffer(taking: request.payload)
 }
 
@@ -36,6 +37,7 @@ struct LivePhotoTests {
         #expect(start.style == 1)
         #expect(try LivePhotoWire.session(buffer(words(9))) == 9)
         let status = LivePhotoWire.status(active: true, playing: false)
+
         #expect(status.count == 12)
     }
 
@@ -53,9 +55,11 @@ struct LivePhotoTests {
 
 private func words(_ values: UInt32...) -> Data {
     var data = Data(capacity: values.count * 4)
+
     for value in values {
         appendU32(&data, value)
     }
+
     return data
 }
 

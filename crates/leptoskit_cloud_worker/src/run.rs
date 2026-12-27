@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 use std::time::Instant;
 
+use leptoskit_cloud::deployments::BuildStep;
 use leptoskit_cloud::workers::Assignment;
 use leptoskit_cloud::workers::BuildOutcome;
 use leptoskit_cloud::workers::BuildServerInput;
@@ -584,6 +585,7 @@ impl<B: Builder> Worker<B> {
 	async fn build_in(
 		&self,
 		input: &BuildServerInput,
+		attempt: crate::images::Attempt,
 		log: &logs::LogSink,
 		stop: &Stop,
 	) -> Result<BuildOutcome, String> {
@@ -626,7 +628,7 @@ impl<B: Builder> Worker<B> {
 					unpacked.files.len(),
 					unpacked.bytes
 				));
-				Ok(self
+				let built = self
 					.builder
 					.build(BuildJob {
 						input,
@@ -635,7 +637,9 @@ impl<B: Builder> Worker<B> {
 						log: log.clone(),
 						stop: stop.clone(),
 					})
-					.await)
+					.await;
+				self.keep_image(input, attempt, built, &scratch, log, stop)
+					.await
 			}
 		};
 
@@ -650,6 +654,62 @@ impl<B: Builder> Worker<B> {
 		}
 
 		outcome
+	}
+
+	/// Hands over the image of a build that succeeded, when the cloud stores
+	/// it: the deployment it is for can't start without it, so a build whose
+	/// image is refused has failed.
+	async fn keep_image(
+		&self,
+		input: &BuildServerInput,
+		attempt: crate::images::Attempt,
+		built: BuildOutcome,
+		scratch: &Path,
+		log: &logs::LogSink,
+		stop: &Stop,
+	) -> Result<BuildOutcome, String> {
+		let BuildOutcome::Succeeded(mut output) = built else {
+			return Ok(built);
+		};
+
+		if !input.image_upload {
+			return Ok(BuildOutcome::Succeeded(output));
+		}
+
+		let started = Instant::now();
+		let layout = scratch.join(crate::images::IMAGE_LAYOUT);
+		let mut stop = stop.clone();
+		let handed_over = tokio::select! {
+			handed_over = crate::images::hand_over(
+				&self.control,
+				&self.downloads,
+				attempt,
+				&layout,
+				&output,
+				log,
+			) => handed_over,
+			() = stop.stopped() => return Ok(BuildOutcome::Stopped),
+		};
+		output.steps.push(BuildStep {
+			name: "store the image".to_owned(),
+			millis: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+			cached_percent: None,
+		});
+
+		match handed_over {
+			Ok(()) => Ok(BuildOutcome::Succeeded(output)),
+			Err(crate::images::ImageError::Refused(reason)) => {
+				log.line(format!("worker: {reason}"));
+				Ok(BuildOutcome::Failed {
+					reason,
+					steps: output.steps,
+				})
+			}
+			Err(error @ crate::images::ImageError::Unavailable(_)) => {
+				log.line(format!("worker: {error}"));
+				Err(error.to_string())
+			}
+		}
 	}
 
 	/// Fetches and publishes, or says why there is nothing to report.
@@ -753,7 +813,15 @@ impl<B: Builder> Worker<B> {
 
 		let done = match work {
 			Work::Build(input) => self
-				.build_in(input, &log, &stop)
+				.build_in(
+					input,
+					crate::images::Attempt {
+						job,
+						number: attempt,
+					},
+					&log,
+					&stop,
+				)
 				.await
 				.map(JobOutcome::BuildServer),
 			Work::Publish(input, publisher) => self

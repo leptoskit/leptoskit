@@ -60,13 +60,16 @@ fn the_server_answers_its_probes_and_drains_on_sigterm() {
 	// Five seconds of drain, then the requests in flight: well within the
 	// 30 seconds every generated deployment gives it.
 	let deadline = Instant::now() + Duration::from_secs(20);
+
 	let status = loop {
 		if let Some(status) = server.try_wait().expect("poll the server") {
 			break status;
 		}
+
 		assert!(Instant::now() < deadline, "the server ignored SIGTERM");
 		std::thread::sleep(Duration::from_millis(50));
 	};
+
 	let _ = std::fs::remove_dir_all(&site_root);
 	assert!(
 		status.success(),

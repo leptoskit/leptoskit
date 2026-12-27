@@ -33,13 +33,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 			.pressed
 			.filter(|&id| self.is_committed(id))
 			.map(|id| self.path_to(id));
-		let context = StyleContext {
-			viewport: self.viewport,
-			dark: self.dark,
-			safe_area: self.safe_area,
-			active: false,
-			hover: false,
-		};
+		let context = self.style_context();
 		if self.kept.is_empty() {
 			self.uses_viewport = false;
 			self.uses_safe_area = false;
@@ -443,6 +437,11 @@ impl<B: NativeBackend> NativeSurface<B> {
 	) -> NodeId {
 		let id = self.allocate(resolved.kind);
 		let kind = resolved.kind;
+
+		if kind == NativeKind::ScrollView && self.backend.scroll_bar_width() > 0.0 {
+			self.scroll_bar_rooms.insert(id, 0.0);
+		}
+
 		self.yoga.set_style(id, resolved.style);
 
 		if measured_content(kind, &resolved.props).is_some() {
@@ -639,6 +638,7 @@ impl<B: NativeBackend> NativeSurface<B> {
 	/// knows where the widget is, by scrolling the scroll view that holds it.
 	fn props_to_send(&mut self, id: NodeId, props: &NativeProps) -> NativeProps {
 		let mut props = props.clone();
+		self.text_scale.apply(&mut props);
 		let Some(rare) = props.rare.get_mut_if_set() else {
 			return props;
 		};
@@ -652,6 +652,14 @@ impl<B: NativeBackend> NativeSurface<B> {
 			&& reveal.serial > self.reveal_answered
 		{
 			self.reveals.push((id, reveal));
+		}
+
+		// The app counts a right-to-left view's offset from the right. A view
+		// not laid out yet gets its offset once it is.
+		if let Some(offset) = &mut rare.scroll_offset
+			&& let Some(scroll) = self.rtl_scrolls.get(&id)
+		{
+			offset.x = scroll.left_offset(offset.x);
 		}
 
 		props
@@ -728,7 +736,13 @@ impl<B: NativeBackend> NativeSurface<B> {
 
 			self.shadows[idx].classes = classes.split_whitespace().map(str::to_owned).collect();
 		}
-		self.yoga.set_style(id, resolved.style);
+		let mut style = resolved.style;
+
+		if let Some(room) = self.scroll_bar_rooms.get(&id) {
+			style.border.right += room;
+		}
+
+		self.yoga.set_style(id, style);
 	}
 
 	/// How `id`'s children map onto `children` when any of them is keyed:
@@ -899,6 +913,8 @@ impl<B: NativeBackend> NativeSurface<B> {
 		self.meta_dirty[id.index()] = true;
 		self.subtree_has_overlay[id.index()] = false;
 		self.scrolled.borrow_mut().remove(&id);
+		self.rtl_scrolls.remove(&id);
+		self.scroll_bar_rooms.remove(&id);
 		out.push(Mutation::Delete { id });
 		self.pending_free.push(id);
 	}

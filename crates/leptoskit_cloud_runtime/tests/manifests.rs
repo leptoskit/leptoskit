@@ -362,6 +362,65 @@ fn a_minimal_sleeping_app() {
 	insta::assert_snapshot!(as_yaml(&objects));
 }
 
+/// The login a release's images are pulled with is one Secret of its
+/// namespace, which its pods name beside the cluster's own.
+#[test]
+fn images_that_need_a_login_are_pulled_with_it() {
+	let (mut spec, mut cluster, secrets) = minimal_sleeping_app();
+	spec.processes[0].image = image("cloud.example.test/org/project");
+	cluster.image_pull_secret = Some("mirror".to_owned());
+	let secrets = secrets.with_image_pull("cloud.example.test", "org/project", "lki_the-password");
+	assert!(!format!("{secrets:?}").contains("lki_the-password"));
+
+	let objects = build(&spec, &cluster, &secrets);
+	let logins: Vec<&core::Secret> = objects
+		.iter()
+		.filter_map(|object| match object {
+			Object::Secret(secret) => Some(secret),
+			_ => None,
+		})
+		.collect();
+	let [login] = logins[..] else {
+		panic!("{logins:?}");
+	};
+	assert_eq!(login.metadata.name.as_deref(), Some("image-pull"));
+	assert_eq!(
+		login.type_.as_deref(),
+		Some("kubernetes.io/dockerconfigjson")
+	);
+	let data = login.data.as_ref().expect("data");
+	let config: serde_json::Value =
+		serde_json::from_slice(&data[".dockerconfigjson"].0).expect("JSON");
+	assert_eq!(
+		config,
+		serde_json::json!({
+			"auths": {
+				"cloud.example.test": {
+					"username": "org/project",
+					"password": "lki_the-password",
+				},
+			},
+		})
+	);
+
+	let pods: Vec<Vec<&str>> = objects
+		.iter()
+		.filter_map(|object| match object {
+			Object::Deployment(deployment) => deployment.spec.as_ref(),
+			_ => None,
+		})
+		.map(|deployment| {
+			let pod = deployment.template.spec.as_ref().expect("a pod");
+			pod.image_pull_secrets
+				.iter()
+				.flatten()
+				.map(|secret| secret.name.as_str())
+				.collect()
+		})
+		.collect();
+	assert_eq!(pods, [["mirror", "image-pull"]]);
+}
+
 #[test]
 fn one_xs_app_has_room_for_its_rolling_surge() {
 	let (mut spec, cluster, secrets) = minimal_sleeping_app();

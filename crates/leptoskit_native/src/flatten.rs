@@ -279,6 +279,18 @@ impl Flattener {
 		}
 	}
 
+	/// The flattener that suits `backend`: an overlay's frame is in viewport
+	/// coordinates for a backend that presents overlays, and must not be moved
+	/// again by the containers flattened above it.
+	#[must_use]
+	pub fn for_backend(backend: &impl crate::NativeBackend) -> Self {
+		if backend.presents_overlays() {
+			Self::presenting_overlays()
+		} else {
+			Self::default()
+		}
+	}
+
 	/// Translates one commit's mutations for the platform.
 	pub fn translate(&mut self, mutations: Vec<Mutation>) -> Vec<Mutation> {
 		let mut out = MutationList::new();

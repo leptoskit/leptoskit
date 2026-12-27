@@ -365,6 +365,7 @@ async fn two_people_huddle() {
 	assert_eq!(board[0]["column"], "todo");
 	assert_eq!(board[0]["position"], 0);
 	assert_eq!(board[1]["id"], second);
+
 	assert_eq!(board[1]["column"], "doing");
 	assert_eq!(board[1]["position"], 0);
 	assert_eq!(board[2]["id"], first);

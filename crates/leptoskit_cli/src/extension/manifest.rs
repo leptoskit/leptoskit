@@ -166,6 +166,7 @@ fn insert_surfaces(manifest: &mut Map<String, Value>, input: &ManifestInput<'_>,
 				if let Some(open_at_install) = panel.and_then(|page| page.open_at_install) {
 					sidebar.insert("open_at_install".into(), json!(open_at_install));
 				}
+
 				manifest.insert("sidebar_action".into(), Value::Object(sidebar));
 			}
 			Browser::Safari => {}

@@ -50,6 +50,7 @@ public final class CameraPlugin: NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
+
         guard let method = Method(rawValue: method) else { throw PluginError.unavailable }
 
         switch method {
@@ -70,15 +71,18 @@ public final class CameraPlugin: NativePlugin {
 
     public func close() {
         closed = true
+
         for id in Array(sessions.keys) {
             try? release(id)
         }
+
         NativeCameraBinding.session = nil
     }
 
     private func create(_ facing: UInt32) throws -> Data {
         try requireCameraPermission()
         let position: AVCaptureDevice.Position = facing == 0 ? .back : .front
+
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
             ?? AVCaptureDevice.default(for: .video)
         else {
@@ -87,9 +91,11 @@ public final class CameraPlugin: NativePlugin {
         let input = try AVCaptureDeviceInput(device: device)
         let capture = AVCaptureSession()
         capture.beginConfiguration()
+
         guard capture.canAddInput(input) else { throw PluginError.unavailable }
         capture.addInput(input)
         let photo = AVCapturePhotoOutput()
+
         guard capture.canAddOutput(photo) else { throw PluginError.unavailable }
         capture.addOutput(photo)
         capture.commitConfiguration()
@@ -97,21 +103,26 @@ public final class CameraPlugin: NativePlugin {
 
         let id = nextId
         nextId = nextId &+ 1
+
         if nextId == 0 { nextId = 1 }
         sessions[id] = Session(facing: facing, capture: capture, photo: photo, device: device)
+
         return CameraWire.sessionId(id)
     }
 
     private func setTorch(_ id: UInt32, _ enabled: Bool) throws {
         guard let session = sessions[id] else { throw PluginError.invalidArgument }
+
         guard session.torchAvailable else { throw PluginError.unavailable }
         try session.device.lockForConfiguration()
         defer { session.device.unlockForConfiguration() }
+
         if enabled {
             try session.device.setTorchModeOn(level: 1.0)
         } else {
             session.device.torchMode = .off
         }
+
         session.torchOn = enabled
     }
 
@@ -120,10 +131,13 @@ public final class CameraPlugin: NativePlugin {
         try requireCameraPermission()
         let settings = AVCapturePhotoSettings()
         let data = try await capturePhoto(session.photo, settings: settings)
+
         guard data.count <= Int(maxBytes) else { throw PluginError.tooLarge }
         let url = try writeTemp(data)
+
         #if os(macOS)
         let image = NSImage(data: data)
+
         let size = image?.size ?? .zero
         let width = UInt32(max(size.width, 0).rounded())
         let height = UInt32(max(size.height, 0).rounded())
@@ -153,11 +167,13 @@ public final class CameraPlugin: NativePlugin {
 
     private func release(_ id: UInt32) throws {
         guard let session = sessions.removeValue(forKey: id) else { throw PluginError.invalidArgument }
+
         if session.torchOn, session.torchAvailable {
             try? session.device.lockForConfiguration()
             session.device.torchMode = .off
             session.device.unlockForConfiguration()
         }
+
         session.capture.stopRunning()
     }
 
@@ -195,6 +211,7 @@ public final class CameraPlugin: NativePlugin {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let url = directory.appendingPathComponent("\(UUID().uuidString).jpg")
         try data.write(to: url, options: .atomic)
+
         return url
     }
 }
@@ -217,14 +234,19 @@ private final class PhotoDelegate: NSObject, AVCapturePhotoCaptureDelegate {
         error: Error?
     ) {
         defer { Self.live.remove(self) }
+
         if let error {
             finish(.failure(error))
+
             return
         }
+
         guard let data = photo.fileDataRepresentation() else {
             finish(.failure(PluginError.native))
+
             return
         }
+
         finish(.success(data))
     }
 }

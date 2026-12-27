@@ -75,8 +75,27 @@ pub const SITE: &str = "LEPTOSKIT_CLOUD_SITE";
 pub const DEFAULT_REGION_VAR: &str = "LEPTOSKIT_CLOUD_DEFAULT_REGION";
 /// The domain environments are served under, such as `apps.example.com`.
 pub const APPS_DOMAIN: &str = "LEPTOSKIT_CLOUD_APPS_DOMAIN";
-/// Where built images are pushed, such as `registry.example.com/leptoskit`.
+/// The origin of the relay that gives reviews their public addresses, such as
+/// `https://relay.apps.example.com`: one name, without a hyphen, right under
+/// [`APPS_DOMAIN`], where the addresses are too. `serve` sends people there,
+/// and `relay` answers there. Without it nobody can share a review through
+/// this cloud.
+pub const RELAY: &str = "LEPTOSKIT_CLOUD_RELAY";
+/// Where `relay` reads the control plane's public keys, when that isn't
+/// `/oauth/jwks` at [`ORIGIN`]: in a cluster the control plane has an address
+/// that doesn't leave it.
+pub const RELAY_KEYS: &str = "LEPTOSKIT_CLOUD_RELAY_KEYS";
+/// A registry of the operator's own to push built images to, such as
+/// `registry.example.com/leptoskit`. Without it the control plane stores
+/// them itself; see [`IMAGES`].
 pub const REGISTRY: &str = "LEPTOSKIT_CLOUD_REGISTRY";
+/// Where the images of new builds go: `cloud`, stored by the control plane in
+/// its object store and pulled from its own address, or `registry`, pushed
+/// to [`REGISTRY`]. Without it, `registry` when [`REGISTRY`] names one
+/// outside the cluster, and `cloud` otherwise: the registry the platform used
+/// to run inside the cluster (`….svc.cluster.local`) keeps the images it has,
+/// and gets no new ones.
+pub const IMAGES: &str = "LEPTOSKIT_CLOUD_IMAGES";
 /// A JSON price catalogue's path. Without it, previews say there is no price
 /// catalogue, and `serve` refuses to start.
 pub const PRICE_CATALOGUE: &str = "LEPTOSKIT_CLOUD_PRICE_CATALOGUE";
@@ -254,7 +273,10 @@ pub const TRACKED_CLOUD_ENV_VARS: &[&str] = &[
 	SITE,
 	DEFAULT_REGION_VAR,
 	APPS_DOMAIN,
+	RELAY,
+	RELAY_KEYS,
 	REGISTRY,
+	IMAGES,
 	PRICE_CATALOGUE,
 	ALLOW_UNPRICED,
 	CLIENT_IP_HEADER,
@@ -327,8 +349,6 @@ pub const TRACKED_RUNTIME_ENV_VARS: &[&str] = &[
 
 /// `--dev`'s apps domain, unless [`APPS_DOMAIN`] says otherwise.
 pub const DEV_APPS_DOMAIN: &str = "apps.localhost";
-/// `--dev`'s registry, unless [`REGISTRY`] says otherwise.
-pub const DEV_REGISTRY: &str = "registry.localhost/leptoskit";
 
 /// Where the server listens unless [`BIND`] says otherwise: this machine
 /// only.
@@ -532,12 +552,7 @@ impl ServeConfig {
 
 		let database = DatabaseUrl::from_vars(vars)?;
 		let db_max_connections = db_max_connections(vars, &database)?;
-		let bind = match read(vars, BIND) {
-			Some(bind) => bind
-				.parse::<SocketAddr>()
-				.map_err(|_| invalid(BIND, "must be an address and port, such as 0.0.0.0:8080"))?,
-			None => DEFAULT_BIND,
-		};
+		let bind = bind(vars)?;
 
 		if dev && !bind.ip().is_loopback() {
 			return Err(ConfigError::Dev(format!(
@@ -560,9 +575,8 @@ impl ServeConfig {
 		let apps_domain = read(vars, APPS_DOMAIN)
 			.or_else(|| dev.then(|| DEV_APPS_DOMAIN.to_owned()))
 			.ok_or(ConfigError::Missing(APPS_DOMAIN))?;
-		let registry = read(vars, REGISTRY)
-			.or_else(|| dev.then(|| DEV_REGISTRY.to_owned()))
-			.ok_or(ConfigError::Missing(REGISTRY))?;
+		let relay = relay_origin(vars, &apps_domain)?.map(|relay| bare(&relay));
+		let registry = registry(vars)?;
 		let catalogue = catalogue(vars)?;
 		let allow_unpriced = bool_var(vars, ALLOW_UNPRICED, false)?;
 		if allow_unpriced && !dev {
@@ -610,6 +624,7 @@ impl ServeConfig {
 				default_region,
 				storage,
 				apps_domain,
+				relay,
 				registry,
 				catalogue,
 				allow_unpriced,
@@ -630,6 +645,154 @@ impl ServeConfig {
 			origin_from_bind,
 		})
 	}
+}
+
+/// What `relay` runs with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RelayConfig {
+	/// Where to listen: [`BIND`].
+	pub bind: SocketAddr,
+	/// The control plane whose tickets it takes: [`ORIGIN`].
+	pub origin: String,
+	/// The relay's own origin: [`RELAY`].
+	pub relay: String,
+	/// What the addresses are under: the relay's scheme and port at
+	/// [`APPS_DOMAIN`].
+	pub base: url::Url,
+	/// Where the control plane's keys are: [`RELAY_KEYS`].
+	pub keys: String,
+}
+
+impl RelayConfig {
+	/// Reads the environment through `vars`. It takes no secret: whoever runs
+	/// a relay can't make a ticket for one.
+	///
+	/// # Errors
+	///
+	/// When a variable is missing or can't be what it says.
+	pub fn from_vars(vars: Vars<'_>) -> Result<Self, ConfigError> {
+		let bind = bind(vars)?;
+		let origin = required(vars, ORIGIN)?;
+		let origin = bare(&secure_origin(ORIGIN, &origin)?);
+		let apps_domain = required(vars, APPS_DOMAIN)?;
+		let relay = relay_origin(vars, &apps_domain)?.ok_or(ConfigError::Missing(RELAY))?;
+		let mut base = relay.clone();
+		base.set_host(Some(&apps_domain))
+			.map_err(|_| invalid(APPS_DOMAIN, "must be a DNS name, such as apps.example.com"))?;
+		let keys = match read(vars, RELAY_KEYS) {
+			// Inside a cluster nothing speaks TLS, and only keys that anyone may
+			// read come from there.
+			Some(keys) => url::Url::parse(&keys)
+				.ok()
+				.filter(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+				.map(|_| keys)
+				.ok_or_else(|| invalid(RELAY_KEYS, "must be an http or https address"))?,
+			None => format!("{origin}/oauth/jwks"),
+		};
+
+		Ok(Self {
+			bind,
+			origin,
+			relay: bare(&relay),
+			base,
+			keys,
+		})
+	}
+}
+
+/// Where to listen: [`BIND`].
+fn bind(vars: Vars<'_>) -> Result<SocketAddr, ConfigError> {
+	match read(vars, BIND) {
+		Some(bind) => bind
+			.parse::<SocketAddr>()
+			.map_err(|_| invalid(BIND, "must be an address and port, such as 0.0.0.0:8080")),
+		None => Ok(DEFAULT_BIND),
+	}
+}
+
+/// An origin as text, without the slash a URL ends with.
+fn bare(origin: &url::Url) -> String {
+	origin.as_str().trim_end_matches('/').to_owned()
+}
+
+/// `value` as an origin that is `https`, or on this machine.
+fn secure_origin(name: &'static str, value: &str) -> Result<url::Url, ConfigError> {
+	url::Url::parse(value)
+		.ok()
+		.filter(|url| {
+			let local = match url.host() {
+				Some(url::Host::Domain(domain)) => {
+					domain == "localhost" || domain.ends_with(".localhost")
+				}
+				Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+				Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+				None => false,
+			};
+			(url.scheme() == "https" || (url.scheme() == "http" && local))
+				&& url.path() == "/"
+				&& url.query().is_none()
+				&& url.fragment().is_none()
+				&& url.username().is_empty()
+				&& url.password().is_none()
+		})
+		.ok_or_else(|| {
+			invalid(
+				name,
+				"must be an https origin with no path, such as https://name.example.com",
+			)
+		})
+}
+
+/// The relay [`RELAY`] names, checked to be right under `apps_domain`. Its
+/// name has no hyphen, and every environment's has one, so no app can be at
+/// it.
+fn relay_origin(vars: Vars<'_>, apps_domain: &str) -> Result<Option<url::Url>, ConfigError> {
+	let Some(relay) = read(vars, RELAY) else {
+		return Ok(None);
+	};
+	let relay = secure_origin(RELAY, &relay)?;
+	let name = relay
+		.host_str()
+		.and_then(|host| host.strip_suffix(apps_domain))
+		.and_then(|name| name.strip_suffix('.'));
+
+	if name.is_some_and(|name| {
+		!name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+	}) {
+		Ok(Some(relay))
+	} else {
+		Err(invalid(
+			RELAY,
+			format!(
+				"must be one name without a hyphen right under {APPS_DOMAIN}, such as \
+				 https://relay.{apps_domain}"
+			),
+		))
+	}
+}
+
+/// The registry [`REGISTRY`] and [`IMAGES`] have builds push to, or `None`
+/// when the control plane stores their images itself.
+fn registry(vars: Vars<'_>) -> Result<Option<String>, ConfigError> {
+	let registry = read(vars, REGISTRY);
+
+	match read(vars, IMAGES).as_deref() {
+		None => Ok(registry.filter(|registry| !inside_cluster(registry))),
+		Some("cloud") => Ok(None),
+		Some("registry") => registry.map(Some).ok_or(ConfigError::Missing(REGISTRY)),
+		Some(_) => Err(invalid(IMAGES, "must be `cloud` or `registry`")),
+	}
+}
+
+/// Whether `registry` is a service of the cluster the control plane runs in,
+/// such as `zot.registry.svc.cluster.local:5000/leptoskit`.
+fn inside_cluster(registry: &str) -> bool {
+	let host = registry.split('/').next().unwrap_or_default();
+	let host = host.split(':').next().unwrap_or_default();
+	host.strip_suffix(".cluster.local")
+		.unwrap_or(host)
+		.rsplit_once('.')
+		.is_some_and(|(_, last)| last == "svc")
 }
 
 /// The trial from [`TRIAL_PLAN`] and [`TRIAL_DAYS`], both or neither. The
@@ -1446,6 +1609,61 @@ mod tests {
 	}
 
 	#[test]
+	fn a_relay_is_right_under_the_apps_domain() {
+		let with = |relay: &'static str| {
+			let mut pairs = without("");
+			pairs.push((RELAY, relay));
+			pairs
+		};
+
+		for wrong in [
+			"http://relay.apps.example.com",
+			"https://relay.example.com",
+			"https://apps.example.com",
+			"https://a.relay.apps.example.com",
+			"https://re-lay.apps.example.com",
+			"https://relayapps.example.com",
+			"https://relay.apps.example.com/path",
+			"relay.apps.example.com",
+		] {
+			let message = error(&with(wrong), false);
+			assert!(message.starts_with(RELAY), "{wrong}: {message}");
+			RelayConfig::from_vars(&vars(&with(wrong))).expect_err(wrong);
+		}
+
+		assert_eq!(error_of_relay(&production()), format!("set {RELAY}"));
+		let config = RelayConfig::from_vars(&vars(&with("https://relay.apps.example.com/")))
+			.expect("a relay");
+		assert_eq!(config.relay, "https://relay.apps.example.com");
+		assert_eq!(config.base.as_str(), "https://apps.example.com/");
+		assert_eq!(config.origin, "https://cloud.example.com");
+		assert_eq!(config.keys, "https://cloud.example.com/oauth/jwks");
+	}
+
+	#[test]
+	fn a_relay_reads_no_secret() {
+		let pairs = [
+			(ORIGIN, "https://cloud.example.com"),
+			(APPS_DOMAIN, "apps.example.com"),
+			(RELAY, "https://relay.apps.example.com"),
+			(RELAY_KEYS, "http://control.cloud.svc/oauth/jwks"),
+			(BIND, "0.0.0.0:8080"),
+		];
+		let config = RelayConfig::from_vars(&vars(&pairs)).expect("a relay");
+		assert_eq!(config.keys, "http://control.cloud.svc/oauth/jwks");
+		assert_eq!(config.bind.port(), 8080);
+		let mut wrong = pairs;
+		wrong[3].1 = "file:///etc/keys";
+		assert!(error_of_relay(&wrong).starts_with(RELAY_KEYS));
+	}
+
+	fn error_of_relay(pairs: &[(&str, &str)]) -> String {
+		RelayConfig::from_vars(&vars(pairs))
+			.expect_err("refused")
+			.to_string()
+	}
+
+	#[test]
 	fn nothing_secret_is_defaulted() {
 		for name in [
 			AUTH_KEYS,
@@ -1455,7 +1673,6 @@ mod tests {
 			ORIGIN,
 			DATABASE_URL,
 			APPS_DOMAIN,
-			REGISTRY,
 			S3_ENDPOINT,
 			S3_SOURCES_BUCKET,
 			S3_LOGS_BUCKET,
@@ -1534,6 +1751,37 @@ mod tests {
 	}
 
 	#[tokio::test]
+	async fn images_go_to_the_cloud_unless_an_outside_registry_is_named() {
+		let zot = "zot.registry.svc.cluster.local:5000/leptoskit";
+		let outside = "registry.example.com/leptoskit";
+
+		for (registry, images, expected) in [
+			(None, None, None),
+			(Some(outside), None, Some(outside)),
+			(Some(zot), None, None),
+			(Some(zot), Some("registry"), Some(zot)),
+			(Some(outside), Some("cloud"), None),
+			(None, Some("cloud"), None),
+		] {
+			let mut pairs = without(REGISTRY);
+			pairs.extend(registry.map(|value| (REGISTRY, value)));
+			pairs.extend(images.map(|value| (IMAGES, value)));
+			let config = ServeConfig::from_vars(&vars(&pairs), false).expect("valid");
+			assert_eq!(
+				config.control.registry.as_deref(),
+				expected,
+				"{registry:?} and {images:?}"
+			);
+		}
+
+		let mut pairs = without(REGISTRY);
+		pairs.push((IMAGES, "registry"));
+		assert_eq!(error(&pairs, false), format!("set {REGISTRY}"));
+		pairs.push((IMAGES, "elsewhere"));
+		assert!(error(&pairs, false).contains(IMAGES));
+	}
+
+	#[tokio::test]
 	async fn an_oauth_app_needs_both_halves() {
 		let mut pairs = production();
 		pairs.push((GITHUB_CLIENT_ID, "abc"));
@@ -1552,7 +1800,7 @@ mod tests {
 		assert_eq!(config.control.origin, "http://127.0.0.1:8080");
 		assert!(config.control.dev.is_some());
 		assert_eq!(config.control.apps_domain, DEV_APPS_DOMAIN);
-		assert_eq!(config.control.registry, DEV_REGISTRY);
+		assert_eq!(config.control.registry, None);
 		assert!(matches!(
 			config.control.storage,
 			StorageConfig::Local { .. }

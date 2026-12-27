@@ -218,9 +218,11 @@ impl DeviceState {
 
 		match (self.request.data(), self.request.error()) {
 			(Some(request), _) => self.ask(&request),
+
 			(None, Some(error)) if error.error == "not_found" => {
 				self.enter_code(Some(Problem::Wrong))
 			}
+
 			(None, Some(error)) => {
 				let request = self.request;
 				Self::titled(unloaded(Some(error), move || drop(request.refetch())))
@@ -368,6 +370,7 @@ impl DeviceState {
 						"reauthenticate" => Some(again.sign_in_again.clone()),
 						_ => None,
 					};
+
 					let retry = again.clone();
 					this.confirm
 						.refused(&args.error, why, move || this.send_answer(retry.clone()));

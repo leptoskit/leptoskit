@@ -28,6 +28,7 @@ use leptoskit_native::EventOutcome;
 use leptoskit_native::HeadlessBackend;
 use leptoskit_native::Mutation;
 use leptoskit_native::NativeEvent;
+use leptoskit_native::flatten::Flattener;
 use leptoskit_wasm::WasmHost;
 use leptoskit_yoga::NodeId;
 
@@ -266,7 +267,7 @@ pub struct App {
 	/// `Unavailable`.
 	guest_lifecycle: Option<lifecycle::GuestLifecycle>,
 	/// Leaves layout-only containers out of the platform's view tree.
-	flattener: leptoskit_native::flatten::Flattener,
+	flattener: Flattener,
 	nodes: BTreeMap<usize, NodeId>,
 	error: String,
 	/// The plugin whose [`Self::register`] failed, which app creation names
@@ -329,6 +330,7 @@ impl App {
 			expect(unused_mut, reason = "only DevTools installs a plugin of its own")
 		)]
 		let mut app = Self {
+			flattener: Flattener::for_backend(host.surface().backend()),
 			host: Some(host),
 			service: None,
 			service_wake_reason: ServiceWakeReason::App,
@@ -342,7 +344,6 @@ impl App {
 			frame_waiters: Vec::new(),
 			lifecycle: AppLifecycle::default(),
 			guest_lifecycle: None,
-			flattener: leptoskit_native::flatten::Flattener::default(),
 			nodes: BTreeMap::new(),
 			error: String::new(),
 			failed_plugin: None,
@@ -852,12 +853,16 @@ impl App {
 impl App {
 	/// Runs the guest's entry point once.
 	fn start(&mut self, width: f32, height: f32) -> i32 {
-		if self.started
-			|| matches!(
-				self.service,
-				Some(ServiceState::Deferred(_) | ServiceState::Failed)
-			) || !valid_viewport(width, height)
-		{
+		if matches!(
+			self.service,
+			Some(ServiceState::Deferred(_) | ServiceState::Failed)
+		) {
+			self.fail("the app's Rust service must be activated before the guest starts");
+
+			return -1;
+		}
+
+		if self.started || !valid_viewport(width, height) {
 			self.fail("invalid viewport or application already started");
 
 			return -1;
@@ -882,10 +887,51 @@ impl App {
 		self.record(Ok(()))
 	}
 
+	/// Leaves room for bars this wide beside what scrolls.
+	fn set_scroll_bar_width(&mut self, width: f32) -> i32 {
+		if !(width.is_finite() && width >= 0.0) {
+			self.fail("the width of a scroll bar must not be negative");
+
+			return -1;
+		}
+
+		self.host_mut()
+			.update_backend(|backend| backend.set_scroll_bar_width(width));
+		self.host_mut().scroll_bars_changed();
+		self.record(Ok(()))
+	}
+
+	/// Shows text at the size the person chose for their device.
+	fn set_text_scale(&mut self, factor: f32) -> i32 {
+		if !(factor.is_finite() && factor > 0.0) {
+			self.fail("the text scale must be a positive number");
+
+			return -1;
+		}
+
+		self.host_mut()
+			.set_text_scale(leptoskit_native::TextScale::new(factor));
+		self.record(Ok(()))
+	}
+
+	/// Measures text again in the system's new fonts.
+	fn fonts_changed(&mut self) -> i32 {
+		#[cfg(target_os = "ios")]
+		leptoskit_uikit::fonts_changed();
+		self.host_mut().refresh_text_measurer();
+		self.record(Ok(()))
+	}
+
 	/// Sends an event to the rendered node it names, if it still exists.
 	/// While the `DevTools` hub waits to pick a node, the next press picks
 	/// the node instead of reaching the guest.
 	fn dispatch_event(&mut self, node: usize, event: &NativeEvent) -> i32 {
+		self.offer_event(node, event).min(0)
+	}
+
+	/// Sends an event as [`Self::dispatch_event`] does, and says whether the
+	/// guest handled it: 1, 0 when it did not, or -1 when it failed.
+	fn offer_event(&mut self, node: usize, event: &NativeEvent) -> i32 {
 		let Some(node) = self.nodes.get(&node).copied() else {
 			return 0;
 		};
@@ -900,8 +946,13 @@ impl App {
 			return 0;
 		}
 
-		let result = self.host_mut().dispatch(node, event).map(|_| ());
-		self.record(result)
+		let result = self.host_mut().dispatch(node, event);
+		let handled = matches!(result, Ok(EventOutcome::Handled));
+
+		match self.record(result.map(|_| ())) {
+			0 => i32::from(handled),
+			failed => failed,
+		}
 	}
 
 	/// Offers the platform's Back to the guest's `leptoskit_system_back`
@@ -974,6 +1025,10 @@ impl App {
 			{
 				if let Some(reply) = guest.answer(&request) {
 					self.complete_inline(request.id, reply)?;
+
+					if self.has_much_to_render() {
+						break;
+					}
 				}
 
 				continue;
@@ -1006,9 +1061,20 @@ impl App {
 			});
 
 			self.complete_inline(request.id, reply)?;
+
+			if self.has_much_to_render() {
+				break;
+			}
 		}
 
 		Ok(NextRequest::Yield)
+	}
+
+	/// Whether answered calls changed so much that the platform should draw it
+	/// before the next one is answered. Each answer may render the whole
+	/// screen, and every render waits in memory until the platform takes it.
+	fn has_much_to_render(&mut self) -> bool {
+		self.host_mut().surface().backend().undrained_bytes() > MUCH_TO_RENDER
 	}
 
 	/// Completes a call answered in this app, then lets the guest run.
@@ -1392,6 +1458,19 @@ pub unsafe extern "C" fn lk_app_resize(app: *mut App, width: f32, height: f32, d
 	unsafe { app.as_mut() }.map_or(-1, |app| app.resize(width, height, dark))
 }
 
+/// Lays out what scrolls beside a bar of `width` layout units, while there is
+/// more of it than fits. Call it before [`lk_app_start`] and again when the
+/// bars change, on a platform whose bars take room from the content. The width
+/// is 0 where they float over it.
+///
+/// # Safety
+/// `app` is exclusively borrowed on its owning thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_app_set_scroll_bar_width(app: *mut App, width: f32) -> i32 {
+	// SAFETY: The embedding host owns the app.
+	unsafe { app.as_mut() }.map_or(-1, |app| app.set_scroll_bar_width(width))
+}
+
 /// Dispatches an event using the rendered node ID. Text is borrowed UTF-8.
 /// Kinds: press 0, change 1, submit 2, focus 3, blur 4, scroll 5, toggle 6,
 /// value change 7, press in 8,
@@ -1425,6 +1504,38 @@ pub unsafe extern "C" fn lk_app_event(
 		}
 	}
 }
+
+/// Offers a key press to the guest before a control acts on it, at the focused
+/// node or the root: 1 when the guest handled it and the control should not
+/// see it, 0 when the control may have it, -1 on failure. Text is a `KeyPress`
+/// as JSON.
+///
+/// # Safety
+/// `app` is exclusive; `text` addresses `len` bytes (null only when empty).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lk_app_key(
+	app: *mut App,
+	node: usize,
+	text: *const u8,
+	len: usize,
+) -> i32 {
+	// SAFETY: All inputs are borrows for this call.
+	let Some(app) = (unsafe { app.as_mut() }) else {
+		return -1;
+	};
+
+	// SAFETY: The caller supplies `len` readable bytes, or none.
+	match unsafe { decode_event(KEY, text, len) } {
+		Ok(event) => app.offer_event(node, &event),
+		Err(error) => {
+			app.fail(error);
+			-1
+		}
+	}
+}
+
+/// The kind of a key press among [`lk_app_event`]'s.
+const KEY: u32 = 11;
 
 /// Decodes an event the platform reported for [`lk_app_event`] and the guest
 /// thread's [`guest::lk_guest_event`].
@@ -1495,7 +1606,7 @@ unsafe fn decode_event(
 /// Decodes extended platform event kinds (`11..=16`).
 fn decode_extended_event(kind: u32, value: &str) -> Result<NativeEvent, &'static str> {
 	Ok(match kind {
-		11 => {
+		KEY => {
 			let key: leptoskit_native::KeyPress = serde_json::from_str(value)
 				.map_err(|_| "a key event requires a valid KeyPress JSON object")?;
 			NativeEvent::Key(key)
@@ -1769,9 +1880,9 @@ pub unsafe extern "C" fn lk_app_render_pending(app: *mut App) -> i32 {
 }
 
 /// The v1 JSON rendering protocol is separate from binary plugin payloads.
-/// Drain regularly: undrained mutation batches are limited to 32 MiB.
-/// Serialization is limited to 64 MiB; exceeding either limit returns `null`,
-/// records a diagnostic and disables further updates until the app is reloaded.
+/// Drain after every call: what a drain finds waits in memory until then. A
+/// failed app returns `null` and records a diagnostic; it takes no further
+/// updates until it is reloaded.
 ///
 /// # Safety
 /// `app` is exclusively borrowed on its owning thread.
@@ -1901,8 +2012,9 @@ pub unsafe extern "C" fn lk_app_error(app: *mut App) -> Buffer {
 	)
 }
 
-/// Services at most 64 Rust calls, then returns a native request (1), idle (0),
-/// or a request to yield and pump on the next UI turn (2). Negative is failure.
+/// Services at most 64 Rust calls, fewer when they change much of the screen,
+/// then returns a native request (1), idle (0), or a request to yield, draw, and
+/// pump on the next UI turn (2). Negative is failure.
 ///
 /// # Safety
 /// `app` is exclusively borrowed; `out` is writable. An available request
@@ -1930,13 +2042,18 @@ pub unsafe extern "C" fn lk_app_next_request(app: *mut App, out: *mut NativeRequ
 	}
 }
 
+/// About how many bytes of changes may wait before the platform is asked to draw
+/// them, ahead of the calls still to answer: far more than one screen takes.
+const MUCH_TO_RENDER: usize = 16 * 1024 * 1024;
+
 /// What [`App::next_platform_request`] found.
 enum NextRequest {
 	/// A call for a Swift, Kotlin, worker, or async plugin.
 	Platform(leptoskit_bridge::Request),
 	/// No call is waiting.
 	Idle,
-	/// It answered its limit of Rust calls; ask again on the next turn.
+	/// It answered its limit of Rust calls, or they changed much of the
+	/// screen; ask again on the next turn, after drawing.
 	Yield,
 }
 

@@ -25,6 +25,7 @@ use crate::access::TokenScope;
 use crate::account::Via;
 use crate::tables::ApiToken;
 use crate::tables::Cluster;
+use crate::tables::Environment;
 use crate::tables::Project;
 use crate::tables::Worker;
 use crate::tokens::TokenValue;
@@ -101,6 +102,7 @@ pub struct TokenCaller {
 	pub prefix: String,
 	pub organization: Id<Organization>,
 	pub project: Option<Id<Project>>,
+	pub environment: Option<Id<Environment>>,
 	pub scopes: Vec<TokenScope>,
 	pub created_by: Id<Account>,
 	pub expires_at: Timestamp,
@@ -267,6 +269,7 @@ impl CloudIdentify {
 			prefix: row.prefix,
 			organization: row.organization_id,
 			project: row.project_id,
+			environment: row.environment_id,
 			scopes: row.scopes.0,
 			created_by: row.created_by,
 			expires_at: row.expires_at,

@@ -155,7 +155,7 @@ impl AgentUiViews {
 		leptoskit_reactive::Owner::new().with(|| {
 			// A handler makes action buttons pressable; the widget sends the
 			// press on to the host.
-			let ui = (self.factory)().on_action(|_| {});
+			let ui = (self.factory)().on_action(|_| {}).pickers(true);
 			for (name, value) in data {
 				ui.set_data(name, from_json(value));
 			}

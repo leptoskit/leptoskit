@@ -852,12 +852,17 @@ const fn uses_bundle_container(target: Target) -> bool {
 	)
 }
 
+/// The plugin that lets an app run the guests of other people's servers.
+const DEV_CLIENT: &str = "dev-client";
+
 /// The features a bridge host build turns on: the plugins' (plus `scene3d` and
 /// `rive` when the app uses them), local bundle unpacking (`updates`) or remote
 /// `CodePush` (`codepush-http`), machine code (`compiled`) on supported release
 /// hosts, and debug-only capabilities (`dev-reload`, `detailed-errors`, and the
-/// `DevTools` agent when `leptoskit dev` runs a hub). Release builds never get
-/// `dev-reload`, `detailed-errors`, `wat`, or the `DevTools` agent (plan D4).
+/// `DevTools` agent when `leptoskit dev` runs a hub, or when the app runs
+/// guests whose servers name one, as the LeptosKit app does). Release builds
+/// never get `dev-reload`, `detailed-errors`, `wat`, or the `DevTools` agent
+/// (plan D4).
 fn host_features(
 	registry: &registry::Registry,
 	config: &LeptoskitConfig,
@@ -890,7 +895,13 @@ fn host_features(
 			features.push(feature.clone());
 		}
 
-		if devtools
+		let runs_others = config
+			.native
+			.plugins
+			.iter()
+			.any(|plugin| plugin == DEV_CLIENT);
+
+		if (devtools || runs_others)
 			&& target.reports_to_devtools()
 			&& let Some(feature) = &registry.devtools_feature
 		{

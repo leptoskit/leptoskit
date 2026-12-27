@@ -19,6 +19,7 @@ final class NativeAppRuntime {
     private var wakeReason: Int32 = 0
     private var lastSize = CGSize.zero
     private var lastDark = false
+    private var lastScrollBarWidth: CGFloat = 0
     private lazy var frames = NativeFrameLink { [weak self] timestamp, period in
         self?.frame(timestamp: timestamp, period: period)
     }
@@ -75,9 +76,15 @@ final class NativeAppRuntime {
     }
 
     /// The first positive layout starts the guest; later size or appearance
-    /// changes resize it.
-    func layout(size: CGSize, dark: Bool) throws {
+    /// changes resize it. `scrollBarWidth` is what a scroll bar takes from the
+    /// content beside it.
+    func layout(size: CGSize, dark: Bool, scrollBarWidth: CGFloat) throws {
         guard let app, size.width > 0, size.height > 0 else { return }
+
+        if lastScrollBarWidth != scrollBarWidth {
+            try check(lk_app_set_scroll_bar_width(app.raw, Float(scrollBarWidth)))
+            lastScrollBarWidth = scrollBarWidth
+        }
 
         if !started {
             started = true
@@ -245,6 +252,24 @@ final class NativeAppRuntime {
             })
             try pump()
         } catch { onFailure?(error) }
+    }
+
+    /// Offers a key press to the guest before a control acts on it. Returns whether the guest took it.
+    func key(_ node: Int, _ press: String) -> Bool {
+        guard let app else { return false }
+
+        do {
+            let bytes = Array(press.utf8)
+            let answer = bytes.withUnsafeBufferPointer { lk_app_key(app.raw, node, $0.baseAddress, $0.count) }
+            try check(answer)
+            try pump()
+
+            return answer == 1
+        } catch {
+            onFailure?(error)
+
+            return false
+        }
     }
 }
 

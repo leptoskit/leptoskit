@@ -129,6 +129,7 @@ impl Client {
 			let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
 				anyhow::bail!("{} has a name that is not text", path.display());
 			};
+
 			ensure!(
 				raw.len() < MAX_FILES,
 				"{} holds more files than a client has",
@@ -196,11 +197,14 @@ impl Client {
 					name.eq_ignore_ascii_case(encoding) && !refused
 				})
 		};
+
 		let (bytes, encoding) = match (&file.brotli, &file.gzip) {
 			(Some(brotli), _) if accepts("br") => (brotli.clone(), Some("br")),
+
 			(_, Some(gzip)) if accepts("gzip") => (gzip.clone(), Some("gzip")),
 			_ => (file.plain.clone(), None),
 		};
+
 		let mut response = (
 			[
 				(header::CONTENT_TYPE, file.content_type),
@@ -283,6 +287,7 @@ mod tests {
 
 	fn build(dir: &Path, files: &[(&str, &[u8])]) {
 		std::fs::create_dir_all(dir.join(PKG_DIR)).expect("a directory");
+
 		for (name, bytes) in files {
 			std::fs::write(dir.join(PKG_DIR).join(name), bytes).expect("a file");
 		}
@@ -326,6 +331,7 @@ mod tests {
 			.filter(|name| name.starts_with("Skribble "))
 			.collect();
 		assert!(!asked.is_empty(), "the tokens name their faces: {theme}");
+
 		for face in asked {
 			assert!(
 				FONT_FACES.contains(&format!("font-family:\"{face}\"")),
@@ -360,9 +366,11 @@ mod tests {
 		let client = Client::load(root.path()).expect("the client loads");
 		let encoding_for = |accept: Option<&'static str>, name: &str| {
 			let mut headers = HeaderMap::new();
+
 			if let Some(accept) = accept {
 				headers.insert(header::ACCEPT_ENCODING, HeaderValue::from_static(accept));
 			}
+
 			let response = client.serve(name, &headers);
 			(
 				response.status(),

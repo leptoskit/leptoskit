@@ -76,6 +76,8 @@ struct WidgetProps: Decodable {
     let submitLabel: String?
     /// Whether a `Modal` or `Popover` is showing, and where.
     let overlay: WidgetOverlay?
+    /// The app's own choice of `light` or `dark`, or `system` to follow the device. Only the root's counts.
+    let appearance: String?
     /// The hint a Mac window shows while the pointer rests over the widget. Phones are never sent one.
     var tooltip: String?
     /// Why the widget wants to hear the pointer enter and leave, or nil when it does not.
@@ -128,6 +130,8 @@ struct WidgetSelectOption: Decodable, Equatable {
     let value: String
     let label: String
     let disabled: Bool?
+    /// The heading this option and its neighbours with the same one are under.
+    let group: String?
 }
 
 /// The named properties of `NativeProps::extra` that hosts act on. Each value
@@ -135,13 +139,21 @@ struct WidgetSelectOption: Decodable, Equatable {
 struct WidgetExtraProps: Decodable, Equatable {
     /// `drawn` when the app draws the control's focus indicator: `Element::draws_own_focus`.
     let focusRing: WidgetTaggedValue?
+    /// Whether a checkbox is half ticked: `Element::indeterminate`.
+    let indeterminate: WidgetTaggedValue?
+    /// The language tag of what the element holds: `Element::language`.
+    let lang: WidgetTaggedValue?
 }
 
-/// One `PropValue`, tagged with its type. Hosts read only strings so far.
+/// One `PropValue`, tagged with its type. Hosts read only these two so far.
 struct WidgetTaggedValue: Decodable, Equatable {
     let string: String?
+    let bool: Bool?
 
-    enum CodingKeys: String, CodingKey { case string = "Str" }
+    enum CodingKeys: String, CodingKey {
+        case string = "Str"
+        case bool = "Bool"
+    }
 }
 
 /// What a `Modal` or `Popover` shows, as `Element::modal` and `Element::popover` set it.
@@ -159,6 +171,12 @@ extension WidgetProps {
     /// Whether the app draws this control's focus indicator itself, so the
     /// host must not draw a focus ring of its own around it.
     var drawsOwnFocus: Bool { extra?.focusRing?.string == "drawn" }
+
+    /// Whether a checkbox is half ticked, which is shown instead of `checked`.
+    var isMixed: Bool { extra?.indeterminate?.bool == true }
+
+    /// The language the app names for what the element holds.
+    var language: String? { extra?.lang?.string }
 
     /// Whether the app paints the control's background, border, or corners,
     /// which replace a field's or button's own chrome: `NativeProps::is_custom_drawn`.
@@ -220,9 +238,26 @@ struct WidgetAria: Decodable, Equatable {
     let ariaValueText: String?
     let valueText: String?
     let tabIndex: Int32?
+    /// What has no property of its own, such as `aria-rowindex`.
+    var ariaExtra: [String: String]?
 
     /// Rust serializes `aria_value_text`; keep `valueText` for legacy fixtures.
     var resolvedValueText: String? { ariaValueText ?? valueText }
+
+    /// Whether this is the chosen or current one among its neighbours. The same rule as `Aria::is_chosen`
+    /// in `leptoskit_native`.
+    var isChosen: Bool {
+        ariaSelected == true || (ariaCurrent ?? "false") != "false"
+            || (role == "radio" || role == "menuitemradio") && ariaChecked == "true"
+    }
+
+    /// Roles read as one thing, with nothing to find inside. The same list as `Role::reads_as_one` in
+    /// `leptoskit_native`.
+    static let readAsOne: Set = [
+        "button", "checkbox", "heading", "img", "link", "math", "menuitem", "menuitemcheckbox", "menuitemradio",
+        "meter", "option", "paragraph", "progressbar", "radio", "scrollbar", "separator", "slider", "switch",
+        "tab", "term", "time", "tooltip"
+    ]
 }
 
 /// Where a scroll view's content is scrolled to, in points, as `Element::scroll_offset` sets it.

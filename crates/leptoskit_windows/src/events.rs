@@ -17,26 +17,43 @@ use windows::Win32::UI::Accessibility::UiaRootObjectId;
 use windows::Win32::UI::Controls::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::DefSubclassProc;
+use windows::Win32::UI::Shell::GetWindowSubclass;
 use windows::Win32::UI::Shell::RemoveWindowSubclass;
 use windows::Win32::UI::Shell::SetWindowSubclass;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::accessibility::DecorativeProvider;
+use crate::accessibility::ElementProvider;
 use crate::accessibility::SliderProvider;
 use crate::backend::SLIDER_TICKS;
 use crate::backend::Widget;
 use crate::backend::window_text;
 use crate::drawing::Brush;
 use crate::drawing::draw_text;
+use crate::drawing::faded;
 use crate::drawing::rgb;
 use crate::drawing::text_flags;
+use crate::keys::KeyListener;
 
 /// A UI-thread callback receiving a native user proposal.
 pub type EventListener = Rc<dyn Fn(NodeId, NativeEvent)>;
 
+/// Tells a control's listener that focus moved while a batch was applied. The
+/// `WPARAM` is 1 for a control that took focus and 0 for one that lost it.
+const LATE_FOCUS: u32 = WM_APP + 1;
+
+fn focus_event(focused: bool) -> NativeEvent {
+	if focused {
+		NativeEvent::Focus
+	} else {
+		NativeEvent::Blur
+	}
+}
+
 #[derive(Default)]
 pub(crate) struct EventSink {
 	pub listener: RefCell<Option<EventListener>>,
+	pub keys: RefCell<Option<KeyListener>>,
 	suppressed: Cell<usize>,
 	/// The widgets under the pointer that track it, innermost first.
 	pub pointed: RefCell<Vec<Weak<Widget>>>,
@@ -48,6 +65,18 @@ impl EventSink {
 	pub fn suppress(self: &Rc<Self>) -> Suppression {
 		self.suppressed.set(self.suppressed.get() + 1);
 		Suppression(Rc::clone(self))
+	}
+
+	/// Whether a batch is being applied, which no listener hears events in.
+	pub fn is_suppressed(&self) -> bool {
+		self.suppressed.get() != 0
+	}
+
+	/// What hears a key now, if anything does.
+	pub fn key_listener(&self) -> Option<KeyListener> {
+		(self.suppressed.get() == 0)
+			.then(|| self.keys.borrow().clone())
+			.flatten()
 	}
 
 	pub fn emit(&self, widget: &Widget, event: NativeEvent) {
@@ -90,6 +119,30 @@ pub(crate) fn install_subclass(widget: &Rc<Widget>, hwnd: HWND, control: bool) {
 		}
 		panic!("Windows could not install a native widget subclass");
 	}
+}
+
+/// The live widget whose windows `window` is, or is inside.
+pub(crate) fn widget_around(mut window: HWND) -> Option<Rc<Widget>> {
+	while !window.is_invalid() {
+		let mut data = 0;
+		// SAFETY: The query accepts any window handle and fills one local
+		// number, the context `install_subclass` gave this window. The
+		// subclass owns that context for as long as the window has it.
+		let context = unsafe {
+			GetWindowSubclass(window, Some(subclass), 1, Some(&raw mut data))
+				.as_bool()
+				.then(|| &*(data as *const Context))
+		};
+
+		if let Some(context) = context {
+			return context.widget.upgrade().filter(|widget| widget.alive.get());
+		}
+
+		// SAFETY: The query accepts any window handle.
+		window = unsafe { GetAncestor(window, GA_PARENT) };
+	}
+
+	None
 }
 
 unsafe extern "system" fn subclass(
@@ -162,7 +215,7 @@ unsafe extern "system" fn subclass(
 
 	if message == WM_GETOBJECT
 		&& lparam.0 as i32 == UiaRootObjectId
-		&& (widget.presentational() || hwnd == widget.composition)
+		&& (widget.presentational() || hwnd != widget.element_window())
 	{
 		let provider: IRawElementProviderSimple = DecorativeProvider {
 			widget: Rc::downgrade(&widget),
@@ -172,6 +225,20 @@ unsafe extern "system" fn subclass(
 		// SAFETY: UI Automation retains the COM provider for as long as needed;
 		// the provider holds only a weak widget and rejects calls after
 		// teardown.
+		return unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, &provider) };
+	}
+
+	if message == WM_GETOBJECT
+		&& lparam.0 as i32 == UiaRootObjectId
+		&& crate::accessibility::speaks_for(&widget, hwnd)
+	{
+		let provider: IRawElementProviderSimple = ElementProvider {
+			widget: Rc::downgrade(&widget),
+			hwnd,
+		}
+		.into();
+		// SAFETY: As above; UIA retains the provider, which holds the widget
+		// weakly.
 		return unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, &provider) };
 	}
 
@@ -245,6 +312,28 @@ unsafe extern "system" fn subclass(
 	unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
 }
 
+/// Which keys a control keeps from the window around it, given what Windows
+/// says about the key in `wparam`.
+fn wanted_keys(kind: NativeKind, wparam: WPARAM, wanted: isize) -> isize {
+	let key = |key: VIRTUAL_KEY| wparam.0 == usize::from(key.0);
+	let mut wanted = wanted | (DLGC_WANTARROWS | DLGC_WANTCHARS) as isize;
+
+	// A text area asks for every key and gives Tab and Escape to the window
+	// around it, as in a dialog. That is our frame, where Tab would go no
+	// further and Escape would close it.
+	if kind.is_text_field() && (key(VK_TAB) || key(VK_ESCAPE)) {
+		wanted &= !((DLGC_WANTALLKEYS | DLGC_WANTTAB) as isize);
+	}
+
+	if key(VK_RETURN)
+		&& (kind.is_text_field() || matches!(kind, NativeKind::Button | NativeKind::Pressable))
+	{
+		wanted |= DLGC_WANTMESSAGE as isize;
+	}
+
+	wanted
+}
+
 fn control_message(
 	widget: &Rc<Widget>,
 	hwnd: HWND,
@@ -276,43 +365,73 @@ fn control_message(
 		return Some(result);
 	}
 
+	if message == WM_PAINT && widget.kind == NativeKind::TextArea {
+		// SAFETY: The control paints itself first, with the original message.
+		let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+		paint_hint(widget, hwnd);
+
+		return Some(result);
+	}
+
+	if widget.kind == NativeKind::Select
+		&& let Some(result) = select_message(widget, hwnd, message, wparam, lparam)
+	{
+		return Some(result);
+	}
+
 	if matches!(message, WM_SETFOCUS | WM_KILLFOCUS) {
 		// SAFETY: Complete native focus processing before the callback can
 		// remove the control. No HWND is accessed after the listener
 		// runs.
 		let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
-		widget.sink.emit(
-			widget,
-			if message == WM_SETFOCUS {
-				NativeEvent::Focus
-			} else {
-				NativeEvent::Blur
-			},
-		);
+		let focused = message == WM_SETFOCUS;
+
+		if widget.sink.is_suppressed() {
+			// A batch moved focus itself, and no listener runs inside one.
+			// SAFETY: The control is alive, and takes the message once the
+			// batch is done.
+			let _ = unsafe {
+				PostMessageW(
+					Some(hwnd),
+					LATE_FOCUS,
+					WPARAM(usize::from(focused)),
+					LPARAM(0),
+				)
+			};
+		} else {
+			widget.sink.emit(widget, focus_event(focused));
+
+			// A control that is pressed stays under the pointer, and one that
+			// has focus again with its window stays where the person left it.
+			// SAFETY: The query has no arguments that can be invalid.
+			if focused && wparam.0 != 0 && unsafe { GetKeyState(i32::from(VK_LBUTTON.0)) } >= 0 {
+				reveal(widget);
+			}
+		}
 
 		return Some(result);
+	}
+
+	if message == LATE_FOCUS {
+		let focused = wparam.0 != 0;
+
+		// SAFETY: The query has no arguments.
+		if (unsafe { GetFocus() } == hwnd) == focused {
+			widget.sink.emit(widget, focus_event(focused));
+
+			if focused {
+				reveal(widget);
+			}
+		}
+
+		return Some(LRESULT(0));
 	}
 
 	if message == WM_GETDLGCODE {
 		// SAFETY: Querying native keyboard preferences with the original
 		// message.
-		let result = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
-		let wants_return = wparam.0 == usize::from(VK_RETURN.0)
-			&& matches!(
-				widget.kind,
-				NativeKind::TextInput
-					| NativeKind::TextArea
-					| NativeKind::PasswordInput
-					| NativeKind::Button
-					| NativeKind::Pressable
-			);
-		let selective_message = if wants_return { DLGC_WANTMESSAGE } else { 0 };
-		return Some(LRESULT(
-			result.0
-				| DLGC_WANTARROWS as isize
-				| DLGC_WANTCHARS as isize
-				| selective_message as isize,
-		));
+		let wanted = unsafe { DefSubclassProc(hwnd, message, wparam, lparam) };
+		return Some(LRESULT(wanted_keys(widget.kind, wparam, wanted.0)));
 	}
 
 	if message != WM_KEYDOWN {
@@ -331,7 +450,7 @@ fn control_message(
 
 	if matches!(
 		widget.kind,
-		NativeKind::TextInput | NativeKind::PasswordInput
+		NativeKind::TextInput | NativeKind::PasswordInput | NativeKind::NumberInput
 	) && key == VK_RETURN.0
 	{
 		propose(
@@ -347,10 +466,8 @@ fn control_message(
 	if widget.kind == NativeKind::Radio
 		&& [VK_LEFT.0, VK_RIGHT.0, VK_UP.0, VK_DOWN.0].contains(&key)
 	{
-		radio_arrow(
-			widget,
-			matches!(key, key if key == VK_LEFT.0 || key == VK_UP.0),
-		);
+		let (backward, _) = sideways_keys(widget);
+		radio_arrow(widget, key == backward || key == VK_UP.0);
 
 		return Some(LRESULT(0));
 	}
@@ -361,15 +478,16 @@ fn control_message(
 
 	let state = widget.props.borrow().slider.unwrap_or_default();
 	let increment = state.step().unwrap_or((state.max() - state.min()) / 100.0);
+	let (backward, forward) = sideways_keys(widget);
 
 	let next = match key {
 		key if key == VK_HOME.0 => state.min(),
 
 		key if key == VK_END.0 => state.max(),
 
-		key if key == VK_LEFT.0 || key == VK_DOWN.0 => (-increment).mul_add(1.0, state.value()),
+		key if key == backward || key == VK_DOWN.0 => (-increment).mul_add(1.0, state.value()),
 
-		key if key == VK_RIGHT.0 || key == VK_UP.0 => increment.mul_add(1.0, state.value()),
+		key if key == forward || key == VK_UP.0 => increment.mul_add(1.0, state.value()),
 
 		key if key == VK_PRIOR.0 => increment.mul_add(10.0, state.value()),
 
@@ -384,9 +502,52 @@ fn control_message(
 	Some(LRESULT(0))
 }
 
-fn propose(widget: &Rc<Widget>, event: NativeEvent) {
+pub(crate) fn propose(widget: &Rc<Widget>, event: NativeEvent) {
 	widget.sink.emit(widget, event);
 	widget.restore_control();
+}
+
+/// What a drop-down list does differently from the combo box of Windows.
+fn select_message(
+	widget: &Rc<Widget>,
+	control: HWND,
+	message: u32,
+	wparam: WPARAM,
+	lparam: LPARAM,
+) -> Option<LRESULT> {
+	match message {
+		crate::select::SETTLE => crate::select::settle(widget, control),
+		WM_SETFOCUS | WM_KILLFOCUS => {
+			// Windows draws only the text anew, and the arrow shows focus too.
+			// SAFETY: The control is live and belongs to this widget.
+			unsafe {
+				let _ = InvalidateRect(Some(control), None, false);
+			}
+
+			return None;
+		}
+		WM_PAINT if crate::select::paint(widget, control) => {}
+		// Turning the wheel scrolls the page and leaves the choice alone.
+		WM_MOUSEWHEEL if !crate::select::is_open(control) => {
+			// SAFETY: The frame is live, and its default procedure hands the
+			// message on to what is around it.
+			return Some(unsafe {
+				SendMessageW(widget.frame, message, Some(wparam), Some(lparam))
+			});
+		}
+		_ => return None,
+	}
+
+	Some(LRESULT(0))
+}
+
+/// The arrow keys that point to where a line starts and to where it ends.
+fn sideways_keys(widget: &Widget) -> (u16, u16) {
+	if widget.props.borrow().is_rtl() {
+		(VK_RIGHT.0, VK_LEFT.0)
+	} else {
+		(VK_LEFT.0, VK_RIGHT.0)
+	}
 }
 
 fn radio_arrow(widget: &Rc<Widget>, backward: bool) {
@@ -502,6 +663,21 @@ fn frame_message(
 			let notification = ((wparam.0 >> 16) & 0xffff) as u32;
 			let control = widget.control.expect("matched control");
 
+			match (widget.kind, notification) {
+				(NativeKind::Select, _) => crate::select::command(widget, control, notification),
+				(NativeKind::ColorPicker, BN_CLICKED) => crate::color::choose(widget, control),
+				_ => {}
+			}
+
+			// The control draws only the lines that changed, and a longer
+			// placeholder was on others too.
+			if notification == EN_CHANGE && widget.hinted.get() {
+				// SAFETY: The control is live and belongs to this widget.
+				unsafe {
+					let _ = InvalidateRect(Some(control), None, true);
+				}
+			}
+
 			let event = match (widget.kind, notification) {
 				(NativeKind::Button | NativeKind::Pressable, BN_CLICKED) => {
 					Some(NativeEvent::Press)
@@ -512,10 +688,7 @@ fn frame_message(
 					})
 				}
 				(NativeKind::Radio, BN_CLICKED) => Some(NativeEvent::Toggle { checked: true }),
-				(
-					NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput,
-					EN_CHANGE,
-				) => Some(NativeEvent::Change {
+				(kind, EN_CHANGE) if kind.is_text_field() => Some(NativeEvent::Change {
 					value: crate::backend::edit_text(widget.kind, control),
 				}),
 				_ => None,
@@ -574,19 +747,36 @@ fn frame_message(
 			Some(LRESULT(0))
 		}
 
+		// The space around a field's text belongs to the field.
+		WM_LBUTTONDOWN if widget.kind.is_text_field() && widget.interactive() => {
+			let control = widget.control?;
+			// SAFETY: The edit control is live and belongs to this thread. The
+			// focus callbacks run without any borrowed widget state.
+			unsafe {
+				let _ = SetFocus(Some(control));
+			}
+			Some(LRESULT(0))
+		}
+		WM_DRAWITEM if lparam.0 != 0 => {
+			// SAFETY: The message carries a DRAWITEMSTRUCT that lives as long as
+			// this synchronous call.
+			let draw = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
+
+			match widget.kind {
+				NativeKind::Select => crate::select::draw_line(widget, draw),
+				NativeKind::ColorPicker => crate::color::draw(widget, draw),
+				_ => return None,
+			}
+
+			Some(LRESULT(1))
+		}
 		WM_ERASEBKGND => Some(LRESULT(1)),
 		WM_PAINT => {
 			paint(widget, hwnd);
 			Some(LRESULT(0))
 		}
-		WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN => {
-			let props = widget.props.borrow();
-			let foreground = props.color.unwrap_or(if widget.dark.get() {
-				Color::rgba(245, 245, 245, 255)
-			} else {
-				Color::rgba(20, 20, 20, 255)
-			});
-
+		WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN | WM_CTLCOLORLISTBOX => {
+			let foreground = widget.foreground();
 			let background = widget.background();
 			// SAFETY: Windows supplied this DC for the synchronous color query.
 			unsafe {
@@ -607,7 +797,6 @@ fn scroll(widget: &Rc<Widget>, message: u32, wparam: WPARAM) {
 	let horizontal = message == WM_HSCROLL || message == WM_MOUSEHWHEEL;
 	let axis = usize::from(!horizontal);
 	let mut offset = widget.scroll.get();
-	let previous = offset;
 	let client = widget.viewport();
 	let viewport = if horizontal {
 		client.right - client.left
@@ -662,8 +851,74 @@ fn scroll(widget: &Rc<Widget>, message: u32, wparam: WPARAM) {
 	}
 
 	offset[axis] = offset[axis].clamp(0, maximum);
-	widget.scroll.set(offset);
+	scroll_to(widget, offset);
+}
+
+/// Scrolls the pages around a widget as little as it takes to show it.
+fn reveal(widget: &Rc<Widget>) {
+	let mut around = widget.parent.borrow().upgrade();
+
+	while let Some(page) = around {
+		// What a dialog or a popover holds is in no page behind it.
+		if !widget.interactive() || page.shell.is_some() {
+			return;
+		}
+
+		if page.document.is_some() {
+			let view = page.viewport();
+			let mut corners = [POINT::default(); 2];
+			let mut bounds = RECT::default();
+
+			// SAFETY: Both frames are live windows of this thread, and the
+			// calls fill locals.
+			unsafe {
+				if GetWindowRect(widget.frame, &raw mut bounds).is_err() {
+					return;
+				}
+
+				corners[0] = POINT {
+					x: bounds.left,
+					y: bounds.top,
+				};
+				corners[1] = POINT {
+					x: bounds.right,
+					y: bounds.bottom,
+				};
+				MapWindowPoints(None, Some(page.frame), &mut corners);
+			}
+
+			let [start, end] = corners;
+			let offset = page.scroll.get();
+			scroll_to(
+				&page,
+				[
+					offset[0] + distance([start.x, end.x], [view.left, view.right]),
+					offset[1] + distance([start.y, end.y], [view.top, view.bottom]),
+				],
+			);
+		}
+
+		around = page.parent.borrow().upgrade();
+	}
+}
+
+/// How far to scroll for `item` to be in `view`. The start of an item that is
+/// longer than the view matters most.
+fn distance(item: [i32; 2], view: [i32; 2]) -> i32 {
+	let [before, after] = [item[0] - view[0], item[1] - view[1]];
+
+	if before < 0 {
+		before
+	} else {
+		after.clamp(0, before)
+	}
+}
+
+/// Moves a page, and tells the application if it did move.
+fn scroll_to(widget: &Rc<Widget>, offset: [i32; 2]) {
+	let previous = widget.scroll.replace(offset);
 	widget.refresh_scroll();
+	let offset = widget.scroll.get();
 
 	if offset != previous {
 		widget.sink.emit(
@@ -673,6 +928,40 @@ fn scroll(widget: &Rc<Widget>, message: u32, wparam: WPARAM) {
 				offset_y: offset[1] as f32 / widget.scale(),
 			},
 		);
+	}
+}
+
+/// Draws the placeholder of an empty text area where its text would go.
+/// Windows does this only for fields with one line.
+fn paint_hint(widget: &Widget, control: HWND) {
+	let props = widget.props.borrow();
+	let hint = props.placeholder.as_deref().unwrap_or_default();
+	// SAFETY: The control is live, and the DC is given back before returning.
+	unsafe {
+		let shown = !hint.is_empty() && GetWindowTextLengthW(control) == 0;
+		widget.hinted.set(shown);
+
+		if !shown {
+			return;
+		}
+
+		let mut bounds = RECT::default();
+		SendMessageW(
+			control,
+			EM_GETRECT,
+			None,
+			Some(LPARAM((&raw mut bounds) as isize)),
+		);
+		// The caret is drawn by inverting pixels, so it goes away meanwhile.
+		let _ = HideCaret(Some(control));
+		let dc = GetDC(Some(control));
+		let previous = SelectObject(dc, widget.font.borrow().0.into());
+		SetTextColor(dc, rgb(faded(widget.foreground(), widget.background())));
+		SetBkMode(dc, TRANSPARENT);
+		draw_text(dc, hint, &mut bounds, text_flags(props.text_style()));
+		SelectObject(dc, previous);
+		ReleaseDC(Some(control), dc);
+		let _ = ShowCaret(Some(control));
 	}
 }
 
@@ -686,23 +975,10 @@ fn paint(widget: &Widget, hwnd: HWND) {
 		GetClientRect(hwnd, &raw mut bounds).expect("owned frame has a client rectangle");
 		FillRect(dc, &raw const bounds, widget.brush.borrow().0);
 		let previous_font = SelectObject(dc, widget.font.borrow().0.into());
-		let foreground = props.color.unwrap_or(if widget.dark.get() {
-			Color::rgba(245, 245, 245, 255)
-		} else {
-			Color::rgba(20, 20, 20, 255)
-		});
+		let foreground = widget.foreground();
 
 		SetTextColor(dc, rgb(foreground));
 		SetBkMode(dc, TRANSPARENT);
-
-		if matches!(widget.kind, NativeKind::Text | NativeKind::TextRun) {
-			draw_text(
-				dc,
-				props.text.as_deref().unwrap_or(""),
-				&mut bounds,
-				text_flags(props.text_style()),
-			);
-		}
 
 		if let Some(bitmap) = widget.rive.borrow().as_ref() {
 			if !bitmap.paint(dc, bounds.right, bounds.bottom) {
@@ -795,11 +1071,7 @@ fn paint_overflow(widget: &Widget, dc: HDC, dirty: &RECT) {
 fn paint_button(widget: &Widget, draw: &NMCUSTOMDRAW) {
 	let props = widget.props.borrow();
 	let mut bounds = draw.rc;
-	let foreground = props.color.unwrap_or(if widget.dark.get() {
-		Color::rgba(245, 245, 245, 255)
-	} else {
-		Color::rgba(20, 20, 20, 255)
-	});
+	let foreground = widget.foreground();
 
 	// SAFETY: The native custom-draw DC is borrowed for this synchronous call.
 	unsafe {

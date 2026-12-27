@@ -110,6 +110,24 @@ impl OnOrganization for Changes {
 				.await?;
 				Ok(())
 			}
+			OrganizationChange::Accept {
+				membership,
+				invitation,
+				..
+			} => {
+				// The projects it came with, given by who sent it: joining
+				// checked that they still may.
+				let sent = Invitation::query()
+					.filter(|row| row.id.eq(invitation))
+					.first(&writing(tx)?)
+					.await?;
+
+				if let Some(inviter) = sent.and_then(|row| row.invited_by) {
+					super::project_access::accept(tx, invitation, membership, inviter).await?;
+				}
+
+				Ok(())
+			}
 			OrganizationChange::Role { account, from, to } => {
 				stop_invitations(tx, &org, account, Some(Role::from_auth_name(to)), actor).await?;
 				log(
@@ -156,6 +174,7 @@ async fn rename(
 	if slug != org.slug {
 		super::account::check_organization_slug(slug)
 			.map_err(|error| AuthError::organization_refused(error.to_string()))?;
+
 		if let Some(under_way) = super::deployments::under_way_in(tx, org.id).await? {
 			let super::deployments::UnderWay {
 				number,
@@ -242,11 +261,13 @@ async fn leave(
 		.run(tx)
 		.await?;
 	stop_invitations(tx, org, account, None, actor).await?;
+
 	let action = match how {
 		Leaving::Left => "member.leave",
 		Leaving::Directory => "member.deprovision",
 		_ => "member.remove",
 	};
+
 	log(
 		tx,
 		actor,
@@ -332,6 +353,7 @@ fn shown(role: &str) -> &'static str {
 		Role::Developer => "developer",
 		Role::Billing => "billing",
 		Role::Viewer => "viewer",
+		Role::Contributor => "contributor",
 	}
 }
 

@@ -135,6 +135,7 @@ packages = [
 	"leptoskit_plugin_watch_sync",
 	"leptoskit_plugin_ble",
 	"leptoskit_plugin_accelerometer",
+	"leptoskit_plugin_accessibility",
 	"leptoskit_plugin_device_motion",
 	"leptoskit_plugin_age_range",
 	"leptoskit_plugin_app_integrity",
@@ -236,6 +237,8 @@ packages = [
 	"leptoskit_plugin_devtools",
 	"leptoskit_devtools",
 	"leptoskit_trace",
+	"leptoskit_relay",
+	"leptoskit_review",
 	"leptoskit_l10n",
 	"leptoskit_l10n_codegen",
 	"leptoskit_cli",
@@ -542,6 +545,9 @@ path = "crates/leptoskit_plugin_ble"
 [package.leptoskit_plugin_accelerometer]
 path = "crates/leptoskit_plugin_accelerometer"
 
+[package.leptoskit_plugin_accessibility]
+path = "crates/leptoskit_plugin_accessibility"
+
 [package.leptoskit_plugin_device_motion]
 path = "crates/leptoskit_plugin_device_motion"
 
@@ -818,6 +824,14 @@ type = "cargo"
 path = "crates/leptoskit_trace"
 type = "cargo"
 
+[package.leptoskit_relay]
+path = "crates/leptoskit_relay"
+type = "cargo"
+
+[package.leptoskit_review]
+path = "crates/leptoskit_review"
+type = "cargo"
+
 [package.leptoskit_plugin_router]
 path = "crates/leptoskit_plugin_router"
 type = "cargo"
@@ -1078,6 +1092,7 @@ model = "off"
 events = ["schedule", "workflow_dispatch"]
 branches = ["main", "release/*", "monochange/release/*", "refs/tags/v*"]
 paths = [
+	"Cargo.toml",
 	"Cargo.lock",
 	"rust-toolchain.toml",
 	".github/workflows/**",
@@ -1088,9 +1103,10 @@ paths = [
 [ci.ignore]
 paths = ["**/*.md", "docs/**"]
 
-# The seven jobs in `.github/workflows/ci.yml` stay on for every pull request
-# (`release-sdk-acceptance` and `release-project-acceptance` keep their own
-# release-PR guard in the workflow file).
+# The nine jobs in `.github/workflows/ci.yml` stay on for every pull request
+# (`release-sdk-acceptance`, `release-project-acceptance` and
+# `release-package-acceptance` keep their own release-PR guard in the workflow
+# file).
 [ci.jobs.fmt]
 always = true
 
@@ -1098,10 +1114,16 @@ always = true
 always = true
 paths = ["setup/scripts/native_wda_build_test.sh"]
 
+[ci.jobs.repo-lint]
+always = true
+
 [ci.jobs.release-sdk-acceptance]
 always = true
 
 [ci.jobs.release-project-acceptance]
+always = true
+
+[ci.jobs.release-package-acceptance]
 always = true
 
 [ci.jobs.clippy]
@@ -1185,6 +1207,7 @@ packages = [
 	"leptoskit_extension",
 	"leptoskit_l10n",
 	"leptoskit_plugin_accelerometer",
+	"leptoskit_plugin_accessibility",
 	"leptoskit_plugin_age_range",
 	"leptoskit_plugin_android_alarm_manager",
 	"leptoskit_plugin_android_intent",
@@ -1363,17 +1386,30 @@ paths = ["setup/scripts/test-shard.sh"]
 
 # `.github/workflows/main-verification.yml`: `test-shard.sh windows-cli --tests`
 # runs integration tests (including `leptoskit_app`'s Windows broker test) for
-# `leptoskit_app` and `leptoskit_cli` with `--all-features`.
+# `leptoskit_app` and `leptoskit_cli` with `--all-features`, then
+# `windows_app_start.ps1` starts a generated app.
 [ci.jobs.windows-cli-tests]
 default = "skip"
-packages = ["leptoskit_app", "leptoskit_cli"]
-paths = ["setup/scripts/test-shard.sh"]
+packages = ["leptoskit_app", "leptoskit_cli", "leptoskit_windows"]
+paths = ["setup/scripts/test-shard.sh", "setup/scripts/windows_app_start.ps1"]
+
+# `.github/workflows/main-verification.yml`: `swift test` over the widgets,
+# overlays, keys and accessibility of a generated Mac app.
+[ci.jobs.mac-widgets]
+default = "skip"
+packages = [{ name = "leptoskit_bridge_ffi" }]
 
 # `.github/workflows/main-verification.yml`: simulator `platform_probe`.
 [ci.jobs.ios-probe]
 default = "skip"
 packages = [{ name = "platform_probe" }]
 paths = ["setup/scripts/ios_probe_run.sh"]
+
+# `.github/workflows/main-verification.yml`: the Swift of a generated iOS app in
+# a simulator, against a bridge written in C.
+[ci.jobs.ios-controls]
+default = "skip"
+packages = [{ name = "leptoskit_bridge_ffi" }]
 
 # `.github/workflows/main-verification.yml`: full iOS simulator `mobile_codepush`
 # signed OTA update and rollback journey.

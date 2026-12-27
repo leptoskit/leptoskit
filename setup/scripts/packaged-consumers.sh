@@ -35,13 +35,16 @@ ca_compile_consumer() {
 	local output_dir="$3"
 
 	local directory="${output_dir}/${preset}"
+
 	ca_write_consumer "$directory" "$preset" "$packages_file" || return 1
 	ca_run_logged "$directory" "${directory}/resolve.log" cargo generate-lockfile || return 1
 
 	local metadata_file="${directory}/metadata.json"
+
 	(cd -- "$directory" && cargo metadata --locked --format-version 1 >"$metadata_file" 2>"${directory}/metadata.log") || return 1
 
 	local graph_json
+
 	graph_json="$(ca_inspect_graph "$metadata_file" "$packages_file" "$preset")" || return 1
 
 	local target features_json
@@ -51,6 +54,7 @@ ca_compile_consumer() {
 	if [[ -n "$target" ]]; then
 		ca_run_logged "$directory" "${directory}/check.log" cargo check --locked --lib --target "$target" || return 1
 	else
+
 		ca_run_logged "$directory" "${directory}/check.log" cargo check --locked --lib || return 1
 	fi
 
@@ -82,6 +86,7 @@ ca_is_relative_to() {
 
 ca_usage() {
 	echo "usage: packaged-consumers.sh --archives <dir> (--output <dir> | --verify-report <file>)" >&2
+
 	return 2
 }
 

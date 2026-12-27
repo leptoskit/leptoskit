@@ -11,9 +11,10 @@
 //! With a `[db]` table, it also runs the development database (see
 //! `db::dev_server`) and keeps it in step with the tables as they change.
 
-mod guests;
+pub(crate) mod guests;
 pub mod hot_patch;
 mod native;
+pub(crate) mod progress;
 mod session;
 mod stop;
 
@@ -40,6 +41,9 @@ use leptoskit_config::Platform;
 use notify::RecursiveMode;
 use notify::Watcher;
 
+use self::progress::Progress;
+pub(crate) use self::session::lan_address;
+pub(crate) use self::session::qr_text;
 use crate::budgets::Package;
 use crate::budgets::Rebuild;
 use crate::budgets::classify_edit;
@@ -90,6 +94,23 @@ fn start_studio(
 		.map(Some)
 }
 
+/// Flags for a program that runs `leptoskit dev` as part of its own work, as
+/// `leptoskit review` does. People don't need them, so help leaves them out.
+#[derive(Clone, Debug, Default, clap::Args)]
+pub struct Led {
+	/// Report to a hub that already runs, instead of starting one. It can be
+	/// a path, for a hub on the app's own origin.
+	#[arg(long, value_name = "URL", hide = true, conflicts_with_all = ["no_devtools", "devtools_port"])]
+	devtools_hub: Option<String>,
+	/// Print each step as a line for the program that started this one.
+	#[arg(long, hide = true)]
+	progress: bool,
+	/// Don't build guests for phones that no launched app runs, which take a
+	/// build of their own.
+	#[arg(long, hide = true)]
+	no_phone_guests: bool,
+}
+
 /// Runs the dev loop: an initial build of every selected platform, then a
 /// rebuild once changes settle after each change, including one made while
 /// the initial build ran. `platforms` names the
@@ -117,6 +138,8 @@ pub struct Options<'a> {
 	pub no_devtools: bool,
 	/// Override the developer tools port.
 	pub devtools_port: Option<u16>,
+	/// What the program that started this one asks for.
+	pub led: &'a Led,
 	/// Serve the database studio beside the app.
 	pub studio: bool,
 	/// Serve the compiled guests on every network interface, so a phone on
@@ -138,10 +161,16 @@ pub fn run(options: Options<'_>) -> Result<()> {
 		devices,
 		no_devtools,
 		devtools_port,
+		led,
 		studio,
 		expose_guests,
 		browser,
 	} = options;
+
+	if led.progress {
+		progress::turn_on();
+	}
+
 	let (config, root) = LeptoskitConfig::load()?;
 	config.ensure_application_root()?;
 
@@ -187,6 +216,7 @@ pub fn run(options: Options<'_>) -> Result<()> {
 				runtime: &runtime,
 				no_devtools,
 				devtools_port,
+				led,
 				studio,
 				expose_guests,
 				database,
@@ -309,6 +339,7 @@ struct Start<'a> {
 	runtime: &'a tokio::runtime::Runtime,
 	no_devtools: bool,
 	devtools_port: Option<u16>,
+	led: &'a Led,
 	studio: bool,
 	/// Serve the guests on every network interface, not loopback only.
 	expose_guests: bool,
@@ -329,11 +360,15 @@ impl Started {
 			runtime,
 			no_devtools,
 			devtools_port,
+			led,
 			studio,
 			expose_guests,
 			database,
 		} = start;
-		let devtools = if no_devtools {
+		let devtools = if let Some(hub) = &led.devtools_hub {
+			crate::build::devtools::set_hub(hub);
+			None
+		} else if no_devtools {
 			None
 		} else {
 			let hub = crate::devtools::start(
@@ -352,6 +387,14 @@ impl Started {
 			.web
 			.then(|| Web::start(config, root, port, runtime, database.as_ref()))
 			.transpose()?;
+
+		if let Some(web) = &web {
+			progress::say(&Progress::Web {
+				address: web.address,
+			});
+			progress::say(&Progress::Ready);
+		}
+
 		starting()?;
 		let extension = selection
 			.extension
@@ -361,7 +404,7 @@ impl Started {
 			.transpose()?;
 		let phones = [Platform::Android, Platform::Ios]
 			.into_iter()
-			.filter(|platform| config.app.platforms.contains(platform))
+			.filter(|platform| !led.no_phone_guests && config.app.platforms.contains(platform))
 			.collect::<Vec<_>>();
 		let native = if selection.native.is_empty() && phones.is_empty() {
 			None
@@ -377,7 +420,7 @@ impl Started {
 				expose_guests,
 			)?;
 
-			for platform in phones {
+			for &platform in &phones {
 				if native.serves(platform) {
 					continue;
 				}
@@ -394,12 +437,25 @@ impl Started {
 			}
 
 			session::print_session(native.port(), native.token(), expose_guests);
+			progress::say(&Progress::Guests {
+				port: native.port(),
+				token: native.token().to_owned(),
+				platforms: phones
+					.iter()
+					.filter(|platform| native.serves(**platform))
+					.map(ToString::to_string)
+					.collect(),
+			});
 			anyhow::ensure!(
 				web.is_some() || extension.is_some() || !native.is_empty(),
 				"no platform started"
 			);
 			(!native.is_empty()).then_some(native)
 		};
+
+		if web.is_none() {
+			progress::say(&Progress::Ready);
+		}
 
 		Ok(Self {
 			web,
@@ -640,6 +696,7 @@ fn rebuild(mut started: Started, watching: &Watching) {
 
 	on_changes(events, || {
 		let paths = heard.take_paths();
+		progress::say(&Progress::Building);
 		// Before the rebuild, so the server starts on the branch's database
 		// and embeds a migration written now.
 		follow_database(
@@ -649,9 +706,16 @@ fn rebuild(mut started: Started, watching: &Watching) {
 			started.web.as_mut(),
 		);
 
+		let mut result = Ok(());
+
 		if let Some(web) = &mut started.web {
-			web.rebuild(&paths);
+			result = web.rebuild(&paths);
 		}
+
+		progress::say(&match result {
+			Ok(()) => Progress::Ready,
+			Err(reason) => Progress::Failed { reason },
+		});
 
 		if let Some(extension) = &mut started.extension {
 			extension.rebuild();
@@ -1041,6 +1105,13 @@ impl Web {
 		}
 	}
 
+	/// Stops the app server and the services, before a new build takes their
+	/// place.
+	fn stop_servers(&mut self) {
+		self.stop_app_server();
+		self.services.running.stop();
+	}
+
 	/// Classifies an edit for the web target, recognizing `[theme]`-only
 	/// `leptoskit.toml` updates so stylesheets refresh without invoking Cargo.
 	fn classify_web_edit(&mut self, paths: &[PathBuf]) -> Rebuild {
@@ -1061,7 +1132,9 @@ impl Web {
 		)
 	}
 
-	fn rebuild(&mut self, paths: &[PathBuf]) {
+	/// Rebuilds after an edit, and says why when what runs is still the old
+	/// build.
+	fn rebuild(&mut self, paths: &[PathBuf]) -> Result<(), String> {
 		let edit = self.classify_web_edit(paths);
 		let out_dir = self.root.join(self.config.output_directory(DEV_OUT));
 
@@ -1087,7 +1160,7 @@ impl Web {
 					);
 				}
 				Ok(hot_patch::HotPatchOutcome::Unchanged) => {
-					return;
+					return Ok(());
 				}
 				Ok(hot_patch::HotPatchOutcome::NeedsFullRebuild) => {}
 				Err(error) => {
@@ -1096,14 +1169,15 @@ impl Web {
 			}
 		}
 
-		// Stop the app server and the services before cargo replaces their
-		// binaries: Windows refuses to overwrite a running executable. An
-		// asset, theme, or client-only edit leaves the server running.
+		// An asset, theme, or client-only edit leaves the server running.
+		// Any other keeps the previous build answering until there is a new
+		// one, so a build that fails doesn't take the app away. Windows
+		// refuses to overwrite a running executable, so there everything
+		// stops first.
 		let restarts = edit.compiles_server();
 
-		if restarts {
-			self.stop_app_server();
-			self.services.running.stop();
+		if restarts && cfg!(windows) {
+			self.stop_servers();
 		}
 
 		let started = Instant::now();
@@ -1133,8 +1207,10 @@ impl Web {
 				);
 
 				if !restarts {
-					return;
+					return Ok(());
 				}
+
+				self.stop_servers();
 
 				if let Err(error) = self.start_services(&output.services) {
 					ui::tagged_error(
@@ -1154,6 +1230,7 @@ impl Web {
 									"{BAD}could not restart the app server:{BAD:#} {error:#}"
 								),
 							);
+							return Err(format!("{error:#}"));
 						}
 					}
 				}
@@ -1162,8 +1239,11 @@ impl Web {
 			Err(_) if stop::requested() => {}
 			Err(error) => {
 				ui::tagged_error("web", format_args!("{BAD}rebuild failed:{BAD:#} {error:#}"));
+				return Err(format!("{error:#}"));
 			}
 		}
+
+		Ok(())
 	}
 }
 
@@ -1436,7 +1516,7 @@ fn watch_tree(
 }
 
 /// Opens `url` in the default browser with the platform's opener.
-fn open_browser(url: &str) -> Result<()> {
+pub(crate) fn open_browser(url: &str) -> Result<()> {
 	let mut command = if cfg!(target_os = "macos") {
 		Command::new("open")
 	} else if cfg!(target_os = "windows") {

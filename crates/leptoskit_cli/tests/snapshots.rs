@@ -929,6 +929,7 @@ fn cli_snapshot_is_offline_and_matches_the_selected_subtree() {
 	assert_eq!(commands[0]["path"], serde_json::json!(["rpc", "check"]));
 	assert_eq!(commands[0]["options"][0]["canonical_name"], "--against");
 	assert_eq!(commands[0]["options"][0]["value"]["required"], false);
+
 	assert_eq!(commands[0]["options"][1]["canonical_name"], "--manifest");
 	assert_eq!(commands[0]["options"][1]["value"]["required"], false);
 	let light = snapshot(&["snapshot", "--view", "light", "rpc", "check"]);

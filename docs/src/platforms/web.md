@@ -36,7 +36,7 @@ Transforms, transitions, keyframes, and entering [animations](../guide/32-animat
 
 ## Fonts
 
-The build turns `[theme.fonts]` into `leptoskit-fonts.css` beside `index.html` and links it there: an `@font-face` rule for each face, loaded from `/assets/`, and a `:root` rule naming each family, so `font-[var(--hand)]` chooses it. A page that renders its own HTML shell, such as a server-rendered one without `index.html`, links `/leptoskit-fonts.css` itself. See [Fonts](../guide/42-fonts.md).
+The build turns `[theme.fonts]` into an `@font-face` rule for each face, loaded from `/assets/`, a fallback of the same size for each, the letters the first frame is drawn in, and a `:root` rule naming each family, so `font-[var(--hand)]` chooses it. `index.html` links them as `leptoskit-fonts.css`. A server-rendered page has them inline, with the `[theme]` colors and lengths, through `ShellOptions::from_env()`. The first frame is drawn in your font, and the page doesn't jump when a file arrives: see [The first paint on the web](../guide/42-fonts.md#the-first-paint-on-the-web).
 
 ## Rive animations
 

@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use leptoskit_auth::EdgeHeaders;
 use leptoskit_auth::Keys;
 use leptoskit_auth::Mailbox;
+use leptoskit_cloud::operator::ClusterFacts;
 use leptoskit_cloud::server::Control;
 use leptoskit_cloud::server::ControlConfig;
 use leptoskit_cloud::server::DEFAULT_REGION;
@@ -17,9 +18,14 @@ use leptoskit_cloud::server::OAuthApp;
 use leptoskit_cloud::server::SharedMailer;
 use leptoskit_cloud::server::ShippingSettings;
 use leptoskit_cloud::server::StorageConfig;
+use leptoskit_cloud::tables::NewCluster;
+use leptoskit_cloud::tables::NewPlacement;
 use leptoskit_cloud_app::routes::Route;
 use leptoskit_cloud_app::routes::SignIn;
+use leptoskit_cloud_app::server::codes;
 use leptoskit_cloud_app::server::console;
+use leptoskit_db::Id;
+use leptoskit_db::Json;
 use leptoskit_router::Routable as _;
 use reqwest::redirect::Policy;
 use serde_json::Value;
@@ -194,7 +200,8 @@ impl Console {
 					directory: storage.path().to_owned(),
 				},
 				apps_domain: "apps.example.test".to_owned(),
-				registry: "registry.example.test/cloud".to_owned(),
+				relay: None,
+				registry: Some("registry.example.test/cloud".to_owned()),
 				catalogue: None,
 				// The console is the test's subject: it runs unpriced, as a
 				// dev control plane's operator writes.
@@ -214,7 +221,10 @@ impl Console {
 		)
 		.await
 		.expect("the control plane starts");
-		let router = leptoskit_cloud_app::server::router(&control, console::routes(None));
+		let router = leptoskit_cloud_app::server::router(
+			&control,
+			console::routes(None).merge(codes::routes(db.clone())),
+		);
 		tokio::spawn(async move {
 			leptoskit_axum::axum::serve(listener, router)
 				.await
@@ -248,6 +258,7 @@ impl Console {
 		let content_security_policy = header(reqwest::header::CONTENT_SECURITY_POLICY);
 		let x_content_type_options = header(reqwest::header::X_CONTENT_TYPE_OPTIONS);
 		let referrer_policy = header(reqwest::header::REFERRER_POLICY);
+
 		Page {
 			status: response.status().as_u16(),
 			location,
@@ -268,10 +279,12 @@ impl Console {
 			reqwest::header::ACCEPT,
 			"text/html,application/xhtml+xml,*/*;q=0.8",
 		);
+
 		let request = match cookie {
 			Some(cookie) => request.header("cookie", cookie),
 			None => request,
 		};
+
 		self.send(request).await
 	}
 
@@ -281,10 +294,12 @@ impl Console {
 			.post(format!("{}{path}", self.origin))
 			.header("origin", &self.origin)
 			.json(body);
+
 		let request = match cookie {
 			Some(cookie) => request.header("cookie", cookie),
 			None => request,
 		};
+
 		self.send(request).await
 	}
 
@@ -414,6 +429,7 @@ fn only_the_framework_loader(path: &str, html: &str) {
 		"id=\"{}\" type=\"application/json\"",
 		leptoskit::web::HYDRATION_SCRIPT_ID
 	);
+
 	for script in &scripts {
 		let data = script.contains(&hydration_marker);
 		assert!(
@@ -649,6 +665,7 @@ async fn pages_number_their_queries_in_the_order_the_console_makes_them() {
 		.await
 		.expect(200)
 		.json();
+
 	let device = format!(
 		"/device?user_code={}",
 		started["user_code"].as_str().expect("a user code")
@@ -861,6 +878,67 @@ async fn the_faces_and_the_mark_are_served_and_kept() {
 	);
 }
 
+/// A pull request's comment shows a code for its preview, which anyone's
+/// phone can open. The cloud draws one for what it serves, and for nothing
+/// else.
+#[tokio::test]
+async fn a_code_opens_an_environment_and_nothing_else() {
+	let _one = one_server().await;
+	let console = Console::start(false).await;
+	let system = console.db.system("test");
+	let cluster = NewCluster {
+		name: "eu-one".to_owned(),
+		region: DEFAULT_REGION.to_owned(),
+		facts: Json(ClusterFacts::default()),
+		capacity_notes: String::new(),
+	}
+	.insert(&system)
+	.await
+	.expect("a cluster");
+
+	for (hostname, removing) in [
+		("pr-42-notes-acme.apps.example.test", false),
+		("pr-41-notes-acme.apps.example.test", true),
+	] {
+		NewPlacement {
+			environment_id: Id::new(),
+			cluster_id: cluster.id,
+			hostname: hostname.to_owned(),
+			removing,
+			migrations: Json(Vec::new()),
+			schema_uncertain: false,
+			suspended_reason: None,
+		}
+		.insert(&system)
+		.await
+		.expect("a placement");
+	}
+
+	let code = async |hostname: &str| {
+		console
+			.get(&format!("/_leptoskit/codes/{hostname}"), None)
+			.await
+	};
+	let served = code("pr-42-notes-acme.apps.example.test.svg").await;
+	assert_eq!(served.status, 200);
+	assert_eq!(served.content_type.as_deref(), Some("image/svg+xml"));
+	assert_eq!(
+		served.cache_control.as_deref(),
+		Some("public, max-age=3600")
+	);
+	let expected =
+		leptoskit::auth::client::qr_code("https://pr-42-notes-acme.apps.example.test/").unwrap();
+	assert_eq!(served.text, expected.svg(8));
+
+	for other in [
+		"pr-42-notes-acme.apps.example.test",
+		"pr-41-notes-acme.apps.example.test.svg",
+		"elsewhere.example.com.svg",
+	] {
+		assert_eq!(code(other).await.status, 404, "{other}");
+	}
+}
+
 #[tokio::test]
 async fn a_terminal_signs_in_by_approving_its_code_on_the_device_page() {
 	let _one = one_server().await;
@@ -966,12 +1044,14 @@ async fn no_site_can_frame_a_console_page() {
 
 	let ana = app.sign_in("ana@example.com").await;
 	let cookie = Some(ana.as_str());
+
 	for path in ["/account", "/device", "/ana/settings/billing"] {
 		app.get(path, cookie)
 			.await
 			.expect(200)
 			.carries_the_page_headers(path);
 	}
+
 	let device = app.device_page().await;
 	app.get(&device, cookie)
 		.await
@@ -1019,6 +1099,7 @@ async fn no_page_the_console_answers_with_can_be_framed() {
 			"/sign-in/email?to=ana%40example.com",
 		] {
 			let page = app.get(path, cookie).await;
+
 			if page.is_html() {
 				page.refuses_to_be_framed(path);
 			}

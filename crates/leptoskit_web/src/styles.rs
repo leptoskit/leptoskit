@@ -40,7 +40,6 @@ use leptoskit_native::vector::VectorPath;
 use leptoskit_native::vector::VectorScaling;
 use leptoskit_yoga::BoxSizing;
 use leptoskit_yoga::Dimension;
-use leptoskit_yoga::Direction;
 use leptoskit_yoga::Display;
 use leptoskit_yoga::FlexDirection;
 use leptoskit_yoga::FlexWrap;
@@ -232,15 +231,18 @@ pub fn scoped_sheet(
 	))]
 	{
 		let _ = classes;
+
 		if base.is_empty() && motion.is_empty() && control_discriminant(kind, styles_active) == 0 {
 			return String::new();
 		}
+
 		let selector = format!(".{scope}");
 		let base_rule = if base.is_empty() {
 			String::new()
 		} else {
 			format!(":where({selector}){{{base}}}")
 		};
+
 		format!(
 			"{base_rule}{}{motion}",
 			control(&selector, kind, styles_active),
@@ -317,6 +319,7 @@ fn extract_root_scope(css: &str) -> Option<String> {
 	let idx = css.find(PREFIX)?;
 	let tail = css.get(idx + PREFIX.len()..)?;
 	let bytes = tail.as_bytes();
+
 	if bytes.len() > ROOT_LEN
 		&& bytes.starts_with(b"lk-r")
 		&& is_lower_hex(&bytes[4..ROOT_LEN])
@@ -349,9 +352,11 @@ pub(crate) fn extract_ssr_scopes(css: &str) -> (Option<String>, ScopeSet) {
 
 	// 1. Element scopes: `.lk-<16 hex>`
 	let mut rest = css;
+
 	while let Some(idx) = rest.find(".lk-") {
 		let tail = &rest[idx + 1..];
 		let bytes = tail.as_bytes();
+
 		if bytes.len() >= SCOPE_LEN
 			&& is_lower_hex(&bytes[3..SCOPE_LEN])
 			&& !bytes.get(SCOPE_LEN).copied().is_some_and(is_css_ident_char)
@@ -363,9 +368,11 @@ pub(crate) fn extract_ssr_scopes(css: &str) -> (Option<String>, ScopeSet) {
 
 	// 2. Motion rule scopes: `[data-lk-motion="lk-m<16 hex>"]`
 	let mut rest = css;
+
 	while let Some(idx) = rest.find(MOTION_PREFIX) {
 		let tail = &rest[idx + MOTION_PREFIX.len()..];
 		let bytes = tail.as_bytes();
+
 		if bytes.len() >= MOTION_LEN + 2
 			&& bytes.starts_with(b"lk-m")
 			&& is_lower_hex(&bytes[4..MOTION_LEN])
@@ -378,11 +385,14 @@ pub(crate) fn extract_ssr_scopes(css: &str) -> (Option<String>, ScopeSet) {
 
 	// 3. Motion keyframes: `@keyframes lk-m-<12 hex>[-<replay_key>]{`
 	let mut rest = css;
+
 	while let Some(idx) = rest.find(KEYFRAMES_PREFIX) {
 		let tail = &rest[idx + KEYFRAMES_PREFIX.len()..];
+
 		if let Some(brace) = tail.find('{') {
 			let name = &tail[..brace];
 			let bytes = name.as_bytes();
+
 			if bytes.len() >= 17
 				&& bytes.starts_with(b"lk-m-")
 				&& is_lower_hex(&bytes[5..17])
@@ -502,7 +512,7 @@ pub(crate) fn delta_into_with_tag(
 		css.push_str("font-family:system-ui,sans-serif;");
 
 		if props.font_size.is_none() {
-			let _ = write!(css, "font-size:{}px;", TextStyle::DEFAULT_FONT_SIZE);
+			font_size(css, TextStyle::DEFAULT_FONT_SIZE);
 		}
 
 		if props.font_weight.is_none() {
@@ -554,10 +564,6 @@ pub(crate) fn delta_into_with_tag(
 
 		if style.position != PositionType::Relative {
 			property(css, "position", keyword::position(style.position));
-		}
-
-		if style.direction != Direction::Ltr {
-			property(css, "direction", direction(style.direction));
 		}
 
 		if style.flex_direction != FlexDirection::Column {
@@ -716,9 +722,11 @@ pub(crate) fn delta_into_with_tag(
 
 	paints(css, props);
 	corners(css, props);
+
 	if has_rare {
 		motion_decl(css, props);
 	}
+
 	text(css, element);
 }
 
@@ -741,11 +749,9 @@ fn base(element: &Element, root: bool) -> String {
 	}
 
 	if root {
-		let _ = write!(
-			css,
-			"font-family:system-ui,sans-serif;font-size:{}px;font-weight:400;text-align:start;",
-			TextStyle::DEFAULT_FONT_SIZE
-		);
+		css.push_str("font-family:system-ui,sans-serif;");
+		font_size(&mut css, TextStyle::DEFAULT_FONT_SIZE);
+		css.push_str("font-weight:400;text-align:start;");
 	}
 
 	box_layout(&mut css, element);
@@ -786,9 +792,11 @@ fn text_block(element: &Element) -> bool {
 	}
 
 	let style = &element.style;
+
 	if !style.is_default() {
 		let no_gap =
 			|gap: Dimension| matches!(gap, Dimension::Auto) || gap == Dimension::Points(0.0);
+
 		if style.flex_direction != FlexDirection::Column
 			|| style.flex_wrap != FlexWrap::NoWrap
 			|| style.justify_content != JustifyContent::FlexStart
@@ -816,7 +824,6 @@ fn box_layout(css: &mut String, element: &Element) {
 		("display", display),
 		("box-sizing", keyword::box_sizing(style.box_sizing)),
 		("position", keyword::position(style.position)),
-		("direction", direction(style.direction)),
 		(
 			"flex-direction",
 			keyword::flex_direction(style.flex_direction),
@@ -982,9 +989,11 @@ fn paints(css: &mut String, props: &NativeProps) {
 	if let Some(color) = props.color {
 		write_color(css, "color", color);
 	}
+
 	if let Some(color) = props.background {
 		write_color(css, "background-color", color);
 	}
+
 	if props.rare.is_unset() {
 		return;
 	}
@@ -992,6 +1001,7 @@ fn paints(css: &mut String, props: &NativeProps) {
 	if let Some(color) = props.border_color {
 		write_color(css, "--lk-border-color", color);
 	}
+
 	let mut shadows = Vec::new();
 
 	if let Some(widths) = props.border_widths {
@@ -1053,6 +1063,7 @@ fn backdrop_filter(css: &mut String, backdrop: leptoskit_native::Backdrop) {
 
 fn corners(css: &mut String, props: &NativeProps) {
 	let has_rare = !props.rare.is_unset();
+
 	if has_rare && let Some(radii) = props.corner_radii {
 		let _ = write!(
 			css,
@@ -1089,6 +1100,12 @@ fn corners(css: &mut String, props: &NativeProps) {
 	}
 }
 
+/// Writes a text size in `rem`, as Tailwind does, so text grows with the font
+/// size people set in their browser.
+fn font_size(css: &mut String, size: f32) {
+	let _ = write!(css, "font-size:{}rem;", size / keyword::REM);
+}
+
 fn text(css: &mut String, element: &Element) {
 	let props = &element.props;
 
@@ -1097,7 +1114,7 @@ fn text(css: &mut String, element: &Element) {
 	}
 
 	if let Some(size) = props.font_size {
-		let _ = write!(css, "font-size:{size}px;");
+		font_size(css, size);
 	}
 
 	if let Some(weight) = props.font_weight {
@@ -1151,8 +1168,10 @@ pub fn control(selector: &str, kind: NativeKind, styles_active: bool) -> String 
 			 }}{selector}:not(:popover-open){{display:none!important;}}"
 		),
 		NativeKind::Switch => format!(
-			":where({selector}:checked){{background-color:var(--lk-switch-active,#2563eb);\
-			 background-position:right 2px \
+			":where({selector}:dir(rtl)){{background-position:right 2px \
+			 center;}}:where({selector}:checked){{background-color:var(--lk-switch-active,\
+			 #2563eb);background-position:right 2px \
+			 center;}}:where({selector}:checked:dir(rtl)){{background-position:2px \
 			 center;}}:where({selector}:focus-visible){{outline:2px solid \
 			 Highlight;outline-offset:2px;}}:where({selector}:disabled){{opacity:.5;}}"
 		),
@@ -1199,7 +1218,7 @@ pub fn span_css(span: &TextSpan) -> String {
 	}
 
 	if let Some(size) = span.font_size {
-		let _ = write!(css, "font-size:{size}px;");
+		font_size(&mut css, size);
 	}
 
 	if let Some(weight) = span.font_weight {
@@ -1673,13 +1692,6 @@ fn track(value: &TrackSizing) -> String {
 	}
 }
 
-const fn direction(value: Direction) -> &'static str {
-	match value {
-		Direction::Ltr => "ltr",
-		Direction::Rtl => "rtl",
-	}
-}
-
 const fn overflow(kind: NativeKind, value: Overflow) -> &'static str {
 	match (kind, value) {
 		(_, Overflow::Hidden) => "hidden",
@@ -1715,6 +1727,7 @@ mod tests {
 			format!("@keyframes {kf_plain}{{0%{{opacity:0;}}100%{{opacity:1;}}}}"),
 		);
 		let kf_replay = "lk-m-abcdef012345-7".to_owned();
+
 		sheets.insert(
 			kf_replay.clone(),
 			format!("@keyframes {kf_replay}{{0%{{opacity:0;}}100%{{opacity:1;}}}}"),

@@ -69,12 +69,14 @@ public final class WebBrowserPlugin: NativePlugin {
     private var busy = false
     private var closed = false
     private var invocation: UUID?
+
     #if canImport(UIKit)
     private var safari: SafariBrowserService?
     #endif
 
     public init(context: NativePluginContext) {
         self.context = context
+
         #if canImport(UIKit)
         let safari = SafariBrowserService()
         self.safari = safari
@@ -91,6 +93,7 @@ public final class WebBrowserPlugin: NativePlugin {
 
     public func close() {
         closed = true
+
         #if canImport(UIKit)
         safari?.dismiss()
         #endif
@@ -115,6 +118,7 @@ public final class WebBrowserPlugin: NativePlugin {
 
     private func availability() -> WebBrowserAvailability {
         #if canImport(UIKit)
+
         if busy { return .busy }
 
         do {
@@ -125,6 +129,7 @@ public final class WebBrowserPlugin: NativePlugin {
             return .inactive
         }
         #else
+
         return .unsupported
         #endif
     }
@@ -145,7 +150,9 @@ public final class WebBrowserPlugin: NativePlugin {
             try await service.open(url, from: owner)
         } onCancel: {
             Task { @MainActor [weak self] in
+
                 guard let self, self.invocation == invocation else { return }
+
                 #if canImport(UIKit)
                 self.safari?.dismiss()
                 #endif

@@ -201,8 +201,10 @@ impl OrganizationsState {
 				} else {
 					messages.operator_no_matches()
 				};
+
 				body.push(Status(empty).class(use_appearance().class(Part::Empty)));
 			}
+
 			Some(organizations) => {
 				body.extend(
 					organizations

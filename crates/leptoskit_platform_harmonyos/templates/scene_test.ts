@@ -5,7 +5,9 @@ import {
 	color,
 	isItalic,
 	lineHeightPoints,
+	readsAsOne,
 	Scene,
+	spokenDescription,
 	textContent,
 } from "./scene.ts";
 
@@ -154,6 +156,37 @@ Deno.test("text fields name their content from the first autocomplete token pass
 	equal(textContent("one-time-code"), undefined);
 	equal(textContent(null), undefined);
 	equal(textContent(undefined), undefined);
+});
+
+Deno.test("a named link reads as one item, a named group does not", () => {
+	const named = (role: string) => ({
+		accessibility_label: "Name",
+		aria: { role },
+	});
+	equal(readsAsOne(named("link")), true);
+	equal(readsAsOne(named("img")), true);
+	equal(readsAsOne(named("dialog")), false);
+	equal(readsAsOne(named("group")), false);
+	equal(readsAsOne({ aria: { role: "link" } }), false);
+	equal(readsAsOne({}), false);
+});
+
+Deno.test("a screen reader hears what a widget is, its value, and its purpose", () => {
+	equal(spokenDescription({}), "");
+	equal(
+		spokenDescription({
+			aria: {
+				aria_role_description: "Rating",
+				aria_value_text: "4 of 5",
+				aria_description: "Swipe up to change",
+			},
+		}),
+		"Rating, 4 of 5, Swipe up to change",
+	);
+	equal(
+		spokenDescription({ aria: { aria_value_text: "Half full" } }),
+		"Half full",
+	);
 });
 
 Deno.test("border edges prefer per-edge widths and keep missing edges undrawn", () => {

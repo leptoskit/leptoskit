@@ -185,6 +185,7 @@ fn options_build_merge_and_print() {
 		Duration::from_millis(250),
 		"an observer's window wins"
 	);
+
 	assert_eq!(
 		resolved.overlay(&QueryOptions::new()).mount_dedupe,
 		Duration::from_secs(1)

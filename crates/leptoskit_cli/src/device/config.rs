@@ -72,6 +72,7 @@ pub fn path_from(
 			.context("Set HOME or XDG_CONFIG_HOME.")?;
 		PathBuf::from(home).join(".config")
 	};
+
 	Ok(root.join("leptoskit").join("devices.toml"))
 }
 
@@ -109,6 +110,7 @@ pub fn load_config_from(path: &Path) -> Result<DevicesConfig> {
 	if !path.try_exists()? {
 		return Ok(DevicesConfig::default());
 	}
+
 	let raw = std::fs::read_to_string(path)
 		.with_context(|| format!("reading remote configuration at {}", path.display()))?;
 	toml::from_str(&raw)
@@ -118,6 +120,7 @@ pub fn load_config_from(path: &Path) -> Result<DevicesConfig> {
 /// Validates and converts a [`DevicesConfig`] into [`Remote`] values.
 pub fn remotes_from_config(config: &DevicesConfig) -> Result<Vec<Remote>> {
 	let mut remotes = Vec::with_capacity(config.remotes.len());
+
 	for (name, entry) in &config.remotes {
 		let remote = Remote::new(
 			name,
@@ -128,6 +131,7 @@ pub fn remotes_from_config(config: &DevicesConfig) -> Result<Vec<Remote>> {
 		.with_context(|| format!("invalid remote {name:?} in devices.toml"))?;
 		remotes.push(remote);
 	}
+
 	Ok(remotes)
 }
 
@@ -178,6 +182,7 @@ pub fn add_remote_to(
 	let remote = Remote::new(name, url, appium, extra_paths)?;
 	let _lock = lock_config_file(path)?;
 	let mut config = load_config_from(path)?;
+
 	if config.remotes.contains_key(name) {
 		bail!(
 			"remote {name:?} already exists in {}; remove it first with `{} device remote \
@@ -186,6 +191,7 @@ pub fn add_remote_to(
 			crate::cli::invoked_name()
 		);
 	}
+
 	config.remotes.insert(
 		remote.name.clone(),
 		RemoteEntry {
@@ -211,9 +217,11 @@ pub fn add_remote_if_absent_to(
 	let remote = Remote::new(name, url, appium, extra_paths)?;
 	let _lock = lock_config_file(path)?;
 	let mut config = load_config_from(path)?;
+
 	if config.remotes.contains_key(name) {
 		return Ok(false);
 	}
+
 	config.remotes.insert(
 		remote.name.clone(),
 		RemoteEntry {
@@ -245,6 +253,7 @@ pub fn remove_remote_from(path: &Path, name: &str) -> Result<RemoteEntry> {
 /// requested order (deduplicated) and failing on unknown names or URLs.
 pub fn select_remotes(configured: &[Remote], requested: &[String]) -> Result<Vec<Remote>> {
 	let mut selected = Vec::new();
+
 	for name in requested {
 		validate_name(name)?;
 		let found = configured
@@ -257,6 +266,7 @@ pub fn select_remotes(configured: &[Remote], requested: &[String]) -> Result<Vec
 					crate::cli::invoked_name()
 				)
 			})?;
+
 		if !selected
 			.iter()
 			.any(|existing: &Remote| existing.name == found.name)
@@ -264,6 +274,7 @@ pub fn select_remotes(configured: &[Remote], requested: &[String]) -> Result<Vec
 			selected.push(found.clone());
 		}
 	}
+
 	Ok(selected)
 }
 

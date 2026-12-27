@@ -158,6 +158,7 @@ impl DepthModel {
 		let lens = picture.lens();
 		// The focal length across the upright picture, in the input's pixels.
 		let across = lens.focal[usize::from(picture.orientation.is_sideways())];
+
 		let scale = overreach(across / crop.step);
 		let (grid_width, grid_height, depths) =
 			layout::depth_grid(&output, crop, (width, height), picture.orientation, scale);

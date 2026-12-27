@@ -8,10 +8,12 @@
 //!    `LEPTOSKIT_BUILD_SOURCE`, generating one via `lk generate deploy --target
 //!    docker` (or a standard `LeptosKit` multi-stage fallback when `lk` is
 //!    unavailable) if the repository doesn't commit its own.
-//! 3. Builds and pushes the OCI image to `request.image_repository` using
-//!    rootless `BuildKit` (`buildctl-daemonless.sh` / `buildctl`) or `docker
-//!    buildx build --push`, importing persistent `BuildKit` cache layers only
-//!    when `index.json` exists and rotating exports atomically on success.
+//! 3. Builds the OCI image using rootless `BuildKit` (`buildctl-daemonless.sh`
+//!    / `buildctl`) or `docker buildx build`, importing persistent `BuildKit`
+//!    cache layers only when `index.json` exists and rotating exports
+//!    atomically on success. The image is written to `request.image_layout`,
+//!    for the worker to hand over, or without one pushed to
+//!    `request.image_repository`.
 //! 4. Extracts the immutable `sha256:…` digest from `BuildKit`'s bounded
 //!    metadata file and writes [`BuildOutcome`] JSON to
 //!    `LEPTOSKIT_BUILD_OUTPUT`.
@@ -313,6 +315,8 @@ struct BuildContext<'a> {
 	source: &'a Path,
 	dockerfile: PathBuf,
 	push_tag: String,
+	/// Where to write the image instead of pushing it.
+	image_layout: Option<&'a Path>,
 	platform: Option<&'a str>,
 	insecure_registry: bool,
 	metadata_path: &'a Path,
@@ -333,6 +337,11 @@ async fn build_and_push(
 	);
 	let cache_scope = cache_scope(request);
 	let remote_cache = validate_inputs(args, source, &push_tag, &cache_scope)?;
+
+	if let Some(layout) = &request.image_layout {
+		validate_csv_safe("image layout path", &layout.to_string_lossy())?;
+	}
+
 	let resolved_dockerfile = ensure_dockerfile(args, request, source, steps).await?;
 	let has_service_binaries = resolved_dockerfile.has_service_binaries;
 	let dockerfile = resolved_dockerfile.path;
@@ -367,6 +376,7 @@ async fn build_and_push(
 		source,
 		dockerfile,
 		push_tag,
+		image_layout: request.image_layout.as_deref(),
 		platform: args.platform.as_deref(),
 		insecure_registry: args.insecure_registry,
 		metadata_path: metadata_file.path(),
@@ -379,7 +389,11 @@ async fn build_and_push(
 	let build_started = Instant::now();
 	let status = invoke_backend(&resolved, daemon.as_ref(), &ctx).await?;
 	steps.push(BuildStep {
-		name: "container build & push".to_owned(),
+		name: if request.image_layout.is_some() {
+			"container build".to_owned()
+		} else {
+			"container build & push".to_owned()
+		},
 		millis: elapsed_millis(build_started),
 		cached_percent: None,
 	});
@@ -1287,6 +1301,12 @@ fn push_remote_cache_args(
 	}
 }
 
+/// The output that writes an image to the directory `layout` as an OCI image
+/// layout.
+fn layout_output(layout: &Path) -> String {
+	format!("type=oci,tar=false,dest={}", layout.display())
+}
+
 fn buildctl_invocation(program: &Path, ctx: &BuildContext<'_>) -> CommandInvocation {
 	let filename = ctx
 		.dockerfile
@@ -1315,9 +1335,12 @@ fn buildctl_invocation(program: &Path, ctx: &BuildContext<'_>) -> CommandInvocat
 		args.push(format!("platform={platform}"));
 	}
 
-	let mut output_spec = format!("type=image,name={},push=true", ctx.push_tag);
+	let mut output_spec = ctx.image_layout.map_or_else(
+		|| format!("type=image,name={},push=true", ctx.push_tag),
+		layout_output,
+	);
 
-	if ctx.insecure_registry {
+	if ctx.insecure_registry && ctx.image_layout.is_none() {
 		output_spec.push_str(",registry.insecure=true");
 	}
 
@@ -1352,14 +1375,28 @@ fn docker_buildx_invocation(ctx: &BuildContext<'_>) -> CommandInvocation {
 	let mut args = vec![
 		"buildx".to_owned(),
 		"build".to_owned(),
-		"--push".to_owned(),
 		"--file".to_owned(),
 		ctx.dockerfile.display().to_string(),
-		"--tag".to_owned(),
-		ctx.push_tag.clone(),
 		"--metadata-file".to_owned(),
 		ctx.metadata_path.display().to_string(),
 	];
+
+	if let Some(layout) = ctx.image_layout {
+		// One image, and not an index of it and its attestations: what
+		// Buildx makes unless it is told not to.
+		args.extend([
+			"--provenance=false".to_owned(),
+			"--sbom=false".to_owned(),
+			"--output".to_owned(),
+			layout_output(layout),
+		]);
+	} else {
+		args.extend([
+			"--push".to_owned(),
+			"--tag".to_owned(),
+			ctx.push_tag.clone(),
+		]);
+	}
 
 	if let Some(platform) = ctx.platform {
 		args.push("--platform".to_owned());
@@ -1643,12 +1680,16 @@ async fn extract_image_assets(
 	tokio::fs::create_dir(&context)
 		.await
 		.map_err(|error| error.to_string())?;
+	// An image in a layout is named by the context below, and one that was
+	// pushed by where it is.
+	let built = if ctx.image_layout.is_some() {
+		"built-image".to_owned()
+	} else {
+		format!("{repository}@{digest}")
+	};
 	tokio::fs::write(
 		context.join("Dockerfile"),
-		format!(
-			"FROM {repository}@{digest} AS built\nFROM scratch\nCOPY --from=built /app/dist/pkg/ \
-			 /\n"
-		),
+		format!("FROM {built} AS built\nFROM scratch\nCOPY --from=built /app/dist/pkg/ /\n"),
 	)
 	.await
 	.map_err(|error| error.to_string())?;
@@ -1668,6 +1709,21 @@ async fn extract_image_assets(
 		),
 		ResolvedBackend::Docker => (Path::new("docker"), vec!["buildx".into(), "build".into()]),
 	};
+
+	if let Some(layout) = ctx.image_layout {
+		match backend {
+			ResolvedBackend::Buildctl(_) => args.extend([
+				"--oci-layout".into(),
+				format!("built-layout={}", layout.display()),
+				"--opt".into(),
+				format!("context:built-image=oci-layout://built-layout@{digest}"),
+			]),
+			ResolvedBackend::Docker => args.extend([
+				"--build-context".into(),
+				format!("built-image=oci-layout://{}@{digest}", layout.display()),
+			]),
+		}
+	}
 
 	if let Some(platform) = ctx.platform {
 		match backend {
@@ -2282,6 +2338,7 @@ mod tests {
 			toolchain: "stable".to_owned(),
 			targets: vec!["server".to_owned(), "web".to_owned()],
 			image_repository: "zot.registry.svc.cluster.local:5000/ana/notes".to_owned(),
+			image_layout: None,
 			app: AppFacts {
 				database: None,
 				live: false,
@@ -2498,6 +2555,7 @@ mod tests {
 			source: dir.path(),
 			dockerfile: dir.path().join("Dockerfile"),
 			push_tag: "registry.example.com/ana/notes:d-7".to_owned(),
+			image_layout: None,
 			platform: Some("linux/amd64"),
 			insecure_registry: false,
 			metadata_path: Path::new("/tmp/meta.json"),
@@ -2555,6 +2613,44 @@ mod tests {
 				"type=registry,ref=registry.example.com/cache:ana-notes,mode=max",
 			]
 		}));
+	}
+
+	#[test]
+	fn an_image_for_the_cloud_is_written_and_not_pushed() {
+		let remote = RemoteCache::default();
+		let ctx = BuildContext {
+			source: Path::new("/build/source"),
+			dockerfile: PathBuf::from("/build/source/Dockerfile"),
+			push_tag: "cloud.example.com/ana/notes:d-7".to_owned(),
+			image_layout: Some(Path::new("/build/scratch/image")),
+			platform: None,
+			insecure_registry: true,
+			metadata_path: Path::new("/tmp/meta.json"),
+			cache: None,
+			remote_cache: &remote,
+			sandbox_runner: None,
+		};
+		let output = [
+			"--output".to_owned(),
+			"type=oci,tar=false,dest=/build/scratch/image".to_owned(),
+		];
+
+		for invocation in [
+			buildctl_invocation(Path::new("buildctl"), &ctx),
+			docker_buildx_invocation(&ctx),
+		] {
+			assert!(
+				invocation.args.windows(2).any(|pair| pair == output),
+				"{invocation:?}"
+			);
+			assert!(
+				!invocation
+					.args
+					.iter()
+					.any(|arg| arg.contains("push") || arg.contains(&ctx.push_tag)),
+				"{invocation:?}"
+			);
+		}
 	}
 
 	#[test]

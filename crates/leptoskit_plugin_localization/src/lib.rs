@@ -2,10 +2,9 @@
 //!
 //! Add `leptoskit_plugin_localization` as a direct dependency and select the
 //! `localization` plugin in
-//! `native.plugins`; supported generated hosts discover it from Cargo metadata. Generated
-//! Linux, Windows, and terminal hosts automatically register it where it has a Rust
-//! implementation (`Sync`, `Worker`, or `Async`); app-owned `Service` plugins still require
-//! explicit registration in a custom host. Guests enable the `guest` feature and reuse
+//! `native.plugins`; the generated iOS, Android, macOS, Windows, Linux, terminal, and
+//! HarmonyOS apps discover it from Cargo metadata and register it. A host you wrote yourself
+//! registers it explicitly. Guests enable the `guest` feature and reuse
 //! `guest::Localization` rather than resolving the plugin on every call. Each snapshot
 //! reflects current platform state, no global locale is mutated, and a host should re-query
 //! after the application resumes.

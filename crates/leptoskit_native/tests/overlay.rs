@@ -151,6 +151,76 @@ fn an_open_popover_hangs_from_its_anchor() {
 	assert_eq!(closed.open_overlays(), []);
 }
 
+/// A page three screens high, with a button and its menu in the second.
+fn long_page(open: bool) -> Element {
+	View().class("w-full h-full overflow-scroll").child(
+		View()
+			.class("h-[900px] pt-[400px] items-start")
+			.child(menu(open, Placement::BelowStart)),
+	)
+}
+
+#[test]
+fn a_popover_opens_where_its_anchor_has_scrolled_to() {
+	let mut surface = surface(&long_page(false));
+	let page = first(&surface, NativeKind::ScrollView);
+	let scroll_to = |surface: &NativeSurface<HeadlessBackend>, y| {
+		surface.dispatch_event(
+			page,
+			&NativeEvent::Scroll {
+				offset_x: 0.0,
+				offset_y: y,
+			},
+		);
+	};
+	let top = |surface: &NativeSurface<HeadlessBackend>| {
+		let popover = first(surface, NativeKind::Popover);
+		surface.frame(popover).map(|frame| frame.y)
+	};
+
+	// The button is 440 from the top of the page, and 32 high.
+	scroll_to(&surface, 350.0);
+	surface.set_root(&long_page(true));
+	assert_eq!(top(&surface), Some(122.0));
+
+	// Near the bottom of the screen there is no room below it.
+	surface.set_root(&long_page(false));
+	scroll_to(&surface, 200.0);
+	surface.set_root(&long_page(true));
+	assert_eq!(top(&surface), Some(144.0));
+}
+
+#[test]
+fn an_open_popover_scrolls_with_its_anchor() {
+	let top_after_a_scroll = |backend: HeadlessBackend| {
+		let mut surface = NativeSurface::new(backend);
+		surface.set_viewport(400.0, 300.0);
+		surface.set_root(&long_page(true));
+		let page = first(&surface, NativeKind::ScrollView);
+		let popover = first(&surface, NativeKind::Popover);
+		let before = surface.frame(popover).expect("the popover is laid out").y;
+
+		surface.note_scroll(page, 0.0, 350.0);
+		let followed = surface.follow_scroll(page);
+		let after = surface.frame(popover).expect("the popover is laid out").y;
+
+		// A scroll of anything but the page around the anchor moves nothing.
+		assert!(!surface.follow_scroll(popover));
+
+		(followed, before, after)
+	};
+
+	assert_eq!(
+		top_after_a_scroll(HeadlessBackend::new().with_popovers_that_stay_put()),
+		(true, 204.0, 122.0)
+	);
+	// Most platforms move the popover themselves.
+	assert_eq!(
+		top_after_a_scroll(HeadlessBackend::new().presenting_overlays()),
+		(false, 204.0, 204.0)
+	);
+}
+
 #[test]
 fn a_popover_is_hit_before_the_page_and_the_page_around_it_still_is() {
 	let surface = surface(&menu(true, Placement::BelowStart));

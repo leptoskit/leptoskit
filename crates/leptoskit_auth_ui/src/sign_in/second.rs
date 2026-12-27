@@ -119,6 +119,7 @@ impl SignInState {
 		let passkey = prompt.factors.contains(&Factor::Passkey);
 		let finishing = self.finish.is_pending();
 		let using_passkey = self.passkey_second.is_pending();
+
 		let waiting = self.wait.left() > 0;
 		let label = messages.step_up_code_label();
 		let finish = self.wait.label(
@@ -223,6 +224,7 @@ impl SignInState {
 
 		if code.is_empty() {
 			self.problem.set(Some(Problem::AppCodeMissing));
+
 			return;
 		}
 

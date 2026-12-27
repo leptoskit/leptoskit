@@ -21,6 +21,8 @@ mod application {
 	use std::time::Duration;
 	use std::time::Instant;
 
+	use leptoskit::native::EventOutcome;
+	use leptoskit::native::NativeEvent;
 	#[cfg(feature = "rive")]
 	use leptoskit::native::RiveEnvironment;
 	use leptoskit::wasm::WasmHost;
@@ -71,6 +73,7 @@ mod application {
 		super::generated::plugins(&mut plugins, &mut app)?;
 		plugins.enable_frames(&mut app)?;
 		app.set_dark_mode(WindowsWindow::is_dark_mode());
+		app.set_text_scale(WindowsWindow::text_scale());
 		let (width, height) = window.client_size()?;
 		app.start(width, height)?;
 		plugins.pump(&mut app)?;
@@ -150,7 +153,16 @@ mod application {
 				break;
 			}
 
-			if let Err(error) = host.borrow_mut().pump_timers() {
+			if window.take_settings_change() {
+				let mut host = host.borrow_mut();
+				host.set_dark_mode(WindowsWindow::is_dark_mode());
+				host.set_text_scale(WindowsWindow::text_scale());
+			}
+
+			// Closing the window delivers its last events, which borrow the host.
+			let timed = host.borrow_mut().pump_timers();
+
+			if let Err(error) = timed {
 				eprintln!("application timer: {error}");
 				close_failed(window);
 
@@ -158,14 +170,18 @@ mod application {
 			}
 
 			PLUGIN_READY.store(false, Ordering::Release);
-			if let Err(error) = plugins.borrow_mut().pump(&mut host.borrow_mut()) {
+			let pumped = plugins.borrow_mut().pump(&mut host.borrow_mut());
+
+			if let Err(error) = pumped {
 				eprintln!("application plugin: {error}");
 				close_failed(window);
 
 				return Err(error.into());
 			}
 
-			if let Err(error) = remount(window, &host.borrow(), mounted) {
+			let mounting = remount(window, &host.borrow(), mounted);
+
+			if let Err(error) = mounting {
 				eprintln!("application timer: {error}");
 				close_failed(window);
 
@@ -269,32 +285,49 @@ mod application {
 		);
 		let event_mounted = Rc::clone(mounted);
 		let event_failure = Rc::clone(failure);
-		let listener = Rc::new(move |node, event| {
+		let deliver = Rc::new(move |node, event: &NativeEvent| {
 			let (Some(host), Some(plugins), Some(window)) = (
 				weak.upgrade(),
 				weak_plugins.upgrade(),
 				weak_window.upgrade(),
 			) else {
-				return;
+				return EventOutcome::Unhandled;
 			};
 
 			if !window.is_open() {
-				return;
+				return EventOutcome::Unhandled;
 			}
 
-			let dispatch = host.borrow_mut().dispatch(node, &event);
+			let dispatch = host.borrow_mut().dispatch(node, event);
 			let result = dispatch
-				.and_then(|_| plugins.borrow_mut().pump(&mut host.borrow_mut()))
-				.map_err(|error| -> Box<dyn std::error::Error> { error.into() })
-				.and_then(|()| remount(&window, &host.borrow(), &event_mounted));
+				.and_then(|outcome| {
+					plugins.borrow_mut().pump(&mut host.borrow_mut())?;
 
-			if let Err(error) = result {
+					Ok(outcome)
+				})
+				.map_err(|error| -> Box<dyn std::error::Error> { error.into() })
+				.and_then(|outcome| {
+					remount(&window, &host.borrow(), &event_mounted)?;
+
+					Ok(outcome)
+				});
+
+			result.unwrap_or_else(|error| {
 				event_failure.replace(Some(error));
 				close_failed(&window);
-			}
+
+				EventOutcome::Unhandled
+			})
 		});
-		host.borrow_mut()
-			.update_backend(|backend| backend.set_event_listener(listener));
+		let events = Rc::clone(&deliver);
+		host.borrow_mut().update_backend(|backend| {
+			backend.set_event_listener(Rc::new(move |node, event| {
+				events(node, &event);
+			}));
+			backend.set_key_listener(Rc::new(move |node, key| {
+				deliver(node, &NativeEvent::Key(key.clone()))
+			}));
+		});
 	}
 
 	fn install_viewport(
@@ -327,9 +360,9 @@ mod application {
 
 			update_viewport(&host, &previous_dpi, (width, height, dpi));
 
-			let result = plugins
-				.borrow_mut()
-				.pump(&mut host.borrow_mut())
+			// Ends the borrow of the host, which mounting takes again.
+			let pumped = plugins.borrow_mut().pump(&mut host.borrow_mut());
+			let result = pumped
 				.map_err(|error| -> Box<dyn std::error::Error> { error.into() })
 				.and_then(|()| remount(&window, &host.borrow(), &mounted));
 
@@ -385,7 +418,9 @@ mod application {
 
 #[cfg(target_os = "windows")]
 fn main() -> runtime::AppResult<()> {
-	application::run()
+	application::run().inspect_err(|error| {
+		leptoskit::windows::show_stopped("__NAME__", &error.to_string());
+	})
 }
 
 #[cfg(not(target_os = "windows"))]

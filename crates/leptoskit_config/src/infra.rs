@@ -294,6 +294,7 @@ impl InfraPlugins {
 				"set [infra.plugins.apm] only: [infra.plugins.analytics] is its old name".into(),
 			);
 		}
+
 		self.apm().and_then(InfraApm::problem)
 	}
 }
@@ -811,6 +812,7 @@ mod tests {
 		assert!(
 			toml::from_str::<InfraPlugins>("[analytics]\ncustom_executable='plugin.sh'").is_err()
 		);
+
 		assert!(toml::from_str::<InfraPlugins>("[apm]\ncustom_executable='plugin.sh'").is_err());
 	}
 

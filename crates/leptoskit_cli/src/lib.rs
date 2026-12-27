@@ -46,6 +46,7 @@ mod fonts;
 pub mod game;
 pub mod generate;
 mod git;
+mod github;
 
 pub mod infra;
 
@@ -64,6 +65,7 @@ pub mod publish;
 pub mod release;
 pub mod render;
 pub mod report;
+pub mod review;
 pub mod routes;
 pub mod rpc;
 pub mod s3;
@@ -81,6 +83,7 @@ pub mod trace_store;
 pub mod ui;
 pub mod verify;
 pub mod wasm;
+mod web_head;
 pub mod workspace;
 
 mod secrets;

@@ -209,6 +209,9 @@ pub enum Purpose {
 	/// someone there receives its mail. Its subject is the domain's row,
 	/// and its secret covers the address too.
 	DomainCode,
+	/// A one-time browser sign-in link for a synthetic test account in
+	/// [`TestAccount`]. Its subject is the synthetic account ID.
+	TestSignIn,
 }
 
 /// A short-lived secret a sign-in method sent or expects, such as an email
@@ -408,6 +411,12 @@ pub enum EventKind {
 	/// They changed how an organization's members must sign in to work in
 	/// it. `detail` names the organization.
 	OrganizationPolicyChanged,
+	/// A synthetic test account was created through the platform test harness.
+	TestAccountCreated,
+	/// A session or sign-in link was minted for a synthetic test account.
+	TestAccountSignedIn,
+	/// A synthetic test account was deleted through the platform test harness.
+	TestAccountDeleted,
 }
 
 /// The audit trail: what happened to an account, and from where. Never
@@ -1115,6 +1124,43 @@ pub struct ScimUser {
 	pub updated_at: Timestamp,
 }
 
+/// A synthetic test account created for UAT, staging, preview, or bounded
+/// production canary verification.
+///
+/// Every platform test operation checks membership in this table inside the
+/// database transaction so a test agent can never read, sign into, modify, or
+/// delete a real user's account.
+#[table(
+	name = "test_accounts",
+	pack = "auth",
+	index(run_id),
+	index(expires_at)
+)]
+#[policy(select, |_, _| leptoskit_db::Expr::never())]
+pub struct TestAccount {
+	pub id: Id<Self>,
+	/// The synthetic account this row marks. Deleting the account deletes this row.
+	#[db(unique, on_delete = cascade)]
+	pub account_id: Id<Account>,
+	/// Groups accounts created in one test run for atomic cleanup.
+	#[db(min_len = 1, max_len = 100)]
+	pub run_id: String,
+	/// Optional scenario or persona label (such as `"checkout-buyer"`).
+	#[db(max_len = 100)]
+	pub tag: Option<String>,
+	/// Who created this synthetic account (for example
+	/// `"LeptosKit Cloud: API token uat of ana@acme.com"`).
+	#[db(min_len = 1, max_len = 200, private)]
+	pub created_by: String,
+	/// Why this synthetic account was created (mandatory in production).
+	#[db(max_len = 200, private)]
+	pub reason: Option<String>,
+	/// When this synthetic account and all of its sessions stop working.
+	pub expires_at: Timestamp,
+	#[db(created_at)]
+	pub created_at: Timestamp,
+}
+
 leptoskit_db::schema_pack!(
 	name = "auth",
 	tables = [
@@ -1141,5 +1187,6 @@ leptoskit_db::schema_pack!(
 		ScimDirectory,
 		ScimUser,
 		SetupLink,
+		TestAccount,
 	],
 );

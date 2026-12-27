@@ -138,6 +138,7 @@ internal object IntentWire {
         val packageName = input.optional(MAX_NAME_BYTES)?.also(::requirePackage)
         val component = input.optional(MAX_NAME_BYTES)?.also(::requireClass)
         val categories = categories(input)
+
         val extras = bundle(input, 1, Counter())
         input.finish()
 

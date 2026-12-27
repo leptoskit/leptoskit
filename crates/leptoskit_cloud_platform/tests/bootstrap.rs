@@ -17,6 +17,7 @@ fn snapshots_and_shell_syntax() {
 		let generated = bootstrap::generate(&config, outputs).unwrap();
 		assert_eq!(generated, bootstrap::generate(&config, outputs).unwrap());
 		let mut snapshot = String::new();
+
 		for (path, content) in &generated {
 			if std::path::Path::new(path)
 				.extension()
@@ -27,6 +28,7 @@ fn snapshots_and_shell_syntax() {
 			}
 			writeln!(snapshot, "=== {path} ===\n{content}\n").unwrap();
 			assert!(!content.contains("secret-sentinel"));
+
 			if std::path::Path::new(path)
 				.extension()
 				.is_some_and(|e| e == "sh")
@@ -44,6 +46,7 @@ fn snapshots_and_shell_syntax() {
 				);
 			}
 		}
+
 		insta::assert_snapshot!(format!("bootstrap_{name}"), snapshot);
 	}
 }
@@ -95,6 +98,7 @@ fn firewall_has_exact_public_wireguard_peers() {
 		.filter(|s| s.contains("udp dport 51820"))
 		.collect();
 	assert_eq!(actual.len(), peers.len() - 1);
+
 	for peer in peers.iter().skip(1) {
 		assert!(
 			actual
@@ -102,9 +106,37 @@ fn firewall_has_exact_public_wireguard_peers() {
 				.any(|line| line.contains(&format!("{peer}/32")))
 		);
 	}
+
 	assert!(!script.contains("tcp dport 443"));
 	assert!(files["eu/growth/control-1.sh"].contains("https://10.44.0.11:6443"));
 	assert!(files["eu/growth/tenant-a-0.sh"].contains("https://192.0.2.10:6443"));
+}
+
+#[test]
+fn ssh_can_be_answered_from_more_places_than_the_api() {
+	let declaration = include_str!("../examples/launch.toml");
+	let with = |ssh: &str| {
+		PlatformConfig::parse(&declaration.replacen(
+			"admin_cidrs = [\"192.0.2.0/24\"]",
+			&format!("admin_cidrs = [\"192.0.2.0/24\"]\nssh_cidrs = {ssh}"),
+			1,
+		))
+	};
+	let config = with("[\"0.0.0.0/0\", \"::/0\"]").unwrap();
+	let files = bootstrap::generate(&config, None).unwrap();
+	let (_, script) = files
+		.iter()
+		.find(|(path, _)| path.ends_with("box-0.sh"))
+		.unwrap();
+	assert!(script.contains("ip saddr 0.0.0.0/0 tcp dport 22 accept"));
+	assert!(script.contains("ip6 saddr ::/0 tcp dport 22 accept"));
+	assert!(!script.contains("192.0.2.0/24 tcp dport 22"));
+	assert!(script.contains("ip saddr 192.0.2.0/24 tcp dport 6443 accept"));
+	assert_eq!(script.matches("dport 6443").count(), 1);
+
+	for wrong in ["[\"::/0\"]", "[\"192.0.2.1/0\"]", "[\"192.0.2.1/24\"]"] {
+		assert!(with(wrong).is_err(), "{wrong}");
+	}
 }
 
 #[test]

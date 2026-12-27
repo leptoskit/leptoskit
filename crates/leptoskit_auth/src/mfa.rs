@@ -265,6 +265,7 @@ impl Auth {
 	/// never asked for first.
 	pub async fn set_default_factor(&self, me: &SignedIn, factor: Factor) -> Result<MfaStatus> {
 		let db = &self.inner.db;
+
 		let missing = match factor {
 			Factor::Totp => confirmed_totp(db, me.account)
 				.await?
@@ -1437,6 +1438,7 @@ pub(crate) async fn second_step_passkeys(
 			.filter(|passkey| passkey.account_id.eq(account) & passkey.automatic.eq(false))
 			.count(connection)
 			.await? > 0;
+
 	Ok(if chosen { all } else { 0 })
 }
 
@@ -1456,6 +1458,7 @@ async fn chosen_factor(
 fn first_factor(chosen: Option<Factor>, totp: bool, passkey: bool) -> Option<Factor> {
 	match chosen {
 		Some(Factor::Totp) if totp => Some(Factor::Totp),
+
 		_ if passkey => Some(Factor::Passkey),
 		_ => totp.then_some(Factor::Totp),
 	}
@@ -1580,6 +1583,7 @@ mod tests {
 		assert_eq!(first_factor(totp, false, true), passkey);
 		assert_eq!(first_factor(passkey, true, false), totp);
 		assert_eq!(first_factor(None, true, false), totp);
+
 		assert_eq!(first_factor(totp, false, false), None);
 	}
 

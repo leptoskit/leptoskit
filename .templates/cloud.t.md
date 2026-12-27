@@ -9,7 +9,7 @@ leptoskit is a full-stack Rust toolkit for taking an app from one codebase to ev
 
 - **One UI, real native widgets:** describe screens once as a tree of typed Rust builders (`View`, `Text`, `Button`, `TextInput`, `ScrollView`, …) styled with built-in Tailwind. On the web, `leptoskit_web` renders directly to the DOM with SSR, CSR, hydration, or partial-hydration islands; on macOS (AppKit), iOS (UIKit), Android, Linux (GTK 4), Windows (Win32), the terminal, browser extensions, and experimental HarmonyOS, Meta Quest, Wear OS, and watchOS it renders real native controls with no web view and built-in signed WebAssembly over-the-air updates.
 - **Full-stack by default:** typed RPC queries, mutations, channels, and binary `LKW v1` wire transport (`leptoskit_rpc`, `leptoskit_wire`), file-based routing, cached queries, Rust-struct SQLite and Postgres schemas and SQL migrations (`leptoskit_db`), passkeys/OAuth/OIDC IdP (`leptoskit_auth`, `leptoskit_idp`), durable notifications and transactional HTML email (`leptoskit_notifications`, `leptoskit_email`), background jobs, real-time live queries, product analytics (`leptoskit_analytics`), and 95+ native device plugins live in one workspace configured by `leptoskit.toml`.
-- **Built for AI agents:** compiler-checked builder syntax (`[lint] markup = "builder"`), first-class app MCP servers (`leptoskit::mcp` with OAuth 2.1, scoped PATs, MRTR confirmations, MCP Apps, and 10 provider plugins), a built-in CLI developer MCP server (`lk mcp serve` / `lk mcp http`) for live DevTools, reactive-graph forensics, offline crash replay, device control, and cloud deploys, safe runtime generative UI (`leptoskit_agent_ui`), offline-embedded `lk skill` docs, and `llms.txt` documentation.
+- **Built for AI agents:** compiler-checked builder syntax (`[lint] markup = "builder"`), first-class app MCP servers (`leptoskit::mcp` with OAuth 2.1, scoped PATs, MRTR confirmations, MCP Apps, and 10 provider plugins), a built-in CLI developer MCP server (`lk mcp serve` / `lk mcp http`) for live DevTools, reactive-graph forensics, offline crash replay, control of any app on simulators, emulators, phones, desktops, and websites (`lk device`), and cloud deploys, safe runtime generative UI (`leptoskit_agent_ui`), offline-embedded `lk skill` docs, and `llms.txt` documentation.
 - **Two clear ways to ship:** deploy straight from `leptoskit.toml` to **LeptosKit Cloud** (`lk cloud launch` / `lk deploy`), or self-host on your own Linux VMs with **OpenTofu + Kamal** (`lk infra`).
 <!-- {/leptoskitOverview} -->
 
@@ -50,10 +50,12 @@ lk cloud logs --follow
 | `lk deploy` / `lk cloud deploy` / `status` / `logs --follow` | Ship a release, inspect readiness/URL/metrics, and stream runtime logs |
 | `lk cloud deployments` / `rollback` / `cancel` | List recent deployments, roll back to an earlier one, or stop one that is still queued or building |
 | `lk cloud env ...` | Manage production and preview environments (`create`, `update`, `wake`, `list`, `delete`) |
+| `lk cloud preview ...` | Run each pull request's version of the app at its own address (`setup`, `deploy`, `remove`) |
 | `lk cloud var ...` / `lk cloud secret ...` | Manage plaintext environment variables and envelope-encrypted secrets (`set --from-env`, `list`, `unset`) |
 | `lk cloud domain ...` | Bind custom domains (`add`, `verify`, `list`, `remove`) with automated TLS |
 | `lk cloud db ...` | Inspect managed Postgres and run on-demand backups or restores (`show`, `backups`, `backup`, `restore`) |
 | `lk cloud notifications` / `lk cloud users ...` | Inspect hosted notifications and manage hosted app users |
+| `lk cloud test ...` | Configure per-environment Test & Seeding MCP, mint environment-bound test tokens, and print MCP client config |
 | `lk cloud publish` / `lk cloud publications` | Build and upload store artifacts on a remote build worker using environment secrets |
 | `lk cloud billing ...` / `lk cloud usage` / `lk cloud estimate` | Preview plan cost, inspect monthly usage, and manage Stripe or Solana Subscriptions billing |
 | `lk cloud invite redeem <code>` / `lk cloud waitlist join` | Redeem an operator invite code or join an invite-only cloud's waitlist |

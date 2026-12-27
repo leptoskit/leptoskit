@@ -244,10 +244,12 @@ async fn macros_guide_skills_and_step_up_work_end_to_end() {
 			})),
 		)
 		.await;
+
 	let echoed_res = match echoed {
 		leptoskit_mcp::DispatchOutcome::Response(r) => r.result.unwrap(),
 		other => panic!("expected response, got {other:?}"),
 	};
+
 	assert_eq!(echoed_res["resultType"], "complete");
 	assert_eq!(echoed_res["structuredContent"]["echoed"], "hihi");
 	assert_eq!(
@@ -306,6 +308,7 @@ async fn macros_guide_skills_and_step_up_work_end_to_end() {
 	else {
 		panic!("expected response");
 	};
+
 	let wiped = wiped_resp.result.unwrap();
 	assert_eq!(wiped["resultType"], "complete");
 	assert_eq!(wiped["content"][0]["text"], "wiped:sandbox-1");
@@ -554,6 +557,7 @@ async fn well_known_rate_limit_stdio_and_manifest_work() {
 			.unwrap();
 		assert_eq!(ok.status(), StatusCode::OK);
 	}
+
 	let limited = router
 		.clone()
 		.oneshot(

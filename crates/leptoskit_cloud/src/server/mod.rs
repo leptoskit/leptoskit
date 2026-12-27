@@ -32,6 +32,7 @@ pub(crate) mod domains;
 pub mod emails;
 mod env_monitor;
 mod identity;
+pub(crate) mod images;
 mod jobs;
 mod leaving;
 mod lifecycle;
@@ -45,22 +46,30 @@ pub(crate) mod organizations;
 mod payments;
 mod personal;
 pub(crate) mod plans;
+pub(crate) mod previews;
 pub(crate) mod pricing;
+pub(crate) mod project_access;
 pub mod projects;
 pub(crate) mod publishing;
+pub(crate) mod reviews;
 mod secret;
+mod seen;
 pub mod solana_payments;
 pub(crate) mod status;
 mod storage;
 pub(crate) mod subscriptions;
+pub(crate) mod test_mcp;
 mod throttle;
 pub mod tokens;
+pub(crate) mod transfers;
 pub(crate) mod uploads;
 mod users;
 mod vault;
 pub(crate) mod waitlist;
 pub(crate) mod workers;
 
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -108,6 +117,7 @@ pub use payments::Subscription;
 pub use payments::is_meter_event_name;
 pub use payments::signature_header;
 pub use plans::Trial;
+pub use reviews::Tickets;
 pub use solana_payments::CollectionRate;
 pub use solana_payments::FakeSolanaRpc;
 pub use solana_payments::HttpSolanaRpc;
@@ -160,6 +170,9 @@ struct ServicesInner {
 	default_region: String,
 	invite_only: bool,
 	shipping: Shipping,
+	/// Optional control-plane-to-app bridge (`Idp` + `SharedAppRoutes`) used
+	/// by `configure_test_mcp(..., cleanup = true)` to sweep synthetic accounts.
+	app_bridge: Option<(leptoskit_idp::Idp, SharedAppRoutes)>,
 	/// Set once the provider has been asked about every running Stripe
 	/// subscription in this process (`subscriptions::reconcile_at_start`).
 	reconciled_at_start: tokio::sync::OnceCell<()>,
@@ -173,7 +186,10 @@ struct ServicesInner {
 pub(crate) struct Shipping {
 	pub(crate) store: ObjectStore,
 	pub(crate) apps_domain: String,
-	pub(crate) registry: String,
+	/// The origin of the relay reviews are shared through, when there is one.
+	pub(crate) relay: Option<String>,
+	/// Where builds' images go, and who may pull the ones kept here.
+	pub(crate) images: images::Images,
 	pub(crate) catalogue: Option<Catalogue>,
 	/// The trial every new personal organisation starts with, when there is
 	/// one.
@@ -354,6 +370,7 @@ impl Shipping {
 
 impl Services {
 	/// The services over `db`, sending mail with `mailer`, at `origin`.
+	#[cfg(test)]
 	pub(crate) fn new(
 		db: &Db,
 		mailer: SharedMailer,
@@ -361,6 +378,26 @@ impl Services {
 		default_region: impl Into<String>,
 		invite_only: bool,
 		shipping: Shipping,
+	) -> Self {
+		Self::with_app_bridge(
+			db,
+			mailer,
+			origin,
+			default_region,
+			invite_only,
+			shipping,
+			None,
+		)
+	}
+
+	pub(crate) fn with_app_bridge(
+		db: &Db,
+		mailer: SharedMailer,
+		origin: impl Into<String>,
+		default_region: impl Into<String>,
+		invite_only: bool,
+		shipping: Shipping,
+		app_bridge: Option<(leptoskit_idp::Idp, SharedAppRoutes)>,
 	) -> Self {
 		Self {
 			priced: None,
@@ -371,9 +408,16 @@ impl Services {
 				default_region: default_region.into(),
 				invite_only,
 				shipping,
+				app_bridge,
 				reconciled_at_start: tokio::sync::OnceCell::new(),
 			}),
 		}
+	}
+
+	/// Control-plane-to-app bridge (`Idp` + `SharedAppRoutes`) when started via
+	/// [`Control::start`].
+	pub(crate) fn app_bridge(&self) -> Option<&(leptoskit_idp::Idp, SharedAppRoutes)> {
+		self.inner.app_bridge.as_ref()
 	}
 
 	/// Whether, and once, the provider has been asked about every running
@@ -553,6 +597,19 @@ pub async fn bootstrap_needed(db: &Db) -> Result<bool, OperatorError> {
 	Ok(!audit::ever_recorded(&db, &["operator.bootstrap", "operator.grant"]).await?)
 }
 
+/// Whether an environment is served at `hostname`, one of the cloud's own.
+///
+/// # Errors
+///
+/// When the database fails.
+pub async fn is_served(db: &Db, hostname: &str) -> leptoskit_db::Result<bool> {
+	let db = db.system("cloud: hostname check");
+	crate::tables::Placement::query()
+		.filter(|row| row.hostname.eq(hostname) & row.removing.eq(false))
+		.exists(&db)
+		.await
+}
+
 /// Stops the person with the verified address `email` being an operator.
 ///
 /// # Errors
@@ -641,6 +698,44 @@ pub(crate) async fn primary_email(
 		.find(|row| row.is_primary)
 		.or_else(|| rows.first());
 	Ok(chosen.map(|row| row.address.to_string()))
+}
+
+/// How many accounts' addresses one statement reads, below SQLite's limit
+/// on bound parameters.
+const ACCOUNT_BATCH: usize = 500;
+
+/// The address [`primary_email`] answers for each of `accounts` that has
+/// one, read together.
+pub(crate) async fn primary_emails(
+	db: &impl leptoskit_db::Read,
+	accounts: impl IntoIterator<Item = Id<Account>>,
+) -> leptoskit_db::Result<HashMap<Id<Account>, String>> {
+	let accounts: Vec<Id<Account>> = accounts.into_iter().collect();
+	let mut chosen: HashMap<Id<Account>, leptoskit_auth::EmailAddress> =
+		HashMap::with_capacity(accounts.len());
+
+	for batch in accounts.chunks(ACCOUNT_BATCH) {
+		for row in leptoskit_auth::EmailAddress::query()
+			.filter(|row| row.account_id.in_list(batch.to_vec()) & row.verified_at.is_not_null())
+			.all(db)
+			.await?
+		{
+			match chosen.entry(row.account_id) {
+				Entry::Vacant(entry) => {
+					entry.insert(row);
+				}
+				Entry::Occupied(mut entry) if row.is_primary => {
+					entry.insert(row);
+				}
+				Entry::Occupied(_) => {}
+			}
+		}
+	}
+
+	Ok(chosen
+		.into_iter()
+		.map(|(account, row)| (account, row.address.to_string()))
+		.collect())
 }
 
 /// Whether `account` is an operator.

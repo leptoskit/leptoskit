@@ -1,0 +1,29 @@
+---
+source: crates/leptoskit_l10n_codegen/tests/generate.rs
+expression: "locales.diagnostics(\"en\")"
+---
+locales/de.arb:2: in `fine`, `EURO` is not a currency: use an ISO 4217 code, such as `USD` or `EUR` (at character 13)
+locales/de.arb:3: `n` is written as a date in `fineToo`, but the template types it as int
+locales/en.arb:2: in `badKind`, `{n, spellout}` is not supported: use `plural`, `selectordinal`, `select`, `number`, `date`, or `time` (at character 13)
+locales/en.arb:3: in `badStyle`, `money` is not a number style: use `integer`, `percent`, or a skeleton such as `::currency/USD` or `::.00` (at character 13)
+locales/en.arb:4: in `badToken`, `sign-always` is not supported in a number skeleton: use `currency/USD`, `percent`, `scale/100`, `compact-short`, `compact-long`, `group-off`, `unit-width-narrow`, `unit-width-iso-code`, or digits such as `.00` (at character 13)
+locales/en.arb:5: in `badCurrency`, `DOLLAR` is not a currency: use an ISO 4217 code, such as `USD` or `EUR` (at character 13)
+locales/en.arb:6: in `noCurrency`, `currency` needs to know which one: write `::currency/USD` (at character 13)
+locales/en.arb:7: in `noUnit`, `::unit-width-narrow` says how to name a unit but names none: add `currency/USD` (at character 13)
+locales/en.arb:8: in `badDigits`, `.0#0` is not a number of digits: write `0` for a digit that always shows, then `#` for one that may, such as `.00` or `.0#` (at character 13)
+locales/en.arb:9: in `compactShare`, a percentage cannot be compact too (at character 13)
+locales/en.arb:10: in `badDate`, `tiny` is not a date style: use `short`, `medium`, `long`, `full`, or the fields to show, such as `::yMMMd` (at character 14)
+locales/en.arb:11: in `badTime`, `tiny` is not a time style: use `short`, `medium`, or the fields to show, such as `::jm` (at character 14)
+locales/en.arb:12: in `zonedTime`, a `full` time names a time zone, which a `DateTime` does not hold: use `short` or `medium` (at character 14)
+locales/en.arb:13: in `badFields`, `w` in `yMMMMw` is not a field a message can show: use `y`, `Q`, `M`, `E`, `d`, `j`, `h`, `H`, `m`, or `s` (at character 14)
+locales/en.arb:14: `name` is written as a number in `textAsNumber`, so its type must be int or num, not String
+locales/en.arb:16: `when` is written as a number in `dateAsNumber`, so its type must be int or num, not DateTime
+locales/en.arb:18: `n` is written as a date in `numberAsDate`, so its type must be DateTime, not int
+locales/en.arb:20: `x` is written as a number in `bothWays`, so its type must be int or num, not DateTime
+locales/en.arb:21: `when` is a DateTime, and `bareDate` does not say how to write it: use `{when, date, medium}`, or add a `format` such as `yMMMd` to the placeholder in the template
+locales/en.arb:24: the placeholder `n` of `@badName`: `money` is not a number format: use decimalPattern, decimalPatternDigits, percentPattern, decimalPercentPattern, currency, simpleCurrency, compact, compactLong, compactCurrency, or compactSimpleCurrency
+locales/en.arb:26: the placeholder `n` of `@badParameter`: `compact` does not take the parameter `decimalDigits`
+locales/en.arb:32: the placeholder `when` of `@badPattern`: the pattern `yyyy 'at` opens a quote that never closes
+locales/en.arb:38: the placeholder `name` of `@formattedText`: only a number or a DateTime can have a `format`
+locales/en.arb:39: in `badOrdinal`, `{n, selectordinal, ...}` needs an `other` form, for every number no other form claims (at character 29)
+locales/en.arb:40: in `badOffset`, `offset:` needs a whole number after it, such as `offset:1` (at character 13)

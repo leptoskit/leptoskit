@@ -42,6 +42,7 @@ public final class MapsPlugin: NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
+
         guard let method = Method(rawValue: method) else { throw PluginError.unavailable }
 
         switch method {
@@ -66,9 +67,11 @@ public final class MapsPlugin: NativePlugin {
 
     public func close() {
         closed = true
+
         for id in Array(sessions.keys) {
             try? release(id)
         }
+
         NativeMapBinding.mapView = nil
     }
 
@@ -78,8 +81,10 @@ public final class MapsPlugin: NativePlugin {
         mapView.setRegion(camera.region, animated: false)
         let id = nextId
         nextId = nextId &+ 1
+
         if nextId == 0 { nextId = 1 }
         sessions[id] = Session(mapView: mapView, camera: camera)
+
         return MapsWire.sessionId(id)
     }
 
@@ -93,13 +98,16 @@ public final class MapsPlugin: NativePlugin {
         guard let session = sessions[id] else { throw PluginError.invalidArgument }
         session.markers = markers
         session.mapView.removeAnnotations(session.mapView.annotations)
+
         for marker in markers {
             let annotation = MKPointAnnotation()
             annotation.coordinate = CLLocationCoordinate2D(
                 latitude: marker.latitude, longitude: marker.longitude)
+
             if !marker.title.isEmpty {
                 annotation.title = marker.title
             }
+
             session.mapView.addAnnotation(annotation)
         }
     }
@@ -117,6 +125,7 @@ public final class MapsPlugin: NativePlugin {
         guard let session = sessions.removeValue(forKey: id) else {
             throw PluginError.invalidArgument
         }
+
         session.mapView.removeAnnotations(session.mapView.annotations)
         session.mapView.removeFromSuperview()
     }

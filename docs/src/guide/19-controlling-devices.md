@@ -22,21 +22,28 @@ Every action command prints a JSON outcome and exits non-zero when its step fail
 ```sh
 leptoskit device boot "278DD3BE-CDCE-4D60-B5CE-A998A979A078"   # a simulator UDID or AVD name
 leptoskit device snapshot --device SM02E4060324957             # compact screen tree with refs
-leptoskit device tap --device SM02E4060324957 --locator-ref e1 # tap ref from the last snapshot
-leptoskit device screenshot --device SM02E4060324957           # the whole screen, no driver needed
-leptoskit device start-app --device SM02E4060324957 --identifier dev.example.app
-leptoskit device open-url --device SM02E4060324957 --url "https://example.com"
-leptoskit device appearance --device SM02E4060324957 --mode dark
-leptoskit device clear-app-data --device SM02E4060324957 --identifier dev.example.app
-leptoskit device tap --device emulator-5554 --app dev.example.app --locator-text "Sign in"
-leptoskit device expect-text --device emulator-5554 --app dev.example.app --locator-id title --text "Welcome"
+leptoskit device tap @e1 --device SM02E4060324957             # tap a ref from that snapshot
+leptoskit device tap "Sign in" --device SM02E4060324957 --show   # or a text, and print the new screen
+leptoskit device enter-text @e2 "ada@example.com" --device SM02E4060324957
+leptoskit device press-key enter --device SM02E4060324957
+leptoskit device scroll-to "Privacy" --device SM02E4060324957
+leptoskit device back --device SM02E4060324957
+leptoskit device rotate landscape --device SM02E4060324957
+leptoskit device screenshot home.png --device SM02E4060324957  # the whole screen, no driver needed
+leptoskit device apps --device SM02E4060324957                 # what is installed, by name and id
+leptoskit device open Settings --device SM02E4060324957         # by name, or by id: dev.example.app
+leptoskit device open-url "https://example.com" --device SM02E4060324957
+leptoskit device appearance dark --device SM02E4060324957
+leptoskit device clear-app-data dev.example.app --device SM02E4060324957
+leptoskit device expect-text --locator-id title --text "Welcome" --device emulator-5554
 leptoskit device logs --device SM02E4060324957 --tail 100
-leptoskit device install --kind android --device emulator-5554 --path app.apk
-leptoskit device open --kind android --device emulator-5554 --app dev.example.app
+leptoskit device install app.apk --device emulator-5554
 leptoskit device sanity --kind android --device emulator-5554 --app dev.example.app --path app.apk
 ```
 
 `--device` looks the id up in the inventory to pick the target kind; `--url https://example.com` targets a website; `--app` names the app a UI session attaches to (an installed identity, a path with a separator, or `desktop` for the whole screen on Windows and Linux).
+
+Wherever a command takes an app, the name under its icon does too: `open Settings`, `--app Calendar`. So does a part of the app's id: `open "trail notes"` finds `dev.example.trail_notes`. A name that fits no app, or several, is an error that lists the choices.
 
 ## Reading the screen cheaply and acting by ref
 
@@ -44,11 +51,12 @@ A full-resolution screenshot or a raw accessibility XML `source` dump can cost t
 
 <!-- {=deviceSnapshotLoop} -->
 
-Prefer `snapshot` over `screenshot` when driving simulators, emulators, or desktop windows:
+LeptosKit controls simulators, emulators, connected phones, browsers, and desktop windows, whatever app is on them. Read the screen, act on what it lists, and read it again:
 
-1. Call `snapshot` to capture the accessibility tree with stable `@eN` locator refs (and `eN@<hash>` drift guards). Pass `unchanged_since` to skip redundant payload transfer when the UI has not changed.
-2. Call `control` using the `@eN` ref (press, type, scroll, back, deep link) rather than fragile pixel coordinates.
-3. Fall back to `screenshot` only when inspecting visual styling or pixel layout; `max_edge` defaults to `1568` px (pass `0` for native resolution) and returns `scale_x` / `scale_y` factors when mapping coordinates.
+1. Take a `snapshot`: the screen as text, with a ref such as `@e3` for everything that takes input. It is cheaper than a `screenshot` and leaves nothing to guess.
+2. Act on a ref or on visible text (`tap`, `enter_text`, `scroll_to`, `press_key`, `back`). Refs stay valid for later commands, and an element that moved or is under the keyboard is found again.
+3. End the action with the new screen: `--show` on the command line, or a `snapshot` step at the end of the MCP `control` call. Several steps in one call save a round trip each.
+4. Take a `screenshot` only to judge how something looks.
 
 <!-- {/deviceSnapshotLoop} -->
 
@@ -58,11 +66,17 @@ Example `snapshot` output:
 screen 1080x2400 hash=7c3a91e04b12
 @e1 button "Sign in" id=login_button
 @e2 textfield "Email" value="a@example.com" focused
-    text "Forgot your password?"
+text "Forgot your password?"
 @e3 switch "Remember me" checked
 ```
 
-When `enter-text` (or `enter_text`) targets a ref, it taps the element and types at the cursor without clearing text that is already in the field, and each newline (`\n`) sends Enter.
+Below the tree, a snapshot says what else matters: that a keyboard is open and from which height it covers the screen, and which elements are further down the page.
+
+`enter-text` (or `enter_text`) replaces what the input holds. To add to it, tap the input and use `type-text`. A newline (`\n`) in either presses Enter.
+
+On a phone, `enter-text` also sets controls that take no typing. A slider goes to a part of its length (`enter-text Volume "70%"`), and a wheel of an iPhone's date or time picker goes to a value it has (`enter-text @e11 "15"`), each wheel by its own ref.
+
+Add `--show` to an action to print the screen as it is afterwards, in place of a second command.
 
 Useful options on `snapshot`:
 
@@ -74,11 +88,11 @@ Useful options on `snapshot`:
 
 How each target handles `snapshot`:
 
-- **Android (`android`)**: runs `adb exec-out uiautomator dump /dev/tty` directly — no Appium server needed — unless the document already has a driver session open or sets `driver: true`. Follow-up `tap` and `enter_text` by ref inject input through `adb` directly, and `adb` ref tables are persisted under `<target.artifacts>/refs/` so separate CLI commands can reuse them.
-- **iOS simulator, iOS device, and macOS (`ios_simulator`, `ios_device`, `macos`) — and Android with `--driver`**: reads the accessibility tree through the Appium session (`source`), and follow-up ref actions dispatch pointer taps and keystrokes through that session. Driver snapshot refs live only in memory for the current run and are **not** persisted across commands (closing a driver session can quit and relaunch the app, invalidating coordinates); put `snapshot` and its follow-up ref actions in one `device run` document.
+- **Android (`android`)**: reads through `adb` in about half a second, with no Appium server, unless the document already has a driver session open or sets `driver: true`. LeptosKit puts a helper of 15 KB in the device's `/data/local/tmp` the first time, starts it with Android's own `app_process`, and installs nothing. It also reads a screen that never stands still, such as a running timer, where `uiautomator` gives up. Chrome hides the contents of a web page five seconds after the first look at it, unless a screen reader is on; LeptosKit then sends it to the background and back, which takes about a second and keeps what was typed. Actions by ref, text, or id go through `adb` too, and so does text in any language.
+- **iOS simulator, iOS device, and macOS (`ios_simulator`, `ios_device`, `macos`) — and Android with `--driver`**: reads the accessibility tree through the Appium session (`source`), and actions by ref go through that session. On iOS, leave `--app` out to work with whatever app is on the screen.
 - **Web, Windows, and Linux (`web`, `windows`, `linux`)**: `snapshot` is not supported yet; use `source` instead.
 
-Refs are recorded positions from the last snapshot, not live element handles. Take a new `snapshot` whenever the screen changes (or pass `eN@<hash>` to reject stale refs). Ref locators only support `tap` and `enter_text`; use `text`, `id`, or `accessibility_id` locators for `expect_visible`, `expect_absent`, and `expect_text`.
+Refs stay valid for the commands that follow; the last snapshot's table is saved under `<target.artifacts>/refs/`. An action looks at the screen again before it touches an element: one that moved is found where it is now, one under the keyboard is scrolled into the open, and one that is gone is an error that asks for a new snapshot. Pass `eN@<hash>` to accept only the refs of one particular snapshot. A ref names something already found, so `expect_visible`, `expect_absent`, and `expect_text` take a `text`, `id`, or `accessibility_id` instead.
 
 ## One document for whole journeys
 
@@ -112,19 +126,28 @@ The unit of composition is the [control document](https://leptoskit.dev/schemas/
 ```
 
 ```sh
-leptoskit device run --from journey.json
-cat journey.json | leptoskit device run --from -
+leptoskit device run journey.json
+cat journey.json | leptoskit device run
+```
+
+A file can also hold only the steps, with the target as options, and both `application` and `locator` have a short form: `"@e3"` is a ref from the last snapshot, and any other string is visible text.
+
+```sh
+echo '[{"action": "tap", "locator": "Sign in"}, {"action": "snapshot"}]' |
+	leptoskit device run --device emulator-5554 --app dev.example.app
 ```
 
 The reply reports every step with its status, any text it read, and its artifact paths; screenshots are real pixels and sources are the real accessibility tree or DOM.
 
 ### The steps
 
-Driver steps work through one W3C session per run: `tap`, `enter_text`, `type_text`, `press_key`, `swipe`, `expect_visible`, `expect_absent`, `expect_text`, `alert_text`, `accept_alert`, `dismiss_alert`, `screenshot`, `source`, `native_command`, and `perform_actions` for raw W3C action sequences. `locator` picks controls by `accessibility_id`, `text`, `id`, `xpath` everywhere, `css` on websites, or `ref` (`e1` / `@e1` from the last `snapshot`) for `tap` and `enter_text`.
+Driver steps work through one W3C session per run: `tap`, `hold`, `enter_text`, `type_text`, `press_key`, `scroll`, `scroll_to`, `back`, `rotate`, `swipe`, `expect_visible`, `expect_absent`, `expect_text`, `alert_text`, `accept_alert`, `dismiss_alert`, `screenshot`, `source`, `native_command`, and `perform_actions` for raw W3C action sequences. `locator` picks controls by `accessibility_id`, `text`, `id`, `xpath` everywhere, `css` on websites, or `ref` (`e1` / `@e1` from the last `snapshot`) for `tap`, `hold`, `enter_text`, and the `within` of `scroll`. On Android these steps run through `adb`, without a session, unless the document needs one for something else.
+
+`press_key` takes `enter`, `tab`, `escape`, `backspace`, `delete`, `space`, the arrows (`up`, `down`, `left`, `right`), `pageup`, `pagedown`, `home`, `end`, one character, or a combination such as `cmd+a`. On phones it also presses their buttons: `home`, and on Android `back`, `recents`, `volume_up`, and `volume_down`. `scroll` moves 0.6 of a screen unless `pages` says otherwise, and reports when nothing moved. `scroll_to` stops when part of an element's text or its id is on the screen.
 
 Device steps need no driver at all: `boot` and `shutdown` manage simulators and emulators, `start_emulator` boots an AVD detached and waits for it, `start_app` and `stop_app` launch and terminate installed apps, `install_app` installs an `.apk`, `.ipa`, or `.app` (on the desktop it checks that the path exists), `open_app` launches that app, `snapshot` captures a compact accessibility tree with refs via `adb` on Android (or through the driver session on iOS, macOS, and when `driver: true`), `wait` sleeps up to 60,000 milliseconds, `open_url` opens a URL or deep link on Android and iOS simulators, `set_appearance` switches `light` or `dark` mode on Android and iOS simulators, `clear_app_data` runs `pm clear` on Android, `device_screenshot` captures the whole screen, `device_tap`, `device_swipe`, and `device_key` inject input on Android, and `logs` reads recent `logcat` or unified logs.
 
-`tap_point`, `long_press`, `pan`, and `pinch` are driver steps. A tap does not move. A long press holds for 600 milliseconds when you leave the duration out, which is past a 500 millisecond long press. A pan drags from `start` to `end`. A pinch moves two pointers from `start_span` apart to `end_span` apart around one point. `inject_tap`, `inject_long_press`, `inject_pan`, and `inject_pinch` do the same without a UI session: `adb` on Android, including a two-finger pinch, and `xdotool` on Linux for the one-pointer gestures. `xdotool` cannot pinch.
+`tap_point`, `long_press`, `pan`, and `pinch` are driver steps, and on Android they go through `adb` like the others. A tap does not move. A long press holds for 600 milliseconds when you leave the duration out, which is past a 500 millisecond long press. A pan drags from `start` to `end`. A pinch moves two pointers from `start_span` apart to `end_span` apart around one point. `inject_tap`, `inject_long_press`, `inject_pan`, and `inject_pinch` do the same without a UI session: `adb` on Android, including a two-finger pinch, and `xdotool` on Linux for the one-pointer gestures. `xdotool` cannot pinch.
 
 ## A sanity pass
 
@@ -154,6 +177,14 @@ Android and Linux feed those pointers into the [gesture arena](38-gestures.md). 
 | `web`           | —              | the browser's own driver, spawned         | none; the session covers the page                                            |
 
 Native UI sessions expect an Appium server at `LEPTOSKIT_APPIUM_ENDPOINT` (default `http://127.0.0.1:4723`) — the same provisioned drivers the native tests use. Website sessions spawn `chromedriver`, `geckodriver`, or `safaridriver` themselves (Safari needs "Allow remote automation" enabled once in Safari's Developer settings), run headless unless `headless` is `false`, and clean both the browser and the driver up when the run ends. Device steps shell out to the platform tools directly, so they work with no Appium server at all.
+
+When no Appium server answers, the error says how to install and start one:
+
+```sh
+npm install --global appium
+appium driver install xcuitest   # iPhones and iPads; mac2 for Mac apps
+appium
+```
 
 HarmonyOS devices cannot be driven yet; the experimental ArkUI host has no automation driver.
 
@@ -237,6 +268,20 @@ Current limits for remotes:
 ```
 
 Five tools cover device control: `list_devices` reports the merged local and remote inventory (accepting optional `local` and `remotes` filters), `control` runs a whole document (its JSON Schema ships with the tool, so clients validate journeys before sending them), `snapshot` returns the compact screen tree with `@eN` refs for `tap` and `enter_text`, `screenshot` returns the capture as image content (scaled so its longest edge is at most `max_edge` pixels, default `1568`, `0` for original resolution) alongside the full-resolution artifact path, original and returned dimensions, and per-axis coordinate scale factors (`scale_x` and `scale_y`), and `read_logs` reads recent Android or iOS simulator logs (accepting an optional configured `remote` name).
+
+`control`, `snapshot`, and `read_logs` answer in plain text, with a numbered line for each step and the screen as `snapshot` prints it. The first four screenshots of a run come along as pictures.
+
+```text
+1. open_app: done
+2. tap: tapped button "General" at 201,406
+3. snapshot:
+screen 402x874 hash=a5f41b914255
+navbar "General"
+  @e1 button "Settings" id=BackButton
+…
+```
+
+MCP clients give up on a tool that takes too long, often after a minute, while a first iPhone session can take several. A run that isn't finished after 50 seconds therefore answers "Not done yet" and carries on. The same call again returns its result, without running the steps twice.
 
 `leptoskit mcp http --port 7331` accepts the identical JSON-RPC messages as POST bodies on loopback — no MCP client required. The first start generates a bearer token, prints it once, and keeps it in a private file under your configuration directory; every start after that reuses it. Point your client's HTTP entry at the server with that token in an `Authorization` header:
 

@@ -140,6 +140,7 @@ impl Lease {
 					_connection: connection,
 				})
 			}
+
 			Answer::Ready(_) => Err("the build daemon's answer makes no sense".to_owned()),
 			Answer::Refused(reason) => Err(reason),
 		}
@@ -160,12 +161,14 @@ async fn connect(socket: &Path) -> Result<UnixStream, String> {
 	loop {
 		match UnixStream::connect(socket).await {
 			Ok(connection) => return Ok(connection),
+
 			Err(error) if started.elapsed() >= LISTENS_WITHIN => {
 				return Err(format!(
 					"no build daemon listens at {}: {error}",
 					socket.display()
 				));
 			}
+
 			Err(_) => tokio::time::sleep(PAUSE).await,
 		}
 	}
@@ -228,6 +231,7 @@ pub(crate) async fn serve(
 					continue;
 				}
 			},
+
 			_ = shutdown.wait_for(|asked| *asked) => return Ok(()),
 		};
 
@@ -251,6 +255,7 @@ async fn lend(arguments: &ServeBuilds, directory: &Path, mut connection: UnixStr
 			return;
 		}
 	};
+
 	let kept = arguments
 		.cache_dir
 		.join("tenants")
@@ -364,6 +369,7 @@ impl Running {
 
 			if started.elapsed() >= STARTS_WITHIN {
 				running.stop().await;
+
 				return Err("BuildKit didn't answer in time".to_owned());
 			}
 

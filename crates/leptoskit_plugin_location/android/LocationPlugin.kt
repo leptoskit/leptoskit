@@ -337,6 +337,7 @@ class LocationPlugin(
             throw PluginException(PluginException.PERMISSION_DENIED, error)
         } catch (error: RuntimeException) {
             manager.removeUpdates(observer)
+
             throw PluginException(PluginException.NATIVE, error)
         }
 

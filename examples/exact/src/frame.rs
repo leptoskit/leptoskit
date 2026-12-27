@@ -54,6 +54,7 @@ pub fn Choices(labels: &[&'static str], selected: RwSignal<usize>) -> Element {
 		} else {
 			"bg-white border-slate-300 text-slate-700"
 		};
+
 		Button(label)
 			.class(format!(
 				"min-h-11 px-3 py-2 rounded-lg border text-sm font-semibold {colors}"

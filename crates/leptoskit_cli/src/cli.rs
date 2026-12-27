@@ -28,7 +28,12 @@ Agent & offline documentation:
   lk skill list             List every embedded documentation topic (100% offline)
   lk skill show <topic>     Read a full guide offline (e.g. components, mcp-and-agents, platforms)
   lk skill install          Install the skill into .claude/skills and .agents/skills
-  lk mcp serve              Start the developer MCP server (DevTools, trace replay, devices, cloud)
+  lk mcp serve              Start the developer MCP server (devices, DevTools, trace replay, cloud)
+
+Control any app on a simulator, emulator, phone, desktop, or website:
+  lk device list            Print the ids of everything attached
+  lk device snapshot --device <ID>            Read the screen as text
+  lk device tap \"Sign in\" --device <ID> --show   Act on it, and print the new screen
 
 Quick start:
   lk new my_app             Scaffold a universal web + native app (--web-only, --db, --auth, --cloud)
@@ -267,8 +272,9 @@ pub enum Command {
 		#[command(subcommand)]
 		command: crate::testing::TestCommand,
 	},
-	/// Controls attached devices, apps, and websites: list, boot, drive, and
-	/// inspect them, one command or one JSON document at a time.
+	/// Controls simulators, emulators, phones, desktop apps, and websites:
+	/// reads what is on the screen, taps, types, and scrolls.
+	#[command(long_about = crate::device::HELP)]
 	Device {
 		#[command(subcommand)]
 		command: crate::device::DeviceCommand,
@@ -417,6 +423,8 @@ pub enum Command {
 		/// The port the `DevTools` hub binds; defaults to 7340.
 		#[arg(long, value_name = "PORT")]
 		devtools_port: Option<u16>,
+		#[command(flatten)]
+		led: dev::Led,
 		/// Serve the database studio beside the app, as `leptoskit db studio`
 		/// does.
 		#[arg(long)]
@@ -431,6 +439,12 @@ pub enum Command {
 		#[arg(long)]
 		expose_guests: bool,
 	},
+	/// Runs the app before and after a change, side by side, with a guided
+	/// tour that an agent leads and a person answers.
+	///
+	/// Open the printed link, or scan its code with `--expose`. The other
+	/// subcommands are for the agent: they follow the review that is running.
+	Review(crate::review::ReviewArgs),
 	/// Builds or runs a game: Rust gameplay, leptoskit menus, a wgpu picture.
 	Game {
 		#[command(subcommand)]
@@ -1058,6 +1072,7 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 			devices,
 			no_devtools,
 			devtools_port,
+			led,
 			studio,
 			timings,
 			expose_guests,
@@ -1070,11 +1085,13 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 				devices: &devices,
 				no_devtools,
 				devtools_port,
+				led: &led,
 				studio,
 				expose_guests,
 				browser,
 			})
 		}
+		Command::Review(arguments) => crate::review::run(&arguments),
 		Command::Game { command } => crate::game::run(command),
 		Command::Build {
 			release,
@@ -1101,22 +1118,25 @@ pub fn run(cli: Cli) -> anyhow::Result<()> {
 		Command::Budgets => crate::budgets::run(),
 		Command::Workspace { command } => crate::workspace::run(command),
 
-		Command::Format(args) => match leptoskit_fmt::cli::execute(&args) {
-			Outcome::Formatted => Ok(()),
-			Outcome::WouldFormat(files) => {
-				anyhow::bail!(
-					"{files} file(s) would be reformatted; run `{} format`",
-					invoked_name()
-				)
-			}
-			Outcome::Failed => anyhow::bail!("formatting failed"),
-		},
-
+		Command::Format(args) => format(&args),
 		Command::Lint(args) => crate::lint::run(&args),
 		Command::Completions { shell } => {
 			completions(shell);
 			Ok(())
 		}
+	}
+}
+
+fn format(args: &leptoskit_fmt::cli::FormatArgs) -> anyhow::Result<()> {
+	match leptoskit_fmt::cli::execute(args) {
+		Outcome::Formatted => Ok(()),
+		Outcome::WouldFormat(files) => {
+			anyhow::bail!(
+				"{files} file(s) would be reformatted; run `{} format`",
+				invoked_name()
+			)
+		}
+		Outcome::Failed => anyhow::bail!("formatting failed"),
 	}
 }
 

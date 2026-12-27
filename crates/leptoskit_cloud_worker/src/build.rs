@@ -281,6 +281,7 @@ mod tests {
 			toolchain: "stable".to_owned(),
 			targets: Vec::new(),
 			image_repository: "registry.example.test/ana/notes".to_owned(),
+			image_upload: false,
 			app: AppFacts::default(),
 		}
 	}

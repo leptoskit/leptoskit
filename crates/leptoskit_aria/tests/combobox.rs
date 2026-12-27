@@ -16,7 +16,9 @@ use leptoskit_native::KeyPress;
 use leptoskit_native::NativeKind;
 use leptoskit_native::Placement;
 use leptoskit_native::Role;
+use leptoskit_native::components::ComponentLabels;
 use leptoskit_native::components::View;
+use leptoskit_native::components::provide_component_labels;
 use leptoskit_native::remember::ScreenState;
 use leptoskit_reactive::Owner;
 use leptoskit_testing::Finder;
@@ -601,6 +603,89 @@ fn a_list_with_nothing_to_show_says_so() -> Result<(), TestError> {
 	Ok(())
 }
 
+/// What a screen reader hears from the region beside the field.
+fn said(tester: &WidgetTester) -> String {
+	let surface = tester.surface();
+	let mut pending = vec![surface.root().expect("a screen")];
+
+	while let Some(node) = pending.pop() {
+		let props = surface.props(node);
+
+		if props.id.as_deref() == Some("category-status") {
+			return props.aria().live_text.clone().unwrap_or_default();
+		}
+
+		pending.extend(surface.children(node));
+	}
+
+	panic!("the region is always there")
+}
+
+#[test]
+fn a_screen_reader_hears_what_the_list_shows() -> Result<(), TestError> {
+	with_picker(Setup::default(), |tester, _| {
+		assert_eq!(said(tester), "");
+
+		tester.enter_text(&field(), "b")?;
+		assert_eq!(said(tester), "Suggestions: 2");
+		key(tester, "ArrowDown")?;
+		assert_eq!(said(tester), "Billing, 1,204");
+		key(tester, "ArrowDown")?;
+		assert_eq!(said(tester), "Bookings, 88");
+		tester.find(&Finder::label("Bookings"))?;
+
+		tester.enter_text(&field(), "leg")?;
+		key(tester, "ArrowDown")?;
+		assert_eq!(said(tester), "Legacy, Can't be targeted, Unavailable");
+
+		tester.enter_text(&field(), "zzz")?;
+		assert_eq!(said(tester), "No matches");
+		tester.find(&Finder::text("No matches"))?;
+		key(tester, "Escape")?;
+		assert_eq!(said(tester), "");
+		Ok(())
+	})?;
+
+	Ok(())
+}
+
+#[test]
+fn the_apps_own_words_are_said_and_shown() {
+	let element = Owner::new().with(|| {
+		provide_component_labels(|| ComponentLabels {
+			suggestions: "Vorschläge".to_owned(),
+			no_matches: "Keine Treffer".to_owned(),
+			..ComponentLabels::default()
+		});
+		let screen = ScreenState::new();
+		screen.provide();
+		screen.build(|| {
+			let list = |text: &str| {
+				let state = ComboBoxState {
+					text: text.to_owned(),
+					open: true,
+					active: None,
+				};
+				ComboBox::new("city", state).option(ComboBoxOption::new("Köln"))
+			};
+
+			View()
+				.child(list("k").into())
+				.child(list("x").into())
+				.child(list("x").empty_text("Nichts").into())
+		})
+	});
+	let said = |index: usize| element.children[index].children[2].text_content();
+	let shown = |index: usize| element.children[index].children[1].text_content();
+
+	assert_eq!(said(0), "Vorschläge: 1");
+	assert_eq!(
+		(said(1), shown(1)),
+		("Keine Treffer".into(), "Keine Treffer".into())
+	);
+	assert_eq!((said(2), shown(2)), ("Nichts".into(), "Nichts".into()));
+}
+
 #[test]
 fn a_loading_list_is_busy_and_says_so() -> Result<(), TestError> {
 	let setup = Setup {
@@ -614,7 +699,7 @@ fn a_loading_list_is_busy_and_says_so() -> Result<(), TestError> {
 		let list = tester.find(&Finder::aria_role(Role::ListBox, "Category"))?;
 		assert_eq!(list.props.aria().busy, Some(true));
 		assert_eq!(shown(tester).len(), CATEGORIES.len());
-		tester.find(&Finder::aria_role(Role::Status, "Loading…"))?;
+		tester.find(&Finder::text("Loading…"))?;
 
 		tester.enter_text(&field(), "zzz")?;
 		tester.find(&Finder::aria_role(Role::Status, "Loading…"))?;

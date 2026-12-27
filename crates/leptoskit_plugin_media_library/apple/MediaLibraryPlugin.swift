@@ -23,6 +23,7 @@ private final class PhotoKitMediaLibraryService: MediaLibraryService {
 
     func requestPermission() async -> MediaLibraryStatus {
         let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+
         return MediaLibraryStatus.from(status)
     }
 
@@ -37,17 +38,23 @@ private final class PhotoKitMediaLibraryService: MediaLibraryService {
         case .all: nil
         }
         let result: PHFetchResult<PHAsset>
+
         if let mediaType {
             result = PHAsset.fetchAssets(with: mediaType, options: fetchOptions)
+
         } else {
             result = PHAsset.fetchAssets(with: fetchOptions)
         }
+
         var assets: [MediaLibraryAsset] = []
         result.enumerateObjects { asset, _, stop in
+
             if assets.count >= Int(options.limit) {
                 stop.pointee = true
+
                 return
             }
+
             let kind: MediaLibraryKind = asset.mediaType == .video ? .videos : .images
             let creation = asset.creationDate.map { UInt64($0.timeIntervalSince1970 * 1000) }
             assets.append(
@@ -61,14 +68,17 @@ private final class PhotoKitMediaLibraryService: MediaLibraryService {
                 )
             )
         }
+
         return assets
     }
 
     func save(_ request: MediaLibrarySaveRequest) async throws -> MediaLibraryAsset {
         guard status() == .granted else { throw PluginError.permissionDenied }
+
         guard let url = URL(string: request.uri), url.isFileURL else {
             throw PluginError.invalidArgument
         }
+
         var localId: String?
         try await PHPhotoLibrary.shared().performChanges {
             let change: PHAssetChangeRequest?
@@ -82,6 +92,7 @@ private final class PhotoKitMediaLibraryService: MediaLibraryService {
             }
             localId = change?.placeholderForCreatedAsset?.localIdentifier
         }
+
         guard let localId else { throw PluginError.native }
         return MediaLibraryAsset(
             id: localId,
@@ -119,6 +130,7 @@ public final class MediaLibraryPlugin: NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
+
         guard methods.contains(method) else { throw PluginError.unavailable }
         _ = context
 
@@ -142,6 +154,7 @@ public final class MediaLibraryPlugin: NativePlugin {
 
     private func encode(_ status: MediaLibraryStatus) -> Data {
         var raw = status.rawValue.littleEndian
+
         return withUnsafeBytes(of: &raw) { Data($0) }
     }
 }

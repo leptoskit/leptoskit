@@ -28,6 +28,8 @@ expression: "readable(desktop.palette(Appearance::Dark))"
 "eu-central"                                 #cacad3 on #181232 11.01
 "·"                                          #bcb1d3 on #181232  8.85
 "Created 2\u{a0}November\u{a0}2026"          #bcb1d3 on #181232  8.85
+"Overview"                                   #ffffff on #181232 17.93
+"Settings"                                   #bcb1d3 on #181232  8.85
 "Environments"                               #cacad3 on #181232 11.01
 "production"                                 #ffffff on #211a41 16.29
 "Workings"                                   #cacad3 on #211a41 10.01

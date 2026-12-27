@@ -90,6 +90,7 @@ pub(super) async fn server(script: Script) -> TestServer {
 	});
 	let mut config = Config::new(format!("http://{address}").parse().unwrap());
 	config.default_retry = false;
+
 	let client = Client::try_from(config).unwrap();
 
 	let cluster = Cluster::new(

@@ -220,6 +220,7 @@ fn allowances_come_off_before_pricing_and_lines_round_half_up() {
 	assert_eq!((builds.billable, builds.amount), (0, 0));
 	assert_eq!(hobby.usage, 30 + 600 + 8 + 2 + 10 + 10);
 	assert_eq!(hobby.included, 0);
+
 	assert_eq!(hobby.total, hobby.usage);
 	assert_eq!(
 		hobby.lines.iter().map(|line| line.amount).sum::<u64>(),
@@ -244,6 +245,7 @@ fn a_plan_by_agreement_and_an_unpriced_meter_say_so() {
 		amounts(&scale),
 		[("egress_mb", 1500, 2), ("build_minutes_macos", 30, 0)]
 	);
+
 	assert_eq!(scale.lines[1].unit_price, None);
 	assert_eq!(scale.plan_price, None);
 	assert_eq!(scale.total, 2);

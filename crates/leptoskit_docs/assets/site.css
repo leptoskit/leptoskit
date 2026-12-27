@@ -383,9 +383,27 @@ img {
 	}
 }
 
-.lk-lettering[aria-pressed="true"] {
-	background: var(--lk-surface-strong);
-	color: var(--lk-heading);
+/* The switch names the lettering it switches to: "Plain", or, while the
+ * page is plain, the site's own (`--lk-lettering-own`, which a theme
+ * renames; site.js reads it for the switch's name). */
+:root {
+	--lk-lettering-own: "Styled";
+}
+
+.lk-lettering-word::after {
+	content: "Plain";
+}
+
+:root[data-lettering="plain"] .lk-lettering-word::after {
+	content: var(--lk-lettering-own);
+}
+
+.lk-sidebar-lettering::after {
+	content: "Plain lettering";
+}
+
+:root[data-lettering="plain"] .lk-sidebar-lettering::after {
+	content: var(--lk-lettering-own) " lettering";
 }
 
 /* Plain lettering: the text in the system's face; headings keep the site's

@@ -171,6 +171,24 @@ pub trait NativeBackend {
 		false
 	}
 
+	/// Whether an open popover stays where it was shown when the page around
+	/// its anchor scrolls. The surface then gives it a new frame at each
+	/// scroll; see [`NativeSurface::follow_scroll`](crate::NativeSurface::follow_scroll).
+	///
+	/// Only a backend that [presents overlays](Self::presents_overlays) is
+	/// asked, and most platforms move a popover with its anchor themselves.
+	fn popovers_stay_put(&self) -> bool {
+		false
+	}
+
+	/// How much of a scroll view's width the bar beside its content takes, in
+	/// layout units. Such a bar shows while there is more content than the
+	/// view is high, and the content is laid out in what is left, as in a
+	/// browser. Zero where bars float over the content.
+	fn scroll_bar_width(&self) -> f32 {
+		0.0
+	}
+
 	/// A terminal recording error, checked by sandbox hosts after rendering
 	/// and before entering the guest again. Ordinary widget backends have none.
 	fn render_error(&self) -> Option<&'static str> {
@@ -266,6 +284,8 @@ pub struct HeadlessBackend {
 	log: Vec<Mutation>,
 	measurer: Option<SharedTextMeasurer>,
 	overlays: bool,
+	fixed_popovers: bool,
+	scroll_bar_width: f32,
 	#[cfg(feature = "serde")]
 	log_budget: Option<limits::LogBudget>,
 }
@@ -291,6 +311,31 @@ impl HeadlessBackend {
 	pub fn presenting_overlays(mut self) -> Self {
 		self.overlays = true;
 		self
+	}
+
+	/// Presents overlays, and leaves an open popover where it is when a page
+	/// scrolls; see [`NativeBackend::popovers_stay_put`].
+	#[must_use]
+	pub fn with_popovers_that_stay_put(mut self) -> Self {
+		self.overlays = true;
+		self.fixed_popovers = true;
+		self
+	}
+
+	/// Lays scroll views out as a backend whose scroll bars take `width` from
+	/// the content; see [`NativeBackend::scroll_bar_width`].
+	#[must_use]
+	pub fn with_scroll_bars(mut self, width: f32) -> Self {
+		self.set_scroll_bar_width(width);
+		self
+	}
+
+	/// Changes what [`Self::with_scroll_bars`] set, as plugging in a mouse
+	/// does on macOS. Call
+	/// [`NativeSurface::scroll_bars_changed`](crate::NativeSurface::scroll_bars_changed)
+	/// after it.
+	pub fn set_scroll_bar_width(&mut self, width: f32) {
+		self.scroll_bar_width = width;
 	}
 
 	/// Limits undrained mutation batches by their JSON byte size. Exceeding
@@ -322,6 +367,14 @@ impl HeadlessBackend {
 		&self.log
 	}
 
+	/// About how many bytes the recorded mutations serialize to, erring on the
+	/// high side, for a host that drains them sooner when there are many. Zero
+	/// without a log limit, which is what counts them.
+	#[cfg(feature = "serde")]
+	pub fn undrained_bytes(&self) -> usize {
+		self.log_budget.as_ref().map_or(0, limits::LogBudget::spent)
+	}
+
 	/// Clears the log.
 	pub fn clear(&mut self) {
 		self.log.clear();
@@ -344,8 +397,16 @@ impl HeadlessBackend {
 }
 
 impl NativeBackend for HeadlessBackend {
+	fn scroll_bar_width(&self) -> f32 {
+		self.scroll_bar_width
+	}
+
 	fn presents_overlays(&self) -> bool {
 		self.overlays
+	}
+
+	fn popovers_stay_put(&self) -> bool {
+		self.fixed_popovers
 	}
 
 	#[cfg(feature = "serde")]

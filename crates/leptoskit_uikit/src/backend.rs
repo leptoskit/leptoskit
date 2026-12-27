@@ -14,7 +14,6 @@ use leptoskit_native::NativeKind;
 use leptoskit_native::NativeProps;
 use leptoskit_native::Overlay;
 use leptoskit_native::Progress;
-use leptoskit_native::Role;
 use leptoskit_native::SharedTextMeasurer;
 use leptoskit_native::SubmitLabel;
 use leptoskit_native::TextContent;
@@ -86,18 +85,21 @@ use crate::events::EventListener;
 use crate::events::EventSink;
 use crate::events::RadioButton;
 use crate::events::RadioMember;
-use crate::events::input_value;
+use crate::events::show_placeholder;
 use crate::events::slider_coordinate;
 use crate::events::visible;
 use crate::measure::UIKitTextMeasurer;
 use crate::measure::font;
+use crate::overlay::FocusTarget;
 use crate::overlay::Presented;
-use crate::overlay::controller_of;
+use crate::overlay::Turns;
 use crate::text::alignment;
 use crate::text::attributed;
 use crate::text_box::PaddedField;
 use crate::text_box::PaddedLabel;
-use crate::text_box::pad_area;
+use crate::text_box::fit_placeholder;
+use crate::text_box::write_area;
+use crate::text_box::write_field;
 use crate::vector::VectorLayers;
 
 /// Renders an existing shared mutation stream as UIKit views and controls.
@@ -116,9 +118,14 @@ pub struct UIKitBackend {
 	animations_active: Cell<bool>,
 	/// Every live `Modal` and `Popover`, in the order they were created.
 	overlays: Vec<NodeId>,
+	/// The overlays that wait for another to leave the screen.
+	turns: Rc<Turns>,
 	/// The scroll views given a new offset, scrolled once the batch's
 	/// layout says how far each one can go.
 	scrolls: Vec<NodeId>,
+	/// The control under the `VoiceOver` cursor that became the selected one
+	/// of its group in this batch, or stopped being it.
+	rechosen: Option<Retained<UIView>>,
 }
 
 impl std::fmt::Debug for UIKitBackend {
@@ -198,6 +205,15 @@ impl Widget {
 		matches!(self.control, Control::Overlay(_))
 	}
 
+	/// How the widget takes focus. Without a name to focus, UIKit moves
+	/// `VoiceOver` into a presentation by itself.
+	fn focus_target(&self) -> FocusTarget {
+		FocusTarget {
+			view: self.view.clone(),
+			text: matches!(self.control, Control::Input { .. } | Control::Area { .. }),
+		}
+	}
+
 	/// What a `Modal` or `Popover` was last told to show.
 	fn overlay(&self) -> Option<&Overlay> {
 		self.props.overlay.as_ref().filter(|_| self.is_overlay())
@@ -274,7 +290,9 @@ impl UIKitBackend {
 			applying: false,
 			animations_active: Cell::new(true),
 			overlays: Vec::new(),
+			turns: Rc::default(),
 			scrolls: Vec::new(),
+			rechosen: None,
 		}
 	}
 
@@ -306,6 +324,23 @@ impl UIKitBackend {
 
 	pub(crate) fn resume_animations(&self) {
 		self.animations_active.set(true);
+	}
+
+	/// Fits every `TextArea`'s placeholder to the system's new fonts. Layout
+	/// measures all other text again, but knows nothing of a placeholder.
+	pub(crate) fn refit_placeholders(&self) {
+		for widget in self.widgets.iter().flatten() {
+			if let Control::Area {
+				text, placeholder, ..
+			} = &widget.control
+			{
+				// SAFETY: the setter receives a live, non-null object.
+				unsafe {
+					placeholder.setFont(Some(&font(widget.props.text_style())));
+				}
+				fit_placeholder(text, placeholder, widget.props.content_insets);
+			}
+		}
 	}
 
 	/// Replaces the listener. Callbacks may synchronously rebuild the surface.
@@ -412,6 +447,10 @@ impl UIKitBackend {
 				scroll.setContentInsetAdjustmentBehavior(
 					UIScrollViewContentInsetAdjustmentBehavior::Never,
 				);
+				// VoiceOver goes by place on the screen, and a scrolled page lies
+				// under the bars around it: all of the page comes before what is
+				// beside it.
+				scroll.setShouldGroupAccessibilityChildren(true, self.mtm);
 				let target = target();
 				// SAFETY: Widget owns the delegate while this scroll view
 				// lives.
@@ -503,7 +542,7 @@ impl UIKitBackend {
 	fn build_overlay(&self, id: NodeId, kind: NativeKind) -> (Retained<UIView>, Control) {
 		let view = UIView::initWithFrame(UIView::alloc(self.mtm), CGRect::ZERO);
 		let popover = kind == NativeKind::Popover;
-		let presented = Presented::new(self.mtm, id, &self.sink, popover, &view);
+		let presented = Presented::new(self.mtm, id, &self.sink, &self.turns, popover, &view);
 		(view, Control::Overlay(presented))
 	}
 
@@ -642,6 +681,20 @@ impl UIKitBackend {
 		}
 
 		self.sink.set_radios(radios);
+	}
+
+	/// A named view reads as one element only while it holds nothing else.
+	fn refresh_element(&self, id: NodeId) {
+		let widget = self.widget(id);
+
+		if matches!(widget.control, Control::Plain) {
+			crate::accessibility::apply_container(
+				&widget.view,
+				&widget.props,
+				!widget.children.is_empty(),
+				self.mtm,
+			);
+		}
 	}
 
 	fn refresh_unbatched(&mut self) {
@@ -872,7 +925,7 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 
 	match &mut widget.control {
 		Control::Plain | Control::Overlay(_) => {
-			view.setIsAccessibilityElement(crate::accessibility::is_element(props), mtm);
+			crate::accessibility::apply_container(view, props, !widget.children.is_empty(), mtm);
 		}
 		Control::Label(label) => {
 			label.setAttributedText(Some(&attributed(
@@ -911,11 +964,11 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 			slider.setAccessibilityValue(Some(&NSString::from_str(&announced)), mtm);
 		}
 		Control::Input { field, .. } => {
-			apply_input_props(field, props, widget.kind, &foreground, &font);
+			apply_input_props(field, &widget.props, props, widget.kind, &foreground, &font);
 		}
 		Control::Area {
 			text, placeholder, ..
-		} => apply_area_props(text, placeholder, props, &foreground, &font),
+		} => apply_area_props(text, placeholder, &widget.props, props, &foreground, &font),
 		Control::Image { image, source } => {
 			if source != &props.source {
 				let loaded = props.source.as_deref().and_then(load_image);
@@ -923,19 +976,14 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 				source.clone_from(&props.source);
 			}
 
-			view.setIsAccessibilityElement(crate::accessibility::is_element(props), mtm);
+			crate::accessibility::apply_picture(view, props, mtm);
 		}
 		Control::Vector(layers) => {
 			if widget.props.drawing != props.drawing {
 				layers.draw(view, props.drawing.as_ref());
 			}
 
-			// A named drawing reads as one image; an unnamed one is decorative.
-			view.setIsAccessibilityElement(crate::accessibility::is_element(props), mtm);
-			view.setAccessibilityTraits(
-				crate::accessibility::traits(props.aria().role.unwrap_or(Role::Img)),
-				mtm,
-			);
+			crate::accessibility::apply_picture(view, props, mtm);
 		}
 		Control::Scroll { scroll, .. } => {
 			scroll.setScrollEnabled(enabled);
@@ -955,16 +1003,7 @@ fn apply_props(widget: &mut Widget, props: &NativeProps, mtm: MainThreadMarker) 
 		}
 	}
 
-	let live = props.aria().effective_live(widget.kind);
-
-	if live != leptoskit_native::Live::Off
-		&& let Some(text) = props
-			.aria()
-			.live_text
-			.as_deref()
-			.filter(|text| !text.is_empty())
-		&& widget.props.aria().live_text.as_deref() != Some(text)
-	{
+	if let Some((text, _)) = props.aria().news(widget.props.aria(), widget.kind) {
 		crate::accessibility::announce(text);
 	}
 
@@ -1004,8 +1043,11 @@ fn apply_button_props(
 	}
 
 	if toggle {
+		let mixed = kind == NativeKind::Checkbox && props.indeterminate();
 		let (off, on) = if kind == NativeKind::Radio {
 			("circle", "largecircle.fill.circle")
+		} else if mixed {
+			("minus.square.fill", "minus.square.fill")
 		} else {
 			("square", "checkmark.square.fill")
 		};
@@ -1018,10 +1060,15 @@ fn apply_button_props(
 			UIImage::systemImageNamed(&NSString::from_str(on)).as_deref(),
 			UIControlState::Selected,
 		);
+		let checked = props.checked.unwrap_or(false);
 		// SAFETY: UIKit exports immutable accessibility bit flags.
 		let traits = unsafe {
+			// A radio button is the selected one of its group, and a checkbox
+			// is on or off as a switch is.
 			UIAccessibilityTraitButton
-				| if props.checked.unwrap_or(false) {
+				| if kind != NativeKind::Radio {
+					crate::accessibility::toggle_button()
+				} else if checked {
 					UIAccessibilityTraitSelected
 				} else {
 					0
@@ -1032,14 +1079,16 @@ fn apply_button_props(
 			}
 		};
 		button.setAccessibilityTraits(traits, mtm);
-		button.setAccessibilityValue(
-			Some(&NSString::from_str(if props.checked.unwrap_or(false) {
+		let value = (kind != NativeKind::Radio).then(|| {
+			NSString::from_str(if mixed {
+				"2"
+			} else if checked {
 				"1"
 			} else {
 				"0"
-			})),
-			mtm,
-		);
+			})
+		});
+		button.setAccessibilityValue(value.as_deref(), mtm);
 	}
 }
 
@@ -1089,8 +1138,10 @@ unsafe fn send_integer_traits(field: &objc2::runtime::NSObject, traits: &[(Sel, 
 }
 
 /// The keyboard layout a field asks for, from its `keyboard` prop.
-fn keyboard_type(keyboard: Option<Keyboard>) -> UIKeyboardType {
+fn keyboard_type(kind: NativeKind, keyboard: Option<Keyboard>) -> UIKeyboardType {
 	match keyboard {
+		// The keyboard Safari shows for one: the pads have no minus sign.
+		None if kind == NativeKind::NumberInput => UIKeyboardType::NumbersAndPunctuation,
 		Some(Keyboard::Email) => UIKeyboardType::EmailAddress,
 		Some(Keyboard::Number) => UIKeyboardType::NumberPad,
 		Some(Keyboard::Decimal) => UIKeyboardType::DecimalPad,
@@ -1170,6 +1221,7 @@ fn build_area(
 	}
 	// A label ignores touches, so they reach the text view.
 	let placeholder = UILabel::initWithFrame(UILabel::alloc(mtm), frame);
+	placeholder.setNumberOfLines(0);
 	text.addSubview(&placeholder);
 	(
 		text.clone().into_super().into_super(),
@@ -1181,18 +1233,18 @@ fn build_area(
 	)
 }
 
-/// Applies a `TextArea`'s value, hints, and placeholder.
+/// Applies a `TextArea`'s value, hints, and placeholder, given the props it
+/// had `before`.
 fn apply_area_props(
 	text: &UITextView,
 	placeholder: &UILabel,
+	before: &NativeProps,
 	props: &NativeProps,
 	foreground: &UIColor,
 	font: &UIFont,
 ) {
-	let value = input_value(props);
-
-	if text.text().to_string() != value {
-		text.setText(Some(&NSString::from_str(value)));
+	if let Some(value) = props.field_text_after(before) {
+		write_area(text, value);
 	}
 
 	text.setFont(Some(font));
@@ -1233,8 +1285,6 @@ fn apply_area_props(
 		);
 	}
 
-	// The placeholder sits where the first line of text would: inside the
-	// container's inset and its line fragment padding.
 	placeholder.setText(
 		props
 			.placeholder
@@ -1242,17 +1292,15 @@ fn apply_area_props(
 			.map(|text| NSString::from_str(text))
 			.as_deref(),
 	);
+	placeholder.setTextAlignment(alignment(props.text_style()));
 	// SAFETY: both setters receive a live, non-null object.
 	unsafe {
 		placeholder.setFont(Some(font));
 		placeholder.setTextColor(Some(&placeholder_color(props)));
 	}
-	placeholder.sizeToFit();
-	let mut frame = placeholder.frame();
-	frame.origin = pad_area(text, props.content_insets);
-	placeholder.setFrame(frame);
+	fit_placeholder(text, placeholder, props.content_insets);
 
-	placeholder.setHidden(!value.is_empty() || props.placeholder.is_none());
+	show_placeholder(text);
 }
 
 /// How strongly a placeholder shows its field's text color, as in
@@ -1273,21 +1321,16 @@ fn placeholder_color(props: &NativeProps) -> Retained<UIColor> {
 
 fn apply_input_props(
 	field: &PaddedField,
+	before: &NativeProps,
 	props: &NativeProps,
 	kind: NativeKind,
 	foreground: &UIColor,
 	font: &UIFont,
 ) {
 	field.set_insets(props.content_insets);
-	let value = input_value(props);
 
-	if field
-		.text()
-		.map(|text| text.to_string())
-		.unwrap_or_default()
-		!= value
-	{
-		field.setText(Some(&NSString::from_str(value)));
+	if let Some(value) = props.field_text_after(before) {
+		write_field(field, value);
 	}
 	let style = TextStyle {
 		line_height: None,
@@ -1319,7 +1362,10 @@ fn apply_input_props(
 	// and masking is the one keyboard shape that matters there.
 	if kind != NativeKind::PasswordInput {
 		let mut traits = vec![
-			(sel!(setKeyboardType:), keyboard_type(props.keyboard).0),
+			(
+				sel!(setKeyboardType:),
+				keyboard_type(kind, props.keyboard).0,
+			),
 			(
 				sel!(setAutocapitalizationType:),
 				autocapitalization(props.capitalize).0,
@@ -1430,19 +1476,14 @@ fn apply_progress_props(
 	progress.setTrackTintColor(props.background.map(color).as_deref());
 	fill.setBackgroundColor(Some(foreground));
 
-	if let Progress::Determinate(value) = props.progress.unwrap_or_default() {
+	let words = if let Progress::Determinate(value) = props.progress.unwrap_or_default() {
 		progress.setProgress(value.get() as f32);
-		view.setAccessibilityValue(
-			Some(&NSString::from_str(&format!(
-				"{}%",
-				(value.get() * 100.0).round()
-			))),
-			mtm,
-		);
+		format!("{}%", (value.get() * 100.0).round())
 	} else {
-		view.setAccessibilityValue(Some(&NSString::from_str("Loading")), mtm);
-	}
-
+		"Loading".to_owned()
+	};
+	let words = props.aria().value_text.as_ref().unwrap_or(&words);
+	view.setAccessibilityValue(Some(&NSString::from_str(words)), mtm);
 	view.setIsAccessibilityElement(true, mtm);
 }
 
@@ -1516,49 +1557,61 @@ impl UIKitBackend {
 		self.animations_active.get() && UIView::areAnimationsEnabled(self.mtm)
 	}
 
+	/// The overlays, each with what it was last told and its presentation.
+	fn live_overlays(&self) -> impl Iterator<Item = (&Widget, &Overlay, &Presented)> {
+		self.overlays.iter().filter_map(|&id| {
+			let widget = self.live(id)?;
+			let Control::Overlay(presented) = &widget.control else {
+				return None;
+			};
+
+			Some((widget, widget.overlay()?, presented))
+		})
+	}
+
 	fn refresh_overlays(&self) {
-		for &id in &self.overlays {
-			let Some(widget) = self.live(id) else {
-				continue;
-			};
-			let (Some(overlay), Control::Overlay(presented)) = (widget.overlay(), &widget.control)
-			else {
-				continue;
-			};
-			let shown = if widget.kind == NativeKind::Popover {
-				self.refresh_popover(presented, overlay)
+		self.turns.clear();
+
+		// The closed ones go first, so one that opens in their place, as a
+		// question does after a press in a menu, sees that it has to wait.
+		for (.., presented) in self.live_overlays().filter(|(_, overlay, _)| !overlay.open) {
+			presented.hide(self.animated());
+		}
+
+		for (widget, overlay, presented) in
+			self.live_overlays().filter(|(_, overlay, _)| overlay.open)
+		{
+			let popover = widget.kind == NativeKind::Popover;
+			let from = if popover {
+				overlay.anchor.as_deref().and_then(|name| self.named(name))
 			} else {
-				self.refresh_sheet(widget, presented, overlay.open)
+				self.fit_sheet(widget, presented)
 			};
 
-			if shown {
-				self.focus_inside(overlay.initial_focus.as_deref());
-			}
+			// It shows once its parent or its anchor is in a window.
+			let Some(from) = from.filter(|from| from.view.window().is_some()) else {
+				presented.hide(self.animated());
+				continue;
+			};
+			let focus = overlay
+				.initial_focus
+				.as_deref()
+				.and_then(|name| self.named(name))
+				.map(Widget::focus_target);
+
+			presented.show(
+				&from.view,
+				popover.then_some(overlay.placement),
+				focus,
+				self.animated(),
+			);
 		}
 	}
 
-	/// The controller to present over: the one holding `view`, once it is in
-	/// a window, or whatever that one has already presented.
-	fn presenter(view: &UIView, presented: &Presented) -> Option<Retained<UIViewController>> {
-		view.window()?;
-		let mut controller = controller_of(view)?;
-
-		while let Some(above) = controller.presentedViewController() {
-			if std::ptr::eq(&raw const *above, &raw const *presented.controller()) {
-				break;
-			}
-
-			controller = above;
-		}
-
-		Some(controller)
-	}
-
-	/// Shows or takes down a modal's sheet. Returns whether it was shown by
-	/// this call.
-	fn refresh_sheet(&self, widget: &Widget, presented: &Presented, open: bool) -> bool {
-		// What the modal holds decides the sheet's size: the modal itself
-		// covers the viewport.
+	/// Sizes a modal's sheet to what the modal holds, which covers the
+	/// viewport itself. Returns the widget whose page the sheet goes over, or
+	/// `None` while the modal holds nothing.
+	fn fit_sheet(&self, widget: &Widget, presented: &Presented) -> Option<&Widget> {
 		let content = widget
 			.children
 			.iter()
@@ -1566,55 +1619,10 @@ impl UIKitBackend {
 			.filter(|child| !child.is_overlay() && !child.view.isHidden())
 			.map(|child| child.view.frame())
 			.reduce(|a, b| objc2_core_graphics::CGRectUnion(a, b))
-			.filter(|content| content.size.width > 0.0 && content.size.height > 0.0);
-		let below = widget
-			.parent
-			.and_then(|parent| self.live(parent))
-			.and_then(|parent| Self::presenter(&parent.view, presented));
+			.filter(|content| content.size.width > 0.0 && content.size.height > 0.0)?;
+		presented.fit_sheet(&widget.view, content);
 
-		if let (true, Some(content), Some(below)) = (open, content, below) {
-			presented.show_sheet(&widget.view, content, &below, self.animated())
-		} else {
-			presented.hide(self.animated());
-			false
-		}
-	}
-
-	/// Shows or takes down a popover. Returns whether it was shown by this
-	/// call.
-	fn refresh_popover(&self, presented: &Presented, overlay: &Overlay) -> bool {
-		let anchor = overlay
-			.anchor
-			.as_deref()
-			.and_then(|name| self.named(name))
-			.map(|anchor| &*anchor.view);
-		let below = anchor.and_then(|anchor| Self::presenter(anchor, presented));
-
-		if let (true, Some(anchor), Some(below)) = (overlay.open, anchor, below) {
-			presented.show_popover(anchor, overlay.placement, &below, self.animated())
-		} else {
-			presented.hide(self.animated());
-			false
-		}
-	}
-
-	/// Moves focus to the widget named `initial` inside an overlay that has
-	/// just been shown. Without a name, UIKit moves `VoiceOver` into the
-	/// presentation by itself.
-	fn focus_inside(&self, initial: Option<&str>) {
-		let Some(widget) = initial.and_then(|name| self.named(name)) else {
-			return;
-		};
-
-		match &widget.control {
-			Control::Input { field, .. } => {
-				field.becomeFirstResponder();
-			}
-			Control::Area { text, .. } => {
-				text.becomeFirstResponder();
-			}
-			_ => crate::accessibility::move_cursor(&widget.view),
-		}
+		self.live(widget.parent?)
 	}
 
 	/// Moves focus to the widget the batch asks to focus, once its views
@@ -1622,10 +1630,30 @@ impl UIKitBackend {
 	///
 	/// A text field or text area becomes first responder, which raises the
 	/// keyboard. iOS has no keyboard focus for anything else without a
-	/// hardware keyboard, so every other widget takes the `VoiceOver` cursor
-	/// instead. Events stay held back as for the rest of the batch.
-	fn focus_requested(&self, mutations: &MutationList) {
+	/// hardware keyboard. The `VoiceOver` cursor goes to any widget. Events
+	/// stay held back as for the rest of the batch.
+	fn focus_requested(&mut self, mutations: &MutationList) {
+		let rechosen = self.rechosen.take();
 		let Some(id) = mutations.focus_target() else {
+			// `VoiceOver` says that a control is the selected one now only
+			// when it is sent there again.
+			if let Some(view) = rechosen {
+				crate::accessibility::move_cursor(&view);
+
+				return;
+			}
+
+			let rearranged = mutations.mutations().iter().any(|mutation| {
+				matches!(
+					mutation,
+					Mutation::InsertChild { .. } | Mutation::RemoveChild { .. }
+				)
+			});
+
+			if rearranged {
+				crate::accessibility::rearranged();
+			}
+
 			return;
 		};
 		let Some(widget) = self
@@ -1637,15 +1665,7 @@ impl UIKitBackend {
 			return;
 		};
 
-		match &widget.control {
-			Control::Input { field, .. } => {
-				field.becomeFirstResponder();
-			}
-			Control::Area { text, .. } => {
-				text.becomeFirstResponder();
-			}
-			_ => crate::accessibility::move_cursor(&widget.view),
-		}
+		widget.focus_target().take(&self.turns, None);
 	}
 }
 
@@ -1758,7 +1778,14 @@ impl NativeBackend for UIKitBackend {
 		let scrolls = widget.kind == NativeKind::ScrollView
 			&& props.scroll_offset.is_some()
 			&& props.scroll_offset != widget.props.scroll_offset;
+		let was_selected = crate::accessibility::selected_under_cursor(&widget.view, mtm);
 		apply_props(widget, props, mtm);
+		let is_selected = crate::accessibility::selected_under_cursor(&widget.view, mtm);
+		let rechosen = (is_selected != was_selected).then(|| widget.view.clone());
+
+		if rechosen.is_some() {
+			self.rechosen = rechosen;
+		}
 
 		if scrolls {
 			self.scrolls.push(id);
@@ -1792,6 +1819,14 @@ impl NativeBackend for UIKitBackend {
 		// carries its layers along.
 		if resized && let Control::Vector(layers) = &mut widget.control {
 			layers.draw(&widget.view, widget.props.drawing.as_ref());
+		}
+
+		if resized
+			&& let Control::Area {
+				text, placeholder, ..
+			} = &widget.control
+		{
+			fit_placeholder(text, placeholder, widget.props.content_insets);
 		}
 
 		if let Control::Switch { switch, .. } = &widget.control {
@@ -1890,6 +1925,7 @@ impl NativeBackend for UIKitBackend {
 
 		self.widget_mut(parent).children.insert(index, child);
 		self.widget_mut(child).parent = Some(parent);
+		self.refresh_element(parent);
 		self.refresh_unbatched();
 	}
 
@@ -1909,6 +1945,7 @@ impl NativeBackend for UIKitBackend {
 		self.widget_mut(parent)
 			.children
 			.retain(|node| *node != child);
+		self.refresh_element(parent);
 		self.refresh_unbatched();
 	}
 

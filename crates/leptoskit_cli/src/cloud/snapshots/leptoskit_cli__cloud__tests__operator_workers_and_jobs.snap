@@ -1,0 +1,16 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: "[printed(&[\"operator\", \"workers\"]), printed(&[\"operator\", \"jobs\"]),\nprinted(&[\"operator\", \"jobs\", \"--state\", \"abandoned\"]),].join(\"\\n\\n\")"
+---
+ID	NAME	ROLE	SERVES	LAST ASKED
+03030303-0303-0303-0303-030303030303	build-1	build	everyone	2026-12-24 18:49 UTC
+02020202-0202-0202-0202-020202020202	eu-1	cluster	cluster eu-1	2026-12-25 19:41 UTC
+01010101-0101-0101-0101-010101010101	acme-mac	build	organization acme	never (revoked)
+
+ID	KIND	STATE	ATTEMPT	FOR	WORKER	QUEUED
+09090909-0909-0909-0909-090909090909	build_server	queued	0	acme/shop staging #3	-	2026-12-25 01:36 UTC
+08080808-0808-0808-0808-080808080808	destroy_environment	leased	1	-	02020202-0202-0202-0202-020202020202	2026-12-25 01:35 UTC
+
+ID	KIND	STATE	ATTEMPT	FOR	WORKER	QUEUED
+09090909-0909-0909-0909-090909090909	build_server	abandoned	0	acme/shop staging #3	-	2026-12-25 01:36 UTC
+08080808-0808-0808-0808-080808080808	destroy_environment	abandoned	1	-	02020202-0202-0202-0202-020202020202	2026-12-25 01:35 UTC

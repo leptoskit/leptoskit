@@ -258,6 +258,7 @@ fn build_app_builds_with_the_daemon_beside_it() {
 		.status()
 		.unwrap();
 	let output = std::fs::read_to_string(work.join("output.json")).unwrap();
+
 	assert!(built.success(), "{output}");
 	assert!(output.contains(&format!("sha256:{:064}", 7)), "{output}");
 

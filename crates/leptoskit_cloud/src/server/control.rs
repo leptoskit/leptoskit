@@ -31,6 +31,7 @@ use super::Shipping;
 use super::ShippingSettings;
 use super::disabling::Disabling;
 use super::identity::CloudIdentify;
+use super::images::Images;
 use super::jobs;
 use super::jobs::Swept;
 use super::leaving::Leaving;
@@ -143,9 +144,17 @@ pub struct ControlConfig {
 	/// `apps.leptoskit.dev`: a production environment at
 	/// `<project>-<organization>.<domain>`.
 	pub apps_domain: String,
-	/// Where built images are pushed, such as `registry.example.com/leptoskit`:
-	/// each project's under `<registry>/<organization id>/<project id>`.
-	pub registry: String,
+	/// The origin of the relay that gives reviews their public addresses, such
+	/// as `https://relay.apps.leptoskit.dev`: a name under the domain the
+	/// addresses are under. Without one nobody can share a review through this
+	/// cloud.
+	pub relay: Option<String>,
+	/// A registry of the operator's to push built images to, such as
+	/// `registry.example.com/leptoskit`: each project's under
+	/// `<registry>/<organization id>/<project id>`. `None`, and the control
+	/// plane stores them itself, in `storage`, and clusters pull them from
+	/// `origin`.
+	pub registry: Option<String>,
 	/// The prices `preview_release` estimates with, when there are any.
 	pub catalogue: Option<Catalogue>,
 	/// `true` only to run without a price catalogue on purpose, for local
@@ -267,6 +276,10 @@ impl Control {
 	///
 	/// [`ControlError`] when the configuration is refused, or the database
 	/// fails.
+	#[expect(
+		clippy::too_many_lines,
+		reason = "initializes auth, IdP, RPC, Test MCP, and operator routes in one startup sequence"
+	)]
 	pub async fn start(db: &Db, config: ControlConfig) -> Result<Self, ControlError> {
 		let origin = config.origin.trim_end_matches('/').to_owned();
 		let auth = auth(db, &origin, &config)?;
@@ -276,7 +289,7 @@ impl Control {
 			.build()?;
 		let cli_client_id = cli_client(&idp).await?;
 		check_apps_domain(&config.apps_domain)?;
-		check_registry(&config.registry)?;
+		config.registry.as_deref().map(check_registry).transpose()?;
 		check_catalogue(config.catalogue.as_ref(), config.allow_unpriced)?;
 		check_trial(config.trial.as_ref(), config.catalogue.as_ref())?;
 
@@ -294,7 +307,13 @@ impl Control {
 			.map_err(|error| ControlError::Live(format!("jobs listener: {error}")))?
 			.map(Arc::new)
 		};
-		let services = Services::new(
+		let apps: super::users::SharedAppRoutes = match &config.apps {
+			Some(apps) => Arc::clone(apps),
+			None => {
+				Arc::new(super::users::AppRoutesOverHttps::new().map_err(ControlError::Config)?)
+			}
+		};
+		let services = Services::with_app_bridge(
 			db,
 			config.mailer.clone(),
 			origin.clone(),
@@ -329,16 +348,33 @@ impl Control {
 				resolver: config.resolver.clone(),
 				store: store.clone(),
 				apps_domain: config.apps_domain.clone(),
-				registry: config.registry.trim_end_matches('/').to_owned(),
+				relay: config
+					.relay
+					.as_deref()
+					.map(|relay| relay.trim_end_matches('/').to_owned()),
+				images: Images::new(&origin, config.registry.as_deref(), &config.vault),
 				catalogue: config.catalogue.clone(),
 				trial: config.trial.clone(),
 				settings: config.shipping,
 				jobs: jobs_notify,
 				_jobs_listener: jobs_listener,
 			},
+			Some((idp.clone(), Arc::clone(&apps))),
 		);
 		super::pricing::validate_saved(&services).await?;
-		let users = users(&config, &auth, &idp, &services, &cli_client_id)?;
+		let users = super::users::Users::new(
+			CloudIdentify::new(auth.clone(), services.clone(), cli_client_id.clone()),
+			services.clone(),
+			auth.clone(),
+			idp.clone(),
+			Arc::clone(&apps),
+		);
+		let test_mcp = super::test_mcp::TestMcp::new(
+			CloudIdentify::new(auth.clone(), services.clone(), cli_client_id.clone()),
+			services.clone(),
+			idp.clone(),
+			apps,
+		);
 		let identify = CloudIdentify::new(auth.clone(), services.clone(), cli_client_id.clone());
 		let server = Server::new(db.clone()).identify(identify).guard(
 			super::identity::DistributedThrottleGuard::new(services.clone()),
@@ -362,6 +398,7 @@ impl Control {
 			.merge(auth.router())
 			.merge(idp.router())
 			.merge(super::users::router(users))
+			.merge(super::test_mcp::router(test_mcp))
 			.merge(leptoskit_rpc::spec::openapi_router(&spec)?)
 			.route(
 				DISCOVERY_PATH,
@@ -393,7 +430,8 @@ impl Control {
 		// The session layer, then the OAuth provider's outside it: the
 		// provider turns the CLI's access token into a delegation the
 		// session layer then carries.
-		let router = router.layer(auth.layer()).layer(idp.layer());
+		// Pulling an image has its own login, which neither layer knows.
+		let router = super::images::serve(router.layer(auth.layer()).layer(idp.layer()), &services);
 
 		// Asks the payment provider about every running subscription once,
 		// in the background: the first metered export waits for it, and the
@@ -503,29 +541,6 @@ impl Control {
 		)
 		.await
 	}
-}
-
-/// What the console's Users sections reach apps' users with: who calls,
-/// and the apps' own routes, over HTTPS unless `config` says otherwise.
-fn users(
-	config: &ControlConfig,
-	auth: &Auth,
-	idp: &Idp,
-	services: &Services,
-	cli_client_id: &str,
-) -> Result<super::users::Users, ControlError> {
-	let apps = match &config.apps {
-		Some(apps) => Arc::clone(apps),
-		None => Arc::new(super::users::AppRoutesOverHttps::new().map_err(ControlError::Config)?),
-	};
-
-	Ok(super::users::Users::new(
-		CloudIdentify::new(auth.clone(), services.clone(), cli_client_id),
-		services.clone(),
-		auth.clone(),
-		idp.clone(),
-		apps,
-	))
 }
 
 /// `Config` when the control plane has no price catalogue and nobody opted
@@ -876,7 +891,7 @@ fn check_registry(registry: &str) -> Result<(), ControlError> {
 /// since they keep each one's plan, and [`Changes`] holds the cloud's rules
 /// for every change auth makes. A viewer is auth's built-in `member`; a
 /// developer and a billing member see who's in an organisation, as a
-/// viewer does.
+/// viewer does, and a contributor doesn't.
 ///
 /// [`Changes`]: super::organization_changes::Changes
 fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlError> {
@@ -895,6 +910,7 @@ fn auth(db: &Db, origin: &str, config: &ControlConfig) -> Result<Auth, ControlEr
 			roles: [
 				(Role::Developer.auth_name().to_owned(), read_members.clone()),
 				(Role::Billing.auth_name().to_owned(), read_members),
+				(Role::Contributor.auth_name().to_owned(), Vec::new()),
 			]
 			.into(),
 			invitation_page: super::account::INVITATION_PAGE.to_owned(),

@@ -210,16 +210,17 @@ fn site_header() -> HtmlElement {
 					html::button()
 						.id("play-lettering")
 						.attr("type", "button")
-						.attr("aria-label", "Aa Plain lettering")
-						.attr("title", "Plain lettering")
-						.attr("aria-pressed", "false")
+						// Named for what it does, as the theme switch is
+						// (playground.mjs keeps the name in step);
+						// playground.css writes the lettering it switches to
+						// beside "Aa".
+						.attr("aria-label", "Switch to plain lettering")
+						.attr("title", "Switch to plain lettering")
 						.child(html::span().attr("aria-hidden", "true").text("Aa"))
-						.text(" ")
 						.child(
 							html::span()
 								.attr("aria-hidden", "true")
-								.class("play-lettering-word")
-								.text("Plain"),
+								.class("play-lettering-word"),
 						),
 				)
 				.child(

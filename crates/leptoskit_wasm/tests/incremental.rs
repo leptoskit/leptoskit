@@ -408,6 +408,7 @@ fn siblings_and_a_cousin_changed_together_are_patched_in_place() {
 	// Each changed label is updated once, and nothing else.
 	let rebuilt = rebuilt(&mutations);
 	assert_eq!(rebuilt.len(), 3, "{mutations:?}");
+
 	for label in [first, labels[0], labels[1]] {
 		assert!(rebuilt.contains(&label), "{mutations:?}");
 	}

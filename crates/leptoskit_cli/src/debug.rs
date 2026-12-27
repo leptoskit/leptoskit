@@ -439,6 +439,7 @@ fn describe_input(
 				"set dark mode off".to_owned()
 			}
 		}
+		Input::TextScale { factor } => format!("set text size to {:.0}%", factor * 100.0),
 		Input::Clock { unix_ms } => format!("read wall clock ({unix_ms} ms)"),
 		Input::Event {
 			wire_id,
@@ -1249,6 +1250,7 @@ mod tests {
 		.unwrap_err();
 		assert!(error.to_string().contains("no hub is running"));
 		let _ = run(None);
+
 		emit("tree");
 		let _ = std::fs::remove_dir_all(&directory);
 	}

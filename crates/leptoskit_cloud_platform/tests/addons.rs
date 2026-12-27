@@ -1,7 +1,11 @@
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
 use leptoskit_cloud_platform::addons;
+use leptoskit_cloud_platform::config::CLOUDFLARE_CIDRS;
+use leptoskit_cloud_platform::config::EdgeMode;
 use leptoskit_cloud_platform::config::PlatformConfig;
+use leptoskit_cloud_platform::config::Registry;
 use serde_json::Value;
 
 fn snapshot(name: &str, input: &str) {
@@ -226,12 +230,9 @@ fn invalid_input_is_refused() {
 
 #[test]
 fn https_external_registry_and_environment_credentials() {
-	use leptoskit_cloud_platform::config::CLOUDFLARE_CIDRS;
 	use leptoskit_cloud_platform::config::CredentialRef;
-	use leptoskit_cloud_platform::config::EdgeMode;
 	use leptoskit_cloud_platform::config::Node;
 	use leptoskit_cloud_platform::config::Pool;
-	use leptoskit_cloud_platform::config::Registry;
 	let mut config = PlatformConfig::parse(include_str!("../examples/launch.toml")).unwrap();
 	config.edge.mode = EdgeMode::Https;
 	config.edge.cloudflare_cidrs = CLOUDFLARE_CIDRS.iter().map(|s| (*s).into()).collect();
@@ -309,13 +310,13 @@ fn cert_manager_http01_cold_s3_and_zot_ingress_opt_in() {
 	use leptoskit_cloud_platform::config::ColdObjectStorage;
 	use leptoskit_cloud_platform::config::CredentialRef;
 	use leptoskit_cloud_platform::config::CustomDomains;
-	use leptoskit_cloud_platform::config::Registry;
 
 	let mut config = PlatformConfig::parse(include_str!("../examples/launch.toml")).unwrap();
 	config.edge.custom_domains = CustomDomains::CertManager;
 	config.registry = Registry::Zot {
 		auth_secret: "registry-auth".into(),
 		expose_ingress: true,
+		frozen: false,
 	};
 	config.object_storage.cold = Some(ColdObjectStorage {
 		endpoint: "https://s3.us-west-004.backblazeb2.com".into(),
@@ -354,6 +355,7 @@ fn cert_manager_http01_cold_s3_and_zot_ingress_opt_in() {
 	);
 	assert_eq!(cnpg["spec"]["env"][0]["value"], "us-west-004");
 	assert_eq!(cnpg["spec"]["enableSuperuserAccess"], true);
+	assert!(cnpg["spec"]["imageName"].is_null());
 	assert_eq!(
 		cnpg["spec"]["postgresql"]["parameters"]["max_connections"],
 		"300"
@@ -456,6 +458,48 @@ fn full_stack_emits_control_plane_workers_and_ordered_up_plan() {
 			.any(|d| d["kind"] == "Ingress" && d["metadata"]["name"] == "control")
 	);
 
+	// The relay runs the control plane's image, and has none of its secrets.
+	let relay = |kind: &str| {
+		docs.iter()
+			.find(|d| {
+				d["kind"] == kind
+					&& d["metadata"]["name"] == "relay"
+					&& d["metadata"]["namespace"] == "leptoskit-cloud-control"
+			})
+			.unwrap_or_else(|| panic!("the relay's {kind}"))
+	};
+	let deployment = relay("Deployment");
+	let container = &deployment["spec"]["template"]["spec"]["containers"][0];
+	assert_eq!(
+		container["image"],
+		config.control_plane.as_ref().unwrap().image
+	);
+	assert_eq!(container["args"], serde_json::json!(["relay"]));
+	assert_eq!(deployment["spec"]["replicas"], 1);
+	assert!(!deployment.to_string().contains("secretKeyRef"));
+	assert!(!deployment.to_string().contains("volumeMounts"));
+	let origin = format!("https://relay.{}", config.apps_domain);
+	let names_relay = |container: &Value| {
+		container["env"].as_array().unwrap().iter().any(|variable| {
+			variable["name"] == "LEPTOSKIT_CLOUD_RELAY" && variable["value"] == *origin
+		})
+	};
+	assert!(names_relay(container));
+	assert!(docs.iter().any(|d| {
+		d["kind"] == "Deployment"
+			&& d["metadata"]["name"] == "control"
+			&& names_relay(&d["spec"]["template"]["spec"]["containers"][0])
+	}));
+	assert_eq!(
+		relay("IngressRoute")["spec"]["routes"][0]["match"],
+		format!(
+			"HostRegexp(`^(relay|r-[a-z2-7]{{20}}(-before|-after)?)\\.{}$`)",
+			config.apps_domain.replace('.', "\\.")
+		)
+	);
+	assert_eq!(relay("NetworkPolicy")["spec"]["policyTypes"][0], "Egress");
+	relay("Service");
+
 	// 60-workers documents, including valid ClusterProfile ConfigMap JSON.
 	assert!(docs.iter().any(|d| {
 		d["kind"] == "ServiceAccount" && d["metadata"]["name"] == "leptoskit-cloud-worker"
@@ -490,6 +534,7 @@ fn full_stack_emits_control_plane_workers_and_ordered_up_plan() {
 		skip_apply: false,
 		kubeconfig: None,
 		ssh_user: "root".into(),
+		declaration: String::new(),
 	};
 	leptoskit_cloud_platform::up::execute(&config, &options, &mut runner).unwrap();
 	let kubectl: Vec<String> = runner
@@ -547,14 +592,20 @@ fn the_generated_control_plane_carries_a_price_catalogue() {
 	assert_eq!(
 		pod["volumes"],
 		serde_json::json!([
-			{"name": "price-catalogue", "configMap": {"name": "control-price-catalogue"}}
+			{"name": "price-catalogue", "configMap": {"name": "control-price-catalogue"}},
+			// The key that signs with it stays out of the pod.
+			{"name": "postgres-ca", "secret": {
+				"secretName": "control-ca",
+				"items": [{"key": "ca.crt", "path": "ca.crt"}]
+			}}
 		])
 	);
 	let container = &pod["containers"][0];
 	assert_eq!(
 		container["volumeMounts"],
 		serde_json::json!([
-			{"name": "price-catalogue", "mountPath": "/etc/leptoskit", "readOnly": true}
+			{"name": "price-catalogue", "mountPath": "/etc/leptoskit", "readOnly": true},
+			{"name": "postgres-ca", "mountPath": "/etc/leptoskit-postgres", "readOnly": true}
 		])
 	);
 	let env = container["env"].as_array().unwrap();
@@ -564,6 +615,15 @@ fn the_generated_control_plane_carries_a_price_catalogue() {
 			.unwrap_or_else(|| panic!("{name} in the control plane's env"))
 			.clone()
 	};
+	for (name, value) in [
+		(
+			"LEPTOSKIT_CLOUD_DATABASE_URL",
+			"$(LK_CNPG_APP_URI)?sslmode=require",
+		),
+		("PGSSLROOTCERT", "/etc/leptoskit-postgres/ca.crt"),
+	] {
+		assert_eq!(named(name)["value"], value);
+	}
 	assert_eq!(
 		named("LEPTOSKIT_CLOUD_PRICE_CATALOGUE"),
 		serde_json::json!({
@@ -940,6 +1000,41 @@ fn every_control_plane_replica_runs_the_sweeper() {
 	);
 }
 
+/// The control plane keeps its own database apart from the apps', on the
+/// image `CloudNativePG` chooses.
+#[test]
+fn the_postgres_image_reaches_every_shared_cluster_and_no_other() {
+	const IMAGE: &str = "ghcr.io/cloudnative-pg/postgis:18-3.7-system-trixie";
+
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.postgres.shards = 2;
+	config.postgres.image = Some(IMAGE.into());
+	let images: BTreeMap<String, Option<String>> = addons::generate(&config)
+		.unwrap()
+		.values()
+		.map(|content| serde_json::from_str::<Value>(content).unwrap())
+		.filter(|doc| doc["kind"] == "Cluster")
+		.map(|doc| {
+			(
+				format!(
+					"{}/{}",
+					doc["metadata"]["namespace"].as_str().unwrap(),
+					doc["metadata"]["name"].as_str().unwrap()
+				),
+				doc["spec"]["imageName"].as_str().map(str::to_owned),
+			)
+		})
+		.collect();
+	assert_eq!(
+		images,
+		BTreeMap::from([
+			("database/shared".to_owned(), Some(IMAGE.to_owned())),
+			("database/shared-2".to_owned(), Some(IMAGE.to_owned())),
+			("leptoskit-cloud-control/control".to_owned(), None),
+		])
+	);
+}
+
 #[test]
 fn shared_postgres_pooler_and_multi_shard_generation() {
 	use leptoskit_cloud_platform::config::PoolMode;
@@ -1241,8 +1336,7 @@ fn scale_1m_addons_and_per_cluster_secret_inventory_agree() {
 	let config = PlatformConfig::parse(include_str!("../examples/scale-1m.toml")).unwrap();
 	let files = addons::generate(&config).unwrap();
 
-	let mut by_cluster: std::collections::BTreeMap<String, Vec<Value>> =
-		std::collections::BTreeMap::new();
+	let mut by_cluster: BTreeMap<String, Vec<Value>> = BTreeMap::new();
 
 	for (path, content) in &files {
 		let prefix = path.split("/addons/").next().unwrap().to_owned();
@@ -1370,7 +1464,7 @@ fn builds_run_apart_from_the_worker(pod: &Value) {
 	let worker = &pod["containers"][0];
 	assert_eq!(worker["name"], "build-worker");
 	assert_eq!(worker["image"], daemon["image"]);
-	assert_eq!(mounts(worker), ["state", "sockets"]);
+	assert_eq!(mounts(worker), ["state", "workspace", "sockets"]);
 	assert_eq!(
 		worker["securityContext"],
 		serde_json::json!({
@@ -1550,9 +1644,29 @@ fn multi_shard_postgres_wires_cluster_worker_args_env_ca_and_secret_inventory() 
 }
 
 #[test]
-fn a_build_reaches_the_internet_and_the_registry_but_no_other_part_of_the_platform() {
-	let config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
-	let docs: Vec<Value> = addons::generate(&config)
+fn a_build_reaches_the_internet_but_no_other_part_of_the_platform() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	assert_eq!(
+		platform_a_build_reaches(&config),
+		["kube-system", "leptoskit-cloud-control"]
+	);
+
+	// With a Zot of the platform's own, a build worker from before the
+	// control plane kept images still pushes there.
+	config.registry = Registry::Zot {
+		auth_secret: "registry-auth".into(),
+		expose_ingress: false,
+		frozen: false,
+	};
+	assert_eq!(
+		platform_a_build_reaches(&config),
+		["kube-system", "leptoskit-cloud-control", "registry"]
+	);
+}
+
+/// The platform's namespaces the build worker's policy lets a build reach.
+fn platform_a_build_reaches(config: &PlatformConfig) -> Vec<String> {
+	let docs: Vec<Value> = addons::generate(config)
 		.unwrap()
 		.values()
 		.map(|content| serde_json::from_str(content).unwrap())
@@ -1586,13 +1700,276 @@ fn a_build_reaches_the_internet_and_the_registry_but_no_other_part_of_the_platfo
 	for private in ["10.0.0.0/8", "169.254.0.0/16", "192.168.0.0/16"] {
 		assert!(blocked.contains(&Value::from(private)), "{private}");
 	}
-	let namespaces: Vec<&Value> = to
-		.iter()
-		.map(|to| &to["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"])
-		.filter(|name| !name.is_null())
-		.collect();
+	to.iter()
+		.filter_map(|to| {
+			to["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"].as_str()
+		})
+		.map(str::to_owned)
+		.collect()
+}
+
+/// Images stay with the control plane unless the operator names a registry
+/// of their own.
+#[test]
+fn the_control_plane_is_told_where_images_go() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	let told = |config: &PlatformConfig| -> Vec<(String, String)> {
+		addons::generate(config)
+			.unwrap()
+			.values()
+			.map(|content| serde_json::from_str::<Value>(content).unwrap())
+			.find(|d| d["kind"] == "Deployment" && d["metadata"]["name"] == "control")
+			.expect("the control plane")["spec"]["template"]["spec"]["containers"][0]["env"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.filter(|variable| {
+				["LEPTOSKIT_CLOUD_IMAGES", "LEPTOSKIT_CLOUD_REGISTRY"]
+					.contains(&variable["name"].as_str().unwrap())
+			})
+			.map(|variable| {
+				(
+					variable["name"].as_str().unwrap().to_owned(),
+					variable["value"].as_str().unwrap().to_owned(),
+				)
+			})
+			.collect()
+	};
+	let cloud = [("LEPTOSKIT_CLOUD_IMAGES".to_owned(), "cloud".to_owned())];
+	assert_eq!(told(&config), cloud);
+
+	config.registry = Registry::Zot {
+		auth_secret: "registry-auth".into(),
+		expose_ingress: false,
+		frozen: false,
+	};
+	assert_eq!(told(&config), cloud);
+
+	config.registry = Registry::External {
+		host: "registry.example.com".into(),
+		pull_secret: "pull-credentials".into(),
+	};
 	assert_eq!(
-		namespaces,
-		["kube-system", "leptoskit-cloud-control", "registry"]
+		told(&config),
+		[
+			("LEPTOSKIT_CLOUD_IMAGES".to_owned(), "registry".to_owned()),
+			(
+				"LEPTOSKIT_CLOUD_REGISTRY".to_owned(),
+				"registry.example.com/leptoskit".to_owned()
+			),
+		]
 	);
+}
+
+/// The documents of a declaration, by kind and name.
+fn named(config: &PlatformConfig) -> BTreeMap<(String, String), Value> {
+	addons::generate(config)
+		.unwrap()
+		.values()
+		.map(|text| {
+			let document: Value = serde_json::from_str(text).unwrap();
+			let said = |value: &Value| value.as_str().unwrap().to_owned();
+			(
+				(said(&document["kind"]), said(&document["metadata"]["name"])),
+				document,
+			)
+		})
+		.collect()
+}
+
+/// A write-ahead log alone restores nothing.
+#[test]
+fn every_database_is_backed_up_in_full() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.postgres.shards = 2;
+	let documents = named(&config);
+	let databases = documents
+		.iter()
+		.filter(|((kind, _), document)| {
+			kind == "Cluster" && document["apiVersion"] == "postgresql.cnpg.io/v1"
+		})
+		.map(|((_, name), database)| (name, database))
+		.collect::<Vec<_>>();
+	assert_eq!(databases.len(), 3);
+
+	for (name, database) in databases {
+		let backup = &documents[&("ScheduledBackup".to_owned(), format!("{name}-daily"))];
+		assert_eq!(
+			backup["metadata"]["namespace"],
+			database["metadata"]["namespace"]
+		);
+		assert_eq!(backup["spec"]["cluster"]["name"], **name);
+		assert_eq!(backup["spec"]["immediate"], true);
+	}
+}
+
+/// Traefik answers a route with `tls` only over TLS, and a tunnel comes in
+/// without it.
+#[test]
+fn the_relay_answers_the_way_the_edge_comes_in() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	let route = |config: &PlatformConfig| {
+		let spec = named(config)[&("IngressRoute".to_owned(), "relay".to_owned())]["spec"].clone();
+		(spec["entryPoints"].clone(), spec.get("tls").cloned())
+	};
+	assert_eq!(route(&config), (serde_json::json!(["web"]), None));
+
+	config.edge.mode = EdgeMode::Https;
+	config.edge.cloudflare_cidrs = CLOUDFLARE_CIDRS.iter().map(|&cidr| cidr.into()).collect();
+	assert_eq!(
+		route(&config),
+		(
+			serde_json::json!(["websecure"]),
+			Some(serde_json::json!({}))
+		)
+	);
+}
+
+#[test]
+fn a_frozen_zot_is_left_alone_and_still_let_through() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	let zot = |frozen| Registry::Zot {
+		auth_secret: "registry-auth".into(),
+		expose_ingress: false,
+		frozen,
+	};
+	config.registry = zot(false);
+	let mut managed = named(&config);
+	config.registry = zot(true);
+	let frozen = named(&config);
+
+	let chart = ("HelmChart".to_owned(), "zot".to_owned());
+	assert!(managed.remove(&chart).is_some());
+	assert_eq!(frozen, managed);
+}
+
+#[test]
+fn the_control_plane_s_backups_can_have_a_key_of_their_own() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.control_plane.as_mut().unwrap().backup_secret = Some("control-backups".into());
+	let documents = named(&config);
+	let keys = |cluster: &str| {
+		documents[&("Cluster".to_owned(), cluster.to_owned())]["spec"]["backup"]["barmanObjectStore"]
+			["s3Credentials"]
+			.clone()
+	};
+	assert_eq!(
+		keys("control"),
+		serde_json::json!({
+			"accessKeyId": {"name": "control-backups", "key": "ACCESS_KEY_ID"},
+			"secretAccessKey": {"name": "control-backups", "key": "SECRET_ACCESS_KEY"}
+		})
+	);
+	assert_eq!(keys("shared")["accessKeyId"]["name"], "object-storage");
+	assert!(
+		documents[&("ConfigMap".to_owned(), "required-secrets".to_owned())]["data"]
+			["requirements.json"]
+			.as_str()
+			.unwrap()
+			.contains("control-backups")
+	);
+}
+
+#[test]
+fn a_tunnel_that_ends_tls_needs_no_certificate_at_the_origin() {
+	let mut config = PlatformConfig::parse(include_str!("../examples/full-stack.toml")).unwrap();
+	config.addons.cloudflare_api_secret = None;
+	let documents = named(&config);
+
+	for kind in ["ClusterIssuer", "Certificate", "TLSStore"] {
+		assert!(documents.keys().all(|(of, _)| of != kind), "{kind}");
+	}
+	let secrets = &documents[&("ConfigMap".to_owned(), "required-secrets".to_owned())]["data"]["requirements.json"];
+	assert!(!secrets.as_str().unwrap().contains("api-token"));
+	assert!(secrets.as_str().unwrap().contains("cloudflare-tunnel"));
+
+	config.registry = Registry::Zot {
+		auth_secret: "registry-auth".into(),
+		expose_ingress: true,
+		frozen: false,
+	};
+	let error = addons::generate(&config).unwrap_err().to_string();
+	assert!(error.contains("cloudflare_api_secret"), "{error}");
+}
+
+#[test]
+fn a_release_may_start_an_update_and_nothing_else() {
+	let declaration = format!(
+		"image_pull_secret = \"platform-pull\"\n{}\n[updates]\n",
+		include_str!("../examples/full-stack.toml")
+	);
+	let config = PlatformConfig::parse(&declaration).unwrap();
+	let documents: Vec<Value> = addons::generate(&config)
+		.unwrap()
+		.into_iter()
+		.filter(|(path, _)| path.contains("/70-updates-"))
+		.map(|(_, text)| serde_json::from_str(&text).unwrap())
+		.collect();
+	let place = |kind: &str, name: &str| {
+		documents
+			.iter()
+			.position(|document| document["kind"] == kind && document["metadata"]["name"] == name)
+			.unwrap_or_else(|| panic!("no {kind}/{name}"))
+	};
+
+	// It may only read the template, start Jobs and follow them.
+	let role = &documents[place("Role", "leptoskit-release-updates")];
+	assert_eq!(role["metadata"]["namespace"], "leptoskit-platform");
+	for rule in role["rules"].as_array().unwrap() {
+		for verb in rule["verbs"].as_array().unwrap() {
+			let verb = verb.as_str().unwrap();
+			assert!(
+				matches!(verb, "get" | "list" | "watch" | "create"),
+				"{rule}"
+			);
+			assert!(verb != "create" || rule["resources"] == serde_json::json!(["jobs"]));
+		}
+		assert_ne!(rule["resources"], serde_json::json!(["secrets"]));
+	}
+
+	// And the Jobs are held to the template before that is allowed.
+	let policy = place("ValidatingAdmissionPolicy", "leptoskit-release-updates");
+	let policy_binding = place(
+		"ValidatingAdmissionPolicyBinding",
+		"leptoskit-release-updates",
+	);
+	let binding = place("RoleBinding", "leptoskit-release-updates");
+	assert!(policy < binding && policy_binding < binding);
+	assert_eq!(
+		documents[policy]["spec"]["matchConditions"][0]["expression"],
+		"request.userInfo.username == 'leptoskit-release'"
+	);
+	assert_eq!(
+		documents[policy_binding]["spec"]["validationActions"],
+		serde_json::json!(["Deny"])
+	);
+	assert_eq!(
+		documents[binding]["subjects"][0]["name"],
+		"leptoskit-release"
+	);
+
+	// The template sleeps, and runs the image the cluster has.
+	let template = &documents[place("CronJob", "platform-update")];
+	assert_eq!(template["spec"]["suspend"], true);
+	let pod = &template["spec"]["jobTemplate"]["spec"]["template"]["spec"];
+	assert_eq!(
+		pod["containers"][0]["image"],
+		config.workers.as_ref().unwrap().cluster_image
+	);
+	assert_eq!(pod["imagePullSecrets"][0]["name"], "platform-pull");
+}
+
+#[test]
+fn the_declaration_is_kept_as_written_and_apart_from_the_generated_files() {
+	let declaration = format!(
+		"# A note of the operator's.\n{}\n[updates]\n",
+		include_str!("../examples/full-stack.toml")
+	);
+	let config = PlatformConfig::parse(&declaration).unwrap();
+	let kept = addons::declarations(&config, &declaration).unwrap();
+	assert_eq!(kept.len(), 1);
+	let (path, text) = kept.first_key_value().unwrap();
+	assert!(!addons::generate(&config).unwrap().contains_key(path));
+	let document: Value = serde_json::from_str(text).unwrap();
+	assert_eq!(document["data"]["platform.toml"], declaration);
 }

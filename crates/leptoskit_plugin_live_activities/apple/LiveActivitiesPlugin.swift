@@ -219,10 +219,13 @@ private final class SystemLiveActivityService: LiveActivityService {
 
     func waitPushToStartToken() async throws -> Data {
         guard #available(iOS 17.2, *) else { throw PluginError.unavailable }
+
         for await token in Activity<LeptosKitLiveActivityAttributes>.pushToStartTokenUpdates {
             try Task.checkCancellation()
+
             return Data(token)
         }
+
         throw PluginError.unavailable
     }
 
@@ -296,11 +299,13 @@ public final class LiveActivitiesPlugin: NativePlugin {
             _ = try payload.withUnsafeBytes { try AndroidLiveUpdateMessage($0) }
             throw PluginError.unavailable
         }
+
         if method == 11 {
             _ = try payload.withUnsafeBytes { bytes -> String in
                 var reader = try Reader(bytes, maximum: 68)
                 let id = try reader.identifier()
                 try reader.finish()
+
                 return id
             }
             throw PluginError.unavailable
@@ -374,6 +379,7 @@ public final class LiveActivitiesPlugin: NativePlugin {
             return try encodeList(service.list())
         case 7:
             guard payload.count == 0 else { throw PluginError.invalidArgument }
+
             guard !closed else { throw PluginError.cancelled }
             try Task.checkCancellation()
             let token: Data
@@ -543,9 +549,11 @@ private struct ScheduleMessage {
             throw PluginError.invalidArgument
         }
         let score = Float(bitPattern: try reader.u32())
+
         guard score.isFinite, score >= 0.0, score <= 1.0 else {
             throw PluginError.invalidArgument
         }
+
         relevanceScore = Double(score)
         switch try reader.u32() {
         case 0: allowPushToStart = false
@@ -583,34 +591,43 @@ private struct AndroidLiveUpdateMessage {
     init(_ bytes: UnsafeRawBufferPointer) throws {
         var reader = try Reader(bytes, maximum: 4096)
         _ = try reader.identifier()
+
         guard try reader.u32() == 1 else { throw PluginError.invalidArgument }
         _ = try reader.text(maximum: 128, required: true)
         _ = try reader.text(maximum: 256, required: false)
         _ = try reader.text(maximum: 32, required: false)
         let progress = Float(bitPattern: try reader.u32())
+
         guard progress.isFinite, progress >= 0.0, progress <= 1.0 else {
             throw PluginError.invalidArgument
         }
+
         let segmentCount = Int(try reader.u32())
+
         guard segmentCount <= 8 else { throw PluginError.tooLarge }
+
         for _ in 0..<segmentCount {
             let length = try reader.u32()
+
             guard (1...10_000).contains(length) else { throw PluginError.invalidArgument }
             switch try reader.u32() {
             case 0: break
             case 1:
                 let hex = try reader.text(maximum: 7, required: true)
+
                 guard isValidHexColor(hex) else { throw PluginError.invalidArgument }
             default:
                 throw PluginError.invalidArgument
             }
         }
+
         try reader.finish()
     }
 }
 
 private func isValidHexColor(_ value: String) -> Bool {
     let utf8 = Array(value.utf8)
+
     guard utf8.count == 7, utf8[0] == 35 else { return false }
     return utf8[1...].allSatisfy {
         (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)

@@ -201,6 +201,7 @@ impl Intent {
 		let package = optional(&mut input, MAX_NAME_BYTES, validate::package)?;
 		let component = optional(&mut input, MAX_NAME_BYTES, validate::class)?;
 		let categories = categories(&mut input)?;
+
 		let extras = Extras::decode(&mut input)?;
 		input.finish()?;
 

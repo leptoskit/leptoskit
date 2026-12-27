@@ -22,6 +22,7 @@ pub use reporter::Batch;
 pub use reporter::CommitRecord;
 pub use reporter::Guest;
 pub use reporter::Highlight;
+pub use reporter::Outline;
 pub use reporter::Reporter;
 pub use reporter::Source;
 
@@ -81,6 +82,11 @@ impl HostAgent {
 		})
 	}
 
+	/// Whether both are the same session with the same hub.
+	fn is(&self, other: &Self) -> bool {
+		self.session == other.session && self.hub == other.hub
+	}
+
 	/// The hub's session id.
 	#[must_use]
 	pub fn session(&self) -> &SessionId {
@@ -95,6 +101,20 @@ impl HostAgent {
 	/// [`SessionGone`] when it no longer knows the session.
 	pub fn report(&self, events: &[Event]) -> anyhow::Result<()> {
 		post(&self.agent, &self.events_url(), events)
+	}
+
+	/// Closes the session: the app reports elsewhere from here on. A hub that
+	/// doesn't hear it forgets the session after a while.
+	///
+	/// # Errors
+	///
+	/// When the hub is unreachable or refuses.
+	pub fn end(&self) -> anyhow::Result<()> {
+		post(
+			&self.agent,
+			&format!("{}/agent/sessions/{}/end", self.hub, self.session.0),
+			&serde_json::json!({}),
+		)
 	}
 
 	/// Long-poll for the commands after the last one received. The hub

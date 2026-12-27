@@ -2,7 +2,7 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
-button "LeptosKit Cloud: your projects"
+link "LeptosKit Cloud: your projects"
 button "Switch to dark appearance"
 heading(1) "You're on the waitlist"
 text "You joined on 1\u{a0}December\u{a0}2026. An email goes to ana@example.com when you're let in."

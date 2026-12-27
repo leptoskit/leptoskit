@@ -203,6 +203,7 @@ async fn operators_find_accounts_and_see_what_their_owners_see() {
 		assert_eq!(by_id.len(), 1);
 		assert_eq!(by_id[0].id, ada_id);
 		assert_eq!(operator.search("example.").await.unwrap().len(), 2);
+
 		assert_eq!(operator.search("").await.unwrap().len(), 3);
 		assert!(operator.search("nobody").await.unwrap().is_empty());
 		assert_eq!(operator.search("%").await.unwrap().len(), 3);
@@ -216,6 +217,7 @@ async fn operators_find_accounts_and_see_what_their_owners_see() {
 		assert_eq!(overview.devices.len(), 1);
 		assert!(!overview.devices[0].current);
 		assert_eq!(overview.devices[0].browser.as_deref(), Some("Firefox"));
+
 		assert!(
 			overview
 				.activity
@@ -404,6 +406,7 @@ async fn operators_page_through_accounts_sign_them_out_and_sum_up() {
 			example.iter().map(|found| found.id).collect::<Vec<_>>(),
 			[ada_id]
 		);
+
 		assert!(
 			operator
 				.search_before(&ada_id.to_string(), Some(ada_id))
@@ -575,6 +578,7 @@ async fn the_routes_serve_operators_and_the_admins_tokens() {
 	let support = try_sign_in(&auth, &mailbox, "support@notes.example", &bearer)
 		.await
 		.unwrap();
+
 	let access = support.tokens().unwrap().access_token;
 	let router = Router::new().merge(auth.router()).layer(auth.layer());
 
@@ -736,6 +740,7 @@ async fn the_admin_reaches_the_routes_with_the_operators_token() {
 			.0,
 		204
 	);
+
 	assert_eq!(
 		call(
 			&admin(&["operate"], 1),
@@ -762,6 +767,7 @@ async fn an_operator_signs_in_as_someone_for_an_hour() {
 		let support = sign_in(&auth, &mailbox, "support@notes.example").await;
 		let support_id = support.session.account_id;
 		let other = sign_in(&auth, &mailbox, "support2@notes.example").await;
+
 		let operator = auth.operator(&support.signed_in()).await.unwrap();
 
 		assert!(matches!(

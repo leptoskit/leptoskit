@@ -3,7 +3,7 @@ source: examples/demo_service/tests/schema_snapshot.rs
 expression: snapshot
 ---
 {
-  "admin_schema_json": "873834713390d36ca8f934adec8d776326c1904cd66e3d20656340ee1751eb9a",
+  "admin_schema_json": "a6859201a1b0041c48ed5e88a870f6a4a9370d935e2d1c25cd6e5b5ac79fd64d",
   "admin_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -52,6 +52,9 @@ expression: snapshot
       "auth_setup_links_organization_id_key",
       "auth_setup_links_token_hash_key",
       "auth_sso_connections_organization_id_key",
+      "auth_test_accounts_account_id_key",
+      "auth_test_accounts_expires_at_idx",
+      "auth_test_accounts_run_id_idx",
       "auth_totp_account_id_key",
       "auth_wallets_account_id_idx",
       "auth_wallets_chain_address_key",
@@ -90,6 +93,7 @@ expression: snapshot
       "environment_placements_environment_id_key",
       "environment_placements_hostname_key",
       "environment_statuses_environment_id_key",
+      "environment_test_policies_environment_id_key",
       "environments_project_id_name_key",
       "event_schemas_name_idx",
       "events_distinct_id_timestamp_idx",
@@ -118,8 +122,12 @@ expression: snapshot
       "idp_pushed_requests_handle_hash_key",
       "idp_refresh_tokens_token_hash_key",
       "idp_signing_keys_kid_key",
+      "image_objects_expires_at_idx",
+      "image_objects_project_id_digest_key",
       "ingestion_warnings_at_idx",
       "insights_created_at_idx",
+      "invitation_projects_invitation_id_project_id_key",
+      "invitation_projects_project_id_idx",
       "jobs_deployment_id_idx",
       "jobs_state_created_at_idx",
       "live_changes_txid_idx",
@@ -156,6 +164,8 @@ expression: snapshot
       "plan_grants_expires_at_idx",
       "plan_grants_organization_id_key",
       "price_catalogues_slot_key",
+      "project_access_membership_id_project_id_key",
+      "project_access_project_id_idx",
       "projects_organization_id_slug_key",
       "push_acceptances_accepted_at_idx",
       "push_acceptances_delivery_key",
@@ -225,6 +235,7 @@ expression: snapshot
       "auth_sessions",
       "auth_setup_links",
       "auth_sso_connections",
+      "auth_test_accounts",
       "auth_totp",
       "auth_wallets",
       "billing_accounts",
@@ -247,6 +258,7 @@ expression: snapshot
       "domains",
       "environment_placements",
       "environment_statuses",
+      "environment_test_policies",
       "environments",
       "event_definitions",
       "event_schemas",
@@ -265,9 +277,11 @@ expression: snapshot
       "idp_pushed_requests",
       "idp_refresh_tokens",
       "idp_signing_keys",
+      "image_objects",
       "ingest_ticks",
       "ingestion_warnings",
       "insights",
+      "invitation_projects",
       "jobs",
       "live_changes",
       "live_commits",
@@ -289,6 +303,7 @@ expression: snapshot
       "persons",
       "plan_grants",
       "price_catalogues",
+      "project_access",
       "projects",
       "push_acceptances",
       "push_deliveries",
@@ -356,8 +371,8 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 349,
-    "sql_sha256": "59732e8705871c98bb785b44e053b18ea144904f7e2ca14e195e0931d8aaa601"
+    "objects": 364,
+    "sql_sha256": "02879ff45922ac59e2906a602f9b0be18cf2a0a94782782fab26d3dca3124655"
   },
   "analytics_sqlite_master": {
     "names": [
@@ -438,8 +453,8 @@ expression: snapshot
     "objects": 11,
     "sql_sha256": "bbf053fc26946fc27ad5b928e6112e5c3ba51165d2d6fbd77854eb87823ff70f"
   },
-  "fingerprint": "fec088c0c3a84925ea71afeb8df6f1697bda261b14f8ac346b07e9051ce9b582",
-  "format": 28,
+  "fingerprint": "5fd5a4e73016e58251274892258a4e3fbc1540bb5b652b3f3c7957e156eb0a5c",
+  "format": 32,
   "site_sqlite_master": {
     "names": [
       "admin_people_account_id_key",
@@ -488,6 +503,9 @@ expression: snapshot
       "auth_setup_links_organization_id_key",
       "auth_setup_links_token_hash_key",
       "auth_sso_connections_organization_id_key",
+      "auth_test_accounts_account_id_key",
+      "auth_test_accounts_expires_at_idx",
+      "auth_test_accounts_run_id_idx",
       "auth_totp_account_id_key",
       "auth_wallets_account_id_idx",
       "auth_wallets_chain_address_key",
@@ -526,6 +544,7 @@ expression: snapshot
       "environment_placements_environment_id_key",
       "environment_placements_hostname_key",
       "environment_statuses_environment_id_key",
+      "environment_test_policies_environment_id_key",
       "environments_project_id_name_key",
       "event_schemas_name_idx",
       "events_distinct_id_timestamp_idx",
@@ -554,8 +573,12 @@ expression: snapshot
       "idp_pushed_requests_handle_hash_key",
       "idp_refresh_tokens_token_hash_key",
       "idp_signing_keys_kid_key",
+      "image_objects_expires_at_idx",
+      "image_objects_project_id_digest_key",
       "ingestion_warnings_at_idx",
       "insights_created_at_idx",
+      "invitation_projects_invitation_id_project_id_key",
+      "invitation_projects_project_id_idx",
       "jobs_deployment_id_idx",
       "jobs_state_created_at_idx",
       "live_changes_txid_idx",
@@ -592,6 +615,8 @@ expression: snapshot
       "plan_grants_expires_at_idx",
       "plan_grants_organization_id_key",
       "price_catalogues_slot_key",
+      "project_access_membership_id_project_id_key",
+      "project_access_project_id_idx",
       "projects_organization_id_slug_key",
       "push_acceptances_accepted_at_idx",
       "push_acceptances_delivery_key",
@@ -661,6 +686,7 @@ expression: snapshot
       "auth_sessions",
       "auth_setup_links",
       "auth_sso_connections",
+      "auth_test_accounts",
       "auth_totp",
       "auth_wallets",
       "billing_accounts",
@@ -683,6 +709,7 @@ expression: snapshot
       "domains",
       "environment_placements",
       "environment_statuses",
+      "environment_test_policies",
       "environments",
       "event_definitions",
       "event_schemas",
@@ -701,9 +728,11 @@ expression: snapshot
       "idp_pushed_requests",
       "idp_refresh_tokens",
       "idp_signing_keys",
+      "image_objects",
       "ingest_ticks",
       "ingestion_warnings",
       "insights",
+      "invitation_projects",
       "jobs",
       "live_changes",
       "live_commits",
@@ -725,6 +754,7 @@ expression: snapshot
       "persons",
       "plan_grants",
       "price_catalogues",
+      "project_access",
       "projects",
       "push_acceptances",
       "push_deliveries",
@@ -792,7 +822,7 @@ expression: snapshot
       "live_topic_subscriptions_insert",
       "live_topic_subscriptions_update"
     ],
-    "objects": 349,
-    "sql_sha256": "59732e8705871c98bb785b44e053b18ea144904f7e2ca14e195e0931d8aaa601"
+    "objects": 364,
+    "sql_sha256": "02879ff45922ac59e2906a602f9b0be18cf2a0a94782782fab26d3dca3124655"
   }
 }

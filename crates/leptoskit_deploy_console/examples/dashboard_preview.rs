@@ -115,6 +115,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 		.nth(1)
 		.unwrap_or_else(|| "target/deployment-dashboard.html".into());
 	std::fs::write(&path, html)?;
+
 	println!("{path}");
 	Ok(())
 }

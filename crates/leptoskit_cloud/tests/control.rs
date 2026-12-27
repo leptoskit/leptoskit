@@ -10,12 +10,15 @@
 mod support;
 
 use leptoskit_cloud::server::Control;
+use support::access;
 use support::disabling;
 use support::grants;
 use support::leaving;
 use support::merging;
 use support::organizations;
 use support::scenarios;
+use support::sharing;
+use support::transfers;
 use support::waitlist;
 
 #[tokio::test]
@@ -95,8 +98,85 @@ async fn merging_an_account_retires_its_credentials_and_moves_its_memberships() 
 }
 
 #[tokio::test]
+async fn merging_an_account_moves_its_roles_on_projects() {
+	merging::merging_an_account_moves_its_roles_on_projects(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_contributor_works_on_the_projects_they_are_given() {
+	access::a_contributor_works_on_the_projects_they_are_given(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_projects_admin_says_who_works_on_it() {
+	access::a_projects_admin_says_who_works_on_it(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn an_invitation_brings_its_projects() {
+	access::an_invitation_brings_its_projects(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_token_reaches_the_projects_its_maker_does() {
+	access::a_token_reaches_the_projects_its_maker_does(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_transferred_project_keeps_running() {
+	transfers::a_transferred_project_keeps_running(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn only_who_runs_both_ends_transfers_a_project() {
+	transfers::only_who_runs_both_ends_transfers_a_project(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_transfer_waits_for_what_is_under_way() {
+	transfers::a_transfer_waits_for_what_is_under_way(&support::app().await).await;
+}
+
+#[tokio::test]
+async fn a_transfer_fits_the_plan_it_goes_to() {
+	let till = support::subscriptions::Till::default();
+	let app = support::app_with(sqlite().await, grants::granting_with_scale_limits(&till)).await;
+	transfers::a_transfer_fits_the_plan_it_goes_to(&app).await;
+}
+
+#[tokio::test]
 async fn disabling_an_account_stops_its_api_tokens() {
 	disabling::disabling_an_account_stops_its_api_tokens(&support::app().await).await;
+}
+
+async fn sharing_app() -> support::App {
+	let db = leptoskit_db::testing::sqlite_migrated(leptoskit_cloud::MIGRATIONS).await;
+	support::app_with(db, |config| config.relay = Some(sharing::RELAY.to_owned())).await
+}
+
+#[tokio::test]
+async fn a_ticket_lets_an_account_in_at_the_relay() {
+	sharing::a_ticket_lets_an_account_in_at_the_relay(&sharing_app().await).await;
+}
+
+#[tokio::test]
+async fn the_relay_takes_no_other_token() {
+	sharing::the_relay_takes_no_other_token(&sharing_app().await).await;
+}
+
+#[tokio::test]
+async fn a_review_opens_to_who_may_deploy_it() {
+	sharing::a_review_opens_to_who_may_deploy_it(&sharing_app().await).await;
+}
+
+#[tokio::test]
+async fn an_entry_opens_only_its_own_review() {
+	sharing::an_entry_opens_only_its_own_review(&sharing_app().await).await;
+}
+
+#[tokio::test]
+async fn a_cloud_without_a_relay_shares_no_reviews() {
+	sharing::a_cloud_without_a_relay_shares_no_reviews(&support::app().await).await;
 }
 
 /// The CLI's client is registered once, however often the server starts.
@@ -445,6 +525,7 @@ async fn a_trial_needs_a_plan_in_the_catalogue() {
 		};
 		assert!(error.to_string().contains("trial"), "{error}");
 	}
+
 	// Without a catalogue, nothing is a plan.
 	let db = sqlite().await;
 	let mut config = support::config(storage.path());
@@ -555,14 +636,17 @@ async fn concurrent_acceptances_of_an_invitation_answer_alike() {
 fn words_of(html: &str) -> String {
 	let mut words = String::with_capacity(html.len());
 	let mut in_tag = false;
+
 	for character in html.chars() {
 		match character {
 			'<' => in_tag = true,
 			'>' => in_tag = false,
+
 			other if !in_tag => words.push(other),
 			_ => {}
 		}
 	}
+
 	words
 }
 
@@ -670,6 +754,7 @@ async fn environment_variable_changes_email_all_active_admins_with_warning() {
 		assert!(mail.text.contains("Didn't recognise this?"));
 		assert!(!mail.text.contains("SUPER-SECRET-SMTP-PASS"));
 		assert!(!mail.text.contains("new@example.test"));
+
 		assert!(!mail.text.contains("old@example.test"));
 		assert!(!mail.text.contains("SECRET-VAULT-RING-V1"));
 
@@ -686,6 +771,7 @@ async fn environment_variable_changes_email_all_active_admins_with_warning() {
 		assert!(
 			html.contains("Didn&#x27;t recognise this?") || html.contains("Didn't recognise this?")
 		);
+
 		assert!(!html.contains("SUPER-SECRET-SMTP-PASS"));
 		assert!(!html.contains("new@example.test"));
 	}
@@ -751,6 +837,7 @@ async fn vault_key_rotation_and_retirement_env_change_alerts() {
 	let vault_k2_k1 = Keys::parse(&rotated_ring).expect("rotated key ring");
 	let mut rotated_env = base_env;
 	rotated_env.insert("LEPTOSKIT_CLOUD_VAULT_KEYS", &rotated_ring);
+
 	let rotated = support::app_with(db.clone(), |config| {
 		config.vault = vault_k2_k1;
 		config.environment_variables = rotated_env.clone();
@@ -865,6 +952,7 @@ async fn operator_pricing_survives_restart_and_preserves_personal_exceptions() {
 		.await
 		.expect(200)
 		.json();
+
 	assert_eq!(initial["effective"]["projects"], 1);
 	let limits = |overrides: Value| {
 		app.call(
@@ -988,6 +1076,7 @@ async fn operator_pricing_survives_restart_and_preserves_personal_exceptions() {
 		.expect(200)
 		.json();
 	assert_eq!(reset["plan"], "hobby");
+
 	assert!(reset["effective"]["projects"].is_null());
 	assert_eq!(
 		leptoskit_cloud::tables::AuditEvent::query()
@@ -1041,6 +1130,7 @@ async fn changing_one_organisations_scale_limits_affects_environment_updates() {
 			user,
 		)
 	};
+
 	update().await.refused(403, "quota_exceeded");
 	app.call(
 		"set_organization_limits",

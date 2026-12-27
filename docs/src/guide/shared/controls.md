@@ -68,6 +68,8 @@ View()
 
 `Keyboard` offers `Text`, `Email`, `Number`, `Decimal`, `Phone`, `Url`, and `Search`. `Capitalize` offers `None`, `Words`, `Sentences`, and `Characters`. `SubmitLabel` offers `Done`, `Go`, `Next`, `Search`, and `Send`. `read_only` refuses edits but keeps the field selectable and copyable, and is announced as `aria-readonly`.
 
+A `NumberInput` without a `keyboard` gets digits, a decimal separator, and a minus sign on phones, as `<input type="number">` does. Ask for `Number` when it only takes whole numbers from zero.
+
 What each platform honours:
 
 - The web gets a matching `type` (`email`, `tel`, `url`, `search`), or an `inputmode` (`numeric`, `decimal`) where HTML has no type, plus `readonly`, `maxlength`, `autocapitalize`, `autocorrect`, `spellcheck`, and `enterkeyhint`.
@@ -78,6 +80,22 @@ What each platform honours:
 - Windows sends `EM_SETREADONLY` and `EM_LIMITTEXT`. Other hints are no-ops there.
 
 Text the application sets is never rewritten by capitalization or correction; they shape what the person types.
+
+### Whose text is it
+
+A field with a `value` shows that value. After each change it goes back to the value you render next, so an edit you refuse disappears. This is what the examples above do.
+
+A field without a `value` belongs to the person typing in it. It keeps what they type while the rest of the screen redraws, and `.on_change` still tells you about each edit. Leave the value out when you only need the text once, such as when a form is sent:
+
+```rust
+TextInput()
+	.aria_label("Search")
+	.on_change(move |next| query.set(next.to_owned()))
+```
+
+To empty such a field, give it a `value("")` for one render. Taking a value away empties the field too.
+
+This works the same way in `TextInput`, `PasswordInput`, `TextArea`, and `NumberInput`, on every platform.
 
 ## Ask for a date or a time
 
@@ -186,6 +204,8 @@ pub fn Preferences(
 
 `on_toggle` receives a proposed boolean. `on_value_change` receives a proposed slider value. Both renderers restore the committed value if the application rejects the proposal. Related radios share a validated `RadioGroup` and application-owned selection.
 
+`on_focus` runs when focus comes to a control and `on_blur` when it leaves, whether the person moves it or your app does. A container hears of the controls inside it. Check what was typed in a field with `on_blur`, once the person is done with it, rather than after each letter.
+
 Use `Pressable("Accessible name")` for custom decorative button content. Register its action with `on_press`, then add text, images, and layout containers as children. Nested controls, scrolling descendants, and descendant event handlers are invalid. `Pressable` currently provides activation rather than React Native's full press lifecycle.
 
 Use `ScrollView()` for a scroll container. `View().class("overflow-scroll")` also becomes a native scroll widget during resolution. Scroll views scroll on both axes. To react to scrolling, register a handler with `.on(NativeEventSlot::Scroll, handler)`: the web, the generated macOS, iOS, Android, Windows, and Linux apps, and every native backend crate report scroll offsets (HarmonyOS does not yet).
@@ -220,8 +240,8 @@ To carry the person there as well, pair it with a [focus request](../15-accessib
 
 - **Web:** the browser's `scrollIntoView` scrolls every scrolling ancestor that needs to move, including the page. The scroll is smooth unless the person asked their system to reduce motion, and then it jumps.
 - **macOS, iOS and Android apps:** the nearest `ScrollView` around the element scrolls, with the platform's own scroll animation.
-- **Linux (GTK), Windows, and the AppKit backend crate:** the nearest `ScrollView` scrolls, and the content arrives at once, without an animation.
-- **Terminal and HarmonyOS:** nothing scrolls yet.
+- **Linux (GTK), Windows, the terminal, and the AppKit backend crate:** the nearest `ScrollView` scrolls, and the content arrives at once, without an animation.
+- **HarmonyOS:** nothing scrolls yet.
 
 In the apps only the nearest `ScrollView` moves. An element in a scroll view that is itself scrolled out of sight in an outer one stays out of sight, where the web would scroll both. An element outside any `ScrollView` has nothing to scroll, so the request does nothing.
 

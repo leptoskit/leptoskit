@@ -51,6 +51,19 @@ internal object NativeDevtools {
     ): Boolean
 
     /**
+     * What else to draw over the app, as the JSON that `lk_devtools_overlay`
+     * describes: the outlines of a review and its panel. Empty with nothing
+     * to draw.
+     */
+    @JvmStatic external fun overlay(): ByteArray?
+
+    /** Says that the panel's [button] was pressed, and what its field had in it. */
+    @JvmStatic external fun press(
+        button: ByteArray,
+        written: ByteArray,
+    ): Boolean
+
+    /**
      * Picks what a tap at ([x], [y]), in layout units in the child coordinates
      * of the drawn view [view], lands on; false when the hub is not picking.
      */

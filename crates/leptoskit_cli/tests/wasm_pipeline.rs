@@ -414,6 +414,7 @@ channel = "unlisted"
 	)
 	.unwrap();
 	let stores = report["stores"].as_array().unwrap();
+
 	assert_eq!(stores.len(), 3);
 
 	for store in stores {

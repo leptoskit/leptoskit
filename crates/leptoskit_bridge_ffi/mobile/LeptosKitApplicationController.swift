@@ -73,8 +73,9 @@ public final class LeptosKitApplicationController: UIViewController {
         chrome.content.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(chrome.content)
         NSLayoutConstraint.activate([
-            chrome.content.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            chrome.content.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            // The camera is at a side of a phone held sideways, and the clock at one of a folded iPhone Duo.
+            chrome.content.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            chrome.content.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             chrome.content.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor)
         ])
 

@@ -65,15 +65,18 @@ impl ProviderPlugin for ChatGptProvider {
 			"shortDescription".to_owned(),
 			Value::String(ctx.description()),
 		);
+
 		if let Some(privacy) = &ctx.plugins.privacy_policy {
 			interface.insert(
 				"privacyPolicyURL".to_owned(),
 				Value::String(privacy.clone()),
 			);
 		}
+
 		if let Some(support) = &ctx.plugins.support_url {
 			interface.insert("supportURL".to_owned(), Value::String(support.clone()));
 		}
+
 		plugin.insert("interface".to_owned(), Value::Object(interface));
 
 		files.push(GeneratedFile::bundle_json(
@@ -134,6 +137,7 @@ impl ProviderPlugin for ChatGptProvider {
 		} else {
 			home_dir?.join(".agents/mcp.json")
 		};
+
 		Some(InstallTarget::JsonConfigMerge {
 			config_path,
 			root_key: "mcpServers".to_owned(),

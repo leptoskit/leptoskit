@@ -14,6 +14,8 @@ use leptoskit_testing::TestError;
 use leptoskit_testing::WidgetTester;
 use postcard_example::PostcardApp;
 use postcard_example::VIEWPORT;
+use postcard_example::trip::POSTAGE;
+use postcard_example::trip::posted;
 
 fn locale(tag: &str) -> Locale {
 	Locale::new(tag).expect("a valid tag")
@@ -110,6 +112,32 @@ fn every_language_counts_the_days_its_own_way() {
 			assert_eq!(l10n.days_away(days), expected, "{tag} at {days}");
 		}
 	}
+}
+
+#[test]
+fn every_language_writes_the_date_and_the_price_its_own_way() {
+	for (tag, expected) in [
+		("en", "Posted on Tuesday, July 14, 2026 with a €1.35 stamp"),
+		(
+			"pl",
+			"Wysłano: wtorek, 14 lipca 2026, znaczek za 1,35\u{a0}€",
+		),
+		("ja", "2026年7月14日火曜日に€1.35の切手で投函"),
+		(
+			"pt-BR",
+			"Enviado em terça-feira, 14 de julho de 2026, com selo de €\u{a0}1,35",
+		),
+	] {
+		let app = PostcardApp::new(&[locale(tag)]);
+		assert_eq!(app.l10n().posted(posted(), POSTAGE), expected, "{tag}");
+	}
+
+	// Arabic marks which way its numbers and the euro sign run.
+	let arabic = PostcardApp::new(&[locale("ar")])
+		.l10n()
+		.posted(posted(), POSTAGE);
+	assert!(arabic.contains("الثلاثاء، 14 يوليو 2026"), "{arabic}");
+	assert!(arabic.contains("1.35\u{a0}€"), "{arabic}");
 }
 
 #[test]

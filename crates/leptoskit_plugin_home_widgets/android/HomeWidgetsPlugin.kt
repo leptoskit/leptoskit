@@ -195,6 +195,7 @@ class HomeWidgetsPlugin(
         val encoded =
             prefs.getString(key, null)
                 ?: throw PluginException(PluginException.UNAVAILABLE)
+
         return android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
     }
 
@@ -325,6 +326,7 @@ class HomeWidgetsPlugin(
             kind: String,
         ): WidgetSnapshotData? {
             val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
             val encoded = prefs.getString(PREFIX + kind, null) ?: return null
             return try {
                 val raw = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
@@ -341,6 +343,7 @@ class HomeWidgetsPlugin(
             id: String,
         ): QuickTileData? {
             val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
             val encoded = prefs.getString(TILE_PREFIX + id, null) ?: return null
             return try {
                 val raw = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
@@ -399,6 +402,7 @@ private fun sliceRaw(
         it.limit(end)
         it.get(raw)
     }
+
     return raw
 }
 
@@ -452,39 +456,51 @@ private class TimelinePayload(
         fun decode(payload: ByteBuffer): TimelinePayload {
             val start = payload.position()
             val reader = Reader(payload, 32 * 4096)
+
             if (reader.u32() != 1) throw PluginException(PluginException.INVALID_ARGUMENT)
             val surface = reader.u32()
+
             if (surface !in 0..6) throw PluginException(PluginException.INVALID_ARGUMENT)
             val policyTag = reader.u32()
+
             val policySeconds = reader.u32()
             when (policyTag) {
                 0, 2 -> if (policySeconds != 0) throw PluginException(PluginException.INVALID_ARGUMENT)
                 1 -> if (policySeconds <= 0) throw PluginException(PluginException.INVALID_ARGUMENT)
                 else -> throw PluginException(PluginException.INVALID_ARGUMENT)
             }
+
             val count = reader.u32()
+
             if (count <= 0) throw PluginException(PluginException.INVALID_ARGUMENT)
+
             if (count > 32) throw PluginException(PluginException.TOO_LARGE)
             var expectedKind: String? = null
             var prevEpoch = 0L
+
             for (index in 0 until count) {
                 val lo = reader.u32().toLong() and 0xFFFF_FFFFL
                 val hi = reader.u32().toLong() and 0xFFFF_FFFFL
                 val epoch = lo or (hi shl 32)
+
                 if (index > 0 && java.lang.Long.compareUnsigned(epoch, prevEpoch) < 0) {
                     throw PluginException(PluginException.INVALID_ARGUMENT)
                 }
+
                 prevEpoch = epoch
                 val snapBytes = reader.rawBytes(Snapshot.MAX_SNAPSHOT)
                 val snap = Snapshot.decode(ByteBuffer.wrap(snapBytes))
+
                 if (expectedKind == null) {
                     expectedKind = snap.kind
                 } else if (expectedKind != snap.kind) {
                     throw PluginException(PluginException.INVALID_ARGUMENT)
                 }
             }
+
             reader.finish()
             val raw = sliceRaw(payload, start, payload.position())
+
             return TimelinePayload(expectedKind!!, raw)
         }
     }
@@ -493,12 +509,14 @@ private class TimelinePayload(
 private object ControlPayload {
     fun decode(payload: ByteBuffer) {
         val reader = Reader(payload, 2048)
+
         if (reader.u32() != 1) throw PluginException(PluginException.INVALID_ARGUMENT)
         reader.identifier()
         reader.text(128, multiline = false, required = true)
         reader.text(128, multiline = false, required = false)
         reader.identifier()
         val kindTag = reader.u32()
+
         if (kindTag !in 0..2) throw PluginException(PluginException.INVALID_ARGUMENT)
         reader.identifier()
         reader.finish()
@@ -513,12 +531,15 @@ private class QuickTilePayload(
         fun decode(payload: ByteBuffer): QuickTilePayload {
             val start = payload.position()
             val reader = Reader(payload, 2048)
+
             if (reader.u32() != 1) throw PluginException(PluginException.INVALID_ARGUMENT)
             val id = reader.identifier()
             val label = reader.text(128, multiline = false, required = true)
             val subtitle = reader.text(128, multiline = false, required = false)
+
             val iconName = reader.identifier()
             val state = reader.u32()
+
             if (state !in 0..2) throw PluginException(PluginException.INVALID_ARGUMENT)
             val actionId = reader.identifier()
             reader.finish()
@@ -551,11 +572,14 @@ internal class Reader(
 
     fun rawBytes(maximum: Int): ByteArray {
         val length = u32()
+
         if (length < 0 || length > maximum || length > buffer.remaining()) {
             throw PluginException(PluginException.INVALID_ARGUMENT)
         }
+
         val bytes = ByteArray(length)
         buffer.get(bytes)
+
         return bytes
     }
 

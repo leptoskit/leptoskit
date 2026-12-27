@@ -93,6 +93,7 @@ impl Appearance {
 				if !extra.is_empty() {
 					extra.push(' ');
 				}
+
 				extra.push_str(class);
 			}
 		})

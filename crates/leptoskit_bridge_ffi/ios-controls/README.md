@@ -4,7 +4,7 @@ These controls run the production application controller, guest controller, runt
 
 The fixture guest schedules no timers, and wake reasons leave its scripted service state unchanged. The corresponding bridge calls succeed without adding work. Logging writes to stderr. 3D discovery reports unavailable; unexpected asset, pointer or drawing calls abort.
 
-Build with `./build.sh /absolute/fresh/output`. On an owned booted simulator, run `./run.sh SIMULATOR_ID /absolute/fresh/output/Controls.app /absolute/fresh/receipt`. The runner retains result lines and a screenshot, and fails if any assertion fails or the controls do not finish within 30 seconds. It does not boot, erase, reset or select a simulator for the caller.
+Build with `./build.sh /absolute/fresh/output`. On an owned booted simulator, run `./run.sh SIMULATOR_ID /absolute/fresh/output/Controls.app /absolute/fresh/receipt`. The runner retains result lines and a screenshot, and fails if any assertion fails or the controls do not finish within 2 minutes. It does not boot, erase, reset or select a simulator for the caller.
 
 The journeys cover failed cold-candidate recovery with both diagnostics, a healthy confirmed replacement while the old guest joins with an error, scene cleanup with two children and duplicate waiters, cancellation while close is pending, normal close, and cleanup without a waiter. Update actions use the actual UIKit button. Child views remain attached until native join completes. The AppKit/lifecycle SwiftPM tests remain complementary and run against retained real native bytes.
 
@@ -14,10 +14,20 @@ Rive controls exercise premultiplied image ownership, paused property updates, d
 
 The combined async control routes a request through the production service-first runtime and the current Rust async adapter. It closes the guest while both native service cleanup and the foreign callback are pending. Completing the service leaves the child attached until the async callback also joins. The callback runs on a foreign thread; its native implementation remains the deterministic C boundary.
 
-Interaction controls cover native control creation, toggle proposals in both directions, checkbox and radio selection, slider range/step conversion, disabled and closed event suppression, progress/activity updates, text edits, keyboard dismissal and submit, and guest-controlled focus. They also type while a guest on its own thread has yet to answer, and check that no letter is lost, that a refused or rewritten edit shows the guest's text, and that the cursor stays where the person was typing. These use UIKit actions and delegate calls; they complement, rather than replace, simulator touch and navigation journeys.
+Interaction controls cover native control creation, toggle proposals in both directions, checkbox and radio selection, slider range/step conversion, disabled and closed event suppression, progress/activity updates, text edits, the keyboard a number field asks for, keyboard dismissal and submit, and guest-controlled focus. They also type while a guest on its own thread has yet to answer, and check that no letter is lost, that a refused or rewritten edit shows the guest's text, and that the cursor stays where the person was typing. These use UIKit actions and delegate calls; they complement, rather than replace, simulator touch and navigation journeys.
 
 Overlay controls present a `Modal` as a form sheet and a `Popover` from its anchor, with animations off so each presentation is in place when the transaction returns. They check the sheet's size, the popover's anchor and arrow, that a swipe, a press outside and the escape gesture ask the app without closing anything, and that closing or removing an overlay takes it down.
 
 Box controls render labels, fields, a text area and a switch into fixed frames and read the pixels back. They check that a reused label draws its whole line, that text and placeholders start inside `content_insets`, and that a switch stays inside the box layout gave it.
 
+Row controls render a labelled row in a scroll view. They check that VoiceOver reads the row by its label while its parts are hidden, opens it up once a part can be read, and that the scroll view moves back when the row gets shorter.
+
 Press controls read what VoiceOver finds of a pressable: one enabled or disabled button named by its label, nothing while the app hides it, and a toggle that is on or off when its role is a switch. A `UISwitch` is the reference where the simulator runs its accessibility service; elsewhere it reports nothing to compare with. Activating the pressable presses it.
+
+Recycling controls render a view and a label with a repeating animation, delete both, and check that the next elements to get the same views start still.
+
+Accessibility controls read what VoiceOver finds of the ARIA roles and states an app declares. A named view is a group that shows its contents, unless its role, such as an image, reads as one thing. Expanded, pressed, checked and current states reach the matching UIKit properties, and a view or label that is used again keeps nothing it was told before. The expanded state needs an iOS 18 simulator.
+
+Key controls offer the presses of a hardware keyboard to an app that takes one key. They check which widget the key goes to, that a key the app takes ends there, that Return presses the pressable with focus, that a menu's items hear the arrow keys inside their popover, and that focus the app moves itself is reported once its transaction is applied.
+
+Suggestion controls open a popover that leaves the keyboard with its field, as the suggestions of a `ComboBox` do. They check that UIKit presents nothing, that the list lies under its field or above one near the bottom of the screen, follows it when the page scrolls, grows with what it holds and ends where the room does, that a press on the field or a suggestion is not one outside, and that a press outside and the escape gesture ask the app to close it.

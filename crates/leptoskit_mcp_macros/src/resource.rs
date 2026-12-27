@@ -36,9 +36,11 @@ struct ResourceOptions {
 
 fn parse_resource_options(args: TokenStream) -> syn::Result<ResourceOptions> {
 	let mut opts = ResourceOptions::default();
+
 	for option in parse_options(args)? {
 		apply_resource_option(&mut opts, &option)?;
 	}
+
 	Ok(opts)
 }
 
@@ -63,6 +65,7 @@ fn apply_resource_option(opts: &mut ResourceOptions, option: &MacroOption) -> sy
 			));
 		}
 	}
+
 	Ok(())
 }
 
@@ -75,12 +78,14 @@ pub(crate) fn expand_resource(args: TokenStream, item: TokenStream) -> syn::Resu
 			"`#[mcp::resource]` requires `uri = \"...\"`",
 		));
 	};
+
 	if func.sig.asyncness.is_none() {
 		return Err(syn::Error::new(
 			func.sig.fn_token.span(),
 			"`#[mcp::resource]` functions must be `async fn`",
 		));
 	}
+
 	if !cfg!(feature = "server") {
 		return Ok(quote!(#func));
 	}
@@ -100,12 +105,14 @@ pub(crate) fn expand_resource(args: TokenStream, item: TokenStream) -> syn::Resu
 		.clone()
 		.next()
 		.is_some_and(|arg| is_context_arg(arg, "ResourceCx"));
+
 	if first_is_cx {
 		let _ = inputs.next();
 	}
 
 	let mut bindings = Vec::new();
 	let mut call_args = Vec::new();
+
 	for arg in inputs {
 		let (ident, wire, ty, _) = parse_typed_arg(arg, &arg_docs)?;
 		bindings.push(quote! {

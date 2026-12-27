@@ -17,6 +17,20 @@ pub const K3S_VERSION: &str = "v1.35.10+k3s1";
 /// `ConfigMap` value may be 1 MiB, and a catalogue of prices is far under.
 pub const MAX_PRICE_CATALOGUE_BYTES: usize = 1_048_576;
 
+/// The chart versions this release is tested with, used for every add-on whose
+/// version the operator doesn't pin.
+pub const CLOUDNATIVE_PG_CHART: &str = "0.29.2";
+/// See [`CLOUDNATIVE_PG_CHART`].
+pub const KEDA_CHART: &str = "2.21.1";
+/// See [`CLOUDNATIVE_PG_CHART`].
+pub const KEDA_HTTP_CHART: &str = "0.16.0";
+/// See [`CLOUDNATIVE_PG_CHART`].
+pub const CERT_MANAGER_CHART: &str = "v1.21.3";
+/// See [`CLOUDNATIVE_PG_CHART`].
+pub const TRAEFIK_CHART: &str = "42.4.1";
+/// See [`CLOUDNATIVE_PG_CHART`].
+pub const ZOT_CHART: &str = "0.1.134";
+
 /// Verified point release: <https://gvisor.dev/docs/user_guide/install/#point-release>.
 pub const GVISOR_RELEASE: &str = "20261116.0";
 
@@ -51,6 +65,9 @@ pub const CLOUDFLARE_CIDRS: &[&str] = &[
 	"2c0f:f248::/32",
 ];
 
+/// Every address there is.
+pub(crate) const ANYWHERE: [&str; 2] = ["0.0.0.0/0", "::/0"];
+
 /// Complete offline platform declaration.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -79,6 +96,11 @@ pub struct PlatformConfig {
 	pub addons: Addons,
 	/// SSH/API administrators, never an unrestricted default.
 	pub admin_cidrs: Vec<String>,
+	/// Where SSH is answered instead, for an administrator whose address
+	/// changes: `["0.0.0.0/0"]` is anywhere. Nodes only take keys over SSH.
+	/// The cluster's API keeps to `admin_cidrs`.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub ssh_cidrs: Vec<String>,
 	/// Optional in-cluster `LeptosKit` Cloud control plane deployment
 	/// (`50-control-plane` manifests).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
@@ -87,9 +109,33 @@ pub struct PlatformConfig {
 	/// (`60-workers` manifests).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub workers: Option<WorkersConfig>,
+	/// Kubernetes Secret, in each platform namespace, that pulls the
+	/// platform's own images. Leave it out for images anyone can pull.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub image_pull_secret: Option<String>,
+	/// Lets a release update the cluster's settings and nodes itself
+	/// (`70-updates` manifests).
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub updates: Option<UpdatesConfig>,
 	/// Optional high-density and multi-cluster scaling overrides.
 	#[serde(default, skip_serializing_if = "ScalingConfig::is_default")]
 	pub scaling: ScalingConfig,
+}
+
+/// `[updates]`: what a release's own identity may start in the cluster.
+///
+/// It may ask for an update to a release, and nothing else: the job that does
+/// the work, and the access it has, are the cluster's own.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdatesConfig {
+	/// Kubernetes user that rolls out releases.
+	#[serde(default = "default_release_user")]
+	pub release_user: String,
+}
+
+fn default_release_user() -> String {
+	"leptoskit-release".into()
 }
 
 /// `[control_plane]`: in-cluster `leptoskit-cloud-control` deployment,
@@ -117,6 +163,11 @@ pub struct ControlPlaneConfig {
 	/// (`LEPTOSKIT_CLOUD_BOOTSTRAP_OPERATOR_EMAIL`).
 	#[serde(default, skip_serializing_if = "Option::is_none")]
 	pub bootstrap_operator_email: Option<String>,
+	/// Secret with the key that writes this database's backups, where the
+	/// control plane's own key can't. It names its entries as the object
+	/// storage's credentials do.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub backup_secret: Option<String>,
 	/// Whether S3 checksum headers are sent
 	/// (`LEPTOSKIT_CLOUD_S3_CHECKSUM_HEADERS`).
 	#[serde(default = "default_true")]
@@ -469,6 +520,13 @@ impl Default for PostgresPooler {
 pub struct Postgres {
 	/// Replica count.
 	pub instances: u16,
+	/// The image every shared cluster runs, such as
+	/// `ghcr.io/cloudnative-pg/postgis:18.7-3.7.0-system-trixie` for a server
+	/// with `PostGIS`. Its tag must start with the major version the cluster
+	/// runs already. Without it, `CloudNativePG` chooses its own default when
+	/// a cluster is made. Changing it on a running cluster restarts Postgres.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub image: Option<String>,
 	/// Per-instance PVC size, e.g. 100Gi.
 	pub storage_size: String,
 	/// Existing `StorageClass`.
@@ -858,11 +916,16 @@ pub fn max_private_nodes(prefix: u8) -> u32 {
 	total.saturating_sub(16).min(MAX_CLUSTER_NODES)
 }
 
-/// Registry source.
+/// Where the images of tenants' apps are kept.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Registry {
-	/// Zot backed by `object_storage.registry`.
+	/// The control plane, in `object_storage.sources`: no registry runs, and
+	/// every project can only push and pull its own images.
+	Cloud {},
+	/// The same, with a Zot backed by `object_storage.registry` beside it for
+	/// the images builds pushed there before the control plane kept them. New
+	/// builds don't use it.
 	Zot {
 		/// Existing authentication secret.
 		auth_secret: String,
@@ -871,6 +934,11 @@ pub enum Registry {
 		/// and avoid Cloudflare's 100 MiB upload limit and hairpin loops.
 		#[serde(default)]
 		expose_ingress: bool,
+		/// Leave the Zot that runs as it is, because its logins or its rules
+		/// were changed by hand: its chart isn't applied, and what is around
+		/// it is.
+		#[serde(default)]
+		frozen: bool,
 	},
 	/// Operator-managed registry.
 	External {
@@ -881,27 +949,62 @@ pub enum Registry {
 	},
 }
 
-/// Pins are required inputs so the later add-on task can select compatible
-/// charts.
+/// Chart versions and add-on settings.
+///
+/// Leave a version out to follow the ones each release is tested with, which
+/// is what lets a release update them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Addons {
 	/// `CloudNativePG` operator chart.
+	#[serde(default = "cloudnative_pg_chart")]
 	pub cloudnative_pg: String,
 	/// KEDA chart.
+	#[serde(default = "keda_chart")]
 	pub keda: String,
 	/// KEDA HTTP add-on chart.
+	#[serde(default = "keda_http_chart")]
 	pub keda_http: String,
 	/// cert-manager chart.
+	#[serde(default = "cert_manager_chart")]
 	pub cert_manager: String,
 	/// Traefik chart (bundled ingress is disabled).
+	#[serde(default = "traefik_chart")]
 	pub traefik: String,
 	/// Zot chart.
+	#[serde(default = "zot_chart")]
 	pub zot: String,
 	/// ACME account contact supplied by the operator.
 	pub acme_email: String,
-	/// Existing Cloudflare DNS API secret.
-	pub cloudflare_api_secret: String,
+	/// Existing Cloudflare DNS API secret, which the origin's certificates are
+	/// issued with. Leave it out behind a tunnel that ends TLS at the edge:
+	/// nothing asks the origin for a certificate then, and none is made.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub cloudflare_api_secret: Option<String>,
+}
+
+fn cloudnative_pg_chart() -> String {
+	CLOUDNATIVE_PG_CHART.into()
+}
+
+fn keda_chart() -> String {
+	KEDA_CHART.into()
+}
+
+fn keda_http_chart() -> String {
+	KEDA_HTTP_CHART.into()
+}
+
+fn cert_manager_chart() -> String {
+	CERT_MANAGER_CHART.into()
+}
+
+fn traefik_chart() -> String {
+	TRAEFIK_CHART.into()
+}
+
+fn zot_chart() -> String {
+	ZOT_CHART.into()
 }
 
 pub(crate) fn require(ok: bool, message: &str) -> Result<(), PlatformError> {
@@ -955,6 +1058,59 @@ fn hostname(value: &str) -> bool {
 	value.contains('.') && value.split('.').all(slug)
 }
 
+/// `CloudNativePG` reads the major version from the tag, so a digest needs one
+/// beside it. One on its own reads like an image named `sha256`.
+fn postgres_image(value: &str) -> bool {
+	let (name, digest) = value
+		.split_once('@')
+		.map_or((value, None), |(name, digest)| (name, Some(digest)));
+
+	digest.is_none_or(sha256_digest)
+		&& !name.contains(char::is_whitespace)
+		&& name.rsplit_once(':').is_some_and(|(repository, tag)| {
+			!repository.is_empty()
+				&& repository != "sha256"
+				&& tag.starts_with(|first: char| first.is_ascii_digit())
+				&& !tag.contains('/')
+		})
+}
+
+/// Whether `value` is a whole `sha256:…` digest, as a registry writes it.
+fn sha256_digest(value: &str) -> bool {
+	value.strip_prefix("sha256:").is_some_and(|hex| {
+		hex.len() == 64
+			&& hex
+				.bytes()
+				.all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+	})
+}
+
+/// The digests (`sha256:…`) of the images a release is made of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseImages {
+	/// `leptoskit-cloud-control`.
+	pub control: String,
+	/// `leptoskit-cloud-worker`.
+	pub worker: String,
+	/// `leptoskit-cloud-builder`.
+	pub builder: String,
+	/// `leptoskit-cloud-notifications`.
+	pub notifications: String,
+}
+
+/// `image` at `digest`, in the repository it already names.
+pub(crate) fn at_digest(image: &str, digest: &str) -> String {
+	let named = image.split('@').next().unwrap_or(image);
+	let name = named.rfind('/').map_or(0, |slash| slash + 1);
+	let repository = named
+		.get(name..)
+		.and_then(|last| last.find(':'))
+		.and_then(|colon| named.get(..name + colon))
+		.unwrap_or(named);
+
+	format!("{repository}@{digest}")
+}
+
 impl PlatformConfig {
 	/// Parse and validate without retaining TOML error text that may contain
 	/// secrets.
@@ -962,6 +1118,56 @@ impl PlatformConfig {
 		let config: Self = toml::from_str(input).map_err(|_| PlatformError::Toml)?;
 		config.validate()?;
 		Ok(config)
+	}
+
+	/// Parses the declaration a cluster keeps, and moves it to this release:
+	/// its images, and the k3s and gVisor builds this binary installs, which
+	/// are checksums in its code. A cluster whose declaration was written for
+	/// an earlier release is brought along instead of refused.
+	///
+	/// # Errors
+	///
+	/// [`PlatformError`] for a declaration this release doesn't understand.
+	pub fn for_release(input: &str, images: &ReleaseImages) -> Result<Self, PlatformError> {
+		let mut config: Self = toml::from_str(input).map_err(|_| PlatformError::Toml)?;
+		config.isolation.release = gvisor_release();
+		config.isolation.sha512 = gvisor_sha512();
+
+		for cluster in config
+			.regions
+			.values_mut()
+			.flat_map(|region| region.clusters.values_mut())
+		{
+			cluster.version = k3s_version();
+		}
+
+		if let Some(control) = &mut config.control_plane {
+			control.image = at_digest(&control.image, &images.control);
+		}
+
+		if let Some(workers) = &mut config.workers {
+			workers.cluster_image = at_digest(&workers.cluster_image, &images.worker);
+
+			if let Some(image) = &mut workers.build_image {
+				*image = at_digest(image, &images.builder);
+			}
+
+			if let Some(image) = &mut workers.notifications_image {
+				*image = at_digest(image, &images.notifications);
+			}
+		}
+
+		config.validate()?;
+		Ok(config)
+	}
+
+	/// Where nodes answer SSH.
+	pub(crate) fn ssh_sources(&self) -> &[String] {
+		if self.ssh_cidrs.is_empty() {
+			&self.admin_cidrs
+		} else {
+			&self.ssh_cidrs
+		}
 	}
 
 	/// Enforce supported topology, safe rendering and explicit operational
@@ -975,8 +1181,24 @@ impl PlatformConfig {
 			"gVisor release and checksum must match the supported verified artifact",
 		)?;
 		require(
-			self.admin_cidrs.iter().any(|cidr| !cidr.contains(':')),
-			"IPv4-only node addressing requires at least one IPv4 admin CIDR",
+			[&self.admin_cidrs[..], self.ssh_sources()]
+				.iter()
+				.all(|cidrs| cidrs.iter().any(|cidr| !cidr.contains(':'))),
+			"IPv4-only node addressing requires at least one IPv4 admin and SSH CIDR",
+		)?;
+		require(
+			self.addons.cloudflare_api_secret.is_some()
+				|| (self.edge.mode == EdgeMode::Tunnel
+					&& self.edge.custom_domains == CustomDomains::CloudflareSaas
+					&& !matches!(
+						self.registry,
+						Registry::Zot {
+							expose_ingress: true,
+							..
+						}
+					)),
+			"addons.cloudflare_api_secret may only be left out where nothing uses a certificate of \
+			 the origin's: behind a tunnel, with Cloudflare's custom domains and no public registry",
 		)?;
 		validate_strings(&serde_json::to_value(self)?)?;
 		require(
@@ -1051,33 +1273,17 @@ impl PlatformConfig {
 		for value in self.admin_cidrs.iter().chain(&self.edge.cloudflare_cidrs) {
 			cidr(value)?;
 		}
+		for value in &self.ssh_cidrs {
+			if !ANYWHERE.contains(&value.as_str()) {
+				cidr(value)?;
+			}
+		}
 		self.validate_isolation()?;
 		require(
 			https(&self.object_storage.endpoint),
 			"object storage requires an HTTPS origin",
 		)?;
-		require(
-			self.postgres.instances > 0
-				&& self.postgres.retention_days > 0
-				&& self.postgres.max_connections >= 100,
-			"postgres instances, retention, and max_connections (>= 100) must be positive",
-		)?;
-		require(
-			(1..=64).contains(&self.postgres.shards),
-			"postgres shards must be between 1 and 64",
-		)?;
-		require(
-			self.postgres.pooler.instances >= 1
-				&& self.postgres.pooler.max_client_conn >= 50
-				&& self.postgres.pooler.default_pool_size >= 1
-				&& self.postgres.pooler.max_db_connections >= 1,
-			"postgres pooler requires instances >= 1, max_client_conn >= 50, default_pool_size >= \
-			 1, and max_db_connections >= 1",
-		)?;
-		require(
-			self.postgres.wal_bucket == self.object_storage.backups,
-			"postgres WAL bucket must match the backups bucket",
-		)?;
+		self.validate_postgres()?;
 		require(
 			self.regions
 				.get(&self.default_region)
@@ -1117,7 +1323,32 @@ impl PlatformConfig {
 			}
 		}
 		self.scaling.validate()?;
-		self.validate_workloads()
+		self.validate_workloads()?;
+		self.validate_updates()
+	}
+
+	fn validate_updates(&self) -> Result<(), PlatformError> {
+		if let Some(secret) = &self.image_pull_secret {
+			require(
+				slug(secret),
+				"image_pull_secret must be a valid Kubernetes secret slug",
+			)?;
+		}
+
+		if let Some(updates) = &self.updates {
+			require(
+				self.workers.is_some() && self.control_plane.is_some(),
+				"updates needs [control_plane] and [workers]: the cluster worker's image does the \
+				 work",
+			)?;
+			// The name goes into an admission rule and a role binding.
+			require(
+				slug(&updates.release_user),
+				"updates.release_user must be a lowercase slug",
+			)?;
+		}
+
+		Ok(())
 	}
 
 	fn validate_workloads(&self) -> Result<(), PlatformError> {
@@ -1133,6 +1364,10 @@ impl PlatformConfig {
 			require(
 				slug(&cp.secret_name),
 				"control_plane.secret_name must be a valid Kubernetes secret slug",
+			)?;
+			require(
+				cp.backup_secret.as_deref().is_none_or(slug),
+				"control_plane.backup_secret must be a valid Kubernetes secret slug",
 			)?;
 			require(
 				!cp.client_ip_header.eq_ignore_ascii_case("x-forwarded-for")
@@ -1185,6 +1420,39 @@ impl PlatformConfig {
 			}
 		}
 		Ok(())
+	}
+
+	fn validate_postgres(&self) -> Result<(), PlatformError> {
+		require(
+			self.postgres.instances > 0
+				&& self.postgres.retention_days > 0
+				&& self.postgres.max_connections >= 100,
+			"postgres instances, retention, and max_connections (>= 100) must be positive",
+		)?;
+		if let Some(image) = &self.postgres.image {
+			require(
+				postgres_image(image),
+				"postgres.image must be an image reference whose tag starts with the Postgres \
+				 version, such as ghcr.io/cloudnative-pg/postgis:18.7-3.7.0-system-trixie, with \
+				 a whole sha256 digest if it has one",
+			)?;
+		}
+		require(
+			(1..=64).contains(&self.postgres.shards),
+			"postgres shards must be between 1 and 64",
+		)?;
+		require(
+			self.postgres.pooler.instances >= 1
+				&& self.postgres.pooler.max_client_conn >= 50
+				&& self.postgres.pooler.default_pool_size >= 1
+				&& self.postgres.pooler.max_db_connections >= 1,
+			"postgres pooler requires instances >= 1, max_client_conn >= 50, default_pool_size >= \
+			 1, and max_db_connections >= 1",
+		)?;
+		require(
+			self.postgres.wal_bucket == self.object_storage.backups,
+			"postgres WAL bucket must match the backups bucket",
+		)
 	}
 
 	fn validate_isolation(&self) -> Result<(), PlatformError> {

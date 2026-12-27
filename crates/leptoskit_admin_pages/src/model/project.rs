@@ -173,6 +173,7 @@ impl Request {
 			Self::Maintenance => ("maintenance", Some(version), None),
 			Self::Rollback { version } => ("rollback", Some(version.as_str()), None),
 		};
+
 		let mut body = serde_json::json!({
 			"kind": kind,
 			"idempotency_key": idempotency_key,

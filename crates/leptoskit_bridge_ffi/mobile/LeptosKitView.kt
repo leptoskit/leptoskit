@@ -11,6 +11,7 @@ import android.os.Looper
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.TextView
 import dev.leptoskit.bridge.NativeBridge
@@ -43,8 +44,8 @@ internal object NativeFailureView {
     /** White: 17:1 against [BACKGROUND]. */
     const val TEXT: Int = 0xFFFFFFFF.toInt()
 
-    /** Identifies the view to tests and accessibility tools. */
-    const val DESCRIPTION = "leptoskit-error"
+    /** Identifies the view to tests and accessibility tools. It is neither shown nor said. */
+    const val ID = "leptoskit-error"
 
     private const val PADDING_DP = 24
     private const val TEXT_SP = 16f
@@ -55,7 +56,8 @@ internal object NativeFailureView {
     ): TextView =
         TextView(context).apply {
             text = message
-            contentDescription = DESCRIPTION
+            // Not a `contentDescription`: TalkBack would say that instead of the message.
+            accessibilityDelegate = Identified
             setTextColor(TEXT)
             setBackgroundColor(BACKGROUND)
             textSize = TEXT_SP
@@ -69,6 +71,16 @@ internal object NativeFailureView {
                     FrameLayout.LayoutParams.MATCH_PARENT,
                 )
         }
+
+    private object Identified : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(
+            host: View,
+            info: AccessibilityNodeInfo,
+        ) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.viewIdResourceName = ID
+        }
+    }
 }
 
 /** The app's lifecycle, as `lk_app_enable_lifecycle` defines it. */
@@ -195,7 +207,7 @@ class LeptosKitView(
 
     /** The guest's frame clock: a display frame, posted only while the guest waits for one. */
     private val frameCallback = Choreographer.FrameCallback { frameTimeNanos -> deliverFrame(frameTimeNanos) }
-    private val renderer = NativeWidgetRenderer(this, ::event, answersLater = true) { onCanvasChanged?.invoke(this) }
+    private val renderer = NativeWidgetRenderer(this, ::event, ::key, answersLater = true) { onCanvasChanged?.invoke(this) }
 
     /** The root's opaque background, for the host to paint behind system bars. */
     val canvas: Int? get() = renderer.canvas
@@ -223,7 +235,7 @@ class LeptosKitView(
                     context,
                 )
             check(app != 0L) { "Cannot create application" }
-            checkStatus(NativeApp.setTextMeasurer(app, NativeTextMeasurer(resources.displayMetrics)))
+            checkStatus(NativeApp.setTextMeasurer(app, NativeTextMeasurer(resources)))
             checkStatus(NativeApp.activateService(app, services))
             register(NativeApp.plugins(app), dispatcher)
             // This view drives the guest's frame clock from the Choreographer.
@@ -313,6 +325,10 @@ class LeptosKitView(
      * nothing to go back to or the guest does not export `leptoskit_system_back`.
      * Without a running guest, [answer] runs at once with false.
      *
+     * An open list of suggestions leaves input focus in its field, so Back comes
+     * here instead of to its window. Back then asks the app to close the list,
+     * and nothing else happens.
+     *
      * Offers are answered in order, so a second Back while the guest is still
      * answering the first waits its turn, as a second press would. An offer
      * still unanswered when this view closes is never answered: the guest that
@@ -320,6 +336,12 @@ class LeptosKitView(
      */
     fun offerSystemBack(answer: (Boolean) -> Unit) {
         check(Looper.myLooper() == Looper.getMainLooper()) { "System Back requires the main thread" }
+
+        if (renderer.dismissPopover()) {
+            answer(true)
+
+            return
+        }
 
         if (guest == 0L || NativeApp.guestSystemBack(guest) < 0) {
             answer(false)
@@ -336,11 +358,8 @@ class LeptosKitView(
         return super.dispatchTouchEvent(event)
     }
 
-    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
-        renderer.handleKeyEvent(event)
-
-        return super.dispatchKeyEvent(event)
-    }
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean =
+        renderer.handleKeyEvent(this, event) || super.dispatchKeyEvent(event)
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
@@ -530,6 +549,23 @@ class LeptosKitView(
     ) {
         if (guest == 0L || renderer.applying) return
         runUi { checkGuest(NativeApp.guestEvent(guest, node, kind, value.toByteArray(Charsets.UTF_8))) }
+    }
+
+    /** Offers a key press to the app before a view acts on it. Returns whether the app took it. */
+    private fun key(
+        node: Long,
+        press: String,
+        typing: Boolean,
+    ): Boolean {
+        if (guest == 0L) return false
+        var taken = false
+        runUi {
+            val answer = NativeApp.guestKey(guest, node, press.toByteArray(Charsets.UTF_8), typing)
+            checkGuest(answer)
+            taken = answer == 1
+        }
+
+        return taken
     }
 
     private fun enableLifecycle() {

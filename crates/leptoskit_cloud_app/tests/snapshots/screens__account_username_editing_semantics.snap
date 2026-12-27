@@ -2,23 +2,23 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: screen.semantics()
 ---
-button "Skip to the page"
+link "Skip to the page"
 banner
-  button "LeptosKit Cloud: your projects"
+  link "LeptosKit Cloud: your projects"
   status "" live=polite atomic
-  button "Docs" description="On leptoskit.dev"
+  link "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
-  button "Your account" [current=page]
+  link "Your account" [current=page]
 navigation "Console: ana"
-  button "Projects"
-  button "New project"
+  link "Projects"
+  link "New project"
   group "Organisation"
-    button "Billing"
-    button "Settings for ana"
+    link "Billing"
+    link "Settings for ana"
 main
   navigation "More"
-    button "Your organisations"
-    button "Docs" description="On leptoskit.dev"
+    link "Your organisations"
+    link "Docs" description="On leptoskit.dev"
   heading(1) "Your account"
   text "Who you are here, and how you sign in."
   tablist "Your account"
@@ -53,7 +53,7 @@ main
   dialog "Confirm it's you"
   button "Sign out"
 navigation "Sections"
-  button "Projects"
-  button "Billing"
-  button "Settings for ana"
-  button "Account" [current=page]
+  link "Projects"
+  link "Billing"
+  link "Settings for ana"
+  link "Account" [current=page]

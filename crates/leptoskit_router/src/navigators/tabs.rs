@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
+use leptoskit_native::Current;
 use leptoskit_native::Element;
+use leptoskit_native::Role;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
 
@@ -63,6 +65,7 @@ type BarRenderer<R> = Arc<dyn Fn(&TabBar<'_, R>) -> Element + Send + Sync>;
 pub struct Tabs<R: 'static> {
 	entries: Vec<Tab<R>>,
 	placement: TabPlacement,
+	class: String,
 	bar: Option<BarRenderer<R>>,
 }
 
@@ -72,6 +75,7 @@ impl<R: std::fmt::Debug + 'static> std::fmt::Debug for Tabs<R> {
 			.debug_struct("Tabs")
 			.field("tabs", &self.entries)
 			.field("placement", &self.placement)
+			.field("class", &self.class)
 			.field("bar", &self.bar.is_some())
 			.finish()
 	}
@@ -109,12 +113,21 @@ where
 
 	/// A link to `tab` around `child`: it `replace`s to the tab's root, is
 	/// named by the tab's title, and has the built-in bar's `tab-<title>`
-	/// test id.
+	/// test id. In an app of its own a screen reader calls it a tab, and says
+	/// whether it is the selected one.
 	pub fn link(&self, tab: &Tab<R>, child: Element) -> Element {
-		self.navigation
-			.link_replace(tab.root.clone(), tab.title.clone())
+		let link = self
+			.navigation
+			.link_tab(tab.root.clone(), tab.title.clone())
 			.test_id(format!("tab-{}", tab.title.to_ascii_lowercase()))
-			.child(child)
+			.child(child);
+
+		if self.navigation.on_page() {
+			link
+		} else {
+			link.role(Role::Tab)
+				.aria_selected(route_matches_root(self.route, &tab.root))
+		}
 	}
 }
 
@@ -127,6 +140,7 @@ where
 		Self {
 			entries: items.into_iter().collect(),
 			placement: TabPlacement::Bottom,
+			class: String::new(),
 			bar: None,
 		}
 	}
@@ -135,6 +149,17 @@ where
 	#[must_use]
 	pub fn placement(mut self, placement: TabPlacement) -> Self {
 		self.placement = placement;
+		self
+	}
+
+	/// Adds Tailwind classes to the element around the screen and the bar,
+	/// such as a background and a text color for both.
+	///
+	/// When the tabs are the outermost part of an app, a phone also paints
+	/// a solid background from here behind its status bar and home indicator.
+	#[must_use]
+	pub fn class(mut self, class: impl Into<String>) -> Self {
+		self.class = class.into();
 		self
 	}
 
@@ -164,18 +189,25 @@ where
 
 	/// Wraps `children` with a tab bar of links. Selecting another tab
 	/// [`replace`](Router::replace)s to that tab's root so nested history
-	/// under the previous tab is not left on the stack.
+	/// under the previous tab is not left on the stack. The screen gets the
+	/// room the bar leaves, so a screen that is taller scrolls when it, or the
+	/// layout around it, is a `ScrollView`. Each tab has its own, so one opens
+	/// at the top wherever the last one was scrolled to.
 	pub fn shell(&self, children: Element, navigation: &Router<R>, route: &R) -> Element {
 		let bar = tab_bar(self, navigation, route);
-		let column = View().class("flex-1").test_id("tabs-shell");
+		let tab = self.selected(route).map(|tab| tab.root.href());
+		let screen = View()
+			.class("flex-1 min-h-0")
+			.key(tab.as_ref().map(crate::Href::as_str))
+			.child(children);
+		let column = View()
+			.class("flex-1")
+			.class(self.class.as_str())
+			.test_id("tabs-shell");
 
 		match self.placement {
-			TabPlacement::Bottom => column
-				.child(View().class("flex-1").child(children))
-				.child(bar),
-			TabPlacement::Top => column
-				.child(bar)
-				.child(View().class("flex-1").child(children)),
+			TabPlacement::Bottom => column.child(screen).child(bar),
+			TabPlacement::Top => column.child(bar).child(screen),
 		}
 	}
 }
@@ -184,29 +216,62 @@ fn tab_bar<R>(tabs: &Tabs<R>, navigation: &Router<R>, route: &R) -> Element
 where
 	R: Routable + Clone + PartialEq + Send + Sync + 'static,
 {
-	if let Some(render) = &tabs.bar {
-		return render(&TabBar {
-			tabs,
-			navigation,
-			route,
-		});
+	let bar = TabBar {
+		tabs,
+		navigation,
+		route,
+	};
+	let row = match &tabs.bar {
+		Some(render) => render(&bar),
+		None => row_of_titles(&bar),
+	};
+
+	if navigation.on_page() {
+		row
+	} else {
+		tab_list(row)
 	}
-	let links = tabs.entries.iter().map(|tab| {
-		let selected = route_matches_root(route, &tab.root);
-		let label = tab.title.clone();
-		let root = tab.root.clone();
-		let router = navigation.clone();
-		let class = if selected {
-			"flex-1 items-center p-3 opacity-100"
+}
+
+/// The built-in bar: the tabs' titles beside each other, the current one in
+/// bold.
+fn row_of_titles<R>(bar: &TabBar<'_, R>) -> Element
+where
+	R: Routable + Clone + PartialEq + Send + Sync + 'static,
+{
+	let links = bar.items().map(|(tab, selected)| {
+		let link = bar
+			.link(tab, Text(tab.title.clone()).class("text-center"))
+			.class("flex-1 items-center justify-center min-h-12 px-1 py-3");
+
+		if selected {
+			link.class("font-semibold").aria_current(Current::Page)
 		} else {
-			"flex-1 items-center p-3 opacity-60"
-		};
-		router
-			.link_replace(root, label.clone())
-			.class(class)
-			.test_id(format!("tab-{}", tab.title.to_ascii_lowercase()))
-			.child(Text(label))
+			link.class("opacity-60")
+		}
 	});
 
-	View().class("flex-row").test_id("tabs-bar").children(links)
+	View()
+		.role(Role::Navigation)
+		.class("flex-row")
+		.test_id("tabs-bar")
+		.children(links)
+}
+
+/// Makes a row of tabs what a platform calls a tab bar, so that a screen
+/// reader counts them: "Notes, tab, 2 of 3". A page's row stays a landmark
+/// around links, and so does a bar that holds more than its tabs.
+fn tab_list(mut row: Element) -> Element {
+	let is_tab = |child: &Element| child.props.aria().role == Some(Role::Tab);
+
+	if row.children.is_empty() || !row.children.iter().all(is_tab) {
+		return row;
+	}
+
+	for tab in &mut row.children {
+		// A page's current link is a tab bar's selected tab.
+		tab.props.aria_mut().current = None;
+	}
+
+	row.role(Role::TabList)
 }

@@ -31,6 +31,7 @@ fail() {
 run_with_timeout() {
 	local seconds="$1"
 	shift
+
 	if command -v timeout >/dev/null 2>&1; then
 		timeout "$seconds" "$@"
 	elif command -v gtimeout >/dev/null 2>&1; then
@@ -101,6 +102,7 @@ setup_case() {
 	mkdir -p "$BIN_DIR"
 
 	local tool
+
 	for tool in "${REQUIRED_TOOLS[@]}"; do
 		write_fake_tool "$BIN_DIR/$tool"
 	done
@@ -140,16 +142,20 @@ call_count() {
 
 test_each_missing_tool_fails_before_running_a_journey() {
 	local tool
+
 	for tool in "${REQUIRED_TOOLS[@]}"; do
 		setup_case
 		rm -f "$BIN_DIR/$tool"
 		run_gate
+
 		if [[ "$LAST_RC" -eq 0 ]]; then
 			fail "missing ${tool} unexpectedly succeeded"
 		fi
+
 		if [[ "$LAST_STDERR" != *"requires ${tool}"* ]]; then
 			fail "missing ${tool} stderr mismatch: ${LAST_STDERR}"
 		fi
+
 		if [[ "$(call_count)" != "0" ]]; then
 			fail "missing ${tool} ran cargo calls"
 		fi
@@ -159,12 +165,15 @@ test_each_missing_tool_fails_before_running_a_journey() {
 
 test_unusable_nextest_or_node_or_sqlite_fails_before_builds() {
 	local setting
+
 	for setting in TEST_NEXTEST_FAILURE TEST_NODE_FAILURE TEST_SQLITE_FAILURE; do
 		setup_case
 		run_gate "${setting}=12"
+
 		if [[ "$LAST_RC" -ne 12 ]]; then
 			fail "${setting}: expected rc 12, got ${LAST_RC} (${LAST_STDERR})"
 		fi
+
 		if [[ "$(call_count)" != "0" ]]; then
 			fail "${setting}: ran cargo calls"
 		fi
@@ -176,12 +185,15 @@ test_missing_wasm_standard_library_fails_before_builds() {
 	setup_case
 	rm -f "$LIBDIR/libstd-fixture.rlib"
 	run_gate
+
 	if [[ "$LAST_RC" -eq 0 ]]; then
 		fail "missing wasm stdlib unexpectedly succeeded"
 	fi
+
 	if [[ "$LAST_STDERR" != *"wasm32-unknown-unknown"* ]]; then
 		fail "missing wasm stdlib stderr mismatch: ${LAST_STDERR}"
 	fi
+
 	if [[ "$(call_count)" != "0" ]]; then
 		fail "missing wasm stdlib ran cargo calls"
 	fi
@@ -191,6 +203,7 @@ test_missing_wasm_standard_library_fails_before_builds() {
 test_all_required_selectors_run_serially_with_no_optional_skips() {
 	setup_case
 	run_gate
+
 	if [[ "$LAST_RC" -ne 0 ]]; then
 		fail "happy path failed (${LAST_RC}): ${LAST_STDERR}"
 	fi
@@ -229,9 +242,11 @@ test_all_required_selectors_run_serially_with_no_optional_skips() {
 test_failed_journey_prevents_later_journeys() {
 	setup_case
 	run_gate TEST_FAIL_CALL=2
+
 	if [[ "$LAST_RC" -ne 37 ]]; then
 		fail "expected rc 37, got ${LAST_RC}"
 	fi
+
 	if [[ "$(call_count)" != "2" ]]; then
 		fail "expected 2 calls, got $(call_count)"
 	fi
@@ -241,9 +256,11 @@ test_failed_journey_prevents_later_journeys() {
 test_missing_single_selector_fails_even_if_other_cases_exist() {
 	setup_case
 	run_gate TEST_MISSING_SELECTOR=the_auth_scaffold_signs_people_in
+
 	if [[ "$LAST_RC" -ne 4 ]]; then
 		fail "expected rc 4, got ${LAST_RC}"
 	fi
+
 	if [[ "$(call_count)" != "2" ]]; then
 		fail "expected 2 calls, got $(call_count)"
 	fi
@@ -258,15 +275,18 @@ test_same_target_and_symlink_alias_are_rejected_before_builds() {
 	ln -s "$parent" "$alias_dir"
 
 	local path
+
 	for path in "$parent" "$alias_dir"; do
 		rm -f "$LOG_FILE"
 		run_gate LEPTOSKIT_E2E_TARGET_DIR="$path"
 		if [[ "$LAST_RC" -eq 0 ]]; then
 			fail "target collision ${path} unexpectedly succeeded"
 		fi
+
 		if [[ "$LAST_STDERR" != *"distinct"* ]]; then
 			fail "target collision stderr mismatch: ${LAST_STDERR}"
 		fi
+
 		if [[ "$(call_count)" != "0" ]]; then
 			fail "target collision ran cargo calls"
 		fi

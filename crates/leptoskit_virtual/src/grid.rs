@@ -10,11 +10,11 @@ use leptoskit_native::components::View;
 use leptoskit_yoga::Dimension;
 use leptoskit_yoga::Overflow;
 use leptoskit_yoga::PositionType;
-use leptoskit_yoga::Rect;
 
 use crate::InvalidEstimate;
 use crate::VirtualItem;
 use crate::Virtualizer;
+use crate::list::from_start;
 
 /// One visible cell coordinate inside a 2D [`VirtualGrid`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -88,9 +88,8 @@ pub fn VirtualGrid(
 				.aria_attr("aria-rowindex", (row_item.index + 1).to_string())
 				.with_style(|style| {
 					style.position = PositionType::Absolute;
-					style.inset = Rect::all_edges(
+					style.inset = from_start(
 						Dimension::Points(row_item.start as f32),
-						Dimension::Auto,
 						Dimension::Auto,
 						Dimension::Points(0.0),
 					);
@@ -109,9 +108,8 @@ pub fn VirtualGrid(
 						.aria_attr("aria-colindex", (col_item.index + 1).to_string())
 						.with_style(|style| {
 							style.position = PositionType::Absolute;
-							style.inset = Rect::all_edges(
+							style.inset = from_start(
 								Dimension::Points(0.0),
-								Dimension::Auto,
 								Dimension::Auto,
 								Dimension::Points(col_item.start as f32),
 							);

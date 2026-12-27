@@ -109,11 +109,14 @@ fn selected_frontend_enforces_its_style_and_skips_other_frontends() {
 	let run = |target: Option<&str>| {
 		let mut command = Command::new(env!("CARGO_BIN_EXE_leptoskit-lint"));
 		command.current_dir(root).env_remove("LEPTOSKIT_APP_TARGET");
+
 		if let Some(target) = target {
 			command.env("LEPTOSKIT_APP_TARGET", target);
 		}
+
 		command.output().unwrap()
 	};
+
 	for target in [None, Some("landing")] {
 		let output = run(target);
 		assert!(
@@ -124,8 +127,10 @@ fn selected_frontend_enforces_its_style_and_skips_other_frontends() {
 		);
 		assert!(text(&output.stdout).contains("1 file checked"));
 	}
+
 	std::fs::write(root.join("site/screen.rs"), builder).unwrap();
 	let output = run(Some("landing"));
+
 	assert_eq!(output.status.code(), Some(1));
 	assert!(text(&output.stdout).contains("error[leptoskit::markup_style]"));
 }

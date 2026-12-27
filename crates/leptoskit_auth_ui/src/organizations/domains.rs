@@ -234,6 +234,7 @@ impl DomainsState {
 			Some(domains) if domains.is_empty() => {
 				body.push(Text(messages.no_domains()).class(appearance.class(Part::Empty)));
 			}
+
 			Some(domains) => {
 				let busy = self.is_busy();
 				let verifying = self.verifying.get();
@@ -267,6 +268,7 @@ impl DomainsState {
 				messages.enrollment_changed(&domain, &messages.enrollment(enrollment))
 			}
 		});
+
 		body.insert(
 			0,
 			notice(
@@ -318,6 +320,7 @@ impl DomainsState {
 		} else {
 			messages.unverified_badge()
 		};
+
 		let details = domain
 			.owned_at
 			.map(|at| messages.domain_verified_by_dns(&messages.date(at)))
@@ -367,6 +370,7 @@ impl DomainsState {
 			.on_press(move || this.start_verifying(id))
 			.class(appearance.class(Part::LinkButton))
 		});
+
 		let verify = verify.map(|verify| {
 			if self.verify_of.get() == Some(id) {
 				verify.focus_on(self.verify_back)
@@ -406,6 +410,7 @@ impl DomainsState {
 		let this = *self;
 		let id = domain.id;
 		let name = domain.domain.clone();
+
 		match step {
 			Step::Address => {
 				let address = self.address;
@@ -462,6 +467,7 @@ impl DomainsState {
 						),
 					)
 			}
+
 			Step::Code(email) => {
 				let code = self.code;
 				let label = messages.code_label();
@@ -567,6 +573,7 @@ impl DomainsState {
 		} else {
 			check
 		};
+
 		let by_dns = View()
 			.class(appearance.class(Part::Form))
 			.child(
@@ -601,9 +608,11 @@ impl DomainsState {
 		// (a DNS record not found yet, a rate limit) under the buttons.
 		let fields: &[&[&str]] = match step {
 			Step::Address if !domain.verified() => &[ADDRESS_REFUSALS],
+
 			Step::Code(_) if !domain.verified() => &[CODE_REFUSALS],
 			_ => &[],
 		};
+
 		View()
 			.class(appearance.class(Part::Form))
 			.children(by_email)
@@ -626,6 +635,7 @@ impl DomainsState {
 						if untrack(|| this.is_busy()) {
 							return;
 						}
+
 						this.add.reset();
 						this.typed.set(String::new());
 						this.adding.set(true);
@@ -697,6 +707,7 @@ impl DomainsState {
 								if untrack(|| this.add.is_pending()) {
 									return;
 								}
+
 								this.adding.set(false);
 								this.typed.set(String::new());
 								this.add.reset();
@@ -930,7 +941,9 @@ impl DomainsState {
 			Some((_, Step::Code(_))) => refuses(Some(&error), CODE_REFUSALS),
 			None => false,
 		};
+
 		self.refused.set(Some(error));
+
 		if typed {
 			self.verify_focus.request();
 		}

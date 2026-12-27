@@ -797,6 +797,7 @@ async fn connect_after_a_commit(db: &Db, clients: &LiveClients) -> rpc::client::
 	.insert(db)
 	.await
 	.unwrap();
+
 	while !next_update(&mut updates)
 		.await
 		.as_array()

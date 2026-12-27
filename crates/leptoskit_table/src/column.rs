@@ -48,6 +48,7 @@ impl<T> PreparedSort<'_, T> {
 				SortDirection::Ascending => keys[left].cmp(&keys[right]),
 				SortDirection::Descending => keys[right].cmp(&keys[left]),
 			},
+
 			Self::Custom { compare, direction } => match direction {
 				SortDirection::Ascending => compare(rows[left], rows[right]),
 				SortDirection::Descending => compare(rows[right], rows[left]),

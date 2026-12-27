@@ -2901,6 +2901,9 @@ fn activity(kind: EventKind, detail: Option<&str>) -> String {
 				format!("Changed how members of {name} sign in")
 			})
 		}
+		EventKind::TestAccountCreated => "Created a synthetic test account".to_owned(),
+		EventKind::TestAccountSignedIn => "Signed in as a synthetic test account".to_owned(),
+		EventKind::TestAccountDeleted => "Deleted a synthetic test account".to_owned(),
 	}
 }
 

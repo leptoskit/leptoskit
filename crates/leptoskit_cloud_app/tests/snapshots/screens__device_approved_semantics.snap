@@ -2,7 +2,7 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: approved.semantics()
 ---
-button "LeptosKit Cloud: your projects"
+link "LeptosKit Cloud: your projects"
 button "Switch to dark appearance"
 text "Sign in a terminal"
 img "Approved"
@@ -23,4 +23,4 @@ text "For a folder already linked, deploy"
 text "lk cloud deploy"
 button "Copy lk cloud deploy"
 status "" live=polite atomic
-button "Projects"
+link "Projects"

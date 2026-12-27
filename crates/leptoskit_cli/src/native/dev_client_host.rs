@@ -26,6 +26,13 @@ mod tests {
 				.any(|plugin| plugin.name == "dev-client"),
 			"dev_client_android must depend on leptoskit_plugin_dev_client"
 		);
+		// The app reports what it shows to a review, however it was built.
+		let reports = |release| {
+			super::super::host_features(&registry, &config, Target::AndroidX86_64, release, false)
+				.contains(&"leptoskit_bridge_ffi/devtools".to_owned())
+		};
+		assert!(reports(false));
+		assert!(!reports(true), "a release build runs no unsigned guest");
 		let ios = std::fs::read_to_string(root.join("ios/Cargo.toml")).expect("ios host manifest");
 		assert!(
 			ios.contains("leptoskit_plugin_dev_client"),

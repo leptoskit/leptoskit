@@ -1,6 +1,9 @@
 import LeptosKitBridge
 import UIKit
 
+/// The app's button, which a header of a table can hold.
+final class MobileButton: UIButton {}
+
 /// A label that draws its text inside its padding.
 final class MobileLabel: UILabel {
     var insets = WidgetInsets.zero {
@@ -19,6 +22,21 @@ final class MobileLabel: UILabel {
     }
 
     override func drawText(in rect: CGRect) { super.drawText(in: insets.inset(rect)) }
+
+    /// UIKit describes text only once something like VoiceOver is on. A label says it itself, so a view that
+    /// holds one knows that there is something to find in it.
+    private var isRead = true
+    private var traits = UIAccessibilityTraits.staticText
+
+    override var isAccessibilityElement: Bool {
+        get { isRead && !(accessibilityLabel ?? text ?? "").isEmpty }
+        set { isRead = newValue }
+    }
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get { traits }
+        set { traits = newValue }
+    }
 }
 
 /// A single-line field that keeps its text, its placeholder, and its caret inside its padding.
@@ -30,6 +48,14 @@ final class MobileTextField: UITextField {
     override func textRect(forBounds bounds: CGRect) -> CGRect { insets.inset(super.textRect(forBounds: bounds)) }
     override func editingRect(forBounds bounds: CGRect) -> CGRect {
         insets.inset(super.editingRect(forBounds: bounds))
+    }
+
+    /// What the app declares, besides what UIKit says of a text field once something like VoiceOver is on.
+    private var declaredTraits = UIAccessibilityTraits.none
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get { super.accessibilityTraits.union(declaredTraits) }
+        set { declaredTraits = newValue }
     }
 }
 
@@ -73,6 +99,7 @@ final class MobileTextArea: UITextView {
         backgroundColor = .clear
         hint.numberOfLines = 0
         hint.isUserInteractionEnabled = false
+        hint.isAccessibilityElement = false
         addSubview(hint)
     }
 
@@ -99,6 +126,30 @@ final class MobileTextArea: UITextView {
             x: inset.left + padding, y: inset.top, width: width,
             height: hint.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
     }
+
+    /// VoiceOver reads the placeholder of an empty text field with the field.
+    override var accessibilityValue: String? {
+        get { text.isEmpty ? hint.text : super.accessibilityValue }
+        set { super.accessibilityValue = newValue }
+    }
+
+    /// What the app declares, besides what UIKit says of a text field once something like VoiceOver is on.
+    private var declaredTraits = UIAccessibilityTraits.none
+
+    override var accessibilityTraits: UIAccessibilityTraits {
+        get { super.accessibilityTraits.union(declaredTraits) }
+        set { declaredTraits = newValue }
+    }
+}
+
+/// UIKit calls every color well "Color", whatever label it is given.
+final class MobileColorWell: UIColorWell {
+    private var name: String?
+
+    override var accessibilityLabel: String? {
+        get { name ?? super.accessibilityLabel }
+        set { name = newValue }
+    }
 }
 
 /// Native controls and keyboard gestures for the generated iOS renderer.
@@ -106,7 +157,7 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
     /// Press in and out follow the events on which UIKit sets and clears the
     /// button's highlight, so `active:` styles track it.
     func makeButton(_ id: Int) -> UIButton {
-        let button = UIButton(type: .system)
+        let button = MobileButton(type: .system)
         button.addAction(UIAction { [weak self] _ in self?.event(id, 0) }, for: .touchUpInside)
         button.addAction(
             UIAction { [weak self] _ in self?.event(id, Self.pressIn) }, for: [.touchDown, .touchDragEnter])
@@ -121,6 +172,7 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         let press = PressView()
         press.onHold = { [weak self] held in self?.event(id, held ? Self.pressIn : Self.pressOut) }
         press.onActivate = { [weak self] in self?.event(id, 0) }
+        press.onFocus = { [weak self] focused in self?.focusChanged(id, focused) }
         press.isUserInteractionEnabled = true
         press.addGestureRecognizer(
             UITapGestureRecognizer(
@@ -129,7 +181,7 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         return press
     }
 
-    func makeTextField(_ id: Int, secure: Bool) -> UITextField {
+    func makeTextField(_ id: Int, secure: Bool = false) -> UITextField {
         let field = MobileTextField()
         field.delegate = self
 
@@ -151,7 +203,7 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
     }
 
     func makeColorPicker(_ id: Int) -> UIColorWell {
-        let well = UIColorWell()
+        let well = MobileColorWell()
         well.supportsAlpha = false
         well.addAction(UIAction { [weak self, weak well] _ in
             guard let self, let color = well?.selectedColor else { return }
@@ -173,8 +225,8 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         (textView as? MobileTextArea)?.hint.isHidden = !textView.text.isEmpty
     }
 
-    func textViewDidBeginEditing(_ textView: UITextView) { event(textView.tag, 3) }
-    func textViewDidEndEditing(_ textView: UITextView) { event(textView.tag, 4) }
+    func textViewDidBeginEditing(_ textView: UITextView) { focusChanged(textView.tag, true) }
+    func textViewDidEndEditing(_ textView: UITextView) { focusChanged(textView.tag, false) }
 
     func textView(
         _ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String
@@ -216,7 +268,8 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
     }
 
     func makeChoice(_ id: Int, radio: Bool) -> UIButton {
-        let button = ChoiceButton(type: .system)
+        // A system button draws a filled box behind its picture while it is selected.
+        let button = ChoiceButton(type: .custom)
         button.radio = radio
         button.addAction(UIAction { [weak self, weak button] _ in
             guard let self, let button else { return }
@@ -260,7 +313,8 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         var ancestor = touched
 
         while let current = ancestor {
-            if current is UITextField || current is UITextView { return false }
+            // A review's panel puts the keyboard away itself, after its buttons have done their work.
+            if current is UITextField || current is UITextView || current is DevtoolsPanel { return false }
             ancestor = current.superview
         }
 
@@ -282,8 +336,8 @@ extension MobileWidgetRenderer: UITextFieldDelegate, UITextViewDelegate, UIGestu
         return false
     }
 
-    func textFieldDidBeginEditing(_ textField: UITextField) { event(textField.tag, 3) }
-    func textFieldDidEndEditing(_ textField: UITextField) { event(textField.tag, 4) }
+    func textFieldDidBeginEditing(_ textField: UITextField) { focusChanged(textField.tag, true) }
+    func textFieldDidEndEditing(_ textField: UITextField) { focusChanged(textField.tag, false) }
 
     func textField(
         _ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String

@@ -2,22 +2,22 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
-button "Skip to the page"
+link "Skip to the page"
 banner
-  button "LeptosKit Cloud: your projects"
-  button "Account"
+  link "LeptosKit Cloud: your projects"
+  link "Account"
   status "" live=polite atomic
-  button "Docs" description="On leptoskit.dev"
+  link "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
-  button "Your account"
+  link "Your account"
 navigation "Console: ana"
-  button "Projects"
-  button "New project"
+  link "Projects"
+  link "New project"
   group "Organisation"
-    button "Billing"
-    button "Settings for ana"
+    link "Billing"
+    link "Settings for ana"
   group "This cloud"
-    button "Operator" [current=page]
+    link "Operator" [current=page]
 main
   heading(1) "Operator"
   button "Refresh the lists, limits and prices"
@@ -189,7 +189,7 @@ main
     text "This cloud uses its deployment's catalogue. Saving one here replaces it for everyone."
     button "Edit catalogue"
 navigation "Sections"
-  button "Projects"
-  button "Billing"
-  button "Settings for ana"
-  button "Account" [current=location]
+  link "Projects"
+  link "Billing"
+  link "Settings for ana"
+  link "Account" [current=location]

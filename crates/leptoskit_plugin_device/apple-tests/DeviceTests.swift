@@ -148,7 +148,9 @@ func realFactsDescribeThisMac() async throws {
     #expect(facts.freeDisk.map { $0 <= facts.totalDisk } == true)
     #expect(facts.availableMemory.map { $0 <= facts.totalMemory } == true)
     #expect(facts.kernelVersion?.isEmpty == false)
+
     #expect(facts.osBuild?.isEmpty == false)
+
     #if os(macOS)
     #expect(facts.osName == "macOS")
     #expect(facts.kind == 4)

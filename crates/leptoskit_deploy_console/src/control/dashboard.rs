@@ -75,9 +75,7 @@ fn screen(overview: Option<&Overview>, store: &Store) -> Element {
 			.filter(|o| o.project == project.id)
 			.collect();
 
-		let fleet = store
-			.fleet(&project.id, now().saturating_sub(3600), now())
-			.ok();
+		let fleet = store.last_hour(&project.id, now()).ok();
 		page = page.child(project_card(project, &operations, fleet.as_ref()));
 	}
 

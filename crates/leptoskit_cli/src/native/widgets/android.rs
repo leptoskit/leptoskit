@@ -256,6 +256,7 @@ fn provider(resource: &str, sizes: &[(u32, u32)]) -> String {
 		(false, false) => "none",
 		(true, false) => "horizontal",
 		(false, true) => "vertical",
+
 		(true, true) => "horizontal|vertical",
 	};
 
@@ -317,6 +318,7 @@ fn escape_string(value: &str) -> String {
 /// `w`rap, `m`atch, or `f`ill, across and then down.
 fn dimensions(size: &str) -> String {
 	let mut fills = false;
+
 	let mut dimension = |letter| match letter {
 		Some('w') => "wrap_content",
 		Some('m') => "match_parent",
@@ -325,6 +327,7 @@ fn dimensions(size: &str) -> String {
 			"0dp"
 		}
 	};
+
 	let mut letters = size.chars();
 	let (width, height) = (dimension(letters.next()), dimension(letters.next()));
 	let weight = if fills {
@@ -332,6 +335,7 @@ fn dimensions(size: &str) -> String {
 	} else {
 		""
 	};
+
 	format!("android:layout_width=\"{width}\" android:layout_height=\"{height}\"{weight}")
 }
 
@@ -415,6 +419,7 @@ fn layouts() -> Vec<(String, String)> {
 		} else {
 			"match_parent"
 		};
+
 		add(
 			&format!("button_{size}"),
 			format!(

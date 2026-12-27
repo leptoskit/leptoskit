@@ -1,0 +1,107 @@
+---
+source: crates/leptoskit_cloud_app/tests/screens.rs
+expression: "readable(desktop.palette(Appearance::Dark))"
+---
+"Skip to the page"                           #ffffff on #211a41 16.29
+"Acme"                                       #ffffff on #211a41 16.29
+"/"                                          #cacad3 on #211a41 10.01
+"Storefront"                                 #ffffff on #211a41 16.29
+"Pro"                                        #cacad3 on #211a41 10.01
+"Docs"                                       #ffffff on #211a41 16.29
+"A"                                          #ffffff on #342556 13.59
+"Acme"                                       #ffffff on #211a41 16.29
+"Your organisations"                         #cacad3 on #211a41 10.01
+"Projects"                                   #cacad3 on #211a41 10.01
+"S"                                          #ffffff on #342556 13.59
+"Storefront"                                 #ffffff on #342556 13.59
+"New project"                                #cacad3 on #211a41 10.01
+"Organisation"                               #cacad3 on #211a41 10.01
+"Billing"                                    #cacad3 on #211a41 10.01
+"Settings"                                   #cacad3 on #211a41 10.01
+"Storefront"                                 #ffffff on #181232 17.93
+"·"                                          #bcb1d3 on #181232  8.85
+"Address: "                                  #ffffff on #181232 17.93
+"/acme/storefront"                           #cacad3 on #181232 11.01
+"·"                                          #bcb1d3 on #181232  8.85
+"Region"                                     #bcb1d3 on #181232  8.85
+"eu-central"                                 #cacad3 on #181232 11.01
+"·"                                          #bcb1d3 on #181232  8.85
+"Created 2\u{a0}November\u{a0}2026"          #bcb1d3 on #181232  8.85
+"Overview"                                   #bcb1d3 on #181232  8.85
+"Settings"                                   #ffffff on #181232 17.93
+"People"                                     #ffffff on #211a41 16.29
+"Give someone a role on Storefront alone."   #cacad3 on #211a41 10.01
+"cy@agency.example"                          #ffffff on #211a41 16.29
+"Contributor in Acme, so sees only the pr"   #bcb1d3 on #211a41  8.04
+"Developer"                                  #cacad3 on #211a41 10.01
+"Change role"                                #ffffff on #211a41 16.29
+"dee@example.com"                            #ffffff on #211a41 16.29
+"Viewer in Acme"                             #bcb1d3 on #211a41  8.04
+"Admin"                                      #cacad3 on #211a41 10.01
+"Change role"                                #ffffff on #211a41 16.29
+"eve@agency.example"                         #ffffff on #211a41 16.29
+"Invited to Acme as a contributor, until "   #bcb1d3 on #211a41  8.04
+"Viewer"                                     #cacad3 on #211a41 10.01
+"Their email address"                        #ffffff on #211a41 16.29
+"Role"                                       #ffffff on #211a41 16.29
+"Admin"                                      #cacad3 on #211a41 10.01
+"Developer"                                  #ffffff on #342556 13.59
+"Viewer"                                     #cacad3 on #211a41 10.01
+"Ships it, and changes its environments, "   #bcb1d3 on #211a41  8.04
+"Give role"                                  #181232 on #fadb2c 13.00
+"Through Acme"                               #ffffff on #211a41 16.29
+"What someone is in the organisation coun"   #cacad3 on #211a41 10.01
+"Admins here ana@example.com (you), owner"   #cacad3 on #211a41 10.01
+"Viewers here bo@example.com, billing"       #cacad3 on #211a41 10.01
+"Change their roles in "                     #ffffff on #211a41 16.29
+"Organisation\u{a0}settings"                 #ffffff on #211a41 16.29
+"Move to another organisation"               #ffffff on #211a41 16.29
+"Storefront moves with everything in it a"   #cacad3 on #211a41 10.01
+"Organisation"                               #ffffff on #211a41 16.29
+"ana"                                        #cacad3 on #211a41 10.01
+"Labs"                                       #cacad3 on #211a41 10.01
+"Slug"                                       #ffffff on #211a41 16.29
+"3"                                          #bcb1d3 on #211a41  8.04
+"to"                                         #bcb1d3 on #211a41  8.04
+"40"                                         #bcb1d3 on #211a41  8.04
+"lower-case letters, digits and hyphens; "   #bcb1d3 on #211a41  8.04
+"/<organisation>/storefront"                 #ffffff on #342556 13.59
+"."                                          #bcb1d3 on #211a41  8.04
+"Type storefront to confirm"                 #ffffff on #211a41 16.29
+"Move project"                               #f7857d on #211a41  6.68
+"From your terminal"                         #ffffff on #211a41 16.29
+"These work from any folder. An API token"   #cacad3 on #211a41 10.01
+"See who can see the project, and\u{a0}why"  #cacad3 on #211a41 10.01
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud project access"                    #ffffff on #342556 13.59
+"--org acme --project storefront --url ht"   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Give someone a role, or change the one t"   #cacad3 on #211a41 10.01
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud project grant <email> --role de"   #ffffff on #342556 13.59
+"--org acme --project storefront --url ht"   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Take their role\u{a0}back"                  #cacad3 on #211a41 10.01
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud project revoke <email>"            #ffffff on #342556 13.59
+"--org acme --project storefront --url ht"   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Invite someone who isn't in Acme yet, to"   #cacad3 on #211a41 10.01
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud org invite acme <email> --role "   #ffffff on #342556 13.59
+"--url https://cloud.example.test"           #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Move it to another organisation: its slu"   #cacad3 on #211a41 10.01
+"<organisation>"                             #ffffff on #342556 13.59
+","                                          #cacad3 on #211a41 10.01
+"and"                                        #cacad3 on #211a41 10.01
+"storefront"                                 #ffffff on #342556 13.59
+"in place"                                   #cacad3 on #211a41 10.01
+"of\u{a0}"                                   #cacad3 on #211a41 10.01
+"<project>"                                  #ffffff on #342556 13.59
+"$"                                          #cacad3 on #342556  8.35
+"lk cloud project transfer storefront --t"   #ffffff on #342556 13.59
+"--org acme --url https://cloud.example.t"   #cacad3 on #342556  8.35
+"Copy"                                       #ffffff on #181232 17.93
+"Day-to-day "                                #ffffff on #211a41 16.29
+"commands"                                   #ffffff on #211a41 16.29

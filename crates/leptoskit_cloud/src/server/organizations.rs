@@ -156,7 +156,8 @@ impl Org {
 		Ok(Self::of(organization, tenant))
 	}
 
-	fn of(organization: Organization, tenant: Tenant) -> Self {
+	/// Auth's row and the cloud's for one organisation.
+	pub(super) fn of(organization: Organization, tenant: Tenant) -> Self {
 		Self {
 			id: organization.id,
 			slug: organization.slug,
@@ -314,17 +315,18 @@ impl Role {
 			Self::Developer => "developer",
 			Self::Billing => "billing",
 			Self::Viewer => leptoskit_auth::MEMBER_ROLE,
+			Self::Contributor => "contributor",
 		}
 	}
 
 	/// The role auth's tables keep as `name`. One the cloud doesn't have
-	/// reads as a viewer's, which only looks.
+	/// reads as a contributor's, which reaches nothing by itself.
 	#[must_use]
 	pub(crate) fn from_auth_name(name: &str) -> Self {
 		Self::ALL
 			.into_iter()
 			.find(|role| role.auth_name() == name)
-			.unwrap_or(Self::Viewer)
+			.unwrap_or(Self::Contributor)
 	}
 }
 

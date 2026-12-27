@@ -32,6 +32,7 @@ pub(super) fn bind(
 		executables: BTreeMap::new(),
 		formats: BTreeMap::new(),
 	};
+
 	for executable in checked.executable_inventory(&selected)? {
 		ensure!(
 			units.contains_key(&executable.unit),
@@ -44,6 +45,7 @@ pub(super) fn bind(
 			.insert(executable.unit.clone(), serde_json::to_value(format)?);
 		result.executables.insert(executable.unit, contract);
 	}
+
 	Ok(result)
 }
 

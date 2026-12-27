@@ -26,6 +26,7 @@ use leptoskit_auth::SignInCodeEmail;
 use leptoskit_email::prelude::*;
 
 use crate::access::Role;
+use crate::project_access::ProjectGrant;
 
 /// The inks, light then dark, as `style::TOKENS` has them: ink, then the
 /// secondary and the quiet ink.
@@ -72,12 +73,15 @@ impl EmailRenderer for CloudEmailRenderer {
 			leptoskit_db::now() + chrono::TimeDelta::try_days(days).unwrap_or_default();
 		let mail = organization_invitation_mail(
 			info.recipient.to_owned(),
-			info.inviter,
-			info.organization,
-			Role::from_auth_name(info.role),
-			origin_of(info.link),
-			info.link,
-			expires_at,
+			&OrganizationInvitation {
+				inviter: info.inviter,
+				organization: info.organization,
+				role: Role::from_auth_name(info.role),
+				projects: &[],
+				origin: origin_of(info.link),
+				link: info.link,
+				expires_at,
+			},
 		);
 		RenderedMail {
 			subject: mail.subject,
@@ -237,42 +241,75 @@ fn render_code(info: &SignInCodeEmail<'_>, words: &CodeWords) -> RenderedMail {
 	}
 }
 
+/// How many projects an invitation's mail names before it counts the rest.
+const PROJECTS_NAMED: usize = 10;
+
+/// What an invitation's mail says.
+#[derive(Clone, Copy, Debug)]
+pub struct OrganizationInvitation<'a> {
+	/// The inviter's address, when they have one.
+	pub inviter: Option<&'a str>,
+	/// The organisation's name.
+	pub organization: &'a str,
+	pub role: Role,
+	/// The projects it comes with, and the role on each.
+	pub projects: &'a [ProjectGrant],
+	/// The console's origin.
+	pub origin: &'a str,
+	pub link: &'a str,
+	pub expires_at: leptoskit_db::Timestamp,
+}
+
 /// Renders an organization invitation email for `LeptosKit` Cloud (HTML + plain
 /// text fallback).
 #[must_use]
-pub fn organization_invitation_mail(
-	to: String,
-	inviter: Option<&str>,
-	organization: &str,
-	role: Role,
-	origin: &str,
-	link: &str,
-	expires_at: leptoskit_db::Timestamp,
-) -> Mail {
+pub fn organization_invitation_mail(to: String, invitation: &OrganizationInvitation<'_>) -> Mail {
+	let OrganizationInvitation {
+		inviter,
+		organization,
+		role,
+		projects,
+		origin,
+		link,
+		expires_at,
+	} = *invitation;
 	let who = inviter.unwrap_or("Someone");
 	let article = if matches!(role, Role::Owner | Role::Admin) {
 		"an"
 	} else {
 		"a"
 	};
+
 	let expires = expires_at.format("%-d %B %Y, %H:%M UTC").to_string();
 	let subject = format!("Join {organization} on LeptosKit Cloud");
 	// The plain text says what the HTML says, in its order.
+	let projects = super::project_access::listed(projects, PROJECTS_NAMED);
+	let on_projects = projects
+		.as_deref()
+		.map(|projects| format!("Projects: {projects}\n"))
+		.unwrap_or_default();
 	let text = format!(
 		"Join {organization}\n\n{who} invited you to join {organization} on LeptosKit Cloud as \
-		 {article} {role}.\n\nSign in as: {to}\nWorks until: {expires}\n\nAccept invitation: \
-		 {link}\n\n{INVITATION_SAFETY}\n"
+		 {article} {role}.\n\nSign in as: {to}\n{on_projects}Works until: {expires}\n\nAccept \
+		 invitation: {link}\n\n{INVITATION_SAFETY}\n"
 	);
 	let preheader =
 		format!("{who} invited you to join {organization} on LeptosKit Cloud as {article} {role}.");
 
-	// What the sentence above doesn't say: who to sign in as, and until
-	// when.
-	let details = well()
+	// What the sentence above doesn't say: who to sign in as, what to work
+	// on, and until when.
+	let mut details = well()
 		.class("my-6")
 		.child(detail_row("Sign in as", named(to.as_str())))
-		.child(detail_divider())
-		.child(detail_row("Works until", date_and_time(expires_at)));
+		.child(detail_divider());
+
+	if let Some(projects) = projects.as_deref() {
+		details = details
+			.child(detail_row("Projects", named(projects)))
+			.child(detail_divider());
+	}
+
+	let details = details.child(detail_row("Works until", date_and_time(expires_at)));
 
 	let document = cloud_shell(
 		&subject,
@@ -339,6 +376,7 @@ pub fn setup_link_mail(info: &SetupLinkEmail<'_>) -> RenderedMail {
 			.child(figure(days.to_string()))
 			.child(" days"),
 	);
+
 	let details = match info.recipient {
 		Some(recipient) => well()
 			.class("my-6")
@@ -393,10 +431,12 @@ pub fn waitlist_admission_mail(
 	// in words.
 	let name = capitalised(plan);
 	let ends = until.map(|ends| ends.format("%-d %B %Y").to_string());
+
 	let plan = match &ends {
 		Some(ends) => format!("{name}, until {ends}"),
 		None => name.clone(),
 	};
+
 	let login = login_command(origin);
 	// The plain text says what the HTML says, in its order.
 	let text = format!(
@@ -404,6 +444,7 @@ pub fn waitlist_admission_mail(
 		 as: {to}\n\nSign in: {origin}\n\nOr run `{login}` in a terminal, where `lk` is short for \
 		 the `leptoskit` command line.\n\n{WAITLIST_SAFETY}\n"
 	);
+
 	let preheader = match &ends {
 		Some(ends) => {
 			format!("Your organisation {organization} is ready on the {name} plan, until {ends}.")
@@ -458,6 +499,7 @@ pub fn waitlist_admission_mail(
 /// hosted one needs no `--url`.
 fn login_command(origin: &str) -> String {
 	let origin = origin.trim_end_matches('/');
+
 	if origin == "https://cloud.leptoskit.dev" {
 		"lk cloud login".to_owned()
 	} else {
@@ -489,6 +531,7 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 	} else {
 		StampTone::Neutral
 	};
+
 	let stamp_label = if is_alert {
 		"Security alert"
 	} else {
@@ -506,6 +549,7 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 		} else {
 			label_heading(ADVICE_LABEL, INK_2)
 		};
+
 		well()
 			.class("my-5")
 			.child(label.class("mb-1"))
@@ -535,12 +579,15 @@ pub fn render_security_notice(info: &SecurityNoticeEmail<'_>) -> RenderedMail {
 
 	// The plain text says what the HTML says, in its order.
 	let mut text = format!("{}\n\n{summary}\n", info.title);
+
 	if let Some(advice) = advice {
 		let _ = write!(text, "\n{ADVICE_LABEL}\n{advice}\n");
 	}
+
 	if let Some(account_url) = &account_url {
 		let _ = write!(text, "\nOpen your account: {account_url}\n");
 	}
+
 	if is_locked {
 		let _ = write!(text, "\n{LOCKED}\n");
 	}
@@ -593,6 +640,7 @@ fn in_console_words(message: &str) -> Cow<'_, str> {
 	const OTHERS_OUT: &str = "every other device was signed out";
 
 	let mut words = message.to_owned();
+
 	if words.contains(TWO_STEP_ON) {
 		words = words.replace(
 			TWO_STEP_ON,
@@ -601,12 +649,14 @@ fn in_console_words(message: &str) -> Cow<'_, str> {
 			 contact this cloud's operators.",
 		);
 	}
+
 	if words.contains("passkey") {
 		words = words.replace(
 			REMOVE_PASSKEY,
 			"sign in and remove it, which signs out every other device.",
 		);
 	}
+
 	words = words
 		.replace(
 			OTHERS_OUT,
@@ -617,6 +667,7 @@ fn in_console_words(message: &str) -> Cow<'_, str> {
 			"sign out other devices, which signs out whoever did this",
 		)
 		.replace("contact support", "contact this cloud's operators");
+
 	if words == message {
 		Cow::Borrowed(message)
 	} else {
@@ -632,12 +683,15 @@ fn timed(text: &str) -> Element {
 	let mut words = Span("");
 	let mut plain = String::new();
 	let mut rest = text;
+
 	while let Some(next) = rest.chars().next() {
 		let length = time_stamp_at(rest.as_bytes());
+
 		if length > 0 {
 			if !plain.is_empty() {
 				words = words.child(std::mem::take(&mut plain));
 			}
+
 			let written = &rest[..length];
 			let (figures, zone) = written
 				.strip_suffix(" UTC")
@@ -646,9 +700,11 @@ fn timed(text: &str) -> Element {
 				.style("display", "inline-block")
 				.style("max-width", "100%")
 				.child(figure(figures));
+
 			if !zone.is_empty() {
 				stamp = stamp.child(format!("\u{a0}{zone}"));
 			}
+
 			words = words.child(stamp);
 			rest = &rest[length..];
 		} else {
@@ -656,9 +712,11 @@ fn timed(text: &str) -> Element {
 			rest = &rest[next.len_utf8()..];
 		}
 	}
+
 	if !plain.is_empty() {
 		words = words.child(held(&plain));
 	}
+
 	words
 }
 
@@ -671,6 +729,7 @@ fn time_stamp_at(bytes: &[u8]) -> usize {
 			b'd' => got.is_ascii_digit(),
 			other => other == got,
 		});
+
 	match (fits, bytes.get(shape.len()..shape.len() + 4)) {
 		(false, _) => 0,
 		(true, Some(b" UTC")) => shape.len() + 4,
@@ -876,6 +935,7 @@ fn format_env_changes_plain_text(
 		EnvironmentVariableChangeKind::Changed => 1,
 		EnvironmentVariableChangeKind::Removed => 2,
 	});
+
 	let mut text = String::new();
 	let _ = writeln!(text, "{title}");
 	let _ = writeln!(text);
@@ -885,14 +945,17 @@ fn format_env_changes_plain_text(
 	let _ = writeln!(text, "Cloud: {}", info.origin);
 	let _ = writeln!(text, "Detected: {detected}");
 	let _ = writeln!(text, "Changes: {summary_counts}");
+
 	for change in ordered {
 		let _ = writeln!(text, "{}: {}", change.kind.badge_label(), change.name);
 	}
+
 	if info.key_rotated_without_previous_key {
 		let _ = writeln!(text);
 		let _ = writeln!(text, "{KEY_LABEL}");
 		let _ = writeln!(text, "{KEY_NOTE}");
 	}
+
 	let _ = writeln!(text);
 	let _ = writeln!(text, "{ADVICE_LABEL}");
 	let _ = writeln!(text, "{CONFIG_ADVICE}");
@@ -911,6 +974,7 @@ fn changes_rows(changes: &[EnvironmentVariableChange]) -> Vec<Element> {
 		EnvironmentVariableChangeKind::Changed => 1,
 		EnvironmentVariableChangeKind::Removed => 2,
 	});
+
 	ordered
 		.into_iter()
 		.flat_map(|change| {
@@ -929,13 +993,16 @@ fn changes_rows(changes: &[EnvironmentVariableChange]) -> Vec<Element> {
 /// changed".
 fn counted(changes: &[EnvironmentVariableChange]) -> Element {
 	let mut words = Span("").class(INK);
+
 	for (index, part) in summarize_change_counts(changes).split(", ").enumerate() {
 		if index > 0 {
 			words = words.child(", ");
 		}
+
 		let (count, kind) = part.split_once(' ').unwrap_or((part, ""));
 		words = words.child(figure(count)).child(format!("\u{a0}{kind}"));
 	}
+
 	words
 }
 
@@ -943,6 +1010,7 @@ fn summarize_change_counts(changes: &[EnvironmentVariableChange]) -> String {
 	let mut added = 0usize;
 	let mut modified = 0usize;
 	let mut removed = 0usize;
+
 	for change in changes {
 		match change.kind {
 			EnvironmentVariableChangeKind::Added => added += 1,
@@ -950,16 +1018,21 @@ fn summarize_change_counts(changes: &[EnvironmentVariableChange]) -> String {
 			EnvironmentVariableChangeKind::Removed => removed += 1,
 		}
 	}
+
 	let mut parts = Vec::new();
+
 	if added > 0 {
 		parts.push(format!("{added} added"));
 	}
+
 	if modified > 0 {
 		parts.push(format!("{modified} changed"));
 	}
+
 	if removed > 0 {
 		parts.push(format!("{removed} removed"));
 	}
+
 	parts.join(", ")
 }
 
@@ -1138,6 +1211,7 @@ fn brand_mark() -> Element {
 /// line ends with one word.
 fn held(text: &str) -> String {
 	let trimmed = text.trim_end();
+
 	match trimmed.rsplit_once(' ') {
 		Some((rest, last)) => {
 			let before = rest.rsplit(' ').next().unwrap_or_default();
@@ -1224,24 +1298,32 @@ fn seams_as(text: &str, after: &[char], before: &[char], look: &str) -> Element 
 	let characters: Vec<char> = text.chars().collect();
 	let mut runs: Vec<String> = Vec::new();
 	let mut run = String::new();
+
 	for (index, &character) in characters.iter().enumerate() {
 		let rest = characters.len() - index;
+
 		if before.contains(&character) && run.chars().count() > SHORTEST && rest > SHORTEST {
 			runs.push(std::mem::take(&mut run));
 		}
+
 		run.push(character);
+
 		if after.contains(&character) && run.chars().count() > SHORTEST && rest - 1 > SHORTEST {
 			runs.push(std::mem::take(&mut run));
 		}
 	}
+
 	if !run.is_empty() {
 		runs.push(run);
 	}
+
 	let mut words = Span("");
+
 	for (index, run) in runs.into_iter().enumerate() {
 		if index > 0 {
 			words = words.child(Element::void("wbr"));
 		}
+
 		let run = Span(run)
 			.style("display", "inline-block")
 			.style("max-width", "100%");
@@ -1251,6 +1333,7 @@ fn seams_as(text: &str, after: &[char], before: &[char], look: &str) -> Element 
 			run.class(look)
 		});
 	}
+
 	words
 }
 
@@ -1274,13 +1357,17 @@ fn url(text: &str) -> Element {
 /// characters a client shows, or whole words and an ellipsis.
 fn previewed(text: &str) -> String {
 	const MOST: usize = 200;
+
 	if text.chars().count() <= MOST {
 		return text.to_owned();
 	}
+
 	let cut: String = text.chars().take(MOST - 1).collect();
+
 	if let Some(stop) = cut.rfind(". ") {
 		return cut[..=stop].to_owned();
 	}
+
 	match cut.rsplit_once(' ') {
 		Some((words, _)) => format!("{}…", words.trim_end_matches([',', ':', ';'])),
 		None => cut,
@@ -1343,21 +1430,27 @@ fn whole(text: &str) -> Element {
 					.style("max-width", "100%")
 			}
 		};
+
 		return Span("")
 			.child(part(&text[..at]))
 			.child(Element::void("wbr"))
 			.child(part(&text[at..]));
 	}
+
 	if text.chars().count() > WHOLE_UP_TO && text.contains(' ') {
 		let mut words = Span("");
+
 		for (index, word) in text.split(' ').filter(|word| !word.is_empty()).enumerate() {
 			if index > 0 {
 				words = words.child(" ");
 			}
+
 			words = words.child(whole(word));
 		}
+
 		return words;
 	}
+
 	if text.chars().count() <= WHOLE_UP_TO {
 		// One box in the line: it moves to the next line whole, and breaks
 		// inside only where even a line of its own can't hold it (a narrow
@@ -1389,15 +1482,19 @@ fn chip(text: impl Into<String>) -> Element {
 	if text.chars().count() <= WHOLE_CODE_UP_TO || !text.contains(' ') {
 		return chip.child(code_word(&text));
 	}
+
 	let mut chip = chip
 		.style("box-decoration-break", "clone")
 		.style("-webkit-box-decoration-break", "clone");
+
 	for (index, word) in text.split(' ').enumerate() {
 		if index > 0 {
 			chip = chip.child(" ");
 		}
+
 		chip = chip.child(code_word(word));
 	}
+
 	chip
 }
 
@@ -1449,11 +1546,13 @@ fn link_well(link: &str) -> Element {
 	let mut words = breaking(Link("", link).class(format!(
 		"font-mono text-[13px] leading-relaxed {INK} {LINK_LINE}"
 	)));
+
 	if !scheme.is_empty() {
 		words = words
 			.child(Span(format!("{scheme}//")).style("white-space", "nowrap"))
 			.child(Element::void("wbr"));
 	}
+
 	// The host whole, as an address's parts are: it fits a phone's line
 	// in the mono, so the address breaks at its path first.
 	let look = format!("{INK} {LINK_LINE}");
@@ -1471,6 +1570,7 @@ fn link_well(link: &str) -> Element {
 			.child(Element::void("wbr"))
 			.child(seams_as(path, URL_AFTER, URL_BEFORE, &look))
 	};
+
 	well()
 		.class("mb-5 py-3")
 		.child(fine("Or open this link in your browser:").class("mb-1"))
@@ -1493,7 +1593,9 @@ fn date_and_time_text(written: &str) -> Element {
 	} else {
 		words.child(format!("{date}, "))
 	};
+
 	let words = words.child(figure(clock).class("whitespace-nowrap"));
+
 	if zone.is_empty() {
 		words
 	} else {
@@ -1520,6 +1622,7 @@ fn stamp(label: &str, tone: StampTone) -> Element {
 		StampTone::Neutral => (INK, INK_EDGE),
 		StampTone::Alert => (WARN, WARN_EDGE),
 	};
+
 	Badge(label)
 		.style("font-weight", "400")
 		.style("font-size", "13px")
@@ -1590,6 +1693,7 @@ fn split_security_guidance(message: &str) -> (&str, Option<&str>) {
 #[cfg(test)]
 mod tests {
 	use super::*;
+	use crate::access::ProjectRole;
 
 	#[test]
 	fn turned_on_by_someone_else_the_advice_needs_no_code_from_their_app() {
@@ -1617,6 +1721,7 @@ mod tests {
 		assert!(address.ends_with(
 			"sign in, remove it, and sign out other devices, which signs out whoever did this."
 		));
+
 		let removed = in_console_words(
 			"A passkey can no longer sign in to your account, and every other device was signed \
 			 out. If you didn't do this, sign in and sign out everywhere.",
@@ -1634,14 +1739,17 @@ mod tests {
 	fn read(html: &str) -> String {
 		let mut words = String::with_capacity(html.len());
 		let mut in_tag = false;
+
 		for character in html.chars() {
 			match character {
 				'<' => in_tag = true,
 				'>' => in_tag = false,
+
 				other if !in_tag => words.push(other),
 				_ => {}
 			}
 		}
+
 		words.replace('\u{a0}', " ").replace("&nbsp;", " ")
 	}
 
@@ -1664,6 +1772,7 @@ mod tests {
 		assert!(html.starts_with("<!DOCTYPE html"));
 		assert!(html.contains("842 917"));
 		assert!(html.contains("LeptosKit Cloud"));
+
 		assert!(html.contains("#fef0fc"));
 		assert!(html.contains("@media (prefers-color-scheme: dark)"));
 	}
@@ -1740,6 +1849,7 @@ mod tests {
 		assert!(
 			html.contains("https://cloud.leptoskit.dev/organizations/setup?setup=lksetup_abc123")
 		);
+
 		assert!(html.contains("Setup"));
 		assert!(html.contains(">7</span> days"));
 		assert!(read(&html).contains("it@acme.example"));
@@ -1752,14 +1862,18 @@ mod tests {
 			.to_utc();
 		let mail = organization_invitation_mail(
 			"bob@example.com".to_owned(),
-			Some("ana@example.com"),
-			"Acme Corp",
-			Role::Developer,
-			"https://cloud.leptoskit.dev",
-			"https://cloud.leptoskit.dev/organizations/join?invitation=abc123",
-			expires,
+			&OrganizationInvitation {
+				inviter: Some("ana@example.com"),
+				organization: "Acme Corp",
+				role: Role::Developer,
+				projects: &[],
+				origin: "https://cloud.leptoskit.dev",
+				link: "https://cloud.leptoskit.dev/organizations/join?invitation=abc123",
+				expires_at: expires,
+			},
 		);
 		assert_eq!(mail.subject, "Join Acme Corp on LeptosKit Cloud");
+		assert!(!mail.text.contains("Projects:"), "{}", mail.text);
 		assert!(mail.text.contains("ana@example.com invited you"));
 		assert!(
 			mail.text
@@ -1768,8 +1882,50 @@ mod tests {
 		let html = mail.html.expect("HTML version");
 		assert!(html.contains("Accept invitation"));
 		assert!(html.contains("https://cloud.leptoskit.dev/organizations/join?invitation=abc123"));
+
 		assert!(html.contains("Acme Corp"));
 		assert!(html.contains("developer"));
+	}
+
+	/// A contributor's says which projects it's for, which is all they'll
+	/// see, and counts the ones past the first few.
+	#[test]
+	fn invitation_email_names_its_projects() {
+		let mail = |count: usize| {
+			let projects: Vec<ProjectGrant> = (1..=count)
+				.map(|number| ProjectGrant {
+					project: format!("app-{number}"),
+					role: ProjectRole::Developer,
+				})
+				.collect();
+			organization_invitation_mail(
+				"cy@example.com".to_owned(),
+				&OrganizationInvitation {
+					inviter: Some("ana@example.com"),
+					organization: "Acme Corp",
+					role: Role::Contributor,
+					projects: &projects,
+					origin: "https://cloud.leptoskit.dev",
+					link: "https://cloud.leptoskit.dev/organizations/join?invitation=abc123",
+					expires_at: leptoskit_db::now(),
+				},
+			)
+		};
+		let two = mail(2);
+		let named = "app-1 (developer), app-2 (developer)";
+		assert!(
+			two.text
+				.contains(&format!("\nProjects: {named}\nWorks until: ")),
+			"{}",
+			two.text
+		);
+		let html = two.html.expect("HTML version");
+		assert!(read(&html).contains(named), "{html}");
+		let many = mail(12).text;
+		assert!(
+			many.contains("app-10 (developer) and 2 more\n") && !many.contains("app-11"),
+			"{many}"
+		);
 	}
 
 	#[test]
@@ -1861,12 +2017,18 @@ mod tests {
 		});
 		let invite = organization_invitation_mail(
 			"bob@acme.dev".to_owned(),
-			Some("ana@acme.dev"),
-			"Acme Corp",
-			Role::Developer,
-			origin,
-			"https://cloud.leptoskit.dev/organizations/join?invitation=9f3c2a7d1e8b405a9f3c2a7d1e8b405a9f3c2a7d1e8b405a9f3c2a7d1e8b405a",
-			expires,
+			&OrganizationInvitation {
+				inviter: Some("ana@acme.dev"),
+				organization: "Acme Corp",
+				role: Role::Contributor,
+				projects: &[ProjectGrant {
+					project: "storefront".to_owned(),
+					role: ProjectRole::Developer,
+				}],
+				origin,
+				link: "https://cloud.leptoskit.dev/organizations/join?invitation=9f3c2a7d1e8b405a9f3c2a7d1e8b405a9f3c2a7d1e8b405a9f3c2a7d1e8b405a",
+				expires_at: expires,
+			},
 		);
 		let passkey_added = render_security_notice(&SecurityNoticeEmail {
 			app_name: "LeptosKit Cloud",
@@ -2016,6 +2178,7 @@ mod tests {
 		];
 
 		let export_dir = std::env::var_os("LEPTOSKIT_EMAIL_PREVIEW_DIR");
+
 		if let Some(dir) = &export_dir {
 			std::fs::create_dir_all(dir).unwrap();
 		}
@@ -2027,9 +2190,11 @@ mod tests {
 			// Code in the HTML is a chip: a backtick there is markup
 			// that wasn't drawn.
 			assert!(!read(html).contains('`'), "{name} draws its code as chips");
+
 			if let Some(dir) = &export_dir {
 				let path = std::path::Path::new(dir);
 				std::fs::write(path.join(format!("{name}.html")), html).unwrap();
+
 				std::fs::write(path.join(format!("{name}.txt")), text).unwrap();
 			}
 		}
@@ -2059,6 +2224,7 @@ mod tests {
 		let html = single.html.expect("HTML version");
 		assert!(html.starts_with("<!DOCTYPE html"));
 		assert!(html.contains("Configuration alert"));
+
 		assert!(read(&html).contains("LEPTOSKIT_CLOUD_MAIL_FROM"));
 		assert!(html.contains("Changed"));
 		assert!(
@@ -2116,6 +2282,7 @@ mod tests {
 		let (_, advice) =
 			split_security_guidance("A passkey was added. If that wasn't you, sign in.");
 		assert_eq!(advice, Some("If that wasn't you, sign in."));
+
 		assert_eq!(
 			split_security_guidance("Nothing to do."),
 			("Nothing to do.", None)

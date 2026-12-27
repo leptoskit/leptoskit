@@ -1796,6 +1796,14 @@ shipped_bins="$(grep -E '^[[:space:]]*bin:' "$publish_workflow" | sed -E 's/^[[:
 	fail "unexpected shipped bin: lines in publish.yml: '$shipped_bins'"
 pass "bin: lines in upload-assets remain intact"
 
+# Cargo rebuilds the CLI on every build while the hash its build script watches is missing, so the
+# upload step would link both binaries again, side by side, after the pre-build had made them.
+hash_line="$(grep -nF 'echo "$SHA256" > crates/leptoskit_cli/devtools-ui.sha256' <<<"$upload_assets_block" | cut -d: -f1)"
+prebuild_line="$(grep -nF -- '- name: pre-build leptoskit binary' <<<"$upload_assets_block" | cut -d: -f1)"
+[ -n "$hash_line" ] && [ -n "$prebuild_line" ] && [ "$hash_line" -lt "$prebuild_line" ] ||
+	fail "upload-assets must write devtools-ui.sha256 before it pre-builds the CLI"
+pass "upload-assets writes the interface hash before it builds the CLI"
+
 if grep -Fq -- "--clobber" "$publish_workflow"; then
 	fail "publish.yml must not use --clobber"
 fi

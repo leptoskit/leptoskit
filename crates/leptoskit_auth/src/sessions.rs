@@ -690,6 +690,69 @@ impl Auth {
 		})
 	}
 
+	/// Opens a strictly time-bounded session for a synthetic test account.
+	///
+	/// Unlike operator impersonation on real customer accounts, a synthetic
+	/// test session has no `impersonator_name` so normal app flows (including
+	/// first-party RPC mutations) behave identically to a real user during UAT,
+	/// while attribution is recorded in `auth.test_accounts` and `auth.events`.
+	pub(crate) async fn open_bounded_session(
+		&self,
+		connection: &impl Connection,
+		account: Id<Account>,
+		aal: Aal,
+		authenticated_at: Timestamp,
+		expires_at: Timestamp,
+		request: &RequestInfo,
+	) -> Result<SignIn> {
+		let now = leptoskit_db::now();
+		let token = SessionToken::generate()?;
+		let access_expires_at = (request.transport == Transport::Bearer).then_some(expires_at);
+
+		#[cfg(feature = "organizations")]
+		let organization_id = self.starting_organization(connection, account).await?;
+		#[cfg(not(feature = "organizations"))]
+		let organization_id = None;
+		let session = NewSession {
+			account_id: account,
+			token_hash: token.hash(),
+			access_expires_at,
+			refresh_hash: None,
+			previous_refresh_hash: None,
+			refreshed_at: None,
+			aal,
+			authenticated_at,
+			mfa_at: None,
+			last_seen_at: now,
+			idle_expires_at: (now + self.idle()?).min(expires_at),
+			expires_at,
+			device: request.device(),
+			user_agent: request.user_agent_text(),
+			ip_address: request.ip_text(),
+			city: request.place.as_ref().and_then(|place| place.city.clone()),
+			country: request
+				.place
+				.as_ref()
+				.and_then(|place| place.country.clone()),
+			device_hash: request.device_key.as_ref().map(SessionToken::hash),
+			revoked_at: None,
+			impersonator_id: None,
+			impersonator_name: None,
+			organization_id,
+			sso_organization_id: None,
+		}
+		.insert(connection)
+		.await?;
+
+		Ok(SignIn {
+			token,
+			refresh: None,
+			session,
+			signed_up: false,
+			device_key: None,
+		})
+	}
+
 	/// Disables `account`: it can't sign in, and every session it has ends
 	/// now. For the app's own code, such as a moderation rule; check that
 	/// the caller may. People disable accounts through
@@ -881,10 +944,19 @@ fn device(session: Session, current: Option<Id<Session>>) -> Device {
 	}
 }
 
-/// Whether `account` may still be signed in: it exists, and isn't disabled.
+/// Whether `account` may still be signed in: it exists, isn't disabled, and
+/// if it is a synthetic test account, hasn't passed its `expires_at`.
 async fn usable(connection: &impl Connection, account: Id<Account>) -> Result<bool> {
-	let account = Account::find(connection, account).await?;
-	Ok(account.is_some_and(|account| !crate::email::disabled(&account)))
+	let found = Account::find(connection, account).await?;
+	if found.is_none_or(|row| crate::email::disabled(&row)) {
+		return Ok(false);
+	}
+	let expired_test = crate::TestAccount::query()
+		.filter(|row| row.account_id.eq(account) & row.expires_at.lte(leptoskit_db::now()))
+		.first(connection)
+		.await?
+		.is_some();
+	Ok(!expired_test)
 }
 
 /// Ends every live session of `account`'s, and records it if there were

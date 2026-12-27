@@ -21,12 +21,14 @@ use leptoskit_native::ProgressValue;
 use leptoskit_native::RadioGroup;
 use leptoskit_native::ScrollOffset;
 use leptoskit_native::SliderState;
+
 use leptoskit_native::TextAlign;
 use leptoskit_native::VectorAlign;
 use leptoskit_native::VectorAlignment;
 use leptoskit_native::VectorPath;
 use leptoskit_native::VectorScaling;
 use leptoskit_native::ViewBox;
+use leptoskit_native::components::Text;
 use leptoskit_yoga::Dimension;
 use leptoskit_yoga::Style;
 
@@ -135,6 +137,10 @@ fn closures_bind_text_and_background_values() {
 	let text = Element::text_from(|| "live".to_owned());
 	assert!(text.bindings().text.is_some());
 	assert_eq!(text.props.text.as_deref(), Some("live"));
+
+	let label = Text(|| "On");
+	assert!(label.bindings().text.is_some());
+	assert_eq!(label.props.text.as_deref(), Some("On"));
 
 	let from = Element::background_from(|| Color::rgba(5, 6, 7, 8));
 	assert_eq!(from.kind, NativeKind::View);

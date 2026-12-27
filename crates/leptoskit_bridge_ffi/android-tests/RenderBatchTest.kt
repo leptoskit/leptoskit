@@ -5,6 +5,8 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Test
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /**
  * The binary render transaction decodes to what the JSON one does, for the
@@ -21,6 +23,27 @@ class RenderBatchTest {
 
         assertEquals(expected.root, decoded.root)
         assertEquals(expected.mutations.map(::describe), decoded.mutations.map(::describe))
+    }
+
+    /** Spans the typed form has no room for, such as a link, arrive in the JSON form. */
+    @Test
+    fun readsSpansSentAsJson() {
+        val json = """{"spans":[{"text":"Read ","font_weight":"bold"},{"text":"more","color":4278190335,"href":"/more"}]}"""
+        val rest = json.toByteArray()
+        val transaction = ByteBuffer.allocate(29 + rest.size).order(ByteOrder.LITTLE_ENDIAN)
+        transaction.put("LKB1".toByteArray()).putLong(-1).putInt(1)
+        transaction
+            .put(2)
+            .putInt(7)
+            .putInt(1 shl 31)
+            .putInt(rest.size)
+            .put(rest)
+        val update = RenderBatch.fromBinary(transaction.array()).mutations.single() as RenderMutation.UpdateProps
+
+        assertEquals(
+            listOf(TextSpan("Read ", fontWeight = "bold"), TextSpan("more", color = 0xff0000ff)),
+            update.props.spans,
+        )
     }
 
     @Test

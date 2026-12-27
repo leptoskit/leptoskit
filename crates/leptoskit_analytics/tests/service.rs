@@ -750,6 +750,7 @@ async fn postgres_catalogue_migrates_recovers_and_deduplicates_typed_events() {
 	let (status, answer, _) = send(&service, body.clone(), None, None).await;
 	assert_eq!(status, 200, "{answer}");
 	let first: CaptureResult = serde_json::from_str(&answer).unwrap();
+
 	assert_eq!(first.stored, 1);
 	let (_, answer, _) = send(&service, body, None, None).await;
 	let retry: CaptureResult = serde_json::from_str(&answer).unwrap();

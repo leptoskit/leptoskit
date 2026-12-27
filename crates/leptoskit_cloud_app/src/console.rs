@@ -7,6 +7,8 @@
 //! for the one that also waits on `whoami`): a screen never makes a handle of
 //! its own while it builds.
 
+pub mod project;
+
 use leptoskit::auth::ActiveOrganization;
 use leptoskit::auth::AuthSummary;
 use leptoskit::auth::ErrorResponse;
@@ -83,12 +85,21 @@ use leptoskit_cloud::operator::SetOrganizationLimits;
 use leptoskit_cloud::operator::SetPriceCatalogue;
 use leptoskit_cloud::operator::Waitlist;
 use leptoskit_cloud::operator::WaitlistEntrySummary;
+use leptoskit_cloud::project_access::GivenAccess;
+use leptoskit_cloud::project_access::OrganizationAccess;
+use leptoskit_cloud::project_access::ProjectAccess;
 use leptoskit_cloud::projects;
 use leptoskit_cloud::projects::ProjectDetail;
 use leptoskit_cloud::projects::ProjectSummary;
 use leptoskit_cloud::projects::Projects;
+use leptoskit_cloud::reviews::OpenReview;
+use leptoskit_cloud::reviews::ReviewEntry;
+use leptoskit_cloud::test_mcp::ConfigureTestMcp;
+use leptoskit_cloud::test_mcp::TestMcpPolicy;
+use leptoskit_cloud::test_mcp::TestMcpPolicyView;
 use uuid::Uuid;
 
+use self::project::ProjectSettings;
 use crate::components::Connection;
 use crate::components::Turned;
 use crate::routes::Navigation;
@@ -187,6 +198,7 @@ pub fn slug_problem(error: &leptoskit_cloud::slug::SlugError) -> String {
 			return "Choose a slug: 3 to 40 lower-case letters, digits and hyphens.".to_owned();
 		}
 	};
+
 	// The nearest slug that keeps the rules, where there is one.
 	match Slug::suggest(typed)
 		.ok()
@@ -231,6 +243,7 @@ fn rpc_problem_as(error: &FnError, said: fn(&str) -> String) -> String {
 	}
 
 	let message = rpc_message(error);
+
 	let (code, sentence) = match message.split_once(": ") {
 		Some((code, sentence))
 			if !code.is_empty()
@@ -258,8 +271,10 @@ fn plans_named(sentence: &str) -> String {
 	// says its name, as Billing and the plan chip do.
 	let mut named = String::with_capacity(sentence.len());
 	let mut rest = sentence;
+
 	while let Some(start) = rest.find("the `") {
 		let after = &rest[start + 5..];
+
 		match after.find("` plan") {
 			Some(end) if !after[..end].contains([' ', '`']) => {
 				let mut id = after[..end].chars();
@@ -269,12 +284,14 @@ fn plans_named(sentence: &str) -> String {
 				named.extend(id);
 				rest = &after[end + 1..];
 			}
+
 			_ => {
 				named.push_str(&rest[..start + 5]);
 				rest = after;
 			}
 		}
 	}
+
 	named.push_str(rest);
 	named
 }
@@ -643,8 +660,10 @@ impl BillingState {
 									})
 									.map(|organization| organization.slug.clone())
 							})?,
+
 							_ => organization(),
 						};
+
 						organization.map(|organization| Args::new(Subscription { organization }))
 					}
 				},
@@ -1173,14 +1192,47 @@ fn place(
 	(project, environment)
 }
 
+/// The roles given on single projects, for the organisation settings: asked
+/// on `/<org>/settings/organization` once the page is live, and only for
+/// those who manage the organisation's members.
+fn given(
+	navigation: &Navigation,
+	mounted: RwSignal<bool>,
+	whoami: QueryHandle<WhoAmI, FnError>,
+) -> QueryHandle<Vec<GivenAccess>, FnError> {
+	let navigation = navigation.clone();
+
+	use_query_with(
+		query_scope::<OrganizationAccess>(),
+		move || {
+			let Route::OrgSettings(route) = navigation.current() else {
+				return None;
+			};
+			let manages = whoami.with_data(|me| {
+				me.organizations.iter().any(|organization| {
+					organization.slug == route.org
+						&& organization.role.allows(Permission::ManageMembers)
+				})
+			});
+
+			(mounted.get() && manages == Some(true)).then(|| {
+				Args::new(OrganizationAccess {
+					organization: route.org,
+				})
+			})
+		},
+		QueryObserverOptions::default(),
+	)
+}
+
 /// The environment overview's sum of the app's users: asked on
-/// `/<org>/<project>/<env>` once the page is live, the person's role there
-/// sees the app's users (`view_users`), and the cluster says something has
+/// `/<org>/<project>/<env>` once the page is live, the person's role on the
+/// project sees the app's users (`view_users`), and the cluster says something has
 /// shipped, since until then there's no app to ask.
 fn app_summary(
 	navigation: &Navigation,
 	mounted: RwSignal<bool>,
-	whoami: QueryHandle<WhoAmI, FnError>,
+	project: QueryHandle<ProjectDetail, FnError>,
 	environment: QueryHandle<EnvironmentStatus, FnError>,
 ) -> QueryHandle<AuthSummary, ErrorResponse> {
 	let navigation = navigation.clone();
@@ -1191,11 +1243,9 @@ fn app_summary(
 			let Route::OrgProjectEnv(route) = navigation.current() else {
 				return None;
 			};
-			let sees_users = whoami.with_data(|me| {
-				me.organizations.iter().any(|organization| {
-					organization.slug == route.org
-						&& organization.role.allows(Permission::ViewUsers)
-				})
+			let sees_users = project.with_data(|detail| {
+				detail.project.slug == route.project
+					&& detail.project.role.allows(Permission::ViewUsers)
 			});
 			let shipped = environment.with_data(|status| {
 				status.environment == route.env && crate::screens::environment::answers(status)
@@ -1207,6 +1257,55 @@ fn app_summary(
 		},
 		QueryObserverOptions::default(),
 	)
+}
+
+/// The environment overview's Test & Seeding MCP policy read and controls.
+#[derive(Clone, Copy)]
+pub struct TestMcpState {
+	/// Current policy for the environment on screen, loaded once the page is live.
+	pub policy: QueryHandle<TestMcpPolicyView, FnError>,
+	/// Updates the environment's Test & Seeding MCP mode or triggers disable & cleanup.
+	pub configure: MutationHandle<ConfigureTestMcp, TestMcpPolicyView, FnError>,
+	/// Audit reason typed for production break-glass windows or canary mode.
+	pub reason: RwSignal<String>,
+	/// Last server refusal for the Test & Seeding MCP card.
+	pub problem: RwSignal<Option<String>>,
+	/// Polite status notice after a successful policy update.
+	pub notice: RwSignal<Option<String>>,
+}
+
+impl TestMcpState {
+	fn new(navigation: &Navigation, mounted: RwSignal<bool>) -> Self {
+		let navigation = navigation.clone();
+		Self {
+			policy: use_query_with(
+				query_scope::<TestMcpPolicy>(),
+				move || {
+					let Route::OrgProjectEnv(route) = navigation.current() else {
+						return None;
+					};
+					mounted.get().then(|| {
+						Args::new(TestMcpPolicy {
+							organization: route.org,
+							project: route.project,
+							environment: route.env,
+						})
+					})
+				},
+				QueryObserverOptions::default(),
+			),
+			configure: use_mutation(action_scope::<ConfigureTestMcp>().with_on_success_async(
+				|args| async move {
+					args.client
+						.invalidate_scope(&query_scope::<TestMcpPolicy>())
+						.await;
+				},
+			)),
+			reason: RwSignal::new(String::new()),
+			problem: RwSignal::new(None),
+			notice: RwSignal::new(None),
+		}
+	}
 }
 
 impl SignInFlow {
@@ -1404,6 +1503,14 @@ pub fn organization_renamed(
 			let old = old.to_owned();
 			move |args: &Args<projects::EnvironmentStatus>| args.get().organization == old
 		}),
+		QueryFilter::keys_where(&query_scope::<ProjectAccess>(), {
+			let old = old.to_owned();
+			move |args: &Args<ProjectAccess>| args.get().organization == old
+		}),
+		QueryFilter::keys_where(&query_scope::<OrganizationAccess>(), {
+			let old = old.to_owned();
+			move |args: &Args<OrganizationAccess>| args.get().organization == old
+		}),
 		QueryFilter::keys_where(&query_scope::<Subscription>(), {
 			let old = old.to_owned();
 			move |args: &Args<Subscription>| args.get().organization == old
@@ -1456,16 +1563,25 @@ pub struct Console {
 	pub project: QueryHandle<ProjectDetail, FnError>,
 	/// What the environment on screen runs, as its cluster last said.
 	pub environment: QueryHandle<EnvironmentStatus, FnError>,
+	/// The project settings page.
+	pub project_settings: ProjectSettings,
+	/// The roles given on single projects of the organisation on screen, for
+	/// its settings: asked for those who manage its members.
+	pub given: QueryHandle<Vec<GivenAccess>, FnError>,
 	/// The app's users in sum, for the environment's overview: asked
 	/// through the cloud's operator routes once something has shipped, and
 	/// only for those who see the app's users.
 	pub app_summary: QueryHandle<AuthSummary, ErrorResponse>,
+	/// The environment's Test & Seeding MCP policy and controls.
+	pub test_mcp: TestMcpState,
 	/// The sign-in sheets.
 	pub sign_in: SignInFlow,
 	/// The device sheet.
 	pub device: DeviceFlow,
 	/// The invite redemption sheet.
 	pub invite: InviteFlow,
+	/// Getting in at a review someone shared.
+	pub review: MutationHandle<OpenReview, ReviewEntry, FnError>,
 	/// The organisations page's form.
 	pub new_organization: NewOrganization,
 	/// The new project page's form.
@@ -1539,6 +1655,10 @@ impl Console {
 	/// the server's page and the browser's first render both go without
 	/// them. A query a signed-out visit starts fails quietly: the frame
 	/// follows the session.
+	#[expect(
+		clippy::too_many_lines,
+		reason = "registers every SSR and live Console query handle in one deterministic sequence"
+	)]
 	pub fn new(navigation: &Navigation, host: String) -> Self {
 		let mounted = RwSignal::new(Owner::current_shared_context().is_none());
 		let session = use_query_with(
@@ -1592,7 +1712,9 @@ impl Console {
 			},
 			QueryObserverOptions::default(),
 		);
+
 		let (project, environment) = place(navigation);
+		let project_settings = ProjectSettings::new(navigation);
 		let device = DeviceFlow::new(navigation);
 		let account = AccountState::new();
 		let billing = BillingState::new(navigation, mounted, whoami);
@@ -1600,6 +1722,7 @@ impl Console {
 		let username = UsernameState::new(billing.owner);
 		let sign_in = SignInFlow::new();
 		let invite = InviteFlow::new();
+		let review = use_mutation(mutation_scope::<OpenReview>());
 		let new_organization = NewOrganization::new();
 		let new_project = NewProject::new();
 		// The organisation on screen: the one in the address, or the one
@@ -1619,6 +1742,7 @@ impl Console {
 						Route::OrgBilling(route) => route.org,
 						Route::OrgSettings(route) => route.org,
 						Route::OrgProject(route) => route.org,
+						Route::OrgProjectSettings(route) => route.org,
 						Route::OrgProjectEnv(route) => route.org,
 						Route::EnvUsers(route) => route.org,
 						Route::EnvUser(route) => route.org,
@@ -1629,6 +1753,7 @@ impl Console {
 						| Route::SignInEmail(_)
 						| Route::Invitations(_)
 						| Route::Join(_)
+						| Route::Review(_)
 						| Route::Setup(_)
 						| Route::NotFound(_) => {
 							return None;
@@ -1657,9 +1782,11 @@ impl Console {
 		// The operator screen's reads wait on `whoami` too, so they come
 		// last.
 		let operator = OperatorState::new(navigation, mounted, whoami);
-		// The app's users in sum wait on `whoami` and the environment's
-		// status, so they're made after everything else.
-		let app_summary = app_summary(navigation, mounted, whoami, environment);
+		// So do the roles given on single projects, and the app's users in
+		// sum, on the project and its environment's status.
+		let given = given(navigation, mounted, whoami);
+		let app_summary = app_summary(navigation, mounted, project, environment);
+		let test_mcp = TestMcpState::new(navigation, mounted);
 
 		Self {
 			session,
@@ -1672,10 +1799,14 @@ impl Console {
 			projects,
 			project,
 			environment,
+			project_settings,
+			given,
 			app_summary,
+			test_mcp,
 			sign_in,
 			device,
 			invite,
+			review,
 			new_organization,
 			new_project,
 			account,
@@ -1782,6 +1913,7 @@ impl Console {
 pub fn project_in(route: &Route) -> Option<(&str, &str)> {
 	match route {
 		Route::OrgProject(route) => Some((&route.org, &route.project)),
+		Route::OrgProjectSettings(route) => Some((&route.org, &route.project)),
 		_ => environment_in(route).map(|(org, project, _)| (org, project)),
 	}
 }

@@ -1837,6 +1837,7 @@ pub async fn caps_hold_under_concurrent_creates(app: &App) {
 			region: "eu-central".to_owned(),
 			detected_targets: leptoskit_db::Json(Vec::new()),
 			detected_variables: leptoskit_db::Json(Vec::new()),
+			home_id: None,
 		}
 		.insert(&system)
 		.await
@@ -1860,6 +1861,7 @@ pub async fn caps_hold_under_concurrent_creates(app: &App) {
 		NewApiToken {
 			organization_id: organization.id,
 			project_id: None,
+			environment_id: None,
 			name: format!("filler-{n}"),
 			scopes: leptoskit_db::Json(vec![TokenScope::Read]),
 			prefix: format!("{n:012x}"),

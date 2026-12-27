@@ -435,5 +435,6 @@ async fn cancellation_after_first_expansion_rolls_back_sql_and_history() {
 		.execute(statement("DROP EVENT TRIGGER pause_expansion"))
 		.await
 		.unwrap();
+
 	assert_eq!(fixture.start(&db, 3).await.unwrap(), ["step_1", "step_2"]);
 }

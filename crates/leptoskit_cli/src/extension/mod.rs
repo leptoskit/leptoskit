@@ -264,8 +264,9 @@ fn write_package(
 		stylesheets.push(crate::theme::STYLESHEET);
 	}
 
-	if let Some(fonts_css) = crate::fonts::stylesheet(input.config) {
-		write(crate::fonts::STYLESHEET, &fonts_css)?;
+	// The files are in the package, so the pages have nothing to preload.
+	if let Some(fonts) = crate::fonts::web(assets, input.config)? {
+		write(crate::fonts::STYLESHEET, &fonts.css)?;
 		stylesheets.push(crate::fonts::STYLESHEET);
 	}
 

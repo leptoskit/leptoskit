@@ -25,7 +25,7 @@ pub fn Switch(checked: bool) -> Element {
 	sized(NativeKind::Switch, 40.0, 24.0).with_props(|props| props.checked = Some(checked))
 }
 
-/// A controlled boolean checkbox; mixed state is not currently supported.
+/// A controlled checkbox. [`Element::indeterminate`] shows it half ticked.
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn Checkbox(checked: bool) -> Element {
 	sized(NativeKind::Checkbox, 20.0, 20.0).with_props(|props| props.checked = Some(checked))
@@ -51,8 +51,19 @@ pub fn Slider(state: SliderState) -> Element {
 /// A horizontal progress bar, including genuine indeterminate animation.
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn LinearProgressIndicator(progress: Progress) -> Element {
-	sized(NativeKind::LinearProgressIndicator, 180.0, 8.0)
-		.with_props(|props| props.progress = Some(progress))
+	let bar = sized(NativeKind::LinearProgressIndicator, 180.0, 8.0)
+		.with_props(|props| props.progress = Some(progress));
+
+	match busy_words() {
+		Some(words) if progress == Progress::Indeterminate => bar.aria_value_text(words),
+		_ => bar,
+	}
+}
+
+/// What a screen reader says of something that is busy, in the app's words. A
+/// platform has English ones.
+fn busy_words() -> Option<String> {
+	super::labels::provided_labels().map(|labels| labels.loading)
 }
 
 /// An animated platform loading spinner. Stopped indicators hide while keeping
@@ -61,8 +72,10 @@ pub fn LinearProgressIndicator(progress: Progress) -> Element {
 /// fractions.
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn ActivityIndicator(running: bool) -> Element {
-	sized(NativeKind::ActivityIndicator, 20.0, 20.0)
-		.with_props(|props| props.running = Some(running))
+	sized(NativeKind::ActivityIndicator, 20.0, 20.0).with_props(|props| {
+		props.running = Some(running);
+		props.accessibility_label = busy_words();
+	})
 }
 
 /// An editable single-line password field backed by a secure native text field.
@@ -108,9 +121,13 @@ pub fn NumberInput() -> Element {
 	sized(NativeKind::NumberInput, 140.0, 28.0)
 }
 
-/// A file selection control (`<input type="file">` on web, document picker on
-/// native and terminal). Restrict types with [`Element::accept`] and allow
-/// multi-file picks with [`Element::multiple`].
+/// A file selection control (`<input type="file">` on web, a prompt in the
+/// terminal). Restrict types with [`Element::accept`] and allow multi-file
+/// picks with [`Element::multiple`].
+///
+/// Desktop and mobile apps draw nothing for it yet. Open the system's picker
+/// there from a [`Button`](crate::components::Button), with
+/// `leptoskit_plugin_document_picker`.
 #[cfg_attr(feature = "devtools", track_caller)]
 pub fn FileInput() -> Element {
 	sized(NativeKind::FileInput, 220.0, 32.0)

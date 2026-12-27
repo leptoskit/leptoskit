@@ -92,6 +92,7 @@ pub(super) fn choice_menu<T: Clone + Send + Sync + 'static>(
 			if busy {
 				return;
 			}
+
 			let showing = open.open.get_untracked().as_deref() == Some(id.as_str());
 			open.open.set((!showing).then(|| id.clone()));
 		}
@@ -138,6 +139,7 @@ pub(super) fn choice_menu<T: Clone + Send + Sync + 'static>(
 	} else {
 		Vec::new()
 	};
+
 	let popover = Popover(id, showing)
 		.id(menu)
 		.role(Role::Group)

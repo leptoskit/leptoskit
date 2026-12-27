@@ -69,6 +69,7 @@ private struct WidgetExtras: Decodable {
     let autocorrect: Bool?
     let submitLabel: String?
     let overlay: WidgetOverlay?
+    let appearance: String?
     let tooltip: String?
     let tracksHover: String?
     let tracksContextMenu: Bool?
@@ -259,6 +260,7 @@ private struct BinaryReader {
             capitalize: ext?.capitalize ?? extras?.capitalize,
             autocorrect: ext?.autocorrect ?? extras?.autocorrect,
             submitLabel: ext?.submitLabel ?? extras?.submitLabel, overlay: ext?.overlay ?? extras?.overlay,
+            appearance: extras?.appearance,
             tooltip: extras?.tooltip, tracksHover: extras?.tracksHover,
             tracksContextMenu: extras?.tracksContextMenu, extra: extras?.extra)
     }

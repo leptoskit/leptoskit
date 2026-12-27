@@ -164,9 +164,11 @@ impl VulkanHeadset {
 		draw(&color_view, depth_view.as_ref());
 
 		self.swapchain.release_image().map_err(native)?;
+
 		if let Some((ref mut depth_sc, _)) = self.depth_swapchain {
 			depth_sc.release_image().map_err(native)?;
 		}
+
 		let depth_planes = depth_view.is_some().then_some((near_z, far_z));
 		let mut session = self
 			.session
@@ -277,6 +279,7 @@ pub fn factory(ready: impl FnMut(Gpu, VulkanHeadset) + Send + 'static) -> Sessio
 			} else {
 				None
 			};
+
 			ready(
 				gpu,
 				VulkanHeadset {
@@ -614,11 +617,13 @@ fn adopt(
 		sample_count: 1,
 		dimension: descriptor.dimension,
 		format: descriptor.format,
+
 		usage: if is_depth {
 			wgpu::TextureUses::DEPTH_STENCIL_WRITE | wgpu::TextureUses::RESOURCE
 		} else {
 			wgpu::TextureUses::COLOR_TARGET | wgpu::TextureUses::RESOURCE
 		},
+
 		memory_flags: hal::MemoryFlags::empty(),
 		view_formats: Vec::new(),
 	};

@@ -4,7 +4,6 @@
 //! screens: the sign-in screen to someone signed out, and the app under a
 //! bar with the user button to someone signed in. With no server to reach,
 //! the session is seeded the way a server render would have left it.
-
 use std::time::Duration;
 
 use auth_pages_example::mounted;

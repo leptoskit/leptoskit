@@ -101,6 +101,7 @@ impl Auth {
 		} else {
 			options
 		};
+
 		let max_age = options.max_age.map(|max_age| max_age.as_secs());
 
 		if let Some(ip) = request.limit_ip_text() {
@@ -145,6 +146,7 @@ impl Auth {
 			&idp.sso_url,
 			force,
 		);
+
 		let url = match idp.binding {
 			SamlBinding::Redirect => {
 				crate::saml::redirect_url(&idp.sso_url, &authn_request, state.expose()).ok_or_else(
@@ -182,6 +184,7 @@ impl Auth {
 			Some(crate::NativeStart::Browser { .. }) => true,
 			Some(crate::NativeStart::AppleId) => return Err(AuthError::SignInExpired),
 		};
+
 		let provider = flow.provider.as_str();
 		let encoded = if native {
 			flow.saml_response.as_deref()
@@ -200,6 +203,7 @@ impl Auth {
 			now: leptoskit_db::now(),
 			max_age: flow.max_age,
 		};
+
 		let assertion = crate::saml::check_response(&xml, &idp.keys, &expected).map_err(|why| {
 			AuthError::Provider(format!(
 				"{}'s SAML response didn't check out: {why}",

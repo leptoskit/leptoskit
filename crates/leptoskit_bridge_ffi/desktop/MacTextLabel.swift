@@ -12,7 +12,7 @@ import AppKit
 /// It inks exactly the pixels an `NSTextField` label inks. AppKit's own label
 /// also darkens glyph edges with private font dilation, which no public drawing
 /// API offers, so edges here are a shade lighter.
-final class TextLabel: NSView {
+final class TextLabel: TablePartView {
     /// The horizontal inset a label cell draws its text with, on each side;
     /// a centered paragraph reserves it twice.
     private static let inset: CGFloat = 2
@@ -106,7 +106,45 @@ final class TextLabel: NSView {
         needsDisplay = true
     }
 
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
-    override func accessibilityValue() -> Any? { text }
+    /// Whether the app has sent the person here, as to the heading of a page they came to. Only then does the text
+    /// take the keyboard, so VoiceOver comes along and Tab goes on from it, and only until they leave.
+    private var isVisited = false
+
+    override var acceptsFirstResponder: Bool { isVisited }
+
+    override func resignFirstResponder() -> Bool {
+        isVisited = false
+
+        return super.resignFirstResponder()
+    }
+
+    func visit() {
+        isVisited = true
+        isVisited = window?.makeFirstResponder(self) == true
+    }
+
+    /// What the app says the text is, which a role such as a heading changes.
+    var aria: WidgetAria?
+    private var isHeading: Bool { aria?.role == "heading" }
+
+    override func isAccessibilityElement() -> Bool {
+        aria?.ariaHidden != true && aria?.role != "none" && aria?.role != "presentation"
+    }
+
+    override func accessibilityRole() -> NSAccessibility.Role? {
+        aria.flatMap { MacWidgetAccessibility.role($0.role) } ?? .staticText
+    }
+
+    /// A heading's name is its text, because its value is its level.
+    override func accessibilityLabel() -> String? {
+        let label = super.accessibilityLabel()
+
+        return isHeading && (label ?? "").isEmpty ? text : label
+    }
+
+    override func accessibilityValue() -> Any? {
+        if let value = aria?.resolvedValueText { return value }
+
+        return isHeading ? aria?.ariaLevel.map { NSNumber(value: $0) } : text
+    }
 }

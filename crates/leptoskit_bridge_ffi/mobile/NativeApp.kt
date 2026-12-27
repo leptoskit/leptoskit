@@ -124,6 +124,18 @@ object NativeApp {
     ): Int
 
     /**
+     * Offers a key press to the guest before a view acts on it, and waits a
+     * moment for the answer: less when the key is [typing] in a text field.
+     * 1 when the guest took it, 0 when the view may have it.
+     */
+    @JvmStatic external fun guestKey(
+        guest: Long,
+        node: Long,
+        press: ByteArray,
+        typing: Boolean,
+    ): Int
+
+    /**
      * Whether the guest has finished every event it was sent. Ask after
      * [guestAck] and before taking transactions, which then hold every answer.
      */

@@ -112,6 +112,7 @@ pub fn refusal(typed: &str, message: &str) -> String {
 	let error = FnError::Server(message.to_owned());
 
 	let code = crate::console::rpc_code(&error);
+
 	if code.as_deref() == Some("slug_taken") {
 		crate::console::slug_taken(typed)
 	} else if code.as_deref() == Some("deployment_in_flight") {
@@ -221,6 +222,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 	let nothing_typed = form.typed.is_empty();
 	let unchanged = nothing_typed || form.typed == current;
 	let wrong = form.problem.is_some();
+
 	let field = console.field_focus;
 	let save = {
 		let organization = current.to_owned();
@@ -233,8 +235,10 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 		// why after its buttons.
 		move || {
 			state.refused.set(None);
+
 			if wrong {
 				crate::focus::again(field);
+
 				return;
 			}
 
@@ -244,7 +248,9 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 				} else {
 					"That's already your username. Type a new one.".to_owned()
 				}));
+
 				crate::focus::again(field);
+
 				return;
 			}
 
@@ -353,6 +359,7 @@ fn editor(console: &Console, current: &str, form: &UsernameForm) -> Element {
 	} else {
 		field_while_typing
 	};
+
 	let described = field(
 		"account-username",
 		"Username",

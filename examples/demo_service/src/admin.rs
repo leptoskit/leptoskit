@@ -65,6 +65,7 @@ impl ProviderHttp for InProcess {
 			for (name, value) in &request.headers {
 				builder = builder.header(name.as_str(), value.as_str());
 			}
+
 			// A router's service error is `Infallible`, so this cannot
 			// panic.
 			let response = router

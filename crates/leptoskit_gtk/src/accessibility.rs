@@ -4,17 +4,32 @@
 //! is direct: properties, states, and relations keep their names, explicit
 //! roles map onto `AccessibleRole` (unmapped ones read as generic), and the
 //! shared resolver has already folded relationship targets into concrete
-//! labels and radio positions. Live-region announcements need GTK 4.14,
-//! above this crate's minimum, so live regions expose their text through
-//! the label and states only.
+//! labels and radio positions. A live region whose text changes is announced
+//! where GTK is 4.14 or newer; the function is looked up when the app runs, so
+//! older releases still start it.
+
+use std::ffi::CStr;
+use std::ffi::CString;
+use std::ffi::c_char;
+use std::ffi::c_int;
+use std::ffi::c_void;
+use std::sync::OnceLock;
 
 use gtk::AccessibleInvalidState;
 use gtk::AccessibleRole;
 use gtk::AccessibleTristate;
 use gtk::Orientation;
 use gtk::accessible;
+use gtk::glib;
+use gtk::glib::translate::ToGlibPtr;
+use gtk::prelude::AccessibleExt;
 use gtk::prelude::AccessibleExtManual;
+use gtk::prelude::Cast;
+use gtk::prelude::ObjectExt;
+use gtk::prelude::WidgetExt;
 use leptoskit_native::Aria;
+use leptoskit_native::Current;
+use leptoskit_native::Live;
 use leptoskit_native::NativeKind;
 use leptoskit_native::NativeProps;
 use leptoskit_native::Role;
@@ -108,6 +123,28 @@ pub(crate) fn role(role: Role) -> AccessibleRole {
 	}
 }
 
+/// The role a control gets when it is made: the app's, or one that GTK leaves
+/// out. `None` keeps the role GTK gives the widget.
+pub(crate) fn created_role(kind: NativeKind, props: &NativeProps) -> Option<AccessibleRole> {
+	let aria = props.aria();
+	let button = matches!(kind, NativeKind::Button | NativeKind::Pressable)
+		&& aria.role.is_none_or(|role| role == Role::Button);
+
+	// A screen reader says whether a button is pressed only for a toggle
+	// button. GTK has had that role since 4.10.
+	if button && aria.pressed.is_some() && (gtk::major_version(), gtk::minor_version()) >= (4, 10) {
+		return Some(TOGGLE_BUTTON);
+	}
+
+	aria.role
+		.map(role)
+		.or_else(|| (kind == NativeKind::ActivityIndicator).then_some(AccessibleRole::ProgressBar))
+}
+
+/// `GTK_ACCESSIBLE_ROLE_TOGGLE_BUTTON`, which the bindings name only when they
+/// are built for GTK 4.10 or newer.
+pub(crate) const TOGGLE_BUTTON: AccessibleRole = AccessibleRole::__Unknown(78);
+
 fn tristate(value: Tristate) -> AccessibleTristate {
 	match value {
 		Tristate::True => AccessibleTristate::True,
@@ -116,15 +153,194 @@ fn tristate(value: Tristate) -> AccessibleTristate {
 	}
 }
 
-/// Applies the accessibility properties of one widget beyond its label.
+/// Applies the accessibility properties of one widget beyond its label, and
+/// takes back what `before` said and `props` no longer does.
 ///
 /// The caller has already applied the accessible label; native range
 /// controls keep their own values unless the app spells them out.
-pub(crate) fn apply(control: &gtk::Widget, props: &NativeProps, kind: NativeKind) {
+pub(crate) fn apply(
+	control: &gtk::Widget,
+	before: Option<&Aria>,
+	props: &NativeProps,
+	kind: NativeKind,
+) {
 	let aria = props.aria();
+
+	if let Some(before) = before {
+		take_back(control, before, aria);
+	}
+
 	apply_properties(control, aria, kind);
 	apply_states(control, aria);
 	apply_relations(control, aria);
+}
+
+/// Resets what a widget said before and no longer says.
+fn take_back(control: &gtk::Widget, before: &Aria, aria: &Aria) {
+	use gtk::AccessibleProperty as Property;
+	use gtk::AccessibleRelation as Relation;
+	use gtk::AccessibleState as State;
+
+	for (property, dropped) in [
+		(
+			Property::Description,
+			before.description.is_some() && aria.description.is_none(),
+		),
+		(
+			Property::RoleDescription,
+			before.role_description.is_some() && aria.role_description.is_none(),
+		),
+		(
+			Property::Level,
+			before.level.is_some() && aria.level.is_none(),
+		),
+		(
+			Property::Orientation,
+			before.orientation.is_some() && aria.orientation.is_none(),
+		),
+		(
+			Property::ReadOnly,
+			before.read_only.is_some() && aria.read_only.is_none(),
+		),
+		(
+			Property::Required,
+			before.required.is_some() && aria.required.is_none(),
+		),
+		(
+			Property::Modal,
+			before.modal.is_some() && aria.modal.is_none(),
+		),
+		(
+			Property::ValueText,
+			before.value_text.is_some() && aria.value_text.is_none(),
+		),
+	] {
+		if dropped {
+			control.reset_property(property);
+		}
+	}
+
+	for (state, dropped) in [
+		(
+			State::Checked,
+			before.checked.is_some() && aria.checked.is_none(),
+		),
+		(
+			State::Pressed,
+			before.pressed.is_some() && aria.pressed.is_none(),
+		),
+		(
+			State::Selected,
+			selected(before).is_some() && selected(aria).is_none(),
+		),
+		(
+			State::Expanded,
+			before.expanded.is_some() && aria.expanded.is_none(),
+		),
+		(State::Busy, before.busy.is_some() && aria.busy.is_none()),
+		(
+			State::Invalid,
+			before.invalid.is_some() && aria.invalid.is_none(),
+		),
+		(
+			State::Hidden,
+			before.hidden.is_some() && aria.hidden.is_none(),
+		),
+	] {
+		if dropped {
+			control.reset_state(state);
+		}
+	}
+
+	for (relation, dropped) in [
+		(
+			Relation::PosInSet,
+			before.pos_in_set.is_some() && aria.pos_in_set.is_none(),
+		),
+		(
+			Relation::SetSize,
+			before.set_size.is_some() && aria.set_size.is_none(),
+		),
+	] {
+		if dropped {
+			control.reset_relation(relation);
+		}
+	}
+}
+
+/// Has a screen reader say what a live region has to say, once the change from
+/// `before` to `props` is on screen.
+pub(crate) fn announce(
+	control: &gtk::Widget,
+	before: Option<&NativeProps>,
+	props: &NativeProps,
+	kind: NativeKind,
+) {
+	let absent = NativeProps::default();
+	let before = before.unwrap_or(&absent).aria();
+	let Some((text, live)) = props.aria().news(before, kind) else {
+		return;
+	};
+	let (control, text) = (control.downgrade(), text.to_owned());
+
+	// A new alert is shown when the frame it arrives in is.
+	glib::idle_add_local_once(move || {
+		if let Some(control) = control.upgrade() {
+			say(&control, &text, live);
+		}
+	});
+}
+
+/// Has a screen reader say `text` for a control that is on screen.
+pub(crate) fn say(control: &gtk::Widget, text: &str, live: Live) {
+	// GTK drops what a widget announces until a screen reader has visited it.
+	// The window is known from the start, so it speaks for them.
+	if control.is_mapped()
+		&& let Some(window) = control.root()
+	{
+		announce_now(window.upcast_ref(), text, live);
+	}
+}
+
+/// `gtk_accessible_announce`, and its `GtkAccessibleAnnouncementPriority` as
+/// the integer it is.
+type Announce = unsafe extern "C" fn(*mut gtk::ffi::GtkAccessible, *const c_char, c_int);
+
+const ANNOUNCE: &CStr = c"gtk_accessible_announce";
+const PRIORITY_MEDIUM: c_int = 1;
+const PRIORITY_HIGH: c_int = 2;
+
+#[allow(unsafe_code)]
+fn announce_now(window: &gtk::Widget, text: &str, live: Live) {
+	static FOUND: OnceLock<Option<Announce>> = OnceLock::new();
+
+	let found = FOUND.get_or_init(|| {
+		// SAFETY: The name is a C string, and GTK stays loaded for as long as
+		// the process runs.
+		let symbol = unsafe { libc::dlsym(libc::RTLD_DEFAULT, ANNOUNCE.as_ptr()) };
+		// SAFETY: GTK has had a function of this name with this signature
+		// since 4.14, and nothing else exports it.
+		(!symbol.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, Announce>(symbol) })
+	});
+	let Some(announce) = found else { return };
+	// Text may hold a NUL, which C reads as its end.
+	let Ok(text) = CString::new(text.replace('\0', " ")) else {
+		return;
+	};
+	let priority = if live == Live::Assertive {
+		PRIORITY_HIGH
+	} else {
+		PRIORITY_MEDIUM
+	};
+
+	// SAFETY: The window and the text outlive the call, which copies the text.
+	unsafe {
+		announce(
+			window.upcast_ref::<gtk::Accessible>().to_glib_none().0,
+			text.as_ptr(),
+			priority,
+		);
+	}
 }
 
 fn apply_properties(control: &gtk::Widget, aria: &Aria, kind: NativeKind) {
@@ -189,6 +405,16 @@ fn apply_properties(control: &gtk::Widget, aria: &Aria, kind: NativeKind) {
 	}
 }
 
+/// Whether the element reads as selected, for one that says either way. GTK
+/// has no word for the current page or step, so that is the selected one.
+fn selected(aria: &Aria) -> Option<bool> {
+	let current = aria
+		.current
+		.is_some_and(|current| current != Current::False);
+
+	if current { Some(true) } else { aria.selected }
+}
+
 fn apply_states(control: &gtk::Widget, aria: &Aria) {
 	let mut states = Vec::new();
 
@@ -200,7 +426,7 @@ fn apply_states(control: &gtk::Widget, aria: &Aria) {
 		states.push(accessible::State::Pressed(tristate(pressed)));
 	}
 
-	if let Some(selected) = aria.selected {
+	if let Some(selected) = selected(aria) {
 		states.push(accessible::State::Selected(Some(selected)));
 	}
 
@@ -243,5 +469,26 @@ fn apply_relations(control: &gtk::Widget, aria: &Aria) {
 
 	if !relations.is_empty() {
 		control.update_relation(&relations);
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn the_current_page_reads_as_the_selected_one() {
+		let says = |chosen: Option<bool>, current: Option<Current>| {
+			let mut props = NativeProps::default();
+			props.aria_mut().selected = chosen;
+			props.aria_mut().current = current;
+			selected(props.aria())
+		};
+
+		assert_eq!(says(None, Some(Current::Page)), Some(true));
+		assert_eq!(says(Some(false), Some(Current::Step)), Some(true));
+		assert_eq!(says(Some(true), None), Some(true));
+		assert_eq!(says(None, Some(Current::False)), None);
+		assert_eq!(says(None, None), None);
 	}
 }

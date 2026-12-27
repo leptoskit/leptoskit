@@ -1,5 +1,6 @@
 package dev.leptoskit.mobile
 
+import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -86,6 +87,20 @@ internal class WidgetProps(
             List(array.length()) { index -> SelectOption.fromJson(array.getJSONObject(index)) }
         }
 
+    private val extra: JSONObject? = rest?.optJSONObject("extra")
+
+    /** Whether a `Checkbox` is half ticked, which is shown instead of [checked]: `Element::indeterminate`. */
+    val mixed: Boolean = extra?.optJSONObject("indeterminate")?.optBoolean("Bool") == true
+
+    /** The app's words for a mixed state, for the versions of Android that have none. */
+    val mixedLabel: String? = extra?.optJSONObject("mixed_label")?.optString("Str")
+
+    /** The app's word for a role that Android has none for. */
+    val roleLabel: String? = extra?.optJSONObject("role_label")?.optString("Str")
+
+    /** The language tag of what the element holds: `Element::language`. */
+    val language: String? = extra?.optJSONObject("lang")?.optString("Str")
+
     /** Whether the layout and text writing direction is right-to-left. */
     val isRtl: Boolean get() = direction == "Rtl"
 
@@ -120,10 +135,7 @@ internal class WidgetProps(
                     ?.getInt("declared")
             val borderWidths = props.optJSONObject("border_widths")?.let(BorderWidths::fromJson)
             val contentInsets = props.optJSONObject("content_insets")?.let(ContentInsets::fromJson)
-            val spans =
-                props.optJSONArray("spans")?.let { array ->
-                    List(array.length()) { index -> TextSpan.fromJson(array.getJSONObject(index)) }
-                }
+            val spans = props.optJSONArray("spans")?.let(TextSpan::listFromJson)
             val slider = props.optJSONObject("slider")?.let(SliderProps::fromJson)
             val progress = ProgressProps.fromJson(props)
             val aria = props.optJSONObject("aria")?.let(WidgetAria::fromJson)
@@ -226,7 +238,6 @@ internal data class WidgetAria(
     val level: Int? = null,
     val hidden: Boolean? = null,
     val live: String? = null,
-    val liveText: String? = null,
     val expanded: Boolean? = null,
     val selected: Boolean? = null,
     val checked: String? = null,
@@ -243,9 +254,17 @@ internal data class WidgetAria(
     val roleDescription: String? = null,
     val valueText: String? = null,
     val tabIndex: Int? = null,
+    /** Where a table's rows and cells are, and how many it has, counted from one. */
+    val rowCount: Int? = null,
+    val rowIndex: Int? = null,
+    val columnCount: Int? = null,
+    val columnIndex: Int? = null,
 ) {
     companion object {
         fun fromJson(aria: JSONObject): WidgetAria {
+            // Attributes without a property of their own, by their ARIA name.
+            val extra = aria.optJSONObject("aria_extra")
+
             fun string(key: String) = if (aria.isNull(key)) null else aria.getString(key)
 
             fun int(key: String) = if (aria.isNull(key)) null else aria.getInt(key)
@@ -257,7 +276,6 @@ internal data class WidgetAria(
                 level = int("aria_level"),
                 hidden = boolean("aria_hidden"),
                 live = string("aria_live"),
-                liveText = string("aria_live_text"),
                 expanded = boolean("aria_expanded"),
                 selected = boolean("aria_selected"),
                 checked = string("aria_checked"),
@@ -274,6 +292,10 @@ internal data class WidgetAria(
                 roleDescription = string("aria_role_description"),
                 valueText = string("aria_value_text"),
                 tabIndex = int("tab_index"),
+                rowCount = extra?.optString("aria-rowcount")?.toIntOrNull(),
+                rowIndex = extra?.optString("aria-rowindex")?.toIntOrNull(),
+                columnCount = extra?.optString("aria-colcount")?.toIntOrNull(),
+                columnIndex = extra?.optString("aria-colindex")?.toIntOrNull(),
             )
         }
     }
@@ -335,6 +357,8 @@ internal data class TextSpan(
                 fontWeight = if (obj.isNull("font_weight")) null else obj.getString("font_weight"),
                 italic = if (obj.isNull("italic")) null else obj.getBoolean("italic"),
             )
+
+        fun listFromJson(spans: JSONArray) = List(spans.length()) { index -> fromJson(spans.getJSONObject(index)) }
     }
 }
 
@@ -343,6 +367,8 @@ internal data class SelectOption(
     val value: String,
     val label: String,
     val disabled: Boolean = false,
+    /** The heading the option is under. */
+    val group: String? = null,
 ) {
     companion object {
         fun fromJson(obj: JSONObject) =
@@ -350,6 +376,7 @@ internal data class SelectOption(
                 value = obj.getString("value"),
                 label = obj.getString("label"),
                 disabled = obj.optBoolean("disabled", false),
+                group = if (obj.isNull("group")) null else obj.getString("group"),
             )
     }
 }
@@ -709,7 +736,7 @@ internal class RenderBatch(
                 running = running ?: rest?.takeUnless { it.isNull("running") }?.getBoolean("running"),
                 borderWidths = borderWidths,
                 contentInsets = contentInsets,
-                spans = spans,
+                spans = spans ?: rest?.optJSONArray("spans")?.let(TextSpan::listFromJson),
                 name = name ?: rest?.takeUnless { it.isNull("id") }?.getString("id"),
                 scrollOffset = scrollOffset ?: rest?.optJSONObject("scroll_offset")?.let(ScrollOffset::fromJson),
                 focused = focused ?: rest?.takeUnless { it.isNull("focused") }?.getBoolean("focused"),
@@ -732,11 +759,11 @@ internal class RenderBatch(
         private fun ByteBuffer.overlay(bytes: ByteArray): OverlayState {
             val open = get().toInt() != 0
             val flags = get().toInt() and 0xff
-            if (flags and 1 != 0) string(bytes)
-            if (flags and 2 != 0) get()
+            val anchor = if (flags and 1 != 0) string(bytes) else null
+            val placement = if (flags and 2 != 0) OverlayPlacement.entries[get().toInt()] else OverlayPlacement.BELOW_START
             val initialFocus = if (flags and 4 != 0) string(bytes) else null
 
-            return OverlayState(open, initialFocus)
+            return OverlayState(open, initialFocus, anchor, placement)
         }
 
         private fun ByteBuffer.slider(): SliderProps {
@@ -764,7 +791,8 @@ internal class RenderBatch(
             val level = if (has(1)) int else null
             val hidden = if (has(2)) get().toInt() != 0 else null
             val live = if (has(3)) ARIA_LIVES[get().toInt()] else null
-            val liveText = if (has(4)) string(bytes) else null
+            // What a live region says. TalkBack reads it from the views, and a new text is no new state.
+            if (has(4)) string(bytes)
             val expanded = if (has(5)) get().toInt() != 0 else null
             val selected = if (has(6)) get().toInt() != 0 else null
             val checked = if (has(7)) ARIA_TRISTATES[get().toInt()] else null
@@ -787,7 +815,6 @@ internal class RenderBatch(
                 level = level,
                 hidden = hidden,
                 live = live,
-                liveText = liveText,
                 expanded = expanded,
                 selected = selected,
                 checked = checked,

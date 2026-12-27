@@ -66,6 +66,7 @@ class DeviceMotionPlugin(
         }
 
         val intervalMs = DeviceMotionWire.decodeInterval(payload)
+
         if (sensorManager == null || sensors == null) throw PluginException(PluginException.UNAVAILABLE)
 
         return awaitFused(intervalMs, sensorManager, sensors)
@@ -81,6 +82,7 @@ class DeviceMotionPlugin(
                 Sensor.TYPE_GYROSCOPE,
                 Sensor.TYPE_ROTATION_VECTOR,
             )
+
         val sensors = types.map { manager.getDefaultSensor(it) ?: return null }
 
         return sensors
@@ -143,6 +145,7 @@ class DeviceMotionPlugin(
 
         try {
             val period = intervalMs * 1000
+
             for (sensor in sensors) {
                 if (!sensorManager.registerListener(observer, sensor, period, handler)) {
                     fail(continuation, PluginException(PluginException.UNAVAILABLE))
@@ -150,6 +153,7 @@ class DeviceMotionPlugin(
                     return
                 }
             }
+
             watchLifecycle(continuation)
         } catch (error: SecurityException) {
             fail(continuation, PluginException(PluginException.PERMISSION_DENIED, error))
@@ -196,6 +200,7 @@ class DeviceMotionPlugin(
         val alpha = -orientation[0].toDouble()
         val beta = -orientation[1].toDouble()
         val gamma = orientation[2].toDouble()
+
         if (!alpha.isFinite() || !beta.isFinite() || !gamma.isFinite()) {
             throw PluginException(PluginException.NATIVE)
         }
@@ -271,6 +276,7 @@ class DeviceMotionPlugin(
         if (waiting !== continuation) return
 
         cleanup()
+
         if (continuation.isActive) continuation.resumeWithException(error)
     }
 
@@ -283,6 +289,7 @@ class DeviceMotionPlugin(
         accel = null
         gravity = null
         gyro = null
+
         rotation = null
     }
 }

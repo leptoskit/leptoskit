@@ -105,6 +105,7 @@ fn decode_json<T: DeserializeOwned>(response: &HttpResponse) -> Result<T, ErrorR
 	if !(200..300).contains(&response.status) {
 		return Err(decode_error(response));
 	}
+
 	serde_json::from_slice(&response.body).map_err(|err| {
 		make_error(
 			"invalid_response",
@@ -117,6 +118,7 @@ fn decode_error(response: &HttpResponse) -> ErrorResponse {
 	if let Ok(err) = serde_json::from_slice::<ErrorResponse>(&response.body) {
 		return err;
 	}
+
 	if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&response.body)
 		&& let Some(code) = value.get("error").and_then(serde_json::Value::as_str)
 	{
@@ -125,8 +127,10 @@ fn decode_error(response: &HttpResponse) -> ErrorResponse {
 			.or_else(|| value.get("message"))
 			.and_then(serde_json::Value::as_str)
 			.unwrap_or("request failed");
+
 		return make_error(code, message);
 	}
+
 	let code = match response.status {
 		401 => "login_required",
 		403 => "forbidden",
@@ -134,6 +138,7 @@ fn decode_error(response: &HttpResponse) -> ErrorResponse {
 		429 => "rate_limited",
 		_ => "server_error",
 	};
+
 	make_error(code, format!("HTTP {}", response.status))
 }
 

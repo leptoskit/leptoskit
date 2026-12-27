@@ -288,13 +288,14 @@ impl HostCapabilities {
 			Target::Android | Target::AndroidX86_64 | Target::Quest | Target::Wearos => {
 				everything(NativeKind::Android)
 			}
-			// `bridge.cpp` enables the reserved timer and dispatches
-			// synchronous Rust calls and ArkTS plugins only.
+			// `bridge.cpp` enables the reserved timer, polls the app's Rust
+			// services, and dispatches synchronous Rust calls and ArkTS
+			// plugins. It starts no worker or async calls.
 			Target::Harmonyos | Target::HarmonyosX86_64 => Self {
 				sync: true,
 				worker: false,
 				asynchronous: false,
-				service: false,
+				service: true,
 				native: Some(NativeKind::ArkTs),
 				timer: true,
 			},

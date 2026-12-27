@@ -536,6 +536,19 @@ pub use value::ScalarRules;
 pub use value::Value;
 #[cfg(feature = "server")]
 pub use view::View;
+/// Inserts a complete row `T` while still running [`BeforeWrite`], slug
+/// generation, column validation, access policies, [`AfterInsert`], audit
+/// logging, and live query capture.
+///
+/// Prefer `New<T>::insert` for ordinary writes; use `insert_row` when a
+/// fixture or seeder needs to preserve explicit `id` (`Id::at(ts)`) or
+/// historical `created_at` timestamps.
+#[cfg(feature = "server")]
+pub use write::insert as insert_row;
+/// Inserts a batch of complete rows `T` atomically through the same
+/// hook, validation, and policy pipeline as [`insert_row`].
+#[cfg(feature = "server")]
+pub use write::insert_many as insert_rows;
 #[cfg(feature = "server")]
 pub use write::insert_many;
 

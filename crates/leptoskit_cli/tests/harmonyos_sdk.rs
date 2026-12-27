@@ -162,6 +162,7 @@ fn package_counter_and_instrumentation(target: &str, abi: &str, mode: &str) {
 		&log,
 	);
 	let test = host.join("entry/build/default/outputs/ohosTest/entry-ohosTest-unsigned.hap");
+
 	let listing = checked(Command::new("unzip").arg("-t").arg(&test), &log);
 	assert!(
 		String::from_utf8(listing.stdout)

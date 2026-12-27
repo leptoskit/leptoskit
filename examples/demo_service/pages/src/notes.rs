@@ -220,6 +220,7 @@ impl Page {
 
 		if let Some(problem) = self.draft_problem() {
 			self.field_problem(problem);
+
 			return;
 		}
 
@@ -417,6 +418,7 @@ fn account_menu(page: &Page) -> Element {
 		let page = page.clone();
 		move || page.switch()
 	};
+
 	let sign_out = {
 		let page = page.clone();
 		move || page.sign_out()
@@ -457,11 +459,13 @@ fn account_menu(page: &Page) -> Element {
 	// The menu names its parts by id; the page's styles and tests know them
 	// by test id, and the list opens with who is signed in.
 	let mut menu = Element::from(menu);
+
 	if let Some(list) = menu.children.get_mut(1) {
 		let mut panel = taken(list).test_id("menu-panel").class(
 			"w-[300px] flex-col gap-1 rounded-xl border border-[var(--admin-line)] \
 			 bg-[var(--admin-surface)] p-3",
 		);
+
 		for (each, id) in
 			panel
 				.children
@@ -744,12 +748,16 @@ fn saved_notes(state: State, notes: &[Note]) -> Element {
 	let empty = match state.listing.get() {
 		Listing::Loading => Some("Loading your notes…"),
 		Listing::Failed => Some("Couldn't load your notes. Reload the page to try again."),
+
 		Listing::SignedOut if notes.is_empty() => Some("Sign in again to see your notes."),
+
 		Listing::Ready if notes.is_empty() => {
 			Some("Nothing saved yet. Your first note will be here, and only you can read it.")
 		}
+
 		Listing::Ready | Listing::SignedOut => None,
 	};
+
 	let fresh = state.fresh.get();
 	let items = notes
 		.iter()
@@ -784,6 +792,7 @@ fn notebook(page: &Page) -> Element {
 	let used = length(&draft);
 	let over = used > max_chars;
 	let full = notes.len() >= max_notes;
+
 	let saving = state.saving.get();
 	let invalid = state.field_error.with(Option::is_some);
 	let error = state.field_error.get().unwrap_or_else(|| {
@@ -808,6 +817,7 @@ fn notebook(page: &Page) -> Element {
 	} else {
 		"text-[12.5px] tabular-nums text-[var(--admin-ink-3)]"
 	};
+
 	let change = move |value: &str| {
 		state.draft.set(value.to_owned());
 		state.field_error.set(None);
@@ -930,6 +940,7 @@ fn how_you_got_here(ada: bool) -> Element {
 		"Your emailed code came through a real sign-in. The admin will check your ID token's roles \
 		 and find no admin."
 	};
+
 	let steps = ["Send", "Mail", "Read", "Verify", "Session"]
 		.map(|step| {
 			View()

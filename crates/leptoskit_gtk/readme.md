@@ -35,7 +35,7 @@
 
 Real GTK4 Linux widgets consuming leptoskit's shared native mutation stream.
 
-Initialize GTK on the application thread, construct `GtkBackend`, and use it in `NativeSurface`. `open_window` hosts a committed root; `run_application` runs the GTK event loop until the windows close. Controls emit typed events through `set_event_listener`. Application state owns values, including rejected input proposals. Updates preserve native widget identity and editor focus; replacing the root rebinds the existing window.
+Initialize GTK on the application thread, construct `GtkBackend`, and use it in `NativeSurface`. `open_window` hosts a committed root; `run_application` runs the GTK event loop until the windows close. Controls emit typed events through `set_event_listener`. `set_key_listener` offers each key press to the application before a control acts on it: pass it to `NativeSurface::dispatch_event` as `NativeEvent::Key` and return the outcome, and `on_key` and `use_shortcut` work. Application state owns values, including rejected input proposals. Updates preserve native widget identity and editor focus; replacing the root rebinds the existing window.
 
 Retain the surface in `Rc<RefCell<_>>` for an interactive application. Install an event listener holding a `Weak` surface reference, dispatch the event, and reconcile the next `Element` tree. `set_resize_listener` receives logical pixel dimensions from the event loop after native allocation; its callback can safely call `NativeSurface::set_viewport`. Hosts embedding GLib may drive its main context instead of `run_application`.
 
@@ -57,7 +57,7 @@ The harness opens actual GTK windows, sends pointer and keyboard input, queries 
 
 <!-- {=generatedHostLimits} -->
 
-Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support all built-in widget kinds, including layout, text, rich text, forms, inputs, pickers, controls, modals, popovers, scroll views, images, vectors, Rive, and media surfaces. Accessible names are forwarded; a labelled `Vector` is an accessible image and `Rive` can be decorative. Some platform-specific roles and states remain narrower than on macOS. Generated Linux, Windows, and terminal apps use the full Rust backends and automatically register Rust runtime plugins (`Sync`, `Worker`, and `Async` flavours); app-owned `Service` plugins still require explicit registration in a custom host. Automatic code push update checks currently run only in generated iOS and Android hosts.
+Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support all built-in widget kinds, including layout, text, rich text, forms, inputs, pickers, controls, modals, popovers, scroll views, images, vectors, Rive, and media surfaces. Names, descriptions, roles, states, and live regions reach each platform's screen reader; a labelled `Vector` is an accessible image and `Rive` can be decorative. Generated Linux, Windows, and terminal apps use the full Rust backends and automatically register Rust runtime plugins (`Sync`, `Worker`, and `Async` flavours); app-owned `Service` plugins still require explicit registration in a custom host. Automatic code push update checks currently run only in generated iOS and Android hosts.
 
 <!-- {/generatedHostLimits} -->
 

@@ -12,13 +12,16 @@ use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
 
+use leptoskit_native::Arrival;
 use leptoskit_native::Element;
+use leptoskit_native::Role;
 use leptoskit_native::components::Pressable;
 use leptoskit_reactive::ArcRwSignal;
 use leptoskit_reactive::Executor;
 use leptoskit_reactive::Get;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::Set;
+use leptoskit_reactive::provide_context;
 
 use crate::Routable;
 
@@ -57,9 +60,29 @@ struct Inner<R: 'static> {
 	/// Incremented on every navigation so stale lazy page completions are
 	/// discarded instead of overwriting the current route.
 	navigation_epoch: AtomicU64,
+	/// How someone came to the current route, for the heading of its screen.
+	/// In a browser the page's title is said instead.
+	arrival: Mutex<Arrival>,
+	/// Where the last call of back leads on its screen.
+	landing: Mutex<Landing>,
+	/// Whether the router shows a page of a website, in a browser or on the
+	/// server that writes the page first, rather than an app of its own.
+	on_page: bool,
 	/// Bumped whenever an async/lazy page finishes loading so reactive
 	/// renderers re-render the resolved screen automatically.
 	lazy_revision: ArcRwSignal<u64>,
+}
+
+/// Where someone lands on the screen they have come to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum Landing {
+	#[default]
+	Heading,
+	/// They came back from this link's target. The screen that is built next
+	/// has the link, or it leads to its heading like any other.
+	Looking(String),
+	/// On the link with this target. A later build leaves the heading alone.
+	Link(String),
 }
 
 enum History<R> {
@@ -97,7 +120,14 @@ where
 	/// A router that starts at `initial` and keeps its history in memory: for
 	/// native apps and tests.
 	pub fn new(initial: impl Into<R>) -> Self {
-		Self::with_history(initial.into(), History::Memory(Mutex::new(Vec::new())))
+		Self::in_memory(initial.into(), false)
+	}
+
+	/// A router for a page the server writes, which the browser's router takes
+	/// over.
+	#[cfg(all(feature = "ssr", not(target_arch = "wasm32")))]
+	pub(crate) fn for_page(initial: R) -> Self {
+		Self::in_memory(initial, true)
 	}
 
 	#[cfg(all(feature = "web", target_arch = "wasm32"))]
@@ -109,19 +139,25 @@ where
 				history: History::Browser(browser),
 				drawer_open: ArcRwSignal::new(false),
 				navigation_epoch: AtomicU64::new(0),
+				arrival: Mutex::default(),
+				landing: Mutex::default(),
+				on_page: true,
 				lazy_revision: ArcRwSignal::new(0),
 			}),
 		}
 	}
 
-	fn with_history(initial: R, history: History<R>) -> Self {
+	fn in_memory(initial: R, on_page: bool) -> Self {
 		Self {
 			inner: Arc::new(Inner {
 				id: NEXT_ROUTER_ID.fetch_add(1, Ordering::Relaxed),
 				current: ArcRwSignal::new(initial),
-				history,
+				history: History::Memory(Mutex::new(Vec::new())),
 				drawer_open: ArcRwSignal::new(false),
 				navigation_epoch: AtomicU64::new(0),
+				arrival: Mutex::default(),
+				landing: Mutex::default(),
+				on_page,
 				lazy_revision: ArcRwSignal::new(0),
 			}),
 		}
@@ -144,6 +180,8 @@ where
 			return;
 		}
 
+		self.arrive(&to);
+
 		match &self.inner.history {
 			History::Memory(earlier) => {
 				earlier
@@ -152,7 +190,7 @@ where
 					.push(current);
 			}
 			#[cfg(all(feature = "web", target_arch = "wasm32"))]
-			History::Browser(browser) => browser.push(&to.href()),
+			History::Browser(browser) => browser.push(&current.href(), &to.href()),
 		}
 
 		#[cfg(debug_assertions)]
@@ -175,10 +213,23 @@ where
 	#[cfg_attr(debug_assertions, track_caller)]
 	pub fn replace(&self, to: impl Into<R>) {
 		let to = to.into();
+		self.arrive(&to);
+		self.put(to);
+	}
 
+	/// Goes to a tab's root in place of the current route. A screen reader
+	/// stays on the tab, which is still there, as in a phone's own tab bars.
+	#[cfg_attr(debug_assertions, track_caller)]
+	fn switch(&self, to: R) {
+		self.set_arrival(Arrival::default());
+		self.put(to);
+	}
+
+	#[cfg_attr(debug_assertions, track_caller)]
+	fn put(&self, to: R) {
 		#[cfg(all(feature = "web", target_arch = "wasm32"))]
 		if let History::Browser(browser) = &self.inner.history {
-			browser.replace(&to.href());
+			browser.replace(&self.inner.current.get_untracked().href(), &to.href());
 		}
 
 		#[cfg(debug_assertions)]
@@ -194,6 +245,36 @@ where
 		);
 		self.inner.navigation_epoch.fetch_add(1, Ordering::AcqRel);
 		self.inner.current.set(to);
+	}
+
+	/// Has a screen reader read where someone is once the screen at `to`
+	/// shows. A change of the query alone, such as a filter, stays there, and
+	/// this returns `false`.
+	fn arrive(&self, to: &R) -> bool {
+		let moves = self.inner.current.get_untracked().href().path() != to.href().path();
+
+		if moves {
+			self.set_arrival(Arrival::now());
+		}
+
+		moves
+	}
+
+	fn set_arrival(&self, arrival: Arrival) {
+		*self
+			.inner
+			.arrival
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner) = arrival;
+		self.land(Landing::Heading);
+	}
+
+	fn land(&self, landing: Landing) {
+		*self
+			.inner
+			.landing
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner) = landing;
 	}
 
 	/// Whether [`back`](Self::back) has a route to return to.
@@ -222,6 +303,11 @@ where
 			History::Memory(earlier) => {
 				let previous = earlier.lock().unwrap_or_else(PoisonError::into_inner).pop();
 				previous.is_some_and(|previous| {
+					let left = self.inner.current.get_untracked().href();
+
+					if self.arrive(&previous) {
+						self.land(Landing::Looking(left.as_str().to_owned()));
+					}
 					leptoskit_reactive::flight_recorder::record(
 						leptoskit_reactive::flight_recorder::FlightEventKind::RouteChange,
 						leptoskit_reactive::graph::current_tx(),
@@ -289,8 +375,8 @@ where
 			.on_press(move || router.navigate(to.clone()))
 	}
 
-	/// Like [`link`](Self::link), but [`replace`](Self::replace)s. Tab and
-	/// drawer roots use this so switching sections does not stack roots.
+	/// Like [`link`](Self::link), but [`replace`](Self::replace)s, so
+	/// switching sections does not stack their roots.
 	pub fn link_replace(&self, to: impl Into<R>, label: impl Into<String>) -> Element {
 		let to = to.into();
 		let href = self.page_url(&to.href());
@@ -298,6 +384,21 @@ where
 		Pressable(label)
 			.href(href)
 			.on_press(move || router.replace(to.clone()))
+	}
+
+	/// A link to the root of a tab, for a tab bar.
+	pub(crate) fn link_tab(&self, root: R, label: impl Into<String>) -> Element {
+		let href = self.page_url(&root.href());
+		let router = self.clone();
+		Pressable(label)
+			.href(href)
+			.on_press(move || router.switch(root.clone()))
+	}
+
+	/// Whether the router shows a page of a website. An app of its own has no
+	/// address bar, no page title, and the platform's own tab bars around it.
+	pub(crate) fn on_page(&self) -> bool {
+		self.inner.on_page
 	}
 
 	/// Where `href` is on the page: under the browser's base path, or as it
@@ -311,11 +412,50 @@ where
 	}
 
 	/// The current route's page inside its layouts.
+	///
+	/// In an app, a screen reader is led to the page's level 1 heading when
+	/// the route changes. After [`back`](Self::back) it goes to the link that
+	/// was followed from the page, if the page still has it, so someone in a
+	/// long list goes on from where they were.
 	pub fn render(&self) -> Element
 	where
 		R: Render,
 	{
-		self.current().render(self)
+		let route = self.current();
+
+		if self.on_page() {
+			return route.render(self);
+		}
+		let arrival = *self
+			.inner
+			.arrival
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner);
+		let landing = self
+			.inner
+			.landing
+			.lock()
+			.unwrap_or_else(PoisonError::into_inner)
+			.clone();
+		let to_link = matches!(landing, Landing::Link(_));
+		provide_context(if to_link { Arrival::default() } else { arrival });
+		let mut page = route.render(self);
+
+		if let Landing::Looking(left) | Landing::Link(left) = landing {
+			let followed = |element: &Element| {
+				element.props.href() == Some(&*left) && element.props.aria().role != Some(Role::Tab)
+			};
+
+			if arrival.lead_to(&mut page, followed) {
+				// Nor to a heading that is built after this.
+				provide_context(Arrival::default());
+				self.land(Landing::Link(left));
+			} else if !to_link {
+				self.land(Landing::Heading);
+			}
+		}
+
+		page
 	}
 
 	fn id(&self) -> u64 {

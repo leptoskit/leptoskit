@@ -36,7 +36,10 @@ enum WidgetStyle {
         if let direction = props.direction {
             let attr: UISemanticContentAttribute = direction == "Rtl" ? .forceRightToLeft : .forceLeftToRight
 
-            if widget.semanticContentAttribute != attr { widget.semanticContentAttribute = attr }
+            if widget.semanticContentAttribute != attr {
+                widget.semanticContentAttribute = attr
+                (widget as? UISlider)?.fillAgain()
+            }
         }
 
         let background = props.background.map(color) ?? .clear
@@ -63,8 +66,7 @@ enum WidgetStyle {
         WidgetTextStyle.apply(props, to: widget)
         applyControl(props, to: widget)
 
-        if let press = widget as? PressView { resetAccessibility(of: press, props) }
-        applyAria(props, to: element)
+        WidgetAccessibility.apply(props, to: element)
         try WidgetImageStyle.apply(props, to: widget)
         (widget as? VectorView)?.apply(props)
     }
@@ -140,68 +142,6 @@ enum WidgetStyle {
         }
     }
 
-    /// Makes a pressable the button it is without ARIA properties, which `applyAria` then refines, so no
-    /// role or state outlives the properties that set it.
-    private static func resetAccessibility(of press: PressView, _ props: WidgetProps) {
-        press.isAccessibilityElement = true
-        press.accessibilityElementsHidden = false
-        press.accessibilityHint = nil
-        press.accessibilityValue = nil
-        press.accessibilityTraits = props.aria?.role == "link" ? .link : .button
-
-        if props.enabled == false { press.accessibilityTraits.insert(.notEnabled) }
-    }
-
-    /// Maps WAI-ARIA roles, states, hints, and live regions to UIAccessibility.
-    private static func applyAria(_ props: WidgetProps, to widget: UIView) {
-        guard let aria = props.aria else { return }
-
-        if let hidden = aria.ariaHidden {
-            widget.accessibilityElementsHidden = hidden
-            if hidden { widget.isAccessibilityElement = false }
-        }
-
-        if let desc = aria.ariaDescription, widget.accessibilityHint != desc {
-            widget.accessibilityHint = desc
-        }
-
-        if let val = aria.resolvedValueText, widget.accessibilityValue != val {
-            widget.accessibilityValue = val
-        }
-
-        var traits = widget.accessibilityTraits
-
-        switch aria.role {
-        case "heading": traits.insert(.header)
-        case "button": traits.insert(.button)
-        case "link": traits.insert(.link)
-        case "img": traits.insert(.image)
-        case "searchbox": traits.insert(.searchField)
-        case "slider": traits.insert(.adjustable)
-        case "switch": traits.formUnion([.button, .toggleButton])
-        case "tablist": traits.insert(.tabBar)
-        case "progressbar", "timer", "status", "marquee": traits.insert(.updatesFrequently)
-        case "none", "presentation": widget.isAccessibilityElement = false
-        default: break
-        }
-
-        if aria.role == "switch" {
-            // As `UISwitch` reports it: VoiceOver reads the value of a toggle as on or off.
-            if aria.resolvedValueText == nil { widget.accessibilityValue = aria.ariaChecked == "true" ? "1" : "0" }
-        } else if aria.ariaSelected == true || aria.ariaChecked == "true" || aria.ariaPressed == "true" {
-            traits.insert(.selected)
-        }
-
-        if props.enabled == false { traits.insert(.notEnabled) }
-
-        if widget.accessibilityTraits != traits { widget.accessibilityTraits = traits }
-
-        if let live = aria.ariaLive, live == "polite" || live == "assertive",
-           let announcement = aria.ariaLiveText, !announcement.isEmpty {
-            UIAccessibility.post(notification: .announcement, argument: announcement)
-        }
-    }
-
     /// A control whose app draws its own focus indicator gets an effect that
     /// draws nothing, so a hardware keyboard's focus halo does not ring it;
     /// every other view keeps the system's choice.
@@ -209,6 +149,15 @@ enum WidgetStyle {
         let drawn = props.drawsOwnFocus
 
         if drawn != (widget.focusEffect != nil) { widget.focusEffect = drawn ? UIFocusEffect() : nil }
+
+        (widget as? PressView)?.drawsOwnFocus = drawn
+    }
+
+    private static func isNearlyWhite(_ color: UIColor) -> Bool {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+        color.getRed(&red, green: &green, blue: &blue, alpha: nil)
+
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.8
     }
 
     private static func applyControl(_ props: WidgetProps, to widget: UIView) {
@@ -219,19 +168,24 @@ enum WidgetStyle {
             control.isEnabled = props.enabled ?? true
             control.isOn = props.checked ?? false
             control.onTintColor = tint
+            // UIKit's white knob would vanish on a track as light as the white text of a dark screen.
+            control.thumbTintColor = control.isOn && isNearlyWhite(tint) ? .black : nil
         }
 
         if let button = widget as? ChoiceButton {
             button.isSelected = props.checked ?? false
             button.tintColor = tint
 
-            button.setImage(UIImage(systemName: button.radio ? "circle" : "square"), for: .normal)
-            button.setImage(UIImage(systemName: button.radio ? "largecircle.fill.circle" : "checkmark.square.fill"),
-                for: .selected)
-            button.accessibilityValue = button.isSelected ? "1" : "0"
-            button.accessibilityTraits = [.button]
+            let mixed = !button.radio && props.isMixed
+            let off = button.radio ? "circle" : mixed ? "minus.square.fill" : "square"
+            let on = button.radio ? "largecircle.fill.circle" : mixed ? off : "checkmark.square.fill"
+            button.setImage(UIImage(systemName: off), for: .normal)
+            button.setImage(UIImage(systemName: on), for: .selected)
+            // A radio button is the selected one of its group, and a checkbox is on or off as a switch is.
+            button.accessibilityValue = button.radio ? nil : mixed ? "2" : button.isSelected ? "1" : "0"
+            button.accessibilityTraits = button.radio ? .button : [.button, .toggleButton]
 
-            if button.isSelected { button.accessibilityTraits.insert(.selected) }
+            if button.radio, button.isSelected { button.accessibilityTraits.insert(.selected) }
 
             if !button.isEnabled { button.accessibilityTraits.insert(.notEnabled) }
         }
@@ -240,7 +194,7 @@ enum WidgetStyle {
             let state = props.slider ?? .initial
             slider.value = state.coordinate
             slider.minimumTrackTintColor = tint
-            slider.accessibilityValue = props.aria?.resolvedValueText ?? String(state.value)
+            slider.accessibilityValue = props.aria?.resolvedValueText ?? state.value.formatted()
         }
 
         if let progress = widget as? LinearProgressView { progress.apply(props) }
@@ -353,13 +307,28 @@ final class MobileSelectButton: UIButton {
         let selected = props.value
         let title = options.first { $0.value == selected }?.label ?? props.placeholder ?? selected ?? ""
         setTitle(title, for: .normal)
+        // VoiceOver says the app's name for the button instead of its title.
+        accessibilityValue = props.accessibilityLabel == nil ? nil : title
         showsMenuAsPrimaryAction = true
-        menu = UIMenu(children: options.map { option in
+        var sections: [(group: String?, actions: [UIAction])] = []
+
+        for option in options {
             let state: UIMenuElement.State = option.value == selected ? .on : .off
             let attrs: UIMenuElement.Attributes = option.disabled == true ? .disabled : []
-            return UIAction(title: option.label, attributes: attrs, state: state) { [weak self] _ in
+            let action = UIAction(title: option.label, attributes: attrs, state: state) { [weak self] _ in
                 self?.onSelect?(option.value)
             }
+
+            if let last = sections.last, last.group == option.group {
+                sections[sections.count - 1].actions.append(action)
+            } else {
+                sections.append((option.group, [action]))
+            }
+        }
+        menu = UIMenu(children: sections.flatMap { section -> [UIMenuElement] in
+            guard let group = section.group else { return section.actions }
+
+            return [UIMenu(title: group, options: .displayInline, children: section.actions)]
         })
     }
 }
@@ -375,6 +344,7 @@ final class LinearProgressView: UIView {
         addSubview(bar)
         layer.addSublayer(sweep)
         isAccessibilityElement = true
+        accessibilityTraits = .updatesFrequently
         bar.isAccessibilityElement = false
         clipsToBounds = true
     }
@@ -429,6 +399,16 @@ final class LinearProgressView: UIView {
     }
 }
 
+private extension UISlider {
+    /// UIKit moves the thumb to the other side with the direction of the text, and leaves the filled part of the
+    /// track where it was until the value changes.
+    func fillAgain() {
+        let shown = value
+        value = shown == minimumValue ? maximumValue : minimumValue
+        value = shown
+    }
+}
+
 /// VoiceOver adjusts by the guest's step, rather than UIKit's normalized 10%.
 final class ValueSlider: UISlider {
     var onStep: ((Bool) -> Void)?
@@ -451,34 +431,38 @@ final class VectorView: UIView {
         paint()
     }
 
-    /// A labelled drawing is an image to assistive technology; an unlabelled one is decorative.
-    func apply(_ props: WidgetProps) {
-        isAccessibilityElement = !(props.accessibilityLabel ?? "").isEmpty
-        accessibilityTraits = .image
-        drawing = props.drawing
-    }
+    func apply(_ props: WidgetProps) { drawing = props.drawing }
 
     private func paint() {
         withLayerActionsDisabled { shapes.paint(drawing, in: layer) }
     }
 }
 
-/// Plain containers and labels waiting to be reused, by exact class so a
-/// subclass with its own behaviour is never handed out as a plain view.
+/// Plain containers and labels waiting to be reused. Both classes are final, so
+/// a view with its own behaviour is never handed out as a plain one.
 struct RecycledViews {
     /// Enough for a screen of a few thousand views; beyond it, views go.
     private static let limit = 4096
-    var views: [UIView] = []
+    var views: [ContainerView] = []
     var labels: [MobileLabel] = []
 
     @MainActor
     mutating func keep(_ widget: UIView) {
         if labels.count < Self.limit, let label = widget as? MobileLabel {
-            label.frame = .zero
+            Self.reset(label)
             labels.append(label)
-        } else if type(of: widget) == UIView.self, views.count < Self.limit {
-            widget.frame = .zero
-            views.append(widget)
+        } else if views.count < Self.limit, let view = widget as? ContainerView {
+            Self.reset(view)
+            views.append(view)
         }
+    }
+
+    /// The next element to get `widget` starts still. An animation that repeats, such as `animate-pulse`,
+    /// stays on the layer until it is removed, and would go on in whatever that element draws.
+    @MainActor
+    private static func reset(_ widget: UIView) {
+        widget.layer.removeAllAnimations()
+        widget.frame = .zero
+        WidgetAccessibility.forget(widget)
     }
 }

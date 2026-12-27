@@ -104,9 +104,11 @@ pub(super) fn resources(
 
 fn cloud_init(project: &str, host: &str, plan: &Plan, edge: bool) -> Result<String> {
 	let mut accounts = BTreeSet::new();
+
 	if edge {
 		accounts.insert("leptoskit-edge".to_owned());
 	}
+
 	for placement in plan
 		.placements()
 		.values()
@@ -123,6 +125,7 @@ fn cloud_init(project: &str, host: &str, plan: &Plan, edge: bool) -> Result<Stri
 			"shell":"/usr/sbin/nologin"
 		})
 	}));
+
 	Ok(format!(
 		"{CLOUD_INIT}users: {}\n",
 		serde_json::to_string(&users)?

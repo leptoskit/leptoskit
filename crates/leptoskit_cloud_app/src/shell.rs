@@ -78,6 +78,7 @@ pub fn organization_slug(route: &Route) -> Option<&str> {
 		| Route::OrgBilling(crate::routes::OrgBilling { org })
 		| Route::OrgSettings(crate::routes::OrgSettings { org })
 		| Route::OrgProject(crate::routes::OrgProject { org, .. })
+		| Route::OrgProjectSettings(crate::routes::OrgProjectSettings { org, .. })
 		| Route::OrgProjectEnv(crate::routes::OrgProjectEnv { org, .. })
 		| Route::EnvUsers(crate::routes::EnvUsers { org, .. })
 		| Route::EnvUser(crate::routes::EnvUser { org, .. })
@@ -165,14 +166,17 @@ impl Frame {
 							if let Some(organization) = &organization {
 								console.remember_organization(&organization.slug);
 							}
+
 							organization
 						}
 						None => {
 							crate::console::remembered(me, console.last_organization()).cloned()
 						}
 					},
+
 					_ => None,
 				};
+
 				Self::SignedIn(Box::new(Chrome {
 					me,
 					organization,
@@ -354,6 +358,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 		chrome.route,
 		Route::Account | Route::Organizations | Route::Operator
 	);
+
 	// A phone has room for one crumb: the page above this one, so the bar
 	// is the way up rather than the heading again.
 	let crumb: Option<(Option<Element>, Element)> = organization.filter(|_| !own_page).map(|org| {
@@ -421,6 +426,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 					.map_or_else(|| project.to_owned(), |summary| summary.name.clone()),
 				_ => project.to_owned(),
 			};
+
 			// From 640px to 1279px its name takes up to three lines, in
 			// the room the organisation leaves it.
 			let mut link = Pressable(format!("{name}: overview"))
@@ -489,6 +495,7 @@ fn top_bar(console: &Console, chrome: &Chrome) -> Element {
 			crumbs
 		})
 		.unwrap_or_default();
+
 	let email = match &chrome.me {
 		Load::Ready(me) => me.email.clone(),
 		_ => None,
@@ -640,6 +647,7 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 		Load::Ready(me) => me.organizations.len(),
 		_ => 0,
 	};
+
 	let operator = operator_item(console, chrome);
 	let Some(organization) = &chrome.organization else {
 		return View()
@@ -723,17 +731,21 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 		)
 		.child(rail_group(
 			"Organisation",
-			vec![
-				rail_item(
-					console.focus,
-					"rail-billing",
-					"Billing",
-					"Billing",
-					ICON_BILLING,
-					&format!("/{}/settings/billing", organization.slug),
-					matches!(&chrome.route, Route::OrgBilling(route) if route.org == organization.slug),
-				),
-				rail_item(
+			// A contributor works on projects, and has no part in its bill.
+			on_the_team(organization)
+				.then(|| {
+					rail_item(
+						console.focus,
+						"rail-billing",
+						"Billing",
+						"Billing",
+						ICON_BILLING,
+						&format!("/{}/settings/billing", organization.slug),
+						matches!(&chrome.route, Route::OrgBilling(route) if route.org == organization.slug),
+					)
+				})
+				.into_iter()
+				.chain([rail_item(
 					console.focus,
 					"rail-organization",
 					// As the phone's tab names it: starting with the word shown.
@@ -742,14 +754,22 @@ fn rail(console: &Console, chrome: &Chrome) -> Element {
 					ICON_PEOPLE,
 					&format!("/{}/settings/organization", organization.slug),
 					matches!(&chrome.route, Route::OrgSettings(route) if route.org == organization.slug),
-				),
-			],
+				)])
+				.collect(),
 		))
 		.children(
 			operator
 				.into_iter()
 				.map(|operator| rail_group("This cloud", vec![operator])),
 		)
+}
+
+/// Whether the person is in the organisation itself, and not only on some
+/// of its projects as a contributor is.
+fn on_the_team(organization: &OrganizationSummary) -> bool {
+	organization
+		.role
+		.allows(leptoskit_cloud::access::Permission::ViewMembers)
 }
 
 /// A group of the rail's entries under its name, in capitals under a rule.
@@ -967,6 +987,7 @@ fn tab_bar(chrome: &Chrome) -> Element {
 		Route::Org(_) => Some(Current::Page),
 		Route::OrgNew(_)
 		| Route::OrgProject(_)
+		| Route::OrgProjectSettings(_)
 		| Route::OrgProjectEnv(_)
 		| Route::EnvUsers(_)
 		| Route::EnvUser(_)
@@ -974,12 +995,14 @@ fn tab_bar(chrome: &Chrome) -> Element {
 		| Route::EnvOrganization(_) => Some(Current::Location),
 		_ => None,
 	};
+
 	// Your organisations and the operator page sit under Account.
 	let on_account = match chrome.route {
 		Route::Account => Some(Current::Page),
 		Route::Organizations | Route::Operator => Some(Current::Location),
 		_ => None,
 	};
+
 	let page = |current: bool| current.then_some(Current::Page);
 	let organization = chrome.organization.as_ref();
 
@@ -989,7 +1012,7 @@ fn tab_bar(chrome: &Chrome) -> Element {
 		.accessibility_label("Sections")
 		.test_id("tab-bar")
 		.child(tab("Projects", "Projects", ICON_APPS, &apps, on_apps))
-		.children(organization.map(|org| {
+		.children(organization.filter(|org| on_the_team(org)).map(|org| {
 			tab(
 				"Billing",
 				"Billing",
@@ -1061,6 +1084,7 @@ fn crumb_words(words: Element, current: bool, alone: bool) -> Element {
 	} else {
 		words.class(style::LINK_HOVER)
 	};
+
 	let words = View()
 		.class("min-w-0 shrink flex-col gap-0.5")
 		// On a phone a long name takes up to three lines rather than an

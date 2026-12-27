@@ -111,7 +111,7 @@ The `host.update.codepush` capability is `available` only for iOS, iOS Simulator
 This foundation does not close all of A06. Concrete gaps, all visible in the resolved model:
 
 - Windows and the terminal runner still register no runtime plugins; their descriptors correctly report every plugin unsupported. The Linux runner now hosts synchronous, worker, and async Rust plugins, but not app-owned services.
-- HarmonyOS runs synchronous Rust and ArkTS plugins only: no worker, async, service, or code push.
+- HarmonyOS runs synchronous Rust plugins, ArkTS plugins, and app-owned services: no worker, async, or code push.
 - Wear OS and watchOS are experimental stubs with no plugin registration or code push.
 - macOS has no automatic update checks, so `host.update.codepush` is unsupported there.
 - `Plugin::implementation` does not yet expose per-method capability metadata; a plugin is one all-or-nothing entry.

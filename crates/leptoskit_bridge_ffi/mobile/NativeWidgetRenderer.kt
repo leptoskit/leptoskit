@@ -13,18 +13,29 @@ import android.graphics.DashPathEffect
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.TextUtils
 import android.text.TextWatcher
+import android.text.style.StyleSpan
 import android.util.TypedValue
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
@@ -35,6 +46,7 @@ import android.widget.CheckBox
 import android.widget.CompoundButton
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.ProgressBar
 import android.widget.RadioButton
@@ -42,10 +54,15 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 internal class NativeRiveImage(
@@ -55,6 +72,8 @@ internal class NativeRiveImage(
 internal class NativeWidgetRenderer(
     private val root: FrameLayout,
     private val event: (Long, Int, String) -> Unit,
+    /** Offers a key press to the app: the node, the press as JSON, and whether it types in a field. */
+    private val key: (Long, String, Boolean) -> Boolean = { _, _, _ -> false },
     /** Whether the guest answers events later, on its own thread, and [settleEdits] follows. */
     private val answersLater: Boolean = false,
     private val canvasChanged: (Int?) -> Unit = {},
@@ -66,6 +85,9 @@ internal class NativeWidgetRenderer(
 
     /** Fields holding text the guest has not answered yet, which is newer than the value it last rendered. */
     private val edited = LinkedHashSet<Long>()
+
+    /** Keys held down whose press the app took. */
+    private val takenKeys = mutableSetOf<Int>()
 
     /** The `id` the app gave each widget that has one, which overlays name as what takes focus. */
     private val names = mutableMapOf<Long, String>()
@@ -96,6 +118,16 @@ internal class NativeWidgetRenderer(
 
     /** The widget this batch asks to focus once, through `Element::focus_on`. */
     private var focusTarget: Long? = null
+
+    /** Where TalkBack's cursor is as a batch starts. */
+    private var cursor: View? = null
+    private val screenReaders = context.getSystemService(AccessibilityManager::class.java)
+
+    /** Whether TalkBack, or a screen reader like it, moves a cursor of its own over the page. */
+    internal var explored: () -> Boolean = { screenReaders?.isTouchExplorationEnabled == true }
+
+    /** The control TalkBack goes back to once the menu that hung from it is gone. */
+    private var returning: View? = null
     var onRiveViewportChange: (() -> Unit)? = null
     private val props = NativeWidgetProps { density }
     private val motion = NativeMotion { density }
@@ -114,12 +146,34 @@ internal class NativeWidgetRenderer(
     /** The DevTools highlight and picking, in apps `leptoskit dev` reports to a hub. */
     private var devtools: NativeDevtoolsOverlay? = null
 
+    /** What a guided review says, while there is one. */
+    private var panel: NativeDevtoolsPanel? = null
+
     /** Adds the DevTools overlay above the app, once the first app reports to a hub. */
     fun attachDevtools() {
         if (devtools != null || !NativeDevtools.active()) return
-        val overlay = NativeDevtoolsOverlay(context, widgets::get, ::nodeOf) { density }
+        val overlay = NativeDevtoolsOverlay(context, widgets::get, ::nodeOf, { density }, ::guide)
         root.addView(overlay, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         devtools = overlay
+    }
+
+    /** Shows what a guided review says above everything else, or nothing. */
+    private fun guide(says: NativePanel?) {
+        if (says == null) {
+            panel?.let(root::removeView)
+            panel = null
+
+            return
+        }
+
+        val shown =
+            panel ?: NativeDevtoolsPanel(context) { button, written ->
+                NativeDevtools.press(button.toByteArray(Charsets.UTF_8), written.toByteArray(Charsets.UTF_8))
+            }.also {
+                it.attach(root)
+                panel = it
+            }
+        shown.show(says)
     }
 
     /** The node `view` draws, when the renderer made it. */
@@ -128,6 +182,7 @@ internal class NativeWidgetRenderer(
     fun clear() {
         devtools?.let(root::removeView)
         devtools = null
+        guide(null)
         onRiveViewportChange = null
         widgets.values.forEach {
             (it as? NativeOverlayView)?.hide()
@@ -199,6 +254,7 @@ internal class NativeWidgetRenderer(
 
     fun render(batch: RenderBatch) {
         applying = true
+        cursor = widgets.values.takeIf { explored() }?.firstOrNull { it.isAccessibilityFocused }
         try {
             for (mutation in batch.mutations) applyMutation(mutation)
             installRoot(batch.root)
@@ -206,32 +262,135 @@ internal class NativeWidgetRenderer(
             retargeted.forEach(NativeScrollView::scrollToTarget)
             updateCanvas(batch.root)
             configureEditors()
+            val passedOn = passFocusOn()
             presentOverlays()
             moveFocus()
+            props.accessibility.announceNews(afterFocus = passedOn || focusTarget != null)
         } finally {
             retargeted.clear()
             focusTarget = null
+            cursor = null
 
             applying = false
         }
     }
 
     /**
+     * A control the app turns off while it has focus, as "Next page" is on the last page, hands focus to the
+     * nearest one that is on, and to one beside it before one above or below. Android would send it, and
+     * TalkBack after it, to the first control on the page. Returns whether focus moved.
+     */
+    private fun passFocusOn(): Boolean {
+        val from = props.turnedOff ?: return false
+        props.turnedOff = null
+        val moved = from.isFocused && nearest(from)?.requestFocus() == true
+        // Not before focus has moved, or TalkBack is on its way to the first control already.
+        from.isEnabled = false
+
+        return moved
+    }
+
+    private fun nearest(from: View): View? {
+        val place = from.middle()
+
+        return generateSequence(from.parent as? ViewGroup) { it.parent as? ViewGroup }
+            .mapNotNull { group ->
+                group
+                    .getFocusables(View.FOCUS_FORWARD)
+                    .filter { it !== group && it !== from }
+                    .minWithOrNull(
+                        compareBy(
+                            { abs(it.middle().y - place.y) >= (it.height + from.height) / 2f },
+                            { it.middle().run { hypot(x - place.x, y - place.y) } },
+                        ),
+                    )
+            }.firstOrNull()
+    }
+
+    private fun View.middle(): PointF {
+        val corner = IntArray(2).also(::getLocationInWindow)
+
+        return PointF(corner[0] + width / 2f, corner[1] + height / 2f)
+    }
+
+    /**
      * Carries out a one-shot focus request. A text field takes input focus.
-     * Other views take it only outside touch mode, as with a keyboard or a
-     * remote, so TalkBack's cursor is moved to them as well.
+     * Other views take it only outside touch mode, as with a keyboard, a
+     * braille display or a remote, so TalkBack's cursor is moved to them as well.
+     *
+     * TalkBack follows input focus by itself, and only then does it know where to go back to when a window over
+     * the page closes. Android's autofill opens one as soon as a field has focus.
      */
     private fun moveFocus() {
         val view = focusTarget?.let { widgets[it] } ?: return
 
-        view.requestFocus()
-        view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+        returning = null
+        val hadFocus = view.isFocused
+
+        if (!view.requestFocus()) holdFocus(view)
+
+        if (hadFocus || !view.isFocused) {
+            focusScreenReader(view)
+        } else {
+            view.postDelayed({ if (view.isFocused && !view.isAccessibilityFocused) focusScreenReader(view) }, FOLLOW_PAUSE)
+        }
     }
+
+    /**
+     * Gives input focus to a view that nobody can press, such as the heading of a new screen, until the person
+     * moves on. Outside touch mode something always has it: with the last screen gone Android would pick a
+     * control, and TalkBack would leave the heading for it. The next Tab goes on from here.
+     */
+    private fun holdFocus(view: View) {
+        if (view.isInTouchMode || view.isFocusable) return
+        val highlight = view.defaultFocusHighlightEnabled
+        view.isFocusable = true
+        view.defaultFocusHighlightEnabled = false
+        view.setOnFocusChangeListener { _, focused ->
+            if (!focused) {
+                view.onFocusChangeListener = null
+                view.isFocusable = false
+                view.defaultFocusHighlightEnabled = highlight
+            }
+        }
+        view.requestFocus()
+    }
+
+    /**
+     * Has TalkBack go back to the control a menu hung from, once that control's window has input again. In the
+     * app's own window it does so itself, but in a dialog it would start from the top. Focus the app asks for
+     * in the meantime wins.
+     */
+    private fun returnTo(anchor: View) {
+        val back =
+            Runnable {
+                if (returning === anchor && anchor.isAttachedToWindow) focusScreenReader(anchor)
+
+                if (returning === anchor) returning = null
+            }
+        returning = anchor
+        val observer = anchor.viewTreeObserver
+        observer.addOnWindowFocusChangeListener(
+            object : ViewTreeObserver.OnWindowFocusChangeListener {
+                override fun onWindowFocusChanged(hasFocus: Boolean) {
+                    if (!hasFocus) return
+                    anchor.viewTreeObserver.removeOnWindowFocusChangeListener(this)
+                    anchor.post(back)
+                }
+            },
+        )
+    }
+
+    private fun focusScreenReader(view: View) = view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
 
     /**
      * Shows each open `Modal` and `Popover` and takes down each closed one,
      * once the views they hold are in place. An overlay needs a window: until
      * its place in the tree is attached to one, it stays down.
+     *
+     * A popover can name a widget outside itself to have focus: the field above
+     * a list of suggestions, which is typed in while the list is open. A hint
+     * leaves focus on the control it is about.
      */
     private fun presentOverlays() {
         if (overlayIds.isEmpty()) return
@@ -240,12 +399,31 @@ internal class NativeWidgetRenderer(
         for (id in overlayIds.sorted()) {
             val overlay = widgets[id] as? NativeOverlayView ?: continue
 
-            if (!overlay.present(root)) continue
-            val name = overlay.state?.initialFocus ?: continue
-            val target = names.entries.firstOrNull { it.value == name }?.let { widgets[it.key] } ?: continue
+            val open = overlay.state?.takeIf { it.open }
+            val target = named(open?.initialFocus)
+            overlay.anchor = named(open?.anchor)
+            val outside = target != null && !overlay.holds(target)
+
+            if (!overlay.present(root, leaveFocus = outside || overlay.hint) || target == null || (outside && target.hasFocus())) continue
             target.requestFocus()
-            target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+
+            if (outside) focusScreenReader(target) else overlay.whenReady { focusScreenReader(target) }
         }
+    }
+
+    /** The widget the app gave this `id`. */
+    private fun named(name: String?): View? = name?.let { names.entries.firstOrNull { it.value == name } }?.let { widgets[it.key] }
+
+    /**
+     * Asks the app to close the popover opened last that leaves focus in the
+     * app's window, where Back goes. Returns whether there was one.
+     */
+    fun dismissPopover(): Boolean {
+        val overlays = overlayIds.sorted().map { widgets[it] as? NativeOverlayView }
+        val open = overlays.lastOrNull { it?.leavesFocus == true }
+        open?.dismiss()
+
+        return open != null
     }
 
     /** A place holder in the tree whose content Android shows in a dialog or a popup window. */
@@ -254,6 +432,9 @@ internal class NativeWidgetRenderer(
         hangs: Boolean,
     ): NativeOverlayView =
         NativeOverlayView(context, hangs) { event(id, DISMISS, "") }.apply {
+            onKey = ::handleKeyEvent
+            onHint = { below -> props.accessibility.announceHint(content, below) }
+            onReturn = ::returnTo
             onWindowChange = {
                 if (!applying && widgets[id] === this) {
                     applying = true
@@ -274,16 +455,19 @@ internal class NativeWidgetRenderer(
         id: Long,
         view: View,
         item: WidgetProps,
+        keepsText: Boolean = false,
     ) {
         if (item.name == null) names.remove(id) else names[id] = item.name
 
         if (view !is NativeOverlayView) {
-            props.apply(view, item, keepsText = id in edited)
+            props.apply(view, item, keepsText = keepsText || id in edited)
 
             return
         }
         props.apply(view.content, item)
         view.state = item.overlay
+        view.rtl = item.isRtl
+        view.hint = item.aria?.role == "tooltip"
         view.styled()
     }
 
@@ -340,10 +524,12 @@ internal class NativeWidgetRenderer(
 
             is RenderMutation.UpdateProps -> {
                 val view = widget(change.id)
+                // A field without a value keeps what the person typed, whatever else changes.
+                val keepsText = change.props.value == null && controlProps[change.id]?.value == null
                 rememberControl(change.id, view, change.props)
                 if (change.props.focusRequest != null) focusTarget = change.id
                 motion.touch(change.id, view, change.props)
-                style(change.id, view, change.props)
+                style(change.id, view, change.props, keepsText = view is EditText && keepsText)
                 retarget(view, change.props.scrollOffset)
                 (view as? NativeScene3dView)?.show(change.props.scene3d)
                 (view as? NativeVideoView)?.show(change.props.video)
@@ -399,8 +585,13 @@ internal class NativeWidgetRenderer(
         }
     }
 
-    /** Keeps a plain container or label, by exact class, for a later create. */
+    /**
+     * Keeps a plain container or label, by exact class, for a later create. TalkBack says nothing of a view
+     * that gets its cursor back within a second, so the one that had it doesn't become the next heading.
+     */
     private fun recycle(view: View) {
+        if (view === cursor) return
+
         if (view.javaClass == NativeLabel::class.java && recycledTexts.size < RECYCLE_LIMIT) {
             recycledTexts.add(view as NativeLabel)
         } else if (view.javaClass == FrameLayout::class.java &&
@@ -425,8 +616,17 @@ internal class NativeWidgetRenderer(
         val id = item.id
         val widget =
             when (val kind = item.kind) {
-                "view", "View", "form", "Form", "hidden_input", "HiddenInput", "file_input", "FileInput", "color_picker", "ColorPicker" -> {
+                "view", "View", "form", "Form", "hidden_input", "HiddenInput", "file_input", "FileInput" -> {
                     recycledViews.removeLastOrNull() ?: container()
+                }
+
+                "color_picker", "ColorPicker" -> {
+                    NativeColorButton(context) { value ->
+                        if (!applying) {
+                            event(id, CHANGE, value)
+                            restoreControl(id, widget(id))
+                        }
+                    }
                 }
 
                 "select", "Select" -> {
@@ -449,6 +649,7 @@ internal class NativeWidgetRenderer(
                         // tree's text is shown as written on every platform.
                         isAllCaps = false
                         setOnClickListener { event(id, 0, "") }
+                        setOnFocusChangeListener { _, focused -> focusChanged(id, focused) }
                     }
                 }
 
@@ -457,6 +658,7 @@ internal class NativeWidgetRenderer(
                         isClickable = true
                         clipChildren = false
                         setOnClickListener { event(id, 0, "") }
+                        setOnFocusChangeListener { _, focused -> focusChanged(id, focused) }
                     }
                 }
 
@@ -465,7 +667,7 @@ internal class NativeWidgetRenderer(
                 }
 
                 "checkbox", "Checkbox" -> {
-                    toggle(id, CheckBox(context))
+                    toggle(id, NativeCheckBox(context))
                 }
 
                 "radio", "Radio" -> {
@@ -504,8 +706,12 @@ internal class NativeWidgetRenderer(
                     ProgressBar(context)
                 }
 
-                "text_input", "TextInput", "number_input", "NumberInput" -> {
+                "text_input", "TextInput" -> {
                     textInput(id, secure = false)
+                }
+
+                "number_input", "NumberInput" -> {
+                    textInput(id, secure = false, NativeNumberField(context))
                 }
 
                 "password_input", "PasswordInput" -> {
@@ -578,6 +784,7 @@ internal class NativeWidgetRenderer(
                 }
             }
         widget.tag = id
+        props.accessibility.adopt(widget)
         widgets[id] = widget
         if (widget is NativeOverlayView) overlayIds.add(id)
         if (widget is EditText) editorIds.add(id)
@@ -600,7 +807,9 @@ internal class NativeWidgetRenderer(
         view: View,
         value: WidgetProps,
     ) {
-        if (view is CompoundButton || view is NativeSlider || view is EditText || view is NativeSelectSpinner) {
+        if (view is CompoundButton || view is NativeSlider || view is EditText || view is NativeSelectSpinner ||
+            view is NativeColorButton
+        ) {
             controlProps[id] = value
         }
     }
@@ -662,8 +871,11 @@ internal class NativeWidgetRenderer(
             val next = editors.getOrNull(index + 1)
             // A text area's return key adds a line, so it names no action.
             if (editor is NativeTextArea) return@forEachIndexed
-            editor.imeOptions = if (next == null) EditorInfo.IME_ACTION_DONE else EditorInfo.IME_ACTION_NEXT
             editor.nextFocusForwardId = next?.id ?: View.NO_ID
+
+            if (nodeOf(editor)?.let(controlProps::get)?.submitLabel == null) {
+                editor.imeOptions = if (next == null) EditorInfo.IME_ACTION_DONE else EditorInfo.IME_ACTION_NEXT
+            }
         }
     }
 
@@ -698,7 +910,9 @@ internal class NativeWidgetRenderer(
 
             if (!applying && control.isEnabled && (control !is RadioButton || checked)) {
                 restoreControl(id, control)
-                event(id, 6, "{\"checked\":$checked}")
+                // A half-ticked box shows nothing of its own state, which a press changes.
+                val proposed = if ((control as? NativeCheckBox)?.mixed == true) controlProps[id]?.checked != true else checked
+                event(id, 6, "{\"checked\":$proposed}")
             }
         }
 
@@ -709,10 +923,12 @@ internal class NativeWidgetRenderer(
     private fun textInput(
         id: Long,
         secure: Boolean,
+        input: EditText = EditText(context),
     ): EditText {
-        val input = EditText(context)
         input.id = View.generateViewId()
         input.isSingleLine = true
+        // Layout decides how tall a field is, and the theme's own space could cut its text off.
+        input.setPadding(input.paddingLeft, 0, input.paddingRight, 0)
         // After single-line mode, which would replace the password masking.
         if (secure) {
             input.inputType =
@@ -722,9 +938,10 @@ internal class NativeWidgetRenderer(
         input.addTextChangedListener(InputWatcher({ applying }) { text -> edit(id, text) })
         input.imeOptions = EditorInfo.IME_ACTION_DONE
         input.setOnEditorActionListener { _, action, key ->
-            val enter = action == EditorInfo.IME_NULL && key?.keyCode == android.view.KeyEvent.KEYCODE_ENTER
+            // From Android 15 on, a key comes with the field's own action, both as it goes down and as it comes up.
             // Consume the down as well: EditText otherwise performs its own focus search first.
-            if (enter && key?.action == android.view.KeyEvent.ACTION_DOWN) return@setOnEditorActionListener true
+            if (key?.action == KeyEvent.ACTION_DOWN) return@setOnEditorActionListener true
+            val enter = key != null
             val requested = if (enter) input.imeOptions and EditorInfo.IME_MASK_ACTION else action
             when (requested) {
                 EditorInfo.IME_ACTION_NEXT -> {
@@ -732,7 +949,9 @@ internal class NativeWidgetRenderer(
                 }
 
                 EditorInfo.IME_ACTION_DONE, EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_SEND, EditorInfo.IME_ACTION_SEARCH -> {
-                    dismissEditor(root, input)
+                    // A keyboard with keys goes on from the field, and TalkBack stays on it: it would follow focus
+                    // to the root, and read out all of it.
+                    if (enter || explored()) hideKeyboard(input) else dismissEditor(root, input)
                     event(id, SUBMIT, input.text.toString())
                     true
                 }
@@ -743,7 +962,7 @@ internal class NativeWidgetRenderer(
             }
         }
 
-        input.setOnFocusChangeListener { _, focused -> event(id, if (focused) FOCUS else BLUR, "") }
+        input.setOnFocusChangeListener { _, focused -> focusChanged(id, focused) }
 
         return input
     }
@@ -758,7 +977,7 @@ internal class NativeWidgetRenderer(
         input.setHorizontallyScrolling(false)
         input.isVerticalScrollBarEnabled = true
         input.addTextChangedListener(InputWatcher({ applying }) { text -> edit(id, text) })
-        input.setOnFocusChangeListener { _, focused -> event(id, if (focused) FOCUS else BLUR, "") }
+        input.setOnFocusChangeListener { _, focused -> focusChanged(id, focused) }
 
         return input
     }
@@ -796,7 +1015,8 @@ internal class NativeWidgetRenderer(
             params.width == width &&
             params.height == height &&
             params.leftMargin == left &&
-            params.topMargin == top
+            params.topMargin == top &&
+            params.gravity == FROM_THE_LEFT
         ) {
             return
         }
@@ -804,6 +1024,7 @@ internal class NativeWidgetRenderer(
             (params ?: FrameLayout.LayoutParams(width, height)).apply {
                 this.width = width
                 this.height = height
+                gravity = FROM_THE_LEFT
                 leftMargin = left
                 topMargin = top
             }
@@ -838,23 +1059,54 @@ internal class NativeWidgetRenderer(
         root.addView(child, devtools?.let(root::indexOfChild) ?: -1)
     }
 
-    /** Delivers a key-down press to the focused widget, or the root widget when none is focused. */
-    fun handleKeyEvent(keyEvent: KeyEvent) {
-        if (applying || keyEvent.action != KeyEvent.ACTION_DOWN) return
-        val name = keyName(keyEvent) ?: return
-        val target = focusedNode() ?: rootId ?: return
-        val payload =
+    /**
+     * Reports that a widget gained or lost focus. The app moves focus while a
+     * batch is applied, and hears of that once it has been.
+     */
+    private fun focusChanged(
+        id: Long,
+        focused: Boolean,
+    ) {
+        val kind = if (focused) FOCUS else BLUR
+
+        if (applying) root.post { if (id in widgets) event(id, kind, "") } else event(id, kind, "")
+    }
+
+    /**
+     * Offers a key press to the app before the view with focus acts on it, and
+     * returns whether the app took it. The press goes to the widget with focus
+     * in [container], the app's view or what an overlay shows in a window of
+     * its own, and otherwise to the overlay or the root.
+     */
+    fun handleKeyEvent(
+        container: ViewGroup,
+        keyEvent: KeyEvent,
+    ): Boolean {
+        // The app has the whole press: the view does not see its release either.
+        if (keyEvent.action == KeyEvent.ACTION_UP) return takenKeys.remove(keyEvent.keyCode)
+        takenKeys.remove(keyEvent.keyCode)
+
+        if (applying || keyEvent.action != KeyEvent.ACTION_DOWN) return false
+        val name = keyName(keyEvent) ?: return false
+        val focused = container.findFocus()
+        val target = focusedNode(focused) ?: (container as? NativeOverlayContent)?.let { nodeOf(it.owner) } ?: rootId ?: return false
+        val typing = focused is EditText && name.length == 1 && !keyEvent.isCtrlPressed && !keyEvent.isMetaPressed
+        val press =
             JSONObject()
                 .put("key", name)
                 .put("ctrl", keyEvent.isCtrlPressed)
                 .put("alt", keyEvent.isAltPressed)
                 .put("shift", keyEvent.isShiftPressed)
                 .put("meta", keyEvent.isMetaPressed)
-        event(target, KEY, payload.toString())
+        val taken = key(target, press.toString(), typing)
+
+        if (taken) takenKeys.add(keyEvent.keyCode)
+
+        return taken
     }
 
-    private fun focusedNode(): Long? {
-        var current: View? = root.findFocus()
+    private fun focusedNode(focused: View?): Long? {
+        var current = focused
 
         while (current != null) {
             nodeOf(current)?.let { return it }
@@ -868,6 +1120,9 @@ internal class NativeWidgetRenderer(
         /** Enough for a screen of a few thousand views; beyond it, views go. */
         const val RECYCLE_LIMIT = 4096
         const val OPAQUE = 255
+
+        /** Whichever way the text runs: layout has already mirrored a right-to-left page. */
+        const val FROM_THE_LEFT = Gravity.TOP or Gravity.LEFT
         const val CHANGE = 1
         const val SUBMIT = 2
         const val FOCUS = 3
@@ -875,8 +1130,10 @@ internal class NativeWidgetRenderer(
         const val SCROLL = 5
         const val PRESS_IN = 8
         const val PRESS_OUT = 9
+
+        /** In milliseconds. After this TalkBack hasn't followed focus. Shorter than [NativeAccessibility.FOCUS_PAUSE]. */
+        const val FOLLOW_PAUSE = 300L
         const val DISMISS = 10
-        const val KEY = 11
 
         fun keyName(keyEvent: KeyEvent): String? =
             when (keyEvent.keyCode) {
@@ -934,6 +1191,10 @@ internal class NativeWidgetRenderer(
 
                 KeyEvent.KEYCODE_SPACE -> {
                     " "
+                }
+
+                in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F12 -> {
+                    "F${keyEvent.keyCode - KeyEvent.KEYCODE_F1 + 1}"
                 }
 
                 else -> {
@@ -1006,6 +1267,12 @@ internal class NativeLabel(
     override fun onDraw(canvas: Canvas) {
         if (!NativeTextLayout.draw(this, canvas)) super.onDraw(canvas)
     }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+
+        if (NativeAccessibility.standsAlone(this)) info.isScreenReaderFocusable = true
+    }
 }
 
 /** Reports the pressed state Android draws a button's ripple from. */
@@ -1046,6 +1313,16 @@ internal class NativeTextArea(
     }
 }
 
+/** A field for a number. The type tells the renderer to ask for the keyboard with digits. */
+internal class NativeNumberField(
+    context: Context,
+) : EditText(context) {
+    companion object {
+        const val INPUT_TYPE =
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
+    }
+}
+
 /** A clickable container reporting the pressed state Android keeps while it is held. */
 internal class PressFrame(
     context: Context,
@@ -1057,6 +1334,9 @@ internal class PressFrame(
 
         if (changed) pressedChanged(pressed)
     }
+
+    /** TalkBack reads it as the button it is, unless its ARIA role says otherwise. */
+    override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
 }
 
 private class InputWatcher(
@@ -1082,51 +1362,159 @@ private class InputWatcher(
     }
 }
 
-/** Native Android dropdown selector for `Select` widgets. */
+/** The list a `Select` opens. Only the app changes what is chosen: a choice is a proposal. */
 internal class NativeSelectSpinner(
     context: Context,
     private val onSelect: (String) -> Unit,
 ) : android.widget.Spinner(context) {
-    private var options: List<SelectOption> = emptyList()
-    private var updating = false
+    /** One line of the list: an option, the heading of a group, or the placeholder. */
+    private data class Row(
+        val label: String,
+        val option: SelectOption? = null,
+        val heading: Boolean = false,
+    )
 
-    init {
-        onItemSelectedListener =
-            object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(
-                    parent: android.widget.AdapterView<*>?,
-                    view: View?,
-                    position: Int,
-                    id: Long,
-                ) {
-                    if (updating) return
-                    val option = options.getOrNull(position) ?: return
-                    if (!option.disabled) onSelect(option.value)
-                }
+    /** Marks words with the language the control is in. The list has a window of its own, outside the page. */
+    var spoken: (CharSequence) -> CharSequence? = { it }
+    private var rows: List<Row> = emptyList()
+    private var color: Int? = null
 
-                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
-            }
+    /** The line that shows the app's own value. */
+    private var chosen = INVALID_POSITION
+
+    /** Whether the list is opening, so that TalkBack starts at the chosen line. */
+    private var opens = false
+
+    override fun performClick(): Boolean {
+        opens = true
+
+        return super.performClick()
+    }
+
+    /** Android reports the option the app shows as a choice, and TalkBack says it on opening the page. */
+    override fun sendAccessibilityEvent(eventType: Int) {
+        if (eventType != android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SELECTED) super.sendAccessibilityEvent(eventType)
+    }
+
+    /**
+     * A choice in the list, which Android makes with this call. Its selection event comes a moment later, and
+     * is lost when the app draws again in between.
+     */
+    override fun setSelection(position: Int) {
+        val option = rows.getOrNull(position)?.option ?: return
+        if (option.disabled || position == chosen) return
+        super.setSelection(position)
+        onSelect(option.value)
     }
 
     fun applyOptions(props: WidgetProps) {
-        val next = props.selectOptions ?: emptyList()
-        updating = true
-        try {
-            if (next != options) {
-                options = next
-                adapter =
-                    android.widget.ArrayAdapter(
-                        context,
-                        android.R.layout.simple_spinner_dropdown_item,
-                        next.map(SelectOption::label),
-                    )
+        val options = props.selectOptions ?: emptyList()
+        val value = props.value ?: ""
+        val next =
+            buildList {
+                // Without a line for it, Android would show the first option as if the app had chosen it.
+                if (options.none { it.value == value }) add(Row(props.placeholder ?: ""))
+                options.forEachIndexed { index, option ->
+                    val group = option.group
+                    if (group != null && group != options.getOrNull(index - 1)?.group) add(Row(group, heading = true))
+                    add(Row(option.label, option))
+                }
             }
-            val selected = props.value
-            val idx = if (selected != null) next.indexOfFirst { it.value == selected } else -1
-            if (idx >= 0 && selectedItemPosition != idx) setSelection(idx, false)
-        } finally {
-            updating = false
+        val textColor = props.color?.let(NativeWidgetColor::argb)
+        chosen = next.indexOfFirst { it.option?.value == value }.coerceAtLeast(0)
+
+        if (next != rows || textColor != color || adapter == null) {
+            rows = next
+            color = textColor
+            adapter = Rows()
         }
+
+        if (selectedItemPosition != chosen) setSelection(chosen, false)
+
+        // The name the app gives the control stands in for what it shows, so that is said beside it.
+        if (android.os.Build.VERSION.SDK_INT >= 30) stateDescription = shown()
+    }
+
+    private fun shown() = rows.getOrNull(chosen)?.label?.takeIf { it.isNotEmpty() }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            info.contentDescription = listOfNotNull(info.contentDescription, shown()).joinToString(", ")
+        }
+    }
+
+    private inner class Rows :
+        android.widget.ArrayAdapter<String>(
+            context,
+            android.R.layout.simple_spinner_dropdown_item,
+            rows.map(Row::label),
+        ) {
+        override fun areAllItemsEnabled() = false
+
+        override fun isEnabled(position: Int) = rows[position].option?.disabled == false
+
+        override fun getView(
+            position: Int,
+            convertView: View?,
+            parent: ViewGroup,
+        ): View = super.getView(position, convertView, parent).also { view -> color?.let { (view as? TextView)?.setTextColor(it) } }
+
+        /** Heavier in the font the theme gives the line. */
+        private fun bold(words: CharSequence) =
+            SpannableString(words).apply { setSpan(StyleSpan(Typeface.BOLD), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+
+        override fun getDropDownView(
+            position: Int,
+            convertView: View?,
+            parent: ViewGroup,
+        ): View {
+            // A line used for a heading before is made anew rather than put back.
+            val view = super.getDropDownView(position, null, parent)
+            view.isEnabled = isEnabled(position)
+            (view as? TextView)?.run { text = spoken(text) }
+
+            if (rows[position].heading) {
+                (view as? TextView)?.run { text = bold(text) }
+                if (android.os.Build.VERSION.SDK_INT >= 28) view.isAccessibilityHeading = true
+            } else if (rows[position].option != null) {
+                // The theme's own lines do not show which of them is chosen.
+                (view as? android.widget.CheckedTextView)?.checkMarkDrawable = mark()
+            }
+
+            if (position == chosen && opens) startAt(view)
+
+            return view
+        }
+
+        private fun mark(): android.graphics.drawable.Drawable? {
+            val style = context.obtainStyledAttributes(intArrayOf(android.R.attr.listChoiceIndicatorSingle))
+
+            return style.getDrawable(0).also { style.recycle() }
+        }
+    }
+
+    /**
+     * Moves TalkBack to a line once the window of the list takes input, which TalkBack waits for as well. Android
+     * also makes lines only to measure them, and those never get into a window.
+     */
+    private fun startAt(line: View) {
+        line.addOnAttachStateChangeListener(
+            object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(view: View) {
+                    view.removeOnAttachStateChangeListener(this)
+
+                    if (!opens) return
+                    opens = false
+                    view.viewTreeObserver.addOnWindowFocusChangeListener { focused ->
+                        if (focused) view.post { view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+                    }
+                }
+
+                override fun onViewDetachedFromWindow(view: View) = Unit
+            },
+        )
     }
 }
 
@@ -1264,20 +1652,56 @@ internal class NativeVectorFrame(
     }
 }
 
+/** An element a review outlines, with a few words about it, as the runtime places it. */
+private class NativeOutline(
+    val node: Long,
+    val anchor: Long,
+    val frame: FloatArray,
+    val label: String,
+    val color: Int,
+) {
+    companion object {
+        fun read(outlines: JSONArray?): List<NativeOutline> =
+            List(outlines?.length() ?: 0) { index ->
+                val outline = outlines!!.getJSONObject(index)
+                NativeOutline(
+                    outline.getLong("node"),
+                    outline.getLong("anchor"),
+                    FloatArray(FRAME.size) { outline.getDouble(FRAME[it]).toFloat() },
+                    outline.getString("label"),
+                    COLORS[outline.getString("tone")] ?: LOOK,
+                )
+            }
+
+        private val FRAME = arrayOf("left", "top", "width", "height")
+        private const val LOOK = 0xFFC2410C.toInt()
+        private val COLORS =
+            mapOf(
+                "look" to LOOK,
+                "added" to 0xFF15803D.toInt(),
+                "removed" to 0xFFB91C1C.toInt(),
+                "changed" to 0xFF1D4ED8.toInt(),
+            )
+    }
+}
+
 /**
  * Lies over everything the renderer draws: it outlines the node the DevTools
- * hub highlights, as the web agent does, and while the hub picks a node it
- * takes the next tap instead of the app. Otherwise no touch reaches it.
+ * hub highlights and the elements a review points out, as the web agent does,
+ * and while the hub picks a node it takes the next tap instead of the app.
+ * Otherwise no touch reaches it.
  *
  * The highlight changes on the runtime's reporting thread, so the overlay
  * reads it ten times a second, the rate the runtime reports layout at,
- * rather than having that thread call into the JVM.
+ * rather than having that thread call into the JVM. What the hub says in a
+ * panel comes along, and goes to [onPanel].
  */
 internal class NativeDevtoolsOverlay(
     context: Context,
     private val widget: (Long) -> View?,
     private val node: (View) -> Long?,
     private val density: () -> Float,
+    private val onPanel: (NativePanel?) -> Unit,
 ) : View(context) {
     private val ids = LongArray(2)
     private val frame = FloatArray(4)
@@ -1285,6 +1709,17 @@ internal class NativeDevtoolsOverlay(
     private val origin = IntArray(2)
     private val outline = RectF()
     private var shown = false
+
+    /** What a review outlines, and where in this view. Empty for one that is off the screen. */
+    private var marks: List<Pair<NativeOutline, RectF>> = emptyList()
+    private val box = RectF()
+    private val mark = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val words =
+
+        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            isFakeBoldText = true
+        }
     private val fill = Paint().apply { color = FILL }
     private val stroke =
 
@@ -1315,20 +1750,60 @@ internal class NativeDevtoolsOverlay(
         super.onDetachedFromWindow()
     }
 
-    /** Moves the outline over the highlighted node, wherever its views have scrolled to, or hides it. */
+    /** Moves the outlines over their elements, wherever their views have scrolled to, or hides them. */
     fun refresh() {
-        val placed = NativeDevtools.highlight(ids, frame) && place()
+        val drawing =
+            NativeDevtools.overlay()?.takeIf { it.isNotEmpty() }?.let { JSONObject(String(it, Charsets.UTF_8)) }
+        onPanel(drawing?.optJSONObject("panel")?.let(NativePanel::read))
+        val placed = NativeDevtools.highlight(ids, frame) && place(ids[0], ids[1], frame, outline)
+        val outlines =
+            NativeOutline.read(drawing?.optJSONArray("outlines")).map { mark ->
+                val rect = RectF()
+                if (!place(mark.node, mark.anchor, mark.frame, rect) || !isOnScreen(rect, mark.anchor)) rect.setEmpty()
+                mark to rect
+            }
 
-        if (placed || shown) invalidate()
+        if (placed || shown || outlines.isNotEmpty() || marks.isNotEmpty()) invalidate()
         shown = placed
+        marks = outlines
     }
 
-    /** Sets [outline] in this view's pixels; false when the anchor is not on screen. */
-    private fun place(): Boolean {
-        val anchor = widget(ids[1])?.takeIf { it.isAttachedToWindow } ?: return false
+    /**
+     * Whether the scroll views around [id] show some of [rect], so that an
+     * element scrolled away isn't outlined over a header or a tab bar.
+     */
+    private fun isOnScreen(
+        rect: RectF,
+        id: Long,
+    ): Boolean {
+        var view = widget(id)
+
+        while (view != null && view !== parent) {
+            if (view is ScrollView || view is HorizontalScrollView) {
+                view.getLocationInWindow(location)
+                val left = (location[0] - origin[0]).toFloat()
+                val top = (location[1] - origin[1]).toFloat()
+
+                if (!rect.intersects(left, top, left + view.width, top + view.height)) return false
+            }
+
+            view = view.parent as? View
+        }
+
+        return rect.intersects(0f, 0f, width.toFloat(), height.toFloat())
+    }
+
+    /** Sets [outline] to a node's place in this view's pixels; false when the anchor is not on screen. */
+    private fun place(
+        node: Long,
+        anchorId: Long,
+        frame: FloatArray,
+        outline: RectF,
+    ): Boolean {
+        val anchor = widget(anchorId)?.takeIf { it.isAttachedToWindow } ?: return false
         getLocationInWindow(origin)
 
-        if (ids[0] == ids[1]) {
+        if (node == anchorId) {
             anchor.getLocationInWindow(location)
             val left = (location[0] - origin[0]).toFloat()
             val top = (location[1] - origin[1]).toFloat()
@@ -1346,6 +1821,8 @@ internal class NativeDevtoolsOverlay(
     }
 
     override fun onDraw(canvas: Canvas) {
+        marks.forEach { (outline, rect) -> if (!rect.isEmpty) draw(canvas, outline, rect) }
+
         if (!shown) return
         val width = 2 * density()
         stroke.strokeWidth = width
@@ -1353,6 +1830,40 @@ internal class NativeDevtoolsOverlay(
         // A stroke is centred on its path; this one lies just outside the frame.
         val half = width / 2
         canvas.drawRect(outline.left - half, outline.top - half, outline.right + half, outline.bottom + half, stroke)
+    }
+
+    /**
+     * Draws a review's outline around [rect]. Its words sit on the top edge, at
+     * the end where there is mostly no text, or inside it at the top of the
+     * screen. They can be wider than a small element, but stay on the screen.
+     */
+    private fun draw(
+        canvas: Canvas,
+        outline: NativeOutline,
+        rect: RectF,
+    ) {
+        val unit = density()
+        box.set(rect.left - 2 * unit, rect.top - 2 * unit, rect.right + 2 * unit, rect.bottom + 2 * unit)
+        mark.color = outline.color
+        mark.alpha = FILL_ALPHA
+        mark.style = Paint.Style.FILL
+        canvas.drawRoundRect(box, 5 * unit, 5 * unit, mark)
+        mark.color = outline.color
+        mark.style = Paint.Style.STROKE
+        mark.strokeWidth = 2 * unit
+        canvas.drawRoundRect(box, 5 * unit, 5 * unit, mark)
+
+        if (outline.label.isEmpty()) return
+        words.textSize = 11 * unit
+        val text = TextUtils.ellipsize(outline.label, words, width - 22 * unit, TextUtils.TruncateAt.END).toString()
+        val wide = words.measureText(text) + 14 * unit
+        val tall = words.descent() - words.ascent() + 4 * unit
+        val left = max(4 * unit, min(rect.right - 3 * unit - wide, width - 4 * unit - wide))
+        val top = (rect.top - 13 * unit).takeIf { it >= 0 } ?: rect.top
+        box.set(left, top, left + wide, top + tall)
+        mark.style = Paint.Style.FILL
+        canvas.drawRoundRect(box, 5 * unit, 5 * unit, mark)
+        canvas.drawText(text, left + 7 * unit, top + 2 * unit - words.ascent(), words)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -1426,6 +1937,31 @@ internal class NativeDevtoolsOverlay(
         const val INTERVAL_MS = 100L
         const val STROKE = 0xFFE500FF.toInt()
         const val FILL = 0x22E500FF
+        const val FILL_ALPHA = 0x14
+    }
+}
+
+/** A checkbox that can be half ticked, for which Android has no picture: a line in its empty box. */
+internal class NativeCheckBox(
+    context: Context,
+) : CheckBox(context) {
+    var mixed = false
+        set(value) {
+            if (field != value) invalidate()
+            field = value
+        }
+
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (!mixed) return
+        val box = buttonDrawable?.bounds ?: return
+        // Android draws the box on a grid of 32, 18 wide.
+        val unit = box.width() / 32f
+        line.color = buttonTintList?.getColorForState(drawableState, 0) ?: currentTextColor
+        val x = scrollX + box.exactCenterX()
+        canvas.drawRect(x - 5 * unit, box.exactCenterY() - unit, x + 5 * unit, box.exactCenterY() + unit, line)
     }
 }
 
@@ -1450,6 +1986,36 @@ internal class NativeSlider(
 
         return (minimum + index * increment).coerceIn(minimum, maximum)
     }
+
+    /** How far one key press or one TalkBack swipe goes: Android's twentieth, or a whole step when that is more. */
+    fun increment(): Int = maxOf(max / 20, step?.let { (it / (maximum - minimum) * max).roundToInt() } ?: 0)
+
+    /** Android moves by a twentieth, which rounds back to where it was when a step is longer. */
+    override fun performAccessibilityAction(
+        action: Int,
+        arguments: Bundle?,
+    ): Boolean {
+        val target =
+            when (action) {
+                AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> progress + increment()
+                AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> progress - increment()
+                else -> return super.performAccessibilityAction(action, arguments)
+            }
+        val progress = Bundle()
+        progress.putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, target.coerceIn(0, max).toFloat())
+
+        return super.performAccessibilityAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, progress)
+    }
+
+    companion object {
+        /** A value as a person would write it: 40 rather than 40.0. */
+        fun words(value: Double): String =
+            java.math
+                .BigDecimal(value)
+                .setScale(4, java.math.RoundingMode.HALF_UP)
+                .stripTrailingZeros()
+                .toPlainString()
+    }
 }
 
 /** Clear focus without letting Android immediately give it back to the first editor. */
@@ -1460,7 +2026,11 @@ internal fun dismissEditor(
     root.isFocusableInTouchMode = true
     root.requestFocus()
     editor.clearFocus()
-    (root.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
+    hideKeyboard(editor)
+}
+
+private fun hideKeyboard(editor: EditText) {
+    (editor.context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
         .hideSoftInputFromWindow(editor.windowToken, 0)
 }
 
@@ -1472,8 +2042,10 @@ internal fun dismissEditorOutside(
     if (event.actionMasked != MotionEvent.ACTION_DOWN) return
     val editor = root.findFocus() as? EditText ?: return
     val bounds = Rect()
+    // Putting the keyboard away moves a review's panel, which would take its button from under the finger.
+    val panel = generateSequence(editor.parent) { it.parent }.firstOrNull { it is NativeDevtoolsPanel } as? View
 
-    if (!editor.getGlobalVisibleRect(bounds) || !bounds.contains(event.rawX.toInt(), event.rawY.toInt())) {
+    if (!(panel ?: editor).getGlobalVisibleRect(bounds) || !bounds.contains(event.rawX.toInt(), event.rawY.toInt())) {
         dismissEditor(root, editor)
     }
 }

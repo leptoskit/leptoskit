@@ -78,11 +78,13 @@ impl ConnectedState {
 		// status that was already there and are announced. Without a timer,
 		// it's said at once.
 		let outcome = RwSignal::new(None);
+
 		if let Some(arrived) = provider_outcome() {
 			Effect::new(move |said: Option<bool>| {
 				if said == Some(true) {
 					return true;
 				}
+
 				let drawn = list.data().is_some();
 				if drawn {
 					let arrived = arrived.clone();
@@ -92,6 +94,7 @@ impl ConnectedState {
 						let _ = outcome.try_set(Some(arrived));
 					});
 				}
+
 				drawn
 			});
 		}
@@ -141,6 +144,7 @@ impl ConnectedState {
 
 		// First, so it keeps its place however many accounts there are.
 		body.push(self.outcome());
+
 		if connected.is_empty() {
 			body.push(Status(messages.no_connected()).class(appearance.class(Part::Empty)));
 		}
@@ -247,6 +251,7 @@ impl ConnectedState {
 		if untrack(|| self.link.is_pending() || self.unlink.is_pending()) {
 			return;
 		}
+
 		let this = *self;
 		self.outcome.set(None);
 		self.disconnected.set(None);
@@ -272,6 +277,7 @@ impl ConnectedState {
 		if untrack(|| self.link.is_pending() || self.unlink.is_pending()) {
 			return;
 		}
+
 		let this = *self;
 		self.outcome.set(None);
 		self.disconnected.set(None);

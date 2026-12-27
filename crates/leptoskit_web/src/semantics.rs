@@ -110,6 +110,7 @@ pub fn tag(kind: NativeKind, aria: &Aria, named: bool, leaf: bool) -> Tag {
 	if kind == NativeKind::Form {
 		return Tag::Form;
 	}
+
 	let container = matches!(kind, NativeKind::View | NativeKind::ScrollView);
 
 	match (container, aria.role) {
@@ -121,15 +122,19 @@ pub fn tag(kind: NativeKind, aria: &Aria, named: bool, leaf: bool) -> Tag {
 		(true, Some(Role::ContentInfo)) => Tag::Footer,
 		(true, Some(Role::Complementary)) => Tag::Aside,
 		(true, Some(Role::Article)) => Tag::Article,
+
 		(true, Some(Role::Region)) if named => Tag::Section,
 		(true, Some(Role::Search)) => Tag::Search,
 		(true, Some(Role::Paragraph)) => Tag::Paragraph,
+
 		(true, Some(Role::Separator)) if leaf => Tag::Rule,
 		(true, _) => Tag::Div,
+
 		(false, Some(Role::Heading)) => match aria.level {
 			Some(level @ 1..=6) => Tag::Heading(level as u8),
 			_ => Tag::Span,
 		},
+
 		(false, _) => Tag::Span,
 	}
 }
@@ -289,6 +294,18 @@ pub fn attributes(
 	attrs
 }
 
+/// The `dir` attribute of an element that sets its own writing direction. The
+/// browser passes it down, mirrors rows and logical edges with it, and matches
+/// `:dir()` against it, which the `direction` property alone does not do.
+#[must_use]
+pub const fn dir(direction: leptoskit_yoga::Direction) -> Option<&'static str> {
+	match direction {
+		leptoskit_yoga::Direction::Inherit => None,
+		leptoskit_yoga::Direction::Ltr => Some("ltr"),
+		leptoskit_yoga::Direction::Rtl => Some("rtl"),
+	}
+}
+
 fn push(attrs: &mut Vec<(Cow<'static, str>, String)>, name: &'static str, value: Option<String>) {
 	if let Some(value) = value {
 		attrs.push((Cow::Borrowed(name), value));
@@ -313,6 +330,7 @@ impl Labels {
 
 	fn scan(&mut self, element: &Element) {
 		self.record(element);
+
 		for child in &element.children {
 			self.scan(child);
 		}
@@ -340,6 +358,7 @@ impl Labels {
 		if kind != NativeKind::Text || tag != Tag::Span || props.aria().role.is_some() {
 			return None;
 		}
+
 		self.fields.get(id?)?.as_deref().map(str::to_owned)
 	}
 }

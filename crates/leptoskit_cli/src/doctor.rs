@@ -670,6 +670,7 @@ fn project_check() -> Option<Check> {
 
 fn project_check_for(config: &LeptoskitConfig, root: &Path) -> Check {
 	let required = uses_wasm_bindgen(config);
+
 	let outcome = match find_lockfile(root) {
 		None => Ok("no Cargo.lock yet; `leptoskit build` creates one".to_owned()),
 		Some(lockfile) => lockfile_compatibility(&lockfile, required),
@@ -697,6 +698,7 @@ fn lockfile_compatibility(lockfile: &Path, required: bool) -> Result<String, Str
 			if !required {
 				message.push_str(" (native-only builds do not run wasm-bindgen)");
 			}
+
 			Err(message)
 		}
 		Err(error) => Err(format!("{error:#}")),

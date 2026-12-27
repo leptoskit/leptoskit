@@ -16,9 +16,12 @@ mod support;
 mod postgres;
 
 use support::App;
+use support::access;
 use support::leaving;
+use support::merging;
 use support::organizations;
 use support::scenarios;
+use support::transfers;
 
 /// A control plane over a fresh, migrated database on its own Postgres,
 /// which stops when the returned guard drops, or `None` when there is no
@@ -106,6 +109,62 @@ async fn projects_and_environments() {
 async fn the_cli_signs_in_with_the_device_flow() {
 	if let Some((_postgres, app)) = app().await {
 		scenarios::the_cli_signs_in_with_the_device_flow(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn a_contributor_works_on_the_projects_they_are_given() {
+	if let Some((_postgres, app)) = app().await {
+		access::a_contributor_works_on_the_projects_they_are_given(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn a_projects_admin_says_who_works_on_it() {
+	if let Some((_postgres, app)) = app().await {
+		access::a_projects_admin_says_who_works_on_it(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn an_invitation_brings_its_projects() {
+	if let Some((_postgres, app)) = app().await {
+		access::an_invitation_brings_its_projects(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn a_transferred_project_keeps_running() {
+	if let Some((_postgres, app)) = app().await {
+		transfers::a_transferred_project_keeps_running(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn only_who_runs_both_ends_transfers_a_project() {
+	if let Some((_postgres, app)) = app().await {
+		transfers::only_who_runs_both_ends_transfers_a_project(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn a_transfer_waits_for_what_is_under_way() {
+	if let Some((_postgres, app)) = app().await {
+		transfers::a_transfer_waits_for_what_is_under_way(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn a_token_reaches_the_projects_its_maker_does() {
+	if let Some((_postgres, app)) = app().await {
+		access::a_token_reaches_the_projects_its_maker_does(&app).await;
+	}
+}
+
+#[tokio::test]
+async fn merging_an_account_moves_its_roles_on_projects() {
+	if let Some((_postgres, app)) = app().await {
+		merging::merging_an_account_moves_its_roles_on_projects(&app).await;
 	}
 }
 
@@ -459,6 +518,21 @@ mod review {
 mod config {
 	use super::app;
 	use super::support::config;
+	use super::support::previews;
+
+	#[tokio::test]
+	async fn a_pipeline_makes_and_removes_a_preview() {
+		if let Some((_postgres, app)) = app().await {
+			previews::a_pipeline_makes_and_removes_a_preview(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn previews_keep_away_from_other_environments() {
+		if let Some((_postgres, app)) = app().await {
+			previews::previews_keep_away_from_other_environments(&app).await;
+		}
+	}
 
 	#[tokio::test]
 	async fn variables_and_secrets_reach_the_release() {
@@ -745,6 +819,13 @@ mod databases {
 		if let Some((_postgres, app)) = app().await {
 			databases::a_shared_database_routes_through_the_pooler_and_carries_its_quota(&app)
 				.await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_shared_database_carries_the_extensions_its_app_needs() {
+		if let Some((_postgres, app)) = app().await {
+			databases::a_shared_database_carries_the_extensions_its_app_needs(&app).await;
 		}
 	}
 
@@ -1384,6 +1465,7 @@ mod coordination {
 			.unwrap_or_default()
 			.as_secs()
 			% 60;
+
 		if sec_in_minute >= 56 {
 			tokio::time::sleep(Duration::from_secs(61 - sec_in_minute)).await;
 		}
@@ -1405,6 +1487,7 @@ mod coordination {
 				.await
 				.expect(200);
 		}
+
 		for _ in 0..2 {
 			replica_b
 				.call("whoami", json!({}), As::Session(&ana))
@@ -1457,12 +1540,14 @@ mod coordination {
 				.await
 				.expect(401);
 		}
+
 		for _ in 0..2 {
 			replica_b
 				.call("whoami", json!({}), As::Nobody)
 				.await
 				.expect(401);
 		}
+
 		replica_a
 			.call("whoami", json!({}), As::Nobody)
 			.await
@@ -1481,6 +1566,7 @@ mod coordination {
 				.as_secs(),
 		)
 		.expect("unix secs");
+
 		for idx in 0..3_i64 {
 			NewRateLimitWindow {
 				bucket_key: format!("person:expired-{idx}"),
@@ -1492,6 +1578,7 @@ mod coordination {
 			.await
 			.expect("insert expired row");
 		}
+
 		let swept = replica_a.control.sweep().await.expect("sweep");
 		assert_eq!(swept.rate_limit_windows, 3, "{swept:?}");
 
@@ -1547,6 +1634,15 @@ mod grants {
 			let till = Till::default();
 			let app = support::app_with(db, grants::granting(&till)).await;
 			grants::a_grant_outlasts_the_subscriptions_events(&app, &till).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_transfer_fits_the_plan_it_goes_to() {
+		if let Some((_postgres, db)) = db().await {
+			let till = Till::default();
+			let app = support::app_with(db, grants::granting_with_scale_limits(&till)).await;
+			super::transfers::a_transfer_fits_the_plan_it_goes_to(&app).await;
 		}
 	}
 
@@ -1928,5 +2024,45 @@ async fn auths_member_changes_follow_the_clouds_rules() {
 async fn a_sign_in_policy_holds_for_the_clouds_operations() {
 	if let Some((_postgres, app)) = app().await {
 		organizations::a_sign_in_policy_holds_for_the_clouds_operations(&app).await;
+	}
+}
+
+mod images {
+	use super::configured;
+	use super::support::images;
+
+	#[tokio::test]
+	async fn an_image_is_stored_and_only_its_project_can_pull_it() {
+		if let Some((_postgres, app)) = configured(images::stored_here).await {
+			images::an_image_is_stored_and_only_its_project_can_pull_it(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn layers_are_shared_within_a_project_and_go_with_it() {
+		if let Some((_postgres, app)) = configured(images::stored_here).await {
+			images::layers_are_shared_within_a_project_and_go_with_it(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn a_transferred_project_keeps_its_images() {
+		if let Some((_postgres, app)) = configured(images::stored_here).await {
+			images::a_transferred_project_keeps_its_images(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn an_image_that_never_arrived_fails_its_deployment() {
+		if let Some((_postgres, app)) = configured(images::stored_here).await {
+			images::an_image_that_never_arrived_fails_its_deployment(&app).await;
+		}
+	}
+
+	#[tokio::test]
+	async fn only_the_builds_worker_hands_over_one_image() {
+		if let Some((_postgres, app)) = configured(images::stored_here).await {
+			images::only_the_builds_worker_hands_over_one_image(&app).await;
+		}
 	}
 }

@@ -23,6 +23,11 @@ type Edit = (Range<usize>, String);
 ///
 /// When the manifest isn't valid XML.
 pub fn with_icon(source: &str) -> Result<String> {
+	with_application_attribute(source, "icon", "@mipmap/ic_launcher")
+}
+
+/// Sets an `android:` attribute of `<application>` the manifest does not have.
+fn with_application_attribute(source: &str, name: &str, value: &str) -> Result<String> {
 	let document = roxmltree::Document::parse(source).context("invalid AndroidManifest.xml")?;
 	let root = document.root_element();
 	let prefix = root
@@ -33,15 +38,26 @@ pub fn with_icon(source: &str) -> Result<String> {
 		.find(|node| node.has_tag_name("application"))
 		.context("Android manifest has no application element")?;
 
-	if application.has_attribute((ANDROID, "icon")) {
+	if application.has_attribute((ANDROID, name)) {
 		return Ok(source.to_owned());
 	}
 
 	let at = application.range().start + "<application".len();
 	let mut output = source.to_owned();
 
-	output.insert_str(at, &format!(" {prefix}:icon=\"@mipmap/ic_launcher\""));
+	output.insert_str(at, &format!(" {prefix}:{name}=\"{value}\""));
 	Ok(output)
+}
+
+/// Lets views lay out from right to left, unless the app-owned manifest says
+/// otherwise: without `supportsRtl`, Android ignores the direction the app
+/// gives each view, so a slider in an Arabic screen would fill from the left.
+///
+/// # Errors
+///
+/// When the manifest isn't valid XML.
+pub fn with_rtl(source: &str) -> Result<String> {
+	with_application_attribute(source, "supportsRtl", "true")
 }
 
 /// A `FileProvider` subclass a selected plugin ships.

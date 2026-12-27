@@ -79,7 +79,7 @@ warning: haptics has no Linux implementation; calls fail with Unavailable
 The app still builds. On that platform, creating the plugin's client or calling it fails with `Error::Unavailable`, the same error a plugin returns for anything else the device can't do, so handle it where you call the plugin. Today:
 
 - the generated Linux, Windows, and terminal apps register plugins written in Rust (`Sync`, `Worker`, and `Async` flavours) that declare support for that target. They leave out app-owned services and plugins whose only implementation is Swift, Kotlin, or ArkTS;
-- HarmonyOS apps run synchronous Rust plugins, such as `os`, and ArkTS plugins, such as `posture`. They leave out plugins that run on a worker thread or on the async host, such as `crypto`, `http`, `shell`, and `websocket`, and app-owned services;
+- HarmonyOS apps run synchronous Rust plugins, such as `os`, ArkTS plugins, such as `posture`, and app-owned Rust services. They leave out plugins that run on a worker thread or on the async host, such as `crypto`, `http`, `shell`, and `websocket`;
 - iOS, Android, and macOS leave out only plugins that have no implementation for them.
 
 A plugin can also declare that a platform doesn't have the service at all; the build leaves it out there without a warning. To stop the build instead whenever a listed plugin is left out, including those, set:
@@ -257,7 +257,7 @@ intent-filters = [
 
 The generated manifest keeps anything the app declares itself under the same name, so an app can replace a generated activity by declaring its own with the same intent filter. Names are validated down to the characters Android uses, because they are written into XML verbatim.
 
-On iOS, `apple-entitlements` names entitlement keys the app is signed with, each set to `true`, such as the health plugin's `com.apple.developer.healthkit`. The CLI writes them into `.leptoskit/ios/App.entitlements` and signs the app with it while a selected plugin needs one; selecting none removes the file again. Entitlement keys don't carry values here; a plugin needing a value-shaped entitlement still needs the app to extend the file itself.
+On iOS, `apple-entitlements` names entitlement keys the app is signed with, each set to `true`, such as the health plugin's `com.apple.developer.healthkit` and `com.apple.developer.healthkit.background-delivery`. The CLI writes them into `.leptoskit/ios/App.entitlements` and signs the app with it while a selected plugin needs one; selecting none removes the file again. Entitlement keys don't carry values here; a plugin needing a value-shaped entitlement still needs the app to extend the file itself.
 
 ### Per-platform registration
 

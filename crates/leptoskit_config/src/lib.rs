@@ -29,6 +29,7 @@ pub mod deployment;
 pub mod extension;
 pub mod graph;
 pub mod infra;
+
 pub mod mcp;
 pub mod migration;
 pub mod publish;
@@ -304,6 +305,7 @@ impl ThemeConfig {
 
 		for (index, pattern) in self.allow_classes.iter().enumerate() {
 			let trimmed = pattern.trim();
+
 			if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
 				return Some(format!(
 					"allow_classes[{index}]: class pattern must be a single non-empty token"
@@ -397,6 +399,14 @@ pub struct FontConfig {
 	pub family: Option<String>,
 	/// The family's files, at least one.
 	pub faces: Vec<FontFaceConfig>,
+	/// How web pages load the family before they first draw. When it isn't
+	/// set, a page carries the Latin letters of the family's body and bold
+	/// faces, so the first frame is drawn in them, and fetches a file only for
+	/// text that needs more of it. Set `true` for pages in another script, to
+	/// fetch the body face's whole file along with the page too. Set `false`
+	/// for a family that only some pages use, to do neither.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub preload: Option<bool>,
 }
 
 impl FontConfig {
@@ -639,7 +649,9 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 				"invalid rgb/rgba color `{value}`: do not mix `,` and `/`"
 			));
 		}
+
 		let parts: Vec<&str> = inner.split(',').map(str::trim).collect();
+
 		match parts.as_slice() {
 			[r, g, b] => ([*r, *g, *b], None),
 			[r, g, b, a] => ([*r, *g, *b], Some(*a)),
@@ -653,11 +665,14 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 		if alpha_part.contains('/') {
 			return Err(format!("invalid rgb/rgba color `{value}`: extra `/`"));
 		}
+
 		let parts: Vec<&str> = rgb_part.split_whitespace().collect();
 		let alpha_part = alpha_part.trim();
+
 		if alpha_part.is_empty() {
 			return Err(format!("invalid rgb/rgba color `{value}`: missing alpha"));
 		}
+
 		match parts.as_slice() {
 			[r, g, b] => ([*r, *g, *b], Some(alpha_part)),
 			_ => {
@@ -668,6 +683,7 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 		}
 	} else {
 		let parts: Vec<&str> = inner.split_whitespace().collect();
+
 		match parts.as_slice() {
 			[r, g, b] => ([*r, *g, *b], None),
 			_ => {
@@ -683,6 +699,7 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 			let n: f32 = percent
 				.parse()
 				.map_err(|_| format!("invalid channel `{channel}` in `{value}`"))?;
+
 			if !n.is_finite() || !(0.0..=100.0).contains(&n) {
 				return Err(format!(
 					"channel `{channel}` in `{value}` must be between 0% and 100%"
@@ -692,6 +709,7 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 			let n: f32 = channel
 				.parse()
 				.map_err(|_| format!("invalid channel `{channel}` in `{value}`"))?;
+
 			if !n.is_finite() || !(0.0..=255.0).contains(&n) {
 				return Err(format!(
 					"channel `{channel}` in `{value}` must be between 0 and 255"
@@ -705,6 +723,7 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 			let n: f32 = percent
 				.parse()
 				.map_err(|_| format!("invalid alpha `{alpha}` in `{value}`"))?;
+
 			if !n.is_finite() || !(0.0..=100.0).contains(&n) {
 				return Err(format!(
 					"alpha `{alpha}` in `{value}` must be between 0% and 100%"
@@ -714,6 +733,7 @@ fn validate_rgb_color(value: &str) -> Result<(), String> {
 			let n: f32 = alpha
 				.parse()
 				.map_err(|_| format!("invalid alpha `{alpha}` in `{value}`"))?;
+
 			if !n.is_finite() || !(0.0..=1.0).contains(&n) {
 				return Err(format!(
 					"alpha `{alpha}` in `{value}` must be between 0 and 1"
@@ -815,10 +835,12 @@ impl AppConfig {
 			if !icons.enabled(platform) {
 				return None;
 			}
+
 			if let Some(path) = icons.image_for(platform) {
 				return Some(path.clone());
 			}
 		}
+
 		self.icon.clone()
 	}
 }
@@ -1955,6 +1977,7 @@ impl PanelConfig {
 		if !Self::POINTS.contains(&self.width) || !Self::POINTS.contains(&self.height) {
 			return Some("width and height must be from 120 to 2000 points");
 		}
+
 		// The name ends up in Swift source.
 		let symbol = self.symbol.as_deref()?;
 		let part = |part: &str| {
@@ -3915,7 +3938,7 @@ impl AuthOrganizationsConfig {
 /// accounts, `[auth.addresses]`. Each entry of `allow` and `block` is a
 /// domain such as `example.com`, every domain under one as
 /// `*.example.com`, or one address.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields, default)]
 pub struct AuthAddressesConfig {
@@ -4337,9 +4360,11 @@ impl AuthConfig {
 				None if matches!(method.as_str(), "email" | "password" | "passkey" | "wallet") => {
 					continue;
 				}
+
 				None => (None, method.as_str()),
 				Some((asked, id)) => (Some(asked), id),
 			};
+
 			let Some(provider) = self.providers.get(id) else {
 				return Some(format!(
 					"auth.methods names `{method}`, which isn't a way to sign in here: name \
@@ -4894,6 +4919,7 @@ impl LeptoskitConfig {
 				source,
 			},
 		})?;
+
 		let config = config.with_defaults_from(dir);
 		config.validate()?;
 		Ok(config)
@@ -4957,6 +4983,7 @@ impl LeptoskitConfig {
 	///   beside it.
 	pub fn validate(&self) -> Result<(), ConfigError> {
 		self.validate_application()?;
+
 		if self.schema_version != SCHEMA_VERSION {
 			return Err(ConfigError::SchemaVersion(self.schema_version));
 		}

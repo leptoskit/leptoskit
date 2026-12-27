@@ -2,34 +2,34 @@
 source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
-button "Skip to the page"
+link "Skip to the page"
 banner
-  button "LeptosKit Cloud: your projects"
+  link "LeptosKit Cloud: your projects"
   navigation "Where you are"
-    button "ana: projects" [current=page]
+    link "ana: projects" [current=page]
   status "" live=polite atomic
-  button "Hobby plan" description="Billing shows this month's spend."
-  button "Docs" description="On leptoskit.dev"
+  link "Hobby plan" description="Billing shows this month's spend."
+  link "Docs" description="On leptoskit.dev"
   button "Switch to dark appearance"
-  button "Your account"
+  link "Your account"
 navigation "Console: ana"
-  button "Projects" [current=page]
+  link "Projects" [current=page]
   list "Projects"
     listitem
-      button "notes"
+      link "notes"
     listitem
-      button "Blog"
+      link "Blog"
   status "" live=polite atomic
-  button "New project"
+  link "New project"
   group "Organisation"
-    button "Billing"
-    button "Settings for ana"
+    link "Billing"
+    link "Settings for ana"
 main
   heading(1) "Projects"
-  button "New project"
+  link "New project"
   list "Projects"
     listitem
-      button "notes"
+      link "notes"
       button "Workings: notes" description="How this card is made, and the command that shows it"
       text "Address: /ana/notes"
       list
@@ -39,7 +39,7 @@ main
         listitem
           text "Created 2\u{a0}November\u{a0}2026"
     listitem
-      button "Blog"
+      link "Blog"
       button "Workings: Blog" description="How this card is made, and the command that shows it"
       text "Address: /ana/blog"
       list
@@ -49,7 +49,7 @@ main
         listitem
           text "Created 2\u{a0}November\u{a0}2026"
 navigation "Sections"
-  button "Projects" [current=page]
-  button "Billing"
-  button "Settings for ana"
-  button "Account"
+  link "Projects" [current=page]
+  link "Billing"
+  link "Settings for ana"
+  link "Account"

@@ -484,12 +484,12 @@ fn focus_after_render() {
 // serial. With no new request it focuses the last `data-lk-focus` element
 // unless it already has focus, and answers `answered`.
 #[wasm_bindgen::prelude::wasm_bindgen(inline_js = r#"
-export function scroll(){for(const e of document.querySelectorAll("[data-lk-scroll]")){const t=e.getAttribute("data-lk-scroll"),[x,y,s]=t.split(" ");if(t!=e.getAttribute("data-lk-scrolled")){e.scrollTo({left:+x,top:+y,behavior:s?"smooth":"instant"});e.setAttribute("data-lk-scrolled",t)}}}
+export function scroll(){for(const e of document.querySelectorAll("[data-lk-scroll]")){const t=e.getAttribute("data-lk-scroll"),[x,y,s]=t.split(" ");if(t!=e.getAttribute("data-lk-scrolled")){e.scrollTo({left:getComputedStyle(e).direction=="rtl"?-x:+x,top:+y,behavior:s?"smooth":"instant"});e.setAttribute("data-lk-scrolled",t)}}}
 export function reveal(n){let t,a,m=n;for(const e of document.querySelectorAll("[data-lk-reveal]")){const[k,l]=e.getAttribute("data-lk-reveal").split(" ");if(+k>m&&l){m=+k;t=e;a=l}}if(!t)return n;
 const p=document.scrollingElement,r=t.getBoundingClientRect(),b=matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth";
 for(const d of[1,0]){const k=d?"Height":"Width";let o=t.parentElement;while(o&&!(o["scroll"+k]>o["client"+k]&&/auto|scroll/.test(getComputedStyle(o)[d?"overflowY":"overflowX"])))o=o.parentElement;o=o||p;if(!o)continue;
 const q=o.getBoundingClientRect(),s=o==p?0:d?q.top+o.clientTop:q.left+o.clientLeft,z=o["client"+k],c=d?o.scrollTop:o.scrollLeft,l=(d?r.top:r.left)-s,h=(d?r.bottom:r.right)-s,g=h-l,w=d?a:"",
-v=w=="start"?c+l:w=="center"?c+l-(z-g)/2:w=="end"?c+h-z:l<0||g>z?c+l:h>z?c+h-z:null;if(v!=null)o.scrollTo({[d?"top":"left"]:Math.max(0,v),behavior:b})}return m}
+v=w=="start"?c+l:w=="center"?c+l-(z-g)/2:w=="end"?c+h-z:l<0||g>z?c+l:h>z?c+h-z:null;if(v!=null)o.scrollTo({[d?"top":"left"]:v,behavior:b})}return m}
 export function focus(n){let t,m=n;for(const e of document.querySelectorAll("[data-lk-focus-request]")){const k=+e.getAttribute("data-lk-focus-request");if(k>n&&k>=m){m=k;t=e}}
 if(t){t.tabIndex<0&&!t.hasAttribute("tabindex")&&t.setAttribute("tabindex","-1");t.focus();return m}const f=document.querySelectorAll("[data-lk-focus]"),l=f[f.length-1];l&&l!=document.activeElement&&l.focus();return n}
 "#)]

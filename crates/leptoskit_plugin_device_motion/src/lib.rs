@@ -138,9 +138,11 @@ impl Reading {
 		}
 
 		let mut bytes = [0; Self::BYTES];
+
 		for (slot, value) in bytes.as_chunks_mut::<8>().0.iter_mut().zip(values) {
 			slot.copy_from_slice(&value.to_le_bytes());
 		}
+
 		Ok(bytes)
 	}
 }
@@ -152,12 +154,15 @@ fn decode_values(payload: &[u8]) -> Result<[f64; FIELD_COUNT], Error> {
 
 	let mut values = [0.0; FIELD_COUNT];
 	let (chunks, _) = payload.as_chunks::<8>();
+
 	for (value, bytes) in values.iter_mut().zip(chunks) {
 		*value = f64::from_le_bytes(*bytes);
+
 		if !value.is_finite() {
 			return Err(Error::InvalidArgument);
 		}
 	}
+
 	Ok(values)
 }
 
@@ -189,6 +194,7 @@ impl leptoskit_bridge::Plugin for Unsupported {
 
 	fn invoke(&mut self, method: MethodId, payload: Bytes) -> Result<Bytes, Error> {
 		validate(method, &payload)?;
+
 		if method == AVAILABLE {
 			Ok(Bytes::copy_from_slice(&[0, 0, 0, 0]))
 		} else {

@@ -3,7 +3,7 @@ source: crates/leptoskit_cloud_app/tests/screens.rs
 expression: desktop.semantics()
 ---
 main
-  button "LeptosKit Cloud: your projects"
+  link "LeptosKit Cloud: your projects"
   button "Switch to dark appearance"
   text "Sign in a terminal"
   note

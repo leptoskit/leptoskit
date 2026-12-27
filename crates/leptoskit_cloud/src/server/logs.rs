@@ -676,6 +676,7 @@ mod tests {
 		assert_eq!(redacted[0], "the secret is [redacted]");
 		assert_eq!(redacted[1], "[redacted], and the key is");
 		assert_eq!(redacted[2], "lkw_0123456789ab_[redacted]");
+
 		assert_eq!(redacted[3], "[redacted]");
 		assert_eq!(redacted[4], "nothing here");
 	}
@@ -714,6 +715,7 @@ mod tests {
 		assert_eq!(redacted.len(), 1000);
 		assert_eq!(redacted[0], "sig=[redacted]");
 		assert_eq!(redacted[999], "[redacted]");
+
 		assert_eq!(spans_of(&"lkw_".repeat(16_000)), 0);
 	}
 

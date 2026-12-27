@@ -35,15 +35,19 @@ struct Fixture {
 impl Fixture {
 	fn new() -> Self {
 		let root = tempfile::tempdir().unwrap();
+
 		for name in ["api", "other"] {
 			fs::create_dir(root.path().join(name)).unwrap();
 		}
+
 		let package = "[package]\nname = 'api_package'\nversion = '1.0.0'\n";
 		let workspace = "[workspace]\nmembers = ['api', 'other']\n";
 		let lock = "version = 3\n[[package]]\nname = 'api_package'\nversion = '1.0.0'\n";
+
 		for path in ["api/Cargo.toml", "other/Cargo.toml"] {
 			fs::write(root.path().join(path), package).unwrap();
 		}
+
 		fs::write(root.path().join("Cargo.toml"), workspace).unwrap();
 		fs::write(root.path().join("Cargo.lock"), lock).unwrap();
 		Self {

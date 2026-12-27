@@ -139,7 +139,7 @@ Nothing ships until it has one, a rollback included. Owners and billing members 
 ## deploy failed: builder_unavailable
 Deployment #4 failed before it started: no build worker could take it.
 The deployment that was live before it keeps serving.
-Nothing was built. Deploy again in a while (`lk cloud deploy`); if it happens again, this cloud's operators need to add a build worker.
+Nothing was built: no build worker asked for the job. Deploy again in a while (`lk cloud deploy`). If it happens again, this cloud's build worker is stopped, or it has none: its operators see which with `lk cloud operator workers`.
 Or go back to an earlier deployment that ran: `lk cloud deployments` finds its number, `lk cloud rollback <number>` rolls back.
 
 ## deploy failed: secret_unavailable

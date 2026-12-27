@@ -370,6 +370,7 @@ pub async fn usage_is_counted_priced_and_capped(app: &App) {
 		.deploy("production", &digest, json!({ "database": "sqlite" }))
 		.await;
 	refused.refused(403, "spend_cap_reached");
+
 	// Nothing was made, and nothing that runs was touched.
 	assert_eq!(
 		shop.state("production", 2).await,
@@ -478,6 +479,7 @@ pub async fn usage_is_counted_priced_and_capped(app: &App) {
 		"{}",
 		refused.text
 	);
+
 	// The cap itself is for those who may see the bill.
 	assert!(!refused.text.contains("minor units"), "{}", refused.text);
 	// Back to the plan's own cap, and it deploys.
@@ -1240,6 +1242,7 @@ pub async fn a_failed_resume_retries_only_when_eligible(app: &App) {
 	assert_eq!(shop.sweep().await.resumed, 0, "already leased");
 	shop.lapse_leases().await;
 	let swept = shop.sweep().await;
+
 	assert_eq!(swept.unknown, 1);
 	assert_eq!(swept.resumed, 0, "unknown outcome");
 
@@ -1271,6 +1274,7 @@ pub async fn a_failed_resume_retries_only_when_eligible(app: &App) {
 		.expect("uncertain schema");
 	assert_eq!(shop.sweep().await.resumed, 0, "unsafe to replay");
 	placement.schema_uncertain = false;
+
 	placement.save(&app.system()).await.expect("settle schema");
 	assert_eq!(shop.sweep().await.resumed, 1);
 	let retry = shop.cluster.take().await;
@@ -1296,6 +1300,7 @@ pub async fn a_failed_resume_retries_only_when_eligible(app: &App) {
 		.one(&app.system())
 		.await
 		.expect("placement");
+
 	assert_eq!(placement.suspended_reason, None);
 	assert_eq!(shop.state("production", 1).await["state"], "live");
 	assert_eq!(shop.sweep().await.resumed, 0);

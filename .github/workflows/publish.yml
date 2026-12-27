@@ -1611,6 +1611,19 @@ jobs:
           done
           echo "CROSS_BUILD_ENV_PASSTHROUGH=${passthrough}" >> "$GITHUB_ENV"
 
+      - name: write the interface hash where the CLI's build script looks
+        # The build script of a tagged CLI watches this file, and Cargo rebuilds a crate every time
+        # while a file it watches is missing. Without it `upload binaries` built both binaries again,
+        # side by side, and ran out of memory on Windows.
+        if: inputs.dry_run == true || steps.recovery.outputs.need_cli == 'true'
+        env:
+          SHA256: ${{ needs.upload-devtools-ui.outputs.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SHA256"
+          echo "$SHA256" > crates/leptoskit_cli/devtools-ui.sha256
+
       - name: pre-build leptoskit binary to avoid parallel fat LTO
         # `upload binaries` passes `--bin leptoskit --bin lk`, which otherwise runs two full-LTO
         # `rustc` and linker invocations simultaneously. On 16 GB Linux runners (both gnu and musl)
@@ -2055,26 +2068,8 @@ jobs:
         # Packaging builds each crate from exactly the files it ships, so a file the crate reads but
         # does not include fails here. It runs before the crates.io credential is requested: a
         # trusted-publishing token lasts thirty minutes, and building a hundred crates takes longer,
-        # so the publish below only uploads.
-        #
-        # `cargo package --workspace` also reaches the members that set `publish = false` — the
-        # example apps, test fixtures, and setup crates — and refuses their path-only dependencies,
-        # because a packaged manifest has to name a registry version. Those packages never ship, so
-        # they are excluded here instead of carrying versions nothing would resolve.
-        run: |
-          set -euo pipefail
-
-          mapfile -t unpublished < <(
-            cargo metadata --no-deps --format-version 1 \
-              | jq -r '.packages[] | select(.publish == []) | .name'
-          )
-
-          excludes=()
-          for package in "${unpublished[@]}"; do
-            excludes+=("--exclude" "$package")
-          done
-
-          cargo package --workspace --locked --allow-dirty "${excludes[@]}"
+        # so the publish below only uploads. The release pull request ran the same script.
+        run: bash setup/scripts/package-crates.sh
 
       - name: check independent consumers of the packaged crates
         id: packaged-consumers
@@ -2152,16 +2147,8 @@ jobs:
       - name: require the exact tested package archives
         run: |
           set -euo pipefail
-          mapfile -t unpublished < <(
-            cargo metadata --no-deps --format-version 1 \
-              | jq -r '.packages[] | select(.publish == []) | .name'
-          )
-          excludes=()
-          for package in "${unpublished[@]}"; do
-            excludes+=("--exclude" "$package")
-          done
           # validate-crates already compiled the packages and consumers.
-          cargo package --workspace --locked --allow-dirty --no-verify "${excludes[@]}"
+          bash setup/scripts/package-crates.sh --no-verify
           bash setup/scripts/packaged-consumers.sh \
             --archives "${CARGO_TARGET_DIR:-target}/package" \
             --verify-report "$RUNNER_TEMP/consumer-evidence/acceptance.json"

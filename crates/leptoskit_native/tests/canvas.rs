@@ -8,6 +8,7 @@ use leptoskit_native::Role;
 use leptoskit_native::components::Canvas;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::View;
+#[cfg(feature = "serde")]
 use leptoskit_native::wire;
 
 #[test]
@@ -71,6 +72,9 @@ fn canvas_prop_and_kind_must_match_and_it_is_a_leaf() {
 fn canvas_wire_name_role_and_abi_code() {
 	assert_eq!(Role::implicit(NativeKind::Canvas), Some(Role::Img));
 	assert_eq!(NativeKind::Canvas.wire_name(), "canvas");
-	assert_eq!(wire::kind_code(NativeKind::Canvas), Some(33));
-	assert_eq!(wire::KINDS[33], NativeKind::Canvas);
+	#[cfg(feature = "serde")]
+	{
+		assert_eq!(wire::kind_code(NativeKind::Canvas), Some(33));
+		assert_eq!(wire::KINDS[33], NativeKind::Canvas);
+	}
 }

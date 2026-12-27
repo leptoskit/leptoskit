@@ -1,0 +1,38 @@
+---
+source: crates/leptoskit_cli/src/cloud/tests.rs
+expression: help
+---
+Ships this version of the app to the pull request's preview, which is made when it isn't there yet
+
+Usage: deploy [OPTIONS]
+
+Options:
+      --pr <PR>
+          The pull request. Defaults to the open one of this branch
+
+      --url <URL>
+          Cloud origin; overrides `LEPTOSKIT_CLOUD_URL` and [cloud].url and defaults to `https://cloud.leptoskit.dev`
+
+      --from <FROM>
+          An environment, such as `staging`, whose variables and secrets the preview gets when it doesn't have them. Never production
+
+      --json
+          Prints the documented JSON result
+
+      --comment
+          Keeps a comment on the pull request with the address and a code to scan
+
+      --org <ORG>
+          Organization slug; defaults to [cloud].organization or your personal one
+
+      --detach
+          Return as soon as the deployment is queued without following logs
+
+      --project <PROJECT>
+          Project slug; defaults to [cloud].project
+
+  -e, --environment <ENVIRONMENT>
+          Environment name, for the commands about one; defaults to production
+
+  -h, --help
+          Print help

@@ -114,12 +114,14 @@ fn evidence(dir: &Path, input: &mut Value, key: &str, native: &str, data: &str, 
 	let mut runtime = json!({"abi":abi,"plugins":[],"shell":shell,"format_version":2});
 	let data = json!({"schema":data}).to_string();
 	let protocol = json!({"guest_abi":abi,"bridge":1});
+
 	if key == "shipped" {
 		runtime["host"] = json!({"format_version":1,"platform":input["platform"],"flavor":"device","experimental":false,
 			"protocol":protocol,"capabilities":[{"id":"host.update.codepush","state":"available"}],"plugins":[]});
 	} else {
 		runtime["requirements"] = json!({"format_version":1,"protocol":protocol,"required":[]});
 	}
+
 	let runtime = runtime.to_string();
 	let root = dir.join(key);
 	write(&root, "native/app", native);
@@ -161,6 +163,7 @@ fn disabled_and_first_store_builds_are_never_ota() {
 	verified(&root.join(".git"), &mut input);
 	let disabled = decide(root, &input).unwrap();
 	assert_eq!(disabled.route, Route::Store);
+
 	assert!(disabled.reasons.contains(&"codepush_disabled"));
 
 	input["candidate"]["evidence"] = Value::Null;
@@ -171,6 +174,7 @@ fn disabled_and_first_store_builds_are_never_ota() {
 	input["distribution"] = json!("mac-app-store");
 	assert!(decide(root, &input).is_err());
 	input["app_id"] = json!("example.desktop");
+
 	let bootstrap = decide(root, &input).unwrap();
 	assert_eq!(bootstrap.route, Route::Store);
 	assert!(bootstrap.reasons.contains(&"bootstrap"));
@@ -186,6 +190,7 @@ fn maintenance_is_bound_to_its_shipped_lineage_and_retries_are_stable() {
 	git(root, &["tag", "latest", &pending]);
 	let mut input = request(&base, &next);
 	let unknown = decide(root, &input).unwrap();
+
 	assert_eq!(unknown.route, Route::Store);
 	verified(&root.join(".git"), &mut input);
 	let fix = decide(root, &input).unwrap();
@@ -205,6 +210,7 @@ fn maintenance_is_bound_to_its_shipped_lineage_and_retries_are_stable() {
 	assert_ne!(fix.release_id, major.release_id);
 	let update = commit(root, Some(&pending), "2.2.0", 4, true);
 	input["candidate"] = json!({"commit":update,"version":"2.2.0","build":4});
+
 	input["intent"] = json!("minor");
 	verified(&root.join(".git"), &mut input);
 	assert_eq!(decide(root, &input).unwrap().route, Route::Reject);
@@ -237,9 +243,11 @@ fn policy_never_infers_an_exception_for_a_verified_guest() {
 		input["target"] = json!(target);
 		input["platform"] = json!(platform);
 		input["distribution"] = json!(distribution);
+
 		if target == "desktop" {
 			input["app_id"] = json!("example.desktop");
 		}
+
 		verified(&root.join(".git"), &mut input);
 		let result = decide(root, &input).unwrap();
 		assert_eq!(result.route, Route::Store);
@@ -254,9 +262,11 @@ fn untrusted_labels_claims_and_changed_inputs_fail_closed() {
 	let base = commit(root, None, "1.0.0", 1, true);
 	let next = commit(root, Some(&base), "1.0.1", 2, true);
 	let mut input = request(&base, &next);
+
 	for key in ["changes", "safe", "guest_globs"] {
 		input[key] = json!(["**"]);
 		assert!(decide(root, &input).is_err());
+
 		input.as_object_mut().unwrap().remove(key);
 	}
 	for id in [
@@ -269,11 +279,13 @@ fn untrusted_labels_claims_and_changed_inputs_fail_closed() {
 		assert!(decide(root, &input).is_err());
 	}
 	input["candidate"]["commit"] = json!(next);
+
 	for (key, value) in [("version", json!("2.0.0")), ("build", json!(20))] {
 		let mut forged = input.clone();
 		forged["candidate"][key] = value;
 		assert!(decide(root, &forged).is_err());
 	}
+
 	input["intent"] = json!("breaking");
 	assert_eq!(decide(root, &input).unwrap().route, Route::Reject);
 	input["intent"] = json!("patch");
@@ -304,6 +316,7 @@ fn a_patch_cannot_change_generated_inputs_data_or_abi() {
 	let mut input = request(&base, &next);
 	let dir = root.join(".git");
 	verified(&dir, &mut input);
+
 	for (native, data, abi) in [("new", "1", 1), ("native", "2", 1), ("native", "1", 2)] {
 		evidence(&dir, &mut input, "candidate", native, data, abi);
 		let result = decide(root, &input).unwrap();
@@ -322,6 +335,7 @@ fn both_sides_of_moves_and_real_dependency_changes_require_a_major() {
 	write(root, "unclassified.txt", "?");
 	let unknown = object(root, Some(&base));
 	input["candidate"]["commit"] = json!(unknown);
+
 	verified(&root.join(".git"), &mut input);
 	let result = decide(root, &input).unwrap();
 	assert_eq!(result.route, Route::Store);
@@ -336,6 +350,7 @@ fn both_sides_of_moves_and_real_dependency_changes_require_a_major() {
 	let lock = fs::read_to_string(root.join("Cargo.lock")).unwrap();
 	write(root, "Cargo.lock", &lock.replace("1.0.0", "1.0.1"));
 	let dependency = object(root, Some(&base));
+
 	for id in [moved, deleted, dependency] {
 		input["candidate"]["commit"] = json!(id);
 		verified(&root.join(".git"), &mut input);
@@ -359,6 +374,7 @@ fn an_enabled_store_upgrade_can_become_the_next_baseline() {
 	let first = object(root, None);
 	let mut input = producer::release(root, Some(&first), "android", 2, "2.0.0", "direct");
 	input["shipped"] = json!({"commit":first,"version":"1.0.0","build":1});
+
 	input["intent"] = json!("major");
 	producer::pin(root, &mut input);
 	let store = decide(root, &input).unwrap();
@@ -394,6 +410,7 @@ fn replacement_refs_and_a_clean_worktree_cannot_hide_native_edits() {
 	let edited = object(root, Some(&base));
 	fs::remove_file(root.join("crates/product/src/native.rs")).unwrap();
 	git(root, &["replace", &edited, &clean]);
+
 	let input = request(&base, &edited);
 	let result = decide(root, &input).unwrap();
 	assert_eq!(result.route, Route::Reject);

@@ -79,6 +79,7 @@ async fn start(db: Db, open: &str) -> Service {
 	let jobs = leptoskit_notifications::service::workers(db.clone())
 		.poll(Duration::from_millis(50))
 		.start();
+
 	Service {
 		address,
 		db,

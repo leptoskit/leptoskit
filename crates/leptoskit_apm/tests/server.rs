@@ -201,6 +201,7 @@ async fn ingestion_is_atomic_allowlisted_origin_checked_and_never_backend_eviden
 	);
 	let mut context = good.clone();
 	context["traceparent"] = serde_json::json!("invalid");
+
 	assert_eq!(
 		app.clone()
 			.oneshot(browser(&serde_json::json!({"events":[context]})))

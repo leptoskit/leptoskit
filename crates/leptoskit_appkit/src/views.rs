@@ -10,6 +10,7 @@ use leptoskit_native::NativeProps;
 use leptoskit_native::RadioGroup;
 use leptoskit_native::SliderState;
 use leptoskit_yoga::NodeId;
+use objc2::ClassType;
 use objc2::DefinedClass;
 use objc2::MainThreadMarker;
 use objc2::MainThreadOnly;
@@ -18,16 +19,23 @@ use objc2::define_class;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::rc::Weak;
+use objc2::runtime::AnyClass;
 use objc2::runtime::AnyObject;
 use objc2::runtime::NSObject;
 use objc2::runtime::NSObjectProtocol;
+use objc2_app_kit::NSAccessibility;
+use objc2_app_kit::NSActionCell;
 use objc2_app_kit::NSButton;
+use objc2_app_kit::NSCell;
 use objc2_app_kit::NSClipView;
 use objc2_app_kit::NSControl;
+use objc2_app_kit::NSControlStateValue;
+use objc2_app_kit::NSControlStateValueMixed;
 use objc2_app_kit::NSControlTextEditingDelegate;
 use objc2_app_kit::NSEvent;
 use objc2_app_kit::NSResponder;
 use objc2_app_kit::NSSlider;
+use objc2_app_kit::NSSliderCell;
 use objc2_app_kit::NSSwitch;
 use objc2_app_kit::NSText;
 use objc2_app_kit::NSTextDelegate;
@@ -36,10 +44,14 @@ use objc2_app_kit::NSTextFieldDelegate;
 use objc2_app_kit::NSTextView;
 use objc2_app_kit::NSTextViewDelegate;
 use objc2_app_kit::NSView;
+use objc2_foundation::NSArray;
 use objc2_foundation::NSNotification;
 use objc2_foundation::NSPoint;
 use objc2_foundation::NSRect;
-use objc2_foundation::NSString;
+
+use crate::pointer::open_menu;
+use crate::text_box::write_area;
+use crate::text_box::write_field;
 
 define_class!(
 	// SAFETY:
@@ -56,6 +68,19 @@ define_class!(
 		#[unsafe(method(isFlipped))]
 		fn is_flipped(&self) -> bool {
 			true
+		}
+
+		/// A secondary click that no view inside took.
+		#[unsafe(method(rightMouseDown:))]
+		fn right_mouse_down(&self, event: &NSEvent) {
+			if !self
+				.window()
+				.is_some_and(|window| open_menu(event, &window))
+			{
+				// SAFETY: `NSView` implements `rightMouseDown:` with this
+				// exact signature.
+				unsafe { msg_send![super(self), rightMouseDown: event] }
+			}
 		}
 	}
 );
@@ -100,6 +125,17 @@ impl PlaceholderLabel {
 		label.setEditable(false);
 		label.setSelectable(false);
 		label
+	}
+}
+
+/// Shows the placeholder over a `TextArea`'s text view while it is empty.
+pub(crate) fn show_placeholder(text: &NSText) {
+	let hidden = text.string().length() > 0;
+
+	for view in text.subviews() {
+		if let Some(placeholder) = view.downcast_ref::<PlaceholderLabel>() {
+			placeholder.setHidden(hidden);
+		}
 	}
 }
 
@@ -203,6 +239,31 @@ pub(crate) fn track_press(
 }
 
 define_class!(
+	// SAFETY:
+	// - `NSSliderCell` has no subclassing requirements beyond being initialized
+	//   as AppKit does it when a slider makes its cell.
+	// - The class has no ivars and does not implement `Drop`.
+	#[unsafe(super(NSSliderCell, NSActionCell, NSCell, NSObject))]
+	#[thread_kind = MainThreadOnly]
+	/// A slider's cell, whose knob `VoiceOver` would find in the place of a
+	/// slider that the app hides from it.
+	struct SliderCell;
+
+	impl SliderCell {
+		#[unsafe(method_id(accessibilityChildren))]
+		fn accessibility_children(&self) -> Option<Retained<NSArray>> {
+			if self.isAccessibilityElement() {
+				// SAFETY: every cell answers this method of the
+				// `NSAccessibility` protocol with an array or nil.
+				unsafe { msg_send![super(self), accessibilityChildren] }
+			} else {
+				None
+			}
+		}
+	}
+);
+
+define_class!(
 	// SAFETY: NSSlider is initialized through its designated initializer;
 	// non-arrow keys retain the native slider's keyboard implementation.
 	#[unsafe(super(NSSlider, NSControl, NSView, NSResponder, NSObject))]
@@ -212,6 +273,11 @@ define_class!(
 	pub(crate) struct ControlledSlider;
 
 	impl ControlledSlider {
+		#[unsafe(method(cellClass))]
+		fn cell_class() -> &'static AnyClass {
+			SliderCell::class()
+		}
+
 		#[unsafe(method(keyDown:))]
 		fn key_down(&self, event: &NSEvent) {
 			let _keep_alive = self.retain();
@@ -380,9 +446,14 @@ pub(crate) struct ActionTargetIvars {
 	sink: Rc<EventSink>,
 	active: Cell<bool>,
 	checked: Cell<bool>,
+	/// A checkbox shown half ticked, which hides `checked` until the app
+	/// answers a press.
+	mixed: Cell<bool>,
 	radio_group: RefCell<Option<RadioGroup>>,
 	slider: Cell<SliderState>,
-	value: RefCell<String>,
+	/// The text the app gives the field, which it goes back to after each
+	/// change. A field without one belongs to the person typing in it.
+	value: RefCell<Option<String>>,
 	/// The longest value the field accepts, set by `max_length`; the field's
 	/// edits are truncated to it.
 	max_length: Cell<Option<usize>>,
@@ -410,7 +481,9 @@ define_class!(
 
 			if let Some(button) = sender.and_then(|sender| sender.downcast_ref::<NSButton>()) {
 				let button = button.retain();
-				let checked = self.ivars().radio_group.borrow().is_some() || button.state() != 0;
+				// AppKit goes from mixed to a state of its own choosing.
+				let checked =
+					self.ivars().radio_group.borrow().is_some() || !self.ivars().checked.get();
 				self.propose_checked(&button, checked);
 			} else if let Some(switch) = sender.and_then(|sender| sender.downcast_ref::<NSSwitch>()) {
 				let switch = switch.retain();
@@ -499,7 +572,7 @@ define_class!(
 
 				if truncated != value {
 					value = truncated;
-					field.setStringValue(&NSString::from_str(&value));
+					write_field(&field, &value);
 				}
 			}
 
@@ -508,9 +581,9 @@ define_class!(
 			}
 
 			if self.ivars().active.get()
-				&& field.stringValue().to_string() != *self.ivars().value.borrow()
+				&& let Some(value) = self.ivars().value.borrow().as_deref()
 			{
-				field.setStringValue(&NSString::from_str(&self.ivars().value.borrow()));
+				write_field(&field, value);
 			}
 		}
 
@@ -562,7 +635,7 @@ define_class!(
 
 				if truncated != value {
 					value = truncated;
-					text.setString(&NSString::from_str(&value));
+					write_area(&text, &value);
 				}
 			}
 
@@ -570,10 +643,13 @@ define_class!(
 				self.emit(&NativeEvent::Change { value });
 			}
 
-			if self.ivars().active.get() && text.string().to_string() != *self.ivars().value.borrow()
+			if self.ivars().active.get()
+				&& let Some(value) = self.ivars().value.borrow().as_deref()
 			{
-				text.setString(&NSString::from_str(&self.ivars().value.borrow()));
+				write_area(&text, value);
 			}
+
+			show_placeholder(&text);
 		}
 
 		#[unsafe(method(textDidBeginEditing:))]
@@ -597,9 +673,10 @@ impl ActionTarget {
 			sink,
 			active: Cell::new(true),
 			checked: Cell::new(false),
+			mixed: Cell::new(false),
 			radio_group: RefCell::new(None),
 			slider: Cell::new(SliderState::default()),
-			value: RefCell::new(String::new()),
+			value: RefCell::new(None),
 			max_length: Cell::new(None),
 			autocorrect: Cell::new(true),
 		});
@@ -616,22 +693,22 @@ impl ActionTarget {
 		}
 	}
 
-	pub(crate) fn sync_props(&self, props: &NativeProps) {
+	/// Remembers what the control's events need, and returns the text to
+	/// write into a field, if any: nothing leaves what the person typed.
+	pub(crate) fn sync_props(&self, props: &NativeProps) -> Option<String> {
 		self.ivars().checked.set(props.checked.unwrap_or(false));
+		self.ivars().mixed.set(props.indeterminate());
 		self.ivars().radio_group.replace(props.radio_group.clone());
 		self.ivars().slider.set(props.slider.unwrap_or_default());
-		self.ivars().value.replace(
-			props
-				.value
-				.as_ref()
-				.or(props.text.as_ref())
-				.cloned()
-				.unwrap_or_default(),
-		);
+		let value = props.field_text().map(str::to_owned);
+		let before = self.ivars().value.replace(value.clone());
 		self.ivars().max_length.set(props.max_length);
 		self.ivars()
 			.autocorrect
 			.set(props.autocorrect.unwrap_or(true));
+
+		// The app took its text away, so the field starts empty.
+		value.or_else(|| before.map(|_| String::new()))
 	}
 
 	pub(crate) fn invalidate(&self) {
@@ -649,6 +726,15 @@ impl ActionTarget {
 		}
 	}
 
+	/// The state a checkbox or radio button shows for the app's own.
+	pub(crate) fn choice(&self) -> NSControlStateValue {
+		if self.ivars().mixed.get() {
+			NSControlStateValueMixed
+		} else {
+			isize::from(self.ivars().checked.get())
+		}
+	}
+
 	fn propose_checked(&self, button: &NSButton, checked: bool) {
 		let _keep_alive = self.retain();
 		let button = button.retain();
@@ -661,7 +747,7 @@ impl ActionTarget {
 		}
 
 		if self.ivars().active.get() {
-			button.setState(isize::from(self.ivars().checked.get()));
+			button.setState(self.choice());
 		}
 
 		self.ivars().sink.restore_radios();

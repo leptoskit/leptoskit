@@ -28,6 +28,9 @@ pub struct RowQuestion<'a> {
 	pub asked: String,
 	/// What answering it does, such as "It won't sign you in any more.".
 	pub consequence: &'a str,
+	/// How the confirming button looks: [`Kind::Danger`] for what can't be
+	/// undone.
+	pub kind: Kind,
 	/// The confirming button's word, such as "Remove".
 	pub answer: &'a str,
 	/// What that button says while the answer is carried out, such as
@@ -61,7 +64,7 @@ impl RowQuestion<'_> {
 				ring,
 				&format!("{}-confirm", self.id),
 				plain_button(
-					Kind::Danger,
+					self.kind,
 					self.answer,
 					self.busy.then_some(self.busy_answer),
 					confirm,

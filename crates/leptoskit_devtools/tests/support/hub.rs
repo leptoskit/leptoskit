@@ -42,6 +42,8 @@ pub(crate) struct State {
 	/// Every event, with its session.
 	pub(crate) events: Vec<(String, Event)>,
 	pub(crate) commands: HashMap<String, Vec<Command>>,
+	/// Whole responses by path, for a server that is more than a hub.
+	pub(crate) pages: HashMap<String, String>,
 }
 
 impl Hub {
@@ -67,6 +69,12 @@ impl Hub {
 			.or_default()
 			.push(command);
 		self.shared.changed.notify_all();
+	}
+
+	/// Answers requests for `path` with the whole HTTP `response`.
+	pub(crate) fn page(&self, path: &str, response: String) {
+		let mut state = self.shared.state.lock().unwrap();
+		state.pages.insert(path.to_owned(), response);
 	}
 
 	/// Forgets a session, as a restarted hub would.
@@ -113,6 +121,15 @@ pub(crate) fn serve(shared: &Shared, mut stream: TcpStream) {
 	};
 	let mut line = head.split_whitespace();
 	let (method, path) = (line.next().unwrap_or(""), line.next().unwrap_or(""));
+	let bare = path.split('?').next().unwrap_or(path);
+	let page = shared.state.lock().unwrap().pages.get(bare).cloned();
+
+	if let Some(page) = page {
+		let _ = stream.write_all(page.as_bytes());
+
+		return;
+	}
+
 	let (status, body) = route(shared, method, path, &body);
 	let response = format!(
 		"HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: \
@@ -149,6 +166,11 @@ pub(crate) fn route(
 			state
 				.events
 				.extend(events.into_iter().map(|event| ((*id).to_owned(), event)));
+			shared.changed.notify_all();
+			("204 No Content", String::new())
+		}
+		("POST", ["agent", "sessions", id, "end"]) => {
+			state.open.retain(|open| open != id);
 			shared.changed.notify_all();
 			("204 No Content", String::new())
 		}

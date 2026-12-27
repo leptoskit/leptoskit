@@ -296,6 +296,7 @@ fn releases_are_signed_and_archives_are_reproducible() {
 	entry.read_to_end(&mut bytes).unwrap();
 	assert_eq!(bytes, b"program");
 	assert!(entries.next().is_none());
+
 	manifest.artifacts.push(artifact);
 	let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
 	let signed = manifest.sign(&key).unwrap();

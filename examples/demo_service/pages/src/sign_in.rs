@@ -170,6 +170,7 @@ impl State {
 		} else {
 			Stage::Ready
 		};
+
 		let cooldown_until = RwSignal::new(Duration::ZERO);
 		let clock = shell.clock;
 		let state = Self {
@@ -219,9 +220,11 @@ impl State {
 		match stage {
 			Stage::Choose | Stage::Ready => self.light(None, Some(SEND)),
 			Stage::Lost => self.light(Some(SEND), Some(MAIL)),
+
 			Stage::Sent if self.code.get_untracked().is_empty() => {
 				self.light(Some(MAIL), Some(READ));
 			}
+
 			Stage::Sent => self.light(Some(READ), Some(VERIFY)),
 		}
 	}
@@ -283,6 +286,7 @@ impl Page {
 		} else {
 			Stage::Choose
 		});
+
 		state.blocked.set(true);
 		state.invalid.set(false);
 		state.notice.set(Some(Notice {
@@ -292,6 +296,7 @@ impl Page {
 			} else {
 				"This browser's pass is gone.".to_owned()
 			},
+
 			body: "Choose who to be again to get a new person. Cleared cookies and the daily \
 			       reset both do this."
 				.to_owned(),
@@ -320,10 +325,12 @@ impl Page {
 				);
 				return false;
 			}
+
 			Err(FnError::Refused { code, .. }) if code == ops::NO_PASS || code == ops::NEW_DAY => {
 				self.pass_gone(code == ops::NEW_DAY);
 				return false;
 			}
+
 			Err(_) => {
 				state.alert(
 					"The inbox didn't answer.",
@@ -510,6 +517,7 @@ impl Page {
 			);
 			state.invalid.set(true);
 			state.to_code.request();
+
 			return;
 		}
 
@@ -698,6 +706,7 @@ fn choice(persona: Persona, checked: bool) -> Element {
 				 text-[var(--admin-ink)]",
 		),
 	};
+
 	let name = persona.first_name();
 	let (frame, mark) = if checked {
 		(
@@ -820,6 +829,7 @@ fn identity_pane(page: &Page, me: &Person) -> Element {
 	} else {
 		"border-[var(--admin-line-strong)] text-[var(--admin-ink-2)] font-medium"
 	};
+
 	let other = me.persona.other();
 	let swap = {
 		let page = page.clone();
@@ -970,6 +980,7 @@ fn code_pane(page: &Page) -> Element {
 		let page = page.clone();
 		move || page.send()
 	};
+
 	let peek = {
 		let page = page.clone();
 		move || page.peek()
@@ -1165,11 +1176,13 @@ fn card(page: &Page) -> Element {
 			Vec::new(),
 		)
 	});
+
 	let panes = match (&view.identity, stage) {
 		(Some(me), Stage::Sent) => vec![identity_pane(page, me), code_pane(page)],
 		(Some(me), _) => vec![identity_pane(page, me), send_pane(page)],
 		(None, _) => vec![choose_pane(page)],
 	};
+
 	// The notice sits between who is signing in and what they do next.
 	let (first, rest) = panes.split_at(1);
 
@@ -1227,6 +1240,7 @@ fn rail(lit: Lit) -> Element {
 		Some(VERIFY) => "w-[60%]",
 		Some(_) => "w-[80%]",
 	};
+
 	let dots = (0..STATIONS.len())
 		.map(|index| {
 			let done = lit.done.is_some_and(|done| index <= done);
@@ -1238,6 +1252,7 @@ fn rail(lit: Lit) -> Element {
 					"border-[var(--admin-on-underside-line)] bg-[var(--admin-underside-well)]"
 				}
 			};
+
 			View().class("flex-1 min-w-0 items-center").child(
 				View()
 					.class(format!(
@@ -1281,6 +1296,7 @@ fn stations(state: &State) -> Vec<Element> {
 			} else {
 				"text-[var(--admin-on-underside-3)]"
 			};
+
 			tabs.tab(index, capitalize(name))
 				.test_id(format!("station:{name}"))
 				.aria_label(format!("{}, step {} of 5", capitalize(name), index + 1))
@@ -1301,6 +1317,7 @@ fn stations(state: &State) -> Vec<Element> {
 		} else {
 			format!("explain-text:{index}")
 		};
+
 		tabs.panel(index)
 			.aria_live(Live::Polite)
 			.class("flex-col gap-1 rounded-[10px] border border-[var(--admin-underside-line)] bg-[var(--admin-underside-well)] px-3 py-2.5")

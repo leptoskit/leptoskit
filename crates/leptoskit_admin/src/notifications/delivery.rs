@@ -220,6 +220,7 @@ pub(crate) fn fields_of(spec: &SendSpec, zone_name: &str) -> DeliveryFields {
 		} else {
 			When::Now
 		},
+
 		at: shown(spec.visible_at, zone_name),
 		zone: zone_name.to_owned(),
 		expires: shown(spec.expires_at, zone_name),
@@ -239,6 +240,7 @@ pub(crate) fn words(spec: &SendSpec, zone_name: &str) -> String {
 			}
 			Err(_) => local.at.clone(),
 		},
+
 		(None, Some(at)) => spoken_in(at, zone_name),
 		(None, None) => "Now".to_owned(),
 	};

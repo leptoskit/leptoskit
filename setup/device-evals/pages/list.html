@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>People</title>
+		<link rel="stylesheet" href="style.css" />
+		<script src="send.js"></script>
+	</head>
+	<body>
+		<main>
+			<h1>People</h1>
+			<ul id="people"></ul>
+			<script>
+				const first = ["Ana", "Bo", "Cleo", "Dev", "Esme", "Finn", "Gita", "Hugo", "Iris", "Jon"];
+				const last = ["Archer", "Bright", "Cole", "Dunn", "Ellis", "Frost"];
+				const names = last.flatMap((family) => first.map((given) => `${given} ${family}`));
+				names.push("Zara Quill", "Zara Quinn");
+				for (const name of names) {
+					const item = document.createElement("li");
+					const button = document.createElement("button");
+					button.textContent = "Invite";
+					button.addEventListener("click", () => {
+						send("invite", { name });
+						button.textContent = "Invited";
+					});
+					item.append(name, button);
+					people.append(item);
+				}
+			</script>
+		</main>
+	</body>
+</html>

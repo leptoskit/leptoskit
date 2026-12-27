@@ -1040,7 +1040,7 @@ fn typed_weights_and_line_heights_render_as_css() {
 	)
 	.to_html();
 	assert!(fixed.contains("font-weight:100;"), "{fixed}");
-	assert!(fixed.contains("line-height:22px;"), "{fixed}");
+	assert!(fixed.contains("line-height:1.375rem;"), "{fixed}");
 
 	let span = render(
 		Text("").spans([leptoskit_native::TextSpan::new("light").weight(FontWeight::Light)]),
@@ -1353,7 +1353,23 @@ fn compositions_emit_scoped_grid_clipping_and_scroll_css_on_the_web() {
 	assert!(html.contains("grid-template-columns:minmax(0px,1fr) minmax(0px,1fr);"));
 	assert!(html.contains("overflow:auto;"));
 	assert!(html.contains("border-radius:8px;"));
-	assert!(html.contains("direction:rtl;"));
+	assert!(html.contains(" dir=\"rtl\""), "{html}");
+}
+
+#[test]
+fn a_page_says_which_language_it_is_in() {
+	let html = render(
+		View()
+			.language("ar")
+			.child(Text("مرحبا"))
+			.child(Text("Per aspera").language("la")),
+	)
+	.to_html();
+	assert!(html.contains(" lang=\"ar\""), "{html}");
+	assert!(html.contains(" lang=\"la\""), "{html}");
+	// A tag is letters, digits and hyphens.
+	let html = render(View().language("\"><b>")).to_html();
+	assert!(!html.contains("lang"), "{html}");
 }
 
 #[test]
@@ -1783,7 +1799,7 @@ fn sticky_overflow_axes_z_index_shadow_corner_radii_theme_scope_and_rich_spans()
 		html.contains(r#"<a href="https://leptoskit.dev/guide""#),
 		"{html}"
 	);
-	assert!(html.contains("font-size:15px;"), "{html}");
+	assert!(html.contains("font-size:0.9375rem;"), "{html}");
 	assert!(html.contains("text-decoration:underline;"), "{html}");
 	assert!(!html.contains("javascript:"), "{html}");
 }

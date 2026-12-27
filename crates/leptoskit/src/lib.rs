@@ -662,7 +662,6 @@ pub mod platform {
 	//! assert_eq!(state.dynamic_island().unwrap().compact_trailing, "4m");
 	//! # }
 	//! ```
-
 	/// Android explicit/implicit intents, choosers, broadcasts, and `intent:`
 	/// URIs (`android-intent` feature).
 	#[cfg(feature = "android-intent")]
@@ -799,6 +798,7 @@ pub mod prelude {
 	pub use leptoskit_native::view::IntoView;
 	pub use leptoskit_yoga::Align;
 	pub use leptoskit_yoga::Dimension;
+	pub use leptoskit_yoga::Direction;
 	pub use leptoskit_yoga::FlexDirection;
 	pub use leptoskit_yoga::JustifyContent;
 	pub use leptoskit_yoga::Style;

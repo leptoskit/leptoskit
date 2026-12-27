@@ -12,6 +12,7 @@ use leptoskit_native::NativeEventSlot;
 use leptoskit_native::NativeSurface;
 use leptoskit_native::components::Button;
 use leptoskit_native::components::Checkbox;
+use leptoskit_native::components::NumberInput;
 use leptoskit_native::components::Radio;
 use leptoskit_native::components::RadioGroup;
 use leptoskit_native::components::ScrollView;
@@ -216,6 +217,84 @@ fn typing_edits_fields_and_enter_submits() {
 	assert!(sink.lines()[0].starts_with("h!"));
 }
 
+/// The app hears each letter without giving the field a value, so the letters
+/// stay when it shows something else, and go when it takes a value away.
+#[test]
+fn a_field_without_a_value_keeps_what_the_person_typed() {
+	let heard = shared(String::new());
+	let screen = {
+		let heard = Arc::clone(&heard);
+		move || {
+			let length = heard.lock().unwrap().len();
+			let field = TextInput()
+				.accessibility_label("Name")
+				.on_change({
+					let heard = Arc::clone(&heard);
+					move |next: &str| *heard.lock().unwrap() = next.to_owned()
+				})
+				.class("w-10");
+
+			Column()
+				.child(if length == 3 {
+					field.value("Ada")
+				} else {
+					field
+				})
+				.child(Text(format!("{length} letters")))
+		}
+	};
+	let typed = |letters: &str| {
+		let mut events = vec![plain(KeyCode::Tab)];
+		events.extend(letters.chars().map(char));
+		events
+	};
+
+	let sink = session(screen.clone(), typed("hi"), 16, 3);
+	assert_eq!(heard.lock().unwrap().as_str(), "hi");
+	assert!(sink.lines()[0].starts_with("hi"), "{:?}", sink.lines());
+
+	// The third letter brings the app's own value, the fourth takes it away.
+	heard.lock().unwrap().clear();
+	let sink = session(screen, typed("hi!?"), 16, 3);
+	assert_eq!(heard.lock().unwrap().as_str(), "Ada?");
+	assert!(!sink.lines()[0].contains("Ada"), "{:?}", sink.lines());
+}
+
+#[test]
+fn a_number_field_takes_typed_numbers_and_steps_from_them() {
+	let amount = shared(String::new());
+	let field = |controlled: bool| {
+		let amount = Arc::clone(&amount);
+		move || {
+			let field = NumberInput()
+				.accessibility_label("Amount")
+				.on_change({
+					let amount = Arc::clone(&amount);
+					move |next: &str| *amount.lock().unwrap() = next.to_owned()
+				})
+				.class("w-10");
+
+			if controlled {
+				field.value(amount.lock().unwrap().clone())
+			} else {
+				field
+			}
+		}
+	};
+
+	for controlled in [true, false] {
+		amount.lock().unwrap().clear();
+		// Letters are refused; so is a space.
+		let mut events = vec![plain(KeyCode::Tab)];
+		events.extend("-1a 2".chars().map(char));
+		events.extend([plain(KeyCode::Up), plain(KeyCode::Up)]);
+		let sink = session(field(controlled), events, 16, 2);
+
+		assert_eq!(amount.lock().unwrap().as_str(), "-10");
+		assert!(sink.lines()[0].starts_with("-10"), "{:?}", sink.lines());
+	}
+}
+
 #[test]
 fn caret_moves_within_the_draft() {
 	let value = shared("ab".to_owned());
@@ -245,6 +324,48 @@ fn caret_moves_within_the_draft() {
 
 	assert_eq!(value.lock().unwrap().as_str(), "axb");
 	assert!(sink.lines()[0].starts_with("axb"));
+}
+
+#[test]
+fn the_caret_stays_at_what_is_typed_when_the_application_rewrites_it() {
+	let digits = shared(String::new());
+	let screen = {
+		let digits = Arc::clone(&digits);
+		move || {
+			// The application groups the digits it is given.
+			let mut grouped = digits.lock().unwrap().clone();
+
+			if let Some(thousands) = grouped.len().checked_sub(3).filter(|at| *at > 0) {
+				grouped.insert(thousands, ',');
+			}
+
+			TextInput()
+				.accessibility_label("Amount")
+				.value(grouped)
+				.on_change({
+					let digits = Arc::clone(&digits);
+					move |next: &str| *digits.lock().unwrap() = next.replace(',', "")
+				})
+				.class("w-20")
+		}
+	};
+	let mut events = vec![plain(KeyCode::Tab)];
+	events.extend("12345".chars().map(char));
+	// Between "3" and "4", where a letter pushes the comma along.
+	events.extend([
+		plain(KeyCode::Left),
+		plain(KeyCode::Left),
+		char('0'),
+		char('9'),
+	]);
+	let sink = session(screen, events, 16, 2);
+
+	assert_eq!(digits.lock().unwrap().as_str(), "1230945");
+	assert!(
+		sink.lines()[0].starts_with("1230,945"),
+		"{:?}",
+		sink.lines()
+	);
 }
 
 #[test]
@@ -666,6 +787,78 @@ fn the_wheel_scrolls_the_scrollview_under_the_pointer() {
 	// Three rows of wheel travel clamp to the content's one hidden row.
 	assert!((offset.lock().unwrap().1 - 32.0).abs() < f32::EPSILON);
 	assert!(sink.lines()[0].trim_end().contains("three"));
+}
+
+/// The lines on screen after `events`, in a terminal of four rows. The page
+/// has six buttons, and then a page of its own that shows two of three lines.
+fn page_of_buttons(events: Vec<SourceEvent>) -> Vec<String> {
+	let button = |name| Button(name).class("h-4 shrink-0");
+	let screen = move || {
+		ScrollView().class("w-full h-[64px]").children([
+			Column()
+				.class("shrink-0")
+				.children(["One", "Two", "Three", "Four", "Five", "Six"].map(button)),
+			ScrollView()
+				.class("w-full h-[32px] shrink-0")
+				.child(Column().children([Text("Seven"), button("Eight"), button("Nine")])),
+		])
+	};
+
+	session(screen, events, 20, 4)
+		.lines()
+		.iter()
+		.map(|line| line.trim_matches([' ', '[', ']']).to_owned())
+		.collect()
+}
+
+#[test]
+fn a_page_scrolls_to_the_control_with_focus() {
+	let tabs = |count| vec![plain(KeyCode::Tab); count];
+	let back = |count| [tabs(10), vec![plain(KeyCode::BackTab); count]].concat();
+
+	// The page itself is the first stop.
+	assert_eq!(page_of_buttons(tabs(5)), ["One", "Two", "Three", "Four"]);
+	assert_eq!(page_of_buttons(tabs(6)), ["Two", "Three", "Four", "Five"]);
+	// Both pages scroll for the last button.
+	assert_eq!(page_of_buttons(tabs(10)), ["Five", "Six", "Eight", "Nine"]);
+	// On the way back, the page stays until a button is above it.
+	assert_eq!(page_of_buttons(back(4)), ["Five", "Six", "Eight", "Nine"]);
+	assert_eq!(page_of_buttons(back(5)), ["Four", "Five", "Six", "Eight"]);
+}
+
+#[test]
+fn a_page_scrolls_to_a_heading_the_app_sends_the_reader_to() {
+	let asked = shared(None::<u64>);
+	let screen = move || {
+		let request = *asked.lock().unwrap();
+		let ask = {
+			let asked = Arc::clone(&asked);
+			move || *asked.lock().unwrap() = Some(1)
+		};
+
+		ScrollView().class("w-full h-[32px]").children([
+			Button("Search").class("h-4 shrink-0").on_press(ask),
+			Text("3 found").class("shrink-0"),
+			Text("Results")
+				.class("shrink-0")
+				.with_props(|props| props.focus_request = request),
+		])
+	};
+	let events = [KeyCode::Tab, KeyCode::Tab, KeyCode::Enter].map(plain);
+	let sink = session(screen, events.to_vec(), 20, 2);
+
+	assert_eq!(sink.lines()[1].trim_end(), "Results");
+}
+
+#[test]
+fn a_click_leaves_the_page_where_it_is() {
+	let wheel = SourceEvent::Mouse(Mouse::ScrollDown { col: 1, row: 0 });
+	let lines = ["Four", "Five", "Six", "Seven"];
+	assert_eq!(page_of_buttons(vec![wheel.clone()]), lines);
+
+	// This gives focus to the page inside, which has a line below the screen.
+	let click = SourceEvent::Mouse(Mouse::Click { col: 1, row: 3 });
+	assert_eq!(page_of_buttons(vec![wheel, click]), lines);
 }
 
 #[test]

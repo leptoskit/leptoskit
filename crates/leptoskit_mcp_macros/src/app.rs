@@ -47,6 +47,7 @@ fn parse_app_args(args: TokenStream, fn_span: proc_macro2::Span) -> syn::Result<
 						"`#[mcp::app]` `uri` must start with `ui://`",
 					));
 				}
+
 				uri = Some(val);
 			}
 			"title" => title = Some(expect_str(opt)?.value()),

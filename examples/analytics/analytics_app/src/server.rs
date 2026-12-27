@@ -54,6 +54,7 @@ impl ServerConfig {
 	#[must_use]
 	pub fn from_env() -> Self {
 		let mut shell = ShellOptions::from_env();
+
 		if std::env::var_os("LEPTOSKIT_OUTPUT_NAME").is_none()
 			&& std::env::var_os("LEPTOS_OUTPUT_NAME").is_none()
 		{

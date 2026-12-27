@@ -201,14 +201,20 @@ impl LogBudget {
 		self.exceeded
 	}
 
+	/// About how many bytes were charged since the last drain: a bound while
+	/// there is room for one.
+	pub fn spent(&self) -> usize {
+		self.limit - self.remaining
+	}
+
 	/// Lowers the limit to `limit` when that is stricter; `held` is the
 	/// recorder's log.
 	pub fn restrict(&mut self, limit: usize, held: &[Mutation]) {
-		if !self.exact && self.limit - self.remaining > limit && !self.count_exactly(held) {
+		if !self.exact && self.spent() > limit && !self.count_exactly(held) {
 			return;
 		}
 
-		let spent = self.limit - self.remaining;
+		let spent = self.spent();
 		self.limit = self.limit.min(limit);
 		self.remaining = self.limit.saturating_sub(spent);
 		self.exceeded |= spent > self.limit;

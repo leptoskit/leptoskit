@@ -21,6 +21,7 @@ pub fn Fieldnotes() -> Element {
 	} else {
 		"Showing all"
 	};
+
 	Frame::builder()
 		.title("Fieldnotes")
 		.children(
@@ -78,11 +79,13 @@ const FACES: [&str; 3] = ["News", "Text", "Display"];
 pub fn TypeTour() -> Element {
 	let face = remember(|| 0_usize);
 	let index = face.get();
+
 	let specimen = match index {
 		0 => "font-serif text-3xl font-bold",
 		1 => "text-lg leading-relaxed",
 		_ => "text-4xl font-bold tracking-tight",
 	};
+
 	Frame::builder()
 		.title("Type tour")
 		.children(

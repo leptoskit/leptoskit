@@ -20,7 +20,8 @@ use leptoskit::auth_ui::operator::AskWhy;
 use leptoskit::db::Id;
 use leptoskit::prelude::*;
 use leptoskit_cloud::access::Permission;
-use leptoskit_cloud::access::Role;
+use leptoskit_cloud::access::ProjectRole;
+use leptoskit_cloud::account::OrganizationSummary;
 use leptoskit_cloud::projects::EnvironmentKind;
 use leptoskit_cloud::projects::EnvironmentSummary;
 use leptoskit_cloud::users::operator_routes;
@@ -47,12 +48,12 @@ pub enum Section {
 	Hidden,
 	/// The person's role doesn't see the app's users.
 	NotAllowed {
-		/// The organisation's name.
-		organization: String,
-		/// Its slug, for the link to who can.
-		slug: String,
-		/// The person's role in it.
-		role: Role,
+		/// The organisation, for the link to who can.
+		organization: OrganizationSummary,
+		/// The project's name.
+		project: String,
+		/// What the person is on it.
+		role: ProjectRole,
 		/// The environment's name, for the way back to its overview.
 		environment: String,
 	},
@@ -98,12 +99,12 @@ impl Section {
 		let EnvironmentFrame::Environment(place) = EnvironmentFrame::read(console, route) else {
 			return Self::Hidden;
 		};
-		let role = place.organization.role;
+		let role = place.project.role;
 
 		if !role.allows(Permission::ViewUsers) {
 			return Self::NotAllowed {
-				organization: place.organization.name.clone(),
-				slug: place.organization.slug.clone(),
+				organization: place.organization,
+				project: place.project.name,
 				role,
 				environment: place.environment.name.clone(),
 			};
@@ -121,7 +122,9 @@ impl Section {
 			// What the cluster said about this environment, not the one
 			// before it.
 			Load::Ready(status) if status.environment != place.environment.name => Self::Loading,
+
 			Load::Ready(status) if status.hostname.is_none() => Self::NotShipped(place.environment),
+
 			Load::Ready(status) if let Some(reason) = status.suspended => Self::Stopped {
 				environment: place.environment,
 				failed: false,
@@ -133,12 +136,14 @@ impl Section {
 					&place.organization.plan,
 				)),
 			},
+
 			Load::Ready(status) if super::environment::app_failed(&status) => Self::Stopped {
 				environment: place.environment,
 				failed: true,
 				hibernating: false,
 				why: None,
 			},
+
 			// When the status didn't load, the app may still answer: ask it.
 			Load::Ready(_) | Load::Failed(_) => Self::Ready(Reach {
 				routes: operator_routes(
@@ -328,11 +333,12 @@ pub fn view(
 	screen: impl FnOnce(&Reach) -> Element,
 ) -> Element {
 	let console = *console;
+
 	let body = match section {
 		Section::Hidden => Vec::new(),
 		Section::NotAllowed {
 			organization,
-			slug,
+			project,
 			role,
 			environment,
 		} => {
@@ -340,6 +346,7 @@ pub fn view(
 				Kind::Users => "users",
 				Kind::Organisations => "organisations",
 			};
+
 			// Who does, from the rule the server refuses by.
 			let seers = leptoskit_cloud::access::who_may(Permission::ViewUsers);
 			// A card with a title, as the tab's other states are.
@@ -355,7 +362,7 @@ pub fn view(
 							)
 							.child(
 								Text(format!(
-									"As {} in {organization}, you don't see the app's {what}.",
+									"As {} on {project}, you don't see the app's {what}.",
 									role.in_a_sentence()
 								))
 								.class(style::SECONDARY),
@@ -372,10 +379,10 @@ pub fn view(
 								format!("{environment}'s overview →"),
 								overview_of(&console, environment),
 							))
-							.child(crate::components::link(
-								"See the members and their roles in Organisation settings →",
-								format!("/{slug}/settings/organization"),
-							)),
+							.children(
+								super::members_link(organization)
+									.map(|(words, href)| crate::components::link(words, href)),
+							),
 					),
 			]
 		}
@@ -431,6 +438,7 @@ pub fn view(
 					),
 			]
 		}
+
 		Section::Stopped {
 			environment,
 			failed,
@@ -443,6 +451,7 @@ pub fn view(
 				Kind::Users => "users",
 				Kind::Organisations => "organisations",
 			};
+
 			let name = &environment.name;
 			let (title, sentence) = if *failed {
 				(
@@ -476,12 +485,14 @@ pub fn view(
 					),
 				)
 			};
+
 			// The state's mark, as the overview's title has it.
 			let tone = if *hibernating {
 				crate::components::Tone::Info
 			} else {
 				crate::components::Tone::Bad
 			};
+
 			let overview = overview_of(&console, &environment.name);
 			vec![
 				// No landmark or named group: the page's one card, named by

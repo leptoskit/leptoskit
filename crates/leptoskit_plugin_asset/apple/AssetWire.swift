@@ -15,9 +15,11 @@ enum AssetWire {
             var reader = WireReader(bytes)
             let name = try reader.string()
             try reader.finish()
+
             guard !name.isEmpty, !name.contains("\0"), name.utf8.count <= maxName else {
                 throw PluginError.invalidArgument
             }
+
             return name
         }
     }
@@ -34,14 +36,18 @@ private struct WireReader {
         withUnsafeMutableBytes(of: &value) { destination in
             destination.copyBytes(from: UnsafeRawBufferPointer(rebasing: bytes[offset ..< offset + 4]))
         }
+
         return UInt32(littleEndian: value)
     }
     mutating func string() throws -> String {
         let count = Int(try u32())
+
         guard count >= 0, offset + count <= bytes.count else { throw PluginError.invalidArgument }
         let slice = UnsafeRawBufferPointer(rebasing: bytes[offset ..< offset + count])
         offset += count
+
         guard let value = String(bytes: slice, encoding: .utf8) else { throw PluginError.invalidArgument }
+
         return value
     }
     mutating func finish() throws {

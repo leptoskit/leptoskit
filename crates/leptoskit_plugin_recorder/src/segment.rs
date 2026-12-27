@@ -96,6 +96,7 @@ impl Segment {
 	/// when no segment is waiting and nothing is recording.
 	pub fn decode(payload: &[u8]) -> Result<Option<Self>, Error> {
 		let mut reader = Reader::new(payload);
+
 		let present = match reader.u32()? {
 			0 => false,
 			1 => true,
@@ -104,6 +105,7 @@ impl Segment {
 
 		if !present {
 			reader.finish()?;
+
 			return Ok(None);
 		}
 

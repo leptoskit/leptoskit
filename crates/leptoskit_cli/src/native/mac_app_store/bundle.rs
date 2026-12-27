@@ -28,6 +28,7 @@ pub(in crate::native) fn mark_release(
 	build: Option<u64>,
 ) -> Result<()> {
 	info.insert(RELEASE.into(), (!config.codepush.enabled).into());
+
 	if let Some(build) = build {
 		ensure!(build > 0, "--build-number must be positive");
 		info.insert("CFBundleVersion".into(), build.to_string().into());
@@ -36,6 +37,7 @@ pub(in crate::native) fn mark_release(
 			config.app.version.to_string().into(),
 		);
 	}
+
 	Ok(())
 }
 
@@ -71,12 +73,14 @@ pub(super) fn stage(
 					INFO | EXECUTABLE | "Contents/_CodeSignature/CodeResources"
 				) || relative.starts_with("Contents/Resources"))
 		};
+
 		ensure!(
 			allowed && !nested_code(entry.path()),
 			"unsupported helper, nested code or link at {name}"
 		);
 
 		let to = app.join(relative);
+
 		if ty.is_dir() {
 			fs::create_dir_all(to)?;
 		} else {

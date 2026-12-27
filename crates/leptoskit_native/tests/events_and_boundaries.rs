@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 
+use leptoskit_native::Element;
 use leptoskit_native::ErrorBoundary;
 use leptoskit_native::EventOutcome;
 use leptoskit_native::HeadlessBackend;
@@ -196,4 +197,39 @@ fn error_boundary_and_suspense_switch_reactively_on_native_surface() {
 	ready_sig.set(None);
 	surface.set_root(&build());
 	assert_eq!(texts(&surface), vec!["recovered", "loading"]);
+}
+
+#[test]
+fn a_container_hears_focus_move_between_the_controls_inside_it() {
+	let heard = Arc::new(Mutex::new(Vec::new()));
+	let named = |element: Element, focus: &'static str, blur: &'static str| {
+		let [came, left] = [&heard, &heard].map(Arc::clone);
+		element
+			.on_focus(move || came.lock().unwrap().push(focus))
+			.on_blur(move || left.lock().unwrap().push(blur))
+	};
+	let mut surface = NativeSurface::new(HeadlessBackend::new());
+	surface.set_root(
+		&named(View(), "row focus", "row blur")
+			.child(named(Button("Save"), "save focus", "save blur"))
+			.child(Button("Cancel")),
+	);
+	let root = surface.root().unwrap();
+	let &[save, cancel] = surface.children(root) else {
+		panic!("the row has two buttons");
+	};
+
+	surface.dispatch_event(save, &NativeEvent::Focus);
+	surface.dispatch_event(save, &NativeEvent::Blur);
+	surface.dispatch_event(cancel, &NativeEvent::Focus);
+	assert_eq!(
+		*heard.lock().unwrap(),
+		[
+			"save focus",
+			"row focus",
+			"save blur",
+			"row blur",
+			"row focus"
+		]
+	);
 }

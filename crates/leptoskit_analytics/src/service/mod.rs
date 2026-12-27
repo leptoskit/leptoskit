@@ -23,6 +23,7 @@ pub mod catalogue;
 pub mod channel;
 #[cfg(feature = "service")]
 pub mod groups;
+
 #[cfg(feature = "service")]
 pub mod ingest;
 #[cfg(feature = "service")]

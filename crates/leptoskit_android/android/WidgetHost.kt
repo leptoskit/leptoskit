@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.DashPathEffect
@@ -16,8 +17,10 @@ import android.graphics.Typeface
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
+import android.graphics.fonts.FontStyle
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Looper
 import android.text.Editable
 import android.text.InputFilter
@@ -31,6 +34,7 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextWatcher
 import android.text.style.LineHeightSpan
+import android.util.DisplayMetrics
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
 import android.view.Gravity
@@ -39,6 +43,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
@@ -55,10 +60,14 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.ToggleButton
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
 import java.nio.ByteBuffer
+import java.time.Duration
+import java.util.Collections
+import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
@@ -71,13 +80,36 @@ class WidgetHost(
     private val context: Context,
 ) : Closeable {
     val density: Float = context.resources.displayMetrics.density
+
+    /** How much larger than usual the user wants body text, from Android's font size setting. */
+    val textScale: Float
+        get() = TextLayout.scale(context.resources.displayMetrics)
     private val nodes = linkedMapOf<Long, Node>()
+
+    /** The roles the app gives its views, and how many there are of an item in all. */
+    private val roles = WeakHashMap<View, String>()
+    private val setSizes = WeakHashMap<View, Int>()
+
+    /** What each live region says, or `null` for one that has just come. */
+    private val regions = WeakHashMap<View, String?>()
+
+    /**
+     * The polite regions whose words are still those they came with. That is no
+     * news, so TalkBack takes them for plain text, and a screen that opens with
+     * a status line doesn't read it out.
+     */
+    private val quiet = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
     private var handle = 0L
     private var applying = 0
     private var dark = false
     private var foreground = true
     private var closed = false
     private var suspendedFocus: Long? = null
+
+    init {
+        TextLayout.follow(context.resources.configuration)
+    }
+
     private var mountedRoot: RootMount? = null
 
     private class RootMount(
@@ -401,14 +433,20 @@ class WidgetHost(
                 when (name) {
                     "Create" -> {
                         create(id, fields.getString("kind"), fields.getJSONObject("props"))
+                        scrollToOffset(checkNotNull(nodes[id]))
                         relabel = relabel || labelledBy(fields.getJSONObject("props")) != null
                         if (!fields.getJSONObject("props").isNull("focus_request")) focus = id
                     }
 
                     "UpdateProps" -> {
                         val node = checkNotNull(nodes[id])
+                        val scrolled = node.props.optJSONObject("scroll_offset")?.toString()
+                        val hadText = fieldText(node.props) != null
                         node.props = fields.getJSONObject("props")
+                        // The app took its text away, so the field starts empty.
+                        if (hadText && fieldText(node.props) == null) (node.control as? EditText)?.setText("")
                         update(node)
+                        if (node.props.optJSONObject("scroll_offset")?.toString() != scrolled) scrollToOffset(node)
                         relabel = relabel || labelledBy(node.props) != null
                         if (!node.props.isNull("focus_request")) focus = id
                     }
@@ -487,7 +525,32 @@ class WidgetHost(
             refreshMountedRoot()
             refreshOverlays()
             focus?.let { nodes[it] }?.let(::moveFocus)
+            findNews()
         }
+    }
+
+    /** Finds out which live regions have news. */
+    private fun findNews() {
+        for (entry in regions) {
+            val words = words(entry.key)
+            val before = entry.setValue(words)
+
+            if (before == null) {
+                quiet += entry.key
+            } else if (before != words) {
+                quiet -= entry.key
+            }
+        }
+    }
+
+    /** What a view says: its name, or the texts in it. */
+    private fun words(view: View): String {
+        val name = view.contentDescription ?: (view as? TextView)?.text
+
+        if (name != null) return name.toString()
+        val parts = (view as? ViewGroup)?.let { group -> (0 until group.childCount).map { words(group.getChildAt(it)) } }
+
+        return parts.orEmpty().filter(String::isNotBlank).joinToString(" ")
     }
 
     /**
@@ -500,12 +563,18 @@ class WidgetHost(
             val presented = node.presented ?: continue
             val overlay = node.props.optJSONObject("overlay")
             val open = overlay?.optBoolean("open") == true && node.parent != null && nodes.containsKey(node.id)
-            val shown = if (node.kind == "modal") refreshDialog(node, presented, open) else refreshPopup(node, presented, open)
+            val name = overlay?.string("initial_focus")
+            val target = nodes.values.firstOrNull { open && name != null && it.props.string("id") == name }
+            // The field above a list of suggestions, which is typed in while the list is open.
+            val outside = target != null && generateSequence(target) { inner -> inner.parent?.let(nodes::get) }.none { it === node }
+            val shown =
+                if (node.kind == "modal") {
+                    refreshDialog(node, presented, open)
+                } else {
+                    refreshPopup(node, presented, open, leaveFocus = outside)
+                }
 
-            if (shown) {
-                val name = overlay?.string("initial_focus")
-                nodes.values.firstOrNull { name != null && it.props.string("id") == name }?.let(::moveFocus)
-            }
+            if (shown && target != null && !(outside && target.outer.hasFocus())) moveFocus(target)
         }
     }
 
@@ -531,6 +600,36 @@ class WidgetHost(
             current = parent
         }
     }
+
+    /**
+     * Whether a touch beside a popover presses the control it hangs from. A popover that leaves input focus alone
+     * lets the touch through to that control, which answers it itself.
+     *
+     * With TalkBack on, a double tap anywhere presses what its cursor is on, and Android says that the tap was at
+     * 0, 0. The cursor tells what is pressed, which may be something in the popover too.
+     */
+    private fun isForAnchor(
+        node: Node,
+        presented: Presented,
+        event: MotionEvent,
+    ): Boolean {
+        val name = node.props.optJSONObject("overlay")?.string("anchor") ?: return false
+        val anchor = nodes.values.firstOrNull { it.props.string("id") == name }?.outer ?: return false
+        val isExplored = context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
+
+        if (isExplored && (hasCursor(anchor) || hasCursor(presented.frame))) return true
+
+        if (!anchor.isAttachedToWindow) return false
+        val corner = IntArray(2).also(anchor::getLocationOnScreen)
+        val x = event.rawX - corner[0]
+        val y = event.rawY - corner[1]
+
+        return x >= 0 && y >= 0 && x < anchor.width && y < anchor.height
+    }
+
+    /** Whether TalkBack's cursor is on a view or on something in it. */
+    private fun hasCursor(view: View): Boolean =
+        view.isAccessibilityFocused || (view is ViewGroup && (0 until view.childCount).any { hasCursor(view.getChildAt(it)) })
 
     /** The Activity this host draws in, which a dialog needs. */
     private fun activity(): Activity? =
@@ -589,12 +688,14 @@ class WidgetHost(
     /**
      * Shows or takes down a popover's popup window. Returns whether this call
      * showed it. Layout has already placed the popover beside its anchor, in
-     * viewport coordinates, so the window goes exactly there.
+     * viewport coordinates, so the window goes exactly there. With [leaveFocus]
+     * it opens without taking input focus.
      */
     private fun refreshPopup(
         node: Node,
         presented: Presented,
         open: Boolean,
+        leaveFocus: Boolean,
     ): Boolean {
         val frame = node.outer.frame
         val width = frame.width().roundToInt()
@@ -613,14 +714,15 @@ class WidgetHost(
                 popup.isOutsideTouchable = true
                 // A touch outside asks the app, and the popup stays until the app closes it.
                 popup.setTouchInterceptor { view, event ->
+                    val beside = event.actionMasked == MotionEvent.ACTION_OUTSIDE
                     val outside =
-                        event.actionMasked == MotionEvent.ACTION_OUTSIDE ||
+                        beside ||
                             (
                                 event.actionMasked == MotionEvent.ACTION_DOWN &&
                                     (event.x < 0 || event.y < 0 || event.x >= view.width || event.y >= view.height)
                             )
 
-                    if (outside) emit(node.id, DISMISS)
+                    if (outside && !(beside && isForAnchor(node, presented, event))) emit(node.id, DISMISS)
                     outside
                 }
                 // Back closes a popup window itself. That is reported as a
@@ -645,6 +747,9 @@ class WidgetHost(
 
             return false
         }
+        popup.isFocusable = !leaveFocus
+        // Below the on-screen keyboard, whose touches would else count as outside the popup.
+        popup.inputMethodMode = if (leaveFocus) PopupWindow.INPUT_METHOD_NEEDED else PopupWindow.INPUT_METHOD_FROM_FOCUSABLE
         popup.showAtLocation(below.outer, Gravity.NO_GRAVITY, left, top)
 
         return true
@@ -655,14 +760,35 @@ class WidgetHost(
      * only with the commit that makes the request, so focus moves once.
      *
      * A text field takes input focus. Other views take it only outside touch
-     * mode, as with a keyboard or a remote, so TalkBack's cursor is moved to
-     * them as well.
+     * mode, as with a keyboard, a braille display or a remote, so TalkBack's
+     * cursor is moved to them as well.
      */
     private fun moveFocus(node: Node) {
         val view = node.control ?: node.outer
 
-        view.requestFocus()
+        if (!view.requestFocus()) holdFocus(view)
         view.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null)
+    }
+
+    /**
+     * Gives input focus to a view that nobody can press, such as the heading of
+     * a new screen, until the person moves on. Outside touch mode something
+     * always has it: with the last screen gone Android would pick a control, and
+     * TalkBack would leave the heading for it. The next Tab goes on from here.
+     */
+    private fun holdFocus(view: View) {
+        if (view.isInTouchMode || view.isFocusable) return
+        val highlight = view.defaultFocusHighlightEnabled
+        view.isFocusable = true
+        view.defaultFocusHighlightEnabled = false
+        view.setOnFocusChangeListener { _, focused ->
+            if (!focused) {
+                view.onFocusChangeListener = null
+                view.isFocusable = false
+                view.defaultFocusHighlightEnabled = highlight
+            }
+        }
+        view.requestFocus()
     }
 
     /**
@@ -855,7 +981,7 @@ class WidgetHost(
                 }
 
                 "checkbox" -> {
-                    CheckBox(context)
+                    HalfCheckBox(context)
                 }
 
                 "radio" -> {
@@ -890,8 +1016,11 @@ class WidgetHost(
                             code: Int,
                             event: KeyEvent,
                         ): Boolean {
-                            val increase = code == KeyEvent.KEYCODE_DPAD_RIGHT || code == KeyEvent.KEYCODE_DPAD_UP
-                            val decrease = code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_DOWN
+                            val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
+                            val forward = if (rtl) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT
+                            val backward = if (rtl) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+                            val increase = code == forward || code == KeyEvent.KEYCODE_DPAD_UP
+                            val decrease = code == backward || code == KeyEvent.KEYCODE_DPAD_DOWN
 
                             if (increase || decrease) {
                                 if (event.repeatCount == 0) emit(id, if (increase) 8 else 9)
@@ -988,6 +1117,10 @@ class WidgetHost(
                     // A text area keeps Enter for a new line and never submits.
                     if (kind == "text_area") {
                         false
+                    } else if (event?.action == KeyEvent.ACTION_DOWN) {
+                        // From Android 15 on, a key comes with the field's own action, as it goes down and as it
+                        // comes up.
+                        true
                     } else if (action in
                         listOf(
                             EditorInfo.IME_ACTION_DONE,
@@ -1011,7 +1144,11 @@ class WidgetHost(
                     if (kind == "radio") {
                         if (checked) emit(id, 5, 1.0)
                     } else {
-                        emit(id, 5, if (checked) 1.0 else 0.0)
+                        // A half-ticked box shows nothing of its own state,
+                        // which a press changes.
+                        val mixed = (control as? HalfCheckBox)?.mixed == true
+                        val proposed = if (mixed) nodes[id]?.props?.optBoolean("checked") != true else checked
+                        emit(id, 5, if (proposed) 1.0 else 0.0)
                     }
                 }
 
@@ -1071,31 +1208,69 @@ class WidgetHost(
         target: View,
         props: JSONObject,
     ) {
-        if (props.optBoolean("aria_hidden")) {
-            target.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        } else if (target.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
-            target.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        // The properties travel together, inside one nested object.
+        val aria = props.optJSONObject("aria") ?: JSONObject()
+        val label = props.string("accessibility_label")
+        val role = aria.string("role")
+        val ignored = role == "none" || role == "presentation"
+        // Left to choose, Android before 16 drops a view that only the app
+        // calls a heading or a list. Its own texts and pictures say so
+        // themselves.
+        target.importantForAccessibility =
+            when {
+                aria.optBoolean("aria_hidden") -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                ignored && target is ImageView -> View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                target is TextView || target is ImageView -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                label != null || (role != null && !ignored) -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                else -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            }
+        // One stop instead of a stop for each part.
+        if (Build.VERSION.SDK_INT >= 28) {
+            target.isScreenReaderFocusable = (label != null && role in READ_AS_ONE) || role in ITEMS
         }
 
-        when (props.string("aria_live")) {
+        when (aria.string("aria_live")) {
             "polite" -> target.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE)
             "assertive" -> target.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_ASSERTIVE)
             else -> target.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_NONE)
         }
 
-        val role = props.string("role")
         val heading = role == "heading"
-        val described = props.string("aria_description")
-        val valueText = props.string("aria_value_text")
-        val checked = props.string("aria_checked")
-        val selected = props.optBoolean("aria_selected")
-        val expanded = if (props.isNull("aria_expanded")) null else props.optBoolean("aria_expanded")
-        val position = props.number("aria_pos_in_set", -1.0).toInt()
+        val described = aria.string("aria_description")
+        val valueText = aria.string("aria_value_text")
+        val checked = if (target is HalfCheckBox && props.mixed()) "mixed" else aria.string("aria_checked")
+        val mixedLabel = props.optJSONObject("extra")?.optJSONObject("mixed_label")?.string("Str")
+        val pressed = aria.string("aria_pressed")
+        // The current page or step reads as the selected one.
+        val current = aria.string("aria_current")?.let { it != "false" } ?: false
+        val selected = aria.optBoolean("aria_selected") || current
+        val roleDescription =
+            aria.string("aria_role_description")
+                ?: props.optJSONObject("extra")?.optJSONObject("role_label")?.string("Str")
+                ?: ROLE_WORDS[role]
+        val expanded = if (aria.isNull("aria_expanded")) null else aria.optBoolean("aria_expanded")
+        val position = aria.number("aria_pos_in_set", -1.0).toInt()
 
-        val setSize = props.number("aria_set_size", -1.0).toInt()
-        if (role == null && described == null && valueText == null && checked == null && !selected &&
-            expanded == null && position <= 0 && setSize <= 0
+        val setSize = aria.number("aria_set_size", -1.0).toInt()
+        if (role == null) roles.remove(target) else roles[target] = role
+        if (setSize <= 0) setSizes.remove(target) else setSizes[target] = setSize
+        // A container whose name goes with what is inside it, rather than
+        // standing for it.
+        val group = label != null && target is ViewGroup && !target.isClickable && role !in READ_AS_ONE
+        val named = group || (label != null && target is EditText)
+        // TalkBack may leave out what a view has to say for half a minute after it
+        // last spoke, unless the view asks for more: the news in it does.
+        val live = target.accessibilityLiveRegion != View.ACCESSIBILITY_LIVE_REGION_NONE
+
+        if (!live) {
+            regions.remove(target)
+        } else if (target !in regions) {
+            regions[target] = null
+        }
+        if (!live && !named && role == null && described == null && valueText == null && checked == null && !selected &&
+            pressed == null && roleDescription == null && expanded == null && position <= 0 && setSize <= 0
         ) {
+            target.accessibilityDelegate = null
             return
         }
 
@@ -1106,11 +1281,35 @@ class WidgetHost(
                     info: AccessibilityNodeInfo,
                 ) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
+                    if (live || host.isClickable) sayEveryChange(info)
+
+                    if (host in quiet && host.accessibilityLiveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE) {
+                        info.liveRegion = View.ACCESSIBILITY_LIVE_REGION_NONE
+                    }
+
+                    if (host is EditText && label != null) {
+                        // TalkBack reads what a field holds and then its hint,
+                        // and never its content description.
+                        info.contentDescription = null
+                        info.hintText = label
+
+                        if (host.text.isEmpty()) {
+                            info.text = listOfNotNull(label, host.hint).distinct().joinToString(", ")
+                            info.isShowingHintText = true
+                        }
+                    } else if (group && !live && holdsParts(host as ViewGroup)) {
+                        // A view that has a content description is read as that
+                        // alone, whatever is inside. The name of a live region
+                        // is its news.
+                        info.contentDescription = null
+
+                        if (Build.VERSION.SDK_INT >= 34 && role !in CELLS) info.containerTitle = label
+                    }
                     // TalkBack announces the class name as the control's
                     // kind; the shared resolver already folded labels and
                     // relationships into contentDescription.
                     when (role) {
-                        "button", "option", "tab", "treeitem" -> {
+                        "button", "menuitem", "option", "tab", "treeitem" -> {
                             info.className = "android.widget.Button"
                         }
 
@@ -1146,55 +1345,157 @@ class WidgetHost(
                             info.className = "android.widget.TextView"
                         }
 
-                        "menuitem" -> {
-                            info.className = "android.widget.MenuItem"
+                        "combobox" -> {
+                            info.className = "android.widget.Spinner"
+                        }
+
+                        // What Material's tabs say they are. TalkBack doesn't
+                        // count the tabs of a `TabWidget`.
+                        "tablist" -> {
+                            info.className = "android.widget.HorizontalScrollView"
                         }
                     }
 
                     if (heading && Build.VERSION.SDK_INT >= 28) info.isHeading = true
-                    described?.let { info.hintText = it }
+                    // A field's hint is its placeholder, so a description goes
+                    // beside it.
+                    described?.let { if (Build.VERSION.SDK_INT >= 28) info.tooltipText = it else info.hintText = it }
 
                     if (valueText != null && Build.VERSION.SDK_INT >= 30) {
                         info.stateDescription = valueText
                     }
-                    when (checked) {
+                    // A toggle button is on or off, where a button is only pressed.
+                    if (pressed != null) info.className = "android.widget.ToggleButton"
+                    roleDescription?.let { info.extras.putCharSequence("AccessibilityNodeInfo.roleDescription", it) }
+
+                    when (checked ?: pressed) {
                         "true" -> {
                             info.isCheckable = true
                             info.isChecked = true
+
+                            if (Build.VERSION.SDK_INT >= 30 && valueText == null && info.className in TOGGLES) {
+                                info.stateDescription = ToggleButton(host.context).textOn
+                            }
                         }
 
                         "false" -> {
                             info.isCheckable = true
                             info.isChecked = false
+
+                            if (Build.VERSION.SDK_INT >= 30 && valueText == null && info.className in TOGGLES) {
+                                info.stateDescription = ToggleButton(host.context).textOff
+                            }
                         }
 
-                        // TalkBack has no mixed check state; expose it as
-                        // checkable and let the value text carry the detail.
+                        // TalkBack would call this state "not checked", so the
+                        // app has a word for it.
                         "mixed" -> {
                             info.isCheckable = true
+                            info.isChecked = false
+
+                            if (Build.VERSION.SDK_INT >= 30 && valueText == null) info.stateDescription = mixedLabel
                         }
                     }
 
                     if (selected) info.isSelected = true
+                    // TalkBack tells the state from what is left to do: it calls
+                    // a view that can be expanded collapsed.
                     expanded?.let {
                         info.addAction(
-                            if (it) AccessibilityNodeInfo.ACTION_EXPAND else AccessibilityNodeInfo.ACTION_COLLAPSE,
+                            if (it) {
+                                AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE
+                            } else {
+                                AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND
+                            },
                         )
                     }
 
-                    if (position > 0 && setSize > 0) {
-                        info.collectionItemInfo =
-                            AccessibilityNodeInfo.CollectionItemInfo.obtain(
-                                0,
-                                1,
-                                position - 1,
-                                1,
-                                heading,
-                            )
+                    count(host, info, position, setSize)
+                }
+
+                override fun performAccessibilityAction(
+                    host: View,
+                    action: Int,
+                    args: Bundle?,
+                ): Boolean {
+                    // Opening and closing is what pressing the control does.
+                    if (expanded != null &&
+                        (action == AccessibilityNodeInfo.ACTION_EXPAND || action == AccessibilityNodeInfo.ACTION_COLLAPSE)
+                    ) {
+                        return host.isEnabled && host.performClick()
                     }
+
+                    return super.performAccessibilityAction(host, action, args)
                 }
             }
     }
+
+    /** Says how many items or cells there are, and which of them this is. */
+    private fun count(
+        host: View,
+        info: AccessibilityNodeInfo,
+        position: Int,
+        setSize: Int,
+    ) {
+        val role = roles[host]
+
+        if (role in TABLES) {
+            val rows = inside(host, ROW).map { inside(it, CELLS).size }
+            info.collectionInfo = AccessibilityNodeInfo.CollectionInfo.obtain(rows.size, rows.maxOrNull() ?: 0, false)
+        } else if (role in LISTS) {
+            val across = role == "tablist"
+            val items = inside(host, LISTED)
+            val size = items.firstNotNullOfOrNull(setSizes::get) ?: items.size
+            info.collectionInfo =
+                AccessibilityNodeInfo.CollectionInfo.obtain(if (across) 1 else size, if (across) size else 1, false)
+        }
+
+        if (role in CELLS) {
+            val row = around(host, ROW) ?: return
+            val table = around(row, TABLES) ?: return
+            info.place(inside(table, ROW).indexOf(row), inside(row, CELLS).indexOf(host), role in HEADERS)
+        } else {
+            val list = if (role in LISTED) around(host, LISTS) else null
+
+            if (list == null && (position <= 0 || setSize <= 0)) return
+            val index = if (position > 0) position - 1 else inside(checkNotNull(list), LISTED).indexOf(host)
+
+            if (roles[list] == "tablist") info.place(0, index, false) else info.place(index, 0, false)
+        }
+    }
+
+    private fun AccessibilityNodeInfo.place(
+        row: Int,
+        column: Int,
+        heading: Boolean,
+    ) {
+        collectionItemInfo = AccessibilityNodeInfo.CollectionItemInfo.obtain(row, 1, column, 1, heading, isSelected)
+    }
+
+    /** The views inside [view] with one of [wanted] roles, without those inside one of them, in order. */
+    private fun inside(
+        view: View,
+        wanted: Set<String>,
+    ): List<View> {
+        val group = view as? ViewGroup ?: return emptyList()
+
+        return (0 until group.childCount).map(group::getChildAt).flatMap { child ->
+            if (roles[child] in wanted) listOf(child) else inside(child, wanted)
+        }
+    }
+
+    /** The nearest view around [view] with one of [wanted] roles. */
+    private fun around(
+        view: View,
+        wanted: Set<String>,
+    ): View? = generateSequence(view.parent as? View) { it.parent as? View }.firstOrNull { roles[it] in wanted }
+
+    private fun holdsParts(group: ViewGroup): Boolean =
+        (0 until group.childCount).map(group::getChildAt).any { child ->
+            child.visibility == View.VISIBLE &&
+                child.importantForAccessibility != View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS &&
+                (child.isImportantForAccessibility || (child is ViewGroup && holdsParts(child)))
+        }
 
     private fun update(node: Node) {
         val props = node.props
@@ -1225,7 +1526,7 @@ class WidgetHost(
 
         applyAccessibility(target, props)
         // A labelled drawing is an image; an unlabelled one is decoration.
-        if (control is VectorView && !props.optBoolean("aria_hidden")) {
+        if (control is VectorView && props.optJSONObject("aria")?.optBoolean("aria_hidden") != true) {
             control.importantForAccessibility =
                 if (label != null) View.IMPORTANT_FOR_ACCESSIBILITY_YES else View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
@@ -1241,11 +1542,15 @@ class WidgetHost(
             control.background = if (sharedPaint) null else node.nativeBackground
 
             if (!sharedPaint) {
+                // The app's own text color goes with its page, whatever the theme is, so the fill suits the text:
+                // of the two below, the one it stands out from more.
+                val onDark =
+                    if (props.isNull("color")) dark else android.graphics.Color.luminance(foregroundColor) > 0.24f
                 control.backgroundTintList =
                     ColorStateList.valueOf(
                         if (control is EditText) {
                             foregroundColor
-                        } else if (dark) {
+                        } else if (onDark) {
                             0xff424242.toInt()
                         } else {
                             0xffe0e0e0.toInt()
@@ -1287,12 +1592,16 @@ class WidgetHost(
                 }
 
             if (control is EditText) {
-                val value = props.string("value") ?: props.string("text") ?: ""
-                if (control.text.toString() != value) {
-                    val start = control.selectionStart.coerceAtLeast(0).coerceAtMost(value.length)
-                    val end = control.selectionEnd.coerceAtLeast(0).coerceAtMost(value.length)
+                // A field without a text belongs to the person typing in it.
+                val value = fieldText(props)
+                if (value != null && control.text.toString() != value) {
+                    // The cursor of a field being typed in stays before the same text
+                    // as it was, or as far along as the new text reaches.
+                    val cursor = control.selectionEnd.coerceAtLeast(0)
+                    val after = control.text.substring(cursor)
+                    val typing = control.isFocused && value.endsWith(after)
                     control.setText(value)
-                    control.setSelection(start, end)
+                    control.setSelection(if (typing) value.length - after.length else cursor.coerceAtMost(value.length))
                 }
 
                 control.hint = props.string("placeholder")
@@ -1376,11 +1685,23 @@ class WidgetHost(
         }
         when (control) {
             is CompoundButton -> {
-                control.isChecked = props.optBoolean("checked")
+                val accent = props.color("color", 0xff2563eb.toInt())
+                val mixed = control is HalfCheckBox && props.mixed()
+                (control as? HalfCheckBox)?.mixed = mixed
+                control.isChecked = props.optBoolean("checked") && !mixed
                 val tint =
                     ColorStateList(
                         arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                        intArrayOf(props.color("color", 0xff2563eb.toInt()), if (dark) 0xffbbbbbb.toInt() else 0xff616161.toInt()),
+                        intArrayOf(
+                            accent,
+                            if (mixed) {
+                                accent
+                            } else if (dark) {
+                                0xffbbbbbb.toInt()
+                            } else {
+                                0xff616161.toInt()
+                            },
+                        ),
                     )
 
                 if (control is Switch) {
@@ -1430,12 +1751,11 @@ class WidgetHost(
                     if (source != null && source.startsWith(ASSET_SCHEME)) {
                         control.setImageBitmap(assetBitmap(source))
                     } else if (source != null) {
-                        val uri = Uri.parse(source)
-                        require(uri.scheme == null || uri.scheme == "file" || uri.scheme == "android.resource") {
-                            "Images require an asset://, local file, or android.resource URI"
-                        }
+                        control.setImageURI(localImage(source))
 
-                        control.setImageURI(if (uri.scheme == null) Uri.fromFile(java.io.File(source)) else uri)
+                        if (control.drawable == null) {
+                            unreadableImage("Image $source is not a picture in a local file or resource")
+                        }
                     }
                 }
             }
@@ -1448,16 +1768,35 @@ class WidgetHost(
         outer.invalidate()
     }
 
-    /**
-     * `asset://<path>`: a file in the app's `assets/` folder, packed under the APK's `assets/`.
-     * A debuggable build stops on a missing asset; a release build logs it and shows nothing.
-     */
+    /** The URI of a `file://` or `android.resource://` source or a file's own path, or null for any other. */
+    private fun localImage(source: String): Uri? {
+        val uri = Uri.parse(source)
+
+        return when (uri.scheme) {
+            null -> Uri.fromFile(java.io.File(source))
+            "file", "android.resource" -> uri
+            else -> null
+        }
+    }
+
+    /** A debuggable build stops on a picture it cannot show; a release build logs it and shows nothing. */
+    private fun unreadableImage(message: String) {
+        check(context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) { message }
+        android.util.Log.e("leptoskit", message)
+    }
+
+    /** `asset://<path>`: a file in the app's `assets/` folder, packed under the APK's `assets/`. */
     private fun assetBitmap(source: String): Bitmap? {
         val relative = source.removePrefix(ASSET_SCHEME)
-        require(
+        val inside =
             relative.isNotEmpty() && '\\' !in relative && '\u0000' !in relative &&
-                relative.split('/').none { it.isEmpty() || it == "." || it == ".." },
-        ) { "$source is not an asset path inside the app's assets folder" }
+                relative.split('/').none { it.isEmpty() || it == "." || it == ".." }
+
+        if (!inside) {
+            unreadableImage("$source is not an asset path inside the app's assets folder")
+            return null
+        }
+
         val path = "assets/$relative"
         val bitmap =
             try {
@@ -1467,9 +1806,7 @@ class WidgetHost(
             }
 
         if (bitmap == null) {
-            val message = "Image $source is not in the app, or is not a PNG, JPEG, or WebP (looked for $path in the APK's assets)"
-            check(context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) { message }
-            android.util.Log.e("leptoskit", message)
+            unreadableImage("Image $source is not in the app, or is not a PNG, JPEG, or WebP (looked for $path in the APK's assets)")
         }
 
         return bitmap
@@ -1572,6 +1909,9 @@ class WidgetHost(
         scroll.horizontal.requestLayout()
     }
 
+    /** The text the app gives a field. */
+    private fun fieldText(props: JSONObject): String? = props.string("value") ?: props.string("text")
+
     private fun emit(
         id: Long,
         kind: Int,
@@ -1597,6 +1937,45 @@ class WidgetHost(
                 refresh()
             }
         }
+    }
+
+    /** Scrolls a view to the offset it was given, once its content is laid out. */
+    private fun scrollToOffset(node: Node) {
+        val scroll = node.scroll ?: return
+        val offset = node.props.optJSONObject("scroll_offset") ?: return
+        val x = px(offset.getDouble("x")).roundToInt()
+        val y = px(offset.getDouble("y")).roundToInt()
+        val animated = offset.optBoolean("animated")
+        val move = {
+            if (animated) {
+                scroll.horizontal.smoothScrollTo(x, 0)
+                scroll.vertical.smoothScrollTo(0, y)
+            } else {
+                scroll.horizontal.scrollTo(x, 0)
+                scroll.vertical.scrollTo(0, y)
+            }
+        }
+
+        if (scroll.horizontal.isLaidOut && !scroll.horizontal.isLayoutRequested) return move()
+
+        scroll.horizontal.addOnLayoutChangeListener(
+            object : View.OnLayoutChangeListener {
+                override fun onLayoutChange(
+                    view: View,
+                    left: Int,
+                    top: Int,
+                    right: Int,
+                    bottom: Int,
+                    oldLeft: Int,
+                    oldTop: Int,
+                    oldRight: Int,
+                    oldBottom: Int,
+                ) {
+                    view.removeOnLayoutChangeListener(this)
+                    move()
+                }
+            },
+        )
     }
 
     private fun scrollEvent(
@@ -2128,7 +2507,6 @@ class WidgetHost(
 
         override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(info)
-            info.className = Button::class.java.name
             info.isClickable = isEnabled
 
             if (isEnabled) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
@@ -2171,6 +2549,71 @@ class WidgetHost(
         /** A `Modal` or `Popover` asks to be closed. */
         private const val DISMISS = 12
 
+        /** Words for roles that no class of Android's stands for, for an app without its own. */
+        private val ROLE_WORDS = mapOf("link" to "Link", "tab" to "Tab")
+
+        /** In milliseconds. Android sends one change of a view twice within a few of them. */
+        private const val CHANGE_PAUSE = 100L
+
+        /** Has TalkBack say each change of a view, as Android's support library asks for it. */
+        private fun sayEveryChange(info: AccessibilityNodeInfo) {
+            if (Build.VERSION.SDK_INT >= 34) {
+                info.minDurationBetweenContentChanges = Duration.ofMillis(CHANGE_PAUSE)
+            } else {
+                info.extras.putLong(
+                    "androidx.view.accessibility.AccessibilityNodeInfoCompat.MIN_DURATION_BETWEEN_CONTENT_CHANGES_KEY",
+                    CHANGE_PAUSE,
+                )
+            }
+        }
+
+        /** The classes TalkBack reads as on or off, from their state in words. */
+        private val TOGGLES = setOf("android.widget.Switch", "android.widget.ToggleButton")
+
+        private val HEADERS = setOf("columnheader", "rowheader")
+
+        private val CELLS = HEADERS + setOf("cell", "gridcell")
+
+        private val ROW = setOf("row")
+
+        private val TABLES = setOf("table", "grid", "treegrid")
+
+        /** Roles whose items TalkBack counts, and those of the items. */
+        private val LISTS = setOf("list", "listbox", "menu", "menubar", "radiogroup", "tablist", "tree", "feed")
+
+        private val LISTED =
+            setOf("listitem", "option", "menuitem", "menuitemcheckbox", "menuitemradio", "radio", "tab", "treeitem", "article")
+
+        /** Parts of a list or a table that TalkBack stops at once, for all the text in them. */
+        private val ITEMS = CELLS + setOf("listitem", "treeitem")
+
+        /** Roles read as one thing. The same list as `Role::reads_as_one` in `leptoskit_native`. */
+        private val READ_AS_ONE =
+            setOf(
+                "button",
+                "checkbox",
+                "heading",
+                "img",
+                "link",
+                "math",
+                "menuitem",
+                "menuitemcheckbox",
+                "menuitemradio",
+                "meter",
+                "option",
+                "paragraph",
+                "progressbar",
+                "radio",
+                "scrollbar",
+                "separator",
+                "slider",
+                "switch",
+                "tab",
+                "term",
+                "time",
+                "tooltip",
+            )
+
         private val RADIO_KEYS =
             setOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)
 
@@ -2209,7 +2652,7 @@ class WidgetHost(
             val paint =
                 TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                     textSize = fontSize * density
-                    typeface = Typeface.create(Typeface.DEFAULT, weight, false)
+                    typeface = TextLayout.typeface(weight)
                 }
             val desired = Layout.getDesiredWidth(text, paint)
             val limit =
@@ -2276,8 +2719,33 @@ private fun autofillHint(token: String): String? =
  * of a word whose ink reaches past its advances.
  */
 internal object TextLayout {
+    /** The size of body text at the standard setting, to which `TextScale` applies the whole factor. */
+    private const val BODY_TEXT = 17f
     private const val BREAK_STRATEGY = Layout.BREAK_STRATEGY_SIMPLE
     private const val HYPHENATION = Layout.HYPHENATION_FREQUENCY_NONE
+
+    /**
+     * How much larger than usual the user wants body text. Android 14 scales large text less than small
+     * text, so this asks about body text rather than reading `fontScale`.
+     */
+    fun scale(metrics: DisplayMetrics): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, BODY_TEXT, metrics) / metrics.density / BODY_TEXT
+
+    /** How much heavier than the app asks for every text view draws, for someone who turned on bold text. */
+    @Volatile private var heavier = 0
+
+    fun follow(configuration: Configuration) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val adjustment = configuration.fontWeightAdjustment
+        heavier = if (adjustment == Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED) 0 else adjustment
+    }
+
+    /** The typeface a text view given the system font at CSS [weight] draws in. */
+    fun typeface(weight: Int): Typeface {
+        val drawn = (weight + heavier).coerceIn(FontStyle.FONT_WEIGHT_MIN, FontStyle.FONT_WEIGHT_MAX)
+
+        return Typeface.create(Typeface.DEFAULT, drawn, false)
+    }
 
     /** Lays [text] out in [width] pixels as a text view given [apply] would. */
     fun layout(
@@ -2370,6 +2838,33 @@ internal class ExactLineHeightSpan(
         }
     }
 }
+
+/** A checkbox that can be half ticked, for which Android has no picture: a line in its empty box. */
+private class HalfCheckBox(
+    context: Context,
+) : CheckBox(context) {
+    var mixed = false
+        set(value) {
+            if (field != value) invalidate()
+            field = value
+        }
+
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        if (!mixed) return
+        val box = buttonDrawable?.bounds ?: return
+        // Android draws the box on a grid of 32, 18 wide.
+        val unit = box.width() / 32f
+        line.color = buttonTintList?.getColorForState(drawableState, 0) ?: currentTextColor
+        val x = scrollX + box.exactCenterX()
+        canvas.drawRect(x - 5 * unit, box.exactCenterY() - unit, x + 5 * unit, box.exactCenterY() + unit, line)
+    }
+}
+
+/** Whether a `Checkbox` is half ticked, which is shown instead of `checked`. */
+private fun JSONObject.mixed(): Boolean = optJSONObject("extra")?.optJSONObject("indeterminate")?.optBoolean("Bool") == true
 
 private fun JSONObject.string(name: String): String? = if (isNull(name)) null else getString(name)
 

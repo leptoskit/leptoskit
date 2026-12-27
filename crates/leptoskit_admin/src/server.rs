@@ -457,12 +457,7 @@ async fn project(
 			.flatten()
 			.map(|service| {
 				service
-					.fleet(
-						&Principal::owner(),
-						&id,
-						proof.now.saturating_sub(3600),
-						proof.now,
-					)
+					.last_hour(&Principal::owner(), &id, proof.now)
 					.map_err(|error| error.to_string())
 			});
 		let context = infra::Context {

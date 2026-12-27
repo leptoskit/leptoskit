@@ -116,11 +116,134 @@ pub struct CloudConfig {
 	/// environment (`[cloud.storage.buckets.<name>]`).
 	#[serde(skip_serializing_if = "Option::is_none")]
 	pub storage: Option<CloudStorage>,
+	/// Synthetic test user and fixture seeding policy for LeptosKit Cloud's
+	/// per-environment Test & Seeding MCP (`[cloud.test_mcp]`).
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub test_mcp: Option<CloudTestMcp>,
 	/// Each environment's size, scale, and domains, by name, such as
 	/// `[cloud.environments.production]`. Production exists even when it
 	/// isn't listed.
 	#[serde(skip_serializing_if = "BTreeMap::is_empty")]
 	pub environments: BTreeMap<String, CloudEnvironment>,
+}
+
+/// `[cloud.test_mcp]`: synthetic test user and fixture seeding settings for
+/// LeptosKit Cloud's per-environment Test & Seeding MCP.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct CloudTestMcp {
+	/// Allowed email domains for synthetic test accounts in non-production
+	/// environments (defaults to `["test.invalid"]`).
+	#[serde(default = "default_test_domains")]
+	pub allowed_domains: Vec<String>,
+	/// Maximum active synthetic test accounts allowed simultaneously in a
+	/// non-production environment (default `200`, max `1000`).
+	#[cfg_attr(feature = "schema", schemars(range(min = 1, max = 1000)))]
+	#[serde(default = "default_non_prod_max_users")]
+	pub max_active_users: u32,
+	/// Maximum TTL in minutes for synthetic test accounts in non-production
+	/// environments (default `4320` = 72 hours, max `10080` = 7 days).
+	#[cfg_attr(feature = "schema", schemars(range(min = 1, max = 10080)))]
+	#[serde(default = "default_non_prod_max_ttl")]
+	pub max_ttl_minutes: u32,
+	/// Whether the Test MCP may invoke app `#[rpc::*]` operations acting as
+	/// a synthetic test account in non-production environments (default `true`).
+	#[serde(default = "default_true")]
+	pub rpc_bridge: bool,
+	/// Explicit app-side opt-in and hard bounds for protected/production
+	/// environments (`[cloud.test_mcp.production]`). Even when `allow_canary`
+	/// is `true`, production Test MCP stays closed until a Cloud Owner or
+	/// Admin activates a break-glass window or canary mode with fresh MFA.
+	#[serde(default)]
+	pub production: CloudProductionTestMcp,
+}
+
+impl Default for CloudTestMcp {
+	fn default() -> Self {
+		Self {
+			allowed_domains: default_test_domains(),
+			max_active_users: default_non_prod_max_users(),
+			max_ttl_minutes: default_non_prod_max_ttl(),
+			rpc_bridge: true,
+			production: CloudProductionTestMcp::default(),
+		}
+	}
+}
+
+/// `[cloud.test_mcp.production]`: explicit app-side opt-in and bounds for
+/// synthetic canary verification in `production`-kind / protected environments.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, default)]
+pub struct CloudProductionTestMcp {
+	/// Opts the compiled application into accepting Cloud-signed synthetic
+	/// canary requests on protected/production environments (default `false`).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub allow_canary: bool,
+	/// Allowed email domains for synthetic canary accounts in production
+	/// (defaults to `["canary.invalid", "test.invalid"]`).
+	#[serde(default = "default_prod_test_domains")]
+	pub allowed_domains: Vec<String>,
+	/// Non-operator app roles that synthetic canary accounts may be assigned in
+	/// production (default empty; `operator_roles` are always forbidden).
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub allowed_roles: Vec<String>,
+	/// Maximum active synthetic canary accounts allowed simultaneously in
+	/// production (default `10`, hard ceiling `50`).
+	#[cfg_attr(feature = "schema", schemars(range(min = 1, max = 50)))]
+	#[serde(default = "default_prod_max_users")]
+	pub max_active_users: u32,
+	/// Maximum TTL in minutes for synthetic canary accounts in production
+	/// (default `60`, hard ceiling `1440` = 24 hours).
+	#[cfg_attr(feature = "schema", schemars(range(min = 1, max = 1440)))]
+	#[serde(default = "default_prod_max_ttl")]
+	pub max_ttl_minutes: u32,
+	/// Whether synthetic canary accounts may invoke the RPC bridge in
+	/// production (default `false`).
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub allow_rpc_bridge: bool,
+}
+
+impl Default for CloudProductionTestMcp {
+	fn default() -> Self {
+		Self {
+			allow_canary: false,
+			allowed_domains: default_prod_test_domains(),
+			allowed_roles: Vec::new(),
+			max_active_users: default_prod_max_users(),
+			max_ttl_minutes: default_prod_max_ttl(),
+			allow_rpc_bridge: false,
+		}
+	}
+}
+
+fn default_test_domains() -> Vec<String> {
+	vec!["test.invalid".to_owned()]
+}
+
+fn default_prod_test_domains() -> Vec<String> {
+	vec!["canary.invalid".to_owned(), "test.invalid".to_owned()]
+}
+
+const fn default_non_prod_max_users() -> u32 {
+	200
+}
+
+const fn default_non_prod_max_ttl() -> u32 {
+	72 * 60
+}
+
+const fn default_prod_max_users() -> u32 {
+	10
+}
+
+const fn default_prod_max_ttl() -> u32 {
+	60
+}
+
+const fn default_true() -> bool {
+	true
 }
 
 /// `[cloud.storage]`: application-level S3-compatible object storage buckets
@@ -192,6 +315,10 @@ pub struct CloudEnvironment {
 	/// every live connection, so screens reconnect when it wakes.
 	#[serde(skip_serializing_if = "std::ops::Not::not")]
 	pub allow_sleep_with_live: bool,
+	/// Enables LeptosKit Cloud's Test & Seeding MCP for this non-production
+	/// environment (refused on `production`). Defaults to `false`.
+	#[serde(default, skip_serializing_if = "std::ops::Not::not")]
+	pub test_mcp: bool,
 	/// Custom hostnames the environment answers on, such as
 	/// `notes.example.com`: lower case, no wildcards.
 	#[serde(skip_serializing_if = "Vec::is_empty")]
@@ -262,6 +389,10 @@ pub struct ResolvedEnvironment {
 	pub database: ResolvedDatabase,
 	/// Custom hostnames, in the order the table lists them.
 	pub domains: Vec<Domain>,
+	/// Whether `[cloud.environments.<name>] test_mcp = true` was requested
+	/// (always `false` on `production`).
+	#[serde(skip_serializing_if = "std::ops::Not::not")]
+	pub test_mcp: bool,
 }
 
 /// A process's size and scale.
@@ -524,6 +655,92 @@ pub enum CloudError {
 		/// The bucket name as written.
 		name: String,
 	},
+	/// Static `test_mcp = true` was set on `[cloud.environments.production]`.
+	#[error(
+		"cloud.environments.production.test_mcp cannot be enabled statically; opt in on the app \
+		 with `[cloud.test_mcp.production] allow_canary = true` and open a break-glass window or \
+		 canary mode with `lk cloud test enable -e production`"
+	)]
+	ProductionTestMcpInEnv,
+	/// `[cloud.test_mcp]` contains an invalid setting.
+	#[error("cloud.test_mcp: {reason}")]
+	TestMcpInvalid {
+		/// What failed validation.
+		reason: String,
+	},
+}
+
+fn check_test_domain(label: &str, domain: &str) -> Result<(), CloudError> {
+	let trimmed = domain.trim();
+	let valid = !trimmed.is_empty()
+		&& trimmed.len() <= 253
+		&& trimmed.contains('.')
+		&& !trimmed.starts_with('.')
+		&& !trimmed.ends_with('.')
+		&& !trimmed.contains("..")
+		&& trimmed.bytes().all(|byte| {
+			byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
+		});
+	if !valid {
+		return Err(CloudError::TestMcpInvalid {
+			reason: format!(
+				"{label}: `{domain}` must be a lowercase DNS domain such as `test.invalid`"
+			),
+		});
+	}
+	Ok(())
+}
+
+fn check_test_mcp(cfg: &CloudTestMcp) -> Result<(), CloudError> {
+	if cfg.allowed_domains.is_empty() || cfg.allowed_domains.len() > 16 {
+		return Err(CloudError::TestMcpInvalid {
+			reason: "allowed_domains must contain 1 to 16 domains".to_owned(),
+		});
+	}
+	for domain in &cfg.allowed_domains {
+		check_test_domain("allowed_domains", domain)?;
+	}
+	if !(1..=1000).contains(&cfg.max_active_users) {
+		return Err(CloudError::TestMcpInvalid {
+			reason: "max_active_users must be between 1 and 1000".to_owned(),
+		});
+	}
+	if !(1..=10_080).contains(&cfg.max_ttl_minutes) {
+		return Err(CloudError::TestMcpInvalid {
+			reason: "max_ttl_minutes must be between 1 and 10080 (7 days)".to_owned(),
+		});
+	}
+	let prod = &cfg.production;
+	if prod.allowed_domains.is_empty() || prod.allowed_domains.len() > 16 {
+		return Err(CloudError::TestMcpInvalid {
+			reason: "production.allowed_domains must contain 1 to 16 domains".to_owned(),
+		});
+	}
+	for domain in &prod.allowed_domains {
+		check_test_domain("production.allowed_domains", domain)?;
+	}
+	if !(1..=50).contains(&prod.max_active_users) {
+		return Err(CloudError::TestMcpInvalid {
+			reason: "production.max_active_users must be between 1 and 50".to_owned(),
+		});
+	}
+	if !(1..=1440).contains(&prod.max_ttl_minutes) {
+		return Err(CloudError::TestMcpInvalid {
+			reason: "production.max_ttl_minutes must be between 1 and 1440 (24 hours)".to_owned(),
+		});
+	}
+	if prod.allowed_roles.len() > 32
+		|| prod
+			.allowed_roles
+			.iter()
+			.any(|role| role.trim().is_empty() || role.len() > 64)
+	{
+		return Err(CloudError::TestMcpInvalid {
+			reason: "production.allowed_roles entries must be non-empty (at most 32 roles, 64 chars each)"
+				.to_owned(),
+		});
+	}
+	Ok(())
 }
 
 impl CloudConfig {
@@ -553,6 +770,10 @@ impl CloudConfig {
 
 		if let Some(dockerfile) = &self.dockerfile {
 			check_dockerfile(dockerfile)?;
+		}
+
+		if let Some(test_mcp) = &self.test_mcp {
+			check_test_mcp(test_mcp)?;
 		}
 
 		let mut storage = BTreeMap::new();
@@ -703,11 +924,16 @@ impl Facts<'_> {
 			domains.push(domain);
 		}
 
+		if name == PRODUCTION && table.test_mcp {
+			return Err(CloudError::ProductionTestMcpInEnv);
+		}
+
 		Ok(ResolvedEnvironment {
 			app,
 			services,
 			database: self.database,
 			domains,
+			test_mcp: table.test_mcp,
 		})
 	}
 

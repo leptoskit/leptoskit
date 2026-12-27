@@ -25,6 +25,7 @@ private enum Wire {
 @MainActor
 public final class DocumentPickerPlugin: NSObject, NativePlugin {
     public let name = "document-picker"
+
     #if os(macOS)
     public let methods: [UInt32] = [Wire.open, Wire.nextDrop, Wire.readDrop, Wire.setDropAcceptance]
     private let drops = DocumentDrops()
@@ -50,6 +51,7 @@ public final class DocumentPickerPlugin: NSObject, NativePlugin {
         closed = true
         cancelSelection()
         reader?.cancel()
+
         #if os(macOS)
         drops.close()
         #endif
@@ -60,6 +62,7 @@ public final class DocumentPickerPlugin: NSObject, NativePlugin {
         guard !closed else { throw PluginError.cancelled }
 
         #if os(macOS)
+
         if method != Wire.open { return try await invokeDrop(method: method, payload: payload) }
         #endif
 
@@ -265,6 +268,7 @@ extension DocumentPickerPlugin {
             return try await drops.read(batch: words[0], index: words[1], limit: words[2])
         case Wire.setDropAcceptance:
             let words = try dropWords(payload, count: 1)
+
             guard words[0] <= 1 else { throw PluginError.invalidArgument }
 
             drops.setAccepting(words[0] == 1)

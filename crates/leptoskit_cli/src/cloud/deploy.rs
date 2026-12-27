@@ -2,6 +2,7 @@
 //! `status`, `logs`, `estimate`, and `open`.
 
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::io::IsTerminal as _;
 use std::io::Write as _;
@@ -23,6 +24,7 @@ use leptoskit_cloud::deployments::DeployConfig;
 use leptoskit_cloud::deployments::HostedService;
 use leptoskit_cloud::deployments::ServiceFacts;
 use leptoskit_cloud::projects;
+use leptoskit_cloud::size::DatabaseExtension;
 use leptoskit_config::DbDialect;
 use leptoskit_config::DbLiveCapture;
 use leptoskit_config::LeptoskitConfig;
@@ -233,16 +235,15 @@ fn detect_rust_toolchain(dir: &Path) -> Option<String> {
 #[cfg(test)]
 #[must_use]
 pub(crate) fn app_facts(config: &LeptoskitConfig) -> AppFacts {
-	app_facts_with_layout(config, None)
+	app_facts_with_layout(config, None).unwrap()
 }
 
 /// Derives control-plane [`AppFacts`] from a loaded `leptoskit.toml` and an
 /// optional resolved monorepo [`BuildLayout`].
-#[must_use]
 pub(crate) fn app_facts_with_layout(
 	config: &LeptoskitConfig,
 	layout: Option<&BuildLayout>,
-) -> AppFacts {
+) -> Result<AppFacts> {
 	let database = config.db.as_ref().map(|db| match db.dialect {
 		DbDialect::Sqlite => DatabaseDialect::Sqlite,
 		DbDialect::Postgres => DatabaseDialect::Postgres,
@@ -279,15 +280,50 @@ pub(crate) fn app_facts_with_layout(
 			)
 		})
 		.collect();
-	AppFacts {
+	let extensions = match (&config.db, layout) {
+		(Some(db), Some(layout)) if db.dialect == DbDialect::Postgres => {
+			let root = layout.app_dir.as_ref().map_or_else(
+				|| layout.context_root.clone(),
+				|dir| layout.context_root.join(dir),
+			);
+			migrated_extensions(&root.join(&db.migrations))?
+		}
+		_ => BTreeSet::new(),
+	};
+	Ok(AppFacts {
 		database,
+		extensions,
 		live,
 		services,
 		port: Some(config.serve.port),
 		app_dir: layout.and_then(|resolved| resolved.app_dir.clone()),
 		dockerfile: layout.and_then(|resolved| resolved.dockerfile.clone()),
 		toolchain: layout.and_then(|resolved| resolved.toolchain.clone()),
+	})
+}
+
+/// The extensions the migrations in `directory` create that the cloud must
+/// create for them. An app may not have a migration yet.
+fn migrated_extensions(directory: &Path) -> Result<BTreeSet<DatabaseExtension>> {
+	let mut extensions = BTreeSet::new();
+
+	if !directory.is_dir() {
+		return Ok(extensions);
 	}
+
+	for entry in std::fs::read_dir(directory)
+		.with_context(|| format!("Could not read {}.", directory.display()))?
+	{
+		let file = entry?.path().join("migration.sql");
+
+		if file.is_file() {
+			let sql = std::fs::read_to_string(&file)
+				.with_context(|| format!("Could not read {}.", file.display()))?;
+			extensions.extend(DatabaseExtension::created_by(&sql));
+		}
+	}
+
+	Ok(extensions)
 }
 
 /// The service the cloud serves itself that `service` is, if any: a
@@ -353,7 +389,7 @@ pub(super) fn estimate(args: &CloudArgs, context: &Context) -> Result<Value> {
 			environment,
 			config: Some(DeployConfig {
 				cloud: cloud.clone(),
-				app: app_facts_with_layout(&full_config, layout.as_ref()),
+				app: app_facts_with_layout(&full_config, layout.as_ref())?,
 			}),
 			rollback_to: None,
 		}) {
@@ -461,7 +497,7 @@ pub(super) fn launch(
 	let env_name = environment(args);
 	let deploy_config = DeployConfig {
 		cloud,
-		app: app_facts_with_layout(&full_config, Some(&layout)),
+		app: app_facts_with_layout(&full_config, Some(&layout))?,
 	};
 
 	let preview = context
@@ -514,6 +550,7 @@ pub(super) fn launch(
 						printable(&organization)
 					)
 				};
+
 				// The person's own "no" isn't a failure: said plainly.
 				return Err(crate::ui::Declined(format!(
 					"Launch cancelled: nothing shipped. The project `{project}` was made and linked \
@@ -557,7 +594,7 @@ pub(super) fn deploy(args: &CloudArgs, context: &Context, detach: bool) -> Resul
 	let env_name = environment(args);
 	let deploy_config = DeployConfig {
 		cloud,
-		app: app_facts_with_layout(&full_config, Some(&layout)),
+		app: app_facts_with_layout(&full_config, Some(&layout))?,
 	};
 
 	ship(
@@ -632,6 +669,7 @@ pub(crate) fn pack_project(
 	} else {
 		BTreeMap::new()
 	};
+
 	generated.extend(downloads);
 	archive::pack_with_app_assets(
 		&layout.context_root,
@@ -822,6 +860,7 @@ fn follow_deployment(
 /// expected to cost, on the plan named as the console names it.
 pub(super) fn launch_plan_text(preview: &deployments::ReleasePreview) -> String {
 	let mut text = String::new();
+
 	for line in &preview.lines {
 		let _ = writeln!(
 			text,
@@ -830,6 +869,7 @@ pub(super) fn launch_plan_text(preview: &deployments::ReleasePreview) -> String 
 			printable(line.detail.trim_end_matches('.'))
 		);
 	}
+
 	match &preview.cost {
 		deployments::PreviewCost::Estimate(estimate) => {
 			let money = |minor| leptoskit_cloud::billing::money(&estimate.currency, minor);
@@ -841,6 +881,7 @@ pub(super) fn launch_plan_text(preview: &deployments::ReleasePreview) -> String 
 			} else {
 				estimate.plan_name.clone()
 			};
+
 			let plan = printable(&plan);
 			// Nothing to pay is said as such, with the usage the plan
 			// covers, rather than as "$0.00".
@@ -867,6 +908,7 @@ pub(super) fn launch_plan_text(preview: &deployments::ReleasePreview) -> String 
 			);
 		}
 	}
+
 	text
 }
 
@@ -950,6 +992,7 @@ pub(super) fn failed_text(
 		(Blocker::SpendCapReached, Some(cap)) => cap.clone(),
 		_ => blocker.words().to_owned(),
 	};
+
 	let mut text = format!("Deployment #{number} failed {}: {why}.", stage.words());
 	for line in lines.iter().filter(|line| {
 		// A line that only says the headline's reason again adds nothing.
@@ -968,7 +1011,9 @@ pub(super) fn failed_text(
 			printable(line.detail.trim().trim_end_matches('.'))
 		);
 	}
+
 	let deploy = format!("`lk cloud deploy{flags}`");
+
 	let next = match blocker {
 		// Nothing ships, a rollback included: the cloud's own words for
 		// what lifts it are in the status.
@@ -1004,8 +1049,9 @@ pub(super) fn failed_text(
 			format!("The build's log is above. Fix what it says, then deploy again: {deploy}")
 		}
 		Blocker::BuilderUnavailable => format!(
-			"Nothing was built. Deploy again in a while ({deploy}); if it happens again, this \
-			 cloud's operators need to add a build worker."
+			"Nothing was built: no build worker asked for the job. Deploy again in a while \
+			 ({deploy}). If it happens again, this cloud's build worker is stopped, or it has \
+			 none: its operators see which with `lk cloud operator workers`."
 		),
 		Blocker::SchemaIncompatible => format!(
 			"Add the migration the new code needs (`lk db migration create <name>`), then deploy again: \
@@ -1039,10 +1085,12 @@ pub(super) fn failed_text(
 			),
 		},
 	};
+
 	// What was live before it is said as it is: serving, or in place but
 	// not answering; with nothing before it, nothing is said. A rollback is
 	// offered only where the cloud would take one.
 	let mut out = text;
+
 	match standing.serving {
 		Some(true) => out.push_str("\nThe deployment that was live before it keeps serving."),
 		Some(false) => {
@@ -1054,8 +1102,10 @@ pub(super) fn failed_text(
 		}
 		None => {}
 	}
+
 	out.push('\n');
 	out.push_str(&next);
+
 	if standing.roll_back {
 		let _ = write!(
 			out,
@@ -1063,6 +1113,7 @@ pub(super) fn failed_text(
 			 its number, `lk cloud rollback <number>{flags}` rolls back."
 		);
 	}
+
 	out
 }
 
@@ -1179,12 +1230,14 @@ pub(super) fn offers(args: &CloudArgs, context: &Context) -> Offers {
 				.find(|summary| summary.slug == organization)
 		})
 		.map(|summary| summary.role);
+
 	if role.is_some_and(|role| !role.allows(Permission::Deploy)) {
 		return Offers {
 			deploy: false,
 			roll_back: false,
 		};
 	}
+
 	let Ok(project) = context.project(args) else {
 		return Offers::EVERY;
 	};
@@ -1198,6 +1251,7 @@ pub(super) fn offers(args: &CloudArgs, context: &Context) -> Offers {
 		.map_or(true, |status| {
 			status.can_roll_back && status.suspended != Some(SuspendReason::SpendCapReached)
 		});
+
 	Offers {
 		deploy: true,
 		roll_back,
@@ -1302,15 +1356,18 @@ pub(super) fn status_text(
 	if let Some(stopped) = &status.stopped {
 		lines.push(super::transport::sentence(stopped));
 	}
+
 	// While the cloud has it stopped, or its app is down, its address
 	// answers nothing, and what its processes last reported is history:
 	// said as the console says it.
 	let silent = match status.suspended {
 		Some(SuspendReason::IdleHibernation) => Some("while it's hibernating"),
 		Some(_) => Some("while it's stopped"),
+
 		None if app_failed => Some("while its app is down"),
 		None => None,
 	};
+
 	if let Some(hostname) = &status.hostname {
 		lines.push(match silent {
 			Some(silent) => format!("{} isn't answering {silent}.", printable(hostname)),
@@ -1323,6 +1380,7 @@ pub(super) fn status_text(
 	} else {
 		&status.processes[..]
 	};
+
 	for process in processes {
 		let state = match &process.state {
 			ProcessCondition::Ready => format!(
@@ -1350,11 +1408,13 @@ pub(super) fn status_text(
 				format!("failed: {reason}")
 			}
 		};
+
 		let restarts = match process.restarts {
 			0 => String::new(),
 			1 => " (restarted once)".to_owned(),
 			count => format!(" (restarted {count} times)"),
 		};
+
 		lines.push(format!("`{}` {state}{restarts}.", printable(&process.name)));
 		// What the console's failed card offers under it: its last lines
 		// from the past day (the default window is an hour, and a failure
@@ -1365,12 +1425,14 @@ pub(super) fn status_text(
 			} else {
 				String::new()
 			};
+
 			lines.push(format!(
 				"  Its last lines from the past day say why: `lk cloud logs --since-minutes \
 				 1440{which}`"
 			));
 		}
 	}
+
 	if offers.roll_back
 		&& status.can_roll_back
 		&& processes
@@ -1388,13 +1450,17 @@ pub(super) fn status_text(
 	if status.scale_pending && status.suspended.is_none() {
 		lines.push("Its saved scale waits for its next deployment.".to_owned());
 	}
+
 	match result["reported_at"].as_str() {
 		Some(at) => lines.push(format!("Reported {}.", when(at))),
+
 		None if status.hostname.is_some() => {
 			lines.push("Not heard from yet.".to_owned());
 		}
+
 		None => {}
 	}
+
 	super::transport::scope_environment_commands(&lines.join("\n"), scope, environment)
 }
 
@@ -1429,6 +1495,7 @@ pub(super) fn logs(
 		let mut last = std::collections::VecDeque::new();
 		let mut after = None;
 		let mut retention_days = 0;
+
 		for _ in 0..MAX_LOG_PAGES {
 			let page = context.client.runtime_logs(deployments::RuntimeLogs {
 				organization: organization.clone(),
@@ -1442,10 +1509,13 @@ pub(super) fn logs(
 			})?;
 			retention_days = page.retention_days;
 			let more = page.next.filter(|_| !page.lines.is_empty());
+
 			last.extend(page.lines);
+
 			while last.len() > keep {
 				last.pop_front();
 			}
+
 			match more {
 				Some(next) => after = Some(next),
 				None => break,
@@ -1480,12 +1550,14 @@ pub(super) fn logs(
 				anstream::println!("[{prefix}] {}", printable(&line.text));
 			}
 		}
+
 		// The next poll starts after the last line shown: the server only
 		// says `next` for a full page, so a quiet app's lines would
 		// otherwise print again on every poll.
 		if let Some(line) = page.lines.last() {
 			after = Some(line.n);
 		}
+
 		std::thread::sleep(POLL);
 	}
 }
@@ -1499,11 +1571,13 @@ pub(super) fn logs_text(result: &Value, since_minutes: Option<u32>) -> String {
 		.and_then(Value::as_array)
 		.map(Vec::as_slice)
 		.unwrap_or_default();
+
 	if lines.is_empty() {
 		// The server reads no further back than it keeps logs, whatever
 		// `--since-minutes` asks, so the hint says how far that is, and
 		// says nothing of reading further once the window holds all of it.
 		let kept = result.get("retention_days").and_then(Value::as_u64);
+
 		if let (Some(days @ 1..), Some(minutes)) = (kept, since_minutes)
 			&& u64::from(minutes) >= days * 24 * 60
 		{
@@ -1513,6 +1587,7 @@ pub(super) fn logs_text(result: &Value, since_minutes: Option<u32>) -> String {
 				format!("No log lines in the past {days} days, which is all this cloud keeps.")
 			};
 		}
+
 		return match kept {
 			Some(1) => "No log lines in that window. This cloud keeps a day of them; pass \
 			            `--since-minutes` to read further back within it."
@@ -1525,6 +1600,7 @@ pub(super) fn logs_text(result: &Value, since_minutes: Option<u32>) -> String {
 				.to_owned(),
 		};
 	}
+
 	lines
 		.iter()
 		.map(|line| {
@@ -1554,9 +1630,11 @@ pub(super) fn open(args: &CloudArgs, context: &Context, print_only: bool) -> Res
 			"Nothing has shipped to {} yet, so it has no address to open.",
 			printable(&env_name)
 		);
+
 		if offers(args, context).deploy {
 			bail!("{nothing} `lk cloud deploy`, in the app's folder, ships it.");
 		}
+
 		bail!("{nothing}");
 	};
 	let url = format!("https://{host}");
@@ -1585,6 +1663,7 @@ mod tests {
 		std::fs::write(root.path().join("leptoskit.toml"), raw).unwrap();
 		let config = LeptoskitConfig::load_from(root.path()).unwrap();
 		let layout = resolve_build_layout(root.path(), &config).unwrap();
+
 		let packed = pack_project(&layout, &config, BTreeMap::new()).unwrap();
 		assert_eq!(packed.files, ["leptoskit.toml"]);
 		assert_eq!(
@@ -1711,6 +1790,35 @@ url = "https://api.example.com"
 	}
 
 	#[test]
+	fn app_facts_name_the_extensions_postgres_migrations_create() {
+		let dir = tempfile::tempdir().unwrap();
+		let root = dir.path();
+		let migration = root.join("backend/migrations/20261224T080000_places");
+		std::fs::create_dir_all(&migration).unwrap();
+		std::fs::write(
+			migration.join("migration.sql"),
+			"CREATE EXTENSION IF NOT EXISTS postgis;\n",
+		)
+		.unwrap();
+		let extensions = |dialect: &str| {
+			let toml = format!(
+				"schema_version = 0\n[app]\nname = \"demo\"\n[db]\ndialect = \
+				 \"{dialect}\"\nmigrations = \"backend/migrations\"\n"
+			);
+			let config = LeptoskitConfig::from_toml(&toml, root).unwrap();
+			let layout = resolve_build_layout(root, &config).unwrap();
+			app_facts_with_layout(&config, Some(&layout))
+				.unwrap()
+				.extensions
+		};
+		assert_eq!(
+			extensions("postgres"),
+			BTreeSet::from([DatabaseExtension::Postgis])
+		);
+		assert_eq!(extensions("sqlite"), BTreeSet::new());
+	}
+
+	#[test]
 	fn resolve_build_layout_handles_explicit_context_and_workspace_auto_detection() {
 		let dir = tempfile::tempdir().unwrap();
 		let root = dir.path();
@@ -1757,7 +1865,7 @@ project = "canvist-cloud"
 		);
 		assert_eq!(auto_layout.toolchain.as_deref(), Some("1.96.0"));
 
-		let facts = app_facts_with_layout(&auto_cfg, Some(&auto_layout));
+		let facts = app_facts_with_layout(&auto_cfg, Some(&auto_layout)).unwrap();
 		assert_eq!(facts.port, Some(8080));
 		assert_eq!(facts.app_dir.as_deref(), Some("services/cloud"));
 		assert_eq!(

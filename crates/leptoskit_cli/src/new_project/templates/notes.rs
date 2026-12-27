@@ -11,6 +11,7 @@
 use __CRATE___shared::AddNote;
 use __CRATE___shared::Notes as NotesQuery;
 use __CRATE___shared::PublicNote;
+use leptoskit::prelude::Alert;
 use leptoskit::prelude::Button;
 use leptoskit::prelude::Element;
 use leptoskit::prelude::For;
@@ -20,6 +21,7 @@ use leptoskit::prelude::Heading;
 use leptoskit::prelude::RwSignal;
 use leptoskit::prelude::Set;
 use leptoskit::prelude::Show;
+use leptoskit::prelude::Status;
 use leptoskit::prelude::Text;
 use leptoskit::prelude::TextInput;
 use leptoskit::prelude::View;
@@ -123,7 +125,7 @@ impl Notes {
 		let this = self.clone();
 
 		View()
-			.class("w-full max-w-[640px] gap-4 p-6 bg-slate-950 text-white")
+			.class("w-full max-w-[640px] gap-4 p-6")
 			.child(Heading(1, "Notes").class("text-3xl font-bold"))
 			.child(
 				Text("Write a note and keep track of what matters.")
@@ -134,6 +136,7 @@ impl Notes {
 					.class("flex-row items-center gap-2")
 					.child(
 						TextInput()
+							.aria_label("Note")
 							.placeholder("Write a note")
 							.value(draft.get_untracked())
 							.on_change(move |text| {
@@ -152,20 +155,20 @@ impl Notes {
 			)
 			.child(Show(
 				move || problem.get().is_some(),
-				move || Text(problem.get().unwrap_or_default()).class("text-sm text-rose-400"),
+				move || Alert(problem.get().unwrap_or_default()).class("text-sm text-rose-400"),
 			))
 			.child(Show(
 				move || save.is_pending(),
-				|| Text("Saving…").class("text-sm text-slate-300"),
+				|| Status("Saving…").class("text-sm text-slate-300"),
 			))
 			.child(Show(
 				move || save.is_success(),
-				|| Text("Saved.").class("text-sm text-emerald-400"),
+				|| Status("Saved.").class("text-sm text-emerald-400"),
 			))
 			.child(Show(
 				move || save.is_error(),
 				move || {
-					Text(save.error().map_or_else(
+					Alert(save.error().map_or_else(
 						|| "The note couldn't be saved.".to_owned(),
 						|error| format!("The note couldn't be saved: {}", error.message()),
 					))
@@ -193,12 +196,12 @@ impl Notes {
 			)
 			.child(Show(
 				move || list.is_loading(),
-				|| Text("Loading notes…").class("text-slate-300"),
+				|| Status("Loading notes…").class("text-slate-300"),
 			))
 			.child(Show(
 				move || list.is_error() && list.data().is_none(),
 				move || {
-					Text(list.error().map_or_else(
+					Alert(list.error().map_or_else(
 						|| "The notes couldn't be loaded.".to_owned(),
 						|error| format!("The notes couldn't be loaded: {}", error.message()),
 					))

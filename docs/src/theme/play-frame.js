@@ -69,16 +69,32 @@
 		}
 	});
 
+	// A browser extension, such as a crypto wallet, injects its scripts into
+	// every frame, and their failures ("Failed to connect to MetaMask") reach
+	// this frame's listeners too. They are not the app's, so only errors
+	// that come from the page's own code are reported.
+	const extensionUrl =
+		/(?:chrome|moz|safari|safari-web|ms-browser)-extension:\/\//;
+	const fromExtension = (error) => {
+		const frames = String(error?.stack ?? "").split("\n")
+			.filter((line) => /:\d+:\d+\)?\s*$/.test(line));
+		return frames.length > 0 && frames.every((line) => extensionUrl.test(line));
+	};
+
 	// "ResizeObserver loop completed with undelivered notifications" is the
 	// browser noting that a resize waits a frame, not an error in the app:
 	// it comes as the frame is refitted, and the app carries on.
 	addEventListener("error", (event) => {
 		const message = String(event.message || "an error");
 		if (!event.error && /ResizeObserver loop/.test(message)) return;
+		if (extensionUrl.test(event.filename ?? "") || fromExtension(event.error)) {
+			return;
+		}
 		post({ type: "error", message });
 	});
 	addEventListener("unhandledrejection", (event) => {
 		const reason = event.reason;
+		if (fromExtension(reason)) return;
 		post({
 			type: "error",
 			message: String(reason?.message ?? reason ?? "an error"),

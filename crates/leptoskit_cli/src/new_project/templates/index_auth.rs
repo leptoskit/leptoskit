@@ -1,7 +1,7 @@
 //! `/`: the signed-in home screen, shared across every platform.
 
 use leptoskit::prelude::Element;
-use leptoskit::prelude::Text;
+use leptoskit::prelude::Status;
 use leptoskit::prelude::View;
 use leptoskit::prelude::component;
 use leptoskit_router::Route;
@@ -21,7 +21,7 @@ pub fn Page() -> Element {
 	match shell.notes() {
 		Some(notes) => notes.screen(),
 		None => View()
-			.class("w-full max-w-[640px] p-6 bg-slate-950 text-white")
-			.child(Text("Loading your notes…").class("text-slate-300")),
+			.class("w-full max-w-[640px] p-6")
+			.child(Status("Loading your notes…").class("text-slate-300")),
 	}
 }

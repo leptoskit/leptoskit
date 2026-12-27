@@ -230,6 +230,8 @@ enum WidgetTextStyle {
         let size: CGFloat
         let weight: CGFloat
         let italic: Bool
+        /// A system font made before the person turned Bold Text on or off stays as it was.
+        let boldText: Bool
     }
 
     /// The font every text view draws in: the declared face its family,
@@ -252,7 +254,8 @@ enum WidgetTextStyle {
         }
 
         let weight = WidgetFontWeight.uiKit(weightName)
-        let key = FontKey(size: size, weight: weight.rawValue, italic: italic)
+        let key = FontKey(
+            size: size, weight: weight.rawValue, italic: italic, boldText: UIAccessibility.isBoldTextEnabled)
 
         if let cached = fonts[key] { return cached }
 
@@ -363,7 +366,9 @@ extension UITextInput where Self: UIView {
         let after = (old as NSString).substring(from: cursor)
         assign()
         let length = new.utf16.count
-        let target = new.hasSuffix(after) ? length - after.utf16.count : min(cursor, length)
+        // `hasSuffix` takes an accent of its own and one in its letter for the same, which differ in length.
+        let stays = new.utf16.reversed().starts(with: after.utf16.reversed())
+        let target = stays ? length - after.utf16.count : min(cursor, length)
 
         guard let position = position(from: beginningOfDocument, offset: max(target, 0)) else { return }
         selectedTextRange = textRange(from: position, to: position)

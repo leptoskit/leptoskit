@@ -11,6 +11,9 @@ use leptoskit_native::KeyPress;
 use leptoskit_native::NativeEvent;
 use leptoskit_native::NativeSurface;
 use leptoskit_native::TextSpan;
+use leptoskit_native::components::Button;
+use leptoskit_native::components::Heading;
+use leptoskit_native::components::Pressable;
 use leptoskit_native::components::Text;
 use leptoskit_native::components::TextInput;
 use leptoskit_native::components::View;
@@ -286,6 +289,110 @@ fn frames_move_and_show_the_cursor_after_their_cells() {
 	let mut out = Vec::new();
 	assert!(!writer.draw(&hidden, &mut out).unwrap());
 	assert_eq!(out, [] as [u8; 0]);
+}
+
+/// A screen reader in a terminal reads where the cursor is, hidden or not.
+#[test]
+fn a_hidden_cursor_waits_at_the_focused_control() {
+	let mut surface = NativeSurface::new(TuiBackend::new());
+	surface.set_viewport(160.0, 96.0);
+	surface.set_root(
+		&View()
+			.child(Text("Rooms"))
+			.child(Button("Save").class("w-[80px]"))
+			.child(
+				Pressable("Bergen")
+					.class("w-[80px] px-2 py-4 border")
+					.child(Text("Bergen")),
+			)
+			.child(TextInput().aria_label("Name").value("abc")),
+	);
+	assert_eq!(surface.backend().render(20, 6).hidden_cursor(), None);
+
+	let mut stops = Vec::new();
+
+	for _ in 0..3 {
+		surface.backend_mut().handle_key(&Key::plain(KeyCode::Tab));
+		let frame = surface.backend().render(20, 6);
+		let (col, row) = frame.hidden_cursor().expect("a focused control");
+		let line = frame.to_plain_lines()[usize::from(row)].clone();
+		let rest: String = line.chars().skip(usize::from(col)).collect();
+		stops.push((
+			rest.trim_end_matches(|c: char| !c.is_alphanumeric())
+				.to_owned(),
+			frame.cursor().is_some(),
+		));
+	}
+
+	assert_eq!(
+		stops,
+		[
+			("[ Save".to_owned(), false),
+			("Bergen".to_owned(), false),
+			("abc".to_owned(), true),
+		]
+	);
+}
+
+/// The heading of a screen someone came to takes no focus.
+#[test]
+fn a_text_that_is_asked_for_is_read_until_the_next_key() {
+	let tree = |request| {
+		View()
+			.child(Button("Back").class("w-[80px]"))
+			.child(Heading(1, "Bill").with_props(|props| props.focus_request = request))
+	};
+	let mut surface = NativeSurface::new(TuiBackend::new());
+	surface.set_viewport(160.0, 96.0);
+	surface.set_root(&tree(None));
+	surface.backend_mut().handle_key(&Key::plain(KeyCode::Tab));
+	let read = |surface: &NativeSurface<TuiBackend>| {
+		let frame = surface.backend().render(20, 6);
+		let row = frame.hidden_cursor().unwrap().1;
+
+		frame.to_plain_lines()[usize::from(row)].trim().to_owned()
+	};
+	assert_eq!(read(&surface), "[ Back ]");
+
+	surface.set_root(&tree(Some(1)));
+	assert_eq!(read(&surface), "Bill");
+
+	surface
+		.backend_mut()
+		.handle_key(&Key::plain(KeyCode::Char('x')));
+	assert_eq!(read(&surface), "[ Back ]");
+}
+
+#[test]
+fn a_frame_leaves_a_hidden_cursor_where_it_waits() {
+	let mut writer = FrameWriter::new(leptoskit_tui::ColorDepth::TrueColor);
+	let mut frame = Buffer::new(3, 2);
+	let mut draw = |frame: &Buffer| {
+		let mut out = Vec::new();
+		let _ = writer.draw(frame, &mut out).unwrap();
+		String::from_utf8(out).unwrap()
+	};
+
+	frame.set_hidden_cursor(Some((1, 1)));
+	assert_eq!(draw(&frame), "\x1b[?25l\x1b[2;2H");
+	assert_eq!(draw(&frame), "", "it is already there");
+
+	// Text drawn elsewhere moves the cursor, and it goes back.
+	frame.set_glyph(
+		0,
+		0,
+		'x',
+		TuiColor::Default,
+		TuiColor::Default,
+		Attributes::EMPTY,
+	);
+	assert!(draw(&frame).ends_with("\x1b[?25l\x1b[2;2H"));
+
+	// A visible one is at the caret, wherever the control starts.
+	frame.set_cursor(Some((2, 0)));
+	assert_eq!(draw(&frame), "\x1b[1;3H\x1b[?25h");
+	frame.set_hidden_cursor(Some((0, 1)));
+	assert_eq!(draw(&frame), "");
 }
 
 #[test]

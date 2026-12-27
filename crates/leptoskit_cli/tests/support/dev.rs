@@ -72,6 +72,7 @@ impl DevSession {
 	pub fn expect_seen(&mut self, prefix: &str, within: std::time::Duration) {
 		if let Some(index) = self.seen.iter().position(|line| line.starts_with(prefix)) {
 			self.seen.remove(index);
+
 			return;
 		}
 
@@ -134,6 +135,7 @@ impl DevSession {
 			.expect("run kill");
 		assert!(terminated.success());
 		let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+
 		let status = loop {
 			if let Some(status) = self.child.try_wait().expect("wait for leptoskit dev") {
 				break status;
@@ -150,6 +152,7 @@ impl DevSession {
 
 			std::thread::sleep(std::time::Duration::from_millis(20));
 		};
+
 		self.seen.extend(self.output.try_iter());
 		assert!(
 			status.success(),

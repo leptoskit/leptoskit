@@ -99,10 +99,12 @@ const HOSTS: &[&str] = &[
 	"leptoskit_android/android",
 ];
 
-/// Views that show the host's own status, which layout never measures.
+/// Views that show the host's own words, such as its status or what a review
+/// says, which layout never measures.
 const STATUS: &[&str] = &[
 	"leptoskit_bridge_ffi/mobile/LeptosKitApplicationView.kt",
 	"leptoskit_bridge_ffi/mobile/LeptosKitView.kt",
+	"leptoskit_bridge_ffi/mobile/NativeDevtoolsPanel.kt",
 ];
 
 const UPDATE_NOTICE: &str = "leptoskit_bridge_ffi/mobile/NativeUpdateNotice.kt";

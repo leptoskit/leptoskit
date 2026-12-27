@@ -585,6 +585,7 @@ fn validate_mcp_path(path: &str) -> Option<String> {
 fn validate_allowed_origins(origins: &[String]) -> Option<String> {
 	for origin in origins {
 		let trimmed = origin.trim();
+
 		if trimmed == "*" {
 			return Some(
 				"mcp.allowed_origins cannot use `*`; list explicit origins such as \
@@ -592,6 +593,7 @@ fn validate_allowed_origins(origins: &[String]) -> Option<String> {
 					.to_owned(),
 			);
 		}
+
 		if !is_origin(trimmed) {
 			return Some(format!(
 				"mcp.allowed_origins `{origin}` must be an origin such as \"https://myapp.com\" \

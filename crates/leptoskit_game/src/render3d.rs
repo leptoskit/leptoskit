@@ -181,7 +181,6 @@ impl Default for Render3dSettings {
 // =============================================================================
 // World-Space 3D / VR / AR UI Panels
 // =============================================================================
-
 /// Identifier for a world-space UI surface stored inside [`WorldUiStore`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WorldUiPanelId(pub u32);
@@ -449,7 +448,6 @@ pub fn raycast_world_ui(
 // =============================================================================
 // Native Unified 3D PBR + 2D HUD Renderer & Interactive GameSession
 // =============================================================================
-
 #[cfg(not(target_arch = "wasm32"))]
 mod native_impl {
 	use leptoskit_3d::AssetId;

@@ -100,6 +100,7 @@ pub(crate) fn raised(button: Element, full: bool) -> Element {
 	} else {
 		"relative max-w-full self-start"
 	};
+
 	View()
 		.class(width)
 		.child(
@@ -166,6 +167,7 @@ pub(crate) fn status(
 	} else {
 		Role::Status
 	};
+
 	View()
 		.class(format!(
 			"flex-row items-start gap-2.5 rounded-[10px] border px-3 py-2.5 {}",
@@ -211,6 +213,7 @@ pub(crate) fn band(shell: &Shell) -> Element {
 	} else {
 		"text-[var(--admin-on-underside)]"
 	};
+
 	let seconds = shell.seconds_to_reset();
 	let countdown = move || {
 		let seconds = seconds();
@@ -233,6 +236,7 @@ pub(crate) fn band(shell: &Shell) -> Element {
 		"hidden w-full max-w-[1120px] self-center flex-col gap-4 px-4 pb-5 pt-1 md:px-6 md:flex-row \
 		 md:gap-6"
 	};
+
 	View()
 		.class(
 			"w-full flex-col border-b border-[var(--admin-underside-line)] \
@@ -336,6 +340,7 @@ fn band_section(title: &str, kind: &str, items: &[(&str, &str)]) -> Element {
 		"pretend" => "bg-[var(--admin-mint)] -rotate-12",
 		_ => "bg-[var(--admin-underside-warn)]",
 	};
+
 	let rows = items
 		.iter()
 		.map(|(strong, rest)| {

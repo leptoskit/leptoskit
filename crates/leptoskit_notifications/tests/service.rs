@@ -65,6 +65,7 @@ async fn start(db: Db) -> Service {
 	let jobs = leptoskit_notifications::service::workers(db.clone())
 		.poll(Duration::from_millis(50))
 		.start();
+
 	Service { address, db, jobs }
 }
 
@@ -298,6 +299,7 @@ async fn a_forwarded_person_reads_only_their_own_inbox() {
 		json!({ "screen": "inbox" }).to_string(),
 		"data rides as its JSON object text"
 	);
+
 	assert!(item["read_at"].is_null());
 	assert!(item["dismissed_at"].is_null());
 

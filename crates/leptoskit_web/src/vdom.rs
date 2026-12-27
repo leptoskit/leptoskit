@@ -479,6 +479,7 @@ fn compile_scoped_inner(
 	if !defer_regions {
 		element.expand_regions();
 	}
+
 	#[cfg(debug_assertions)]
 	element
 		.validate()
@@ -536,6 +537,7 @@ pub(crate) fn compile_region_children(
 
 	let mut labels = Labels::default();
 	let mut scan = TreeScan::default();
+
 	for child in &keyed_items {
 		scan_element_tree(child, &mut labels, &mut scan);
 	}
@@ -546,6 +548,7 @@ pub(crate) fn compile_region_children(
 	let child_paths = root_path.children(&keyed_items);
 
 	let mut compiled = Vec::with_capacity(keyed_items.len());
+
 	for (index, child) in keyed_items.drain(..).enumerate() {
 		let next = Inherited {
 			root: false,
@@ -651,6 +654,7 @@ impl<'a> Sheets<'a> {
 		base_is_block: bool,
 	) -> usize {
 		let ptr = classes.ptr_id();
+
 		let kind_tag = match kind {
 			NativeKind::View => 0,
 			NativeKind::Text => 1,
@@ -659,6 +663,7 @@ impl<'a> Sheets<'a> {
 			NativeKind::ScrollView => 4,
 			_ => 5,
 		};
+
 		let mixed = (ptr >> 4)
 			^ (ptr >> 11)
 			^ (kind_tag * 7)
@@ -775,6 +780,7 @@ pub(crate) fn compile_html_scoped(
 			for (scope, css) in compiled.sheets {
 				sheets.entry(scope).or_insert(css);
 			}
+
 			scan.merge(compiled.scan);
 			compiled.root
 		}
@@ -901,11 +907,7 @@ fn depends_on_tree(element: &Element) -> bool {
 }
 
 fn announce_read_only(kind: NativeKind, props: &mut NativeProps) {
-	if matches!(
-		kind,
-		NativeKind::TextInput | NativeKind::TextArea | NativeKind::PasswordInput
-	) && props.read_only == Some(true)
-	{
+	if kind.is_text_field() && props.read_only == Some(true) {
 		let aria = props.aria_mut();
 		aria.read_only = aria.read_only.or(Some(true));
 	}
@@ -996,6 +998,7 @@ fn resolve_element_class_and_sheet(
 		} else {
 			String::new()
 		};
+
 		let sheet = styles::scoped_sheet(
 			scope,
 			base,
@@ -1150,6 +1153,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	if has_rare {
 		announce_read_only(kind, &mut props);
 	}
@@ -1158,6 +1162,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	// `data-*` attributes are for scripts that enhance server-rendered HTML,
 	// such as an MCP Apps widget, so the wasm client leaves them out.
 	#[cfg(not(target_arch = "wasm32"))]
@@ -1169,6 +1174,7 @@ fn compile_element_node(
 	} else {
 		Vec::new()
 	};
+
 	let focus_ring = (has_rare && props.draws_own_focus()).then(|| String::from("drawn"));
 	let focus_indicator = if has_rare {
 		props.focus_indicator().map(|shows| {
@@ -1188,6 +1194,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	let is_link = href.is_some();
 	let hidden = inherited.hidden || (has_rare && props.aria().hidden == Some(true));
 	let decorative = kind == NativeKind::Vector && !named && props.aria().role.is_none();
@@ -1208,6 +1215,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	let custom_control = has_rare && semantics::custom_control(kind, props.aria());
 	let focused = has_rare && props.focused == Some(true);
 	let scroll = if has_rare {
@@ -1297,7 +1305,7 @@ fn compile_element_node(
 			.collect()
 	};
 
-	let semantic_attrs = if !has_rare
+	let mut semantic_attrs = if !has_rare
 		&& !hidden
 		&& !decorative
 		&& !matches!(
@@ -1321,19 +1329,22 @@ fn compile_element_node(
 			custom_control,
 		)
 	};
-	let is_text_input = matches!(
-		kind,
-		NativeKind::TextInput
-			| NativeKind::TextArea
-			| NativeKind::PasswordInput
-			| NativeKind::NumberInput
-	);
+
+	if let Some(dir) = semantics::dir(element.style.direction) {
+		semantic_attrs.push((Cow::Borrowed("dir"), dir.to_owned()));
+	}
+
+	if has_rare && let Some(language) = props.language() {
+		semantic_attrs.push((Cow::Borrowed("lang"), language.to_owned()));
+	}
+
+	let is_text_input = kind.is_text_field();
 
 	let mut content_nodes = Vec::new();
-	let mut input_text = String::new();
+	let mut input_text = None;
 
 	if is_text_input {
-		input_text = props.text.take().unwrap_or_default();
+		input_text = props.text.take();
 	} else if kind == NativeKind::RichText {
 		// Web renders the sanitized HTML fragment via `props.rich_html()`;
 		// `props.text` carries the plain-text fallback for native/TUI hosts.
@@ -1356,6 +1367,7 @@ fn compile_element_node(
 	} else {
 		None
 	};
+
 	let mut out = build_typed_velement(
 		kind,
 		tag,
@@ -1485,7 +1497,7 @@ fn build_typed_velement(
 	kind: NativeKind,
 	tag: Tag,
 	props: NativeProps,
-	input_text: String,
+	input_text: Option<String>,
 	content_nodes: Vec<VNode>,
 	child_nodes: Vec<VNode>,
 	enabled: bool,
@@ -1748,7 +1760,7 @@ fn build_typed_velement(
 fn build_form_control_velement(
 	kind: NativeKind,
 	props: NativeProps,
-	input_text: String,
+	input_text: Option<String>,
 	enabled: bool,
 ) -> VElement {
 	match kind {
@@ -1767,7 +1779,7 @@ fn build_form_control_velement(
 			let name = props.name().map(str::to_owned);
 			let required = props.required();
 			let rare = props.rare.into_props();
-			let value = rare.value.unwrap_or(input_text);
+			let value = rare.value.or(input_text);
 			let autocorrect = rare.autocorrect.is_some_and(|a| !a);
 			let mut el = VElement::new("textarea");
 			el.set_attr_opt("name", name);
@@ -1786,10 +1798,12 @@ fn build_form_control_velement(
 				el.set_attr("spellcheck", "false");
 			}
 
-			el.set_attr("data-lk-value", value.clone());
-			el.set_prop("value", value.clone());
-			if !value.is_empty() {
-				el.children.push(VNode::Text(value));
+			if let Some(value) = value {
+				el.set_attr("data-lk-value", value.clone());
+				el.set_prop("value", value.clone());
+				if !value.is_empty() {
+					el.children.push(VNode::Text(value));
+				}
 			}
 
 			el
@@ -1809,7 +1823,7 @@ fn build_form_control_velement(
 			};
 
 			let rare = props.rare.into_props();
-			let value = rare.value.unwrap_or(input_text);
+			let value = rare.value.or(input_text);
 			let keyboard =
 				(kind == NativeKind::TextInput).then_some(rare.keyboard.unwrap_or_default());
 			let (typed, input_mode) = match keyboard {
@@ -1864,9 +1878,7 @@ fn build_form_control_velement(
 					.filter(|_| kind == NativeKind::TextInput)
 					.map(|s| s.wire_name().to_owned()),
 			);
-			el.set_attr("value", value.clone());
-			el.set_attr("data-lk-value", value.clone());
-			el.set_prop("value", value);
+			set_field_value(&mut el, value);
 			el
 		}
 		NativeKind::Switch | NativeKind::Checkbox | NativeKind::Radio => {
@@ -1947,14 +1959,28 @@ fn build_form_control_velement(
 	}
 }
 
-fn build_number_velement(props: NativeProps, input_text: String, enabled: bool) -> VElement {
+/// Shows the app's value in a field, and has the field go back to it after
+/// each change. A field without one belongs to the person typing in it.
+fn set_field_value(el: &mut VElement, value: Option<String>) {
+	if let Some(value) = value {
+		el.set_attr("value", value.clone());
+		el.set_attr("data-lk-value", value.clone());
+		el.set_prop("value", value);
+	}
+}
+
+fn build_number_velement(
+	props: NativeProps,
+	input_text: Option<String>,
+	enabled: bool,
+) -> VElement {
 	let name = props.name().map(str::to_owned);
 	let required = props.required();
 	let min = props.numeric_min().map(str::to_owned);
 	let max = props.numeric_max().map(str::to_owned);
 	let step = props.step().map(str::to_owned);
 	let rare = props.rare.into_props();
-	let value = rare.value.unwrap_or(input_text);
+	let value = rare.value.or(input_text);
 
 	let mut el = VElement::new("input");
 	el.set_attr("type", "number");
@@ -1968,9 +1994,7 @@ fn build_number_velement(props: NativeProps, input_text: String, enabled: bool) 
 	el.set_attr_opt("min", min);
 	el.set_attr_opt("max", max);
 	el.set_attr_opt("step", step);
-	el.set_attr("value", value.clone());
-	el.set_attr("data-lk-value", value.clone());
-	el.set_prop("value", value);
+	set_field_value(&mut el, value);
 	el
 }
 
@@ -2343,6 +2367,7 @@ pub fn diff_node(old: &VNode, new: &VNode) -> Option<NodePatch> {
 			} else {
 				diff_children(&a.children, &b.children)
 			};
+
 			let children_changed = children
 				.iter()
 				.any(|op| !matches!(op, ChildOp::Keep { patch: None, .. }));
@@ -2394,23 +2419,29 @@ fn diff_attrs(
 	if old == new {
 		return Vec::new();
 	}
+
 	if old.len() == new.len() && old.iter().zip(new).all(|((k1, _), (k2, _))| k1 == k2) {
 		let mut patches = Vec::new();
+
 		for ((name, old_val), (_, new_val)) in old.iter().zip(new) {
 			if old_val != new_val {
 				patches.push(AttrPatch::Set(name.clone(), new_val.clone()));
 			}
 		}
+
 		return patches;
 	}
+
 	let mut patches = Vec::new();
 
 	for (name, old_val) in old {
 		match new.iter().find(|(k, _)| k == name) {
 			None => patches.push(AttrPatch::Remove(name.clone())),
+
 			Some((_, new_val)) if new_val != old_val => {
 				patches.push(AttrPatch::Set(name.clone(), new_val.clone()));
 			}
+
 			Some(_) => {}
 		}
 	}

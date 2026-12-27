@@ -58,11 +58,17 @@ pub mod helpers;
 /// `SegmentedControl`, `Sheet`, `Skeleton`, `StatCard`, `Tooltip`).
 pub mod kit;
 
+mod labels;
+
 /// Ding-inspired toast notifications: morphing pills with spring motion.
 pub mod toast;
 
 pub use controls::*;
 pub use kit::*;
+pub use labels::ComponentLabels;
+pub use labels::component_labels;
+pub use labels::provide_component_labels;
+pub(crate) use labels::provided_labels;
 pub use toast::Toast;
 pub use toast::ToastAction;
 pub use toast::ToastIcon;
@@ -108,9 +114,10 @@ pub fn View() -> Element {
 /// application state.
 ///
 /// A closure is bound: the label follows the signals it reads without the
-/// screen being rebuilt. That is the form to reach for when the text changes
-/// on its own — a timer, a frame callback, a plugin reply — and it costs the
-/// same as a plain string when it does not.
+/// screen being rebuilt. It returns a `String`, or anything that becomes one,
+/// such as the `&'static str` of a translated message. That is the form to
+/// reach for when the text changes on its own — a timer, a frame callback, a
+/// plugin reply — and it costs the same as a plain string when it does not.
 pub trait IntoText {
 	/// The label showing this content.
 	#[cfg_attr(feature = "devtools", track_caller)]
@@ -141,14 +148,15 @@ impl IntoText for &String {
 	}
 }
 
-impl<F> IntoText for F
+impl<F, T> IntoText for F
 where
-	F: Fn() -> String + Send + Sync + 'static,
+	F: Fn() -> T + Send + Sync + 'static,
+	T: Into<String>,
 {
 	#[inline]
 	#[cfg_attr(feature = "devtools", track_caller)]
 	fn into_text(self) -> Element {
-		Element::text_from(self)
+		Element::text_from(move || self().into())
 	}
 }
 

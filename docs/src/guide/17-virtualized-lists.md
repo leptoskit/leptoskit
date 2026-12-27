@@ -131,6 +131,8 @@ The core is axis-agnostic arithmetic and the container is the shared `ScrollView
 
 The window only moves when the platform reports scrolling. The web, the apps `leptoskit new` generates, and every native backend crate report it; HarmonyOS doesn't yet, so there a `VirtualList` stays on its first window.
 
-`scroll_offset` moves the list on the web, in the generated macOS, iOS, Android, Windows, and Linux apps, and in the AppKit, UIKit, GTK, and Windows backend crates. GTK, Windows, and the AppKit crate jump even when the offset asks for an animation. HarmonyOS and the terminal don't apply it yet: there the list stays where the person scrolled it.
+`scroll_offset` moves the list on the web, in the generated macOS, iOS, Android, Windows, Linux, and terminal apps, and in every native backend crate. GTK, Windows, the terminal, and the AppKit crate jump even when the offset asks for an animation. HarmonyOS doesn't apply it yet: there the list stays where the person scrolled it.
+
+A sideways offset counts from where the content starts: the left, or the right in a [right-to-left language](19-localization.md#lay-out-right-to-left-languages).
 
 To scroll to an element rather than a number, such as a notice in an ordinary `ScrollView`, see [scroll an element into view](shared/controls.md#scroll-an-element-into-view).
