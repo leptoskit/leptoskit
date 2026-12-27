@@ -807,6 +807,11 @@ pub(super) fn drag_actions(
 /// How long Android takes to start `input` for one event.
 const ANDROID_EVENT_MS: u64 = 20;
 
+/// How often a finger on Android says at the end of a drag where it is. Chrome
+/// needs a moment to lift a card, and never drops it when the finger is done
+/// moving by then.
+const ANDROID_SETTLE_MOVES: u64 = 5;
+
 /// adb arguments for a drag: one finger that rests before it moves.
 ///
 /// `input draganddrop` rests exactly as long as the device's long press takes,
@@ -836,19 +841,22 @@ pub(super) fn android_drag(
 		seconds(hold_ms)
 	);
 
+	let mut touch = |x: i64, y: i64, pause: &str| {
+		let _ = write!(script, "; input motionevent MOVE {x} {y}; sleep {pause}");
+	};
+
 	for step in 1..=steps {
 		let x = along(start.x, end.x, step, steps);
 		let y = along(start.y, end.y, step, steps);
-		let _ = write!(script, "; input motionevent MOVE {x} {y}; sleep {pause}");
+		touch(x, y, &pause);
 	}
 
-	let _ = write!(
-		script,
-		"; sleep {}; input motionevent UP {} {}",
-		seconds(SETTLE_MS),
-		end.x,
-		end.y
-	);
+	for _ in 0..ANDROID_SETTLE_MOVES {
+		let pause = SETTLE_MS / ANDROID_SETTLE_MOVES - ANDROID_EVENT_MS;
+		touch(end.x, end.y, &seconds(pause));
+	}
+
+	let _ = write!(script, "; input motionevent UP {} {}", end.x, end.y);
 	adb(device, vec!["shell".to_owned(), script])
 }
 
@@ -1759,8 +1767,8 @@ mod tests {
 			script.starts_with("input motionevent DOWN 416 477 || exit 1; sleep 0.800; "),
 			"{script}"
 		);
-		assert_eq!(script.matches("motionevent MOVE").count(), 10);
-		assert!(script.contains("MOVE 540 1000; sleep 0.040; sleep 0.300"));
+		assert_eq!(script.matches("motionevent MOVE").count(), 15);
+		assert_eq!(script.matches("MOVE 540 1000; sleep 0.040").count(), 6);
 		assert!(script.ends_with("; input motionevent UP 540 1000"));
 
 		assert!(android_drag("serial", from, Point { x: -1, y: 0 }, 800, 600).is_err());

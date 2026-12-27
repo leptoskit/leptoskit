@@ -808,8 +808,8 @@ fn is_picker(entry: &RefEntry) -> bool {
 	entry.role.as_deref() == Some("picker") && entry.label.is_none()
 }
 
-/// What the screen shows under the name `locator` gives, without the parts
-/// that only repeat the element around them.
+/// What the screen shows under the name `locator` gives. A box that has its name
+/// from the heading in it counts once.
 fn matching(entries: &[RefEntry], locator: &Locator) -> Vec<RefEntry> {
 	matching_by(entries, |entry| match locator {
 		Locator::Text(text) => {
@@ -837,12 +837,28 @@ fn matching_by(entries: &[RefEntry], is_named: impl Fn(&RefEntry) -> bool) -> Ve
 		.collect();
 	// "Save" the button wins over "Save" the heading.
 	let found = if touchable.is_empty() {
-		found
+		innermost(&found)
 	} else {
 		touchable
 	};
 
 	found.into_iter().cloned().collect()
+}
+
+/// Leaves out what lies around another one of these, such as a page around the
+/// heading that is also its title.
+fn innermost<'a>(found: &[&'a RefEntry]) -> Vec<&'a RefEntry> {
+	found
+		.iter()
+		.enumerate()
+		.filter(|(at, outer)| {
+			!found.iter().enumerate().any(|(other, inner)| {
+				let same = inner.bounds == outer.bounds;
+				other != *at && outer.bounds.encloses(inner.bounds) && (!same || other > *at)
+			})
+		})
+		.map(|(_, entry)| *entry)
+		.collect()
 }
 
 pub(super) fn name(locator: &Locator) -> String {
@@ -1001,6 +1017,43 @@ mod tests {
 		);
 		assert_eq!(picked(Wants::Value, &["button", "slider"]), ["slider"]);
 		assert_eq!(picked(Wants::Value, &["text"]), ["text"]);
+	}
+
+	#[test]
+	fn a_heading_wins_over_the_box_that_is_named_after_it() {
+		let words = |role: &str, y1: i64, y2: i64| {
+			let entry = screen(&["Done"]).shown.remove(0);
+			RefEntry {
+				role: Some(role.to_owned()),
+				actionable: false,
+				bounds: Bounds {
+					y1,
+					y2,
+					..entry.bounds
+				},
+				..entry
+			}
+		};
+		let done = Locator::Text("Done".to_owned());
+		let places = |entries: &[RefEntry]| -> Vec<(i64, i64)> {
+			matching(entries, &done)
+				.iter()
+				.map(|entry| (entry.bounds.y1, entry.bounds.y2))
+				.collect()
+		};
+		let page = words("webview", 0, 900);
+		let column = words("view", 100, 400);
+		let heading = words("heading", 110, 150);
+
+		assert_eq!(
+			places(&[page, column.clone(), heading.clone(), heading.clone()]),
+			[(110, 150)]
+		);
+		// Another one beside it is still a question.
+		assert_eq!(
+			places(&[column, heading, words("text", 500, 540)]),
+			[(110, 150), (500, 540)]
+		);
 	}
 
 	#[test]

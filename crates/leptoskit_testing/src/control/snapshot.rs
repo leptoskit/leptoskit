@@ -138,6 +138,10 @@ impl Bounds {
 			i64::try_from(cy).unwrap_or(self.y1),
 		)
 	}
+	/// Whether all of `inner` lies within these bounds.
+	pub(super) fn encloses(self, inner: Self) -> bool {
+		self.x1 <= inner.x1 && self.y1 <= inner.y1 && self.x2 >= inner.x2 && self.y2 >= inner.y2
+	}
 
 	/// Clips this rectangle to `0..screen_w x 0..screen_h` when screen
 	/// dimensions are positive, returning [`None`] if the resulting rectangle
