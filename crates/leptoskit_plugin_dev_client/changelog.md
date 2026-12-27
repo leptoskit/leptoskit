@@ -4,6 +4,51 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
+
+### Features
+
+#### Connect the LeptosKit app beyond your Wi-Fi
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1644](https://github.com/leptoskit/leptoskit/pull/1644)
+
+The LeptosKit app takes the address of a computer in the same Tailscale network, by its `.ts.net` name or its `100.64.0.0/10` address, on iOS and Android. The Rust part of the `dev-client` plugin allowed these already, but the Swift and Kotlin parts still refused them.
+
+It also takes a public address, when that is a name with `https`. A code from the internet doesn't open by itself: the app names the host, and you press **Connect** if you trust whoever sent it. `leptoskit_plugin_dev_client::public_host` tells the two kinds apart, for an app of your own with this plugin.
+
+#### Review the native app on a phone
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1643](https://github.com/leptoskit/leptoskit/pull/1643)
+
+`lk review --phone` builds the native app of both versions for the LeptosKit app on your phone. Scan the code, and the app in your hand switches between before and after when you or the agent do so on the computer, and stays on the screen you were on.
+
+The phone tells the review what it shows. The page follows it from screen to screen, lists what is different there, and outlines it in the native app. Press **Comment** on the computer and tap an element on the phone to say something about it.
+
+Away from your network, `lk review --host my-mac.tail1234.ts.net` puts your computer's Tailscale name in the link. The LeptosKit app takes addresses of a Tailscale network now.
+
+A server that offers development guests can name a DevTools hub with each one, in the `leptoskit-devtools` header (`leptoskit_codepush::dev::HUB_HEADER`). An app reports to it while it runs that guest, through `Reporter::source_to`. It has to be a path on the server the guest came from. Debug builds of an app with the `dev-client` plugin include the reporter.
+
+#### Open a review in the LeptosKit app from a link
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1669](https://github.com/leptoskit/leptoskit/pull/1669)
+
+With `lk review --phone`, the review's page has **Open in the app** on a phone. One press goes from the browser to the LeptosKit app, which runs the native app before and after the change. So one code is enough: scan it with the phone's camera, look around in the browser, and go on in the app.
+
+The link is `leptoskit://open?url=<address>`, and any page can have one. The LeptosKit app names the computer it leads to, and waits for a press on **Open**. Build the app again from `examples/dev_client` to have it.
+
+#### Scan the code from your computer on an iPhone
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1655](https://github.com/leptoskit/leptoskit/pull/1655)
+
+The LeptosKit app on an iPhone reads the QR code that `lk dev` and `lk review --phone` print. Before, only Android had a scanner, and on an iPhone you had to paste the address.
+
+An iOS app with the `dev-client` plugin now needs a reason for the camera in its `Info.plist`. A build without one stops and says so:
+
+```xml
+<key>NSCameraUsageDescription</key>
+<string>The camera reads the code that opens an app from your computer.</string>
+```
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed
