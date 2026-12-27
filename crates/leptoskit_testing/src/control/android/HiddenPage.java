@@ -29,7 +29,12 @@ final class HiddenPage {
 	private static final long ARRIVAL = 800;
 	private static final long RETURN = 2500;
 
-	// Notes the page for which it didn't help, because it is empty.
+	// How long its app stays in the back. Chromium hides a page only after the
+	// home screen has come in, so a second try gives it more time.
+	private static final long[] AWAY = {0, 1000};
+
+	// Notes the page for which it didn't help, because it is empty. A look at one
+	// with elements forgets the note.
 	private static final File BLANK = new File("/data/local/tmp/leptoskit-screen-blank");
 
 	private HiddenPage() {}
@@ -51,7 +56,13 @@ final class HiddenPage {
 			page = empty(root);
 		}
 
-		return page == null ? root : uncover(automation, root, page);
+		if (page == null) {
+			BLANK.delete();
+
+			return root;
+		}
+
+		return name(root, page).equals(noted()) ? root : uncover(automation, root);
 	}
 
 	/** The page in this window that shows no element, or null. */
@@ -108,32 +119,31 @@ final class HiddenPage {
 		return browsers;
 	}
 
-	/** Goes to the home screen and straight back, once for a page it doesn't help. */
+	/** Goes to the home screen and back until the page shows its elements. */
 	private static AccessibilityNodeInfo uncover(
-		UiAutomation automation, AccessibilityNodeInfo hidden, AccessibilityNodeInfo page)
-		throws Exception {
-		if (name(hidden, page).equals(noted())) {
-			return hidden;
-		}
-
+		UiAutomation automation, AccessibilityNodeInfo hidden) throws Exception {
+		CharSequence app = hidden.getPackageName();
 		int task = frontTask();
-		automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
-		awaitFront(automation, hidden.getPackageName(), false);
-		toFront(task);
-		awaitFront(automation, hidden.getPackageName(), true);
+		AccessibilityNodeInfo root = hidden;
 
-		AccessibilityNodeInfo root = await(automation, Screen.root(automation), RETURN);
-		AccessibilityNodeInfo still = empty(root);
+		for (long away : AWAY) {
+			automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME);
+			awaitFront(automation, app, false);
+			Thread.sleep(away);
+			toFront(task);
+			awaitFront(automation, app, true);
+			root = await(automation, Screen.root(automation), RETURN);
 
-		if (still != null) {
-			note(name(root, still));
+			if (empty(root) == null) {
+				Screen.settle(automation);
 
-			return root;
+				return Screen.root(automation);
+			}
 		}
 
-		Screen.settle(automation);
+		note(name(root, empty(root)));
 
-		return Screen.root(automation);
+		return root;
 	}
 
 	/** Waits until the page shows an element, but not forever. */
