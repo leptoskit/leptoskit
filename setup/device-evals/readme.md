@@ -36,6 +36,7 @@ The iOS suite erases its simulator first, so it only takes one whose name starts
 | `--filter`           | Only the tasks whose id matches this pattern                                                                                           |
 | `--host`             | The address of this machine as the device sees it, when the device is somewhere else                                                   |
 | `--app`              | The path of the app that `app/make.sh` builds, as it prints it; adds the tasks in it                                                   |
+| `--browser`          | The path of a `ChromePublic.apk`, for Android: the pages open in that Chromium instead of the emulator's own, older Chrome             |
 | `--repeat`           | How many times each task runs                                                                                                          |
 
 ## Read the results

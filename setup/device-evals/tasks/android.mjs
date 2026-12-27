@@ -9,6 +9,10 @@ const CLEAN = "lk-clean";
 const ALARMS =
 	"/data/user_de/0/com.google.android.deskclock/databases/alarms.db";
 
+/** The browser that the pages open in: the phone's Chrome, or a given Chromium. */
+const browser = (context) => context.options.browser ? "Chromium" : "Chrome";
+const CHROMIUM = "org.chromium.chrome";
+
 const adb = (context, ...args) =>
 	context.sh("adb", ["-s", context.device, ...args]);
 /** Runs one line in the device's own shell. */
@@ -113,6 +117,13 @@ export default {
 		if (context.options.app) {
 			adb(context, "install", "-r", context.options.app);
 		}
+		if (context.options.browser) {
+			adb(context, "install", "-r", "-g", context.options.browser);
+			shell(
+				context,
+				`echo "chrome --disable-fre" > /data/local/tmp/chrome-command-line; cmd role add-role-holder android.app.role.BROWSER ${CHROMIUM}; pm disable-user com.android.chrome`,
+			);
+		}
 	},
 	attached: (context) => adb(context, "get-state").out === "device",
 	async reset(context) {
@@ -124,6 +135,7 @@ export default {
 				[
 					"com.android.settings",
 					"com.android.chrome",
+					CHROMIUM,
 					"com.android.camera2",
 					"com.google.android.contacts",
 					"com.google.android.deskclock",
@@ -495,7 +507,9 @@ export default {
 			app: "Device",
 			skill: "rotate",
 			prompt:
-				"Open the Chrome app and turn the phone to landscape, so that the app shows sideways.",
+				`Open the ${
+					browser(context)
+				} app and turn the phone to landscape, so that the app shows sideways.`,
 			check: () => {
 				const screen = snapshot(context);
 				const [, width, height] = screen.match(/screen (\d+)x(\d+)/) ?? [];
@@ -510,7 +524,9 @@ export default {
 			app: "Contacts and Chrome",
 			skill: "across apps",
 			prompt:
-				`Find the phone number of John Appleseed in the Contacts app. Then open ${context.site}/callback.html in Chrome, type that number into the form there, and send it.`,
+				`Find the phone number of John Appleseed in the Contacts app. Then open ${context.site}/callback.html in ${
+					browser(context)
+				}, type that number into the form there, and send it.`,
 			check: () =>
 				event(
 					context,
@@ -518,7 +534,7 @@ export default {
 					(sent) => sent.phone.replaceAll(/\D/g, "").endsWith("8885555512"),
 				),
 		},
-		...siteTasks(context, "Chrome"),
+		...siteTasks(context, browser(context)),
 		...(context.options.app ? kitTasks(context) : []),
 	],
 };

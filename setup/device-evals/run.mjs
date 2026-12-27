@@ -44,6 +44,7 @@ const options = {
 	port: "8790",
 	host: "",
 	app: "",
+	browser: "",
 };
 
 for (let index = 2; index < process.argv.length; index += 2) {
