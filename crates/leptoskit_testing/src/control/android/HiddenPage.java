@@ -7,7 +7,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
-import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -15,16 +14,14 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.List;
 import java.util.Scanner;
 import java.util.Set;
 
 /**
- * A web page whose elements Chromium keeps to itself. Since version 158 a
- * browser always does, unless an accessibility service is on. Before, and in
- * the web views of apps, it stops telling them five seconds after the first
+ * A web page whose elements Chromium keeps to itself. In a browser it always
+ * does since version 158, unless an accessibility service is on. In a web view,
+ * and before that version, it stops telling them five seconds after the first
  * look, and starts again when its app comes back to the front.
  */
 final class HiddenPage {
@@ -41,14 +38,11 @@ final class HiddenPage {
 	// with elements forgets the note.
 	private static final File BLANK = new File("/data/local/tmp/leptoskit-screen-blank");
 
-	// A page's height is rounded on its way through its own unit.
-	private static final int SLACK = 4;
-
 	private HiddenPage() {}
 
 	/**
 	 * The window in front, with the elements of its page where there are any. This
-	 * is for a page that can't be asked itself.
+	 * is for a page that LeptosKit can't ask itself.
 	 */
 	static AccessibilityNodeInfo shown(UiAutomation automation, AccessibilityNodeInfo front)
 		throws Exception {
@@ -127,48 +121,6 @@ final class HiddenPage {
 		}
 
 		return browsers;
-	}
-
-	/**
-	 * Where a hidden page is on the screen, given how high it is. Its element also
-	 * covers what lies behind the browser's own bars.
-	 */
-	static Rect place(AccessibilityNodeInfo root, AccessibilityNodeInfo page, int height) {
-		Rect whole = new Rect();
-		page.getBoundsInScreen(whole);
-		List<Rect> bars = new ArrayList<>();
-		bars(root, whole, bars, 0);
-		int top = whole.top;
-
-		if (Math.abs(whole.height() - height) > SLACK) {
-			for (Rect bar : bars) {
-				boolean above = bar.top <= whole.top && bar.bottom - whole.top < whole.height() / 2;
-				top = above ? Math.max(top, bar.bottom) : top;
-			}
-		}
-
-		return new Rect(whole.left, top, whole.right, Math.min(top + height, whole.bottom));
-	}
-
-	/** Collects what lies over the whole width of a page. */
-	private static void bars(
-		AccessibilityNodeInfo node, Rect page, List<Rect> bars, int depth) {
-		int children = depth < Tree.MAX_DEPTH ? node.getChildCount() : 0;
-
-		for (int child = 0; child < children; child += 1) {
-			AccessibilityNodeInfo inner = node.getChild(child);
-
-			if (inner != null && inner.isVisibleToUser()) {
-				Rect bounds = new Rect();
-				inner.getBoundsInScreen(bounds);
-
-				if (bounds.width() >= page.width() && bounds.height() < page.height()) {
-					bars.add(bounds);
-				}
-
-				bars(inner, page, bars, depth + 1);
-			}
-		}
 	}
 
 	/** Goes to the home screen and back until the page shows its elements. */

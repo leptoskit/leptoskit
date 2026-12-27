@@ -51,14 +51,16 @@ public final class Screen {
 
 			switch (command) {
 				case "tree":
-					Page.reader = argument;
-					tree(out);
+					tree(out, connect(), false);
+					break;
+				case "uncover":
+					tree(out, connect(), true);
 					break;
 				case "type":
-					type(argument, false, args.length > 2 ? decoded(args[2]) : "");
+					type(out, argument, false);
 					break;
 				case "replace":
-					type(argument, true, args.length > 2 ? decoded(args[2]) : "");
+					type(out, argument, true);
 					break;
 				case "apps":
 					apps(out);
@@ -176,14 +178,13 @@ public final class Screen {
 		throw new IllegalStateException("no window is in front");
 	}
 
-	private static void tree(PrintStream out) throws Exception {
-		UiAutomation automation = connect();
+	/** Prints what is on the screen, after getting a hidden web page to tell when asked to. */
+	private static void tree(PrintStream out, UiAutomation automation, boolean uncover)
+		throws Exception {
 		settle(automation);
 		AccessibilityNodeInfo root = root(automation);
-		AccessibilityNodeInfo hidden = HiddenPage.empty(root);
-		Page page = hidden == null ? null : Page.readStill(Browser.of(hidden, root));
 
-		if (page == null) {
+		if (uncover) {
 			root = HiddenPage.shown(automation, root);
 		}
 
@@ -196,10 +197,7 @@ public final class Screen {
 		Tree tree = new Tree(new Rect(0, 0, size.x, size.y), display.getRotation());
 		AccessibilityWindowInfo front = root.getWindow();
 		tree.add(root);
-
-		if (page != null) {
-			tree.fill(hidden, page, HiddenPage.place(root, hidden, page.height));
-		}
+		tree.hides(HiddenPage.empty(root));
 
 		for (AccessibilityWindowInfo window : automation.getWindows()) {
 			if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
@@ -217,13 +215,16 @@ public final class Screen {
 	}
 
 	/**
-	 * Puts text into the focused input, after what it holds or in its place. The
-	 * expression does the same in a web page that hides its inputs.
+	 * Puts text into the focused input, after what it holds or in its place. When a
+	 * hidden web page has it, prints the screen instead: the page can be asked.
 	 */
-	private static void type(String text, boolean replace, String expression) throws Exception {
-		AccessibilityNodeInfo input = focused(connect(), expression);
+	private static void type(PrintStream out, String text, boolean replace) throws Exception {
+		UiAutomation automation = connect();
+		AccessibilityNodeInfo input = focused(automation);
 
 		if (input == null) {
+			tree(out, automation, false);
+
 			return;
 		}
 
@@ -246,11 +247,10 @@ public final class Screen {
 	}
 
 	/**
-	 * The focused input, or null when a hidden page has it and took the text. It
-	 * may only just have been touched.
+	 * The focused input, or null when it can only be in a hidden web page. It may
+	 * only just have been touched.
 	 */
-	private static AccessibilityNodeInfo focused(UiAutomation automation, String expression)
-		throws Exception {
+	private static AccessibilityNodeInfo focused(UiAutomation automation) throws Exception {
 		for (int attempt = 0; attempt < 10; attempt += 1) {
 			AccessibilityNodeInfo root = root(automation);
 			AccessibilityNodeInfo input = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
@@ -259,9 +259,7 @@ public final class Screen {
 				return input;
 			}
 
-			AccessibilityNodeInfo hidden = HiddenPage.empty(root);
-
-			if (hidden != null && Boolean.TRUE.equals(Browser.of(hidden, root).ask(expression))) {
+			if (HiddenPage.empty(root) != null) {
 				return null;
 			}
 

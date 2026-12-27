@@ -18,6 +18,7 @@ mod appium;
 mod apple;
 mod apps;
 mod device;
+mod devtools;
 mod document;
 mod drag;
 mod gestures;

@@ -1,6 +1,6 @@
 // Tells what a web page shows, for browsers that keep it from the
 // accessibility tree: since version 158, Chrome on Android does unless an
-// accessibility service is on. The helper runs this over the socket that
+// accessibility service is on. `pages.rs` runs this over the socket that
 // `chrome://inspect` uses, and writes the answer as elements of the screen.
 //
 // The answer has the page's title, the size of the part that shows, and its

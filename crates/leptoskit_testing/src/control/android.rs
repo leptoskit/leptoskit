@@ -15,18 +15,14 @@ use base64::Engine as _;
 use super::Error;
 use super::remote;
 use super::remote::Remote;
+use super::snapshot;
 use super::snapshot::stable_hash_hex;
 use super::tools;
 use super::tools::ToolOutput;
 
+mod pages;
+
 const DEX: &[u8] = include_bytes!("android/screen.dex");
-
-/// Tells what a web page shows, where its browser doesn't.
-const READ_PAGE: &str = include_str!("android/page.js");
-
-/// Types into a web page, where its browser doesn't show the input. It is a
-/// function of the text and of whether that replaces what the input holds.
-const TYPE_IN_PAGE: &str = include_str!("android/type.js");
 
 /// What the shell answers when the helper isn't on the device yet.
 const ABSENT: i32 = 97;
@@ -89,13 +85,23 @@ fn run(
 	Ok(output.stdout)
 }
 
-/// Reads the screen in the format of `uiautomator dump`.
+/// Reads the screen in the format of `uiautomator dump`, and asks its web pages
+/// for what their browser leaves out.
 pub(super) fn tree(
 	remote: Option<&Remote>,
 	serial: &str,
 	timeout: Duration,
 ) -> Result<String, Error> {
-	run(remote, serial, &format!("tree {}", encoded(READ_PAGE)), timeout)
+	let complete =
+		|tree: String| pages::completed(remote, serial, snapshot::clean_xml(&tree)).unwrap_or(tree);
+	let tree = complete(run(remote, serial, "tree", timeout)?);
+
+	if !pages::is_hidden(&tree) {
+		return Ok(tree);
+	}
+
+	// The page can't be asked, but the helper may get its browser to tell.
+	run(remote, serial, "uncover", timeout).map(complete)
 }
 
 /// Types into the focused input, in place of what it holds or after it.
@@ -107,21 +113,25 @@ pub(super) fn enter(
 	timeout: Duration,
 ) -> Result<(), Error> {
 	let action = if replace { "replace" } else { "type" };
-	let expression = encoded(&type_in_page(text, replace));
-	let text = encoded(text);
-	run(
+	let answer = run(
 		remote,
 		serial,
-		&format!("{action} {text} {expression}"),
+		&format!("{action} {}", encoded(text)),
 		timeout,
-	)
-	.map(|_| ())
-}
+	)?;
 
-fn type_in_page(text: &str, replace: bool) -> String {
-	let function = TYPE_IN_PAGE.trim_end().trim_end_matches(';');
-	let text = serde_json::Value::from(text);
-	format!("{function}\n({text}, {replace})")
+	// The helper prints the screen when a page that its browser hides has the
+	// focus.
+	let screen = snapshot::clean_xml(&answer);
+
+	if screen.is_empty() || pages::enter(remote, serial, screen, text, replace) == Some(true) {
+		return Ok(());
+	}
+
+	Err(Error::Tool {
+		name: "adb".to_owned(),
+		detail: "found no focused input in the web page; tap one first".to_owned(),
+	})
 }
 
 /// Any text as one word for the shell.
@@ -178,7 +188,14 @@ mod tests {
 		let has = |text: &str| DEX.windows(text.len()).any(|part| part == text.as_bytes());
 
 		assert!(DEX.starts_with(b"dex\n"));
-		for name in ["Ldev/leptoskit/Screen;", "tree", "type", "replace", "apps"] {
+		for name in [
+			"Ldev/leptoskit/Screen;",
+			"tree",
+			"uncover",
+			"type",
+			"replace",
+			"apps",
+		] {
 			assert!(has(name), "{name}");
 		}
 	}
