@@ -12,6 +12,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 New iOS, Android, and macOS hosts call `noteLaunch` for home-screen quick actions, launcher shortcuts, and dock-menu picks when `app-shortcuts` is selected. Android activities use `singleTop` so a warm shortcut launch reaches `onNewIntent`.
 
+## [0.5.3](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.3) (2026-12-27)
+
+### Changed
+
+- **No package-specific changes were recorded; `leptoskit_cli` was updated to 0.5.3 as part of group `release`.**
+
 ## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
 
 ### Features
