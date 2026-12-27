@@ -920,11 +920,22 @@ fn countdown(flow: SignInFlow, seconds: u32) {
 	tick(flow, seconds);
 }
 
+/// Schedules `callback` after `duration`. In a build without the console's
+/// web runtime there is no timer; the wait keeps its start, which the tests
+/// read.
+fn timeout(callback: impl FnOnce() + 'static, duration: std::time::Duration) {
+	#[cfg(feature = "web")]
+	leptoskit::web::set_timeout(callback, duration);
+
+	#[cfg(not(feature = "web"))]
+	let _ = (callback, duration);
+}
+
 /// A second of the wait, then the next: each a timeout of its own, held by
 /// nothing that a redraw cleans up. One that finds the time changed under
 /// it stops: a newer wait counts from there.
 fn tick(flow: SignInFlow, left: u32) {
-	leptoskit::web::set_timeout(
+	timeout(
 		move || {
 			if left == 0 || flow.resend_in.get_untracked() != left {
 				return;
@@ -960,7 +971,7 @@ fn say_wait(flow: SignInFlow, words: impl FnOnce(u32) -> String + 'static) {
 	});
 	let note = flow.wait_note;
 	note.set(None);
-	leptoskit::web::set_timeout(
+	timeout(
 		move || {
 			if NEWEST.with(std::cell::Cell::get) != call {
 				return;
@@ -968,7 +979,7 @@ fn say_wait(flow: SignInFlow, words: impl FnOnce(u32) -> String + 'static) {
 
 			let words = words(flow.resend_in.get_untracked());
 			note.set(Some(words.clone()));
-			leptoskit::web::set_timeout(
+			timeout(
 				move || {
 					if note.with_untracked(|said| said.as_deref() == Some(words.as_str())) {
 						note.set(None);
