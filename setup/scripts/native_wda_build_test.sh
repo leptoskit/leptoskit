@@ -44,10 +44,8 @@ fail() {
 	exit 1
 }
 
-write_mock_tools() {
-	local tools="$1"
-
-	cat >"$tools/xcrun" <<'EOF'
+write_mock_xcrun() {
+	cat >"$1" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" == "simctl" && "${2:-}" == "list" && "${3:-}" == "devices" ]]; then
@@ -59,8 +57,10 @@ else
 	exit 1
 fi
 EOF
+}
 
-	cat >"$tools/xcodebuild" <<'EOF'
+write_mock_xcodebuild() {
+	cat >"$1" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 state_file="$TEST_STATE"
@@ -139,7 +139,13 @@ fi
 echo "unexpected xcodebuild command: $*" >&2
 exit 1
 EOF
+}
 
+write_mock_tools() {
+	local tools="$1"
+
+	write_mock_xcrun "$tools/xcrun"
+	write_mock_xcodebuild "$tools/xcodebuild"
 	cat >"$tools/sleep" <<'EOF'
 #!/bin/sh
 exit 0
