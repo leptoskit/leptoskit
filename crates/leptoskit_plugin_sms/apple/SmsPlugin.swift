@@ -76,6 +76,7 @@ public final class SmsPlugin: NativePlugin {
 
     public init(context: NativePluginContext) {
         self.context = context
+
         #if canImport(MessageUI) && os(iOS)
         service = SystemSmsComposer()
         #else
@@ -111,6 +112,7 @@ public final class SmsPlugin: NativePlugin {
 
     private func availability() -> SmsAvailability {
         #if canImport(MessageUI) && os(iOS)
+
         if busy { return .busy }
 
         if !service.canSend { return .absent }
@@ -125,6 +127,7 @@ public final class SmsPlugin: NativePlugin {
             return .inactive
         }
         #else
+
         return .unsupported
         #endif
     }

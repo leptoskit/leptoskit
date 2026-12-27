@@ -1119,6 +1119,7 @@ fn client_cargo_options(
 		platform,
 		release,
 	)?;
+
 	if static_tailwind.enabled {
 		client_options
 			.rustflags
@@ -1213,6 +1214,7 @@ pub fn bind_client(
 	} else {
 		fingerprint
 	};
+
 	let [glue, module] = wasm::bindgen_outputs(pkg_dir, &client.lib_name);
 	let chunks_present = || {
 		pkg_dir.join(split::MANIFEST).is_file()

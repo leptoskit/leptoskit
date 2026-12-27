@@ -283,10 +283,12 @@ async fn disable_by_hand(db: &Db, account: Id<Account>) {
 	use leptoskit_db::Connection;
 
 	let system = db.system("test: disable an account");
+
 	let (table, first, second) = match system.dialect() {
 		leptoskit_db::Dialect::Postgres => ("auth.accounts", "$1", "$2"),
 		leptoskit_db::Dialect::Sqlite => ("auth_accounts", "?1", "?2"),
 	};
+
 	system
 		.execute(leptoskit_db::Statement {
 			sql: format!(
@@ -554,6 +556,7 @@ async fn okta_provisions_people_and_turning_them_off_disables_their_accounts() {
 		assert_eq!(bob_user["userName"], "bob@acme.com");
 		assert_eq!(bob_user["active"], true);
 		assert_eq!(bob_user["name"]["familyName"], "Baker");
+
 		assert_eq!(bob_user["meta"]["resourceType"], "User");
 		assert!(bob_user.get("password").is_none());
 		assert_eq!(
@@ -615,6 +618,7 @@ async fn okta_provisions_people_and_turning_them_off_disables_their_accounts() {
 			account.disabled_reason.as_deref(),
 			Some("Deprovisioned by its organization's directory")
 		);
+
 		assert_eq!(
 			role_of(&app, &ada, acme, bob_id).await.as_deref(),
 			Some("member")
@@ -919,6 +923,7 @@ async fn pages_list_users_in_the_order_they_were_made() {
 			.collect();
 		assert_eq!(ids, [made[2].as_str(), made[3].as_str()]);
 		assert_eq!(page(5, 10).await["itemsPerPage"], 1);
+
 		assert_eq!(page(9, 10).await["itemsPerPage"], 0);
 		let counted = page(1, 0).await;
 		assert_eq!(
@@ -1032,6 +1037,7 @@ async fn an_account_the_organization_doesnt_manage_leaves_it_instead() {
 			.await;
 		assert_eq!(status, StatusCode::BAD_REQUEST);
 		assert!(refused["detail"].as_str().unwrap().contains("owner"));
+
 		assert_eq!(
 			role_of(&app, &ada, acme, ada.account).await.as_deref(),
 			Some("owner")

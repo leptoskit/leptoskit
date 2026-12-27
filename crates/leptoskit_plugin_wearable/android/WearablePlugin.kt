@@ -84,6 +84,7 @@ class WearablePlugin(
                         val prevTime = lastStepTimeMs
                         lastStepCounter = total
                         lastStepTimeMs = now
+
                         if (prev != null && prevTime != null && total > prev) {
                             enqueue(encodeSteps(prevTime, now, total - prev))
                         }
@@ -106,8 +107,10 @@ class WearablePlugin(
 
             override fun onDataReceived(data: DataPointContainer) {
                 val now = System.currentTimeMillis()
+
                 for (point in data.getData(DataType.HEART_RATE_BPM)) {
                     val bpm = (point as? SampleDataPoint<Double>)?.value ?: continue
+
                     if (bpm > 0.0) enqueue(encodeHeartRate(now, bpm, ACCURACY_HIGH))
                 }
             }
@@ -123,29 +126,35 @@ class WearablePlugin(
                 for (point in dataPoints.getData(DataType.HEART_RATE_BPM)) {
                     val sample = point as? SampleDataPoint<Double> ?: continue
                     val takenMs = bootEpochMs + sample.timeDurationFromBoot.toMillis()
+
                     if (sample.value > 0.0) {
                         enqueue(encodeHeartRate(takenMs.coerceAtMost(now), sample.value, ACCURACY_HIGH))
                     }
                 }
+
                 for (point in dataPoints.getData(DataType.STEPS)) {
                     val count = point.value
+
                     if (count > 0L) {
                         val (startMs, endMs) = intervalMillis(point, bootEpochMs, now)
                         enqueue(encodeSteps(startMs, endMs, count))
                     }
                 }
+
                 for (point in dataPoints.getData(DataType.CALORIES)) {
                     if (point.value > 0.0) {
                         val (startMs, endMs) = intervalMillis(point, bootEpochMs, now)
                         enqueue(encodeIntervalDouble(KIND_CALORIES, startMs, endMs, point.value))
                     }
                 }
+
                 for (point in dataPoints.getData(DataType.DISTANCE)) {
                     if (point.value > 0.0) {
                         val (startMs, endMs) = intervalMillis(point, bootEpochMs, now)
                         enqueue(encodeIntervalDouble(KIND_DISTANCE, startMs, endMs, point.value))
                     }
                 }
+
                 for (point in dataPoints.getData(DataType.FLOORS)) {
                     if (point.value > 0.0) {
                         val (startMs, endMs) = intervalMillis(point, bootEpochMs, now)
@@ -160,6 +169,7 @@ class WearablePlugin(
         payload: ByteBuffer,
     ): ByteArray {
         if (closed) throw PluginException(PluginException.CANCELLED)
+
         return when (method) {
             0 -> capabilities()
             1 -> encodeU32(permissionState())
@@ -176,12 +186,14 @@ class WearablePlugin(
     override fun close() {
         closed = true
         stopSensorsLocked()
+
         if (passiveRunning && isWatch()) {
             passiveRunning = false
             runCatching {
                 HealthServices.getClient(context).passiveMonitoringClient.clearPassiveListenerCallbackAsync()
             }
         }
+
         if (measureRegistered && isWatch()) {
             measureRegistered = false
             runCatching {
@@ -191,6 +203,7 @@ class WearablePlugin(
                     .unregisterMeasureCallbackAsync(DataType.HEART_RATE_BPM, measureCallback)
             }
         }
+
         liveRunning = false
         synchronized(lock) {
             waiter?.completeExceptionally(PluginException(PluginException.CANCELLED))
@@ -203,20 +216,28 @@ class WearablePlugin(
     private fun capabilities(): ByteArray {
         val watch = isWatch()
         var mask = 0
+
         if (sensorManager?.getDefaultSensor(Sensor.TYPE_HEART_RATE) != null || watch) {
             mask = mask or (1 shl 0)
         }
+
         if (sensorManager?.getDefaultSensor(Sensor.TYPE_STEP_COUNTER) != null || watch) {
             mask = mask or (1 shl 4)
         }
+
         if (watch) {
             mask = mask or (1 shl 5) or (1 shl 6) or (1 shl 7)
         }
+
         val offBody = sensorManager?.getDefaultSensor(Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT) != null
+
         if (offBody) mask = mask or (1 shl 8)
         var flags = 0
+
         if (watch) flags = flags or 1 or 2
+
         if (offBody) flags = flags or 16
+
         return ByteBuffer
             .allocate(12)
             .order(ByteOrder.LITTLE_ENDIAN)
@@ -244,7 +265,9 @@ class WearablePlugin(
 
     private fun permissionState(): Int {
         if (!isWatch()) return 4
+
         if (!granted(heartRatePermission)) return if (requestedOnce) 3 else 0
+
         return if (backgroundPermission == null || granted(backgroundPermission)) 2 else 1
     }
 
@@ -252,40 +275,56 @@ class WearablePlugin(
         if (!isWatch()) return encodeU32(4)
         val host = permissionHost ?: return encodeU32(permissionState())
         val needed = mutableListOf<String>()
+
         if (!granted(heartRatePermission)) {
             needed += heartRatePermission
         }
+
         val wantsActivity = (mask and ((1 shl 4) or (1 shl 5) or (1 shl 6) or (1 shl 7))) != 0
+
         if (wantsActivity && Build.VERSION.SDK_INT >= 29 && !granted(Manifest.permission.ACTIVITY_RECOGNITION)) {
             needed += Manifest.permission.ACTIVITY_RECOGNITION
         }
+
         if (needed.isNotEmpty()) {
             requestedOnce = true
             host.requestNativePermissions(needed.toTypedArray())
+
             if (closed) throw PluginException(PluginException.CANCELLED)
         }
+
         // Background access is asked for in a step of its own, after the sensor itself.
         if (backgroundPermission != null && granted(heartRatePermission) && !granted(backgroundPermission)) {
             host.requestNativePermissions(arrayOf(backgroundPermission))
+
             if (closed) throw PluginException(PluginException.CANCELLED)
         }
+
         return encodeU32(permissionState())
     }
 
     private suspend fun startPassive(mask: Int): ByteArray {
         if (!isWatch()) throw PluginException(PluginException.UNAVAILABLE)
         val types = mutableSetOf<DataType<*, *>>()
+
         if (mask and (1 shl 0) != 0) types += DataType.HEART_RATE_BPM
+
         if (mask and (1 shl 4) != 0) types += DataType.STEPS
+
         if (mask and (1 shl 5) != 0) types += DataType.FLOORS
+
         if (mask and (1 shl 6) != 0) types += DataType.CALORIES
+
         if (mask and (1 shl 7) != 0) types += DataType.DISTANCE
+
         if (types.isNotEmpty()) {
             val client = HealthServices.getClient(context).passiveMonitoringClient
             val config = PassiveListenerConfig.builder().setDataTypes(types).build()
             client.setPassiveListenerCallback(config, passiveCallback)
         }
+
         passiveRunning = true
+
         return ByteArray(0)
     }
 
@@ -300,20 +339,25 @@ class WearablePlugin(
             }
             passiveRunning = false
         }
+
         return ByteArray(0)
     }
 
     private suspend fun startLive(payload: ByteBuffer): ByteArray {
         val buf = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+
         if (buf.remaining() != 12) throw PluginException(PluginException.INVALID_ARGUMENT)
         val mask = buf.int
         val intervalMs = buf.int
         buf.int // activity hint
+
         if (mask == 0 || intervalMs < 200) throw PluginException(PluginException.INVALID_ARGUMENT)
 
         val delayUs = (intervalMs.toLong() * 1000L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
         if (mask and (1 shl 0) != 0) {
             var registeredMeasure = false
+
             if (isWatch()) {
                 registeredMeasure =
                     runCatching {
@@ -325,12 +369,14 @@ class WearablePlugin(
                     }.getOrDefault(false)
                 measureRegistered = registeredMeasure
             }
+
             if (!registeredMeasure) {
                 sensorManager?.getDefaultSensor(Sensor.TYPE_HEART_RATE)?.let {
                     sensorManager.registerListener(sensorListener, it, delayUs)
                 }
             }
         }
+
         if (mask and (1 shl 4) != 0) {
             // Steps between two live sessions belong to neither.
             lastStepCounter = null
@@ -339,17 +385,21 @@ class WearablePlugin(
                 sensorManager.registerListener(sensorListener, it, delayUs)
             }
         }
+
         if (mask and (1 shl 8) != 0) {
             sensorManager?.getDefaultSensor(Sensor.TYPE_LOW_LATENCY_OFFBODY_DETECT)?.let {
                 sensorManager.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_NORMAL)
             }
         }
+
         liveRunning = true
+
         return ByteArray(0)
     }
 
     private suspend fun stopLive(): ByteArray {
         stopSensorsLocked()
+
         if (measureRegistered && isWatch()) {
             runCatching {
                 HealthServices
@@ -360,7 +410,9 @@ class WearablePlugin(
             }
             measureRegistered = false
         }
+
         liveRunning = false
+
         return ByteArray(0)
     }
 
@@ -375,6 +427,7 @@ class WearablePlugin(
     ): Pair<Long, Long> {
         val startMs = bootEpochMs + point.startDurationFromBoot.toMillis()
         val endMs = bootEpochMs + point.endDurationFromBoot.toMillis()
+
         return if (startMs > 0L && endMs >= startMs) {
             Pair(startMs, endMs)
         } else {
@@ -384,13 +437,16 @@ class WearablePlugin(
 
     private suspend fun nextBatch(): ByteArray {
         val immediate = drainLocked()
+
         if (immediate != null) return immediate
         val pending = CompletableDeferred<ByteArray>()
         synchronized(lock) {
             val again = drainLocked()
+
             if (again != null) return again
             waiter = pending
         }
+
         return pending.await()
     }
 
@@ -400,11 +456,14 @@ class WearablePlugin(
                 buffer.removeFirst()
                 dropped += 1
             }
+
             buffer.addLast(encodedReading)
             val w = waiter
+
             if (w != null) {
                 waiter = null
                 val batch = drainLocked()
+
                 if (batch != null) w.complete(batch)
             }
         }
@@ -417,17 +476,22 @@ class WearablePlugin(
             writeU32(out, dropped)
             writeU32(out, buffer.size)
             dropped = 0
+
             while (buffer.isNotEmpty()) {
                 out.write(buffer.removeFirst())
             }
+
             out.toByteArray()
         }
 
     private fun readMask(payload: ByteBuffer): Int {
         val buf = payload.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+
         if (buf.remaining() != 4) throw PluginException(PluginException.INVALID_ARGUMENT)
         val mask = buf.int
+
         if (mask == 0) throw PluginException(PluginException.INVALID_ARGUMENT)
+
         return mask
     }
 

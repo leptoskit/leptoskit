@@ -376,6 +376,7 @@ fn android_host(
 	} else {
 		Target::Android
 	};
+
 	android_host_for(root, config, registry, target, abi, quest, None)
 }
 
@@ -410,6 +411,7 @@ fn android_host_for(
 	);
 
 	android_registrant(registry, target, &sources, &mut kotlin)?;
+
 	if push {
 		write(
 			&sources.join(MESSAGING_SERVICE_FILE),
@@ -418,6 +420,7 @@ fn android_host_for(
 	} else {
 		let _ = std::fs::remove_file(sources.join(MESSAGING_SERVICE_FILE));
 	}
+
 	let host = {
 		let candidate = super::host_dir(root, target);
 		if candidate.join("app/src/main/AndroidManifest.xml").is_file() {
@@ -529,6 +532,7 @@ fn android_host_for(
 	let launch_assets = launch
 		.as_ref()
 		.is_some_and(crate::launch::Launch::for_android);
+
 	if (icon || launch_assets || widgets)
 		&& let Some(warning) = android_res_warning(root)
 	{
@@ -671,6 +675,7 @@ fn android_file_providers(registry: &Registry, res: &Path, manifest: &str) -> Re
 				"file provider paths root must be <paths>: {}",
 				source.display()
 			);
+
 			write(
 				&res.join("xml").join(format!("{}.xml", provider.paths)),
 				&xml,

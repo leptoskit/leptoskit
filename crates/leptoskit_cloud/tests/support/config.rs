@@ -127,6 +127,7 @@ pub async fn variables_and_secrets_reach_the_release(app: &App) {
 	)
 	.await
 	.expect(200);
+
 	for operation in ["variables", "secrets"] {
 		let other = app
 			.call(operation, place(&shop, "staging"), shop.as_ana())
@@ -203,6 +204,7 @@ pub async fn variables_and_secrets_reach_the_release(app: &App) {
 		.all(&app.system())
 		.await
 		.expect("leases");
+
 	assert_eq!(
 		leases.iter().map(|lease| lease.version).collect::<Vec<_>>(),
 		[2]
@@ -775,6 +777,7 @@ pub async fn configuration_has_a_size(app: &App) {
 		.collect();
 	assert_eq!(names.len(), fit - 1, "{names:?}");
 	assert!(!names.contains(&"KEY_LAST"), "{names:?}");
+
 	let rows = Secret::query().all(&app.system()).await.expect("secrets");
 	assert_eq!(rows.len(), fit - 1);
 }
@@ -807,6 +810,7 @@ pub async fn a_removed_secret_never_comes_back(app: &App) {
 		.await
 		.expect("the secrets")
 		.expect("the secret");
+
 	assert_eq!(new.version, old.version);
 	assert_ne!(new.id, old.id);
 
@@ -837,6 +841,7 @@ pub async fn a_removed_secret_never_comes_back(app: &App) {
 	// The first release's lease is the only one: nothing was recorded for
 	// the release that got nothing.
 	let leases = SecretLease::query().all(&system).await.expect("leases");
+
 	assert_eq!(leases.len(), 1, "{leases:?}");
 }
 

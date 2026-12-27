@@ -168,6 +168,7 @@ pub fn digest(credential: &PushCredential, details: &DeviceDetails) -> u64 {
 		feed(environment.as_str().as_bytes());
 		feed(&[0]);
 	}
+
 	hash
 }
 
@@ -555,6 +556,7 @@ async fn rotate(
 		// The service no longer has the enrollment this launch renews, and
 		// so registered nothing. It stays that way until a gesture.
 		Err(cause) if crate::push::enrollment_gone(&cause) => Ok(Outcome::Gone(*previous)),
+
 		Err(cause) if quota_refused(&cause) => {
 			// The service's own remedy: revoke one first. The previous
 			// handle is the one this device owns and is about to discard.
@@ -595,6 +597,7 @@ async fn rotate(
 				})
 				.map_err(|cause| EnrollError::Enroll(None, cause))
 		}
+
 		Err(cause) => Err(EnrollError::Enroll(Some(*previous), cause)),
 	}
 }
@@ -613,6 +616,7 @@ async fn register(
 		Some(endpoint) => renewal(credential.clone(), details.clone(), endpoint),
 		None => request(credential.clone(), details.clone()),
 	};
+
 	let summary: EndpointSummary = leptoskit_rpc::client::call(request).await?;
 
 	Ok(Enrollment {
@@ -923,6 +927,7 @@ impl Receiver {
 				leptoskit_bridge::Error::Unavailable => ReceiveError::Unavailable,
 				other => ReceiveError::Host(other.to_string()),
 			})?;
+
 		self.intake.accept(items.iter().filter_map(received_from));
 
 		Ok(())
@@ -1202,6 +1207,7 @@ mod tests {
 			app_version: None,
 			..details.clone()
 		};
+
 		for changed in [&updated, &french, &travelled, &forgotten] {
 			assert!(
 				!saved.is_current(&credential, changed),

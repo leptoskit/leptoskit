@@ -56,6 +56,7 @@ class MainActivity :
         if (offerSystemBack(content)) {
             return
         }
+
         @Suppress("DEPRECATION")
         super.onBackPressed()
     }
@@ -131,6 +132,7 @@ private fun offerSystemBack(content: LeptosKitApplicationView?): Boolean {
     if (content == null) {
         return false
     }
+
     return try {
         val method = content.javaClass.getMethod("offerSystemBack")
         method.invoke(content) as? Boolean == true
@@ -144,6 +146,7 @@ private fun noteDeepLink(intent: Intent?) {
     if (intent == null) {
         return
     }
+
     try {
         val plugin = Class.forName("dev.leptoskit.plugins.deeplink.DeepLinkPlugin")
         plugin.getMethod("noteIntentIfPresent", Intent::class.java).invoke(null, intent)

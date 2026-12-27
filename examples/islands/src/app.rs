@@ -220,9 +220,11 @@ fn mixer_slider(
 	let slider_state = SliderState::new(min, max, value, Some(step))
 		.unwrap_or_else(|_| SliderState::new(min, max, min, Some(step)).expect("valid slider"));
 	let mut control = Slider(slider_state).aria_label(label);
+
 	if let Some(signal) = signal {
 		control = control.on_value_change(move |next| signal.set(next));
 	}
+
 	html::label()
 		.child(html::span().text(label))
 		.child(HtmlNode::native(control))
@@ -248,10 +250,13 @@ fn clap_vnode(claps: &ArcRwSignal<u32>) -> VNode {
 	let button = compile_element(Button("Clap").on_press(move || {
 		claps.update(|count| *count += 1);
 	}));
+
 	if let (VNode::Element(target), VNode::Element(source)) = (&mut vnode, button.root) {
 		target.handlers = source.handlers;
+
 		target.kind = source.kind;
 	}
+
 	vnode
 }
 

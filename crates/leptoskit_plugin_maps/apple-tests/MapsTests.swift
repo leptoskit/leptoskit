@@ -22,6 +22,7 @@ private func buffer(_ bytes: Data = Data()) throws -> NativeBuffer {
     #expect(call > 0)
     var request = lk_request()
     #expect(lk_bridge_next_request(bridge, &request) == 1)
+
     return NativeBuffer(taking: request.payload)
 }
 
@@ -36,6 +37,7 @@ struct MapsTests {
         appendF64(&setCamera, camera.longitude)
         appendF64(&setCamera, camera.zoom)
         let decoded = try MapsWire.setCamera(buffer(setCamera))
+
         #expect(decoded.id == 3)
         #expect(decoded.camera == camera)
 
@@ -47,6 +49,7 @@ struct MapsTests {
         appendString(&markers, "Pin")
         let listed = try MapsWire.setMarkers(buffer(markers))
         #expect(listed.id == 1)
+
         #expect(listed.markers.count == 1)
         #expect(listed.markers[0].title == "Pin")
 
@@ -70,9 +73,11 @@ struct MapsTests {
 
 private func words(_ values: UInt32...) -> Data {
     var data = Data(capacity: values.count * 4)
+
     for value in values {
         appendU32(&data, value)
     }
+
     return data
 }
 

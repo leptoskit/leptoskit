@@ -150,6 +150,7 @@ impl GuestWebSocket {
 			wire::TEXT | wire::BINARY if self.state == SocketState::Open => {
 				self.enqueue(kind, body)
 			}
+
 			wire::ENDED => {
 				let result = wire::parse_reply(body);
 				self.end(result.err());
@@ -170,6 +171,7 @@ impl GuestWebSocket {
 		} else {
 			ReceivedFrame::Binary(body.to_vec())
 		};
+
 		self.queue.push_back(frame);
 		Ok(())
 	}

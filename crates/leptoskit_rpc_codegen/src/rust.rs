@@ -213,10 +213,12 @@ impl RustTypes {
 			Shape::Null => "()".to_owned(),
 			Shape::Boolean => "bool".to_owned(),
 			Shape::Integer { format } => integer_type(format),
+
 			Shape::Number { format } => match format {
 				Some("float") => "f32".to_owned(),
 				_ => "f64".to_owned(),
 			},
+
 			Shape::String {
 				values: Some(_), ..
 			} => self.render_string(schema, hint),
@@ -698,6 +700,7 @@ pub(crate) fn channel_fields(
 			(Some(schema), Some(bound)) => (schema, bound.clone()),
 			_ => return Vec::new(),
 		},
+
 		_ => (
 			&channel.args_schema,
 			format!("{}Args", type_name(&channel.name)),
@@ -1086,6 +1089,7 @@ fn cargo_toml(context: &Context<'_>) -> String {
 	} else {
 		""
 	};
+
 	format!(
 		"{banner}# The client is its own workspace so it builds from any directory. To share the
 # app's target directory and lockfile instead, delete this table and add the
@@ -1259,6 +1263,7 @@ fn rust_runtime(context: &Context<'_>) -> String {
 	} else {
 		RUNTIME_WIRE_CLIENT.to_owned()
 	};
+
 	format!(
 		"{RUNTIME_ERRORS}{variant}{RUNTIME_ENCODING}{client}{CLASSIFY_START}{auth_errors}{challenge}{RUNTIME_CLASSIFY}"
 	)

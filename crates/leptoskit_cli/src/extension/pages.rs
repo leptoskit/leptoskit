@@ -47,7 +47,9 @@ pub fn page_html_with_stylesheets(surface: &str, title: &str, stylesheets: &[&st
 		"overlay" => "\n    <style>html, body { margin: 0; background: transparent; }</style>",
 		_ => "\n    <style>html, body { margin: 0; }</style>",
 	};
+
 	let mut links = String::new();
+
 	for href in stylesheets {
 		let _ = write!(
 			links,

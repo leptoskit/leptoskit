@@ -53,6 +53,7 @@ impl Idp {
 		connection: &impl Connection,
 	) -> Result<(ClientInfo, Option<ClientSecret>)> {
 		let name = self.check_spec(&spec)?;
+
 		let secret = match spec.auth_method {
 			ClientAuth::None | ClientAuth::PrivateKeyJwt => None,
 			ClientAuth::SecretBasic | ClientAuth::SecretPost => Some(ClientSecret::generate()?),
@@ -291,6 +292,7 @@ impl Idp {
 			.requesting_client(client_id)
 			.await?
 			.ok_or_else(IdpError::invalid_client)?;
+
 		let secret_matches = |secret: Option<&String>| match (secret, &client.secret_hash) {
 			(Some(secret), Some(hash)) => secrets::matches(secret, hash),
 			_ => false,
@@ -462,6 +464,7 @@ pub(crate) fn check_redirect_uri_with_schemes(uri: &str, extra_schemes: &[String
 	let allowed = match scheme {
 		"https" => url.host_str().is_some(),
 		"http" => loopback,
+
 		other if BLOCKED_REDIRECT_SCHEMES.contains(&other) => false,
 		other
 			if DEFAULT_DESKTOP_REDIRECT_SCHEMES.contains(&other)

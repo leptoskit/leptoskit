@@ -110,7 +110,6 @@ pub fn install() {
 }
 
 // Faces.
-
 /// The drawn text face: headings, labels, buttons, prose. `[theme.fonts]` in
 /// `leptoskit.toml` declares it, so every host draws the same face.
 pub const FACE: &str = "font-[var(--dt-font)]";
@@ -119,7 +118,6 @@ pub const FACE: &str = "font-[var(--dt-font)]";
 pub const MONO: &str = "font-[var(--dt-mono)]";
 
 // Text.
-
 /// Working body text: the drawn face's strokes need 15px to stay crisp.
 pub const BODY: &str = "text-[15px] leading-normal text-[var(--dt-ink)]";
 /// Quieter prose: hints and explanations.
@@ -150,7 +148,6 @@ pub const DATA_QUIET: &str =
 	"font-[var(--dt-mono)] text-[12px] leading-normal text-[var(--dt-quiet)] tabular-nums";
 
 // Surfaces.
-
 /// The page: the window's height, and in a stacked layout at least 34rem,
 /// so a short or zoomed window scrolls the page, header and tabs away,
 /// rather than squeezing each pane to a sliver.
@@ -175,7 +172,6 @@ pub const KEYCAP: &str = "min-w-6 rounded border border-[var(--dt-surface-line)]
 pub const WELL: &str = "rounded-lg bg-[var(--dt-surface)] px-3 py-2";
 
 // Controls.
-
 /// A secondary button: paper, the 1.5px pen at its action strength, ink.
 pub const BUTTON: &str = "min-h-8 flex-row items-center justify-center gap-2 rounded-lg \
                           border-[1.5px] border-[var(--dt-action-line)] bg-[var(--dt-paper)] \

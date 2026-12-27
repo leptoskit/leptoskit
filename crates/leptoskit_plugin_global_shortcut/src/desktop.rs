@@ -438,6 +438,7 @@ mod tests {
 			Err(Error::Conflict(_))
 		));
 		assert!(owner.inner.events.queue.lock().keys.is_empty());
+
 		assert!(backend.unregisters.lock().is_empty());
 		backend.conflict.store(false, Ordering::Relaxed);
 		let guard = owner.register("Control+KeyK").unwrap();
@@ -727,6 +728,7 @@ mod tests {
 		// (this agent) construction may still fail natively; it must not be
 		// Unavailable from a Wayland false positive.
 		let _slot = OWNER_SLOT.lock();
+
 		match GlobalShortcuts::with_waker(|| {}) {
 			Ok(owner) => drop(owner),
 			Err(Error::Native(_) | Error::AlreadyOwned) => {}

@@ -321,6 +321,7 @@ async fn another_app_signs_in_with_nothing_but_the_issuer() {
 			.get(&format!("/oauth/consent?request={request}"), Some(&cookie))
 			.await;
 		let consent: ConsentRequest = body(shown).await;
+
 		assert_eq!(
 			consent.app,
 			AppInfo {

@@ -157,6 +157,7 @@ pub(crate) mod loopback {
 			// probe of a port this server now has, doesn't use up a reply.
 			let Some(request) = read_request(&mut stream) else {
 				next = Some(reply);
+
 				continue;
 			};
 			requests.lock().unwrap().push(request);

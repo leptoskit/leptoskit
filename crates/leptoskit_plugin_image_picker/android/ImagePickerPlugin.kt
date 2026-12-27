@@ -148,9 +148,11 @@ class ImagePickerPlugin(
         currentCoroutineContext().ensureActive()
         val resolver = activity.contentResolver
         val size = readSize(resolver, uri)
+
         if (size != null && size > limit) throw PluginException(PluginException.TOO_LARGE)
 
         val mime = resolver.getType(uri).orEmpty()
+
         if (mime.length > MAX_MIME_BYTES) throw PluginException(PluginException.TOO_LARGE)
 
         val extension =
@@ -163,11 +165,15 @@ class ImagePickerPlugin(
             destination.outputStream().use { output ->
                 val buffer = ByteArray(CHUNK_BYTES)
                 var total = 0
+
                 while (true) {
                     currentCoroutineContext().ensureActive()
                     val count = input.read(buffer)
+
                     if (count < 0) break
+
                     if (count == 0) throw PluginException(PluginException.NATIVE)
+
                     if (total + count > limit) throw PluginException(PluginException.TOO_LARGE)
                     output.write(buffer, 0, count)
                     total += count
@@ -176,6 +182,7 @@ class ImagePickerPlugin(
         } ?: throw PluginException(PluginException.NATIVE)
 
         val written = destination.length()
+
         if (written > limit) {
             destination.delete()
             throw PluginException(PluginException.TOO_LARGE)
@@ -196,8 +203,10 @@ class ImagePickerPlugin(
         uri: Uri,
     ): Long? {
         resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+
             if (cursor.moveToFirst()) {
                 val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+
                 if (index >= 0 && !cursor.isNull(index)) return cursor.getLong(index)
             }
         }
@@ -208,6 +217,7 @@ class ImagePickerPlugin(
     private fun imageSize(file: File): Pair<Int, Int>? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.absolutePath, bounds)
+
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         return bounds.outWidth to bounds.outHeight
@@ -216,11 +226,13 @@ class ImagePickerPlugin(
     private fun encode(asset: Asset): ByteArray {
         val uri = asset.uri.toByteArray(Charsets.UTF_8)
         val mime = asset.mime.toByteArray(Charsets.UTF_8)
+
         if (uri.isEmpty() || uri.size > MAX_URI_BYTES || mime.size > MAX_MIME_BYTES) {
             throw PluginException(PluginException.INVALID_ARGUMENT)
         }
 
         val size = asset.size.toLong()
+
         return ByteBuffer
             .allocate(24 + uri.size + mime.size)
             .order(ByteOrder.LITTLE_ENDIAN)

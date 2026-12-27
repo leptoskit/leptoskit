@@ -252,6 +252,7 @@ pub(crate) fn operation(operation: &Operation, follow: Option<Follow>) -> Elemen
 		} else {
 			"Following live. Closing this tab cancels nothing.".to_owned()
 		};
+
 		card = card.child(
 			Status(live)
 				.class("text-[15px] text-[var(--admin-ink-2)]")

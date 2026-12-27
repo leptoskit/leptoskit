@@ -558,6 +558,7 @@ fn main() -> Result<()> {
 	} else {
 		"native_plugin_suite"
 	};
+
 	run(Command::new(&cli)
 		.args(["generate", "app"])
 		.arg(&destination)
@@ -569,6 +570,7 @@ fn main() -> Result<()> {
 	} else {
 		configure(&destination, &sdk)?;
 	}
+
 	run(Command::new(&cli)
 		.current_dir(&destination)
 		.args(["native", "prepare", &args.target]))?;
@@ -712,6 +714,7 @@ fn configure(destination: &Path, sdk: &Path) -> Result<()> {
 		tests.join("LoggingFileTest.kt"),
 		include_str!("../tests/fixtures/native_plugin_suite/LoggingFileTest.kt"),
 	)?;
+
 	for &(name, source) in WRAPPERS {
 		let wrapper = tests.join(name);
 		anyhow::ensure!(
@@ -721,6 +724,7 @@ fn configure(destination: &Path, sdk: &Path) -> Result<()> {
 		);
 		std::fs::write(wrapper, source)?;
 	}
+
 	Ok(())
 }
 
@@ -813,6 +817,7 @@ fn suite_guest() -> Result<String> {
 	);
 	source = source.replacen(ready, &format!("{ready}\n\talarm_launch();"), 1);
 	source.push('\n');
+
 	source.push_str(include_str!(
 		"../tests/fixtures/native_plugin_suite/workers.rs"
 	));

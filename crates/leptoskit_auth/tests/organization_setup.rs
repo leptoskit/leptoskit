@@ -199,10 +199,12 @@ async fn expire_links(db: &Db) {
 	use leptoskit_db::Connection;
 
 	let system = db.system("test: expire setup links");
+
 	let (table, first) = match system.dialect() {
 		leptoskit_db::Dialect::Postgres => ("auth.setup_links", "$1"),
 		leptoskit_db::Dialect::Sqlite => ("auth_setup_links", "?1"),
 	};
+
 	system
 		.execute(leptoskit_db::Statement {
 			sql: format!("UPDATE {table} SET expires_at = {first}"),
@@ -265,6 +267,7 @@ async fn the_it_admin_sets_up_only_what_the_link_covers_without_joining() {
 			Some("ada@acme.com")
 		);
 		assert!(!format!("{made:?}").contains("lksetup_"), "{made:?}");
+
 		let token = token_in(&made.link);
 		assert!(made.link.ends_with(&made.setup.token_hint));
 
@@ -312,6 +315,7 @@ async fn the_it_admin_sets_up_only_what_the_link_covers_without_joining() {
 			.await
 			.unwrap();
 		let asked = app.auth.setup_invitation(Some(&bob), &token).await.unwrap();
+
 		assert!(asked.claimed && asked.yours);
 		assert_eq!(asked.access, Some(access.organization.clone()));
 		// Someone else sees it's taken, and nothing of what it sets up.
@@ -445,6 +449,7 @@ async fn a_link_without_an_address_is_the_first_openers_until_it_ends() {
 			.unwrap();
 		assert!(!made.emailed);
 		assert_eq!(app.mailbox.messages().len(), sent, "only shown");
+
 		let token = token_in(&made.link);
 
 		let grace = sign_in(&app, "grace@it.example").await.signed_in();

@@ -60,11 +60,13 @@ pub(crate) fn generate(context: &Context<'_>) -> Generated {
 		GeneratedFile::code(format!("{module}/client.py"), client),
 		GeneratedFile::code(format!("{module}/live.py"), live),
 	];
+
 	if context.options.wire {
 		let mut wire = context.banner("#");
 		wire.push_str(include_str!("templates/wire.py"));
 		files.push(GeneratedFile::code(format!("{module}/wire.py"), wire));
 	}
+
 	files.push(GeneratedFile::scaffold(
 		"README.md",
 		readme(context, &module, &methods, &channels),
@@ -1144,6 +1146,7 @@ fn init_module(context: &Context<'_>, types: &PyTypes) -> String {
 	} else {
 		""
 	};
+
 	exports.extend(types.names.iter().cloned());
 	let quoted: Vec<String> = exports.iter().map(|name| py_string(name)).collect();
 	let model_imports = if types.names.is_empty() {

@@ -73,6 +73,7 @@ fn find(lk: &Path, admin_env: Option<&OsStr>, path: Option<&OsStr>) -> Result<Op
 			"{ADMIN_ENV} is `{}`, which isn't a file",
 			named.display()
 		);
+
 		return Ok(Some(named));
 	}
 

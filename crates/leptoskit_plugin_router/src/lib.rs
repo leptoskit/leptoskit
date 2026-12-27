@@ -310,6 +310,7 @@ impl LeptoskitPlugin for RouterPlugin {
 					message: format!("unknown argument `{other}`; routes takes only --check"),
 				}),
 			})?;
+
 		let settings = self.settings();
 		let generated = generate(&context.root, &settings)?;
 		let output = settings.output();

@@ -61,6 +61,7 @@ pub(super) fn run(asked: &Transfer<'_>, args: &CloudArgs, context: &Context) -> 
 		slug: asked.slug.map(ToOwned::to_owned),
 		confirm: asked.confirm.to_owned(),
 	})?;
+
 	let relinked = match linked {
 		Some((file, personal)) => {
 			let written = write_link(
@@ -82,6 +83,7 @@ pub(super) fn run(asked: &Transfer<'_>, args: &CloudArgs, context: &Context) -> 
 		}
 		None => false,
 	};
+
 	let mut answer = value(moved)?;
 	answer["linked"] = Value::Bool(relinked);
 	Ok(answer)
@@ -137,5 +139,6 @@ pub(super) fn text(from: &str, result: &Value) -> String {
 			 --project {slug} --force` in its folder."
 		)
 	});
+
 	said.join("\n")
 }

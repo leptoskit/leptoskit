@@ -16,9 +16,11 @@ pub(crate) fn alone(module: &str, test: &str) -> bool {
 	const MARK: &str = "LEPTOSKIT_TEST_ALONE";
 	let module = module.split_once("::").map_or("", |(_, path)| path);
 	let name = format!("{module}::{test}");
+
 	if std::env::var_os(MARK).is_some_and(|marked| marked == name.as_str()) {
 		return true;
 	}
+
 	let output = std::process::Command::new(std::env::current_exe().expect("the test executable"))
 		.args([
 			"--exact",
@@ -32,6 +34,7 @@ pub(crate) fn alone(module: &str, test: &str) -> bool {
 		.expect("the test's own process starts");
 	let stdout = String::from_utf8_lossy(&output.stdout);
 	let stderr = String::from_utf8_lossy(&output.stderr);
+
 	assert!(
 		output.status.success() && stdout.contains("test result: ok. 1 passed"),
 		"{name} failed in its own process:\n{stdout}\n{stderr}"

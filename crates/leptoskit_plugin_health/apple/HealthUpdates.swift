@@ -43,21 +43,30 @@ final class HealthUpdates {
     func nextChange(of types: Set<Int>) async throws -> Set<Int> {
         guard waiter == nil else { throw PluginError.busy }
         answerDeliveries()
+
         for (code, query) in watched where !types.contains(code) {
             forget(code, query)
+
             store.disableBackgroundDelivery(for: HealthKitTypes.sample(code)) { _, _ in }
         }
+
         changed.formIntersection(types)
+
         for code in types {
             watch(code)
         }
+
         UserDefaults.standard.set(types.sorted(), forKey: Self.savedTypes)
+
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
+
                 if Task.isCancelled {
                     continuation.resume(throwing: PluginError.cancelled)
+
                     return
                 }
+
                 waiter = continuation
                 reportWhenSettled()
             }
@@ -83,7 +92,9 @@ final class HealthUpdates {
         }
         watched[code] = query
         store.execute(query)
+
         store.enableBackgroundDelivery(for: type, frequency: .immediate) { @Sendable enabled, error in
+
             if !enabled {
                 NativeLog.warn(
                     NativeLog.bridge,
@@ -98,13 +109,17 @@ final class HealthUpdates {
             // HealthKit has ended this query; the next wait starts another.
             delivery.answer()
             watched[code] = nil
+
             if watched.isEmpty {
                 waiter?.resume(throwing: failure)
                 waiter = nil
             }
+
             return
         }
+
         changed.insert(code)
+
         let id = UUID()
         unanswered[id] = delivery.answer
         Task {
@@ -120,6 +135,7 @@ final class HealthUpdates {
         Task {
             try? await Task.sleep(for: Self.settle)
             settling = false
+
             guard let waiter else { return }
             self.waiter = nil
             let types = changed
@@ -132,6 +148,7 @@ final class HealthUpdates {
         for answer in unanswered.values {
             answer()
         }
+
         unanswered.removeAll()
     }
 

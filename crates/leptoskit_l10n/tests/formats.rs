@@ -56,12 +56,15 @@ fn nine_languages_write_numbers_and_dates_as_icu_does() {
 	for tag in l10n::AppTranslations::supported_locales() {
 		let messages = l10n::AppTranslations::messages(tag);
 		let _ = writeln!(written, "# {tag}");
+
 		for (name, message) in NUMBER_MESSAGES {
 			let values = NUMBERS.map(|number| message(messages, number));
 			let _ = writeln!(written, "{name}: {}", values.join(" | "));
 		}
+
 		for (name, message) in DATE_MESSAGES {
 			let values = moments.map(|moment| message(messages, moment).replace('\u{202f}', " "));
+
 			let _ = writeln!(written, "{name}: {}", values.join(" | "));
 		}
 	}
@@ -80,6 +83,7 @@ fn pretty(written: &str, expected: &str) {
 			index + 1
 		);
 	}
+
 	assert_eq!(written.lines().count(), expected.lines().count());
 }
 

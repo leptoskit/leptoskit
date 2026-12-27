@@ -227,6 +227,7 @@ fn sanitize_token(raw: &str) -> String {
 		.filter(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-'))
 		.take(64)
 		.collect();
+
 	if cleaned.is_empty() {
 		"unknown".to_owned()
 	} else {
@@ -349,6 +350,7 @@ impl Stripe {
 			while let Some(chunk) = response.chunk().await.ok().flatten() {
 				let take = chunk.len().min(MAX_ERR_BODY.saturating_sub(err_body.len()));
 				err_body.extend_from_slice(&chunk[..take]);
+
 				if err_body.len() >= MAX_ERR_BODY {
 					break;
 				}
@@ -367,6 +369,7 @@ impl Stripe {
 				"leptoskit-cloud: stripe answered {} ({kind}/{code}, request-id={request_id})",
 				status.as_u16()
 			);
+
 			return Err(PaymentError::Unavailable);
 		}
 
@@ -728,6 +731,7 @@ mod tests {
 		assert!(!taken.livemode);
 		// A second signature beside the right one, as when a secret is rolled.
 		let rolled = format!("{header},v1={}", "0".repeat(64));
+
 		assert!(verify_event(SECRET, &rolled, &body, now).is_ok());
 
 		let mut other = body.clone();
@@ -850,6 +854,7 @@ mod tests {
 			automatic_tax: true,
 			..checkout
 		};
+
 		assert!(checkout_form(&taxed, &organization).contains(&("automatic_tax[enabled]", "true")));
 	}
 
@@ -863,6 +868,7 @@ mod tests {
 		assert_eq!(stripe.secrets(), ["rk_test_abc"]);
 		assert!(!Stripe::is_live_key("rk_test_abc"));
 		assert!(Stripe::is_live_key("sk_live_abc"));
+
 		assert!(!Stripe::is_live_key("rk_abc_live"));
 
 		// The key only ever travels encrypted, or to this machine.
@@ -1048,6 +1054,7 @@ mod tests {
 		assert_eq!(form["event_name"], "lk_compute_seconds_xs");
 		assert_eq!(form["identifier"], identifier);
 		assert_eq!(form["payload[stripe_customer_id]"], "cus_123");
+
 		assert_eq!(form["payload[value]"], "500");
 		assert_eq!(form["timestamp"], ts.timestamp().to_string());
 

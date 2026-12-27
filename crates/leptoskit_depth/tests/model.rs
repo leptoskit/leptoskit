@@ -142,6 +142,7 @@ fn a_wall_faced_square_on_reads_flat() {
 fn sideways(plane: &Plane) -> Plane {
 	let (width, height) = (plane.width as usize, plane.height as usize);
 	let mut data = Vec::with_capacity(width * height * 3);
+
 	for y in 0..width {
 		for x in 0..height {
 			// Sensor (x, y) is upright (width - 1 - y, x).
@@ -149,6 +150,7 @@ fn sideways(plane: &Plane) -> Plane {
 			data.extend_from_slice(&plane.data[at..at + 3]);
 		}
 	}
+
 	Plane::packed(height as u32, width as u32, 3, data)
 }
 
@@ -179,14 +181,17 @@ fn a_sideways_picture_reads_as_it_would_upright() {
 
 	// The sensor's (u, v) is the upright picture's (1 − v, u).
 	let mut differences = Vec::new();
+
 	for step in 1..20 {
 		for across in 1..20 {
 			let (u, v) = (across as f32 / 20.0, step as f32 / 20.0);
+
 			if let (Some(a), Some(b)) = (turned.sample(u, v), reference.sample(1.0 - v, u)) {
 				differences.push((a - b).abs() / b);
 			}
 		}
 	}
+
 	let mean = differences.iter().sum::<f32>() / differences.len() as f32;
 	assert!(
 		differences.len() > 200 && mean < 0.03,

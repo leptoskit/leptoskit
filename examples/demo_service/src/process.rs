@@ -47,17 +47,21 @@ pub fn main() -> std::process::ExitCode {
 		Ok(config) => config,
 		Err(ref error) => return refuse(error),
 	};
+
 	if let Err(ref error) = config.check_state_root() {
 		return refuse(error);
 	}
+
 	if let Err(ref error) = config::guard_inherited_descriptors() {
 		return refuse(error);
 	}
+
 	// The SIGTERM listener installs before anything serves: an unhandled
 	// SIGTERM would kill the process mid-write, so a failed install is a
 	// truthful refusal to start, not a risky one.
 	if let Err(error) = shutdown::install_terminate_handler() {
 		let error = anyhow::Error::new(error).context("installing the SIGTERM listener");
+
 		return refuse(&error);
 	}
 
@@ -95,6 +99,7 @@ pub fn main() -> std::process::ExitCode {
 		Ok(exit) => shutdown::reason().unwrap_or(exit),
 		Err(ref error) => return refuse(error),
 	};
+
 	match exit {
 		Exit::Terminate => std::process::ExitCode::SUCCESS,
 		// `re_exec` never returns on success; if exec fails it exits
@@ -120,6 +125,7 @@ fn re_exec() -> ! {
 			std::process::exit(1);
 		}
 	};
+
 	use std::os::unix::process::CommandExt as _;
 	let error = std::process::Command::new(executable)
 		.args(std::env::args_os().skip(1))
@@ -243,6 +249,7 @@ fn test_handoff_gate() {
 		return;
 	};
 	let deadline = Instant::now() + Duration::from_secs(10);
+
 	while !Path::new(&gate).exists() && Instant::now() < deadline {
 		std::thread::sleep(Duration::from_millis(20));
 	}

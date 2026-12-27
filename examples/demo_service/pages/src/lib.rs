@@ -121,6 +121,7 @@ pub(crate) fn go(address: &str) {
 	if let Some(window) = web_sys::window() {
 		let _ = window.location().assign(address);
 	}
+
 	#[cfg(not(feature = "hydrate"))]
 	let _ = address;
 }
@@ -132,6 +133,7 @@ pub(crate) fn open_tab(address: &str) {
 	if let Some(window) = web_sys::window() {
 		let _ = window.open_with_url_and_target_and_features(address, "_blank", "noopener");
 	}
+
 	#[cfg(not(feature = "hydrate"))]
 	let _ = address;
 }
@@ -174,6 +176,7 @@ pub fn render_page() -> HtmlNode {
 		);
 		meta.set_meta("color-scheme", "light dark");
 		meta.set_meta("robots", "noindex");
+
 		if !document.style.is_empty() {
 			meta.add_head_node(html::style().raw_html(RawHtml::trusted(document.style)));
 		}
@@ -221,6 +224,7 @@ fn screen_of(shell: &Shell, page: Page, live: bool) -> Box<dyn Fn() -> Element +
 			if live {
 				sign_in::open(&shell, &view, &state);
 			}
+
 			Box::new(move || sign_in::page(&shell, &view, &state))
 		}
 		Page::Notes(welcome) => {
@@ -229,6 +233,7 @@ fn screen_of(shell: &Shell, page: Page, live: bool) -> Box<dyn Fn() -> Element +
 			if live {
 				notes::open(&shell, &welcome, &state);
 			}
+
 			Box::new(move || notes::page(&shell, &welcome, &state))
 		}
 	}

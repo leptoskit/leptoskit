@@ -208,6 +208,7 @@ mod tests {
 		changed.window.push('\n');
 		assert!(changed.validate(&fingerprint).is_err());
 		let mut changed = evidence;
+
 		let mut document: serde_json::Value = serde_json::from_str(&changed.contract).unwrap();
 		document["migrations"][0]["sha256"] = "0".repeat(64).into();
 		changed.contract = document.to_string();

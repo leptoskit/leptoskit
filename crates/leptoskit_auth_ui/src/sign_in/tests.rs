@@ -630,6 +630,7 @@ fn the_second_step_alone_shows_only_when_there_is_one() {
 /// Runs a future that never waits.
 fn finish<T>(future: impl Future<Output = T>) -> T {
 	let mut future = pin!(future);
+
 	match future
 		.as_mut()
 		.poll(&mut Context::from_waker(Waker::noop()))

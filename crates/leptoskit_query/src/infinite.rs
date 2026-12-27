@@ -267,6 +267,7 @@ where
 	E: QueryError,
 {
 	type Data = InfiniteData<T, P>;
+
 	type Error = E;
 	type Key = K;
 

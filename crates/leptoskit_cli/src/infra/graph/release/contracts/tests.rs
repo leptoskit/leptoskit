@@ -59,6 +59,7 @@ fn ssr_requires_explicit_socket_contract_and_preserves_exact_backend_pin() {
 		.serve
 		.as_mut()
 		.unwrap();
+
 	serve.address_env = None;
 	assert!(
 		contract(&config, &executable)
@@ -80,6 +81,7 @@ fn refuses_unrepresentable_ssr_contracts_before_transport() {
 			.get_mut("site")
 			.unwrap();
 		let serve = site.serve.as_mut().unwrap();
+
 		match field {
 			"variable" => serve.address_env = Some("X\nUser=root".into()),
 			"address" => serve.address = "0.0.0.0".into(),
@@ -88,6 +90,7 @@ fn refuses_unrepresentable_ssr_contracts_before_transport() {
 			"probes" => serve.probes = false,
 			_ => unreachable!(),
 		}
+
 		assert!(
 			contract(&config, &backend("frontends.site")).is_err(),
 			"{field}"
@@ -135,6 +138,7 @@ fn resolved_manifest_requirements_cannot_be_silently_dropped() {
 		let mut config = config();
 		let mut executable = service(&mut config);
 		let settings = &mut executable.service.as_mut().unwrap().settings;
+
 		match field {
 			"database" => settings.database = true,
 			"pool" => settings.pool = Some(2),
@@ -149,6 +153,7 @@ fn resolved_manifest_requirements_cannot_be_silently_dropped() {
 			}
 			_ => unreachable!(),
 		}
+
 		assert!(contract(&config, &executable).is_err(), "{field}");
 	}
 }
@@ -221,6 +226,7 @@ EMPTY = ""
 	)
 	.unwrap();
 	let value = contract(&config, &executable).unwrap();
+
 	assert_eq!(
 		value["environment"],
 		json!({"MODE":"project", "LABEL":"hello %n $HOME", "EMPTY":"", "PLAY_BIND":"127.0.0.1:4702"})

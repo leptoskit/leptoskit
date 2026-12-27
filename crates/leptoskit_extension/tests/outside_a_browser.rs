@@ -502,6 +502,7 @@ fn browser_and_side_panel_name_their_apis() {
 		block_on(side_panel::get_behavior()),
 		Err(unavailable("sidePanel.getPanelBehavior"))
 	);
+
 	assert_eq!(
 		block_on(side_panel::get_layout()),
 		Err(unavailable("sidePanel.getLayout"))

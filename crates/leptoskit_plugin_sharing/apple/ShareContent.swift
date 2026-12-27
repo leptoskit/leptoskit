@@ -56,6 +56,7 @@ struct ShareContent: Sendable, Equatable {
         content.anchor = try anchor(&reader)
         content.excluded = try excluded(&reader)
         content.files = try files(&reader)
+
         try reader.finish()
 
         if let text { content.text = try validText(text) }

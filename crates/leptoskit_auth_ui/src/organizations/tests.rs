@@ -478,6 +478,7 @@ impl Screen {
 			);
 			screens::provide(Appearance::default());
 		});
+
 		let drawing = owner.clone();
 		let tester = WidgetTester::new(
 			// The tester draws again on `pump`, so drawing tracks nothing.
@@ -651,6 +652,7 @@ fn manage_organization_runs_the_apps_own_route() {
 	};
 	assert!(at("Manage organization") < at("Globex"));
 	assert!(at("Globex") < at("Personal account"));
+
 	assert!(at("Personal account") < at("Initech"));
 	assert!(at("Initech") < at("Create organization"));
 
@@ -956,6 +958,7 @@ fn the_menu_suggests_organizations_the_persons_address_lets_them_join() {
 	assert!(at("Suggestions") < at("Hooli"));
 	assert!(at("Umbrella") < at("Create organization"));
 	assert!(screen.has(&Finder::text("For people at hooli.example")));
+
 	assert!(screen.has(&Finder::text("Requested")));
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Request to join")));
 
@@ -2170,6 +2173,7 @@ fn an_it_admin_sets_up_only_what_the_link_covers() {
 	// They prove domains, but only members remove them or choose who
 	// joins.
 	assert!(screen.has(&Finder::role(NativeKind::Button, "Verify acme.org")));
+
 	assert!(!screen.has(&Finder::role(NativeKind::Button, "Remove acme.com")));
 	assert!(!screen.has(&Finder::role(
 		NativeKind::Pressable,

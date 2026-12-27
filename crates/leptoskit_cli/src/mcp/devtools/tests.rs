@@ -446,6 +446,7 @@ fn errors_and_commits_come_back_from_the_hub() {
 	let errors_result = harness.call("runtime_errors", json!({}));
 	let errors = text(&errors_result);
 	assert!(errors.contains("camera.shoot error"), "{errors}");
+
 	assert!(errors.contains("files.save cancelled"), "{errors}");
 	assert!(
 		errors.contains("rpc 4 clips attempt 2: Timeout"),

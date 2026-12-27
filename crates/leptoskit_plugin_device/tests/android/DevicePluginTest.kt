@@ -38,6 +38,7 @@ private class WireReader(
         val present = u32()
         val value = u32()
         assertTrue(present == 1 || (present == 0 && value == 0))
+
         return if (present == 1) value else null
     }
 
@@ -45,11 +46,13 @@ private class WireReader(
         val present = u32()
         val value = u64()
         assertTrue(present == 1 || (present == 0 && value == 0L))
+
         return if (present == 1) value else null
     }
 
     fun text(): String? {
         val bytes = ByteArray(u32()).also { input.get(it) }
+
         return bytes.toString(Charsets.UTF_8).ifEmpty { null }
     }
 

@@ -39,6 +39,7 @@ private func request(media: UInt32 = 0, maxBytes: UInt32 = 1024) -> Data {
     var data = Data(count: 8)
     data.replaceSubrange(0..<4, with: withUnsafeBytes(of: media.littleEndian) { Data($0) })
     data.replaceSubrange(4..<8, with: withUnsafeBytes(of: maxBytes.littleEndian) { Data($0) })
+
     return data
 }
 

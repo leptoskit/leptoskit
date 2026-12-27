@@ -194,6 +194,7 @@ async fn operator(db: &Db, command: OperatorCommand, vars: Vars<'_>) -> Result<(
 					config::bootstrap_operator_email(vars),
 					Ok(Some(configured)) if configured == email.trim().to_ascii_lowercase()
 				);
+
 				if configured && operators(db).await?.is_empty() {
 					println!(
 						"{email} is the address {} names, and no operator remains: the next start \
@@ -242,6 +243,7 @@ async fn serve(config: ServeConfig) -> Result<(), Error> {
 	let site = config.site.clone();
 	let control = Control::start(&db, config.control_for(address)).await?;
 	let readiness = Readiness::new();
+
 	let own = Router::new().merge(readiness.routes());
 	#[cfg(feature = "ssr")]
 	let own = own
@@ -256,12 +258,14 @@ async fn serve(config: ServeConfig) -> Result<(), Error> {
 			live.drain();
 		});
 	announce(address, dev);
+
 	if unpriced {
 		println!(
 			"running unpriced: nothing is billed, capped, or limited ({}=true)",
 			config::ALLOW_UNPRICED
 		);
 	}
+
 	leptoskit_axum::serve_listener_with(listener, router, shutdown)
 		.await
 		.map_err(|error| Error::Serve(error.to_string()))

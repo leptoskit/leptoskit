@@ -76,6 +76,7 @@ fn a_page_of_series_and_sessions_decodes_with_its_sources() {
 			device: Some("Pixel Watch".into()),
 		}
 	);
+
 	assert_eq!(
 		heart.value,
 		Value::HeartRate(vec![
@@ -167,6 +168,7 @@ fn steps_and_exercise_decode_and_reject_negative_counts() {
 		.optional(Some("Park run"))
 		.unwrap();
 	let exercise = writer.finish();
+
 	let decoded = Page::decode(&page(&[steps, exercise], None)).unwrap();
 	assert_eq!(decoded.samples[0].value, Value::Steps { count: 42 });
 	assert_eq!(
@@ -204,6 +206,7 @@ fn malformed_samples_are_rejected() {
 	unnamed.f64(60.0);
 	let mut stage = Writer::default();
 	header(&mut stage, "s", DataType::Sleep, 0, 10);
+
 	stage.u32(1).i64(0).i64(10).u32(7);
 	let mut inverted_stage = Writer::default();
 	header(&mut inverted_stage, "s", DataType::Sleep, 0, 10);
@@ -288,6 +291,7 @@ fn tokens_are_opaque_non_empty_text() {
 		changes_request(&ChangesToken::new("")),
 		Err(Error::InvalidArgument)
 	);
+
 	assert_eq!(
 		changes_request(&ChangesToken::new("x".repeat(64 * 1024 + 1))),
 		Err(Error::InvalidArgument)
@@ -304,6 +308,7 @@ fn requests_encode_exactly_and_reject_empty_ranges() {
 	expected.extend([1, 0, 0, 0, b'p']);
 	assert_eq!(bytes, expected);
 	let first = read_request(DataType::Steps, 1, 2, 1, None).unwrap();
+
 	assert_eq!(first[first.len() - 4..], ABSENT.to_le_bytes());
 
 	for (start, end, size, token) in [

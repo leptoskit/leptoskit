@@ -1312,6 +1312,7 @@ fn is_google_oauth_redirect(uri: &str) -> bool {
 	let Ok(url) = url::Url::parse(uri) else {
 		return false;
 	};
+
 	if url.scheme() != "https"
 		|| url.fragment().is_some()
 		|| !url.username().is_empty()
@@ -1323,6 +1324,7 @@ fn is_google_oauth_redirect(uri: &str) -> bool {
 		return false;
 	};
 	let host = host.to_ascii_lowercase();
+
 	host == "oauth-redirect.googleusercontent.com"
 		|| host
 			.strip_prefix("oauth-redirect-")

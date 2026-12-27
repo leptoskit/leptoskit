@@ -380,8 +380,10 @@ pub(crate) fn initials(name: Option<&str>, who: Option<&str>) -> String {
 			if words.len() > 1 {
 				initials.extend(first(words[words.len() - 1]));
 			}
+
 			initials
 		}
+
 		_ => who.map(|who| first(who).collect()).unwrap_or_default(),
 	}
 }

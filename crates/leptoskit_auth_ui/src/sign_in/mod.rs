@@ -714,6 +714,7 @@ impl SignInState {
 		self.resetting.set(false);
 		self.new_device.set(false);
 		self.with_password.reset();
+
 		self.reset.reset();
 		self.sso_route.set(None);
 		self.sso.reset();

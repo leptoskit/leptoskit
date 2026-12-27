@@ -203,6 +203,7 @@ fn skip_name(message: &[u8], mut at: usize) -> Option<usize> {
 
 		match length {
 			0 => return Some(at + 1),
+
 			length if length & 0xC0 == 0xC0 => return Some(at + 2),
 			length => at += 1 + usize::from(length),
 		}

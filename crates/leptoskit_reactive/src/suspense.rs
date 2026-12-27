@@ -150,6 +150,7 @@ impl Drop for SuspenseGuard {
 
 		if next == 0 {
 			let waiters = std::mem::take(&mut *self.inner.waiters.lock());
+
 			for waker in waiters {
 				waker.wake();
 			}
@@ -168,13 +169,17 @@ impl Future for WaitAll {
 		if self.inner.pending_atomic.load(Ordering::Acquire) == 0 {
 			return Poll::Ready(());
 		}
+
 		let mut waiters = self.inner.waiters.lock();
+
 		if self.inner.pending_atomic.load(Ordering::Acquire) == 0 {
 			return Poll::Ready(());
 		}
+
 		if !waiters.iter().any(|w| w.will_wake(cx.waker())) {
 			waiters.push(cx.waker().clone());
 		}
+
 		Poll::Pending
 	}
 }

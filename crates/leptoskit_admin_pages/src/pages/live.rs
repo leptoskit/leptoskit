@@ -186,6 +186,7 @@ fn rate(pulse: Option<&Pulse>) -> Element {
 	let (per_second, per_minute, seconds) = pulse.map_or((0.0, 0, &[][..]), |pulse| {
 		(pulse.per_second, pulse.per_minute, pulse.seconds.as_slice())
 	});
+
 	let status = match pulse {
 		Some(Pulse { live: true, .. }) => components::status_word(Tone::Good, "Listening"),
 		Some(Pulse {
@@ -194,6 +195,7 @@ fn rate(pulse: Option<&Pulse>) -> Element {
 		}) => components::status_word(Tone::Warn, format!("Reconnecting: {reason}")),
 		_ => components::status_word(Tone::Info, "Connecting"),
 	};
+
 	#[expect(clippy::cast_precision_loss, reason = "counts for drawing")]
 	let seconds: Vec<f64> = seconds.iter().map(|count| *count as f64).collect();
 
@@ -269,6 +271,7 @@ pub(crate) fn page(live: &Live, watch: Option<Watch>) -> Element {
 			 bg-[var(--admin-surface)] px-3 py-2 text-[15px] text-[var(--admin-ink)]",
 		)
 		.test_id("live-filter");
+
 	let mut pause = Button(match (paused, waiting) {
 		(false, _) => "Pause".to_owned(),
 		(true, 0) => "Resume".to_owned(),

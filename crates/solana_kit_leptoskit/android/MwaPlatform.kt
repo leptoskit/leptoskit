@@ -28,6 +28,7 @@ class MwaPlatform(
             return when (method) {
                 AVAILABLE -> {
                     requirePayload(!payload.hasRemaining())
+
                     byteArrayOf(if (platform.available()) 1 else 0)
                 }
 

@@ -276,6 +276,7 @@ fn a_fetch_never_runs_the_programs_the_project_cargo_configuration_names() {
 						 realm=\"leptoskit\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
 					);
 				}
+
 				std::thread::sleep(Duration::from_millis(2));
 			}
 		})
@@ -408,6 +409,7 @@ fn prepares_each_service_and_the_app() {
 	// remote one, which is isolated by default.
 	assert_eq!(app["LEPTOSKIT_SERVICE_ANALYTICS_IDENTITY"], "forward");
 	assert!(!app.contains_key("LEPTOSKIT_SERVICE_BILLING_IDENTITY"));
+
 	assert_eq!(prepared.launches.len(), 1, "a remote service isn't started");
 }
 
@@ -852,6 +854,7 @@ fn analytics_runs_on_postgres_in_a_database_of_its_own() {
 		.env("GIT_CONFIG_NOSYSTEM", "1")
 		.status()
 		.unwrap();
+
 	assert!(status.success());
 	let config = LeptoskitConfig::from_toml(
 		&format!(
@@ -898,6 +901,7 @@ fn analytics_runs_on_postgres_in_a_database_of_its_own() {
 	let parsed = url::Url::parse(&service_url).unwrap();
 	assert_eq!(parsed.username(), "analytics_app_service_analytics");
 	assert_eq!(parsed.path(), "/analytics_app_service_analytics");
+
 	let mut running = run::start(
 		&prepared,
 		&[(env::DRAIN_MS.to_owned(), "0".to_owned())],

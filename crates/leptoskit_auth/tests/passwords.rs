@@ -1009,6 +1009,7 @@ async fn the_routes_confirm_a_new_device_with_an_emailed_code() {
 	)
 	.await
 	.unwrap();
+
 	assert_eq!(again.status(), StatusCode::OK);
 
 	// A native app is too, and is given a device key to send from then on.
@@ -1035,6 +1036,7 @@ async fn the_routes_confirm_a_new_device_with_an_emailed_code() {
 		signed_in["tokens"]["refresh_token"].is_string(),
 		"{signed_in}"
 	);
+
 	assert!(
 		signed_in["tokens"].get("device_key").is_none(),
 		"a device keeps the key it has: {signed_in}"

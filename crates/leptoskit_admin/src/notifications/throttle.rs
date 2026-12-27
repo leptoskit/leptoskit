@@ -39,6 +39,7 @@ impl Tests {
 
 		if times.len() >= TESTS_PER_WINDOW {
 			let oldest = times.front().copied().unwrap_or(now);
+
 			return Err(TEST_WINDOW.saturating_sub(now.saturating_duration_since(oldest)));
 		}
 

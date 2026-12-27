@@ -679,12 +679,14 @@ pub mod tests {
 			("solana-icon/01.png".to_owned(), png(511, 512, 255)),
 			("solana-icon/transparent.png".to_owned(), png(512, 512, 0)),
 		];
+
 		for index in 1..=9 {
 			files.push((
 				format!("solana-previews/{index:02}.png"),
 				png(1080, 1920, 255),
 			));
 		}
+
 		files.push(("solana-previews/10.png".to_owned(), png(1080, 1921, 255)));
 		let root = project(&files);
 		let error = load(root.path(), "solana").unwrap_err().to_string();
@@ -699,6 +701,7 @@ pub mod tests {
 			error.contains("solana-icon/transparent.png: it has transparent pixels"),
 			"{error}"
 		);
+
 		assert!(
 			error.contains(
 				"store/screenshots/solana-previews has 10 images; the Solana dApp Store takes at \

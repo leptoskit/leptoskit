@@ -158,6 +158,7 @@ impl DeleteState {
 		if self.delete.is_pending() {
 			return;
 		}
+
 		let this = *self;
 		let again = then.clone();
 		self.problem.set(None);

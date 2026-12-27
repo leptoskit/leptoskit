@@ -296,6 +296,7 @@ pub struct Prop {
 	#[cfg(feature = "reference")]
 	pub(crate) summary: String,
 	pub(crate) required: bool,
+
 	#[cfg(feature = "reference")]
 	pub(crate) default: Option<String>,
 	/// The values it takes, when it takes only some.

@@ -156,6 +156,7 @@ pub fn is_safe_relative_path(path: &Path) -> bool {
 	if path.as_os_str().is_empty() || path.is_absolute() {
 		return false;
 	}
+
 	path.components().all(|component| {
 		matches!(
 			component,
@@ -386,16 +387,20 @@ pub fn origin_from_endpoint(endpoint: &str) -> String {
 pub fn slugify(input: &str) -> String {
 	let mut out = String::with_capacity(input.len());
 	let mut prev_dash = true;
+
 	for ch in input.chars() {
 		if ch.is_ascii_alphanumeric() {
 			out.push(ch.to_ascii_lowercase());
 			prev_dash = false;
 		} else if !prev_dash {
 			out.push('-');
+
 			prev_dash = true;
 		}
 	}
+
 	let trimmed = out.trim_end_matches('-');
+
 	if trimmed.is_empty() {
 		"app".to_owned()
 	} else {

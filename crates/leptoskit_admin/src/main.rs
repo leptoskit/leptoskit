@@ -160,6 +160,7 @@ fn run(serve: Serve) -> Result<()> {
 		)),
 		None => None,
 	};
+
 	let notifications = match configured(notifications_url, "LEPTOSKIT_SERVICE_NOTIFICATIONS_URL") {
 		Some(url) => Some(leptoskit_admin::NotificationsService::new(
 			url,
@@ -170,6 +171,7 @@ fn run(serve: Serve) -> Result<()> {
 		)),
 		None => None,
 	};
+
 	let client_dir = client_dir.or_else(|| {
 		std::env::var_os("LEPTOSKIT_ADMIN_CLIENT_DIR")
 			.filter(|directory| !directory.is_empty())
@@ -221,6 +223,7 @@ fn run(serve: Serve) -> Result<()> {
 				"deployment worker stopped; restart the admin and reconcile interrupted operations"
 			),
 		};
+
 		worker.abort();
 		let _ = worker.await;
 		result?;
@@ -252,6 +255,7 @@ fn lk_binary(flag: Option<PathBuf>) -> Result<PathBuf> {
 			"`{}` isn't a file; pass --lk or set {LK_ENV} to the `lk` binary",
 			path.display()
 		);
+
 		return Ok(path);
 	}
 

@@ -60,6 +60,7 @@ internal object NetworkInfoWire {
         var presence = 0
 
         slots.forEachIndexed { bit, (offset, bytes) ->
+
             if (bytes != null) {
                 presence = presence or (1 shl bit)
                 bytes.copyInto(output, offset)
@@ -71,6 +72,7 @@ internal object NetworkInfoWire {
             .order(ByteOrder.LITTLE_ENDIAN)
             .putInt(0, presence)
             .putInt(SSID_LENGTH_OFFSET, fields.ssid?.size ?: 0)
+
         return output
     }
 

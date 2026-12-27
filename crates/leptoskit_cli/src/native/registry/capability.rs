@@ -480,12 +480,14 @@ fn unsupported(reason: Missing) -> (CapabilityState, Option<String>, Option<Stri
 			"requires native.experimental-rust-plugins = true; the only implementation is \
 			 experimental"
 		}
+
 		Missing::HostCannotRun(capability) => match capability {
 			Capability::Sync => "the host does not run synchronous Rust plugins yet",
 			Capability::Worker => "the host does not run worker or main-thread plugins yet",
 			Capability::Async => "the host does not run async plugins yet",
 			Capability::Service => "the host does not run plugin services yet",
 		},
+
 		Missing::Unavailable => "the plugin opts this destination out",
 	};
 
@@ -500,6 +502,7 @@ fn implementation_id(implementation: &Implementation<'_>) -> String {
 			Flavour::MainThread => "rust.main-thread".into(),
 			Flavour::Async => "rust.async".into(),
 		},
+
 		Implementation::Apple { .. } => "native.apple".into(),
 		Implementation::Android { .. } => "native.android".into(),
 		Implementation::ArkTs { .. } => "native.arkts".into(),

@@ -115,6 +115,7 @@ class CellularPlugin(
                 TelephonyManager.NETWORK_TYPE_HSPA,
                 TelephonyManager.NETWORK_TYPE_EVDO_B,
                 TelephonyManager.NETWORK_TYPE_EHRPD,
+
                 TelephonyManager.NETWORK_TYPE_HSPAP,
                 -> THREE_G
 
@@ -142,6 +143,7 @@ class CellularPlugin(
         write(result, snapshot.mnc.status)
         write(result, snapshot.mnc.value)
         write(result, snapshot.carrierName.status)
+
         writeText(result, snapshot.carrierName.text)
 
         return result.toByteArray()

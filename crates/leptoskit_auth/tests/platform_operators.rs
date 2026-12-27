@@ -157,6 +157,7 @@ impl ProviderHttp for Cloud {
 			"https://cloud.example/jwks" => Some(self.jwks()),
 			_ => None,
 		};
+
 		Box::pin(async move {
 			Ok(match answer {
 				Some(body) => ProviderResponse {
@@ -282,6 +283,7 @@ async fn the_platform_acts_with_tokens_it_signed_for_one_operation() {
 		let ada_id = ada.session.account_id;
 		let support = sign_in(&auth, &mailbox, "support@notes.example").await;
 		let router = Router::new().merge(auth.router()).layer(auth.layer());
+
 		assert!(auth.has_platform());
 
 		// Reading.
@@ -397,6 +399,7 @@ async fn the_platform_changes_accounts_and_the_trail_names_who() {
 		let ada_id = ada.session.account_id;
 		let router = Router::new().merge(auth.router()).layer(auth.layer());
 		let disable = format!("/auth/operator/accounts/{ada_id}/disable");
+
 		let reason = Some(json!({ "reason": "chargebacks" }));
 
 		let disabled = call(
@@ -661,6 +664,7 @@ async fn only_an_app_that_trusts_a_platform_takes_its_tokens() {
 	.await;
 	assert_eq!(status, 200);
 	let summary: AuthSummary = serde_json::from_value(summary).unwrap();
+
 	assert_eq!((summary.accounts, summary.days), (0, 30));
 
 	// A platform needs its audience and name, and an issuer at `https`.
@@ -719,6 +723,7 @@ async fn the_platform_fixes_organizations_and_the_trail_names_who() {
 			.await
 			.unwrap()
 			.id;
+
 		let invitation = auth
 			.invite(
 				&ada.signed_in(),

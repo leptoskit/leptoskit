@@ -309,6 +309,7 @@ async fn deliveries_of(db: &Db, person: Uuid) -> Vec<(String, String)> {
 			leptoskit_db::Value::Text(text) => text.clone(),
 			_ => String::new(),
 		};
+
 		(text(&row[0]), text(&row[1]))
 	})
 	.collect()
@@ -364,6 +365,7 @@ pub async fn the_next_person_takes_a_device_over(address: std::net::SocketAddr, 
 		"what was queued for alice never reaches the device bob now holds"
 	);
 	assert!(!standing(address, ALICE, alices).await);
+
 	assert!(standing(address, BOB, bobs).await);
 	assert!(
 		!standing(address, ALICE, bobs).await,
@@ -1223,6 +1225,7 @@ pub async fn imported_endpoints_work_until_the_app_enrolls(address: std::net::So
 		.await;
 		assert_eq!(status, 403, "{body}");
 	}
+
 	assert_eq!(held(db, "push_endpoints", ALICE).await, 0);
 
 	let (status, body) = import(address, batch.clone()).await;
@@ -1258,6 +1261,7 @@ pub async fn imported_endpoints_work_until_the_app_enrolls(address: std::net::So
 		json!({}),
 		"and nothing where it knows none"
 	);
+
 	assert!(
 		!serde_json::to_string(&listed)
 			.unwrap()
@@ -1551,6 +1555,7 @@ pub async fn an_endpoint_keeps_the_apns_environment_it_reported(
 				leptoskit_db::Value::Text(text) => Some(text.clone()),
 				_ => None,
 			};
+
 			(text(&row[0]).unwrap_or_default(), text(&row[1]))
 		})
 		.collect::<Vec<_>>()

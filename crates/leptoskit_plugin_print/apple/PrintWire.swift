@@ -54,6 +54,7 @@ enum PrintJob: Equatable {
         switch scheme {
         case "https", "http":
             let authority = rest.split(whereSeparator: { "/?#".contains($0) }).first ?? ""
+
             guard !authority.isEmpty, !authority.contains("@") else { throw PluginError.invalidArgument }
         case "file":
             guard rest.hasPrefix("/"), !rest.contains("@") else { throw PluginError.invalidArgument }

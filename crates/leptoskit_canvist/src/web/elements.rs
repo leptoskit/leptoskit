@@ -205,6 +205,7 @@ pub(crate) fn watch() {
 	let options = MutationObserverInit::new();
 	options.set_child_list(true);
 	options.set_subtree(true);
+
 	options.set_attributes(true);
 	options.set_attribute_filter(
 		&WATCHED

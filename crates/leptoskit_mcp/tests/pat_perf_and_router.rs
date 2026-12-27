@@ -69,9 +69,11 @@ fn ping_tool() -> DynamicTool {
 
 fn call_ping(token: Option<&str>) -> Request<Body> {
 	let mut req = Request::post("/mcp").header(header::CONTENT_TYPE, "application/json");
+
 	if let Some(token) = token {
 		req = req.header(header::AUTHORIZATION, format!("Bearer {token}"));
 	}
+
 	req.body(Body::from(
 		json!({
 			"jsonrpc": "2.0",

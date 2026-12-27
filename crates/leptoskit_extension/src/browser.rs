@@ -473,6 +473,7 @@ pub async fn info() -> BrowserInfo {
 	}
 
 	let mut detected = detect_from_signals(&signals);
+
 	if detected.browser == ExtensionBrowser::Unknown
 		&& let Some(compiled) = target_browser()
 	{
@@ -527,6 +528,7 @@ fn collect_sync_signals() -> BrowserSignals {
 	});
 
 	let mut ua_brands = Vec::new();
+
 	if let Some(nav) = navigator.as_ref()
 		&& let Ok(ua_data) = Reflect::get(nav, &JsValue::from_str("userAgentData"))
 		&& ua_data.is_object()

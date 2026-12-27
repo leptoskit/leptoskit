@@ -370,6 +370,7 @@ impl Proof {
 						if untrack(|| this.checking()) {
 							return;
 						}
+
 						// The code's field takes the passkey's place:
 						// focus goes to it.
 						other.set(true);
@@ -381,6 +382,7 @@ impl Proof {
 			if codes {
 				let code = self.code;
 				let label = messages.step_up_code_label();
+
 				let wrong =
 					FieldRefusal::of(self.problem.get().as_ref(), CODE_REFUSALS, PROBLEM_ID)
 						.saying_instead(messages.step_up_code_wrong());
@@ -468,6 +470,7 @@ impl Proof {
 									if untrack(|| this.sign_out.is_pending()) {
 										return;
 									}
+
 									let reauthenticate = this.reauthenticate;
 									this.sign_out.mutate_with(
 										(),
@@ -485,9 +488,11 @@ impl Proof {
 
 	fn with_code(&self) {
 		let code = self.code.get_untracked().trim().to_owned();
+
 		if code.is_empty() || untrack(|| self.checking()) {
 			return;
 		}
+
 		let this = *self;
 		self.problem.set(None);
 		self.step_up.mutate_with(
@@ -532,6 +537,7 @@ impl Proof {
 	/// The proof is in: run the change that waited for it.
 	fn proven(&self) {
 		self.code.set(String::new());
+
 		if let Some(Retry(retry)) = self.waiting.get_untracked() {
 			self.waiting.set(None);
 			retry();

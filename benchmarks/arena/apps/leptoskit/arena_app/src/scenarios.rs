@@ -38,10 +38,12 @@ pub async fn launch(arena: Arena) {
 
 	match host.scenario().await {
 		Ok(None) => arena.update(|model| model.screen = Screen::Home),
+
 		Ok(Some(id)) => match Scenario::parse(&id) {
 			Some(scenario) => run(host, arena, scenario).await,
 			None => arena.update(|model| fail(model, format!("unknown scenario `{id}`"))),
 		},
+
 		Err(error) => arena.update(|model| fail(model, error)),
 	}
 }

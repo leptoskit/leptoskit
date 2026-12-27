@@ -127,6 +127,7 @@ pub(super) fn agent(origin: &str, timeout_seconds: u64) -> ureq::Agent {
 	if url::Url::parse(origin).is_ok_and(|url| loopback(&url)) {
 		config = config.proxy(None);
 	}
+
 	config.build().into()
 }
 

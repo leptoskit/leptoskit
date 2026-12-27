@@ -106,6 +106,7 @@ pub use driver::HostLimits;
 pub use driver::HttpCompletion;
 #[cfg(feature = "host")]
 pub use driver::HttpDriver;
+
 #[cfg(feature = "host")]
 pub use driver::Routed;
 #[cfg(feature = "host")]

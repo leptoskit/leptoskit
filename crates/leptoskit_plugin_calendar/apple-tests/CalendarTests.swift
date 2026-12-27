@@ -69,6 +69,7 @@ func calendarWireRoundTripsAndRejectsNul() throws {
     try write(&create, "notes")
     try write(&create, "")
     let decoded = try create.withUnsafeBytes { try CalendarEventRecord.decodeCreate($0) }
+
     #expect(decoded.calendarID == "1")
     #expect(decoded.title == "Standup")
     #expect(decoded.notes == "notes")

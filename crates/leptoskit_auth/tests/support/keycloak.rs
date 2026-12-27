@@ -142,6 +142,7 @@ impl Keycloak {
 		} else {
 			json!([])
 		};
+
 		self.admin(
 			Method::POST,
 			&format!("/{REALM}/clients"),
@@ -178,6 +179,7 @@ impl Keycloak {
 			http: &self.http,
 			jar: HashMap::new(),
 		};
+
 		let login = match sent {
 			Sent::Redirect(url) => browser.get(&url).await,
 			Sent::Post { action, fields } => {
@@ -188,6 +190,7 @@ impl Keycloak {
 				browser.post(&action, &fields).await
 			}
 		};
+
 		let form = tag(&login, "<form", "kc-form-login");
 		let posting = browser
 			.post(
@@ -329,6 +332,7 @@ impl Browser<'_> {
 
 			let page = response.text().await.unwrap();
 			assert_eq!(status, StatusCode::OK, "{}", excerpt(&page));
+
 			return page;
 		}
 

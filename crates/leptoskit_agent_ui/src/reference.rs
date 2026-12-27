@@ -60,6 +60,7 @@ fn describe_value(value: &Value) -> String {
 			Some(first) => format!("a list of {}", plural(items.len(), first.kind())),
 			None => "an empty list".to_owned(),
 		},
+
 		Value::Record(record) => format!("a record with fields {}", fields(record)),
 		other => format!("a {}", other.kind()),
 	}

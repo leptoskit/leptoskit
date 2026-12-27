@@ -269,6 +269,7 @@ impl Browser {
 		} else {
 			request.header(header::COOKIE, cookies)
 		};
+
 		let response = router
 			.clone()
 			.oneshot(request.body(body).unwrap())
@@ -739,6 +740,7 @@ async fn an_admin_app_signs_in_through_the_main_sites_own_sign_in() {
 		let tokens: Value = json_body(exchanged).await;
 		let id = claims(tokens["id_token"].as_str().unwrap());
 		assert_eq!(id["aud"], app.admin_client);
+
 		assert_eq!(id["roles"], json!(["admin"]), "{id}");
 
 		let info = get_bearer(

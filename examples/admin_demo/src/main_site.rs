@@ -408,6 +408,7 @@ async fn checkout(
 	Json(visitor): Json<Visitor>,
 ) -> Json<serde_json::Value> {
 	let plan = visitor.plan.unwrap_or_else(|| "pro".to_owned());
+
 	let sent = match step.step.as_str() {
 		"started" => {
 			events.capture_event(&visitor.who, analytics::CheckoutStarted { plan, seats: 1 });
@@ -435,6 +436,7 @@ async fn checkout(
 			"CheckoutCompleted"
 		}
 	};
+
 	Json(serde_json::json!({ "message": format!("{sent} sent for {}.", visitor.who) }))
 }
 

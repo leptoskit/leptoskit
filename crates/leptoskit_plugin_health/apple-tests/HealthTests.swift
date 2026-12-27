@@ -36,6 +36,7 @@ final class HealthTests: XCTestCase {
         XCTAssertEqual(try input.i64(), 61_000)
         XCTAssertEqual(try input.string(), "com.example.watch")
         XCTAssertEqual(try input.string(), "Watch")
+
         XCTAssertEqual(try input.string(), "Apple Watch")
         XCTAssertEqual(try input.u32(), 2)
         XCTAssertEqual(try input.i64(), 1_000)
@@ -61,6 +62,7 @@ final class HealthTests: XCTestCase {
         XCTAssertEqual(try sleepReader.i64(), 3_600_000)
         try sleepReader.skipOptionals(count: 3)
         XCTAssertEqual(try sleepReader.u32(), 2)
+
         for stage in [
             (start: 0, end: 1_800_000, stage: 3),
             (start: 1_800_000, end: 3_600_000, stage: 5)
@@ -87,6 +89,7 @@ final class HealthTests: XCTestCase {
         XCTAssertEqual(try runReader.i64(), 60_000)
         XCTAssertEqual(try runReader.string(), "com.example.app")
         try runReader.skipOptionals(count: 2)
+
         XCTAssertEqual(try runReader.u32(), 2)
         XCTAssertEqual(try runReader.u32(), 52)
         XCTAssertEqual(try runReader.string(), "Morning run")
@@ -105,6 +108,7 @@ final class HealthTests: XCTestCase {
             read(4, 1, 2, 1001, nil),
             read(4, 1, 2, 10, "")
         ]
+
         for payload in invalid {
             XCTAssertThrowsError(try ReadRequest(payload))
         }
@@ -143,6 +147,7 @@ final class HealthTests: XCTestCase {
         XCTAssertEqual(try liveReader.u32(), 1)
         XCTAssertEqual(try liveReader.string(), "abc")
         XCTAssertEqual(try liveReader.string(), "1;4:anchor")
+
         XCTAssertEqual(try liveReader.u32(), 0)
         try liveReader.finished()
     }
@@ -163,6 +168,7 @@ private func types(
     var writer = WireWriter()
     writer.u32(mask)
     writer.u32(flags)
+
     return writer.bytes()
 }
 
@@ -180,6 +186,7 @@ private func read(
     writer.i64(end)
     writer.u32(pageSize)
     try writer.optional(token)
+
     return writer.bytes()
 }
 
@@ -206,16 +213,20 @@ private struct Reader {
 
     mutating func string() throws -> String {
         let length = try u32()
+
         guard length != HealthWire.absentLength else {
             struct Absent: Error {}
             throw Absent()
         }
+
         let count = Int(length)
         position += count
+
         guard let value = String(bytes: bytes[position - count..<position], encoding: .utf8) else {
             struct Invalid: Error {}
             throw Invalid()
         }
+
         return value
     }
 
@@ -236,6 +247,7 @@ private struct Reader {
 
     private mutating func load<T>(_ size: Int, _ decode: (UnsafeRawBufferPointer) throws -> T) throws -> T {
         defer { position += size }
+
         return try bytes.withUnsafeBytes { raw in
             try decode(UnsafeRawBufferPointer(rebasing: raw[position..<position + size]))
         }

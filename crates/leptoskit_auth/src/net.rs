@@ -158,6 +158,7 @@ mod tests {
 		assert!(refusal("https://169.254.169.254/latest").is_some());
 		assert!(refusal("https://[::1]/").is_some());
 		assert!(refusal("https://10.0.0.5/").is_some());
+
 		assert!(refusal("not a url").is_some());
 	}
 }

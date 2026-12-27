@@ -86,6 +86,7 @@ async fn retained_tokens_release_actual_app_callback_before_worker_finishes() {
 	});
 	let (release, gate) = oneshot::channel();
 	let retained = identities.clone();
+
 	let worker = tokio::spawn(async move {
 		gate.await.unwrap();
 		retained
@@ -115,6 +116,7 @@ fn retained_bridge_identity_releases_queued_payload_owner() {
 		.unwrap();
 	assert_eq!(dropped.load(Ordering::SeqCst), 0);
 	drop(bridge);
+
 	assert_eq!(dropped.load(Ordering::SeqCst), 1);
 
 	for _ in 0..512 {
@@ -137,6 +139,7 @@ async fn repeated_transplant_and_restore_checks_both_axes_without_poisoning_owne
 		assert!(matches!(driver.drain(&mut original), Err(Error::Owner)));
 		assert!(matches!(driver.drain(&mut neighbor), Err(Error::Owner)));
 		std::mem::swap(original.plugins(), neighbor.plugins());
+
 		assert!(driver.drain(&mut original).unwrap().requests.is_empty());
 	}
 
@@ -192,6 +195,7 @@ async fn pending_send_wait_outlives_app_drop_but_cannot_authorize_transplanted_s
 			.submit(plugin, MethodId(0), Bytes::from_static(b"\x10\0\0\0{}"))
 			.unwrap()
 	});
+
 	app.with_host(|host| driver.drain(host)).unwrap();
 	observed.await.unwrap();
 	let waiting = tokio::spawn(join_completion(driver));

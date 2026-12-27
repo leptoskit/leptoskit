@@ -84,6 +84,7 @@ pub use font::MAX_FONTS;
 pub use hub::CanvasHub;
 #[cfg(feature = "renderer")]
 pub use hub::HubError;
+
 #[cfg(feature = "renderer")]
 pub use leptoskit_gpu;
 pub use model::*;

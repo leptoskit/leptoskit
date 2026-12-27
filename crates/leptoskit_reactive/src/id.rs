@@ -157,6 +157,7 @@ impl fmt::Display for NodeKind {
 			Self::Owner => "Owner",
 			Self::CustomSubscriber => "CustomSubscriber",
 		};
+
 		f.write_str(label)
 	}
 }

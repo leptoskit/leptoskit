@@ -93,6 +93,7 @@ impl ActionSpec {
 		}
 
 		let empty = std::collections::BTreeMap::new();
+
 		let given = match value {
 			Value::Record(fields) => fields,
 			Value::Null => &empty,
@@ -178,6 +179,7 @@ mod tests {
 		assert!(with("month", Value::from(1.5)).contains("whole"));
 		assert!(with("kind", Value::from("weekly")).contains("`once` or `monthly`"));
 		assert!(with("from", Value::from("a long name")).contains("8 characters"));
+
 		assert!(with("from", Value::List(Vec::new())).contains("must be text"));
 		assert!(with("note", Value::from("hi")).contains("no field `note`"));
 		assert!(

@@ -1250,6 +1250,7 @@ mod tests {
 		.unwrap_err();
 		assert!(error.to_string().contains("no hub is running"));
 		let _ = run(None);
+
 		emit("tree");
 		let _ = std::fs::remove_dir_all(&directory);
 	}

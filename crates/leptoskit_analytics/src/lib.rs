@@ -87,10 +87,12 @@ pub fn schema_id(name: &str, fields: &[(&str, &str)]) -> u64 {
 		}
 	};
 	eat(name);
+
 	for (field, ty) in fields {
 		eat(field);
 		eat(ty);
 	}
+
 	hash
 }
 

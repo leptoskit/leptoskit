@@ -535,6 +535,7 @@ impl Site {
 					if target == llms::INDEX_FILE || target == llms::FULL_FILE {
 						return None;
 					}
+
 					if target
 						.strip_prefix("_leptoskit/generated/")
 						.is_some_and(|name| self.generated_assets.contains_key(name))

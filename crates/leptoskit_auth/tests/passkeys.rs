@@ -871,6 +871,7 @@ async fn the_passkey_manager_hears_which_passkeys_remain() {
 			.await
 			.unwrap();
 		let me = second.sign_in.signed_in();
+
 		assert_eq!(
 			auth.passkey_signals(me.account)
 				.await
@@ -901,6 +902,7 @@ async fn the_passkey_manager_hears_which_passkeys_remain() {
 		));
 		let challenge = auth.begin_passkey_sign_in(&request()).await.unwrap();
 		let assertion = device.sign_with(1, &challenge.options);
+
 		auth.finish_passkey_sign_in(&challenge.token, &assertion, &request())
 			.await
 			.unwrap();
@@ -977,6 +979,7 @@ async fn a_password_manager_saves_a_passkey_on_its_own() {
 				.await
 				.is_err()
 		);
+
 		manager.user_verified = true;
 
 		// Each ceremony works once, and an ordinary one stays strict: a
@@ -1041,6 +1044,7 @@ async fn the_person_chooses_which_second_factor_comes_first() {
 			.unwrap()
 			.sign_in
 			.signed_in();
+
 		let first = |step: SignInStep| match step {
 			SignInStep::SecondFactor(step) => step.factors,
 			SignInStep::SignedIn(_) => panic!("a second factor"),
@@ -1079,12 +1083,14 @@ async fn the_person_chooses_which_second_factor_comes_first() {
 
 		// A factor the account doesn't have can't be chosen.
 		let grace = sign_in_elsewhere(&db).await;
+
 		for factor in [Factor::Totp, Factor::Passkey] {
 			assert!(matches!(
 				auth.set_default_factor(&grace, factor).await,
 				Err(AuthError::UnavailableFactor(_))
 			));
 		}
+
 		let status = auth.mfa_status(grace.account).await.unwrap();
 		assert_eq!(status.default_factor, None);
 	}

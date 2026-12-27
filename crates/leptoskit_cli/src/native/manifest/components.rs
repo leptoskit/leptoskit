@@ -129,6 +129,7 @@ fn write_activity(output: &mut String, activity: &AndroidActivity, prefix: &str)
 	} else {
 		"activity"
 	};
+
 	write!(
 		output,
 		"<{element} {prefix}:name=\"{}\" {prefix}:exported=\"{}\"",
@@ -173,6 +174,7 @@ fn append(source: &str, element: Node<'_, '_>, markup: String) -> Result<Edit> {
 
 	if text.ends_with("/>") {
 		let name = element.tag_name().name();
+
 		return Ok((range.end - 2..range.end, format!(">\n{markup}</{name}>")));
 	}
 
@@ -225,6 +227,7 @@ mod tests {
 			package.attribute((ANDROID, "name")),
 			Some("com.google.android.apps.healthdata")
 		);
+
 		assert_eq!(package.parent().unwrap().tag_name().name(), "queries");
 		let application = document
 			.descendants()
@@ -272,6 +275,7 @@ mod tests {
 		);
 		assert_eq!(output.matches("dev.example.Rationale\"").count(), 2);
 		assert!(output.contains("<!-- the app's own rationale screen -->"));
+
 		assert!(output.contains("<activity-alias android:name=\"dev.example.ViewUsage\""));
 		assert!(!output.contains("Theme.NoDisplay"));
 	}

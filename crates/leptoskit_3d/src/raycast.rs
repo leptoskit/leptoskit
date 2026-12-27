@@ -191,10 +191,12 @@ fn raycast_rigid_local(
 			..(primitive.first_index + primitive.index_count) as usize];
 		let mut best_t = limit;
 		let mut best_tri: Option<[Vec3; 3]> = None;
+
 		for triangle in indices.as_chunks::<3>().0 {
 			let a = Vec3::from(asset.vertices[base + triangle[0] as usize].position);
 			let b = Vec3::from(asset.vertices[base + triangle[1] as usize].position);
 			let c = Vec3::from(asset.vertices[base + triangle[2] as usize].position);
+
 			if let Some(t) = ray_triangle(local_origin, local_dir, [a, b, c])
 				&& t <= best_t
 			{
@@ -202,6 +204,7 @@ fn raycast_rigid_local(
 				best_tri = Some([a, b, c]);
 			}
 		}
+
 		best_tri.map(|tri| (best_t, tri))
 	} else {
 		primitive.bvh.raycast(
@@ -264,6 +267,7 @@ fn instance_hits(
 
 		for primitive in &asset.meshes[mesh].primitives {
 			let is_skinned = skinned.is_some() && primitive.skin_base.is_some();
+
 			let bounds = match (skinned, primitive.skin_base) {
 				(Some(bounds), Some(_)) => bounds,
 				_ => primitive.bounds.transformed(&model),

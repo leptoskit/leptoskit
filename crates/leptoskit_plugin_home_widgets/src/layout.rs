@@ -423,6 +423,7 @@ impl Stack {
 		Self {
 			row,
 			gap: 0,
+
 			align: if row { Align::Center } else { Align::Start },
 			fill: false,
 			children: Vec::new(),
@@ -1041,6 +1042,7 @@ fn encode_node(
 	nodes: &mut usize,
 ) -> Result<(), Error> {
 	count(nodes, depth)?;
+
 	let tag = match &node.kind {
 		NodeKind::Stack { row: false, .. } => NodeKind::COLUMN,
 		NodeKind::Stack { row: true, .. } => NodeKind::ROW,
@@ -1050,6 +1052,7 @@ fn encode_node(
 		NodeKind::Button { .. } => NodeKind::BUTTON,
 		NodeKind::Spacer => NodeKind::SPACER,
 	};
+
 	out.u32(tag);
 	out.u32(u32::from(node.fill));
 
@@ -1220,6 +1223,7 @@ fn decode_node(input: &mut Decoder<'_>, depth: usize, nodes: &mut usize) -> Resu
 				edge: decode_paint(input)?,
 			}
 		}
+
 		NodeKind::SPACER if fill => NodeKind::Spacer,
 		_ => return Err(Error::InvalidArgument),
 	};

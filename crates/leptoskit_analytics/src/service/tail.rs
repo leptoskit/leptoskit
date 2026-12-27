@@ -79,6 +79,7 @@ impl Tail {
 			.events
 			.lock()
 			.unwrap_or_else(std::sync::PoisonError::into_inner);
+
 		for row in rows {
 			let seq = ring.next_seq.max(1);
 			ring.next_seq = seq + 1;
@@ -91,6 +92,7 @@ impl Tail {
 				properties: properties_of(row),
 			});
 		}
+
 		while ring.events.len() > CAPACITY {
 			ring.events.pop_front();
 		}

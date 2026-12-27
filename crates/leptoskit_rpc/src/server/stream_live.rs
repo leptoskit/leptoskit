@@ -379,6 +379,7 @@ impl Session {
 				() = wait_until(deadline) => {
 					if !self.check_deadline().await { return false; }
 				}
+
 				() = self.out.closed() => return false,
 				_ = drained.recv() => return true,
 				incoming = frames.recv() => {

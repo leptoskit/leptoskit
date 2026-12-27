@@ -107,6 +107,7 @@ fn an_optional_plugin_never_turns_missing_plugins_error_into_a_failure() {
 fn windows_and_tui_support_sync_worker_and_async_rust_plugins() {
 	let config = async_config();
 	let registry = resolve_metadata(async_metadata(), &config).expect("registry");
+
 	for target in [Target::Windows, Target::Tui, Target::Linux] {
 		let contract = descriptor(&config, target, &registry.plugins, &registry.missing);
 		assert_eq!(
