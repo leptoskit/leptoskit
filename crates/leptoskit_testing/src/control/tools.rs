@@ -149,9 +149,12 @@ fn feed(
 		});
 	}
 
+	let mut stderr = String::from_utf8_lossy(&err).into_owned();
+	let code = remote::take_exit_code(&mut stderr).or(code);
+
 	Ok(ToolOutput {
 		stdout: String::from_utf8_lossy(&raw).into_owned(),
-		stderr: String::from_utf8_lossy(&err).into_owned(),
+		stderr,
 		raw,
 		code,
 	})
