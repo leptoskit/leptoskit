@@ -17,6 +17,9 @@ use super::tools::Conversation;
 /// Long enough for a page that is busy. A tab in the background never answers.
 const ANSWER: Duration = Duration::from_millis(1500);
 
+/// The browser itself always answers, but its machine may be far away.
+const CONNECTION: Duration = Duration::from_secs(5);
+
 // How a web socket frames its messages: RFC 6455, section 5.2.
 const LAST_FRAME: u8 = 0x80;
 const KIND: u8 = 0x0F;
@@ -69,10 +72,10 @@ impl Socket<'_> {
 	pub(super) fn tabs(&self) -> Result<Vec<Tab>, Error> {
 		let mut line = self.connect()?;
 		line.say(b"GET /json/list HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
-		let headers = line.hear(ANSWER, headers)?;
+		let headers = line.hear(CONNECTION, headers)?;
 		let length = content_length(&headers)
 			.ok_or_else(|| Error::Response("an answer without a length".to_owned()))?;
-		let body = line.hear(ANSWER, |heard| {
+		let body = line.hear(CONNECTION, |heard| {
 			(heard.len() >= length).then(|| (length, heard[..length].to_vec()))
 		})?;
 		let tabs: Vec<Tab> = serde_json::from_slice(&body)
@@ -96,7 +99,7 @@ impl Socket<'_> {
 			)
 			.as_bytes(),
 		)?;
-		let answer = line.hear(ANSWER, headers)?;
+		let answer = line.hear(CONNECTION, headers)?;
 
 		if answer.contains(" 101 ") {
 			Ok(Page { line, asked: 0 })
