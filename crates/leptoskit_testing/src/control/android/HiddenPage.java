@@ -111,6 +111,25 @@ final class HiddenPage {
 				&& node.getContentDescription() != null);
 	}
 
+	/** Whether there is a web page in this element. */
+	static boolean isPageIn(AccessibilityNodeInfo node, int depth) {
+		if (String.valueOf(node.getClassName()).equals("android.webkit.WebView")) {
+			return true;
+		}
+
+		int children = depth < Tree.MAX_DEPTH ? node.getChildCount() : 0;
+
+		for (int child = 0; child < children; child += 1) {
+			AccessibilityNodeInfo inner = node.getChild(child);
+
+			if (inner != null && isPageIn(inner, depth + 1)) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
 	/**
 	 * Whether the elements of this page may be out of date. Browsers that aren't
 	 * Chrome count their versions differently, so some are doubted for nothing.

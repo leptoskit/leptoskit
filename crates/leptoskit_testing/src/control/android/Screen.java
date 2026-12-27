@@ -251,13 +251,16 @@ public final class Screen {
 	 * asked itself. It may only just have been touched.
 	 */
 	private static AccessibilityNodeInfo focused(UiAutomation automation) throws Exception {
-		boolean onPage = false;
+		AccessibilityNodeInfo root = null;
 
 		for (int attempt = 0; attempt < 10; attempt += 1) {
-			AccessibilityNodeInfo root = root(automation);
-			AccessibilityNodeInfo focus = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
-			// Older versions of Chromium name the whole page.
-			AccessibilityNodeInfo input = focus == null ? null : input(focus, 0);
+			root = root(automation);
+			AccessibilityNodeInfo input = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+
+			if (input == null || !input.isEditable()) {
+				// Older versions of Chromium don't say which one it is.
+				input = focused(root, 0);
+			}
 
 			if (input != null) {
 				return input;
@@ -267,18 +270,17 @@ public final class Screen {
 				return null;
 			}
 
-			onPage = focus != null && "android.webkit.WebView".contentEquals(focus.getClassName());
 			Thread.sleep(100);
 		}
 
-		if (onPage) {
+		if (HiddenPage.isPageIn(root, 0)) {
 			return null;
 		}
 
 		throw new IllegalStateException("no input has the focus");
 	}
 
-	private static AccessibilityNodeInfo input(AccessibilityNodeInfo node, int depth) {
+	private static AccessibilityNodeInfo focused(AccessibilityNodeInfo node, int depth) {
 		if (node.isFocused() && node.isEditable()) {
 			return node;
 		}
@@ -287,7 +289,7 @@ public final class Screen {
 
 		for (int child = 0; child < children; child += 1) {
 			AccessibilityNodeInfo inner = node.getChild(child);
-			AccessibilityNodeInfo input = inner == null ? null : input(inner, depth + 1);
+			AccessibilityNodeInfo input = inner == null ? null : focused(inner, depth + 1);
 
 			if (input != null) {
 				return input;
