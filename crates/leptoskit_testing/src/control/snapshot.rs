@@ -1864,7 +1864,12 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 		.filter(|value| !value.is_empty())
 		.unwrap_or_else(|| xml.tag_name().name());
 
+	// The page of a browser that keeps to itself what is on it.
+	let hidden = xml.attribute("hidden-page") == Some("true");
+
 	let role = match normalize_android_role(raw_class) {
+		_ if hidden => "webview".to_owned(),
+
 		role if matches!(role.as_str(), "text" | "view") && xml.attribute("heading").is_some() => {
 			"heading".to_owned()
 		}
@@ -1890,7 +1895,9 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 			(text.or(desc).or(hint), None)
 		}
 	} else {
-		(text.or(desc), android_state(xml, &role))
+		let state = android_state(xml, &role);
+		let unknown = hidden.then(|| "contents unknown".to_owned());
+		(text.or(desc), unknown.or(state))
 	};
 
 	let id = xml
@@ -2447,6 +2454,20 @@ mod tests {
 				r#"@e4 checkbox "Offers" value="state unknown""#,
 				r#"@e5 checkbox "Calls" value="state unknown""#,
 			]
+		);
+	}
+
+	#[test]
+	fn a_page_that_nobody_can_read_says_so() {
+		let screen = r#"<hierarchy><node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]"><node class="android.widget.FrameLayout" content-desc="Web View" bounds="[0,200][1080,2400]" hidden-page="true" /></node></hierarchy>"#;
+		let shown = render_snapshot(screen, &SnapshotOptions::default()).unwrap();
+
+		assert!(
+			shown
+				.text
+				.contains(r#"webview "Web View" value="contents unknown""#),
+			"{}",
+			shown.text
 		);
 	}
 

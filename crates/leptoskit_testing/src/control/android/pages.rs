@@ -199,7 +199,7 @@ fn ask(remote: Option<&Remote>, serial: &str, page: Node<'_, '_>, question: &str
 			match socket.ask(tabs, question, patience) {
 				Reply::Nobody => {}
 				Reply::Silent => reply = Reply::Silent,
-				told => return told,
+				told @ Reply::Told(..) => return told,
 			}
 		}
 	}

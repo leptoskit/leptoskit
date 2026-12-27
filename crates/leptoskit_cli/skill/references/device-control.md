@@ -87,6 +87,7 @@ navbar "General"
 
 - Indentation says what is inside what. With several buttons called "Choose", take the one under the right heading.
 - `checked`, `selected`, and `disabled` say how a control stands; a box without `checked` isn't ticked. Only `value="state unknown"`, on some Android web pages, needs a screenshot to tell. `under-keyboard` needs nothing from you: an action uncovers the element first.
+- A `webview` with `value="contents unknown"` is busy, or its browser tells nobody what it shows. Answer a question that lies over it, take another snapshot, or look at a screenshot.
 - A web page's drop-down is a `picker`, or in an older Chrome a `view` with its value: tap it, and the next snapshot lists its choices.
 - Nothing changed after a tap? Take another snapshot before you repeat it, because the first one may have worked and repeating can undo it.
 - An element that a picture shows and the snapshot doesn't can still be tapped with `--at X,Y`, in the snapshot's coordinates and not the picture's pixels.
