@@ -590,6 +590,7 @@ export async function clickText(page, label, { last = false } = {}) {
 			const control = controls${last ? "[controls.length - 1]" : "[0]"};
 			if (!control) return false;
 			control.setAttribute("data-browser-test-control", "1");
+			control.scrollIntoView({ block: "center", behavior: "instant" });
 			return true;
 		}`,
 		`a visible control labelled ${label}`,

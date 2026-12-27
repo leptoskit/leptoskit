@@ -205,10 +205,10 @@ async function deviceThroughSheet(page, flow) {
 	await clickText(page, "Continue");
 	await waitForText(
 		page,
-		"This code can't be used.",
+		"This code can't be used",
 		"the expired-code sheet",
 	);
-	await clickText(page, "Enter a different code →");
+	await clickText(page, "Enter a different code");
 	await waitInPage(
 		page,
 		`location.pathname === "/device" && ${WORDS}.includes("Enter the code your terminal shows.")`,
@@ -303,7 +303,8 @@ async function projectThroughConsole(page) {
 		} && document.querySelector('[data-testid="project"]')`,
 		"the project page",
 	);
-	await waitForText(page, "Environments", "the project's environments");
+	// Drawn in capitals, which is how the page's visible words read.
+	await waitForText(page, "ENVIRONMENTS", "the project's environments");
 	await clickText(page, "production");
 
 	const environmentPath = `${projectPath}/production`;
