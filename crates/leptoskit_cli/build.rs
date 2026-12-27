@@ -22,7 +22,11 @@ fn main() {
 	embed_skill();
 
 	println!("cargo::rerun-if-env-changed={VARIABLE}");
-	println!("cargo::rerun-if-changed={FILE}");
+	// Cargo counts a watched file that is missing as changed every time, which
+	// rebuilt this crate on every build of a checkout without a release's hash.
+	if Path::new(FILE).exists() {
+		println!("cargo::rerun-if-changed={FILE}");
+	}
 
 	let from_env = std::env::var(VARIABLE)
 		.ok()

@@ -1611,6 +1611,19 @@ jobs:
           done
           echo "CROSS_BUILD_ENV_PASSTHROUGH=${passthrough}" >> "$GITHUB_ENV"
 
+      - name: write the interface hash where the CLI's build script looks
+        # The build script of a tagged CLI watches this file, and Cargo rebuilds a crate every time
+        # while a file it watches is missing. Without it `upload binaries` built both binaries again,
+        # side by side, and ran out of memory on Windows.
+        if: inputs.dry_run == true || steps.recovery.outputs.need_cli == 'true'
+        env:
+          SHA256: ${{ needs.upload-devtools-ui.outputs.sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SHA256"
+          echo "$SHA256" > crates/leptoskit_cli/devtools-ui.sha256
+
       - name: pre-build leptoskit binary to avoid parallel fat LTO
         # `upload binaries` passes `--bin leptoskit --bin lk`, which otherwise runs two full-LTO
         # `rustc` and linker invocations simultaneously. On 16 GB Linux runners (both gnu and musl)
