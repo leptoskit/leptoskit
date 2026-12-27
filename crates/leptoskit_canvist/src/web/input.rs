@@ -92,6 +92,7 @@ pub(super) fn listen(host: &Rc<Host>) {
 	host.on(textarea, "compositionend", composition_end, how);
 	// Whatever the browser put in the text field has been applied already.
 	host.on(textarea, "input", |host, _| clear_field(host), how);
+
 	host.on(canvas, "pointerdown", pointer_down, how);
 	host.on(canvas, "pointermove", pointer_move, how);
 	host.on(canvas, "pointerup", |host, _| release(host, true), how);
@@ -178,6 +179,7 @@ fn before_input(host: &Rc<Host>, event: &Event) {
 	// Chromium still sends text input to a read-only text field.
 	if host.read_only() {
 		event.prevent_default();
+
 		return;
 	}
 
@@ -294,11 +296,14 @@ fn count(host: &Host, event: &PointerEvent) -> u32 {
 	let near = (x - last.x).abs() <= MULTI_CLICK_SLOP
 		&& (y - last.y).abs() <= MULTI_CLICK_SLOP
 		&& time - last.time <= MULTI_CLICK_MS;
+
 	let count = match u32::try_from(event.detail()) {
 		Ok(detail) if detail > 0 => detail,
+
 		_ if near => last.count + 1,
 		_ => 1,
 	};
+
 	host.last_press.set(Press { count, time, x, y });
 
 	count

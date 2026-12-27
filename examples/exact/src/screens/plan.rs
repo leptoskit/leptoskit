@@ -63,6 +63,7 @@ pub fn Carousel() -> Element {
 	)
 	.expect("a fixed card width is a valid estimate");
 	let advance = move || offset.set((at + 168.0).min(168.0 * 24_990.0));
+
 	Frame::builder()
 		.title("Carousel")
 		.children(

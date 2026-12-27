@@ -27,7 +27,6 @@ use crate::procedural::ProceduralMaterial;
 // =============================================================================
 // 1. CDLOD Heightfield Terrain
 // =============================================================================
-
 /// One selected quadtree terrain patch at `lod` (`0` = finest) with morph factor
 /// `morph ∈ [0, 1]` for crack-free CDLOD vertex morphing.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,6 +125,7 @@ impl HeightfieldTerrain {
 		let h10 = h(x1, z0);
 		let h01 = h(x0, z1);
 		let h11 = h(x1, z1);
+
 		let top = h00 + (h10 - h00) * fx;
 		let bot = h01 + (h11 - h01) * fx;
 		top + (bot - top) * fz
@@ -269,7 +269,6 @@ impl HeightfieldTerrain {
 // =============================================================================
 // 2. Frustum-Culled Instanced Foliage Scatter
 // =============================================================================
-
 /// One instanced foliage placement (grass blade cluster, bush, tree).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FoliageInstance {
@@ -381,7 +380,6 @@ impl FoliageScatter {
 // =============================================================================
 // 3. Polygon NavMesh A* Pathfinding + RVO2 Crowd Steering
 // =============================================================================
-
 /// Convex polygon node inside a [`NavMesh`].
 #[derive(Clone, Debug)]
 pub struct NavPoly {
@@ -690,7 +688,6 @@ fn compute_rvo_avoidance(me: CrowdAgent, other: CrowdAgent, horizon: f32) -> Vec
 // =============================================================================
 // 4. Live DevTools / MCP 3D Scene Inspector Snapshot
 // =============================================================================
-
 /// Structured diagnostics snapshot exported by [`Renderer::inspect_snapshot`](crate::Renderer::inspect_snapshot)
 /// for `devtools` and MCP tooling.
 #[allow(clippy::struct_excessive_bools)]

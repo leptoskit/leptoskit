@@ -188,6 +188,7 @@ async fn callers_are_limited_by_address_or_by_who_they_are() {
 		.await;
 		assert_eq!(status, StatusCode::OK);
 	}
+
 	let (status, ..) = call(
 		&router,
 		"guarded_ping",
@@ -227,6 +228,7 @@ async fn an_operation_keeps_its_own_limits_without_a_server_limit() {
 	assert_eq!(retry_after.as_deref(), Some("60"));
 	let (status, ..) = call(&router, "guarded_once", &none, [198, 51, 100, 2], None).await;
 	assert_eq!(status, StatusCode::OK);
+
 	// No server-wide limit: other operations aren't counted.
 	for _ in 0..10 {
 		let (status, ..) = call(&router, "guarded_ping", &none, [198, 51, 100, 1], None).await;

@@ -124,6 +124,7 @@ impl MergeState {
 		let mut moves = offer.emails.clone();
 		moves.extend(offer.identities.iter().cloned());
 		moves.extend(offer.wallets.iter().map(|wallet| short(wallet.as_str())));
+
 		if offer.passkeys > 0 {
 			moves.push(messages.merge_passkeys(offer.passkeys));
 		}
@@ -150,6 +151,7 @@ impl MergeState {
 						MergeMode::BringData => messages.merge_bring_data(),
 						MergeMode::MoveLogin => messages.merge_move_login(),
 					};
+
 					let detail = detail(messages.as_ref(), &offer, choice);
 					let pick = self.mode;
 
@@ -246,6 +248,7 @@ impl MergeState {
 		if untrack(|| self.merge.is_pending() || self.cancel.is_pending()) {
 			return;
 		}
+
 		let Some(offer) = self.offer.data().flatten() else {
 			return;
 		};
@@ -253,6 +256,7 @@ impl MergeState {
 		let code = self.code.get_untracked().trim().to_owned();
 		let mode = self.mode(&offer);
 		let other_has_factor = !offer.second_factor.is_empty();
+
 		self.problem.set(None);
 		self.merge.mutate_with(
 			MergeInput {
@@ -288,6 +292,7 @@ impl MergeState {
 		if untrack(|| self.merge.is_pending() || self.cancel.is_pending()) {
 			return;
 		}
+
 		let this = *self;
 		self.code.set(String::new());
 		self.problem.set(None);
@@ -305,6 +310,7 @@ impl MergeState {
 fn detail(messages: &dyn Messages, offer: &MergeOffer, mode: MergeMode) -> String {
 	match mode {
 		MergeMode::MoveLogin => messages.merge_drops_data(),
+
 		MergeMode::BringData if offer.data.is_empty() => messages.merge_no_data(),
 		MergeMode::BringData => offer
 			.data

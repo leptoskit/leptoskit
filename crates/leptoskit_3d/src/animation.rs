@@ -136,8 +136,10 @@ impl Animator {
 			phase,
 			..
 		} = *play;
+
 		let start = match phase {
 			Some(phase) => phase.clamp(0.0, 1.0) * duration,
+
 			None if speed < 0.0 && mode == LoopMode::Once => duration,
 			None => 0.0,
 		};
@@ -474,6 +476,7 @@ mod tests {
 			0.5
 		);
 		assert_eq!(started(Play::new("rise").once().phase(1.0)), 2.0);
+
 		// A loop's end is its start again.
 		assert_eq!(started(Play::new("rise").phase(1.0)), 0.0);
 

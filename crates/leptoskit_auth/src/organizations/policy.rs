@@ -203,6 +203,7 @@ impl Auth {
 
 		if second_step && me.aal != Aal::Two {
 			let enrolled = !self.factors(&self.inner.db, me.account).await?.is_empty();
+
 			return Ok(Some(OrganizationNeed::SecondStep { enrolled }));
 		}
 

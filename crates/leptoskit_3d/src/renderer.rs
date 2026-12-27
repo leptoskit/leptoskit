@@ -2552,6 +2552,7 @@ impl Renderer {
 				physical_textures,
 				gpu_timings: Vec::new(),
 			};
+
 			None
 		}
 	}

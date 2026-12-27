@@ -12,6 +12,7 @@ use crate::sanitize::MAX_TEXTURE_SIZE;
 pub(crate) fn decode(bytes: &[u8]) -> Result<Image, String> {
 	if crate::ktx2::Ktx2Image::is_ktx2(bytes) {
 		let ktx2 = crate::ktx2::Ktx2Image::parse(bytes).map_err(|err| err.to_string())?;
+
 		if ktx2.width > MAX_TEXTURE_SIZE || ktx2.height > MAX_TEXTURE_SIZE {
 			return Err(format!(
 				"a {}×{} KTX2 texture is outside the limits",
@@ -25,6 +26,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Image, String> {
 			ktx2: Some(ktx2),
 		});
 	}
+
 	if bytes.starts_with(b"\x89PNG") {
 		png_rgba(bytes)
 	} else if bytes.starts_with(&[0xff, 0xd8]) {

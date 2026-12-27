@@ -47,6 +47,7 @@ pub fn start(arena: &Arena, scenario: Scenario) {
 #[cfg(feature = "web")]
 pub fn shell() -> leptoskit::web::HtmlNode {
 	leptoskit::web::set_title("arena");
+
 	if let Some(meta) = leptoskit::web::MetaContext::current() {
 		meta.add_link(
 			leptoskit::web::html::link()
@@ -57,6 +58,7 @@ pub fn shell() -> leptoskit::web::HtmlNode {
 			leptoskit::web::RawHtml::trusted(include_str!("../../assets/app.css")),
 		));
 	}
+
 	let arena = Arena::default();
 	leptoskit::web::render(screen(&arena))
 }

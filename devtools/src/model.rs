@@ -670,7 +670,6 @@ impl Model {
 
 		// A view the new session doesn't report stays: it says so, and
 		// offers the sessions that do, so going back finds the view again.
-
 		if same_app {
 			self.reselect();
 		} else {

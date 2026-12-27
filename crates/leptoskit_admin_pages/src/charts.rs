@@ -120,6 +120,7 @@ pub fn line_chart(chart: &LineChart, label: &str) -> Element {
 	for step in 0..4 {
 		#[expect(clippy::cast_precision_loss, reason = "four gridlines")]
 		let y = HEIGHT - HEIGHT * (step as f32) / 3.0;
+
 		if let Ok(data) = PathData::line(Point { x: 0.0, y }, Point { x: WIDTH, y }) {
 			grid = grid.path(VectorPath::new(data).stroke(stroke(1.0)));
 		}
@@ -184,6 +185,7 @@ pub fn line_chart(chart: &LineChart, label: &str) -> Element {
 						y: y_of(*value, ceiling),
 					});
 				}
+
 				None if !run.is_empty() => runs.push(std::mem::take(&mut run)),
 				None => {}
 			}
@@ -322,6 +324,7 @@ pub fn sparkline(values: &[f64]) -> Element {
 			} else {
 				index as f32 / (values.len() - 1) as f32 * 100.0
 			},
+
 			y: 22.0 - (value / highest) as f32 * 20.0,
 		})
 		.collect();
@@ -399,6 +402,7 @@ pub fn trend_sparkline(values: &[f64], class: &str) -> Element {
 			} else {
 				index as f32 / (values.len() - 1) as f32 * 97.0
 			},
+
 			y: 25.0 - (value / highest) as f32 * 22.0,
 		})
 		.collect();

@@ -98,6 +98,7 @@ pub fn run(browser: ExtensionBrowser) -> Result<()> {
 	let driver = Driver::launch(browser, &dir, profile.path(), true)?;
 	let base = driver.extension_base.clone();
 	let mut failures = Vec::new();
+
 	let mut check = |name: String, result: Result<()>| match result {
 		Ok(()) => println!("ok    {name}"),
 		Err(error) => {

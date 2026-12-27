@@ -107,6 +107,7 @@ impl Backend for Streams {
 pub(crate) fn progress(service: &Service, id: &str) -> rpc::Result<BoxStream<'static, Progress>> {
 	// Subscribe before reading, so nothing that happens in between is lost.
 	let subscription = service.subscribe(id);
+
 	let snapshot = match service.operation(&Principal::owner(), id) {
 		Ok(operation) => operation,
 		Err(FacadeError::NotFound | FacadeError::Forbidden) => {
@@ -114,6 +115,7 @@ pub(crate) fn progress(service: &Service, id: &str) -> rpc::Result<BoxStream<'st
 		}
 		Err(error) => return Err(rpc::Error::server(error.to_string())),
 	};
+
 	let step = |event: &leptoskit_deploy_console::control::Event| {
 		let (tone, word) = phase_word(event.phase);
 		Progress::Step {

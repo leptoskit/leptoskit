@@ -17,6 +17,7 @@ fn services_without_assets_transport_exact_backend_and_enforce_budget() {
 	let host = json!({"units":{"services.api":{}},"executables":{"services.api":{
 		"backend":{"sha256":super::super::hash(b"backend"),"size":7,"mode":0o755}}}});
 	let value = read(&source, &host, 0).unwrap();
+
 	assert!(value.files.is_empty());
 	assert_eq!(
 		value.backends["services.api"],

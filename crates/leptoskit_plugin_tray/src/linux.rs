@@ -388,6 +388,7 @@ mod tests {
 			panic!("command projects to a standard item")
 		};
 		assert_eq!(open.label, "__Open");
+
 		assert!(open.enabled);
 
 		assert!(matches!(items[1], MenuItem::Separator));

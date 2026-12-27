@@ -180,6 +180,7 @@ fn mount(value: Option<&str>, default: &str) -> String {
 	};
 
 	let trimmed = value.trim_matches('/');
+
 	if trimmed.is_empty() {
 		default.to_owned()
 	} else {
@@ -691,6 +692,7 @@ impl AppCaller {
 				self.service
 			)))
 		};
+
 		finish_call::<O>(pending)
 	}
 }

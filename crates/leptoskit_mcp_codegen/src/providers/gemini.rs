@@ -65,6 +65,7 @@ impl ProviderPlugin for GeminiProvider {
 		} else {
 			home_dir?.join(".gemini/settings.json")
 		};
+
 		Some(InstallTarget::JsonConfigMerge {
 			config_path,
 			root_key: "mcpServers".to_owned(),
@@ -90,6 +91,7 @@ fn render_gemini_md(ctx: &GenerateContext<'_>) -> String {
 			out.push_str(guide.static_rules.trim());
 			out.push_str("\n\n");
 		}
+
 		for section in &guide.sections {
 			let _ = writeln!(
 				out,
@@ -102,6 +104,7 @@ fn render_gemini_md(ctx: &GenerateContext<'_>) -> String {
 
 	if !ctx.manifest.levels.is_empty() {
 		out.push_str("## Access Levels\n\n");
+
 		for level in &ctx.manifest.levels {
 			let _ = writeln!(
 				out,
@@ -111,12 +114,14 @@ fn render_gemini_md(ctx: &GenerateContext<'_>) -> String {
 				one_line(&level.description)
 			);
 		}
+
 		out.push('\n');
 	}
 
 	if !ctx.manifest.tools.is_empty() {
 		out.push_str("## Tools\n\n");
 		out.push_str("| Tool | Access | Description |\n| --- | --- | --- |\n");
+
 		for tool in &ctx.manifest.tools {
 			let _ = writeln!(
 				out,
@@ -126,6 +131,7 @@ fn render_gemini_md(ctx: &GenerateContext<'_>) -> String {
 				one_line(&tool.description)
 			);
 		}
+
 		out.push('\n');
 	}
 

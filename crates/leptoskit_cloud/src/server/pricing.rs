@@ -53,11 +53,13 @@ pub(super) fn validate(shipping: &Shipping, catalogue: &Catalogue) -> Result<(),
 			"a saved catalogue needs a deployment catalogue".into(),
 		));
 	};
+
 	if catalogue.currency() != base.currency() {
 		return Err(ControlError::Config(
 			"the currency must match the deployment catalogue".into(),
 		));
 	}
+
 	control::check_catalogue(Some(catalogue), false)?;
 	control::check_trial(shipping.trial.as_ref(), Some(catalogue))?;
 	control::check_payments(shipping.payments.as_ref(), Some(catalogue))?;
@@ -103,6 +105,7 @@ pub(crate) async fn replace(
 	let shipping = services(cx.context())?.shipping();
 	let base = shipping.catalogue.as_ref().ok_or_else(unpriced)?;
 	let old = PriceCatalogue::query().first(cx.tx()).await?;
+
 	if old.as_ref().map(|row| row.id.uuid()) != revision {
 		return Err(rpc::Error::conflict(
 			"stale_revision: reload the catalogue before saving",
@@ -117,6 +120,7 @@ pub(crate) async fn replace(
 		.map_err(invalid)?;
 	let active = next.as_ref().unwrap_or(base);
 	validate(shipping, active).map_err(invalid)?;
+
 	if next.is_some()
 		&& !active
 			.plan(active.starting_plan())
@@ -129,15 +133,18 @@ pub(crate) async fn replace(
 	// A removed plan must not strand a subscription or invalidate a live offer.
 	for plan in old.as_ref().map_or(base, |row| &row.catalogue.0).plans() {
 		let id = plan.id.as_str();
+
 		if active.plan(id).is_none() && in_use(cx.tx(), id).await? {
 			return Err(rpc::Error::conflict(format!(
 				"plan_in_use: {id} still has a grant, subscription or outstanding invite"
 			)));
 		}
 	}
+
 	if let Some(old) = old {
 		old.destroy(cx.tx()).await?;
 	}
+
 	let saved = match next {
 		Some(catalogue) => Some(
 			NewPriceCatalogue {
@@ -150,6 +157,7 @@ pub(crate) async fn replace(
 		),
 		None => None,
 	};
+
 	let result = settings(Some(base), saved.as_ref())?;
 	audit::record(
 		cx.tx(),
@@ -166,6 +174,7 @@ pub(crate) async fn replace(
 
 async fn in_use(db: &impl leptoskit_db::Read, plan: &str) -> rpc::Result<bool> {
 	let now = leptoskit_db::now();
+
 	if PlanGrant::query()
 		.filter(|row| row.plan.eq(plan))
 		.exists(db)
@@ -173,6 +182,7 @@ async fn in_use(db: &impl leptoskit_db::Read, plan: &str) -> rpc::Result<bool> {
 	{
 		return Ok(true);
 	}
+
 	if BillingAccount::query()
 		.filter(|row| row.subscribed_plan.eq(Some(plan.to_owned())))
 		.all(db)
@@ -229,21 +239,25 @@ pub(crate) async fn set_limits(
 ) -> rpc::Result<OrganizationLimitSummary> {
 	let actor = operator(cx.tx(), cx.context()).await?;
 	let mut org = Org::get(cx.tx(), Id::from_uuid(id)).await?;
+
 	if org.overrides != previous {
 		return Err(rpc::Error::conflict(
 			"stale_revision: reload the organisation before saving",
 		));
 	}
+
 	if org.personal_owner.is_none() && overrides.organizations != Ceiling::Inherit {
 		return Err(rpc::Error::invalid(
 			"invalid_limits: only a personal organisation sets its owner's organisation limit",
 		));
 	}
+
 	if overrides.max_replicas == Ceiling::Set(0) {
 		return Err(rpc::Error::invalid(
 			"invalid_limits: max_replicas must be positive",
 		));
 	}
+
 	let services = services(cx.context())?.with_pricing(cx.tx()).await?;
 	let moved = plans::settle(cx.tx(), services.shipping().starting_plan(), &mut org)
 		.await?
@@ -276,8 +290,10 @@ pub(crate) async fn set_limits(
 	} else {
 		false
 	};
+
 	if wake {
 		cx.after_commit(async move { super::jobs::wake(&services) });
 	}
+
 	Ok(result)
 }

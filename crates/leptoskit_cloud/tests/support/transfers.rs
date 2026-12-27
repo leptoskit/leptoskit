@@ -79,6 +79,7 @@ async fn ship(shop: &Shop<'_>, bytes: &[u8]) -> Value {
 		.expect(200);
 	let release = shop.cluster.take().await;
 	shop.cluster.finish(&release, applied()).await.expect(200);
+
 	release
 }
 
@@ -134,6 +135,7 @@ pub async fn a_transferred_project_keeps_running(app: &App) {
 	let first = ship(&shop, b"first").await;
 	assert_eq!(first["secrets"]["API_KEY"], SECRET);
 	let backup = backups::back_up(&shop, "production", "before").await;
+
 	let secrets = app
 		.call("secrets", place(&shop, "production"), ana)
 		.await
@@ -270,6 +272,7 @@ pub async fn a_transferred_project_keeps_running(app: &App) {
 		.finish(&job, built(&job, b"second", &[]))
 		.await
 		.expect(200);
+
 	let second = shop.cluster.take().await;
 	shop.cluster.finish(&second, applied()).await.expect(200);
 	assert_eq!(second["secrets"], first["secrets"]);
@@ -423,6 +426,7 @@ pub async fn only_who_runs_both_ends_transfers_a_project(app: &App) {
 	let moved = renamed("site").await.expect(200).json();
 	assert_eq!(moved["project"]["slug"], "site");
 	assert_eq!(projects(app, owner, "labs").await, ["site", "web"]);
+
 	assert_eq!(projects(app, owner, "acme").await, Vec::<String>::new());
 
 	// And back again, to the slug it had.
@@ -459,6 +463,7 @@ pub async fn a_transfer_waits_for_what_is_under_way(app: &App) {
 	refused().await;
 	let job = shop.build.take().await;
 	refused().await;
+
 	shop.build
 		.finish(&job, built(&job, b"first", &[]))
 		.await
@@ -527,6 +532,7 @@ pub async fn a_transfer_fits_the_plan_it_goes_to(app: &App) {
 	.await
 	.expect(200)
 	.json();
+
 	shop.ship("production", b"big", &[]).await;
 
 	let personal = shop.org.as_str();

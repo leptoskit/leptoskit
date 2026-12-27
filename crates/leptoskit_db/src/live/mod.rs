@@ -65,6 +65,7 @@ pub(crate) use capture::describe_commit;
 pub use feed::ChangeLog;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub use feed::Feed;
+
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 pub(crate) use feed::Hub;
 #[cfg(feature = "postgres")]

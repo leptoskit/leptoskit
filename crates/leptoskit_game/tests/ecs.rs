@@ -96,6 +96,7 @@ fn archetype_transitions_preserve_components_and_reuse_cached_edges() {
 			assert!(world.insert_component(entity, Armor(i as i32)));
 		}
 	}
+
 	assert_eq!(world.entity_count(), 128);
 
 	// Overwrite Armor in place (no migration).
@@ -122,6 +123,7 @@ fn archetype_transitions_preserve_components_and_reuse_cached_edges() {
 		} else {
 			None
 		};
+
 		assert_eq!(world.get_component::<Armor>(entity), expected_armor);
 	}
 

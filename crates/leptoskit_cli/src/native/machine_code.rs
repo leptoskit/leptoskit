@@ -41,6 +41,7 @@ pub(super) fn bridge_package(
 pub(super) fn remove(path: &Path) -> Result<()> {
 	match std::fs::remove_file(path) {
 		Ok(()) => Ok(()),
+
 		Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
 		Err(error) => Err(error).with_context(|| format!("remove {}", path.display())),
 	}

@@ -558,6 +558,7 @@ fn inlines_simple_plural_rules_and_keeps_plural_rules_for_complex_locales() {
 		"{}",
 		generated.source
 	);
+
 	assert!(
 		generated.source.contains("count.unsigned_abs() == 1"),
 		"{}",

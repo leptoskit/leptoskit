@@ -22,11 +22,14 @@ public final class HealthPlugin: NativePlugin {
     /// Answers availability, features, grants, permission, reads and changes.
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
+
         guard methods.contains(method) else { throw PluginError.unavailable }
+
         guard HKHealthStore.isHealthDataAvailable() else {
             if method == Method.availability { return encodeAvailability(Self.unsupported) }
             throw PluginError.unavailable
         }
+
         return try await answer(method, data: payload.data())
     }
 
@@ -46,9 +49,11 @@ public final class HealthPlugin: NativePlugin {
 
     public func close() {
         closed = true
+
         for query in queries.values {
             store.stop(query)
         }
+
         queries.removeAll()
         HealthUpdates.shared.cancelWaiting()
     }
@@ -66,6 +71,7 @@ public final class HealthPlugin: NativePlugin {
     /// Which of the requested types changed since the last call.
     private func waitForChange(_ request: TypesRequest) async throws -> Data {
         let changed = try await HealthUpdates.shared.nextChange(of: Set(request.types))
+
         return encodeMask(changed.reduce(0) { $0 | 1 << UInt32($1) }, flags: 0)
     }
 
@@ -73,7 +79,9 @@ public final class HealthPlugin: NativePlugin {
     /// it left behind.
     private func request(_ request: TypesRequest) async throws -> Data {
         try await store.requestAuthorization(toShare: [], read: Set(request.types.map(HealthKitTypes.object)))
+
         if closed { throw PluginError.cancelled }
+
         return encodeUnknownReadGrants()
     }
 
@@ -101,6 +109,7 @@ public final class HealthPlugin: NativePlugin {
         )
         let page = found.dropFirst(offset)
         let next = page.count == request.pageSize ? String(offset + page.count) : nil
+
         return try encodePage(page.map(sample(of:)), token: next)
     }
 
@@ -115,11 +124,14 @@ public final class HealthPlugin: NativePlugin {
             options: [.strictStartDate, .strictEndDate]
         )
         var parts = ["1"]
+
         for code in request.types {
             let result = try await anchoredQuery(type: HealthKitTypes.sample(code), predicate: predicate, anchor: nil)
+
             guard let anchor = result.anchor else { throw PluginError.native }
             parts.append("\(code):\(try Self.encode(anchor))")
         }
+
         var writer = WireWriter()
         try writer.string(parts.joined(separator: ";"))
         return writer.bytes()
@@ -131,21 +143,25 @@ public final class HealthPlugin: NativePlugin {
     private func changes(_ token: String) async throws -> Data {
         var anchors = try Self.anchors(of: token)
         var reply = ChangesReply()
+
         for (code, anchor) in anchors.sorted(by: { $0.key < $1.key }) {
             let result = try await anchoredQuery(
                 type: HealthKitTypes.sample(code), predicate: nil, anchor: anchor, limit: Self.changesPerType
             )
+
             if result.samples.count + result.deleted.count >= Self.changesPerType { reply.hasMore = true }
             reply.upserted.append(contentsOf: result.samples.map(sample(of:)))
             reply.deleted.append(contentsOf: result.deleted.map(\.uuid.uuidString))
+
             if let next = result.anchor { anchors[code] = next }
         }
+
         reply.nextToken = Self.token(of: anchors)
+
         return try reply.encode()
     }
 
     // MARK: HealthKit plumbing
-
     /// The type codes the plugin reads.
     private static let supportedCodes = [
         HealthWire.heartRate, HealthWire.restingHeartRate, HealthWire.hrvSdnn, HealthWire.steps,
@@ -172,6 +188,7 @@ public final class HealthPlugin: NativePlugin {
         sort: [NSSortDescriptor]
     ) async throws -> [HKSample] {
         let holder = QueryHolder()
+
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let query = HKSampleQuery(
@@ -181,6 +198,7 @@ public final class HealthPlugin: NativePlugin {
                     sortDescriptors: sort
                 ) { @Sendable [weak self] query, samples, error in
                     Task { @MainActor in self?.forget(query) }
+
                     if let error {
                         continuation.resume(throwing: HealthKitTypes.failure(error))
                     } else {
@@ -204,6 +222,7 @@ public final class HealthPlugin: NativePlugin {
         limit: Int = HKObjectQueryNoLimit
     ) async throws -> AnchoredResult {
         let holder = QueryHolder()
+
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 let query = HKAnchoredObjectQuery(
@@ -213,6 +232,7 @@ public final class HealthPlugin: NativePlugin {
                     limit: limit
                 ) { @Sendable [weak self] query, samples, deleted, anchor, error in
                     Task { @MainActor in self?.forget(query) }
+
                     if let error {
                         continuation.resume(throwing: HealthKitTypes.failure(error))
                     } else {
@@ -259,6 +279,7 @@ public final class HealthPlugin: NativePlugin {
         guard let offset = Int(token), offset >= 0, offset <= Int.max - ReadRequest.maxPageSize else {
             throw PluginError.invalidArgument
         }
+
         return offset
     }
 
@@ -267,7 +288,9 @@ public final class HealthPlugin: NativePlugin {
         var reader = WireReader(data)
         let value = try reader.string()
         try reader.finished()
+
         guard !value.isEmpty, value.utf8.count <= 64 * 1024 else { throw PluginError.invalidArgument }
+
         return value
     }
     #else
@@ -281,6 +304,7 @@ public final class HealthPlugin: NativePlugin {
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard methods.contains(method) else { throw PluginError.unavailable }
         _ = payload.data()
+
         if method == Method.availability { return encodeAvailability(3) }
         throw PluginError.unavailable
     }
@@ -299,17 +323,22 @@ private extension HealthPlugin {
     /// Parses a token's per-type anchors; an unreadable one is caller error.
     static func anchors(of token: String) throws -> [Int: HKQueryAnchor] {
         var anchors: [Int: HKQueryAnchor] = [:]
+
         for part in token.components(separatedBy: ";").dropFirst() {
             let fields = part.split(separator: ":", maxSplits: 1).map(String.init)
+
             guard fields.count == 2,
                 let code = Int(fields[0]),
                 supportedCodes.contains(code),
                 let data = Data(base64Encoded: fields[1]),
                 let anchor = try? NSKeyedUnarchiver.unarchivedObject(ofClass: HKQueryAnchor.self, from: data)
+
             else { throw PluginError.invalidArgument }
             anchors[code] = anchor
         }
+
         guard !anchors.isEmpty else { throw PluginError.invalidArgument }
+
         return anchors
     }
 
@@ -320,6 +349,7 @@ private extension HealthPlugin {
             .compactMap { code, anchor in
                 (try? encode(anchor)).map { "\(code):\($0)" }
             }
+
         return parts.isEmpty ? nil : "1;" + parts.joined(separator: ";")
     }
 }

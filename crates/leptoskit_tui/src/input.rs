@@ -459,6 +459,7 @@ fn slider_key(backend: &mut TuiBackend, id: NodeId, key: Key) -> Vec<Dispatch> {
 
 	let proposed = match key.code {
 		code if code == lower || code == KeyCode::Down => value - step,
+
 		code if code == higher || code == KeyCode::Up => value + step,
 		KeyCode::Home => state.min(),
 		KeyCode::End => state.max(),

@@ -22,6 +22,7 @@ private func buffer(_ bytes: Data = Data()) throws -> NativeBuffer {
     #expect(call > 0)
     var request = lk_request()
     #expect(lk_bridge_next_request(bridge, &request) == 1)
+
     return NativeBuffer(taking: request.payload)
 }
 
@@ -36,6 +37,7 @@ struct BackgroundTaskTests {
         #expect(decoded.interval == 900)
         var name = Data()
         appendString(&name, "sync")
+
         #expect(try BackgroundTaskWire.name(buffer(name)) == "sync")
         #expect(BackgroundTaskWire.status(.available).count == 4)
     }

@@ -152,6 +152,7 @@ fn backend_and_website_windows_require_exact_descriptor_approval_and_policy() {
 					.to_string()
 					.contains("policy lacks exact backend descriptor/image authorization")
 			);
+
 			let (approved, replacement, trust) = signed_fixture(replacement);
 			check(&approved, &replacement, &trust).unwrap();
 		}

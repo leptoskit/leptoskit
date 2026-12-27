@@ -215,17 +215,21 @@ impl LeptoskitConfig {
 	pub fn resolve_target(&self, requested: Option<&str>) -> Result<Self, ConfigError> {
 		let Some(name) = requested.or(self.app.default_target.as_deref()) else {
 			self.validate()?;
+
 			return Ok(self.clone());
 		};
 		let target = self
 			.targets
 			.get(name)
 			.ok_or_else(|| invalid(format!("unknown target `{name}`")))?;
+
 		if let Some(reason) = &target.unavailable {
 			return Err(invalid(format!("target `{name}` is unavailable: {reason}")));
 		}
+
 		self.validate()?;
 		let config = self.project_target(name, target)?;
+
 		config.validate()?;
 		Ok(config)
 	}
@@ -239,8 +243,10 @@ impl LeptoskitConfig {
 		config.app.default_platform = target.platform;
 		config.app.platforms = vec![target.platform];
 		config.publish = self.publish.for_platform(target.platform);
+
 		config.db.clone_from(&target.db);
 		config.infra.clone_from(&target.infra);
+
 		if let Some(frontend) = &target.frontend {
 			let frontend = self.frontends.get(frontend).ok_or_else(|| {
 				invalid(format!(
@@ -256,26 +262,33 @@ impl LeptoskitConfig {
 			config.build.inputs.clone_from(&frontend.inputs);
 			config.app.render = frontend.render;
 			config.router.clone_from(&frontend.router);
+
 			if let Some(lint) = &frontend.lint {
 				config.lint.clone_from(lint);
 			}
+
 			config.plugins.extend(frontend.plugins.iter().cloned());
 		} else {
 			config.build.client_package = None;
 			config.router = None;
 		}
+
 		if let Some(build) = &target.build {
 			config.build.clone_from(build);
 		}
+
 		if let Some(native) = &target.native {
 			config.native.clone_from(native);
 		}
+
 		if config.native.package_id.is_empty() {
 			config.native.package_id = crate::default_package_id(&config.app.name);
 		}
+
 		if let Some(serve) = &target.serve {
 			config.serve.clone_from(serve);
 		}
+
 		config.services = target
 			.services
 			.iter()
@@ -301,9 +314,12 @@ impl LeptoskitConfig {
 					"frontends.{name} needs a valid name and package"
 				)));
 			}
+
 			validate_inputs(&frontend.inputs)?;
 		}
+
 		validate_inputs(&self.build.inputs)?;
+
 		if let Some(name) = &self.app.default_target
 			&& !self.targets.contains_key(name)
 		{
@@ -311,15 +327,18 @@ impl LeptoskitConfig {
 				"app.default_target names unknown target `{name}`"
 			)));
 		}
+
 		for (name, target) in &self.targets {
 			if !name_valid(name) {
 				return Err(invalid(format!("invalid target name `{name}`")));
 			}
+
 			if !self.app.platforms.contains(&target.platform) {
 				return Err(invalid(format!(
 					"targets.{name}.platform must be in app.platforms"
 				)));
 			}
+
 			if target
 				.services
 				.iter()
@@ -358,6 +377,7 @@ fn validate_inputs(inputs: &FrontendInputs) -> Result<(), ConfigError> {
 			)));
 		}
 	}
+
 	Ok(())
 }
 
@@ -395,12 +415,15 @@ mod tests {
 			"default_target = \"desktop\"",
 			"default_target = \"landing\"",
 		);
+
 		assert_eq!(lint_config(&default_landing, path, None).unwrap(), landing);
+
 		for target in [None, Some("desktop"), Some("relay")] {
 			let lint = lint_config(raw, path, target).unwrap();
 			assert_eq!(lint.markup, crate::MarkupStyle::Builder);
 			assert_eq!(lint.exclude, ["crates/site/**"]);
 		}
+
 		assert!(lint_config(raw, path, Some("missing")).is_err());
 		assert!(
 			lint_config(
@@ -443,6 +466,7 @@ mod tests {
 		assert_eq!(landing.server_package(), "landing_server");
 		assert_eq!(landing.build.inputs.assets, Path::new("assets/landing"));
 		assert_eq!(landing.output_directory("dist"), Path::new("dist/landing"));
+
 		assert_eq!(landing.output_directory("custom"), Path::new("custom"));
 		assert_eq!(relay.server_package(), "relay");
 		assert!(relay.build.client_package.is_none());

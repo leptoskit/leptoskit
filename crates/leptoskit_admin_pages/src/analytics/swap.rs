@@ -219,6 +219,7 @@ impl Swap {
 				Page::Insight(before) => mark(&before.drawer, &mut next.drawer, &tab),
 				_ => None,
 			});
+
 			let drawer = next.drawer.id.clone();
 			let title = format!(
 				"{} · {} admin",
@@ -338,6 +339,7 @@ pub(crate) fn mark(before: &Drawer, after: &mut Drawer, tab: &str) -> Option<Cha
 					line: shown,
 				});
 			}
+
 			// A shown line beats a station whose lines are all hidden.
 			Some(change) if change.line.is_none() && shown.is_some() => {
 				*change = Change {
@@ -345,6 +347,7 @@ pub(crate) fn mark(before: &Drawer, after: &mut Drawer, tab: &str) -> Option<Cha
 					line: shown,
 				};
 			}
+
 			_ => {}
 		}
 	}

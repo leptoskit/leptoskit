@@ -568,6 +568,7 @@ impl Db {
 	)]
 	pub async fn notify_channel(&self, channel: &str, payload: &str) -> Result<()> {
 		validate_channel(channel)?;
+
 		match &*self.pool {
 			#[cfg(feature = "postgres")]
 			Pool::Postgres(pool) => pool.notify_channel(channel, payload).await,
@@ -607,6 +608,7 @@ impl Db {
 		on_notify: impl Fn(String) + Send + Sync + 'static,
 	) -> Result<Option<ChannelListener>> {
 		validate_channel(channel)?;
+
 		match &*self.pool {
 			#[cfg(feature = "postgres")]
 			Pool::Postgres(pool) => {
@@ -634,6 +636,7 @@ fn validate_channel(channel: &str) -> Result<()> {
 		&& channel
 			.bytes()
 			.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+
 	if valid {
 		Ok(())
 	} else {
@@ -779,6 +782,7 @@ impl Read for Db {
 				Some(settings) => pool.fetch_secured(&settings, statement).await,
 				None => pool.fetch(statement).await,
 			},
+
 			#[cfg(feature = "sqlite")]
 			Pool::Sqlite(pool) => pool.fetch(statement).await,
 		}
@@ -793,6 +797,7 @@ impl Connection for Db {
 				Some(settings) => pool.execute_secured(&settings, statement).await,
 				None => pool.execute(statement).await,
 			},
+
 			#[cfg(feature = "sqlite")]
 			Pool::Sqlite(pool) => pool.execute(statement).await,
 		}

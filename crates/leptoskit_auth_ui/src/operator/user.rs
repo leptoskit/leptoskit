@@ -445,6 +445,7 @@ impl UserState {
 			notice(self.notice.get().map(|done| done.notice(messages.as_ref()))),
 			row(name.clone(), badges, details, []),
 		];
+
 		if !overview.operator && asking.is_none() {
 			body.push(
 				View()
@@ -565,6 +566,7 @@ impl UserState {
 		let busy = self.is_busy();
 		let working = |label: String| if busy { messages.working() } else { label };
 		let mut form = View().class(appearance.class(Part::Form));
+
 		let go = match asking {
 			Asking::Disable => {
 				let (asked, go) = self.disabling(busy);
@@ -660,6 +662,7 @@ impl UserState {
 							if untrack(|| this.is_busy()) {
 								return;
 							}
+
 							this.close();
 							this.back_focus.request();
 						})
@@ -679,6 +682,7 @@ impl UserState {
 		let label = messages.operator_disable_reason();
 		let chosen = days.get();
 		let given = reason.with(|reason| !reason.trim().is_empty());
+
 		let asked = vec![
 			Text(messages.operator_disable_explained()).class(appearance.class(Part::Hint)),
 			field(
@@ -824,6 +828,7 @@ impl UserState {
 			Some(entries) if entries.is_empty() && before.get().is_none() => {
 				body.push(Status(messages.no_activity()).class(appearance.class(Part::Empty)));
 			}
+
 			Some(entries) => {
 				body.extend(entries.iter().map(entry));
 

@@ -318,6 +318,7 @@ fn indexes_the_names_a_table_lists() {
 		html.contains("<code>.option_item(<wbr>SelectOption),</code>"),
 		"a long argument may start a new line after its call's paren: {html}"
 	);
+
 	assert!(
 		html.contains("ASWeb<wbr>Authentication<wbr>Session</code>"),
 		"a long CamelCase name breaks between its words: {html}"

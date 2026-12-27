@@ -53,9 +53,11 @@ public final class ImagePickerPlugin: NSObject, NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
+
         guard method == Wire.pick else { throw PluginError.unavailable }
 
         let options = try decodeOptions(payload)
+
         guard !busy else { throw PluginError.busy }
 
         try Task.checkCancellation()
@@ -72,6 +74,7 @@ public final class ImagePickerPlugin: NSObject, NativePlugin {
 
         let url = try await choose(identifier: identifier, media: options.media)
         try Task.checkCancellation()
+
         guard !closed else { throw PluginError.cancelled }
 
         return try encode(inspect(url, limit: options.maxBytes))
@@ -79,12 +82,14 @@ public final class ImagePickerPlugin: NSObject, NativePlugin {
 
     private func decodeOptions(_ payload: NativeBuffer) throws -> Options {
         try payload.withUnsafeBytes { bytes -> Options in
+
             guard bytes.count == Wire.requestBytes else { throw PluginError.invalidArgument }
 
             let media = UInt32(littleEndian: bytes.loadUnaligned(as: UInt32.self))
             let maxBytes = UInt32(littleEndian: bytes.loadUnaligned(fromByteOffset: 4, as: UInt32.self))
 
             guard media <= Wire.all else { throw PluginError.invalidArgument }
+
             guard maxBytes <= UInt32(Wire.maxBytes) else { throw PluginError.tooLarge }
 
             return Options(media: media, maxBytes: Int(maxBytes))
@@ -121,8 +126,10 @@ public final class ImagePickerPlugin: NSObject, NativePlugin {
         let owner = try context.requirePresentationOwner()
 
         #if canImport(UIKit)
+
         guard owner.presentedViewController == nil else { throw PluginError.busy }
         #elseif canImport(AppKit)
+
         guard owner.view.window?.attachedSheet == nil else { throw PluginError.busy }
         #endif
 
@@ -136,6 +143,7 @@ public final class ImagePickerPlugin: NSObject, NativePlugin {
 
         return try await withCheckedThrowingContinuation { continuation in
             selection.begin(continuation)
+
             #if canImport(UIKit)
             owner.present(picker, animated: true)
             picker.presentationController?.delegate = self
@@ -157,9 +165,11 @@ public final class ImagePickerPlugin: NSObject, NativePlugin {
         #if canImport(UIKit)
         picker?.dismiss(animated: false)
         #elseif canImport(AppKit)
+
         if let picker {
             ownerDismiss(picker)
         }
+
         #endif
     }
 
@@ -177,10 +187,12 @@ public final class ImagePickerPlugin: NSObject, NativePlugin {
     /// Reads metadata from the owned temporary file without retaining gallery rights.
     private func inspect(_ url: URL, limit: Int) throws -> Asset {
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+
         if let size = values.fileSize, size > limit { throw PluginError.tooLarge }
 
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         let size = attributes[.size] as? UInt64 ?? 0
+
         if size > UInt64(limit) { throw PluginError.tooLarge }
 
         let mime = values.contentType?.preferredMIMEType ?? ""
@@ -207,6 +219,7 @@ private func encode(_ asset: Asset) throws -> Data {
     guard !asset.uri.isEmpty, asset.uri.utf8.count <= Wire.maxURIBytes else {
         throw PluginError.invalidArgument
     }
+
     guard asset.mime.utf8.count <= Wire.maxMIMEBytes else { throw PluginError.tooLarge }
 
     var result = Data(capacity: 64)
@@ -252,6 +265,7 @@ extension ImagePickerPlugin: PHPickerViewControllerDelegate {
 
         guard let result = results.first else {
             finish(.failure(PluginError.cancelled))
+
             return
         }
 
@@ -260,13 +274,16 @@ extension ImagePickerPlugin: PHPickerViewControllerDelegate {
         let limit = pendingLimit
         provider.loadFileRepresentation(forTypeIdentifier: type) { [weak self] url, error in
             Task { @MainActor in
+
                 if let error {
                     self?.finish(.failure(error))
+
                     return
                 }
 
                 guard let url else {
                     self?.finish(.failure(PluginError.cancelled))
+
                     return
                 }
 
@@ -283,9 +300,11 @@ extension ImagePickerPlugin: PHPickerViewControllerDelegate {
     /// Copies the provider file into the app temp directory before the callback returns.
     fileprivate static func persist(_ url: URL, limit: Int) throws -> URL {
         let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+
         if let size = values.fileSize, size > limit { throw PluginError.tooLarge }
 
         let data = try Data(contentsOf: url, options: [.mappedIfSafe])
+
         if data.count > limit { throw PluginError.tooLarge }
 
         let ext = values.contentType?.preferredFilenameExtension ?? url.pathExtension

@@ -42,7 +42,9 @@ class VideoPlugin(
         payload: ByteBuffer,
     ): ByteArray {
         if (closed) throw PluginException(PluginException.CANCELLED)
+
         if (method !in methods) throw PluginException(PluginException.UNAVAILABLE)
+
         return when (method) {
             0 -> {
                 create(VideoWire.source(payload))
@@ -102,6 +104,7 @@ class VideoPlugin(
     override fun close() {
         closed = true
         ArrayList(players.keys).forEach { releaseQuiet(it) }
+
         if (NativeVideoBinding.attach != null) {
             NativeVideoBinding.attach = null
             NativeVideoBinding.detach = null
@@ -117,6 +120,7 @@ class VideoPlugin(
                 it.prepare()
             }
         players[id] = player
+
         return VideoWire.playerId(id)
     }
 
@@ -206,6 +210,7 @@ class VideoPlugin(
         val player = players[id] ?: return
         handler.post {
             val existing = surfaces[id]
+
             if (existing?.parent === frame) return@post
             (existing?.parent as? ViewGroup)?.removeView(existing)
             existing?.player = null
@@ -231,6 +236,7 @@ class VideoPlugin(
             val id = surfaces.entries.firstOrNull { it.value === child }?.key
             child.player = null
             frame.removeAllViews()
+
             if (id != null) surfaces.remove(id)
         }
     }

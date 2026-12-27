@@ -3,7 +3,6 @@ package dev.leptoskit.plugins.background
 // Pure foreground-service type mapping, configuration encoding, and restart
 // decisions. Nothing here touches Android, so `kotlinc` can run
 // `BackgroundConfigTest.kt` against it on a desktop JVM.
-
 internal const val MAX_TITLE_BYTES = 128
 internal const val MAX_TEXT_BYTES = 1024
 internal const val MIN_INTERVAL_SECS = 1
@@ -18,6 +17,7 @@ internal const val CRATE_TYPE_CONNECTED_DEVICE = 1 shl 4
 internal const val ALL_CRATE_TYPES =
     CRATE_TYPE_DATA_SYNC or
         CRATE_TYPE_HEALTH or
+
         CRATE_TYPE_MICROPHONE or
         CRATE_TYPE_LOCATION or
         CRATE_TYPE_CONNECTED_DEVICE
@@ -65,6 +65,7 @@ internal object BackgroundConfigCodec {
         val types = entries[KEY_TYPES] as? Int ?: return null
         val interval = entries[KEY_INTERVAL] as? Int ?: return null
         val config = BackgroundConfig(title, text, types, interval)
+
         return if (config.isValid()) config else null
     }
 }
@@ -83,11 +84,17 @@ internal fun mapForegroundServiceTypes(
     if (sdkInt < 29) return 0
 
     var mapped = 0
+
     if (crateMask and CRATE_TYPE_DATA_SYNC != 0) mapped = mapped or ANDROID_TYPE_DATA_SYNC
+
     if (crateMask and CRATE_TYPE_LOCATION != 0) mapped = mapped or ANDROID_TYPE_LOCATION
+
     if (crateMask and CRATE_TYPE_CONNECTED_DEVICE != 0) mapped = mapped or ANDROID_TYPE_CONNECTED_DEVICE
+
     if (sdkInt >= 30 && crateMask and CRATE_TYPE_MICROPHONE != 0) mapped = mapped or ANDROID_TYPE_MICROPHONE
+
     if (sdkInt >= 34 && crateMask and CRATE_TYPE_HEALTH != 0) mapped = mapped or ANDROID_TYPE_HEALTH
+
     return mapped
 }
 
@@ -172,6 +179,7 @@ internal fun decideStartCommand(
 
         is StartIntent.FromBackground -> {
             val active = persistedConfig?.takeIf { it.isValid() }
+
             if (active == null) {
                 StartCommandDecision.StopAfterForeground(
                     config = incoming.config,
@@ -179,6 +187,7 @@ internal fun decideStartCommand(
                 )
             } else {
                 val androidTypes = mapForegroundServiceTypes(active.types, sdkInt)
+
                 if (sdkInt >= 34 && androidTypes == 0) {
                     StartCommandDecision.StopAfterForeground(
                         config = active,
@@ -192,6 +201,7 @@ internal fun decideStartCommand(
 
         StartIntent.Bare, StartIntent.Null -> {
             val active = persistedConfig?.takeIf { it.isValid() }
+
             if (active == null) {
                 StartCommandDecision.Stop
             } else {
@@ -206,6 +216,7 @@ private fun startForegroundOrStop(
 ): StartCommandDecision {
     if (!config.isValid()) return StartCommandDecision.Stop
     val androidTypes = mapForegroundServiceTypes(config.types, sdkInt)
+
     if (sdkInt >= 34 && androidTypes == 0) return StartCommandDecision.Stop
     return StartCommandDecision.StartForeground(config, androidTypes)
 }
@@ -215,6 +226,7 @@ private fun foregroundTypesForPromise(
     sdkInt: Int,
 ): Int {
     val mapped = mapForegroundServiceTypes(crateMask, sdkInt)
+
     return if (sdkInt >= 34 && mapped == 0) {
         mapForegroundServiceTypes(CRATE_TYPE_DATA_SYNC, sdkInt)
     } else {
@@ -246,6 +258,7 @@ internal fun decideForegroundStartFallback(
 ): ForegroundStartFallback {
     if (sdkInt < 29) return ForegroundStartFallback.StopAndCancelWork
     val dataSyncAndroidTypes = mapForegroundServiceTypes(CRATE_TYPE_DATA_SYNC, sdkInt)
+
     return if (attemptedAndroidTypes == dataSyncAndroidTypes) {
         ForegroundStartFallback.StopAndCancelWork
     } else {
@@ -308,7 +321,9 @@ internal fun decideWorkerAction(
 ): WorkerDecision {
     if (serviceRunning) return WorkerDecision.WakeOnly
     val config = persistedConfig?.takeIf { it.isValid() } ?: return WorkerDecision.DoNothing
+
     if (!canStartForegroundWithTypes(config.types, sdkInt)) return WorkerDecision.WakeOnly
+
     if (!hasRequiredPermissions) return WorkerDecision.WakeOnly
     return WorkerDecision.StartService(config)
 }
@@ -338,7 +353,9 @@ internal fun decideBootAction(
 ): BootDecision {
     if (!bootRestartEnabled) return BootDecision.DoNothing
     val config = persistedConfig?.takeIf { it.isValid() } ?: return BootDecision.DoNothing
+
     if (!canStartForegroundWithTypes(config.types, sdkInt)) return BootDecision.DoNothing
+
     if (!hasRequiredPermissions) return BootDecision.DoNothing
     return BootDecision.StartService(config)
 }

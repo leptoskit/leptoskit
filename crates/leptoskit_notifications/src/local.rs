@@ -554,6 +554,7 @@ mod tests {
 		assert_eq!(spec.variant_for("zh-Hans-CN"), None, "never sideways");
 		assert_eq!(spec.variant_for("fr-CA-u-ca-gregory"), Some("fr"));
 		assert_eq!(spec.variant_for("de"), None, "then the send's own text");
+
 		assert_eq!(spec.variant_for("not a tag"), None);
 		assert_eq!(spec.localized(Some("pt-BR")).title, "Oi");
 		assert_eq!(

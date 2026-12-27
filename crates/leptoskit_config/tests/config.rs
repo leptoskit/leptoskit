@@ -1296,6 +1296,7 @@ fn the_auth_table_reads_where_requests_come_from_and_its_switches() {
 	assert!(!kept.auth.expect("auth").account_deletion);
 	assert!(auth.automatic_passkeys, "on unless turned off");
 	let asked = load("auth_asked", "[auth]\nautomatic_passkeys = false\n").expect("load");
+
 	assert!(!asked.auth.expect("auth").automatic_passkeys);
 }
 
@@ -1783,6 +1784,7 @@ fn a_bot_check_is_off_unless_set_up() {
 	assert_eq!(organizations.max_owned, 10);
 	assert_eq!(organizations.invitation_days, 3);
 	assert_eq!(organizations.invitation_page, "/join");
+
 	assert_eq!(organizations.setup_page, "/setup");
 	assert_eq!(organizations.default_role, "member");
 	assert_eq!(organizations.roles["billing"], ["billing:manage"]);
@@ -2117,6 +2119,7 @@ fn backend_selection_is_independent_of_client_rendering() {
 	config.serve.probes = true;
 	assert!(config.validate().is_err());
 	config.build.backend = None;
+
 	assert!(config.backend_enabled(false).is_err());
 }
 

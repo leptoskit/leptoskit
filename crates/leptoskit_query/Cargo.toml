@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_query"
-version = "0.5.1"
+version = "0.5.2"
 authors.workspace = true
 categories = ["web-programming", "gui", "asynchronous", "caching"]
 edition.workspace = true

@@ -198,6 +198,7 @@ impl From<RadioGroup> for Element {
 				Some(selected) => roving::target(key, None, selected, count),
 				None => roving::entry(key, count),
 			};
+
 			let Some(next) = next else {
 				return EventOutcome::Unhandled;
 			};

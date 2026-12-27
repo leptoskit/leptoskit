@@ -1301,6 +1301,7 @@ fn struct_skip_field(
 	} else {
 		let pres = vec![false; s.rows + 1];
 		let idx = s.fields.len();
+
 		s.fields.push(FieldCol {
 			name: Cow::Borrowed(key),
 			present: Some(pres),
@@ -1781,6 +1782,7 @@ fn push_json_object(
 				Some(idx)
 			} else if let Some(idx) = s.fields.iter().position(|f| f.name.as_ref() == k.as_str()) {
 				cursor = idx + 1;
+
 				Some(idx)
 			} else {
 				None

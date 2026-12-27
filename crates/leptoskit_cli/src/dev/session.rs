@@ -64,6 +64,7 @@ fn print_lan(link: Option<&str>) {
 			"{DIM}This machine has no private network address, so a phone on Wi-Fi cannot reach \
 			 it.{DIM:#}"
 		);
+
 		return;
 	};
 	anstream::println!("{link}");

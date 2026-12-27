@@ -33,6 +33,7 @@ pub(super) use crate::query::QueryInfo;
 pub(super) use crate::query::QueryResult;
 pub(super) use crate::query::RetentionCohort;
 pub(super) use crate::query::RetentionKind;
+
 pub(super) use crate::query::RetentionResult;
 pub(super) use crate::query::StatementInfo;
 pub(super) use crate::query::TrendBucket;
@@ -388,6 +389,7 @@ pub(super) fn walk_funnel(
 				continue;
 			};
 			let group = text_of(row.get(3));
+
 			strict.entry(person).or_default().push((name, at, group));
 		}
 
@@ -581,6 +583,7 @@ pub(super) fn fold_funnel(
 				group.clone()
 			};
 			let group_counts = fold_funnel_group(walkers.iter().copied(), steps.len());
+
 			let group_entered = group_counts.first().copied().unwrap_or(0);
 			let group_steps: Vec<FunnelStepResult> = steps
 				.iter()

@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Fixes
+
+- **Show the minute under way on the Health page.** In the first second of every minute, the admin's Health page and the deployment console left out the minute that had just begun, so an app with no older measurements showed none. `Service::last_hour` gives the hour up to a moment with that minute, and the analytics API's default range now holds it too. A range you ask for yourself still ends before its `to`. _Owner:_ Ifiok Jr. · _Introduced in:_ [f847ae0](https://github.com/leptoskit/leptoskit/commit/f847ae033836d3400cb1b90756805479c4e98da8)
+- **Match the admin to Skribble's Notebook look.** The admin now uses the same colours and lettering as the website, docs and Cloud: white paper, indigo ink, a yellow main button, and Skribble Noto for everything you read. Text is a little larger, the edges of inputs and buttons are easier to see, and the focus ring is a dashed line clear of the control. A device that asks for more contrast gets its own system lettering. _Owner:_ Ifiok Jr. · _Introduced in:_ [d4ba9d8](https://github.com/leptoskit/leptoskit/commit/d4ba9d8d26417469620fc0f4e9adb8f9c3860e5c)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

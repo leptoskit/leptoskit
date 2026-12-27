@@ -20,10 +20,12 @@ pub(super) fn people_text(result: &Value) -> String {
 		} else {
 			in_the_organization
 		};
+
 		let who = person["email"]
 			.as_str()
 			.or_else(|| person["account"].as_str())
 			.unwrap_or("?");
+
 		rows.push([word(person, "role"), printable(who), why]);
 	}
 
@@ -56,6 +58,7 @@ fn word(of: &Value, field: &str) -> String {
 /// the command names them: `web:developer, docs:viewer`.
 pub(super) fn with_projects_on_one_line(result: &Value) -> Value {
 	let mut result = result.clone();
+
 	let invitations = match &mut result {
 		Value::Array(invitations) => invitations.as_mut_slice(),
 		one => std::slice::from_mut(one),

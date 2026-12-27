@@ -5,7 +5,6 @@
 //! `src/routes/` holds one file per screen, and the router plugin writes
 //! `src/routes.rs` from it. [`store::Store`] holds what the screens show, and
 //! [`api::Api`] reaches the server over each host's [`transport`].
-
 pub mod api;
 pub mod browser;
 #[cfg(feature = "extension")]
@@ -44,6 +43,7 @@ pub fn start() {
 	#[cfg(feature = "devtools")]
 	{
 		leptoskit::devtools::track_router(&navigation);
+
 		store::Store::current().expose();
 	}
 	leptoskit::web::mount_element_to_body(move || navigation.render()).forget();

@@ -145,6 +145,7 @@ pub(crate) fn names_read(
 			)
 		}
 	};
+
 	let mut first = String::from("{column} IS NOT NULL");
 
 	if let Some(after) = after {
@@ -207,6 +208,7 @@ async fn names_page(
 	// together, and the walk reads only them. Elsewhere it reads a
 	// bounded run of names and keeps the ones that match.
 	let from = prefix.filter(|_| dialect == Dialect::Sqlite);
+
 	let most = match (prefix, from, until.as_ref()) {
 		(Some(_), None, _) => PREFIX_SCAN,
 		// A pinned page reads up to where it ended, and no further than
@@ -216,6 +218,7 @@ async fn names_page(
 		// the name that ends a prefix walk.
 		_ => limit + 2,
 	};
+
 	let rows = reading(names_read(dialect, names, after.as_deref(), from, most))
 		.fetch(db)
 		.await?;
@@ -304,6 +307,7 @@ pub(crate) fn capped_count_read(
 	} else {
 		format!(" WHERE {}", clauses.join(" AND "))
 	};
+
 	let selected =
 		distinct.map_or_else(|| "1".to_owned(), |column| format!("DISTINCT \"{column}\""));
 	args.push(Value::Int(i64::from(cap) + 1));
@@ -736,6 +740,7 @@ async fn count_page(
 			.collect(),
 		None => BTreeSet::new(),
 	};
+
 	estimate.skipped_opted_out = estimate
 		.skipped_opted_out
 		.saturating_add(u32::try_from(opted_out.len()).unwrap_or(u32::MAX));

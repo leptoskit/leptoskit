@@ -71,6 +71,7 @@ class BackgroundService : Service() {
         }
 
         val decision = decideTimeout(fgsType)
+
         if (decision.clearPersistedConfig) {
             BackgroundConfigStore.clear(this)
         }
@@ -90,11 +91,13 @@ class BackgroundService : Service() {
 
         ensureNotificationChannel(this, title)
         val activeCrateTypes = startAsForegroundOrFallback(decision.config.types, decision.androidTypes)
+
         if (activeCrateTypes == null) {
             // Cancel periodic work so a persistent permission/quota failure is
             // not replayed every 15 minutes, while keeping the saved config so
             // the app's next foreground `start()` still works.
             stopCleanly(leaveForeground = started, cancelWork = true)
+
             return START_NOT_STICKY
         }
 
@@ -122,6 +125,7 @@ class BackgroundService : Service() {
         ensureNotificationChannel(this, title)
         val enteredForeground = startAsForegroundOrFallback(decision.config.types, decision.androidTypes) != null
         stopCleanly(leaveForeground = enteredForeground || started, cancelWork = false)
+
         return START_NOT_STICKY
     }
 
@@ -163,6 +167,7 @@ class BackgroundService : Service() {
         androidTypes: Int,
     ): Int? {
         val notification = buildNotification()
+
         if (tryStartForeground(notification, androidTypes)) {
             return requestedCrateTypes
         }
@@ -192,6 +197,7 @@ class BackgroundService : Service() {
             } else {
                 startForeground(BackgroundState.NOTIFICATION_ID, notification)
             }
+
             true
         } catch (_: SecurityException) {
             false
@@ -269,6 +275,7 @@ class BackgroundService : Service() {
             val types = intent.getIntExtra(BackgroundState.EXTRA_TYPES, -1)
             val interval = intent.getIntExtra(BackgroundState.EXTRA_INTERVAL, 0)
             val config = BackgroundConfig(title, text, types, interval)
+
             return if (config.isValid()) config else null
         }
 
@@ -277,6 +284,7 @@ class BackgroundService : Service() {
             if (intent == null) return StartIntent.Null
             val config = configFromIntent(intent) ?: return StartIntent.Bare
             val fromBackground = intent.getBooleanExtra(BackgroundState.EXTRA_FROM_BACKGROUND, false)
+
             return if (fromBackground) StartIntent.FromBackground(config) else StartIntent.FromPlugin(config)
         }
 
@@ -300,6 +308,7 @@ class BackgroundService : Service() {
                 val hasLocation =
                     hasPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ||
                         hasPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)
+
                 if (!hasLocation) return false
             }
 
@@ -311,6 +320,7 @@ class BackgroundService : Service() {
                         hasPermission(context, HEALTH_PERMISSION_HEART_RATE) ||
                         hasPermission(context, HEALTH_PERMISSION_SKIN_TEMPERATURE) ||
                         hasPermission(context, HEALTH_PERMISSION_OXYGEN_SATURATION)
+
                 if (!hasHealth) return false
             }
 
@@ -323,8 +333,10 @@ class BackgroundService : Service() {
                         hasPermission(context, Manifest.permission.CHANGE_NETWORK_STATE) ||
                         hasPermission(context, Manifest.permission.CHANGE_WIFI_STATE) ||
                         hasPermission(context, Manifest.permission.CHANGE_WIFI_MULTICAST_STATE) ||
+
                         hasPermission(context, Manifest.permission.NFC) ||
                         hasPermission(context, Manifest.permission.TRANSMIT_IR)
+
                 if (!hasConnectedDevice) return false
             }
 

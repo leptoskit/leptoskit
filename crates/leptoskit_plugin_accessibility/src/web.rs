@@ -170,6 +170,7 @@ fn region(document: &Document, urgency: Urgency) -> Result<HtmlElement, Error> {
 		Urgency::Polite => "polite",
 		Urgency::Assertive => "assertive",
 	};
+
 	let id = format!("lk-announcer-{live}");
 	let page = document.body().ok_or(Error::Unavailable)?;
 	// Of several dialogs, the last in the page is taken to be in front. A
@@ -315,6 +316,7 @@ mod tests {
 		announce("Copied", Urgency::Polite).unwrap();
 		let region = document().get_element_by_id("lk-announcer-polite").unwrap();
 		assert!(dialog.contains(Some(&region)));
+
 		settle().await;
 		assert_eq!(said("polite").as_deref(), Some("Copied"));
 

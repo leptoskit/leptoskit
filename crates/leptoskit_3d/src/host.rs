@@ -208,6 +208,7 @@ impl SceneState {
 					self.time = Some(time);
 				}
 			}
+
 			last => {
 				let elapsed = last.map_or(0.0, |last| (time - last) as f32);
 				self.time = Some(time);
@@ -515,6 +516,7 @@ impl Hub {
 			self.inputs.close(id);
 			scenes.remove(&id)
 		};
+
 		if let Some(scene) = scene {
 			let mut state = scene.lock();
 			state.closed = true;
@@ -917,6 +919,7 @@ impl Future for NextPointer {
 		if self.cancelled.as_mut().poll(context).is_ready() {
 			return Poll::Ready(Err(leptoskit_bridge::Error::Cancelled));
 		}
+
 		self.waker = Some(Arc::new(context.waker().clone()));
 		self.hub
 			.inputs
@@ -1009,6 +1012,7 @@ impl AsyncPlugin for Scene3dPlugin {
 				}),
 				_ => ready(Err(leptoskit_bridge::Error::InvalidArgument)),
 			},
+
 			APPLY => {
 				let result = scene_id(&payload).and_then(|(scene, batch)| {
 					self.hub
@@ -1017,6 +1021,7 @@ impl AsyncPlugin for Scene3dPlugin {
 				});
 				ready(result.and_then(|()| empty()))
 			}
+
 			NEXT_EVENTS => match scene_id(&payload) {
 				Ok((scene, _)) => Box::pin(NextEvents {
 					hub: self.hub,
@@ -1025,6 +1030,7 @@ impl AsyncPlugin for Scene3dPlugin {
 				}),
 				Err(error) => ready(Err(error)),
 			},
+
 			CLOSE => ready(scene_id(&payload).and_then(|(scene, _)| {
 				self.hub.close(scene);
 				empty()

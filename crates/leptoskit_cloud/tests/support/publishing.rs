@@ -273,6 +273,7 @@ pub async fn a_publish_is_never_run_twice(app: &App) {
 			.is_some_and(|reason| reason.contains("may have uploaded")),
 		"{lapsed}"
 	);
+
 	assert!(worker.claim().await.is_none(), "run again");
 	// Its outcome comes too late to count.
 	worker

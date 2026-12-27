@@ -492,6 +492,7 @@ mod tests {
 			button,
 			button_state,
 		};
+
 		let pressed = convert(&click(MouseButton::Left, MouseButtonState::Down), id).unwrap();
 		assert_eq!(pressed.kind, EventKind::Pressed(Button::Left));
 		assert_eq!(pressed.position, Some(Point { x: 1.5, y: 2.5 }));

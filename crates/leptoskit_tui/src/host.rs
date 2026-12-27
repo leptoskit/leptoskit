@@ -151,6 +151,7 @@ impl ReplyGuard {
 
 		if key.alt && !key.ctrl && key.code == KeyCode::Char(']') {
 			self.remaining = REPLY_LIMIT;
+
 			return false;
 		}
 

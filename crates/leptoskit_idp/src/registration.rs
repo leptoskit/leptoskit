@@ -389,22 +389,27 @@ impl Idp {
 				.first(&self.inner.db)
 				.await?
 				.is_some();
+
 			if has_grant {
 				continue;
 			}
+
 			let has_family = crate::Family::query()
 				.filter(|row| row.client_id.eq(client.id))
 				.first(&self.inner.db)
 				.await?
 				.is_some();
+
 			if has_family {
 				continue;
 			}
+
 			let has_auth = crate::Authorization::query()
 				.filter(|row| row.client_id.eq(client.id))
 				.first(&self.inner.db)
 				.await?
 				.is_some();
+
 			if has_auth {
 				continue;
 			}

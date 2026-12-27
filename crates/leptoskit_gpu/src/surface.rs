@@ -46,6 +46,7 @@ pub fn surface_alpha_mode(
 	if backend == wgpu::Backend::BrowserWebGpu {
 		return wgpu::CompositeAlphaMode::PreMultiplied;
 	}
+
 	if backend == wgpu::Backend::Metal
 		&& !listed.contains(&wgpu::CompositeAlphaMode::PreMultiplied)
 		&& listed.contains(&wgpu::CompositeAlphaMode::PostMultiplied)
@@ -75,6 +76,7 @@ pub fn preferred_surface_format(
 	if prefer_hdr && listed.contains(&wgpu::TextureFormat::Rgba16Float) {
 		return Some(wgpu::TextureFormat::Rgba16Float);
 	}
+
 	listed
 		.iter()
 		.copied()
@@ -104,6 +106,7 @@ pub fn configure_surface(
 	} else {
 		wgpu::PresentMode::Fifo
 	};
+
 	let limit = gpu.capabilities().max_texture_dimension_2d.max(1);
 	let config = wgpu::SurfaceConfiguration {
 		usage: wgpu::TextureUsages::RENDER_ATTACHMENT | options.extra_usage,

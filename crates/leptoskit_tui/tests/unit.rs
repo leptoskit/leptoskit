@@ -388,6 +388,7 @@ fn heavy_weights_draw_bold_and_light_weights_draw_regular() {
 		} else {
 			Attributes::EMPTY
 		};
+
 		assert_eq!(Attributes::for_weight(weight), expected, "{weight:?}");
 	}
 }

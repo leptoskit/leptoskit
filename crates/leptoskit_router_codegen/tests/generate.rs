@@ -81,9 +81,11 @@ mod routes {{ {helper} }}
 			),
 		)
 		.unwrap();
+
 		for tool in ["rustc", "rustdoc"] {
 			let mut command = std::process::Command::new(tool);
 			command.args(["--edition=2024", "--crate-type=lib", "-Dwarnings"]);
+
 			if tool == "rustdoc" {
 				command
 					.arg("--document-private-items")
@@ -92,7 +94,9 @@ mod routes {{ {helper} }}
 			} else {
 				command.arg("--out-dir").arg(&directory);
 			}
+
 			let output = command.arg(&source).output().expect("Rust toolchain");
+
 			if !output.status.success() {
 				failures.push(format!(
 					"{name} {tool}: {}",

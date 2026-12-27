@@ -116,6 +116,7 @@ mod operator;
 mod organizations;
 mod protocol;
 mod qr;
+
 #[cfg(feature = "ssr")]
 mod server;
 
@@ -274,9 +275,11 @@ impl SignInMethod {
 				"passkey" => Some(Self::Passkey),
 				_ => None,
 			},
+
 			Some(("provider", provider)) if !provider.is_empty() => {
 				Some(Self::Provider(provider.to_owned()))
 			}
+
 			Some(("wallet", wallet)) if !wallet.is_empty() => Some(Self::Wallet(wallet.to_owned())),
 			Some(_) => None,
 		}
@@ -1470,6 +1473,7 @@ pub fn send(
 #[must_use]
 pub fn solana_chain_id(cluster: &str) -> String {
 	let trimmed = cluster.trim();
+
 	match trimmed {
 		"" | "mainnet" | "mainnet-beta" | "solana:mainnet" | "solana:mainnet-beta" => {
 			"solana:mainnet".to_owned()
@@ -1477,6 +1481,7 @@ pub fn solana_chain_id(cluster: &str) -> String {
 		"devnet" | "solana:devnet" => "solana:devnet".to_owned(),
 		"testnet" | "solana:testnet" => "solana:testnet".to_owned(),
 		"localnet" | "solana:localnet" => "solana:localnet".to_owned(),
+
 		other if other.starts_with("solana:") => other.to_owned(),
 		other => format!("solana:{other}"),
 	}
@@ -1590,6 +1595,7 @@ mod wallet_tx_tests {
 		assert_eq!(solana_chain_id("devnet"), "solana:devnet");
 		assert_eq!(solana_chain_id("solana:devnet"), "solana:devnet");
 		assert_eq!(solana_chain_id("testnet"), "solana:testnet");
+
 		assert_eq!(solana_chain_id("solana:testnet"), "solana:testnet");
 		assert_eq!(solana_chain_id("localnet"), "solana:localnet");
 		assert_eq!(solana_chain_id(" devnet "), "solana:devnet");

@@ -316,6 +316,7 @@ fn capture_reactive_evidence() -> Option<ReactiveEvidence> {
 	use leptoskit_reactive::flight_recorder::FlightEventKind;
 
 	let events = leptoskit_reactive::flight_recorder::snapshot();
+
 	if events.is_empty() {
 		return None;
 	}
@@ -330,6 +331,7 @@ fn capture_reactive_evidence() -> Option<ReactiveEvidence> {
 				FlightEventKind::UseAfterDispose => use_after_disposes += 1,
 				_ => {}
 			}
+
 			ReactiveBreadcrumb {
 				seq: event.seq,
 				tx: event.tx.0,

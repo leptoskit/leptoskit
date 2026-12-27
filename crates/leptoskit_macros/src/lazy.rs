@@ -42,6 +42,7 @@ impl Parse for LazyArgs {
 
 		while !input.is_empty() {
 			let ident: Ident = input.parse()?;
+
 			if ident == "fallible" {
 				if saw_fallible_flag && !fallible {
 					return Err(syn::Error::new(
@@ -49,6 +50,7 @@ impl Parse for LazyArgs {
 						"cannot specify both `fallible` and `infallible`",
 					));
 				}
+
 				fallible = true;
 				saw_fallible_flag = true;
 			} else if ident == "infallible" {
@@ -58,6 +60,7 @@ impl Parse for LazyArgs {
 						"cannot specify both `fallible` and `infallible`",
 					));
 				}
+
 				fallible = false;
 				saw_fallible_flag = true;
 			} else if ident == "preload" {
@@ -114,9 +117,11 @@ pub fn expand(attribute: &TokenStream, item: TokenStream) -> TokenStream {
 		.unwrap_or_else(|| syn::parse_quote!(::leptoskit::__private::wasm_split));
 
 	let mut split_args = vec![quote!(#chunk), quote!(wasm_split_path = #wasm_split_path)];
+
 	if args.fallible {
 		split_args.push(quote!(fallible));
 	}
+
 	if let Some(preload_name) = args.preload {
 		split_args.push(quote!(preload(#preload_name)));
 	}

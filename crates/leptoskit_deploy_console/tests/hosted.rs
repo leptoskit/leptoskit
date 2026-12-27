@@ -148,6 +148,7 @@ async fn tenants_pair_scoped_workers_and_use_the_standard_cli_contract() {
 	.await;
 	assert_eq!(job["operation"]["id"], operation["id"]);
 	check_export(&app, &job, &alice, &bob).await;
+
 	assert!(
 		call(
 			&app,
@@ -257,6 +258,7 @@ async fn hosted_state_is_encrypted_locked_versioned_and_tenant_scoped() {
 		!raw.windows(b"sensitive-provider-output".len())
 			.any(|w| w == b"sensitive-provider-output")
 	);
+
 	assert_eq!(
 		call(
 			&app,
@@ -452,6 +454,7 @@ async fn offline_restore_verifies_encrypted_state_and_revokes_restored_access() 
 		.0,
 		StatusCode::FORBIDDEN
 	);
+
 	let rotated = recovered.accounts().rotate("alice").unwrap();
 	assert_eq!(
 		call(

@@ -56,10 +56,12 @@ pub(crate) fn node_set_props(
 	};
 
 	state.budget.charge(256 + len)?;
+
 	let (is_new, old_bytes) = match state.nodes.get(&id) {
 		Some(node) => (false, node.property_bytes),
 		None => (true, 0),
 	};
+
 	state.check_nodes(usize::from(is_new))?;
 	let property_bytes = state.budget.property_bytes - old_bytes + len;
 
@@ -124,6 +126,7 @@ pub(crate) fn node_set_props(
 			entry.insert(HostNode::default())
 		}
 	};
+
 	// A `DevTools` guest names where a node was created only when it renders
 	// the node in full; a bound value changing in place sends no source, so
 	// the node keeps the one it had.
@@ -156,13 +159,16 @@ pub(crate) fn node_insert(
 	index: i32,
 ) -> Result<(), HostTrap> {
 	let target_index = index as u32 as usize;
+
 	let (child_exists, old_parent) = match state.nodes.get(&child) {
 		Some(node) => (true, node.parent),
 		None => (false, None),
 	};
+
 	let sibling_count = old_parent
 		.and_then(|old| state.nodes.get(&old))
 		.map_or(0, |old| old.children.len());
+
 	let (parent_exists, parent_len, already_there, parent_parent) = match state.nodes.get(&parent) {
 		Some(node) => (
 			true,
@@ -231,6 +237,7 @@ pub(crate) fn node_insert(
 	} else {
 		state.ensure_node(parent)
 	};
+
 	let clamped = target_index.min(parent_node.children.len());
 	parent_node.children.insert(clamped, child);
 
@@ -244,6 +251,7 @@ pub(crate) fn node_insert(
 	} else {
 		state.ensure_node(child)
 	};
+
 	child_node.parent = Some(parent);
 	state.roots.remove(&child);
 	Ok(())
@@ -339,6 +347,7 @@ fn props_error(
 			.unwrap_or(0);
 		Excerpt::around(bytes, at)
 	};
+
 	let kind = kind.map_or_else(|| "not yet created".to_owned(), |kind| kind.to_string());
 	let field = field.map_or_else(String::new, |field| format!(" at `{field}`"));
 	let message =

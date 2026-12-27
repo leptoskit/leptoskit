@@ -1662,6 +1662,7 @@ async fn asking_again_refuses_a_sign_in_from_before_whatever_the_max_age() {
 		let return_to = param(&to, "return_to").unwrap();
 		assert_eq!(param(&return_to, "max_age").as_deref(), Some("300"));
 		assert!(param(&return_to, "login_after").is_some(), "{return_to}");
+
 		let again = location(&app.get(&return_to, Some(&cookie)).await);
 		assert!(again.starts_with("/sign-in?"), "{again}");
 

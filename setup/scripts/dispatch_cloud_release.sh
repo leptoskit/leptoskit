@@ -35,12 +35,14 @@ summary() {
 [ -n "${GITHUB_REPOSITORY:-}" ] || fail "GITHUB_REPOSITORY is required"
 [[ "${RELEASE_TAG:-}" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
 	fail "RELEASE_TAG must be a canonical vMAJOR.MINOR.PATCH release tag"
+
 [[ "${RELEASE_SHA:-}" =~ ^[0-9a-f]{40}$ ]] || fail "RELEASE_SHA must be a full lowercase commit id"
 for name in CONTROL_DIGEST WORKER_DIGEST BUILDER_DIGEST NOTIFICATIONS_DIGEST; do
 	[[ "${!name:-}" =~ ^sha256:[a-f0-9]{64}$ ]] || fail "$name must be a sha256 digest"
 done
 [ -n "${GH_TOKEN:-}" ] || fail "GH_TOKEN is required"
 command -v "$gh_cmd" >/dev/null 2>&1 || fail "$gh_cmd is not installed"
+
 [[ "$poll_interval" =~ ^[1-9][0-9]*$ ]] || fail "CLOUD_RELEASE_POLL_INTERVAL_SECONDS must be positive"
 [[ "$poll_timeout" =~ ^[0-9]+$ ]] || fail "CLOUD_RELEASE_POLL_TIMEOUT_SECONDS must not be negative"
 
@@ -84,6 +86,7 @@ summary "| --- | --- |"
 summary "| Release | \`${RELEASE_TAG}\` |"
 summary "| Revision | \`${RELEASE_SHA}\` |"
 summary "| Control | \`${CONTROL_DIGEST}\` |"
+
 summary "| Worker | \`${WORKER_DIGEST}\` |"
 summary "| Builder | \`${BUILDER_DIGEST}\` |"
 summary "| Notifications | \`${NOTIFICATIONS_DIGEST}\` |"
@@ -101,6 +104,7 @@ finish() {
 
 deadline=$((SECONDS + poll_timeout))
 read_failures=0
+
 while :; do
 	if run_json="$("$gh_cmd" api "repos/${GITHUB_REPOSITORY}/actions/runs/${workflow_run_id}" 2>/dev/null)"; then
 		read_failures=0
@@ -112,6 +116,7 @@ while :; do
 			exit 1
 		}
 		conclusion="$(jq -r '.conclusion // empty' <<<"$run_json" 2>/dev/null || true)"
+
 		attempt="$(jq -r '.run_attempt // 1' <<<"$run_json" 2>/dev/null || echo unknown)"
 		reported_url="$(jq -r '.html_url // empty' <<<"$run_json" 2>/dev/null || true)"
 		[ -z "$reported_url" ] || run_url="$reported_url"
@@ -125,10 +130,12 @@ while :; do
 			finish "${conclusion:-no conclusion}" "$attempt"
 			printf '::error::cloud production run %s finished without success (conclusion %s): %s\n' \
 				"$workflow_run_id" "${conclusion:-none}" "$run_url" >&2
+
 			exit 1
 		fi
 	else
 		read_failures=$((read_failures + 1))
+
 		if [ "$read_failures" -ge "$read_retries" ]; then
 			finish "unreadable" "unknown"
 			fail "cannot read run ${workflow_run_id} after ${read_retries} attempts; the token needs actions: read: ${run_url}"

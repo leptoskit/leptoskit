@@ -88,6 +88,7 @@ pub use generate::Generated;
 pub use generate::GeneratedFile;
 #[cfg(feature = "generators")]
 pub use generate::Scaffold;
+
 #[cfg(feature = "generators")]
 pub use generate::TargetLanguage;
 #[cfg(feature = "generators")]

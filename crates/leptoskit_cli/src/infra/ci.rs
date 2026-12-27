@@ -95,6 +95,7 @@ pub(super) fn workflow(
 			Some(old) => format!("${{{{ secrets.{name} || secrets.{old} }}}}"),
 			None => format!("${{{{ secrets.{name} }}}}"),
 		};
+
 		env.insert(name.clone(), json!(value));
 	}
 

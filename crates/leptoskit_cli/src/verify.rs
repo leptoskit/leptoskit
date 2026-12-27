@@ -370,6 +370,7 @@ pub(crate) fn walk(root: &Path) -> Result<BTreeMap<String, Entry>> {
 			let metadata = file.metadata()?;
 			let mut hasher = Sha256::new();
 			let size = std::io::copy(&mut file, &mut hasher)?;
+
 			#[cfg(unix)]
 			let unix_mode = {
 				use std::os::unix::fs::PermissionsExt as _;

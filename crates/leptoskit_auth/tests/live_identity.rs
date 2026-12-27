@@ -218,6 +218,7 @@ impl Connection {
 						_ => {}
 					}
 				},
+
 				Self::Sse { body, buffered } => next_event(body, buffered).await,
 			}
 		})

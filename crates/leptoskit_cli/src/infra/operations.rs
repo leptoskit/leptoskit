@@ -152,6 +152,7 @@ pub(super) fn status(dir: &Path, c: &InfraConfig) -> Result<()> {
 		serde_json::from_slice(&remote::read(ip, &c.name, "restore-status.json")?)?;
 	let reset: Value =
 		serde_json::from_slice(&remote::read(ip, &c.name, "derived-reset-required.json")?)?;
+
 	let healthy = reset.is_array()
 		&& operation_ok
 		&& db && reports.iter().all(|r| r["health"]["healthy"] == true)

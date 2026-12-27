@@ -170,6 +170,7 @@ pub fn run(command: IdpCommand, config: &LeptoskitConfig, root: PathBuf) -> Resu
 		}
 		IdpCommand::Client { command } => client_command(command)?,
 	};
+
 	let root = Utf8PathBuf::from_path_buf(root)
 		.map_err(|_| anyhow::anyhow!("project path is not UTF-8"))?;
 	let binary = server_binary(config, &root)?;
@@ -684,6 +685,7 @@ mod tests {
 		});
 		assert!(text.contains("One\n") && text.contains("\nTwo\n"), "{text}");
 		assert!(text.contains("post-logout redirects"), "{text}");
+
 		assert!(text.contains("bound to its key with DPoP"), "{text}");
 		assert!(text.contains("registered itself"), "{text}");
 		assert!(text.contains("signs in by its document's URL"), "{text}");

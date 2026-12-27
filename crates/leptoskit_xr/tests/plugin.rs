@@ -86,6 +86,7 @@ fn a_guest_session_from_start_to_stop() {
 	)
 	.unwrap();
 	invoke(&plugin, REMOVE_ANCHOR, &id).unwrap();
+
 	// The scene a headset would draw holds until the session stops.
 	invoke(&plugin, PRESENT, &Present { scene: Some(7) }).unwrap();
 	assert_eq!(plugin.runtime().presented(), Some(7));
@@ -164,6 +165,7 @@ fn the_factory_plays_a_recording_named_in_the_options() {
 		let options = format!(r#"{{"replay": "walk.lkxr", "depth-model": "{model}"}}"#);
 		assert!(from_context(&context, &options).is_ok(), "{model}");
 	}
+
 	let _ = std::fs::remove_dir_all(directory);
 }
 

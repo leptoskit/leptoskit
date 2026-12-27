@@ -1186,6 +1186,7 @@ async fn only_the_grant_owner_can_approve_one_exact_cli_write() {
 	assert!(html.contains("publish_note"));
 	assert!(html.contains("A note &lt;script&gt;"));
 	assert!(!html.contains("<script>"));
+
 	let nonce = approval_nonce(&html);
 	assert_eq!(
 		app.review(path, &ada, Some(id)).await.status(),

@@ -91,9 +91,11 @@ impl CanvasHub {
 			.canvases
 			.lock()
 			.unwrap_or_else(std::sync::PoisonError::into_inner);
+
 		if !guard.contains_key(&id) && guard.len() >= MAX_CANVASES {
 			return Err(HubError::TooManyCanvases);
 		}
+
 		let canvas = guard.entry(id).or_default();
 		canvas.apply(ops);
 		Ok(canvas.generation())
@@ -111,9 +113,11 @@ impl CanvasHub {
 			.canvases
 			.lock()
 			.unwrap_or_else(std::sync::PoisonError::into_inner);
+
 		if !guard.contains_key(&id) && guard.len() >= MAX_CANVASES {
 			return Err(HubError::TooManyCanvases);
 		}
+
 		let canvas = guard.entry(id).or_default();
 		canvas.set_scene(scene);
 		Ok(canvas.generation())
@@ -171,6 +175,7 @@ impl CanvasHub {
 				leptoskit_gpu::GpuError::NoAdapter(msg) => HubError::Render(Error::NoAdapter(msg)),
 				other => HubError::Render(Error::Device(other.to_string())),
 			})?;
+
 		let mut renderer = Renderer::from_gpu(&gpu, wgpu::TextureFormat::Rgba8Unorm);
 		Ok(renderer.render_to_rgba(&scene, width, height, scale)?)
 	}

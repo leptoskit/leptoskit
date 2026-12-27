@@ -251,6 +251,7 @@ pub async fn a_backup_is_taken_and_listed(app: &App) {
 		.await
 		.expect(200);
 	let job = shop.cluster.take().await;
+
 	shop.cluster
 		.finish(
 			&job,
@@ -520,6 +521,7 @@ pub async fn a_backup_is_restored(app: &App) {
 		.all(&app.system())
 		.await
 		.expect("audit");
+
 	assert_eq!(audited.len(), 1);
 
 	// What the restore replaced can be put back in turn, and a restore

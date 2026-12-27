@@ -781,6 +781,7 @@ fn margin_rail(cards: Vec<Element>) -> Element {
 			last if last + 1 == count => {
 				"absolute left-[6px] top-0 h-6 w-0.5 bg-[var(--admin-mint)]"
 			}
+
 			_ => "absolute left-[6px] top-0 bottom-0 w-0.5 bg-[var(--admin-mint)]",
 		};
 

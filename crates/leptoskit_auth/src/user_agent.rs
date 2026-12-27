@@ -103,6 +103,7 @@ fn kind(agent: &str, os: Option<&str>) -> DeviceKind {
 		// Android phones say "Mobile"; its tablets don't.
 		Some("Android") if mobile => DeviceKind::Phone,
 		Some("iPadOS" | "Android") => DeviceKind::Tablet,
+
 		Some(_) if mobile => DeviceKind::Phone,
 		Some(_) => DeviceKind::Desktop,
 		None => DeviceKind::Unknown,

@@ -160,6 +160,7 @@ pub(crate) fn validate_addresses(
 
 	for addr in addrs {
 		let class = private_class(*addr);
+
 		if let Some(class) = class {
 			return Err(format!("{host} resolved to a {class} address"));
 		}
@@ -541,6 +542,7 @@ mod tests {
 			// same as its embedded address.
 			"64:ff9b::808:808".parse().unwrap(),
 		];
+
 		for addr in global {
 			assert_eq!(private_class(*addr), None, "{addr}");
 		}

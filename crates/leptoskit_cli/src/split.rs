@@ -180,6 +180,7 @@ pub fn workspace_uses_lazy(project_root: &Path) -> bool {
 					.to_str()
 					.is_none_or(|name| !SKIP_DIRS.contains(&name));
 			}
+
 			true
 		});
 
@@ -189,6 +190,7 @@ pub fn workspace_uses_lazy(project_root: &Path) -> bool {
 		{
 			continue;
 		}
+
 		if let Ok(source) = std::fs::read_to_string(entry.path())
 			&& MARKERS.iter().any(|marker| source.contains(marker))
 		{

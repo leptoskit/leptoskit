@@ -87,6 +87,7 @@ pub(crate) fn linux(os_release: Option<&str>, lsb_release: Option<&str>) -> Linu
 	let either = |key: &str, fallback: &str| {
 		field(key).or_else(|| bounded(lsb.get(fallback).map(String::as_str)))
 	};
+
 	let with_default = |value: Option<String>, default: &str| {
 		value.or_else(|| defaults.then(|| default.to_owned()))
 	};
@@ -148,6 +149,7 @@ mod tests {
 		assert!(!values.contains_key("BROKEN"));
 		assert!(!values.contains_key("bad-key"));
 		assert!(!values.contains_key("UNTERMINATED"));
+
 		assert!(!values.contains_key("SPACED "));
 	}
 
@@ -172,6 +174,7 @@ mod tests {
 		assert_eq!(linux.version_codename.as_deref(), Some("noble"));
 		assert_eq!(linux.version_id.as_deref(), Some("24.04"));
 		assert_eq!(linux.pretty_name.as_deref(), Some("Linux"));
+
 		assert_eq!(linux.build_id, None, "an empty value is unknown");
 		assert_eq!(linux.variant.as_deref(), Some("Workstation Edition"));
 		assert_eq!(linux.variant_id.as_deref(), Some("workstation"));
@@ -209,6 +212,7 @@ mod tests {
 			platform: crate::Platform::Linux(linux),
 			..crate::Snapshot::default()
 		};
+
 		assert!(snapshot.encode().is_ok());
 	}
 }

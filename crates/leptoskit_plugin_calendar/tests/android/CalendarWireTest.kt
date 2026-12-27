@@ -109,6 +109,7 @@ fun main() {
     val decoded = CalendarEventRecord.decodeCreate(create)
     check(decoded.calendarId == "9")
     check(decoded.title == "Meet")
+
     check(decoded.notes == null)
 
     val list = CalendarRecord.encodeList(listOf(CalendarRecord.create("1", "Work", false)))

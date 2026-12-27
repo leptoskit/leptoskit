@@ -101,6 +101,7 @@ class NetworkInfoPluginTest {
         assertEquals("0affffff", hex(NetworkInfoWire.broadcast(bytes(10, 1, 2, 3), 8)!!))
         assertEquals("c0a80103", hex(NetworkInfoWire.broadcast(bytes(192, 168, 1, 2), 30)!!))
         assertNull(NetworkInfoWire.broadcast(bytes(192, 168, 1, 2), 31))
+
         assertNull(NetworkInfoWire.broadcast(bytes(192, 168, 1, 2), 32))
         assertNull(NetworkInfoWire.broadcast(bytes(192, 168, 1), 24))
     }

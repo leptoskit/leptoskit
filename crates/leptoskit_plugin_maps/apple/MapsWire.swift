@@ -19,6 +19,7 @@ enum MapsWire {
             var reader = WireReader(bytes)
             let id = try reader.u32()
             try reader.finish()
+
             return id
         }
     }
@@ -29,6 +30,7 @@ enum MapsWire {
             let id = try reader.u32()
             let camera = try reader.camera()
             try reader.finish()
+
             return (id, camera)
         }
     }
@@ -38,13 +40,17 @@ enum MapsWire {
             var reader = WireReader(bytes)
             let id = try reader.u32()
             let count = try reader.u32()
+
             guard count <= maxMarkers else { throw PluginError.tooLarge }
             var markers: [MapMarker] = []
             markers.reserveCapacity(Int(count))
+
             for _ in 0..<count {
                 markers.append(try reader.marker())
             }
+
             try reader.finish()
+
             return (id, markers)
         }
     }
@@ -57,12 +63,14 @@ enum MapsWire {
         appendF64(&data, camera.zoom)
         appendU32(&data, markerCount)
         appendU32(&data, active ? 1 : 0)
+
         return data
     }
 
     static func sessionId(_ id: UInt32) -> Data {
         var data = Data(capacity: 4)
         appendU32(&data, id)
+
         return data
     }
 }
@@ -82,8 +90,11 @@ struct MapCamera: Equatable {
 
     static func validated(latitude: Double, longitude: Double, zoom: Double) throws -> MapCamera {
         guard latitude.isFinite, (-90...90).contains(latitude) else { throw PluginError.invalidArgument }
+
         guard longitude.isFinite, (-180...180).contains(longitude) else { throw PluginError.invalidArgument }
+
         guard zoom.isFinite, (0...22).contains(zoom) else { throw PluginError.invalidArgument }
+
         return MapCamera(latitude: latitude, longitude: longitude, zoom: zoom)
     }
 
@@ -117,6 +128,7 @@ private struct WireReader {
         withUnsafeMutableBytes(of: &value) { destination in
             destination.copyBytes(from: UnsafeRawBufferPointer(rebasing: bytes[offset ..< offset + 4]))
         }
+
         return UInt32(littleEndian: value)
     }
 
@@ -124,15 +136,19 @@ private struct WireReader {
         let low = try u32()
         let high = try u32()
         let bits = UInt64(low) | (UInt64(high) << 32)
+
         return Double(bitPattern: bits)
     }
 
     mutating func string() throws -> String {
         let count = Int(try u32())
+
         guard count >= 0, offset + count <= bytes.count else { throw PluginError.invalidArgument }
         let slice = UnsafeRawBufferPointer(rebasing: bytes[offset ..< offset + count])
         offset += count
+
         guard let value = String(bytes: slice, encoding: .utf8) else { throw PluginError.invalidArgument }
+
         return value
     }
 
@@ -144,11 +160,15 @@ private struct WireReader {
         let latitude = try f64()
         let longitude = try f64()
         let title = try string()
+
         guard latitude.isFinite, (-90...90).contains(latitude) else { throw PluginError.invalidArgument }
+
         guard longitude.isFinite, (-180...180).contains(longitude) else { throw PluginError.invalidArgument }
+
         guard !title.contains("\0"), title.utf8.count <= MapsWire.maxTitleBytes else {
             throw PluginError.invalidArgument
         }
+
         return MapMarker(latitude: latitude, longitude: longitude, title: title)
     }
 

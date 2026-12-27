@@ -307,6 +307,7 @@ mod tests {
 			}
 			std::thread::sleep(Duration::from_millis(2));
 		}
+
 		panic!("no estimate of the frame at {time}");
 	}
 

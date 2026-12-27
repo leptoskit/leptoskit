@@ -529,7 +529,6 @@ pub async fn run(config: &Config, digest: &str, source: &str) -> anyhow::Result<
 	let result = tokio::time::timeout(config.timeout, operation).await;
 	// Stop the client before cleanup so it cannot continue starting a container
 	// after the removal request. Successful exits are already reaped.
-
 	if child.id().is_some() {
 		let _ = child.kill().await;
 		let _ = child.wait().await;
@@ -594,6 +593,7 @@ mod tests {
 				.contains("output limit")
 		);
 		let error = run(&config, &config.image, "pub fn app() { missing_symbol(); }").await?;
+
 		assert!(!error.diagnostics.is_empty(), "{}", error.stderr);
 		assert_eq!(error.diagnostics[0].line, 1);
 		let error = run(&config, &config.image, "pub fn app() {}").await?;

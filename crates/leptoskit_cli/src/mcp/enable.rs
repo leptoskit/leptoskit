@@ -37,6 +37,7 @@ pub(super) fn run_enable(
 
 	if dry_run {
 		print!("{}", result.rendered);
+
 		return Ok(());
 	}
 
@@ -93,6 +94,7 @@ pub(super) fn apply_enable_toml(
 				idp_table.insert("client_documents", value(true));
 				idp_updated = true;
 			}
+
 			if !idp_table.contains_key("dynamic_registration") {
 				idp_table.insert("dynamic_registration", value(true));
 				idp_updated = true;
@@ -144,6 +146,7 @@ origin = "https://demo.example"
 		assert!(result.rendered.contains("[mcp]"));
 		assert!(result.rendered.contains("expose = \"annotated\""));
 		assert!(result.rendered.contains("auth = \"idp_and_pat\""));
+
 		assert!(result.rendered.contains("client_documents = true"));
 		assert!(result.rendered.contains("dynamic_registration = true"));
 

@@ -564,6 +564,7 @@ pub fn trend_view(
 		Interval::Week => "week",
 		Interval::Month => "month",
 	};
+
 	let mut rows = vec![{
 		let mut header = vec![unit.to_owned()];
 		header.extend(result.series.iter().take(4).map(|series| {
@@ -721,6 +722,7 @@ pub fn retention_view(query: &Query, result: &RetentionResult, here: &str) -> (E
 		Interval::Day => "Day ",
 		_ => "Week ",
 	};
+
 	let cohorts: Vec<draw::Cohort> = result
 		.cohorts
 		.iter()
@@ -1217,8 +1219,10 @@ pub fn answered(
 					Interval::Month => "monthly",
 					Interval::Day => "daily",
 				},
+
 				_ => "",
 			};
+
 			(
 				View()
 					.class("flex-col gap-4")
@@ -1241,6 +1245,7 @@ pub fn answered(
 							seconds if seconds.is_multiple_of(86_400) => {
 								format!(" within {} days", seconds / 86_400)
 							}
+
 							#[expect(
 								clippy::cast_precision_loss,
 								reason = "a window in seconds, for display"
@@ -1250,6 +1255,7 @@ pub fn answered(
 				}
 				_ => String::new(),
 			};
+
 			let caption = format!(
 				"of people who did {} went on to {}{within}",
 				first.map_or("the first step", |step| step.name.as_str()),

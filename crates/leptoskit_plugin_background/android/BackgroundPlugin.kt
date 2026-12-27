@@ -133,6 +133,7 @@ class BackgroundPlugin(
         input.finish()
 
         val config = BackgroundConfig(title, text, types, interval)
+
         if (!config.isValid() || !canStartForegroundWithTypes(config.types, Build.VERSION.SDK_INT)) {
             throw PluginException(PluginException.INVALID_ARGUMENT)
         }

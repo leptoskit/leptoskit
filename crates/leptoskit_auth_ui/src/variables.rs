@@ -270,6 +270,7 @@ impl Variables {
 
 			let (variants, utility) = split_variants(class);
 			let important = utility.strip_prefix('!');
+
 			let (bang, utility) = match important {
 				Some(utility) => ("!", utility),
 				None => ("", utility),
@@ -290,6 +291,7 @@ impl Variables {
 						self.card_radius
 					);
 				}
+
 				_ => match role_utility(utility) {
 					Some((name, role, alpha)) => {
 						let prefix = format!("{variants}{bang}");
@@ -323,6 +325,7 @@ impl Variables {
 
 		if prefix.split(':').any(|variant| variant == "dark") {
 			let _ = write!(out, "{prefix}{dark_class}");
+
 			return;
 		}
 

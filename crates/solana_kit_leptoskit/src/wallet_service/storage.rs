@@ -192,6 +192,7 @@ fn read_bounded(mut reader: impl Read, bytes: &mut [u8]) -> io::Result<usize> {
 		match reader.read(&mut bytes[length..]) {
 			Ok(0) => break,
 			Ok(read) => length += read,
+
 			Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
 			Err(error) => return Err(error),
 		}

@@ -46,9 +46,11 @@ check_json_file() {
 	if [[ ! -e "$path" ]] || ! mode="$(file_mode "$path")" || [[ -z "$mode" ]]; then
 		fail "cannot stat ${label} file"
 	fi
+
 	if [[ "$require_0600" == "1" && "$mode" != "600" ]]; then
 		fail "${label} file must have mode 0600"
 	fi
+
 	if ! jq -e 'type == "object"' "$path" >/dev/null 2>&1; then
 		if ! jq -e '.' "$path" >/dev/null 2>&1; then
 			fail "cannot parse ${label} JSON"
@@ -66,6 +68,7 @@ read_single_line_field() {
 	local has_default="${6:-0}"
 
 	local kind
+
 	if ! kind="$(jq -r --arg k "$field" 'if has($k) then (.[$k] | type) else "absent" end' "$file" 2>/dev/null)"; then
 		fail "cannot parse JSON"
 	fi
@@ -86,6 +89,7 @@ read_single_line_field() {
 	if [[ "$allow_empty" != "1" && -z "$value" ]]; then
 		fail "${label} is required"
 	fi
+
 	if [[ "$value" == *$'\n'* || "$value" == *$'\r'* ]]; then
 		fail "${label} must be a single line"
 	fi
@@ -105,12 +109,14 @@ parse_smtp_url() {
 	fi
 
 	local scheme_raw rest
+
 	if [[ "$raw_url" != *"://"* ]]; then
 		fail "smtp-url must use smtps:// or smtp://...?tls=required"
 	fi
 	scheme_raw="${raw_url%%://*}"
 	rest="${raw_url#*://}"
 	SMTP_SCHEME="$(printf '%s' "$scheme_raw" | tr '[:upper:]' '[:lower:]')"
+
 	if [[ "$SMTP_SCHEME" != "smtps" && "$SMTP_SCHEME" != "smtp" ]]; then
 		fail "smtp-url must use smtps:// or smtp://...?tls=required"
 	fi
@@ -153,6 +159,7 @@ parse_smtp_url() {
 		if [[ -z "$host" || "$host" == *"["* ]]; then
 			fail "smtp-url is malformed"
 		fi
+
 		if [[ -n "$after_b" ]]; then
 			if [[ "$after_b" != :* ]]; then
 				fail "smtp-url is malformed"
@@ -160,9 +167,11 @@ parse_smtp_url() {
 			port_str="${after_b#:}"
 		fi
 	else
+
 		if [[ "$hostport" == *"["* || "$hostport" == *"]"* ]]; then
 			fail "smtp-url is malformed"
 		fi
+
 		if [[ "$hostport" == *:* ]]; then
 			host="${hostport%%:*}"
 			port_str="${hostport#*:}"
@@ -178,12 +187,14 @@ parse_smtp_url() {
 	if [[ "$SMTP_SCHEME" == "smtp" ]]; then
 		local has_tls_required=0 pair
 		local IFS='&'
+
 		for pair in $query; do
 			if [[ "$pair" == "tls=required" ]]; then
 				has_tls_required=1
 				break
 			fi
 		done
+
 		if [[ "$has_tls_required" -ne 1 ]]; then
 			fail "smtp:// transport must set tls=required"
 		fi
@@ -201,9 +212,11 @@ parse_smtp_url() {
 	fi
 
 	local ehlo_name="${path#/}"
+
 	while [[ "$ehlo_name" == /* ]]; do
 		ehlo_name="${ehlo_name#/}"
 	done
+
 	if [[ -n "$ehlo_name" ]]; then
 		if [[ "$ehlo_name" == *"/"* || "$ehlo_name" =~ [[:space:]] ]]; then
 			fail "smtp-url contains an invalid EHLO path"
@@ -329,6 +342,7 @@ map_curl_smtp_error() {
 	local code=""
 	if [[ "$rc" -eq 67 ]]; then
 		code="$(awk '/Authentication failed:/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]{3}$/) { c = $i } } END { print c }' "$trace_file" 2>/dev/null || true)"
+
 		if [[ -z "$code" ]]; then
 			code="$(awk '/^< [0-9]{3}/ { c = $2 } END { print c }' "$trace_file" 2>/dev/null || true)"
 		fi
@@ -349,6 +363,7 @@ map_curl_smtp_error() {
 		if grep -q "MAIL failed:" "$trace_file" 2>/dev/null; then
 			fail "SMTP server refused the configured mail-from sender (${transport})"
 		fi
+
 		if grep -q "RCPT failed:" "$trace_file" 2>/dev/null; then
 			fail "SMTP server refused the alert recipient address (${transport})"
 		fi
@@ -356,6 +371,7 @@ map_curl_smtp_error() {
 
 	if grep -q "Command failed:" "$trace_file" 2>/dev/null; then
 		code="$(awk '/Command failed:/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]{3}$/) { c = $i } } END { print c }' "$trace_file" 2>/dev/null || true)"
+
 		if [[ "$operation" == "verify" ]]; then
 			fail "SMTP server rejected NOOP during preflight (${transport}, code=${code:-500})"
 		fi
@@ -404,6 +420,7 @@ run_smtp_operation() {
 		printf 'connect-timeout = 15\n'
 		printf 'max-time = 15\n'
 		printf 'url = %s\n' "$(jq -Rn --arg v "$SMTP_CURL_URL" '$v')"
+
 		if [[ "$SMTP_SCHEME" == "smtps" ]]; then
 			printf 'proto = "=smtps"\n'
 		else
@@ -414,9 +431,11 @@ run_smtp_operation() {
 		if [[ -n "$ca_file" ]]; then
 			printf 'cacert = %s\n' "$(jq -Rn --arg v "$ca_file" '$v')"
 		fi
+
 		if [[ -n "${SSL_CERT_DIR:-}" ]]; then
 			printf 'capath = %s\n' "$(jq -Rn --arg v "$SSL_CERT_DIR" '$v')"
 		fi
+
 		if [[ "$operation" == "verify" ]]; then
 			printf 'request = "NOOP"\n'
 		else
@@ -443,6 +462,7 @@ run_smtp_operation() {
 
 	local rc=0
 	curl --config "$cfg_file" >/dev/null 2>"$trace_file" || rc=$?
+
 	if [[ "$rc" -ne 0 ]]; then
 		map_curl_smtp_error "$rc" "$operation" "$trace_file"
 	fi

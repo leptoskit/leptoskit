@@ -122,6 +122,7 @@ pub(crate) fn diagnose(spec: &ApiSpec, options: &GenerateOptions) -> Vec<Diagnos
 
 		for param in &function.params {
 			let path = format!("functions.{}.params.{}", function.name, param.name);
+
 			if matches!(function.input, HttpInput::Query | HttpInput::Form)
 				&& walker.has_dynamic_input(&param.schema)
 			{
@@ -153,6 +154,7 @@ pub(crate) fn diagnose(spec: &ApiSpec, options: &GenerateOptions) -> Vec<Diagnos
 					}
 					_ => false,
 				};
+
 			if collapsed {
 				walker.loss(
 					&path,
@@ -216,11 +218,14 @@ impl Walker<'_> {
 		// Visit each named schema once without growing the call stack.
 		let mut pending = vec![schema];
 		let mut seen = std::collections::BTreeSet::new();
+
 		while let Some(schema) = pending.pop() {
 			let analyzed = analyze(schema);
+
 			if analyzed.unsupported.is_some() {
 				continue;
 			}
+
 			match analyzed.shape {
 				Shape::Any => return true,
 				Shape::Ref(name) => {
@@ -240,6 +245,7 @@ impl Walker<'_> {
 				_ => {}
 			}
 		}
+
 		false
 	}
 }

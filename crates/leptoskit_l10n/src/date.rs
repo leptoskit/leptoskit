@@ -91,6 +91,7 @@ impl DateTime {
 		} else {
 			shifted - 9
 		};
+
 		let year = year_of_era + era * 400 + (month <= 2) as i64;
 
 		Self {
@@ -101,6 +102,7 @@ impl DateTime {
 			} else {
 				year as i32
 			},
+
 			month: month as u8,
 			day: (day_of_year - (153 * shifted + 2) / 5 + 1) as u8,
 			hour: (second / 3600) as u8,
@@ -362,6 +364,7 @@ mod tests {
 		assert!(DateTime::new(2026, 4, 31).is_none());
 		assert!(DateTime::new(2026, 4, 0).is_none());
 		assert!(date(2026, 1, 1).at(23, 59, 59).is_some());
+
 		assert!(date(2026, 1, 1).at(24, 0, 0).is_none());
 		assert!(date(2026, 1, 1).at(0, 60, 0).is_none());
 		assert!(date(2026, 1, 1).at(0, 0, 60).is_none());
@@ -381,6 +384,7 @@ mod tests {
 			DateTime::from_unix_seconds(i64::MAX, i32::MAX).year(),
 			i32::MAX
 		);
+
 		assert_eq!(
 			DateTime::from_unix_seconds(i64::MIN, i32::MIN).year(),
 			i32::MIN
@@ -395,9 +399,11 @@ mod tests {
 		assert_eq!(date(2023, 1, 1).weekday(), 0);
 		// Every day of 400 years follows the one before it.
 		let mut previous = DateTime::from_unix_seconds(0, 0);
+
 		for day in 1..146_097_i64 {
 			let next = DateTime::from_unix_seconds(day * 86_400, 0);
 			assert_eq!(next.weekday(), (previous.weekday() + 1) % 7, "{next}");
+
 			assert!(next > previous);
 			assert_eq!(date(next.year(), next.month(), next.day()), next);
 			previous = next;

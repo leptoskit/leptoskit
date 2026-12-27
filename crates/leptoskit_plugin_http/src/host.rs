@@ -159,6 +159,7 @@ mod tests {
 		assert_eq!(plugin.name(), "http");
 		assert_eq!(plugin.methods(), &[MethodId(0)]);
 		assert!(plugin.reply_limit(MethodId(0)).unwrap() <= 8 * 1024 * 1024);
+
 		assert_eq!(
 			plugin.reply_limit(MethodId(1)),
 			Err(BridgeError::Unavailable)

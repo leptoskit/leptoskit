@@ -816,6 +816,7 @@ fn expand_server_macro(
 		} else {
 			TokenStream::new()
 		};
+
 		let rename_attr = if unraw == wire_name.as_str() {
 			TokenStream::new()
 		} else {

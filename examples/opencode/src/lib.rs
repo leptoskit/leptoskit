@@ -73,10 +73,12 @@ pub fn start() {
 	}
 
 	let store = Store::current();
+
 	if let Some(window) = web_sys::window() {
 		let (cols, rows) = cells(&window);
 		store.resize(cols, rows);
 	}
+
 	let navigation = routes::Navigation::from_browser()
 		.unwrap_or_else(|_| routes::Navigation::new(routes::Route::Home));
 

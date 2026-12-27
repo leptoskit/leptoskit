@@ -802,6 +802,7 @@ async fn incur_staging_build_overage(
 		.await
 		.expect(200);
 	let staging_release = cluster.take().await;
+
 	cluster
 		.finish(&staging_release, shipping::applied())
 		.await
@@ -834,6 +835,7 @@ async fn verify_solana_overage_collection(
 	assert_eq!(due["organization_slug"], org);
 	assert_eq!(due["plan_slug"], "pro");
 	assert_eq!(due["base_amount_atomic"], 29_000);
+
 	assert_eq!(due["overage_amount_minor"], 150);
 	assert_eq!(due["total_due_atomic"], 30_500);
 	assert_eq!(due["spend_cap_minor"], 20_000);
@@ -861,6 +863,7 @@ async fn verify_solana_overage_collection(
 		.await
 		.expect(200)
 		.json();
+
 	assert_eq!(first["recorded"], true, "{first}");
 	assert_eq!(first["synced"], true, "{first}");
 	assert_eq!(first["amount_atomic"], amount_atomic);
@@ -929,6 +932,7 @@ async fn staging_smoke_invite_deploy_meter_hibernate_wake_and_solana_overages() 
 	let (prod_env_id, cluster_id) = verify_idle_hibernation(&app, &cluster, &prod_ref).await;
 	verify_wake_environment(&app, &ada, &org, &cluster, prod_env_id, cluster_id).await;
 	let subscriber = verify_solana_subscribe_and_raise_cap(&app, &ada, &org, &solana).await;
+
 	incur_staging_build_overage(&app, &ada, &org, &build, &cluster).await;
 	verify_solana_overage_collection(&app, &ops, &org, &solana, subscriber).await;
 }

@@ -258,6 +258,7 @@ pub(super) fn load(
 				"archived code push config differs from generated inputs"
 			);
 			let bytes = checked(&dir.join("codepush.json"), &codepush)?;
+
 			checked(&dir.join("app.wasm"), &wasm)?;
 			let update: UpdateConfiguration = serde_json::from_slice(&bytes)?;
 			verify_config(&update, request, build, &snapshot.resolved(request)?)?;

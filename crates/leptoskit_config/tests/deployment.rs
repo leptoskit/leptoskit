@@ -382,6 +382,7 @@ fn listen_variables_are_explicit_and_legacy_serialization_is_unchanged() {
 	let encoded = toml::to_string(&config).unwrap();
 	assert!(encoded.contains("address-env = \"PLAY_BIND\""));
 	assert_eq!(config, toml::from_str::<LeptoskitConfig>(&encoded).unwrap());
+
 	config
 		.services
 		.get_mut("play-api")

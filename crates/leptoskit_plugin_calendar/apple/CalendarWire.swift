@@ -47,6 +47,7 @@ struct CalendarRecord: Equatable {
 
         var result = Data(capacity: 4 + calendars.count * 32)
         write(&result, UInt32(calendars.count))
+
         for calendar in calendars {
             result.append(try calendar.encode())
         }
@@ -109,6 +110,7 @@ struct CalendarEventRecord: Equatable {
 
         var result = Data(capacity: 4 + events.count * 48)
         write(&result, UInt32(events.count))
+
         for event in events {
             result.append(try event.encode())
         }
@@ -129,10 +131,12 @@ struct CalendarEventRecord: Equatable {
         let title = try requiredString(readString(bytes, cursor: &cursor), max: maxTitleBytes)
         let startMs = try readI64(bytes, cursor: &cursor)
         let endMs = try readI64(bytes, cursor: &cursor)
+
         guard endMs >= startMs else { throw PluginError.invalidArgument }
 
         let notes = try optionalString(readString(bytes, cursor: &cursor), max: maxNotesBytes)
         let location = try optionalString(readString(bytes, cursor: &cursor), max: maxLocationBytes)
+
         guard cursor == bytes.count else { throw PluginError.invalidArgument }
 
         return (calendarID, title, startMs, endMs, notes, location)
@@ -141,6 +145,7 @@ struct CalendarEventRecord: Equatable {
     static func decodeEventID(_ bytes: UnsafeRawBufferPointer) throws -> String {
         var cursor = 0
         let id = try requiredString(readString(bytes, cursor: &cursor), max: maxIDBytes)
+
         guard cursor == bytes.count else { throw PluginError.invalidArgument }
 
         return id
@@ -162,11 +167,15 @@ struct CalendarEventRecord: Equatable {
         let startMs = try readI64(bytes, cursor: &cursor)
         let endMs = try readI64(bytes, cursor: &cursor)
         let limit = Int(try readU32(bytes, cursor: &cursor))
+
         guard cursor == bytes.count else { throw PluginError.invalidArgument }
+
         guard endMs >= startMs else { throw PluginError.invalidArgument }
 
         let span = endMs &- startMs
+
         guard span >= 0, span <= maxWindowMs else { throw PluginError.invalidArgument }
+
         guard limit > 0, limit <= maxEvents else { throw PluginError.invalidArgument }
 
         return (startMs, endMs, limit)
@@ -183,6 +192,7 @@ private func requiredString(_ value: String, max: Int) throws -> String {
 
 private func optionalString(_ value: String?, max: Int) throws -> String? {
     guard let value, !value.isEmpty else { return nil }
+
     guard value.utf8.count <= max, !value.contains("\0") else {
         throw PluginError.invalidArgument
     }
@@ -226,10 +236,12 @@ private func readI64(_ bytes: UnsafeRawBufferPointer, cursor: inout Int) throws 
 
 private func readString(_ bytes: UnsafeRawBufferPointer, cursor: inout Int) throws -> String {
     let size = Int(try readU32(bytes, cursor: &cursor))
+
     guard size >= 0, cursor + size <= bytes.count else { throw PluginError.invalidArgument }
 
     let slice = Data(bytes[cursor ..< (cursor + size)])
     cursor += size
+
     guard let text = String(data: slice, encoding: .utf8) else { throw PluginError.invalidArgument }
 
     return text

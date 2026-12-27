@@ -110,6 +110,7 @@ fn parse_trust(bytes: &[u8]) -> Result<(GraphApprovalTrust, Vec<VerifyingKey>)> 
 		!approvers.contains(&publisher),
 		"publisher cannot be an independent graph approver"
 	);
+
 	ensure!(
 		trust.threshold > 0 && trust.threshold <= unique.len(),
 		"invalid graph approval threshold"
@@ -210,9 +211,11 @@ fn verify_bytes(
 
 	for approval in &bundle.approvals {
 		let signer = parse_key(&approval.public_key)?;
+
 		if !approvers.contains(&signer) {
 			continue;
 		}
+
 		let sig_bytes: [u8; 64] = hex::decode(&approval.signature)?
 			.try_into()
 			.map_err(|_| anyhow::anyhow!("invalid graph approval signature length"))?;
@@ -229,6 +232,7 @@ fn verify_bytes(
 			statement.repository == trust.repository,
 			"graph approval repository differs from operator trust"
 		);
+
 		ensure!(
 			valid_commit(&statement.commit),
 			"graph approval commit must be a 40-character lowercase hex SHA-1"
@@ -252,6 +256,7 @@ fn verify_bytes(
 			statement_units == expected_units,
 			"graph approval unit selection differs from requested units"
 		);
+
 		match &agreed_commit {
 			Some(existing) => ensure!(
 				*existing == statement.commit,
@@ -259,6 +264,7 @@ fn verify_bytes(
 			),
 			None => agreed_commit = Some(statement.commit),
 		}
+
 		counted.insert(signer.to_bytes());
 	}
 

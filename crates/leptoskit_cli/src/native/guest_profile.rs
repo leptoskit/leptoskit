@@ -19,6 +19,7 @@ pub(super) fn select(config: &LeptoskitConfig, mut options: CargoOptions) -> Car
 
 	match &config.bundle.cargo_profile {
 		Some(profile) => options.with_profile(profile, Vec::new()),
+
 		None if release => options.with_profile(wasm::GUEST_PROFILE, wasm::guest_profile_config()),
 		None => options,
 	}

@@ -53,6 +53,7 @@ class VideoPluginTest {
         buffer.putInt(bytes.size)
         buffer.put(bytes)
         buffer.flip()
+
         return buffer
     }
 

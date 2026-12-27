@@ -309,6 +309,7 @@ impl Inner {
 				Ok(None) => Answer::None,
 				Err(_) => Answer::Failed,
 			},
+
 			Err(_) => Answer::Failed,
 		};
 

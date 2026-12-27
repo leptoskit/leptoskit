@@ -90,6 +90,7 @@ impl SignInState {
 
 		if code.is_empty() {
 			self.problem.set(Some(Problem::CodeMissing));
+
 			return;
 		}
 

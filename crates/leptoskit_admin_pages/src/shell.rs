@@ -66,6 +66,7 @@ const ICON_RETENTION: &str = "M4 6h16|M4 12h11|M4 18h6";
 const ICON_LIBRARY: &str = "M4 4h16v16H4z|M4 10h16|M10 10v10";
 const ICON_PEOPLE: &str = "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z|M4 21c0-4 4-6 8-6s8 2 8 6";
 const ICON_BELL: &str = "M6 16V11a6 6 0 0 1 12 0v5l2 2H4z|M10 20a2 2 0 0 0 4 0";
+
 const ICON_AUDIENCES: &str = "M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6z|M3 19c0-3 3-5 6-5s6 2 6 5|M16 \
                               5a3 3 0 0 1 0 6|M18 14c2 .6 3 2.4 3 5";
 const ICON_USERS: &str = "M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z|M9.5 12l2 2 3.5-4";
@@ -375,10 +376,12 @@ pub fn tab_bar(section: &Section, viewer: &Viewer, search: Element) -> Element {
 	let messaging = matches!(section, Section::Notifications | Section::Audiences);
 	let users = matches!(section, Section::Users | Section::Organizations);
 	let learn = matches!(section, Section::Learn | Section::Glossary);
+
 	let infra_href = match viewer.projects.first() {
 		Some(project) if viewer.projects.len() == 1 => {
 			format!("{BASE}/infra/projects/{project}/overview")
 		}
+
 		_ => format!("{BASE}/infra/projects"),
 	};
 
@@ -649,6 +652,7 @@ impl Shell {
 		let confirm = shell.confirm;
 		provide_context(drawers);
 		provide_context(confirm);
+
 		provide_context(tail);
 		provide_context(components::Notes::new());
 		// While the confirm sheet asks, no shortcut runs: its keys are its
@@ -690,6 +694,7 @@ impl Shell {
 		} else {
 			("dark", leptoskit::appearance::Appearance::Dark)
 		};
+
 		self.appearance.set(Some(next.to_owned()));
 		leptoskit::appearance::set(appearance);
 		browser::set_cookie(&format!(
@@ -1161,6 +1166,7 @@ mod browser {
 				return;
 			};
 			let _ = request.headers().set("content-type", "application/json");
+
 			let Some(window) = web_sys::window() else {
 				return;
 			};

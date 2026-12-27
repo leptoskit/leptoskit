@@ -22,17 +22,21 @@ public final class DeviceMotionPlugin: NativePlugin {
 
     public func invoke(method: UInt32, payload: NativeBuffer) async throws -> Data {
         guard !closed else { throw PluginError.cancelled }
+
         guard methods.contains(method) else { throw PluginError.unavailable }
 
         if method == DeviceMotionWire.available {
             guard payload.count == 0 else { throw PluginError.invalidArgument }
+
             return DeviceMotionWire.encodeAvailability(available)
         }
 
         let interval = try DeviceMotionWire.decodeInterval(payload)
+
         guard available else { throw PluginError.unavailable }
 
         #if os(iOS)
+
         return try await awaitSample(interval: interval)
         #else
         _ = interval
@@ -56,13 +60,17 @@ public final class DeviceMotionPlugin: NativePlugin {
     private func finish(_ result: Result<Data, any Error>) {
         guard let continuation = pending else { return }
         pending = nil
+
         #if os(iOS)
         motion.stopDeviceMotionUpdates()
+
         if let backgroundObserver {
             NotificationCenter.default.removeObserver(backgroundObserver)
         }
+
         backgroundObserver = nil
         #endif
+
         continuation.resume(with: result)
     }
 
@@ -100,11 +108,13 @@ public final class DeviceMotionPlugin: NativePlugin {
                     || native.code == Int(CMErrorNotAuthorized.rawValue)
             )
             finish(.failure(denied ? PluginError.permissionDenied : PluginError.native))
+
             return
         }
 
         guard let sample else {
             finish(.failure(PluginError.native))
+
             return
         }
 

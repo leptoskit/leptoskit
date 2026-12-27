@@ -794,7 +794,6 @@ fn parse_kern(kern: &[u8]) -> Vec<(u32, i16)> {
 // Uses a 10×14 design grid (cap height = 10, x-height = 7, descender = -3,
 // baseline = 0, em = 14) so text renders cleanly at any resolution even when
 // no external `.ttf` font has been uploaded yet.
-
 /// Metrics for the built-in geometric vector fallback font.
 pub const FALLBACK_METRICS: FontMetrics = FontMetrics {
 	units_per_em: 14.0,

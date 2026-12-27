@@ -22,19 +22,23 @@ pub(super) fn read(source: &Root, host: &Value, initial_bytes: usize) -> Result<
 		files: BTreeMap::new(),
 		backends: BTreeMap::new(),
 	};
+
 	for (unit, tree) in host["units"].as_object().context("units missing")? {
 		let root = source.beneath(unit)?;
+
 		for (path, member) in tree.as_object().context("asset tree missing")? {
 			if member["kind"] == "file" {
 				let bytes = root
 					.beneath("assets")?
 					.release_bytes(path, (LIMIT - total) as u64)?;
+
 				total += bytes.len();
 				result
 					.files
 					.insert(format!("{unit}/{path}"), super::encode(&bytes));
 			}
 		}
+
 		if let Some(contract) = host.get("executables").and_then(|map| map.get(unit)) {
 			let bytes = root.release_bytes("backend", (LIMIT - total) as u64)?;
 			ensure!(
@@ -46,6 +50,7 @@ pub(super) fn read(source: &Root, host: &Value, initial_bytes: usize) -> Result<
 			result.backends.insert(unit.clone(), super::encode(&bytes));
 		}
 	}
+
 	Ok(result)
 }
 

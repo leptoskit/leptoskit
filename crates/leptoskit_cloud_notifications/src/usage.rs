@@ -63,6 +63,7 @@ pub async fn count(db: &Db, after: Option<Cursor>, until: Cursor) -> Result<u64,
 	let until = until
 		.instant()
 		.ok_or_else(|| "the count ends at no instant".to_owned())?;
+
 	let after = match after {
 		Some(after) => Some(
 			after
@@ -71,6 +72,7 @@ pub async fn count(db: &Db, after: Option<Cursor>, until: Cursor) -> Result<u64,
 		),
 		None => None,
 	};
+
 	let db = db.system("the hub counts a tenant's accepted pushes");
 
 	PushAcceptance::query()

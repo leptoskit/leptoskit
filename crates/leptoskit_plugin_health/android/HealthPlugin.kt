@@ -78,14 +78,18 @@ class HealthPlugin(
         val background = status.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND)
         val history = status.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_HISTORY)
         var flags = 0
+
         if (background == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE) flags = flags or FLAG_BACKGROUND
+
         if (history == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE) flags = flags or FLAG_HISTORY
+
         return encodeMask(ANDROID_TYPES, flags)
     }
 
     /** What the user has allowed, without prompting. */
     private suspend fun grantedReply(client: HealthConnectClient): ByteArray {
         val (mask, flags) = grantedState(client)
+
         return encodeMask(mask, flags)
     }
 
@@ -93,13 +97,16 @@ class HealthPlugin(
     private suspend fun requestPermissions(request: TypesRequest): ByteArray {
         val client = client()
         val wanted = permissionsOf(request.mask, request.flags)
+
         if (request.flags != 0) requireDeclared(wanted)
         val host = context as? NativeActivityResultHost ?: throw PluginException(PluginException.UNAVAILABLE)
 
         val contract = PermissionController.createRequestPermissionResultContract()
         val intent = contract.createIntent(context, wanted)
         host.launchPluginActivity(intent)
+
         if (closed) throw PluginException(PluginException.CANCELLED)
+
         return grantedReply(client)
     }
 
@@ -109,6 +116,7 @@ class HealthPlugin(
         val start = Instant.ofEpochMilli(request.startMs)
         val end = Instant.ofEpochMilli(request.endMs)
         val response = client.readRecords(readRequest(request, TimeRangeFilter.between(start, end)))
+
         return encodePage(response.records, response.pageToken)
     }
 
@@ -117,7 +125,9 @@ class HealthPlugin(
         val client = client()
         val classes = RECORD_TYPES.filter { (type, _) -> request.mask and (1 shl type) != 0 }.values.toSet()
         val token = client.getChangesToken(ChangesTokenRequest(classes))
+
         if (token.isEmpty()) throw PluginException(PluginException.NATIVE)
+
         return WireWriter().string(token).bytes()
     }
 
@@ -134,6 +144,7 @@ class HealthPlugin(
             writer.u32(0)
             writer.optional(null)
             writer.u32(FLAG_EXPIRED)
+
             return writer.bytes()
         }
 
@@ -144,7 +155,9 @@ class HealthPlugin(
         writer.u32(deleted.size)
         deleted.forEach { id -> writer.string(id) }
         writer.optional(response.nextChangesToken)
+
         writer.u32(if (response.hasMore) FLAG_HAS_MORE else 0)
+
         return writer.bytes()
     }
 
@@ -166,13 +179,17 @@ class HealthPlugin(
         val granted = client.permissionController.getGrantedPermissions()
         val mask =
             RECORD_TYPES.entries.fold(0) { mask, (type, _) ->
+
                 if (readPermission(type) in granted) mask or (1 shl type) else mask
             }
         var flags = FLAG_EXACT
+
         if (HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in granted) {
             flags = flags or FLAG_BACKGROUND
         }
+
         if (HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY in granted) flags = flags or FLAG_HISTORY
+
         return Pair(mask, flags)
     }
 
@@ -186,8 +203,11 @@ class HealthPlugin(
                 .filter { type -> mask and (1 shl type) != 0 }
                 .map(::readPermission)
                 .toMutableSet()
+
         if (extra and FLAG_BACKGROUND != 0) wanted += HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
+
         if (extra and FLAG_HISTORY != 0) wanted += HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
+
         return wanted
     }
 

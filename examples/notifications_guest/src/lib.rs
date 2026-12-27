@@ -144,6 +144,7 @@ impl Steps for Outcome {
 					}
 				)
 			}
+
 			Outcome::Gone(enrollment) => format!("gone:{}", enrollment.endpoint),
 		}
 	}
@@ -322,8 +323,10 @@ async fn run_scenario(scenario: u32) {
 						Ok(false) => "marked=ok:nothing".to_owned(),
 						Err(error) => format!("marked=err:{}", class(&error)),
 					},
+
 					other => received_line(other),
 				};
+
 				send(STEP, line.as_bytes()).await;
 			}
 		}
@@ -388,6 +391,7 @@ async fn report_unit(name: &str, result: &Result<(), String>) {
 		Ok(()) => format!("{name}=ok:done"),
 		Err(error) => format!("{name}=err:{error}"),
 	};
+
 	send(STEP, line.as_bytes()).await;
 }
 

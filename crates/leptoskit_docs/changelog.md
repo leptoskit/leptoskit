@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Fixes
+
+- **Keep docs examples running when a browser extension fails.** Examples on the docs site's Examples page no longer stop with an error when a browser extension, such as a crypto wallet, throws inside their frame. _Owner:_ Ifiok Jr. · _Introduced in:_ [30ac46e](https://github.com/leptoskit/leptoskit/commit/30ac46ef2e14a4d66b32060d16e2227e5bb6f163)
+- **Keep docs tree lines and contents bar steady.** On a phone, a note in a file tree that wraps now carries the tree's lines down beside every line it takes, so the lines no longer break. The "On this page" bar stays one line tall, so the page doesn't shift under it when the section changes. _Owner:_ Ifiok Jr. · _Introduced in:_ [7f61611](https://github.com/leptoskit/leptoskit/commit/7f61611e87f5131f0514e392d91a76274b154ba1)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

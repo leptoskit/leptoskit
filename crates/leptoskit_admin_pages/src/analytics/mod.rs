@@ -245,9 +245,11 @@ pub fn stat(stat: Stat<'_>) -> Element {
 		Some(delta) if delta.starts_with('▲') == stat.up_is_good && !delta.starts_with('=') => {
 			"text-[var(--admin-good)]"
 		}
+
 		Some(delta) if !delta.starts_with('=') => "text-[var(--admin-bad)]",
 		_ => "text-[var(--admin-ink-3)]",
 	};
+
 	let mut card = components::card(stat.label)
 		.workings(stat.drawer, stat.source)
 		.child(
