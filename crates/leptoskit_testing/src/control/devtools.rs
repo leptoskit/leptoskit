@@ -3,6 +3,7 @@
 //! doesn't let its own shell do that.
 
 use std::time::Duration;
+use std::time::Instant;
 
 use base64::Engine as _;
 use serde::Deserialize;
@@ -14,8 +15,11 @@ use super::remote::Remote;
 use super::tools;
 use super::tools::Conversation;
 
-/// Long enough for a page that is busy. A tab in the background never answers.
+/// Long enough for a page that is busy.
 const ANSWER: Duration = Duration::from_millis(1500);
+
+/// How long one of several pages is listened to at a time.
+const TURN: Duration = Duration::from_millis(20);
 
 /// The browser itself always answers, but its machine may be far away.
 const CONNECTION: Duration = Duration::from_secs(5);
@@ -68,16 +72,18 @@ impl Socket<'_> {
 		Conversation::start(&mut command)
 	}
 
-	/// The open pages, with the one that was used last in front.
+	/// The open pages, in no useful order.
 	pub(super) fn tabs(&self) -> Result<Vec<Tab>, Error> {
 		let mut line = self.connect()?;
 		line.say(b"GET /json/list HTTP/1.1\r\nHost: localhost\r\n\r\n")?;
-		let headers = line.hear(CONNECTION, headers)?;
-		let length = content_length(&headers)
-			.ok_or_else(|| Error::Response("an answer without a length".to_owned()))?;
-		let body = line.hear(CONNECTION, |heard| {
-			(heard.len() >= length).then(|| (length, heard[..length].to_vec()))
-		})?;
+		let silent = || Error::Response("the browser doesn't list its pages".to_owned());
+		let headers = line.hear(CONNECTION, headers)?.ok_or_else(silent)?;
+		let length = content_length(&headers).ok_or_else(silent)?;
+		let body = line
+			.hear(CONNECTION, |heard| {
+				(heard.len() >= length).then(|| (length, heard[..length].to_vec()))
+			})?
+			.ok_or_else(silent)?;
 		let tabs: Vec<Tab> = serde_json::from_slice(&body)
 			.map_err(|error| Error::Response(format!("the list of open pages: {error}")))?;
 
@@ -87,8 +93,39 @@ impl Socket<'_> {
 			.collect())
 	}
 
-	/// Opens a line to one page.
-	pub(super) fn open(&self, tab: &Tab) -> Result<Page, Error> {
+	/// Asks several pages at once, for up to `patience`, until one answers with
+	/// something. A tab in the background answers null, or nothing at all.
+	pub(super) fn ask(&self, tabs: &[Tab], question: &str, patience: Duration) -> Reply {
+		// They all connect at the same time, however far away the device is.
+		let calls: Vec<_> = tabs.iter().filter_map(|tab| self.call(tab).ok()).collect();
+		let mut pages: Vec<_> = calls
+			.into_iter()
+			.filter_map(|line| Page::open(line, question).ok())
+			.collect();
+
+		if pages.is_empty() {
+			return Reply::Nobody;
+		}
+
+		let end = Instant::now() + patience;
+
+		while !pages.is_empty() && Instant::now() < end {
+			for at in (0..pages.len()).rev() {
+				match pages[at].answer(TURN) {
+					Ok(None) => {}
+					Ok(Some(answer)) if !answer.is_null() => {
+						return Reply::Told(pages.swap_remove(at), answer);
+					}
+					_ => drop(pages.remove(at)),
+				}
+			}
+		}
+
+		Reply::Silent
+	}
+
+	/// Asks for a line to one page.
+	fn call(&self, tab: &Tab) -> Result<Conversation, Error> {
 		let path = tab.path().unwrap_or_default();
 		let key = base64::engine::general_purpose::STANDARD.encode([0; 16]);
 		let mut line = self.connect()?;
@@ -99,14 +136,19 @@ impl Socket<'_> {
 			)
 			.as_bytes(),
 		)?;
-		let answer = line.hear(CONNECTION, headers)?;
-
-		if answer.contains(" 101 ") {
-			Ok(Page { line, asked: 0 })
-		} else {
-			Err(Error::Response("the page takes no questions".to_owned()))
-		}
+		Ok(line)
 	}
+}
+
+/// What came of a question.
+pub(super) enum Reply {
+	/// The answer, and the page that gave it.
+	Told(Page, Value),
+	/// There are pages, but none of them has an answer. The one on the screen may
+	/// be busy, or wait for an answer to a question of its own.
+	Silent,
+	/// There is no page that can be asked.
+	Nobody,
 }
 
 /// A line to one page.
@@ -116,25 +158,48 @@ pub(super) struct Page {
 }
 
 impl Page {
+	/// Waits until the browser has put the call through, and asks.
+	fn open(mut line: Conversation, question: &str) -> Result<Self, Error> {
+		let answer = line.hear(CONNECTION, headers)?;
+
+		if !answer.is_some_and(|answer| answer.contains(" 101 ")) {
+			return Err(Error::Response("the page takes no questions".to_owned()));
+		}
+
+		let mut page = Self { line, asked: 0 };
+		page.say(question)?;
+		Ok(page)
+	}
+
 	/// Runs an expression in the page and returns its value.
 	pub(super) fn evaluate(&mut self, expression: &str) -> Result<Value, Error> {
+		self.say(expression)?;
+		self.answer(ANSWER)?
+			.ok_or_else(|| Error::Response("the page is busy".to_owned()))
+	}
+
+	fn say(&mut self, expression: &str) -> Result<(), Error> {
 		self.asked += 1;
 		let call = json!({
 			"id": self.asked,
 			"method": "Runtime.evaluate",
 			"params": { "expression": expression, "returnByValue": true },
 		});
-		self.line.say(&framed(call.to_string().as_bytes()))?;
+		self.line.say(&framed(call.to_string().as_bytes()))
+	}
 
-		loop {
-			let message = self.line.hear(ANSWER, message)?;
+	/// The answer to the last question, or nothing when it takes longer.
+	fn answer(&mut self, patience: Duration) -> Result<Option<Value>, Error> {
+		while let Some(message) = self.line.hear(patience, message)? {
 			let mut answer: Value = serde_json::from_slice(&message)
 				.map_err(|error| Error::Response(format!("the page's answer: {error}")))?;
 
 			if answer["id"] == self.asked {
-				return Ok(answer["result"]["result"]["value"].take());
+				return Ok(Some(answer["result"]["result"]["value"].take()));
 			}
 		}
+
+		Ok(None)
 	}
 }
 

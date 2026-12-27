@@ -350,19 +350,20 @@ impl Conversation {
 	}
 
 	/// Waits until `understood` makes something of what was heard so far, and
-	/// says how much of it that took.
+	/// says how much of it that took. Returns nothing when that takes longer than
+	/// `patience`.
 	pub(super) fn hear<T>(
 		&mut self,
 		patience: Duration,
 		understood: impl Fn(&[u8]) -> Option<(usize, T)>,
-	) -> Result<T, Error> {
+	) -> Result<Option<T>, Error> {
 		let deadline = Instant::now() + patience;
 
 		loop {
 			if let Some((used, answer)) = understood(&self.heard) {
 				self.heard.drain(..used);
 
-				return Ok(answer);
+				return Ok(Some(answer));
 			}
 
 			let left = deadline.saturating_duration_since(Instant::now());
@@ -370,7 +371,7 @@ impl Conversation {
 			match self.receiver.recv_timeout(left) {
 				Ok((_, Some(bytes))) => self.heard.extend(bytes),
 				Ok((_, None)) => return Err(self.failed("it hung up")),
-				Err(_) => return Err(self.failed("no answer")),
+				Err(_) => return Ok(None),
 			}
 		}
 	}

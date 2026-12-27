@@ -15,6 +15,7 @@ use serde_json::Map;
 use serde_json::Value;
 
 use super::super::devtools::Page;
+use super::super::devtools::Reply;
 use super::super::devtools::Socket;
 use super::super::devtools::Tab;
 use super::super::remote::Remote;
@@ -46,9 +47,15 @@ const LOOKS: usize = 3;
 /// How long an input gets to take the focus.
 const FOCUS: Duration = Duration::from_secs(1);
 
-/// How many tabs are asked whether they are the one on the screen. The list
-/// starts with the one that was used last.
-const TABS: usize = 3;
+/// How many tabs are asked at once whether they are the one on the screen, and
+/// how often. The most likely ones come first.
+const BATCH: usize = 6;
+const BATCHES: usize = 4;
+
+/// How long the page on the screen may be busy, and how long the ones are
+/// listened to that are likely in the background.
+const BUSY: Duration = Duration::from_secs(3);
+const AWAY: Duration = Duration::from_secs(1);
 
 /// How far a page's height may be off: it is rounded on its way through its
 /// own unit.
@@ -85,15 +92,6 @@ impl Element {
 fn hidden_page<'a>(tree: &'a Document<'a>) -> Option<Node<'a, 'a>> {
 	tree.descendants()
 		.find(|node| node.attribute(HIDDEN) == Some("true"))
-}
-
-/// What came of a question.
-enum Reply {
-	Told(Page, Value),
-	/// The page is there, but busy: a question of its own may be open.
-	Silent,
-	/// There is no way to ask it.
-	Nobody,
 }
 
 /// A screen with what its web pages say themselves.
@@ -175,10 +173,10 @@ fn typing(text: &str, replace: bool) -> String {
 	format!("{function}({}, {replace})", Value::from(text))
 }
 
-/// Asks the tab that this page is, over a line that stays open. The other tabs
-/// answer null, or nothing at all.
+/// Asks the tab that this page is, over a line that stays open.
 fn ask(remote: Option<&Remote>, serial: &str, page: Node<'_, '_>, question: &str) -> Reply {
 	let sockets = page.attribute("devtools").unwrap_or_default();
+	let covered = is_covered(page);
 	let mut reply = Reply::Nobody;
 
 	for name in sockets.split_whitespace() {
@@ -190,15 +188,18 @@ fn ask(remote: Option<&Remote>, serial: &str, page: Node<'_, '_>, question: &str
 
 		// A phone may let nobody ask this one.
 		let tabs = socket.tabs().unwrap_or_default();
+		let (likely, others): (Vec<_>, Vec<_>) = tabs.into_iter().partition(|tab| fits(tab, page));
+		let batches = likely
+			.chunks(BATCH)
+			.map(|tabs| (tabs, if covered { AWAY } else { BUSY }))
+			.chain(others.chunks(BATCH).map(|tabs| (tabs, AWAY)));
 
-		for tab in likely(tabs, page) {
-			let Ok(mut line) = socket.open(&tab) else {
-				continue;
-			};
-
-			match line.evaluate(question) {
-				Ok(answer) if !answer.is_null() => return Reply::Told(line, answer),
-				_ => reply = Reply::Silent,
+		// A page that waits for an answer to its own question gives none.
+		for (tabs, patience) in batches.take(if covered { 1 } else { BATCHES }) {
+			match socket.ask(tabs, question, patience) {
+				Reply::Nobody => {}
+				Reply::Silent => reply = Reply::Silent,
+				told => return told,
 			}
 		}
 	}
@@ -206,31 +207,20 @@ fn ask(remote: Option<&Remote>, serial: &str, page: Node<'_, '_>, question: &str
 	reply
 }
 
-/// The tabs that this page can be: the ones with its title or with the address
-/// in the browser's bar, or else the ones that were used last.
-fn likely(tabs: Vec<Tab>, page: Node<'_, '_>) -> Vec<Tab> {
-	let title = page.attribute("text").filter(|title| !title.is_empty());
-	let bar = format!(
-		"{}:id/url_bar",
-		page.attribute("package").unwrap_or_default()
-	);
+/// Whether this page can be that tab: it has its title, or its address is in the
+/// browser's own bar. Some versions add a remark about the connection there.
+fn fits(tab: &Tab, page: Node<'_, '_>) -> bool {
+	let owner = page.attribute("package").unwrap_or_default();
+	let bar = format!("{owner}:id/url_bar");
 	let address = page
 		.document()
 		.descendants()
 		.find(|node| node.attribute("resource-id") == Some(&bar))
-		.and_then(|bar| bar.attribute("text"))
-		.filter(|address| !address.is_empty());
-	let fits = |tab: &Tab| {
-		title == Some(&tab.title) || address.is_some_and(|address| tab.url.contains(address))
-	};
-	let known = tabs.iter().any(fits);
-	// A page that waits for an answer to its own question gives none.
-	let most = if is_covered(page) { 1 } else { TABS };
+		.and_then(|bar| bar.attribute("text")?.split_whitespace().next())
+		.map(|address| address.trim_end_matches(['.', '/']));
 
-	tabs.into_iter()
-		.filter(|tab| !known || fits(tab))
-		.take(most)
-		.collect()
+	(!tab.title.is_empty() && page.attribute("text") == Some(&tab.title))
+		|| address.is_some_and(|address| !address.is_empty() && tab.url.contains(address))
 }
 
 /// Whether something to press lies over the middle of a page, such as the
@@ -527,15 +517,20 @@ mod tests {
 	}
 
 	#[test]
-	fn only_the_tabs_that_a_page_can_be_are_asked() {
-		let screen = screen();
-		let tree = Document::parse(&screen).unwrap();
-		let page = hidden_page(&tree).unwrap();
-		let other = tab("News", "https://news.test/");
-		let cart = tab("Cart", "https://shop.test/cart?from=mail");
+	fn a_page_is_the_tab_with_the_address_in_the_toolbar() {
+		let fits = |url: &str, bar: &str| {
+			let screen = screen().replace("shop.test/cart", bar);
+			let tree = Document::parse(&screen).unwrap();
+			let page = hidden_page(&tree).unwrap();
+			fits(&tab("Cart", url), page)
+		};
 
-		assert_eq!(likely(vec![other.clone(), cart.clone()], page), [cart]);
-		assert_eq!(likely(vec![other.clone(); 5], page), vec![other; TABS]);
+		let cart = "https://www.shop.test/cart?from=mail";
+		assert!(fits(cart, "shop.test/cart"));
+		assert!(fits(cart, "shop.test/cart. Connection is not secure"));
+		assert!(fits(cart, "shop.test/"));
+		assert!(!fits("https://news.test/", "shop.test/cart"));
+		assert!(!fits(cart, ""));
 	}
 
 	#[test]
