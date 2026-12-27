@@ -1628,3 +1628,32 @@ fn the_postgres_ca_uses_a_free_mount_and_tells_the_app_where() {
 		))
 	);
 }
+
+#[test]
+fn the_postgres_ca_is_never_mounted_inside_an_apps_volume() {
+	for (volumes, file) in [
+		(vec![("data", "/etc")], "/leptoskit-postgres-ca/ca.crt"),
+		(
+			vec![("data", "/etc/leptoskit/")],
+			"/leptoskit-postgres-ca/ca.crt",
+		),
+		(
+			vec![
+				("data", "/etc/leptoskit"),
+				("more", "/leptoskit-postgres-ca"),
+			],
+			"/leptoskit-postgres-ca-1/ca.crt",
+		),
+		// A neighbour isn't above it.
+		(
+			vec![("data", "/etc/lepto")],
+			"/etc/leptoskit/postgres-ca/ca.crt",
+		),
+	] {
+		assert_eq!(
+			authority_of(&app_with_ca_and_volumes(&volumes)),
+			Some((file.to_owned(), "postgres-ca".to_owned())),
+			"{volumes:?}"
+		);
+	}
+}

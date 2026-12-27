@@ -13,6 +13,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use k8s_openapi::ByteString;
 use k8s_openapi::api::admissionregistration::v1 as admission;
@@ -1961,10 +1962,22 @@ fn trust_postgres_ca(spec: &ReleaseSpec, secrets: &SecretValues, objects: &mut [
 
 		for container in &mut pod.containers {
 			let mounts = container.volume_mounts.get_or_insert_default();
-			let directory = available_ca_location(POSTGRES_CA_DIRECTORY, |candidate| {
+			// Below a volume of the app's, the mount would need a directory
+			// made in that volume, and every numbered one is there as well.
+			let usual = Path::new(POSTGRES_CA_DIRECTORY);
+			let below_a_volume = mounts.iter().any(|mount| {
+				let path = Path::new(&mount.mount_path);
+				path != usual && usual.starts_with(path)
+			});
+			let base = if below_a_volume {
+				POSTGRES_CA_OTHER_DIRECTORY
+			} else {
+				POSTGRES_CA_DIRECTORY
+			};
+			let directory = available_ca_location(base, |candidate| {
 				mounts
 					.iter()
-					.any(|mount| std::path::Path::new(&mount.mount_path).starts_with(candidate))
+					.any(|mount| Path::new(&mount.mount_path).starts_with(candidate))
 			});
 			mounts.push(core::VolumeMount {
 				name: name.clone(),
@@ -3050,6 +3063,7 @@ const POSTGRES_CA_VOLUME: &str = "leptoskit-postgres-ca";
 
 /// Where a process finds that file, and the variable that says so.
 const POSTGRES_CA_DIRECTORY: &str = "/etc/leptoskit/postgres-ca";
+const POSTGRES_CA_OTHER_DIRECTORY: &str = "/leptoskit-postgres-ca";
 const POSTGRES_CA_VARIABLE: &str = "PGSSLROOTCERT";
 
 fn secret_name(process: &Process) -> String {
