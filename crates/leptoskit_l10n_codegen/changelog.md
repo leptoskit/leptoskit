@@ -4,6 +4,26 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+#### Write numbers, prices, and dates in every language
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [7abc91c](https://github.com/leptoskit/leptoskit/commit/7abc91cd173455aa6a7d142fbe4c1538633258a1)
+
+A message can say how to write a placeholder, and each language does it its own way: `{total, number, ::currency/EUR}` is `€1,234.50` in English and `1.234,50 €` in German. There are formats for grouped numbers, percentages, currencies, short forms such as `1.2K`, dates, and times, for more than 600 locales. Flutter's `format` and `optionalParameters` in an `@key` entry work too. A date is a `leptoskit_l10n::DateTime`, and the `chrono` feature converts `chrono`'s types into it.
+
+Messages can use `selectordinal` for places such as `1st` and `22nd`, and `offset:` in a plural.
+
+**Changed:** `#` in a plural now groups large numbers the way the language does, so 1500 items read `1,500 items`. Run `leptoskit l10n` to rewrite your module. A plain `{count}` still shows the number as it is.
+
+**Fixed:** plurals chose the wrong form for some numbers in Belarusian, Lithuanian, Latvian, and Icelandic, and a `many` form in French, Italian, Spanish, Catalan, or Portuguese never showed. The rules now come straight from Unicode's CLDR 49 and pass every sample it publishes, and the `intl_pluralrules` dependency is gone.
+
+### Fixes
+
+- **Start a native app in the user's language.** `leptoskit_l10n::native_locales()` asks the device for the user's languages in a native app, as `browser_locales()` does in the browser, and `L10n::set_preferred_locales` switches to the best one. It needs the `localization` runtime plugin and the crate's `native` feature, which `leptoskit`'s `guest` feature turns on. A message can no longer be named `setPreferredLocales`. _Owner:_ Ifiok Jr. · _Introduced in:_ [054e903](https://github.com/leptoskit/leptoskit/commit/054e90363eeb77b64aed6ed3416a9c0a641857b1)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Features

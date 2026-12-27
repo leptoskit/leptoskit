@@ -4,6 +4,53 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+#### Native apps say which screen you came to
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [af589bc](https://github.com/leptoskit/leptoskit/commit/af589bca6db995bac589061598c984455f3c578f)
+
+Going to another screen, or back, said nothing to someone who doesn't see it. Now the new screen's level 1 heading is where a screen reader goes. On iOS and Android, VoiceOver and TalkBack move to it. On macOS, Windows and Linux the screen reader says it, and in a terminal the cursor waits on it. A press on a tab leaves the screen reader on the tab, as in a phone's own tab bars.
+
+`Element::focus_on` does the same for any `Text` on a computer, where it did nothing before. A router of your own can provide `leptoskit_native::Arrival` as context for the same effect.
+
+- **A native app's tab bar is one to screen readers.** The router's tabs were links to VoiceOver, TalkBack and the screen readers of computers, as they are on a page. In a native app they are tabs now, in a tab bar that says how many there are and which one is selected: "Notes, tab, 2 of 3". A bar of your own gets the same as long as it holds nothing but its tabs. On the web nothing changes: the bar is navigation with links. _Owner:_ Ifiok Jr. · _Introduced in:_ [9c0611b](https://github.com/leptoskit/leptoskit/commit/9c0611b37e79911cdd9ebe67da7a98028f356a58)
+- **`set_title` titles a server-rendered page too.** `leptoskit_router::set_title` did nothing on the server, so an app had to title its page a second way there or serve every page under one name. With the `ssr` feature it now writes the `<title>` of the page that is being rendered. Call it where the app renders the current route, and the server and the browser agree on the name of every screen. _Owner:_ Ifiok Jr. · _Introduced in:_ [3998dc7](https://github.com/leptoskit/leptoskit/commit/3998dc7d9dc957ede51fb97c327e20405a27c447)
+
+#### Tab bars and drawers tell screen readers where you are
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [14228cf](https://github.com/leptoskit/leptoskit/commit/14228cf6b2ac550105523f0e4fefa06668351fc3)
+
+A screen reader now hears that the built-in tab bar and drawer are navigation and which entry is the current one, and a drawer's button says whether its panel is open. The current entry is also in bold, not only brighter.
+
+Each tab opens at the top. A layout with one `ScrollView` around every screen used to open the next tab as far down as the last one was scrolled, with its title out of sight.
+
+A screen that is taller than the room above the bar no longer runs under the bar when the layout is a `ScrollView`.
+
+New: `Tabs::class` colors the screen and the bar together, `Drawer::menu_title` and `Stack::back_title` change the two English labels, and the stack's edge target is on the right in right-to-left languages.
+
+- **Screen readers hear which route you came to.** When a web app goes to another route, the browser loads nothing and tells a screen reader nothing, so a pressed link seemed to do nothing. The router now has it say the title of the new screen, or its level 1 heading when the title stays the same. It waits up to a second for a screen that loads its data first, and says nothing when only the query changes or when the app focuses the new heading, which is read out anyway. _Owner:_ Ifiok Jr. · _Introduced in:_ [5e0dacf](https://github.com/leptoskit/leptoskit/commit/5e0dacf34f218c92e03246601bf3bcb2ceeca75e) · _Last updated in:_ [3998dc7](https://github.com/leptoskit/leptoskit/commit/3998dc7d9dc957ede51fb97c327e20405a27c447)
+
+### Fixes
+
+#### Going back leads to the link that was opened
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [302ccb3](https://github.com/leptoskit/leptoskit/commit/302ccb38596653d2cac154301ac84547b1f0559f)
+
+In a native app, going back moved a screen reader's cursor to the heading of the screen, and someone in a long list had to find their place again. It now moves to the link they had followed, or to the heading when the link is gone. Links in a `For` are built later, and there it is still the heading.
+
+`Arrival::lead_to` is new, for an app with a router of its own.
+
+#### Each page keeps its own remembered state
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [48707d0](https://github.com/leptoskit/leptoskit/commit/48707d0bf5b96f1d29ef8eadd37487f33189eb87)
+
+A component that calls `remember` and is used on two pages carried its value from one page to the next: text typed into a search box on one page showed up in the box on another, and an open menu stayed open. Generated routes now keep a value for each page, and a layout keeps its own as before. Run `leptoskit routes` once to update `routes.rs`.
+
+An app that writes its `Render` by hand can wrap each page in the new `remember::within`.
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Features

@@ -4,6 +4,78 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-26)
+
+### Features
+
+#### Run Cloud builds apart from their worker
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [bfb2582](https://github.com/leptoskit/leptoskit/commit/bfb2582a9e9e560f2d7584e2fcae658822e65f30)
+
+With the `rootless-buildkit` profile, a build worker's pod runs in a user namespace of its own and has two containers. The new `leptoskit-cloud-worker serve-builds` runs builds in one, with the projects' caches and no credentials; the worker keeps its key and credentials in the other, and reaches it with `build-app --daemon <socket>`. Each step of a build has its own processes and can't see the worker.
+
+Deploy this release's builder image, run the generated bootstrap script again on every node that runs builds, then apply the manifests. The script has the node's kubelet give such a pod the 131,072 ids it needs, and a build worker that doesn't have them refuses to start and says so.
+
+#### Keep build caches and update the build worker's BuildKit
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [20e8197](https://github.com/leptoskit/leptoskit/commit/20e8197b7588921f955a37d7e379e6b091c9b6ab)
+
+The build worker image includes everything rootless BuildKit needs to run a build, and moves from BuildKit 0.19.0 to 0.35.2. The built-in builder now keeps each project's own BuildKit state between its builds, so a source change no longer recompiles every dependency. `--build-cache-max-mib` limits it.
+
+A Dockerfile's `# syntax=` line may name only `docker/dockerfile`. Processes a build leaves running are ended before the next job starts.
+
+#### Deploy apps that use PostGIS or pgvector to LeptosKit Cloud
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a119470](https://github.com/leptoskit/leptoskit/commit/a119470f0e662e09947f52f9c790263a8b2aad72)
+
+An app whose migrations run `CREATE EXTENSION IF NOT EXISTS postgis`, `vector` or `pgrouting` now deploys to LeptosKit Cloud without help from the cluster's operator, on a cluster whose Postgres image has them. Only a superuser may create these extensions, so the first migration used to fail.
+
+`lk cloud deploy` reads the extensions from `[db].migrations`, and the cluster worker creates them as the administrator before the app starts. They go in a schema named `extensions` that the app's role can use but not change, on the database's search path. An extension that was added by hand stays where it is.
+
+Backups of such a database can be restored too. `lk cloud db restore` used to fail on the extension, and now creates it in the new copy first.
+
+#### Let Cloud store app images itself
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [a236bca](https://github.com/leptoskit/leptoskit/commit/a236bcab0bea71c511dbd0de49b6ac3d0f922bad)
+
+LeptosKit Cloud now stores the images of your apps itself, in place of a separate image registry. A new project can be deployed as soon as it exists. Before, its first deployment failed with `403 Forbidden` when the cluster's registry didn't know the project, and only someone with access to the cluster could fix that.
+
+The build worker hands each image over to the control plane, layer by layer and without a registry login, and sends only the layers the project doesn't have. A cluster pulls the image from the control plane's own address with a login that opens that project's images and nothing else.
+
+**For operators:** a control plane that names the platform's Zot in `LEPTOSKIT_CLOUD_REGISTRY` switches when it is updated, with no change to its settings. Update the control plane, then the cluster worker, then the build worker: builds wait for a worker that can hand images over. Apps keep pulling the image they run from Zot until they are deployed again.
+
+- To keep pushing to a registry of your own, set `LEPTOSKIT_CLOUD_IMAGES=registry`. A registry outside the cluster is still used without it.
+- In the platform's configuration, `[registry] kind = "cloud"` runs no registry. Keep `kind = "zot"` until every environment has been deployed again.
+- `ControlConfig::registry` is now an `Option`: `None` has the control plane store images.
+- A build command of your own finds `image_layout` in its input: write the image there as an OCI layout and push nothing.
+- Deploy every environment again before you remove a key from `LEPTOSKIT_CLOUD_VAULT_KEYS`, as its image login comes from the newest one.
+
+### Fixes
+
+#### Have a release update the whole Cloud cluster
+
+_Owner:_ Ifiok Jr. · _Introduced in:_ [59d03c6](https://github.com/leptoskit/leptoskit/commit/59d03c64d691aeb8a8386cd3b36a5df1497ed8bb)
+
+A release can now bring a LeptosKit Cloud cluster its settings, chart versions and node setup along with its images, so nothing is left to apply by hand. Add `[updates]` to the platform's configuration and run `leptoskit-cloud-platform up` once. From then on, `setup/scripts/release_cloud.sh`, which the deploy workflows run, has the cluster update itself before it rolls the images out.
+
+- **What a release may do:** start a copy of a Job template the cluster keeps, and say which release it wants. The access that changes the cluster never leaves it.
+- **What happens first:** the cluster tries every setting without applying it, and looks for the Secrets it needs. If something is refused or missing, nothing changes.
+- **When something goes wrong:** a workload that doesn't become ready goes back to what it ran before, and a node whose setup fails gets its files back.
+- **Private images:** `image_pull_secret` names the Secret that pulls them.
+- **Versions:** the ones in `[addons]` can be left out, and then follow the release.
+
+It also fixes clusters set up from generated files:
+
+- `up` waits for the resources a chart brings, where it stopped on a new cluster before.
+- Traefik's chart accepts its values, and the connection pooler its pods.
+- The control plane trusts its database's certificate and gets its mail settings.
+- The workers and the notifications hub can write their state.
+- A node's setup no longer stops at the check of its SSH settings after a restart.
+
+`UpOptions` has a new field, `declaration`: the text of the configuration.
+
+- **Say why a cloud worker stopped.** A worker that ends with an error now leaves it as its container's termination message, so `kubectl get pod` shows why it keeps restarting. The scripts that update a cloud name every container that isn't running, and fail an update after which a worker doesn't keep running. _Owner:_ Ifiok Jr. · _Introduced in:_ [da8607b](https://github.com/leptoskit/leptoskit/commit/da8607be38f19d28bc33b6a1991df551bda44780)
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed
