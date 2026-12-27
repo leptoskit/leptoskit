@@ -3,7 +3,7 @@
   "kind": "cli-surface",
   "tool": {
     "name": "leptoskit",
-    "version": "0.5.2"
+    "version": "0.5.3"
   },
   "provenance": {
     "extractor": "clap",
