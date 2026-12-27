@@ -3,6 +3,8 @@
 "leptoskit_testing": patch
 ---
 
-# Android pages no longer look empty after a quick step
+# Read and use web pages in the newest Chrome on Android
 
-Chrome on Android stops telling what is on a web page five seconds after the first look, unless a screen reader is on. A page that was opened at just that moment showed its title and nothing else, for as long as it stayed open. `lk device snapshot` now notices that and gets its elements back, as it already did for a page that was hidden while it was open. Reading such a page no longer fails on Android 10 to 13 either.
+Since version 158, Chrome on Android keeps what is on a web page from every program but a screen reader. `lk device snapshot` showed only its toolbar there, and no step found a button or an input on the page. LeptosKit now asks the page itself, over the connection that `chrome://inspect` uses: it reads headings, texts, buttons, inputs, drop-downs, boxes, and sliders, and types into the page in any language. A page's own question, such as "Delete this project?", stays open meanwhile, and what a form says about a wrong input is there to read as well.
+
+Before version 158, a page that was opened five seconds after the first look could show its title and nothing else. It is read the same way now, without a trip to the home screen. Where an app's web view has no such connection, LeptosKit still makes that trip, and it no longer fails on Android 10 to 13.

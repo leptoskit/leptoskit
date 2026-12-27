@@ -39,6 +39,13 @@ const UNKNOWN: &str = "unknown";
 const STILL: Duration = Duration::from_millis(300);
 const PATIENCE: Duration = Duration::from_secs(3);
 
+/// How often a page that has loaded is asked while it keeps changing, as one
+/// with a clock or a video does.
+const LOOKS: usize = 3;
+
+/// How long an input gets to take the focus.
+const FOCUS: Duration = Duration::from_secs(1);
+
 /// How many tabs are asked whether they are the one on the screen. The list
 /// starts with the one that was used last.
 const TABS: usize = 3;
@@ -145,10 +152,22 @@ pub(super) fn enter(
 ) -> Option<bool> {
 	let tree = Document::parse(tree).ok()?;
 
-	match ask(remote, serial, hidden_page(&tree)?, &typing(text, replace)) {
-		Reply::Told(_, answer) => answer.as_bool(),
-		Reply::Silent | Reply::Nobody => None,
+	let question = typing(text, replace);
+
+	let Reply::Told(mut line, mut answer) = ask(remote, serial, hidden_page(&tree)?, &question)
+	else {
+		return None;
+	};
+
+	// The input may only just have been touched.
+	let end = Instant::now() + FOCUS;
+
+	while answer == false && Instant::now() < end {
+		thread::sleep(FOCUS / 10);
+		answer = line.evaluate(&question).ok()?;
 	}
+
+	answer.as_bool()
 }
 
 fn typing(text: &str, replace: bool) -> String {
@@ -237,8 +256,9 @@ fn is_covered(page: Node<'_, '_>) -> bool {
 fn until_still(line: &mut Page, first: Value) -> Option<Told> {
 	let end = Instant::now() + PATIENCE;
 	let mut told: Told = serde_json::from_value(first).ok()?;
+	let mut looks = 0;
 
-	while Instant::now() < end {
+	while looks < LOOKS && Instant::now() < end {
 		thread::sleep(STILL);
 		let next = line.evaluate(READ).ok().map(serde_json::from_value::<Told>);
 
@@ -247,6 +267,7 @@ fn until_still(line: &mut Page, first: Value) -> Option<Told> {
 			break;
 		};
 
+		looks += usize::from(next.ready);
 		let still = next.ready && next == told;
 		told = next;
 

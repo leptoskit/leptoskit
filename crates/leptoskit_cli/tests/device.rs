@@ -937,6 +937,113 @@ fn the_cli_dispatch_reaches_the_device_section() {
 	.unwrap();
 }
 
+/// Puts an `adb` in this directory that lists one emulator and answers
+/// everything else with `script`. Returns a `PATH` that finds it first.
+#[cfg(unix)]
+fn with_fake_adb(directory: &std::path::Path, script: &str) -> String {
+	// The launcher runs the script beside it. Starting a file this test had just
+	// written fails now and then: see the launcher.
+	std::os::unix::fs::symlink(
+		concat!(
+			env!("CARGO_MANIFEST_DIR"),
+			"/tests/fixtures/fake_launcher.sh"
+		),
+		directory.join("adb"),
+	)
+	.unwrap();
+	std::fs::write(
+		directory.join("adb.sh"),
+		format!(
+			"if [ \"$1\" = devices ]; then\n\
+			   printf 'List of devices attached\\nemulator-5554 device model:Test\\n'\n\
+			   exit 0\n\
+			 fi\n\
+			 {script}"
+		),
+	)
+	.unwrap();
+
+	format!(
+		"{}:{}",
+		directory.display(),
+		std::env::var("PATH").unwrap_or_default()
+	)
+}
+
+/// Chrome hides a page from Android, but answers over its debugging socket.
+#[cfg(unix)]
+#[test]
+fn cli_snapshot_asks_a_page_that_its_browser_hides() {
+	use std::process::Command;
+
+	let screen = r#"<hierarchy rotation="0" width="1080" height="2400"><node class="android.widget.FrameLayout" package="com.android.chrome" bounds="[0,0][1080,2400]"><node class="android.widget.FrameLayout" package="com.android.chrome" content-desc="Web View" focusable="true" bounds="[0,100][1080,2400]" hidden-page="true" devtools="chrome_devtools_remote" /><node class="android.widget.EditText" text="shop.test/cart" resource-id="com.android.chrome:id/url_bar" bounds="[0,100][1080,260]" /></node></hierarchy>"#;
+	let tabs = serde_json::json!([
+		{ "type": "page", "title": "News", "url": "https://news.test/" },
+		{
+			"type": "page",
+			"title": "Cart",
+			"url": "https://shop.test/cart",
+			"webSocketDebuggerUrl": "ws://localhost/devtools/page/7",
+		},
+	])
+	.to_string();
+	// The page is asked until it says the same thing twice.
+	let answers = [1, 2].map(|id| {
+		let answer = serde_json::json!({ "id": id, "result": { "result": { "value": {
+			"title": "Cart", "ready": true, "width": 1080, "height": 2140, "scrollable": false,
+			"elements": [[0, [40, 40, 500, 140], {
+				"class": "android.widget.CheckBox", "text": "Gift wrap", "clickable": true,
+				"checkable": true, "checked": "true", "enabled": true,
+			}]],
+		} } } })
+		.to_string();
+		let size = u16::try_from(answer.len()).unwrap().to_be_bytes();
+		[&[0x81, 126], &size[..], answer.as_bytes()].concat()
+	});
+
+	let temp = tempfile::tempdir().unwrap();
+	std::fs::write(temp.path().join("screen"), screen).unwrap();
+	std::fs::write(temp.path().join("tabs"), &tabs).unwrap();
+	std::fs::write(temp.path().join("answers"), answers.concat()).unwrap();
+	let path = with_fake_adb(
+		temp.path(),
+		&format!(
+			"cd '{}'\n\
+			 case \"$*\" in\n\
+			   *'leptoskit.Screen tree'*) cat screen;;\n\
+			   *' raw localabstract:chrome_devtools_remote')\n\
+			     read -r asked\n\
+			     case \"$asked\" in\n\
+			       'GET /json/list '*) printf 'HTTP/1.1 200 OK\\r\\nContent-Length:{}\\r\\n\\r\\n'; cat tabs;;\n\
+			       'GET /devtools/page/7 '*) printf 'HTTP/1.1 101 Switching\\r\\n\\r\\n'; cat answers;;\n\
+			     esac\n\
+			     cat > /dev/null;;\n\
+			   *) exit 1;;\n\
+			 esac\n",
+			temp.path().display(),
+			tabs.len()
+		),
+	);
+
+	let ran = Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+		.current_dir(temp.path())
+		.env("XDG_CONFIG_HOME", temp.path().join("xdg"))
+		.env("PATH", &path)
+		.env_remove("ANDROID_HOME")
+		.env_remove("ANDROID_SDK_ROOT")
+		.args(["device", "snapshot", "--device", "emulator-5554"])
+		.output()
+		.unwrap();
+	let printed = String::from_utf8_lossy(&ran.stdout);
+
+	assert!(ran.status.success(), "{ran:?}");
+	assert!(printed.contains("webview \"Cart\""), "{printed}");
+	assert!(
+		printed.contains("checkbox \"Gift wrap\" checked"),
+		"{printed}"
+	);
+}
+
 /// Gestures on an Android device need no app, and no driver.
 #[cfg(unix)]
 #[test]
@@ -945,33 +1052,13 @@ fn cli_gestures_on_android_go_through_adb_alone() {
 
 	let temp = tempfile::tempdir().unwrap();
 	let calls = temp.path().join("calls");
-	// The launcher runs the script beside it. Starting a file this test had just
-	// written fails now and then: see the launcher.
-	std::os::unix::fs::symlink(
-		concat!(
-			env!("CARGO_MANIFEST_DIR"),
-			"/tests/fixtures/fake_launcher.sh"
-		),
-		temp.path().join("adb"),
-	)
-	.unwrap();
-	std::fs::write(
-		temp.path().join("adb.sh"),
-		format!(
-			"if [ \"$1\" = devices ]; then\n\
-			   printf 'List of devices attached\\nemulator-5554 device model:Test\\n'\n\
-			   exit 0\n\
-			 fi\n\
-			 case \"$*\" in *'wm size'*) echo 'Physical size: 1080x2400';; esac\n\
+	let path = with_fake_adb(
+		temp.path(),
+		&format!(
+			"case \"$*\" in *'wm size'*) echo 'Physical size: 1080x2400';; esac\n\
 			 echo \"$@\" >> '{}'\n",
 			calls.display()
 		),
-	)
-	.unwrap();
-	let path = format!(
-		"{}:{}",
-		temp.path().display(),
-		std::env::var("PATH").unwrap_or_default()
 	);
 
 	for (arguments, sent) in [
