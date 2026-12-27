@@ -305,6 +305,16 @@
 		return element.type === "password" ? "•".repeat(text.length) : text.slice(0, LONGEST);
 	}
 
+	/** Whether a form wasn't sent because of this input. A bubble says why, which nobody can read. */
+	function isRefused(element) {
+		try {
+			return element.matches(":focus:user-invalid");
+		} catch {
+			// Only version 119 and later tell.
+			return false;
+		}
+	}
+
 	/** An element's attributes, or null when it only holds others. */
 	function describe(element, role, style) {
 		const own = role || explicitName(element) || element.id;
@@ -388,20 +398,24 @@
 		const box = crop(place(element, frame), own);
 		const shown = found && style.visibility === "visible" && !isEmpty(box);
 		const nodes = inside(element);
+		const tell = (attributes) => {
+			add(depth, box, attributes);
+			if (isRefused(element)) add(depth, box, { class: TEXT, text: element.validationMessage });
+		};
 
 		if (element.tagName === "IFRAME") {
 			lookIntoFrame(element, depth, box, frame, inner.flow);
 			return;
 		}
 		if (element.tagName === "SELECT" || TYPED.has(role) || role === "img") {
-			if (shown && (role !== "img" || found.text)) add(depth, box, found);
+			if (shown && (role !== "img" || found.text)) tell(found);
 			return;
 		}
 		const whole = nodes.every(isPlain) || (NAMED_BY_CONTENT.has(role) && !element.querySelector(CONTROLS));
 		if (style.visibility === "visible" && !isEmpty(box) && whole) {
 			const text = (found && found.text) || tidy(nodes.map(words).join(""));
 			const isMore = found && (role || found.clickable || found.focusable || found.scrollable);
-			if (isMore) add(depth, box, { ...found, text });
+			if (isMore) tell({ ...found, text });
 			else if (text && !namesTick(element)) add(depth, box, { ...found, text, class: TEXT });
 			return;
 		}

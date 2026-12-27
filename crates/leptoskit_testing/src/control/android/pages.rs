@@ -14,7 +14,6 @@ use serde::Deserialize;
 use serde_json::Map;
 use serde_json::Value;
 
-use super::super::Error;
 use super::super::devtools::Page;
 use super::super::devtools::Socket;
 use super::super::devtools::Tab;
@@ -76,21 +75,34 @@ impl Element {
 	}
 }
 
-/// Whether the browser hides the page on this screen.
-pub(super) fn is_hidden(tree: &str) -> bool {
-	Document::parse(tree).is_ok_and(|tree| hidden_page(&tree).is_some())
-}
-
 fn hidden_page<'a>(tree: &'a Document<'a>) -> Option<Node<'a, 'a>> {
 	tree.descendants()
 		.find(|node| node.attribute(HIDDEN) == Some("true"))
 }
 
+/// What came of a question.
+enum Reply {
+	Told(Page, Value),
+	/// The page is there, but busy: a question of its own may be open.
+	Silent,
+	/// There is no way to ask it.
+	Nobody,
+}
+
+/// A screen with what its web pages say themselves.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Completed {
+	pub(super) tree: String,
+	/// Whether a page stays hidden that only its browser can still show.
+	pub(super) needs_browser: bool,
+}
+
 /// Adds to a screen what its web pages say themselves. A page that doesn't
 /// answer stays as it is.
-pub(super) fn completed(remote: Option<&Remote>, serial: &str, tree: &str) -> Option<String> {
+pub(super) fn completed(remote: Option<&Remote>, serial: &str, tree: &str) -> Option<Completed> {
 	let document = Document::parse(tree).ok()?;
 	let mut edits = Vec::new();
+	let mut needs_browser = false;
 
 	for page in document
 		.descendants()
@@ -102,19 +114,24 @@ pub(super) fn completed(remote: Option<&Remote>, serial: &str, tree: &str) -> Op
 			continue;
 		}
 
-		let Some((mut line, answer)) = ask(remote, serial, page, READ) else {
-			continue;
-		};
-
-		if hidden {
-			let told = until_still(&mut line, answer);
-			edits.extend(told.and_then(|told| shown(page, &told)));
-		} else if let Ok(told) = serde_json::from_value(answer) {
-			edits.extend(filled(page, &told));
+		match ask(remote, serial, page, READ) {
+			Reply::Told(mut line, answer) if hidden => {
+				let told = until_still(&mut line, answer);
+				edits.extend(told.and_then(|told| shown(page, &told)));
+			}
+			Reply::Told(_, answer) => {
+				let told = serde_json::from_value(answer).ok();
+				edits.extend(told.iter().flat_map(|told| filled(page, told)));
+			}
+			Reply::Silent => {}
+			Reply::Nobody => needs_browser |= hidden && !is_covered(page),
 		}
 	}
 
-	Some(edited(tree, edits))
+	Some(Completed {
+		tree: edited(tree, edits),
+		needs_browser,
+	})
 }
 
 /// Types into the input that has the focus in the hidden page on this screen.
@@ -127,8 +144,11 @@ pub(super) fn enter(
 	replace: bool,
 ) -> Option<bool> {
 	let tree = Document::parse(tree).ok()?;
-	let (_, answer) = ask(remote, serial, hidden_page(&tree)?, &typing(text, replace))?;
-	answer.as_bool()
+
+	match ask(remote, serial, hidden_page(&tree)?, &typing(text, replace)) {
+		Reply::Told(_, answer) => answer.as_bool(),
+		Reply::Silent | Reply::Nobody => None,
+	}
 }
 
 fn typing(text: &str, replace: bool) -> String {
@@ -138,19 +158,11 @@ fn typing(text: &str, replace: bool) -> String {
 
 /// Asks the tab that this page is, over a line that stays open. The other tabs
 /// answer null, or nothing at all.
-fn ask(
-	remote: Option<&Remote>,
-	serial: &str,
-	page: Node<'_, '_>,
-	question: &str,
-) -> Option<(Page, Value)> {
-	let answer = |socket: &Socket<'_>, tab: &Tab| -> Result<(Page, Value), Error> {
-		let mut line = socket.open(tab)?;
-		let answer = line.evaluate(question)?;
-		Ok((line, answer))
-	};
+fn ask(remote: Option<&Remote>, serial: &str, page: Node<'_, '_>, question: &str) -> Reply {
+	let sockets = page.attribute("devtools").unwrap_or_default();
+	let mut reply = Reply::Nobody;
 
-	for name in page.attribute("devtools")?.split_whitespace() {
+	for name in sockets.split_whitespace() {
 		let socket = Socket {
 			remote,
 			serial,
@@ -161,14 +173,18 @@ fn ask(
 		let tabs = socket.tabs().unwrap_or_default();
 
 		for tab in likely(tabs, page) {
-			match answer(&socket, &tab) {
-				Ok((line, answer)) if !answer.is_null() => return Some((line, answer)),
-				_ => {}
+			let Ok(mut line) = socket.open(&tab) else {
+				continue;
+			};
+
+			match line.evaluate(question) {
+				Ok(answer) if !answer.is_null() => return Reply::Told(line, answer),
+				_ => reply = Reply::Silent,
 			}
 		}
 	}
 
-	None
+	reply
 }
 
 /// The tabs that this page can be: the ones with its title or with the address
@@ -189,11 +205,32 @@ fn likely(tabs: Vec<Tab>, page: Node<'_, '_>) -> Vec<Tab> {
 		title == Some(&tab.title) || address.is_some_and(|address| tab.url.contains(address))
 	};
 	let known = tabs.iter().any(fits);
+	// A page that waits for an answer to its own question gives none.
+	let most = if is_covered(page) { 1 } else { TABS };
 
 	tabs.into_iter()
 		.filter(|tab| !known || fits(tab))
-		.take(TABS)
+		.take(most)
 		.collect()
+}
+
+/// Whether something to press lies over the middle of a page, such as the
+/// question that a page asks with `confirm`. It would go away with the browser.
+fn is_covered(page: Node<'_, '_>) -> bool {
+	let place = |node: Node<'_, '_>| parse_android_bounds(node.attribute("bounds")?);
+	let Some(whole) = place(page) else {
+		return false;
+	};
+	let edge = (whole.y2 - whole.y1) / 4;
+
+	page.document()
+		.descendants()
+		.filter(|node| node.attribute("clickable") == Some("true"))
+		.filter(|node| !page.ancestors().any(|outer| outer == *node))
+		.filter(|node| !node.ancestors().any(|outer| outer == page))
+		.filter_map(place)
+		.map(|control| control.center().1)
+		.any(|middle| middle > whole.y1 + edge && middle < whole.y2 - edge)
 }
 
 /// Asks a page again until it has loaded and stands still, but not forever.
@@ -419,18 +456,17 @@ mod tests {
 	#[test]
 	fn a_hidden_page_is_written_with_its_elements_below_the_toolbar() {
 		let screen = screen();
-		assert!(is_hidden(&screen));
 		let tree = Document::parse(&screen).unwrap();
 		let edit = shown(hidden_page(&tree).unwrap(), &told(2152)).unwrap();
 		let new = edited(&screen, vec![edit]);
 
-		assert!(!is_hidden(&new));
 		let new = Document::parse(&new).unwrap();
 		let page = new
 			.descendants()
 			.find(|node| node.attribute("text") == Some("Cart & more"))
 			.unwrap();
 		assert_eq!(page.attribute("bounds"), Some("[0,278][1200,2430]"));
+		assert_eq!(hidden_page(&new), None);
 		let [group, gift] = page.children().collect::<Vec<_>>()[..] else {
 			panic!("{page:?}");
 		};
@@ -479,6 +515,26 @@ mod tests {
 
 		assert_eq!(likely(vec![other.clone(), cart.clone()], page), [cart]);
 		assert_eq!(likely(vec![other.clone(); 5], page), vec![other; TABS]);
+	}
+
+	#[test]
+	fn a_page_is_covered_by_its_own_question_and_not_by_the_toolbars() {
+		let button = |top: i64| {
+			format!(
+				r#"<node clickable="true" bounds="[700,{top}][900,{}]"/>"#,
+				top + 100
+			)
+		};
+		let covered = |screen: &str| {
+			let tree = Document::parse(screen).unwrap();
+			is_covered(hidden_page(&tree).unwrap())
+		};
+		let with =
+			|node: &str| screen().replacen("</hierarchy>", &format!("{node}</hierarchy>"), 1);
+
+		assert!(covered(&with(&button(1500))));
+		assert!(!covered(&with(&button(2450))));
+		assert!(!covered(&with(&button(120))));
 	}
 
 	#[test]

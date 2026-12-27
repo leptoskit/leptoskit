@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 
+use self::pages::Completed;
 use super::Error;
 use super::remote;
 use super::remote::Remote;
@@ -92,16 +93,21 @@ pub(super) fn tree(
 	serial: &str,
 	timeout: Duration,
 ) -> Result<String, Error> {
-	let complete =
-		|tree: String| pages::completed(remote, serial, snapshot::clean_xml(&tree)).unwrap_or(tree);
-	let tree = complete(run(remote, serial, "tree", timeout)?);
+	let read = |action: &str| -> Result<Completed, Error> {
+		let tree = run(remote, serial, action, timeout)?;
+		let screen = pages::completed(remote, serial, snapshot::clean_xml(&tree));
+		Ok(screen.unwrap_or(Completed {
+			tree,
+			needs_browser: false,
+		}))
+	};
+	let screen = read("tree")?;
 
-	if !pages::is_hidden(&tree) {
-		return Ok(tree);
+	if screen.needs_browser {
+		return Ok(read("uncover")?.tree);
 	}
 
-	// The page can't be asked, but the helper may get its browser to tell.
-	run(remote, serial, "uncover", timeout).map(complete)
+	Ok(screen.tree)
 }
 
 /// Types into the focused input, in place of what it holds or after it.
