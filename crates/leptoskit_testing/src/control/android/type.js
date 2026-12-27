@@ -1,8 +1,9 @@
 // Types into the focused input of a web page, for browsers that keep the page
 // from the accessibility tree. Answers whether an input took the text, and null
-// for a tab that isn't shown.
+// for a tab that doesn't have the keyboard: with two windows side by side, both
+// show a page.
 ((given, replace) => {
-	if (document.visibilityState !== "visible") return null;
+	if (document.visibilityState !== "visible" || !document.hasFocus()) return null;
 
 	let input = document.activeElement;
 	for (let inner = input; inner; input = inner || input) {

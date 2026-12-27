@@ -139,33 +139,38 @@ pub(super) fn completed(remote: Option<&Remote>, serial: &str, tree: &str) -> Op
 	})
 }
 
-/// Types into the input that has the focus in the hidden page on this screen.
-/// Says whether there was one, or nothing when the page didn't answer.
+/// Types into the input that has the focus in the hidden page on this screen,
+/// and says whether there was one.
 pub(super) fn enter(
 	remote: Option<&Remote>,
 	serial: &str,
 	tree: &str,
 	text: &str,
 	replace: bool,
-) -> Option<bool> {
-	let tree = Document::parse(tree).ok()?;
-
-	let question = typing(text, replace);
-
-	let Reply::Told(mut line, mut answer) = ask(remote, serial, hidden_page(&tree)?, &question)
-	else {
-		return None;
+) -> bool {
+	let Ok(tree) = Document::parse(tree) else {
+		return false;
 	};
-
-	// The input may only just have been touched.
+	let Some(page) = hidden_page(&tree) else {
+		return false;
+	};
+	let question = typing(text, replace);
 	let end = Instant::now() + FOCUS;
 
-	while answer == false && Instant::now() < end {
-		thread::sleep(FOCUS / 10);
-		answer = line.evaluate(&question).ok()?;
-	}
+	// The input may only just have been touched.
+	loop {
+		let reply = ask(remote, serial, page, &question);
 
-	answer.as_bool()
+		if matches!(&reply, Reply::Told(_, answer) if *answer == true) {
+			return true;
+		}
+
+		if matches!(reply, Reply::Nobody) || Instant::now() > end {
+			return false;
+		}
+
+		thread::sleep(FOCUS / 10);
+	}
 }
 
 fn typing(text: &str, replace: bool) -> String {

@@ -130,7 +130,7 @@ pub(super) fn enter(
 	// focus.
 	let screen = snapshot::clean_xml(&answer);
 
-	if screen.is_empty() || pages::enter(remote, serial, screen, text, replace) == Some(true) {
+	if screen.is_empty() || pages::enter(remote, serial, screen, text, replace) {
 		return Ok(());
 	}
 
