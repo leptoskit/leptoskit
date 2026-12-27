@@ -45,6 +45,7 @@ final class Browser {
 				}
 			} catch (IOException | JSONException closed) {
 				// This one lets nobody ask.
+				System.err.println("screen: " + socket + ": " + closed);
 				continue;
 			}
 		}
@@ -85,6 +86,7 @@ final class Browser {
 				}
 			} catch (IOException | JSONException silent) {
 				// A tab in the background doesn't answer. The next one may.
+				System.err.println("screen: " + tab[1] + ": " + silent);
 				continue;
 			}
 		}
