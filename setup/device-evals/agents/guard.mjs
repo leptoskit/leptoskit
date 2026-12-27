@@ -1,0 +1,113 @@
+// Stands between an agent and `lk` on a computer that people use too, and lets
+// it control only the apps that a suite names.
+//
+//   node guard.mjs <lk> '{"kind":"macos","apps":["TextEdit"],"site":"http://…"}' <arguments of lk>
+import { spawn, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+
+const [lk, rules, ...args] = process.argv.slice(2);
+const { kind, apps, site } = JSON.parse(rules);
+const known = new Set(apps.map((app) => app.toLowerCase()));
+
+/** Why a target or a step isn't allowed, or nothing. */
+function refusal(value, key = "") {
+	if (Array.isArray(value)) {
+		return value.map((one) => refusal(one, key)).find(Boolean);
+	}
+	if (value && typeof value === "object") {
+		const { application, ...rest } = value;
+		const app = application?.value ?? application;
+		return (app === undefined ? undefined : refusal(app, "identifier")) ??
+			Object.entries(rest).map(([name, inner]) => refusal(inner, name))
+				.find(Boolean);
+	}
+
+	const text = `${value}`;
+	const isBad = {
+		kind: () => text.replaceAll("-", "_") !== kind,
+		device: () => text !== "" && text !== "host",
+		remote: () => true,
+		identifier: () => !known.has(text.toLowerCase()),
+		url: () => !text.startsWith(site),
+		// Spotlight opens anything.
+		key: () => /(cmd|command|meta)\+space/i.test(text),
+	}[key];
+	return isBad?.() ? `${key} ${text}` : undefined;
+}
+
+const deny = (what) =>
+	`${what} is out of bounds here: only ${apps.join(", ")} may be controlled, on this machine`;
+
+/** The same rules for what stands on the command line. */
+function refusedArguments() {
+	const [group, command = "", ...rest] = args;
+	if (group !== "device") return undefined;
+
+	const flags = { "--app": "identifier", "--kind": "kind", "--url": "url" };
+	const named = rest.flatMap((word, index) => {
+		const [flag, inline] = word.split(/=(.*)/s);
+		const key = flags[flag] ??
+			{ "--device": "device", "--remote": "remote" }[flag];
+		return key ? [[key, inline ?? rest[index + 1] ?? ""]] : [];
+	});
+	const first = rest[0]?.startsWith("-") ? undefined : rest[0];
+	const own = /^(open|start|stop)([-_]app)?$/.test(command)
+		? "identifier"
+		: /^open[-_]url$/.test(command)
+		? "url"
+		: /^press[-_]key$/.test(command)
+		? "key"
+		: undefined;
+	if (own && first) named.push([own, first]);
+	return named.map(([key, value]) => refusal(value, key)).find(Boolean);
+}
+
+if (args[0] === "mcp") {
+	const server = spawn(lk, args, { stdio: ["pipe", "inherit", "inherit"] });
+	const lines = createInterface({ input: process.stdin });
+	lines.on("line", (line) => {
+		let message;
+		try {
+			message = JSON.parse(line);
+		} catch {
+			// The server says what is wrong with it.
+		}
+		const refused = message?.method === "tools/call" &&
+			refusal(message.params?.arguments);
+		if (!refused) return server.stdin.write(`${line}\n`);
+		process.stdout.write(`${
+			JSON.stringify({
+				jsonrpc: "2.0",
+				id: message.id,
+				result: {
+					isError: true,
+					content: [{ type: "text", text: deny(refused) }],
+				},
+			})
+		}\n`);
+	});
+	lines.on("close", () => server.stdin.end());
+	server.on("exit", (code) => process.exit(code ?? 1));
+} else {
+	let refused = refusedArguments();
+	let input;
+	if (!refused && args[0] === "device" && args[1] === "run") {
+		const file = args.slice(2).find((word) => word.endsWith(".json"));
+		input = readFileSync(file ?? 0, "utf8");
+		try {
+			refused = refusal(JSON.parse(input));
+		} catch {
+			// `lk` says what is wrong with it.
+		}
+	}
+	if (refused) {
+		console.error(`error: ${deny(refused)}`);
+		process.exit(2);
+	}
+	const done = spawnSync(lk, args, {
+		stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"],
+		input,
+	});
+	process.exit(done.status ?? 1);
+}

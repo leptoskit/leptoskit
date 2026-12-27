@@ -210,6 +210,7 @@ async function attempt(task, directory) {
 	const run = await AGENTS[options.agent]({
 		...options,
 		lk,
+		guard: suite.guard?.(context),
 		prompt,
 		work,
 		directory,

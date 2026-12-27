@@ -1890,6 +1890,12 @@ fn capabilities(target: &Target) -> BTreeMap<String, Value> {
 		);
 	}
 
+	if target.kind == TargetKind::Macos {
+		// Every command is a session of its own. Without this each one starts the
+		// app anew and quits it afterwards, and with it whatever wasn't saved.
+		capabilities.insert("appium:noReset".to_owned(), Value::Bool(true));
+	}
+
 	capabilities.extend(target.capabilities.clone());
 	capabilities
 }
