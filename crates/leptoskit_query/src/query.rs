@@ -228,7 +228,8 @@ pub(crate) struct Query<K, T, E> {
 	in_flight: Mutex<Option<InFlight>>,
 	fetch_generation: AtomicU64,
 	/// When this client's last fetch settled, with data or an error, in
-	/// epoch milliseconds. Data written another way does not move it.
+	/// epoch milliseconds, unless the query was invalidated since. Data
+	/// written another way does not move it.
 	settled_at: Mutex<Option<u64>>,
 	/// Cancels the cleanup waiting to drop this query, so at most one is ever
 	/// pending.
@@ -325,10 +326,6 @@ where
 	/// Whether a fetch of this query settled less than `window` ago and
 	/// nothing has invalidated it since.
 	pub(crate) fn settled_within(&self, window: Duration) -> bool {
-		if self.signals.meta.with_untracked(|meta| meta.is_invalidated) {
-			return false;
-		}
-
 		self.settled_at
 			.lock()
 			.is_some_and(|settled_at| now_ms().saturating_sub(settled_at) < millis(window))
@@ -756,6 +753,7 @@ where
 
 	/// Marks the data stale regardless of age.
 	pub(crate) fn invalidate(&self) {
+		*self.settled_at.lock() = None;
 		self.update_meta(|meta| meta.is_invalidated = true);
 	}
 
