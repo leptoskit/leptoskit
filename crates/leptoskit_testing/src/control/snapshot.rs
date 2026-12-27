@@ -2464,10 +2464,10 @@ mod tests {
 
 		assert!(
 			shown
-				.text
+				.output
 				.contains(r#"webview "Web View" value="contents unknown""#),
 			"{}",
-			shown.text
+			shown.output
 		);
 	}
 
