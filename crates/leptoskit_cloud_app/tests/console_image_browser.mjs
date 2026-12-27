@@ -4,7 +4,7 @@
 // Sign in through the sheet, with a wrong address and a wrong code on the
 // way. Recover and reach `/device`. A wrong terminal code expires and a
 // right one asks for explicit approval, which the terminal's own token
-// exchange must wait for. Continue opens the organisation. A starter project
+// exchange must wait for. Projects opens the organisation. A starter project
 // is created, its card turns, its page and environment open, and a reload
 // keeps the session. Sign out returns to a signed-out console, and a direct
 // `/device?user_code=…` link still asks before it approves.
@@ -20,7 +20,7 @@
 // on loopback. No credential is real and no deployment is made.
 //
 // Against the published image on Linux, set LEPTOSKIT_CLOUD_CONTROL_IMAGE to
-// the digest-pinned control image and run this file with deno test and the
+// the digest-pinned control image (or a local image's `sha256:` ID) and run this file with deno test and the
 // env, read, net, run, and write permissions. The image needs host networking
 // so it can reach this process's mail sink. For a local build, set
 // LEPTOSKIT_CLOUD_CONTROL_BIN and LEPTOSKIT_CLOUD_SITE instead.
@@ -71,6 +71,7 @@ import {
 	waitInPage,
 	waitReady,
 	WASM_PROBE,
+	WORDS,
 } from "./console_image_harness.mjs";
 
 const IMAGE = Deno.env.get("LEPTOSKIT_CLOUD_CONTROL_IMAGE");
@@ -80,7 +81,9 @@ const SIGN_IN = Deno.env.get("LEPTOSKIT_CLOUD_SIGN_IN") ?? "ui";
 
 const LOAD_TIMEOUT_MS = 30_000;
 const DOCKER_UID_FALLBACK = 65532;
-const IMAGE_DIGEST = /^[^\s@]+@sha256:[a-f0-9]{64}$/;
+/// A registry digest, or the ID of an image built on this machine: either
+/// names one image for good.
+const IMAGE_DIGEST = /^([^\s@]+@)?sha256:[a-f0-9]{64}$/;
 
 /// The console's client as the shell loader names it
 /// (`crates/leptoskit_web/src/html.rs`).
@@ -105,10 +108,14 @@ const WRONG_CODE_STATUS = new RegExp(`(${HTTP_BAD_REQUEST}|${HTTP_NOT_FOUND})`);
 const APPROVAL_SHEET = `(() => {
 	if (location.pathname !== "/device") return null;
 	if (!new URLSearchParams(location.search).has("user_code")) return null;
-	if (!document.body.innerText.includes("Does your terminal show this code?")) return null;
-	if (!document.body.innerText.includes("Approve this terminal")) return null;
+	if (!${WORDS}.includes("Does your terminal show this code?")) return null;
+	if (!${WORDS}.includes("Approve this terminal")) return null;
 	return document.querySelector("[data-testid=device-code]")?.textContent ?? "";
 })()`;
+
+/// The time left before another emailed code can be sent, such as `0:24`.
+const TIME_LEFT =
+	`(${WORDS}.match(/You can send a new one in\\s+(\\d+:\\d\\d)/)?.[1] ?? null)`;
 
 /// Whether a page error is the browser reporting one of those wrong-code
 /// answers rather than a failure of the package.
@@ -169,10 +176,13 @@ async function signInThroughSheet(page, inbox) {
 		`location.pathname === "/sign-in/email" && document.querySelector("#sign-in-code")`,
 		"the emailed-code sheet",
 	);
+	// Pressed during its wait, the button says the time left instead of
+	// sending. The time has to move: a timer the page dropped leaves it still.
+	await clickText(page, "Send a new code");
+	const wait = await waitInPage(page, TIME_LEFT, "the time until a new code");
 	await waitInPage(
 		page,
-		`document.body.innerText.includes("Send another code") &&
-			!document.body.innerText.includes("Send another code in 0:30")`,
+		`(${TIME_LEFT} ?? ${JSON.stringify(wait)}) !== ${JSON.stringify(wait)}`,
 		"the resend countdown to tick",
 	);
 	await fill(page, "#sign-in-code", "AAAA-AAAA");
@@ -182,7 +192,7 @@ async function signInThroughSheet(page, inbox) {
 	await clickText(page, "Continue");
 	await waitInPage(
 		page,
-		`location.pathname === "/device" && document.body.innerText.includes("Enter the code your terminal shows.")`,
+		`location.pathname === "/device" && ${WORDS}.includes("Enter the code your terminal shows.")`,
 		"the device code sheet after signing in",
 	);
 }
@@ -201,7 +211,7 @@ async function deviceThroughSheet(page, flow) {
 	await clickText(page, "Enter a different code →");
 	await waitInPage(
 		page,
-		`location.pathname === "/device" && document.body.innerText.includes("Enter the code your terminal shows.")`,
+		`location.pathname === "/device" && ${WORDS}.includes("Enter the code your terminal shows.")`,
 		"the device code sheet",
 	);
 	await fill(page, "#device-code-input", flow.userCode);
@@ -220,27 +230,27 @@ async function deviceThroughSheet(page, flow) {
 	await clickText(page, "Approve this terminal");
 	await waitForText(
 		page,
-		"Your terminal is signed in.",
+		"Your terminal is signed in",
 		"the approved sheet",
 	);
 	await terminalSignedIn(flow, "after the person approves");
 }
 
-/// Continue opens the organisation; a starter project is made through the
+/// Projects opens the organisation; a starter project is made through the
 /// console's own RPC, its card turns, its page and environment open, and a
 /// reload keeps the session.
 async function projectThroughConsole(page) {
 	step("opening the organisation and a starter project");
 	const href = await page.evaluate(`(() => {
-		const control = [...document.querySelectorAll("a")].find((element) =>
-			element.textContent.trim() === "Continue" &&
+		const control = [...document.querySelectorAll("a")].findLast((element) =>
+			element.textContent.trim() === "Projects" &&
 			element.getBoundingClientRect().width > 0
 		);
 		return control?.getAttribute("href") ?? null;
 	})()`);
 	assert(
 		href && /^\/[^/]+$/.test(href),
-		`the approved sheet's Continue should link the organisation: ${href}`,
+		`the approved sheet's Projects should link the organisation: ${href}`,
 	);
 
 	const organization = href.slice(1);
@@ -264,7 +274,7 @@ async function projectThroughConsole(page) {
 		`creating the starter project failed: ${created.status} ${created.text}`,
 	);
 
-	await clickText(page, "Continue");
+	await clickText(page, "Projects", { last: true });
 	await waitInPage(
 		page,
 		`location.pathname === ${
@@ -280,7 +290,7 @@ async function projectThroughConsole(page) {
 	await page.click('[data-testid="turn-back:project-starter"]');
 	await waitInPage(
 		page,
-		`document.body.innerText.includes("Starter") && !document.body.innerText.includes("Workings: Starter")`,
+		`${WORDS}.includes("Starter") && !${WORDS}.includes("Workings: Starter")`,
 		"the project card's front",
 	);
 	await clickText(page, "Starter");
@@ -317,7 +327,7 @@ async function projectThroughConsole(page) {
 		page,
 		`location.pathname === ${
 			JSON.stringify(environmentPath)
-		} && document.body.innerText.includes("Nothing has shipped to production yet.")`,
+		} && ${WORDS}.includes("Nothing has shipped to production yet.")`,
 		"the environment page after reload",
 	);
 }
@@ -379,7 +389,7 @@ async function directDeviceLink(
 	await clickText(page, "Approve this terminal");
 	await waitForText(
 		page,
-		"Your terminal is signed in.",
+		"Your terminal is signed in",
 		"the approved sheet from the direct link",
 	);
 	await terminalSignedIn(flow, "after the direct link's approval");
@@ -664,7 +674,7 @@ async function openSignedInDevice(page, origin) {
 	await page.send("Page.navigate", { url: `${origin}/device` });
 	await waitInPage(
 		page,
-		`location.pathname === "/device" && document.body.innerText.includes("Enter the code your terminal shows.")`,
+		`location.pathname === "/device" && ${WORDS}.includes("Enter the code your terminal shows.")`,
 		"the device code sheet",
 	);
 }

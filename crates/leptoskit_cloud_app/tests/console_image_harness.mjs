@@ -27,6 +27,10 @@ const DEVICE_POLL_DELAY_MS = 6_000;
 const DEVICE_TOKEN_TIMEOUT_MS = 30_000;
 const DEVICE_TOKEN_INTERVAL_MS = 6_000;
 
+/// The page's visible words. The console keeps some words together with
+/// no-break spaces, which read as spaces here.
+export const WORDS = `document.body.innerText.replaceAll("\\u00a0", " ")`;
+
 /// The test catalogue's one plan, the one every organisation starts on.
 export const CATALOGUE = JSON.stringify({
 	currency: "usd",
@@ -578,7 +582,9 @@ export async function clickText(page, label, { last = false } = {}) {
 		`() => {
 			const controls = [...document.querySelectorAll("button, a, [role=button]")]
 				.filter((element) =>
-					element.textContent.trim() === ${JSON.stringify(label)} &&
+					element.textContent.replaceAll("\\u00a0", " ").trim() === ${
+			JSON.stringify(label)
+		} &&
 					element.getBoundingClientRect().width > 0
 				);
 			const control = controls${last ? "[controls.length - 1]" : "[0]"};
@@ -619,7 +625,7 @@ export async function waitForText(
 ) {
 	await waitInPage(
 		page,
-		`document.body.innerText.includes(${JSON.stringify(text)})`,
+		`${WORDS}.includes(${JSON.stringify(text)})`,
 		description,
 		timeout,
 	);

@@ -685,6 +685,7 @@ read_pods() {
 # as soon as it starts is ready each time it is started again. Only a worker's
 # own last words are shown, which it writes to be read here; this log is
 # public.
+# shellcheck disable=SC2016 # The dollar signs are jq variables.
 JQ_STOPS='
 	def restarts($pods):
 		[($pods.items // [])[] | .metadata as $m
