@@ -5,6 +5,7 @@ import android.os.Build;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,6 +20,9 @@ final class Tree {
 	private final StringBuilder xml = new StringBuilder();
 	private final List<AccessibilityNodeInfo> layers = new ArrayList<>();
 	private final Map<AccessibilityNodeInfo, String> told = new HashMap<>();
+	private AccessibilityNodeInfo hidden;
+	private Page page;
+	private Rect pagePlace;
 	private final Rect screen;
 
 	Tree(Rect screen, int rotation) {
@@ -37,7 +41,14 @@ final class Tree {
 	/** Adds a window, given its outermost element. */
 	void add(AccessibilityNodeInfo root) {
 		layers.add(root);
-		askPages(root, 0);
+		askPages(root, root, 0);
+	}
+
+	/** Says what is on a web page whose own element holds nothing. */
+	void fill(AccessibilityNodeInfo hidden, Page page, Rect place) {
+		this.hidden = hidden;
+		this.page = page;
+		this.pagePlace = place;
 	}
 
 	/** The whole tree. */
@@ -52,20 +63,35 @@ final class Tree {
 	}
 
 	/** Looks for web pages, and asks them what their trees leave out. */
-	private void askPages(AccessibilityNodeInfo node, int depth) {
+	private void askPages(AccessibilityNodeInfo root, AccessibilityNodeInfo node, int depth) {
 		if ("android.webkit.WebView".equals(String.valueOf(node.getClassName()))) {
 			List<AccessibilityNodeInfo> controls = new ArrayList<>();
 			collect(node, depth, controls);
 
 			if (!controls.isEmpty()) {
-				told.putAll(Page.ask(node, controls));
+				ask(Page.read(Browser.of(node, root)), node, controls);
 			}
 
 			return;
 		}
 
 		for (AccessibilityNodeInfo inner : shown(node, depth).values()) {
-			askPages(inner, depth + 1);
+			askPages(root, inner, depth + 1);
+		}
+	}
+
+	private void ask(
+		Page page, AccessibilityNodeInfo node, List<AccessibilityNodeInfo> controls) {
+		Rect corner = new Rect();
+		node.getBoundsInScreen(corner);
+
+		for (AccessibilityNodeInfo control : controls) {
+			String attribute = Page.hidesTick(control) ? "checked" : "range";
+			String says = page == null ? "" : page.about(control, corner, attribute);
+
+			if (!says.isEmpty()) {
+				told.put(control, says);
+			}
 		}
 	}
 
@@ -98,6 +124,12 @@ final class Tree {
 	}
 
 	private void node(AccessibilityNodeInfo node, int index, int depth) {
+		if (node.equals(hidden)) {
+			page(index);
+
+			return;
+		}
+
 		Rect bounds = new Rect();
 		node.getBoundsInScreen(bounds);
 
@@ -133,6 +165,50 @@ final class Tree {
 		}
 
 		xml.append("</node>");
+	}
+
+	private void page(int index) {
+		String owner = String.valueOf(hidden.getPackageName());
+		xml.append("<node");
+		attribute("index", String.valueOf(index));
+		attribute("text", page.title);
+		attribute("class", "android.webkit.WebView");
+		attribute("package", owner);
+		attribute("focusable", hidden.isFocusable());
+		attribute("focused", hidden.isFocused());
+		attribute("scrollable", page.scrollable);
+		attribute("bounds", pagePlace.toShortString());
+		xml.append('>');
+		int open = 0;
+
+		for (Page.Element element : page.elements) {
+			for (; open > element.depth; open -= 1) {
+				xml.append("</node>");
+			}
+
+			element(element, owner);
+			open += 1;
+		}
+
+		for (; open >= 0; open -= 1) {
+			xml.append("</node>");
+		}
+	}
+
+	private void element(Page.Element element, String owner) {
+		Rect bounds = new Rect(element.place);
+		bounds.offset(pagePlace.left, pagePlace.top);
+		xml.append("<node");
+		attribute("package", owner);
+		attribute("bounds", bounds.toShortString());
+		Iterator<String> names = element.attributes.keys();
+
+		while (names.hasNext()) {
+			String name = names.next();
+			attribute(name, element.attributes.optString(name));
+		}
+
+		xml.append('>');
 	}
 
 	private void tick(AccessibilityNodeInfo node) {

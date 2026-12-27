@@ -51,13 +51,14 @@ public final class Screen {
 
 			switch (command) {
 				case "tree":
+					Page.reader = argument;
 					tree(out);
 					break;
 				case "type":
-					type(argument, false);
+					type(argument, false, args.length > 2 ? decoded(args[2]) : "");
 					break;
 				case "replace":
-					type(argument, true);
+					type(argument, true, args.length > 2 ? decoded(args[2]) : "");
 					break;
 				case "apps":
 					apps(out);
@@ -178,7 +179,13 @@ public final class Screen {
 	private static void tree(PrintStream out) throws Exception {
 		UiAutomation automation = connect();
 		settle(automation);
-		AccessibilityNodeInfo root = HiddenPage.shown(automation, root(automation));
+		AccessibilityNodeInfo root = root(automation);
+		AccessibilityNodeInfo hidden = HiddenPage.empty(root);
+		Page page = hidden == null ? null : Page.readStill(Browser.of(hidden, root));
+
+		if (page == null) {
+			root = HiddenPage.shown(automation, root);
+		}
 
 		Display display =
 			((DisplayManager) context().getSystemService(Context.DISPLAY_SERVICE))
@@ -189,6 +196,10 @@ public final class Screen {
 		Tree tree = new Tree(new Rect(0, 0, size.x, size.y), display.getRotation());
 		AccessibilityWindowInfo front = root.getWindow();
 		tree.add(root);
+
+		if (page != null) {
+			tree.fill(hidden, page, HiddenPage.place(root, hidden, page.height));
+		}
 
 		for (AccessibilityWindowInfo window : automation.getWindows()) {
 			if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
@@ -205,9 +216,16 @@ public final class Screen {
 		out.println(tree.written());
 	}
 
-	/** Puts text into the focused input, after what it holds or in its place. */
-	private static void type(String text, boolean replace) throws Exception {
-		AccessibilityNodeInfo input = focused(connect());
+	/**
+	 * Puts text into the focused input, after what it holds or in its place. The
+	 * expression does the same in a web page that hides its inputs.
+	 */
+	private static void type(String text, boolean replace, String expression) throws Exception {
+		AccessibilityNodeInfo input = focused(connect(), expression);
+
+		if (input == null) {
+			return;
+		}
 
 		String before = "";
 		boolean empty =
@@ -227,14 +245,24 @@ public final class Screen {
 		}
 	}
 
-	/** The focused input. It may only just have been touched. */
-	private static AccessibilityNodeInfo focused(UiAutomation automation) throws Exception {
+	/**
+	 * The focused input, or null when a hidden page has it and took the text. It
+	 * may only just have been touched.
+	 */
+	private static AccessibilityNodeInfo focused(UiAutomation automation, String expression)
+		throws Exception {
 		for (int attempt = 0; attempt < 10; attempt += 1) {
-			AccessibilityNodeInfo input =
-				root(automation).findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+			AccessibilityNodeInfo root = root(automation);
+			AccessibilityNodeInfo input = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
 
 			if (input != null && input.isEditable()) {
 				return input;
+			}
+
+			AccessibilityNodeInfo hidden = HiddenPage.empty(root);
+
+			if (hidden != null && Boolean.TRUE.equals(Browser.of(hidden, root).ask(expression))) {
+				return null;
 			}
 
 			Thread.sleep(100);

@@ -21,6 +21,13 @@ use super::tools::ToolOutput;
 
 const DEX: &[u8] = include_bytes!("android/screen.dex");
 
+/// Tells what a web page shows, where its browser doesn't.
+const READ_PAGE: &str = include_str!("android/page.js");
+
+/// Types into a web page, where its browser doesn't show the input. It is a
+/// function of the text and of whether that replaces what the input holds.
+const TYPE_IN_PAGE: &str = include_str!("android/type.js");
+
 /// What the shell answers when the helper isn't on the device yet.
 const ABSENT: i32 = 97;
 
@@ -88,7 +95,7 @@ pub(super) fn tree(
 	serial: &str,
 	timeout: Duration,
 ) -> Result<String, Error> {
-	run(remote, serial, "tree", timeout)
+	run(remote, serial, &format!("tree {}", encoded(READ_PAGE)), timeout)
 }
 
 /// Types into the focused input, in place of what it holds or after it.
@@ -100,8 +107,26 @@ pub(super) fn enter(
 	timeout: Duration,
 ) -> Result<(), Error> {
 	let action = if replace { "replace" } else { "type" };
-	let text = base64::engine::general_purpose::STANDARD.encode(text);
-	run(remote, serial, &format!("{action} {text}"), timeout).map(|_| ())
+	let expression = encoded(&type_in_page(text, replace));
+	let text = encoded(text);
+	run(
+		remote,
+		serial,
+		&format!("{action} {text} {expression}"),
+		timeout,
+	)
+	.map(|_| ())
+}
+
+fn type_in_page(text: &str, replace: bool) -> String {
+	let function = TYPE_IN_PAGE.trim_end().trim_end_matches(';');
+	let text = serde_json::Value::from(text);
+	format!("{function}\n({text}, {replace})")
+}
+
+/// Any text as one word for the shell.
+fn encoded(text: &str) -> String {
+	base64::engine::general_purpose::STANDARD.encode(text)
 }
 
 /// Lists the apps with an icon: on each line a package, a tab, and the name

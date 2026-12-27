@@ -22,7 +22,7 @@ final class DevTools {
 	// Long enough for a page that is busy; a tab in the background never answers.
 	private static final int ANSWER_MS = 700;
 	private static final int LONGEST_HEADERS = 16 * 1024;
-	private static final int LONGEST_MESSAGE = 1024 * 1024;
+	private static final int LONGEST_MESSAGE = 4 * 1024 * 1024;
 
 	private static final Pattern LENGTH =
 		Pattern.compile("content-length: *(\\d{1,7})\\b", Pattern.CASE_INSENSITIVE);
@@ -41,8 +41,12 @@ final class DevTools {
 
 	private DevTools() {}
 
-	/** The addresses of a browser's open tabs, those with this title first. */
-	static List<String> tabs(String socket, String title) throws IOException, JSONException {
+	/**
+	 * Where to ask a browser's open tabs. Those with this title and this address
+	 * come first, and after them the ones that were used last.
+	 */
+	static List<String> tabs(String socket, String title, String address)
+		throws IOException, JSONException {
 		List<String> tabs = new ArrayList<>();
 		int named = 0;
 		JSONArray list = list(socket);
@@ -55,13 +59,19 @@ final class DevTools {
 				continue;
 			}
 
-			boolean first = tab.optString("title").equals(title);
-			String address = tab.getString("webSocketDebuggerUrl").substring(path);
-			tabs.add(first ? named : tabs.size(), address);
+			boolean first =
+				tab.optString("title").equals(title) || isAt(tab.optString("url"), address);
+			String place = tab.getString("webSocketDebuggerUrl").substring(path);
+			tabs.add(first ? named : tabs.size(), place);
 			named += first ? 1 : 0;
 		}
 
 		return tabs;
+	}
+
+	/** Whether this is the address that a browser's bar shows, which leaves out its start. */
+	private static boolean isAt(String url, String shown) {
+		return !shown.isEmpty() && url.replaceFirst("/$", "").endsWith(shown.replaceFirst("/$", ""));
 	}
 
 	private static JSONArray list(String socket) throws IOException, JSONException {
@@ -81,8 +91,8 @@ final class DevTools {
 		}
 	}
 
-	/** Runs an expression in a tab. Its value is null unless it is a list. */
-	static JSONArray evaluate(String socket, String tab, String expression)
+	/** Runs an expression in a tab. Null when that is its value, or it has none. */
+	static Object evaluate(String socket, String tab, String expression)
 		throws IOException, JSONException {
 		JSONObject parameters =
 			new JSONObject().put("expression", expression).put("returnByValue", true);
@@ -112,7 +122,9 @@ final class DevTools {
 				answer = new JSONObject(read(in));
 			}
 
-			return answer.getJSONObject("result").getJSONObject("result").optJSONArray("value");
+			JSONObject result = answer.getJSONObject("result").getJSONObject("result");
+
+			return result.isNull("value") ? null : result.get("value");
 		}
 	}
 
