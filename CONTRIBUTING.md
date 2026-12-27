@@ -15,28 +15,28 @@ devenv shell fix:all       # autofix everything fixable
 
 A Cursor cloud agent prepares the same shell with `.cursor/install.sh`: single-user Nix (flakes and `nix-command` on), devenv on `PATH` for login and non-login shells, and the public devenv and nix-community binary caches so the shell is substituted instead of built from source. The script is safe to run again. It then runs `devenv shell -- true` and `install:all`. macOS, iOS, Windows, Android emulators, and the HarmonyOS device SDK are not part of that Linux VM. Pull requests do not run those journeys either.
 
-| Script                 | What it does                                                                   |
-| ---------------------- | ------------------------------------------------------------------------------ |
-| `lint:clippy`          | clippy on this machine's target, failing on any warning, cargo's own included. |
-| `lint:clippy:wasm`     | clippy for the browser and guest code, which only compiles for wasm.           |
-| `lint:monostyle`       | Holds the tree to monostyle's 80 floor and `devenv.nix` to 100.                |
-| `test:sdk`             | Runs all generated clients against the live server; missing toolchains fail.   |
-| `test:projects`        | Runs generated DB, auth and universal apps; missing tools or journeys fail.    |
-| `test:browser`         | Runs the `leptoskit_testing_library` suite in Chrome.                          |
-| `test:mutants`         | Names the changes to this branch's code that no test notices (below).          |
-| `coverage:all`         | Workspace coverage, held to the coverage gate (below).                         |
-| `docs:build`           | Builds the docs site into `docs/dist`.                                         |
-| `docs:serve`           | Serves the docs site on port 4400, rebuilt and reloaded on edits.              |
-| `schema:update`        | Regenerates the public configuration schemas from the Rust types.              |
-| `schema:check`         | Fails when the committed schemas drift from the Rust types.                    |
-| `ios_sim_run`          | Runs the platform probe on the iOS simulator.                                  |
-| `android_emulator_run` | Runs the platform probe on an Android device or emulator.                      |
-| `test:harmonyos`       | Checks HarmonyOS render mutations and widget state without an SDK.             |
-| `bench:build`          | Benchmarks cached and incremental web builds with `hyperfine`.                 |
-| `benchmark:docs`       | Reruns the comparison benchmarks and regenerates the docs tables.              |
-| `security:zizmor`      | Audits the GitHub Actions workflows and composite actions offline.             |
+| Script                 | What it does                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| `lint:clippy`          | clippy on this machine's target, failing on any warning, cargo's own included.             |
+| `lint:clippy:wasm`     | clippy for the browser and guest code, which only compiles for wasm.                       |
+| `lint:monostyle`       | Holds the tree to Monostyle's 80 readability and complexity floor and `devenv.nix` to 100. |
+| `test:sdk`             | Runs all generated clients against the live server; missing toolchains fail.               |
+| `test:projects`        | Runs generated DB, auth and universal apps; missing tools or journeys fail.                |
+| `test:browser`         | Runs the `leptoskit_testing_library` suite in Chrome.                                      |
+| `test:mutants`         | Names the changes to this branch's code that no test notices (below).                      |
+| `coverage:all`         | Workspace coverage, held to the coverage gate (below).                                     |
+| `docs:build`           | Builds the docs site into `docs/dist`.                                                     |
+| `docs:serve`           | Serves the docs site on port 4400, rebuilt and reloaded on edits.                          |
+| `schema:update`        | Regenerates the public configuration schemas from the Rust types.                          |
+| `schema:check`         | Fails when the committed schemas drift from the Rust types.                                |
+| `ios_sim_run`          | Runs the platform probe on the iOS simulator.                                              |
+| `android_emulator_run` | Runs the platform probe on an Android device or emulator.                                  |
+| `test:harmonyos`       | Checks HarmonyOS render mutations and widget state without an SDK.                         |
+| `bench:build`          | Benchmarks cached and incremental web builds with `hyperfine`.                             |
+| `benchmark:docs`       | Reruns the comparison benchmarks and regenerates the docs tables.                          |
+| `security:zizmor`      | Audits the GitHub Actions workflows and composite actions offline.                         |
 
-Git hooks are installed by devenv. The pre-commit hook scans staged changes for secrets and formats the workspace with `fix:format`; the pre-push hook scans the commits actually being pushed for secrets and checks formatting of the files they change, querying the actual push URL for new branches instead of local tracking refs. CI runs the heavier checks on every pull request. `devenv shell lint:push` runs the full local lint and test suite by hand.
+Git hooks are installed by devenv. The pre-commit hook scans staged changes for secrets and formats the workspace with `fix:format`; the pre-push hook scans the commits actually being pushed for secrets, checks formatting of the files they change, and blocks Monostyle readability drops against each commit's merge-base with `origin/main` (skipping with a message when that merge-base is unavailable). For new branches it queries the actual push URL instead of local tracking refs. CI checks pull request merges against `HEAD^1` and runs the heavier checks on every pull request. `devenv shell lint:push` runs the full local lint and test suite by hand.
 
 Editor settings live in `setup/editors`. Run `setup:vscode` or `setup:helix` to copy them into place.
 

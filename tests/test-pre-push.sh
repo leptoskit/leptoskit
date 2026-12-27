@@ -419,6 +419,93 @@ if find "$many_tmp" -maxdepth 1 -name 'leptoskit-pre-push*' -print -quit | grep 
 	fail "many-ref pre-push temp files were not cleaned up"
 fi
 
+# A readability drop on a pushed branch that is not checked out blocks the push,
+# and a deletion-only push skips the monostyle scan.
+mono_origin="$root/mono-origin.git"
+mono_work="$root/mono-work"
+mono_tmp="$root/mono-tmp"
+mono_log="$root/mono-stub.log"
+mkdir -p "$mono_tmp"
+
+git init --bare -q "$mono_origin"
+git init -q -b main "$mono_work"
+git -C "$mono_work" remote add origin "$mono_origin"
+mkdir -p "$mono_work/setup/scripts"
+
+cat >"$mono_work/setup/scripts/monostyle_check.sh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"${MONOSTYLE_STUB_LOG:?}"
+if [ "${1:-}" != "compare" ] || [ "$#" -ne 3 ]; then
+	echo "stub monostyle: unexpected arguments: $*" >&2
+	exit 2
+fi
+head="$2"
+base="$3"
+if git cat-file -e "$head:readability-drop" 2>/dev/null; then
+	echo "monostyle: base=90 head=85 delta=-5"
+	echo "error: head $head readability dropped relative to base (base=90 head=85 delta=-5)" >&2
+	exit 1
+fi
+echo "monostyle: base=90 head=90 delta=0"
+STUB
+chmod +x "$mono_work/setup/scripts/monostyle_check.sh"
+
+cp -- "$repo_root/rustfmt.toml" "$repo_root/dprint.json" "$mono_work/"
+printf '# Monostyle hook test repository\n\nDisposable and formatted.\n' >"$mono_work/README.md"
+git -C "$mono_work" add .
+git -C "$mono_work" commit -q -m "base"
+git -C "$mono_work" push origin main >"$root/mono-root.log" 2>&1 ||
+	{
+		cat "$root/mono-root.log" >&2
+		fail "monostyle test root push failed"
+	}
+
+cp -- "$hook_source" "$mono_work/.git/hooks/pre-push"
+chmod +x "$mono_work/.git/hooks/pre-push"
+mono_main_sha="$(git -C "$mono_work" rev-parse main)"
+git -C "$mono_work" update-ref refs/remotes/origin/main "$mono_main_sha"
+
+git -C "$mono_work" checkout -q -b mono-clean main
+printf '# Monostyle clean branch\n\nFormatted.\n' >"$mono_work/clean.md"
+git -C "$mono_work" add clean.md
+git -C "$mono_work" commit -q -m "clean branch"
+export MONOSTYLE_STUB_LOG="$mono_log"
+TMPDIR="$mono_tmp" git -C "$mono_work" push origin mono-clean >"$root/mono-clean.log" 2>&1 ||
+	{
+		cat "$root/mono-clean.log" >&2
+		fail "clean monostyle branch push failed"
+	}
+grep -q "Currently running: monostyle" "$root/mono-clean.log" || fail "clean push did not run monostyle"
+[ -f "$mono_log" ] || fail "clean push did not invoke the monostyle stub"
+
+git -C "$mono_work" checkout -q -b mono-drop main
+printf 'drop\n' >"$mono_work/readability-drop"
+git -C "$mono_work" add readability-drop
+git -C "$mono_work" commit -q -m "lower readability"
+mono_drop_sha="$(git -C "$mono_work" rev-parse mono-drop)"
+git -C "$mono_work" checkout -q main
+: >"$mono_log"
+
+if TMPDIR="$mono_tmp" git -C "$mono_work" push origin mono-drop >"$root/mono-drop.log" 2>&1; then
+	fail "mono-drop push should have been rejected"
+fi
+echo "rejected: mono-drop"
+grep -q "readability dropped relative to base" "$root/mono-drop.log" || fail "mono-drop did not report the readability drop"
+grep -q "compare $mono_drop_sha $mono_main_sha" "$mono_log" || fail "mono-drop compared against the wrong commit"
+! ref_exists "$mono_origin" refs/heads/mono-drop || fail "rejected mono-drop branch appeared on origin"
+
+: >"$mono_log"
+
+if ! TMPDIR="$mono_tmp" git -C "$mono_work" push origin :mono-clean >"$root/mono-delete.log" 2>&1; then
+	cat "$root/mono-delete.log" >&2
+	fail "deletion-only push failed"
+fi
+[ ! -s "$mono_log" ] || fail "deletion-only push invoked monostyle"
+! grep -q "Currently running:" "$root/mono-delete.log" || fail "deletion-only push ran a scan"
+! ref_exists "$mono_origin" refs/heads/mono-clean || fail "deletion-only push did not remove the branch"
+unset MONOSTYLE_STUB_LOG
+
 # Malformed input is refused rather than silently passing the push.
 printf 'refs/heads/main not-a-sha refs/heads/main 0000000000000000000000000000000000000000\n' >"$root/malformed-input"
 if (

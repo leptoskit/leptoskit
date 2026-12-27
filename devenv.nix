@@ -1379,8 +1379,34 @@ in
             )
           fi
         done
+
+        monostyle_script="$repo_root/setup/scripts/monostyle_check.sh"
+        if [ ! -f "$monostyle_script" ]; then
+          echo "monostyle: skipping readability check; $monostyle_script is missing from this checkout"
+        elif ! git rev-parse --verify --quiet "refs/remotes/origin/main^{commit}" >/dev/null; then
+          echo "monostyle: skipping readability check; refs/remotes/origin/main is not available locally"
+        else
+          declare -A seen_monostyle_commit=()
+          for local_commit in "''${spec_commits[@]}"; do
+            if [ -n "''${seen_monostyle_commit[$local_commit]:-}" ]; then
+              continue
+            fi
+            seen_monostyle_commit[$local_commit]=1
+            if ! base="$(git merge-base "$local_commit" refs/remotes/origin/main 2>/dev/null)"; then
+              echo "monostyle: skipping $local_commit; no merge-base with refs/remotes/origin/main"
+              continue
+            fi
+            if [ "$base" = "$local_commit" ]; then
+              echo "monostyle: skipping $local_commit; it is the merge-base with refs/remotes/origin/main"
+              continue
+            fi
+            echo "Currently running: monostyle"
+            PATH="${pkgs.jq}/bin:$PATH" MONOSTYLE_BIN="${monostyle}/bin/monostyle" \
+              bash "$monostyle_script" compare "$local_commit" "$base"
+          done
+        fi
       '';
-      description = "Scan pushed commits for secrets and check changed-file formatting.";
+      description = "Scan pushed commits for secrets, check changed-file formatting, and block readability drops.";
       binary = "bash";
     };
     "lint:push" = {
@@ -1448,9 +1474,8 @@ in
       exec = ''
         set -euo pipefail
         root="$(git rev-parse --show-toplevel)"
-        cd "$root"
-        ${monostyle}/bin/monostyle check . --config monostyle.toml --fail-under 80
-        ${monostyle}/bin/monostyle check devenv.nix --config monostyle.toml --fail-under 100
+        PATH="${pkgs.jq}/bin:$PATH" MONOSTYLE_BIN="${monostyle}/bin/monostyle" \
+          bash "$root/setup/scripts/monostyle_check.sh" working-tree
       '';
       description = "Hold the tree to monostyle's 80 floor and devenv.nix to 100.";
       binary = "bash";
