@@ -161,6 +161,19 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      # The journeys describe one console. They come from the image's own
+      # revision, so a change on main since then can't fail it; an image from
+      # before they existed gets the lightweight smoke.
+      - name: checkout the image's own journeys
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.preflight.outputs.candidate_sha }}
+          path: image-source
+          persist-credentials: false
+          sparse-checkout: |
+            crates/leptoskit_app/tests
+            crates/leptoskit_cloud_app/tests
+
       - name: setup Deno
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
@@ -170,6 +183,7 @@ jobs:
         env:
           CONTROL_DIGEST: ${{ needs.preflight.outputs.control_digest }}
           REGISTRY_TOKEN: ${{ github.token }}
+          CLOUD_SMOKE_CONSOLE_TEST: ${{ github.workspace }}/image-source/crates/leptoskit_cloud_app/tests/console_image_browser.mjs
           ROLLBACK: ${{ inputs.rollback && '1' || '0' }}
         run: |
           set -euo pipefail

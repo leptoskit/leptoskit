@@ -12,9 +12,9 @@
 #   and drives headless Chrome to confirm Wasm hydration and interactive
 #   controls with zero asset/page errors.
 #
-#   A rollback (`ROLLBACK=1`) always runs the lightweight smoke. The full suite
-#   describes the console on `main`, and an older image fails it for bugs that
-#   were fixed since, which would block the rollback when it is needed.
+#   The deploy workflows set `CLOUD_SMOKE_CONSOLE_TEST` to the suite at the
+#   image's own revision. A rollback (`ROLLBACK=1`) always runs the lightweight
+#   smoke, so only a console that doesn't start can hold it up.
 set -euo pipefail
 
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"

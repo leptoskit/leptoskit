@@ -612,7 +612,7 @@ FAKE_STATE="$smoke_state" FAKE_DENO_LOG="$smoke_state/deno.log" ROLLBACK=1 \
 	bash "$browser_smoke" >/dev/null
 grep -Fq "$fallback_mjs" "$smoke_state/deno.log" ||
 	fail "a rollback did not run cloud_candidate_browser_smoke.mjs"
-grep -A 25 '^  browser-smoke:' "$candidate_wf" | grep -Fq "ROLLBACK: \${{ inputs.rollback && '1' || '0' }}" ||
+awk '/^  browser-smoke:/ { on = 1 } /^  deploy:/ { on = 0 } on' "$candidate_wf" | grep -Fq "ROLLBACK: \${{ inputs.rollback && '1' || '0' }}" ||
 	fail "browser-smoke must tell the smoke script about a rollback"
 pass "Browser smoke keeps the lightweight check for a rollback"
 
@@ -673,6 +673,17 @@ for workflow in "$candidate_wf" "$stable_wf" "$root/.github/workflows/cloud-imag
 		fail "$(basename "$workflow") must run the browser smoke"
 done
 pass "Every path to production opens the console in a browser first"
+
+# The journeys come from the image's revision, not from whatever main says now.
+for pair in "$candidate_wf|needs.preflight.outputs.candidate_sha" "$stable_wf|inputs.release_sha"; do
+	workflow="${pair%%|*}"
+	smoke_job="$(awk '/^  browser-smoke:/ { on = 1 } /^  deploy:/ { on = 0 } on' "$workflow")"
+	grep -Fq "ref: \${{ ${pair#*|} }}" <<<"$smoke_job" ||
+		fail "$(basename "$workflow") must check out the journeys at the image's revision"
+	grep -Fq "CLOUD_SMOKE_CONSOLE_TEST: \${{ github.workspace }}/image-source/" <<<"$smoke_job" ||
+		fail "$(basename "$workflow") must run the image's own journeys"
+done
+pass "Both deploy workflows run the journeys of the image's own revision"
 
 # 7. Static linters: shellcheck, actionlint, zizmor.
 if command -v shellcheck >/dev/null 2>&1; then
