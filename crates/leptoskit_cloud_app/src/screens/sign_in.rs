@@ -924,7 +924,7 @@ fn countdown(flow: SignInFlow, seconds: u32) {
 /// nothing that a redraw cleans up. One that finds the time changed under
 /// it stops: a newer wait counts from there.
 fn tick(flow: SignInFlow, left: u32) {
-	leptoskit::web::set_timeout(
+	later(
 		move || {
 			if left == 0 || flow.resend_in.get_untracked() != left {
 				return;
@@ -943,6 +943,17 @@ fn tick(flow: SignInFlow, left: u32) {
 	);
 }
 
+/// Runs `work` once `delay` has passed, in the browser. Without the web
+/// runtime (the crate's own default features) there is no clock to wait on.
+#[cfg(feature = "web")]
+fn later(work: impl FnOnce() + 'static, delay: std::time::Duration) {
+	leptoskit::web::set_timeout(work, delay);
+}
+
+/// See the version above: nothing is waited for here.
+#[cfg(not(feature = "web"))]
+fn later(_work: impl FnOnce() + 'static, _delay: std::time::Duration) {}
+
 /// Says `words` once through the wait's status, which nobody sees, then
 /// clears it, so reading the page back finds the time under the buttons,
 /// not a stale one. Cleared for a moment first, so a second press with
@@ -960,7 +971,7 @@ fn say_wait(flow: SignInFlow, words: impl FnOnce(u32) -> String + 'static) {
 	});
 	let note = flow.wait_note;
 	note.set(None);
-	leptoskit::web::set_timeout(
+	later(
 		move || {
 			if NEWEST.with(std::cell::Cell::get) != call {
 				return;
@@ -968,7 +979,7 @@ fn say_wait(flow: SignInFlow, words: impl FnOnce(u32) -> String + 'static) {
 
 			let words = words(flow.resend_in.get_untracked());
 			note.set(Some(words.clone()));
-			leptoskit::web::set_timeout(
+			later(
 				move || {
 					if note.with_untracked(|said| said.as_deref() == Some(words.as_str())) {
 						note.set(None);

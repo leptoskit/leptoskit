@@ -315,6 +315,23 @@ jobs:
     with:
       revision: ${{ github.event.pull_request.head.sha }}
 
+  release-package-acceptance:
+    name: verify published crates before merge
+    needs: gate
+    if: >-
+      !cancelled() &&
+      (needs.gate.result != 'success' || needs.gate.outputs.run-all == 'true' || fromJSON(needs.gate.outputs.decisions)['release-package-acceptance']) &&
+      (
+      github.event_name == 'pull_request' &&
+      github.base_ref == 'main' &&
+      github.head_ref == 'monochange/release/release' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'monochange[bot]'
+      )
+    uses: ./.github/workflows/package-acceptance.yml
+    with:
+      revision: ${{ github.event.pull_request.head.sha }}
+
   clippy:
     name: clippy
     needs: gate
