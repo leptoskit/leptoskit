@@ -111,6 +111,39 @@ fn advice(message: &str, target: &Target, asks_for_password: impl Fn() -> bool) 
 	None
 }
 
+/// Stops before a session starts on a Mac whose screen is locked. Its driver
+/// would try for a minute and then say only that its own process crashed.
+pub(super) fn refuse_locked_mac(target: &Target, endpoint: &str) -> Result<(), Error> {
+	let is_here = target.remote.is_none()
+		&& ["//127.0.0.1", "//localhost", "//[::1]"]
+			.iter()
+			.any(|host| endpoint.contains(host));
+
+	if target.kind == TargetKind::Macos && is_here && is_mac_locked() {
+		return Err(Error::Configuration(
+			"this Mac's screen is locked, and macOS lets nothing control its apps until someone \
+			 unlocks it"
+				.to_owned(),
+		));
+	}
+
+	Ok(())
+}
+
+/// Whether the person at this Mac has locked it, as the system's registry says.
+fn is_mac_locked() -> bool {
+	Command::new("/usr/sbin/ioreg")
+		.args(["-n", "Root", "-d1", "-a"])
+		.output()
+		.is_ok_and(|output| says_locked(&String::from_utf8_lossy(&output.stdout)))
+}
+
+fn says_locked(registry: &str) -> bool {
+	registry
+		.split_once("<key>CGSSessionScreenIsLocked</key>")
+		.is_some_and(|(_, value)| value.trim_start().starts_with("<true/>"))
+}
+
 /// Whether this Mac wants a password each time automation starts. Without
 /// arguments `automationmodetool` only reports the setting.
 fn mac_asks_for_password() -> bool {
@@ -156,6 +189,14 @@ mod tests {
 			advice.contains("appium driver install xcuitest"),
 			"{advice}"
 		);
+	}
+
+	#[test]
+	fn a_locked_mac_is_told_from_an_open_one() {
+		let locked = "<dict>\n\t<key>CGSSessionScreenIsLocked</key>\n\t<true/>\n</dict>";
+		assert!(says_locked(locked));
+		assert!(!says_locked(&locked.replace("true", "false")));
+		assert!(!says_locked("<dict></dict>"));
 	}
 
 	#[test]

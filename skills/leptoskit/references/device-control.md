@@ -98,7 +98,7 @@ navbar "General"
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | Android phones and emulators        | `adb` only                                                                                                                  |
 | iPhone and iPad simulators, iPhones | A running [Appium](https://appium.io) with `appium driver install xcuitest`; without one the error says how to start it     |
-| Mac apps                            | Appium with `appium driver install mac2`, `--kind macos --app <name>`, and once `automationmodetool` with an admin password |
+| Mac apps                            | Appium with `appium driver install mac2`, `--kind macos --app <name>`, once `automationmodetool` with an admin password, and an unlocked screen |
 | Websites                            | The browser and its driver, such as `chromedriver`. `snapshot` isn't there yet: use `source`                                |
 | Windows and Linux apps              | Their Appium or AT-SPI driver, and `source` in place of `snapshot`                                                          |
 
