@@ -315,7 +315,7 @@ dependencies = [
 
 [[package]]
 name = "leptoskit_wire"
-version = "0.5.3"
+version = "0.5.1"
 dependencies = [
  "flate2",
  "serde",
