@@ -102,6 +102,13 @@
 				}
 			]
 		},
+		"env": {
+			"description": "Build-time public environment variables compiled into the app (read with\n`env!`). Never put secrets here.",
+			"type": "object",
+			"additionalProperties": {
+				"type": "string"
+			}
+		},
 		"extension": {
 			"description": "The browser extension. Present when `extension` is one of the app's\nplatforms.",
 			"anyOf": [
@@ -112,6 +119,16 @@
 					"type": "null"
 				}
 			]
+		},
+		"flavors": {
+			"description": "Named app flavors that override keys above them (for example\n`[flavors.staging]`). The file without a flavor is production.",
+			"type": "object",
+			"additionalProperties": {
+				"$ref": "#"
+			},
+			"propertyNames": {
+				"pattern": "^[a-z][a-z0-9-]*$"
+			}
 		},
 		"format": {
 			"description": "How `leptoskit format` lays out markup. Omitted from serialized\nconfiguration while it holds the defaults.",
@@ -381,6 +398,13 @@
 				},
 				"default_target": {
 					"description": "Named target selected when no `--app-target` is supplied.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"display_name": {
+					"description": "The human-readable name shown under the app icon and in window titles.\nDefaults to `app.name` when omitted.",
 					"type": [
 						"string",
 						"null"

@@ -27,6 +27,7 @@ pub mod cli;
 pub mod cloud;
 pub mod deployment;
 pub mod extension;
+pub mod flavor;
 pub mod graph;
 pub mod infra;
 
@@ -52,6 +53,9 @@ pub use cloud::CloudConfig;
 pub use extension::Browser;
 pub use extension::ContentScript;
 pub use extension::ExtensionConfig;
+pub use flavor::APP_TARGET_ENV;
+pub use flavor::FLAVOR_ENV;
+pub use flavor::SelectedFlavor;
 pub use mcp::CustomMcpPluginConfig;
 pub use mcp::GoogleMcpConfig;
 pub use mcp::McpAuthMode;
@@ -99,6 +103,18 @@ pub struct LeptoskitConfig {
 	/// The target resolved by the loader; never written into configuration.
 	#[serde(skip)]
 	pub selected_target: Option<String>,
+	/// Build-time public environment variables compiled into the app (read with
+	/// `env!`). Never put secrets here.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	pub env: BTreeMap<String, String>,
+	/// Named app flavors that override keys above them (for example
+	/// `[flavors.staging]`). The file without a flavor is production.
+	#[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+	#[cfg_attr(feature = "schema", schemars(schema_with = "schema::flavors"))]
+	pub flavors: BTreeMap<String, toml::Table>,
+	/// The flavor resolved by the loader; never written into configuration.
+	#[serde(skip)]
+	pub selected_flavor: Option<SelectedFlavor>,
 	/// Configuration contract version. Version 0 is unstable; breaking changes
 	/// are expected until version 1. Omitted versions are accepted for existing
 	/// projects; `leptoskit migrate` writes the current version.
@@ -187,6 +203,9 @@ impl Default for LeptoskitConfig {
 			frontends: BTreeMap::new(),
 			targets: BTreeMap::new(),
 			selected_target: None,
+			env: BTreeMap::new(),
+			flavors: BTreeMap::new(),
+			selected_flavor: None,
 			schema_version: SCHEMA_VERSION,
 			app: AppConfig::default(),
 			serve: ServeConfig::default(),
@@ -781,6 +800,10 @@ pub struct AppConfig {
 	pub default_target: Option<String>,
 	/// The package name; defaults to the directory name.
 	pub name: String,
+	/// The human-readable name shown under the app icon and in window titles.
+	/// Defaults to `app.name` when omitted.
+	#[serde(skip_serializing_if = "Option::is_none")]
+	pub display_name: Option<String>,
 	/// The semantic version of the app.
 	pub version: semver::Version,
 	/// The platform `leptoskit build` targets by default. `leptoskit dev` runs
@@ -815,6 +838,7 @@ impl Default for AppConfig {
 		Self {
 			default_target: None,
 			name: String::new(),
+			display_name: None,
 			version: semver::Version::new(0, 1, 0),
 			default_platform: Platform::Web,
 			platforms: Platform::APPLICATION.to_vec(),
@@ -4880,6 +4904,12 @@ impl LeptoskitConfig {
 		}
 	}
 
+	/// The name shown to users: `app.display_name` when set, otherwise `app.name`.
+	#[must_use]
+	pub fn display_name(&self) -> &str {
+		self.app.display_name.as_deref().unwrap_or(&self.app.name)
+	}
+
 	/// Loads and validates the configuration for the project rooted at `dir`.
 	///
 	/// # Errors
@@ -4895,6 +4925,21 @@ impl LeptoskitConfig {
 		Self::from_toml(&raw, dir)
 	}
 
+	/// Loads and validates the configuration for the project rooted at `dir`,
+	/// selecting an explicit flavor without reading `LEPTOSKIT_FLAVOR`.
+	///
+	/// # Errors
+	///
+	/// As [`load_from`](Self::load_from), plus flavor validation errors.
+	pub fn load_from_with_flavor(dir: &Path, flavor: Option<&str>) -> Result<Self, ConfigError> {
+		let path = dir.join(CONFIG_FILE);
+		let raw = std::fs::read_to_string(&path).map_err(|source| ConfigError::Read {
+			path: path.clone(),
+			source,
+		})?;
+		Self::from_toml_with_flavor(&raw, dir, flavor)
+	}
+
 	/// Parses and validates `leptoskit.toml`'s contents, as if read from the
 	/// project rooted at `dir`. A server embeds its configuration with this,
 	/// so it needs no file at runtime:
@@ -4903,10 +4948,30 @@ impl LeptoskitConfig {
 	/// let config = LeptoskitConfig::from_toml(include_str!("../../leptoskit.toml"), Path::new("my_app"))?;
 	/// ```
 	///
+	/// Reads `LEPTOSKIT_FLAVOR` from the environment to select a flavor when
+	/// set.
+	///
 	/// # Errors
 	///
 	/// As [`load_from`](Self::load_from), except for reading the file.
 	pub fn from_toml(raw: &str, dir: &Path) -> Result<Self, ConfigError> {
+		let flavor = std::env::var(FLAVOR_ENV)
+			.ok()
+			.filter(|name| !name.is_empty());
+		Self::from_toml_with_flavor(raw, dir, flavor.as_deref())
+	}
+
+	/// Parses and validates `leptoskit.toml`'s contents with an explicit flavor
+	/// instead of reading `LEPTOSKIT_FLAVOR`.
+	///
+	/// # Errors
+	///
+	/// As [`from_toml`](Self::from_toml), plus flavor validation errors.
+	pub fn from_toml_with_flavor(
+		raw: &str,
+		dir: &Path,
+		flavor: Option<&str>,
+	) -> Result<Self, ConfigError> {
 		let path = dir.join(CONFIG_FILE);
 		let config: Self = toml::from_str(raw).map_err(|source| match moved_key(raw) {
 			Some((from, to)) => ConfigError::MovedKey {
@@ -4922,7 +4987,7 @@ impl LeptoskitConfig {
 
 		let config = config.with_defaults_from(dir);
 		config.validate()?;
-		Ok(config)
+		flavor::resolve_flavors(raw, &config, dir, flavor)
 	}
 
 	/// Checks settings that parse but cannot work together.
@@ -4989,6 +5054,7 @@ impl LeptoskitConfig {
 		}
 
 		self.validate_app()?;
+		flavor::validate_env(&self.env)?;
 
 		if self.build.backend == Some(false)
 			&& (self.app.render.renders_on_server() || self.serve.probes)
@@ -5105,6 +5171,8 @@ impl LeptoskitConfig {
 				return Err(ConfigError::DuplicatePlatform(*platform));
 			}
 		}
+
+		flavor::validate_display_name(self.app.display_name.as_deref())?;
 
 		if let Some(problem) = self
 			.app
@@ -5678,6 +5746,28 @@ pub enum ConfigError {
 	/// A `[services]` table can't work as written.
 	#[error("invalid [services]: {0}")]
 	InvalidServices(String),
+	/// `app.display_name` is blank or multi-line.
+	#[error("invalid app.display_name: {0}")]
+	InvalidDisplayName(String),
+	/// `[env]` has an invalid or reserved key.
+	#[error("invalid [env]: {0}")]
+	InvalidEnv(String),
+	/// A `[flavors.<name>]` table is invalid.
+	#[error("invalid flavor `{flavor}`: {reason}")]
+	InvalidFlavor {
+		/// The flavor name.
+		flavor: String,
+		/// What is wrong with it.
+		reason: String,
+	},
+	/// The requested flavor is not declared in `[flavors]`.
+	#[error("unknown flavor `{flavor}`{}", if available.is_empty() { "; no flavors are declared in leptoskit.toml".to_owned() } else { format!("; declared flavors: {available}") })]
+	UnknownFlavor {
+		/// The requested flavor name.
+		flavor: String,
+		/// Comma-separated list of declared flavors.
+		available: String,
+	},
 	/// An IO error.
 	#[error("io error")]
 	Io(#[from] std::io::Error),

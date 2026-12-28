@@ -197,19 +197,36 @@ impl LeptoskitConfig {
 			.unwrap_or(&self.app.name)
 	}
 
-	/// Default output, isolated by target. An explicit `--out` still wins.
+	/// Default output, isolated by target and flavor. An explicit `--out` still wins.
 	pub fn output_directory(&self, requested: &str) -> PathBuf {
-		match (&self.selected_target, requested) {
-			(Some(target), "dist") => PathBuf::from("dist").join(target),
-			_ => requested.into(),
+		if requested != "dist" {
+			return requested.into();
 		}
+
+		let mut path = PathBuf::from("dist");
+
+		if let Some(target) = &self.selected_target {
+			path.push(target);
+		}
+
+		if let Some(flavor) = &self.selected_flavor {
+			path.push(&flavor.name);
+		}
+
+		path
 	}
 
-	/// Build records use the target's identity while Cargo keeps one root.
+	/// Build records use the target and flavor identity while Cargo keeps one root.
 	pub fn artifact_root(&self, root: &Path) -> PathBuf {
-		match &self.selected_target {
-			Some(target) => root.join(".leptoskit/targets").join(target),
-			None => root.to_path_buf(),
+		match (&self.selected_target, &self.selected_flavor) {
+			(Some(target), Some(flavor)) => root
+				.join(".leptoskit/targets")
+				.join(target)
+				.join("flavors")
+				.join(&flavor.name),
+			(Some(target), None) => root.join(".leptoskit/targets").join(target),
+			(None, Some(flavor)) => root.join(".leptoskit/flavors").join(&flavor.name),
+			(None, None) => root.to_path_buf(),
 		}
 	}
 
