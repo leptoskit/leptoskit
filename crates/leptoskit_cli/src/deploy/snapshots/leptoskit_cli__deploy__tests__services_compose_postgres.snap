@@ -121,7 +121,7 @@ ENV LEPTOS_ENV=PROD \
 #   LEPTOSKIT_SERVICE_ANALYTICS_TOKEN
 #   LEPTOSKIT_SERVICE_BILLING_TOKEN
 #   LEPTOSKIT_SERVICE_CARDS_TOKEN
-USER app
+USER 10001:10001
 EXPOSE 3000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \
   CMD port="${LEPTOSKIT_SERVICE_ADDR##*:}"; curl --fail --silent --output /dev/null "http://127.0.0.1:${port:-3000}/healthz"

@@ -215,13 +215,10 @@ fn follow(
 				limit: None,
 			})?;
 
-			for line in &page.lines {
-				anstream::eprintln!("{}", printable(&line.text));
-			}
+			super::deploy::print_lines(&page);
 
-			match page.next {
-				Some(next) if !page.lines.is_empty() => after = Some(next),
-				_ => break,
+			if !super::deploy::read_on(&page, &mut after) {
+				break;
 			}
 		}
 

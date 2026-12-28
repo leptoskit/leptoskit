@@ -759,6 +759,24 @@ fn ship(
 	)
 }
 
+pub(super) fn print_lines(page: &deployments::LogPage) {
+	for line in &page.lines {
+		anstream::eprintln!("{}", printable(&line.text));
+	}
+}
+
+/// Moves `after` past a page of a log, and answers whether another page is
+/// waiting. The last page moves it too: the log is read again while a release
+/// rolls out, and would otherwise end with the same lines each time.
+pub(super) fn read_on(page: &deployments::LogPage, after: &mut Option<u64>) -> bool {
+	let Some(last) = page.lines.last() else {
+		return false;
+	};
+
+	*after = Some(last.n);
+	page.next.is_some()
+}
+
 fn follow_deployment(
 	args: &CloudArgs,
 	context: &Context,
@@ -788,14 +806,11 @@ fn follow_deployment(
 			})?;
 
 			if !args.json {
-				for line in &page.lines {
-					anstream::eprintln!("{}", printable(&line.text));
-				}
+				print_lines(&page);
 			}
 
-			match page.next {
-				Some(next) if !page.lines.is_empty() => after = Some(next),
-				_ => break,
+			if !read_on(&page, &mut after) {
+				break;
 			}
 		}
 
@@ -1652,6 +1667,35 @@ pub(super) fn open(args: &CloudArgs, context: &Context, print_only: bool) -> Res
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	/// A log's last page comes without a `next`, and is read past all the same:
+	/// the lines of a build were printed again and again while it rolled out.
+	#[test]
+	fn a_log_is_read_past_its_last_page() {
+		let page = |lines: &[u64], next| deployments::LogPage {
+			lines: lines
+				.iter()
+				.map(|n| deployments::LogEntry {
+					n: *n,
+					at: "2026-12-28T20:15:02Z".parse().unwrap(),
+					attempt: None,
+					process: None,
+					pod: None,
+					text: "a line".into(),
+				})
+				.collect(),
+			next,
+			retention_days: 30,
+		};
+		let mut after = None;
+
+		assert!(read_on(&page(&[0, 1], Some(1)), &mut after));
+		assert_eq!(after, Some(1));
+		assert!(!read_on(&page(&[2], None), &mut after));
+		assert_eq!(after, Some(2));
+		assert!(!read_on(&page(&[], None), &mut after));
+		assert_eq!(after, Some(2));
+	}
 
 	#[test]
 	fn deploy_skips_managed_cli_output_without_cloud_opt_in() {

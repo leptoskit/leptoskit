@@ -1564,9 +1564,11 @@ VOLUME {DATA_DIR}
 		)
 	};
 
+	// Kubernetes only believes that an image doesn't run as root when it names
+	// its user by number, and refuses to start it otherwise.
 	let _ = write!(
 		out,
-		"USER app
+		"USER {APP_UID}:{APP_UID}
 EXPOSE {port}
 HEALTHCHECK --interval=10s --timeout=3s --start-period=30s --retries=3 \\
 {health}

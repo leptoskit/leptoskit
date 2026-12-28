@@ -345,6 +345,7 @@ async fn build_and_push(
 	let resolved_dockerfile = ensure_dockerfile(args, request, source, steps).await?;
 	let has_service_binaries = resolved_dockerfile.has_service_binaries;
 	let dockerfile = resolved_dockerfile.path;
+	number_user(&dockerfile).await?;
 	let resolved = resolve_backend(args.backend, args.daemon.is_some())?;
 
 	if matches!(resolved, ResolvedBackend::Docker) && args.insecure_registry {
@@ -1837,6 +1838,86 @@ async fn dockerfile_has_service_binaries(path: &Path) -> bool {
 	String::from_utf8_lossy(&bytes).contains("/app/services")
 }
 
+/// The largest Dockerfile whose user is looked at.
+const MAX_DOCKERFILE_BYTES: u64 = 1024 * 1024;
+
+/// Writes the user of the extracted source's Dockerfile as a number, where
+/// that Dockerfile says which one it is.
+///
+/// Kubernetes starts no image that names its user, since only a number shows
+/// that it isn't root. `lk` 0.5.2 and before ended what they generate with
+/// `USER app`.
+async fn number_user(dockerfile: &Path) -> Result<(), String> {
+	let small = tokio::fs::metadata(dockerfile)
+		.await
+		.is_ok_and(|metadata| metadata.len() <= MAX_DOCKERFILE_BYTES);
+
+	if small
+		&& let Ok(text) = tokio::fs::read_to_string(dockerfile).await
+		&& let Some(numbered) = with_numbered_user(&text)
+	{
+		tokio::fs::write(dockerfile, numbered)
+			.await
+			.map_err(|error| {
+				format!("couldn't write the Dockerfile's user as a number: {error}")
+			})?;
+	}
+
+	Ok(())
+}
+
+/// The Dockerfile with its last stage's user as a number, or nothing when it
+/// is one already or the stage doesn't create it with one.
+fn with_numbered_user(dockerfile: &str) -> Option<String> {
+	let mut stage = 0;
+	let mut user = None;
+	let mut start = 0;
+	let mut continues = false;
+
+	for line in dockerfile.split_inclusive('\n') {
+		let end = start + line.len();
+
+		if !continues && let Some((instruction, rest)) = line.trim_start().split_once([' ', '\t']) {
+			if instruction.eq_ignore_ascii_case("FROM") {
+				(stage, user) = (start, None);
+			} else if instruction.eq_ignore_ascii_case("USER") {
+				user = Some(end - rest.trim_start().len());
+			}
+		}
+
+		continues = line.trim_end().ends_with('\\');
+		start = end;
+	}
+
+	let (before, from_user) = dockerfile.split_at(user?);
+	let name = from_user.split([':', ' ', '\t', '\r', '\n']).next()?;
+	let uid = created_uid(dockerfile.get(stage..)?, name)?;
+
+	Some(format!("{before}{uid}{}", &from_user[name.len()..]))
+}
+
+/// The number a stage's `useradd` or `adduser` gives the user `name`.
+fn created_uid(stage: &str, name: &str) -> Option<u32> {
+	let commands = stage.replace("\\\n", " ");
+
+	commands.split(['\n', ';', '&', '|']).find_map(|command| {
+		let words: Vec<&str> = command
+			.split_whitespace()
+			.skip_while(|word| !matches!(*word, "useradd" | "adduser"))
+			.flat_map(|word| word.split('='))
+			.collect();
+
+		if words.last() != Some(&name) {
+			return None;
+		}
+
+		let option = words
+			.iter()
+			.position(|word| matches!(*word, "--uid" | "-u"))?;
+		words.get(option + 1)?.parse().ok().filter(|uid| *uid != 0)
+	})
+}
+
 async fn ensure_dockerfile(
 	args: &BuildAppArgs,
 	request: &BuildRequest,
@@ -2864,6 +2945,50 @@ mod tests {
 		rotate_cache_export(Some(&plan)).await;
 
 		assert!(!plan.live_dir.exists(), "the export was kept");
+	}
+
+	#[test]
+	fn a_named_user_is_numbered_when_its_stage_creates_it() {
+		let generated = "FROM rust AS build\nRUN useradd --uid 7 app\nFROM debian\n# `app` is \
+		                 it\nRUN groupadd --system --gid 10001 app \\\n && useradd --system \
+		                 --uid 10001 --gid app --no-create-home app\nUSER app\nEXPOSE 3000\n";
+		let numbered = with_numbered_user(generated).unwrap();
+		assert_eq!(numbered, generated.replace("USER app", "USER 10001"));
+		assert_eq!(with_numbered_user(&numbered), None);
+
+		for (user, expected) in [
+			(
+				"RUN adduser -D -u 1000 web\nUSER web:web",
+				Some("USER 1000:web"),
+			),
+			(
+				"RUN useradd --uid=1001 web && true\nuser web",
+				Some("user 1001"),
+			),
+			// The last one counts.
+			(
+				"RUN useradd -u 5 a; useradd -u 6 b\nUSER a\nUSER b",
+				Some("USER 6"),
+			),
+			// It isn't this Dockerfile that knows the number.
+			("USER node", None),
+			("RUN useradd web\nUSER web", None),
+			("RUN useradd --uid 5 --gid web other\nUSER web", None),
+			("RUN useradd --uid 5 web\nUSER $WEB", None),
+			("RUN useradd -o -u 0 web\nUSER web", None),
+			("RUN useradd --uid 5 web && echo \\\n USER web", None),
+			("RUN useradd --uid 5 web\nUSER web\nFROM scratch", None),
+			("RUN true", None),
+		] {
+			let numbered = with_numbered_user(&format!("FROM debian\n{user}\n"));
+			assert_eq!(
+				numbered
+					.as_deref()
+					.map(|text| text.trim_end().lines().last().unwrap()),
+				expected,
+				"{user}"
+			);
+		}
 	}
 
 	#[tokio::test]
