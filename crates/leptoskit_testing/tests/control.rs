@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use base64::Engine;
 use leptoskit_testing::control::Browser;
+use leptoskit_testing::control::Direction;
 use leptoskit_testing::control::Document;
 use leptoskit_testing::control::Locator;
 use leptoskit_testing::control::Point;
@@ -1055,17 +1056,45 @@ fn a_long_menu_is_scrolled_to_the_item() {
 		said.as_deref(),
 		Ok(r#"tapped menuitem "Monthly" at 240,911"#)
 	);
-	// 922, where the item ends, is 777 below 145, where the arrow begins.
+	// 922, where the item ends, is 777 below 145, where the arrow begins. That
+	// is 36 items, and the wheel moves a menu by one item for each point.
 	assert_eq!(
 		mac_command(&requests[4]),
 		(
 			"macos: scroll",
-			&json!({"x": 240, "y": 144, "deltaX": 0, "deltaY": -777})
+			&json!({"x": 240, "y": 144, "deltaX": 0, "deltaY": -36})
 		)
 	);
 	assert_eq!(
 		mac_command(&requests[6]),
 		("macos: click", &json!({"x": 240, "y": 155}))
+	);
+}
+
+#[test]
+fn an_open_menu_of_a_mac_scrolls_by_items() {
+	let later = MAC_MENU.replace("Weekly", "Quarterly");
+	let (requests, said) = on_the_mac(
+		Step::Scroll {
+			direction: Direction::Down,
+			within: None,
+			pages: None,
+		},
+		vec![
+			mac_screen(200, MAC_MENU),
+			reply(EXECUTE, Value::Null),
+			mac_screen(200, &later),
+			mac_screen(200, &later),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	assert_eq!(said.as_deref(), Ok("scrolled down"));
+	assert_eq!(
+		mac_command(&requests[4]),
+		(
+			"macos: scroll",
+			&json!({"x": 240, "y": 147, "deltaX": 0, "deltaY": -2})
+		)
 	);
 }
 

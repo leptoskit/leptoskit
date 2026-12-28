@@ -229,6 +229,11 @@ impl KeyPress {
 	pub fn has_modifiers(&self) -> bool {
 		!self.modifiers.is_empty()
 	}
+
+	/// Whether this press closes a menu that is open.
+	pub fn closes_menus(&self) -> bool {
+		self.modifiers.is_empty() && matches!(&*self.key, "\u{e007}" | "\u{e00c}" | " ")
+	}
 }
 
 /// A phone's own buttons, which are not keys on any keyboard.

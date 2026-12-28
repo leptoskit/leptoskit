@@ -27,8 +27,9 @@ use super::snapshot::SnapshotOptions;
 use super::snapshot::SnapshotResult;
 
 /// How long the button is down before a drag moves, for what needs a moment
-/// to be picked up, such as marked text.
-pub(super) const REST_MS: u64 = 200;
+/// to be picked up, such as marked text. Many web pages wait 200 ms before they
+/// pick up a row.
+pub(super) const REST_MS: u64 = 350;
 
 /// How long it stays down at the end, for what is under it to make room. Over a
 /// folder of Finder it must not be long, or the folder opens.
@@ -41,17 +42,33 @@ const FASTEST: f64 = 4000.0;
 /// How often a list that has the row somewhere is scrolled towards it.
 const MAX_AIMS: usize = 4;
 
-/// How often a menu is scrolled at most to get to an item of it, and how long
-/// it takes to come to rest.
-const MAX_MENU_TURNS: usize = 8;
-const MENU_TURN: Duration = Duration::from_millis(250);
+/// How often a menu is scrolled at most to get to an item of it. The first turn
+/// of the wheel also makes the menu higher.
+const MAX_MENU_TURNS: usize = 4;
 
 /// How many pages `scroll_to` looks through in each part of a window.
 const MAX_PAGES: usize = 40;
 
+/// How long a menu still shows after a key has closed it. Its item blinks first.
+pub(super) const MENU_CLOSES: Duration = Duration::from_millis(500);
+
 /// How much of a part of the window one turn of the wheel moves while
 /// looking for something.
 const LOOKING: f64 = 0.8;
+
+/// A part of the screen that scrolls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Area {
+	place: Bounds,
+	/// How far the wheel moves it for each point: a menu by a whole item.
+	step: i64,
+}
+
+impl From<Bounds> for Area {
+	fn from(place: Bounds) -> Self {
+		Self { place, step: 1 }
+	}
+}
 
 fn send(driver: &dyn ControlDriver, command: &str, arguments: &Value) -> Result<(), Error> {
 	driver
@@ -89,8 +106,11 @@ pub(super) fn click_in_menu(driver: &dyn ControlDriver, x: i64, y: i64) -> Resul
 		let Some(hidden) = found.filter(|item| item.way != 0) else {
 			break;
 		};
-		wheel(driver, hidden.menu, (0, hidden.way))?;
-		std::thread::sleep(MENU_TURN);
+		let menu = Area {
+			place: hidden.menu,
+			step: hidden.place.y2 - hidden.place.y1,
+		};
+		wheel(driver, menu, (0, hidden.way))?;
 		tree = driver.source()?;
 		found = mac::menu_item_again(&tree, hidden);
 		let (x, y) = found.map_or((x, y), |item| item.place.center());
@@ -155,16 +175,19 @@ fn seconds(milliseconds: u64) -> f64 {
 
 /// The parts of the front window that scroll, the largest first, or else the
 /// window itself. While a menu is open only that scrolls.
-fn scroll_areas(screen: &SnapshotResult) -> Vec<Bounds> {
-	let menu = screen
-		.shown
-		.iter()
-		.filter(|entry| entry.role.as_deref() == Some("menuitem"))
-		.map(|entry| entry.bounds)
-		.reduce(Bounds::around);
+fn scroll_areas(screen: &SnapshotResult) -> Vec<Area> {
+	let items = || {
+		screen
+			.shown
+			.iter()
+			.filter(|entry| entry.role.as_deref() == Some("menuitem"))
+			.map(|entry| entry.bounds)
+	};
 
-	if let Some(menu) = menu {
-		return vec![menu];
+	if let Some(place) = items().reduce(Bounds::around) {
+		// By the highest item, so that none is skipped.
+		let step = items().map(|item| item.y2 - item.y1).max().unwrap_or(1);
+		return vec![Area { place, step }];
 	}
 
 	let mut is_behind = false;
@@ -200,7 +223,7 @@ fn scroll_areas(screen: &SnapshotResult) -> Vec<Bounds> {
 		}));
 	}
 
-	areas
+	areas.into_iter().map(Area::from).collect()
 }
 
 /// How far the content of `area` moves for `share` of its size.
@@ -222,7 +245,7 @@ fn distance(area: Bounds, direction: Direction, share: f64) -> (i64, i64) {
 
 /// Where the row that `locator` names is, and the part of the window to
 /// scroll for it, when the app tells about rows beside the screen.
-fn aim(screen: &SnapshotResult, locator: &Locator) -> Option<(Bounds, (i64, i64))> {
+fn aim(screen: &SnapshotResult, locator: &Locator) -> Option<(Area, (i64, i64))> {
 	let beside: Vec<RefEntry> = screen
 		.beside
 		.iter()
@@ -232,15 +255,18 @@ fn aim(screen: &SnapshotResult, locator: &Locator) -> Option<(Bounds, (i64, i64)
 	let area = scroll_areas(screen)
 		.into_iter()
 		.rev()
-		.find(|area| (area.x1..area.x2).contains(&x) || (area.y1..area.y2).contains(&y))?;
-	let (middle, height) = area.center();
-	let across = if (area.x1..area.x2).contains(&x) {
+		.find(|Area { place, .. }| {
+			(place.x1..place.x2).contains(&x) || (place.y1..place.y2).contains(&y)
+		})?;
+	let Area { place, .. } = area;
+	let (middle, height) = place.center();
+	let across = if (place.x1..place.x2).contains(&x) {
 		0
 	} else {
 		x - middle
 	};
 
-	let down = if (area.y1..area.y2).contains(&y) {
+	let down = if (place.y1..place.y2).contains(&y) {
 		0
 	} else {
 		y - height
@@ -253,20 +279,23 @@ fn aim(screen: &SnapshotResult, locator: &Locator) -> Option<(Bounds, (i64, i64)
 /// right and `down` below comes there.
 fn wheel(
 	driver: &dyn ControlDriver,
-	area: Bounds,
+	Area { place, step }: Area,
 	(across, down): (i64, i64),
 ) -> Result<(), Error> {
-	let (x, y) = area.center();
+	let step = step.max(1);
+	// Rather a bit too far than a part of an item too little.
+	let turn = |way: i64| way.signum() * ((way.abs() + step - 1) / step);
+	let (x, y) = place.center();
 	let [Point { x, y }] = on_focused_screen(driver, [Point { x, y }])?;
 	send(
 		driver,
 		"scroll",
-		&json!({ "x": x, "y": y, "deltaX": -across, "deltaY": -down }),
+		&json!({ "x": x, "y": y, "deltaX": -turn(across), "deltaY": -turn(down) }),
 	)
 }
 
 impl ExecutionContext {
-	fn roll(&mut self, area: Bounds, way: (i64, i64)) -> Result<(), Error> {
+	fn roll(&mut self, area: Area, way: (i64, i64)) -> Result<(), Error> {
 		wheel(self.driver()?, area, way)?;
 		self.acted();
 		Ok(())
@@ -281,8 +310,8 @@ impl ExecutionContext {
 		share: f64,
 	) -> Result<bool, Error> {
 		let (before, _) = self.read_settled(&SnapshotOptions::default(), false)?;
-		let area = area.unwrap_or_else(|| scroll_areas(&before)[0]);
-		self.roll(area, distance(area, direction, share))?;
+		let area = area.map_or_else(|| scroll_areas(&before)[0], Area::from);
+		self.roll(area, distance(area.place, direction, share))?;
 		let (after, _) = self.read_settled(&SnapshotOptions::default(), false)?;
 		Ok(after.hash != before.hash)
 	}
@@ -329,7 +358,7 @@ impl ExecutionContext {
 	/// shows up on the way.
 	fn look_through(
 		&mut self,
-		area: Bounds,
+		area: Area,
 		direction: Direction,
 		locator: &Locator,
 	) -> Result<Option<StepValue>, Error> {
@@ -347,7 +376,7 @@ impl ExecutionContext {
 			}
 
 			last = screen.hash;
-			self.roll(area, distance(area, direction, LOOKING))?;
+			self.roll(area, distance(area.place, direction, LOOKING))?;
 		}
 
 		Ok(None)

@@ -1724,7 +1724,15 @@ impl ExecutionContext {
 						.to_owned(),
 				))
 			}
-			_ => self.driver()?.perform_actions(&press.actions()),
+			_ => {
+				self.driver()?.perform_actions(&press.actions())?;
+
+				if kind == TargetKind::Macos && press.closes_menus() {
+					std::thread::sleep(mouse::MENU_CLOSES);
+				}
+
+				Ok(())
+			}
 		}
 	}
 

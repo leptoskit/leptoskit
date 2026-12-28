@@ -29,6 +29,11 @@ jobs:
       - name: what the binary is made from
         id: sources
         run: echo "hash=$(git rev-parse HEAD:crates HEAD:Cargo.lock | shasum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        id: binary
+        with:
+          path: try-bin
+          key: mac-apps-try-arm-${{ steps.sources.outputs.hash }}
       - name: prepare the Mac
         run: |
           sudo automationmodetool enable-automationmode-without-authentication || true
@@ -41,14 +46,20 @@ jobs:
         run: |
           mkdir -p /Users/Shared/lk-evals && echo hello > /Users/Shared/lk-evals/warm.txt
           open -a TextEdit /Users/Shared/lk-evals/warm.txt
-          sleep 10; uptime; screencapture -x warm.png; mkdir -p try-out; mv warm.png try-out/000-warm.png
-      - name: probe
-        timeout-minutes: 20
+          for app in Calculator; do open -a "$app"; sleep 2; done
+          open -a Safari about:blank; open /Users/Shared/lk-evals
+          sleep 20; uptime; screencapture -x warm.png; mkdir -p try-out; mv warm.png try-out/000-warm.png
+      - if: steps.binary.outputs.cache-hit != 'true'
+        uses: ./.github/actions/rust
+      - if: steps.binary.outputs.cache-hit != 'true'
         run: |
-          (cd setup/native-ui && exec node node_modules/appium/build/lib/main.js server --address 127.0.0.1 --port 4723) > try-out/appium.log 2>&1 &
-          for _ in $(seq 40); do curl -s -m 2 http://127.0.0.1:4723/status > /dev/null && break; sleep 1; done
-          pkill -x TextEdit; sleep 1; open -a TextEdit; sleep 3
-          open -a TextEdit; sleep 2; node setup/device-evals/try/probe.mjs; screencapture -x try-out/end.png
+          cargo build --locked -p leptoskit_cli --bin lk
+          mkdir -p try-bin && cp target/debug/lk try-bin/lk
+      - name: try
+        env:
+          LEPTOSKIT_TRY: "3"
+        timeout-minutes: 45
+        run: bash setup/device-evals/try/try.sh
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
