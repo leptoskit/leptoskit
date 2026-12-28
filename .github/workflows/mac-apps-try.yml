@@ -48,7 +48,6 @@ jobs:
           (cd setup/native-ui && exec node node_modules/appium/build/lib/main.js server --address 127.0.0.1 --port 4723) > try-out/appium.log 2>&1 &
           for _ in $(seq 40); do curl -s -m 2 http://127.0.0.1:4723/status > /dev/null && break; sleep 1; done
           pkill -x TextEdit; sleep 1; open -a TextEdit; sleep 3
-          osascript -e 'tell application "TextEdit" to make new document' || true
           open -a TextEdit; sleep 2; node setup/device-evals/try/probe.mjs; screencapture -x try-out/end.png
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

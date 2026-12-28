@@ -20,6 +20,7 @@ const read = async () => {
 	return { menu, first: items["Recently Used"], item: items["Courier New"], last: items.Zapfino, face: face && place(face), value: face && attribute(face, "value") };
 };
 const keys = (...list) => run("keys", { keys: list });
+await run("keys", { keys: [{ key: "n", modifierFlags: 1 << 4 }] }); await wait(1500);
 let start = await read();
 console.log("start", JSON.stringify(start));
 const [x, y, width, height] = start.face;
