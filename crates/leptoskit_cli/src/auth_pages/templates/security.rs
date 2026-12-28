@@ -462,7 +462,7 @@ impl Security {
 					.aria_label("Code from the app")
 					.aria_required(true)
 					.placeholder("123456")
-					.value(code.get_untracked())
+					.value(code.get())
 					.on_change(move |text| code.set(text.to_owned()))
 					.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
 			)
@@ -651,7 +651,7 @@ impl Security {
 					.id("security-merge-code")
 					.aria_label("A code from the other account's authenticator app")
 					.placeholder("123456")
-					.value(code.get_untracked())
+					.value(code.get())
 					.on_change(move |text| code.set(text.to_owned()))
 					.class("h-11 rounded-lg px-3 bg-white text-slate-900")
 			}))
@@ -887,7 +887,7 @@ impl Security {
 						.aria_label("Authenticator or recovery code")
 						.aria_required(true)
 						.placeholder("123456")
-						.value(code.get_untracked())
+						.value(code.get())
 						.on_change(move |text| code.set(text.to_owned()))
 						.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
 				)
@@ -1218,7 +1218,7 @@ impl Security {
 					.aria_label(field)
 					.aria_description(rules.clone())
 					.autocomplete("new-password")
-					.value(new_password.get_untracked())
+					.value(new_password.get())
 					.on_change(move |text| new_password.set(text.to_owned()))
 					.class("h-11 rounded-lg px-3 bg-white text-slate-900"),
 			)

@@ -528,7 +528,7 @@ impl MembersState {
 							.keyboard(Keyboard::Email)
 							.autocomplete("off")
 							.placeholder("grace@example.com")
-							.value(email.get_untracked())
+							.value(email.get())
 							.on_change(move |text| email.set(text.to_owned()))
 							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(send))

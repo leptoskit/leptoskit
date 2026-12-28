@@ -295,7 +295,7 @@ fn Controls(board: &Board) -> Element {
 			TextInput()
 				.aria_label("Search routes")
 				.placeholder("Search routes")
-				.value(search.get_untracked())
+				.value(search.get())
 				.on_change(move |text| search.set(text.to_owned()))
 				.class(
 					"flex-1 min-w-[160px] h-10 rounded-lg border border-slate-400 px-3 bg-white text-slate-900",

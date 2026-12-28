@@ -3,15 +3,18 @@
 //! open, and what each entry does.
 
 use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 use insta::assert_snapshot;
 use leptoskit_auth::client;
+use leptoskit_native::Element;
 use leptoskit_native::IntoView;
 use leptoskit_native::NativeKind;
 use leptoskit_query::QueryClient;
 use leptoskit_reactive::Owner;
+use leptoskit_reactive::RenderEffect;
 use leptoskit_reactive::untrack;
 use leptoskit_testing::Finder;
 use leptoskit_testing::WidgetTester;
@@ -342,7 +345,7 @@ struct Screen {
 }
 
 impl Screen {
-	fn open<V: IntoView>(session: Session, draw: impl Fn() -> V + 'static) -> Self {
+	fn prepare(session: Session) -> Owner {
 		leptoskit_reactive::Executor::init_custom_executor(Still);
 		let owner = Owner::new();
 		owner.with(|| {
@@ -478,11 +481,48 @@ impl Screen {
 			);
 			screens::provide(Appearance::default());
 		});
+		owner
+	}
 
+	fn open<V: IntoView>(session: Session, draw: impl Fn() -> V + 'static) -> Self {
+		let owner = Self::prepare(session);
 		let drawing = owner.clone();
 		let tester = WidgetTester::new(
 			// The tester draws again on `pump`, so drawing tracks nothing.
 			move || drawing.with(|| untrack(|| draw().into_view())),
+			480.0,
+			3200.0,
+		)
+		.expect("the screen draws");
+
+		Self { tester, owner }
+	}
+
+	/// A screen that draws again only when a signal it reads with `get`
+	/// changes, as the browser does, so a field read with `get_untracked`
+	/// stays at the value it was drawn with.
+	fn open_tracked<V: IntoView>(
+		session: Session,
+		draw: impl Fn() -> V + Send + Sync + 'static,
+	) -> Self {
+		let owner = Self::prepare(session);
+		let drawn = Arc::new(Mutex::new(None::<Element>));
+		let painted = Arc::clone(&drawn);
+		let drawing = owner.clone();
+		owner.with(|| {
+			RenderEffect::new(move |_| {
+				*painted.lock().expect("the drawn screen") =
+					Some(drawing.with(|| draw().into_view()));
+			});
+		});
+		let tester = WidgetTester::new(
+			move || {
+				drawn
+					.lock()
+					.expect("the drawn screen")
+					.clone()
+					.expect("the screen was drawn")
+			},
 			480.0,
 			3200.0,
 		)
@@ -759,6 +799,27 @@ fn an_admin_changes_the_organizations_profile() {
 	screen.tap(NativeKind::Button, "Save");
 
 	assert_ne!(screen.button("Working…").props.enabled, Some(false));
+}
+
+#[test]
+fn typing_keeps_the_profile_fields_showing_what_was_typed() {
+	let mut screen = Screen::open_tracked(IN_ACME, OrganizationProfile::new);
+
+	for (label, text) in [
+		("Name", "Acme Labs"),
+		("Short name", "acme-labs"),
+		("Logo", "https://acme.example/logo.png"),
+	] {
+		screen
+			.tester
+			.enter_text(&Finder::label(label), text)
+			.unwrap_or_else(|error| panic!("typing {label}: {error}"));
+		let field = screen
+			.tester
+			.find(&Finder::label(label))
+			.unwrap_or_else(|error| panic!("the {label} field: {error}"));
+		assert_eq!(field.props.value.as_deref(), Some(text), "{label}");
+	}
 }
 
 #[test]

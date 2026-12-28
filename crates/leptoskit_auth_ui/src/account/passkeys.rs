@@ -225,7 +225,7 @@ impl PasskeysState {
 					.aria_label(label)
 					.aria_required(true)
 					.autocomplete("off")
-					.value(name.get_untracked())
+					.value(name.get())
 					.on_change(move |text| name.set(text.to_owned()))
 					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(move || this.save_name(id)))

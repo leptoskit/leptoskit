@@ -140,7 +140,7 @@ impl SignInState {
 						.aria_required(true)
 						.autocomplete("one-time-code")
 						.placeholder("123456")
-						.value(code.get_untracked())
+						.value(code.get())
 						.on_change(move |text| code.set(text.to_owned()))
 						.submit_label(SubmitLabel::Go)
 						.on_key(on_enter(move || this.complete()))

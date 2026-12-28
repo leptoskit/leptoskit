@@ -182,7 +182,7 @@ impl DeveloperApps {
 			TextInput()
 				.aria_label(label)
 				.placeholder(placeholder)
-				.value(value.get_untracked())
+				.value(value.get())
 				.on_change(move |text| value.set(text.to_owned()))
 				.class("h-11 rounded-lg px-3 bg-white text-slate-900")
 		};

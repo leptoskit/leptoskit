@@ -182,7 +182,7 @@ impl MergeState {
 					.aria_label(label)
 					.keyboard(Keyboard::Text)
 					.autocomplete("one-time-code")
-					.value(code.get_untracked())
+					.value(code.get())
 					.on_change(move |text| code.set(text.to_owned()))
 					.class(appearance.class(Part::CodeInput)),
 			));

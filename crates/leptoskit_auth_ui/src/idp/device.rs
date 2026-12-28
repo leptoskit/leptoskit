@@ -269,7 +269,7 @@ impl DeviceState {
 						.aria_required(true)
 						.placeholder("WDJB-MJHT")
 						.autocomplete("one-time-code")
-						.value(typed.get_untracked())
+						.value(typed.get())
 						.on_change(move |text| typed.set(text.to_owned()))
 						.submit_label(SubmitLabel::Go)
 						.on_key(on_enter(move || this.send()))

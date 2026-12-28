@@ -335,7 +335,7 @@ impl TwoStepState {
 							.aria_required(true)
 							.keyboard(Keyboard::Number)
 							.autocomplete("one-time-code")
-							.value(code.get_untracked())
+							.value(code.get())
 							.on_change(move |text| code.set(text.to_owned()))
 							.submit_label(SubmitLabel::Go)
 							.on_key(on_enter(move || this.turn_on()))

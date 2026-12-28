@@ -334,7 +334,7 @@ impl DevelopersState {
 					.aria_label(label)
 					.aria_required(required)
 					.placeholder(placeholder.to_owned())
-					.value(value.get_untracked())
+					.value(value.get())
 					.on_change(move |text| value.set(text.to_owned()))
 					.submit_label(SubmitLabel::Go)
 					.on_key(on_enter(move || this.submit(ClientAuth::SecretBasic)))

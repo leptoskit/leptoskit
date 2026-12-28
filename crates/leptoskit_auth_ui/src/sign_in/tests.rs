@@ -3,6 +3,8 @@
 //! move.
 
 use std::pin::pin;
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::task::Context;
 use std::task::Poll;
 use std::task::Waker;
@@ -22,6 +24,7 @@ use leptoskit_query::QueryClient;
 use leptoskit_query::SleepError;
 use leptoskit_reactive::GetUntracked;
 use leptoskit_reactive::Owner;
+use leptoskit_reactive::RenderEffect;
 use leptoskit_reactive::Set;
 use leptoskit_reactive::untrack;
 use leptoskit_testing::Finder;
@@ -135,7 +138,7 @@ struct Screen {
 }
 
 impl Screen {
-	fn open(world: &World, draw: impl Fn() -> Element + 'static) -> Self {
+	fn prepare(world: &World) -> Owner {
 		leptoskit_reactive::Executor::init_custom_executor(Still);
 		let owner = Owner::new();
 		owner.with(|| {
@@ -144,6 +147,11 @@ impl Screen {
 			world.fill(&cache);
 			screens::provide(Appearance::default().layout(world.layout.clone()));
 		});
+		owner
+	}
+
+	fn open(world: &World, draw: impl Fn() -> Element + 'static) -> Self {
+		let owner = Self::prepare(world);
 		let drawing = owner.clone();
 		let tester = WidgetTester::new(
 			// The tester draws again on `pump`, so drawing tracks nothing.
@@ -156,8 +164,41 @@ impl Screen {
 		Self { tester, owner }
 	}
 
+	/// A screen that draws again only when a signal it reads with `get`
+	/// changes, as the browser does, so a field read with `get_untracked`
+	/// stays at the value it was drawn with.
+	fn open_tracked(world: &World, draw: impl Fn() -> Element + Send + Sync + 'static) -> Self {
+		let owner = Self::prepare(world);
+		let drawn = Arc::new(Mutex::new(None::<Element>));
+		let painted = Arc::clone(&drawn);
+		let drawing = owner.clone();
+		owner.with(|| {
+			RenderEffect::new(move |_| {
+				*painted.lock().expect("the drawn screen") = Some(drawing.with(&draw));
+			});
+		});
+		let tester = WidgetTester::new(
+			move || {
+				drawn
+					.lock()
+					.expect("the drawn screen")
+					.clone()
+					.expect("the screen was drawn")
+			},
+			480.0,
+			1200.0,
+		)
+		.expect("the screen draws");
+
+		Self { tester, owner }
+	}
+
 	fn sign_in(world: &World) -> Self {
 		Self::open(world, || SignIn::new().into())
+	}
+
+	fn sign_in_tracked(world: &World) -> Self {
+		Self::open_tracked(world, || SignIn::new().into())
 	}
 
 	fn state(&self) -> SignInState {
@@ -726,6 +767,20 @@ fn the_screen_keeps_what_was_typed_between_draws() {
 	screen.tester.pump();
 
 	assert_eq!(screen.state().email.get_untracked(), "ada@example.com");
+	let field = screen
+		.tester
+		.find(&Finder::label("Email address"))
+		.expect("the field");
+	assert_eq!(field.props.value.as_deref(), Some("ada@example.com"));
+}
+
+#[test]
+fn typing_the_email_keeps_it_showing_when_a_change_redraws_the_screen() {
+	let mut screen = Screen::sign_in_tracked(&World::default());
+	screen
+		.tester
+		.enter_text(&Finder::label("Email address"), "ada@example.com")
+		.expect("typing");
 	let field = screen
 		.tester
 		.find(&Finder::label("Email address"))

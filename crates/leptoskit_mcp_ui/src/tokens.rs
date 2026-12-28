@@ -258,7 +258,7 @@ impl PersonalAccessTokens {
 									.id("pat-label")
 									.aria_label("Token label")
 									.placeholder("e.g. Grok Responses API")
-									.value(label_input.get_untracked())
+									.bind_value(move || label_input.get())
 									.on_change(move |text| label_input.set(text.to_owned()))
 									.class("rounded-md border border-slate-300 px-3 py-2 text-sm dark:border-slate-700"),
 							),
