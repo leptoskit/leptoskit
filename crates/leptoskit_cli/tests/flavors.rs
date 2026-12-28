@@ -38,16 +38,17 @@ fn assert_success(output: &Output) {
 }
 
 /// Writes one square 1024-pixel SVG source icon with a distinct colour.
-fn write_icon(project: &Path, name: &str, background: &str) {
-	let directory = project.join("assets");
-	fs::create_dir_all(&directory).expect("create assets directory");
+fn write_icon(project: &Path, relative: &str, background: &str) {
+	let path = project.join(relative);
+	fs::create_dir_all(path.parent().expect("icon parent directory"))
+		.expect("create icon directory");
 
 	let svg = format!(
 		"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1024\" height=\"1024\" \
 		 viewBox=\"0 0 1024 1024\"><rect width=\"1024\" height=\"1024\" fill=\"{background}\"/>\
 		 <circle cx=\"512\" cy=\"512\" r=\"320\" fill=\"white\"/></svg>"
 	);
-	fs::write(directory.join(name), svg).expect("write icon");
+	fs::write(path, svg).expect("write icon");
 }
 
 /// Adds the production and staging configuration to the generated project.
@@ -70,7 +71,7 @@ fn configure_flavors(project: &Path) {
 	);
 
 	let staging: toml::Table = toml::from_str(
-		"app.icon = \"assets/icon-staging.svg\"\nenv.API_URL = \"https://staging.water.example\"\n",
+		"app.icon = \"flavors/staging/icon.svg\"\nenv.API_URL = \"https://staging.water.example\"\n",
 	)
 	.expect("parse staging flavor");
 	config.insert(
@@ -285,8 +286,8 @@ fn a_flavor_builds_a_separate_web_app() {
 	assert_success(&created);
 
 	let project = scratch.path.join("water");
-	write_icon(&project, "icon.svg", "#1d4ed8");
-	write_icon(&project, "icon-staging.svg", "#b45309");
+	write_icon(&project, "assets/icon.svg", "#1d4ed8");
+	write_icon(&project, "flavors/staging/icon.svg", "#b45309");
 	configure_flavors(&project);
 
 	let index = project.join("water_app/src/routes/index.rs");
