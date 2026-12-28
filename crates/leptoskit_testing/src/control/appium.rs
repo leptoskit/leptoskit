@@ -15,10 +15,6 @@ use crate::webdriver::Error as DriverError;
 /// that nobody started one, and waiting longer only hides the reason.
 pub(super) const STARTING: Duration = Duration::from_secs(10);
 
-/// How long a session on a locked Mac may take to start. macOS refuses it, but
-/// the driver keeps trying for a minute.
-pub(super) const LOCKED_STARTUP_SECONDS: u64 = 10;
-
 /// Replaces a session's start failure with the way out, where the failure
 /// says nothing useful itself. `forwarded` is the machine `endpoint` leads to
 /// through an SSH port forward.
@@ -27,7 +23,6 @@ pub(super) fn explain(
 	endpoint: &str,
 	target: &Target,
 	forwarded: Option<&Remote>,
-	is_locked: bool,
 ) -> Error {
 	if nobody_listens(&error, forwarded.is_some()) {
 		return Error::Configuration(missing_server(
@@ -35,14 +30,6 @@ pub(super) fn explain(
 			target.kind,
 			forwarded.map(|remote| remote.name.as_str()),
 		));
-	}
-
-	if is_locked {
-		return Error::Configuration(
-			"this Mac's screen is locked, and macOS lets nothing control its apps until someone \
-			 unlocks it"
-				.to_owned(),
-		);
 	}
 
 	let error = Error::from(error);
@@ -124,30 +111,6 @@ fn advice(message: &str, target: &Target, asks_for_password: impl Fn() -> bool) 
 	None
 }
 
-/// Whether the target is an app of this very Mac while its screen is locked.
-pub(super) fn is_on_locked_mac(target: &Target, endpoint: &str) -> bool {
-	let is_here = target.remote.is_none()
-		&& ["//127.0.0.1", "//localhost", "//[::1]"]
-			.iter()
-			.any(|host| endpoint.contains(host));
-
-	target.kind == TargetKind::Macos && is_here && is_mac_locked()
-}
-
-/// Whether the person at this Mac has locked it, as the system's registry says.
-fn is_mac_locked() -> bool {
-	Command::new("/usr/sbin/ioreg")
-		.args(["-n", "Root", "-d1", "-a"])
-		.output()
-		.is_ok_and(|output| says_locked(&String::from_utf8_lossy(&output.stdout)))
-}
-
-fn says_locked(registry: &str) -> bool {
-	registry
-		.split_once("<key>CGSSessionScreenIsLocked</key>")
-		.is_some_and(|(_, value)| value.trim_start().starts_with("<true/>"))
-}
-
 /// Whether this Mac wants a password each time automation starts. Without
 /// arguments `automationmodetool` only reports the setting.
 fn mac_asks_for_password() -> bool {
@@ -193,14 +156,6 @@ mod tests {
 			advice.contains("appium driver install xcuitest"),
 			"{advice}"
 		);
-	}
-
-	#[test]
-	fn a_locked_mac_is_told_from_an_open_one() {
-		let locked = "<dict>\n\t<key>CGSSessionScreenIsLocked</key>\n\t<true/>\n</dict>";
-		assert!(says_locked(locked));
-		assert!(!says_locked(&locked.replace("true", "false")));
-		assert!(!says_locked("<dict></dict>"));
 	}
 
 	#[test]

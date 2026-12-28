@@ -1865,14 +1865,8 @@ fn connect_driver(
 	options.wait_seconds = target.wait_seconds;
 	options.artifacts.clone_from(&target.artifacts);
 	let forwarded = remote.filter(|_| tunnel.is_some());
-	let is_locked = appium::is_on_locked_mac(target, &endpoint);
-
-	if is_locked {
-		options.startup_seconds = options.startup_seconds.min(appium::LOCKED_STARTUP_SECONDS);
-	}
-
 	let tester = NativeTester::connect_to_running(options, appium::STARTING)
-		.map_err(|error| appium::explain(error, &endpoint, target, forwarded, is_locked))?;
+		.map_err(|error| appium::explain(error, &endpoint, target, forwarded))?;
 	Ok((Box::new(tester), tunnel))
 }
 
@@ -1894,12 +1888,6 @@ fn capabilities(target: &Target) -> BTreeMap<String, Value> {
 			"appium:settings[animationCoolOffTimeout]".to_owned(),
 			Value::from(0),
 		);
-	}
-
-	if target.kind == TargetKind::Macos {
-		// Every command is a session of its own. Without this each one starts the
-		// app anew and quits it afterwards, and with it whatever wasn't saved.
-		capabilities.insert("appium:noReset".to_owned(), Value::Bool(true));
 	}
 
 	capabilities.extend(target.capabilities.clone());
