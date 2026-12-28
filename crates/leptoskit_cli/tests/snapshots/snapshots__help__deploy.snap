@@ -13,6 +13,8 @@ Options:
           Packaging descriptor whose digest was independently authenticated
       --descriptor-sha256 <DESCRIPTOR_SHA256>
           Independently authenticated SHA-256 of the packaging descriptor
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
       --configuration-sha256 <CONFIGURATION_SHA256>
           Optional SHA-256 of the parsed application configuration selected by a workspace plan. Checked before any infrastructure operation
       --reuse-current

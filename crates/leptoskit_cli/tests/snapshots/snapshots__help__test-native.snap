@@ -9,5 +9,6 @@ Usage: leptoskit test native [OPTIONS] --suite <SUITE>
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --suite <SUITE>      JSON scenario containing the session and ordered actions/assertions
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
   -h, --help               Print help
   -V, --version            Print version

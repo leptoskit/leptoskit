@@ -23,6 +23,9 @@ Options:
           
           [default: chromium]
 
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+
       --no-secrets
           Use the existing environment instead of resolving monosecret.toml
 

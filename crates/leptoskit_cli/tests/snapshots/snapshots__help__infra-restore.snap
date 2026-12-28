@@ -9,6 +9,7 @@ Usage: leptoskit infra restore [OPTIONS]
 Options:
       --app-target <NAME>    Select a named target from the root leptoskit.toml
       --snapshot <SNAPSHOT>  [default: latest]
+      --flavor <NAME>        Select a named flavor from the root leptoskit.toml
       --yes                  
   -h, --help                 Print help
   -V, --version              Print version

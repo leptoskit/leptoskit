@@ -61,6 +61,21 @@
     },
     {
       "names": [
+        "--flavor"
+      ],
+      "canonical_name": "--flavor",
+      "hidden": false,
+      "global": true,
+      "summary": "Select a named flavor from the root leptoskit.toml",
+      "value": {
+        "kind": "string",
+        "required": false,
+        "repeatable": true,
+        "variadic": false
+      }
+    },
+    {
+      "names": [
         "--snapshot"
       ],
       "canonical_name": "--snapshot",
@@ -23961,13 +23976,12 @@
               "canonical_name": "--channel",
               "hidden": false,
               "global": false,
-              "summary": "The release channel",
+              "summary": "The release channel. Defaults to the flavor's `codepush.channel` when a flavor is active, otherwise `production`",
               "value": {
                 "kind": "string",
                 "required": false,
                 "repeatable": true,
-                "variadic": false,
-                "default": "production"
+                "variadic": false
               }
             },
             {
@@ -24061,13 +24075,12 @@
               "canonical_name": "--channel",
               "hidden": false,
               "global": false,
-              "summary": "Release channel, as passed to `release`",
+              "summary": "Release channel, as passed to `release`. Defaults to the flavor's `codepush.channel` when a flavor is active, otherwise `production`",
               "value": {
                 "kind": "string",
                 "required": false,
                 "repeatable": true,
-                "variadic": false,
-                "default": "production"
+                "variadic": false
               }
             },
             {
@@ -24316,13 +24329,12 @@
               "canonical_name": "--channel",
               "hidden": false,
               "global": false,
-              "summary": "The release channel, with `--version`",
+              "summary": "The release channel, with `--version`. Defaults to the flavor's `codepush.channel` when a flavor is active, otherwise `production`",
               "value": {
                 "kind": "string",
                 "required": false,
                 "repeatable": true,
-                "variadic": false,
-                "default": "production"
+                "variadic": false
               }
             },
             {
@@ -24537,13 +24549,12 @@
               "canonical_name": "--channel",
               "hidden": false,
               "global": false,
-              "summary": "The channel to publish",
+              "summary": "The channel to publish. Defaults to the flavor's `codepush.channel` when a flavor is active, otherwise `production`",
               "value": {
                 "kind": "string",
                 "required": false,
                 "repeatable": true,
-                "variadic": false,
-                "default": "production"
+                "variadic": false
               }
             },
             {
@@ -24684,13 +24695,12 @@
               "canonical_name": "--channel",
               "hidden": false,
               "global": false,
-              "summary": "The channel to pull",
+              "summary": "The channel to pull. Defaults to the flavor's `codepush.channel` when a flavor is active, otherwise `production`",
               "value": {
                 "kind": "string",
                 "required": false,
                 "repeatable": true,
-                "variadic": false,
-                "default": "production"
+                "variadic": false
               }
             },
             {
@@ -24896,13 +24906,12 @@
               "canonical_name": "--channel",
               "hidden": false,
               "global": false,
-              "summary": "The channel to check",
+              "summary": "The channel to check. Defaults to the flavor's `codepush.channel` when a flavor is active, otherwise `production`",
               "value": {
                 "kind": "string",
                 "required": false,
                 "repeatable": true,
-                "variadic": false,
-                "default": "production"
+                "variadic": false
               }
             },
             {

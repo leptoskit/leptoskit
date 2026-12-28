@@ -11,6 +11,8 @@ Options:
           Select a named target from the root leptoskit.toml
       --manifest <MANIFEST>
           Workspace manifest; otherwise locate it from the current directory
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
       --plan <PLAN>
           Reviewed JSON plan written by workspace plan
       --sha256 <SHA256>

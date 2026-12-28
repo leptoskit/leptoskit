@@ -17,6 +17,9 @@ Options:
       --binary <BINARY>
           Compiled executable for the selected target
 
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+
       --platform <PLATFORM>
           Execution platform
 

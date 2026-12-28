@@ -9,6 +9,7 @@ Usage: leptoskit release deliver [OPTIONS] --input <REQUEST> --request-sha256 <P
 Options:
       --app-target <NAME>     Select a named target from the root leptoskit.toml
       --input <REQUEST>       Trusted release request in JSON, run from the app's Git root
+      --flavor <NAME>         Select a named flavor from the root leptoskit.toml
       --request-sha256 <PIN>  Independently approved SHA-256 of the exact request bytes
       --store <DIR>           Persistent local release store directory
       --revision <N>          Increasing rollout revision for this native track

@@ -30,6 +30,9 @@ Options:
       --release
           
 
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+
   -h, --help
           Print help (see a summary with '-h')
 

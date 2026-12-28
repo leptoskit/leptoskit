@@ -51,6 +51,7 @@ Commands:
 
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
       --snapshot           Print a normalized JSON snapshot for this command subtree
   -h, --help               Print help
   -V, --version            Print version

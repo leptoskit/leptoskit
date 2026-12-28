@@ -10,6 +10,7 @@ Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --service <NAME>     Work on the database of the service `[services.<name>]` declares, with its crate's tables and migrations, rather than the app's
       --url <URL>          Database URL; defaults to `db.url_env`
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
       --steps <STEPS>      Number of applied migrations to reverse [default: 1]
       --yes                Confirm reverse SQL may delete data
   -h, --help               Print help

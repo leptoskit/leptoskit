@@ -18,9 +18,10 @@ Options:
           [default: releases]
 
       --channel <CHANNEL>
-          The channel to publish
-          
-          [default: production]
+          The channel to publish. Defaults to the flavor's `codepush.channel` when a flavor is active, otherwise `production`
+
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
 
       --platform <PLATFORM>
           Application platform; native releases use a platform-specific channel

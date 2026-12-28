@@ -9,6 +9,7 @@ Usage: leptoskit infra backup [OPTIONS] --out <OUT>
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --out <OUT>          New output file; never overwrites an existing backup
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
       --upload             Also upload the completed archive to the private backup bucket. Uses `AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY` scoped to that bucket
   -h, --help               Print help
   -V, --version            Print version

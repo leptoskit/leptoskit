@@ -10,6 +10,7 @@ Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --file <FILE>        A specific file; otherwise finds the nearest leptoskit.toml
       --dry-run            Print the migrated TOML without writing it
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
       --check              Fail when migration is needed, without writing the file
   -h, --help               Print help
   -V, --version            Print version

@@ -16,6 +16,9 @@ Options:
       --app-target <NAME>
           Select a named target from the root leptoskit.toml
 
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+
       --kind <KIND>
           What to drive; inferred from `--device` or `--url` when omitted
 

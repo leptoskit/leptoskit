@@ -15,15 +15,16 @@ Options:
       --release <PATH>
           The release container to approve, such as a downloaded `release.lkb`
 
+      --flavor <NAME>
+          Select a named flavor from the root leptoskit.toml
+
       --store <STORE>
           The release store holding the release named by `--version` and `--build`; defaults to `releases/`
           
           [default: releases]
 
       --channel <CHANNEL>
-          The release channel, with `--version`
-          
-          [default: production]
+          The release channel, with `--version`. Defaults to the flavor's `codepush.channel` when a flavor is active, otherwise `production`
 
       --platform <PLATFORM>
           Application platform, with `--version`; native releases use a platform-specific channel

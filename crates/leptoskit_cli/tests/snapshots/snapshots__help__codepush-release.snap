@@ -9,8 +9,9 @@ Usage: leptoskit codepush release [OPTIONS]
 Options:
       --app-target <NAME>    Select a named target from the root leptoskit.toml
       --from <FROM>          The directory to release; defaults to `dist/` [default: dist]
+      --flavor <NAME>        Select a named flavor from the root leptoskit.toml
       --store <STORE>        The release store directory; defaults to `releases/` [default: releases]
-      --channel <CHANNEL>    The release channel [default: production]
+      --channel <CHANNEL>    The release channel. Defaults to the flavor's `codepush.channel` when a flavor is active, otherwise `production`
       --platform <PLATFORM>  Application platform; native releases use a platform-specific channel
       --mandatory            Whether the release is mandatory for clients
       --signing-key <PATH>   The file holding the publisher signing key. Without it, the key is read from the `LEPTOSKIT_CODEPUSH_SIGNING_KEY` environment variable

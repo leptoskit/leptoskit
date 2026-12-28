@@ -12,6 +12,7 @@ Arguments:
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --release            Build in release mode
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
       --frames <FRAMES>    Fixed steps to run. Each step is one frame
       --out <OUT>          Where to write the last frame
       --hold <HOLD>        An action held for every tick. Repeat for several

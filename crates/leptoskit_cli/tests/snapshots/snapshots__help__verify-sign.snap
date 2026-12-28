@@ -9,6 +9,7 @@ Usage: leptoskit verify sign [OPTIONS] --policy <POLICY> --key <KEY> --out <OUT>
 Options:
       --app-target <NAME>  Select a named target from the root leptoskit.toml
       --policy <POLICY>    The policy JSON; see the verifying releases guide
+      --flavor <NAME>      Select a named flavor from the root leptoskit.toml
       --key <KEY>          The private key written by `verify keygen`
       --out <OUT>          A new file for the signed policy, served at `/.well-known/leptoskit/deployment.json` on each origin
   -h, --help               Print help
