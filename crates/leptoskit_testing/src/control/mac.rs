@@ -305,9 +305,9 @@ pub(super) fn tidy(root: Node<'_, '_>) -> Option<String> {
 	Some(out)
 }
 
-/// The menu, and the ones above it, that has an item with this name (in the
+/// The menus to open, one after the other, for an item with this name (in the
 /// words of [`plain`]), and the item as the app calls it.
-pub(super) fn menu_with(tree: &str, wanted: &str) -> Option<(String, String)> {
+pub(super) fn menu_with(tree: &str, wanted: &str) -> Option<(Vec<String>, String)> {
 	let doc = parse_tree(tree).ok()?;
 	let item = doc.root_element().descendants().find(|node| {
 		node.is_element()
@@ -321,7 +321,7 @@ pub(super) fn menu_with(tree: &str, wanted: &str) -> Option<(String, String)> {
 		.filter_map(name)
 		.collect();
 	menus.reverse();
-	(!menus.is_empty()).then_some((menus.join(" > "), name(item)?))
+	(!menus.is_empty()).then_some((menus, name(item)?))
 }
 
 /// The picture of a Mac's screen without what isn't this app's: a person has
@@ -341,7 +341,7 @@ pub(super) fn only_app(picture: &[u8], tree: &str) -> Result<Vec<u8>, Error> {
 	}
 
 	let (pixels, _) = Screenshot::from_png(picture.to_vec())
-		.map_err(not_a_picture)?
+		.map_err(|error| not_a_picture(&error))?
 		.dimensions();
 	let scale = f64::from(pixels) / width as f64;
 	let on_picture = |place: Bounds| {
@@ -362,10 +362,10 @@ pub(super) fn only_app(picture: &[u8], tree: &str) -> Result<Vec<u8>, Error> {
 		.map(on_picture)
 		.collect();
 
-	keep_only(picture, &parts).map_err(not_a_picture)
+	keep_only(picture, &parts).map_err(|error| not_a_picture(&error))
 }
 
-fn not_a_picture(error: CaptureError) -> Error {
+fn not_a_picture(error: &CaptureError) -> Error {
 	Error::Response(error.to_string())
 }
 
@@ -1000,7 +1000,10 @@ mod tests {
 	fn an_item_of_a_closed_menu_is_found_with_the_way_to_it() {
 		assert_eq!(
 			menu_with(&app(""), "show fonts"),
-			Some(("Format > Font".to_owned(), "Show Fonts…".to_owned()))
+			Some((
+				vec!["Format".to_owned(), "Font".to_owned()],
+				"Show Fonts…".to_owned()
+			))
 		);
 		assert_eq!(menu_with(&app(""), "format"), None);
 	}

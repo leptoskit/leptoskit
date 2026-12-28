@@ -382,7 +382,7 @@
 					]
 				},
 				{
-					"description": "Replace the text of a visible enabled input. A newline (`\\n`) presses\nEnter. Also turns an iPhone's picker wheel to a value, such as `15`, and\nmoves a slider, to `70%`.",
+					"description": "Replace the text of a visible enabled input. A newline (`\\n`) presses\nEnter. Also turns an iPhone's picker wheel to a value, such as `15`,\nmoves a slider, to `70%`, and picks from a Mac's pop-up menu, by the name\nof the choice.",
 					"type": "object",
 					"properties": {
 						"action": {
@@ -390,7 +390,7 @@
 							"const": "enter_text"
 						},
 						"locator": {
-							"description": "The input to write into, or the wheel or slider to set.",
+							"description": "The input to write into, or the wheel, slider, or pop-up menu to set.",
 							"$ref": "#/$defs/Locator"
 						},
 						"text": {
@@ -444,7 +444,7 @@
 					]
 				},
 				{
-					"description": "Press an element and keep holding it: a long press.",
+					"description": "Press an element and keep holding it: a long press. On a Mac, a right\nclick, unless it says how long to hold.",
 					"type": "object",
 					"properties": {
 						"action": {
@@ -540,7 +540,7 @@
 					]
 				},
 				{
-					"description": "Go back one page.",
+					"description": "Go back one page. In a Mac's app, what `cmd+[` does there.",
 					"type": "object",
 					"properties": {
 						"action": {
@@ -844,7 +844,7 @@
 					]
 				},
 				{
-					"description": "Open a URL or deep link on an Android device or iOS simulator.",
+					"description": "Open a URL or deep link on an Android device, an iOS simulator, or a\nMac. There, the target's application opens it, or else the default one.",
 					"type": "object",
 					"properties": {
 						"action": {

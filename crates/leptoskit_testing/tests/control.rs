@@ -1084,7 +1084,7 @@ fn an_item_of_a_closed_menu_says_where_it_is() {
 	);
 	let error = said.unwrap_err();
 	assert!(
-		error.contains(r#""Export…" is in the closed menu "File"; tap "File" first"#),
+		error.contains(r#""Export…" is in the closed menu File; tap "File" first"#),
 		"{error}"
 	);
 }

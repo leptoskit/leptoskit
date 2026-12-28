@@ -92,15 +92,27 @@ navbar "General"
 - Nothing changed after a tap? Take another snapshot before you repeat it, because the first one may have worked and repeating can undo it.
 - An element that a picture shows and the snapshot doesn't can still be tapped with `--at X,Y`, in the snapshot's coordinates and not the picture's pixels.
 
+## Mac apps
+
+Say which app with `--app`, by name, in every command: `lk device tap @e3 --kind macos --app TextEdit --show`. In a document the target is `{ "kind": "macos", "application": "TextEdit" }`. Commands work with the app as it is and leave it open. They move the real mouse, so don't use a Mac that someone is working on without asking.
+
+- **Menus:** `tap File`, then tap the item in the snapshot that follows, which shows only the open menu. `escape` closes it. Shortcuts are quicker: `press_key cmd+s`, `cmd+shift+s`, `cmd+n`, `cmd+z`.
+- **Right click:** `hold` without a duration. **Double click:** there is none; select the item and press `cmd+o`, or in Finder `enter` to rename it.
+- **Pop-up menus and sliders:** `enter_text` with the name of the choice, or with `"70%"`.
+- **Windows:** the first in the snapshot is in front. Tap one that says `behind another window` to bring it there. A `sheet` has to be answered before the rest of its window takes input.
+- **Selecting text:** tap into it and use `cmd+a`, `shift+right`, `cmd+shift+left`, and so on.
+- **Links:** `open-url https://… --kind macos --app Safari`.
+- A screenshot shows only this app, with everything else in grey.
+
 ## What each target needs
 
-| Target                              | Needs                                                                                                                       |
-| ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Android phones and emulators        | `adb` only                                                                                                                  |
-| iPhone and iPad simulators, iPhones | A running [Appium](https://appium.io) with `appium driver install xcuitest`; without one the error says how to start it     |
+| Target                              | Needs                                                                                                                                           |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Android phones and emulators        | `adb` only                                                                                                                                      |
+| iPhone and iPad simulators, iPhones | A running [Appium](https://appium.io) with `appium driver install xcuitest`; without one the error says how to start it                         |
 | Mac apps                            | Appium with `appium driver install mac2`, `--kind macos --app <name>`, once `automationmodetool` with an admin password, and an unlocked screen |
-| Websites                            | The browser and its driver, such as `chromedriver`. `snapshot` isn't there yet: use `source`                                |
-| Windows and Linux apps              | Their Appium or AT-SPI driver, and `source` in place of `snapshot`                                                          |
+| Websites                            | The browser and its driver, such as `chromedriver`. `snapshot` isn't there yet: use `source`                                                    |
+| Windows and Linux apps              | Their Appium or AT-SPI driver, and `source` in place of `snapshot`                                                                              |
 
 ## Devices on another machine
 

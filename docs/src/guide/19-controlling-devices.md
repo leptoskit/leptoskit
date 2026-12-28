@@ -192,8 +192,6 @@ Android's widget backend and Linux feed those pointers into the [gesture arena](
 | `linux`         | —              | KDE AT-SPI driver, `--app` or `--desktop` | none; drive the app through the session                                      |
 | `web`           | —              | the browser's own driver, spawned         | none; the session covers the page                                            |
 
-On a Mac, a command works with the app as it is and leaves it open, so nothing that wasn't saved is lost between two commands. The Mac's screen has to be unlocked, and `automationmodetool enable-automationmode-without-authentication` allows it once for all.
-
 Native UI sessions expect an Appium server at `LEPTOSKIT_APPIUM_ENDPOINT` (default `http://127.0.0.1:4723`) — the same provisioned drivers the native tests use. Website sessions spawn `chromedriver`, `geckodriver`, or `safaridriver` themselves (Safari needs "Allow remote automation" enabled once in Safari's Developer settings), run headless unless `headless` is `false`, and clean both the browser and the driver up when the run ends. Device steps shell out to the platform tools directly, so they work with no Appium server at all.
 
 When no Appium server answers, the error says how to install and start one:
@@ -205,6 +203,34 @@ appium
 ```
 
 HarmonyOS devices cannot be driven yet; the experimental ArkUI host has no automation driver.
+
+### Mac apps
+
+A Mac shows many apps at once, so say which one with `--app`, by its name or its bundle id:
+
+```sh
+leptoskit device open TextEdit --kind macos --show
+leptoskit device enter-text @e1 "Dear Ada" --kind macos --app TextEdit
+leptoskit device press-key cmd+s --kind macos --app TextEdit --show
+```
+
+The Mac needs two things first. Someone with an administrator's password runs `automationmodetool enable-automationmode-without-authentication` once, which lets tests control apps. And the screen has to be unlocked for as long as you use it.
+
+A command works with the app as it is and leaves it open, so nothing that wasn't saved is lost between two commands. LeptosKit moves the real mouse and types on the real keyboard, so nobody else can use the Mac at that moment.
+
+**Windows.** A snapshot lists the windows from front to back, each with what a person sees of it. One further back says `behind another window`: tap it to bring it to the front. A dialog that hangs from a window has to be answered first, so it is all that the snapshot shows of that window.
+
+**Menus.** Tap a menu, then its item: `tap File`, `tap "Export as PDF"`. While a menu is open, the snapshot shows only the menu, because it takes every click. `escape` closes it. An item can't be tapped while its menu is closed, and the error then says which menu it is in. A shortcut such as `cmd+s` saves you the menu.
+
+**Clicks.** `hold` without a time is a right click, which opens the menu of what is under the mouse. There is no double click: select the item, and press `cmd+o` to open it in Finder, or `enter` to rename it.
+
+**Controls.** `enter-text` picks from a pop-up menu too, by the name of the choice (`enter-text "File Format" "Plain Text"`), and moves a slider to a part of its length (`"70%"`). `back` presses `cmd+[`, which goes back in Finder, Safari, and System Settings.
+
+**Scrolling.** `scroll` turns the wheel over the largest part of the front window that scrolls, or over the one that `--within` names. `scroll-to` looks through all of them.
+
+**Links.** `open-url` opens a link in the default browser, or with `--app Safari` in the app you name.
+
+**Screenshots.** A screenshot shows only the app that you named. Everything else on the screen is grey, so other windows stay private.
 
 ## Devices on other machines
 

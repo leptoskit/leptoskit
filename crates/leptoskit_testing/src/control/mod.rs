@@ -353,10 +353,11 @@ pub enum Step {
 		locator: Locator,
 	},
 	/// Replace the text of a visible enabled input. A newline (`\n`) presses
-	/// Enter. Also turns an iPhone's picker wheel to a value, such as `15`, and
-	/// moves a slider, to `70%`.
+	/// Enter. Also turns an iPhone's picker wheel to a value, such as `15`,
+	/// moves a slider, to `70%`, and picks from a Mac's pop-up menu, by the name
+	/// of the choice.
 	EnterText {
-		/// The input to write into, or the wheel or slider to set.
+		/// The input to write into, or the wheel, slider, or pop-up menu to set.
 		locator: Locator,
 		/// The full replacement text, or the value.
 		text: String,
@@ -375,7 +376,8 @@ pub enum Step {
 		/// `recents`, `volume_up`, and `volume_down`.
 		key: String,
 	},
-	/// Press an element and keep holding it: a long press.
+	/// Press an element and keep holding it: a long press. On a Mac, a right
+	/// click, unless it says how long to hold.
 	Hold {
 		/// What to hold.
 		locator: Locator,
@@ -403,7 +405,7 @@ pub enum Step {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		direction: Option<Direction>,
 	},
-	/// Go back one page.
+	/// Go back one page. In a Mac's app, what `cmd+[` does there.
 	Back,
 	/// Turn a phone or tablet upright or on its side.
 	Rotate {
@@ -496,7 +498,8 @@ pub enum Step {
 		/// How long to sleep, in milliseconds (0..=60000).
 		milliseconds: u64,
 	},
-	/// Open a URL or deep link on an Android device or iOS simulator.
+	/// Open a URL or deep link on an Android device, an iOS simulator, or a
+	/// Mac. There, the target's application opens it, or else the default one.
 	OpenUrl {
 		/// The URL to open.
 		url: String,
@@ -2139,9 +2142,11 @@ impl ControlDriver for NativeTester {
 			// The step error was already recorded; this run only asks the
 			// session to retain its evidence and end. On a Mac that would be a
 			// picture of everything a person has open.
-			Some(_) if !is_mac(&tester) => tester.finish::<()>(Err(crate::webdriver::Error::Assertion(
-				"a control step failed; see the outcome".to_owned(),
-			))),
+			Some(_) if !is_mac(&tester) => {
+				tester.finish::<()>(Err(crate::webdriver::Error::Assertion(
+					"a control step failed; see the outcome".to_owned(),
+				)))
+			}
 			_ => tester.finish::<()>(Ok(())),
 		};
 

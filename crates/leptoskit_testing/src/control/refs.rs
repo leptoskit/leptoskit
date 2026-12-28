@@ -599,33 +599,34 @@ impl ExecutionContext {
 		}
 
 		let tree = self.driver().ok()?.source().ok()?;
-		let (menu, item) = mac::menu_with(&tree, &plain(text))?;
+		let (menus, item) = mac::menu_with(&tree, &plain(text))?;
+		let way: Vec<_> = menus.iter().map(|menu| format!("{menu:?}")).collect();
 		Some(Error::Timeout(format!(
-			"{item:?} is in the closed menu {menu:?}; tap {menu:?} first"
+			"{item:?} is in the closed menu {}; tap {} first",
+			menus.join(" > "),
+			way.join(", then ")
 		)))
 	}
 
 	/// The element with an id that the snapshot of a Mac's app shows, if any.
-	fn find_shown_id(&mut self, locator: &Locator) -> Result<Option<Found>, Error> {
+	fn find_shown_id(&mut self, locator: &Locator) -> Option<Found> {
 		// What the tree can't tell, the driver still may.
-		let Ok((now, source)) = self.read_settled(&SnapshotOptions::default(), false) else {
-			return Ok(None);
-		};
+		let (now, source) = self.read_settled(&SnapshotOptions::default(), false).ok()?;
 		let mut matches = matching(&now.shown, locator);
 
 		if matches.len() != 1 {
-			return Ok(None);
+			return None;
 		}
 
 		let entry = matches.remove(0);
 		let (x, y) = entry.bounds.center();
-		Ok(Some(Found {
+		Some(Found {
 			source,
 			id: String::new(),
 			entry,
 			x,
 			y,
-		}))
+		})
 	}
 
 	/// Finds what a step acts on, or nothing when the driver has to look it up
@@ -648,7 +649,7 @@ impl ExecutionContext {
 			Locator::Id(_) | Locator::AccessibilityId(_)
 				if self.target.kind == TargetKind::Macos =>
 			{
-				self.find_shown_id(locator)
+				Ok(self.find_shown_id(locator))
 			}
 			_ => Ok(None),
 		}
