@@ -108,6 +108,7 @@ pub(crate) fn keep_only(bytes: &[u8], parts: &[[usize; 4]]) -> Result<Vec<u8>, C
 	let mut pixels = vec![0; reader.output_buffer_size()];
 	let picture = reader.next_frame(&mut pixels)?;
 	let channels = picture.color_type.samples();
+
 	// The last of two or four says how opaque the pixel is.
 	let colors = channels - usize::from(channels % 2 == 0);
 

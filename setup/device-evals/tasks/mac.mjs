@@ -72,11 +72,15 @@ async function open(context, app, ...files) {
 	} else {
 		mustBeClosed(context, app);
 	}
+
 	context.sh("/usr/bin/open", ["-F", "-a", app, ...files]);
 	await context.sleep(2000);
+
 	if (app !== "Finder") {
+
 		running(context, app).forEach((one) => started.add(one));
 	}
+
 	if (files.length) {
 		// A title can be without the file's extension, or say more after it.
 		const own = files.map((file) => basename(file, extname(file)));
@@ -107,6 +111,7 @@ async function untouched(context) {
 	const pause = 5;
 	await context.sleep(pause * 1000);
 	let told = false;
+
 	while (idle(context) < (told ? 120 : pause) || isLocked(context)) {
 		if (!told) console.log("WAIT someone is using the Mac, or it is locked");
 		told = true;
@@ -163,6 +168,7 @@ function pdf(words) {
 		return `${String(place).padStart(10, "0")} 00000 n \n`;
 	});
 	const table = file.length;
+
 	return `${file}xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${
 		places.join("")
 	}trailer\n<< /Size ${
@@ -190,16 +196,20 @@ export default {
 	attached: () => true,
 	async reset(context) {
 		await untouched(context);
+
 		if (inSafari) {
 			running(context, "Safari").forEach((one) => started.add(one));
 			inSafari = false;
 		}
+
 		for (const app of quittable(context)) {
 			const own = running(context, app).filter((one) => started.has(one));
+
 			if (own.length && app === "TextEdit") {
 				windows(context, app).filter((title) => !existsSync(inFolder(title)))
 					.forEach((title) => left.add(title));
 			}
+
 			own.forEach((one) => context.sh("/bin/kill", [one]));
 			await eventually(
 				context,
@@ -207,10 +217,13 @@ export default {
 				(rest) => !rest,
 			);
 		}
+
 		for (let tries = 0; inFinder && tries < 5; tries += 1) {
 			inFinder = windows(context, "Finder").length > 0;
+
 			if (inFinder) control(context, "Finder", "press-key", "cmd+w");
 		}
+
 		inFinder = false;
 		started.clear();
 		rmSync(FOLDER, { recursive: true, force: true });

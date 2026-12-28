@@ -87,6 +87,7 @@ export function claude(
 		// skill `lk skill install` writes, and `lk --help`.
 		mkdirSync(join(work, ".claude"), { recursive: true });
 		spawnSync(lk, ["skill", "install"], { cwd: work });
+
 		args.push(
 			"--tools",
 			"Bash,Read,Write,Skill",
@@ -107,6 +108,7 @@ export function claude(
 
 	const shell = shellWith(lk, directory, guard);
 	const environment = { ...process.env, ...shell.environment };
+
 	for (const name of Object.keys(environment)) {
 		if (name.startsWith("CLAUDE_CODE_") || name === "CLAUDECODE") {
 			delete environment[name];

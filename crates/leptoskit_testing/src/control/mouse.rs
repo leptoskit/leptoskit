@@ -106,9 +106,11 @@ fn scroll_areas(screen: &SnapshotResult) -> Vec<Bounds> {
 					.is_some_and(|value| value.ends_with("behind another window"));
 				window = window.or(Some(entry.bounds));
 			}
+
 			Some("scroll" | "list" | "webview") if !is_behind && !areas.contains(&entry.bounds) => {
 				areas.push(entry.bounds);
 			}
+
 			_ => {}
 		}
 	}
@@ -163,6 +165,7 @@ fn aim(screen: &SnapshotResult, locator: &Locator) -> Option<(Bounds, (i64, i64)
 	} else {
 		x - middle
 	};
+
 	let down = if (area.y1..area.y2).contains(&y) {
 		0
 	} else {

@@ -21,6 +21,7 @@ function refusal(value, key = "") {
 	if (value && typeof value === "object") {
 		const { application, ...rest } = value;
 		const app = application?.value ?? application;
+
 		return (app === undefined ? undefined : refusal(app, "identifier")) ??
 			Object.entries(rest).map(([name, inner]) => refusal(inner, name))
 				.find(Boolean);

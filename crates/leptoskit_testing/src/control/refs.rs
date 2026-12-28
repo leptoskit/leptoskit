@@ -652,9 +652,11 @@ impl ExecutionContext {
 			{
 				self.find_named(locator, wants).map(Some)
 			}
+
 			Locator::Text(_) if self.target.kind == TargetKind::Macos => {
 				self.find_named(locator, wants).map(Some)
 			}
+
 			Locator::Id(_) | Locator::AccessibilityId(_)
 				if self.target.kind == TargetKind::Macos =>
 			{
@@ -796,6 +798,7 @@ impl ExecutionContext {
 	fn right_click(&mut self, locator: &Locator) -> Result<StepValue, Error> {
 		if let Some(found) = self.find(locator)? {
 			mouse::right_click(self.driver()?, found.x, found.y)?;
+
 			return Ok(found.report("right-clicked"));
 		}
 

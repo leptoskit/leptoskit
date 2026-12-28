@@ -108,9 +108,11 @@ fn accept(listener: &TcpListener, expected: &str) -> TcpStream {
 					.unwrap();
 				return stream;
 			}
+
 			Err(error) if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
 				std::thread::sleep(Duration::from_millis(5));
 			}
+
 			Err(error) => panic!("expected {expected}: {error}"),
 		}
 	}
@@ -318,10 +320,13 @@ fn a_drag_on_a_website_starts_when_both_ends_are_in_view() {
 				json!(true),
 			));
 		}
+
 		replies.push(reply("POST /session/s/execute/sync ", points));
+
 		if pressed {
 			replies.push(reply("POST /session/s/actions ", Value::Null));
 		}
+
 		replies.push(reply("DELETE /session/s ", Value::Null));
 
 		let (endpoint, server) = server(replies);
@@ -936,6 +941,7 @@ fn on_the_mac(step: Step, replies: Vec<Reply>) -> (Vec<Value>, Result<String, St
 		target: macos_driver_target(endpoint, &std::env::temp_dir()),
 		steps: vec![step],
 	});
+
 	let said = match outcome.error {
 		Some(error) => Err(error),
 		None => Ok(outcome.steps[0]
@@ -945,6 +951,7 @@ fn on_the_mac(step: Step, replies: Vec<Reply>) -> (Vec<Value>, Result<String, St
 			.unwrap_or_default()
 			.to_owned()),
 	};
+
 	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
 	(server.join().unwrap(), said)
 }
@@ -1068,6 +1075,7 @@ fn a_picture_of_a_mac_shows_only_the_app() {
 	assert!(is_shown(50, 50) && is_shown(249, 199) && is_shown(30, 0));
 	assert!(!is_shown(49, 50) && !is_shown(250, 199) && !is_shown(29, 0));
 	assert!(!is_shown(599, 399));
+
 	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
 }
 
@@ -1227,6 +1235,7 @@ fn driver_snapshot_refs_work_in_the_same_run_and_the_next_one() {
 		outcome.steps[0].value.as_ref().and_then(Value::as_str),
 		Some(r#"tapped e1 button "Go" at 200,430"#)
 	);
+
 	let requests = server2.join().unwrap();
 	assert_eq!(
 		requests[1]["capabilities"]["alwaysMatch"]["appium:bundleId"],

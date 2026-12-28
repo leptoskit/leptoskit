@@ -262,6 +262,7 @@ pub(super) fn tidy(root: Node<'_, '_>) -> Option<String> {
 	let mut note = None;
 	let mut inside = if has_menu {
 		note = Some("a menu is open and takes every click and key; `escape` closes it");
+
 		root.descendants()
 			.filter(|node| is_open_menu(*node) && !is_in_menu(*node))
 			.flat_map(|menu| read(menu, 1))
@@ -449,6 +450,7 @@ fn read_window(window: Node<'_, '_>, app: Option<&str>, above: Option<&Vec<Bound
 	let sheets: Vec<_> = elements(window)
 		.filter(|node| kind(*node) == "Sheet" && !frame(*node).is_empty())
 		.collect();
+
 	item.inside = match sheets.last() {
 		Some(sheet) => read(*sheet, 2),
 		None => named(elements(window).flat_map(|node| read(node, 2)).collect()),
@@ -597,8 +599,10 @@ fn read(node: Node<'_, '_>, depth: usize) -> Vec<Item> {
 			inside: inside(),
 			..Item::new(node).role("sheet")
 		}],
+
 		// The view around the one that scrolls, as large as it.
 		"ScrollView" if repeats_scroll_view(node) => inside(),
+
 		_ => match control(kind) {
 			Some(role) => vec![read_control(node, role, inside())],
 			None => vec![Item {
@@ -653,6 +657,7 @@ fn read_control(node: Node<'_, '_>, role: &'static str, inside: Vec<Item>) -> It
 		"menubutton" | "popupbutton" if item.value.is_none() => {
 			item.value = told(node, "title").filter(|title| Some(title) != item.label.as_ref());
 		}
+
 		_ => {}
 	}
 
