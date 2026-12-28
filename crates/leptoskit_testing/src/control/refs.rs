@@ -828,10 +828,15 @@ impl ExecutionContext {
 
 	pub(super) fn enter_text(&mut self, locator: &Locator, text: &str) -> Result<StepValue, Error> {
 		let Some(found) = self.find_for(locator, Wants::Value)? else {
-			return self
-				.driver()?
-				.enter_text(locator, text)
-				.map(|()| StepValue::default());
+			if self.target.kind == TargetKind::Macos && !text.is_ascii() {
+				self.driver()?.tap(locator)?;
+				self.press_key("cmd+a")?;
+				self.type_text(text)?;
+			} else {
+				self.driver()?.enter_text(locator, text)?;
+			}
+
+			return Ok(StepValue::default());
 		};
 
 		if let Some(set) = self.adjust(&found, text)? {

@@ -17,6 +17,7 @@ mod android;
 mod appium;
 mod apple;
 mod apps;
+mod clipboard;
 mod device;
 mod devtools;
 mod document;
@@ -1005,6 +1006,10 @@ pub trait ControlDriver {
 	fn perform_actions(&self, sources: &Value) -> Result<(), Error>;
 	/// Executes a driver extension or script.
 	fn execute(&self, script: &str, arguments: &Value) -> Result<Value, Error>;
+	/// Does the same, and asks the driver's server to leave it out of its log.
+	fn execute_unlogged(&self, script: &str, arguments: &Value) -> Result<Value, Error> {
+		self.execute(script, arguments)
+	}
 	/// The controls of one native class that the app has now.
 	fn controls(&self, _class: &str) -> Result<Vec<adjust::Control>, Error> {
 		Err(Error::Configuration(
@@ -1680,6 +1685,12 @@ impl ExecutionContext {
 			);
 		}
 
+		if self.target.kind == TargetKind::Macos && !text.is_ascii() {
+			let is_here = self.remote.is_none();
+
+			return clipboard::type_text(self.driver()?, text, is_here);
+		}
+
 		self.driver()?.type_text(text)
 	}
 
@@ -2171,6 +2182,10 @@ impl ControlDriver for NativeTester {
 
 	fn execute(&self, script: &str, arguments: &Value) -> Result<Value, Error> {
 		NativeTester::native_command(self, script, arguments).map_err(Error::from)
+	}
+
+	fn execute_unlogged(&self, script: &str, arguments: &Value) -> Result<Value, Error> {
+		NativeTester::unlogged_command(self, script, arguments).map_err(Error::from)
 	}
 
 	fn close(self: Box<Self>, failure: Option<&Error>) -> Result<(), Error> {

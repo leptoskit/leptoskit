@@ -308,6 +308,15 @@ impl NativeTester {
 		)
 	}
 
+	/// The same for what belongs in no log, such as what somebody has copied.
+	pub(crate) fn unlogged_command(&self, script: &str, arguments: &Value) -> Result<Value, Error> {
+		self.session.unlogged_command(
+			Method::POST,
+			&["execute", "sync"],
+			Some(&json!({"script": script, "args": [arguments]})),
+		)
+	}
+
 	/// Performs W3C native pointer/key actions. Coordinates use the driver's
 	/// logical viewport units, not screenshot physical pixels.
 	/// Include matching key-up/pointer-up actions to release held input.
