@@ -3,6 +3,8 @@
 "leptoskit_cli": minor
 ---
 
-# Add app flavors for side-by-side staging and production builds
+# Build staging and production apps from one project
 
-Add `app.display_name`, `[env]` (public build-time values), and `[flavors.<name>]` overlays in `leptoskit.toml`, selected with `--flavor <name>` (alias `--flavour`) or `LEPTOSKIT_FLAVOR`. Flavors derive distinct package IDs, display names, and code push channels, isolate output under `.leptoskit/flavors/<name>/dist` so production `dist/` stays clean, filter `[publish]` store tables when the package ID changes, pass `run --profile <flavor>` to Monosecret when declared, apply display names and bundle IDs across native/extension hosts (using a Gradle init script on Android), and refuse server/remote-build commands, host scaffolding, and HarmonyOS with an active flavor.
+Write the parts of `leptoskit.toml` that differ again under `[flavors.staging]`, and `lk build --flavor staging` builds a second app that installs next to the production one. It gets its own package id, name ("Water Staging") and code push channel without further settings, and can have its own icon, endpoints and stores. Its web build goes to `.leptoskit/flavors/staging/dist`, so it never mixes with production's `dist`.
+
+Two new settings help here and work without flavors too: `app.display_name` is the name people see, and `[env]` holds public values that are compiled into the app and read with `env!`. `lk dev` uses `[flavors.dev]` when there is one. Commands for servers and HarmonyOS builds refuse a flavor.
