@@ -212,25 +212,26 @@ test_all_required_selectors_run_serially_with_no_optional_skips() {
 	# shellcheck disable=SC2016
 	"$JQ_BIN" -e --arg target "$expected_target" '
 		. as $calls
-		| ($calls | length) == 4
-		and ([
+		| ([
 			["db", "the_database_scaffold_migrates_and_serves"],
 			["db", "the_auth_scaffold_signs_people_in"],
 			["universal", "generated_application_shares_behavior_and_selects_platform_overrides"],
+			["flavors", "a_flavor_builds_a_separate_web_app"],
 			["analytics", "an_app_installs_analytics_records_an_event_and_reads_it_back"]
-		] as $exp
-		| [range(4) | {call: $calls[.], bin: $exp[.][0], name: $exp[.][1]}]
+		]) as $expected
+		| ($calls | length) == ($expected | length)
+		and ([range($expected | length) | {call: $calls[.], bin: $expected[.][0], name: $expected[.][1]}]
 		| all(
-			.call.args as $a
-			| ($a | index("--test")) as $ti
-			| ($a | index("-E")) as $ei
-			| ($a | index("--run-ignored")) as $ri
-			| $ti != null and $a[$ti + 1] == .bin
-			and $ei != null and $a[$ei + 1] == ("test(=" + .name + ")")
-			and $ri != null and $a[$ri + 1] == "ignored-only"
-			and ($a | index("--no-tests=fail")) != null
-			and ($a | index("--ignore-default-filter")) != null
-			and ($a | index("--test-threads=1")) != null
+			.call.args as $args
+			| ($args | index("--test")) as $test_index
+			| ($args | index("-E")) as $selector_index
+			| ($args | index("--run-ignored")) as $ignored_index
+			| $test_index != null and $args[$test_index + 1] == .bin
+			and $selector_index != null and $args[$selector_index + 1] == ("test(=" + .name + ")")
+			and $ignored_index != null and $args[$ignored_index + 1] == "ignored-only"
+			and ($args | index("--no-tests=fail")) != null
+			and ($args | index("--ignore-default-filter")) != null
+			and ($args | index("--test-threads=1")) != null
 			and .call.required == "1"
 			and .call.jobs == "2"
 			and .call.target == $target
