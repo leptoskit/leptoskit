@@ -438,6 +438,61 @@ fn wait_until_made(
 	Ok(())
 }
 
+/// Has the pooler answer with the server's current certificate, without a
+/// restart, once that one is good for the pooler's own name.
+///
+/// `CloudNativePG` doesn't tell a `Pooler` that the server's certificate is
+/// another one: the pooler finds out when its own object changes, or up to ten
+/// hours later. Until then apps refuse it for the name it doesn't have.
+fn reload_pooler(
+	runner: &mut dyn CommandRunner,
+	kubeconfig: Option<&Path>,
+	cluster: &str,
+) -> Result<(), PlatformError> {
+	let pooler = format!("{cluster}-pooler-rw");
+
+	kubectl(
+		runner,
+		kubeconfig,
+		&[
+			"-n".into(),
+			"database".into(),
+			"wait".into(),
+			format!(
+				"--for=jsonpath={{.status.certificates.serverAltDNSNames[?(@==\"{pooler}\")]}}={pooler}"
+			),
+			format!("cluster/{cluster}"),
+			"--timeout=300s".into(),
+		],
+	)?;
+	let certificate = kubectl(
+		runner,
+		kubeconfig,
+		&[
+			"-n".into(),
+			"database".into(),
+			"get".into(),
+			format!("secret/{cluster}-server"),
+			"-o".into(),
+			"jsonpath={.metadata.resourceVersion}".into(),
+		],
+	)?;
+	kubectl(
+		runner,
+		kubeconfig,
+		&[
+			"-n".into(),
+			"database".into(),
+			"annotate".into(),
+			format!("pooler/{pooler}"),
+			format!("leptoskit.dev/server-certificate={}", certificate.trim()),
+			"--overwrite".into(),
+		],
+	)?;
+
+	Ok(())
+}
+
 pub(crate) fn wait_after_phase(
 	runner: &mut dyn CommandRunner,
 	kubeconfig: Option<&Path>,
@@ -506,6 +561,10 @@ pub(crate) fn wait_after_phase(
 						"--timeout=600s".into(),
 					],
 				)?;
+
+				if config.postgres.pooler.enabled {
+					reload_pooler(runner, kubeconfig, &cluster_name)?;
+				}
 			}
 		}
 		"50-control-plane" => {
@@ -658,7 +717,11 @@ mod tests {
 		assert!(pos("keda-add-ons-http-interceptor") < pos("30-database-"));
 		assert!(pos("30-database-") < pos("cluster/shared"));
 
-		assert!(pos("cluster/shared") < pos("40-tunnel-"));
+		// The pooler hears of the certificate once that has the pooler's name.
+		assert!(pos("cluster/shared") < pos("serverAltDNSNames"));
+		assert!(pos("serverAltDNSNames") < pos("get secret/shared-server"));
+		assert!(pos("get secret/shared-server") < pos("annotate pooler/shared-pooler-rw"));
+		assert!(pos("annotate pooler/shared-pooler-rw") < pos("40-tunnel-"));
 	}
 
 	#[test]
