@@ -489,8 +489,8 @@ pub fn view(
 				View()
 					.class(style::CARD)
 					.child(super::empty_mark(match kind {
-						Kind::Users => crate::components::ICON_ACCOUNT,
-						Kind::Organisations => crate::components::ICON_PEOPLE,
+						Kind::Users => ICON_ACCOUNT,
+						Kind::Organisations => ICON_PEOPLE,
 					}))
 					.child(
 						View()

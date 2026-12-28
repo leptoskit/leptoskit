@@ -2091,7 +2091,7 @@ mod tests {
 		};
 		assert_eq!(
 			AppAuth::from_parts(Some(summary.clone()), None),
-			AppAuth::Ready(summary)
+			AppAuth::Ready(summary.clone())
 		);
 		assert_eq!(
 			AppAuth::from_parts(
