@@ -45,6 +45,10 @@ const MIN_TOUCH_HEIGHT: i64 = 16;
 /// How long to rest between two looks at the screen.
 const POLL: Duration = Duration::from_millis(250);
 
+/// How long something can take to show up on a Mac before a closed menu's item
+/// of that name is taken for what was meant.
+const BEFORE_MENUS: Duration = Duration::from_secs(3);
+
 /// How long an iPhone's animations are waited out after an action, and how
 /// long an app may take to open.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -539,7 +543,8 @@ impl ExecutionContext {
 	/// Waits for the one element on the screen that `locator` names, and
 	/// scrolls to it when the page has it further on.
 	fn find_named(&mut self, locator: &Locator, wants: Wants) -> Result<Found, Error> {
-		let deadline = Instant::now() + Duration::from_secs(self.target.wait_seconds);
+		let start = Instant::now();
+		let wait = Duration::from_secs(self.target.wait_seconds);
 		let mut scrolled = false;
 
 		loop {
@@ -578,10 +583,14 @@ impl ExecutionContext {
 				continue;
 			}
 
-			if Instant::now() >= deadline {
-				return Err(self
-					.closed_menu(locator)
-					.unwrap_or_else(|| missing(locator, &now)));
+			if start.elapsed() >= BEFORE_MENUS.min(wait)
+				&& let Some(error) = self.closed_menu(locator)
+			{
+				return Err(error);
+			}
+
+			if start.elapsed() >= wait {
+				return Err(missing(locator, &now));
 			}
 
 			std::thread::sleep(POLL);
