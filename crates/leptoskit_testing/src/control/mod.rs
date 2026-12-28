@@ -1727,8 +1727,8 @@ impl ExecutionContext {
 			_ => {
 				self.driver()?.perform_actions(&press.actions())?;
 
-				if kind == TargetKind::Macos && press.closes_menus() {
-					std::thread::sleep(mouse::MENU_CLOSES);
+				if kind == TargetKind::Macos {
+					std::thread::sleep(press.takes_on_a_mac());
 				}
 
 				Ok(())
@@ -1988,6 +1988,12 @@ impl ControlDriver for NativeTester {
 
 	fn hold(&self, locator: &Locator, duration_ms: u64) -> Result<(), Error> {
 		let element = NativeTester::find(self, &locator.native()?).map_err(Error::from)?;
+
+		if is_mac(self) {
+			let (x, y) = element_bounds(self, &element)?.center();
+			return mouse::hold(self, Point { x, y }, duration_ms);
+		}
+
 		ControlDriver::perform_actions(
 			self,
 			&gestures::hold_element_actions(native_pointer_type(self), &element, duration_ms)?,
@@ -2114,6 +2120,10 @@ impl ControlDriver for NativeTester {
 	}
 
 	fn long_press_at(&self, x: i64, y: i64, duration_ms: u64) -> Result<(), Error> {
+		if is_mac(self) {
+			return mouse::hold(self, Point { x, y }, duration_ms);
+		}
+
 		ControlDriver::perform_actions(
 			self,
 			&gestures::long_press_actions_with(native_pointer_type(self), x, y, duration_ms)?,

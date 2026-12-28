@@ -49,9 +49,6 @@ const MAX_MENU_TURNS: usize = 4;
 /// How many pages `scroll_to` looks through in each part of a window.
 const MAX_PAGES: usize = 40;
 
-/// How long a menu still shows after a key has closed it. Its item blinks first.
-pub(super) const MENU_CLOSES: Duration = Duration::from_millis(500);
-
 /// How much of a part of the window one turn of the wheel moves while
 /// looking for something.
 const LOOKING: f64 = 0.8;
@@ -167,6 +164,15 @@ pub(super) fn drag(
 			"velocity": velocity,
 		}),
 	)
+}
+
+/// Keeps the button down on one place, as to unlock something.
+pub(super) fn hold(
+	driver: &dyn ControlDriver,
+	place: Point,
+	duration_ms: u64,
+) -> Result<(), Error> {
+	drag(driver, place, place, duration_ms, 0)
 }
 
 fn seconds(milliseconds: u64) -> f64 {

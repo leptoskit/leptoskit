@@ -49,6 +49,9 @@ pub(super) const POLL: Duration = Duration::from_millis(250);
 /// of that name is taken for what was meant.
 const BEFORE_MENUS: Duration = Duration::from_secs(3);
 
+/// How long a web page on a Mac may take to select the text of an input.
+const BUSY: Duration = Duration::from_secs(1);
+
 /// How long an iPhone's animations are waited out after an action, and how
 /// long an app may take to open.
 const SETTLE: Duration = Duration::from_secs(3);
@@ -168,6 +171,14 @@ impl Found {
 
 	pub(super) fn entry(&self) -> &RefEntry {
 		&self.entry
+	}
+
+	/// The same element on a later screen, unless it has moved.
+	pub(super) fn again<'a>(&self, screen: &'a SnapshotResult) -> Option<&'a RefEntry> {
+		screen
+			.shown
+			.iter()
+			.find(|entry| entry.role == self.entry.role && entry.bounds == self.entry.bounds)
 	}
 
 	/// What a finger can press: the element, or a point of it when something
@@ -838,15 +849,7 @@ impl ExecutionContext {
 		self.touch(&found)?;
 
 		if self.target.kind == TargetKind::Macos {
-			// The driver can't tell which input has the focus.
-			self.press_key("cmd+a")?;
-
-			if text.is_empty() {
-				self.press_key("backspace")?;
-			} else {
-				self.type_text(text)?;
-			}
-
+			self.type_over(&found, text)?;
 			return Ok(found.report("typed into"));
 		}
 
@@ -862,6 +865,48 @@ impl ExecutionContext {
 
 		Ok(found.report("typed into"))
 	}
+
+	/// Replaces the text of a Mac's input that was just clicked. The driver can't
+	/// tell which input has the focus. A web page that is busy selects the old
+	/// text late, and then the first letters of the new one go with it.
+	fn type_over(&mut self, found: &Found, text: &str) -> Result<(), Error> {
+		for patience in [Duration::ZERO, BUSY] {
+			self.press_key("cmd+a")?;
+			std::thread::sleep(patience);
+
+			if text.is_empty() {
+				return self.press_key("backspace");
+			}
+
+			self.type_text(text)?;
+
+			// A line break may have sent the text, so it isn't typed twice.
+			if text.contains('\n') || !has_lost_its_start(self.held_by(found)?.as_deref(), text) {
+				return Ok(());
+			}
+		}
+
+		Err(Error::Timeout(format!(
+			"{} didn't take the first letters of the text; clear it, and use `type_text`",
+			snapshot::describe(found.entry())
+		)))
+	}
+
+	/// What an input shows now.
+	fn held_by(&mut self, found: &Found) -> Result<Option<String>, Error> {
+		// The next look is still to be compared with the screen before the text.
+		let before = self.seen;
+		let (screen, _) = self.read_tree(&SnapshotOptions::default(), false)?;
+		self.seen = before;
+		Ok(found.again(&screen).and_then(|entry| entry.value.clone()))
+	}
+}
+
+/// Whether an input shows only the end of the text that was typed.
+fn has_lost_its_start(shown: Option<&str>, typed: &str) -> bool {
+	shown.is_some_and(|shown| {
+		!shown.is_empty() && shown.len() < typed.len() && typed.ends_with(shown)
+	})
 }
 
 /// [`matching`], or else what goes by nearly that name: in other capitals, with

@@ -1,5 +1,7 @@
 //! Named keys and key combinations for [`super::Step::PressKey`].
 
+use std::time::Duration;
+
 use serde_json::Value;
 use serde_json::json;
 
@@ -230,9 +232,16 @@ impl KeyPress {
 		!self.modifiers.is_empty()
 	}
 
-	/// Whether this press closes a menu that is open.
-	pub fn closes_menus(&self) -> bool {
-		self.modifiers.is_empty() && matches!(&*self.key, "\u{e007}" | "\u{e00c}" | " ")
+	/// How long it takes on a Mac until this press has had its effect. A menu
+	/// that it closes blinks first. A web page gets a combination before the
+	/// menu bar does, so what is typed right after `cmd+a` could come before it.
+	pub fn takes_on_a_mac(&self) -> Duration {
+		let milliseconds = match &*self.key {
+			_ if self.has_modifiers() => 200,
+			"\u{e007}" | "\u{e00c}" | " " => 500,
+			_ => 0,
+		};
+		Duration::from_millis(milliseconds)
 	}
 }
 

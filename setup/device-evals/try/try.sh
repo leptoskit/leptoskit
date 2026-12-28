@@ -26,18 +26,13 @@ app() { NAME=$1; APP=$2; PROCESS=${3:-$2}; echo "#### $NAME $(date -u +%T)"; }
 
 (cd setup/device-evals/pages && exec python3 -m http.server 8765 --bind 127.0.0.1) > /dev/null 2>&1 &
 pkill -x TextEdit; pkill -x Calculator; pkill -x Safari; sleep 1; uptime
-app textedit TextEdit; open -a TextEdit; sleep 2; d press-key cmd+n; sleep 1; d type-text "Tent, stove, map"; d press-key cmd+a
-d tap "typeface"; d snapshot; d scroll down; look; d scroll down; d snapshot; d scroll up; d snapshot; d press-key escape; d snapshot
-d enter-text "typeface" "Times New Roman"; d tap "typeface"; d tap "Courier New"; look
-d tap "typeface"; d tap "Zapfino"; d tap "typeface"; d tap "Academy Engraved LET"; look
-d tap "typeface"; d scroll-to "Futura" --show; d tap "Futura" --show
-d tap "typeface"; d type-text "Verd"; d press-key enter; d snapshot; d tap "typeface"; d tap "Helvetica" --show
-
 app safari Safari; for _ in $(seq 20); do curl -s http://127.0.0.1:8765/signup.html > /dev/null && break; sleep 1; done
-open -a Safari http://127.0.0.1:8765/sort.html; sleep 6; look
-d drag "Add the tea" "Pour the water in" --show; d drag "Fill the kettle" "Warm the pot" --show; d drag "Pour the water in" "Boil the water" --show; d drag "Add the tea" "Boil the water" --show; look
-d open-url http://127.0.0.1:8765/board.html; sleep 3; look; d drag "Write invitations" "Set a budget" --show; d drag "Set a budget" "Order the cake" --show; look
-d open-url http://127.0.0.1:8765/hold.html; sleep 3; d hold "Unlock" --duration 1500 --show; look
-d open-url http://127.0.0.1:8765/slow.html; sleep 3; d tap "Start report"; d expect-visible "Total: 1,284 orders"; look
-d open-url http://127.0.0.1:8765/note.html; sleep 3; d enter-text "Note" "Bring the kettle" --show; d tap "Save" --show; look
+open -a Safari http://127.0.0.1:8765/hold.html; sleep 6; look
+d hold "Unlock" --duration 300 --show; d hold "Unlock" --duration 1500 --show; look
+for text in "Bring the kettle" "Milk, eggs, and 2 lemons" "UPPER and lower" "Zoë's café"; do
+  d open-url http://127.0.0.1:8765/note.html; d enter-text "Note" "$text" --show; d enter-text "Note" "$text again" --show; d tap "Save" --show
+done
+d open-url http://127.0.0.1:8765/signup.html; look; source_of
+app textedit TextEdit; open -a TextEdit; sleep 2; d press-key cmd+n; sleep 1; d type-text "Tent, stove, map"; look; d hold "Tent, stove, map" --duration 700 --show
+d enter-text "Tent, stove, map" "Bring the kettle" --show; look
 true

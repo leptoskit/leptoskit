@@ -181,10 +181,8 @@ impl ExecutionContext {
 
 		loop {
 			let (screen, _) = self.read_settled(&SnapshotOptions::default(), false)?;
-			let now = screen
-				.shown
-				.iter()
-				.find(|entry| entry.role == found.entry().role && entry.bounds == found.bounds())
+			let now = found
+				.again(&screen)
 				.and_then(|entry| entry.value.as_deref());
 
 			if now.is_none() || now != before || now.map(plain) == Some(plain(chosen)) {

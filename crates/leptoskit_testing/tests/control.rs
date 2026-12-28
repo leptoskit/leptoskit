@@ -851,7 +851,7 @@ fn a_mac_is_controlled_with_the_commands_of_its_driver() {
 			json!({"x": -1200, "y": 100, "width": 1200, "height": 800}),
 		),
 		reply(EXECUTE, Value::Null),
-		reply("POST /session/s/actions ", Value::Null),
+		reply(EXECUTE, Value::Null),
 		reply(EXECUTE, Value::Null),
 		reply(EXECUTE, Value::Null),
 		reply("DELETE /session/s ", Value::Null),
@@ -889,10 +889,10 @@ fn a_mac_is_controlled_with_the_commands_of_its_driver() {
 		("macos: click", &json!({"x": 1000, "y": 300}))
 	);
 
-	let hold = &requests[5]["actions"][0];
-	assert_eq!(hold["parameters"]["pointerType"], "mouse");
-	// The driver takes no move without a duration.
-	assert_eq!(hold["actions"][0]["duration"], 1);
+	let (script, hold) = mac_command(&requests[5]);
+	assert_eq!(script, "macos: clickAndDragAndHold");
+	assert_eq!((&hold["startX"], &hold["endX"]), (&json!(200), &json!(200)));
+	assert_eq!(hold["duration"], 0.6);
 
 	let (script, pan) = mac_command(&requests[6]);
 	assert_eq!(script, "macos: clickAndDragAndHold");
@@ -1117,6 +1117,62 @@ fn typing_into_a_menu_of_a_mac_is_refused() {
 	);
 }
 
+/// Replaces a note that a Mac shows as `after` says, one for each time that it
+/// is typed.
+fn write_note(after: &[&str]) -> (Vec<Value>, Result<String, String>) {
+	let note = |text: &str| {
+		let tree = MAC_XML
+			.replace("{rows}", "200")
+			.replace("{far}", "1000")
+			.replace("{menu}", "")
+			.replace("PopUpButton", "TextView")
+			.replace("Weekly", text);
+		screen("GET /session/s/source ", &tree)
+	};
+	let mut replies = vec![note("old text"), reply(EXECUTE, Value::Null)];
+
+	for text in after {
+		replies.extend([
+			reply("POST /session/s/actions ", Value::Null),
+			reply("POST /session/s/actions ", Value::Null),
+			note(text),
+		]);
+	}
+
+	replies.push(reply("DELETE /session/s ", Value::Null));
+	on_the_mac(
+		Step::EnterText {
+			locator: Locator::Text("Repeat".to_owned()),
+			text: "Bring the kettle".to_owned(),
+		},
+		replies,
+	)
+}
+
+/// A busy page in Safari selected the old text only after the first letter of
+/// the new one, and the second letter replaced both.
+#[test]
+fn a_text_that_lost_its_first_letter_is_typed_again() {
+	let typed = Ok(r#"typed into textfield "Repeat" at 240,152"#);
+	assert_eq!(write_note(&["Bring the kettle"]).1.as_deref(), typed);
+
+	let (requests, said) = write_note(&["ring the kettle", "Bring the kettle"]);
+	assert_eq!(said.as_deref(), typed);
+	assert_eq!(requests[6], requests[9]);
+	assert_eq!(requests[6]["actions"][0]["actions"][0]["value"], "B");
+}
+
+#[test]
+fn a_text_that_keeps_losing_its_first_letter_is_an_error() {
+	let error = write_note(&["ring the kettle", "g the kettle"])
+		.1
+		.unwrap_err();
+	assert!(
+		error.contains(r#""Repeat" didn't take the first letters of the text"#),
+		"{error}"
+	);
+}
+
 #[test]
 fn holding_something_on_a_mac_is_a_right_click() {
 	let (requests, said) = on_the_mac(
@@ -1279,11 +1335,12 @@ fn driver_snapshot_refs_work_in_the_same_run_and_the_next_one() {
 		reply("GET /session/s/source ", json!(DRIVER_SNAPSHOT_XML)),
 		reply(EXECUTE, Value::Null),
 		// enter_text e2 clicks the center of (100..500, 300..340), marks what
-		// the input holds, and types over it.
+		// the input holds, types over it, and looks at what it holds then.
 		screen("GET /session/s/source ", DRIVER_SNAPSHOT_XML),
 		reply(EXECUTE, Value::Null),
 		reply("POST /session/s/actions ", Value::Null),
 		reply("POST /session/s/actions ", Value::Null),
+		screen("GET /session/s/source ", DRIVER_SNAPSHOT_XML),
 		reply("DELETE /session/s ", Value::Null),
 	]);
 

@@ -553,22 +553,6 @@ pub fn session_pointer_type(kind: TargetKind) -> &'static str {
 	}
 }
 
-/// How long the move to where a gesture starts takes. A Mac's driver takes none
-/// that takes no time.
-fn first_move(pointer_type: &str) -> u64 {
-	u64::from(pointer_type == "mouse")
-}
-
-/// Checks where a gesture starts. A Mac's second screen can be to the left of
-/// its first, where a mouse's coordinates are negative.
-fn start_of(pointer_type: &str, x: i64, y: i64) -> Result<(), Error> {
-	if pointer_type == "mouse" {
-		return Ok(());
-	}
-
-	point(x, y)
-}
-
 /// W3C actions for a tap that does not move.
 ///
 /// # Errors
@@ -584,12 +568,12 @@ pub fn tap_actions(x: i64, y: i64) -> Result<Value, Error> {
 ///
 /// A coordinate is negative.
 pub fn tap_actions_with(pointer_type: &str, x: i64, y: i64) -> Result<Value, Error> {
-	start_of(pointer_type, x, y)?;
+	point(x, y)?;
 	Ok(pointer(
 		pointer_type,
 		"leptoskit-tap",
 		&json!([
-			{"type": "pointerMove", "duration": first_move(pointer_type), "x": x, "y": y},
+			{"type": "pointerMove", "duration": 0, "x": x, "y": y},
 			{"type": "pointerDown", "button": 0},
 			{"type": "pause", "duration": 50},
 			{"type": "pointerUp", "button": 0}
@@ -617,13 +601,13 @@ pub fn long_press_actions_with(
 	y: i64,
 	duration_ms: u64,
 ) -> Result<Value, Error> {
-	start_of(pointer_type, x, y)?;
+	point(x, y)?;
 	positive_duration(duration_ms)?;
 	Ok(pointer(
 		pointer_type,
 		"leptoskit-long-press",
 		&json!([
-			{"type": "pointerMove", "duration": first_move(pointer_type), "x": x, "y": y},
+			{"type": "pointerMove", "duration": 0, "x": x, "y": y},
 			{"type": "pointerDown", "button": 0},
 			{"type": "pause", "duration": duration_ms},
 			{"type": "pointerUp", "button": 0}
@@ -648,7 +632,7 @@ pub(super) fn hold_element_actions(
 		&json!([
 			{
 				"type": "pointerMove",
-				"duration": first_move(pointer_type),
+				"duration": 0,
 				"origin": { crate::webdriver::ELEMENT_KEY: element },
 				"x": 0,
 				"y": 0
