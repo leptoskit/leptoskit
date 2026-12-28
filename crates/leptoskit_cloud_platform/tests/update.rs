@@ -64,6 +64,8 @@ struct Cluster {
 	stale: bool,
 	/// What a node's setup says when it fails.
 	setup_fails: Option<&'static str>,
+	/// Whether pods that are deleted don't go.
+	pods_stay: bool,
 	/// Whether migrations fail.
 	migration_fails: bool,
 	/// What was said to be applied already.
@@ -165,6 +167,43 @@ fn same(live: &Value, wanted: &Value) -> bool {
 		object
 	};
 	spoken(live) == spoken(wanted)
+}
+
+impl Cluster {
+	fn pods_on(&self, node: &str) -> String {
+		let pods: Vec<&Value> = self
+			.objects
+			.iter()
+			.filter(|((kind, ..), pod)| kind == "pod" && pod["spec"]["nodeName"] == node)
+			.map(|(_, pod)| pod)
+			.collect();
+		json!({"items": pods}).to_string()
+	}
+
+	fn delete(&mut self, namespace: &str, what: &[&str]) {
+		let named: Vec<(&str, &str)> = match what {
+			[kind @ ("job" | "pod"), name, ..] => vec![(kind, name)],
+			more => more
+				.iter()
+				.filter_map(|word| word.split_once('/'))
+				.collect(),
+		};
+
+		for (kind, name) in named {
+			if self.objects.remove(&key(kind, namespace, name)).is_some() {
+				self.changes.push(format!("delete {kind}/{name}"));
+			}
+		}
+	}
+
+	fn taint(&mut self, node: &str, taint: &str) {
+		self.changes.push(format!("taint {node} {taint}"));
+		let taints = match taint.strip_suffix('-') {
+			Some(_) => json!([]),
+			None => json!([{"key": taint.split('=').next(), "effect": "NoSchedule"}]),
+		};
+		self.objects.get_mut(&key("node", "", node)).unwrap()["spec"]["taints"] = taints;
+	}
 }
 
 impl CommandRunner for Cluster {
@@ -275,6 +314,13 @@ impl CommandRunner for Cluster {
 				.get(&key(kind, namespace, name))
 				.map(Value::to_string)
 				.unwrap_or_default()),
+			["get", "pods", "-A", "--field-selector", on, ..] => {
+				Ok(self.pods_on(on.strip_prefix("spec.nodeName=").unwrap()))
+			}
+			["taint", "node", node, taint, ..] => {
+				self.taint(node, taint);
+				Ok(String::new())
+			}
 			["annotate", "node", node, set, "--overwrite"] => {
 				let (name, value) = set.split_once('=').unwrap();
 				self.changes.push(format!("annotate {node}"));
@@ -283,18 +329,10 @@ impl CommandRunner for Cluster {
 				Ok(String::new())
 			}
 			["delete", what @ ..] => {
-				let named: Vec<(&str, &str)> = match what {
-					["job", name] => vec![("job", name)],
-					more => more
-						.iter()
-						.filter_map(|word| word.split_once('/'))
-						.collect(),
-				};
-				for (kind, name) in named {
-					if self.objects.remove(&key(kind, namespace, name)).is_some() {
-						self.changes.push(format!("delete {kind}/{name}"));
-					}
+				if self.pods_stay && what[0] == "pod" {
+					return refuse("timed out waiting for the condition on pods");
 				}
+				self.delete(namespace, what);
 				Ok(String::new())
 			}
 			["rollout", "status", workload, _] => {
@@ -644,13 +682,67 @@ fn a_node_that_fails_its_setup_stops_an_update_before_the_settings() {
 	);
 	assert_eq!(
 		cluster.changes,
-		["configmap/node-setup-box-0", "pod/node-setup-box-0"]
+		[
+			"taint box-0 leptoskit.dev/setup=:NoSchedule",
+			"configmap/node-setup-box-0",
+			"pod/node-setup-box-0",
+			"taint box-0 leptoskit.dev/setup-"
+		]
 	);
 
 	// It isn't marked as set up, so the next try does it again.
 	cluster.setup_fails = None;
 	update(&mut cluster, &release()).1.unwrap();
 	assert!(cluster.changed("annotate box-0"));
+}
+
+/// A build worker on `box-0`, in a user namespace of its own, beside a pod
+/// that isn't.
+fn with_a_build_worker(mut cluster: Cluster) -> Cluster {
+	let pod = |name: &str, host_users: bool| {
+		json!({
+			"metadata": {"namespace": "kube-system", "name": name},
+			"spec": {"nodeName": "box-0", "hostUsers": host_users}
+		})
+	};
+	for (name, host_users) in [("build-worker-1", false), ("coredns-1", true)] {
+		cluster.put("Pod", "kube-system", name, pod(name, host_users));
+	}
+	cluster
+}
+
+#[test]
+fn a_pod_with_ids_of_its_own_is_gone_while_its_node_is_set_up() {
+	let mut cluster = with_a_build_worker(cluster());
+	let (said, result) = update(&mut cluster, &release());
+	result.unwrap();
+
+	let closed = cluster.order("taint box-0 leptoskit.dev/setup=:NoSchedule");
+	let stopped = cluster.order("delete pod/build-worker-1");
+	let set_up = cluster.order("pod/node-setup-box-0");
+	let opened = cluster.order("taint box-0 leptoskit.dev/setup-");
+	assert!(closed < stopped && stopped < set_up && set_up < opened);
+	assert!(opened < cluster.order("deployment/build-worker"));
+	assert!(cluster.has("pod", "kube-system", "coredns-1"));
+	assert!(
+		said.contains(&"stopping build-worker-1 while node box-0 is set up".to_owned()),
+		"{said:#?}"
+	);
+}
+
+#[test]
+fn a_pod_that_does_not_go_stops_the_setup_before_it_starts() {
+	let mut cluster = with_a_build_worker(cluster());
+	cluster.pods_stay = true;
+	let error = update(&mut cluster, &release()).1.unwrap_err().to_string();
+	assert_eq!(error, "timed out waiting for the condition on pods");
+	assert_eq!(
+		cluster.changes,
+		[
+			"taint box-0 leptoskit.dev/setup=:NoSchedule",
+			"taint box-0 leptoskit.dev/setup-"
+		]
+	);
 }
 
 #[test]

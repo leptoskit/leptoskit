@@ -136,15 +136,22 @@ const BUILD_KUBELET_CONFIG: &str = "/etc/rancher/k3s/kubelet.yaml";
 /// Sets aside the ids of the pods that run in a user namespace, under the
 /// one name the kubelet looks for:
 /// <https://kubernetes.io/docs/concepts/workloads/pods/user-namespaces/>.
+///
+/// The kubelet keeps each such pod's ids in a file, and doesn't start when it
+/// finds one with another number of them. So this waits for those pods to be
+/// gone, and stops while the kubelet's settings are as they were if one stays.
 fn build_ids_snippet() -> String {
 	let count = BUILD_POD_IDS * MAX_PODS;
 
 	format!(
-		"DEBIAN_FRONTEND=noninteractive apt-get install -y uidmap\nid kubelet >/dev/null 2>&1 || \
-		 useradd --system --no-create-home --shell /usr/sbin/nologin kubelet\nsed -i \
-		 '/^kubelet:/d' /etc/subuid /etc/subgid\necho 'kubelet:{FIRST_POD_ID}:{count}' >> \
-		 /etc/subuid\necho 'kubelet:{FIRST_POD_ID}:{count}' >> /etc/subgid\ncat > \
-		 {BUILD_KUBELET_CONFIG} <<'LEPTOSKIT_KUBELET'\napiVersion: \
+		"for _ in $(seq 60); do\n  other=\"$(grep -Ls '\"length\": *{BUILD_POD_IDS}\\b' \
+		 /var/lib/kubelet/pods/*/userns || true)\"\n  [ -n \"$other\" ] || break\n  sleep \
+		 2\ndone\nif [ -n \"$other\" ]; then\n  echo \"a pod still has another number of ids; \
+		 stop it first: $other\" >&2\n  exit 1\nfi\nDEBIAN_FRONTEND=noninteractive apt-get \
+		 install -y uidmap\nid kubelet >/dev/null 2>&1 || useradd --system --no-create-home \
+		 --shell /usr/sbin/nologin kubelet\nsed -i '/^kubelet:/d' /etc/subuid /etc/subgid\necho \
+		 'kubelet:{FIRST_POD_ID}:{count}' >> /etc/subuid\necho 'kubelet:{FIRST_POD_ID}:{count}' \
+		 >> /etc/subgid\ncat > {BUILD_KUBELET_CONFIG} <<'LEPTOSKIT_KUBELET'\napiVersion: \
 		 kubelet.config.k8s.io/v1beta1\nkind: KubeletConfiguration\nuserNamespaces:\n  \
 		 idsPerPod: {BUILD_POD_IDS}\nLEPTOSKIT_KUBELET\n"
 	)
