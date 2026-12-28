@@ -48,11 +48,12 @@ app finder Finder; look
 d press-key cmd+2; look; source_of; d scroll-to "zulu.txt" --show; look; d scroll up; look; d scroll down; look
 d scroll-to "draft.txt"; d tap "draft.txt" --show; d press-key enter; look; source_of; d type-text "final"; d press-key enter; ls $F
 d drag "draft copy.txt" "Archive"; sleep 1; ls $F/Archive; look
-d hold "Archive" ; look; source_of; d tap "Get Info"; look; d press-key cmd+w
+d hold "Archive" --show; look; source_of; d tap "Get Info"; look; d press-key cmd+w
 d tap "Archive"; d press-key cmd+o; look; d back; look
 d tap "alpha.txt"; d press-key cmd+delete; ls $F | head -3
 d tap "Group"; look; source_of; d press-key escape
 d press-key cmd+3; look; source_of
+d tap "Show Fonts"; d press-key cmd+w
 
 sips -s format png -z 200 400 /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns --out $F/wide.png > /dev/null; open -a Preview $F/wide.png; sleep 3
 app preview Preview; look; d tap "Tools"; d tap "Adjust Size…"; look; source_of; d enter-text "Width" "100"; look; d tap "OK"; d press-key cmd+s; sleep 1; sips -g pixelWidth -g pixelHeight $F/wide.png
