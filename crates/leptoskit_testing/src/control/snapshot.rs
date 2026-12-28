@@ -21,6 +21,7 @@ use super::Error;
 use super::Target;
 use super::TargetKind;
 use super::apple;
+use super::mac;
 use super::remote::Remote;
 use super::scroll::Direction;
 use crate::native::Application;
@@ -59,6 +60,10 @@ const MAX_LABEL_CHARS: usize = 120;
 
 /// Maximum visible characters kept for a node's quoted value.
 const MAX_VALUE_CHARS: usize = 120;
+
+/// How much of what is written in an input is printed: whoever types there
+/// looks at it to see what became of it.
+const MAX_INPUT_CHARS: usize = 500;
 
 /// Maximum characters kept for a sanitized role token (`[a-z0-9_]`).
 const MAX_ROLE_CHARS: usize = 32;
@@ -110,7 +115,7 @@ pub enum SnapshotSource {
 
 /// Axis-aligned rectangle in the snapshot's coordinate space (device pixels for
 /// Android, logical points for `XCUITest` / Mac2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bounds {
 	/// Left edge.
 	pub x1: i64,
@@ -139,6 +144,20 @@ impl Bounds {
 		)
 	}
 	/// Whether all of `inner` lies within these bounds.
+	/// What encloses both.
+	pub(super) fn around(self, other: Self) -> Self {
+		Self {
+			x1: self.x1.min(other.x1),
+			y1: self.y1.min(other.y1),
+			x2: self.x2.max(other.x2),
+			y2: self.y2.max(other.y2),
+		}
+	}
+
+	pub(super) fn contains(self, x: i64, y: i64) -> bool {
+		(self.x1..self.x2).contains(&x) && (self.y1..self.y2).contains(&y)
+	}
+
 	pub(super) fn encloses(self, inner: Self) -> bool {
 		self.x1 <= inner.x1 && self.y1 <= inner.y1 && self.x2 >= inner.x2 && self.y2 >= inner.y2
 	}
@@ -768,11 +787,17 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 		)));
 	}
 
-	let doc = roxmltree::Document::parse(cleaned)
-		.map_err(|error| Error::Response(format!("parsing accessibility tree XML: {error}")))?;
+	let doc = parse_tree(cleaned)?;
+	// A Mac's tree is in other words than an iPhone's.
+	let tidied = mac::tidy(doc.root_element());
+	let doc = match &tidied {
+		Some(tidied) => parse_tree(tidied)?,
+		None => doc,
+	};
 	let root = doc.root_element();
 	let flavor = detect_flavor(root);
-	let (width, height) = detect_screen_size(root, flavor);
+	let screen = detect_screen(root, flavor);
+	let (width, height) = (screen.x2, screen.y2);
 
 	let layout = match flavor {
 		XmlFlavor::Apple => apple::Layout::read(root),
@@ -787,8 +812,7 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 	let mut refs = BTreeMap::new();
 	let ctx = WalkContext {
 		flavor,
-		screen_w: width,
-		screen_h: height,
+		screen,
 		layout,
 	};
 	let mut shown = Vec::new();
@@ -832,6 +856,11 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 		pages: ctx.layout.pages().to_vec(),
 		overlapping: ctx.layout.is_overlapping(),
 	})
+}
+
+pub(super) fn parse_tree(xml: &str) -> Result<roxmltree::Document<'_>, Error> {
+	roxmltree::Document::parse(xml.trim_start_matches('\u{feff}').trim())
+		.map_err(|error| Error::Response(format!("parsing accessibility tree XML: {error}")))
 }
 
 fn snapshot_hash(body: &str, width: i64, height: i64, refs: &BTreeMap<String, RefEntry>) -> String {
@@ -907,6 +936,20 @@ fn detect_flavor(root: roxmltree::Node<'_, '_>) -> XmlFlavor {
 	}
 
 	XmlFlavor::Android
+}
+
+/// The part of the coordinates that is on a screen. It starts at zero, except
+/// on a Mac with another screen to the left of the one with the menu bar.
+fn detect_screen(root: roxmltree::Node<'_, '_>, flavor: XmlFlavor) -> Bounds {
+	let (x2, y2) = detect_screen_size(root, flavor);
+	let start = parse_node_bounds(root, flavor).unwrap_or_default();
+
+	Bounds {
+		x1: start.x1.min(0),
+		y1: start.y1.min(0),
+		x2,
+		y2,
+	}
 }
 
 fn detect_screen_size(root: roxmltree::Node<'_, '_>, flavor: XmlFlavor) -> (i64, i64) {
@@ -1190,25 +1233,29 @@ impl FormatBudget<'_> {
 
 struct WalkContext {
 	flavor: XmlFlavor,
-	screen_w: i64,
-	screen_h: i64,
+	screen: Bounds,
 	layout: apple::Layout,
+}
+
+/// The part of `bounds` on the screen, or all of it when the screen's size
+/// isn't known.
+fn clip(bounds: Bounds, screen: Bounds) -> Option<Bounds> {
+	if bounds.is_empty() || screen.is_empty() {
+		return (!bounds.is_empty()).then_some(bounds);
+	}
+
+	bounds.overlap(screen)
 }
 
 impl WalkContext {
 	/// The part of the screen an element can show in.
 	fn window(&self, xml: roxmltree::Node<'_, '_>) -> Bounds {
-		self.layout.window(xml).unwrap_or(Bounds {
-			x1: 0,
-			y1: 0,
-			x2: self.screen_w,
-			y2: self.screen_h,
-		})
+		self.layout.window(xml).unwrap_or(self.screen)
 	}
 
 	/// The part of an element's `bounds` that shows.
 	fn shown_part(&self, xml: roxmltree::Node<'_, '_>, bounds: Bounds) -> Option<Bounds> {
-		let on_screen = bounds.clip_to_screen(self.screen_w, self.screen_h)?;
+		let on_screen = clip(bounds, self.screen)?;
 
 		match self.layout.window(xml) {
 			Some(window) => on_screen.overlap(window),
@@ -1360,13 +1407,7 @@ fn is_suppressed_duplicate_label(
 		&& !fields.flags.has(NodeFlags::CHECKED)
 		&& !fields.flags.has(NodeFlags::SELECTED)
 		&& !fields.flags.has(NodeFlags::FOCUSED)
-		&& !has_actionable_descendant_iter(
-			xml,
-			ctx.flavor,
-			ctx.screen_w,
-			ctx.screen_h,
-			remaining_depth,
-		)
+		&& !has_actionable_descendant_iter(xml, ctx.flavor, ctx.screen, remaining_depth)
 }
 
 fn visit_walk_node<'a, 'input>(
@@ -1478,13 +1519,8 @@ fn visit_walk_node<'a, 'input>(
 	let mut child_actionable_only = false;
 
 	if actionable && !fields.flags.has(NodeFlags::SCROLLABLE) && fields.label.is_none() {
-		let collected = collect_non_actionable_labels_iter(
-			xml,
-			ctx.flavor,
-			ctx.screen_w,
-			ctx.screen_h,
-			remaining_depth,
-		);
+		let collected =
+			collect_non_actionable_labels_iter(xml, ctx.flavor, ctx.screen, remaining_depth);
 
 		if !collected.is_empty() {
 			fields.label = Some(collected.join(", "));
@@ -1605,7 +1641,7 @@ fn walk_and_format(
 	}
 
 	// With a hardware keyboard, the one on the screen waits below it.
-	let on_screen = |keyboard: &Bounds| keyboard.y1 < ctx.screen_h;
+	let on_screen = |keyboard: &Bounds| keyboard.y1 < ctx.screen.y2;
 	let covers = budget
 		.shown
 		.iter()
@@ -1634,12 +1670,19 @@ fn walk_and_format(
 		.filter_map(|(names, (place, direction))| names.line(place, direction))
 		.collect();
 
+	let note = root.attribute("note").map(|note| format!("… {note}"));
+
 	// Without this, a page that answers a tap with a text looks as if nothing
 	// happened, and an agent taps again.
 	let left_out = (!budget.left_out.is_empty())
 		.then(|| "… there are texts too; `interactive` leaves them out".to_owned());
 
-	for line in keyboard.into_iter().chain(outside).chain(left_out) {
+	for line in note
+		.into_iter()
+		.chain(keyboard)
+		.chain(outside)
+		.chain(left_out)
+	{
 		if budget.output_bytes + line.len() + OMITTED_TRAILER_RESERVE < MAX_OUTPUT_BYTES {
 			budget.output_bytes += line.len() + 1;
 			budget.lines.push(line);
@@ -1664,8 +1707,7 @@ fn walk_and_format(
 fn collect_non_actionable_labels_iter(
 	parent: roxmltree::Node<'_, '_>,
 	flavor: XmlFlavor,
-	screen_w: i64,
-	screen_h: i64,
+	screen: Bounds,
 	max_rel_depth: usize,
 ) -> Vec<String> {
 	let mut out = Vec::new();
@@ -1701,7 +1743,7 @@ fn collect_non_actionable_labels_iter(
 		}
 
 		let bounds = match parse_node_bounds(xml, flavor) {
-			Some(rect) => match rect.clip_to_screen(screen_w, screen_h) {
+			Some(rect) => match clip(rect, screen) {
 				Some(clipped) => Some(clipped),
 				None => continue,
 			},
@@ -1734,8 +1776,7 @@ fn collect_non_actionable_labels_iter(
 fn has_actionable_descendant_iter(
 	parent: roxmltree::Node<'_, '_>,
 	flavor: XmlFlavor,
-	screen_w: i64,
-	screen_h: i64,
+	screen: Bounds,
 	max_rel_depth: usize,
 ) -> bool {
 	if max_rel_depth == 0 {
@@ -1769,7 +1810,7 @@ fn has_actionable_descendant_iter(
 		}
 
 		let bounds = match parse_node_bounds(xml, flavor) {
-			Some(rect) => match rect.clip_to_screen(screen_w, screen_h) {
+			Some(rect) => match clip(rect, screen) {
 				Some(clipped) => Some(clipped),
 				None => continue,
 			},
@@ -1820,7 +1861,12 @@ fn format_element_line(
 	}
 
 	if let Some(value) = &fields.value {
-		let shown = escape_quoted(&truncate_chars(value, MAX_VALUE_CHARS));
+		let limit = if fields.role == "textfield" {
+			MAX_INPUT_CHARS
+		} else {
+			MAX_VALUE_CHARS
+		};
+		let shown = escape_quoted(&truncate_chars(value, limit));
 		let _ = write!(line, " value=\"{shown}\"");
 	}
 
@@ -1985,7 +2031,9 @@ fn parse_apple_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -> 
 		.attribute("type")
 		.filter(|value| !value.is_empty())
 		.unwrap_or_else(|| xml.tag_name().name());
-	let role = if apple::is_web_select(xml) {
+	let role = if let Some(role) = xml.attribute("role") {
+		role.to_owned()
+	} else if apple::is_web_select(xml) {
 		"select".to_owned()
 	} else {
 		let role = normalize_apple_role(raw_type);

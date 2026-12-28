@@ -21,6 +21,7 @@ use super::StepValue;
 use super::TargetKind;
 use super::apple;
 use super::device;
+use super::mac;
 use super::snapshot::Bounds;
 use super::snapshot::SnapshotOptions;
 
@@ -277,6 +278,10 @@ impl ExecutionContext {
 
 	/// How long the finger rests on what it picks up.
 	fn hold_for(&mut self, place: &DragPlace) -> Result<u64, Error> {
+		if self.target.kind == TargetKind::Macos {
+			return Ok(super::mouse::REST_MS);
+		}
+
 		if !self.is_apple_phone() {
 			return Ok(HOLD_MS);
 		}
@@ -312,6 +317,11 @@ impl ExecutionContext {
 
 		let (place, words) = match self.find(locator)? {
 			Some(found) if side.is_some() => (DragPlace::Bounds(found.bounds()), found.words(verb)),
+			Some(found) if self.target.kind == TargetKind::Macos => {
+				let row = found.touchable();
+				let name = mac::name_in_row(&self.driver()?.source()?, row);
+				(DragPlace::Bounds(name.unwrap_or(row)), found.words(verb))
+			}
 			Some(found) => (DragPlace::Bounds(found.touchable()), found.words(verb)),
 			None => (
 				DragPlace::Element(self.driver()?.element(locator)?),

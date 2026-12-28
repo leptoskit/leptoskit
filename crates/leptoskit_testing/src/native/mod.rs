@@ -330,9 +330,12 @@ impl Options {
 	/// `WebDriverAgentMac` terminates the apps it owns by bundle identifier
 	/// when a session ends. A path-launched app carries none, so WDA leaves
 	/// it running after DELETE /session and the next journey starts with it
-	/// still on screen. An explicit `skipAppKill` of false claims the app.
+	/// still on screen. An explicit `skipAppKill` of false claims the app. A
+	/// session with `noReset` leaves its app as it is, so it claims nothing.
 	fn claim_path_launched_app(&self, capabilities: &mut BTreeMap<String, Value>) {
-		if self.platform == Platform::Macos {
+		let is_kept = self.capabilities.get("appium:noReset") == Some(&json!(true));
+
+		if self.platform == Platform::Macos && !is_kept {
 			capabilities.insert("appium:skipAppKill".to_owned(), json!(false));
 		}
 	}
@@ -661,6 +664,10 @@ mod tests {
 			Application::Path("C:/App.exe".to_owned()),
 		);
 		assert!(always_match(&windows).get("appium:skipAppKill").is_none());
+		let mut kept = options.clone();
+		kept.capabilities
+			.insert("appium:noReset".to_owned(), json!(true));
+		assert!(always_match(&kept).get("appium:skipAppKill").is_none());
 		// Session teardown behavior is typed, never a raw capability.
 		let mut overridden = options.clone();
 		overridden

@@ -341,6 +341,23 @@ impl NativeTester {
 		self.write_report(None)
 	}
 
+	/// The corner of a Mac's screen with the focus, from which its driver counts
+	/// where to click.
+	pub(crate) fn screen_corner(&self) -> Result<(i64, i64), Error> {
+		let screen = self
+			.session
+			.command(Method::GET, &["window", "rect"], None)?;
+		let side = |name: &str| {
+			#[expect(clippy::cast_possible_truncation, reason = "a place on a screen")]
+			screen[name]
+				.as_f64()
+				.map(|side| side.round() as i64)
+				.ok_or_else(|| Error::Response(format!("the screen has no {name}: {screen}")))
+		};
+
+		Ok((side("x")?, side("y")?))
+	}
+
 	/// Reads the driver's current accessibility tree as XML text.
 	pub fn source(&self) -> Result<String, Error> {
 		let tree = self.session.command(Method::GET, &["source"], None)?;

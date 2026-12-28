@@ -45,10 +45,12 @@ const options = {
 	host: "",
 	app: "",
 	browser: "",
+	without: "",
 };
 
 for (let index = 2; index < process.argv.length; index += 2) {
 	const name = process.argv[index].replace(/^--/, "");
+
 	if (!(name in options) || process.argv[index + 1] === undefined) {
 		console.error(`unknown or empty option ${process.argv[index]}`);
 		console.error(
@@ -56,6 +58,7 @@ for (let index = 2; index < process.argv.length; index += 2) {
 		);
 		process.exit(2);
 	}
+
 	options[name] = process.argv[index + 1];
 }
 
@@ -67,6 +70,7 @@ function sh(program, args = [], extra = {}) {
 		maxBuffer: 64 * 1024 * 1024,
 		...extra,
 	});
+
 	return {
 		ok: done.status === 0,
 		out: (done.stdout ?? "").trim(),
@@ -108,6 +112,7 @@ function startSite(port) {
 			});
 			return;
 		}
+
 		events.push({ at: Date.now(), event: "visit", path: url.pathname });
 		const name = url.pathname === "/" ? "/index.html" : url.pathname;
 		const file = join(here, "pages", name.replaceAll("..", ""));
@@ -143,10 +148,12 @@ function shOn(name) {
 	const { out } = sh(lk, ["device", "remote", "list", "--json"]);
 	const remote = JSON.parse(out || "[]").find((one) => one.name === name);
 	const url = remote && new URL(remote.url);
+
 	if (url?.protocol !== "ssh:") {
 		console.error(`lk device remote has no machine ${name} reached with ssh`);
 		process.exit(2);
 	}
+
 	const destination = url.username
 		? `${url.username}@${url.hostname}`
 		: url.hostname;
@@ -172,6 +179,8 @@ const context = {
 	events: site.events,
 	sh: options.remote ? shOn(options.remote) : sh,
 	sleep,
+	/** Apps to leave alone, because someone has their own things open there. */
+	without: options.without.split(",").map((app) => app.trim()).filter(Boolean),
 	lk: (args) =>
 		sh(lk, options.remote ? [...args, "--remote", options.remote] : args),
 	here,
@@ -184,7 +193,7 @@ if (options.app && !context.sh("ls", ["-d", options.app]).ok) {
 
 const wanted = options.filter ? new RegExp(options.filter) : undefined;
 const tasks = suite.tasks(context).filter((task) =>
-	!wanted || wanted.test(task.id)
+	(!wanted || wanted.test(task.id)) && !context.without.includes(task.app)
 );
 const results = [];
 
@@ -194,14 +203,22 @@ if (suite.before) await suite.before(context);
 const PAUSES = [2, 5, 10, 20];
 let unfinished = 0;
 
-/** Prepares the device and runs one agent on one task. */
+/**
+ * Prepares the device and runs one agent on one task. Returns only `skipped`
+ * where the suite can't prepare it, such as an app with someone's own windows.
+ */
 async function attempt(task, directory) {
 	const work = join(directory, "work");
 	mkdirSync(work, { recursive: true });
 	context.work = work;
 	site.events.length = 0;
+
 	if (suite.reset) await suite.reset(context, task);
-	if (task.setup) await task.setup(context);
+	try {
+		if (task.setup) await task.setup(context);
+	} catch (error) {
+		return { skipped: error.message };
+	}
 
 	const prompt = [suite.preamble(context, task), task.prompt].filter(Boolean)
 		.join("\n\n");
@@ -210,11 +227,13 @@ async function attempt(task, directory) {
 	const run = await AGENTS[options.agent]({
 		...options,
 		lk,
+		guard: suite.guard?.(context),
 		prompt,
 		work,
 		directory,
 		spawn,
 	});
+
 	return { run, seconds: Math.round((Date.now() - started) / 1000) };
 }
 
@@ -222,7 +241,14 @@ rounds: for (const task of tasks) {
 	for (let round = 1; round <= Number(options.repeat); round += 1) {
 		const name = Number(options.repeat) > 1 ? `${task.id}.${round}` : task.id;
 		const directory = join(out, name);
-		let { run, seconds } = await attempt(task, directory);
+		let { run, seconds, skipped } = await attempt(task, directory);
+
+		if (skipped) {
+			unfinished += 1;
+			console.log(`SKIP ${name.padEnd(34)} ${skipped}`);
+
+			continue;
+		}
 
 		// An agent that its account cut off says nothing about LeptosKit. Too
 		// many sessions at once passes; a spent allowance doesn't.
@@ -235,13 +261,16 @@ rounds: for (const task of tasks) {
 			renameSync(directory, `${directory}.cut-off-${Date.now()}`);
 			({ run, seconds } = await attempt(task, directory));
 		}
+
 		if (run.metrics.limited) {
 			unfinished = tasks.length * Number(options.repeat) - results.length;
+
 			console.log(
 				`STOP ${name}: the account's limit (${run.metrics.limited}); ${unfinished} runs left out`,
 			);
 			break rounds;
 		}
+
 		if (run.metrics.escaped) {
 			console.log(
 				`STOP ${name}: the agent used ${run.metrics.escaped}, which it wasn't given`,
@@ -275,6 +304,7 @@ rounds: for (const task of tasks) {
 		};
 		results.push(result);
 		appendFileSync(join(out, "results.jsonl"), `${JSON.stringify(result)}\n`);
+
 		console.log(
 			`${result.pass ? "PASS" : "FAIL"} ${name.padEnd(34)} ${
 				String(seconds).padStart(4)

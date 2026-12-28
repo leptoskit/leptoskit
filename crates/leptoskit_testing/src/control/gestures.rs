@@ -499,6 +499,7 @@ pub fn open_plan(kind: TargetKind, identifier: &str) -> Result<ToolPlan, Error> 
 		TargetKind::Macos if identifier == "desktop" => Err(Error::Configuration(
 			"macOS opens an app path or a bundle id, not the desktop".to_owned(),
 		)),
+		// A path is a build of someone's own, whose last version may still run.
 		TargetKind::Macos if identifier.contains('/') => Ok(ToolPlan::Command {
 			program: "open".to_owned(),
 			args: vec!["-n".to_owned(), safe_path_arg(identifier)],
@@ -507,7 +508,7 @@ pub fn open_plan(kind: TargetKind, identifier: &str) -> Result<ToolPlan, Error> 
 
 		TargetKind::Macos => Ok(ToolPlan::Command {
 			program: "open".to_owned(),
-			args: vec!["-n".to_owned(), "-b".to_owned(), identifier.to_owned()],
+			args: vec!["-b".to_owned(), identifier.to_owned()],
 			detach: false,
 		}),
 		TargetKind::Linux if identifier.contains('/') => Ok(ToolPlan::Command {
@@ -1645,7 +1646,7 @@ mod tests {
 		);
 		let mac_id = open_plan(TargetKind::Macos, "dev.example.app").unwrap();
 		assert!(
-			matches!(mac_id, ToolPlan::Command { args, .. } if args == ["-n", "-b", "dev.example.app"])
+			matches!(mac_id, ToolPlan::Command { args, .. } if args == ["-b", "dev.example.app"])
 		);
 		assert!(open_plan(TargetKind::Macos, "desktop").is_err());
 		let linux = open_plan(TargetKind::Linux, "/usr/bin/app").unwrap();

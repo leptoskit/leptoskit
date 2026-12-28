@@ -25,6 +25,8 @@ mod gestures;
 pub mod inventory;
 mod keys;
 mod locator;
+mod mac;
+mod mouse;
 mod refs;
 pub mod remote;
 mod scroll;
@@ -122,6 +124,10 @@ impl From<crate::webdriver::Error> for Error {
 				message: source.to_string(),
 			},
 			crate::webdriver::Error::Configuration(message) => Self::Configuration(message),
+			crate::webdriver::Error::Transport(source) if source.is_timeout() => Self::Timeout(
+				"the app didn't answer the driver, so it is busy or hangs; try again in a moment"
+					.to_owned(),
+			),
 			crate::webdriver::Error::Transport(source) => Self::Driver {
 				code: "transport".to_owned(),
 				message: source.to_string(),
@@ -347,10 +353,11 @@ pub enum Step {
 		locator: Locator,
 	},
 	/// Replace the text of a visible enabled input. A newline (`\n`) presses
-	/// Enter. Also turns an iPhone's picker wheel to a value, such as `15`, and
-	/// moves a slider, to `70%`.
+	/// Enter. Also turns an iPhone's picker wheel to a value, such as `15`,
+	/// moves a slider, to `70%`, and picks from a Mac's pop-up menu, by the name
+	/// of the choice.
 	EnterText {
-		/// The input to write into, or the wheel or slider to set.
+		/// The input to write into, or the wheel, slider, or pop-up menu to set.
 		locator: Locator,
 		/// The full replacement text, or the value.
 		text: String,
@@ -369,7 +376,8 @@ pub enum Step {
 		/// `recents`, `volume_up`, and `volume_down`.
 		key: String,
 	},
-	/// Press an element and keep holding it: a long press.
+	/// Press an element and keep holding it: a long press. On a Mac, a right
+	/// click, unless it says how long to hold.
 	Hold {
 		/// What to hold.
 		locator: Locator,
@@ -397,7 +405,7 @@ pub enum Step {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		direction: Option<Direction>,
 	},
-	/// Go back one page.
+	/// Go back one page. In a Mac's app, what `cmd+[` does there.
 	Back,
 	/// Turn a phone or tablet upright or on its side.
 	Rotate {
@@ -490,7 +498,8 @@ pub enum Step {
 		/// How long to sleep, in milliseconds (0..=60000).
 		milliseconds: u64,
 	},
-	/// Open a URL or deep link on an Android device or iOS simulator.
+	/// Open a URL or deep link on an Android device, an iOS simulator, or a
+	/// Mac. There, the target's application opens it, or else the default one.
 	OpenUrl {
 		/// The URL to open.
 		url: String,
@@ -606,7 +615,7 @@ pub enum Step {
 		y: i64,
 	},
 	/// Hold a viewport point. 600 milliseconds when unset, past a 500
-	/// millisecond long press.
+	/// millisecond long press; on a Mac, a right click when unset.
 	LongPress {
 		/// Horizontal offset from the left edge.
 		x: i64,
@@ -988,6 +997,10 @@ pub trait ControlDriver {
 	fn screenshot_png(&self) -> Result<Vec<u8>, Error>;
 	/// The accessibility tree or page source.
 	fn source(&self) -> Result<String, Error>;
+	/// The corner of the screen from which a Mac's driver counts where to click.
+	fn screen_corner(&self) -> Result<(i64, i64), Error> {
+		Ok((0, 0))
+	}
 	/// Dispatches raw W3C actions.
 	fn perform_actions(&self, sources: &Value) -> Result<(), Error>;
 	/// Executes a driver extension or script.
@@ -1343,14 +1356,18 @@ impl ExecutionContext {
 			} => Err(refs::expectation_error()),
 			Step::ExpectVisible {
 				locator: locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
-			} if self.reads_tree() => self.expect(locator, true).map(|()| StepValue::default()),
+			} if self.expects_from_tree(locator) => {
+				self.expect(locator, true).map(|()| StepValue::default())
+			}
 			Step::ExpectAbsent {
 				locator: locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
-			} if self.reads_tree() => self.expect(locator, false).map(|()| StepValue::default()),
+			} if self.expects_from_tree(locator) => {
+				self.expect(locator, false).map(|()| StepValue::default())
+			}
 			Step::ExpectText {
 				locator: locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
 				text,
-			} if self.reads_tree() => self
+			} if self.expects_from_tree(locator) => self
 				.expect_shown(locator, text)
 				.map(|()| StepValue::default()),
 			Step::ExpectVisible { locator } => self
@@ -1375,10 +1392,10 @@ impl ExecutionContext {
 				.dismiss_alert()
 				.map(|()| StepValue::default()),
 			Step::Screenshot { label } => {
-				let bytes = self.driver()?.screenshot_png()?;
+				let (bytes, place) = self.picture()?;
 				let path = self.save_png(index, label, &bytes)?;
 				Ok(StepValue {
-					value: None,
+					value: place.map(Value::String),
 					artifact: Some(path),
 				})
 			}
@@ -1408,6 +1425,7 @@ impl ExecutionContext {
 				Ok(StepValue::default())
 			}
 			Step::OpenUrl { url } => {
+				self.name_application()?;
 				device::open_url(&self.target, self.remote.as_ref(), url, self.tool_timeout()).map(
 					|value| StepValue {
 						value: (!value.trim().is_empty()).then_some(Value::String(value)),
@@ -1531,6 +1549,13 @@ impl ExecutionContext {
 				})
 			}
 			Step::TapPoint { x, y } => self.driver()?.tap_at(*x, *y).map(|()| StepValue::default()),
+			Step::LongPress {
+				x,
+				y,
+				duration_ms: None,
+			} if self.target.kind == TargetKind::Macos => {
+				mouse::right_click(self.driver()?, *x, *y).map(|()| StepValue::default())
+			}
 			Step::LongPress { x, y, duration_ms } => self
 				.driver()?
 				.long_press_at(*x, *y, duration_ms.unwrap_or(gestures::HOLD_MS))
@@ -1679,7 +1704,11 @@ impl ExecutionContext {
 			return Ok(());
 		}
 
-		let press = keys::KeyPress::parse(raw)?;
+		let press = if kind == TargetKind::Macos {
+			keys::KeyPress::parse(&keys::on_a_mac(raw))?
+		} else {
+			keys::KeyPress::parse(raw)?
+		};
 
 		match kind {
 			TargetKind::Android => device::press(
@@ -1695,7 +1724,15 @@ impl ExecutionContext {
 						.to_owned(),
 				))
 			}
-			_ => self.driver()?.perform_actions(&press.actions()),
+			_ => {
+				self.driver()?.perform_actions(&press.actions())?;
+
+				if kind == TargetKind::Macos {
+					std::thread::sleep(press.takes_on_a_mac());
+				}
+
+				Ok(())
+			}
 		}
 	}
 
@@ -1740,6 +1777,25 @@ impl ExecutionContext {
 		turned
 	}
 
+	/// What the session shows: the browser's page, the phone's screen, or of a
+	/// Mac's screen only the app. A Mac also says which part of a snapshot's
+	/// coordinates that is, because its pictures can have two pixels for each.
+	fn picture(&mut self) -> Result<(Vec<u8>, Option<String>), Error> {
+		let is_mac = self.target.kind == TargetKind::Macos;
+		let driver = self.driver()?;
+
+		if is_mac {
+			let (picture, screen) = mac::picture(driver)?;
+			let place = format!(
+				"shows x from {} to {} and y from {} to {} in a snapshot's coordinates",
+				screen.x1, screen.x2, screen.y1, screen.y2
+			);
+			Ok((picture, Some(place)))
+		} else {
+			Ok((driver.screenshot_png()?, None))
+		}
+	}
+
 	/// Validates the PNG and writes it under a sanitized label.
 	fn save_png(&self, index: usize, label: &str, bytes: &[u8]) -> Result<PathBuf, Error> {
 		let write = |path: &Path| {
@@ -1762,12 +1818,19 @@ impl ExecutionContext {
 		Ok(path)
 	}
 
+	/// Replaces the app's name in the target by its id.
+	fn name_application(&mut self) -> Result<(), Error> {
+		if let Some(Application::Identifier(name)) = &self.target.application {
+			let identifier = self.app_identifier(name)?;
+			self.target.application = Some(Application::Identifier(identifier));
+		}
+
+		Ok(())
+	}
+
 	fn driver(&mut self) -> Result<&mut dyn ControlDriver, Error> {
 		if self.driver.is_none() {
-			if let Some(Application::Identifier(name)) = &self.target.application {
-				let identifier = self.app_identifier(name)?;
-				self.target.application = Some(Application::Identifier(identifier));
-			}
+			self.name_application()?;
 
 			let (driver, tunnel) =
 				connect_driver(&self.target, self.remote.as_ref()).map_err(|error| {
@@ -1865,8 +1928,14 @@ fn connect_driver(
 	options.wait_seconds = target.wait_seconds;
 	options.artifacts.clone_from(&target.artifacts);
 	let forwarded = remote.filter(|_| tunnel.is_some());
+	let is_locked = appium::is_on_locked_mac(target, &endpoint);
+
+	if is_locked {
+		options.startup_seconds = options.startup_seconds.min(appium::LOCKED_STARTUP_SECONDS);
+	}
+
 	let tester = NativeTester::connect_to_running(options, appium::STARTING)
-		.map_err(|error| appium::explain(error, &endpoint, target, forwarded))?;
+		.map_err(|error| appium::explain(error, &endpoint, target, forwarded, is_locked))?;
 	Ok((Box::new(tester), tunnel))
 }
 
@@ -1888,6 +1957,12 @@ fn capabilities(target: &Target) -> BTreeMap<String, Value> {
 			"appium:settings[animationCoolOffTimeout]".to_owned(),
 			Value::from(0),
 		);
+	}
+
+	if target.kind == TargetKind::Macos {
+		// Every command is a session of its own. Without this each one starts the
+		// app anew and quits it afterwards, and with it whatever wasn't saved.
+		capabilities.insert("appium:noReset".to_owned(), Value::Bool(true));
 	}
 
 	capabilities.extend(target.capabilities.clone());
@@ -1913,6 +1988,12 @@ impl ControlDriver for NativeTester {
 
 	fn hold(&self, locator: &Locator, duration_ms: u64) -> Result<(), Error> {
 		let element = NativeTester::find(self, &locator.native()?).map_err(Error::from)?;
+
+		if is_mac(self) {
+			let (x, y) = element_bounds(self, &element)?.center();
+			return mouse::hold(self, Point { x, y }, duration_ms);
+		}
+
 		ControlDriver::perform_actions(
 			self,
 			&gestures::hold_element_actions(native_pointer_type(self), &element, duration_ms)?,
@@ -1935,6 +2016,10 @@ impl ControlDriver for NativeTester {
 			DragPlace::Element(id) => element_bounds(self, id),
 		};
 		let (start, end) = drag::points(bounds(start)?, bounds(end)?, end.side);
+
+		if is_mac(self) {
+			return mouse::drag(self, start, end, hold_ms, duration_ms);
+		}
 
 		ControlDriver::perform_actions(
 			self,
@@ -2002,12 +2087,21 @@ impl ControlDriver for NativeTester {
 		NativeTester::source(self).map_err(Error::from)
 	}
 
+	fn screen_corner(&self) -> Result<(i64, i64), Error> {
+		NativeTester::screen_corner(self).map_err(Error::from)
+	}
+
 	fn perform_actions(&self, sources: &Value) -> Result<(), Error> {
 		NativeTester::perform_actions(self, sources).map_err(Error::from)
 	}
 
 	fn swipe(&self, start: Point, end: Point, duration_ms: Option<u64>) -> Result<(), Error> {
 		let duration = duration_ms.unwrap_or(250);
+
+		if is_mac(self) {
+			return mouse::drag(self, start, end, 0, duration);
+		}
+
 		ControlDriver::perform_actions(
 			self,
 			&gestures::swipe_actions(native_pointer_type(self), start, end, duration),
@@ -2015,6 +2109,10 @@ impl ControlDriver for NativeTester {
 	}
 
 	fn tap_at(&self, x: i64, y: i64) -> Result<(), Error> {
+		if is_mac(self) {
+			return mouse::click(self, x, y);
+		}
+
 		ControlDriver::perform_actions(
 			self,
 			&gestures::tap_actions_with(native_pointer_type(self), x, y)?,
@@ -2022,6 +2120,10 @@ impl ControlDriver for NativeTester {
 	}
 
 	fn long_press_at(&self, x: i64, y: i64, duration_ms: u64) -> Result<(), Error> {
+		if is_mac(self) {
+			return mouse::hold(self, Point { x, y }, duration_ms);
+		}
+
 		ControlDriver::perform_actions(
 			self,
 			&gestures::long_press_actions_with(native_pointer_type(self), x, y, duration_ms)?,
@@ -2029,6 +2131,10 @@ impl ControlDriver for NativeTester {
 	}
 
 	fn pan(&self, start: Point, end: Point, duration_ms: u64) -> Result<(), Error> {
+		if is_mac(self) {
+			return mouse::drag(self, start, end, 0, duration_ms);
+		}
+
 		ControlDriver::perform_actions(
 			self,
 			&gestures::pan_actions_with(native_pointer_type(self), start, end, duration_ms)?,
@@ -2043,6 +2149,13 @@ impl ControlDriver for NativeTester {
 		end_span: i64,
 		duration_ms: u64,
 	) -> Result<(), Error> {
+		if is_mac(self) {
+			return Err(Error::Configuration(
+				"a mouse can't pinch; `cmd++` and `cmd+-` zoom in and out in most Mac apps"
+					.to_owned(),
+			));
+		}
+
 		ControlDriver::perform_actions(
 			self,
 			&gestures::pinch_actions_with(
@@ -2065,11 +2178,14 @@ impl ControlDriver for NativeTester {
 
 		let result = match failure {
 			// The step error was already recorded; this run only asks the
-			// session to retain its evidence and end.
-			Some(_) => tester.finish::<()>(Err(crate::webdriver::Error::Assertion(
-				"a control step failed; see the outcome".to_owned(),
-			))),
-			None => tester.finish::<()>(Ok(())),
+			// session to retain its evidence and end. On a Mac that would be a
+			// picture of everything a person has open.
+			Some(_) if !is_mac(&tester) => {
+				tester.finish::<()>(Err(crate::webdriver::Error::Assertion(
+					"a control step failed; see the outcome".to_owned(),
+				)))
+			}
+			_ => tester.finish::<()>(Ok(())),
 		};
 
 		match result {
@@ -2091,6 +2207,10 @@ fn element_bounds(tester: &NativeTester, id: &str) -> Result<snapshot::Bounds, E
 		x2: x + width,
 		y2: y + height,
 	})
+}
+
+fn is_mac(tester: &NativeTester) -> bool {
+	tester.platform() == Platform::Macos
 }
 
 /// Mac2 is a mouse. Every other native driver takes touch.

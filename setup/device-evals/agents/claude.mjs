@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { createWriteStream, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { shellWith } from "./shell.mjs";
+import { command, shellWith } from "./shell.mjs";
 
 /** Shell commands an agent may use beside `lk` to read and shape its output. */
 const SHELL = [
@@ -26,9 +26,24 @@ const SHELL = [
 	"which",
 	"true",
 ];
+/** The ones that only read, for a computer that a person uses too. */
+const READING = SHELL.filter((name) =>
+	!["awk", "cd", "mkdir", "rg", "sed", "sort"].includes(name)
+);
 
 export function claude(
-	{ surface, model, effort, minutes, lk, prompt, work, directory, spawn },
+	{
+		surface,
+		model,
+		effort,
+		minutes,
+		lk,
+		guard,
+		prompt,
+		work,
+		directory,
+		spawn,
+	},
 ) {
 	const args = [
 		"-p",
@@ -46,10 +61,13 @@ export function claude(
 
 	if (surface === "mcp") {
 		const config = join(directory, "mcp.json");
+		const [program, ...before] = command(lk, guard);
 		writeFileSync(
 			config,
 			JSON.stringify({
-				mcpServers: { leptoskit: { command: lk, args: ["mcp", "serve"] } },
+				mcpServers: {
+					leptoskit: { command: program, args: [...before, "mcp", "serve"] },
+				},
 			}),
 		);
 		// Images returned by the screenshot tool arrive inline, so no file tool
@@ -69,6 +87,7 @@ export function claude(
 		// skill `lk skill install` writes, and `lk --help`.
 		mkdirSync(join(work, ".claude"), { recursive: true });
 		spawnSync(lk, ["skill", "install"], { cwd: work });
+
 		args.push(
 			"--tools",
 			"Bash,Read,Write,Skill",
@@ -76,10 +95,9 @@ export function claude(
 			[
 				"Bash(lk *)",
 				"Bash(leptoskit *)",
-				"Read",
-				"Write",
+				...(guard ? ["Read(./**)", "Write(./**)"] : ["Read", "Write"]),
 				"Skill",
-				...SHELL.map((name) => `Bash(${name} *)`),
+				...(guard ? READING : SHELL).map((name) => `Bash(${name} *)`),
 				"Bash(pwd)",
 				"Bash(ls)",
 			].join(","),
@@ -88,8 +106,9 @@ export function claude(
 		);
 	}
 
-	const shell = shellWith(lk, directory);
+	const shell = shellWith(lk, directory, guard);
 	const environment = { ...process.env, ...shell.environment };
+
 	for (const name of Object.keys(environment)) {
 		if (name.startsWith("CLAUDE_CODE_") || name === "CLAUDECODE") {
 			delete environment[name];

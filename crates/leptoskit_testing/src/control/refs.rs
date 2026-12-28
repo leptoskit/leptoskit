@@ -4,7 +4,9 @@
 //! Phones are read the way `snapshot` prints them, so whatever a snapshot
 //! shows can be named: a wide switch is touched where it toggles, a cell and
 //! the button that fills it are one element, and what a sheet covers isn't
-//! there. Desktops and browsers look names up in their driver.
+//! there. So are the texts of a Mac's apps, whose driver also knows ids that a
+//! snapshot leaves out. Other desktops and browsers look names up in their
+//! driver.
 
 use std::fmt::Write as _;
 use std::hash::DefaultHasher;
@@ -21,6 +23,8 @@ use super::StepValue;
 use super::TargetKind;
 use super::device;
 use super::gestures;
+use super::mac;
+use super::mouse;
 use super::scroll::Direction;
 use super::snapshot;
 use super::snapshot::Bounds;
@@ -39,7 +43,14 @@ const MAX_UNCOVER_SCROLLS: usize = 4;
 const MIN_TOUCH_HEIGHT: i64 = 16;
 
 /// How long to rest between two looks at the screen.
-const POLL: Duration = Duration::from_millis(250);
+pub(super) const POLL: Duration = Duration::from_millis(250);
+
+/// How long something can take to show up on a Mac before a closed menu's item
+/// of that name is taken for what was meant.
+const BEFORE_MENUS: Duration = Duration::from_secs(3);
+
+/// How long a web page on a Mac may take to select the text of an input.
+const BUSY: Duration = Duration::from_secs(1);
 
 /// How long an iPhone's animations are waited out after an action, and how
 /// long an app may take to open.
@@ -125,7 +136,13 @@ impl Wants {
 			entry.actionable
 				&& match self {
 					Self::Touch => role != "text",
-					Self::Value => matches!(role, "textfield" | "slider" | "picker" | "select"),
+					Self::Value => matches!(
+						role,
+						"combobox"
+							| "datepicker" | "picker"
+							| "popupbutton" | "select"
+							| "slider" | "textfield"
+					),
 				}
 		};
 
@@ -154,6 +171,14 @@ impl Found {
 
 	pub(super) fn entry(&self) -> &RefEntry {
 		&self.entry
+	}
+
+	/// The same element on a later screen, unless it has moved.
+	pub(super) fn again<'a>(&self, screen: &'a SnapshotResult) -> Option<&'a RefEntry> {
+		screen
+			.shown
+			.iter()
+			.find(|entry| entry.role == self.entry.role && entry.bounds == self.entry.bounds)
 	}
 
 	/// What a finger can press: the element, or a point of it when something
@@ -190,6 +215,13 @@ impl ExecutionContext {
 			TargetKind::Android => self.driver.is_none(),
 			_ => false,
 		}
+	}
+
+	/// Whether an expectation about `locator` is answered from the tree. Most
+	/// ids of a Mac's app are only in its driver.
+	pub(super) fn expects_from_tree(&self, locator: &Locator) -> bool {
+		self.reads_tree()
+			|| (self.target.kind == TargetKind::Macos && matches!(locator, Locator::Text(_)))
 	}
 
 	/// Reads the screen and prints it with `options`.
@@ -296,7 +328,7 @@ impl ExecutionContext {
 			seen = self.read_tree(options, use_driver)?;
 		}
 
-		if !self.is_apple_phone() {
+		if !self.is_apple_phone() && self.target.kind != TargetKind::Macos {
 			return Ok(seen);
 		}
 
@@ -522,12 +554,17 @@ impl ExecutionContext {
 	/// Waits for the one element on the screen that `locator` names, and
 	/// scrolls to it when the page has it further on.
 	fn find_named(&mut self, locator: &Locator, wants: Wants) -> Result<Found, Error> {
-		let deadline = Instant::now() + Duration::from_secs(self.target.wait_seconds);
+		let start = Instant::now();
+		let wait = Duration::from_secs(self.target.wait_seconds);
 		let mut scrolled = false;
 
 		loop {
 			let (now, source) = self.read_settled(&SnapshotOptions::default(), false)?;
-			let matches = wants.pick(closest(&now.shown, locator));
+			let mut matches = wants.pick(closest(&now.shown, locator));
+
+			if matches.is_empty() && self.target.kind == TargetKind::Macos {
+				matches = wants.pick(closest(&menu_items(&now), locator));
+			}
 
 			if let [entry] = matches.as_slice() {
 				let entry = entry.clone();
@@ -561,12 +598,53 @@ impl ExecutionContext {
 				continue;
 			}
 
-			if Instant::now() >= deadline {
+			if start.elapsed() >= BEFORE_MENUS.min(wait)
+				&& let Some(error) = self.closed_menu(locator)
+			{
+				return Err(error);
+			}
+
+			if start.elapsed() >= wait {
 				return Err(missing(locator, &now));
 			}
 
 			std::thread::sleep(POLL);
 		}
+	}
+
+	/// Says which closed menu of a Mac's app has the item that `locator` names.
+	fn closed_menu(&mut self, locator: &Locator) -> Option<Error> {
+		let Locator::Text(text) = locator else {
+			return None;
+		};
+
+		if self.target.kind != TargetKind::Macos {
+			return None;
+		}
+
+		let tree = self.driver().ok()?.source().ok()?;
+		mac::way_to_closed_menu(&tree, &plain(text)).map(Error::Timeout)
+	}
+
+	/// The element with an id that the snapshot of a Mac's app shows, if any.
+	fn find_shown_id(&mut self, locator: &Locator) -> Option<Found> {
+		// What the tree can't tell, the driver still may.
+		let (now, source) = self.read_settled(&SnapshotOptions::default(), false).ok()?;
+		let mut matches = matching(&now.shown, locator);
+
+		if matches.len() != 1 {
+			return None;
+		}
+
+		let entry = matches.remove(0);
+		let (x, y) = entry.bounds.center();
+		Some(Found {
+			source,
+			id: String::new(),
+			entry,
+			x,
+			y,
+		})
 	}
 
 	/// Finds what a step acts on, or nothing when the driver has to look it up
@@ -582,6 +660,16 @@ impl ExecutionContext {
 				if self.reads_tree() =>
 			{
 				self.find_named(locator, wants).map(Some)
+			}
+
+			Locator::Text(_) if self.target.kind == TargetKind::Macos => {
+				self.find_named(locator, wants).map(Some)
+			}
+
+			Locator::Id(_) | Locator::AccessibilityId(_)
+				if self.target.kind == TargetKind::Macos =>
+			{
+				Ok(self.find_shown_id(locator))
 			}
 			_ => Ok(None),
 		}
@@ -671,6 +759,12 @@ impl ExecutionContext {
 				found.y,
 				self.tool_timeout(),
 			),
+			SnapshotSource::Driver
+				if self.target.kind == TargetKind::Macos
+					&& found.entry.role.as_deref() == Some("menuitem") =>
+			{
+				mouse::click_in_menu(self.driver()?, x, found.y)
+			}
 			SnapshotSource::Driver => self.driver()?.tap_at(x, found.y),
 		}
 	}
@@ -688,6 +782,11 @@ impl ExecutionContext {
 		locator: &Locator,
 		duration_ms: Option<u64>,
 	) -> Result<StepValue, Error> {
+		// What opens the menu of an element on a phone is the right button here.
+		if self.target.kind == TargetKind::Macos && duration_ms.is_none() {
+			return self.right_click(locator);
+		}
+
 		let duration = duration_ms.unwrap_or(gestures::HOLD_MS);
 		let Some(found) = self.find(locator)? else {
 			return self
@@ -711,6 +810,22 @@ impl ExecutionContext {
 		Ok(found.report("held"))
 	}
 
+	fn right_click(&mut self, locator: &Locator) -> Result<StepValue, Error> {
+		if let Some(found) = self.find(locator)? {
+			mouse::right_click(self.driver()?, found.x, found.y)?;
+
+			return Ok(found.report("right-clicked"));
+		}
+
+		let driver = self.driver()?;
+		let element = driver.element(locator)?;
+		driver.execute(
+			"macos: rightClick",
+			&serde_json::json!({ "elementId": element }),
+		)?;
+		Ok(StepValue::text(format!("right-clicked {}", name(locator))))
+	}
+
 	pub(super) fn enter_text(&mut self, locator: &Locator, text: &str) -> Result<StepValue, Error> {
 		let Some(found) = self.find_for(locator, Wants::Value)? else {
 			return self
@@ -723,7 +838,20 @@ impl ExecutionContext {
 			return Ok(set);
 		}
 
+		if self.target.kind == TargetKind::Macos && is_only_clicked(found.entry()) {
+			return Err(Error::Configuration(format!(
+				"{} is nothing to type into; `tap` clicks it, and `type_text` types where the \
+				 focus is",
+				snapshot::describe(found.entry())
+			)));
+		}
+
 		self.touch(&found)?;
+
+		if self.target.kind == TargetKind::Macos {
+			self.type_over(&found, text)?;
+			return Ok(found.report("typed into"));
+		}
 
 		match found.source {
 			SnapshotSource::Adb => device::replace_text(
@@ -737,6 +865,48 @@ impl ExecutionContext {
 
 		Ok(found.report("typed into"))
 	}
+
+	/// Replaces the text of a Mac's input that was just clicked. The driver can't
+	/// tell which input has the focus. A web page that is busy selects the old
+	/// text late, and then the first letters of the new one go with it.
+	fn type_over(&mut self, found: &Found, text: &str) -> Result<(), Error> {
+		for patience in [Duration::ZERO, BUSY] {
+			self.press_key("cmd+a")?;
+			std::thread::sleep(patience);
+
+			if text.is_empty() {
+				return self.press_key("backspace");
+			}
+
+			self.type_text(text)?;
+
+			// A line break may have sent the text, so it isn't typed twice.
+			if text.contains('\n') || !has_lost_its_start(self.held_by(found)?.as_deref(), text) {
+				return Ok(());
+			}
+		}
+
+		Err(Error::Timeout(format!(
+			"{} didn't take the first letters of the text; clear it, and use `type_text`",
+			snapshot::describe(found.entry())
+		)))
+	}
+
+	/// What an input shows now.
+	fn held_by(&mut self, found: &Found) -> Result<Option<String>, Error> {
+		// The next look is still to be compared with the screen before the text.
+		let before = self.seen;
+		let (screen, _) = self.read_tree(&SnapshotOptions::default(), false)?;
+		self.seen = before;
+		Ok(found.again(&screen).and_then(|entry| entry.value.clone()))
+	}
+}
+
+/// Whether an input shows only the end of the text that was typed.
+fn has_lost_its_start(shown: Option<&str>, typed: &str) -> bool {
+	shown.is_some_and(|shown| {
+		!shown.is_empty() && shown.len() < typed.len() && typed.ends_with(shown)
+	})
 }
 
 /// [`matching`], or else what goes by nearly that name: in other capitals, with
@@ -789,6 +959,20 @@ pub(super) fn way_to(screen: &SnapshotResult, locator: &Locator) -> Option<Direc
 		.map(|(way, _)| *way)
 }
 
+/// The items of a Mac's open menu, with those that a long one shows only after
+/// it scrolls. The click on one scrolls to it.
+pub(super) fn menu_items(screen: &SnapshotResult) -> Vec<RefEntry> {
+	let beside = screen.beside.iter().map(|(_, entry)| entry);
+
+	screen
+		.shown
+		.iter()
+		.chain(beside)
+		.filter(|entry| entry.role.as_deref() == Some("menuitem"))
+		.cloned()
+		.collect()
+}
+
 /// A name the way people type it.
 pub(super) fn plain(name: &str) -> String {
 	name.trim()
@@ -797,9 +981,11 @@ pub(super) fn plain(name: &str) -> String {
 			'\u{2018}' | '\u{2019}' => '\'',
 			'\u{201c}' | '\u{201d}' => '"',
 			'\u{a0}' | '\u{202f}' => ' ',
+			'\u{2010}' | '\u{2011}' => '-',
 			other => other,
 		})
 		.collect::<String>()
+		.trim_end_matches(['\u{2026}', '.', ':', ' '])
 		.to_lowercase()
 }
 
@@ -868,6 +1054,23 @@ pub(super) fn name(locator: &Locator) -> String {
 		Locator::Text(text) => format!("{text:?}"),
 		Locator::Css(value) | Locator::Xpath(value) | Locator::Ref(value) => value.clone(),
 	}
+}
+
+/// Whether this is a control of a Mac's app that is only clicked. Typing into it
+/// would do something else than what was asked for.
+fn is_only_clicked(entry: &RefEntry) -> bool {
+	matches!(
+		entry.role.as_deref(),
+		Some(
+			"button"
+				| "checkbox" | "disclosure"
+				| "icon" | "link"
+				| "menubaritem"
+				| "menubutton"
+				| "menuitem" | "radio"
+				| "switch" | "tab"
+		)
+	)
 }
 
 fn is_scrollable(entry: &RefEntry) -> bool {

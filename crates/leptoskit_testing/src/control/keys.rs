@@ -1,5 +1,7 @@
 //! Named keys and key combinations for [`super::Step::PressKey`].
 
+use std::time::Duration;
+
 use serde_json::Value;
 use serde_json::json;
 
@@ -53,7 +55,11 @@ const NAMED: &[(&[&str], char, &str)] = &[
 	(&["tab"], '\u{e004}', "TAB"),
 	(&["escape", "esc"], '\u{e00c}', "ESCAPE"),
 	(&["backspace"], '\u{e003}', "DEL"),
-	(&["delete", "del"], '\u{e017}', "FORWARD_DEL"),
+	(
+		&["delete", "del", "forwarddelete"],
+		'\u{e017}',
+		"FORWARD_DEL",
+	),
 	(&["space"], ' ', "SPACE"),
 	(&["up", "arrowup"], '\u{e013}', "DPAD_UP"),
 	(&["down", "arrowdown"], '\u{e015}', "DPAD_DOWN"),
@@ -81,6 +87,17 @@ pub(crate) struct KeyPress {
 	/// The characters to press: one, or W3C codes given as they are.
 	key: String,
 	android: Option<&'static str>,
+}
+
+/// The key a Mac calls "delete" is the one others call "backspace".
+pub(super) fn on_a_mac(raw: &str) -> String {
+	let (held, key) = raw.split_at(raw.rfind('+').map_or(0, |plus| plus + 1));
+
+	if key.trim().eq_ignore_ascii_case("delete") {
+		format!("{held}backspace")
+	} else {
+		raw.to_owned()
+	}
 }
 
 impl KeyPress {
@@ -213,6 +230,18 @@ impl KeyPress {
 	/// Whether other keys are held during this press.
 	pub fn has_modifiers(&self) -> bool {
 		!self.modifiers.is_empty()
+	}
+
+	/// How long it takes on a Mac until this press has had its effect. A menu
+	/// that it closes blinks first. A web page gets a combination before the
+	/// menu bar does, so what is typed right after `cmd+a` could come before it.
+	pub fn takes_on_a_mac(&self) -> Duration {
+		let milliseconds = match &*self.key {
+			_ if self.has_modifiers() => 200,
+			"\u{e007}" | "\u{e00c}" | " " => 500,
+			_ => 0,
+		};
+		Duration::from_millis(milliseconds)
 	}
 }
 

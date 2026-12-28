@@ -1,6 +1,6 @@
 # Device evals
 
-These evals ask a small model to do ordinary things on a phone, with only LeptosKit to do them. They answer one question: is `lk device`, or the MCP server that `lk mcp serve` starts, clear enough for an agent that has never seen it?
+These evals ask a small model to do ordinary things on a phone or a Mac, with only LeptosKit to do them. They answer one question: is `lk device`, or the MCP server that `lk mcp serve` starts, clear enough for an agent that has never seen it?
 
 Each task is one sentence, such as "add a contact named Ada Lovelace". The runner prepares the device, starts the agent, and then checks the result itself: in the app's database, in the system's settings, or in what a page sent to the runner's own server. What the agent says about its work doesn't count.
 
@@ -26,6 +26,16 @@ A device can also be attached to another machine that `lk device remote` reaches
 
 The iOS suite erases its simulator first, so it only takes one whose name starts with `lk-`. It needs an Appium server on port 4723; `setup/native-ui` holds the version that CI uses.
 
+The Mac suite controls the Mac that it runs on, with `--kind macos`:
+
+```sh
+node setup/device-evals/run.mjs --suite mac --surface cli --lk target/debug/lk
+```
+
+It needs the same Appium server, `automationmodetool enable-automationmode-without-authentication` once, and a screen that stays unlocked. The agents use the real mouse and keyboard, so leave the Mac alone while a task runs. Between two tasks the suite waits for as long as someone uses the Mac, and for two minutes after that.
+
+It quits the apps it uses after every task, but only those it started. It skips a task whose app is open already, or shows a window of someone's own. `agents/guard.mjs` stands between the agent and `lk` there and refuses every other app, but it can't see what someone does within one: in Finder an agent can reach every folder. `--without "Safari,System Settings"` leaves out the two apps that show a person's tabs and account.
+
 | Option               | Meaning                                                                                                                                |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | `--suite`            | A file in `tasks/`                                                                                                                     |
@@ -37,6 +47,7 @@ The iOS suite erases its simulator first, so it only takes one whose name starts
 | `--host`             | The address of this machine as the device sees it, when the device is somewhere else                                                   |
 | `--app`              | The path of the app that `app/make.sh` builds, as it prints it; adds the tasks in it                                                   |
 | `--browser`          | The path of a `ChromePublic.apk`, for Android: the pages open in that Chromium instead of the emulator's own, older Chrome             |
+| `--without`          | Apps to leave alone, with their tasks, as in `"Safari,System Settings"`; for the Mac suite                                             |
 | `--repeat`           | How many times each task runs                                                                                                          |
 
 ## Read the results

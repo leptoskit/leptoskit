@@ -27,7 +27,7 @@ Commands:
   enter-text      Replaces the text of an input, or sets a slider (`70%`) or an iPhone's picker wheel (`15`)
   type-text       Types after the text of whatever has focus
   press-key       Presses a key: `enter`, `tab`, `escape`, `backspace`, an arrow such as `down`, a character, or a combination such as `cmd+a`
-  hold            Presses an element and keeps holding it: a long press [alias: long-press]
+  hold            Presses an element and keeps holding it: a long press, or on a Mac a right click [alias: long-press]
   scroll          Scrolls the page to show more of it
   scroll-to       Scrolls until an element is on the screen. Part of its text is enough
   drag            Picks something up and puts it down elsewhere: an app's icon, or a row of a list
@@ -37,7 +37,7 @@ Commands:
   run             Runs several steps in one go, from a JSON file or standard input
   screenshot      Saves a screenshot: the device's whole screen, or the app's window when `--app` or `--url` names a session
   apps            Lists the apps on an Android device or iOS simulator, with their ids
-  open-url        Opens a URL or deep link on an Android device or iOS simulator
+  open-url        Opens a URL or deep link on an Android device, an iOS simulator, or a Mac
   start-app       Launches an installed app by bundle id or package
   stop-app        Terminates an installed app
   expect-visible  Waits for exactly one visible control

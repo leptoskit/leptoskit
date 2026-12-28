@@ -91,6 +91,53 @@ impl Screenshot {
 	}
 }
 
+/// What a picture shows in place of the parts that [`keep_only`] leaves out.
+const LEFT_OUT: u8 = 0x80;
+
+/// The same picture with only these parts of it, each from its left and top
+/// edge to its right and bottom one, in pixels.
+#[cfg(all(feature = "native-ui", not(target_arch = "wasm32")))]
+pub(crate) fn keep_only(bytes: &[u8], parts: &[[usize; 4]]) -> Result<Vec<u8>, CaptureError> {
+	let mut decoder = png::Decoder::new(Cursor::new(bytes));
+	decoder.set_limits(png::Limits {
+		bytes: MAX_PIXELS * 8,
+	});
+	decoder.set_transformations(png::Transformations::normalize_to_color8());
+	let mut reader = decoder.read_info()?;
+	pixel_count(reader.info().width, reader.info().height)?;
+	let mut pixels = vec![0; reader.output_buffer_size()];
+	let picture = reader.next_frame(&mut pixels)?;
+	let channels = picture.color_type.samples();
+
+	// The last of two or four says how opaque the pixel is.
+	let colors = channels - usize::from(channels % 2 == 0);
+
+	for (y, line) in pixels.chunks_exact_mut(picture.line_size).enumerate() {
+		let kept: Vec<_> = parts
+			.iter()
+			.filter(|[_, top, _, bottom]| (*top..*bottom).contains(&y))
+			.map(|[left, _, right, _]| *left..*right)
+			.collect();
+		let left_out = line
+			.chunks_exact_mut(channels)
+			.enumerate()
+			.filter(|(x, _)| !kept.iter().any(|part| part.contains(x)));
+
+		for (_, pixel) in left_out {
+			pixel[..colors].fill(LEFT_OUT);
+			pixel[colors..].fill(u8::MAX);
+		}
+	}
+
+	let mut out = Vec::new();
+	let mut encoder = png::Encoder::new(&mut out, picture.width, picture.height);
+	encoder.set_color(picture.color_type);
+	encoder.set_depth(png::BitDepth::Eight);
+	encoder.set_compression(png::Compression::Fast);
+	encoder.write_header()?.write_image_data(&pixels)?;
+	Ok(out)
+}
+
 /// Synthetic, colored widget bounds. This is not an OS screenshot.
 #[derive(Debug)]
 pub struct LayoutImage {

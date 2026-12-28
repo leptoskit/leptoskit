@@ -6,7 +6,14 @@ import {
 	readFileSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const GUARD = join(dirname(fileURLToPath(import.meta.url)), "guard.mjs");
+
+/** How to start `lk`: as it is, or held to the apps in `guard`. */
+export const command = (lk, guard) =>
+	guard ? [process.execPath, GUARD, lk, JSON.stringify(guard)] : [lk];
 
 /**
  * Puts the `lk` under test first in the agent's PATH, also where its shell
@@ -14,7 +21,7 @@ import { join } from "node:path";
  * `used()` says whether that `lk` ran, and `controlled()` whether it ran one of
  * the device commands.
  */
-export function shellWith(lk, directory) {
+export function shellWith(lk, directory, guard) {
 	const programs = join(directory, "bin");
 	const log = join(directory, "lk-calls.log");
 	const settings = join(directory, "shell.sh");
@@ -23,7 +30,9 @@ export function shellWith(lk, directory) {
 		const program = join(programs, name);
 		writeFileSync(
 			program,
-			`#!/bin/sh\necho "$*" >> "${log}"\nexec "${lk}" "$@"\n`,
+			`#!/bin/sh\necho "$*" >> "${log}"\nexec ${
+				command(lk, guard).map((word) => `'${word}'`).join(" ")
+			} "$@"\n`,
 		);
 		chmodSync(program, 0o755);
 	}
