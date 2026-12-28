@@ -608,13 +608,7 @@ impl ExecutionContext {
 		}
 
 		let tree = self.driver().ok()?.source().ok()?;
-		let (menus, item) = mac::menu_with(&tree, &plain(text))?;
-		let way: Vec<_> = menus.iter().map(|menu| format!("{menu:?}")).collect();
-		Some(Error::Timeout(format!(
-			"{item:?} is in the closed menu {}; tap {} first",
-			menus.join(" > "),
-			way.join(", then ")
-		)))
+		mac::way_to_closed_menu(&tree, &plain(text)).map(Error::Timeout)
 	}
 
 	/// The element with an id that the snapshot of a Mac's app shows, if any.
@@ -829,6 +823,14 @@ impl ExecutionContext {
 			return Ok(set);
 		}
 
+		if self.target.kind == TargetKind::Macos && is_only_clicked(found.entry()) {
+			return Err(Error::Configuration(format!(
+				"{} is nothing to type into; `tap` clicks it, and `type_text` types where the \
+				 focus is",
+				snapshot::describe(found.entry())
+			)));
+		}
+
 		self.touch(&found)?;
 
 		if self.target.kind == TargetKind::Macos {
@@ -989,6 +991,23 @@ pub(super) fn name(locator: &Locator) -> String {
 		Locator::Text(text) => format!("{text:?}"),
 		Locator::Css(value) | Locator::Xpath(value) | Locator::Ref(value) => value.clone(),
 	}
+}
+
+/// Whether this is a control of a Mac's app that is only clicked. Typing into it
+/// would do something else than what was asked for.
+fn is_only_clicked(entry: &RefEntry) -> bool {
+	matches!(
+		entry.role.as_deref(),
+		Some(
+			"button"
+				| "checkbox" | "disclosure"
+				| "icon" | "link"
+				| "menubaritem"
+				| "menubutton"
+				| "menuitem" | "radio"
+				| "switch" | "tab"
+		)
+	)
 }
 
 fn is_scrollable(entry: &RefEntry) -> bool {

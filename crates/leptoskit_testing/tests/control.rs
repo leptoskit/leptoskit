@@ -1028,6 +1028,66 @@ fn a_pop_up_menu_that_stays_as_it_was_is_an_error() {
 	);
 }
 
+/// "Monthly" is below the end of a menu that has room for one item, and the
+/// wheel gets it there.
+#[test]
+fn a_long_menu_is_scrolled_to_the_item() {
+	let menu = |weekly: i64| {
+		MAC_MENU
+			.replace(r#"height="60""#, r#"height="49""#)
+			.replace(r#"y="125""#, &format!(r#"y="{weekly}""#))
+			.replace(r#"y="147""#, &format!(r#"y="{}""#, weekly + 41))
+	};
+	let (requests, said) = on_the_mac(
+		Step::Tap {
+			locator: Locator::Text("Monthly".to_owned()),
+		},
+		vec![
+			mac_screen(200, &menu(125)),
+			reply(EXECUTE, Value::Null),
+			mac_screen(200, &menu(103)),
+			reply(EXECUTE, Value::Null),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+
+	assert_eq!(
+		said.as_deref(),
+		Ok(r#"tapped menuitem "Monthly" at 240,177"#)
+	);
+	// 188, where the item ends, is 43 below 145, where the arrow begins.
+	assert_eq!(
+		mac_command(&requests[4]),
+		(
+			"macos: scroll",
+			&json!({"x": 240, "y": 144, "deltaX": 0, "deltaY": -43})
+		)
+	);
+	assert_eq!(
+		mac_command(&requests[6]),
+		("macos: click", &json!({"x": 240, "y": 155}))
+	);
+}
+
+#[test]
+fn typing_into_a_menu_of_a_mac_is_refused() {
+	let (_, said) = on_the_mac(
+		Step::EnterText {
+			locator: Locator::Text("File".to_owned()),
+			text: "report".to_owned(),
+		},
+		vec![
+			mac_screen(200, ""),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	let error = said.unwrap_err();
+	assert!(
+		error.contains(r#"menubaritem "File" is nothing to type into"#),
+		"{error}"
+	);
+}
+
 #[test]
 fn holding_something_on_a_mac_is_a_right_click() {
 	let (requests, said) = on_the_mac(

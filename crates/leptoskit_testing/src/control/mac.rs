@@ -40,6 +40,11 @@ const STEP: i64 = 12;
 /// overlap: some frames touch.
 const NEAR: i64 = 8;
 
+/// How much of a menu that is longer than its place the arrow at its end
+/// takes, and how far an item can reach into it.
+const MENU_ARROW: i64 = 24;
+const MENU_SLACK: i64 = 4;
+
 /// The kind that the buttons at the top left of a window get here.
 const WINDOW_BUTTON: &str = "WindowButton";
 
@@ -329,13 +334,78 @@ pub(super) fn name_in_row(tree: &str, row: Bounds) -> Option<Bounds> {
 		.descendants()
 		.filter(|node| {
 			node.is_element()
-				&& matches!(kind(*node), "OutlineRow" | "TableRow")
+				&& (matches!(kind(*node), "OutlineRow" | "TableRow") || is_in_column(*node))
 				&& frame(*node).encloses(row)
 		})
 		.flat_map(|row| row.descendants())
 		.filter(|node| node.is_element() && matches!(kind(*node), "StaticText" | "TextField"))
 		.map(frame)
 		.find(|place| !place.is_empty())
+}
+
+/// An item of an open menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct MenuItem {
+	/// Which of the app's menu items it is. That stays the same when the menu
+	/// scrolls.
+	nth: usize,
+	/// Where the item is, or would be if the menu showed all of it.
+	pub(super) place: Bounds,
+	/// Where its menu is.
+	pub(super) menu: Bounds,
+	/// How far down its menu has to scroll before the item can be clicked, or
+	/// up when it is less than zero.
+	pub(super) way: i64,
+}
+
+/// The innermost item at `point`.
+pub(super) fn menu_item_at(tree: &str, point: Point) -> Option<MenuItem> {
+	menu_items(tree)
+		.into_iter()
+		.rfind(|item| item.place.contains(point.x, point.y))
+}
+
+/// Where an item is after its menu has scrolled.
+pub(super) fn menu_item_again(tree: &str, item: MenuItem) -> Option<MenuItem> {
+	menu_items(tree).into_iter().find(|now| now.nth == item.nth)
+}
+
+/// The items of all open menus. A menu with more of them than there is room for
+/// has an arrow at the end that has the rest, and scrolls.
+fn menu_items(tree: &str) -> Vec<MenuItem> {
+	let Ok(doc) = parse_tree(tree) else {
+		return Vec::new();
+	};
+
+	doc.root_element()
+		.descendants()
+		.filter(|node| node.is_element() && kind(*node) == "MenuItem")
+		.enumerate()
+		.filter_map(|(nth, node)| {
+			let menu = node.parent_element().filter(|menu| is_open_menu(*menu))?;
+			let first = elements(menu).next().map(frame)?;
+			let last = elements(menu).last().map(frame)?;
+			let place = frame(node);
+			let menu = frame(menu);
+			let arrow = |is_there: bool| if is_there { MENU_ARROW } else { 0 };
+			let top = menu.y1 + arrow(first.y1 < menu.y1);
+			let bottom = menu.y2 - arrow(last.y2 > menu.y2);
+			let way = if place.y2 > bottom + MENU_SLACK {
+				place.y2 - bottom
+			} else if place.y1 < top - MENU_SLACK {
+				place.y1 - top
+			} else {
+				0
+			};
+
+			Some(MenuItem {
+				nth,
+				place,
+				menu,
+				way,
+			})
+		})
+		.collect()
 }
 
 /// The way of the mouse from where a menu was opened to an item of it: a point
@@ -350,11 +420,7 @@ pub(super) fn way_to_item(tree: &str, item: Point) -> (Option<Point>, Point) {
 		return straight;
 	};
 	let is_there = |node: &Node<'_, '_>| {
-		let place = frame(*node);
-		node.is_element()
-			&& kind(*node) == "MenuItem"
-			&& (place.x1..place.x2).contains(&item.x)
-			&& (place.y1..place.y2).contains(&item.y)
+		node.is_element() && kind(*node) == "MenuItem" && frame(*node).contains(item.x, item.y)
 	};
 	let Some(node) = doc.root_element().descendants().rfind(is_there) else {
 		return straight;
@@ -381,11 +447,12 @@ pub(super) fn way_to_item(tree: &str, item: Point) -> (Option<Point>, Point) {
 	}
 }
 
-/// The menus to open, one after the other, for an item with this name (in the
-/// words of [`plain`]), and the item as the app calls it.
-pub(super) fn menu_with(tree: &str, wanted: &str) -> Option<(Vec<String>, String)> {
+/// What to do to get to an item of a closed menu with this name (in the words
+/// of [`plain`]).
+pub(super) fn way_to_closed_menu(tree: &str, wanted: &str) -> Option<String> {
 	let doc = parse_tree(tree).ok()?;
-	let item = doc.root_element().descendants().find(|node| {
+	let root = doc.root_element();
+	let item = root.descendants().find(|node| {
 		node.is_element()
 			&& kind(*node) == "MenuItem"
 			&& name(*node).is_some_and(|name| plain(&name) == wanted)
@@ -394,10 +461,32 @@ pub(super) fn menu_with(tree: &str, wanted: &str) -> Option<(Vec<String>, String
 		.ancestors()
 		.skip(1)
 		.filter(|node| node.is_element() && matches!(kind(*node), "MenuItem" | "MenuBarItem"))
-		.filter_map(name)
+		.filter_map(|node| Some((elements(node).any(is_open_menu), name(node)?)))
 		.collect();
 	menus.reverse();
-	(!menus.is_empty()).then_some((menus, name(item)?))
+	let names: Vec<_> = menus.iter().map(|(_, menu)| menu.as_str()).collect();
+	let taps: Vec<_> = menus
+		.iter()
+		.filter(|(is_open, _)| !is_open)
+		.map(|(_, menu)| format!("{menu:?}"))
+		.collect();
+
+	if taps.is_empty() {
+		return None;
+	}
+
+	let is_other_open = taps.len() == menus.len() && root.descendants().any(is_open_menu);
+	Some(format!(
+		"{:?} is in the closed menu {}; {}tap {} first",
+		name(item)?,
+		names.join(" > "),
+		if is_other_open {
+			"press `escape` to close the menu that is open, then "
+		} else {
+			""
+		},
+		taps.join(", then ")
+	))
 }
 
 /// A picture of the screen that shows most of the app, with everything that
@@ -589,6 +678,10 @@ fn read_window(window: Node<'_, '_>, app: Option<&str>, above: Option<&Vec<Bound
 		None => named(elements(window).flat_map(|node| read(node, 2)).collect()),
 	};
 
+	if sheets.is_empty() {
+		leave_out_hidden(&mut item.inside, item.bounds);
+	}
+
 	// The bar on top has the title once more, and its picture.
 	let title = item.label.clone();
 	item.inside.retain(|inner| {
@@ -629,6 +722,29 @@ fn read_window(window: Node<'_, '_>, app: Option<&str>, above: Option<&Vec<Bound
 	}
 
 	item
+}
+
+/// Leaves out what lies beside its window, where nobody sees it and a click
+/// would go to whatever else is there. Finder keeps its bar at the bottom there
+/// while that is hidden. Lists tell about the rows to scroll to in the same way,
+/// and what pops up can be larger than the window.
+fn leave_out_hidden(items: &mut Vec<Item>, window: Bounds) {
+	items.retain_mut(|item| {
+		if matches!(
+			item.kind.as_str(),
+			"Browser"
+				| "CollectionView"
+				| "ComboBox" | "Dialog"
+				| "Outline" | "Popover"
+				| "ScrollView"
+				| "Table" | "WebView"
+		) {
+			return true;
+		}
+
+		leave_out_hidden(&mut item.inside, window);
+		!item.inside.is_empty() || item.bounds.is_empty() || item.bounds.overlap(window).is_some()
+	});
 }
 
 /// Leaves out what other parts of the screen lie over.
@@ -707,6 +823,7 @@ fn read(node: Node<'_, '_>, depth: usize) -> Vec<Item> {
 		"MenuItem" => read_menu_item(node, inside()),
 		"OutlineRow" | "TableRow" => read_row(node, "row", depth),
 		"Cell" => read_row(node, "cell", depth),
+		"Group" if is_in_column(node) => read_row(node, "row", depth),
 		"Tab" => vec![Item {
 			selected: is(node, "selected") || node.attribute("value") == Some("1"),
 			value: None,
@@ -737,6 +854,14 @@ fn read(node: Node<'_, '_>, depth: usize) -> Vec<Item> {
 			inside: inside(),
 			..Item::new(node).role("sheet")
 		}],
+		// A question of a web page, which waits for the answer.
+		"Dialog" => vec![Item {
+			label: name(node).or_else(|| told(node, "value")),
+			value: None,
+			id: None,
+			inside: inside(),
+			..Item::new(node).role("dialog")
+		}],
 
 		// The view around the one that scrolls, as large as it.
 		"ScrollView" if repeats_scroll_view(node) => inside(),
@@ -756,6 +881,18 @@ fn is_in_collection(node: Node<'_, '_>) -> bool {
 		.skip(1)
 		.take(4)
 		.any(|outer| outer.is_element() && kind(outer) == "CollectionView")
+}
+
+/// Whether this is a row of a column view, as Finder has one.
+fn is_in_column(node: Node<'_, '_>) -> bool {
+	node.is_element()
+		&& kind(node) == "Group"
+		&& elements(node).any(|inner| kind(inner) == "TextField")
+		&& node
+			.ancestors()
+			.skip(1)
+			.take(5)
+			.any(|outer| outer.is_element() && kind(outer) == "Browser")
 }
 
 fn repeats_scroll_view(node: Node<'_, '_>) -> bool {
@@ -784,6 +921,8 @@ fn read_control(node: Node<'_, '_>, role: &'static str, inside: Vec<Item>) -> It
 				_ => value,
 			});
 		}
+		// Whether it is held down.
+		"button" => item.value = item.value.filter(|value| value != "0"),
 		"combobox" => {
 			let buttons = item
 				.inside
@@ -903,6 +1042,7 @@ fn read_row(row: Node<'_, '_>, role: &'static str, depth: usize) -> Vec<Item> {
 		match kind(node) {
 			"StaticText" | "TextField" => {
 				is_header |= node.attribute("identifier") == Some("xSidebarHeader");
+				selected |= is(node, "selected");
 				let text = name(node).or_else(|| told(node, "value"));
 				texts.extend(text.filter(|text| !texts.contains(text)));
 			}
@@ -949,7 +1089,8 @@ fn read_row(row: Node<'_, '_>, role: &'static str, depth: usize) -> Vec<Item> {
 }
 
 /// Gives a form's controls the names that are written in front of them, as in
-/// "Save As:" and its field, and leaves out those texts.
+/// "Save As:" and its field, and leaves out those texts. Without the colon it is
+/// only a name for a control that has none, and only the text right in front.
 fn named(mut items: Vec<Item>) -> Vec<Item> {
 	let texts: Vec<_> = items
 		.iter()
@@ -960,6 +1101,24 @@ fn named(mut items: Vec<Item>) -> Vec<Item> {
 
 	for (label, place) in &texts {
 		let Some(name) = label.trim().strip_suffix(':').map(str::trim_end) else {
+			let is_between =
+				|other: Bounds| other != *place && is_beside(other, *place) && other.x1 >= place.x2;
+			let input = items
+				.iter_mut()
+				.filter(|item| is_input(item) && is_beside(item.bounds, *place))
+				.min_by_key(|item| item.bounds.x1)
+				.filter(|item| item.label.is_none() && item.hint.is_none())
+				.filter(|item| {
+					!texts
+						.iter()
+						.any(|(_, other)| is_between(*other) && other.x1 < item.bounds.x1)
+				});
+
+			if let Some(input) = input.filter(|_| label.chars().any(char::is_alphabetic)) {
+				input.label = Some(label.trim().to_owned());
+				used.push(*place);
+			}
+
 			continue;
 		};
 		let input = items
@@ -994,8 +1153,10 @@ fn is_beside(control: Bounds, text: Bounds) -> bool {
 
 #[cfg(test)]
 mod tests {
-	use super::menu_with;
+	use super::menu_item_again;
+	use super::menu_item_at;
 	use super::name_in_row;
+	use super::way_to_closed_menu;
 	use super::way_to_item;
 	use crate::control::Point;
 	use crate::control::snapshot::Bounds;
@@ -1177,6 +1338,126 @@ mod tests {
 	}
 
 	#[test]
+	fn a_file_in_a_column_is_a_row_with_its_name() {
+		let columns = r#"<XCUIElementTypeBrowser label="columns" x="100" y="80" width="400" height="200">
+				<XCUIElementTypeScrollView x="100" y="80" width="400" height="200">
+					<XCUIElementTypeOther x="100" y="80" width="400" height="200">
+						<XCUIElementTypeGroup x="110" y="90" width="190" height="22">
+							<XCUIElementTypeImage x="110" y="92" width="16" height="16"/>
+							<XCUIElementTypeTextField value="Archive" selected="true" x="130" y="92" width="52" height="18"/>
+						</XCUIElementTypeGroup>
+					</XCUIElementTypeOther>
+				</XCUIElementTypeScrollView>
+			</XCUIElementTypeBrowser>"#;
+		let lines = shown(&format!(
+			r#"<XCUIElementTypeWindow title="Trip" x="100" y="50" width="400" height="300">{columns}</XCUIElementTypeWindow>"#
+		));
+
+		assert_eq!(
+			lines[lines.len() - 2],
+			r#"      @e2 row "Archive" selected"#,
+			"{lines:?}"
+		);
+
+		let place = |x1, y1, x2, y2| Bounds { x1, y1, x2, y2 };
+		assert_eq!(
+			name_in_row(&app(columns), place(110, 90, 300, 112)),
+			Some(place(130, 92, 182, 110))
+		);
+	}
+
+	#[test]
+	fn what_lies_beside_its_window_is_not_on_the_screen() {
+		let lines = shown(
+			r#"<XCUIElementTypeWindow title="Trip" x="100" y="50" width="400" height="300">
+				<XCUIElementTypeButton title="Pack" x="110" y="100" width="80" height="20"/>
+				<XCUIElementTypeStaticText value="3 items" x="110" y="352" width="80" height="16"/>
+				<XCUIElementTypeSlider label="icon size" value="24" x="400" y="352" width="80" height="16"/>
+				<XCUIElementTypePopover label="more" x="450" y="340" width="100" height="80">
+					<XCUIElementTypeButton title="Share" x="460" y="380" width="80" height="20"/>
+				</XCUIElementTypePopover>
+			</XCUIElementTypeWindow>"#,
+		);
+		let has = |name: &str| lines.iter().any(|line| line.contains(name));
+
+		assert!(has("Pack") && has("Share"), "{lines:?}");
+		assert!(!has("3 items") && !has("icon size"), "{lines:?}");
+	}
+
+	#[test]
+	fn a_question_of_a_web_page_is_a_dialog() {
+		let lines = shown(
+			r#"<XCUIElementTypeWindow title="Trip" x="100" y="50" width="400" height="300">
+				<XCUIElementTypeTabGroup x="100" y="50" width="400" height="300">
+					<XCUIElementTypeDialog value="Delete it?" identifier="AXSafariModalDialog" x="200" y="100" width="200" height="90">
+						<XCUIElementTypeButton title="OK" value="0" x="300" y="160" width="40" height="20"/>
+					</XCUIElementTypeDialog>
+				</XCUIElementTypeTabGroup>
+			</XCUIElementTypeWindow>"#,
+		);
+
+		assert_eq!(
+			lines[1..3],
+			[r#"  dialog "Delete it?""#, r#"    @e1 button "OK""#]
+		);
+	}
+
+	#[test]
+	fn a_control_without_a_name_has_that_of_the_text_in_front() {
+		let lines = shown(
+			r#"<XCUIElementTypeWindow title="Look" x="100" y="50" width="400" height="300">
+				<XCUIElementTypeStaticText value="Icon size" x="110" y="100" width="80" height="20"/>
+				<XCUIElementTypePopUpButton value="Medium" x="300" y="98" width="90" height="24"/>
+				<XCUIElementTypeStaticText value="Highlight" x="110" y="140" width="80" height="20"/>
+				<XCUIElementTypeStaticText value="in all apps" x="200" y="140" width="80" height="20"/>
+				<XCUIElementTypePopUpButton label="Color" value="Blue" x="300" y="138" width="90" height="24"/>
+			</XCUIElementTypeWindow>"#,
+		);
+
+		assert_eq!(
+			lines[1..5],
+			[
+				r#"  @e1 popupbutton "Icon size" value="Medium""#,
+				r#"  text "Highlight""#,
+				r#"  text "in all apps""#,
+				r#"  @e2 popupbutton "Color" value="Blue""#,
+			]
+		);
+	}
+
+	#[test]
+	fn a_long_menu_has_to_scroll_to_its_last_items() {
+		// Room for four items and the arrow.
+		let menu = |first: i64| {
+			let items: String = (0..8)
+				.map(|nth| {
+					let y = first + 20 * nth;
+					format!(
+						r#"<XCUIElementTypeMenuItem title="{nth}" x="300" y="{y}" width="100" height="20"/>"#
+					)
+				})
+				.collect();
+			app(&format!(
+				r#"<XCUIElementTypePopUpButton x="300" y="100" width="100" height="20">
+					<XCUIElementTypeMenu x="300" y="100" width="100" height="104">{items}</XCUIElementTypeMenu>
+				</XCUIElementTypePopUpButton>"#
+			))
+		};
+		let way = |y| menu_item_at(&menu(100), Point { x: 350, y }).map(|item| item.way);
+
+		assert_eq!(way(110), Some(0));
+		assert_eq!(way(170), Some(0));
+		// This one is under the arrow, and the last one below the menu.
+		assert_eq!(way(190), Some(20));
+		assert_eq!(way(250), Some(80));
+		assert_eq!(way(300), None);
+
+		let last = menu_item_at(&menu(100), Point { x: 350, y: 250 }).expect("it is there");
+		let there = menu_item_again(&menu(44), last).expect("the menu is still open");
+		assert_eq!((there.way, there.place.center()), (0, (350, 194)));
+	}
+
+	#[test]
 	fn a_row_is_picked_up_by_its_name() {
 		let at = |x1, x2| Bounds {
 			x1,
@@ -1238,13 +1519,28 @@ mod tests {
 
 	#[test]
 	fn an_item_of_a_closed_menu_is_found_with_the_way_to_it() {
+		let way = |tree: &str| way_to_closed_menu(tree, "show fonts");
+		let closed = r#""Show Fonts…" is in the closed menu Format > Font; "#;
+
 		assert_eq!(
-			menu_with(&app(""), "show fonts"),
-			Some((
-				vec!["Format".to_owned(), "Font".to_owned()],
-				"Show Fonts…".to_owned()
+			way(&app("")),
+			Some(format!(r#"{closed}tap "Format", then "Font" first"#))
+		);
+		assert_eq!(way_to_closed_menu(&app(""), "format"), None);
+
+		let format = app("").replacen(
+			r#"<XCUIElementTypeMenu x="0" y="600" width="0" height="0">"#,
+			r#"<XCUIElementTypeMenu x="40" y="24" width="240" height="60">"#,
+			1,
+		);
+		assert_eq!(way(&format), Some(format!(r#"{closed}tap "Font" first"#)));
+
+		let other = app(r#"<XCUIElementTypeMenu x="300" y="200" width="90" height="60"/>"#);
+		assert_eq!(
+			way(&other),
+			Some(format!(
+				r#"{closed}press `escape` to close the menu that is open, then tap "Format", then "Font" first"#
 			))
 		);
-		assert_eq!(menu_with(&app(""), "format"), None);
 	}
 }

@@ -144,6 +144,10 @@ impl Bounds {
 		)
 	}
 	/// Whether all of `inner` lies within these bounds.
+	pub(super) fn contains(self, x: i64, y: i64) -> bool {
+		(self.x1..self.x2).contains(&x) && (self.y1..self.y2).contains(&y)
+	}
+
 	pub(super) fn encloses(self, inner: Self) -> bool {
 		self.x1 <= inner.x1 && self.y1 <= inner.y1 && self.x2 >= inner.x2 && self.y2 >= inner.y2
 	}

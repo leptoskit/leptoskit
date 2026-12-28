@@ -4,6 +4,8 @@
 //! the simplest: it never comes back from a move that follows a pause or
 //! another move while the button is down.
 
+use std::time::Duration;
+
 use serde_json::Value;
 use serde_json::json;
 
@@ -38,6 +40,11 @@ const FASTEST: f64 = 4000.0;
 /// How often a list that has the row somewhere is scrolled towards it.
 const MAX_AIMS: usize = 4;
 
+/// How often a menu is scrolled at most to get to an item of it, and how long
+/// it takes to come to rest.
+const MAX_MENU_TURNS: usize = 8;
+const MENU_TURN: Duration = Duration::from_millis(250);
+
 /// How many pages `scroll_to` looks through in each part of a window.
 const MAX_PAGES: usize = 40;
 
@@ -70,9 +77,34 @@ pub(super) fn click(driver: &dyn ControlDriver, x: i64, y: i64) -> Result<(), Er
 	send(driver, "click", &json!({ "x": x, "y": y }))
 }
 
-/// Clicks an item of an open menu without crossing the names of other menus.
+/// Clicks an item of an open menu without crossing the names of other menus. A
+/// long menu shows only some of its items, and is scrolled to the others.
 pub(super) fn click_in_menu(driver: &dyn ControlDriver, x: i64, y: i64) -> Result<(), Error> {
-	let (first, item) = mac::way_to_item(&driver.source()?, Point { x, y });
+	let mut tree = driver.source()?;
+	let mut item = Point { x, y };
+	let mut found = mac::menu_item_at(&tree, item);
+
+	for _ in 0..MAX_MENU_TURNS {
+		let Some(hidden) = found.filter(|item| item.way != 0) else {
+			break;
+		};
+		wheel(driver, hidden.menu, (0, hidden.way))?;
+		std::thread::sleep(MENU_TURN);
+		tree = driver.source()?;
+		found = mac::menu_item_again(&tree, hidden);
+		let (x, y) = found.map_or((x, y), |item| item.place.center());
+		item = Point { x, y };
+	}
+
+	if found.is_some_and(|item| item.way != 0) {
+		return Err(Error::Timeout(
+			"the item is in a part of the menu that doesn't show, and the menu didn't scroll there; \
+			 type the first letters of its name, and press `enter`"
+				.to_owned(),
+		));
+	}
+
+	let (first, item) = mac::way_to_item(&tree, item);
 
 	if let Some(first) = first {
 		let [Point { x, y }] = on_focused_screen(driver, [first])?;
@@ -117,7 +149,7 @@ pub(super) fn drag(
 }
 
 fn seconds(milliseconds: u64) -> f64 {
-	std::time::Duration::from_millis(milliseconds).as_secs_f64()
+	Duration::from_millis(milliseconds).as_secs_f64()
 }
 
 /// The parts of the front window that scroll, the largest first, or else the
@@ -205,18 +237,25 @@ fn aim(screen: &SnapshotResult, locator: &Locator) -> Option<(Bounds, (i64, i64)
 	Some((area, (across, down)))
 }
 
+/// Turns the wheel over the middle of `area`, so that what is `across` to the
+/// right and `down` below comes there.
+fn wheel(
+	driver: &dyn ControlDriver,
+	area: Bounds,
+	(across, down): (i64, i64),
+) -> Result<(), Error> {
+	let (x, y) = area.center();
+	let [Point { x, y }] = on_focused_screen(driver, [Point { x, y }])?;
+	send(
+		driver,
+		"scroll",
+		&json!({ "x": x, "y": y, "deltaX": -across, "deltaY": -down }),
+	)
+}
+
 impl ExecutionContext {
-	/// Turns the wheel over the middle of `area`, so that what is `across` to
-	/// the right and `down` below comes there.
-	fn roll(&mut self, area: Bounds, (across, down): (i64, i64)) -> Result<(), Error> {
-		let (x, y) = area.center();
-		let driver = self.driver()?;
-		let [Point { x, y }] = on_focused_screen(driver, [Point { x, y }])?;
-		send(
-			driver,
-			"scroll",
-			&json!({ "x": x, "y": y, "deltaX": -across, "deltaY": -down }),
-		)?;
+	fn roll(&mut self, area: Bounds, way: (i64, i64)) -> Result<(), Error> {
+		wheel(self.driver()?, area, way)?;
 		self.acted();
 		Ok(())
 	}
