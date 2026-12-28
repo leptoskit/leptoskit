@@ -112,9 +112,16 @@
 		"tab",
 		"treeitem",
 	]);
-	const CONTROLS = "a[href], button, input, select, textarea, summary, [tabindex], [role=button], [role=link]";
+	const CONTROLS =
+		"a[href], button, input, select, textarea, summary, [tabindex], [role=button], [role=link]";
 	const TYPED = new Set(["textbox", "searchbox", "spinbutton"]);
-	const TICKED = new Set(["checkbox", "menuitemcheckbox", "menuitemradio", "radio", "switch"]);
+	const TICKED = new Set([
+		"checkbox",
+		"menuitemcheckbox",
+		"menuitemradio",
+		"radio",
+		"switch",
+	]);
 
 	const view = window.visualViewport;
 	const scale = window.devicePixelRatio * view.scale;
@@ -122,8 +129,10 @@
 
 	const isElement = (node) => node.nodeType === Node.ELEMENT_NODE;
 	const isText = (node) => node.nodeType === Node.TEXT_NODE;
-	const tidy = (text) => (text || "").replace(/\s+/g, " ").trim().slice(0, LONGEST);
-	const styleOf = (element) => element.ownerDocument.defaultView.getComputedStyle(element);
+	const tidy = (text) =>
+		(text || "").replace(/\s+/g, " ").trim().slice(0, LONGEST);
+	const styleOf = (element) =>
+		element.ownerDocument.defaultView.getComputedStyle(element);
 
 	function kind(element) {
 		const said = (element.getAttribute("role") || "").trim().split(/\s+/)[0];
@@ -132,7 +141,8 @@
 		const tag = element.tagName.toUpperCase();
 		if (tag === "INPUT") return INPUTS[element.type] || "textbox";
 		if (tag === "A" && !element.href) return "";
-		return TAGS[tag] || (element.isContentEditable && isEditingHost(element) ? "textbox" : "");
+		return TAGS[tag] ||
+			(element.isContentEditable && isEditingHost(element) ? "textbox" : "");
 	}
 
 	function isEditingHost(element) {
@@ -141,17 +151,20 @@
 
 	/** Whether the page keeps an element from everybody, or only from screen readers. */
 	function isHidden(element) {
-		return element.getAttribute("aria-hidden") === "true"
-			|| element.inert
-			|| ["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "HEAD"].includes(element.tagName)
-			|| !hasBox(element);
+		return element.getAttribute("aria-hidden") === "true" ||
+			element.inert ||
+			["SCRIPT", "STYLE", "TEMPLATE", "NOSCRIPT", "HEAD"].includes(
+				element.tagName,
+			) ||
+			!hasBox(element);
 	}
 
 	/** Whether an element takes part in the layout: not when a closed `<details>` holds it. */
 	function hasBox(element) {
 		const { display } = styleOf(element);
-		return display === "contents"
-			|| (display !== "none" && (!element.checkVisibility || element.checkVisibility()));
+		return display === "contents" ||
+			(display !== "none" &&
+				(!element.checkVisibility || element.checkVisibility()));
 	}
 
 	/** What an element holds: its shadow, or in a slot what was put there. */
@@ -168,7 +181,8 @@
 	function words(node) {
 		if (isText(node)) return node.data;
 		if (!isElement(node) || isHidden(node)) return "";
-		const label = explicitName(node) || (kind(node) === "img" && imageName(node));
+		const label = explicitName(node) ||
+			(kind(node) === "img" && imageName(node));
 		if (label) return label;
 		if (/^(INPUT|SELECT|TEXTAREA)$/.test(node.tagName)) return "";
 		const all = inside(node).map(words).join("");
@@ -178,11 +192,12 @@
 	}
 
 	function explicitName(element) {
-		const labels = (element.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean)
+		const labels = (element.getAttribute("aria-labelledby") || "").split(/\s+/)
+			.filter(Boolean)
 			.map((id) => element.getRootNode().getElementById(id))
 			.filter(Boolean);
-		return tidy(labels.map((label) => label.textContent).join(" "))
-			|| tidy(element.getAttribute("aria-label"));
+		return tidy(labels.map((label) => label.textContent).join(" ")) ||
+			tidy(element.getAttribute("aria-label"));
 	}
 
 	function imageName(element) {
@@ -192,16 +207,22 @@
 
 	function name(element, role) {
 		const label = tidy([...(element.labels || [])].map(words).join(" "));
-		const button = element.tagName === "INPUT" && role === "button"
-			&& (element.type === "file" ? "Choose file" : element.value || element.alt || element.type);
-		return explicitName(element)
-			|| label
-			|| button
-			|| (role === "img" && imageName(element))
-			|| (NAMED_BY_CONTENT.has(role) && tidy(inside(element).map(words).join("")))
-			|| tidy(element.title)
-			|| (TYPED.has(role) && tidy(element.placeholder || element.getAttribute("aria-placeholder")))
-			|| "";
+		const button = element.tagName === "INPUT" && role === "button" &&
+			(element.type === "file"
+				? "Choose file"
+				: element.value || element.alt || element.type);
+		return explicitName(element) ||
+			label ||
+			button ||
+			(role === "img" && imageName(element)) ||
+			(NAMED_BY_CONTENT.has(role) &&
+				tidy(inside(element).map(words).join(""))) ||
+			tidy(element.title) ||
+			(TYPED.has(role) &&
+				tidy(
+					element.placeholder || element.getAttribute("aria-placeholder"),
+				)) ||
+			"";
 	}
 
 	const crop = (box, clip) => [
@@ -256,15 +277,18 @@
 
 	function scrolls(element, style) {
 		const room = /auto|scroll/;
-		return (room.test(style.overflowY) && element.scrollHeight > element.clientHeight + 1)
-			|| (room.test(style.overflowX) && element.scrollWidth > element.clientWidth + 1);
+		return (room.test(style.overflowY) &&
+			element.scrollHeight > element.clientHeight + 1) ||
+			(room.test(style.overflowX) &&
+				element.scrollWidth > element.clientWidth + 1);
 	}
 
 	/** Whether only this element shows a hand under the pointer, not all around it. */
 	function looksPressable(element, style) {
 		const outer = element.parentElement;
-		return element.hasAttribute("onclick")
-			|| (style.cursor === "pointer" && (!outer || styleOf(outer).cursor !== "pointer"));
+		return element.hasAttribute("onclick") ||
+			(style.cursor === "pointer" &&
+				(!outer || styleOf(outer).cursor !== "pointer"));
 	}
 
 	function checked(element, role) {
@@ -272,7 +296,9 @@
 			return element.indeterminate ? "mixed" : String(element.checked);
 		}
 		const said = element.getAttribute("aria-checked");
-		return TICKED.has(role) ? said || "false" : element.getAttribute("aria-pressed");
+		return TICKED.has(role)
+			? said || "false"
+			: element.getAttribute("aria-pressed");
 	}
 
 	function range(element, role) {
@@ -281,7 +307,9 @@
 			return [element.min || 0, element.max || 100, element.value].join();
 		}
 		if (/^(PROGRESS|METER)$/.test(element.tagName)) {
-			return element.position === -1 ? "" : [element.min || 0, element.max, element.value].join();
+			return element.position === -1
+				? ""
+				: [element.min || 0, element.max, element.value].join();
 		}
 		return /^(slider|progressbar|meter)$/.test(role) && said("now")
 			? [said("min") || 0, said("max") || 100, said("now")].join()
@@ -290,19 +318,25 @@
 
 	function state(element, role) {
 		if (element.tagName === "SELECT") {
-			return tidy([...element.selectedOptions].map((option) => option.label).join(", "));
+			return tidy(
+				[...element.selectedOptions].map((option) => option.label).join(", "),
+			);
 		}
 		const open = element.tagName === "SUMMARY"
 			? String(element.parentElement.open)
 			: element.getAttribute("aria-expanded");
-		const said = tidy(element.getAttribute("aria-valuetext"))
-			|| (role === "combobox" && tidy(element.value || element.textContent));
+		const said = tidy(element.getAttribute("aria-valuetext")) ||
+			(role === "combobox" && tidy(element.value || element.textContent));
 		return said || { true: "Expanded", false: "Collapsed" }[open] || "";
 	}
 
 	function typed(element) {
-		const text = element.isContentEditable ? element.innerText : element.value || "";
-		return element.type === "password" ? "•".repeat(text.length) : text.slice(0, LONGEST);
+		const text = element.isContentEditable
+			? element.innerText
+			: element.value || "";
+		return element.type === "password"
+			? "•".repeat(text.length)
+			: text.slice(0, LONGEST);
 	}
 
 	/** Whether a form wasn't sent because of this input. A bubble says why, which nobody can read. */
@@ -336,12 +370,15 @@
 			checkable: tick !== null,
 			checked: tick || "",
 			clickable,
-			enabled: !element.matches(":disabled") && element.getAttribute("aria-disabled") !== "true",
+			enabled: !element.matches(":disabled") &&
+				element.getAttribute("aria-disabled") !== "true",
 			focusable,
-			focused: activeIn(element.ownerDocument) === element && element !== element.ownerDocument.body,
+			focused: activeIn(element.ownerDocument) === element &&
+				element !== element.ownerDocument.body,
 			scrollable,
 			password: element.type === "password",
-			selected: element.getAttribute("aria-selected") === "true" || element.selected === true,
+			selected: element.getAttribute("aria-selected") === "true" ||
+				element.selected === true,
 			heading: role === "heading",
 			range: range(element, role),
 			state: state(element, role),
@@ -353,21 +390,25 @@
 		if (isText(node)) return true;
 		if (!isElement(node) || isHidden(node)) return true;
 		const style = styleOf(node);
-		return /^(inline|contents)$/.test(style.display)
-			&& !describe(node, kind(node), style)
-			&& inside(node).every(isPlain);
+		return /^(inline|contents)$/.test(style.display) &&
+			!describe(node, kind(node), style) &&
+			inside(node).every(isPlain);
 	}
 
 	/** Adds the text between the first and the last of these nodes. */
 	function addText(run, depth, frame, clip) {
-		const seen = run.filter((node) => styleOf(isText(node) ? parentOf(node) : node).visibility === "visible");
+		const seen = run.filter((node) =>
+			styleOf(isText(node) ? parentOf(node) : node).visibility === "visible"
+		);
 		const text = tidy(seen.map(words).join(""));
 		if (!text) return;
 		const range = seen[0].ownerDocument.createRange();
 		range.setStartBefore(seen[0]);
 		range.setEndAfter(seen[seen.length - 1]);
 		const box = crop(moved(range.getBoundingClientRect(), frame), clip);
-		if (!isEmpty(box) && !namesTick(parentOf(seen[0]))) add(depth, box, { class: TEXT, text });
+		if (!isEmpty(box) && !namesTick(parentOf(seen[0]))) {
+			add(depth, box, { class: TEXT, text });
+		}
 	}
 
 	const parentOf = (node) => node.parentElement || node.getRootNode().host;
@@ -375,17 +416,25 @@
 	/** Whether this is the name of a box to tick, which says it already. */
 	function namesTick(element) {
 		const label = element.closest("label");
-		return label && label.control && /^(checkbox|radio)$/.test(label.control.type);
+		return label && label.control &&
+			/^(checkbox|radio)$/.test(label.control.type);
 	}
 
 	/** Where an element's content can be seen. */
 	function clips(element, style, frame, outer) {
-		const own = { fixed: outer.fixed, absolute: outer.placed }[style.position] || outer.flow;
-		const cuts = !/^(visible|clip)?$/.test(style.overflowX) || !/^(visible|clip)?$/.test(style.overflowY);
-		const root = element === element.ownerDocument.documentElement
-			|| element === element.ownerDocument.body;
-		const flow = cuts && !root ? crop(moved(element.getBoundingClientRect(), frame), own) : own;
-		const placed = style.position === "static" && style.transform === "none" ? outer.placed : flow;
+		const own =
+			{ fixed: outer.fixed, absolute: outer.placed }[style.position] ||
+			outer.flow;
+		const cuts = !/^(visible|clip)?$/.test(style.overflowX) ||
+			!/^(visible|clip)?$/.test(style.overflowY);
+		const root = element === element.ownerDocument.documentElement ||
+			element === element.ownerDocument.body;
+		const flow = cuts && !root
+			? crop(moved(element.getBoundingClientRect(), frame), own)
+			: own;
+		const placed = style.position === "static" && style.transform === "none"
+			? outer.placed
+			: flow;
 		return { own, inner: { flow, placed, fixed: outer.fixed } };
 	}
 
@@ -394,13 +443,17 @@
 		const style = styleOf(element);
 		const { own, inner } = clips(element, style, frame, outer);
 		const role = kind(element);
-		const found = style.display === "contents" ? null : describe(element, role, style);
+		const found = style.display === "contents"
+			? null
+			: describe(element, role, style);
 		const box = crop(place(element, frame), own);
 		const shown = found && style.visibility === "visible" && !isEmpty(box);
 		const nodes = inside(element);
 		const tell = (attributes) => {
 			add(depth, box, attributes);
-			if (isRefused(element)) add(depth, box, { class: TEXT, text: element.validationMessage });
+			if (isRefused(element)) {
+				add(depth, box, { class: TEXT, text: element.validationMessage });
+			}
 		};
 
 		if (element.tagName === "IFRAME") {
@@ -411,12 +464,16 @@
 			if (shown && (role !== "img" || found.text)) tell(found);
 			return;
 		}
-		const whole = nodes.every(isPlain) || (NAMED_BY_CONTENT.has(role) && !element.querySelector(CONTROLS));
+		const whole = nodes.every(isPlain) ||
+			(NAMED_BY_CONTENT.has(role) && !element.querySelector(CONTROLS));
 		if (style.visibility === "visible" && !isEmpty(box) && whole) {
 			const text = (found && found.text) || tidy(nodes.map(words).join(""));
-			const isMore = found && (role || found.clickable || found.focusable || found.scrollable);
+			const isMore = found &&
+				(role || found.clickable || found.focusable || found.scrollable);
 			if (isMore) tell({ ...found, text });
-			else if (text && !namesTick(element)) add(depth, box, { ...found, text, class: TEXT });
+			else if (text && !namesTick(element)) {
+				add(depth, box, { ...found, text, class: TEXT });
+			}
 			return;
 		}
 		if (shown) add(depth, box, found);
@@ -427,7 +484,9 @@
 	function lookThrough(nodes, depth, frame, clip) {
 		let run = [];
 		const flush = () => {
-			if (run.some((node) => words(node).trim())) addText(run, depth, frame, clip.flow);
+			if (run.some((node) => words(node).trim())) {
+				addText(run, depth, frame, clip.flow);
+			}
 			run = [];
 		};
 		for (const node of nodes) {
@@ -447,7 +506,10 @@
 		const title = tidy(element.title) || (inner && tidy(inner.title));
 		if (!inner || !inner.documentElement) {
 			const from = tidy(element.src).split("/")[2] || "another site";
-			add(depth, box, { class: "android.view.View", text: `${title || "A frame"}, from ${from}` });
+			add(depth, box, {
+				class: "android.view.View",
+				text: `${title || "A frame"}, from ${from}`,
+			});
 			return;
 		}
 		const corner = element.getBoundingClientRect();
@@ -456,7 +518,11 @@
 			top: frame.top + corner.top + element.clientTop,
 		};
 		const seen = crop(box, clip);
-		look(inner.documentElement, depth, moved, { flow: seen, placed: seen, fixed: seen });
+		look(inner.documentElement, depth, moved, {
+			flow: seen,
+			placed: seen,
+			fixed: seen,
+		});
 	}
 
 	/** The dialog that keeps everything else from being used. */
@@ -489,7 +555,8 @@
 		ready: document.readyState === "complete",
 		width: Math.round(view.width * scale),
 		height: Math.round(view.height * scale),
-		scrollable: page.scrollHeight > page.clientHeight + 1 || page.scrollWidth > page.clientWidth + 1,
+		scrollable: page.scrollHeight > page.clientHeight + 1 ||
+			page.scrollWidth > page.clientWidth + 1,
 		elements,
 	};
 })();
