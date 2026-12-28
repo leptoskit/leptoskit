@@ -711,26 +711,30 @@ fn answered(answer: AppAnswer, hostname: &str, environment: &str, call: &Call) -
 	}
 
 	match (status, refusal) {
-		// The app took the call, and refused the token: its words say why,
-		// as a conflict, so the console doesn't take it for its own
-		// sign-in ending.
-		(StatusCode::UNAUTHORIZED, Some(refusal)) if refusal.error == "platform_token" => {
+		// The app took the call and refused it with a structured error of
+		// its own: pass the reason on as a conflict for a 401, so the
+		// console doesn't take it for its own sign-in ending. A platform
+		// token refused, or any other authorization failure, stays visible.
+		(StatusCode::UNAUTHORIZED, Some(refusal)) if refusal.error != "signed_out" => {
 			(StatusCode::CONFLICT, Json(refusal)).into_response()
 		}
 
-		// No session, or no such route: a release from before the
-		// platform, or without it.
-		(StatusCode::UNAUTHORIZED, _) | (StatusCode::NOT_FOUND, None) => refused(
+		// No session on an operator route, or no such route: a release from
+		// before the platform, or without `[auth]` and `auth-platform`.
+		(StatusCode::UNAUTHORIZED, Some(refusal)) if refusal.error == "signed_out" => {
+			platform_unavailable(environment)
+		}
+		(StatusCode::UNAUTHORIZED, None) => refused(
 			StatusCode::CONFLICT,
-			"platform_unavailable",
-			format!(
-				"the live release of `{environment}` doesn't take the cloud's calls: it needs \
-				 `[auth]` and the `auth-platform` feature of `leptoskit`, so ship it again with \
-				 them"
-			),
+			"unauthorized",
+			"the app refused the cloud's call; try again",
 		),
+		(StatusCode::NOT_FOUND, None) => platform_unavailable(environment),
 
 		(_, Some(refusal)) if status.is_client_error() => (status, Json(refusal)).into_response(),
+		(StatusCode::NOT_IMPLEMENTED, Some(refusal)) if refusal.error == "unsupported" => {
+			(status, Json(refusal)).into_response()
+		}
 		_ => unavailable(environment),
 	}
 }
@@ -756,6 +760,19 @@ fn unavailable(environment: &str) -> Response {
 		StatusCode::BAD_GATEWAY,
 		"app_unavailable",
 		format!("the app at `{environment}` didn't answer; try again in a moment"),
+	)
+}
+
+/// The live release at `environment` has no operator routes the cloud can
+/// call: it needs `[auth]` and `leptoskit`'s `auth-platform` feature.
+fn platform_unavailable(environment: &str) -> Response {
+	refused(
+		StatusCode::CONFLICT,
+		"platform_unavailable",
+		format!(
+			"the live release of `{environment}` doesn't take the cloud's calls: it needs \
+			 `[auth]` and the `auth-platform` feature of `leptoskit`, so ship it again with them"
+		),
 	)
 }
 

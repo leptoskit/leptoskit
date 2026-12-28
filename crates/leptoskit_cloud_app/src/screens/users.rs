@@ -29,7 +29,10 @@ use leptoskit_cloud::users::operator_routes;
 use super::environment::EnvironmentFrame;
 use super::environment::first_ship_commands;
 use crate::components::CommandBlock;
+use crate::components::ICON_ACCOUNT;
+use crate::components::ICON_PEOPLE;
 use crate::components::notice;
+use crate::console::AppAuth;
 use crate::console::Console;
 use crate::console::Load;
 use crate::console::rpc_problem;
@@ -61,6 +64,12 @@ pub enum Section {
 	Loading,
 	/// Nothing has shipped to it, so there are no users to show.
 	NotShipped(EnvironmentSummary),
+	/// Its release doesn't take the cloud's calls yet: it needs `[auth]` and
+	/// `auth-platform`, which is optional setup, not an outage.
+	OptionalSetup(EnvironmentSummary),
+	/// The app's users didn't load for another reason, such as an
+	/// authorization refusal or an app that didn't answer.
+	Failed(String),
 	/// Its app can't be asked: the cloud stopped it (its organisation's
 	/// usage, its plan's limits, or hibernation), or, when `failed`, its
 	/// `app` process failed.
@@ -145,15 +154,20 @@ impl Section {
 			},
 
 			// When the status didn't load, the app may still answer: ask it.
-			Load::Ready(_) | Load::Failed(_) => Self::Ready(Reach {
-				routes: operator_routes(
-					&place.organization.slug,
-					&place.project.slug,
-					&place.environment.name,
-				),
-				environment: place.environment,
-				changes,
-			}),
+			Load::Ready(_) | Load::Failed(_) => match AppAuth::of(&console.app_summary) {
+				AppAuth::Loading => Self::Loading,
+				AppAuth::OptionalSetup => Self::OptionalSetup(place.environment),
+				AppAuth::Failed(error) => Self::Failed(error),
+				AppAuth::Ready(_) => Self::Ready(Reach {
+					routes: operator_routes(
+						&place.organization.slug,
+						&place.project.slug,
+						&place.environment.name,
+					),
+					environment: place.environment,
+					changes,
+				}),
+			},
 		}
 	}
 }
@@ -311,6 +325,64 @@ pub enum Kind {
 	Organisations,
 }
 
+/// The setup card for an app whose live release doesn't take the cloud's
+/// calls yet, on its users or organisations page and the overview's App users
+/// card: what to turn on, and how to ship it again. It's optional, so it says
+/// the app keeps running and never uses the problem colours.
+#[must_use]
+pub(crate) fn optional_setup(
+	console: &Console,
+	environment: &EnvironmentSummary,
+	kind: Kind,
+) -> Element {
+	let environment_name = &environment.name;
+	let (title, sentence) = match kind {
+		Kind::Users => (
+			"App users are optional",
+			format!(
+				"This release doesn't connect {environment_name}'s users to the console yet, and \
+				 the app keeps running as it is. To list and manage its users here, add `[auth]` \
+				 to `leptoskit.toml`, turn on the `auth-platform` feature of `leptoskit` in the \
+				 server crate, and deploy again:"
+			),
+		),
+		Kind::Organisations => (
+			"App organisations are optional",
+			format!(
+				"This release doesn't connect {environment_name}'s organisations to the console \
+				 yet, and the app keeps running as it is. To list and manage them here, add \
+				 `[auth]` and `[auth.organizations]` to `leptoskit.toml`, turn on the \
+				 `auth-platform` and `auth-organizations` features of `leptoskit` in the server \
+				 crate, and deploy again:"
+			),
+		),
+	};
+
+	View()
+		.class(style::CARD)
+		.test_id("optional-setup")
+		.child(super::empty_mark(match kind {
+			Kind::Users => ICON_ACCOUNT,
+			Kind::Organisations => ICON_PEOPLE,
+		}))
+		.child(
+			View()
+				.class(style::CARD_HEAD)
+				.child(Heading(2, title).class(style::CARD_TITLE))
+				.child(crate::components::prose(&sentence, style::SECONDARY)),
+		)
+		.child(
+			CommandBlock {
+				commands: vec![super::command_here(
+					console,
+					Some(environment),
+					"lk cloud deploy",
+				)],
+			}
+			.build(console.copied),
+		)
+}
+
 /// The overview of `environment` in the project the page is in.
 fn overview_of(console: &Console, environment: &str) -> String {
 	let navigation = console.navigation();
@@ -437,6 +509,20 @@ pub fn view(
 						.build(console.copied),
 					),
 			]
+		}
+
+		Section::OptionalSetup(environment) => {
+			vec![optional_setup(&console, environment, kind)]
+		}
+		Section::Failed(error) => {
+			let query = console.app_summary;
+			vec![super::load_failed(
+				"the app's users",
+				error.trim_end_matches('.'),
+				move || {
+					drop(query.refetch());
+				},
+			)]
 		}
 
 		Section::Stopped {

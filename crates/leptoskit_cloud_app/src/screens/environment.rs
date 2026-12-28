@@ -41,9 +41,9 @@ use crate::components::TurnCard;
 use crate::components::fact;
 use crate::components::fact_code;
 use crate::components::link;
+use crate::console::AppAuth;
 use crate::console::Console;
 use crate::console::Load;
-use crate::console::auth_problem;
 use crate::console::environment_in;
 use crate::console::rpc_problem;
 use crate::routes::Navigation;
@@ -333,8 +333,8 @@ pub struct EnvironmentPage {
 pub struct AppUsers {
 	/// The Users section.
 	pub href: String,
-	/// The app's sum of them.
-	pub summary: Load<AuthSummary>,
+	/// The app's sum of them, or its optional setup.
+	pub auth: AppAuth,
 }
 
 impl EnvironmentPage {
@@ -357,11 +357,9 @@ impl EnvironmentPage {
 
 		let summary = match &status {
 			_ if !place.project.role.allows(Permission::ViewUsers) => None,
-			Load::Loading => Some(Load::Loading),
+			Load::Loading => Some(AppAuth::Loading),
 
-			Load::Ready(status) if answers(status) => {
-				Some(Load::of(&console.app_summary, auth_problem))
-			}
+			Load::Ready(status) if answers(status) => Some(AppAuth::of(&console.app_summary)),
 
 			// Nothing shipped, stopped, its app failed, or no word from the
 			// cluster: no app to ask.
@@ -389,9 +387,9 @@ impl EnvironmentPage {
 			operator: matches!(console.me(), Load::Ready(me) if me.operator),
 			environment: place.environment,
 			status,
-			users: summary.map(|summary| AppUsers {
+			users: summary.map(|auth| AppUsers {
 				href: format!("/{}/{}/{}/users", route.org, route.project, route.env),
-				summary,
+				auth,
 			}),
 			test_mcp,
 		})
@@ -846,15 +844,18 @@ fn in_the_terminal(
 fn app_users(console: &Console, environment: &EnvironmentSummary, users: &AppUsers) -> Element {
 	let console = *console;
 
-	let summary = match &users.summary {
-		Load::Loading => return super::loading("Loading the app's users", &["h-40 w-full"]),
-		Load::Failed(error) => {
+	let summary = match &users.auth {
+		AppAuth::Loading => return super::loading("Loading the app's users", &["h-40 w-full"]),
+		AppAuth::OptionalSetup => {
+			return super::users::optional_setup(&console, environment, super::users::Kind::Users);
+		}
+		AppAuth::Failed(error) => {
 			let query = console.app_summary;
 			return super::load_failed("the app's users", error.trim_end_matches('.'), move || {
 				drop(query.refetch());
 			});
 		}
-		Load::Ready(summary) => summary,
+		AppAuth::Ready(summary) => summary,
 	};
 
 	let front = vec![

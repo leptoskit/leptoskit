@@ -130,6 +130,42 @@ impl<T: Clone + Send + Sync + 'static> Load<T> {
 	}
 }
 
+/// What an environment's app answered about its own users, as the console's
+/// operator summary call found it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppAuth {
+	/// The summary hasn't loaded.
+	Loading,
+	/// The app takes the cloud's calls, with its users in sum.
+	Ready(AuthSummary),
+	/// The live release doesn't take the cloud's calls yet: it needs `[auth]`
+	/// in `leptoskit.toml` and `leptoskit`'s `auth-platform` feature. This is
+	/// an optional setup, not an outage.
+	OptionalSetup,
+	/// A genuine failure, in the server's words, such as an authorization
+	/// refusal or an app that didn't answer.
+	Failed(String),
+}
+
+impl AppAuth {
+	/// What the app's summary query says.
+	#[must_use]
+	pub fn of(handle: &QueryHandle<AuthSummary, ErrorResponse>) -> Self {
+		Self::from_parts(handle.data(), handle.error())
+	}
+
+	/// [`Self::of`] from its two halves: a structured error first, so a
+	/// failed refetch never hides behind the stale summary it still holds.
+	fn from_parts(data: Option<AuthSummary>, error: Option<ErrorResponse>) -> Self {
+		match (error, data) {
+			(Some(error), _) if error.error == "platform_unavailable" => Self::OptionalSetup,
+			(Some(error), _) => Self::Failed(error.message),
+			(None, Some(summary)) => Self::Ready(summary),
+			(None, None) => Self::Loading,
+		}
+	}
+}
+
 /// An operation's error as the server wrote it, `code: sentence`, for the
 /// screens that turn a code they know into their own words. Never shown as
 /// it is: [`rpc_problem`] is what a person reads.
@@ -1225,10 +1261,11 @@ fn given(
 	)
 }
 
-/// The environment overview's sum of the app's users: asked on
-/// `/<org>/<project>/<env>` once the page is live, the person's role on the
-/// project sees the app's users (`view_users`), and the cluster says something has
-/// shipped, since until then there's no app to ask.
+/// The environment's app's users in sum, and whether its live release takes
+/// the cloud's calls at all: asked on the overview and the app's own pages
+/// once the page is live, for those whose role sees the app's users
+/// (`view_users`), once the cluster says something has shipped, or an app
+/// section's status failed so the section still asks the app directly.
 fn app_summary(
 	navigation: &Navigation,
 	mounted: RwSignal<bool>,
@@ -1240,19 +1277,28 @@ fn app_summary(
 	use_query_with(
 		leptoskit::auth::client::operator_summary(),
 		move || {
-			let Route::OrgProjectEnv(route) = navigation.current() else {
-				return None;
-			};
+			let route = navigation.current();
+			let (organization, project_slug, environment_name) = environment_in(&route)?;
 			let sees_users = project.with_data(|detail| {
-				detail.project.slug == route.project
+				detail.project.slug == project_slug
 					&& detail.project.role.allows(Permission::ViewUsers)
 			});
 			let shipped = environment.with_data(|status| {
-				status.environment == route.env && crate::screens::environment::answers(status)
+				status.environment == environment_name
+					&& crate::screens::environment::answers(status)
 			});
+			// The overview hides the card when the status didn't load; an app
+			// section still asks the app itself, as its frame says.
+			let asks_after_status_error =
+				!matches!(&route, Route::OrgProjectEnv(_)) && environment.is_error();
+			let ask = shipped == Some(true) || asks_after_status_error;
 
-			(mounted.get() && sees_users == Some(true) && shipped == Some(true)).then(|| {
-				leptoskit_cloud::users::operator_routes(&route.org, &route.project, &route.env)
+			(mounted.get() && sees_users == Some(true) && ask).then(|| {
+				leptoskit_cloud::users::operator_routes(
+					organization,
+					project_slug,
+					environment_name,
+				)
 			})
 		},
 		QueryObserverOptions::default(),
@@ -2028,6 +2074,59 @@ mod tests {
 			"The Hobby plan allows 3 projects, and the organisation has 3."
 		);
 		assert_eq!(plain_sentence("the `lk` command"), "The lk command.");
+	}
+
+	#[test]
+	fn optional_app_auth_is_structured_and_keeps_other_errors() {
+		let summary = AuthSummary {
+			accounts: 2,
+			signed_up: 1,
+			active: 1,
+			days: 30,
+			methods: Vec::new(),
+			providers: Vec::new(),
+			second_step_required: false,
+			second_step_roles: Vec::new(),
+			organizations: false,
+		};
+		assert_eq!(
+			AppAuth::from_parts(Some(summary.clone()), None),
+			AppAuth::Ready(summary)
+		);
+		assert_eq!(
+			AppAuth::from_parts(
+				None,
+				Some(ErrorResponse {
+					error: "platform_unavailable".to_owned(),
+					message: "the live release doesn't take the cloud's calls".to_owned(),
+					retry_after: None,
+				}),
+			),
+			AppAuth::OptionalSetup
+		);
+		for error in [
+			ErrorResponse {
+				error: "platform_token".to_owned(),
+				message: "the platform's token isn't valid".to_owned(),
+				retry_after: None,
+			},
+			ErrorResponse {
+				error: "forbidden".to_owned(),
+				message: "not allowed".to_owned(),
+				retry_after: None,
+			},
+		] {
+			assert_eq!(
+				AppAuth::from_parts(None, Some(error.clone())),
+				AppAuth::Failed(error.message.clone())
+			);
+			// A failed refetch replaces the stale summary it still holds.
+			assert_eq!(
+				AppAuth::from_parts(Some(summary.clone()), Some(error.clone())),
+				AppAuth::Failed(error.message)
+			);
+		}
+		assert_eq!(AppAuth::from_parts(None, None), AppAuth::Loading);
 	}
 
 	#[test]
