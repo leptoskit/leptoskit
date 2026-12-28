@@ -31,6 +31,23 @@ fn git(root: &Path, args: &[&str]) -> Result<String> {
 	Ok(String::from_utf8(output.stdout)?)
 }
 
+/// Compare the two untrusted strings to Git's canonical full IDs. Resolve
+/// the tree from the checked commit, even if HEAD moves between reads.
+pub(super) fn approved_commit(root: &Path, merged: &str, approved: &str) -> Result<String> {
+	let head = git(root, &["rev-parse", "--verify", "HEAD"])?;
+	let head = head.trim();
+	ensure!(head == merged, "expected the full commit ID at HEAD");
+	let tree = git(
+		root,
+		&["rev-parse", "--verify", &format!("{head}^{{tree}}")],
+	)?;
+	ensure!(
+		approved == format!("tree:{}", tree.trim()),
+		"candidate.commit must pin the exact merged tree as tree:<full tree ID>"
+	);
+	Ok(head.to_owned())
+}
+
 pub(super) struct Snapshot<'a> {
 	build: &'a Revision,
 	files: BTreeMap<String, String>,
@@ -125,6 +142,10 @@ impl<'a> Snapshot<'a> {
 	pub(super) fn resolved(&self, request: &Request) -> Result<leptoskit_config::LeptoskitConfig> {
 		let mut config = self.config.clone();
 		config["app"]["version"] = Value::String(self.build.version.clone());
+		Self::resolve(config, request)
+	}
+
+	fn resolve(config: Value, request: &Request) -> Result<leptoskit_config::LeptoskitConfig> {
 		let config: leptoskit_config::LeptoskitConfig = config.try_into()?;
 		ensure!(
 			!config.app.name.trim().is_empty(),
@@ -158,11 +179,27 @@ impl<'a> Snapshot<'a> {
 
 		ensure!(id == Some(&request.app_id), "target package ID differs");
 		let guest = guest_prefix(root, &files, &config, target)?;
-		let enabled = config
-			.get("codepush")
-			.and_then(|cp| cp.get("enabled"))
-			.and_then(Value::as_bool)
-			== Some(true);
+		let enabled = if target.get("codepush").is_some() {
+			let policy = Self::resolve(config.clone(), request)?.codepush;
+
+			if let Some(track) = policy.native_track {
+				ensure!(
+					track.distribution == request.distribution,
+					"target code push distribution differs from the release request"
+				);
+			}
+
+			policy.enabled
+		} else {
+			// Legacy plans without receipts can describe older configurations
+			// that predate the current full build contract.
+			config
+				.get("codepush")
+				.and_then(|cp| cp.get("enabled"))
+				.and_then(Value::as_bool)
+				== Some(true)
+		};
+
 		config["app"]["version"] = Value::String(String::new());
 		Ok(Self {
 			build,

@@ -1308,10 +1308,18 @@ fn the_store_directory_is_the_static_layout() {
 #[test]
 fn a_store_directory_serves_clients_as_plain_files() {
 	let scratch = Scratch::new("file-registry");
-	let (_, v1_container) = staging_history(&scratch);
+	let (store, v1_container) = staging_history(&scratch);
+	let root = store.root().canonicalize().expect("canonical store root");
+	let base = format!("file://{}", root.display());
+	assert_eq!(
+		FileTransport
+			.fetch(&format!("{base}/app/staging/0.9.0%2B1/release.lkb"))
+			.expect("read a release through its encoded URL"),
+		v1_container
+	);
 	let mut client = CodePushClient::new(
 		FileTransport,
-		format!("file://{}", scratch.path.join("releases").display()),
+		base,
 		"app",
 		"staging",
 		Version::new(0, 9, 0),

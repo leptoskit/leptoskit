@@ -222,6 +222,7 @@ fn help_text_is_pinned() {
 		&["skill", "show", "--help"][..],
 		&["skill", "install", "--help"][..],
 		&["release", "--help"][..],
+		&["release", "deliver", "--help"][..],
 		&["release", "evidence", "--help"][..],
 		&["release", "plan", "--help"][..],
 		&["codepush", "--help"][..],
