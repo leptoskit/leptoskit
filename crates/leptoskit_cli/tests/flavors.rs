@@ -127,7 +127,7 @@ fn collect_files(root: &Path, directory: &Path, files: &mut BTreeMap<PathBuf, Ve
 	let mut entries: Vec<_> = entries
 		.map(|entry| entry.expect("directory entry"))
 		.collect();
-	entries.sort_by_key(std::fs::DirEntry::file_name);
+	entries.sort_by_key(fs::DirEntry::file_name);
 
 	for entry in entries {
 		let path = entry.path();
