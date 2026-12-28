@@ -506,10 +506,9 @@ export default {
 			id: "device-landscape",
 			app: "Device",
 			skill: "rotate",
-			prompt:
-				`Open the ${
-					browser(context)
-				} app and turn the phone to landscape, so that the app shows sideways.`,
+			prompt: `Open the ${
+				browser(context)
+			} app and turn the phone to landscape, so that the app shows sideways.`,
 			check: () => {
 				const screen = snapshot(context);
 				const [, width, height] = screen.match(/screen (\d+)x(\d+)/) ?? [];

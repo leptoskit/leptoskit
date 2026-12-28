@@ -3,14 +3,18 @@
 // for a tab that doesn't have the keyboard: with two windows side by side, both
 // show a page.
 ((given, replace) => {
-	if (document.visibilityState !== "visible" || !document.hasFocus()) return null;
+	if (document.visibilityState !== "visible" || !document.hasFocus()) {
+		return null;
+	}
 
 	let input = document.activeElement;
 	for (let inner = input; inner; input = inner || input) {
-		const within = inner.shadowRoot || (inner.tagName === "IFRAME" && inner.contentDocument);
+		const within = inner.shadowRoot ||
+			(inner.tagName === "IFRAME" && inner.contentDocument);
 		inner = within && within.activeElement;
 	}
-	const takesText = input.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(input.tagName) && !input.readOnly);
+	const takesText = input.isContentEditable ||
+		(/^(INPUT|TEXTAREA)$/.test(input.tagName) && !input.readOnly);
 	if (!takesText) return false;
 
 	const page = input.ownerDocument;
@@ -30,9 +34,15 @@
 		}
 	}
 
-	if (!page.execCommand(text ? "insertText" : "delete", false, text) && input.value !== text) {
+	if (
+		!page.execCommand(text ? "insertText" : "delete", false, text) &&
+		input.value !== text
+	) {
 		// A date or a time isn't typed, but it can be set.
-		const { set } = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value");
+		const { set } = Object.getOwnPropertyDescriptor(
+			Object.getPrototypeOf(input),
+			"value",
+		);
 		set.call(input, text);
 		input.dispatchEvent(new Event("input", { bubbles: true }));
 		input.dispatchEvent(new Event("change", { bubbles: true }));
