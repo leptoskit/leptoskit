@@ -91,13 +91,13 @@ impl Screenshot {
 	}
 }
 
-/// What a picture shows in place of the parts that [`keep_only`] leaves out.
-const LEFT_OUT: u8 = 0x80;
-
 /// The same picture with only these parts of it, each from its left and top
 /// edge to its right and bottom one, in pixels.
 #[cfg(all(feature = "native-ui", not(target_arch = "wasm32")))]
 pub(crate) fn keep_only(bytes: &[u8], parts: &[[usize; 4]]) -> Result<Vec<u8>, CaptureError> {
+	/// The grey that takes the place of everything else.
+	const LEFT_OUT: u8 = 0x80;
+
 	let mut decoder = png::Decoder::new(Cursor::new(bytes));
 	decoder.set_limits(png::Limits {
 		bytes: MAX_PIXELS * 8,
