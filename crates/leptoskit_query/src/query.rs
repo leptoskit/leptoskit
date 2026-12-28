@@ -179,22 +179,31 @@ struct LastFetch {
 	settled_at: Option<u64>,
 	/// How many times the query was invalidated.
 	invalidations: u64,
+	/// Whether what the last invalidation marked still waits for a fetch, or for
+	/// data written another way.
+	unread: bool,
 }
 
 impl LastFetch {
 	fn invalidate(&mut self) {
 		self.settled_at = None;
 		self.invalidations += 1;
+		self.unread = true;
+	}
+
+	fn settle(&mut self) {
+		self.settled_at = Some(now_ms());
+		self.unread = false;
 	}
 
 	/// Counts a failure, unless something was invalidated that the fetch never
-	/// tried to read: since it began, or before, when it asked for one more
-	/// page and nothing else has settled in between.
+	/// tried to read: since it began, or before, when it only asked for one more
+	/// page.
 	fn fail(&mut self, start: FetchStart, direction: Option<FetchDirection>) {
-		let read_all = direction.is_none() || self.settled_at.is_some();
+		let read_all = direction.is_none() || !self.unread;
 
 		if read_all && start.invalidations == self.invalidations {
-			self.settled_at = Some(now_ms());
+			self.settle();
 		}
 	}
 }
@@ -622,7 +631,7 @@ where
 			match settled {
 				_ if superseded => {}
 				Settled::Success(data) => {
-					self.last_fetch.lock().settled_at = Some(now_ms());
+					self.last_fetch.lock().settle();
 					self.on_success(data);
 				}
 				Settled::Error(error) => {
@@ -708,6 +717,7 @@ where
 	// ---- writing -----------------------------------------------------------
 	/// Writes data as if a fetch had succeeded.
 	pub(crate) fn set_data(&self, data: T, updated_at: Option<u64>) {
+		self.last_fetch.lock().unread = false;
 		self.signals.data.set(Some(data));
 		Self::set_signal(&self.signals.error, None);
 		self.update_meta(|meta| {
@@ -794,7 +804,7 @@ where
 		// restore the state it saved nor be joined by the next fetch.
 		self.fetch_generation.fetch_add(1, Ordering::SeqCst);
 		*self.in_flight.lock() = None;
-		self.last_fetch.lock().settled_at = None;
+		*self.last_fetch.lock() = LastFetch::default();
 		Self::set_signal(&self.signals.data, None);
 		Self::set_signal(&self.signals.error, None);
 		Self::set_signal(&self.signals.failure_reason, None);

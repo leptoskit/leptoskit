@@ -377,3 +377,42 @@ async fn a_next_page_that_fails_is_no_answer_about_invalidated_pages() {
 	owner.cleanup();
 	next.cleanup();
 }
+
+/// Pages that a fetch never brought, such as the server's, are no reason to
+/// ask for all of them because the next one failed.
+#[tokio::test]
+async fn a_next_page_that_fails_leaves_pages_written_by_hand_alone() {
+	let client = quiet_client();
+	let calls = Counter::new();
+	let scope = feed_of_one_page(calls.clone());
+	let write = || {
+		client.set_infinite_query_data(
+			&scope,
+			"feed",
+			InfiniteData {
+				pages: vec![0],
+				page_params: vec![0],
+			},
+		);
+	};
+	let mount = |options: QueryObserverOptions<_, _>| {
+		owned(|| {
+			leptoskit_reactive::provide_context(client.clone());
+			use_infinite_query_with(scope.clone(), || "feed", options)
+		})
+	};
+	write();
+	drop(client.invalidate_queries_with(QueryFilter::all(), InvalidateOptions::MARK_ONLY));
+	write();
+
+	let quiet = QueryObserverOptions::new().with_refetch_on_mount(RefetchOn::Never);
+	let (owner, posts) = mount(quiet);
+	posts.fetch_next_page().await;
+	assert_eq!((posts.error(), calls.get()), (Some(Boom("down")), 1));
+
+	let (next, _) = mount(QueryObserverOptions::new());
+	settle().await;
+	assert_eq!(calls.get(), 1, "nothing was invalidated since");
+	owner.cleanup();
+	next.cleanup();
+}
