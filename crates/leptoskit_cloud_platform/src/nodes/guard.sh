@@ -11,7 +11,8 @@ dir="$1"
 exec >>"$dir/log" 2>&1
 echo "== $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-# Every file the setup writes.
+# Every file the setup writes, and the copy k3s makes of the kubelet's settings
+# and keeps when it is no longer given any.
 files="
 /etc/sysctl.d/90-leptoskit.conf
 /etc/sysctl.d/91-leptoskit-build.conf
@@ -25,6 +26,7 @@ files="
 /etc/containerd/runsc.toml
 /etc/systemd/system/leptoskit-k3s.service
 /var/lib/rancher/k3s/agent/etc/containerd/config-v3.toml.tmpl
+/var/lib/rancher/k3s/agent/etc/kubelet.conf.d/10-cli-config.conf
 /usr/local/bin/k3s
 /usr/local/bin/runsc
 /usr/local/bin/containerd-shim-runsc-v1
@@ -32,7 +34,8 @@ files="
 "
 
 save() {
-	rm -rf "$dir/before" "$dir/absent"
+	rm -rf "$dir/before" "$dir/absent" "$dir/no-kubelet-user"
+	id kubelet >/dev/null 2>&1 || : >"$dir/no-kubelet-user"
 	mkdir -p "$dir/before"
 	: >"$dir/absent"
 	for file in $files; do
@@ -57,6 +60,12 @@ put_back() {
 		rm -rf "$file"
 		echo "$file" >>"$dir/changed"
 	done <"$dir/absent"
+	# A kubelet that finds this user, but no ids set aside for it, doesn't
+	# start. Without the user it uses ids of its own choosing.
+	if [ -e "$dir/no-kubelet-user" ] && id kubelet >/dev/null 2>&1; then
+		userdel kubelet
+		echo "the user kubelet" >>"$dir/changed"
+	fi
 	[ -s "$dir/changed" ]
 }
 

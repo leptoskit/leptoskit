@@ -33,7 +33,9 @@ use crate::config::Cluster;
 use crate::config::PlatformConfig;
 use crate::config::ReleaseImages;
 use crate::nodes::SETUP_ANNOTATION;
+use crate::nodes::SETUP_TAINT;
 use crate::nodes::Setup;
+use crate::nodes::with_own_ids;
 use crate::up::APPLY_PHASES;
 use crate::up::CommandRunner;
 
@@ -626,24 +628,93 @@ impl Session<'_> {
 
 		for setup in setups {
 			(self.say)(&format!("setting node {} up", setup.node));
-			self.forget(setup)?;
-			self.create(&setup.scripts())?;
-			self.create(&setup.pod(&workers.cluster_image, config.image_pull_secret.as_deref()))?;
-			self.wait_for_setup(setup)?;
-			self.wait_for_node(&setup.node)?;
-			self.kubectl(&[
-				"annotate",
-				"node",
-				&setup.node,
-				&format!("{SETUP_ANNOTATION}={}", setup.id),
-				"--overwrite",
-			])?;
-			// What it was told names the administrators' addresses.
-			self.forget(setup)?;
+			self.close(&setup.node)?;
+			let outcome = self.stop_own_ids(&setup.node).and_then(|()| {
+				self.set_up_node(
+					setup,
+					&workers.cluster_image,
+					config.image_pull_secret.as_deref(),
+				)
+			});
+			let opened = self.open(&setup.node);
+			outcome.and(opened)?;
 			(self.say)(&format!("node {} is set up", setup.node));
 		}
 
 		Ok(())
+	}
+
+	fn set_up_node(
+		&mut self,
+		setup: &Setup,
+		image: &str,
+		pull_secret: Option<&str>,
+	) -> Result<(), PlatformError> {
+		self.forget(setup)?;
+		self.create(&setup.scripts())?;
+		self.create(&setup.pod(image, pull_secret))?;
+		self.wait_for_setup(setup)?;
+		self.wait_for_node(&setup.node)?;
+		self.kubectl(&[
+			"annotate",
+			"node",
+			&setup.node,
+			&format!("{SETUP_ANNOTATION}={}", setup.id),
+			"--overwrite",
+		])?;
+		// What it was told names the administrators' addresses.
+		self.forget(setup)
+	}
+
+	/// Stops the pods that run with ids of their own on a node.
+	///
+	/// A setup can change how many ids such a pod gets, and a kubelet that
+	/// finds one with another number doesn't start, nor k3s with it.
+	fn stop_own_ids(&mut self, node: &str) -> Result<(), PlatformError> {
+		let on_node = format!("spec.nodeName={node}");
+		let pods = self.kubectl(&[
+			"get",
+			"pods",
+			"-A",
+			"--field-selector",
+			&on_node,
+			"-o",
+			"json",
+		])?;
+
+		for (namespace, name) in with_own_ids(&serde_json::from_str(&pods)?) {
+			(self.say)(&format!("stopping {name} while node {node} is set up"));
+			self.kubectl(&[
+				"-n",
+				namespace,
+				"delete",
+				"pod",
+				name,
+				"--ignore-not-found",
+				"--timeout=300s",
+			])?;
+		}
+
+		Ok(())
+	}
+
+	/// Keeps new pods off a node, those that replace a stopped one too.
+	fn close(&mut self, node: &str) -> Result<(), PlatformError> {
+		let taint = format!("{SETUP_TAINT}=:NoSchedule");
+		self.kubectl(&["taint", "node", node, &taint, "--overwrite"])?;
+		Ok(())
+	}
+
+	fn open(&mut self, node: &str) -> Result<(), PlatformError> {
+		let opened = self.kubectl(&["taint", "node", node, &format!("{SETUP_TAINT}-")]);
+
+		if opened.is_err() {
+			(self.say)(&format!(
+				"node {node} takes no new pods until the taint {SETUP_TAINT} is off it"
+			));
+		}
+
+		opened.map(drop)
 	}
 
 	fn forget(&mut self, setup: &Setup) -> Result<(), PlatformError> {
