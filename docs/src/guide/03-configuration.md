@@ -315,7 +315,7 @@ The service's own `[package.metadata.leptoskit.service]` sets its defaults, and 
 
 `[env]` holds public, build-time environment variables compiled into your app (read with `env!("KEY")`). Never put secrets in `[env]`. Values already set in your shell environment win.
 
-`[flavors.<name>]` lets you define staging, beta, or dev builds of the same app inside one `leptoskit.toml`. Any table you write there merges over the base file, while scalars and arrays replace. Pass `--flavor <name>` (or set `LEPTOSKIT_FLAVOR=<name>`) to build it. See [Staging and production apps](46-flavors.md).
+`[flavors.<name>]` lets you define staging, beta, or dev builds of the same app inside one `leptoskit.toml`. Any table you write there merges over the base file, while scalars and arrays replace. Pass `--flavor <name>` (or set `LEPTOSKIT_FLAVOR=<name>`) to build it; web output goes to `.leptoskit/flavors/<name>/dist`. See [Staging and production apps](46-flavors.md).
 
 ## `[cloud]`
 
