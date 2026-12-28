@@ -21,18 +21,19 @@ look() {
   fi
 }
 source_of() { n=$((n + 1)); "$LK" device source --kind macos --app "$APP" > "$OUT/$(printf '%03d' $n)-$NAME.xml" 2>&1 < /dev/null; }
+idle() { echo "idle $(/usr/sbin/ioreg -r -d1 -c IOHIDSystem | grep -o '"HIDIdleTime" = [0-9]*')"; }
 app() { NAME=$1; APP=$2; PROCESS=${3:-$2}; echo "#### $NAME $(date -u +%T)"; }
 
 pkill -x TextEdit; pkill -x Calculator; pkill -x Safari; sleep 1; uptime
 app calculator com.apple.calculator Calculator; open -a Calculator; sleep 3; look
 d tap "7"; d tap "Multiply"; d tap "@e11"; d press-key enter; look
-d tap "View"; look; source_of; d tap "Scientific"; look; d tap "View"; d tap "Basic"; d press-key delete
+d tap "View"; look; source_of; d screenshot "$OUT/shot-calculator.png"; idle; sleep 3; idle; d press-key escape; idle; d tap "View"; idle; d tap "Scientific"; look; d tap "View"; d tap "Basic"; d press-key delete
 d tap "Scientific"
 
 printf 'Old text that has to go.\n' > $F/letter.txt; printf 'second\n' > $F/warm.txt; open -a TextEdit $F/warm.txt; sleep 2; open -a TextEdit $F/letter.txt; sleep 2
 app textedit TextEdit; look
 d enter-text "@e2" "Zoe said it is 100% - 日本 & <ok>"; look; d press-key cmd+s; sleep 1; cat $F/letter.txt
-d tap "warm.txt" --show; look; d tap "letter.txt" --show
+d screenshot "$OUT/shot-textedit.png"; d tap "warm.txt" --show; look; d tap "letter.txt" --show
 d tap "Format"; look; source_of; d tap "Font"; look; source_of; d press-key escape; d press-key escape; look
 d hold "@e2"; look; source_of; d press-key escape
 d press-key cmd+f; look; d enter-text "Find" "100"; look; d press-key escape
