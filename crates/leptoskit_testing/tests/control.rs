@@ -23,6 +23,8 @@ use leptoskit_testing::control::Point;
 use leptoskit_testing::control::Step;
 use leptoskit_testing::control::Target;
 use leptoskit_testing::control::TargetKind;
+use leptoskit_testing::control::remote::Remote;
+use leptoskit_testing::control::run_with_remotes;
 use serde_json::Value;
 use serde_json::json;
 
@@ -131,12 +133,14 @@ fn accept(listener: &TcpListener, expected: &str) -> TcpStream {
 	}
 }
 
-/// The first line of a request and its body.
+/// The first line of a request and its body. Only what somebody has copied is
+/// kept out of Appium's log.
 fn request(stream: &TcpStream) -> (String, Value) {
 	let mut reader = BufReader::new(stream);
 	let mut first = String::new();
 	reader.read_line(&mut first).unwrap();
 	let mut length = 0;
+	let mut unlogged = false;
 
 	loop {
 		let mut line = String::new();
@@ -146,7 +150,10 @@ fn request(stream: &TcpStream) -> (String, Value) {
 			break;
 		}
 
-		if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+		let line = line.to_lowercase();
+		unlogged |= line.trim() == "x-appium-is-sensitive: true";
+
+		if let Some(value) = line.strip_prefix("content-length:") {
 			length = value.trim().parse().unwrap();
 		}
 	}
@@ -158,6 +165,8 @@ fn request(stream: &TcpStream) -> (String, Value) {
 	} else {
 		serde_json::from_slice(&bytes).unwrap()
 	};
+	let script = body["script"].as_str().unwrap_or_default();
+	assert_eq!(unlogged, script.ends_with("Clipboard"), "{body}");
 
 	(first, body)
 }
@@ -949,7 +958,8 @@ fn mac_screen(rows: i64, menu: &str) -> Reply {
 }
 
 /// Runs one step on the window above, and returns what the driver was told
-/// and what the step said.
+/// and what the step said. It is another Mac, so nothing touches the clipboard
+/// of the one that runs this.
 fn on_the_mac(step: Step, replies: Vec<Reply>) -> (Vec<Value>, Result<String, String>) {
 	let mut all = vec![
 		reply("GET /status ", json!({"ready": true})),
@@ -958,11 +968,15 @@ fn on_the_mac(step: Step, replies: Vec<Reply>) -> (Vec<Value>, Result<String, St
 	];
 	all.extend(replies);
 	let (endpoint, server) = server(all);
-	let outcome = leptoskit_testing::control::run(&Document {
+	let mut target = macos_driver_target(endpoint, &std::env::temp_dir());
+	target.remote = Some("studio".to_owned());
+	let studio = Remote::new("studio", "ssh://studio", None, Vec::new()).unwrap();
+	let document = Document {
 		schema_version: 1,
-		target: macos_driver_target(endpoint, &std::env::temp_dir()),
+		target,
 		steps: vec![step],
-	});
+	};
+	let outcome = run_with_remotes(&document, &[studio]);
 
 	let said = match outcome.error {
 		Some(error) => Err(error),
@@ -1171,6 +1185,68 @@ fn a_text_that_keeps_losing_its_first_letter_is_an_error() {
 		error.contains(r#""Repeat" didn't take the first letters of the text"#),
 		"{error}"
 	);
+}
+
+/// Safari makes "21ª2" of an arrow that is typed. The line break stays a key,
+/// and what the person had copied is on the clipboard again afterwards.
+#[test]
+fn letters_without_a_key_are_pasted_on_a_mac() {
+	let clipboard = |content: &str| reply(EXECUTE, json!(content));
+	let done = |path| reply(path, Value::Null);
+	let (requests, said) = on_the_mac(
+		Step::TypeText {
+			text: "Tea → Zoë\nand milk\nпривет".to_owned(),
+		},
+		vec![
+			clipboard(""),
+			clipboard("cGljdHVyZQ=="),
+			done(EXECUTE),
+			done("POST /session/s/actions "),
+			mac_screen(200, ""),
+			done("POST /session/s/actions "),
+			done("POST /session/s/actions "),
+			done(EXECUTE),
+			done("POST /session/s/actions "),
+			mac_screen(200, ""),
+			done(EXECUTE),
+			done("DELETE /session/s "),
+		],
+	);
+	assert_eq!(said.as_deref(), Ok(""));
+
+	let copied = |kind: &str, content: &str| {
+		(
+			"macos: setClipboard".to_owned(),
+			json!({ "contentType": kind, "content": content }),
+		)
+	};
+	let told = |request: &Value| {
+		let (command, arguments) = mac_command(request);
+		(command.to_owned(), arguments.clone())
+	};
+	let keys = |request: &Value| -> String {
+		request["actions"][0]["actions"]
+			.as_array()
+			.unwrap()
+			.iter()
+			.filter(|action| action["type"] == "keyDown")
+			.filter_map(|action| action["value"].as_str())
+			.collect()
+	};
+	assert_eq!(
+		told(&requests[3]),
+		(
+			"macos: getClipboard".to_owned(),
+			json!({ "contentType": "plaintext" })
+		)
+	);
+	assert_eq!(told(&requests[5]), copied("plaintext", "VGVhIOKGkiBab8Or"));
+	assert_eq!(keys(&requests[6]), "\u{e03d}v");
+	assert_eq!(keys(&requests[8]), "\n");
+	assert_eq!(keys(&requests[9]), "and milk\n");
+	assert_eq!(told(&requests[10]), copied("plaintext", "0L/RgNC40LLQtdGC"));
+	assert_eq!(keys(&requests[11]), "\u{e03d}v");
+	assert_eq!(told(&requests[13]), copied("image", "cGljdHVyZQ=="));
 }
 
 #[test]

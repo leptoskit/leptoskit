@@ -943,6 +943,20 @@ fn the_cli_dispatch_reaches_the_device_section() {
 /// everything else with `script`. Returns a `PATH` that finds it first.
 #[cfg(unix)]
 fn with_fake_adb(directory: &std::path::Path, script: &str) -> String {
+	let script = format!(
+		"if [ \"$1\" = devices ]; then\n\
+		   printf 'List of devices attached\\nemulator-5554 device model:Test\\n'\n\
+		   exit 0\n\
+		 fi\n\
+		 {script}"
+	);
+	with_fake(directory, "adb", &script)
+}
+
+/// Puts a `tool` in this directory that runs `script`. Returns a `PATH` that
+/// finds it first.
+#[cfg(unix)]
+fn with_fake(directory: &std::path::Path, tool: &str, script: &str) -> String {
 	// The launcher runs the script beside it. Starting a file this test had just
 	// written fails now and then: see the launcher.
 	std::os::unix::fs::symlink(
@@ -950,26 +964,77 @@ fn with_fake_adb(directory: &std::path::Path, script: &str) -> String {
 			env!("CARGO_MANIFEST_DIR"),
 			"/tests/fixtures/fake_launcher.sh"
 		),
-		directory.join("adb"),
+		directory.join(tool),
 	)
 	.unwrap();
-	std::fs::write(
-		directory.join("adb.sh"),
-		format!(
-			"if [ \"$1\" = devices ]; then\n\
-			   printf 'List of devices attached\\nemulator-5554 device model:Test\\n'\n\
-			   exit 0\n\
-			 fi\n\
-			 {script}"
-		),
-	)
-	.unwrap();
+	std::fs::write(directory.join(format!("{tool}.sh")), script).unwrap();
 
 	format!(
 		"{}:{}",
 		directory.display(),
 		std::env::var("PATH").unwrap_or_default()
 	)
+}
+
+/// Types "Zoë" into a Mac app, with a stand-in for the process that keeps the
+/// clipboard. Returns what that was told, and what the command said.
+#[cfg(unix)]
+fn type_zoe(taken: &str, replies: Vec<(&'static str, serde_json::Value)>) -> (String, String) {
+	let temp = tempfile::tempdir().unwrap();
+	let path = with_fake(
+		temp.path(),
+		"osascript",
+		&format!(
+			"cd '{}'\n\
+			 while read -r line; do echo \"$line\" >> told; echo ready; {taken}; done\n\
+			 [ -f told ] && echo 'gave it back' >> told\n",
+			temp.path().display()
+		),
+	);
+	let mut all = vec![
+		("GET /status ", serde_json::json!({ "ready": true })),
+		("POST /session ", serde_json::json!({ "sessionId": "s" })),
+		("POST /session/s/timeouts ", serde_json::Value::Null),
+		// The driver reads the clipboard that the stand-in keeps.
+		("/execute/sync ", serde_json::json!("bGVwdG9za2l0")),
+		("POST /session/s/actions ", serde_json::Value::Null),
+	];
+	all.extend(replies);
+	all.push(("DELETE /session/s ", serde_json::Value::Null));
+
+	let ran = std::process::Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+		.current_dir(temp.path())
+		.env("XDG_CONFIG_HOME", temp.path().join("xdg"))
+		.env("PATH", path)
+		.args(["device", "type-text", "Zoë", "--kind", "macos", "--app"])
+		.args(["TextEdit", "--endpoint", &fake_driver(all)])
+		.output()
+		.unwrap();
+	let said = [ran.stdout, ran.stderr].concat();
+
+	(
+		std::fs::read_to_string(temp.path().join("told")).unwrap(),
+		String::from_utf8_lossy(&said).into_owned(),
+	)
+}
+
+/// An app that is busy pastes late, and must not find there what the person had
+/// copied.
+#[cfg(unix)]
+#[test]
+fn the_clipboard_of_a_mac_is_given_back_once_the_app_has_pasted() {
+	let (told, said) = type_zoe("echo taken", Vec::new());
+	assert_eq!(told, "bGVwdG9za2l0\nWm/Dqw==\ngave it back\n", "{said}");
+	assert!(said.contains("\"passed\": true"), "{said}");
+
+	let answers = ("GET /session/s/source ", serde_json::json!("<App/>"));
+	let (told, said) = type_zoe("true", vec![answers]);
+	assert!(told.ends_with("gave it back\n"), "{told}");
+	assert!(said.contains("nothing pasted the text"), "{said}");
+
+	let (told, said) = type_zoe("true", Vec::new());
+	assert!(!told.contains("gave it back"), "{told}");
+	assert!(said.contains("not on the clipboard any more"), "{said}");
 }
 
 /// Chrome hides a page from Android, but answers over its debugging socket.

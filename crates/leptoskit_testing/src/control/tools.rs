@@ -349,6 +349,17 @@ impl Conversation {
 			.map_err(|error| self.failed(error))
 	}
 
+	/// Says that nothing more comes, and waits until the tool has ended.
+	pub(super) fn finish(mut self, patience: Duration) -> Result<(), Error> {
+		self.child.stdin = None;
+
+		if wait(&mut self.child, patience, &self.name) {
+			return Err(self.failed("it didn't end"));
+		}
+
+		Ok(())
+	}
+
 	/// Waits until `understood` makes something of what was heard so far, and
 	/// says how much of it that took. Returns nothing when that takes longer than
 	/// `patience`.

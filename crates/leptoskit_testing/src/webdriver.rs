@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use reqwest::Method;
 use reqwest::Url;
+use reqwest::blocking::RequestBuilder;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -226,13 +227,33 @@ impl Session {
 		body: Option<&Value>,
 		timeout: Duration,
 	) -> Result<Value, Error> {
+		self.connection
+			.request(method, &self.path(tail)?, body, timeout)
+	}
+
+	/// [`Self::command`], and asks Appium to leave what is sent and answered out
+	/// of its log.
+	pub fn unlogged_command(
+		&self,
+		method: Method,
+		tail: &[&str],
+		body: Option<&Value>,
+	) -> Result<Value, Error> {
+		let request = self
+			.connection
+			.prepare(method, &self.path(tail)?)?
+			.header("X-Appium-Is-Sensitive", "true");
+		Connection::send(request, body, self.command)
+	}
+
+	fn path<'a>(&'a self, tail: &[&'a str]) -> Result<Vec<&'a str>, Error> {
 		let id = self
 			.id
 			.as_deref()
 			.ok_or_else(|| Error::Configuration("session is closed".to_owned()))?;
 		let mut path = vec!["session", id];
 		path.extend_from_slice(tail);
-		self.connection.request(method, &path, body, timeout)
+		Ok(path)
 	}
 
 	/// Captures the driver's actual pixels as PNG bytes.
@@ -544,12 +565,24 @@ impl Connection {
 		body: Option<&Value>,
 		timeout: Duration,
 	) -> Result<Value, Error> {
+		Self::send(self.prepare(method, segments)?, body, timeout)
+	}
+
+	fn prepare(&self, method: Method, segments: &[&str]) -> Result<RequestBuilder, Error> {
 		let mut url = self.endpoint.clone();
 		url.path_segments_mut()
 			.map_err(|()| Error::Configuration("endpoint cannot contain path segments".to_owned()))?
 			.pop_if_empty()
 			.extend(segments);
-		let mut request = self.client.request(method, url).timeout(timeout);
+		Ok(self.client.request(method, url))
+	}
+
+	fn send(
+		request: RequestBuilder,
+		body: Option<&Value>,
+		timeout: Duration,
+	) -> Result<Value, Error> {
+		let mut request = request.timeout(timeout);
 
 		if let Some(body) = body {
 			request = request.json(body);
