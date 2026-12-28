@@ -206,10 +206,17 @@ impl Proof {
 	/// Made in the owner that holds the `QueryClient`. `mfa` says which
 	/// factors the account has.
 	pub(crate) fn new(mfa: QueryHandle<MfaStatus, ErrorResponse>) -> Self {
+		Self::with_passkey_scope(mfa, step_up_with_passkey())
+	}
+
+	pub(crate) fn with_passkey_scope(
+		mfa: QueryHandle<MfaStatus, ErrorResponse>,
+		passkey: leptoskit_query::MutationScope<(), PublicSession, ErrorResponse>,
+	) -> Self {
 		Self {
 			mfa,
 			step_up: use_mutation(step_up()),
-			passkey: use_mutation(step_up_with_passkey()),
+			passkey: use_mutation(passkey),
 			sign_out: use_mutation(sign_out_mutation()),
 			waiting: RwSignal::new(None),
 			reauthenticate: RwSignal::new(false),
@@ -239,30 +246,44 @@ impl Proof {
 		why: Option<String>,
 		retry: impl Fn() + Send + Sync + 'static,
 	) -> bool {
-		match error.error.as_str() {
-			"step_up_required" => {
-				self.why.set(why);
-				self.step_up(retry);
-				true
-			}
-			"reauthenticate" => {
-				self.why.set(why);
-				self.reauthenticate.set(true);
-				true
-			}
-			_ => false,
+		let kind = error.error.as_str();
+
+		if !matches!(kind, "step_up_required" | "reauthenticate") {
+			return false;
 		}
+
+		if untrack(|| self.checking()) {
+			return true;
+		}
+
+		self.why.set(why);
+
+		if kind == "step_up_required" {
+			self.step_up(retry);
+		} else {
+			self.reauthenticate.set(true);
+		}
+
+		true
 	}
 
 	/// Asks for a step-up, saying `why`, such as an organization's policy,
 	/// and runs `retry` once the person gives it.
 	pub(crate) fn step_up_for(&self, why: String, retry: impl Fn() + Send + Sync + 'static) {
+		if untrack(|| self.checking()) {
+			return;
+		}
+
 		self.why.set(Some(why));
 		self.step_up(retry);
 	}
 
 	/// Asks the person to sign in again, saying `why`.
 	pub(crate) fn sign_in_again_for(&self, why: String) {
+		if untrack(|| self.checking()) {
+			return;
+		}
+
 		self.why.set(Some(why));
 		self.reauthenticate.set(true);
 	}
@@ -281,15 +302,22 @@ impl Proof {
 
 	/// The dialog that asks for proof. It's always in the tree, and shows
 	/// only while a change waits.
+	///
+	/// While a passkey ceremony runs, the dialog closes without dropping the
+	/// waiting change: on the web a modal `<dialog>` makes everything outside
+	/// it inert and under its top-layer backdrop, blocking a browser-extension
+	/// passkey manager's prompt, and on native platforms the system passkey
+	/// sheet takes its place. When the ceremony fails or is cancelled, the
+	/// dialog opens again with any problem shown.
 	pub(crate) fn view(&self) -> Element {
 		let appearance = use_appearance();
 		let messages = use_messages();
 		let this = *self;
-		let open = self.is_asking();
+		let open = self.is_asking() && !self.passkey.is_pending();
 		let dialog = Modal(open)
 			.class(appearance.class(Part::Overlay))
 			.aria_label(messages.confirm_title())
-			.on_dismiss(move || this.cancel());
+			.on_dismiss(move || this.dismiss());
 
 		if !open {
 			return dialog;
@@ -542,6 +570,16 @@ impl Proof {
 			self.waiting.set(None);
 			retry();
 		}
+	}
+
+	/// Ignores a dismiss that arrives while a passkey ceremony holds the dialog
+	/// closed; otherwise cancels the waiting change.
+	fn dismiss(&self) {
+		if untrack(|| self.passkey.is_pending()) {
+			return;
+		}
+
+		self.cancel();
 	}
 
 	/// Drops the change that waited, and closes the dialog.
