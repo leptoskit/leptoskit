@@ -230,24 +230,41 @@ impl ExecutionContext {
 
 		for area in scroll_areas(&screen) {
 			for direction in &directions {
-				for _ in 0..MAX_PAGES {
-					if let Some(entry) = found_on(&screen, locator) {
-						return Ok(is_at(entry));
-					}
-
-					self.roll(area, distance(area, *direction, LOOKING))?;
-					let (next, _) = self.read_settled(&SnapshotOptions::default(), false)?;
-					let moved = next.hash != screen.hash;
-					screen = next;
-
-					if !moved {
-						break;
-					}
+				if let Some(place) = self.look_through(area, *direction, locator)? {
+					return Ok(place);
 				}
 			}
 		}
 
 		Err(not_found(locator))
+	}
+
+	/// Scrolls one part of the window to its end, unless what `locator` names
+	/// shows up on the way.
+	fn look_through(
+		&mut self,
+		area: Bounds,
+		direction: Direction,
+		locator: &Locator,
+	) -> Result<Option<StepValue>, Error> {
+		let mut last = String::new();
+
+		for _ in 0..MAX_PAGES {
+			let (screen, _) = self.read_settled(&SnapshotOptions::default(), false)?;
+
+			if let Some(entry) = found_on(&screen, locator) {
+				return Ok(Some(is_at(entry)));
+			}
+
+			if screen.hash == last {
+				break;
+			}
+
+			last = screen.hash;
+			self.roll(area, distance(area, direction, LOOKING))?;
+		}
+
+		Ok(None)
 	}
 }
 

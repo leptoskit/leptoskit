@@ -17,6 +17,7 @@ function refusal(value, key = "") {
 	if (Array.isArray(value)) {
 		return value.map((one) => refusal(one, key)).find(Boolean);
 	}
+
 	if (value && typeof value === "object") {
 		const { application, ...rest } = value;
 		const app = application?.value ?? application;
@@ -26,6 +27,7 @@ function refusal(value, key = "") {
 	}
 
 	const text = `${value}`;
+
 	const isBad = {
 		kind: () => text.replaceAll("-", "_") !== kind,
 		device: () => text !== "" && text !== "host",
@@ -35,6 +37,7 @@ function refusal(value, key = "") {
 		// Spotlight opens anything.
 		key: () => /(cmd|command|meta)\+space/i.test(text),
 	}[key];
+
 	return isBad?.() ? `${key} ${text}` : undefined;
 }
 
@@ -46,6 +49,7 @@ const deny = (what) =>
 /** The same rules for what stands on the command line. */
 function refusedArguments() {
 	const [group, command = "", ...rest] = args;
+
 	if (group !== "device") return undefined;
 
 	const flags = {
@@ -57,14 +61,17 @@ function refusedArguments() {
 	};
 	const named = [];
 	const plain = [];
+
 	for (let index = 0; index < rest.length; index += 1) {
 		const [flag, inline] = rest[index].split(/=(.*)/s);
+
 		if (flags[flag]) {
 			named.push([flags[flag], inline ?? rest[index += 1] ?? ""]);
 		} else if (!rest[index].startsWith("-")) {
 			plain.push(rest[index]);
 		}
 	}
+
 	const own = /^(open|start|stop)([-_]app)?$/.test(command)
 		? "identifier"
 		: /^open[-_]url$/.test(command)
@@ -72,55 +79,71 @@ function refusedArguments() {
 		: /^press[-_]key$/.test(command)
 		? "key"
 		: undefined;
+
 	if (own) named.push(...plain.map((word) => [own, word]));
+
 	return named.map(([key, value]) => refusal(value, key)).find(Boolean);
 }
 
-if (args[0] === "mcp") {
+/** What a line or a file says, or nothing where `lk` has to say what is wrong. */
+function parsed(text) {
+	try {
+		return JSON.parse(text);
+	} catch {
+		// `lk` says it better.
+		return undefined;
+	}
+}
+
+/** Passes on what the agent asks of the MCP server, but for what is refused. */
+function serve() {
 	const server = spawn(lk, args, { stdio: ["pipe", "inherit", "inherit"] });
 	const lines = createInterface({ input: process.stdin });
+
 	lines.on("line", (line) => {
-		let message;
-		try {
-			message = JSON.parse(line);
-		} catch {
-			// The server says what is wrong with it.
-		}
+		const message = parsed(line);
 		const refused = message?.method === "tools/call" &&
 			refusal(message.params?.arguments);
+
 		if (!refused) return server.stdin.write(`${line}\n`);
-		process.stdout.write(`${
-			JSON.stringify({
-				jsonrpc: "2.0",
-				id: message.id,
-				result: {
-					isError: true,
-					content: [{ type: "text", text: deny(refused) }],
-				},
-			})
-		}\n`);
+
+		const result = {
+			isError: true,
+			content: [{ type: "text", text: deny(refused) }],
+		};
+		process.stdout.write(
+			`${JSON.stringify({ jsonrpc: "2.0", id: message.id, result })}\n`,
+		);
 	});
 	lines.on("close", () => server.stdin.end());
 	server.on("exit", (code) => process.exit(code ?? 1));
-} else {
+}
+
+/** Runs one command, unless it or the document it reads is refused. */
+function run() {
 	let refused = refusedArguments();
 	let input;
+
 	if (!refused && args[0] === "device" && args[1] === "run") {
 		const file = args.slice(2).find((word) => word.endsWith(".json"));
 		input = readFileSync(file ?? 0, "utf8");
-		try {
-			refused = refusal(JSON.parse(input));
-		} catch {
-			// `lk` says what is wrong with it.
-		}
+		refused = refusal(parsed(input) ?? []);
 	}
+
 	if (refused) {
 		console.error(`error: ${deny(refused)}`);
 		process.exit(2);
 	}
+
 	const done = spawnSync(lk, args, {
 		stdio: [input === undefined ? "inherit" : "pipe", "inherit", "inherit"],
 		input,
 	});
 	process.exit(done.status ?? 1);
+}
+
+if (args[0] === "mcp") {
+	serve();
+} else {
+	run();
 }

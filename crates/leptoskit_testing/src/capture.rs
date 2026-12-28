@@ -108,24 +108,23 @@ pub(crate) fn keep_only(bytes: &[u8], parts: &[[usize; 4]]) -> Result<Vec<u8>, C
 	let mut pixels = vec![0; reader.output_buffer_size()];
 	let picture = reader.next_frame(&mut pixels)?;
 	let channels = picture.color_type.samples();
-	let is_kept = |x: usize, y: usize| {
-		parts.iter().any(|&[left, top, right, bottom]| {
-			(left..right).contains(&x) && (top..bottom).contains(&y)
-		})
-	};
+	// The last of two or four says how opaque the pixel is.
+	let colors = channels - usize::from(channels % 2 == 0);
 
 	for (y, line) in pixels.chunks_exact_mut(picture.line_size).enumerate() {
-		for (x, pixel) in line.chunks_exact_mut(channels).enumerate() {
-			if !is_kept(x, y) {
-				pixel.fill(LEFT_OUT);
+		let kept: Vec<_> = parts
+			.iter()
+			.filter(|[_, top, _, bottom]| (*top..*bottom).contains(&y))
+			.map(|[left, _, right, _]| *left..*right)
+			.collect();
+		let left_out = line
+			.chunks_exact_mut(channels)
+			.enumerate()
+			.filter(|(x, _)| !kept.iter().any(|part| part.contains(x)));
 
-				if matches!(
-					picture.color_type,
-					png::ColorType::Rgba | png::ColorType::GrayscaleAlpha
-				) {
-					pixel[channels - 1] = u8::MAX;
-				}
-			}
+		for (_, pixel) in left_out {
+			pixel[..colors].fill(LEFT_OUT);
+			pixel[colors..].fill(u8::MAX);
 		}
 	}
 

@@ -623,6 +623,7 @@ fn repeats_scroll_view(node: Node<'_, '_>) -> bool {
 			.is_some_and(|around| kind(around) == "ScrollView" && frame(around) == frame(node))
 }
 
+/// A control in the words that a person has for its parts and its state.
 fn read_control(node: Node<'_, '_>, role: &'static str, inside: Vec<Item>) -> Item {
 	let mut item = Item {
 		takes_input: true,
@@ -642,37 +643,42 @@ fn read_control(node: Node<'_, '_>, role: &'static str, inside: Vec<Item>) -> It
 			});
 		}
 		"combobox" => {
-			for button in &mut item.inside {
-				if button.role == Some("button") {
-					button.label = Some("choices".to_owned());
-				}
-			}
+			let buttons = item
+				.inside
+				.iter_mut()
+				.filter(|inner| inner.role == Some("button"));
+			buttons.for_each(|button| button.label = Some("choices".to_owned()));
+		}
+		// The title is what the button says beside its name, as "Edited" is.
+		"menubutton" | "popupbutton" if item.value.is_none() => {
+			item.value = told(node, "title").filter(|title| Some(title) != item.label.as_ref());
 		}
 		_ => {}
 	}
 
 	if item.kind == "SearchField" {
-		// The magnifying glass in it only says what the field is.
-		let named = item.label.is_some() || item.hint.is_some();
-		item.inside.retain(|inner| {
-			let is_glass = inner
-				.label
-				.as_deref()
-				.is_some_and(|label| label.eq_ignore_ascii_case("search"));
-			!(inner.role == Some("button") && is_glass)
-		});
+		without_glass(item)
+	} else {
+		item
+	}
+}
 
-		if !named {
-			item.label = Some("Search".to_owned());
-		}
+/// A search field without its magnifying glass, which only says what the field
+/// is.
+fn without_glass(mut field: Item) -> Item {
+	field.inside.retain(|inner| {
+		let is_glass = inner
+			.label
+			.as_deref()
+			.is_some_and(|label| label.eq_ignore_ascii_case("search"));
+		!(inner.role == Some("button") && is_glass)
+	});
+
+	if field.label.is_none() && field.hint.is_none() {
+		field.label = Some("Search".to_owned());
 	}
 
-	// The title is what a menu button says beside its name, as "Edited" is.
-	if item.value.is_none() && matches!(role, "menubutton" | "popupbutton") {
-		item.value = told(node, "title").filter(|title| Some(title) != item.label.as_ref());
-	}
-
-	item
+	field
 }
 
 /// The two halves of a stepper, which are the parts that can be clicked.
