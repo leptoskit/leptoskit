@@ -945,13 +945,7 @@ pub fn main() {
 	};
 
 	let env_lookup = |key: &str| std::env::var(key).ok();
-	let active_flavor = match effective_flavor(&cli, &env_lookup) {
-		Ok(flavor) => flavor,
-		Err(error) => {
-			crate::ui::error(&error);
-			std::process::exit(1);
-		}
-	};
+	let active_flavor = effective_flavor(&cli, &env_lookup);
 
 	if let Err(error) = refuse_flavor_for_command(&cli.command, active_flavor.as_deref()) {
 		crate::ui::error(&error);
@@ -966,25 +960,17 @@ pub fn main() {
 		}
 	};
 
-	if !missing_env.is_empty() {
-		let status = std::env::current_exe().and_then(|exe| {
-			let mut command = std::process::Command::new(exe);
-			command.args(std::env::args_os().skip(1));
-			for (key, value) in &missing_env {
-				command.env(key, value);
-			}
-			command.status()
-		});
-		match status {
-			Ok(status) => std::process::exit(status.code().unwrap_or(1)),
-			Err(error) => {
-				crate::ui::error(&anyhow::Error::from(error));
-				std::process::exit(1);
-			}
+	match reexec_with_env(&missing_env) {
+		Ok(Some(code)) => std::process::exit(code),
+		Ok(None) => {}
+		Err(error) => {
+			crate::ui::error(&error);
+			std::process::exit(1);
 		}
 	}
 
-	if let Some(flavor) = active_flavor.as_deref()
+	if std::env::var_os(crate::secrets::RESOLVED).is_none()
+		&& let Some(flavor) = active_flavor.as_deref()
 		&& let Ok((config, _)) = leptoskit_config::LeptoskitConfig::load()
 	{
 		eprintln!("flavor: {flavor} ({})", config.native.package_id);
@@ -1039,24 +1025,21 @@ pub(crate) fn refuse_flavor_for_command(
 	Ok(())
 }
 
-fn effective_flavor(
-	cli: &Cli,
-	env_lookup: &dyn Fn(&str) -> Option<String>,
-) -> anyhow::Result<Option<String>> {
+fn effective_flavor(cli: &Cli, env_lookup: &dyn Fn(&str) -> Option<String>) -> Option<String> {
 	if let Some(flavor) = &cli.flavor {
-		return Ok(Some(flavor.clone()));
+		return Some(flavor.clone());
 	}
 	if let Some(flavor) = env_lookup(leptoskit_config::FLAVOR_ENV).filter(|v| !v.is_empty()) {
-		return Ok(Some(flavor));
+		return Some(flavor);
 	}
 	if matches!(cli.command, Command::Dev { .. })
 		&& let Ok(root) = leptoskit_config::LeptoskitConfig::find_root()
 		&& let Ok(config) = leptoskit_config::LeptoskitConfig::load_from_with_flavor(&root, None)
 		&& config.flavors.contains_key("dev")
 	{
-		return Ok(Some("dev".to_owned()));
+		return Some("dev".to_owned());
 	}
-	Ok(None)
+	None
 }
 
 pub(crate) fn child_env_overrides(
@@ -1099,7 +1082,7 @@ pub(crate) fn child_env_overrides_from(
 		return Ok(overrides);
 	};
 
-	let loaded = leptoskit_config::LeptoskitConfig::load_from_with_flavor(&root, active_flavor);
+	let loaded = leptoskit_config::LeptoskitConfig::load_from_with_flavor(root, active_flavor);
 	let config = match loaded {
 		Ok(config) => config,
 		Err(error) => {
@@ -1130,6 +1113,19 @@ pub(crate) fn child_env_overrides_from(
 	Ok(overrides)
 }
 
+fn reexec_with_env(missing_env: &[(String, String)]) -> anyhow::Result<Option<i32>> {
+	if missing_env.is_empty() {
+		return Ok(None);
+	}
+	let mut command = std::process::Command::new(std::env::current_exe()?);
+	command.args(std::env::args_os().skip(1));
+	for (key, value) in missing_env {
+		command.env(key, value);
+	}
+	let status = command.status()?;
+	Ok(Some(status.code().unwrap_or(1)))
+}
+
 /// Runs a parsed command.
 ///
 /// # Errors
@@ -1137,24 +1133,15 @@ pub(crate) fn child_env_overrides_from(
 /// Returns an error when any step of the command fails.
 pub fn run(cli: Cli) -> anyhow::Result<()> {
 	let env_lookup = |key: &str| std::env::var(key).ok();
-	let active_flavor = effective_flavor(&cli, &env_lookup)?;
+	let active_flavor = effective_flavor(&cli, &env_lookup);
 	refuse_flavor_for_command(&cli.command, active_flavor.as_deref())?;
 
 	// Re-exec with a child-only environment. All nested loaders and Cargo
 	// subprocesses then agree on the target, flavor, and `[env]` without
 	// mutating process globals.
 	let missing_env = child_env_overrides(&cli, active_flavor.as_deref(), &env_lookup)?;
-	if !missing_env.is_empty() {
-		let mut command = std::process::Command::new(std::env::current_exe()?);
-		command.args(std::env::args_os().skip(1));
-		for (key, value) in &missing_env {
-			command.env(key, value);
-		}
-		let status = command.status()?;
-		if !status.success() {
-			std::process::exit(status.code().unwrap_or(1));
-		}
-
+	if let Some(code) = reexec_with_env(&missing_env)? {
+		anyhow::ensure!(code == 0, "command exited with status {code}");
 		return Ok(());
 	}
 
@@ -1440,12 +1427,22 @@ mod flavor_tests {
 	fn refuses_server_and_remote_commands_by_flag_and_env() {
 		let refused_args: [&[&str]; 8] = [
 			&["leptoskit", "cloud", "status"],
-			&["leptoskit", "infra", "status"],
+			&["leptoskit", "infra", "graph"],
 			&["leptoskit", "deploy"],
-			&["leptoskit", "console", "status"],
+			&["leptoskit", "console", "serve", "--project", "."],
 			&["leptoskit", "admin", "serve"],
-			&["leptoskit", "release", "list"],
-			&["leptoskit", "verify", "check"],
+			&[
+				"leptoskit",
+				"release",
+				"evidence",
+				"--input",
+				"release.json",
+				"--data",
+				"data.json",
+				"--out",
+				"out",
+			],
+			&["leptoskit", "verify", "keygen", "--out", "key.pem"],
 			&["leptoskit", "workspace", "check"],
 		];
 
@@ -1453,21 +1450,20 @@ mod flavor_tests {
 			// By flag
 			let mut with_flag = vec![args[0], "--flavor", "staging"];
 			with_flag.extend_from_slice(&args[1..]);
-			if let Ok(cli) = Cli::try_parse_from(&with_flag) {
-				let err = refuse_flavor_for_command(&cli.command, cli.flavor.as_deref())
-					.unwrap_err()
-					.to_string();
-				assert!(err.contains("staging"), "{err}");
-				assert!(err.contains("LEPTOSKIT_FLAVOR"), "{err}");
-			}
+			let cli = Cli::try_parse_from(&with_flag).unwrap();
+			let err = refuse_flavor_for_command(&cli.command, cli.flavor.as_deref())
+				.unwrap_err()
+				.to_string();
+			assert!(err.contains("staging"), "{err}");
+			assert!(err.contains("LEPTOSKIT_FLAVOR"), "{err}");
+
 			// By environment variable
-			if let Ok(cli) = Cli::try_parse_from(args) {
-				let err = refuse_flavor_for_command(&cli.command, Some("staging"))
-					.unwrap_err()
-					.to_string();
-				assert!(err.contains("staging"), "{err}");
-				assert!(err.contains("LEPTOSKIT_FLAVOR"), "{err}");
-			}
+			let cli = Cli::try_parse_from(args).unwrap();
+			let err = refuse_flavor_for_command(&cli.command, Some("staging"))
+				.unwrap_err()
+				.to_string();
+			assert!(err.contains("staging"), "{err}");
+			assert!(err.contains("LEPTOSKIT_FLAVOR"), "{err}");
 		}
 
 		// Allowed command succeeds.

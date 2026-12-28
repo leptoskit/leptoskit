@@ -679,6 +679,8 @@ fn approve_names_a_missing_target() {
 
 #[test]
 fn effective_channel_uses_flavor_channel_unless_explicit() {
+	use leptoskit_config::LeptoskitConfig;
+
 	let plain = LeptoskitConfig::from_toml_with_flavor(
 		"[app]\nname = \"water\"\n",
 		Path::new("/tmp/water"),

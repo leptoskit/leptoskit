@@ -163,7 +163,7 @@ fn release(
 ) -> Result<()> {
 	let (config, root) = LeptoskitConfig::load()?;
 	let (channel, baseline) = release_target(&root, &config, channel, platform)?;
-	let source = root.join(from);
+	let source = root.join(config.flavor_output_directory(from));
 	anyhow::ensure!(
 		source.is_dir(),
 		"{} does not exist; build first",
@@ -469,8 +469,10 @@ fn serve(store: &str, dir: &str, port: Option<u16>) -> Result<()> {
 	println!("serving code push updates on http://{address}:{port}/api/codepush");
 	let runtime = tokio::runtime::Runtime::new().context("could not start the async runtime")?;
 
+	let output = Utf8PathBuf::from_path_buf(config.flavor_output_directory(dir))
+		.map_err(|path| anyhow::anyhow!("output path {} is not UTF-8", path.display()))?;
 	let options =
-		leptoskit_axum::ServeOptions::new(root.join(dir).as_std_path(), address.clone(), port)
+		leptoskit_axum::ServeOptions::new(root.join(output).as_std_path(), address.clone(), port)
 			.with_release_store(release_store);
 	runtime.block_on(async {
 		leptoskit_axum::serve(options)

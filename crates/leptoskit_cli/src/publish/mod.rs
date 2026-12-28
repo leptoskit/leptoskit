@@ -524,11 +524,42 @@ impl Extension {
 /// The app's name, as people see it.
 fn display_name(config: &LeptoskitConfig) -> String {
 	config
-		.extension
-		.as_ref()
-		.and_then(|extension| extension.name.clone())
+		.app
+		.display_name
+		.clone()
+		.or_else(|| {
+			config
+				.extension
+				.as_ref()
+				.and_then(|extension| extension.name.clone())
+		})
 		.or_else(|| config.auth.as_ref().and_then(|auth| auth.app_name.clone()))
-		.unwrap_or_else(|| config.display_name().to_owned())
+		.unwrap_or_else(|| config.app.name.clone())
+}
+
+#[cfg(test)]
+mod display_name_tests {
+	use super::*;
+
+	#[test]
+	fn display_name_prefers_app_display_name_over_auth_and_extension() {
+		let mut config = LeptoskitConfig::default();
+		config.app.name = "water".into();
+		config.auth = Some(leptoskit_config::AuthConfig {
+			app_name: Some("Water Auth".into()),
+			..leptoskit_config::AuthConfig::default()
+		});
+		assert_eq!(display_name(&config), "Water Auth");
+
+		config.extension = Some(leptoskit_config::ExtensionConfig {
+			name: Some("Water Ext".into()),
+			..leptoskit_config::ExtensionConfig::default()
+		});
+		assert_eq!(display_name(&config), "Water Ext");
+
+		config.app.display_name = Some("Water Staging".into());
+		assert_eq!(display_name(&config), "Water Staging");
+	}
 }
 
 /// `app.version` as Apple's version: up to three integers, so a
