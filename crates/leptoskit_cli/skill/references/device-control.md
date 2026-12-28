@@ -99,7 +99,7 @@ Say which app with `--app`, by name, in every command: `lk device tap @e3 --kind
 - **Menus:** `tap File`, then tap the item in the snapshot that follows, which shows only the open menu. `escape` closes it. Shortcuts are quicker: `press_key cmd+s`, `cmd+shift+s`, `cmd+n`, `cmd+z`.
 - **Right click:** `hold` without a duration. **Double click:** there is none; select the item and press `cmd+o`, or in Finder `enter` to rename it.
 - **Pop-up menus and sliders:** `enter_text` with the name of the choice, or with `"70%"`.
-- **Windows:** the first in the snapshot is in front. Tap one that says `behind another window` to bring it there. A `sheet` has to be answered before the rest of its window takes input.
+- **Windows:** the first in the snapshot is in front. Tap one that says `behind another window` to bring it there. A `sheet` has to be answered before the rest of its window takes input, and a `dialog` in a browser before its page does anything else.
 - **Selecting text:** tap into it and use `cmd+a`, `shift+right`, `cmd+shift+left`, and so on.
 - **Links:** `open-url https://… --kind macos --app Safari`.
 - **Screenshots:** only this app, with everything else in grey. The answer says which part of the snapshot's coordinates the picture shows; work out a point for `--at` from that, not from the picture's pixels.

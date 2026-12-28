@@ -218,7 +218,7 @@ The Mac needs two things first. Someone with an administrator's password runs `a
 
 A command works with the app as it is and leaves it open, so nothing that wasn't saved is lost between two commands. LeptosKit moves the real mouse and types on the real keyboard, so nobody else can use the Mac at that moment.
 
-**Windows.** A snapshot lists the windows from front to back, each with what a person sees of it. One further back says `behind another window`: tap it to bring it to the front. A dialog that hangs from a window has to be answered first, so it is all that the snapshot shows of that window.
+**Windows.** A snapshot lists the windows from front to back, each with what a person sees of it. One further back says `behind another window`: tap it to bring it to the front. A dialog that hangs from a window has to be answered first, so it is all that the snapshot shows of that window. A question from a web page is a `dialog` in the snapshot, and the page does nothing else until you answer it.
 
 **Menus.** Tap a menu, then its item: `tap File`, `tap "Export as PDF"`. While a menu is open, the snapshot shows only the menu, because it takes every click. `escape` closes it. An item can't be tapped while its menu is closed, and the error then says which menu it is in. A shortcut such as `cmd+s` saves you the menu.
 

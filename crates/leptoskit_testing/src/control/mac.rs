@@ -1429,7 +1429,7 @@ mod tests {
 	fn a_long_menu_has_to_scroll_to_its_last_items() {
 		// Room for four items and the arrow.
 		let menu = |first: i64| {
-			let items: String = (0..8)
+			let items: Vec<_> = (0..8)
 				.map(|nth| {
 					let y = first + 20 * nth;
 					format!(
@@ -1439,8 +1439,9 @@ mod tests {
 				.collect();
 			app(&format!(
 				r#"<XCUIElementTypePopUpButton x="300" y="100" width="100" height="20">
-					<XCUIElementTypeMenu x="300" y="100" width="100" height="104">{items}</XCUIElementTypeMenu>
-				</XCUIElementTypePopUpButton>"#
+					<XCUIElementTypeMenu x="300" y="100" width="100" height="104">{}</XCUIElementTypeMenu>
+				</XCUIElementTypePopUpButton>"#,
+				items.concat()
 			))
 		};
 		let way = |y| menu_item_at(&menu(100), Point { x: 350, y }).map(|item| item.way);
