@@ -161,6 +161,37 @@ export function siteTasks(context, browser) {
 				),
 		},
 		{
+			id: "site-drag",
+			app: browser,
+			skill: "drag",
+			prompt: `${
+				open("board.html")
+			} Move the card "Book the band" to the Done column.`,
+			check: () =>
+				event(
+					context,
+					"moved",
+					(sent) => sent.card === "Book the band" && sent.to === "Done",
+				),
+		},
+		{
+			id: "site-sort",
+			app: browser,
+			skill: "drag",
+			prompt: `${
+				open("sort.html")
+			} Move the step "Add the tea" so that it comes right after "Warm the pot".`,
+			check: () => {
+				const sorted = context.events.filter((one) => one.event === "sorted");
+				const order = sorted.at(-1)?.order.join(", ") ?? "nothing moved";
+				return {
+					pass: order ===
+						"Fill the kettle, Boil the water, Warm the pot, Add the tea, Pour the water in",
+					why: order,
+				};
+			},
+		},
+		{
 			id: "site-same-names",
 			app: browser,
 			skill: "ambiguity",

@@ -5,6 +5,7 @@
 //! of hanging the run.
 
 use std::ffi::OsStr;
+use std::io::Write as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Child;
@@ -148,9 +149,12 @@ fn feed(
 		});
 	}
 
+	let mut stderr = String::from_utf8_lossy(&err).into_owned();
+	let code = remote::take_exit_code(&mut stderr).or(code);
+
 	Ok(ToolOutput {
 		stdout: String::from_utf8_lossy(&raw).into_owned(),
-		stderr: String::from_utf8_lossy(&err).into_owned(),
+		stderr,
 		raw,
 		code,
 	})
@@ -186,8 +190,6 @@ fn spawn_stdin_feeder(
 }
 
 fn write_chunks(pipe: &mut ChildStdin, bytes: &[u8], stop: &AtomicBool) -> bool {
-	use std::io::Write as _;
-
 	for chunk in bytes.chunks(16 * 1024) {
 		if stop.load(Ordering::Relaxed) {
 			return false;
@@ -299,6 +301,89 @@ fn wait(child: &mut Child, timeout: Duration, name: &str) -> bool {
 		}
 
 		return true;
+	}
+}
+
+/// A tool that is talked to: what it says is heard while it still runs. It is
+/// stopped when this goes away.
+pub(super) struct Conversation {
+	child: Child,
+	name: String,
+	receiver: mpsc::Receiver<(Stream, Option<Vec<u8>>)>,
+	heard: Vec<u8>,
+}
+
+impl Conversation {
+	pub(super) fn start(command: &mut Command) -> Result<Self, Error> {
+		isolate(command);
+		command
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::null());
+		let name = command.get_program().to_string_lossy().into_owned();
+		let mut child = spawn(command, &name)?;
+		let (receiver, _) = read_pipes(&mut child);
+
+		Ok(Self {
+			child,
+			name,
+			receiver,
+			heard: Vec::new(),
+		})
+	}
+
+	fn failed(&self, detail: impl std::fmt::Display) -> Error {
+		Error::Tool {
+			name: self.name.clone(),
+			detail: detail.to_string(),
+		}
+	}
+
+	pub(super) fn say(&mut self, words: &[u8]) -> Result<(), Error> {
+		let Some(pipe) = self.child.stdin.as_mut() else {
+			return Err(self.failed("it doesn't listen"));
+		};
+
+		pipe.write_all(words)
+			.and_then(|()| pipe.flush())
+			.map_err(|error| self.failed(error))
+	}
+
+	/// Waits until `understood` makes something of what was heard so far, and
+	/// says how much of it that took. Returns nothing when that takes longer than
+	/// `patience`.
+	pub(super) fn hear<T>(
+		&mut self,
+		patience: Duration,
+		understood: impl Fn(&[u8]) -> Option<(usize, T)>,
+	) -> Result<Option<T>, Error> {
+		let deadline = Instant::now() + patience;
+
+		loop {
+			if let Some((used, answer)) = understood(&self.heard) {
+				self.heard.drain(..used);
+
+				return Ok(Some(answer));
+			}
+
+			let left = deadline.saturating_duration_since(Instant::now());
+
+			match self.receiver.recv_timeout(left) {
+				Ok((_, Some(bytes))) => self.heard.extend(bytes),
+				Ok((_, None)) => return Err(self.failed("it hung up")),
+				Err(_) => return Ok(None),
+			}
+		}
+	}
+}
+
+impl Drop for Conversation {
+	fn drop(&mut self) {
+		if let Err(error) = terminate(&mut self.child) {
+			eprintln!("stopping {}: {error}", self.name);
+		}
+
+		let _ = self.child.wait();
 	}
 }
 

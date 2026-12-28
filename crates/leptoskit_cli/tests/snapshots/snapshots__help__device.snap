@@ -30,7 +30,8 @@ Commands:
   hold            Presses an element and keeps holding it: a long press [alias: long-press]
   scroll          Scrolls the page to show more of it
   scroll-to       Scrolls until an element is on the screen. Part of its text is enough
-  swipe           Drags a finger from one point to another
+  drag            Picks something up and puts it down elsewhere: an app's icon, or a row of a list
+  swipe           Moves a finger from one point to another at once, as to turn a page
   back            Goes back one page
   rotate          Turns a phone or tablet upright or on its side
   run             Runs several steps in one go, from a JSON file or standard input

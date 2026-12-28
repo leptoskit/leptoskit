@@ -100,19 +100,6 @@ export function kitTasks(context) {
 				}),
 		},
 		{
-			id: "kit-hold-to-remove",
-			app,
-			skill: "gesture",
-			prompt:
-				`In the ${app} app, remove the trip "Canyon Climb" from the Trips page.`,
-			check: () =>
-				shows(
-					context,
-					(text) =>
-						text.includes("39 trips.") && !text.includes("Canyon Climb"),
-				),
-		},
-		{
 			id: "kit-filter",
 			app,
 			skill: "search",

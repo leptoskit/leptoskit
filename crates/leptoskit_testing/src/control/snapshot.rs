@@ -89,7 +89,8 @@ const MAX_BESIDE: usize = 4000;
 /// Options controlling how a snapshot is rendered.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SnapshotOptions {
-	/// Print only actionable nodes when true.
+	/// Print only actionable nodes when true. The hash still changes when a text
+	/// that isn't printed does.
 	pub interactive: bool,
 	/// Optional maximum kept tree depth (0 keeps only top-level kept nodes).
 	pub depth: Option<u32>,
@@ -136,6 +137,10 @@ impl Bounds {
 			i64::try_from(cx).unwrap_or(self.x1),
 			i64::try_from(cy).unwrap_or(self.y1),
 		)
+	}
+	/// Whether all of `inner` lies within these bounds.
+	pub(super) fn encloses(self, inner: Self) -> bool {
+		self.x1 <= inner.x1 && self.y1 <= inner.y1 && self.x2 >= inner.x2 && self.y2 >= inner.y2
 	}
 
 	/// Clips this rectangle to `0..screen_w x 0..screen_h` when screen
@@ -538,6 +543,8 @@ pub struct SnapshotResult {
 	pub beside: Vec<(Direction, RefEntry)>,
 	/// The part of the screen under the on-screen keyboard, if one is open.
 	pub keyboard: Option<Bounds>,
+	/// The parts of an Apple screen that show a web page.
+	pub pages: Vec<Bounds>,
 	/// Whether elements lie over each other and the tree doesn't say which of
 	/// them can be seen.
 	pub overlapping: bool,
@@ -786,7 +793,7 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 	};
 	let mut shown = Vec::new();
 	let mut beside = Vec::new();
-	walk_and_format(
+	let left_out = walk_and_format(
 		root,
 		&ctx,
 		options,
@@ -797,7 +804,7 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 	);
 
 	let body = lines.join("\n");
-	let hash = snapshot_hash(&body, width, height, &refs);
+	let hash = snapshot_hash(&format!("{body}{left_out}"), width, height, &refs);
 	let unchanged = options.unchanged_since.as_deref().is_some_and(|since| {
 		let candidate = since.trim();
 		let candidate = candidate.strip_prefix("hash=").unwrap_or(candidate);
@@ -822,6 +829,7 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 		shown,
 		beside,
 		keyboard: ctx.layout.keyboard(),
+		pages: ctx.layout.pages().to_vec(),
 		overlapping: ctx.layout.is_overlapping(),
 	})
 }
@@ -1051,6 +1059,8 @@ struct FormatBudget<'a> {
 	output_bytes: usize,
 	omitted_nodes: usize,
 	budget_exhausted: bool,
+	/// The texts that `interactive` leaves out.
+	left_out: String,
 	refs: &'a mut BTreeMap<String, RefEntry>,
 	shown: &'a mut Vec<RefEntry>,
 	beside: &'a mut Vec<(Direction, RefEntry)>,
@@ -1490,6 +1500,12 @@ fn visit_walk_node<'a, 'input>(
 	let kept = actionable || (named && !budget.options.interactive);
 
 	if !kept {
+		if named {
+			budget
+				.left_out
+				.extend(fields.label.iter().flat_map(|label| ["\0", label]));
+		}
+
 		push_children_frame(stack, budget, xml, state);
 
 		return;
@@ -1537,7 +1553,7 @@ fn walk_and_format(
 	shown: &mut Vec<RefEntry>,
 	beside: &mut Vec<(Direction, RefEntry)>,
 	lines: &mut Vec<String>,
-) {
+) -> String {
 	let mut budget = FormatBudget {
 		options,
 		outside: Default::default(),
@@ -1546,6 +1562,7 @@ fn walk_and_format(
 		output_bytes: 0,
 		omitted_nodes: 0,
 		budget_exhausted: false,
+		left_out: String::new(),
 		refs,
 		shown,
 		beside,
@@ -1617,7 +1634,12 @@ fn walk_and_format(
 		.filter_map(|(names, (place, direction))| names.line(place, direction))
 		.collect();
 
-	for line in keyboard.into_iter().chain(outside) {
+	// Without this, a page that answers a tap with a text looks as if nothing
+	// happened, and an agent taps again.
+	let left_out = (!budget.left_out.is_empty())
+		.then(|| "… there are texts too; `interactive` leaves them out".to_owned());
+
+	for line in keyboard.into_iter().chain(outside).chain(left_out) {
 		if budget.output_bytes + line.len() + OMITTED_TRAILER_RESERVE < MAX_OUTPUT_BYTES {
 			budget.output_bytes += line.len() + 1;
 			budget.lines.push(line);
@@ -1635,6 +1657,8 @@ fn walk_and_format(
 			.lines
 			.push(format!("… {} {noun} omitted", budget.omitted_nodes));
 	}
+
+	budget.left_out
 }
 
 fn collect_non_actionable_labels_iter(
@@ -1844,7 +1868,12 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 		.filter(|value| !value.is_empty())
 		.unwrap_or_else(|| xml.tag_name().name());
 
+	// The page of a browser that keeps to itself what is on it.
+	let hidden = xml.attribute("hidden-page") == Some("true");
+
 	let role = match normalize_android_role(raw_class) {
+		_ if hidden => "webview".to_owned(),
+
 		role if matches!(role.as_str(), "text" | "view") && xml.attribute("heading").is_some() => {
 			"heading".to_owned()
 		}
@@ -1870,7 +1899,9 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 			(text.or(desc).or(hint), None)
 		}
 	} else {
-		(text.or(desc), android_state(xml))
+		let state = android_state(xml, &role);
+		let unknown = hidden.then(|| "contents unknown".to_owned());
+		(text.or(desc), unknown.or(state))
 	};
 
 	let id = xml
@@ -1918,9 +1949,23 @@ fn parse_android_element(xml: roxmltree::Node<'_, '_>, bounds: Option<Bounds>) -
 
 /// What a control says about itself besides its name: "Expanded", or where a
 /// slider is. That a switch is on shows without it.
-fn android_state(xml: roxmltree::Node<'_, '_>) -> Option<String> {
+fn android_state(xml: roxmltree::Node<'_, '_>, role: &str) -> Option<String> {
 	if xml.attribute("checkable") == Some("true") {
-		return None;
+		return match xml.attribute("checked") {
+			Some("mixed") => Some("partly checked".to_owned()),
+			Some("unknown") => Some("state unknown".to_owned()),
+			_ => None,
+		};
+	}
+
+	// Chromium tells it only to a screen reader. Our helper asks the page and
+	// Appium's driver doesn't.
+	if matches!(role, "checkbox" | "radio" | "switch")
+		&& xml
+			.ancestors()
+			.any(|outer| outer.attribute("class") == Some("android.webkit.WebView"))
+	{
+		return Some("state unknown".to_owned());
 	}
 
 	xml.attribute("state").and_then(clean_text).or_else(|| {
@@ -2386,6 +2431,51 @@ mod tests {
 	}
 
 	#[test]
+	fn a_box_on_an_android_page_says_how_it_stands_or_that_nobody_knows() {
+		let screen = r#"<hierarchy rotation="0" width="400" height="800">
+  <node class="android.webkit.WebView" text="Join" bounds="[0,0][400,700]">
+    <node class="android.widget.CheckBox" text="I agree" clickable="true" checkable="true" checked="true" bounds="[0,0][400,40]" />
+    <node class="android.widget.CheckBox" text="News" clickable="true" checkable="true" checked="false" bounds="[0,50][400,90]" />
+    <node class="android.widget.CheckBox" text="All" clickable="true" checkable="true" checked="mixed" bounds="[0,100][400,140]" />
+    <node class="android.widget.CheckBox" text="Offers" clickable="true" checkable="true" checked="unknown" bounds="[0,150][400,190]" />
+    <node class="android.widget.CheckBox" text="Calls" clickable="true" checkable="false" checked="false" bounds="[0,200][400,240]" />
+  </node>
+</hierarchy>"#;
+		let result = render_snapshot(screen, &SnapshotOptions::default()).unwrap();
+		let boxes = result
+			.output
+			.lines()
+			.filter(|line| line.contains("checkbox"))
+			.map(str::trim)
+			.collect::<Vec<_>>();
+
+		assert_eq!(
+			boxes,
+			[
+				r#"@e1 checkbox "I agree" checked"#,
+				r#"@e2 checkbox "News""#,
+				r#"@e3 checkbox "All" value="partly checked""#,
+				r#"@e4 checkbox "Offers" value="state unknown""#,
+				r#"@e5 checkbox "Calls" value="state unknown""#,
+			]
+		);
+	}
+
+	#[test]
+	fn a_page_that_nobody_can_read_says_so() {
+		let screen = r#"<hierarchy><node class="android.widget.FrameLayout" bounds="[0,0][1080,2400]"><node class="android.widget.FrameLayout" content-desc="Web View" bounds="[0,200][1080,2400]" hidden-page="true" /></node></hierarchy>"#;
+		let shown = render_snapshot(screen, &SnapshotOptions::default()).unwrap();
+
+		assert!(
+			shown
+				.output
+				.contains(r#"webview "Web View" value="contents unknown""#),
+			"{}",
+			shown.output
+		);
+	}
+
+	#[test]
 	fn android_fixture_renders_compact_tree_with_refs_and_filters() {
 		let result = render_snapshot(ANDROID_FIXTURE, &SnapshotOptions::default()).unwrap();
 		assert_eq!(result.width, 1080);
@@ -2443,6 +2533,23 @@ mod tests {
 		)
 		.unwrap();
 		assert!(!interactive.output.contains("Forgot your password?"));
+		assert!(
+			interactive
+				.output
+				.ends_with("… there are texts too; `interactive` leaves them out")
+		);
+
+		// A text that isn't printed still counts as a change of the screen.
+		let answered = render_snapshot(
+			&ANDROID_FIXTURE.replace("Forgot your password?", "We sent you a link"),
+			&SnapshotOptions {
+				interactive: true,
+				unchanged_since: Some(interactive.hash.clone()),
+				..Default::default()
+			},
+		)
+		.unwrap();
+		assert!(!answered.unchanged);
 		assert!(interactive.output.contains(r#"@e1 button "Sign in""#));
 		assert!(
 			interactive

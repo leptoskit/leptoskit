@@ -2,21 +2,26 @@
 //! tools can't do: read a screen that never stands still, type any language,
 //! and tell the apps' names.
 //!
-//! It is `android/Screen.java`, compiled into `android/screen.dex`. Nothing is
-//! installed: the file waits in the shell user's own directory and Android's
-//! `app_process` starts it, the way it starts `uiautomator`.
+//! It is `android/Screen.java` and the classes beside it, compiled into
+//! `android/screen.dex`. Nothing is installed: the file waits in the shell
+//! user's own directory and Android's `app_process` starts it, the way it
+//! starts `uiautomator`.
 
 use std::process::Command;
 use std::time::Duration;
 
 use base64::Engine as _;
 
+use self::pages::Completed;
 use super::Error;
 use super::remote;
 use super::remote::Remote;
+use super::snapshot;
 use super::snapshot::stable_hash_hex;
 use super::tools;
 use super::tools::ToolOutput;
+
+mod pages;
 
 const DEX: &[u8] = include_bytes!("android/screen.dex");
 
@@ -81,13 +86,28 @@ fn run(
 	Ok(output.stdout)
 }
 
-/// Reads the screen in the format of `uiautomator dump`.
+/// Reads the screen in the format of `uiautomator dump`, and asks its web pages
+/// for what their browser leaves out.
 pub(super) fn tree(
 	remote: Option<&Remote>,
 	serial: &str,
 	timeout: Duration,
 ) -> Result<String, Error> {
-	run(remote, serial, "tree", timeout)
+	let read = |action: &str| -> Result<Completed, Error> {
+		let tree = run(remote, serial, action, timeout)?;
+		let screen = pages::completed(remote, serial, snapshot::clean_xml(&tree));
+		Ok(screen.unwrap_or(Completed {
+			tree,
+			needs_browser: false,
+		}))
+	};
+	let screen = read("tree")?;
+
+	if screen.needs_browser {
+		return Ok(read("uncover")?.tree);
+	}
+
+	Ok(screen.tree)
 }
 
 /// Types into the focused input, in place of what it holds or after it.
@@ -99,8 +119,30 @@ pub(super) fn enter(
 	timeout: Duration,
 ) -> Result<(), Error> {
 	let action = if replace { "replace" } else { "type" };
-	let text = base64::engine::general_purpose::STANDARD.encode(text);
-	run(remote, serial, &format!("{action} {text}"), timeout).map(|_| ())
+	let answer = run(
+		remote,
+		serial,
+		&format!("{action} {}", encoded(text)),
+		timeout,
+	)?;
+
+	// The helper prints the screen when a page that its browser hides has the
+	// focus.
+	let screen = snapshot::clean_xml(&answer);
+
+	if screen.is_empty() || pages::enter(remote, serial, screen, text, replace) {
+		return Ok(());
+	}
+
+	Err(Error::Tool {
+		name: "adb".to_owned(),
+		detail: "found no focused input in the web page; tap one first".to_owned(),
+	})
+}
+
+/// Any text as one word for the shell.
+fn encoded(text: &str) -> String {
+	base64::engine::general_purpose::STANDARD.encode(text)
 }
 
 /// Lists the apps with an icon: on each line a package, a tab, and the name
@@ -152,7 +194,14 @@ mod tests {
 		let has = |text: &str| DEX.windows(text.len()).any(|part| part == text.as_bytes());
 
 		assert!(DEX.starts_with(b"dex\n"));
-		for name in ["Ldev/leptoskit/Screen;", "tree", "type", "replace", "apps"] {
+		for name in [
+			"Ldev/leptoskit/Screen;",
+			"tree",
+			"uncover",
+			"type",
+			"replace",
+			"apps",
+		] {
 			assert!(has(name), "{name}");
 		}
 	}

@@ -18,7 +18,9 @@ mod appium;
 mod apple;
 mod apps;
 mod device;
+mod devtools;
 mod document;
+mod drag;
 mod gestures;
 pub mod inventory;
 mod keys;
@@ -40,6 +42,10 @@ use std::time::SystemTime;
 use std::time::UNIX_EPOCH;
 
 pub use document::target_from_json;
+pub use drag::DragEnd;
+pub use drag::DragPlace;
+pub use drag::DragSpot;
+pub use drag::Side;
 pub use gestures::Injector;
 pub use gestures::Suite;
 pub use gestures::SuiteRequest;
@@ -398,7 +404,25 @@ pub enum Step {
 		/// How to hold it.
 		orientation: Orientation,
 	},
-	/// Drag from one point to another.
+	/// Pick something up, such as an app's icon or a row of a list, and put it
+	/// down elsewhere. The finger rests before it moves; `swipe` moves at once,
+	/// which scrolls the page.
+	Drag {
+		/// What to pick up.
+		#[serde(alias = "from")]
+		start: DragEnd,
+		/// Where to put it down.
+		#[serde(alias = "to")]
+		end: DragEnd,
+		/// How long the finger rests before it moves; when unset, 800
+		/// milliseconds, or 450 in an iPhone's apps, where more opens a menu.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		hold_ms: Option<u64>,
+		/// How long the move takes; 600 milliseconds when unset.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		duration_ms: Option<u64>,
+	},
+	/// Drag from one point to another, as a flick moves a page.
 	Swipe {
 		/// Where the gesture starts.
 		#[serde(alias = "from")]
@@ -752,6 +776,7 @@ impl Step {
 			Self::ScrollTo { .. } => "scroll_to",
 			Self::Back => "back",
 			Self::Rotate { .. } => "rotate",
+			Self::Drag { .. } => "drag",
 			Self::Swipe { .. } => "swipe",
 			Self::ExpectVisible { .. } => "expect_visible",
 			Self::ExpectAbsent { .. } => "expect_absent",
@@ -935,6 +960,16 @@ pub trait ControlDriver {
 	fn replace_focused_text(&self, text: &str) -> Result<(), Error>;
 	/// Presses and holds one visible control.
 	fn hold(&self, locator: &Locator, duration_ms: u64) -> Result<(), Error>;
+	/// The driver's id for one visible control.
+	fn element(&self, locator: &Locator) -> Result<String, Error>;
+	/// Picks up what is at `start` and puts it down at `end`.
+	fn drag(
+		&self,
+		start: &DragSpot,
+		end: &DragSpot,
+		hold_ms: u64,
+		duration_ms: u64,
+	) -> Result<(), Error>;
 	/// Turns the device.
 	fn rotate(&self, orientation: Orientation) -> Result<(), Error>;
 	/// Waits for exactly one visible control.
@@ -1198,6 +1233,8 @@ struct ExecutionContext {
 	motion: Option<refs::Motion>,
 	/// The screen as it was last read.
 	seen: Option<refs::Seen>,
+	/// Where on it web pages were.
+	pages: Vec<snapshot::Bounds>,
 }
 
 impl ExecutionContext {
@@ -1240,6 +1277,7 @@ impl ExecutionContext {
 			refs: None,
 			motion: None,
 			seen: None,
+			pages: Vec::new(),
 		})
 	}
 
@@ -1279,6 +1317,12 @@ impl ExecutionContext {
 			Step::Rotate { orientation } => {
 				self.rotate(*orientation).map(|()| StepValue::default())
 			}
+			Step::Drag {
+				start,
+				end,
+				hold_ms,
+				duration_ms,
+			} => self.pick_and_drop(start, end, *hold_ms, *duration_ms),
 			Step::Swipe {
 				start,
 				end,
@@ -1770,13 +1814,13 @@ fn connect_driver(
 	}
 
 	let application = match (&target.application, target.kind) {
-		(Some(application), _) => application.clone(),
 		(None, TargetKind::IosSimulator | TargetKind::IosDevice) => Application::Foreground,
-		(None, TargetKind::Android) => {
+		// Only an iPhone's driver takes whatever app is open.
+		(None | Some(Application::Foreground), TargetKind::Android) => {
 			return Err(Error::Configuration(
 				"this step goes through an Appium driver on Android, which needs target.application: \
-				 a path or an installed identity. Reading the screen, tapping, typing, and \
-				 scrolling need neither, in dialogs too"
+				 a path or an installed identity. Reading the screen, tapping, typing, scrolling, \
+				 and dragging need neither, in dialogs too"
 					.to_owned(),
 			));
 		}
@@ -1787,6 +1831,7 @@ fn connect_driver(
 				kind.as_str()
 			)));
 		}
+		(Some(application), _) => application.clone(),
 	};
 
 	let platform = match target.kind {
@@ -1874,18 +1919,35 @@ impl ControlDriver for NativeTester {
 		)
 	}
 
+	fn element(&self, locator: &Locator) -> Result<String, Error> {
+		NativeTester::find(self, &locator.native()?).map_err(Error::from)
+	}
+
+	fn drag(
+		&self,
+		start: &DragSpot,
+		end: &DragSpot,
+		hold_ms: u64,
+		duration_ms: u64,
+	) -> Result<(), Error> {
+		let bounds = |spot: &DragSpot| match &spot.place {
+			DragPlace::Bounds(bounds) => Ok(*bounds),
+			DragPlace::Element(id) => element_bounds(self, id),
+		};
+		let (start, end) = drag::points(bounds(start)?, bounds(end)?, end.side);
+
+		ControlDriver::perform_actions(
+			self,
+			&gestures::drag_actions(native_pointer_type(self), start, end, hold_ms, duration_ms)?,
+		)
+	}
+
 	fn controls(&self, class: &str) -> Result<Vec<adjust::Control>, Error> {
 		NativeTester::controls(self, class)?
 			.into_iter()
 			.map(|id| {
-				let [x, y, width, height] = NativeTester::rect(self, &id)?;
 				Ok(adjust::Control {
-					bounds: snapshot::Bounds {
-						x1: x,
-						y1: y,
-						x2: x + width,
-						y2: y + height,
-					},
+					bounds: element_bounds(self, &id)?,
 					value: self.control_value(&id)?,
 					id,
 				})
@@ -2020,6 +2082,17 @@ impl ControlDriver for NativeTester {
 	}
 }
 
+fn element_bounds(tester: &NativeTester, id: &str) -> Result<snapshot::Bounds, Error> {
+	let [x, y, width, height] = tester.rect(id)?;
+
+	Ok(snapshot::Bounds {
+		x1: x,
+		y1: y,
+		x2: x + width,
+		y2: y + height,
+	})
+}
+
 /// Mac2 is a mouse. Every other native driver takes touch.
 fn native_pointer_type(tester: &NativeTester) -> &'static str {
 	let kind = match tester.platform() {
@@ -2056,6 +2129,20 @@ impl ControlDriver for web::WebSession {
 			self,
 			&gestures::hold_element_actions("mouse", &element, duration_ms)?,
 		)
+	}
+
+	fn element(&self, locator: &Locator) -> Result<String, Error> {
+		web::WebSession::find(self, locator)
+	}
+
+	fn drag(
+		&self,
+		start: &DragSpot,
+		end: &DragSpot,
+		hold_ms: u64,
+		duration_ms: u64,
+	) -> Result<(), Error> {
+		web::WebSession::drag(self, start, end, hold_ms, duration_ms)
 	}
 
 	fn rotate(&self, _orientation: Orientation) -> Result<(), Error> {

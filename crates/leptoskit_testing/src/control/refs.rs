@@ -156,9 +156,28 @@ impl Found {
 		&self.entry
 	}
 
+	/// What a finger can press: the element, or a point of it when something
+	/// covers its middle.
+	pub(super) fn touchable(&self) -> Bounds {
+		if self.entry.bounds.center() == (self.x, self.y) {
+			return self.entry.bounds;
+		}
+
+		Bounds {
+			x1: self.x,
+			y1: self.y,
+			x2: self.x,
+			y2: self.y,
+		}
+	}
+
+	/// What the element is and where, after `verb`.
+	pub(super) fn words(&self, verb: &str) -> String {
+		snapshot::format_ref_action(verb, &self.id, &self.entry, self.x, self.y)
+	}
+
 	fn report(&self, verb: &str) -> StepValue {
-		let text = snapshot::format_ref_action(verb, &self.id, &self.entry, self.x, self.y);
-		StepValue::text(text)
+		StepValue::text(self.words(verb))
 	}
 }
 
@@ -201,7 +220,7 @@ impl ExecutionContext {
 			.unwrap_or(seen)
 	}
 
-	fn is_apple_phone(&self) -> bool {
+	pub(super) fn is_apple_phone(&self) -> bool {
 		matches!(
 			self.target.kind,
 			TargetKind::IosSimulator | TargetKind::IosDevice
@@ -209,7 +228,7 @@ impl ExecutionContext {
 	}
 
 	/// Reads the screen as the device lists it, covered elements included.
-	fn read_tree(
+	pub(super) fn read_tree(
 		&mut self,
 		options: &SnapshotOptions,
 		use_driver: bool,
@@ -242,7 +261,10 @@ impl ExecutionContext {
 		};
 
 		self.seen = Some(Seen::new(&xml));
-		Ok((snapshot::render_snapshot(&xml, options)?, source))
+		let shown = snapshot::render_snapshot(&xml, options)?;
+		self.pages.clone_from(&shown.pages);
+
+		Ok((shown, source))
 	}
 
 	/// Notes that something was just done to the screen, which shows a moment
@@ -479,9 +501,11 @@ impl ExecutionContext {
 			return Ok(true);
 		}
 
+		// A page's own "Done" saves or leaves it.
 		let done = screen.shown.iter().find(|entry| {
 			let y = entry.bounds.center().1;
 			entry.actionable
+				&& !entry.covered
 				&& entry.label.as_deref() == Some("Done")
 				&& (keys.y1..keys.y2).contains(&y)
 		});
@@ -784,8 +808,8 @@ fn is_picker(entry: &RefEntry) -> bool {
 	entry.role.as_deref() == Some("picker") && entry.label.is_none()
 }
 
-/// What the screen shows under the name `locator` gives, without the parts
-/// that only repeat the element around them.
+/// What the screen shows under the name `locator` gives. A box that has its name
+/// from the heading in it counts once.
 fn matching(entries: &[RefEntry], locator: &Locator) -> Vec<RefEntry> {
 	matching_by(entries, |entry| match locator {
 		Locator::Text(text) => {
@@ -813,7 +837,7 @@ fn matching_by(entries: &[RefEntry], is_named: impl Fn(&RefEntry) -> bool) -> Ve
 		.collect();
 	// "Save" the button wins over "Save" the heading.
 	let found = if touchable.is_empty() {
-		found
+		innermost(&found)
 	} else {
 		touchable
 	};
@@ -821,7 +845,23 @@ fn matching_by(entries: &[RefEntry], is_named: impl Fn(&RefEntry) -> bool) -> Ve
 	found.into_iter().cloned().collect()
 }
 
-fn name(locator: &Locator) -> String {
+/// Leaves out what lies around another one of these, such as a page around the
+/// heading that is also its title.
+fn innermost<'a>(found: &[&'a RefEntry]) -> Vec<&'a RefEntry> {
+	found
+		.iter()
+		.enumerate()
+		.filter(|(at, outer)| {
+			!found.iter().enumerate().any(|(other, inner)| {
+				let same = inner.bounds == outer.bounds;
+				other != *at && outer.bounds.encloses(inner.bounds) && (!same || other > *at)
+			})
+		})
+		.map(|(_, entry)| *entry)
+		.collect()
+}
+
+pub(super) fn name(locator: &Locator) -> String {
 	match locator {
 		Locator::Id(id) => format!("id {id:?}"),
 		Locator::AccessibilityId(id) => format!("accessibility id {id:?}"),
@@ -977,6 +1017,43 @@ mod tests {
 		);
 		assert_eq!(picked(Wants::Value, &["button", "slider"]), ["slider"]);
 		assert_eq!(picked(Wants::Value, &["text"]), ["text"]);
+	}
+
+	#[test]
+	fn a_heading_wins_over_the_box_that_is_named_after_it() {
+		let words = |role: &str, y1: i64, y2: i64| {
+			let entry = screen(&["Done"]).shown.remove(0);
+			RefEntry {
+				role: Some(role.to_owned()),
+				actionable: false,
+				bounds: Bounds {
+					y1,
+					y2,
+					..entry.bounds
+				},
+				..entry
+			}
+		};
+		let done = Locator::Text("Done".to_owned());
+		let places = |entries: &[RefEntry]| -> Vec<(i64, i64)> {
+			matching(entries, &done)
+				.iter()
+				.map(|entry| (entry.bounds.y1, entry.bounds.y2))
+				.collect()
+		};
+		let page = words("webview", 0, 900);
+		let column = words("view", 100, 400);
+		let heading = words("heading", 110, 150);
+
+		assert_eq!(
+			places(&[page, column.clone(), heading.clone(), heading.clone()]),
+			[(110, 150)]
+		);
+		// Another one beside it is still a question.
+		assert_eq!(
+			places(&[column, heading, words("text", 500, 540)]),
+			[(110, 150), (500, 540)]
+		);
 	}
 
 	#[test]

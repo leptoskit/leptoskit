@@ -15,11 +15,39 @@ use serde_json::json;
 use super::Error;
 use super::Locator;
 use super::Target;
+use super::drag;
+use super::drag::DragPlace;
+use super::drag::DragSpot;
+use super::gestures;
+use super::snapshot::Bounds;
 use crate::webdriver::Connection;
 use crate::webdriver::DRIVER_REPORT_MARGIN_SECONDS;
+use crate::webdriver::ELEMENT_KEY;
 use crate::webdriver::Limits;
 use crate::webdriver::Selector;
 use crate::webdriver::Session;
+
+/// Scrolls the elements of a drag into view, and returns the part of each that
+/// shows: null when they don't fit on the screen together. A point stays what
+/// it is, so with one the page isn't scrolled.
+const BOTH_IN_VIEW: &str = r#"
+const spots = arguments[0].map(({ place, side }) => ({ ...place, side }));
+if (spots.every((spot) => spot.element)) {
+	for (const { element } of [...spots].reverse()) {
+		element.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+	}
+}
+const seen = spots.map(({ element, bounds, side }) => {
+	if (!element) return bounds;
+	const box = element.getBoundingClientRect();
+	const [x1, x2] = [Math.max(box.left, 0), Math.min(box.right, innerWidth)];
+	const [y1, y2] = [Math.max(box.top, 0), Math.min(box.bottom, innerHeight)];
+	const cut = (side === "above" && box.top < y1) || (side === "below" && box.bottom > y2);
+	if (cut || x2 - x1 < 1 || y2 - y1 < 1) return null;
+	return { x1: Math.ceil(x1), y1: Math.ceil(y1), x2: Math.floor(x2), y2: Math.floor(y2) };
+});
+return seen.includes(null) ? null : seen;
+"#;
 
 /// The browser a web target drives.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -331,6 +359,48 @@ impl WebSession {
 			)
 			.map_err(Error::from)?;
 		Ok(())
+	}
+
+	/// Picks up what is at `start` and puts it down at `end`.
+	///
+	/// A driver scrolls to an element when the pointer gets there, which moves
+	/// the page under a button that is already down. So both ends are brought
+	/// into view first.
+	///
+	/// # Errors
+	///
+	/// The page is too small to show both ends, or a duration is zero.
+	pub fn drag(
+		&self,
+		start: &DragSpot,
+		end: &DragSpot,
+		hold_ms: u64,
+		duration_ms: u64,
+	) -> Result<(), Error> {
+		let ends = |spot: &DragSpot| match &spot.place {
+			DragPlace::Bounds(_) => json!(spot),
+			DragPlace::Element(id) => {
+				json!({ "place": { "element": { ELEMENT_KEY: id } }, "side": spot.side })
+			}
+		};
+		let seen = self.execute(BOTH_IN_VIEW, &json!([ends(start), ends(end)]))?;
+		let Some([from, to]) = serde_json::from_value::<Option<[Bounds; 2]>>(seen)? else {
+			return Err(Error::Configuration(
+				"the page can't show both ends of this drag at once; with a point for one of \
+				 them, scroll to the other first"
+					.to_owned(),
+			));
+		};
+		let (start, end) = drag::points(from, to, end.side);
+
+		// Pages listen for the mouse when they let something be dragged.
+		self.perform_actions(&gestures::drag_actions(
+			"mouse",
+			start,
+			end,
+			hold_ms,
+			duration_ms,
+		)?)
 	}
 
 	/// Runs synchronous JavaScript with one JSON argument.
