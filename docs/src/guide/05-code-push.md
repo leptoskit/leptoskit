@@ -6,6 +6,8 @@ For an internal iOS or Android build, or an Android build you distribute directl
 
 <!-- {/codePushOverview} -->
 
+When a [flavor](46-flavors.md) is active, `--channel` defaults to the flavor's `codepush.channel` instead of `production`.
+
 The generated iOS and Android hosts support over-the-air code push updates; generated macOS, Windows, Linux, and HarmonyOS hosts do not run automatic update checks yet.
 
 To see a release's whole life in one process — signing, serving, staging on a device, a delta, refusing a release that crashes, and mirroring a channel to a bucket — run the `release_lifecycle` example in [`leptoskit_codepush`](https://github.com/leptoskit/leptoskit/tree/main/crates/leptoskit_codepush/examples/release_lifecycle.rs): `cargo run -p leptoskit_codepush --example release_lifecycle`.

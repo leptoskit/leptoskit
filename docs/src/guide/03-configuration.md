@@ -57,6 +57,7 @@ options = { dir = "my_app_app/src/routes" }
 | Key                | Default                                                  | Meaning                                                                                                                                                                                                                     |
 | ------------------ | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `name`             | the directory name                                       | The root server package name, also used for the package id and release names.                                                                                                                                               |
+| `display_name`     | `app.name`                                               | The human-readable name shown under the icon, in menus, and in window titles. Cannot be blank or multi-line.                                                                                                                |
 | `version`          | `"0.1.0"`                                                | The app's semantic version.                                                                                                                                                                                                 |
 | `default_platform` | `"web"`                                                  | The destination for `build`. `dev` runs every platform in `platforms` it can.                                                                                                                                               |
 | `platforms`        | `["web", "ios", "android", "macos", "windows", "linux"]` | Enabled application destinations. Each build selects one destination.                                                                                                                                                       |
@@ -309,6 +310,12 @@ Each table has exactly one source:
 | `url`     | A service that's already running elsewhere. Nothing is built or started; the app is only connected. |
 
 The service's own `[package.metadata.leptoskit.service]` sets its defaults, and the table can override `bin`, `features`, `port`, `public`, `routes`, `database`, `pool`, `env`, `secrets`, `volumes`, and `bind`. `trust` (`"first-party"` or `"isolated"`) and `forward_identity` (whether the service [learns who is signed in](32-services.md#knowing-who-is-signed-in), on by default for first-party services) are only set here. The table's name must be the `name` the service's manifest declares, and can't be `volume` or start with `volume-`. A `url` service takes only `bind`, `trust`, and `forward_identity`: it can't be `public`, because browsers reach public services on your app's own address, and nothing forwards those requests to another server yet, so call it from your app's server instead. [Services](32-services.md#settings) explains each key.
+
+## `[env]` and `[flavors]`
+
+`[env]` holds public, build-time environment variables compiled into your app (read with `env!("KEY")`). Never put secrets in `[env]`. Values already set in your shell environment win.
+
+`[flavors.<name>]` lets you define staging, beta, or dev builds of the same app inside one `leptoskit.toml`. Any table you write there merges over the base file, while scalars and arrays replace. Pass `--flavor <name>` (or set `LEPTOSKIT_FLAVOR=<name>`) to build it. See [Staging and production apps](46-flavors.md).
 
 ## `[cloud]`
 

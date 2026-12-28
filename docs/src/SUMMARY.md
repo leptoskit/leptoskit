@@ -210,6 +210,7 @@
 # Reference
 
 - [Configuration](guide/03-configuration.md)
+- [Staging and production apps](guide/46-flavors.md)
 - [Component API reference](reference/components.md)
 - [The crates](reference/crates.md)
 - [Component macros](reference/view.md)

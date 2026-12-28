@@ -74,7 +74,7 @@ my_app/
 
 ## Working rules
 
-- **Read `leptoskit.toml` first:** `[app].platforms`, `[lint]`, `[rpc]`, `[db]`, `[auth]`, `[mcp]`, `[extension]`, `[publish]`, `[cloud]`, and `[infra]` drive every command.
+- **Read `leptoskit.toml` first:** `[app].platforms`, `[app].display_name`, `[env]`, `[flavors]`, `[lint]`, `[rpc]`, `[db]`, `[auth]`, `[mcp]`, `[extension]`, `[publish]`, `[cloud]`, and `[infra]` drive every command. Pass `--flavor <name>` (or `LEPTOSKIT_FLAVOR`) to build staging/beta apps side by side; `[env]` is for public build-time values only (never secrets). Server/remote commands (`cloud`, `infra`, `deploy`, `console`, `admin`, `release`, `verify`, `workspace`) refuse flavors — use Cloud environments (`-e staging`) for servers.
 - **Scaffolding flags:** `lk new my_app` defaults to SSR (`app.render = "ssr"`), file routing (`[[plugins]] name = "router"`), an Axum server, and native runners. Pass `--web-only` to skip native host folders, `--db postgres|sqlite`, `--auth`, `--extension`, `--cloud` (adds `[cloud]` and defaults `--auth` to Postgres), or `--frontends landing,app,admin` for multi-app workspaces.
 - **Generated files:** Never hand-edit `src/routes.rs`, generated `l10n` output, `.leptoskit/`, or `dist/`. Regenerate routes with `lk routes` (or `lk dev` / `lk build`).
 - **Builder syntax:** Respect `[lint].markup` (default `"builder"`). Never leave raw `view!` blocks in builder projects. Run `lk lint --deny-warnings` and `lk format` before finishing.
