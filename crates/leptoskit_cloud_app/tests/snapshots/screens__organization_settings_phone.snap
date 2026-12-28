@@ -55,11 +55,11 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
         pressable text=None label=Some("New project") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
           vector text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
           text text=Some("New project") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
-      view text=None label=Some("Organisation") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+      view text=None label=Some("Personal account") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
         view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
           view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
           view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
-            text text=Some("Organisation") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
+            text text=Some("Personal account") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
         view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
           pressable text=None label=Some("Billing") value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
             vector text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
@@ -70,38 +70,38 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
             text text=Some("Settings") label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
     view text=None label=None value=None frame=(0.0,93.0,0.0,0.0) visible=false enabled=true
     scroll_view text=None label=None value=None frame=(0.0,93.0,400.0,1450.0) visible=true enabled=true
-      view text=None label=None value=None frame=(0.0,93.0,400.0,3668.2) visible=true enabled=true
-        view text=None label=None value=None frame=(16.0,117.0,368.0,3620.2) visible=true enabled=true
-          view text=None label=None value=None frame=(16.0,117.0,368.0,3620.2) visible=true enabled=true
-            view text=None label=None value=None frame=(16.0,117.0,368.0,3620.2) visible=true enabled=true
-              view text=None label=None value=None frame=(16.0,117.0,368.0,3620.2) visible=true enabled=true
+      view text=None label=None value=None frame=(0.0,93.0,400.0,3645.7) visible=true enabled=true
+        view text=None label=None value=None frame=(16.0,117.0,368.0,3597.7) visible=true enabled=true
+          view text=None label=None value=None frame=(16.0,117.0,368.0,3597.7) visible=true enabled=true
+            view text=None label=None value=None frame=(16.0,117.0,368.0,3597.7) visible=true enabled=true
+              view text=None label=None value=None frame=(16.0,117.0,368.0,3597.7) visible=true enabled=true
                 view text=None label=None value=None frame=(16.0,117.0,368.0,122.0) visible=true enabled=true
                   view text=None label=None value=None frame=(16.0,117.0,368.0,62.0) visible=true enabled=true
-                    text text=Some("Organisation settings") label=None value=None frame=(16.0,117.0,368.0,26.0) visible=true enabled=true
+                    text text=Some("Personal account settings") label=None value=None frame=(16.0,117.0,368.0,26.0) visible=true enabled=true
                     view text=None label=None value=None frame=(16.0,147.0,368.0,32.0) visible=true enabled=true
                       view text=None label=None value=None frame=(16.0,147.0,32.0,32.0) visible=true enabled=true
                         text text=Some("A") label=None value=None frame=(28.3,155.6,7.4,14.9) visible=true enabled=true
                       text text=Some("ana") label=None value=None frame=(60.0,151.8,25.7,22.5) visible=true enabled=true
-                  view text=None label=Some("Organisation settings") value=None frame=(16.0,195.0,368.0,44.0) visible=true enabled=true
+                  view text=None label=Some("Personal account settings") value=None frame=(16.0,195.0,368.0,44.0) visible=true enabled=true
                     button text=Some("General") label=None value=None frame=(16.0,195.0,76.0,44.0) visible=true enabled=true
                     button text=Some("Members") label=None value=None frame=(96.0,195.0,76.0,44.0) visible=true enabled=true
                     button text=Some("Projects") label=None value=None frame=(176.0,195.0,84.6,44.0) visible=true enabled=true
-                view text=None label=Some("General") value=None frame=(16.0,263.0,368.0,3474.2) visible=true enabled=true
+                view text=None label=Some("General") value=None frame=(16.0,263.0,368.0,3451.7) visible=true enabled=true
                   text text=Some("General") label=None value=None frame=(16.0,263.0,368.0,26.0) visible=true enabled=true
                   view text=None label=None value=None frame=(16.0,305.0,368.0,613.8) visible=true enabled=true
                     view text=None label=None value=None frame=(33.0,322.0,334.0,72.4) visible=true enabled=true
-                      text text=Some("Organisation profile") label=None value=None frame=(33.0,322.0,334.0,23.4) visible=true enabled=true
-                      text text=Some("Its name, slug and logo, which everyone in it sees.") label=None value=None frame=(33.0,349.4,334.0,45.0) visible=true enabled=true
+                      text text=Some("Personal account") label=None value=None frame=(33.0,322.0,334.0,23.4) visible=true enabled=true
+                      text text=Some("Your username, name and logo. People you invite see them.") label=None value=None frame=(33.0,349.4,334.0,45.0) visible=true enabled=true
                     view text=None label=None value=None frame=(33.0,422.4,334.0,479.4) visible=true enabled=true
                       view text=None label=None value=None frame=(33.0,422.4,334.0,479.4) visible=true enabled=true
                         view text=None label=None value=None frame=(33.0,422.4,334.0,72.6) visible=true enabled=true
                           text text=Some("Name") label=None value=None frame=(33.0,422.4,334.0,22.6) visible=true enabled=true
                           text_input text=None label=Some("Name") value=Some("ana") frame=(33.0,451.0,334.0,44.0) visible=true enabled=true
                         view text=None label=None value=None frame=(33.0,511.0,334.0,191.1) visible=true enabled=true
-                          text text=Some("Slug") label=None value=None frame=(33.0,511.0,334.0,22.6) visible=true enabled=true
+                          text text=Some("Username") label=None value=None frame=(33.0,511.0,334.0,22.6) visible=true enabled=true
                           view text=None label=None value=None frame=(33.0,539.7,334.0,162.5) visible=true enabled=true
-                            text_input text=None label=Some("Slug") value=Some("ana") frame=(33.0,539.7,334.0,44.0) visible=true enabled=true
-                            text text=Some("Its address in the console and on the command line: lower-case letters, digits and hyphens. A new slug changes both, so old links and scripts stop working.") label=None value=None frame=(33.0,589.7,334.0,112.5) visible=true enabled=true
+                            text_input text=None label=Some("Username") value=Some("ana") frame=(33.0,539.7,334.0,44.0) visible=true enabled=true
+                            text text=Some("Your address in the console and on the command line: lower-case letters, digits and hyphens. A new username changes both, so old links and scripts stop working.") label=None value=None frame=(33.0,589.7,334.0,112.5) visible=true enabled=true
                         view text=None label=None value=None frame=(33.0,718.2,334.0,123.6) visible=true enabled=true
                           text text=Some("Logo") label=None value=None frame=(33.0,718.2,334.0,22.6) visible=true enabled=true
                           view text=None label=None value=None frame=(33.0,746.8,334.0,95.0) visible=true enabled=true
@@ -196,14 +196,14 @@ view text=None label=None value=None frame=(0.0,0.0,400.0,1600.0) visible=true e
                             text text=Some("An email takes them the link, and only someone with this address can open it. Without one, whoever opens the link first may use it.") label=None value=None frame=(33.0,3273.6,334.0,90.0) visible=false enabled=true
                         view text=None label=None value=None frame=(33.0,3379.6,334.0,57.3) visible=false enabled=true
                           button text=Some("Make a link") label=None value=None frame=(33.0,3379.6,129.3,57.3) visible=false enabled=true
-                  view text=None label=None value=None frame=(16.0,3469.9,368.0,136.9) visible=false enabled=true
-                    view text=None label=None value=None frame=(33.0,3486.9,334.0,94.9) visible=false enabled=true
-                      text text=Some("Leave organisation") label=None value=None frame=(33.0,3486.9,334.0,23.4) visible=false enabled=true
-                      text text=Some("It's your own organisation, named for your username: it stays yours while your account does.") label=None value=None frame=(33.0,3514.3,334.0,67.5) visible=false enabled=true
-                  view text=None label=None value=None frame=(16.0,3622.8,368.0,114.4) visible=false enabled=true
-                    view text=None label=None value=None frame=(33.0,3639.8,334.0,72.4) visible=false enabled=true
-                      text text=Some("Delete organisation") label=None value=None frame=(33.0,3639.8,334.0,23.4) visible=false enabled=true
-                      text text=Some("A personal organisation goes when the account it's named for is deleted.") label=None value=None frame=(33.0,3667.2,334.0,45.0) visible=false enabled=true
+                  view text=None label=None value=None frame=(16.0,3469.9,368.0,114.4) visible=false enabled=true
+                    view text=None label=None value=None frame=(33.0,3486.9,334.0,72.4) visible=false enabled=true
+                      text text=Some("Leave your personal account") label=None value=None frame=(33.0,3486.9,334.0,23.4) visible=false enabled=true
+                      text text=Some("Your personal account stays while your account does.") label=None value=None frame=(33.0,3514.3,334.0,45.0) visible=false enabled=true
+                  view text=None label=None value=None frame=(16.0,3600.3,368.0,114.4) visible=false enabled=true
+                    view text=None label=None value=None frame=(33.0,3617.3,334.0,72.4) visible=false enabled=true
+                      text text=Some("Delete your personal account") label=None value=None frame=(33.0,3617.3,334.0,23.4) visible=false enabled=true
+                      text text=Some("It goes when you delete your account, on the Account page.") label=None value=None frame=(33.0,3644.7,334.0,45.0) visible=false enabled=true
               modal text=None label=Some("Confirm it's you") value=None frame=(16.0,117.0,0.0,0.0) visible=false enabled=true
   view text=None label=None value=None frame=(0.0,1543.0,400.0,1.0) visible=true enabled=true
   view text=None label=Some("Sections") value=None frame=(0.0,1544.0,400.0,56.0) visible=true enabled=true

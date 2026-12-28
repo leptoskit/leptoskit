@@ -3778,15 +3778,35 @@ fn organisation_settings_are_the_drop_in_page_in_the_console_s_look() {
 		"heading(3) \"Sign-in policy\"",
 		"heading(3) \"Directory sync\"",
 		"heading(3) \"IT admin setup\"",
-		"heading(1) \"Organisation settings\"",
-		"heading(3) \"Delete organisation\"",
+		"heading(1) \"Personal account settings\"",
+		"heading(3) \"Personal account\"",
+		"Your username, name and logo. People you invite see them.",
+		"Username",
+		"Your address in the console and on the command line: lower-case letters, digits and \
+		 hyphens. A new username changes both, so old links and scripts stop working.",
+		"heading(3) \"Leave your personal account\"",
+		"Your personal account stays while your account does.",
+		"heading(3) \"Delete your personal account\"",
+		"It goes when you delete your account, on the Account page.",
 	] {
 		assert!(semantics.contains(shown), "{shown} in {semantics}");
 	}
-	assert!(
-		!semantics.contains("rganization"),
-		"the drop-in speaks as the console does: {semantics}"
-	);
+	// Someone's own account isn't an organisation to them, nor its address
+	// a slug. The sections about teams (single sign-on, the sign-in policy)
+	// keep their words.
+	assert!(!semantics.contains("rganization"), "{semantics}");
+	for gone in [
+		"Organisation settings",
+		"Organisation profile",
+		"Leave organisation",
+		"Delete organisation",
+		"personal organisation",
+		"your own organisation",
+		"slug",
+		"Slug",
+	] {
+		assert!(!semantics.contains(gone), "{gone} in {semantics}");
+	}
 	assert_eq!(screen.console.settings.asked.get_untracked(), None);
 
 	screen
@@ -3801,6 +3821,59 @@ fn organisation_settings_are_the_drop_in_page_in_the_console_s_look() {
 	}
 
 	assert!(!members.contains("rganization"), "{members}");
+}
+
+#[test]
+fn a_real_organisation_keeps_its_own_words_on_the_settings_page() {
+	let world = World {
+		settings: Some(Working::In("acme", "Acme")),
+		me: Some(me(&[organization("acme", "Acme", false, "owner")])),
+		projects: Some(("acme".to_owned(), Vec::new())),
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(settings_of("acme"), &world, DESKTOP);
+	let semantics = screen.semantics();
+
+	for shown in [
+		"heading(1) \"Organisation settings\"",
+		"heading(3) \"Organisation profile\"",
+		"Its name, slug and logo, which everyone in it sees.",
+		"Slug",
+		"A new slug changes both, so old links and scripts stop working.",
+		"heading(3) \"Delete organisation\"",
+	] {
+		assert!(semantics.contains(shown), "{shown} in {semantics}");
+	}
+	assert!(!semantics.contains("ersonal account"), "{semantics}");
+	assert!(!semantics.contains("Username"), "{semantics}");
+}
+
+#[test]
+fn someone_else_s_personal_organisation_is_an_organisation_to_a_guest() {
+	// Bea's personal organisation is `personal` for everyone in it; Ana,
+	// invited as a viewer, doesn't see "Personal account".
+	let world = World {
+		settings: Some(Working::In("bea", "Bea")),
+		me: Some(me(&[organization("bea", "Bea", true, "viewer")])),
+		projects: Some(("bea".to_owned(), Vec::new())),
+		..World::ana(Vec::new())
+	};
+	let screen = Screen::open(settings_of("bea"), &world, DESKTOP);
+	let semantics = screen.semantics();
+
+	for shown in [
+		"group \"Organisation\"",
+		"heading(1) \"Organisation settings\"",
+		"heading(3) \"Organisation profile\"",
+		"Slug",
+		"A personal organisation goes when the account it's named for is deleted.",
+	] {
+		assert!(semantics.contains(shown), "{shown} in {semantics}");
+	}
+
+	for gone in ["Personal account", "Username", "Your username"] {
+		assert!(!semantics.contains(gone), "{gone} in {semantics}");
+	}
 }
 
 #[test]

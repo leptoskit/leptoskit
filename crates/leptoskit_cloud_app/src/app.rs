@@ -209,7 +209,13 @@ pub fn shown_title(console: &Console, route: &Route) -> String {
 		Route::OrgNew(route) => format!("New project · {}", organization(&route.org)),
 		Route::OrgBilling(route) => format!("Billing · {}", organization(&route.org)),
 		Route::OrgSettings(route) => {
-			format!("Organisation settings · {}", organization(&route.org))
+			format!(
+				"{} · {}",
+				crate::screens::organization::settings_title(
+					crate::screens::organization::personal_in(console, &route.org)
+				),
+				organization(&route.org)
+			)
 		}
 		Route::OrgProject(route) => {
 			format!("{} · {}", project(&route.project), organization(&route.org))

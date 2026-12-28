@@ -39,6 +39,7 @@ use crate::console::organization_renamed;
 use crate::console::rpc_problem;
 use crate::routes::Navigation;
 use crate::routes::OrgSettings;
+use crate::routes::Route;
 use crate::screens::project_settings::people::project_role_name;
 use crate::style;
 
@@ -208,20 +209,30 @@ fn left(client: &QueryClient, navigation: &Navigation) {
 /// The page.
 pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> Element {
 	let console = *console;
-	// One name for the page wherever it's named: the rail's Organisation
-	// group and the tab bar say Settings, and the tab's title and the
-	// heading "Organisation settings".
-	let title = |_: &str| Heading(1, "Organisation settings").class(style::PAGE_TITLE);
+	// One name for the page wherever it's named: the rail's group and the
+	// tab bar say Settings, and the tab's title and the heading say
+	// "Organisation settings", or "Personal account settings" for someone's
+	// own.
+	let own = match page {
+		SettingsPage::Opening { organization, .. } | SettingsPage::Ready { organization, .. } => {
+			Some(is_own_account(organization))
+		}
+		_ => None,
+	};
+	let heading = move || {
+		Heading(1, settings_title(own.unwrap_or_else(personal_in_route))).class(style::PAGE_TITLE)
+	};
+	let title = |_: &str| heading();
 
 	let body = match page {
 		SettingsPage::Loading => vec![
-			Heading(1, "Organisation settings").class(style::PAGE_TITLE),
+			heading(),
 			super::loading("Loading the organisation", &["h-28 w-full", "h-48 w-full"]),
 		],
 		SettingsPage::Failed(error) => {
 			let whoami = console.whoami;
 			vec![
-				Heading(1, "Organisation settings").class(style::PAGE_TITLE),
+				heading(),
 				super::load_failed("your organisations", error, move || {
 					drop(whoami.refetch());
 				}),
@@ -269,19 +280,18 @@ pub fn view(console: &Console, navigation: &Navigation, page: &SettingsPage) -> 
 
 			// Someone's own organisation goes with their account (the
 			// server refuses otherwise), so the page says so instead.
-			if organization.personal {
+			if is_own_account(organization) {
+				profile = profile
+					.undeletable("It goes when you delete your account, on the Account page.")
+					// Nor can its owner leave it: it's theirs while the
+					// account is.
+					.unleavable("Your personal account stays while your account does.");
+			} else if organization.personal {
+				// Someone else's, which the person was invited to: it
+				// isn't theirs, and goes with the account it's named for.
 				profile = profile.undeletable(
 					"A personal organisation goes when the account it's named for is deleted.",
 				);
-
-				// Nor can its owner leave it: it's theirs while the
-				// account is.
-				if organization.role == leptoskit_cloud::access::Role::Owner {
-					profile = profile.unleavable(
-						"It's your own organisation, named for your username: it stays yours while \
-						 your account does.",
-					);
-				}
 			} else if let Some(projects) = console
 				.projects
 				.data()
@@ -432,6 +442,62 @@ fn on_an_app() -> bool {
 	use_context::<Console>().is_some_and(|console| console.on_an_app())
 }
 
+/// Whether the organisation in the settings address is the person's own,
+/// from the console's `whoami`; `false` before it has loaded, so the page
+/// says what it always did until it knows.
+fn personal_in_route() -> bool {
+	if on_an_app() {
+		return false;
+	}
+
+	let Some(console) = use_context::<Console>() else {
+		return false;
+	};
+	let navigation = console.navigation();
+	let Route::OrgSettings(route) = leptoskit::reactive::untrack(|| navigation.current()) else {
+		return false;
+	};
+
+	personal_in(&console, &route.org)
+}
+
+/// Whether `organization` is the person's own account: their personal
+/// organisation, where they're the owner. A personal organisation is
+/// `personal` for everyone in it, so someone invited to Ana's is in an
+/// organisation to them, and keeps its words. The summary can't tell an
+/// owner added later from the person it's named for, so a co-owner reads it
+/// as their own account too.
+#[must_use]
+pub fn is_own_account(organization: &OrganizationSummary) -> bool {
+	organization.personal && organization.role == leptoskit_cloud::access::Role::Owner
+}
+
+/// Whether `slug` is the person's own account ([`is_own_account`]), as
+/// `whoami` has it.
+#[must_use]
+pub fn personal_in(console: &Console, slug: &str) -> bool {
+	console
+		.whoami
+		.with_data(|me| {
+			me.organizations
+				.iter()
+				.find(|organization| organization.slug == slug)
+				.is_some_and(is_own_account)
+		})
+		.unwrap_or(false)
+}
+
+/// The settings page's name, wherever it's named: someone's own account
+/// isn't an organisation to them.
+#[must_use]
+pub const fn settings_title(personal: bool) -> &'static str {
+	if personal {
+		"Personal account settings"
+	} else {
+		"Organisation settings"
+	}
+}
+
 /// `text` with the console's spelling of "organisation".
 fn spelled(text: &str) -> String {
 	text.replace("organization", "organisation")
@@ -474,6 +540,11 @@ impl Messages for Words {
 			return "That code didn't match, or it has expired. Check it and enter it again, or \
 			        send a new one."
 				.to_owned();
+		}
+
+		// A username someone else has, in the words the field is labelled in.
+		if error.error == "slug_taken" && personal_in_route() {
+			return "Another account already has that username; choose another.".to_owned();
 		}
 
 		spelled(&English.error(error))
@@ -533,11 +604,16 @@ impl Messages for Words {
 			.to_owned()
 	}
 	// The console calls an organisation's short name its slug, as the New
-	// project and New organisation forms and the command line do. An app's
-	// own organisations keep the drop-in's words.
+	// project and New organisation forms and the command line do; a
+	// personal account's is its username. An app's own organisations keep
+	// the drop-in's words.
 	fn organization_slug_label(&self) -> String {
 		if on_an_app() {
 			return English.organization_slug_label();
+		}
+
+		if personal_in_route() {
+			return "Username".to_owned();
 		}
 
 		"Slug".to_owned()
@@ -546,6 +622,13 @@ impl Messages for Words {
 	fn organization_slug_hint(&self) -> String {
 		if on_an_app() {
 			return English.organization_slug_hint();
+		}
+
+		if personal_in_route() {
+			return "Your address in the console and on the command line: lower-case letters, \
+			        digits and hyphens. A new username changes both, so old links and scripts \
+			        stop working."
+				.to_owned();
 		}
 
 		"Its address in the console and on the command line: lower-case letters, digits and \
@@ -560,11 +643,33 @@ impl Messages for Words {
 			return English.organization_slug_problem(slug);
 		}
 
-		super::organizations::slug_for("", Some(slug)).1
+		let problem = super::organizations::slug_for("", Some(slug)).1?;
+
+		if !personal_in_route() {
+			return Some(problem);
+		}
+
+		// Called a username here, up to the suggestion in backticks, which
+		// is a slug as it is.
+		let (words, suggestion) = problem
+			.split_once('`')
+			.map_or((problem.as_str(), None), |(words, rest)| {
+				(words, Some(rest))
+			});
+		let words = words.replace("slug", "username");
+
+		Some(match suggestion {
+			Some(suggestion) => format!("{words}`{suggestion}"),
+			None => words,
+		})
 	}
 	fn organization_profile_description(&self) -> String {
 		if on_an_app() {
 			return English.organization_profile_description();
+		}
+
+		if personal_in_route() {
+			return "Your username, name and logo. People you invite see them.".to_owned();
 		}
 
 		"Its name, slug and logo, which everyone in it sees.".to_owned()
@@ -642,22 +747,34 @@ impl Messages for Words {
 			return spelled(&English.organization_title());
 		}
 
-		"Organisation settings".to_owned()
+		settings_title(personal_in_route()).to_owned()
 	}
 
 	fn no_organization(&self) -> String {
 		spelled(&English.no_organization())
 	}
 	fn organization_profile_title(&self) -> String {
+		if personal_in_route() {
+			return "Personal account".to_owned();
+		}
+
 		spelled(&English.organization_profile_title())
 	}
 	fn leave_organization_title(&self) -> String {
+		if personal_in_route() {
+			return "Leave your personal account".to_owned();
+		}
+
 		spelled(&English.leave_organization_title())
 	}
 	fn leave_organization(&self) -> String {
 		spelled(&English.leave_organization())
 	}
 	fn delete_organization_title(&self) -> String {
+		if personal_in_route() {
+			return "Delete your personal account".to_owned();
+		}
+
 		spelled(&English.delete_organization_title())
 	}
 	fn delete_organization_description(&self) -> String {
