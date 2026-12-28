@@ -40,6 +40,29 @@ pub const SIGNING_KEY_ENV: &str = "LEPTOSKIT_CODEPUSH_SIGNING_KEY";
 /// approver key from when `--approver-key` is not given.
 pub const APPROVER_KEY_ENV: &str = "LEPTOSKIT_CODEPUSH_APPROVER_KEY";
 
+/// Resolves `--channel`: an explicit flag wins; otherwise with a flavor
+/// active, the flavor's `codepush.channel`; otherwise `"production"`.
+pub(super) fn effective_channel<'a>(
+	channel: Option<&'a str>,
+	config: &'a LeptoskitConfig,
+) -> &'a str {
+	if let Some(explicit) = channel {
+		return explicit;
+	}
+	if config.selected_flavor.is_some() {
+		return &config.codepush.channel;
+	}
+	"production"
+}
+
+fn resolve_channel(channel: Option<&str>) -> Result<String> {
+	if let Some(explicit) = channel {
+		return Ok(explicit.to_owned());
+	}
+	let (config, _) = LeptoskitConfig::load()?;
+	Ok(effective_channel(None, &config).to_owned())
+}
+
 /// Runs a code push subcommand.
 pub fn run(command: CodepushCommand) -> Result<()> {
 	match command {
@@ -50,14 +73,17 @@ pub fn run(command: CodepushCommand) -> Result<()> {
 			platform,
 			mandatory,
 			signing_key,
-		} => release(
-			&from,
-			&store,
-			&channel,
-			platform,
-			mandatory,
-			signing_key.as_deref(),
-		),
+		} => {
+			let channel = resolve_channel(channel.as_deref())?;
+			release(
+				&from,
+				&store,
+				&channel,
+				platform,
+				mandatory,
+				signing_key.as_deref(),
+			)
+		}
 		CodepushCommand::Rollout(args) => args.run(),
 		CodepushCommand::Keygen { out, approver } => keygen(&out, approver),
 		CodepushCommand::Approve {
@@ -77,7 +103,7 @@ pub fn run(command: CodepushCommand) -> Result<()> {
 				(Some(path), ..) => approvals::Target::Container(path),
 				(None, Some(version), Some(build)) => approvals::Target::Store {
 					store,
-					channel,
+					channel: resolve_channel(channel.as_deref())?,
 					platform,
 					version,
 					build,
@@ -100,13 +126,19 @@ pub fn run(command: CodepushCommand) -> Result<()> {
 			channel,
 			platform,
 			location,
-		} => publish(&store, &channel, platform, &location),
+		} => {
+			let channel = resolve_channel(channel.as_deref())?;
+			publish(&store, &channel, platform, &location)
+		}
 		CodepushCommand::Pull {
 			store,
 			channel,
 			platform,
 			location,
-		} => pull(&store, &channel, platform, &location),
+		} => {
+			let channel = resolve_channel(channel.as_deref())?;
+			pull(&store, &channel, platform, &location)
+		}
 		CodepushCommand::Serve { store, dir, port } => serve(&store, &dir, port),
 		CodepushCommand::Check {
 			store,
@@ -114,7 +146,10 @@ pub fn run(command: CodepushCommand) -> Result<()> {
 			platform,
 			version,
 			build,
-		} => check(&store, &channel, platform, &version, build),
+		} => {
+			let channel = resolve_channel(channel.as_deref())?;
+			check(&store, &channel, platform, &version, build)
+		}
 	}
 }
 
