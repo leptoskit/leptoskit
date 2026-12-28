@@ -30,13 +30,59 @@ const read = (name) =>
 /** Processes of an app that are this person's, by their number. */
 const running = (context, app) =>
 	context.sh("/usr/bin/pgrep", ["-x", app]).out.split("\n").filter(Boolean);
+const allowed = (context) =>
+	Object.keys(APPS).filter((app) => !context.without.includes(app));
 /** Finder always runs, and never quits here. */
-const quittable = Object.keys(APPS).filter((app) => app !== "Finder");
+const quittable = (context) =>
+	allowed(context).filter((app) => app !== "Finder");
+/** The processes that this suite started, which are the only ones it stops. */
+const started = new Set();
 
 /** Opens a file or a folder, without the windows of last time. */
 async function open(context, app, ...files) {
 	context.sh("/usr/bin/open", ["-F", "-a", app, ...files]);
 	await context.sleep(2000);
+	if (app !== "Finder") {
+		running(context, app).forEach((one) => started.add(one));
+	}
+}
+
+const isLocked = (context) =>
+	/ScreenIsLocked<\/key>\s*<true\/>/.test(
+		context.sh("/usr/sbin/ioreg", ["-n", "Root", "-d1", "-a"]).out,
+	);
+/** Seconds since anyone moved the mouse or pressed a key. */
+const idle = (context) =>
+	Number(
+		context.sh("/usr/sbin/ioreg", ["-r", "-d1", "-c", "IOHIDSystem"]).out
+			.match(/"HIDIdleTime" = (\d+)/)?.[1] ?? 0,
+	) / 1e9;
+/** Apps of the suite that a person has open. */
+const inUse = (context) =>
+	quittable(context).filter((app) =>
+		running(context, app).some((one) => !started.has(one))
+	);
+
+/**
+ * Waits while a person is at the Mac: until nothing was touched for two
+ * minutes, the screen is unlocked, and the apps are closed again.
+ */
+async function untouched(context) {
+	const pause = 5;
+	await context.sleep(pause * 1000);
+	let told = false;
+	while (
+		(told ? idle(context) < 120 : idle(context) < pause) ||
+		isLocked(context) || inUse(context).length
+	) {
+		if (!told) {
+			console.log(
+				`WAIT someone is using the Mac ${inUse(context).join(", ")}`,
+			);
+		}
+		told = true;
+		await context.sleep(pause * 1000);
+	}
 }
 
 /** What an app shows, as LeptosKit reads it. */
@@ -101,7 +147,7 @@ export default {
 	host: "127.0.0.1",
 	guard: (context) => ({
 		kind: "macos",
-		apps: Object.entries(APPS).flat(),
+		apps: allowed(context).flatMap((app) => [app, APPS[app]]),
 		site: `${context.site}/`,
 	}),
 	preamble: (context) =>
@@ -111,24 +157,25 @@ export default {
 	/** Refuses to start where a person is at work in one of the apps. */
 	async before(context) {
 		if (context.remote) throw new Error("the Mac suite runs on the Mac itself");
-		const busy = quittable.filter((app) => running(context, app).length);
+		const busy = inUse(context);
 		if (busy.length) {
 			throw new Error(
 				`${busy.join(", ")} is open; quit it first, because the tasks do`,
 			);
 		}
-		const session = context.sh("/usr/sbin/ioreg", ["-n", "Root", "-d1", "-a"]);
-		if (/ScreenIsLocked<\/key>\s*<true\/>/.test(session.out)) {
+		if (isLocked(context)) {
 			throw new Error("the screen is locked, and a locked Mac controls no app");
 		}
 	},
 	attached: () => true,
 	async reset(context) {
-		for (const app of quittable) {
+		await untouched(context);
+		for (const app of quittable(context)) {
 			for (const one of running(context, app)) {
-				context.sh("/bin/kill", [one]);
+				if (started.has(one)) context.sh("/bin/kill", [one]);
 			}
 		}
+		started.clear();
 		rmSync(FOLDER, { recursive: true, force: true });
 		mkdirSync(FOLDER, { recursive: true });
 		await context.sleep(500);

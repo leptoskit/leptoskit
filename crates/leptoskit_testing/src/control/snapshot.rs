@@ -844,8 +844,8 @@ pub fn render_snapshot(raw_xml: &str, options: &SnapshotOptions) -> Result<Snaps
 	})
 }
 
-fn parse_tree(xml: &str) -> Result<roxmltree::Document<'_>, Error> {
-	roxmltree::Document::parse(xml)
+pub(super) fn parse_tree(xml: &str) -> Result<roxmltree::Document<'_>, Error> {
+	roxmltree::Document::parse(xml.trim_start_matches('\u{feff}').trim())
 		.map_err(|error| Error::Response(format!("parsing accessibility tree XML: {error}")))
 }
 
@@ -1393,12 +1393,7 @@ fn is_suppressed_duplicate_label(
 		&& !fields.flags.has(NodeFlags::CHECKED)
 		&& !fields.flags.has(NodeFlags::SELECTED)
 		&& !fields.flags.has(NodeFlags::FOCUSED)
-		&& !has_actionable_descendant_iter(
-			xml,
-			ctx.flavor,
-			ctx.screen,
-			remaining_depth,
-		)
+		&& !has_actionable_descendant_iter(xml, ctx.flavor, ctx.screen, remaining_depth)
 }
 
 fn visit_walk_node<'a, 'input>(
@@ -1510,12 +1505,8 @@ fn visit_walk_node<'a, 'input>(
 	let mut child_actionable_only = false;
 
 	if actionable && !fields.flags.has(NodeFlags::SCROLLABLE) && fields.label.is_none() {
-		let collected = collect_non_actionable_labels_iter(
-			xml,
-			ctx.flavor,
-			ctx.screen,
-			remaining_depth,
-		);
+		let collected =
+			collect_non_actionable_labels_iter(xml, ctx.flavor, ctx.screen, remaining_depth);
 
 		if !collected.is_empty() {
 			fields.label = Some(collected.join(", "));
@@ -1672,7 +1663,12 @@ fn walk_and_format(
 	let left_out = (!budget.left_out.is_empty())
 		.then(|| "… there are texts too; `interactive` leaves them out".to_owned());
 
-	for line in note.into_iter().chain(keyboard).chain(outside).chain(left_out) {
+	for line in note
+		.into_iter()
+		.chain(keyboard)
+		.chain(outside)
+		.chain(left_out)
+	{
 		if budget.output_bytes + line.len() + OMITTED_TRAILER_RESERVE < MAX_OUTPUT_BYTES {
 			budget.output_bytes += line.len() + 1;
 			budget.lines.push(line);

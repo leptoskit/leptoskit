@@ -11,9 +11,14 @@ use std::fmt::Write as _;
 
 use roxmltree::Node;
 
+use super::Error;
 use super::refs::plain;
 use super::snapshot::Bounds;
 use super::snapshot::apple_bounds;
+use super::snapshot::parse_tree;
+use crate::capture::CaptureError;
+use crate::capture::Screenshot;
+use crate::capture::keep_only;
 
 const PREFIX: &str = "XCUIElementType";
 
@@ -96,8 +101,8 @@ fn is_input(item: &Item) -> bool {
 		item.role,
 		Some(
 			"checkbox"
-				| "colorwell" | "combobox"
-				| "datepicker"
+				| "colorwell"
+				| "combobox" | "datepicker"
 				| "popupbutton"
 				| "slider" | "stepper"
 				| "switch" | "textfield"
@@ -159,13 +164,15 @@ fn is_open_menu(node: Node<'_, '_>) -> bool {
 
 /// The buttons at the top left of a window, by the driver's name for them.
 fn window_button(node: Node<'_, '_>) -> Option<&'static str> {
-	Some(match node.attribute("identifier")?.strip_prefix("_XCUI:")? {
-		"CloseWindow" => "close window",
-		"MinimizeWindow" => "minimize window",
-		"FullScreenWindow" => "full screen",
-		"ZoomWindow" => "zoom window",
-		_ => return None,
-	})
+	Some(
+		match node.attribute("identifier")?.strip_prefix("_XCUI:")? {
+			"CloseWindow" => "close window",
+			"MinimizeWindow" => "minimize window",
+			"FullScreenWindow" => "full screen",
+			"ZoomWindow" => "zoom window",
+			_ => return None,
+		},
+	)
 }
 
 /// Whether a window is one that hides what is behind it. Some apps have
@@ -301,7 +308,7 @@ pub(super) fn tidy(root: Node<'_, '_>) -> Option<String> {
 /// The menu, and the ones above it, that has an item with this name (in the
 /// words of [`plain`]), and the item as the app calls it.
 pub(super) fn menu_with(tree: &str, wanted: &str) -> Option<(String, String)> {
-	let doc = roxmltree::Document::parse(tree.trim_start_matches('\u{feff}').trim()).ok()?;
+	let doc = parse_tree(tree).ok()?;
 	let item = doc.root_element().descendants().find(|node| {
 		node.is_element()
 			&& kind(*node) == "MenuItem"
@@ -315,6 +322,51 @@ pub(super) fn menu_with(tree: &str, wanted: &str) -> Option<(String, String)> {
 		.collect();
 	menus.reverse();
 	(!menus.is_empty()).then_some((menus.join(" > "), name(item)?))
+}
+
+/// The picture of a Mac's screen without what isn't this app's: a person has
+/// other windows open, and nobody asked for those.
+pub(super) fn only_app(picture: &[u8], tree: &str) -> Result<Vec<u8>, Error> {
+	let doc = parse_tree(tree)?;
+	let root = doc.root_element();
+	let bar = elements(root).find(|node| kind(*node) == "MenuBar");
+	let width = bar.map_or(0, |bar| frame(bar).x2);
+
+	if width <= 0 {
+		return Err(Error::Response(
+			"this app has no menu bar, which is what tells how large the screen is; `snapshot` \
+			 shows what is in the app"
+				.to_owned(),
+		));
+	}
+
+	let (pixels, _) = Screenshot::from_png(picture.to_vec())
+		.map_err(not_a_picture)?
+		.dimensions();
+	let scale = f64::from(pixels) / width as f64;
+	let on_picture = |place: Bounds| {
+		[place.x1, place.y1, place.x2, place.y2]
+			.map(|side| (side.max(0) as f64 * scale).round() as usize)
+	};
+	let parts: Vec<_> = root
+		.descendants()
+		.filter(|node| {
+			node.is_element()
+				&& matches!(
+					kind(*node),
+					"Window" | "Dialog" | "Sheet" | "Popover" | "Menu" | "MenuBarItem"
+				)
+		})
+		.map(frame)
+		.filter(|place| !place.is_empty() && place.x2 > 0 && place.x1 < width)
+		.map(on_picture)
+		.collect();
+
+	keep_only(picture, &parts).map_err(not_a_picture)
+}
+
+fn not_a_picture(error: CaptureError) -> Error {
+	Error::Response(error.to_string())
 }
 
 /// Where the app can be: the screen with the menu bar, and the parts of other
@@ -337,9 +389,10 @@ fn screen(root: Node<'_, '_>, windows: &[Node<'_, '_>]) -> Bounds {
 		y2: height,
 	};
 
-	windows.iter().map(|window| frame(*window)).fold(
-		main,
-		|screen, window| {
+	windows
+		.iter()
+		.map(|window| frame(*window))
+		.fold(main, |screen, window| {
 			if !main.is_empty() && holds(main, window) {
 				return screen;
 			}
@@ -350,8 +403,7 @@ fn screen(root: Node<'_, '_>, windows: &[Node<'_, '_>]) -> Bounds {
 				x2: screen.x2.max(window.x2),
 				y2: screen.y2.max(window.y2),
 			}
-		},
-	)
+		})
 }
 
 /// Whether an open menu is printed with something else: with the menu that it
@@ -488,7 +540,13 @@ fn read(node: Node<'_, '_>, depth: usize) -> Vec<Item> {
 		return Vec::new();
 	}
 
-	let inside = || named(elements(node).flat_map(|inner| read(inner, depth + 1)).collect());
+	let inside = || {
+		named(
+			elements(node)
+				.flat_map(|inner| read(inner, depth + 1))
+				.collect(),
+		)
+	};
 
 	if let Some(label) = window_button(node) {
 		return vec![Item {
@@ -523,7 +581,9 @@ fn read(node: Node<'_, '_>, depth: usize) -> Vec<Item> {
 		"Image" if is_in_collection(node) && name(node).is_some() => vec![Item {
 			takes_input: true,
 			selected: is(node, "selected")
-				|| node.parent_element().is_some_and(|around| is(around, "selected")),
+				|| node
+					.parent_element()
+					.is_some_and(|around| is(around, "selected")),
 			id: None,
 			inside: inside(),
 			..Item::new(node).role("icon")
@@ -558,9 +618,9 @@ fn is_in_collection(node: Node<'_, '_>) -> bool {
 
 fn repeats_scroll_view(node: Node<'_, '_>) -> bool {
 	name(node).is_none()
-		&& node.parent_element().is_some_and(|around| {
-			kind(around) == "ScrollView" && frame(around) == frame(node)
-		})
+		&& node
+			.parent_element()
+			.is_some_and(|around| kind(around) == "ScrollView" && frame(around) == frame(node))
 }
 
 fn read_control(node: Node<'_, '_>, role: &'static str, inside: Vec<Item>) -> Item {
@@ -652,10 +712,12 @@ fn read_text(node: Node<'_, '_>, inside: Vec<Item>) -> Item {
 
 	// On a web page a heading's value is its level.
 	let is_heading = item.label.is_some()
-		&& matches!(item.value.as_deref(), Some("1" | "2" | "3" | "4" | "5" | "6"))
-		&& node
-			.ancestors()
-			.any(|outer| outer.is_element() && kind(outer) == "WebView");
+		&& matches!(
+			item.value.as_deref(),
+			Some("1" | "2" | "3" | "4" | "5" | "6")
+		) && node
+		.ancestors()
+		.any(|outer| outer.is_element() && kind(outer) == "WebView");
 
 	if is_heading {
 		item.value = None;
@@ -784,7 +846,8 @@ mod tests {
 		};
 		for file in files.split(' ') {
 			let xml = std::fs::read_to_string(file).unwrap();
-			let result = crate::control::snapshot::render_snapshot(&xml, &Default::default()).unwrap();
+			let result =
+				crate::control::snapshot::render_snapshot(&xml, &Default::default()).unwrap();
 			println!("=== {file}\n{}\n", result.output);
 		}
 	}

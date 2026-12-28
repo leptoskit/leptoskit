@@ -45,6 +45,7 @@ const options = {
 	host: "",
 	app: "",
 	browser: "",
+	without: "",
 };
 
 for (let index = 2; index < process.argv.length; index += 2) {
@@ -172,6 +173,8 @@ const context = {
 	events: site.events,
 	sh: options.remote ? shOn(options.remote) : sh,
 	sleep,
+	/** Apps to leave alone, because someone has their own things open there. */
+	without: options.without.split(",").map((app) => app.trim()).filter(Boolean),
 	lk: (args) =>
 		sh(lk, options.remote ? [...args, "--remote", options.remote] : args),
 	here,
@@ -184,7 +187,7 @@ if (options.app && !context.sh("ls", ["-d", options.app]).ok) {
 
 const wanted = options.filter ? new RegExp(options.filter) : undefined;
 const tasks = suite.tasks(context).filter((task) =>
-	!wanted || wanted.test(task.id)
+	(!wanted || wanted.test(task.id)) && !context.without.includes(task.app)
 );
 const results = [];
 

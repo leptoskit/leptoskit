@@ -53,7 +53,11 @@ const NAMED: &[(&[&str], char, &str)] = &[
 	(&["tab"], '\u{e004}', "TAB"),
 	(&["escape", "esc"], '\u{e00c}', "ESCAPE"),
 	(&["backspace"], '\u{e003}', "DEL"),
-	(&["delete", "del", "forwarddelete"], '\u{e017}', "FORWARD_DEL"),
+	(
+		&["delete", "del", "forwarddelete"],
+		'\u{e017}',
+		"FORWARD_DEL",
+	),
 	(&["space"], ' ', "SPACE"),
 	(&["up", "arrowup"], '\u{e013}', "DPAD_UP"),
 	(&["down", "arrowdown"], '\u{e015}', "DPAD_DOWN"),

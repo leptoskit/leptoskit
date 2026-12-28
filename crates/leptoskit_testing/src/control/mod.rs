@@ -1349,10 +1349,14 @@ impl ExecutionContext {
 			} => Err(refs::expectation_error()),
 			Step::ExpectVisible {
 				locator: locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
-			} if self.expects_from_tree(locator) => self.expect(locator, true).map(|()| StepValue::default()),
+			} if self.expects_from_tree(locator) => {
+				self.expect(locator, true).map(|()| StepValue::default())
+			}
 			Step::ExpectAbsent {
 				locator: locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
-			} if self.expects_from_tree(locator) => self.expect(locator, false).map(|()| StepValue::default()),
+			} if self.expects_from_tree(locator) => {
+				self.expect(locator, false).map(|()| StepValue::default())
+			}
 			Step::ExpectText {
 				locator: locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
 				text,
@@ -1381,7 +1385,7 @@ impl ExecutionContext {
 				.dismiss_alert()
 				.map(|()| StepValue::default()),
 			Step::Screenshot { label } => {
-				let bytes = self.driver()?.screenshot_png()?;
+				let bytes = self.picture()?;
 				let path = self.save_png(index, label, &bytes)?;
 				Ok(StepValue {
 					value: None,
@@ -1749,6 +1753,20 @@ impl ExecutionContext {
 		}
 
 		turned
+	}
+
+	/// What the session shows: the browser's page, the phone's screen, or of a
+	/// Mac's screen only the app.
+	fn picture(&mut self) -> Result<Vec<u8>, Error> {
+		let is_mac = self.target.kind == TargetKind::Macos;
+		let driver = self.driver()?;
+		let picture = driver.screenshot_png()?;
+
+		if is_mac {
+			mac::only_app(&picture, &driver.source()?)
+		} else {
+			Ok(picture)
+		}
 	}
 
 	/// Validates the PNG and writes it under a sanitized label.
@@ -2119,11 +2137,12 @@ impl ControlDriver for NativeTester {
 
 		let result = match failure {
 			// The step error was already recorded; this run only asks the
-			// session to retain its evidence and end.
-			Some(_) => tester.finish::<()>(Err(crate::webdriver::Error::Assertion(
+			// session to retain its evidence and end. On a Mac that would be a
+			// picture of everything a person has open.
+			Some(_) if !is_mac(&tester) => tester.finish::<()>(Err(crate::webdriver::Error::Assertion(
 				"a control step failed; see the outcome".to_owned(),
 			))),
-			None => tester.finish::<()>(Ok(())),
+			_ => tester.finish::<()>(Ok(())),
 		};
 
 		match result {

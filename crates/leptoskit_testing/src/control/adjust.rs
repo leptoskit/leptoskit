@@ -56,9 +56,7 @@ impl ExecutionContext {
 			(
 				TargetKind::IosSimulator | TargetKind::IosDevice | TargetKind::Macos,
 				Some("slider"),
-			) => {
-				self.slide(found, position(wanted)?)?
-			}
+			) => self.slide(found, position(wanted)?)?,
 			(TargetKind::Android, Some("slider")) => {
 				self.touch_at(found, along(found.bounds(), position(wanted)?, 0))?;
 				return Ok(Some(StepValue::text(format!(

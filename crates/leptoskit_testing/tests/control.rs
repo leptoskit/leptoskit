@@ -684,6 +684,8 @@ fn a_native_journey_runs_through_the_shared_session() {
 			"GET /session/n/screenshot ",
 			json!(base64::engine::general_purpose::STANDARD.encode(&bytes)),
 		),
+		// Where the app is on that picture.
+		reply("GET /session/n/source ", json!(MAC_XML)),
 		reply("GET /session/n/source ", json!("<app><button/></app>")),
 		reply("DELETE /session/n ", Value::Null),
 	]);
@@ -1024,20 +1026,58 @@ fn a_row_of_a_list_on_a_mac_is_scrolled_to_at_once() {
 }
 
 #[test]
-fn an_item_of_a_closed_menu_says_where_it_is() {
-	let failed = || {
+fn a_picture_of_a_mac_shows_only_the_app() {
+	// Half the size of the screen, all white.
+	let (width, height) = (600, 400);
+	let mut white = Vec::new();
+	let mut encoder = png::Encoder::new(&mut white, width, height);
+	encoder.set_color(png::ColorType::Rgb);
+	encoder
+		.write_header()
+		.unwrap()
+		.write_image_data(&vec![255; (width * height * 3) as usize])
+		.unwrap();
+
+	let (endpoint, server) = server(vec![
+		reply("GET /status ", json!({"ready": true})),
+		reply("POST /session ", json!({"sessionId": "s"})),
+		reply("POST /session/s/timeouts ", Value::Null),
 		reply(
 			"GET /session/s/screenshot ",
-			json!(base64::engine::general_purpose::STANDARD.encode(png())),
-		)
-	};
+			json!(base64::engine::general_purpose::STANDARD.encode(&white)),
+		),
+		mac_screen(200, ""),
+		reply("DELETE /session/s ", Value::Null),
+	]);
+	let outcome = leptoskit_testing::control::run(&Document {
+		schema_version: 1,
+		target: macos_driver_target(endpoint, &std::env::temp_dir()),
+		steps: vec![Step::Screenshot {
+			label: "app".to_owned(),
+		}],
+	});
+	assert!(outcome.passed, "{:?}", outcome.error);
+	server.join().unwrap();
+
+	let file = std::fs::File::open(outcome.steps[0].artifact.as_ref().unwrap()).unwrap();
+	let mut reader = png::Decoder::new(file).read_info().unwrap();
+	let mut pixels = vec![0; reader.output_buffer_size()];
+	reader.next_frame(&mut pixels).unwrap();
+	let is_shown = |x: u32, y: u32| pixels[((y * width + x) * 3) as usize] == 255;
+	// The window is from 100,100 to 500,400 and the menu from 60,0 to 100,24.
+	assert!(is_shown(50, 50) && is_shown(249, 199) && is_shown(30, 0));
+	assert!(!is_shown(49, 50) && !is_shown(250, 199) && !is_shown(29, 0));
+	assert!(!is_shown(599, 399));
+	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
+}
+
+#[test]
+fn an_item_of_a_closed_menu_says_where_it_is() {
 	let (_, said) = on_the_mac(
 		Step::Tap {
 			locator: Locator::Text("Export".to_owned()),
 		},
 		vec![
-			mac_screen(200, ""),
-			failed(),
 			mac_screen(200, ""),
 			reply("DELETE /session/s ", Value::Null),
 		],
@@ -1253,12 +1293,6 @@ fn driver_snapshot_unchanged_and_pinned_ref_enforcement() {
 		reply("GET /session/s4/source ", json!(DRIVER_SNAPSHOT_XML)),
 		reply("GET /session/s4/source ", json!(DRIVER_SNAPSHOT_XML)),
 		reply("POST /session/s4/execute/sync ", Value::Null),
-		// Failure evidence captured by NativeTester::close on step 2's error.
-		reply(
-			"GET /session/s4/screenshot ",
-			json!(base64::engine::general_purpose::STANDARD.encode(png())),
-		),
-		reply("GET /session/s4/source ", json!(DRIVER_SNAPSHOT_XML)),
 		reply("DELETE /session/s4 ", Value::Null),
 	]);
 	let target4 = macos_driver_target(endpoint4, &artifacts_root);

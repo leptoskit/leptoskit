@@ -1252,14 +1252,8 @@ fn needs_inventory(command: &DeviceCommand) -> bool {
 			local,
 			app,
 			..
-		} => open_url_target(
-			*kind,
-			device.clone(),
-			remote.clone(),
-			*local,
-			app.clone(),
-		)
-		.needs_inventory(),
+		} => open_url_target(*kind, device.clone(), remote.clone(), *local, app.clone())
+			.needs_inventory(),
 		other => target_args(other).is_some_and(TargetArgs::needs_inventory),
 	}
 }

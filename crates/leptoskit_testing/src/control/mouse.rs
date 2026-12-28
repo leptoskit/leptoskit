@@ -106,9 +106,7 @@ fn scroll_areas(screen: &SnapshotResult) -> Vec<Bounds> {
 					.is_some_and(|value| value.ends_with("behind another window"));
 				window = window.or(Some(entry.bounds));
 			}
-			Some("scroll" | "list" | "webview")
-				if !is_behind && !areas.contains(&entry.bounds) =>
-			{
+			Some("scroll" | "list" | "webview") if !is_behind && !areas.contains(&entry.bounds) => {
 				areas.push(entry.bounds);
 			}
 			_ => {}
