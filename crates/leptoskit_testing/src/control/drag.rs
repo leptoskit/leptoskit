@@ -277,6 +277,10 @@ impl ExecutionContext {
 
 	/// How long the finger rests on what it picks up.
 	fn hold_for(&mut self, place: &DragPlace) -> Result<u64, Error> {
+		if self.target.kind == TargetKind::Macos {
+			return Ok(super::mouse::REST_MS);
+		}
+
 		if !self.is_apple_phone() {
 			return Ok(HOLD_MS);
 		}

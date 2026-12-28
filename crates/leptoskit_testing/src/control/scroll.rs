@@ -108,6 +108,31 @@ fn mentions(entry: &RefEntry, locator: &Locator) -> bool {
 	}
 }
 
+/// What the screen shows of what `locator` names. A name that is further on is
+/// meant more likely than a sentence here that has the word.
+pub(super) fn found_on<'a>(screen: &'a SnapshotResult, locator: &Locator) -> Option<&'a RefEntry> {
+	let named = closest(&screen.shown, locator);
+	let is_beside = way_to(screen, locator).is_some();
+	let open = || screen.shown.iter().filter(|entry| !entry.covered);
+
+	open()
+		.find(|entry| named.contains(entry))
+		.or_else(|| open().find(|entry| !is_beside && mentions(entry, locator)))
+}
+
+pub(super) fn not_found(locator: &Locator) -> Error {
+	let what = match locator {
+		Locator::Text(text) => format!("the text {text:?}"),
+		Locator::Id(id) | Locator::AccessibilityId(id) => format!("the id {id:?}"),
+		_ => "that".to_owned(),
+	};
+
+	Error::Timeout(format!(
+		"scrolled to the end without finding {what}; take a snapshot to see where the screen is \
+		 now"
+	))
+}
+
 impl ExecutionContext {
 	pub(super) fn drag(&mut self, start: Point, end: Point) -> Result<(), Error> {
 		if self.reads_tree() && self.target.kind == TargetKind::Android {
@@ -174,6 +199,12 @@ impl ExecutionContext {
 			),
 		};
 
+		if self.target.kind == TargetKind::Macos {
+			return self
+				.scroll_by_wheel(area, direction, share)
+				.map(|moved| scrolled(direction, moved));
+		}
+
 		let (before, _) = self.read_settled(&SnapshotOptions::default(), false)?;
 		let area = area.unwrap_or_else(|| page(&before));
 		let mut left = share;
@@ -205,6 +236,10 @@ impl ExecutionContext {
 			));
 		}
 
+		if self.target.kind == TargetKind::Macos {
+			return self.scroll_by_wheel_to(locator, direction);
+		}
+
 		let (mut screen, _) = self.read_settled(&SnapshotOptions::default(), false)?;
 		// The name itself further on is meant more likely than a sentence here
 		// that has the word.
@@ -218,15 +253,8 @@ impl ExecutionContext {
 		for direction in directions {
 			for _ in 0..MAX_SCROLLS {
 				let area = page(&screen);
-				let named = closest(&screen.shown, locator);
-				let on_screen = named
-					.iter()
-					.chain(screen.shown.iter().filter(|entry| {
-						way_to(&screen, locator).is_none() && mentions(entry, locator)
-					}))
-					.find(|entry| !entry.covered);
 
-				if let Some(entry) = on_screen {
+				if let Some(entry) = found_on(&screen, locator) {
 					let (x, y) = entry.bounds.center();
 					// Out from under a bar at the edge, if there is more to
 					// scroll.
@@ -263,20 +291,11 @@ impl ExecutionContext {
 			}
 		}
 
-		let what = match locator {
-			Locator::Text(text) => format!("the text {text:?}"),
-			Locator::Id(id) | Locator::AccessibilityId(id) => format!("the id {id:?}"),
-			_ => "that".to_owned(),
-		};
-
-		Err(Error::Timeout(format!(
-			"scrolled to the end without finding {what}; take a snapshot to see where the screen \
-			 is now"
-		)))
+		Err(not_found(locator))
 	}
 
-	/// Goes back one page: Android's back button, the browser's, or an iPhone
-	/// app's own back button or edge swipe.
+	/// Goes back one page: Android's back button, the browser's, an iPhone
+	/// app's own back button or edge swipe, or a Mac's key for it.
 	pub(super) fn back(&mut self) -> Result<StepValue, Error> {
 		match self.target.kind {
 			TargetKind::Android => {
@@ -321,6 +340,14 @@ impl ExecutionContext {
 				self.driver()?
 					.execute("history.back()", &serde_json::Value::Null)?;
 				Ok(StepValue::default())
+			}
+			TargetKind::Macos => {
+				self.press_key("cmd+[")?;
+				Ok(StepValue::text(
+					"pressed cmd+[, which goes back in Finder, Safari, and most apps that have \
+					 pages"
+						.to_owned(),
+				))
 			}
 			kind => Err(Error::Configuration(format!(
 				"{} apps have no common way back; press a key or tap a button instead",

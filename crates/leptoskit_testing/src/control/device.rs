@@ -21,6 +21,7 @@ use super::remote::Remote;
 use super::snapshot;
 use super::tools;
 use crate::capture::Screenshot;
+use crate::native::Application;
 
 fn device_id(target: &Target) -> Result<&str, Error> {
 	target
@@ -1039,14 +1040,46 @@ pub(crate) fn open_url_command(
 			let command = tools::simctl_command(remote, &["openurl", id, url], &[])?;
 			Ok(("simctl", command))
 		}
+		TargetKind::Macos => Ok(("open", mac_open_url(target, remote, url)?)),
 		kind => Err(Error::Configuration(format!(
-			"open_url is not supported on {} (supported on android and ios_simulator)",
+			"open_url is not supported on {} (supported on android, ios_simulator, and macos)",
 			kind.as_str()
 		))),
 	}
 }
 
-/// Opens a URL or deep link on an Android device or iOS simulator.
+/// `open <url>` on a Mac, in the target's app when it has one.
+fn mac_open_url(target: &Target, remote: Option<&Remote>, url: &str) -> Result<Command, Error> {
+	if url.starts_with('-') {
+		return Err(Error::Configuration(format!("{url:?} is not a url")));
+	}
+
+	let mut arguments = Vec::new();
+
+	if let Some(Application::Identifier(app)) = &target.application {
+		arguments.extend(["-b".to_owned(), app.clone()]);
+	}
+
+	arguments.push(url.to_owned());
+
+	match remote {
+		None => {
+			let mut command = Command::new("open");
+			command.args(arguments);
+			Ok(command)
+		}
+		Some(remote) if remote.is_ssh() => {
+			remote::ssh_exec_command(remote, &[], "open", &arguments)
+		}
+		Some(remote) => Err(Error::Configuration(format!(
+			"a Mac isn't reached through adb:// remote {:?}",
+			remote.name
+		))),
+	}
+}
+
+/// Opens a URL or deep link on an Android device, an iOS simulator, or a Mac:
+/// there in the target's app, or else in the default browser.
 pub fn open_url(
 	target: &Target,
 	remote: Option<&Remote>,
@@ -2746,6 +2779,27 @@ mod plan_tests {
 	}
 
 	#[test]
+	fn a_mac_opens_a_url_in_the_app_that_is_controlled() {
+		let words = |target: &Target, url: &str| {
+			let (_, command) = super::open_url_command(target, None, url)?;
+			Ok::<_, Error>(format!("{command:?}"))
+		};
+		let mut mac = target(TargetKind::Macos, None);
+		assert_eq!(
+			words(&mac, "https://example.com/?a=1&b=2").unwrap(),
+			r#""open" "https://example.com/?a=1&b=2""#
+		);
+		mac.application = Some(crate::native::Application::Identifier(
+			"com.apple.Safari".to_owned(),
+		));
+		assert_eq!(
+			words(&mac, "https://example.com").unwrap(),
+			r#""open" "-b" "com.apple.Safari" "https://example.com""#
+		);
+		assert!(words(&mac, "-a Terminal").is_err());
+	}
+
+	#[test]
 	fn new_tool_commands_reject_unsupported_targets_and_preserve_shell_quoting() {
 		// Unsupported targets fail with a clear "not supported on <kind>" message.
 		for unsupported in [
@@ -2756,10 +2810,14 @@ mod plan_tests {
 			TargetKind::Web,
 		] {
 			let t = target(unsupported, Some("id"));
-			let err = super::open_url_command(&t, None, "https://example.com")
-				.unwrap_err()
-				.to_string();
-			assert!(err.contains("not supported on"), "{unsupported:?}: {err}");
+
+			if unsupported != TargetKind::Macos {
+				let err = super::open_url_command(&t, None, "https://example.com")
+					.unwrap_err()
+					.to_string();
+				assert!(err.contains("not supported on"), "{unsupported:?}: {err}");
+			}
+
 			let err = super::set_appearance_command(&t, None, super::Appearance::Dark)
 				.unwrap_err()
 				.to_string();

@@ -4,7 +4,9 @@
 //! Phones are read the way `snapshot` prints them, so whatever a snapshot
 //! shows can be named: a wide switch is touched where it toggles, a cell and
 //! the button that fills it are one element, and what a sheet covers isn't
-//! there. Desktops and browsers look names up in their driver.
+//! there. So are the texts of a Mac's apps, whose driver also knows ids that a
+//! snapshot leaves out. Other desktops and browsers look names up in their
+//! driver.
 
 use std::fmt::Write as _;
 use std::hash::DefaultHasher;
@@ -21,6 +23,8 @@ use super::StepValue;
 use super::TargetKind;
 use super::device;
 use super::gestures;
+use super::mac;
+use super::mouse;
 use super::scroll::Direction;
 use super::snapshot;
 use super::snapshot::Bounds;
@@ -125,7 +129,13 @@ impl Wants {
 			entry.actionable
 				&& match self {
 					Self::Touch => role != "text",
-					Self::Value => matches!(role, "textfield" | "slider" | "picker" | "select"),
+					Self::Value => matches!(
+						role,
+						"combobox"
+							| "datepicker" | "picker"
+							| "popupbutton" | "select"
+							| "slider" | "textfield"
+					),
 				}
 		};
 
@@ -190,6 +200,13 @@ impl ExecutionContext {
 			TargetKind::Android => self.driver.is_none(),
 			_ => false,
 		}
+	}
+
+	/// Whether an expectation about `locator` is answered from the tree. Most
+	/// ids of a Mac's app are only in its driver.
+	pub(super) fn expects_from_tree(&self, locator: &Locator) -> bool {
+		self.reads_tree()
+			|| (self.target.kind == TargetKind::Macos && matches!(locator, Locator::Text(_)))
 	}
 
 	/// Reads the screen and prints it with `options`.
@@ -296,7 +313,7 @@ impl ExecutionContext {
 			seen = self.read_tree(options, use_driver)?;
 		}
 
-		if !self.is_apple_phone() {
+		if !self.is_apple_phone() && self.target.kind != TargetKind::Macos {
 			return Ok(seen);
 		}
 
@@ -562,11 +579,53 @@ impl ExecutionContext {
 			}
 
 			if Instant::now() >= deadline {
-				return Err(missing(locator, &now));
+				return Err(self
+					.closed_menu(locator)
+					.unwrap_or_else(|| missing(locator, &now)));
 			}
 
 			std::thread::sleep(POLL);
 		}
+	}
+
+	/// Says which closed menu of a Mac's app has the item that `locator` names.
+	fn closed_menu(&mut self, locator: &Locator) -> Option<Error> {
+		let Locator::Text(text) = locator else {
+			return None;
+		};
+
+		if self.target.kind != TargetKind::Macos {
+			return None;
+		}
+
+		let tree = self.driver().ok()?.source().ok()?;
+		let (menu, item) = mac::menu_with(&tree, &plain(text))?;
+		Some(Error::Timeout(format!(
+			"{item:?} is in the closed menu {menu:?}; tap {menu:?} first"
+		)))
+	}
+
+	/// The element with an id that the snapshot of a Mac's app shows, if any.
+	fn find_shown_id(&mut self, locator: &Locator) -> Result<Option<Found>, Error> {
+		// What the tree can't tell, the driver still may.
+		let Ok((now, source)) = self.read_settled(&SnapshotOptions::default(), false) else {
+			return Ok(None);
+		};
+		let mut matches = matching(&now.shown, locator);
+
+		if matches.len() != 1 {
+			return Ok(None);
+		}
+
+		let entry = matches.remove(0);
+		let (x, y) = entry.bounds.center();
+		Ok(Some(Found {
+			source,
+			id: String::new(),
+			entry,
+			x,
+			y,
+		}))
 	}
 
 	/// Finds what a step acts on, or nothing when the driver has to look it up
@@ -582,6 +641,14 @@ impl ExecutionContext {
 				if self.reads_tree() =>
 			{
 				self.find_named(locator, wants).map(Some)
+			}
+			Locator::Text(_) if self.target.kind == TargetKind::Macos => {
+				self.find_named(locator, wants).map(Some)
+			}
+			Locator::Id(_) | Locator::AccessibilityId(_)
+				if self.target.kind == TargetKind::Macos =>
+			{
+				self.find_shown_id(locator)
 			}
 			_ => Ok(None),
 		}
@@ -688,6 +755,11 @@ impl ExecutionContext {
 		locator: &Locator,
 		duration_ms: Option<u64>,
 	) -> Result<StepValue, Error> {
+		// What opens the menu of an element on a phone is the right button here.
+		if self.target.kind == TargetKind::Macos && duration_ms.is_none() {
+			return self.right_click(locator);
+		}
+
 		let duration = duration_ms.unwrap_or(gestures::HOLD_MS);
 		let Some(found) = self.find(locator)? else {
 			return self
@@ -711,6 +783,21 @@ impl ExecutionContext {
 		Ok(found.report("held"))
 	}
 
+	fn right_click(&mut self, locator: &Locator) -> Result<StepValue, Error> {
+		if let Some(found) = self.find(locator)? {
+			mouse::right_click(self.driver()?, found.x, found.y)?;
+			return Ok(found.report("right-clicked"));
+		}
+
+		let driver = self.driver()?;
+		let element = driver.element(locator)?;
+		driver.execute(
+			"macos: rightClick",
+			&serde_json::json!({ "elementId": element }),
+		)?;
+		Ok(StepValue::text(format!("right-clicked {}", name(locator))))
+	}
+
 	pub(super) fn enter_text(&mut self, locator: &Locator, text: &str) -> Result<StepValue, Error> {
 		let Some(found) = self.find_for(locator, Wants::Value)? else {
 			return self
@@ -724,6 +811,19 @@ impl ExecutionContext {
 		}
 
 		self.touch(&found)?;
+
+		if self.target.kind == TargetKind::Macos {
+			// The driver can't tell which input has the focus.
+			self.press_key("cmd+a")?;
+
+			if text.is_empty() {
+				self.press_key("backspace")?;
+			} else {
+				self.type_text(text)?;
+			}
+
+			return Ok(found.report("typed into"));
+		}
 
 		match found.source {
 			SnapshotSource::Adb => device::replace_text(
@@ -797,9 +897,11 @@ pub(super) fn plain(name: &str) -> String {
 			'\u{2018}' | '\u{2019}' => '\'',
 			'\u{201c}' | '\u{201d}' => '"',
 			'\u{a0}' | '\u{202f}' => ' ',
+			'\u{2010}' | '\u{2011}' => '-',
 			other => other,
 		})
 		.collect::<String>()
+		.trim_end_matches(['\u{2026}', '.', ':', ' '])
 		.to_lowercase()
 }
 

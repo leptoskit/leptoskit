@@ -53,7 +53,7 @@ const NAMED: &[(&[&str], char, &str)] = &[
 	(&["tab"], '\u{e004}', "TAB"),
 	(&["escape", "esc"], '\u{e00c}', "ESCAPE"),
 	(&["backspace"], '\u{e003}', "DEL"),
-	(&["delete", "del"], '\u{e017}', "FORWARD_DEL"),
+	(&["delete", "del", "forwarddelete"], '\u{e017}', "FORWARD_DEL"),
 	(&["space"], ' ', "SPACE"),
 	(&["up", "arrowup"], '\u{e013}', "DPAD_UP"),
 	(&["down", "arrowdown"], '\u{e015}', "DPAD_DOWN"),
@@ -81,6 +81,17 @@ pub(crate) struct KeyPress {
 	/// The characters to press: one, or W3C codes given as they are.
 	key: String,
 	android: Option<&'static str>,
+}
+
+/// The key a Mac calls "delete" is the one others call "backspace".
+pub(super) fn on_a_mac(raw: &str) -> String {
+	let (held, key) = raw.split_at(raw.rfind('+').map_or(0, |plus| plus + 1));
+
+	if key.trim().eq_ignore_ascii_case("delete") {
+		format!("{held}backspace")
+	} else {
+		raw.to_owned()
+	}
 }
 
 impl KeyPress {

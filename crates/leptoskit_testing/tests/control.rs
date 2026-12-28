@@ -10,6 +10,7 @@ use std::io::ErrorKind;
 use std::io::Read;
 use std::io::Write;
 use std::net::TcpListener;
+use std::net::TcpStream;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -29,10 +30,24 @@ const ELEMENT_KEY: &str = "element-6066-11e4-a52e-4f735466cecf";
 struct Reply {
 	path: &'static str,
 	value: Value,
+	/// Whether the same request may come again before the next one does, as when
+	/// the screen is watched until nothing on it moves.
+	again: bool,
 }
 
 fn reply(path: &'static str, value: Value) -> Reply {
-	Reply { path, value }
+	Reply {
+		path,
+		value,
+		again: false,
+	}
+}
+
+fn screen(path: &'static str, tree: &str) -> Reply {
+	Reply {
+		again: true,
+		..reply(path, json!(tree))
+	}
 }
 
 /// One request per reply; panics on anything unexpected.
@@ -47,65 +62,100 @@ fn server_at(endpoint: &str, replies: Vec<Reply>) -> (String, std::thread::JoinH
 	let endpoint = format!("http://{}", listener.local_addr().unwrap());
 	let handle = std::thread::spawn(move || {
 		let mut bodies = Vec::new();
-		for expected in replies {
-			let deadline = Instant::now() + Duration::from_secs(10);
-			let mut stream = loop {
-				match listener.accept() {
-					Ok((stream, _)) => break stream,
-					Err(error)
-						if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline =>
-					{
-						std::thread::sleep(Duration::from_millis(5));
-					}
-					Err(error) => panic!("expected {}: {error}", expected.path),
-				}
-			};
+		let mut last: Option<Reply> = None;
 
-			stream.set_nonblocking(false).unwrap();
-			stream
-				.set_read_timeout(Some(Duration::from_secs(5)))
-				.unwrap();
-			let mut reader = BufReader::new(&stream);
-			let mut first = String::new();
-			reader.read_line(&mut first).unwrap();
-			assert!(
-				first.contains(expected.path),
-				"{first} should contain {}",
-				expected.path
-			);
-			let mut length = 0;
+		for expected in replies {
 			loop {
-				let mut line = String::new();
-				reader.read_line(&mut line).unwrap();
-				if line == "\r\n" {
-					break;
+				let mut stream = accept(&listener, expected.path);
+				let (first, sent) = request(&stream);
+				let is_again = !first.contains(expected.path)
+					&& last
+						.as_ref()
+						.is_some_and(|last| last.again && first.contains(last.path));
+
+				if let Some(last) = last.as_ref().filter(|_| is_again) {
+					answer(&mut stream, &last.value);
+					continue;
 				}
-				if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
-					length = value.trim().parse().unwrap();
-				}
+
+				assert!(
+					first.contains(expected.path),
+					"{first} should contain {}",
+					expected.path
+				);
+				bodies.push(sent);
+				answer(&mut stream, &expected.value);
+				break;
 			}
 
-			let mut bytes = vec![0; length];
-			reader.read_exact(&mut bytes).unwrap();
-			bodies.push(if bytes.is_empty() {
-				Value::Null
-			} else {
-				serde_json::from_slice(&bytes).unwrap()
-			});
-
-			let body = json!({"value": expected.value}).to_string();
-			write!(
-				stream,
-				"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
-				 {}\r\nConnection: close\r\n\r\n{body}",
-				body.len()
-			)
-			.unwrap();
+			last = Some(expected);
 		}
 
 		bodies
 	});
 	(endpoint, handle)
+}
+
+fn accept(listener: &TcpListener, expected: &str) -> TcpStream {
+	let deadline = Instant::now() + Duration::from_secs(10);
+
+	loop {
+		match listener.accept() {
+			Ok((stream, _)) => {
+				stream.set_nonblocking(false).unwrap();
+				stream
+					.set_read_timeout(Some(Duration::from_secs(5)))
+					.unwrap();
+				return stream;
+			}
+			Err(error) if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+				std::thread::sleep(Duration::from_millis(5));
+			}
+			Err(error) => panic!("expected {expected}: {error}"),
+		}
+	}
+}
+
+/// The first line of a request and its body.
+fn request(stream: &TcpStream) -> (String, Value) {
+	let mut reader = BufReader::new(stream);
+	let mut first = String::new();
+	reader.read_line(&mut first).unwrap();
+	let mut length = 0;
+
+	loop {
+		let mut line = String::new();
+		reader.read_line(&mut line).unwrap();
+
+		if line == "\r\n" {
+			break;
+		}
+
+		if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+			length = value.trim().parse().unwrap();
+		}
+	}
+
+	let mut bytes = vec![0; length];
+	reader.read_exact(&mut bytes).unwrap();
+	let body = if bytes.is_empty() {
+		Value::Null
+	} else {
+		serde_json::from_slice(&bytes).unwrap()
+	};
+
+	(first, body)
+}
+
+fn answer(stream: &mut TcpStream, value: &Value) {
+	let body = json!({ "value": value }).to_string();
+	write!(
+		stream,
+		"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: \
+		 close\r\n\r\n{body}",
+		body.len()
+	)
+	.unwrap();
 }
 
 fn png() -> Vec<u8> {
@@ -598,7 +648,9 @@ fn a_native_journey_runs_through_the_shared_session() {
 		// expect_visible.
 		reply("POST /session/n/elements ", json!([{ELEMENT_KEY: "field"}])),
 		reply("GET /session/n/element/field/displayed ", json!(true)),
-		// enter_text.
+		// enter_text: the app's snapshot doesn't show the id, so the driver has
+		// to find it.
+		screen("GET /session/n/source ", DRIVER_SNAPSHOT_XML),
 		reply("POST /session/n/elements ", json!([{ELEMENT_KEY: "field"}])),
 		reply("GET /session/n/element/field/displayed ", json!(true)),
 		reply("GET /session/n/element/field/enabled ", json!(true)),
@@ -607,9 +659,10 @@ fn a_native_journey_runs_through_the_shared_session() {
 		// type_text and press_key: one key action each.
 		reply("POST /session/n/actions ", Value::Null),
 		reply("POST /session/n/actions ", Value::Null),
-		// swipe: one pointer action.
-		reply("POST /session/n/actions ", Value::Null),
+		// swipe.
+		reply("POST /session/n/execute/sync ", Value::Null),
 		// tap: the button, then expect_text reads the title.
+		screen("GET /session/n/source ", DRIVER_SNAPSHOT_XML),
 		reply("POST /session/n/elements ", json!([{ELEMENT_KEY: "field"}])),
 		reply("GET /session/n/element/field/displayed ", json!(true)),
 		reply("GET /session/n/element/field/enabled ", json!(true)),
@@ -617,8 +670,8 @@ fn a_native_journey_runs_through_the_shared_session() {
 		reply("POST /session/n/elements ", json!([{ELEMENT_KEY: "field"}])),
 		reply("GET /session/n/element/field/displayed ", json!(true)),
 		reply("GET /session/n/element/field/text ", json!("hello")),
-		// expect_absent: no matches.
-		reply("POST /session/n/elements ", json!([])),
+		// expect_absent: no such text.
+		reply("GET /session/n/source ", json!(DRIVER_SNAPSHOT_XML)),
 		// alert_text, then accept and dismiss read before acting.
 		reply("GET /session/n/alert/text ", json!("Allow?")),
 		reply("GET /session/n/alert/text ", json!("Allow?")),
@@ -756,30 +809,31 @@ fn gesture_steps_reach_the_driver_as_pointer_actions() {
 	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
 }
 
+const EXECUTE: &str = "POST /session/s/execute/sync ";
+
+/// What the Mac's driver was told, as the command and its arguments.
+fn mac_command(request: &Value) -> (&str, &Value) {
+	(request["script"].as_str().unwrap(), &request["args"][0])
+}
+
 #[test]
-fn macos_pointer_actions_use_a_mouse_not_touch() {
+fn a_mac_is_controlled_with_the_commands_of_its_driver() {
 	let (endpoint, server) = server(vec![
 		reply("GET /status ", json!({"ready": true})),
 		reply("POST /session ", json!({"sessionId": "s"})),
 		reply("POST /session/s/timeouts ", Value::Null),
+		reply(EXECUTE, Value::Null),
 		reply("POST /session/s/actions ", Value::Null),
-		reply("POST /session/s/actions ", Value::Null),
-		reply("POST /session/s/actions ", Value::Null),
-		reply("POST /session/s/actions ", Value::Null),
-		reply("POST /session/s/actions ", Value::Null),
+		reply(EXECUTE, Value::Null),
+		reply(EXECUTE, Value::Null),
 		reply("DELETE /session/s ", Value::Null),
 	]);
-	let mut target = device_target(TargetKind::Macos, "ignored");
-	target.device = None;
-	target.application = Some(leptoskit_testing::native::Application::Identifier(
-		"dev.example.app".to_owned(),
-	));
-	target.endpoint = Some(endpoint);
 	let document = Document {
 		schema_version: 1,
-		target,
+		target: macos_driver_target(endpoint, &std::env::temp_dir()),
 		steps: vec![
-			Step::TapPoint { x: 200, y: 400 },
+			// On a second screen to the left.
+			Step::TapPoint { x: -200, y: 400 },
 			Step::LongPress {
 				x: 200,
 				y: 400,
@@ -788,19 +842,12 @@ fn macos_pointer_actions_use_a_mouse_not_touch() {
 			Step::Pan {
 				start: Point { x: 200, y: 400 },
 				end: Point { x: 280, y: 400 },
-				duration_ms: Some(300),
+				duration_ms: Some(400),
 			},
 			Step::Swipe {
 				start: Point { x: 10, y: 10 },
 				end: Point { x: 10, y: 40 },
 				duration_ms: Some(200),
-			},
-			Step::Pinch {
-				x: 200,
-				y: 400,
-				start_span: 80,
-				end_span: 160,
-				duration_ms: Some(300),
 			},
 		],
 	};
@@ -808,14 +855,198 @@ fn macos_pointer_actions_use_a_mouse_not_touch() {
 	assert!(outcome.passed, "{:?}", outcome.error);
 
 	let requests = server.join().unwrap();
+	assert_eq!(
+		mac_command(&requests[3]),
+		("macos: click", &json!({"x": -200, "y": 400}))
+	);
 
-	for request in &requests[3..=7] {
-		for source in request["actions"].as_array().unwrap() {
-			assert_eq!(source["parameters"]["pointerType"], "mouse", "{source}");
-		}
-	}
+	let hold = &requests[4]["actions"][0];
+	assert_eq!(hold["parameters"]["pointerType"], "mouse");
+	// The driver takes no move without a duration.
+	assert_eq!(hold["actions"][0]["duration"], 1);
+
+	let (script, pan) = mac_command(&requests[5]);
+	assert_eq!(script, "macos: clickAndDragAndHold");
+	assert_eq!((&pan["startX"], &pan["endX"]), (&json!(200), &json!(280)));
+	assert_eq!(pan["velocity"], 200.0);
+	assert_eq!(mac_command(&requests[6]).1["velocity"], 150.0);
 
 	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
+}
+
+/// A Mac's window with a list that has more rows than fit, a pop-up menu, and
+/// a closed menu in the menu bar. `{rows}` is where the first row is, and
+/// `{menu}` what is in the pop-up menu.
+const MAC_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<XCUIElementTypeApplication elementType="2" identifier="" label="" title="Demo" enabled="false" selected="false" x="0" y="0" width="0" height="0">
+  <XCUIElementTypeWindow elementType="4" identifier="_NS:10" label="" title="Trips" enabled="false" selected="false" x="100" y="100" width="400" height="300">
+    <XCUIElementTypePopUpButton elementType="14" identifier="_NS:20" label="" title="" value="Weekly" enabled="true" selected="false" x="180" y="140" width="120" height="24">{menu}</XCUIElementTypePopUpButton>
+    <XCUIElementTypeStaticText elementType="48" identifier="_NS:21" label="" title="" value="Repeat:" enabled="true" selected="false" x="110" y="140" width="60" height="24"/>
+    <XCUIElementTypeScrollView elementType="46" identifier="_NS:30" label="" title="" enabled="false" selected="false" x="100" y="200" width="400" height="200">
+      <XCUIElementTypeTable elementType="35" identifier="_NS:31" label="" title="" enabled="false" selected="false" x="100" y="{rows}" width="400" height="1000">
+        <XCUIElementTypeTableRow elementType="37" identifier="" label="" title="" enabled="false" selected="false" x="100" y="{rows}" width="400" height="40">
+          <XCUIElementTypeCell elementType="75" identifier="" label="" title="" enabled="false" selected="false" x="100" y="{rows}" width="400" height="40">
+            <XCUIElementTypeStaticText elementType="48" identifier="" label="" title="" value="Oslo" enabled="true" selected="false" x="110" y="{rows}" width="100" height="40"/>
+          </XCUIElementTypeCell>
+        </XCUIElementTypeTableRow>
+        <XCUIElementTypeTableRow elementType="37" identifier="" label="" title="" enabled="false" selected="false" x="100" y="{far}" width="400" height="40">
+          <XCUIElementTypeCell elementType="75" identifier="" label="" title="" enabled="false" selected="false" x="100" y="{far}" width="400" height="40">
+            <XCUIElementTypeStaticText elementType="48" identifier="" label="" title="" value="Zagreb" enabled="true" selected="false" x="110" y="{far}" width="100" height="40"/>
+          </XCUIElementTypeCell>
+        </XCUIElementTypeTableRow>
+      </XCUIElementTypeTable>
+    </XCUIElementTypeScrollView>
+  </XCUIElementTypeWindow>
+  <XCUIElementTypeMenuBar elementType="55" identifier="" label="" title="" enabled="false" selected="false" x="0" y="0" width="1200" height="24">
+    <XCUIElementTypeMenuBarItem elementType="56" identifier="" label="" title="File" enabled="true" selected="false" x="60" y="0" width="40" height="24">
+      <XCUIElementTypeMenu elementType="53" identifier="" label="" title="File" enabled="false" selected="false" x="0" y="800" width="0" height="0">
+        <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="Export…" enabled="true" selected="false" x="0" y="800" width="0" height="0"/>
+      </XCUIElementTypeMenu>
+    </XCUIElementTypeMenuBarItem>
+  </XCUIElementTypeMenuBar>
+</XCUIElementTypeApplication>"#;
+
+const MAC_MENU: &str = r#"<XCUIElementTypeMenu elementType="53" identifier="" label="" title="" enabled="false" selected="false" x="170" y="120" width="140" height="60">
+  <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="Weekly" enabled="true" selected="false" x="170" y="125" width="140" height="22"/>
+  <XCUIElementTypeMenuItem elementType="54" identifier="" label="" title="Monthly" enabled="true" selected="false" x="170" y="147" width="140" height="22"/>
+</XCUIElementTypeMenu>"#;
+
+fn mac_screen(rows: i64, menu: &str) -> Reply {
+	let tree = MAC_XML
+		.replace("{rows}", &rows.to_string())
+		.replace("{far}", &(rows + 800).to_string())
+		.replace("{menu}", menu);
+	screen("GET /session/s/source ", &tree)
+}
+
+/// Runs one step on the window above, and returns what the driver was told
+/// and what the step said.
+fn on_the_mac(step: Step, replies: Vec<Reply>) -> (Vec<Value>, Result<String, String>) {
+	let mut all = vec![
+		reply("GET /status ", json!({"ready": true})),
+		reply("POST /session ", json!({"sessionId": "s"})),
+		reply("POST /session/s/timeouts ", Value::Null),
+	];
+	all.extend(replies);
+	let (endpoint, server) = server(all);
+	let outcome = leptoskit_testing::control::run(&Document {
+		schema_version: 1,
+		target: macos_driver_target(endpoint, &std::env::temp_dir()),
+		steps: vec![step],
+	});
+	let said = match outcome.error {
+		Some(error) => Err(error),
+		None => Ok(outcome.steps[0]
+			.value
+			.as_ref()
+			.and_then(Value::as_str)
+			.unwrap_or_default()
+			.to_owned()),
+	};
+	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
+	(server.join().unwrap(), said)
+}
+
+#[test]
+fn a_pop_up_menu_is_set_by_the_name_in_front_of_it() {
+	let (requests, said) = on_the_mac(
+		Step::EnterText {
+			locator: Locator::Text("Repeat".to_owned()),
+			text: "monthly".to_owned(),
+		},
+		vec![
+			mac_screen(200, ""),
+			reply(EXECUTE, Value::Null),
+			mac_screen(200, MAC_MENU),
+			reply(EXECUTE, Value::Null),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	assert_eq!(
+		said.as_deref(),
+		Ok(r#"set popupbutton "Repeat" to "Monthly""#)
+	);
+	assert_eq!(
+		mac_command(&requests[4]),
+		("macos: click", &json!({"x": 240, "y": 152}))
+	);
+	assert_eq!(
+		mac_command(&requests[6]),
+		("macos: click", &json!({"x": 240, "y": 158}))
+	);
+}
+
+#[test]
+fn holding_something_on_a_mac_is_a_right_click() {
+	let (requests, said) = on_the_mac(
+		Step::Hold {
+			locator: Locator::Text("Oslo".to_owned()),
+			duration_ms: None,
+		},
+		vec![
+			mac_screen(200, ""),
+			reply(EXECUTE, Value::Null),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	assert_eq!(
+		said.as_deref(),
+		Ok(r#"right-clicked row "Oslo" at 300,220"#)
+	);
+	assert_eq!(
+		mac_command(&requests[4]),
+		("macos: rightClick", &json!({"x": 300, "y": 220}))
+	);
+}
+
+#[test]
+fn a_row_of_a_list_on_a_mac_is_scrolled_to_at_once() {
+	let (requests, said) = on_the_mac(
+		Step::ScrollTo {
+			locator: Locator::Text("Zagreb".to_owned()),
+			direction: None,
+		},
+		vec![
+			mac_screen(200, ""),
+			reply(EXECUTE, Value::Null),
+			mac_screen(-520, ""),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	assert_eq!(said.as_deref(), Ok(r#"row "Zagreb" is at 300,300"#));
+	assert_eq!(
+		mac_command(&requests[4]),
+		(
+			"macos: scroll",
+			&json!({"x": 300, "y": 300, "deltaX": 0, "deltaY": -720})
+		)
+	);
+}
+
+#[test]
+fn an_item_of_a_closed_menu_says_where_it_is() {
+	let failed = || {
+		reply(
+			"GET /session/s/screenshot ",
+			json!(base64::engine::general_purpose::STANDARD.encode(png())),
+		)
+	};
+	let (_, said) = on_the_mac(
+		Step::Tap {
+			locator: Locator::Text("Export".to_owned()),
+		},
+		vec![
+			mac_screen(200, ""),
+			failed(),
+			mac_screen(200, ""),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	let error = said.unwrap_err();
+	assert!(
+		error.contains(r#""Export…" is in the closed menu "File"; tap "File" first"#),
+		"{error}"
+	);
 }
 
 const DRIVER_SNAPSHOT_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -853,17 +1084,13 @@ fn driver_snapshot_refs_work_in_the_same_run_and_the_next_one() {
 		// tap @e1 looks where the button is now: at the center of
 		// (100..300, 200..260).
 		reply("GET /session/s/source ", json!(DRIVER_SNAPSHOT_XML)),
+		reply(EXECUTE, Value::Null),
+		// enter_text e2 clicks the center of (100..500, 300..340), marks what
+		// the input holds, and types over it.
+		screen("GET /session/s/source ", DRIVER_SNAPSHOT_XML),
+		reply(EXECUTE, Value::Null),
 		reply("POST /session/s/actions ", Value::Null),
-		// enter_text e2 taps the center of (100..500, 300..340), then replaces
-		// what the focused input holds.
-		reply("GET /session/s/source ", json!(DRIVER_SNAPSHOT_XML)),
 		reply("POST /session/s/actions ", Value::Null),
-		reply(
-			"GET /session/s/element/active ",
-			json!({ ELEMENT_KEY: "field" }),
-		),
-		reply("POST /session/s/element/field/clear ", Value::Null),
-		reply("POST /session/s/element/field/value ", Value::Null),
 		reply("DELETE /session/s ", Value::Null),
 	]);
 
@@ -919,14 +1146,10 @@ fn driver_snapshot_refs_work_in_the_same_run_and_the_next_one() {
 	);
 
 	let requests = server1.join().unwrap();
-	let tap_move = &requests[5]["actions"][0]["actions"][0];
-	assert_eq!((&tap_move["x"], &tap_move["y"]), (&json!(200), &json!(230)));
-	let focus_move = &requests[7]["actions"][0]["actions"][0];
-	assert_eq!(
-		(&focus_move["x"], &focus_move["y"]),
-		(&json!(300), &json!(320))
-	);
-	assert_eq!(requests[10]["text"], "rust");
+	assert_eq!(mac_command(&requests[5]).1, &json!({"x": 200, "y": 230}));
+	assert_eq!(mac_command(&requests[7]).1, &json!({"x": 300, "y": 320}));
+	assert_eq!(requests[8]["actions"][0]["actions"][1]["value"], "a");
+	assert_eq!(requests[9]["actions"][0]["actions"][0]["value"], "r");
 
 	// The next command uses the same refs. The button moved down since, and a
 	// new one took its place.
@@ -941,7 +1164,7 @@ fn driver_snapshot_refs_work_in_the_same_run_and_the_next_one() {
 			reply("POST /session ", json!({"sessionId": "s"})),
 			reply("POST /session/s/timeouts ", Value::Null),
 			reply("GET /session/s/source ", json!(source)),
-			reply("POST /session/s/actions ", Value::Null),
+			reply(EXECUTE, Value::Null),
 			reply("DELETE /session/s ", Value::Null),
 		]
 	};
@@ -1029,7 +1252,7 @@ fn driver_snapshot_unchanged_and_pinned_ref_enforcement() {
 		reply("POST /session/s4/timeouts ", Value::Null),
 		reply("GET /session/s4/source ", json!(DRIVER_SNAPSHOT_XML)),
 		reply("GET /session/s4/source ", json!(DRIVER_SNAPSHOT_XML)),
-		reply("POST /session/s4/actions ", Value::Null),
+		reply("POST /session/s4/execute/sync ", Value::Null),
 		// Failure evidence captured by NativeTester::close on step 2's error.
 		reply(
 			"GET /session/s4/screenshot ",

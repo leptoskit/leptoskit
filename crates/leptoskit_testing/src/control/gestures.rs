@@ -499,6 +499,7 @@ pub fn open_plan(kind: TargetKind, identifier: &str) -> Result<ToolPlan, Error> 
 		TargetKind::Macos if identifier == "desktop" => Err(Error::Configuration(
 			"macOS opens an app path or a bundle id, not the desktop".to_owned(),
 		)),
+		// A path is a build of someone's own, whose last version may still run.
 		TargetKind::Macos if identifier.contains('/') => Ok(ToolPlan::Command {
 			program: "open".to_owned(),
 			args: vec!["-n".to_owned(), safe_path_arg(identifier)],
@@ -507,7 +508,7 @@ pub fn open_plan(kind: TargetKind, identifier: &str) -> Result<ToolPlan, Error> 
 
 		TargetKind::Macos => Ok(ToolPlan::Command {
 			program: "open".to_owned(),
-			args: vec!["-n".to_owned(), "-b".to_owned(), identifier.to_owned()],
+			args: vec!["-b".to_owned(), identifier.to_owned()],
 			detach: false,
 		}),
 		TargetKind::Linux if identifier.contains('/') => Ok(ToolPlan::Command {
@@ -552,6 +553,22 @@ pub fn session_pointer_type(kind: TargetKind) -> &'static str {
 	}
 }
 
+/// How long the move to where a gesture starts takes. A Mac's driver takes none
+/// that takes no time.
+fn first_move(pointer_type: &str) -> u64 {
+	u64::from(pointer_type == "mouse")
+}
+
+/// Checks where a gesture starts. A Mac's second screen can be to the left of
+/// its first, where a mouse's coordinates are negative.
+fn start_of(pointer_type: &str, x: i64, y: i64) -> Result<(), Error> {
+	if pointer_type == "mouse" {
+		return Ok(());
+	}
+
+	point(x, y)
+}
+
 /// W3C actions for a tap that does not move.
 ///
 /// # Errors
@@ -567,12 +584,12 @@ pub fn tap_actions(x: i64, y: i64) -> Result<Value, Error> {
 ///
 /// A coordinate is negative.
 pub fn tap_actions_with(pointer_type: &str, x: i64, y: i64) -> Result<Value, Error> {
-	point(x, y)?;
+	start_of(pointer_type, x, y)?;
 	Ok(pointer(
 		pointer_type,
 		"leptoskit-tap",
 		&json!([
-			{"type": "pointerMove", "duration": 0, "x": x, "y": y},
+			{"type": "pointerMove", "duration": first_move(pointer_type), "x": x, "y": y},
 			{"type": "pointerDown", "button": 0},
 			{"type": "pause", "duration": 50},
 			{"type": "pointerUp", "button": 0}
@@ -600,13 +617,13 @@ pub fn long_press_actions_with(
 	y: i64,
 	duration_ms: u64,
 ) -> Result<Value, Error> {
-	point(x, y)?;
+	start_of(pointer_type, x, y)?;
 	positive_duration(duration_ms)?;
 	Ok(pointer(
 		pointer_type,
 		"leptoskit-long-press",
 		&json!([
-			{"type": "pointerMove", "duration": 0, "x": x, "y": y},
+			{"type": "pointerMove", "duration": first_move(pointer_type), "x": x, "y": y},
 			{"type": "pointerDown", "button": 0},
 			{"type": "pause", "duration": duration_ms},
 			{"type": "pointerUp", "button": 0}
@@ -631,7 +648,7 @@ pub(super) fn hold_element_actions(
 		&json!([
 			{
 				"type": "pointerMove",
-				"duration": 0,
+				"duration": first_move(pointer_type),
 				"origin": { crate::webdriver::ELEMENT_KEY: element },
 				"x": 0,
 				"y": 0
@@ -1645,7 +1662,7 @@ mod tests {
 		);
 		let mac_id = open_plan(TargetKind::Macos, "dev.example.app").unwrap();
 		assert!(
-			matches!(mac_id, ToolPlan::Command { args, .. } if args == ["-n", "-b", "dev.example.app"])
+			matches!(mac_id, ToolPlan::Command { args, .. } if args == ["-b", "dev.example.app"])
 		);
 		assert!(open_plan(TargetKind::Macos, "desktop").is_err());
 		let linux = open_plan(TargetKind::Linux, "/usr/bin/app").unwrap();

@@ -310,7 +310,7 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		target: TargetArgs,
 	},
-	/// Opens a URL or deep link on an Android device or iOS simulator.
+	/// Opens a URL or deep link on an Android device, an iOS simulator, or a Mac.
 	#[command(alias = "open_url")]
 	OpenUrl {
 		/// What to drive; inferred from `--device` when omitted.
@@ -325,6 +325,10 @@ pub enum DeviceCommand {
 		/// Target this machine only and skip remote discovery.
 		#[arg(long, conflicts_with = "remote")]
 		local: bool,
+		/// The app that opens it on a Mac, such as `Safari`, instead of the
+		/// default browser.
+		#[arg(long)]
+		app: Option<String>,
 		/// The URL to open.
 		#[arg(value_name = "URL", required_unless_present = "url")]
 		address: Option<String>,
@@ -1246,8 +1250,16 @@ fn needs_inventory(command: &DeviceCommand) -> bool {
 			device,
 			remote,
 			local,
+			app,
 			..
-		} => open_url_target(*kind, device.clone(), remote.clone(), *local).needs_inventory(),
+		} => open_url_target(
+			*kind,
+			device.clone(),
+			remote.clone(),
+			*local,
+			app.clone(),
+		)
+		.needs_inventory(),
 		other => target_args(other).is_some_and(TargetArgs::needs_inventory),
 	}
 }
@@ -1504,12 +1516,13 @@ fn system_document(command: DeviceCommand, inventory: &inventory::Inventory) -> 
 			device,
 			remote,
 			local,
+			app,
 			address,
 			url,
 			then,
 		} => {
 			let url = address.or(url).context("say which URL to open")?;
-			let target = open_url_target(kind, device, remote, local);
+			let target = open_url_target(kind, device, remote, local, app);
 			action_document(&target, Step::OpenUrl { url }, &then, inventory)
 		}
 		DeviceCommand::Apps { target } => one_step(&target, Step::ListApps, inventory),
@@ -1710,13 +1723,14 @@ fn open_url_target(
 	device: Option<String>,
 	remote: Option<String>,
 	local: bool,
+	app: Option<String>,
 ) -> TargetArgs {
 	TargetArgs {
 		kind,
 		device,
 		remote,
 		local,
-		app: None,
+		app,
 		url: None,
 		browser: None,
 		endpoint: None,
@@ -2412,6 +2426,7 @@ mod tests {
 				device: Some(device.to_owned()),
 				remote,
 				local,
+				app: None,
 				address: Some("https://example.com".to_owned()),
 				url: None,
 				then: ThenArgs::default(),

@@ -1,18 +1,22 @@
 //! Setting controls that hold a value but take no typing: an iPhone's picker
-//! wheels and sliders, and Android's sliders.
+//! wheels and sliders, Android's sliders, and a Mac's sliders and pop-up menus.
 //!
 //! Swiping one to the right value takes many looks at the screen, so
 //! `enter_text` sets it.
 
 use super::Error;
 use super::ExecutionContext;
+use super::Locator;
 use super::Point;
 use super::StepValue;
 use super::TargetKind;
 use super::refs::Found;
+use super::refs::closest;
 use super::refs::plain;
 use super::snapshot;
 use super::snapshot::Bounds;
+use super::snapshot::RefEntry;
+use super::snapshot::SnapshotOptions;
 
 /// A native control as its driver knows it.
 pub struct Control {
@@ -48,7 +52,11 @@ impl ExecutionContext {
 			(TargetKind::IosSimulator | TargetKind::IosDevice, Some("picker")) => {
 				self.turn_wheel(found, wanted)?
 			}
-			(TargetKind::IosSimulator | TargetKind::IosDevice, Some("slider")) => {
+			(TargetKind::Macos, Some("popupbutton")) => self.choose(found, wanted)?,
+			(
+				TargetKind::IosSimulator | TargetKind::IosDevice | TargetKind::Macos,
+				Some("slider"),
+			) => {
 				self.slide(found, position(wanted)?)?
 			}
 			(TargetKind::Android, Some("slider")) => {
@@ -121,6 +129,43 @@ impl ExecutionContext {
 		}
 
 		Ok(value)
+	}
+
+	/// Opens a pop-up menu and clicks the item that is named `wanted`.
+	fn choose(&mut self, found: &Found, wanted: &str) -> Result<String, Error> {
+		let shown = found.entry().value.clone().unwrap_or_default();
+
+		if plain(&shown) == plain(wanted) {
+			return Ok(shown);
+		}
+
+		let (x, y) = found.bounds().center();
+		self.driver()?.tap_at(x, y)?;
+		self.acted();
+		let (menu, _) = self.read_settled(&SnapshotOptions::default(), false)?;
+		let items: Vec<RefEntry> = menu
+			.shown
+			.into_iter()
+			.filter(|entry| entry.role.as_deref() == Some("menuitem"))
+			.collect();
+
+		if let [item] = closest(&items, &Locator::Text(wanted.to_owned())).as_slice() {
+			let (x, y) = item.bounds.center();
+			self.driver()?.tap_at(x, y)?;
+			return Ok(item.label.clone().unwrap_or_default());
+		}
+
+		self.press_key("escape")?;
+		let names: Vec<_> = items
+			.iter()
+			.filter_map(|item| item.label.as_deref())
+			.map(|name| format!("{name:?}"))
+			.collect();
+		Err(Error::Configuration(format!(
+			"{} has no {wanted:?}; it has {}",
+			snapshot::describe(found.entry()),
+			names.join(", ")
+		)))
 	}
 
 	fn turn_wheel(&mut self, found: &Found, wanted: &str) -> Result<String, Error> {

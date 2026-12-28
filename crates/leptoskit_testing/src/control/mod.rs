@@ -25,6 +25,8 @@ mod gestures;
 pub mod inventory;
 mod keys;
 mod locator;
+mod mac;
+mod mouse;
 mod refs;
 pub mod remote;
 mod scroll;
@@ -122,6 +124,10 @@ impl From<crate::webdriver::Error> for Error {
 				message: source.to_string(),
 			},
 			crate::webdriver::Error::Configuration(message) => Self::Configuration(message),
+			crate::webdriver::Error::Transport(source) if source.is_timeout() => Self::Timeout(
+				"the app didn't answer the driver, so it is busy or hangs; try again in a moment"
+					.to_owned(),
+			),
 			crate::webdriver::Error::Transport(source) => Self::Driver {
 				code: "transport".to_owned(),
 				message: source.to_string(),
@@ -1343,14 +1349,14 @@ impl ExecutionContext {
 			} => Err(refs::expectation_error()),
 			Step::ExpectVisible {
 				locator: locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
-			} if self.reads_tree() => self.expect(locator, true).map(|()| StepValue::default()),
+			} if self.expects_from_tree(locator) => self.expect(locator, true).map(|()| StepValue::default()),
 			Step::ExpectAbsent {
 				locator: locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
-			} if self.reads_tree() => self.expect(locator, false).map(|()| StepValue::default()),
+			} if self.expects_from_tree(locator) => self.expect(locator, false).map(|()| StepValue::default()),
 			Step::ExpectText {
 				locator: locator @ (Locator::Text(_) | Locator::Id(_) | Locator::AccessibilityId(_)),
 				text,
-			} if self.reads_tree() => self
+			} if self.expects_from_tree(locator) => self
 				.expect_shown(locator, text)
 				.map(|()| StepValue::default()),
 			Step::ExpectVisible { locator } => self
@@ -1408,6 +1414,7 @@ impl ExecutionContext {
 				Ok(StepValue::default())
 			}
 			Step::OpenUrl { url } => {
+				self.name_application()?;
 				device::open_url(&self.target, self.remote.as_ref(), url, self.tool_timeout()).map(
 					|value| StepValue {
 						value: (!value.trim().is_empty()).then_some(Value::String(value)),
@@ -1679,7 +1686,11 @@ impl ExecutionContext {
 			return Ok(());
 		}
 
-		let press = keys::KeyPress::parse(raw)?;
+		let press = if kind == TargetKind::Macos {
+			keys::KeyPress::parse(&keys::on_a_mac(raw))?
+		} else {
+			keys::KeyPress::parse(raw)?
+		};
 
 		match kind {
 			TargetKind::Android => device::press(
@@ -1762,12 +1773,19 @@ impl ExecutionContext {
 		Ok(path)
 	}
 
+	/// Replaces the app's name in the target by its id.
+	fn name_application(&mut self) -> Result<(), Error> {
+		if let Some(Application::Identifier(name)) = &self.target.application {
+			let identifier = self.app_identifier(name)?;
+			self.target.application = Some(Application::Identifier(identifier));
+		}
+
+		Ok(())
+	}
+
 	fn driver(&mut self) -> Result<&mut dyn ControlDriver, Error> {
 		if self.driver.is_none() {
-			if let Some(Application::Identifier(name)) = &self.target.application {
-				let identifier = self.app_identifier(name)?;
-				self.target.application = Some(Application::Identifier(identifier));
-			}
+			self.name_application()?;
 
 			let (driver, tunnel) =
 				connect_driver(&self.target, self.remote.as_ref()).map_err(|error| {
@@ -1948,6 +1966,10 @@ impl ControlDriver for NativeTester {
 		};
 		let (start, end) = drag::points(bounds(start)?, bounds(end)?, end.side);
 
+		if is_mac(self) {
+			return mouse::drag(self, start, end, hold_ms, duration_ms);
+		}
+
 		ControlDriver::perform_actions(
 			self,
 			&gestures::drag_actions(native_pointer_type(self), start, end, hold_ms, duration_ms)?,
@@ -2020,6 +2042,11 @@ impl ControlDriver for NativeTester {
 
 	fn swipe(&self, start: Point, end: Point, duration_ms: Option<u64>) -> Result<(), Error> {
 		let duration = duration_ms.unwrap_or(250);
+
+		if is_mac(self) {
+			return mouse::drag(self, start, end, 0, duration);
+		}
+
 		ControlDriver::perform_actions(
 			self,
 			&gestures::swipe_actions(native_pointer_type(self), start, end, duration),
@@ -2027,6 +2054,10 @@ impl ControlDriver for NativeTester {
 	}
 
 	fn tap_at(&self, x: i64, y: i64) -> Result<(), Error> {
+		if is_mac(self) {
+			return mouse::click(self, x, y);
+		}
+
 		ControlDriver::perform_actions(
 			self,
 			&gestures::tap_actions_with(native_pointer_type(self), x, y)?,
@@ -2041,6 +2072,10 @@ impl ControlDriver for NativeTester {
 	}
 
 	fn pan(&self, start: Point, end: Point, duration_ms: u64) -> Result<(), Error> {
+		if is_mac(self) {
+			return mouse::drag(self, start, end, 0, duration_ms);
+		}
+
 		ControlDriver::perform_actions(
 			self,
 			&gestures::pan_actions_with(native_pointer_type(self), start, end, duration_ms)?,
@@ -2055,6 +2090,13 @@ impl ControlDriver for NativeTester {
 		end_span: i64,
 		duration_ms: u64,
 	) -> Result<(), Error> {
+		if is_mac(self) {
+			return Err(Error::Configuration(
+				"a mouse can't pinch; `cmd++` and `cmd+-` zoom in and out in most Mac apps"
+					.to_owned(),
+			));
+		}
+
 		ControlDriver::perform_actions(
 			self,
 			&gestures::pinch_actions_with(
@@ -2103,6 +2145,10 @@ fn element_bounds(tester: &NativeTester, id: &str) -> Result<snapshot::Bounds, E
 		x2: x + width,
 		y2: y + height,
 	})
+}
+
+fn is_mac(tester: &NativeTester) -> bool {
+	tester.platform() == Platform::Macos
 }
 
 /// Mac2 is a mouse. Every other native driver takes touch.
