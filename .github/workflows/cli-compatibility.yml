@@ -29,7 +29,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: monochange/actions/setup-monochange@9a38cba7f11b10c228efce7d3a4015a92c922455 # v0.12.6
+      - uses: monochange/actions/setup-monochange@5d39b232eb95c873c4a011e1d4de4ede390d0615 # CLI 0.27.1
 
       - name: Install build dependencies and the pinned Rust toolchain
         run: |
@@ -50,7 +50,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           git cat-file -e "$BASE^{commit}"
           baseline=.monochange/cli-snapshots/lk.json
-          # MonoChange 0.26 skips untouched packages. Put the live capture in
+          # MonoChange 0.27.1 skips untouched packages. Put the live capture in
           # package scope so dependency-only changes are compared too.
           live=crates/leptoskit_cli/.ci-lk.json
           monochange snapshot --package leptoskit_cli > "$live"
