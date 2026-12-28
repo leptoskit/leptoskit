@@ -325,6 +325,14 @@ impl Cluster {
 				return Ok(());
 			};
 
+			// No wait changes the user an image has.
+			if pending.1.contains("runAsNonRoot") {
+				return Err(RuntimeError::NotReady {
+					process: pending.0,
+					reason: format!("{IMAGE_USER_HINT} ({})", pending.1),
+				});
+			}
+
 			if Instant::now() >= until {
 				return Err(RuntimeError::NotReady {
 					process: pending.0,
@@ -733,6 +741,11 @@ impl Runtime for Cluster {
 		})
 	}
 }
+
+/// What to do about an image that runs as root, or that names its user: only
+/// a number shows that it doesn't.
+const IMAGE_USER_HINT: &str = "the image has to run as a user other than root, given as a number: \
+                               end its Dockerfile with a line such as `USER 10001`";
 
 /// Why a process isn't ready, when nothing in the cluster says.
 const NOT_AVAILABLE: &str = "new ReplicaSet has not become available";

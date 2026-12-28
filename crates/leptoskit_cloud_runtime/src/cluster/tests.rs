@@ -375,6 +375,27 @@ async fn rollout_failures_name_process_and_real_reason() {
 	}
 }
 
+#[tokio::test]
+async fn an_image_whose_user_cannot_be_checked_fails_at_once_and_says_what_to_write() {
+	let (cluster, _, task) = server(Script {
+		reason: Some("CreateContainerConfigError: container has runAsNonRoot".into()),
+		deadline: Some(Duration::from_secs(60)),
+		..Default::default()
+	})
+	.await;
+	let error = tokio::time::timeout(Duration::from_secs(20), cluster.apply(&fixture()))
+		.await
+		.expect("it waited for its deadline")
+		.unwrap_err();
+
+	assert!(
+		matches!(&error, RuntimeError::NotReady { process, reason }
+			if process == "app" && reason.contains("`USER 10001`") && reason.contains("runAsNonRoot")),
+		"{error}"
+	);
+	task.abort();
+}
+
 /// The names a script's requests asked to delete.
 fn deletes(script: &Script) -> Vec<&str> {
 	script
