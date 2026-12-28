@@ -22,6 +22,9 @@ use crate::config::PlatformConfig;
 /// Where a node keeps which script it was set up with.
 pub(crate) const SETUP_ANNOTATION: &str = "leptoskit.dev/setup";
 
+/// Keeps new pods off a node while it is set up.
+pub(crate) const SETUP_TAINT: &str = "leptoskit.dev/setup";
+
 const START: &str = include_str!("nodes/start.sh");
 const GUARD: &str = include_str!("nodes/guard.sh");
 
@@ -82,6 +85,21 @@ impl Setup {
 			"spec": spec
 		})
 	}
+}
+
+/// The namespaces and names of the pods that run in a user namespace of their
+/// own, out of what `kubectl get pods -o json` answers.
+pub(crate) fn with_own_ids(pods: &Value) -> Vec<(&str, &str)> {
+	pods["items"]
+		.as_array()
+		.into_iter()
+		.flatten()
+		.filter(|pod| pod["spec"]["hostUsers"] == false)
+		.filter_map(|pod| {
+			let metadata = &pod["metadata"];
+			Some((metadata["namespace"].as_str()?, metadata["name"].as_str()?))
+		})
+		.collect()
 }
 
 /// The cluster's nodes that have to be set up, in the order to do it in, out
