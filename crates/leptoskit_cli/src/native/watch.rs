@@ -26,6 +26,14 @@ pub fn validate(config: &LeptoskitConfig) -> Result<()> {
 
 /// Writes starter host files for `target` under `hosts/{wearos|watchos}`.
 pub fn scaffold(root: &Path, config: &LeptoskitConfig, target: NativeTarget) -> Result<()> {
+	if let Some(flavor) = &config.selected_flavor {
+		anyhow::bail!(
+			"cannot scaffold watch host files while flavor `{}` is active; run this command \
+			 without a flavor",
+			flavor.name
+		);
+	}
+
 	validate(config)?;
 
 	match target {

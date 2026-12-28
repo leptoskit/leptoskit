@@ -153,6 +153,14 @@ fn scaffold_extension(extensions: &[&dyn PlatformExtension], id: &str) -> Result
 	let extension = require_in(extensions, id)?;
 	let (config, root) = LeptoskitConfig::load()
 		.context("platform scaffold needs a leptoskit project (run from the app root)")?;
+
+	if let Some(flavor) = &config.selected_flavor {
+		anyhow::bail!(
+			"cannot scaffold platform host files while flavor `{}` is active; run this command \
+			 without a flavor",
+			flavor.name
+		);
+	}
 	let package = if config.native.package_id.is_empty() {
 		leptoskit_config::default_package_id(&config.app.name)
 	} else {
@@ -231,7 +239,7 @@ fn package_horizon(
 			root.join(dir)
 		}
 	} else if skip_build {
-		root.join("dist")
+		root.join(config.flavor_output_directory("dist"))
 	} else {
 		let staging = ".leptoskit/horizon/dist";
 

@@ -593,7 +593,7 @@ mod application {
 #[cfg(target_os = "linux")]
 fn main() -> runtime::AppResult<()> {
 	application::run().inspect_err(|error| {
-		leptoskit::gtk::show_stopped(super::generated::DISPLAY_NAME, &error.to_string());
+		leptoskit::gtk::show_stopped(generated::DISPLAY_NAME, &error.to_string());
 	})
 }
 

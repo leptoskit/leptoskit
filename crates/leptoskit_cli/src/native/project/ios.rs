@@ -470,13 +470,15 @@ fn ios_configurations(
 ) -> Result<()> {
 	let info = versioned_info_plist(
 		root,
-		background_modes,
-		bg_task_identifiers,
-		launch_screen,
-		config.native.orientation,
-		super::super::widgets::apple::app_group(config)?,
-		config.app.display_name.as_deref(),
-		config.selected_flavor.is_some(),
+		&InfoPlistOptions {
+			background_modes,
+			bg_task_identifiers,
+			launch_screen,
+			orientation: config.native.orientation,
+			app_group: super::super::widgets::apple::app_group(config)?,
+			display_name: config.app.display_name.as_deref(),
+			has_flavor: config.selected_flavor.is_some(),
+		},
 	)?;
 	let version = marketing_version(config);
 	// Settings only some apps carry: the icon set and plugin entitlements.
@@ -588,6 +590,18 @@ pub(in crate::native) fn marketing_version(config: &leptoskit_config::LeptoskitC
 	format!("{}.{}.{}", version.major, version.minor, version.patch)
 }
 
+/// Settings applied to the generated `.leptoskit/ios/Info.plist`.
+#[derive(Default)]
+struct InfoPlistOptions<'a> {
+	background_modes: &'a [String],
+	bg_task_identifiers: &'a [String],
+	launch_screen: Option<plist::Dictionary>,
+	orientation: Option<leptoskit_config::NativeOrientation>,
+	app_group: Option<&'a str>,
+	display_name: Option<&'a str>,
+	has_flavor: bool,
+}
+
 /// The app-owned `Info.plist` with its two version keys read from the build
 /// settings, so `app.version` and the build number `leptoskit publish`
 /// chooses reach the app: `.leptoskit/ios/Info.plist`. Without an app-owned
@@ -596,22 +610,17 @@ pub(in crate::native) fn marketing_version(config: &leptoskit_config::LeptoskitC
 /// a `launch_screen` replaces its `UILaunchScreen`, an explicit mobile
 /// orientation replaces the host's supported orientations, and an app with
 /// widgets names the App Group it shares with them.
-fn versioned_info_plist(
-	root: &Path,
-	background_modes: &[String],
-	bg_task_identifiers: &[String],
-	launch_screen: Option<plist::Dictionary>,
-	orientation: Option<leptoskit_config::NativeOrientation>,
-	app_group: Option<&str>,
-	display_name: Option<&str>,
-	has_flavor: bool,
-) -> Result<std::path::PathBuf> {
+fn versioned_info_plist(root: &Path, options: &InfoPlistOptions<'_>) -> Result<std::path::PathBuf> {
 	let owned = super::super::host_dir(root, Target::Ios).join("Info.plist");
 
 	let mut plist = match plist::Value::from_file(&owned) {
 		Ok(plist) => plist,
 
-		Err(_) if orientation.is_none() && display_name.is_none() && !has_flavor => {
+		Err(_)
+			if options.orientation.is_none()
+				&& options.display_name.is_none()
+				&& !options.has_flavor =>
+		{
 			return Ok(owned);
 		}
 		Err(error) => return Err(error).with_context(|| format!("read {}", owned.display())),
@@ -629,35 +638,35 @@ fn versioned_info_plist(
 		"$(CURRENT_PROJECT_VERSION)".into(),
 	);
 
-	if let Some(name) = display_name {
+	if let Some(name) = options.display_name {
 		dictionary.insert("CFBundleDisplayName".into(), name.into());
 	}
 
-	if has_flavor {
+	if options.has_flavor {
 		dictionary.insert(
 			"CFBundleIdentifier".into(),
 			"$(PRODUCT_BUNDLE_IDENTIFIER)".into(),
 		);
 	}
-	merge_string_array(dictionary, "UIBackgroundModes", background_modes);
+	merge_string_array(dictionary, "UIBackgroundModes", options.background_modes);
 	merge_string_array(
 		dictionary,
 		"BGTaskSchedulerPermittedIdentifiers",
-		bg_task_identifiers,
+		options.bg_task_identifiers,
 	);
 
-	if let Some(screen) = launch_screen {
-		dictionary.insert("UILaunchScreen".into(), screen.into());
+	if let Some(screen) = &options.launch_screen {
+		dictionary.insert("UILaunchScreen".into(), screen.clone().into());
 	}
 
-	if let Some(group) = app_group {
+	if let Some(group) = options.app_group {
 		dictionary.insert(
 			super::super::widgets::apple::APP_GROUP_KEY.into(),
 			group.into(),
 		);
 	}
 
-	if let Some(leptoskit_config::NativeOrientation::Portrait) = orientation {
+	if let Some(leptoskit_config::NativeOrientation::Portrait) = options.orientation {
 		set_portrait_orientation(dictionary);
 	}
 
@@ -1109,7 +1118,7 @@ mod tests {
 		)
 		.unwrap();
 		let generated =
-			super::versioned_info_plist(root, &[], &[], None, None, None, None, false).unwrap();
+			super::versioned_info_plist(root, &super::InfoPlistOptions::default()).unwrap();
 		assert_eq!(generated, root.join(".leptoskit/ios/Info.plist"));
 		let plist = plist::Value::from_file(&generated).unwrap();
 
@@ -1130,9 +1139,14 @@ mod tests {
 
 		let mut screen = plist::Dictionary::new();
 		screen.insert("UIColorName".into(), "LaunchBackground".into());
-		let generated =
-			super::versioned_info_plist(root, &[], &[], Some(screen), None, None, None, false)
-				.unwrap();
+		let generated = super::versioned_info_plist(
+			root,
+			&super::InfoPlistOptions {
+				launch_screen: Some(screen),
+				..super::InfoPlistOptions::default()
+			},
+		)
+		.unwrap();
 		let plist = plist::Value::from_file(&generated).unwrap();
 		assert_eq!(
 			plist
@@ -1146,13 +1160,11 @@ mod tests {
 
 		let generated = super::versioned_info_plist(
 			root,
-			&[],
-			&[],
-			None,
-			None,
-			None,
-			Some("Notes Staging"),
-			true,
+			&super::InfoPlistOptions {
+				display_name: Some("Notes Staging"),
+				has_flavor: true,
+				..super::InfoPlistOptions::default()
+			},
 		)
 		.unwrap();
 		let plist = plist::Value::from_file(&generated).unwrap();

@@ -362,6 +362,14 @@ pub(super) fn scaffold(root: &Path, config: &LeptoskitConfig) -> Result<()> {
 }
 
 fn scaffold_into(host: &Path, config: &LeptoskitConfig) -> Result<()> {
+	if let Some(flavor) = &config.selected_flavor {
+		anyhow::bail!(
+			"cannot scaffold HarmonyOS host files while flavor `{}` is active; run this command \
+			 without a flavor",
+			flavor.name
+		);
+	}
+
 	let package = if config.native.package_id.is_empty() {
 		leptoskit_config::default_package_id(&config.app.name)
 	} else {

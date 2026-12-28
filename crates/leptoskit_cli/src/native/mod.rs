@@ -698,7 +698,7 @@ fn run_bundle(out: &str, target: Option<Target>) -> Result<()> {
 		(registry.plugins, registry.missing)
 	};
 
-	let output = root.join(out);
+	let output = root.join(config.flavor_output_directory(out));
 	let contract = bundle(
 		&root, &config, &plugins, &missing, target, true, None, &output,
 	)?;
@@ -740,6 +740,10 @@ fn check_host(config: &LeptoskitConfig, target: Target, release: bool) -> Result
 		"Linux applications require Linux and GTK 4 development libraries"
 	);
 	let ohos_ndk = if matches!(target, Target::Harmonyos | Target::HarmonyosX86_64) {
+		anyhow::ensure!(
+			config.selected_flavor.is_none(),
+			"flavors are not supported on HarmonyOS yet"
+		);
 		harmonyos::validate(config)?;
 		Some(harmonyos::ndk()?)
 	} else {

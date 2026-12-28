@@ -419,7 +419,7 @@ mod application {
 #[cfg(target_os = "windows")]
 fn main() -> runtime::AppResult<()> {
 	application::run().inspect_err(|error| {
-		leptoskit::windows::show_stopped(super::generated::DISPLAY_NAME, &error.to_string());
+		leptoskit::windows::show_stopped(generated::DISPLAY_NAME, &error.to_string());
 	})
 }
 

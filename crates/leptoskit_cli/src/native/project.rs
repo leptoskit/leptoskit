@@ -561,6 +561,20 @@ fn android_host_for(
 		manifest = super::manifest::with_meta_data(&manifest, &push_meta_data(icon))?;
 	}
 
+	let manifest = apply_android_host_overrides(root, target, config, manifest, quest, wearos)?;
+
+	write(&dir.join("AndroidManifest.xml"), &manifest)?;
+	write_android_cmake(root, target, registry, &[])
+}
+
+fn apply_android_host_overrides(
+	root: &Path,
+	target: Target,
+	config: &leptoskit_config::LeptoskitConfig,
+	mut manifest: String,
+	quest: Option<&leptoskit_config::QuestConfig>,
+	wearos: Option<&leptoskit_config::WearosConfig>,
+) -> Result<String> {
 	if target == Target::Android
 		&& let Some(leptoskit_config::NativeOrientation::Portrait) = config.native.orientation
 	{
@@ -588,6 +602,14 @@ fn android_host_for(
 		manifest = super::wearos::manifest(&manifest, wearos)?;
 	}
 
+	write_android_flavor_init_script(root, config)?;
+	Ok(manifest)
+}
+
+fn write_android_flavor_init_script(
+	root: &Path,
+	config: &leptoskit_config::LeptoskitConfig,
+) -> Result<()> {
 	let init_script = android_flavor_init_script(root);
 	if let Some(flavor) = &config.selected_flavor {
 		write(
@@ -597,9 +619,7 @@ fn android_host_for(
 	} else if init_script.is_file() {
 		std::fs::remove_file(&init_script)?;
 	}
-
-	write(&dir.join("AndroidManifest.xml"), &manifest)?;
-	write_android_cmake(root, target, registry, &[])
+	Ok(())
 }
 
 /// Relative path of the Gradle init script written when building an Android flavor.
