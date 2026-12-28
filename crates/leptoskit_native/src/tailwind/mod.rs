@@ -1736,8 +1736,23 @@ mod cache_tests {
 	use super::PARSED_MAX_BYTES;
 	use super::StyleContext;
 	use super::Tailwind;
+	use super::Theme;
 	use super::recent_set;
 	use crate::NativeProps;
+
+	/// What `parse` returns when no theme changed while it ran. A theme that
+	/// changes empties every thread's cache, and the tests beside these change
+	/// it, so a second parse can miss through no fault of the cache.
+	fn under_one_theme<T>(parse: impl Fn() -> T) -> T {
+		loop {
+			let generation = Theme::generation();
+			let parsed = parse();
+
+			if Theme::generation() == generation {
+				return parsed;
+			}
+		}
+	}
 
 	#[test]
 	fn long_class_strings_parse_without_being_retained() {
@@ -1770,8 +1785,12 @@ mod cache_tests {
 
 	#[test]
 	fn a_recent_hit_hands_back_the_cached_parse() {
-		let first = Tailwind::parse("gap-3 flex-row").unwrap();
-		let again = Tailwind::parse(&String::from("gap-3 flex-row")).unwrap();
+		let (first, again) = under_one_theme(|| {
+			(
+				Tailwind::parse("gap-3 flex-row").unwrap(),
+				Tailwind::parse(&String::from("gap-3 flex-row")).unwrap(),
+			)
+		});
 		assert!(first.same_classes(&again));
 
 		assert!(matches!((&first.0, &again.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b)));
@@ -1784,11 +1803,13 @@ mod cache_tests {
 		assert!(Tailwind::from_guest_raw("").is_empty());
 		assert!(Tailwind::from_guest_raw("   \t\n ").is_empty());
 
-		let raw =
-			Tailwind::from_guest_raw("flex-row gap-2 md:overflow-scroll dark:active:opacity-50");
-		let again = Tailwind::from_guest_raw(&String::from(
-			"flex-row gap-2 md:overflow-scroll dark:active:opacity-50",
-		));
+		let classes = "flex-row gap-2 md:overflow-scroll dark:active:opacity-50";
+		let (raw, again) = under_one_theme(|| {
+			(
+				Tailwind::from_guest_raw(classes),
+				Tailwind::from_guest_raw(&String::from(classes)),
+			)
+		});
 		assert!(raw.same_classes(&again));
 
 		assert!(matches!((&raw.0, &again.0), (Some(a), Some(b)) if Arc::ptr_eq(a, b)));
