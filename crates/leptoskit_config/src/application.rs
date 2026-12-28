@@ -198,22 +198,37 @@ impl LeptoskitConfig {
 	}
 
 	/// Default output, isolated by target and flavor. An explicit `--out` still wins.
+	///
+	/// When a flavor is selected, the output sits under `.leptoskit/` so a
+	/// flavor build never shares `dist/` with production.
 	pub fn output_directory(&self, requested: &str) -> PathBuf {
 		if requested != "dist" {
 			return requested.into();
 		}
 
-		let mut path = PathBuf::from("dist");
-
-		if let Some(target) = &self.selected_target {
-			path.push(target);
+		match (&self.selected_target, &self.selected_flavor) {
+			(Some(target), Some(flavor)) => PathBuf::from(".leptoskit/targets")
+				.join(target)
+				.join("flavors")
+				.join(&flavor.name)
+				.join("dist"),
+			(Some(target), None) => PathBuf::from("dist").join(target),
+			(None, Some(flavor)) => PathBuf::from(".leptoskit/flavors")
+				.join(&flavor.name)
+				.join("dist"),
+			(None, None) => PathBuf::from("dist"),
 		}
+	}
 
-		if let Some(flavor) = &self.selected_flavor {
-			path.push(&flavor.name);
+	/// Output for commands that redirect only for flavors: `dist` resolves to
+	/// the flavor's output when a flavor is selected, and every other path is
+	/// returned unchanged, including when only a target is selected.
+	pub fn flavor_output_directory(&self, requested: &str) -> PathBuf {
+		if self.selected_flavor.is_some() && requested == "dist" {
+			self.output_directory(requested)
+		} else {
+			requested.into()
 		}
-
-		path
 	}
 
 	/// Build records use the target and flavor identity while Cargo keeps one root.
@@ -262,6 +277,11 @@ impl LeptoskitConfig {
 		config.targets.clear();
 		config.app.default_target = None;
 		config.selected_target = Some(name.into());
+		if let Some(flavor) = &mut config.selected_flavor
+			&& let Some(target_base) = self.target_base_package_ids.get(name)
+		{
+			flavor.base_package_id.clone_from(target_base);
+		}
 		config.app.default_platform = target.platform;
 		config.app.platforms = vec![target.platform];
 		config.publish = self.publish.for_platform(target.platform);
@@ -621,6 +641,11 @@ mod tests {
 		assert_eq!(landing.output_directory("dist"), Path::new("dist/landing"));
 
 		assert_eq!(landing.output_directory("custom"), Path::new("custom"));
+		assert_eq!(landing.flavor_output_directory("dist"), Path::new("dist"));
+		assert_eq!(
+			landing.flavor_output_directory("custom"),
+			Path::new("custom")
+		);
 		assert_eq!(relay.server_package(), "relay");
 		assert!(relay.build.client_package.is_none());
 		assert_ne!(landing.artifact_root(root), relay.artifact_root(root));

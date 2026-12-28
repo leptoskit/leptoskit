@@ -231,34 +231,62 @@ fn build_flavor_config(
 			.try_into()
 			.map_err(|source| ConfigError::InvalidFlavor {
 				flavor: flavor_name.to_owned(),
-				reason: format!("in {path:?}: {source}"),
+				reason: format!("in {}: {source}", path.display()),
 			})?;
 	config.flavors.clear();
-	config = config.with_defaults_from(dir);
 
 	let base_id = base_package_id(base);
 	let suffix = package_id_suffix(flavor_name);
 	let suffix_title = title_case_flavor(flavor_name);
 
 	// Derived native.package_id when the flavor does not set one.
-	if !has_nested_key(overlay, &["native", "package_id"]) {
+	if has_nested_key(overlay, &["native", "package_id"]) {
+		if config.native.package_id.trim().is_empty() {
+			return Err(ConfigError::InvalidFlavor {
+				flavor: flavor_name.to_owned(),
+				reason: "`native.package_id` cannot be empty inside a flavor; remove it to \
+				         derive a distinct id or set a reverse-domain id"
+					.to_owned(),
+			});
+		}
+	} else {
 		config.native.package_id = format!("{base_id}.{suffix}");
 	}
 
-	// Derived targets.*.native.package_id when the flavor does not set it.
+	// Derived targets.*.native.package_id when the flavor does not set it, and
+	// record each target's unflavored effective package id for `project_target`.
+	let mut target_base_package_ids = BTreeMap::new();
 	for (target_name, target) in &mut config.targets {
+		let base_target = base.targets.get(target_name);
+		let target_base_id = match base_target.and_then(|t| t.native.as_ref()) {
+			Some(native) if native.package_id.is_empty() => default_package_id(&base.app.name),
+			Some(native) => native.package_id.clone(),
+			None => base_id.clone(),
+		};
+		target_base_package_ids.insert(target_name.clone(), target_base_id.clone());
+
 		if has_nested_key(overlay, &["targets", target_name, "native", "package_id"]) {
+			if target
+				.native
+				.as_ref()
+				.is_some_and(|native| native.package_id.trim().is_empty())
+			{
+				return Err(ConfigError::InvalidFlavor {
+					flavor: flavor_name.to_owned(),
+					reason: format!(
+						"`targets.{target_name}.native.package_id` cannot be empty inside a \
+						 flavor; remove it to derive a distinct id or set a reverse-domain id"
+					),
+				});
+			}
 			continue;
 		}
 		if let Some(native) = &mut target.native {
-			let target_base_id = if native.package_id.is_empty() {
-				base_id.clone()
-			} else {
-				native.package_id.clone()
-			};
 			native.package_id = format!("{target_base_id}.{suffix}");
 		}
 	}
+	config.target_base_package_ids = target_base_package_ids;
+	config = config.with_defaults_from(dir);
 
 	// Derived app.display_name when the flavor does not set one.
 	if !has_nested_key(overlay, &["app", "display_name"]) {
@@ -275,7 +303,7 @@ fn build_flavor_config(
 
 	// Derived codepush.channel when the flavor does not set one.
 	if !has_nested_key(overlay, &["codepush", "channel"]) {
-		config.codepush.channel = flavor_name.to_owned();
+		flavor_name.clone_into(&mut config.codepush.channel);
 	}
 
 	// Derived targets.*.codepush.channel when the target has codepush and the
@@ -285,7 +313,7 @@ fn build_flavor_config(
 			continue;
 		}
 		if let Some(codepush) = &mut target.codepush {
-			codepush.channel = flavor_name.to_owned();
+			flavor_name.clone_into(&mut codepush.channel);
 		}
 	}
 
@@ -357,9 +385,26 @@ pub(crate) fn resolve_flavors(
 	})?;
 
 	let mut selected = None;
+	let mut seen_ids: BTreeMap<String, (String, bool)> = BTreeMap::new();
 
 	for (name, overlay) in &base.flavors {
 		let resolved = build_flavor_config(&raw_base, base, name, overlay, dir)?;
+		let derived = !has_nested_key(overlay, &["native", "package_id"]);
+		if let Some((other, other_derived)) = seen_ids.get(&resolved.native.package_id)
+			&& (derived || *other_derived)
+		{
+			return Err(ConfigError::InvalidFlavor {
+				flavor: name.clone(),
+				reason: format!(
+					"derived `native.package_id` `{}` collides with flavor `{other}`; set a \
+					 distinct `native.package_id` on one of them",
+					resolved.native.package_id
+				),
+			});
+		}
+		seen_ids
+			.entry(resolved.native.package_id.clone())
+			.or_insert((name.clone(), derived));
 		if requested == Some(name.as_str()) {
 			selected = Some(resolved);
 		}
@@ -439,7 +484,7 @@ package_id = "com.example.water"
 		);
 		assert_eq!(
 			config.output_directory("dist"),
-			Path::new("dist/user-testing")
+			Path::new(".leptoskit/flavors/user-testing/dist")
 		);
 		assert_eq!(
 			config.artifact_root(dir()),
@@ -545,15 +590,145 @@ native.package_id = ""
 		assert_eq!(ios.native.package_id, "com.example.water.ios.staging");
 		assert_eq!(
 			ios.output_directory("dist"),
-			Path::new("dist/ios_app/staging")
+			Path::new(".leptoskit/targets/ios_app/flavors/staging/dist")
 		);
 		assert_eq!(
 			ios.artifact_root(dir()),
 			dir().join(".leptoskit/targets/ios_app/flavors/staging")
 		);
+		assert_eq!(
+			ios.selected_flavor
+				.as_ref()
+				.map(|f| f.base_package_id.as_str()),
+			Some("com.example.water.ios")
+		);
 
 		let android = config.resolve_target(Some("android_empty")).unwrap();
-		assert_eq!(android.native.package_id, "com.example.water.staging");
+		assert_eq!(
+			android.native.package_id,
+			format!("{}.staging", default_package_id("water"))
+		);
+		assert_eq!(
+			android
+				.selected_flavor
+				.as_ref()
+				.map(|f| f.base_package_id.as_str()),
+			Some(default_package_id("water").as_str())
+		);
+	}
+
+	#[test]
+	fn empty_package_id_in_flavor_is_refused() {
+		let raw = r#"
+[app]
+name = "water"
+
+[native]
+package_id = "com.example.water"
+
+[flavors.staging]
+native.package_id = ""
+"#;
+		let err = parse(raw, Some("staging")).unwrap_err().to_string();
+		assert!(err.contains("cannot be empty inside a flavor"), "{err}");
+
+		let target_raw = r#"
+[app]
+name = "water"
+platforms = ["android"]
+default_platform = "android"
+
+[native]
+package_id = "com.example.water"
+
+[targets.a]
+platform = "android"
+
+[flavors.staging]
+targets.a.native.package_id = ""
+"#;
+		let err = parse(target_raw, Some("staging")).unwrap_err().to_string();
+		assert!(err.contains("targets.a.native.package_id"), "{err}");
+	}
+
+	#[test]
+	fn colliding_flavor_package_ids_are_refused() {
+		let raw = r#"
+[app]
+name = "water"
+
+[native]
+package_id = "com.example.water"
+
+[flavors.user-testing]
+[flavors.usertesting]
+"#;
+		let err = parse(raw, None).unwrap_err().to_string();
+		assert!(err.contains("user-testing"), "{err}");
+		assert!(err.contains("usertesting"), "{err}");
+		assert!(err.contains("collides"), "{err}");
+	}
+
+	#[test]
+	fn explicit_flavors_may_share_a_package_id() {
+		let raw = r#"
+[app]
+name = "water"
+
+[native]
+package_id = "com.example.water"
+
+[flavors.beta]
+native.package_id = "com.example.water.shared"
+
+[flavors.qa]
+native.package_id = "com.example.water.shared"
+"#;
+		let config = parse(raw, Some("qa")).unwrap();
+		assert_eq!(config.native.package_id, "com.example.water.shared");
+	}
+
+	#[test]
+	fn flavor_output_directory_only_redirects_dist_for_flavors() {
+		let raw = r#"
+[app]
+name = "water"
+platforms = ["ios", "android"]
+default_platform = "ios"
+
+[native]
+package_id = "com.example.water"
+
+[targets.ios_app]
+platform = "ios"
+
+[flavors.staging]
+"#;
+		let config = parse(raw, Some("staging")).unwrap();
+		assert_eq!(
+			config.flavor_output_directory("dist"),
+			Path::new(".leptoskit/flavors/staging/dist")
+		);
+		assert_eq!(config.flavor_output_directory("other"), Path::new("other"));
+
+		let target = config.resolve_target(Some("ios_app")).unwrap();
+		assert_eq!(
+			target.flavor_output_directory("dist"),
+			Path::new(".leptoskit/targets/ios_app/flavors/staging/dist")
+		);
+		assert_eq!(target.flavor_output_directory("other"), Path::new("other"));
+
+		let base = parse(raw, None).unwrap();
+		assert_eq!(base.flavor_output_directory("dist"), Path::new("dist"));
+		let base_target = base.resolve_target(Some("ios_app")).unwrap();
+		assert_eq!(
+			base_target.flavor_output_directory("dist"),
+			Path::new("dist")
+		);
+		assert_eq!(
+			base_target.flavor_output_directory("other"),
+			Path::new("other")
+		);
 	}
 
 	#[test]

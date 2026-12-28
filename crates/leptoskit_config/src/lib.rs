@@ -115,6 +115,10 @@ pub struct LeptoskitConfig {
 	/// The flavor resolved by the loader; never written into configuration.
 	#[serde(skip)]
 	pub selected_flavor: Option<SelectedFlavor>,
+	/// Unflavored effective package IDs per target, used to preserve each
+	/// target's base namespace when resolving a target on a flavored config.
+	#[serde(skip)]
+	pub target_base_package_ids: BTreeMap<String, String>,
 	/// Configuration contract version. Version 0 is unstable; breaking changes
 	/// are expected until version 1. Omitted versions are accepted for existing
 	/// projects; `leptoskit migrate` writes the current version.
@@ -206,6 +210,7 @@ impl Default for LeptoskitConfig {
 			env: BTreeMap::new(),
 			flavors: BTreeMap::new(),
 			selected_flavor: None,
+			target_base_package_ids: BTreeMap::new(),
 			schema_version: SCHEMA_VERSION,
 			app: AppConfig::default(),
 			serve: ServeConfig::default(),
