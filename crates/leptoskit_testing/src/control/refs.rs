@@ -43,7 +43,7 @@ const MAX_UNCOVER_SCROLLS: usize = 4;
 const MIN_TOUCH_HEIGHT: i64 = 16;
 
 /// How long to rest between two looks at the screen.
-const POLL: Duration = Duration::from_millis(250);
+pub(super) const POLL: Duration = Duration::from_millis(250);
 
 /// How long something can take to show up on a Mac before a closed menu's item
 /// of that name is taken for what was meant.
@@ -750,6 +750,12 @@ impl ExecutionContext {
 				found.y,
 				self.tool_timeout(),
 			),
+			SnapshotSource::Driver
+				if self.target.kind == TargetKind::Macos
+					&& found.entry.role.as_deref() == Some("menuitem") =>
+			{
+				mouse::click_in_menu(self.driver()?, x, found.y)
+			}
 			SnapshotSource::Driver => self.driver()?.tap_at(x, found.y),
 		}
 	}

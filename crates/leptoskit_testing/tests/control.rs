@@ -977,9 +977,15 @@ fn on_the_mac(step: Step, replies: Vec<Reply>) -> (Vec<Value>, Result<String, St
 	(server.join().unwrap(), said)
 }
 
-#[test]
-fn a_pop_up_menu_is_set_by_the_name_in_front_of_it() {
-	let (requests, said) = on_the_mac(
+/// Chooses "Monthly" in the pop-up menu, which shows `value` afterwards.
+fn choose_monthly(value: &str) -> (Vec<Value>, Result<String, String>) {
+	let after = MAC_XML
+		.replace("{rows}", "200")
+		.replace("{far}", "1000")
+		.replace("{menu}", "")
+		.replace("Weekly", value);
+
+	on_the_mac(
 		Step::EnterText {
 			locator: Locator::Text("Repeat".to_owned()),
 			text: "monthly".to_owned(),
@@ -989,9 +995,15 @@ fn a_pop_up_menu_is_set_by_the_name_in_front_of_it() {
 			reply(EXECUTE, Value::Null),
 			mac_screen(200, MAC_MENU),
 			reply(EXECUTE, Value::Null),
+			screen("GET /session/s/source ", &after),
 			reply("DELETE /session/s ", Value::Null),
 		],
-	);
+	)
+}
+
+#[test]
+fn a_pop_up_menu_is_set_by_the_name_in_front_of_it() {
+	let (requests, said) = choose_monthly("Monthly");
 	assert_eq!(
 		said.as_deref(),
 		Ok(r#"set popupbutton "Repeat" to "Monthly""#)
@@ -1003,6 +1015,16 @@ fn a_pop_up_menu_is_set_by_the_name_in_front_of_it() {
 	assert_eq!(
 		mac_command(&requests[6]),
 		("macos: click", &json!({"x": 240, "y": 158}))
+	);
+}
+
+#[test]
+fn a_pop_up_menu_that_stays_as_it_was_is_an_error() {
+	let (_, said) = choose_monthly("Weekly");
+	let error = said.unwrap_err();
+	assert!(
+		error.contains(r#"still shows "Weekly" after a click on "Monthly""#),
+		"{error}"
 	);
 }
 
@@ -1095,6 +1117,10 @@ fn a_picture_of_a_mac_shows_only_the_app() {
 	assert!(outcome.passed, "{:?}", outcome.error);
 	let requests = server.join().unwrap();
 	assert_eq!(mac_command(&requests[5]).1["displayId"], 5);
+	assert_eq!(
+		outcome.steps[0].text().as_deref(),
+		Some("shows x from 50 to 1250 and y from -20 to 780 in a snapshot's coordinates")
+	);
 
 	let file = std::fs::File::open(outcome.steps[0].artifact.as_ref().unwrap()).unwrap();
 	let mut reader = png::Decoder::new(file).read_info().unwrap();

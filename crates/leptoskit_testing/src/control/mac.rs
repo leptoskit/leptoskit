@@ -16,6 +16,7 @@ use serde_json::json;
 
 use super::ControlDriver;
 use super::Error;
+use super::Point;
 use super::refs::plain;
 use super::snapshot::Bounds;
 use super::snapshot::apple_bounds;
@@ -275,12 +276,15 @@ pub(super) fn tidy(root: Node<'_, '_>) -> Option<String> {
 		read_windows(&windows, app.as_deref())
 	};
 
+	let fields = open_fields(root).flat_map(|field| read(field, 1));
+	inside.splice(0..0, fields.collect::<Vec<_>>());
+
 	if windows.is_empty() && !has_menu {
 		note = Some("the app has no open window");
 		// Finder still shows the desktop.
 		inside.extend(
 			elements(root)
-				.filter(|node| !matches!(kind(*node), "MenuBar" | "Menu"))
+				.filter(|node| !matches!(kind(*node), "MenuBar" | "Menu" | "TextField"))
 				.flat_map(|node| read(node, 1)),
 		);
 	}
@@ -310,6 +314,73 @@ pub(super) fn tidy(root: Node<'_, '_>) -> Option<String> {
 	Some(out)
 }
 
+/// Fields that lie over a window instead of in it, as while Finder renames a
+/// file.
+fn open_fields<'a, 'input>(root: Node<'a, 'input>) -> impl Iterator<Item = Node<'a, 'input>> {
+	elements(root).filter(|node| kind(*node) == "TextField" && !frame(*node).is_empty())
+}
+
+/// Where the name of a row is written. Finder picks up a file by its name, and
+/// the rest of the row only selects.
+pub(super) fn name_in_row(tree: &str, row: Bounds) -> Option<Bounds> {
+	let doc = parse_tree(tree).ok()?;
+
+	doc.root_element()
+		.descendants()
+		.filter(|node| {
+			node.is_element()
+				&& matches!(kind(*node), "OutlineRow" | "TableRow")
+				&& frame(*node).encloses(row)
+		})
+		.flat_map(|row| row.descendants())
+		.filter(|node| node.is_element() && matches!(kind(*node), "StaticText" | "TextField"))
+		.map(frame)
+		.find(|place| !place.is_empty())
+}
+
+/// The way of the mouse from where a menu was opened to an item of it: a point
+/// to pass first, if any, and the one to click. On the straight line from
+/// "Format" to its first item lies the corner of "View", which would open.
+pub(super) fn way_to_item(tree: &str, item: Point) -> (Option<Point>, Point) {
+	/// How far from its ends an item is clicked at least.
+	const END: i64 = 8;
+
+	let straight = (None, item);
+	let Ok(doc) = parse_tree(tree) else {
+		return straight;
+	};
+	let is_there = |node: &Node<'_, '_>| {
+		let place = frame(*node);
+		node.is_element()
+			&& kind(*node) == "MenuItem"
+			&& (place.x1..place.x2).contains(&item.x)
+			&& (place.y1..place.y2).contains(&item.y)
+	};
+	let Some(node) = doc.root_element().descendants().rfind(is_there) else {
+		return straight;
+	};
+	let from = node
+		.ancestors()
+		.skip(1)
+		.find(|outer| outer.is_element() && matches!(kind(*outer), "MenuItem" | "MenuBarItem"));
+
+	match from {
+		// Straight down from the name in the menu bar.
+		Some(name) if kind(name) == "MenuBarItem" => {
+			let place = frame(node);
+			let (x, _) = frame(name).center();
+			let x = x.min(place.x2 - END).max(place.x1 + END);
+			(None, Point { x, y: item.y })
+		}
+		// Into the submenu first, and then down.
+		Some(outer) => {
+			let (_, y) = frame(outer).center();
+			(Some(Point { x: item.x, y }), item)
+		}
+		None => straight,
+	}
+}
+
 /// The menus to open, one after the other, for an item with this name (in the
 /// words of [`plain`]), and the item as the app calls it.
 pub(super) fn menu_with(tree: &str, wanted: &str) -> Option<(Vec<String>, String)> {
@@ -331,8 +402,8 @@ pub(super) fn menu_with(tree: &str, wanted: &str) -> Option<(Vec<String>, String
 
 /// A picture of the screen that shows most of the app, with everything that
 /// isn't this app's in grey: a person has other windows open, and nobody asked
-/// for those.
-pub(super) fn picture(driver: &dyn ControlDriver) -> Result<Vec<u8>, Error> {
+/// for those. Also says where that screen is.
+pub(super) fn picture(driver: &dyn ControlDriver) -> Result<(Vec<u8>, Bounds), Error> {
 	let tree = driver.source()?;
 	let doc = parse_tree(&tree)?;
 	let shown = shown_places(doc.root_element());
@@ -356,7 +427,8 @@ pub(super) fn picture(driver: &dyn ControlDriver) -> Result<Vec<u8>, Error> {
 		})
 		.collect();
 
-	keep_only(picture.png(), &parts).map_err(|error| not_a_picture(&error))
+	let picture = keep_only(picture.png(), &parts).map_err(|error| not_a_picture(&error))?;
+	Ok((picture, screen))
 }
 
 /// Where the app's windows, open menus, and names in the menu bar are.
@@ -548,7 +620,12 @@ fn read_window(window: Node<'_, '_>, app: Option<&str>, above: Option<&Vec<Bound
 			y2: y + 1,
 		};
 	} else {
-		item.value = Some("hidden behind another window".to_owned());
+		let hidden = if item.inside.is_empty() {
+			"hidden behind another window"
+		} else {
+			"mostly hidden behind another window"
+		};
+		item.value = Some(hidden.to_owned());
 	}
 
 	item
@@ -808,7 +885,13 @@ fn read_row(row: Node<'_, '_>, role: &'static str, depth: usize) -> Vec<Item> {
 		return Vec::new();
 	}
 
-	let mut texts: Vec<String> = name(row).into_iter().collect();
+	let field =
+		open_fields(row.document().root_element()).find(|field| holds(frame(row), frame(*field)));
+	let mut texts: Vec<String> = field
+		.and_then(|field| told(field, "value"))
+		.or_else(|| name(row))
+		.into_iter()
+		.collect();
 	let mut pictures = Vec::new();
 	let mut inside = Vec::new();
 	let mut is_header = false;
@@ -912,6 +995,10 @@ fn is_beside(control: Bounds, text: Bounds) -> bool {
 #[cfg(test)]
 mod tests {
 	use super::menu_with;
+	use super::name_in_row;
+	use super::way_to_item;
+	use crate::control::Point;
+	use crate::control::snapshot::Bounds;
 	use crate::control::snapshot::SnapshotOptions;
 	use crate::control::snapshot::render_snapshot;
 
@@ -1044,7 +1131,10 @@ mod tests {
 				<XCUIElementTypeButton title="Covered" x="210" y="100" width="80" height="20"/>
 				<XCUIElementTypeButton title="Free" x="450" y="100" width="80" height="20"/>
 			</XCUIElementTypeWindow>
-			<XCUIElementTypeWindow title="Under" x="110" y="60" width="200" height="200"/>"#,
+			<XCUIElementTypeWindow title="Under" x="110" y="60" width="200" height="200"/>
+			<XCUIElementTypeWindow title="Long" x="110" y="60" width="200" height="400">
+				<XCUIElementTypeButton title="Below" x="110" y="400" width="80" height="20"/>
+			</XCUIElementTypeWindow>"#,
 		);
 
 		assert_eq!(
@@ -1054,9 +1144,87 @@ mod tests {
 				r#"@e1 window "Back" value="behind another window""#,
 				r#"  @e2 button "Free""#,
 				r#"window "Under" value="hidden behind another window""#,
-				r#"@e3 menubaritem "Format""#,
+				r#"window "Long" value="mostly hidden behind another window""#,
+				r#"  @e3 button "Below""#,
+				r#"@e4 menubaritem "Format""#,
 			]
 		);
+	}
+
+	#[test]
+	fn a_file_keeps_its_name_while_it_is_renamed() {
+		let lines = shown(
+			r#"<XCUIElementTypeTextField value="draft.txt" x="130" y="131" width="80" height="17"/>
+			<XCUIElementTypeWindow title="Trip" x="100" y="50" width="400" height="300">
+				<XCUIElementTypeTable label="Files" x="110" y="130" width="300" height="60">
+					<XCUIElementTypeTableRow selected="true" x="110" y="130" width="300" height="20">
+						<XCUIElementTypeStaticText value="2 kB" x="240" y="130" width="60" height="20"/>
+					</XCUIElementTypeTableRow>
+				</XCUIElementTypeTable>
+			</XCUIElementTypeWindow>"#,
+		);
+
+		assert_eq!(
+			lines,
+			[
+				r#"@e1 textfield value="draft.txt""#,
+				r#"window "Trip""#,
+				r#"  @e2 list "Files" scrollable"#,
+				r#"    @e3 row "draft.txt" value="2 kB" selected"#,
+				r#"@e4 menubaritem "Format""#,
+			]
+		);
+	}
+
+	#[test]
+	fn a_row_is_picked_up_by_its_name() {
+		let at = |x1, x2| Bounds {
+			x1,
+			y1: 130,
+			x2,
+			y2: 150,
+		};
+		let tree = app(
+			r#"<XCUIElementTypeTable x="110" y="130" width="300" height="60">
+				<XCUIElementTypeTableRow x="110" y="130" width="300" height="20">
+					<XCUIElementTypeImage x="112" y="130" width="16" height="20"/>
+					<XCUIElementTypeTextField value="draft.txt" x="130" y="130" width="80" height="20"/>
+					<XCUIElementTypeStaticText value="2 kB" x="240" y="130" width="60" height="20"/>
+				</XCUIElementTypeTableRow>
+			</XCUIElementTypeTable>"#,
+		);
+
+		assert_eq!(name_in_row(&tree, at(110, 410)), Some(at(130, 210)));
+		assert_eq!(name_in_row(&tree, at(0, 50)), None);
+	}
+
+	#[test]
+	fn the_mouse_gets_to_an_item_without_crossing_other_menus() {
+		let tree = MENU_BAR
+			.replace(
+				r#"<XCUIElementTypeMenu x="0" y="600" width="0" height="0">
+					<XCUIElementTypeMenuItem title="Font" x="0" y="600" width="0" height="0">"#,
+				r#"<XCUIElementTypeMenu x="40" y="24" width="240" height="60">
+					<XCUIElementTypeMenuItem title="Font" x="40" y="30" width="240" height="20">"#,
+			)
+			.replace(
+				r#"title="Show Fonts…" x="0" y="600" width="0" height="0""#,
+				r#"title="Show Fonts…" x="280" y="50" width="200" height="20""#,
+			);
+
+		// Down from the middle of "Format".
+		assert_eq!(
+			way_to_item(&tree, Point { x: 160, y: 40 }),
+			(None, Point { x: 70, y: 40 })
+		);
+		// To the side, and then down.
+		assert_eq!(
+			way_to_item(&tree, Point { x: 380, y: 60 }),
+			(Some(Point { x: 380, y: 40 }), Point { x: 380, y: 60 })
+		);
+		// Not in a menu.
+		let elsewhere = Point { x: 600, y: 300 };
+		assert_eq!(way_to_item(&tree, elsewhere), (None, elsewhere));
 	}
 
 	#[test]

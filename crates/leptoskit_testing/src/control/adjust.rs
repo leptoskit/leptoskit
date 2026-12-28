@@ -4,6 +4,9 @@
 //! Swiping one to the right value takes many looks at the screen, so
 //! `enter_text` sets it.
 
+use std::time::Duration;
+use std::time::Instant;
+
 use super::Error;
 use super::ExecutionContext;
 use super::Locator;
@@ -11,6 +14,7 @@ use super::Point;
 use super::StepValue;
 use super::TargetKind;
 use super::refs::Found;
+use super::refs::POLL;
 use super::refs::closest;
 use super::refs::plain;
 use super::snapshot;
@@ -38,6 +42,9 @@ const NEAR: f64 = 0.12;
 
 /// How often its thumb is dragged after that.
 const MAX_NUDGES: usize = 3;
+
+/// How long a pop-up menu takes at most to show what was chosen.
+const CHOSEN: Duration = Duration::from_secs(2);
 
 impl ExecutionContext {
 	/// Sets the control that was found to `wanted`, or answers nothing when it
@@ -150,7 +157,10 @@ impl ExecutionContext {
 		if let [item] = closest(&items, &Locator::Text(wanted.to_owned())).as_slice() {
 			let (x, y) = item.bounds.center();
 			self.driver()?.tap_at(x, y)?;
-			return Ok(item.label.clone().unwrap_or_default());
+			self.acted();
+			let chosen = item.label.clone().unwrap_or_default();
+			self.expect_chosen(found, &chosen)?;
+			return Ok(chosen);
 		}
 
 		self.press_key("escape")?;
@@ -164,6 +174,36 @@ impl ExecutionContext {
 			snapshot::describe(found.entry()),
 			names.join(", ")
 		)))
+	}
+
+	/// Makes sure that a pop-up menu doesn't show what it did before. It may be
+	/// gone, or show the choice in other words.
+	fn expect_chosen(&mut self, found: &Found, chosen: &str) -> Result<(), Error> {
+		let before = found.entry().value.as_deref();
+		let deadline = Instant::now() + CHOSEN;
+
+		loop {
+			let (screen, _) = self.read_settled(&SnapshotOptions::default(), false)?;
+			let now = screen
+				.shown
+				.iter()
+				.find(|entry| entry.role == found.entry().role && entry.bounds == found.bounds())
+				.and_then(|entry| entry.value.as_deref());
+
+			if now.is_none() || now != before || now.map(plain) == Some(plain(chosen)) {
+				return Ok(());
+			}
+
+			if Instant::now() >= deadline {
+				return Err(Error::Timeout(format!(
+					"{} still shows {:?} after a click on {chosen:?} in its menu",
+					snapshot::describe(found.entry()),
+					now.unwrap_or_default(),
+				)));
+			}
+
+			std::thread::sleep(POLL);
+		}
 	}
 
 	fn turn_wheel(&mut self, found: &Found, wanted: &str) -> Result<String, Error> {

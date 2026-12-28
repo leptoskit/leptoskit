@@ -1116,6 +1116,11 @@ fn save_screenshot(target: TargetArgs, label: String, out: &std::path::Path) -> 
 
 	std::fs::copy(artifact, out).with_context(|| format!("writing {}", out.display()))?;
 	println!("{}", out.display());
+
+	if let Some(place) = outcome.steps.first().and_then(StepOutcome::text) {
+		eprintln!("The picture {place}.");
+	}
+
 	Ok(())
 }
 

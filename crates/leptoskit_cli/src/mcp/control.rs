@@ -130,7 +130,7 @@ fn said(step: &StepOutcome, images: &mut Vec<Value>) -> String {
 	let saved = step.artifact.as_deref().map(|path| {
 		if is_picture
 			&& images.len() < SHOWN_SCREENSHOTS
-			&& let Ok(shown) = show(path, DEFAULT_SCREENSHOT_MAX_EDGE)
+			&& let Ok(shown) = show(path, DEFAULT_SCREENSHOT_MAX_EDGE, read.as_deref())
 		{
 			images.push(shown.image);
 			return shown.summary;
@@ -142,6 +142,7 @@ fn said(step: &StepOutcome, images: &mut Vec<Value>) -> String {
 	match (read, saved) {
 		(None, None) => "done".to_owned(),
 		(None, Some(saved)) => saved,
+		(Some(_), Some(saved)) if is_picture => saved,
 		// A snapshot's file holds the same text again.
 		(Some(read), _) if read.contains('\n') => format!("\n{read}"),
 		(Some(read), _) => read,
@@ -154,23 +155,31 @@ struct Shown {
 	summary: String,
 }
 
-fn show(path: &Path, max_edge: u32) -> Result<Shown, String> {
+/// Reads a screenshot. `place` is what it shows in a snapshot's coordinates,
+/// where the step says so.
+fn show(path: &Path, max_edge: u32, place: Option<&str>) -> Result<Shown, String> {
 	let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
 	let scaled = scale_screenshot_png(&bytes, max_edge)?;
 	let encoded = base64::engine::general_purpose::STANDARD.encode(&scaled.png_bytes);
+	let coordinates = place.map_or_else(
+		|| {
+			format!(
+				"multiply x by {:.4} and y by {:.4} to get device pixels",
+				scaled.scale_x, scaled.scale_y
+			)
+		},
+		|place| format!("the picture {place}"),
+	);
 
 	Ok(Shown {
 		image: json!({"type": "image", "data": encoded, "mimeType": "image/png"}),
 		summary: format!(
-			"{}\noriginal: {}x{} returned: {}x{} scale_x: {:.4} scale_y: {:.4} (multiply x by {:.4} \
-			 and y by {:.4} to get device pixels)",
+			"{}\noriginal: {}x{} returned: {}x{} scale_x: {:.4} scale_y: {:.4} ({coordinates})",
 			path.display(),
 			scaled.original_width,
 			scaled.original_height,
 			scaled.returned_width,
 			scaled.returned_height,
-			scaled.scale_x,
-			scaled.scale_y,
 			scaled.scale_x,
 			scaled.scale_y,
 		),
@@ -218,14 +227,14 @@ fn screenshot_document(mut arguments: Value) -> Result<(Document, u32), String> 
 fn run_screenshot(document: &Document, max_edge: u32) -> Result<Value, String> {
 	let outcome = run(document)?;
 
-	let Some(path) = outcome
+	let Some((step, path)) = outcome
 		.steps
 		.first()
-		.and_then(|step| step.artifact.as_deref())
+		.and_then(|step| Some((step, step.artifact.as_deref()?)))
 	else {
 		return Ok(report(&outcome));
 	};
-	let shown = show(path, max_edge)?;
+	let shown = show(path, max_edge, step.text().as_deref())?;
 
 	Ok(json!({
 		"content": [shown.image, {"type": "text", "text": shown.summary}],

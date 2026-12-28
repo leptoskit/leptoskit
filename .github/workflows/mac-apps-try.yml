@@ -57,7 +57,7 @@ jobs:
           mkdir -p try-bin && cp target/debug/lk try-bin/lk
       - name: try
         env:
-          LEPTOSKIT_TRY: "2"
+          LEPTOSKIT_TRY: "3"
         timeout-minutes: 35
         run: bash setup/device-evals/try/try.sh
       - if: always()

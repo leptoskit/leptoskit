@@ -1392,10 +1392,10 @@ impl ExecutionContext {
 				.dismiss_alert()
 				.map(|()| StepValue::default()),
 			Step::Screenshot { label } => {
-				let bytes = self.picture()?;
+				let (bytes, place) = self.picture()?;
 				let path = self.save_png(index, label, &bytes)?;
 				Ok(StepValue {
-					value: None,
+					value: place.map(Value::String),
 					artifact: Some(path),
 				})
 			}
@@ -1770,15 +1770,21 @@ impl ExecutionContext {
 	}
 
 	/// What the session shows: the browser's page, the phone's screen, or of a
-	/// Mac's screen only the app.
-	fn picture(&mut self) -> Result<Vec<u8>, Error> {
+	/// Mac's screen only the app. A Mac also says which part of a snapshot's
+	/// coordinates that is, because its pictures can have two pixels for each.
+	fn picture(&mut self) -> Result<(Vec<u8>, Option<String>), Error> {
 		let is_mac = self.target.kind == TargetKind::Macos;
 		let driver = self.driver()?;
 
 		if is_mac {
-			mac::picture(driver)
+			let (picture, screen) = mac::picture(driver)?;
+			let place = format!(
+				"shows x from {} to {} and y from {} to {} in a snapshot's coordinates",
+				screen.x1, screen.x2, screen.y1, screen.y2
+			);
+			Ok((picture, Some(place)))
 		} else {
-			driver.screenshot_png()
+			Ok((driver.screenshot_png()?, None))
 		}
 	}
 

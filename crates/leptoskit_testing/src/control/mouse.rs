@@ -13,6 +13,7 @@ use super::ExecutionContext;
 use super::Locator;
 use super::Point;
 use super::StepValue;
+use super::mac;
 use super::refs::closest;
 use super::scroll::Direction;
 use super::scroll::found_on;
@@ -67,6 +68,18 @@ fn on_focused_screen<const N: usize>(
 pub(super) fn click(driver: &dyn ControlDriver, x: i64, y: i64) -> Result<(), Error> {
 	let [Point { x, y }] = on_focused_screen(driver, [Point { x, y }])?;
 	send(driver, "click", &json!({ "x": x, "y": y }))
+}
+
+/// Clicks an item of an open menu without crossing the names of other menus.
+pub(super) fn click_in_menu(driver: &dyn ControlDriver, x: i64, y: i64) -> Result<(), Error> {
+	let (first, item) = mac::way_to_item(&driver.source()?, Point { x, y });
+
+	if let Some(first) = first {
+		let [Point { x, y }] = on_focused_screen(driver, [first])?;
+		send(driver, "hover", &json!({ "x": x, "y": y }))?;
+	}
+
+	click(driver, item.x, item.y)
 }
 
 pub(super) fn right_click(driver: &dyn ControlDriver, x: i64, y: i64) -> Result<(), Error> {
