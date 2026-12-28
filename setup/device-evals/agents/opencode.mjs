@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { shellWith } from "./shell.mjs";
+import { command, shellWith } from "./shell.mjs";
 
 /** Shell commands an agent may use beside `lk` to read and shape its output. */
 const SHELL = [
@@ -41,8 +41,11 @@ const isSecond = (environment) =>
 	);
 
 /** What the agent may do, as OpenCode 1 and OpenCode 2 want it written. */
-function settingsFor(surface, lk, second) {
-	const server = { type: "local", command: [lk, "mcp", "serve"] };
+function settingsFor(surface, lk, second, guard) {
+	const server = {
+		type: "local",
+		command: [...command(lk, guard), "mcp", "serve"],
+	};
 	const isMcp = surface === "mcp";
 	const $schema = "https://opencode.ai/config.json";
 
@@ -135,12 +138,12 @@ function refuseWithoutLimits(environment, work, settings) {
 }
 
 export function opencode(
-	{ surface, model, effort, minutes, lk, prompt, work, directory, spawn },
+	{ surface, model, effort, minutes, lk, guard, prompt, work, directory, spawn },
 ) {
-	const programs = shellWith(lk, directory);
+	const programs = shellWith(lk, directory, guard);
 	const environment = { ...process.env, ...programs.environment };
 	const second = isSecond(environment);
-	const config = settingsFor(surface, lk, second);
+	const config = settingsFor(surface, lk, second, guard);
 
 	if (surface !== "mcp") spawnSync(lk, ["skill", "install"], { cwd: work });
 

@@ -1,6 +1,6 @@
 # Device evals
 
-These evals ask a small model to do ordinary things on a phone, with only LeptosKit to do them. They answer one question: is `lk device`, or the MCP server that `lk mcp serve` starts, clear enough for an agent that has never seen it?
+These evals ask a small model to do ordinary things on a phone or a Mac, with only LeptosKit to do them. They answer one question: is `lk device`, or the MCP server that `lk mcp serve` starts, clear enough for an agent that has never seen it?
 
 Each task is one sentence, such as "add a contact named Ada Lovelace". The runner prepares the device, starts the agent, and then checks the result itself: in the app's database, in the system's settings, or in what a page sent to the runner's own server. What the agent says about its work doesn't count.
 
@@ -25,6 +25,14 @@ Both can drive an app made with LeptosKit too: `app/make.sh` builds it and print
 A device can also be attached to another machine that `lk device remote` reaches with `ssh`. Pass its name with `--remote`, and with `--host` an address of this machine that the device can open.
 
 The iOS suite erases its simulator first, so it only takes one whose name starts with `lk-`. It needs an Appium server on port 4723; `setup/native-ui` holds the version that CI uses.
+
+The Mac suite controls the Mac that it runs on, with `--kind macos`:
+
+```sh
+node setup/device-evals/run.mjs --suite mac --surface cli --lk target/debug/lk
+```
+
+It needs the same Appium server, `automationmodetool enable-automationmode-without-authentication` once, and a screen that stays unlocked. It quits the apps it uses after every task, so it doesn't start while one of them is open. `agents/guard.mjs` stands between the agent and `lk` there and refuses every other app, but it can't see what someone does within one: in Finder an agent can reach every folder.
 
 | Option               | Meaning                                                                                                                                |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |

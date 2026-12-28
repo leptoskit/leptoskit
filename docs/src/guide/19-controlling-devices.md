@@ -192,6 +192,8 @@ Android's widget backend and Linux feed those pointers into the [gesture arena](
 | `linux`         | —              | KDE AT-SPI driver, `--app` or `--desktop` | none; drive the app through the session                                      |
 | `web`           | —              | the browser's own driver, spawned         | none; the session covers the page                                            |
 
+On a Mac, a command works with the app as it is and leaves it open, so nothing that wasn't saved is lost between two commands. The Mac's screen has to be unlocked, and `automationmodetool enable-automationmode-without-authentication` allows it once for all.
+
 Native UI sessions expect an Appium server at `LEPTOSKIT_APPIUM_ENDPOINT` (default `http://127.0.0.1:4723`) — the same provisioned drivers the native tests use. Website sessions spawn `chromedriver`, `geckodriver`, or `safaridriver` themselves (Safari needs "Allow remote automation" enabled once in Safari's Developer settings), run headless unless `headless` is `false`, and clean both the browser and the driver up when the run ends. Device steps shell out to the platform tools directly, so they work with no Appium server at all.
 
 When no Appium server answers, the error says how to install and start one:
