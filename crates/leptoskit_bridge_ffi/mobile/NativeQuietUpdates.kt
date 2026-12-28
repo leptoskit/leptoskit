@@ -122,14 +122,22 @@ internal class NativeQuietUpdates(
         refreshNotice()
     }
 
+    // Capture must leave the current notice and any pending eligibility query alone.
     override fun observeRollout(
         work: RolloutWork,
         connectivity: RolloutConnectivity,
         completion: (Result<RolloutObservation>) -> Unit,
     ) {
+        if (work == RolloutWork.CaptureRecovery) {
+            store.observeRollout(work, connectivity, completion)
+
+            return
+        }
+
         val changesWork = work != RolloutWork.Running && work != RolloutWork.SafePoint
 
         if (changesWork) beginChange()
+
         store.observeRollout(work, connectivity) { result ->
             if (changesWork) changing--
             val action = result.getOrNull()?.decision?.action
@@ -268,13 +276,14 @@ internal class NativeRolloutPlugin(
     private val updates: RolloutUpdates?,
 ) : NativePlugin {
     override val name = "leptoskit.rollout"
-    override val methods = intArrayOf(0, 1, 2, 3, 4)
+    override val methods = intArrayOf(0, 1, 2, 3, 4, 5, 6)
     private var closed = false
 
     override fun close() {
         closed = true
     }
 
+    // A guest may close while the serialized installer is processing any call.
     override suspend fun invoke(
         method: Int,
         payload: ByteBuffer,
@@ -305,16 +314,8 @@ internal class NativeRolloutPlugin(
                 2 -> RolloutConnectivity.STORE_AVAILABLE
                 else -> invalid()
             }
-        val work =
-            when (method) {
-                0 -> if (input.flag()) RolloutWork.SafePoint else RolloutWork.Running
-                1 -> if (input.flag()) RolloutWork.InFlight(input.flag()) else RolloutWork.Unsaved(input.flag())
-                2 -> if (input.hasRemaining()) RolloutWork.Completed(input.utf8()) else invalid()
-                3 -> RolloutWork.SavedOrRecovered
-                else -> invalid()
-            }
 
-        if (method != 2 && input.hasRemaining()) invalid()
+        val work = input.work(method, connectivity)
         val result =
             suspendCancellableCoroutine<RolloutObservation> {
                 session.observeRollout(work, connectivity, it::resumeWith)
@@ -325,6 +326,21 @@ internal class NativeRolloutPlugin(
         return encode(result)
     }
 
+    // Check exact bounds before dispatch so a truncated receipt can never become a legacy save.
+    private fun ByteBuffer.work(
+        method: Int,
+        connectivity: RolloutConnectivity,
+    ): RolloutWork =
+        when {
+            method == 0 && remaining() == 1 -> if (flag()) RolloutWork.SafePoint else RolloutWork.Running
+            method == 1 && remaining() == 2 -> if (flag()) RolloutWork.InFlight(flag()) else RolloutWork.Unsaved(flag())
+            method == 2 && hasRemaining() -> RolloutWork.Completed(utf8())
+            method == 3 && !hasRemaining() -> RolloutWork.SavedOrRecovered
+            method == 5 && !hasRemaining() && connectivity == RolloutConnectivity.OFFLINE -> RolloutWork.CaptureRecovery
+            method == 6 && remaining() == 32 -> RolloutWork.AcknowledgeRecovery(utf8())
+            else -> invalid()
+        }
+
     private suspend fun ensureOpen() {
         coroutineContext.ensureActive()
 
@@ -333,15 +349,12 @@ internal class NativeRolloutPlugin(
 
     private fun invalid(): Nothing = throw PluginException(PluginException.INVALID_ARGUMENT)
 
-    private fun ByteBuffer.flag(): Boolean {
-        if (!hasRemaining()) invalid()
-
-        return when (get().toInt()) {
+    private fun ByteBuffer.flag(): Boolean =
+        when (get().toInt()) {
             0 -> false
             1 -> true
             else -> invalid()
         }
-    }
 
     // v1 header, then the opaque token. See leptoskit_bridge::guest::rollout.
     private fun encode(observation: RolloutObservation): ByteArray {

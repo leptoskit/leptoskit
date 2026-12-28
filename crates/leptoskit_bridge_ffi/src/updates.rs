@@ -155,11 +155,14 @@ pub unsafe extern "C" fn lk_updates_open(
 					return Err("update directory is empty".into());
 				}
 
+				let work = rollout::ProtectedWork::new(
+					configuration.enabled && configuration.track.is_some(),
+				);
 				let bundles = InstalledBundles::open(Path::new(directory), embedded, configuration)
 					.map_err(|error| error.to_string())?;
 				Ok(Updates {
 					bundles,
-					work: rollout::ProtectedWork::default(),
+					work,
 					error: String::new(),
 				})
 			})()
@@ -222,6 +225,7 @@ pub unsafe extern "C" fn lk_updates_launch(
 			return updates.record(Err("launch outputs must be nonnull and distinct".into()));
 		}
 
+		updates.work.end_launch();
 		let result = updates
 			.bundles
 			.launch()
@@ -423,7 +427,10 @@ unsafe fn finish(updates: *mut Updates, receipt: *const u8, len: usize, confirm:
 		let result = if confirm {
 			updates.bundles.confirm(receipt)
 		} else {
-			updates.bundles.reject(receipt)
+			updates
+				.bundles
+				.reject(receipt)
+				.map(|()| updates.work.end_launch())
 		};
 
 		result.map_err(|error| error.to_string())
