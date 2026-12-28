@@ -14,11 +14,17 @@ d() {
   { echo "\$ lk device $verb $*"; "$LK" device "$verb" "$@" --kind macos --app "$APP"; echo "exit $? after $((SECONDS - start)) s"; } > "$file" 2>&1 < /dev/null
   echo "== $(basename "$file") $(head -1 "$file") :: $(tail -1 "$file")"
 }
-look() { d snapshot; screencapture -x "$OUT/$(printf '%03d' $n)-$NAME.png"; }
+look() {
+  d snapshot; screencapture -x "$OUT/$(printf '%03d' $n)-$NAME.png"
+  if tail -1 "$OUT/$(printf '%03d' $n)-$NAME.txt" | grep -q "exit 1"; then
+    /usr/bin/sample "$PROCESS" 2 -file "$OUT/$(printf '%03d' $n)-$NAME.sample" > /dev/null 2>&1
+  fi
+}
 source_of() { n=$((n + 1)); "$LK" device source --kind macos --app "$APP" > "$OUT/$(printf '%03d' $n)-$NAME.xml" 2>&1 < /dev/null; }
-app() { NAME=$1; APP=$2; echo "#### $NAME"; }
+app() { NAME=$1; APP=$2; PROCESS=${3:-$2}; echo "#### $NAME $(date -u +%T)"; }
 
-app first com.apple.calculator; open -a Calculator; sleep 3; look
+pkill -x TextEdit; pkill -x Calculator; pkill -x Safari; sleep 1; uptime
+app first com.apple.calculator Calculator; open -a Calculator; sleep 3; look
 
 app calculator Calculator; look; source_of
 d tap "3"; d tap "Multiply"; d press-key 4; d press-key enter; look

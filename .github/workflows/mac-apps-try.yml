@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   mac:
-    runs-on: macos-26-intel
+    runs-on: macos-latest
     timeout-minutes: 75
     env:
       CARGO_INCREMENTAL: "0"
@@ -33,7 +33,7 @@ jobs:
         id: binary
         with:
           path: try-bin
-          key: mac-apps-try-${{ steps.sources.outputs.hash }}
+          key: mac-apps-try-arm-${{ steps.sources.outputs.hash }}
       - name: prepare the Mac
         run: |
           sudo automationmodetool enable-automationmode-without-authentication || true
@@ -41,6 +41,14 @@ jobs:
           sw_vers; xcodebuild -version; system_profiler SPDisplaysDataType | grep -i resolution || true
           /usr/sbin/ioreg -n Root -d1 -a | grep -A1 ScreenIsLocked || echo "not locked"
           npm ci --no-audit --no-fund --prefix setup/native-ui
+      # An app's first start on a fresh machine takes minutes.
+      - name: open every app once
+        run: |
+          mkdir -p /Users/Shared/lk-evals && echo hello > /Users/Shared/lk-evals/warm.txt
+          open -a TextEdit /Users/Shared/lk-evals/warm.txt
+          for app in Calculator Preview Dictionary "System Settings" Chess; do open -a "$app"; sleep 2; done
+          open -a Safari about:blank; open /Users/Shared/lk-evals
+          sleep 20; uptime; screencapture -x warm.png; mkdir -p try-out; mv warm.png try-out/000-warm.png
       - if: steps.binary.outputs.cache-hit != 'true'
         uses: ./.github/actions/rust
       - if: steps.binary.outputs.cache-hit != 'true'
@@ -48,7 +56,9 @@ jobs:
           cargo build --locked -p leptoskit_cli --bin lk
           mkdir -p try-bin && cp target/debug/lk try-bin/lk
       - name: try
-        timeout-minutes: 30
+        env:
+          LEPTOSKIT_TRY: "2"
+        timeout-minutes: 35
         run: bash setup/device-evals/try/try.sh
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
