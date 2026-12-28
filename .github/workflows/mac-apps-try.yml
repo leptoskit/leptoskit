@@ -12,13 +12,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: mac-apps-try
+  group: mac-apps-try-intel
   cancel-in-progress: true
 
 jobs:
   mac:
-    runs-on: macos-latest
-    timeout-minutes: 75
+    runs-on: macos-15-intel
+    timeout-minutes: 110
     env:
       CARGO_INCREMENTAL: "0"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -33,7 +33,7 @@ jobs:
         id: binary
         with:
           path: try-bin
-          key: mac-apps-try-arm-${{ steps.sources.outputs.hash }}
+          key: mac-apps-try-intel-${{ steps.sources.outputs.hash }}
       - name: prepare the Mac
         run: |
           sudo automationmodetool enable-automationmode-without-authentication || true
@@ -58,7 +58,7 @@ jobs:
       - name: try
         env:
           LEPTOSKIT_TRY: "3"
-        timeout-minutes: 35
+        timeout-minutes: 45
         run: bash setup/device-evals/try/try.sh
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
