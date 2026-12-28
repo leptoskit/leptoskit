@@ -17,9 +17,11 @@ package_id = "com.example.water"
 API_URL = "https://water.example"
 
 [flavors.staging]
-app.icon = "assets/icon-staging.svg"
+app.icon = "flavors/staging/icon.svg"
 env.API_URL = "https://staging.water.example"
 ```
+
+Everything in `assets/` ships with every build, so files only staging needs belong outside it.
 
 Even an empty `[flavors.staging]` works. Build it with `--flavor` (or `--flavour`):
 
