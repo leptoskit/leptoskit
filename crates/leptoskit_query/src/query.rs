@@ -168,6 +168,8 @@ struct InFlight {
 	future: FetchFuture,
 	token: CancelToken,
 	generation: u64,
+	/// Whether the query was invalidated after this fetch began.
+	outdated: bool,
 }
 
 /// What a cancelled fetch restores: the fields a fetch start had changed.
@@ -228,7 +230,8 @@ pub(crate) struct Query<K, T, E> {
 	in_flight: Mutex<Option<InFlight>>,
 	fetch_generation: AtomicU64,
 	/// When this client's last fetch settled, with data or an error, in
-	/// epoch milliseconds, unless the query was invalidated since. Data
+	/// epoch milliseconds. An invalidation clears it, and only a fetch that
+	/// [tried to read](Self::tried_all) what it marked sets it again. Data
 	/// written another way does not move it.
 	settled_at: Mutex<Option<u64>>,
 	/// Cancels the cleanup waiting to drop this query, so at most one is ever
@@ -442,6 +445,7 @@ where
 			future: future.clone(),
 			token,
 			generation,
+			outdated: false,
 		});
 		// The start is published only once the lock is released: writing a
 		// signal runs its immediate effects, and one that refetches, cancels,
@@ -595,10 +599,7 @@ where
 					*self.settled_at.lock() = Some(now_ms());
 					self.on_success(data);
 				}
-				Settled::Error(error) => {
-					*self.settled_at.lock() = Some(now_ms());
-					self.on_error(error, direction);
-				}
+				Settled::Error(error) => self.on_error(error, direction),
 				Settled::Cancelled => {
 					Self::set_signal(&self.signals.error, revert.error);
 					Self::set_signal(&self.signals.failure_reason, revert.failure_reason);
@@ -652,7 +653,24 @@ where
 		self.emit(CacheEvent::Updated);
 	}
 
+	/// Whether the fetch that just failed tried to read all that an
+	/// invalidation marked. One that began before it, or that asked for one more
+	/// page, did not, so the next mount still has to ask.
+	fn tried_all(&self, direction: Option<FetchDirection>) -> bool {
+		let invalidated = self.signals.meta.with_untracked(|meta| meta.is_invalidated);
+		let outdated = self
+			.in_flight
+			.lock()
+			.as_ref()
+			.is_some_and(|current| current.outdated);
+		!invalidated || (direction.is_none() && !outdated)
+	}
+
 	fn on_error(&self, error: E, direction: Option<FetchDirection>) {
+		if self.tried_all(direction) {
+			*self.settled_at.lock() = Some(now_ms());
+		}
+
 		self.signals.error.set(Some(error));
 		self.update_meta(|meta| {
 			meta.error_updated_at = Some(now_ms());
@@ -754,6 +772,11 @@ where
 	/// Marks the data stale regardless of age.
 	pub(crate) fn invalidate(&self) {
 		*self.settled_at.lock() = None;
+
+		if let Some(current) = self.in_flight.lock().as_mut() {
+			current.outdated = true;
+		}
+
 		self.update_meta(|meta| meta.is_invalidated = true);
 	}
 

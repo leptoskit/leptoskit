@@ -334,3 +334,46 @@ async fn cloning_an_infinite_scope_does_not_share_its_settings() {
 		"the clone's page limit did not leak into the original"
 	);
 }
+
+/// A feed whose first page loads and whose every other page fails.
+fn feed_of_one_page(calls: Counter) -> InfiniteQueryScope<&'static str, u32, u32, Boom> {
+	InfiniteQueryScope::new(
+		move |ctx| {
+			calls.hit();
+			std::future::ready(match ctx.page_param {
+				0 => Ok(0),
+				_ => Err(Boom("down")),
+			})
+		},
+		0,
+	)
+	.with_name("feed-of-one-page")
+	.with_next_page_param(|ctx| Some(ctx.page + 1))
+	.with_retry(Retry::never())
+}
+
+/// One more page reads nothing of the pages that were invalidated, so its
+/// failure is no answer for the screen that opens next.
+#[tokio::test]
+async fn a_next_page_that_fails_is_no_answer_about_invalidated_pages() {
+	let client = quiet_client();
+	let calls = Counter::new();
+	let scope = feed_of_one_page(calls.clone());
+	let mount = || {
+		owned(|| {
+			leptoskit_reactive::provide_context(client.clone());
+			use_infinite_query(scope.clone(), || "feed")
+		})
+	};
+	let (owner, posts) = mount();
+	wait_for("the first page", || posts.data().is_some()).await;
+
+	drop(client.invalidate_queries_with(QueryFilter::all(), InvalidateOptions::MARK_ONLY));
+	posts.fetch_next_page().await;
+	assert_eq!((posts.error(), calls.get()), (Some(Boom("down")), 2));
+
+	let (next, _) = mount();
+	wait_for("the pages", || calls.get() == 3).await;
+	owner.cleanup();
+	next.cleanup();
+}

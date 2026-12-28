@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use common::Boom;
 use common::Counter;
+use common::Gates;
 use common::owned;
 use common::quiet_client;
 use common::settle;
@@ -161,6 +162,40 @@ async fn a_failed_refetch_of_invalidated_data_is_not_repeated_by_the_rebuild_it_
 	let state = client.get_query_state(&scope, &KEY).unwrap();
 	assert_eq!((state.data, state.error), (Some(42), Some(Boom("down"))));
 	assert!(state.meta.is_invalidated);
+	owner.cleanup();
+}
+
+/// A fetch from before the invalidation read nothing that it marked, so its
+/// failure is no answer for the screen that opens next.
+#[tokio::test]
+async fn a_fetch_that_was_invalidated_on_its_way_does_not_count_when_it_fails() {
+	let client = quiet_client();
+	let gates = Gates::new();
+	let scope = gates.scope("rebuild-outdated");
+	client.set_query_data(&scope, KEY, 42);
+
+	drop(client.refetch_queries(QueryFilter::all()));
+	wait_for("the first fetch", || gates.calls() == 1).await;
+	drop(client.invalidate_queries_with(QueryFilter::all(), InvalidateOptions::MARK_ONLY));
+	gates.answer(0, Err(Boom("down")));
+	let error = || client.get_query_state(&scope, &KEY).unwrap().error;
+	wait_for("its error", || error().is_some()).await;
+
+	let owner = screen(
+		client.clone(),
+		scope.clone(),
+		QueryObserverOptions::new,
+		Counter::new(),
+	);
+	wait_for("a fetch of its own", || gates.calls() == 2).await;
+	gates.answer(1, Err(Boom("still down")));
+	wait_for("its error", || error() == Some(Boom("still down"))).await;
+
+	for _ in 0..5 {
+		settle().await;
+	}
+
+	assert_eq!(gates.calls(), 2, "the screen asks once");
 	owner.cleanup();
 }
 
