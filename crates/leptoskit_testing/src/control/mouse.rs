@@ -50,11 +50,27 @@ fn send(driver: &dyn ControlDriver, command: &str, arguments: &Value) -> Result<
 		.map(|_| ())
 }
 
+/// The same places counted from the corner of the screen that has the focus,
+/// as these commands count. Everything else counts from the first screen.
+fn on_focused_screen<const N: usize>(
+	driver: &dyn ControlDriver,
+	places: [Point; N],
+) -> Result<[Point; N], Error> {
+	let (left, top) = driver.screen_corner()?;
+
+	Ok(places.map(|place| Point {
+		x: place.x - left,
+		y: place.y - top,
+	}))
+}
+
 pub(super) fn click(driver: &dyn ControlDriver, x: i64, y: i64) -> Result<(), Error> {
+	let [Point { x, y }] = on_focused_screen(driver, [Point { x, y }])?;
 	send(driver, "click", &json!({ "x": x, "y": y }))
 }
 
 pub(super) fn right_click(driver: &dyn ControlDriver, x: i64, y: i64) -> Result<(), Error> {
+	let [Point { x, y }] = on_focused_screen(driver, [Point { x, y }])?;
 	send(driver, "rightClick", &json!({ "x": x, "y": y }))
 }
 
@@ -70,6 +86,7 @@ pub(super) fn drag(
 	#[expect(clippy::cast_precision_loss, reason = "places on a screen")]
 	let distance = ((end.x - start.x) as f64).hypot((end.y - start.y) as f64);
 	let velocity = (distance / seconds(move_ms.max(1))).clamp(SLOWEST, FASTEST);
+	let [start, end] = on_focused_screen(driver, [start, end])?;
 
 	send(
 		driver,
@@ -180,8 +197,10 @@ impl ExecutionContext {
 	/// the right and `down` below comes there.
 	fn roll(&mut self, area: Bounds, (across, down): (i64, i64)) -> Result<(), Error> {
 		let (x, y) = area.center();
+		let driver = self.driver()?;
+		let [Point { x, y }] = on_focused_screen(driver, [Point { x, y }])?;
 		send(
-			self.driver()?,
+			driver,
 			"scroll",
 			&json!({ "x": x, "y": y, "deltaX": -across, "deltaY": -down }),
 		)?;

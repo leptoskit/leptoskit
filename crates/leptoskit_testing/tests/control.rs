@@ -50,6 +50,10 @@ fn screen(path: &'static str, tree: &str) -> Reply {
 	}
 }
 
+/// What a Mac's driver is asked before each click. It has one screen, unless a
+/// reply says otherwise.
+const SCREEN: &str = "/window/rect ";
+
 /// One request per reply; panics on anything unexpected.
 fn server(replies: Vec<Reply>) -> (String, std::thread::JoinHandle<Vec<Value>>) {
 	server_at("http://127.0.0.1:0", replies)
@@ -72,6 +76,14 @@ fn server_at(endpoint: &str, replies: Vec<Reply>) -> (String, std::thread::JoinH
 					&& last
 						.as_ref()
 						.is_some_and(|last| last.again && first.contains(last.path));
+
+				if first.contains(SCREEN) && !expected.path.contains(SCREEN) {
+					answer(
+						&mut stream,
+						&json!({"x": 0, "y": 0, "width": 1200, "height": 800}),
+					);
+					continue;
+				}
 
 				if let Some(last) = last.as_ref().filter(|_| is_again) {
 					answer(&mut stream, &last.value);
@@ -685,12 +697,16 @@ fn a_native_journey_runs_through_the_shared_session() {
 		reply("POST /session/n/alert/dismiss ", Value::Null),
 		// native_command.
 		reply("POST /session/n/execute/sync ", json!({"pressed": true})),
-		reply(
-			"GET /session/n/screenshot ",
-			json!(base64::engine::general_purpose::STANDARD.encode(&bytes)),
-		),
-		// Where the app is on that picture.
+		// screenshot: where the app is, the Mac's screens, and the picture.
 		reply("GET /session/n/source ", json!(MAC_XML)),
+		reply(
+			"POST /session/n/execute/sync ",
+			json!({"1": {"id": 1, "rect": {"x": 0, "y": 0, "width": 1200, "height": 600}}}),
+		),
+		reply(
+			"POST /session/n/execute/sync ",
+			json!({"1": {"payload": base64::engine::general_purpose::STANDARD.encode(&bytes)}}),
+		),
 		reply("GET /session/n/source ", json!("<app><button/></app>")),
 		reply("DELETE /session/n ", Value::Null),
 	]);
@@ -829,6 +845,10 @@ fn a_mac_is_controlled_with_the_commands_of_its_driver() {
 		reply("GET /status ", json!({"ready": true})),
 		reply("POST /session ", json!({"sessionId": "s"})),
 		reply("POST /session/s/timeouts ", Value::Null),
+		reply(
+			"GET /session/s/window/rect ",
+			json!({"x": -1200, "y": 100, "width": 1200, "height": 800}),
+		),
 		reply(EXECUTE, Value::Null),
 		reply("POST /session/s/actions ", Value::Null),
 		reply(EXECUTE, Value::Null),
@@ -839,7 +859,7 @@ fn a_mac_is_controlled_with_the_commands_of_its_driver() {
 		schema_version: 1,
 		target: macos_driver_target(endpoint, &std::env::temp_dir()),
 		steps: vec![
-			// On a second screen to the left.
+			// On a second screen to the left, which has the focus.
 			Step::TapPoint { x: -200, y: 400 },
 			Step::LongPress {
 				x: 200,
@@ -862,21 +882,22 @@ fn a_mac_is_controlled_with_the_commands_of_its_driver() {
 	assert!(outcome.passed, "{:?}", outcome.error);
 
 	let requests = server.join().unwrap();
+	// The driver counts from the corner of that screen.
 	assert_eq!(
-		mac_command(&requests[3]),
-		("macos: click", &json!({"x": -200, "y": 400}))
+		mac_command(&requests[4]),
+		("macos: click", &json!({"x": 1000, "y": 300}))
 	);
 
-	let hold = &requests[4]["actions"][0];
+	let hold = &requests[5]["actions"][0];
 	assert_eq!(hold["parameters"]["pointerType"], "mouse");
 	// The driver takes no move without a duration.
 	assert_eq!(hold["actions"][0]["duration"], 1);
 
-	let (script, pan) = mac_command(&requests[5]);
+	let (script, pan) = mac_command(&requests[6]);
 	assert_eq!(script, "macos: clickAndDragAndHold");
 	assert_eq!((&pan["startX"], &pan["endX"]), (&json!(200), &json!(280)));
 	assert_eq!(pan["velocity"], 200.0);
-	assert_eq!(mac_command(&requests[6]).1["velocity"], 150.0);
+	assert_eq!(mac_command(&requests[7]).1["velocity"], 150.0);
 
 	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
 }
@@ -1049,11 +1070,19 @@ fn a_picture_of_a_mac_shows_only_the_app() {
 		reply("GET /status ", json!({"ready": true})),
 		reply("POST /session ", json!({"sessionId": "s"})),
 		reply("POST /session/s/timeouts ", Value::Null),
-		reply(
-			"GET /session/s/screenshot ",
-			json!(base64::engine::general_purpose::STANDARD.encode(&white)),
-		),
 		mac_screen(200, ""),
+		// The app is on the second screen, which is to the right and lower.
+		reply(
+			EXECUTE,
+			json!({
+				"1": {"id": 1, "rect": {"x": -1000, "y": 0, "width": 1050, "height": 700}},
+				"5": {"id": 5, "rect": {"x": 50, "y": -20, "width": 1200, "height": 800}},
+			}),
+		),
+		reply(
+			EXECUTE,
+			json!({"5": {"payload": base64::engine::general_purpose::STANDARD.encode(&white)}}),
+		),
 		reply("DELETE /session/s ", Value::Null),
 	]);
 	let outcome = leptoskit_testing::control::run(&Document {
@@ -1064,7 +1093,8 @@ fn a_picture_of_a_mac_shows_only_the_app() {
 		}],
 	});
 	assert!(outcome.passed, "{:?}", outcome.error);
-	server.join().unwrap();
+	let requests = server.join().unwrap();
+	assert_eq!(mac_command(&requests[5]).1["displayId"], 5);
 
 	let file = std::fs::File::open(outcome.steps[0].artifact.as_ref().unwrap()).unwrap();
 	let mut reader = png::Decoder::new(file).read_info().unwrap();
@@ -1072,8 +1102,8 @@ fn a_picture_of_a_mac_shows_only_the_app() {
 	reader.next_frame(&mut pixels).unwrap();
 	let is_shown = |x: u32, y: u32| pixels[((y * width + x) * 3) as usize] == 255;
 	// The window is from 100,100 to 500,400 and the menu from 60,0 to 100,24.
-	assert!(is_shown(50, 50) && is_shown(249, 199) && is_shown(30, 0));
-	assert!(!is_shown(49, 50) && !is_shown(250, 199) && !is_shown(29, 0));
+	assert!(is_shown(25, 60) && is_shown(224, 209) && is_shown(5, 10));
+	assert!(!is_shown(24, 60) && !is_shown(225, 209) && !is_shown(4, 10));
 	assert!(!is_shown(599, 399));
 
 	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();

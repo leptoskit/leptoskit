@@ -997,6 +997,10 @@ pub trait ControlDriver {
 	fn screenshot_png(&self) -> Result<Vec<u8>, Error>;
 	/// The accessibility tree or page source.
 	fn source(&self) -> Result<String, Error>;
+	/// The corner of the screen from which a Mac's driver counts where to click.
+	fn screen_corner(&self) -> Result<(i64, i64), Error> {
+		Ok((0, 0))
+	}
 	/// Dispatches raw W3C actions.
 	fn perform_actions(&self, sources: &Value) -> Result<(), Error>;
 	/// Executes a driver extension or script.
@@ -1770,12 +1774,11 @@ impl ExecutionContext {
 	fn picture(&mut self) -> Result<Vec<u8>, Error> {
 		let is_mac = self.target.kind == TargetKind::Macos;
 		let driver = self.driver()?;
-		let picture = driver.screenshot_png()?;
 
 		if is_mac {
-			mac::only_app(&picture, &driver.source()?)
+			mac::picture(driver)
 		} else {
-			Ok(picture)
+			driver.screenshot_png()
 		}
 	}
 
@@ -2062,6 +2065,10 @@ impl ControlDriver for NativeTester {
 
 	fn source(&self) -> Result<String, Error> {
 		NativeTester::source(self).map_err(Error::from)
+	}
+
+	fn screen_corner(&self) -> Result<(i64, i64), Error> {
+		NativeTester::screen_corner(self).map_err(Error::from)
 	}
 
 	fn perform_actions(&self, sources: &Value) -> Result<(), Error> {

@@ -9,8 +9,12 @@
 
 use std::fmt::Write as _;
 
+use base64::Engine as _;
 use roxmltree::Node;
+use serde_json::Value;
+use serde_json::json;
 
+use super::ControlDriver;
 use super::Error;
 use super::refs::plain;
 use super::snapshot::Bounds;
@@ -325,32 +329,39 @@ pub(super) fn menu_with(tree: &str, wanted: &str) -> Option<(Vec<String>, String
 	(!menus.is_empty()).then_some((menus, name(item)?))
 }
 
-/// The picture of a Mac's screen without what isn't this app's: a person has
-/// other windows open, and nobody asked for those.
-pub(super) fn only_app(picture: &[u8], tree: &str) -> Result<Vec<u8>, Error> {
-	let doc = parse_tree(tree)?;
-	let root = doc.root_element();
-	let bar = elements(root).find(|node| kind(*node) == "MenuBar");
-	let width = bar.map_or(0, |bar| frame(bar).x2);
+/// A picture of the screen that shows most of the app, with everything that
+/// isn't this app's in grey: a person has other windows open, and nobody asked
+/// for those.
+pub(super) fn picture(driver: &dyn ControlDriver) -> Result<Vec<u8>, Error> {
+	let tree = driver.source()?;
+	let doc = parse_tree(&tree)?;
+	let shown = shown_places(doc.root_element());
+	let screens = driver.execute("macos: listDisplays", &json!({}))?;
+	let (id, screen) = screen_of(&shown, &screens)?;
+	let picture = picture_of(driver, id)?;
 
-	if width <= 0 {
-		return Err(Error::Response(
-			"this app has no menu bar, which is what tells how large the screen is; `snapshot` \
-			 shows what is in the app"
-				.to_owned(),
-		));
-	}
+	let (pixels, _) = picture.dimensions();
+	let scale = f64::from(pixels) / (screen.x2 - screen.x1).max(1) as f64;
+	let parts: Vec<_> = shown
+		.into_iter()
+		.filter_map(|place| place.overlap(screen))
+		.map(|place| {
+			[
+				place.x1 - screen.x1,
+				place.y1 - screen.y1,
+				place.x2 - screen.x1,
+				place.y2 - screen.y1,
+			]
+			.map(|side| (side as f64 * scale).round() as usize)
+		})
+		.collect();
 
-	let (pixels, _) = Screenshot::from_png(picture.to_vec())
-		.map_err(|error| not_a_picture(&error))?
-		.dimensions();
-	let scale = f64::from(pixels) / width as f64;
-	let on_picture = |place: Bounds| {
-		[place.x1, place.y1, place.x2, place.y2]
-			.map(|side| (side.max(0) as f64 * scale).round() as usize)
-	};
-	let parts: Vec<_> = root
-		.descendants()
+	keep_only(picture.png(), &parts).map_err(|error| not_a_picture(&error))
+}
+
+/// Where the app's windows, open menus, and names in the menu bar are.
+fn shown_places(root: Node<'_, '_>) -> Vec<Bounds> {
+	root.descendants()
 		.filter(|node| {
 			node.is_element()
 				&& matches!(
@@ -359,11 +370,61 @@ pub(super) fn only_app(picture: &[u8], tree: &str) -> Result<Vec<u8>, Error> {
 				)
 		})
 		.map(frame)
-		.filter(|place| !place.is_empty() && place.x2 > 0 && place.x1 < width)
-		.map(on_picture)
-		.collect();
+		.filter(|place| !place.is_empty())
+		.collect()
+}
 
-	keep_only(picture, &parts).map_err(|error| not_a_picture(&error))
+/// The screen with most of these places, by the driver's id for it, and where
+/// it is.
+fn screen_of(places: &[Bounds], screens: &Value) -> Result<(i64, Bounds), Error> {
+	let shown_on = |screen: Bounds| -> i64 {
+		places
+			.iter()
+			.filter_map(|place| place.overlap(screen))
+			.map(|part| (part.x2 - part.x1) * (part.y2 - part.y1))
+			.sum()
+	};
+
+	screens
+		.as_object()
+		.into_iter()
+		.flat_map(|screens| screens.values())
+		.filter_map(|screen| Some((screen["id"].as_i64()?, bounds_of(&screen["rect"])?)))
+		.max_by_key(|(_, screen)| shown_on(*screen))
+		.filter(|(_, screen)| shown_on(*screen) > 0)
+		.ok_or_else(|| {
+			Error::Response(
+				"the app shows nothing on any screen, so there is nothing to take a picture of; \
+				 open a window of it first"
+					.to_owned(),
+			)
+		})
+}
+
+/// A rectangle as the driver describes it.
+fn bounds_of(rect: &Value) -> Option<Bounds> {
+	let side = |name: &str| rect[name].as_f64().map(|side| side.round() as i64);
+	let (x, y) = (side("x")?, side("y")?);
+
+	Some(Bounds {
+		x1: x,
+		y1: y,
+		x2: x + side("width")?,
+		y2: y + side("height")?,
+	})
+}
+
+/// Everything on one screen.
+fn picture_of(driver: &dyn ControlDriver, screen: i64) -> Result<Screenshot, Error> {
+	let pictures = driver.execute("macos: screenshots", &json!({ "displayId": screen }))?;
+	let encoded = pictures[screen.to_string()]["payload"]
+		.as_str()
+		.ok_or_else(|| Error::Response("the Mac gave no picture of its screen".to_owned()))?;
+	let bytes = base64::engine::general_purpose::STANDARD
+		.decode(encoded)
+		.map_err(|error| Error::Response(format!("invalid screenshot base64: {error}")))?;
+
+	Screenshot::from_png(bytes).map_err(|error| not_a_picture(&error))
 }
 
 fn not_a_picture(error: &CaptureError) -> Error {
