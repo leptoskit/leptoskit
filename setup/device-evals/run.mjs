@@ -197,14 +197,21 @@ if (suite.before) await suite.before(context);
 const PAUSES = [2, 5, 10, 20];
 let unfinished = 0;
 
-/** Prepares the device and runs one agent on one task. */
+/**
+ * Prepares the device and runs one agent on one task. Returns only `skipped`
+ * where the suite can't prepare it, such as an app with someone's own windows.
+ */
 async function attempt(task, directory) {
 	const work = join(directory, "work");
 	mkdirSync(work, { recursive: true });
 	context.work = work;
 	site.events.length = 0;
 	if (suite.reset) await suite.reset(context, task);
-	if (task.setup) await task.setup(context);
+	try {
+		if (task.setup) await task.setup(context);
+	} catch (error) {
+		return { skipped: error.message };
+	}
 
 	const prompt = [suite.preamble(context, task), task.prompt].filter(Boolean)
 		.join("\n\n");
@@ -226,7 +233,12 @@ rounds: for (const task of tasks) {
 	for (let round = 1; round <= Number(options.repeat); round += 1) {
 		const name = Number(options.repeat) > 1 ? `${task.id}.${round}` : task.id;
 		const directory = join(out, name);
-		let { run, seconds } = await attempt(task, directory);
+		let { run, seconds, skipped } = await attempt(task, directory);
+		if (skipped) {
+			unfinished += 1;
+			console.log(`SKIP ${name.padEnd(34)} ${skipped}`);
+			continue;
+		}
 
 		// An agent that its account cut off says nothing about LeptosKit. Too
 		// many sessions at once passes; a spent allowance doesn't.

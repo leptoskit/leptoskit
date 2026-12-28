@@ -839,16 +839,169 @@ fn is_beside(control: Bounds, text: Bounds) -> bool {
 
 #[cfg(test)]
 mod tests {
+	use super::menu_with;
+	use crate::control::snapshot::SnapshotOptions;
+	use crate::control::snapshot::render_snapshot;
+
+	const MENU_BAR: &str = r#"
+		<XCUIElementTypeMenuBar x="0" y="0" width="800" height="24">
+			<XCUIElementTypeMenuBarItem title="Format" x="40" y="0" width="60" height="24">
+				<XCUIElementTypeMenu x="0" y="600" width="0" height="0">
+					<XCUIElementTypeMenuItem title="Font" x="0" y="600" width="0" height="0">
+						<XCUIElementTypeMenu x="0" y="600" width="0" height="0">
+							<XCUIElementTypeMenuItem title="Show Fonts…" x="0" y="600" width="0" height="0"/>
+						</XCUIElementTypeMenu>
+					</XCUIElementTypeMenuItem>
+				</XCUIElementTypeMenu>
+			</XCUIElementTypeMenuBarItem>
+		</XCUIElementTypeMenuBar>"#;
+
+	fn app(inside: &str) -> String {
+		format!(
+			r#"<XCUIElementTypeApplication elementType="2" title="Notes" x="0" y="0" width="0" height="0">
+				{inside}{MENU_BAR}
+			</XCUIElementTypeApplication>"#
+		)
+	}
+
+	/// The lines of the snapshot, without the first, which has the hash.
+	fn shown(inside: &str) -> Vec<String> {
+		render_snapshot(&app(inside), &SnapshotOptions::default())
+			.expect("the tree can be read")
+			.output
+			.lines()
+			.skip(1)
+			.filter(|line| !line.trim().is_empty())
+			.map(str::to_owned)
+			.collect()
+	}
+
 	#[test]
-	fn zz_try() {
-		let Ok(files) = std::env::var("MAC_FILES") else {
-			return;
-		};
-		for file in files.split(' ') {
-			let xml = std::fs::read_to_string(file).unwrap();
-			let result =
-				crate::control::snapshot::render_snapshot(&xml, &Default::default()).unwrap();
-			println!("=== {file}\n{}\n", result.output);
-		}
+	fn a_window_has_what_a_person_sees_of_it() {
+		let lines = shown(
+			r#"<XCUIElementTypeWindow title="Trip" x="100" y="50" width="400" height="300">
+				<XCUIElementTypeButton identifier="_XCUI:CloseWindow" x="110" y="60" width="14" height="14"/>
+				<XCUIElementTypeStaticText value="Trip" x="250" y="55" width="40" height="16"/>
+				<XCUIElementTypeStaticText value="Nights:" x="110" y="100" width="60" height="20"/>
+				<XCUIElementTypeTextField identifier="_NS:12" value="3" x="180" y="100" width="60" height="20"/>
+				<XCUIElementTypeStepper value="3" x="245" y="98" width="20" height="24">
+					<XCUIElementTypeIncrementArrow x="245" y="98" width="20" height="12"/>
+					<XCUIElementTypeDecrementArrow x="245" y="110" width="20" height="12"/>
+				</XCUIElementTypeStepper>
+				<XCUIElementTypeScrollBar value="0" x="490" y="130" width="10" height="200"/>
+				<XCUIElementTypeTable label="Things" x="110" y="130" width="300" height="60">
+					<XCUIElementTypeTableRow selected="true" x="110" y="130" width="300" height="20">
+						<XCUIElementTypeCell x="110" y="130" width="300" height="20">
+							<XCUIElementTypeImage label="folder" x="110" y="130" width="20" height="20"/>
+							<XCUIElementTypeStaticText value="&#x202A;Tent&#x202C;" x="130" y="130" width="100" height="20"/>
+							<XCUIElementTypeStaticText value="2 kg" x="240" y="130" width="60" height="20"/>
+						</XCUIElementTypeCell>
+					</XCUIElementTypeTableRow>
+				</XCUIElementTypeTable>
+			</XCUIElementTypeWindow>"#,
+		);
+
+		assert_eq!(
+			lines,
+			[
+				r#"window "Trip""#,
+				r#"  @e1 button "close window""#,
+				r#"  @e2 textfield "Nights" value="3""#,
+				r#"  @e3 stepper value="3""#,
+				r#"    @e4 button "increase""#,
+				r#"    @e5 button "decrease""#,
+				r#"  @e6 list "Things" scrollable"#,
+				r#"    @e7 row "Tent" value="2 kg" selected"#,
+				r#"@e8 menubaritem "Format""#,
+			]
+		);
+	}
+
+	#[test]
+	fn an_open_menu_hides_the_windows() {
+		let lines = shown(
+			r#"<XCUIElementTypeWindow title="Trip" x="100" y="50" width="400" height="300">
+				<XCUIElementTypeButton title="Pack" x="110" y="100" width="80" height="20">
+					<XCUIElementTypeMenu x="110" y="120" width="120" height="60">
+						<XCUIElementTypeMenuItem title="Now" x="110" y="120" width="120" height="20"/>
+						<XCUIElementTypeMenuItem title="" x="110" y="140" width="120" height="8"/>
+						<XCUIElementTypeMenuItem title="Later" enabled="false" x="110" y="148" width="120" height="20"/>
+					</XCUIElementTypeMenu>
+				</XCUIElementTypeButton>
+			</XCUIElementTypeWindow>"#,
+		);
+
+		assert_eq!(
+			lines,
+			[
+				r#"@e1 menuitem "Now""#,
+				r#"@e2 menuitem "Later" disabled"#,
+				r#"@e3 menubaritem "Format""#,
+				"… a menu is open and takes every click and key; `escape` closes it",
+			]
+		);
+	}
+
+	#[test]
+	fn a_sheet_is_all_there_is_to_answer_in_its_window() {
+		let lines = shown(
+			r#"<XCUIElementTypeWindow title="Trip" x="100" y="50" width="400" height="300">
+				<XCUIElementTypeButton title="Pack" x="110" y="100" width="80" height="20"/>
+				<XCUIElementTypeSheet label="save" x="150" y="80" width="300" height="200">
+					<XCUIElementTypeButton title="Cancel" x="160" y="250" width="80" height="20"/>
+				</XCUIElementTypeSheet>
+			</XCUIElementTypeWindow>"#,
+		);
+
+		assert_eq!(
+			lines,
+			[
+				r#"window "Trip""#,
+				r#"  sheet "save""#,
+				r#"    @e1 button "Cancel""#,
+				r#"@e2 menubaritem "Format""#,
+			]
+		);
+	}
+
+	#[test]
+	fn a_window_behind_has_only_what_is_not_covered() {
+		let lines = shown(
+			r#"<XCUIElementTypeWindow title="Front" x="100" y="50" width="300" height="300"/>
+			<XCUIElementTypeWindow title="Back" x="200" y="50" width="400" height="300">
+				<XCUIElementTypeButton title="Covered" x="210" y="100" width="80" height="20"/>
+				<XCUIElementTypeButton title="Free" x="450" y="100" width="80" height="20"/>
+			</XCUIElementTypeWindow>
+			<XCUIElementTypeWindow title="Under" x="110" y="60" width="200" height="200"/>"#,
+		);
+
+		assert_eq!(
+			lines,
+			[
+				r#"window "Front""#,
+				r#"@e1 window "Back" value="behind another window""#,
+				r#"  @e2 button "Free""#,
+				r#"window "Under" value="hidden behind another window""#,
+				r#"@e3 menubaritem "Format""#,
+			]
+		);
+	}
+
+	#[test]
+	fn an_app_without_a_window_says_so() {
+		let output = render_snapshot(&app(""), &SnapshotOptions::default())
+			.expect("the tree can be read")
+			.output;
+
+		assert!(output.contains("the app has no open window"), "{output}");
+	}
+
+	#[test]
+	fn an_item_of_a_closed_menu_is_found_with_the_way_to_it() {
+		assert_eq!(
+			menu_with(&app(""), "show fonts"),
+			Some(("Format > Font".to_owned(), "Show Fonts…".to_owned()))
+		);
+		assert_eq!(menu_with(&app(""), "format"), None);
 	}
 }

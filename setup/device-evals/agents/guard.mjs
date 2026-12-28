@@ -2,6 +2,8 @@
 // it control only the apps that a suite names.
 //
 //   node guard.mjs <lk> '{"kind":"macos","apps":["TextEdit"],"site":"http://…"}' <arguments of lk>
+//
+// Without a `site`, no link may be opened: it would go to the person's browser.
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -29,7 +31,7 @@ function refusal(value, key = "") {
 		device: () => text !== "" && text !== "host",
 		remote: () => true,
 		identifier: () => !known.has(text.toLowerCase()),
-		url: () => !text.startsWith(site),
+		url: () => !site || !text.startsWith(site),
 		// Spotlight opens anything.
 		key: () => /(cmd|command|meta)\+space/i.test(text),
 	}[key];
@@ -37,21 +39,32 @@ function refusal(value, key = "") {
 }
 
 const deny = (what) =>
-	`${what} is out of bounds here: only ${apps.join(", ")} may be controlled, on this machine`;
+	`${what} is out of bounds here: only ${
+		apps.join(", ")
+	} may be controlled, on this machine`;
 
 /** The same rules for what stands on the command line. */
 function refusedArguments() {
 	const [group, command = "", ...rest] = args;
 	if (group !== "device") return undefined;
 
-	const flags = { "--app": "identifier", "--kind": "kind", "--url": "url" };
-	const named = rest.flatMap((word, index) => {
-		const [flag, inline] = word.split(/=(.*)/s);
-		const key = flags[flag] ??
-			{ "--device": "device", "--remote": "remote" }[flag];
-		return key ? [[key, inline ?? rest[index + 1] ?? ""]] : [];
-	});
-	const first = rest[0]?.startsWith("-") ? undefined : rest[0];
+	const flags = {
+		"--app": "identifier",
+		"--device": "device",
+		"--kind": "kind",
+		"--remote": "remote",
+		"--url": "url",
+	};
+	const named = [];
+	const plain = [];
+	for (let index = 0; index < rest.length; index += 1) {
+		const [flag, inline] = rest[index].split(/=(.*)/s);
+		if (flags[flag]) {
+			named.push([flags[flag], inline ?? rest[index += 1] ?? ""]);
+		} else if (!rest[index].startsWith("-")) {
+			plain.push(rest[index]);
+		}
+	}
 	const own = /^(open|start|stop)([-_]app)?$/.test(command)
 		? "identifier"
 		: /^open[-_]url$/.test(command)
@@ -59,7 +72,7 @@ function refusedArguments() {
 		: /^press[-_]key$/.test(command)
 		? "key"
 		: undefined;
-	if (own && first) named.push([own, first]);
+	if (own) named.push(...plain.map((word) => [own, word]));
 	return named.map(([key, value]) => refusal(value, key)).find(Boolean);
 }
 

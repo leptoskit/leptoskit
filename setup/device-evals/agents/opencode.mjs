@@ -138,7 +138,18 @@ function refuseWithoutLimits(environment, work, settings) {
 }
 
 export function opencode(
-	{ surface, model, effort, minutes, lk, guard, prompt, work, directory, spawn },
+	{
+		surface,
+		model,
+		effort,
+		minutes,
+		lk,
+		guard,
+		prompt,
+		work,
+		directory,
+		spawn,
+	},
 ) {
 	const programs = shellWith(lk, directory, guard);
 	const environment = { ...process.env, ...programs.environment };

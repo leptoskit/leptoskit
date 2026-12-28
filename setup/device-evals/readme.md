@@ -32,7 +32,9 @@ The Mac suite controls the Mac that it runs on, with `--kind macos`:
 node setup/device-evals/run.mjs --suite mac --surface cli --lk target/debug/lk
 ```
 
-It needs the same Appium server, `automationmodetool enable-automationmode-without-authentication` once, and a screen that stays unlocked. It quits the apps it uses after every task, so it doesn't start while one of them is open. `agents/guard.mjs` stands between the agent and `lk` there and refuses every other app, but it can't see what someone does within one: in Finder an agent can reach every folder.
+It needs the same Appium server, `automationmodetool enable-automationmode-without-authentication` once, and a screen that stays unlocked. The agents use the real mouse and keyboard, so leave the Mac alone while a task runs. Between two tasks the suite waits for as long as someone uses the Mac, and for two minutes after that.
+
+It quits the apps it uses after every task, but only those it started. It skips a task whose app is open already, or shows a window of someone's own. `agents/guard.mjs` stands between the agent and `lk` there and refuses every other app, but it can't see what someone does within one: in Finder an agent can reach every folder. `--without "Safari,System Settings"` leaves out the two apps that show a person's tabs and account.
 
 | Option               | Meaning                                                                                                                                |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -45,6 +47,7 @@ It needs the same Appium server, `automationmodetool enable-automationmode-witho
 | `--host`             | The address of this machine as the device sees it, when the device is somewhere else                                                   |
 | `--app`              | The path of the app that `app/make.sh` builds, as it prints it; adds the tasks in it                                                   |
 | `--browser`          | The path of a `ChromePublic.apk`, for Android: the pages open in that Chromium instead of the emulator's own, older Chrome             |
+| `--without`          | Apps to leave alone, with their tasks, as in `"Safari,System Settings"`; for the Mac suite                                             |
 | `--repeat`           | How many times each task runs                                                                                                          |
 
 ## Read the results

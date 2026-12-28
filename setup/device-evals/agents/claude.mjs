@@ -26,9 +26,24 @@ const SHELL = [
 	"which",
 	"true",
 ];
+/** The ones that only read, for a computer that a person uses too. */
+const READING = SHELL.filter((name) =>
+	!["awk", "cd", "mkdir", "rg", "sed", "sort"].includes(name)
+);
 
 export function claude(
-	{ surface, model, effort, minutes, lk, guard, prompt, work, directory, spawn },
+	{
+		surface,
+		model,
+		effort,
+		minutes,
+		lk,
+		guard,
+		prompt,
+		work,
+		directory,
+		spawn,
+	},
 ) {
 	const args = [
 		"-p",
@@ -79,10 +94,9 @@ export function claude(
 			[
 				"Bash(lk *)",
 				"Bash(leptoskit *)",
-				"Read",
-				"Write",
+				...(guard ? ["Read(./**)", "Write(./**)"] : ["Read", "Write"]),
 				"Skill",
-				...SHELL.map((name) => `Bash(${name} *)`),
+				...(guard ? READING : SHELL).map((name) => `Bash(${name} *)`),
 				"Bash(pwd)",
 				"Bash(ls)",
 			].join(","),

@@ -8,7 +8,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, extname, join } from "node:path";
 import { answered, eventually, how, siteTasks, TRICKY } from "./shared.mjs";
 
 /** Outside of the home directory, where macOS would ask before an app reads. */
@@ -37,13 +37,54 @@ const quittable = (context) =>
 	allowed(context).filter((app) => app !== "Finder");
 /** The processes that this suite started, which are the only ones it stops. */
 const started = new Set();
+/** Documents without a name that agents left, which TextEdit opens again. */
+const left = new Set();
+/** Whether the windows of Finder, or all of Safari, are from this suite. */
+let inFinder = false;
+let inSafari = false;
 
-/** Opens a file or a folder, without the windows of last time. */
+/** Refuses an app that a person has open. */
+function mustBeClosed(context, app) {
+	if (running(context, app).length) {
+		throw new Error(`${app} is open already, and not from this suite`);
+	}
+}
+
+/** The titles of an app's windows. */
+const windows = (context, app) =>
+	[...shown(context, app).matchAll(/^(?:@e\d+ )?window "(.*?)"/gm)]
+		.map(([, title]) => title);
+
+/**
+ * Opens a file or a folder, without the windows of last time. An agent sees
+ * all windows of the app, so there can't be one with a person's own things.
+ */
 async function open(context, app, ...files) {
+	const refuse = (titles) => {
+		if (titles.length) {
+			throw new Error(`${app} has ${titles.length} window(s) of someone's own`);
+		}
+	};
+
+	if (app === "Finder") {
+		refuse(windows(context, app));
+		inFinder = true;
+	} else {
+		mustBeClosed(context, app);
+	}
 	context.sh("/usr/bin/open", ["-F", "-a", app, ...files]);
 	await context.sleep(2000);
 	if (app !== "Finder") {
 		running(context, app).forEach((one) => started.add(one));
+	}
+	if (files.length) {
+		// A title can be without the file's extension, or say more after it.
+		const own = files.map((file) => basename(file, extname(file)));
+		refuse(
+			windows(context, app).filter((title) =>
+				!own.some((name) => title.startsWith(name)) && !left.has(title)
+			),
+		);
 	}
 }
 
@@ -57,37 +98,26 @@ const idle = (context) =>
 		context.sh("/usr/sbin/ioreg", ["-r", "-d1", "-c", "IOHIDSystem"]).out
 			.match(/"HIDIdleTime" = (\d+)/)?.[1] ?? 0,
 	) / 1e9;
-/** Apps of the suite that a person has open. */
-const inUse = (context) =>
-	quittable(context).filter((app) =>
-		running(context, app).some((one) => !started.has(one))
-	);
 
 /**
  * Waits while a person is at the Mac: until nothing was touched for two
- * minutes, the screen is unlocked, and the apps are closed again.
+ * minutes, and the screen is unlocked.
  */
 async function untouched(context) {
 	const pause = 5;
 	await context.sleep(pause * 1000);
 	let told = false;
-	while (
-		(told ? idle(context) < 120 : idle(context) < pause) ||
-		isLocked(context) || inUse(context).length
-	) {
-		if (!told) {
-			console.log(
-				`WAIT someone is using the Mac ${inUse(context).join(", ")}`,
-			);
-		}
+	while (idle(context) < (told ? 120 : pause) || isLocked(context)) {
+		if (!told) console.log("WAIT someone is using the Mac, or it is locked");
 		told = true;
 		await context.sleep(pause * 1000);
 	}
 }
 
+const control = (context, app, ...words) =>
+	context.lk(["device", ...words, "--kind", "macos", "--app", APPS[app]]).out;
 /** What an app shows, as LeptosKit reads it. */
-const shown = (context, app) =>
-	context.lk(["device", "snapshot", "--kind", "macos", "--app", APPS[app]]).out;
+const shown = (context, app) => control(context, app, "snapshot");
 const shows = (context, app, accept) =>
 	eventually(context, () => shown(context, app), accept).then((
 		{ pass, why },
@@ -148,33 +178,40 @@ export default {
 	guard: (context) => ({
 		kind: "macos",
 		apps: allowed(context).flatMap((app) => [app, APPS[app]]),
-		site: `${context.site}/`,
+		site: context.without.includes("Safari") ? undefined : `${context.site}/`,
 	}),
 	preamble: (context) =>
 		`You control this Mac and the apps on it (target kind macos). ${
 			how(context)
 		} ${inItsApp} Use only the app that the task names, and change nothing else. Reply with one short sentence that says what you did or found.`,
-	/** Refuses to start where a person is at work in one of the apps. */
 	async before(context) {
 		if (context.remote) throw new Error("the Mac suite runs on the Mac itself");
-		const busy = inUse(context);
-		if (busy.length) {
-			throw new Error(
-				`${busy.join(", ")} is open; quit it first, because the tasks do`,
-			);
-		}
-		if (isLocked(context)) {
-			throw new Error("the screen is locked, and a locked Mac controls no app");
-		}
 	},
 	attached: () => true,
 	async reset(context) {
 		await untouched(context);
-		for (const app of quittable(context)) {
-			for (const one of running(context, app)) {
-				if (started.has(one)) context.sh("/bin/kill", [one]);
-			}
+		if (inSafari) {
+			running(context, "Safari").forEach((one) => started.add(one));
+			inSafari = false;
 		}
+		for (const app of quittable(context)) {
+			const own = running(context, app).filter((one) => started.has(one));
+			if (own.length && app === "TextEdit") {
+				windows(context, app).filter((title) => !existsSync(inFolder(title)))
+					.forEach((title) => left.add(title));
+			}
+			own.forEach((one) => context.sh("/bin/kill", [one]));
+			await eventually(
+				context,
+				() => running(context, app).filter((one) => own.includes(one)).join(),
+				(rest) => !rest,
+			);
+		}
+		for (let tries = 0; inFinder && tries < 5; tries += 1) {
+			inFinder = windows(context, "Finder").length > 0;
+			if (inFinder) control(context, "Finder", "press-key", "cmd+w");
+		}
+		inFinder = false;
 		started.clear();
 		rmSync(FOLDER, { recursive: true, force: true });
 		mkdirSync(FOLDER, { recursive: true });
@@ -283,8 +320,7 @@ export default {
 							"-stdout",
 							inFolder("notice.rtf"),
 						]).out.match(/<b>(.*?)<\/b>/g)?.join("") ?? "nothing is bold",
-					(text) =>
-						text.replaceAll(/<[^>]+>/g, "").trim() === "closed",
+					(text) => text.replaceAll(/<[^>]+>/g, "").trim() === "closed",
 				),
 		},
 		{
@@ -459,6 +495,13 @@ export default {
 			check: () =>
 				shows(context, "Chess", (text) => /white pawn,? e4/i.test(text)),
 		},
-		...siteTasks(context, "Safari"),
+		// The agent opens Safari itself.
+		...siteTasks(context, "Safari").map((task) => ({
+			...task,
+			setup() {
+				mustBeClosed(context, "Safari");
+				inSafari = true;
+			},
+		})),
 	],
 };
