@@ -615,7 +615,7 @@ pub enum Step {
 		y: i64,
 	},
 	/// Hold a viewport point. 600 milliseconds when unset, past a 500
-	/// millisecond long press.
+	/// millisecond long press; on a Mac, a right click when unset.
 	LongPress {
 		/// Horizontal offset from the left edge.
 		x: i64,
@@ -1545,6 +1545,13 @@ impl ExecutionContext {
 				})
 			}
 			Step::TapPoint { x, y } => self.driver()?.tap_at(*x, *y).map(|()| StepValue::default()),
+			Step::LongPress {
+				x,
+				y,
+				duration_ms: None,
+			} if self.target.kind == TargetKind::Macos => {
+				mouse::right_click(self.driver()?, *x, *y).map(|()| StepValue::default())
+			}
 			Step::LongPress { x, y, duration_ms } => self
 				.driver()?
 				.long_press_at(*x, *y, duration_ms.unwrap_or(gestures::HOLD_MS))

@@ -203,6 +203,7 @@ fn snapshot_ref_and_four_device_commands_build_documents() {
 				device: Some("serial".to_owned()),
 				remote: None,
 				local: false,
+				app: None,
 				address: Some("https://example.com/?a=1&b=two".to_owned()),
 				url: None,
 				then: ThenArgs::default(),

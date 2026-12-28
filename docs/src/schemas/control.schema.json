@@ -1220,7 +1220,7 @@
 					]
 				},
 				{
-					"description": "Hold a viewport point. 600 milliseconds when unset, past a 500\nmillisecond long press.",
+					"description": "Hold a viewport point. 600 milliseconds when unset, past a 500\nmillisecond long press; on a Mac, a right click when unset.",
 					"type": "object",
 					"properties": {
 						"action": {

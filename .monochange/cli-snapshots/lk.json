@@ -11366,7 +11366,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Presses an element and keeps holding it: a long press",
+          "summary": "Presses an element and keeps holding it: a long press, or on a Mac a right click",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -11660,13 +11660,12 @@
               "canonical_name": "--duration",
               "hidden": false,
               "global": false,
-              "summary": "How long to hold, in milliseconds",
+              "summary": "How long to hold, in milliseconds; 600 when unset. On a Mac, the left button is held for that long, instead of a right click",
               "value": {
                 "kind": "string",
                 "required": false,
                 "repeatable": true,
-                "variadic": false,
-                "default": "600"
+                "variadic": false
               }
             },
             {
@@ -13970,7 +13969,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Opens a URL or deep link on an Android device or iOS simulator",
+          "summary": "Opens a URL or deep link on an Android device, an iOS simulator, or a Mac",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,
@@ -14051,6 +14050,21 @@
                   "true",
                   "false"
                 ]
+              }
+            },
+            {
+              "names": [
+                "--app"
+              ],
+              "canonical_name": "--app",
+              "hidden": false,
+              "global": false,
+              "summary": "The app that opens it on a Mac, such as `Safari`, instead of the default browser",
+              "value": {
+                "kind": "string",
+                "required": false,
+                "repeatable": true,
+                "variadic": false
               }
             },
             {

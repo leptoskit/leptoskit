@@ -149,7 +149,8 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		then: ThenArgs,
 	},
-	/// Presses an element and keeps holding it: a long press.
+	/// Presses an element and keeps holding it: a long press, or on a Mac a
+	/// right click.
 	#[command(visible_alias = "long-press")]
 	Hold {
 		#[command(flatten)]
@@ -159,9 +160,10 @@ pub enum DeviceCommand {
 		/// Hold this point, in the coordinates `snapshot` prints.
 		#[arg(long, value_name = "X,Y", value_parser = point)]
 		at: Option<Point>,
-		/// How long to hold, in milliseconds.
-		#[arg(long, value_name = "MILLISECONDS", default_value_t = 600)]
-		duration: u64,
+		/// How long to hold, in milliseconds; 600 when unset. On a Mac, the left
+		/// button is held for that long, instead of a right click.
+		#[arg(long, value_name = "MILLISECONDS")]
+		duration: Option<u64>,
 		#[command(flatten)]
 		then: ThenArgs,
 	},
@@ -1382,13 +1384,16 @@ fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> R
 			duration,
 			then,
 		} => {
-			let duration_ms = Some(duration);
 			let step = match locator.or_point(at)? {
 				Place::Element(locator) => Step::Hold {
 					locator,
-					duration_ms,
+					duration_ms: duration,
 				},
-				Place::Point(Point { x, y }) => Step::LongPress { x, y, duration_ms },
+				Place::Point(Point { x, y }) => Step::LongPress {
+					x,
+					y,
+					duration_ms: duration,
+				},
 			};
 			action_document(&target, step, &then, inventory)
 		}
