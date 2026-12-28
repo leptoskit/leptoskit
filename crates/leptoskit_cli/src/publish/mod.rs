@@ -528,7 +528,7 @@ fn display_name(config: &LeptoskitConfig) -> String {
 		.as_ref()
 		.and_then(|extension| extension.name.clone())
 		.or_else(|| config.auth.as_ref().and_then(|auth| auth.app_name.clone()))
-		.unwrap_or_else(|| config.app.name.clone())
+		.unwrap_or_else(|| config.display_name().to_owned())
 }
 
 /// `app.version` as Apple's version: up to three integers, so a

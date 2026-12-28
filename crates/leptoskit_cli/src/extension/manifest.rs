@@ -59,7 +59,7 @@ pub fn display_name(input: &ManifestInput<'_>) -> String {
 		.extension
 		.name
 		.clone()
-		.unwrap_or_else(|| input.config.app.name.clone())
+		.unwrap_or_else(|| input.config.display_name().to_owned())
 }
 
 /// The manifest for one browser family.

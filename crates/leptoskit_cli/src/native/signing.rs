@@ -404,6 +404,13 @@ pub(crate) fn gradle_release(
 		"bundleRelease",
 	]);
 
+	if let Some(root) = android.parent().and_then(Path::parent) {
+		let init_script = super::project::android_flavor_init_script(root);
+		if init_script.is_file() {
+			tool = tool.args(["--init-script", &init_script.display().to_string()]);
+		}
+	}
+
 	if let Some(build_number) = build_number {
 		tool = tool.arg(format!("-Pleptoskit.versionCode={build_number}"));
 	}

@@ -382,6 +382,37 @@ fn a_panel_an_own_host_never_opens_is_called_out() {
 	assert!(warning.contains("macos/App.swift"), "{warning}");
 }
 
+#[test]
+fn patch_macos_info_plist_updates_display_name_and_flavor_bundle_id() {
+	let raw = include_str!("../templates/MacInfo.plist")
+		.replace("__PACKAGE__", "com.example.notes")
+		.replace("__NAME__", "notes")
+		.replace("__VERSION__", "1.0.0");
+
+	let plain = LeptoskitConfig::from_toml_with_flavor(
+		"[app]\nname = \"notes\"\n[native]\npackage_id = \"com.example.notes\"\n",
+		Path::new("/tmp/notes"),
+		None,
+	)
+	.unwrap();
+	let untouched = patch_macos_info_plist(raw.clone(), &plain, false, false, None).unwrap();
+	assert_eq!(untouched, raw);
+
+	let flavored = LeptoskitConfig::from_toml_with_flavor(
+		"[app]\nname = \"notes\"\ndisplay_name = \"Notes\"\n[native]\npackage_id = \"com.example.notes\"\n[flavors.staging]\n",
+		Path::new("/tmp/notes"),
+		Some("staging"),
+	)
+	.unwrap();
+	let patched = patch_macos_info_plist(raw, &flavored, false, false, None).unwrap();
+	let plist = plist::Value::from_reader_xml(patched.as_bytes()).unwrap();
+	let dict = plist.as_dictionary().unwrap();
+	let get = |key: &str| dict.get(key).and_then(plist::Value::as_string);
+	assert_eq!(get("CFBundleDisplayName"), Some("Notes Staging"));
+	assert_eq!(get("CFBundleName"), Some("Notes Staging"));
+	assert_eq!(get("CFBundleIdentifier"), Some("com.example.notes.staging"));
+}
+
 /// `[native.macos] aps-environment` is the push opt-in: it alone writes
 /// `.leptoskit/macos/App.entitlements` with Apple's macOS key and exact
 /// string, and dropping it removes the file again while every other

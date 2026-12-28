@@ -55,7 +55,7 @@ mod application {
 
 	pub(super) fn run() -> runtime::AppResult<()> {
 		let window = Rc::new(WindowsWindow::new(
-			"__NAME__",
+			super::generated::DISPLAY_NAME,
 			INITIAL_WIDTH,
 			INITIAL_HEIGHT,
 		)?);
@@ -419,7 +419,7 @@ mod application {
 #[cfg(target_os = "windows")]
 fn main() -> runtime::AppResult<()> {
 	application::run().inspect_err(|error| {
-		leptoskit::windows::show_stopped("__NAME__", &error.to_string());
+		leptoskit::windows::show_stopped(super::generated::DISPLAY_NAME, &error.to_string());
 	})
 }
 

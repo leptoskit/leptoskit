@@ -49,6 +49,42 @@ fn with_application_attribute(source: &str, name: &str, value: &str) -> Result<S
 	Ok(output)
 }
 
+/// Replaces or inserts `android:label` on `<application>`.
+///
+/// # Errors
+///
+/// When the manifest isn't valid XML, lacks the Android namespace, or has no
+/// application element.
+pub fn with_label(source: &str, label: &str) -> Result<String> {
+	let document = roxmltree::Document::parse(source).context("invalid AndroidManifest.xml")?;
+	let root = document.root_element();
+	let prefix = root
+		.lookup_prefix(ANDROID)
+		.context("Android manifest must declare the Android attribute namespace")?;
+	let application = root
+		.children()
+		.find(|node| node.has_tag_name("application"))
+		.context("Android manifest has no application element")?;
+	let escaped = label
+		.replace('&', "&amp;")
+		.replace('<', "&lt;")
+		.replace('>', "&gt;")
+		.replace('"', "&quot;");
+	let mut output = source.to_owned();
+
+	if let Some(attr) = application
+		.attributes()
+		.find(|attr| attr.namespace() == Some(ANDROID) && attr.name() == "label")
+	{
+		output.replace_range(attr.range_value(), &escaped);
+	} else {
+		let at = application.range().start + "<application".len();
+		output.insert_str(at, &format!(" {prefix}:label=\"{escaped}\""));
+	}
+
+	Ok(output)
+}
+
 /// Lets views lay out from right to left, unless the app-owned manifest says
 /// otherwise: without `supportsRtl`, Android ignores the direction the app
 /// gives each view, so a slider in an Arabic screen would fill from the left.
@@ -641,5 +677,20 @@ mod tests {
 		);
 		let source = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><queries/><queries/><application/></manifest>"#;
 		assert!(merge(source, &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new()).is_err());
+	}
+
+	#[test]
+	fn with_label_replaces_and_inserts_escaped_label() {
+		let source = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="Water"/></manifest>"#;
+		assert_eq!(
+			with_label(source, "Water & Staging").unwrap(),
+			r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="Water &amp; Staging"/></manifest>"#
+		);
+
+		let without = r#"<manifest xmlns:a="http://schemas.android.com/apk/res/android"><application/></manifest>"#;
+		assert_eq!(
+			with_label(without, "Water Staging").unwrap(),
+			r#"<manifest xmlns:a="http://schemas.android.com/apk/res/android"><application a:label="Water Staging"/></manifest>"#
+		);
 	}
 }

@@ -370,7 +370,7 @@ fn scaffold_into(host: &Path, config: &LeptoskitConfig) -> Result<()> {
 
 	let version = config.app.version.to_string();
 	let context = ScaffoldContext {
-		app_name: &config.app.name,
+		app_name: config.display_name(),
 		package_id: &package,
 		version: &version,
 	};

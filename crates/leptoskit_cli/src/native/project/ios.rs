@@ -475,6 +475,8 @@ fn ios_configurations(
 		launch_screen,
 		config.native.orientation,
 		super::super::widgets::apple::app_group(config)?,
+		config.app.display_name.as_deref(),
+		config.selected_flavor.is_some(),
 	)?;
 	let version = marketing_version(config);
 	// Settings only some apps carry: the icon set and plugin entitlements.
@@ -601,13 +603,17 @@ fn versioned_info_plist(
 	launch_screen: Option<plist::Dictionary>,
 	orientation: Option<leptoskit_config::NativeOrientation>,
 	app_group: Option<&str>,
+	display_name: Option<&str>,
+	has_flavor: bool,
 ) -> Result<std::path::PathBuf> {
 	let owned = super::super::host_dir(root, Target::Ios).join("Info.plist");
 
 	let mut plist = match plist::Value::from_file(&owned) {
 		Ok(plist) => plist,
 
-		Err(_) if orientation.is_none() => return Ok(owned),
+		Err(_) if orientation.is_none() && display_name.is_none() && !has_flavor => {
+			return Ok(owned);
+		}
 		Err(error) => return Err(error).with_context(|| format!("read {}", owned.display())),
 	};
 
@@ -622,6 +628,17 @@ fn versioned_info_plist(
 		"CFBundleVersion".into(),
 		"$(CURRENT_PROJECT_VERSION)".into(),
 	);
+
+	if let Some(name) = display_name {
+		dictionary.insert("CFBundleDisplayName".into(), name.into());
+	}
+
+	if has_flavor {
+		dictionary.insert(
+			"CFBundleIdentifier".into(),
+			"$(PRODUCT_BUNDLE_IDENTIFIER)".into(),
+		);
+	}
 	merge_string_array(dictionary, "UIBackgroundModes", background_modes);
 	merge_string_array(
 		dictionary,
@@ -1091,7 +1108,8 @@ mod tests {
 				.replace("__NAME__", "notes"),
 		)
 		.unwrap();
-		let generated = super::versioned_info_plist(root, &[], &[], None, None, None).unwrap();
+		let generated =
+			super::versioned_info_plist(root, &[], &[], None, None, None, None, false).unwrap();
 		assert_eq!(generated, root.join(".leptoskit/ios/Info.plist"));
 		let plist = plist::Value::from_file(&generated).unwrap();
 
@@ -1113,7 +1131,8 @@ mod tests {
 		let mut screen = plist::Dictionary::new();
 		screen.insert("UIColorName".into(), "LaunchBackground".into());
 		let generated =
-			super::versioned_info_plist(root, &[], &[], Some(screen), None, None).unwrap();
+			super::versioned_info_plist(root, &[], &[], Some(screen), None, None, None, false)
+				.unwrap();
 		let plist = plist::Value::from_file(&generated).unwrap();
 		assert_eq!(
 			plist
@@ -1123,6 +1142,32 @@ mod tests {
 				.and_then(|screen| screen.get("UIColorName"))
 				.and_then(plist::Value::as_string),
 			Some("LaunchBackground")
+		);
+
+		let generated = super::versioned_info_plist(
+			root,
+			&[],
+			&[],
+			None,
+			None,
+			None,
+			Some("Notes Staging"),
+			true,
+		)
+		.unwrap();
+		let plist = plist::Value::from_file(&generated).unwrap();
+		let plist = plist.as_dictionary().unwrap();
+		assert_eq!(
+			plist
+				.get("CFBundleDisplayName")
+				.and_then(plist::Value::as_string),
+			Some("Notes Staging")
+		);
+		assert_eq!(
+			plist
+				.get("CFBundleIdentifier")
+				.and_then(plist::Value::as_string),
+			Some("$(PRODUCT_BUNDLE_IDENTIFIER)")
 		);
 	}
 

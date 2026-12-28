@@ -1241,6 +1241,11 @@ fn gradle_build(root: &Path, target: Target, release: bool, build_number: Option
 		.current_dir(&android)
 		.args(["--no-daemon", "--console=plain", "--quiet"]);
 
+	let init_script = project::android_flavor_init_script(root);
+	if init_script.is_file() {
+		command.arg("--init-script").arg(init_script);
+	}
+
 	if let Some(java_home) = detect_android_java_home() {
 		command.env("JAVA_HOME", java_home);
 	}

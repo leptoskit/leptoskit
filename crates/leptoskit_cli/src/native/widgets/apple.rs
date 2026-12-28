@@ -230,7 +230,7 @@ fn app_name(root: &Path, config: &LeptoskitConfig, macos: bool) -> String {
 				.find(|name| !name.is_empty() && !name.contains("$("))
 				.map(ToOwned::to_owned)
 		})
-		.unwrap_or_else(|| config.app.name.clone())
+		.unwrap_or_else(|| config.display_name().to_owned())
 }
 
 /// The extension's `Info.plist`, for an app that shows itself as `name`.

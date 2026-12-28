@@ -488,7 +488,7 @@ fn assemble(
 			Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
 				include_str!("templates/MacInfo.plist")
 					.replace("__PACKAGE__", &config.native.package_id)
-					.replace("__NAME__", &config.app.name)
+					.replace("__NAME__", config.display_name())
 					.replace(
 						"__VERSION__",
 						&format!(
@@ -504,31 +504,58 @@ fn assemble(
 	// `app.icon` becomes the bundle's `.icns`, which Info.plist names.
 	let resources = bundle.join("Resources");
 	let icon = crate::icons::write(root, config, crate::icons::Platform::Macos, &resources)?;
-	let info = if icon || unsigned_release {
-		let mut plist = plist::Value::from_reader_xml(info.as_bytes())
-			.context("hosts/macos/Info.plist isn't a property list")?;
-		let entries = plist
-			.as_dictionary_mut()
-			.context("hosts/macos/Info.plist must contain a dictionary")?;
-
-		if icon {
-			entries.insert("CFBundleIconFile".into(), "AppIcon".into());
-		}
-
-		if unsigned_release {
-			super::mac_app_store::mark_release(entries, config, build_number)?;
-		}
-
-		let mut xml = Vec::new();
-		plist.to_writer_xml(&mut xml)?;
-
-		String::from_utf8(xml)?
-	} else {
-		info
-	};
+	let info = patch_macos_info_plist(info, config, icon, unsigned_release, build_number)?;
 
 	write(&bundle.join("Info.plist"), &info)?;
 	Ok(application)
+}
+
+/// Applies icon, display name, flavor bundle ID, and release metadata to a
+/// macOS `Info.plist`.
+pub(super) fn patch_macos_info_plist(
+	info: String,
+	config: &LeptoskitConfig,
+	icon: bool,
+	unsigned_release: bool,
+	build_number: Option<u64>,
+) -> Result<String> {
+	let display_name = config.app.display_name.as_deref();
+	let has_flavor = config.selected_flavor.is_some();
+
+	if !icon && !unsigned_release && display_name.is_none() && !has_flavor {
+		return Ok(info);
+	}
+
+	let mut plist = plist::Value::from_reader_xml(info.as_bytes())
+		.context("hosts/macos/Info.plist isn't a property list")?;
+	let entries = plist
+		.as_dictionary_mut()
+		.context("hosts/macos/Info.plist must contain a dictionary")?;
+
+	if icon {
+		entries.insert("CFBundleIconFile".into(), "AppIcon".into());
+	}
+
+	if let Some(name) = display_name {
+		entries.insert("CFBundleDisplayName".into(), name.into());
+		entries.insert("CFBundleName".into(), name.into());
+	}
+
+	if has_flavor {
+		entries.insert(
+			"CFBundleIdentifier".into(),
+			config.native.package_id.as_str().into(),
+		);
+	}
+
+	if unsigned_release {
+		super::mac_app_store::mark_release(entries, config, build_number)?;
+	}
+
+	let mut xml = Vec::new();
+	plist.to_writer_xml(&mut xml)?;
+
+	Ok(String::from_utf8(xml)?)
 }
 
 #[cfg(test)]
