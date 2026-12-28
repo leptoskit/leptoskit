@@ -603,6 +603,19 @@ grep -Fq "$fallback_mjs" "$smoke_state/deno.log" ||
 	fail "browser smoke did not fall back to cloud_candidate_browser_smoke.mjs"
 pass "Browser smoke falls back cleanly to cloud_candidate_browser_smoke.mjs when console_image_browser.mjs is absent"
 
+# A rollback keeps the lightweight smoke even when the full suite is present.
+: >"$smoke_state/deno.log"
+FAKE_STATE="$smoke_state" FAKE_DENO_LOG="$smoke_state/deno.log" ROLLBACK=1 \
+	GITHUB_REPOSITORY="leptoskit/leptoskit" CONTROL_DIGEST="$d_ctrl" \
+	CLOUD_SMOKE_DOCKER="$bin/fake-docker" CLOUD_SMOKE_DENO="$bin/fake-deno" \
+	CLOUD_SMOKE_CONSOLE_TEST="$fake_console_test" \
+	bash "$browser_smoke" >/dev/null
+grep -Fq "$fallback_mjs" "$smoke_state/deno.log" ||
+	fail "a rollback did not run cloud_candidate_browser_smoke.mjs"
+awk '/^  browser-smoke:/ { on = 1 } /^  deploy:/ { on = 0 } on' "$candidate_wf" | grep -Fq "ROLLBACK: \${{ inputs.rollback && '1' || '0' }}" ||
+	fail "browser-smoke must tell the smoke script about a rollback"
+pass "Browser smoke keeps the lightweight check for a rollback"
+
 # --- Workflow contract & release integrity checks ---
 
 # 1. Trigger must be manual workflow_dispatch ONLY (no automatic triggers).
@@ -660,6 +673,17 @@ for workflow in "$candidate_wf" "$stable_wf" "$root/.github/workflows/cloud-imag
 		fail "$(basename "$workflow") must run the browser smoke"
 done
 pass "Every path to production opens the console in a browser first"
+
+# The journeys come from the image's revision, not from whatever main says now.
+for pair in "$candidate_wf|needs.preflight.outputs.candidate_sha" "$stable_wf|inputs.release_sha"; do
+	workflow="${pair%%|*}"
+	smoke_job="$(awk '/^  browser-smoke:/ { on = 1 } /^  deploy:/ { on = 0 } on' "$workflow")"
+	grep -Fq "ref: \${{ ${pair#*|} }}" <<<"$smoke_job" ||
+		fail "$(basename "$workflow") must check out the journeys at the image's revision"
+	grep -Fq "CLOUD_SMOKE_CONSOLE_TEST: \${{ github.workspace }}/image-source/" <<<"$smoke_job" ||
+		fail "$(basename "$workflow") must run the image's own journeys"
+done
+pass "Both deploy workflows run the journeys of the image's own revision"
 
 # 7. Static linters: shellcheck, actionlint, zizmor.
 if command -v shellcheck >/dev/null 2>&1; then

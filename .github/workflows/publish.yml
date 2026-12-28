@@ -2213,16 +2213,35 @@ jobs:
           packages=$(cargo metadata --no-deps --format-version 1 \
             | jq -r '.packages[] | select(.publish != []) | .name')
           excluded=()
+          unregistered=()
           remaining=0
+          index="$RUNNER_TEMP/crate-index.jsonl"
           while IFS= read -r package; do
-            if curl -fsSL "https://index.crates.io/${package:0:2}/${package:2:2}/${package}" 2>/dev/null \
-              | jq -e --arg version "$VERSION" 'select(.vers == $version)' >/dev/null; then
-              echo "$package $VERSION is already published; skipping it"
-              excluded+=(--exclude "$package")
-            else
-              remaining=$((remaining + 1))
-            fi
+            status=$(curl -sSL --retry 5 --retry-connrefused --output "$index" --write-out '%{http_code}' \
+              "https://index.crates.io/${package:0:2}/${package:2:2}/${package}")
+            case "$status" in
+              200)
+                if jq -e --arg version "$VERSION" 'select(.vers == $version)' "$index" >/dev/null; then
+                  echo "$package $VERSION is already published; skipping it"
+                  excluded+=(--exclude "$package")
+                  continue
+                fi
+                ;;
+              404) unregistered+=("$package") ;;
+              *)
+                echo "::error::crates.io answered $status for $package; nothing was published."
+                exit 1
+                ;;
+            esac
+            remaining=$((remaining + 1))
           done <<< "$packages"
+
+          # Only a person's token can create a crate. Without this, the upload stops at the first
+          # new one, with the crates before it already public.
+          if [ "$AUTH_PATH" = "trusted" ] && [ "${#unregistered[@]}" -gt 0 ]; then
+            echo "::error::Not on crates.io yet: ${unregistered[*]}. Nothing was published. Register them as setup/scripts/check-crates-registered.sh says, then re-run this job."
+            exit 1
+          fi
 
           if [ "$remaining" -eq 0 ]; then
             echo "Every crate is already published at $VERSION."
@@ -2261,8 +2280,8 @@ jobs:
     needs: [validate, finalize-release, cloud-images]
     if: inputs.dry_run != true && needs.validate.outputs.cloud_eligible == 'true' && (inputs.adapter_backfill_revision || '') == ''
     runs-on: ubuntu-24.04
-    # The protected workflow can wait behind one live rollout (about 107
-    # minutes) and then take about 107 minutes of its own; the script stops at
+    # The protected workflow can wait behind one live rollout (about 114
+    # minutes) and then take about 114 minutes of its own; the script stops at
     # 230 minutes, before this job timeout.
     timeout-minutes: 240
     permissions:

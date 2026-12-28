@@ -4,6 +4,52 @@ All notable changes to this project are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.2) (2026-12-27)
+
+### Features
+
+#### Start apps faster and keep failed releases serving
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1528](https://github.com/leptoskit/leptoskit/pull/1528)
+
+Every process now has a startup probe that asks once a second for up to five minutes. Releases, and apps that wake from sleep, take traffic as soon as they answer instead of after a fixed five-second delay, and a server that runs a long migration at start-up is no longer restarted by its liveness probe halfway through.
+
+A release now removes the processes, routes, services and secrets it no longer names only once it is ready, so a release that never becomes ready leaves the version before it whole. A rollout also carries on when the Kubernetes API stops answering for a moment.
+
+- **Start a sleeping app before its release goes live.** A release to an app that sleeps when idle now starts it once and waits until it is ready, then lets it sleep again. Before, a sleeping app's release went live without ever running, and a version that couldn't start failed its first visitor. It now fails the deployment, with the reason. _Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1530](https://github.com/leptoskit/leptoskit/pull/1530)
+
+#### Let Cloud store app images itself
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1560](https://github.com/leptoskit/leptoskit/pull/1560)
+
+LeptosKit Cloud now stores the images of your apps itself, in place of a separate image registry. A new project can be deployed as soon as it exists. Before, its first deployment failed with `403 Forbidden` when the cluster's registry didn't know the project, and only someone with access to the cluster could fix that.
+
+The build worker hands each image over to the control plane, layer by layer and without a registry login, and sends only the layers the project doesn't have. A cluster pulls the image from the control plane's own address with a login that opens that project's images and nothing else.
+
+**For operators:** a control plane that names the platform's Zot in `LEPTOSKIT_CLOUD_REGISTRY` switches when it is updated, with no change to its settings. Update the control plane, then the cluster worker, then the build worker: builds wait for a worker that can hand images over. Apps keep pulling the image they run from Zot until they are deployed again.
+
+- To keep pushing to a registry of your own, set `LEPTOSKIT_CLOUD_IMAGES=registry`. A registry outside the cluster is still used without it.
+- In the platform's configuration, `[registry] kind = "cloud"` runs no registry. Keep `kind = "zot"` until every environment has been deployed again.
+- `ControlConfig::registry` is now an `Option`: `None` has the control plane store images.
+- A build command of your own finds `image_layout` in its input: write the image there as an OCI layout and push nothing.
+- Deploy every environment again before you remove a key from `LEPTOSKIT_CLOUD_VAULT_KEYS`, as its image login comes from the newest one.
+
+### Fixes
+
+#### Give volume-backed applications time to restore data
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1490](https://github.com/leptoskit/leptoskit/pull/1490)
+
+Cloud Kubernetes deployments with persistent volumes now give non-root containers access through filesystem group 1000 on supported storage drivers. A startup probe allows five minutes for database restore, backup or migration before regular liveness checks begin. Processes without persistent volumes keep their existing groups.
+
+#### Resume suspended environments from zero
+
+_Owner:_ [@ifiokjr](https://github.com/ifiokjr) · _Review:_ [PR #1491](https://github.com/leptoskit/leptoskit/pull/1491)
+
+Suspending an environment scales its Deployments to zero in place, and resuming quickly brings them back from zero. Resume respects external scaling changes and only recovers Deployments this runtime suspended; autoscaled processes return to their configured minimum, while later scale changes update their autoscalers without resetting running replicas.
+
+Suspending also removes managed autoscalers, including when Kubernetes list items omit individual kinds.
+
 ## [0.5.1](https://github.com/leptoskit/leptoskit/releases/tag/v0.5.1) (2026-12-14)
 
 ### Changed

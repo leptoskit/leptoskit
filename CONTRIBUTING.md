@@ -152,6 +152,8 @@ Releases go through [monochange](https://crates.io/crates/monochange) changesets
 3. The `release` workflow keeps one release pull request open that summarises the pending changesets. The monochange GitHub App writes the verified release commit and opens the pull request as the monochange bot, so the release PR runs its own workflows without a personal access token. Merging it cuts the release.
 4. The merge pushes the tag, drafts the GitHub release, and dispatches the `publish` workflow. That workflow publishes every crate to crates.io in dependency order.
 
+A release that adds a crate needs one step by hand first, because crates.io only lets a person create one. The release pull request's `every crate is registered` check fails until it's done and prints the two commands to run.
+
 Every published crate releases together as one version group under a single tag.
 
 ## Shared documentation

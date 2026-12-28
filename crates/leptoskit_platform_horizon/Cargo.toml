@@ -1,6 +1,6 @@
 [package]
 name = "leptoskit_platform_horizon"
-version = "0.5.1"
+version = "0.5.2"
 authors.workspace = true
 categories = ["gui", "game-development", "rendering"]
 edition.workspace = true

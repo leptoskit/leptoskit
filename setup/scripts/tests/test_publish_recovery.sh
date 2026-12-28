@@ -1804,6 +1804,55 @@ prebuild_line="$(grep -nF -- '- name: pre-build leptoskit binary' <<<"$upload_as
 	fail "upload-assets must write devtools-ui.sha256 before it pre-builds the CLI"
 pass "upload-assets writes the interface hash before it builds the CLI"
 
+# crates.io lets only a person create a crate, so with trusted publishing a crate it doesn't know
+# has to stop the job while nothing is uploaded, not when its turn comes.
+publish_step="$steps_dir/publish_crates.sh"
+extract_step "publish in dependency order" "$publish_workflow" "$publish_step"
+registry_bin="$work/registry-bin"
+mkdir -p "$registry_bin"
+cat >"$registry_bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+if [ "$1" = metadata ]; then
+	printf '{"packages":[{"name":"leptoskit_done","publish":null},{"name":"leptoskit_next","publish":null},{"name":"leptoskit_new","publish":null},{"name":"leptoskit_example","publish":[]}]}\n'
+	exit 0
+fi
+printf '%s\n' "$*" >>"$CARGO_LOG"
+EOF
+cat >"$registry_bin/curl" <<'EOF'
+#!/usr/bin/env bash
+while [ "$#" -gt 1 ]; do
+	[ "$1" != --output ] || output="$2"
+	shift
+done
+case "$1" in
+*/leptoskit_done) printf '{"vers":"1.1.0"}\n{"vers":"1.2.0"}\n' >"$output" && printf 200 ;;
+*/leptoskit_next) printf '{"vers":"1.1.0"}\n' >"$output" && printf 200 ;;
+*/leptoskit_new) printf '%s' "$NEW_CRATE_STATUS" ;;
+*) exit 1 ;;
+esac
+EOF
+chmod +x "$registry_bin/cargo" "$registry_bin/curl"
+publish_with() {
+	local auth_path="$1" new_crate_status="$2"
+	: >"$work/cargo.log"
+	env PATH="$registry_bin:$PATH" CARGO_LOG="$work/cargo.log" RUNNER_TEMP="$work" VERSION=1.2.0 \
+		OIDC_TOKEN=fixture TOKEN_SECRET=fixture AUTH_PATH="$auth_path" \
+		NEW_CRATE_STATUS="$new_crate_status" bash "$publish_step"
+}
+expect_failure "trusted publishing stops before it uploads when a crate isn't registered" \
+	"Not on crates.io yet: leptoskit_new. Nothing was published." publish_with trusted 404
+[ ! -s "$work/cargo.log" ] || fail "an unregistered crate must stop the job before cargo publish"
+expect_failure "an unreadable index stops the job before it uploads" \
+	"crates.io answered 503 for leptoskit_new" publish_with trusted 503
+[ ! -s "$work/cargo.log" ] || fail "an unreadable index must stop the job before cargo publish"
+expect_success "a person's token may create a crate" publish_with token 404
+assert_contains "$work/cargo.log" "publish --workspace --locked --allow-dirty --no-verify --exclude leptoskit_done" \
+	"a retry leaves out only the crates that are already published"
+if grep -Eq -- '--exclude leptoskit_(new|next)' "$work/cargo.log"; then
+	fail "crates that still need publishing must not be left out"
+fi
+pass "a retry leaves out only the crates that are already published"
+
 if grep -Fq -- "--clobber" "$publish_workflow"; then
 	fail "publish.yml must not use --clobber"
 fi
