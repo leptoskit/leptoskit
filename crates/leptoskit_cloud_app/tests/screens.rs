@@ -50,7 +50,9 @@ use leptoskit_cloud_app::components::OfflineChip;
 use leptoskit_cloud_app::components::QrCode;
 use leptoskit_cloud_app::components::ShippingChip;
 use leptoskit_cloud_app::components::Turned;
+use leptoskit_cloud_app::console::AppAuth;
 use leptoskit_cloud_app::console::Console;
+use leptoskit_cloud_app::console::Load;
 use leptoskit_cloud_app::data::InFlight;
 use leptoskit_cloud_app::data::ShippingRelease;
 use leptoskit_cloud_app::data::Spend;
@@ -72,9 +74,15 @@ use leptoskit_cloud_app::routes::Setup;
 use leptoskit_cloud_app::routes::SignIn;
 use leptoskit_cloud_app::routes::SignInEmail;
 use leptoskit_cloud_app::screens::device::DeviceSheet;
+use leptoskit_cloud_app::screens::environment;
+use leptoskit_cloud_app::screens::environment::AppUsers;
+use leptoskit_cloud_app::screens::environment::EnvironmentPage;
 use leptoskit_cloud_app::screens::invite;
 use leptoskit_cloud_app::screens::review;
 use leptoskit_cloud_app::screens::username::refusal;
+use leptoskit_cloud_app::screens::users;
+use leptoskit_cloud_app::screens::users::Kind;
+use leptoskit_cloud_app::screens::users::Section;
 use leptoskit_cloud_app::style;
 use leptoskit_cloud_app::style::Appearance;
 use leptoskit_router::Routable as _;
@@ -4548,6 +4556,117 @@ fn a_viewer_does_not_see_the_app_s_users() {
 	screen.shows("As a viewer on notes, you don't see the app's users.");
 	assert!(!semantics.contains("button \"Users\""), "{semantics}");
 	assert!(!semantics.contains("bo@example.com"), "{semantics}");
+}
+
+#[test]
+fn an_environment_without_the_platform_routes_says_setup_is_optional() {
+	let production = notes()
+		.environments
+		.into_iter()
+		.find(|environment| environment.name == "production")
+		.expect("production");
+	let world = notes_users("owner");
+
+	for (kind, route, search, title) in [
+		(
+			Kind::Users,
+			Route::EnvUsers(notes_users_in("production")),
+			"Search accounts",
+			"App users are optional",
+		),
+		(
+			Kind::Organisations,
+			Route::EnvOrganizations(EnvOrganizations {
+				org: "ana".to_owned(),
+				project: "notes".to_owned(),
+				env: "production".to_owned(),
+			}),
+			"Search organisations",
+			"App organisations are optional",
+		),
+	] {
+		let section = Section::OptionalSetup(production.clone());
+		let screen = Screen::view_on(route.clone(), &world, DESKTOP, move |console, _| {
+			users::view(console, &section, kind, |_| View())
+		});
+		let semantics = screen.semantics();
+		screen.shows(title);
+		screen.shows("the app keeps running as it is");
+		screen.shows("[auth]");
+		screen.shows("auth-platform");
+		screen.shows("lk cloud deploy --org ana --project notes --url https://cloud.example.test");
+		assert!(!semantics.contains("Couldn't load"), "{semantics}");
+		assert!(!semantics.contains(search), "{semantics}");
+		assert!(!semantics.contains("button \"Try again\""), "{semantics}");
+
+		let section = Section::Failed("the app refused the cloud's call".to_owned());
+		let screen = Screen::view_on(route, &world, DESKTOP, move |console, _| {
+			users::view(console, &section, kind, |_| View())
+		});
+		let semantics = screen.semantics();
+		screen.shows("Couldn't load the app's users.");
+		screen.shows("The app refused the cloud's call.");
+		screen.shows("Try again");
+		assert!(!semantics.contains("optional"), "{semantics}");
+		assert!(!semantics.contains(search), "{semantics}");
+	}
+}
+
+#[test]
+fn the_overview_keeps_optional_app_auth_apart_from_genuine_errors() {
+	let production = notes()
+		.environments
+		.into_iter()
+		.find(|environment| environment.name == "production")
+		.expect("production");
+	let page = |auth| EnvironmentPage {
+		environment: production.clone(),
+		status: Load::Ready(production_running()),
+		users: Some(AppUsers {
+			href: "/ana/notes/production/users".to_owned(),
+			auth,
+		}),
+		test_mcp: None,
+		project_slug: "notes".to_owned(),
+		organization: organization("ana", "ana", true, "owner"),
+		role: leptoskit_cloud::access::ProjectRole::Admin,
+		free: Some(true),
+		sells: Some(false),
+		operator: false,
+	};
+	let world = notes_users("owner");
+
+	let optional = page(AppAuth::OptionalSetup);
+	let screen = Screen::view_on(
+		Route::OrgProjectEnv(notes_in("production")),
+		&world,
+		DESKTOP,
+		move |console, navigation| environment::view(console, navigation, Some(&optional)),
+	);
+	let semantics = screen.semantics();
+	screen.shows("App users are optional");
+	screen.shows("the app keeps running as it is");
+	screen.shows("[auth]");
+	screen.shows("auth-platform");
+	assert!(!semantics.contains("Couldn't load"), "{semantics}");
+	assert!(!semantics.contains("1,204"), "{semantics}");
+	assert!(!semantics.contains("Workings: App users"), "{semantics}");
+
+	let failed = page(AppAuth::Failed(
+		"the app refused the cloud's call".to_owned(),
+	));
+	let screen = Screen::view_on(
+		Route::OrgProjectEnv(notes_in("production")),
+		&world,
+		DESKTOP,
+		move |console, navigation| environment::view(console, navigation, Some(&failed)),
+	);
+	let semantics = screen.semantics();
+	screen.shows("Couldn't load the app's users.");
+	screen.shows("The app refused the cloud's call.");
+	screen.shows("Try again");
+	assert!(!semantics.contains("optional"), "{semantics}");
+	assert!(!semantics.contains("Workings: App users"), "{semantics}");
 }
 
 #[test]
