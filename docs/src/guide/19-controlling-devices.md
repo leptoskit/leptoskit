@@ -230,7 +230,7 @@ A command works with the app as it is and leaves it open, so nothing that wasn't
 
 **Links.** `open-url` opens a link in the default browser, or with `--app Safari` in the app you name.
 
-**Screenshots.** A screenshot shows only the app that you named. Everything else on the screen is grey, so other windows stay private.
+**Screenshots.** A screenshot shows only the app that you named. Everything else on the screen is grey, so other windows stay private. LeptosKit also says which part of the snapshot's coordinates the picture shows. Use those to work out a point for `tap --at` when the snapshot doesn't list what you want to click.
 
 ## Devices on other machines
 

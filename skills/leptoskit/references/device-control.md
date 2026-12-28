@@ -102,7 +102,7 @@ Say which app with `--app`, by name, in every command: `lk device tap @e3 --kind
 - **Windows:** the first in the snapshot is in front. Tap one that says `behind another window` to bring it there. A `sheet` has to be answered before the rest of its window takes input.
 - **Selecting text:** tap into it and use `cmd+a`, `shift+right`, `cmd+shift+left`, and so on.
 - **Links:** `open-url https://… --kind macos --app Safari`.
-- A screenshot shows only this app, with everything else in grey.
+- **Screenshots:** only this app, with everything else in grey. The answer says which part of the snapshot's coordinates the picture shows; work out a point for `--at` from that, not from the picture's pixels.
 
 ## What each target needs
 
