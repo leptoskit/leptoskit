@@ -1,0 +1,58 @@
+# Temporary, for this branch only: runs `lk device` on Apple's own Mac apps.
+name: mac apps try
+
+on:
+  push:
+    branches: [claude/project-thread-p6d2xp]
+    paths:
+      - .github/workflows/mac-apps-try.yml
+      - setup/device-evals/try/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mac-apps-try
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 110
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: what the binary is made from
+        id: sources
+        run: echo "hash=$(git rev-parse HEAD:crates HEAD:Cargo.lock | shasum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: prepare the Mac
+        run: |
+          sudo automationmodetool enable-automationmode-without-authentication || true
+          automationmodetool || true
+          sw_vers; xcodebuild -version; system_profiler SPDisplaysDataType | grep -i resolution || true
+          /usr/sbin/ioreg -n Root -d1 -a | grep -A1 ScreenIsLocked || echo "not locked"
+          npm ci --no-audit --no-fund --prefix setup/native-ui
+      # An app's first start on a fresh machine takes minutes.
+      - name: open every app once
+        run: |
+          mkdir -p /Users/Shared/lk-evals && echo hello > /Users/Shared/lk-evals/warm.txt
+          open -a TextEdit /Users/Shared/lk-evals/warm.txt
+          sleep 10; uptime; screencapture -x warm.png; mkdir -p try-out; mv warm.png try-out/000-warm.png
+      - name: probe
+        timeout-minutes: 20
+        run: |
+          (cd setup/native-ui && exec node node_modules/appium/build/lib/main.js server --address 127.0.0.1 --port 4723) > try-out/appium.log 2>&1 &
+          for _ in $(seq 40); do curl -s -m 2 http://127.0.0.1:4723/status > /dev/null && break; sleep 1; done
+          pkill -x TextEdit; sleep 1; open -a TextEdit; sleep 3
+          osascript -e 'tell application "TextEdit" to make new document' || true
+          open -a TextEdit; sleep 2; node setup/device-evals/try/probe.mjs; screencapture -x try-out/end.png
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mac-apps-try
+          path: try-out
+          retention-days: 3
