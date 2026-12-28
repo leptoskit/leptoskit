@@ -77,7 +77,6 @@ async function open(context, app, ...files) {
 	await context.sleep(2000);
 
 	if (app !== "Finder") {
-
 		running(context, app).forEach((one) => started.add(one));
 	}
 

@@ -217,7 +217,6 @@ async function attempt(task, directory) {
 	try {
 		if (task.setup) await task.setup(context);
 	} catch (error) {
-
 		return { skipped: error.message };
 	}
 
