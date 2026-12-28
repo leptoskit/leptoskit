@@ -168,8 +168,35 @@ struct InFlight {
 	future: FetchFuture,
 	token: CancelToken,
 	generation: u64,
-	/// Whether the query was invalidated after this fetch began.
-	outdated: bool,
+}
+
+/// What a mount goes by when it decides whether it has to ask again.
+#[derive(Default)]
+struct LastFetch {
+	/// When this client's last fetch settled, with data or an error, in epoch
+	/// milliseconds, unless the query was invalidated since. Data written
+	/// another way does not move it.
+	settled_at: Option<u64>,
+	/// How many times the query was invalidated.
+	invalidations: u64,
+}
+
+impl LastFetch {
+	fn invalidate(&mut self) {
+		self.settled_at = None;
+		self.invalidations += 1;
+	}
+
+	/// Counts a failure, unless something was invalidated that the fetch never
+	/// tried to read: since it began, or before, when it asked for one more
+	/// page and nothing else has settled in between.
+	fn fail(&mut self, start: FetchStart, direction: Option<FetchDirection>) {
+		let read_all = direction.is_none() || self.settled_at.is_some();
+
+		if read_all && start.invalidations == self.invalidations {
+			self.settled_at = Some(now_ms());
+		}
+	}
 }
 
 /// What a cancelled fetch restores: the fields a fetch start had changed.
@@ -185,6 +212,8 @@ struct FetchStart {
 	had_data: bool,
 	/// Whether the network mode forbids fetching offline.
 	paused: bool,
+	/// See [`LastFetch::invalidations`].
+	invalidations: u64,
 }
 
 /// A debugging snapshot of one cached query, for devtools and logging.
@@ -229,11 +258,7 @@ pub(crate) struct Query<K, T, E> {
 	observers: Mutex<Vec<ObserverEntry<E>>>,
 	in_flight: Mutex<Option<InFlight>>,
 	fetch_generation: AtomicU64,
-	/// When this client's last fetch settled, with data or an error, in
-	/// epoch milliseconds. An invalidation clears it, and only a fetch that
-	/// [tried to read](Self::tried_all) what it marked sets it again. Data
-	/// written another way does not move it.
-	settled_at: Mutex<Option<u64>>,
+	last_fetch: Mutex<LastFetch>,
 	/// Cancels the cleanup waiting to drop this query, so at most one is ever
 	/// pending.
 	pending_gc: Mutex<Option<CancelToken>>,
@@ -274,7 +299,7 @@ where
 			observers: Mutex::new(Vec::new()),
 			in_flight: Mutex::new(None),
 			fetch_generation: AtomicU64::new(0),
-			settled_at: Mutex::new(None),
+			last_fetch: Mutex::default(),
 			pending_gc: Mutex::new(None),
 			cache: Arc::downgrade(cache),
 			removed: ArcTrigger::new(),
@@ -329,8 +354,9 @@ where
 	/// Whether a fetch of this query settled less than `window` ago and
 	/// nothing has invalidated it since.
 	pub(crate) fn settled_within(&self, window: Duration) -> bool {
-		self.settled_at
+		self.last_fetch
 			.lock()
+			.settled_at
 			.is_some_and(|settled_at| now_ms().saturating_sub(settled_at) < millis(window))
 	}
 
@@ -429,7 +455,6 @@ where
 		let token = CancelToken::new();
 		let generation = self.fetch_generation.fetch_add(1, Ordering::SeqCst) + 1;
 		let (revert, start) = self.fetch_start();
-		let paused = start.paused;
 		let direction = options.direction;
 
 		let boxed: BoxFuture<'static, ()> = Box::pin(Self::run_fetch(
@@ -438,14 +463,13 @@ where
 			options,
 			generation,
 			revert,
-			paused,
+			start,
 		));
 		let future: FetchFuture = boxed.shared();
 		*in_flight = Some(InFlight {
 			future: future.clone(),
 			token,
 			generation,
-			outdated: false,
 		});
 		// The start is published only once the lock is released: writing a
 		// signal runs its immediate effects, and one that refetches, cancels,
@@ -477,6 +501,7 @@ where
 			had_data: self.has_data_untracked(),
 			paused: self.options.network_mode == NetworkMode::Online
 				&& !OnlineManager::is_online_untracked(),
+			invalidations: self.last_fetch.lock().invalidations,
 		};
 
 		(revert, start)
@@ -509,9 +534,9 @@ where
 		options: FetchOptions,
 		generation: u64,
 		revert: Revert<E>,
-		paused: bool,
+		start: FetchStart,
 	) {
-		let settled = query.attempt(&token, options, paused).await;
+		let settled = query.attempt(&token, options, start.paused).await;
 		// Cancellation wins any tie: a cancel that lands after the last
 		// attempt resolved but before its outcome is written still cancels.
 		let settled = if token.is_cancelled() {
@@ -520,7 +545,7 @@ where
 			settled
 		};
 
-		query.finish(settled, revert, options.direction, generation);
+		query.finish(settled, revert, start, options.direction, generation);
 	}
 
 	/// Waits for the network if the fetch starts paused, then runs the
@@ -584,6 +609,7 @@ where
 		&self,
 		settled: Settled<T, E>,
 		revert: Revert<E>,
+		start: FetchStart,
 		direction: Option<FetchDirection>,
 		generation: u64,
 	) {
@@ -596,10 +622,13 @@ where
 			match settled {
 				_ if superseded => {}
 				Settled::Success(data) => {
-					*self.settled_at.lock() = Some(now_ms());
+					self.last_fetch.lock().settled_at = Some(now_ms());
 					self.on_success(data);
 				}
-				Settled::Error(error) => self.on_error(error, direction),
+				Settled::Error(error) => {
+					self.last_fetch.lock().fail(start, direction);
+					self.on_error(error, direction);
+				}
 				Settled::Cancelled => {
 					Self::set_signal(&self.signals.error, revert.error);
 					Self::set_signal(&self.signals.failure_reason, revert.failure_reason);
@@ -653,24 +682,7 @@ where
 		self.emit(CacheEvent::Updated);
 	}
 
-	/// Whether the fetch that just failed tried to read all that an
-	/// invalidation marked. One that began before it, or that asked for one more
-	/// page, did not, so the next mount still has to ask.
-	fn tried_all(&self, direction: Option<FetchDirection>) -> bool {
-		let invalidated = self.signals.meta.with_untracked(|meta| meta.is_invalidated);
-		let outdated = self
-			.in_flight
-			.lock()
-			.as_ref()
-			.is_some_and(|current| current.outdated);
-		!invalidated || (direction.is_none() && !outdated)
-	}
-
 	fn on_error(&self, error: E, direction: Option<FetchDirection>) {
-		if self.tried_all(direction) {
-			*self.settled_at.lock() = Some(now_ms());
-		}
-
 		self.signals.error.set(Some(error));
 		self.update_meta(|meta| {
 			meta.error_updated_at = Some(now_ms());
@@ -771,12 +783,7 @@ where
 
 	/// Marks the data stale regardless of age.
 	pub(crate) fn invalidate(&self) {
-		*self.settled_at.lock() = None;
-
-		if let Some(current) = self.in_flight.lock().as_mut() {
-			current.outdated = true;
-		}
-
+		self.last_fetch.lock().invalidate();
 		self.update_meta(|meta| meta.is_invalidated = true);
 	}
 
@@ -787,7 +794,7 @@ where
 		// restore the state it saved nor be joined by the next fetch.
 		self.fetch_generation.fetch_add(1, Ordering::SeqCst);
 		*self.in_flight.lock() = None;
-		*self.settled_at.lock() = None;
+		self.last_fetch.lock().settled_at = None;
 		Self::set_signal(&self.signals.data, None);
 		Self::set_signal(&self.signals.error, None);
 		Self::set_signal(&self.signals.failure_reason, None);
