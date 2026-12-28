@@ -307,7 +307,7 @@ pub enum DeviceCommand {
 		#[arg(long, short, alias = "output", value_name = "PATH")]
 		out: Option<PathBuf>,
 	},
-	/// Lists the apps on an Android device or iOS simulator, with their ids.
+	/// Lists the apps on an Android device, iOS simulator, or Mac, with their ids.
 	Apps {
 		#[command(flatten)]
 		target: TargetArgs,

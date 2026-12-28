@@ -209,6 +209,7 @@ HarmonyOS devices cannot be driven yet; the experimental ArkUI host has no autom
 A Mac shows many apps at once, so say which one with `--app`, by its name or its bundle id:
 
 ```sh
+leptoskit device apps --kind macos                             # what is installed, by name and id
 leptoskit device open TextEdit --kind macos --show
 leptoskit device enter-text @e1 "Dear Ada" --kind macos --app TextEdit
 leptoskit device press-key cmd+s --kind macos --app TextEdit --show

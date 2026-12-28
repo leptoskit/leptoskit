@@ -987,7 +987,7 @@ fn type_zoe(taken: &str, replies: Vec<(&'static str, serde_json::Value)>) -> (St
 		&format!(
 			"cd '{}'\n\
 			 while read -r line; do echo \"$line\" >> told; echo ready; {taken}; done\n\
-			 [ -f told ] && echo 'gave it back' >> told\n",
+			 echo 'gave it back' >> told\n",
 			temp.path().display()
 		),
 	);
@@ -1007,7 +1007,7 @@ fn type_zoe(taken: &str, replies: Vec<(&'static str, serde_json::Value)>) -> (St
 		.env("XDG_CONFIG_HOME", temp.path().join("xdg"))
 		.env("PATH", path)
 		.args(["device", "type-text", "Zoë", "--kind", "macos", "--app"])
-		.args(["TextEdit", "--endpoint", &fake_driver(all)])
+		.args(["com.apple.TextEdit", "--endpoint", &fake_driver(all)])
 		.output()
 		.unwrap();
 	let said = [ran.stdout, ran.stderr].concat();
@@ -1035,6 +1035,51 @@ fn the_clipboard_of_a_mac_is_given_back_once_the_app_has_pasted() {
 	let (told, said) = type_zoe("true", Vec::new());
 	assert!(!told.contains("gave it back"), "{told}");
 	assert!(said.contains("not on the clipboard any more"), "{said}");
+}
+
+/// A Mac behind a remote knows its apps by name, and starts only what it has.
+#[cfg(unix)]
+#[test]
+fn an_app_of_a_mac_far_away_goes_by_its_name() {
+	let temp = tempfile::tempdir().unwrap();
+	let lk = |arguments: &[&str]| {
+		let ran = std::process::Command::new(env!("CARGO_BIN_EXE_leptoskit"))
+			.current_dir(temp.path())
+			.env("XDG_CONFIG_HOME", temp.path().join("xdg"))
+			.env("PATH", format!("{}:/usr/bin:/bin", temp.path().display()))
+			.args(["device"])
+			.args(arguments)
+			.output()
+			.unwrap();
+		String::from_utf8([ran.stdout, ran.stderr].concat()).unwrap()
+	};
+	// The command comes last, behind the name of the host.
+	let run_last = "for command; do :; done; exec /bin/sh -c \"$command\"";
+	with_fake(temp.path(), "ssh", run_last);
+	with_fake(
+		temp.path(),
+		"osascript",
+		"printf 'com.apple.Notes\\tNotes\\ncom.google.Chrome\\tGoogle Chrome\\n'",
+	);
+	let opened = temp.path().join("opened");
+	with_fake(
+		temp.path(),
+		"open",
+		&format!("echo \"$@\" >> '{}'", opened.display()),
+	);
+	lk(&["remote", "add", "lab", "ssh://stubhost"]);
+	let there = ["--kind", "macos", "--remote", "lab"];
+
+	let said = lk(&[&["apps"], &there[..]].concat());
+	assert!(said.contains("Google Chrome  com.google.Chrome"), "{said}");
+
+	lk(&[&["open", "chrome"], &there[..]].concat());
+	let said = lk(&[&["open", "Paint"], &there[..]].concat());
+	assert!(said.contains("no app here is called"), "{said}");
+	assert_eq!(
+		std::fs::read_to_string(opened).unwrap(),
+		"-b com.google.Chrome\n"
+	);
 }
 
 /// Chrome hides a page from Android, but answers over its debugging socket.
