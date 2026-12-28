@@ -13778,7 +13778,7 @@
           ],
           "hidden": false,
           "max_bump": "major",
-          "summary": "Lists the apps on an Android device or iOS simulator, with their ids",
+          "summary": "Lists the apps on an Android device, iOS simulator, or Mac, with their ids",
           "parser": {
             "flags_are_posix_noncompliant": false,
             "options_must_precede_arguments": false,

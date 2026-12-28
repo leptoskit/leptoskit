@@ -11,7 +11,10 @@ use super::Target;
 use super::TargetKind;
 use super::android;
 use super::remote::Remote;
+use super::remote::ssh_exec_command;
 use super::tools;
+
+const MAC_APPS: &str = include_str!("mac_apps.js");
 
 /// Apps an error lists when none has the name.
 const MAX_LISTED: usize = 40;
@@ -77,11 +80,20 @@ impl ExecutionContext {
 				let apps = installed(&self.target, self.remote.as_ref(), self.tool_timeout())?;
 				named(&apps, given)
 			}
-			TargetKind::Macos if self.remote.is_none() => {
-				Ok(mac_identifier(given, self.tool_timeout()).unwrap_or_else(|| given.to_owned()))
-			}
+			TargetKind::Macos => self.mac_app_identifier(given),
 			_ => Ok(given.to_owned()),
 		}
+	}
+
+	fn mac_app_identifier(&self, name: &str) -> Result<String, Error> {
+		let apps = mac_apps(self.remote.as_ref(), Some(name), self.tool_timeout());
+
+		if apps.is_err() && self.remote.is_none() {
+			// Appium can run on a Mac that this machine can't ask.
+			return Ok(name.to_owned());
+		}
+
+		named(&apps?, name)
 	}
 }
 
@@ -103,6 +115,10 @@ fn installed(
 	remote: Option<&Remote>,
 	timeout: Duration,
 ) -> Result<Vec<App>, Error> {
+	if target.kind == TargetKind::Macos {
+		return mac_apps(remote, None, timeout).map(sorted);
+	}
+
 	let device = target
 		.device
 		.as_deref()
@@ -139,7 +155,7 @@ fn installed(
 		}
 		kind => {
 			return Err(Error::Configuration(format!(
-				"apps are listed on Android devices and iOS simulators, not on {}",
+				"apps are listed on Android devices, iOS simulators, and Macs, not on {}",
 				kind.as_str()
 			)));
 		}
@@ -216,10 +232,12 @@ fn simulator_apps(listing: &str) -> Vec<App> {
 					name: None,
 				});
 			}
+
 			continue;
 		}
 
 		let value = value.trim_end_matches(';');
+
 		match key.trim() {
 			"CFBundleDisplayName" => {
 				if let Some(app) = apps.last_mut() {
@@ -312,20 +330,36 @@ fn android_packages(listing: &str) -> Vec<App> {
 		.collect()
 }
 
-/// Asks this Mac for the bundle id behind an app's name, without opening it.
-fn mac_identifier(name: &str, timeout: Duration) -> Option<String> {
-	let mut command = Command::new("osascript");
-	command.args([
-		"-e",
-		"on run argv",
-		"-e",
-		"id of application (item 1 of argv)",
-		"-e",
-		"end run",
-		name,
-	]);
-	let output = tools::run_checked(None, "osascript", &mut command, timeout).ok()?;
-	Some(output.stdout.trim().to_owned()).filter(|id| !id.is_empty())
+/// The apps of a Mac, or only the one called `name` if there is one.
+fn mac_apps(
+	remote: Option<&Remote>,
+	name: Option<&str>,
+	timeout: Duration,
+) -> Result<Vec<App>, Error> {
+	let arguments: Vec<String> = ["-l", "JavaScript", "-e", MAC_APPS]
+		.into_iter()
+		.chain(name.map(str::trim))
+		.map(str::to_owned)
+		.collect();
+
+	let mut command = if let Some(remote) = remote {
+		ssh_exec_command(remote, &[], "osascript", &arguments)?
+	} else {
+		let mut command = Command::new("osascript");
+		command.args(arguments);
+		command
+	};
+
+	let listing = tools::run_checked(remote, "osascript", &mut command, timeout)?.stdout;
+
+	Ok(listing
+		.lines()
+		.filter_map(|line| line.split_once('\t'))
+		.map(|(identifier, name)| App {
+			identifier: identifier.to_owned(),
+			name: Some(name.to_owned()),
+		})
+		.collect())
 }
 
 #[cfg(test)]
@@ -422,5 +456,18 @@ mod tests {
 		assert!(is_a_name("System Settings"));
 		assert!(!is_a_name("com.apple.Preferences"));
 		assert!(!is_a_name("/Applications/Chess.app"));
+	}
+
+	#[cfg(target_os = "macos")]
+	#[test]
+	fn a_mac_knows_its_apps_by_name() {
+		let patience = Duration::from_secs(20);
+		let finder = mac_apps(None, Some("finder"), patience).unwrap();
+		assert_eq!(named(&finder, "finder").unwrap(), "com.apple.finder");
+
+		let all = mac_apps(None, Some("no such app"), patience).unwrap();
+		assert_eq!(all, mac_apps(None, None, patience).unwrap());
+		assert_eq!(named(&all, "TextEdit").unwrap(), "com.apple.TextEdit");
+		assert!(named(&all, "no such app").is_err());
 	}
 }

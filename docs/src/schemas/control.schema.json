@@ -882,7 +882,7 @@
 					]
 				},
 				{
-					"description": "List the apps on an Android device or iOS simulator, with the ids that\nopen them.",
+					"description": "List the apps on an Android device, iOS simulator, or Mac, with the ids\nthat open them.",
 					"type": "object",
 					"properties": {
 						"action": {

@@ -94,7 +94,7 @@ navbar "General"
 
 ## Mac apps
 
-Say which app with `--app`, by name, in every command: `lk device tap @e3 --kind macos --app TextEdit --show`. In a document the target is `{ "kind": "macos", "application": "TextEdit" }`. Commands work with the app as it is and leave it open. They move the real mouse, so don't use a Mac that someone is working on without asking.
+Say which app with `--app`, by name, in every command: `lk device tap @e3 --kind macos --app TextEdit --show`. In a document the target is `{ "kind": "macos", "application": "TextEdit" }`. `lk device apps --kind macos` lists what is installed. For another Mac, add `--remote <name>`. Commands work with the app as it is and leave it open. They move the real mouse, so don't use a Mac that someone is working on without asking.
 
 - **Menus:** `tap File`, then tap the item in the snapshot that follows, which shows only the open menu. `escape` closes it. Shortcuts are quicker: `press_key cmd+s`, `cmd+shift+s`, `cmd+n`, `cmd+z`.
 - **Right click:** `hold` without a duration. **Double click:** there is none; select the item and press `cmd+o`, or in Finder `enter` to rename it.

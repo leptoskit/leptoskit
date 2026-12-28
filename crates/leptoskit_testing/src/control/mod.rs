@@ -510,8 +510,8 @@ pub enum Step {
 		/// Target color mode (`light` or `dark`).
 		mode: Appearance,
 	},
-	/// List the apps on an Android device or iOS simulator, with the ids that
-	/// open them.
+	/// List the apps on an Android device, iOS simulator, or Mac, with the ids
+	/// that open them.
 	ListApps,
 	/// Clear an installed Android app's stored data (`pm clear`).
 	ClearAppData {
