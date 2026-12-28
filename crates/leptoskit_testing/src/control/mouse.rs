@@ -30,8 +30,9 @@ use super::snapshot::SnapshotResult;
 /// to be picked up, such as marked text.
 pub(super) const REST_MS: u64 = 200;
 
-/// How long it stays down at the end, for what is under it to make room.
-const SETTLE_MS: u64 = 300;
+/// How long it stays down at the end, for what is under it to make room. Over a
+/// folder of Finder it must not be long, or the folder opens.
+const SETTLE_MS: u64 = 100;
 
 /// How many points a second a drag moves at least and at most.
 const SLOWEST: f64 = 50.0;
@@ -153,8 +154,19 @@ fn seconds(milliseconds: u64) -> f64 {
 }
 
 /// The parts of the front window that scroll, the largest first, or else the
-/// window itself.
+/// window itself. While a menu is open only that scrolls.
 fn scroll_areas(screen: &SnapshotResult) -> Vec<Bounds> {
+	let menu = screen
+		.shown
+		.iter()
+		.filter(|entry| entry.role.as_deref() == Some("menuitem"))
+		.map(|entry| entry.bounds)
+		.reduce(Bounds::around);
+
+	if let Some(menu) = menu {
+		return vec![menu];
+	}
+
 	let mut is_behind = false;
 	let mut window = None;
 	let mut areas: Vec<Bounds> = Vec::new();

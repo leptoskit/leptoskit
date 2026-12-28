@@ -12,12 +12,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: mac-apps-try-intel
+  group: mac-apps-try
   cancel-in-progress: true
 
 jobs:
   mac:
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     timeout-minutes: 110
     env:
       CARGO_INCREMENTAL: "0"
@@ -33,7 +33,7 @@ jobs:
         id: binary
         with:
           path: try-bin
-          key: mac-apps-try-intel-${{ steps.sources.outputs.hash }}
+          key: mac-apps-try-arm-${{ steps.sources.outputs.hash }}
       - name: prepare the Mac
         run: |
           sudo automationmodetool enable-automationmode-without-authentication || true

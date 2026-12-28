@@ -144,6 +144,16 @@ impl Bounds {
 		)
 	}
 	/// Whether all of `inner` lies within these bounds.
+	/// What encloses both.
+	pub(super) fn around(self, other: Self) -> Self {
+		Self {
+			x1: self.x1.min(other.x1),
+			y1: self.y1.min(other.y1),
+			x2: self.x2.max(other.x2),
+			y2: self.y2.max(other.y2),
+		}
+	}
+
 	pub(super) fn contains(self, x: i64, y: i64) -> bool {
 		(self.x1..self.x2).contains(&x) && (self.y1..self.y2).contains(&y)
 	}

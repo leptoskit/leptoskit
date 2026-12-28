@@ -549,7 +549,11 @@ impl ExecutionContext {
 
 		loop {
 			let (now, source) = self.read_settled(&SnapshotOptions::default(), false)?;
-			let matches = wants.pick(closest(&now.shown, locator));
+			let mut matches = wants.pick(closest(&now.shown, locator));
+
+			if matches.is_empty() && self.target.kind == TargetKind::Macos {
+				matches = wants.pick(closest(&menu_items(&now), locator));
+			}
 
 			if let [entry] = matches.as_slice() {
 				let entry = entry.clone();
@@ -908,6 +912,20 @@ pub(super) fn way_to(screen: &SnapshotResult, locator: &Locator) -> Option<Direc
 		.iter()
 		.find(|(_, entry)| *entry == first)
 		.map(|(way, _)| *way)
+}
+
+/// The items of a Mac's open menu, with those that a long one shows only after
+/// it scrolls. The click on one scrolls to it.
+pub(super) fn menu_items(screen: &SnapshotResult) -> Vec<RefEntry> {
+	let beside = screen.beside.iter().map(|(_, entry)| entry);
+
+	screen
+		.shown
+		.iter()
+		.chain(beside)
+		.filter(|entry| entry.role.as_deref() == Some("menuitem"))
+		.cloned()
+		.collect()
 }
 
 /// A name the way people type it.

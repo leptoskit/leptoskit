@@ -26,40 +26,25 @@ app() { NAME=$1; APP=$2; PROCESS=${3:-$2}; echo "#### $NAME $(date -u +%T)"; }
 
 (cd setup/device-evals/pages && exec python3 -m http.server 8765 --bind 127.0.0.1) > /dev/null 2>&1 &
 pkill -x TextEdit; pkill -x Calculator; pkill -x Safari; sleep 1; uptime
-app calculator com.apple.calculator Calculator; open -a Calculator; sleep 3; look; d tap "7"; d tap "Multiply"; d tap "6"; d tap "Equals"; look
-
 app textedit TextEdit; open -a TextEdit; sleep 2; d press-key cmd+n; sleep 1; d type-text "Tent, stove, map"; d press-key cmd+a
-d enter-text "typeface" "Times New Roman"; look; d enter-text "typeface" "Courier"; d enter-text "style" "Bold"; look
-d tap "typeface"; look; source_of; d press-key escape; d enter-text "font size" "24"; d press-key enter; look
-d press-key cmd+s; sleep 1; d enter-text "Where" "Downloads"; look; d tap "Where"; look; source_of; d press-key escape
-d enter-text "Save As" "packing"; d tap "Save"; sleep 1; look; ls ~/Downloads
+d tap "typeface"; look; source_of; d scroll down; look; source_of; d press-key escape
+d enter-text "typeface" "Times New Roman"; look; d tap "typeface"; d tap "Courier New"; look
+d tap "typeface"; d scroll-to "Verdana"; look; d press-key escape
+d tap "typeface"; d type-text "Verd"; look; d press-key enter; look
+d tap "typeface"; d tap "Helvetica"; look
 
 for name in alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango uniform victor whiskey xray yankee zulu; do printf 'x\n' > "$F/$name.txt"; done
 printf 'x\n' > $F/draft.txt; printf 'y\n' > "$F/draft copy.txt"; mkdir -p $F/Archive; open $F; sleep 2
-app finder Finder; look
-d drag "alpha.txt" "Archive" --show; sleep 1; ls $F/Archive
-d tap "bravo.txt"; d press-key enter; look; d type-text "bravissimo"; d press-key enter; ls $F | grep brav
-d enter-text "resize icon" "70%" --show; d tap "View"; d tap "Show Status Bar"; look; source_of; d enter-text "resize icon" "70%" --show
+app finder Finder; d press-key cmd+1; look
+d drag "alpha.txt" "Archive" --show; d drag "bravo.txt" "Archive" --show; sleep 1; ls $F/Archive
 d scroll-to "zulu.txt"; d tap "zulu.txt"; look
-d press-key cmd+2; look; d drag "draft copy.txt" "Archive" --show; sleep 1; ls $F/Archive
-d press-key cmd+3; look; d tap "Archive"; look; d drag "delta.txt" "Archive"; sleep 1; ls $F/Archive; look; source_of
-d tap "echo.txt"; look; d press-key enter; look; source_of; d type-text "echoes"; d press-key enter; look; ls $F | grep echo
-d press-key cmd+1; d tap "Group"; d tap "Kind"; look; d tap "Group"; d tap "None"; look
-d hold "Archive" --show; d tap "Open With"; d press-key escape; look
-d tap "Search"; d type-text "kilo"; sleep 2; look; source_of; d press-key escape; d press-key cmd+w
-
-app settings "System Settings"; d open "System Settings"; d tap "Appearance"; sleep 1; look; d enter-text "Sidebar icon size" "Small"; look; d enter-text "Sidebar icon size" "Medium"
-d tap "Desktop & Dock"; sleep 1; look; source_of; d enter-text "Size" "60%"; look; d tap "Automatically hide and show the Dock"; look; d tap "Automatically hide and show the Dock"
-d tap "General"; sleep 1; look; d tap "About"; sleep 1; look; d back; sleep 1; look
-d enter-text "Search" "wallpaper"; sleep 2; look; source_of
-
-app dictionary Dictionary; d open Dictionary; sleep 2; look; d enter-text "Search" "ephemeral"; sleep 2; look; source_of
+d press-key cmd+2; look; source_of; d drag "draft copy.txt" "Archive" --show; d tap "Size"; look; sleep 1; ls $F/Archive
+d press-key cmd+3; d drag "delta.txt" "Archive" --show; sleep 1; ls $F/Archive; d press-key cmd+w
 
 app safari Safari; for _ in $(seq 20); do curl -s http://127.0.0.1:8765/signup.html > /dev/null && break; sleep 1; done
-open -a Safari http://127.0.0.1:8765/signup.html; sleep 6; look
-d enter-text "Name" "Ada"; d enter-text "Email" "ada@example.com"; d enter-text "Plan" "Team"; look; source_of; d tap "I accept the terms"; look; d tap "Create account"; sleep 1; look
-d open-url http://127.0.0.1:8765/dialog.html; sleep 2; d tap "Delete project" --show; source_of; d tap "OK"; look
-d press-key cmd+l; d type-text "127.0.0.1:8765/list.html"; d press-key enter; sleep 2; look; d scroll-to "Zara Quill"; d tap "Zara Quill"; sleep 1; look; d back; sleep 1; look
-d open-url http://127.0.0.1:8765/slider.html; sleep 2; look; source_of
-d open-url http://127.0.0.1:8765/sort.html; sleep 2; look; d open-url http://127.0.0.1:8765/cards.html; sleep 2; look; source_of
+open -a Safari http://127.0.0.1:8765/sort.html; sleep 6; look; source_of
+d drag "Add the tea" "Pour the water in" --show; d drag "Fill the kettle" "Warm the pot" --show
+d open-url http://127.0.0.1:8765/board.html; sleep 2; look; source_of
+d open-url http://127.0.0.1:8765/slider.html; sleep 2; d enter-text "Volume" "70%" --show; d tap "Apply" --show
+d open-url http://127.0.0.1:8765/hold.html; sleep 2; look; d open-url http://127.0.0.1:8765/slow.html; sleep 2; look; d open-url http://127.0.0.1:8765/note.html; sleep 2; look; source_of
 true

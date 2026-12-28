@@ -17,10 +17,10 @@ use super::mouse;
 use super::refs::Found;
 use super::refs::POLL;
 use super::refs::closest;
+use super::refs::menu_items;
 use super::refs::plain;
 use super::snapshot;
 use super::snapshot::Bounds;
-use super::snapshot::RefEntry;
 use super::snapshot::SnapshotOptions;
 
 /// A native control as its driver knows it.
@@ -149,11 +149,7 @@ impl ExecutionContext {
 		self.driver()?.tap_at(x, y)?;
 		self.acted();
 		let (menu, _) = self.read_settled(&SnapshotOptions::default(), false)?;
-		let items: Vec<RefEntry> = menu
-			.shown
-			.into_iter()
-			.filter(|entry| entry.role.as_deref() == Some("menuitem"))
-			.collect();
+		let items = menu_items(&menu);
 
 		if let [item] = closest(&items, &Locator::Text(wanted.to_owned())).as_slice() {
 			let (x, y) = item.bounds.center();

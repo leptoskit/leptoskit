@@ -620,12 +620,7 @@ fn screen(root: Node<'_, '_>, windows: &[Node<'_, '_>]) -> Bounds {
 				return screen;
 			}
 
-			Bounds {
-				x1: screen.x1.min(window.x1),
-				y1: screen.y1.min(window.y1),
-				x2: screen.x2.max(window.x2),
-				y2: screen.y2.max(window.y2),
-			}
+			screen.around(window)
 		})
 }
 
@@ -863,6 +858,11 @@ fn read(node: Node<'_, '_>, depth: usize) -> Vec<Item> {
 			..Item::new(node).role("dialog")
 		}],
 
+		"Outline" | "Table" => vec![Item {
+			inside: without_header(inside()),
+			..Item::new(node)
+		}],
+
 		// The view around the one that scrolls, as large as it.
 		"ScrollView" if repeats_scroll_view(node) => inside(),
 
@@ -881,6 +881,29 @@ fn is_in_collection(node: Node<'_, '_>) -> bool {
 		.skip(1)
 		.take(4)
 		.any(|outer| outer.is_element() && kind(outer) == "CollectionView")
+}
+
+/// Leaves out the row with the names of the columns when each of them is a
+/// button too, which sorts by it.
+fn without_header(mut inside: Vec<Item>) -> Vec<Item> {
+	let columns: Vec<_> = inside
+		.iter()
+		.filter(|item| item.role == Some("button"))
+		.filter_map(|item| item.label.clone())
+		.collect();
+	let is_column = |name: &str| columns.iter().any(|column| column == name);
+
+	inside.retain(|item| {
+		let names = item.value.iter().flat_map(|value| value.split(", "));
+		item.role != Some("row")
+			|| !item
+				.label
+				.as_deref()
+				.into_iter()
+				.chain(names)
+				.all(is_column)
+	});
+	inside
 }
 
 /// Whether this is a row of a column view, as Finder has one.
@@ -1363,6 +1386,38 @@ mod tests {
 		assert_eq!(
 			name_in_row(&app(columns), place(110, 90, 300, 112)),
 			Some(place(130, 92, 182, 110))
+		);
+	}
+
+	#[test]
+	fn the_names_of_columns_are_only_buttons() {
+		let row = |y: i64, first: &str, second: &str| {
+			format!(
+				r#"<XCUIElementTypeOutlineRow x="110" y="{y}" width="300" height="20">
+					<XCUIElementTypeStaticText value="{first}" x="110" y="{y}" width="100" height="20"/>
+					<XCUIElementTypeStaticText value="{second}" x="240" y="{y}" width="60" height="20"/>
+				</XCUIElementTypeOutlineRow>"#
+			)
+		};
+		let lines = shown(&format!(
+			r#"<XCUIElementTypeWindow title="Trip" x="100" y="50" width="400" height="300">
+				<XCUIElementTypeOutline label="Files" x="110" y="100" width="300" height="60">
+					{}{}
+					<XCUIElementTypeButton title="Name" x="110" y="100" width="100" height="20"/>
+					<XCUIElementTypeButton title="Size" x="240" y="100" width="60" height="20"/>
+				</XCUIElementTypeOutline>
+			</XCUIElementTypeWindow>"#,
+			row(100, "Name", "Size"),
+			row(120, "Name", "2 kB"),
+		));
+
+		assert_eq!(
+			lines[2..5],
+			[
+				r#"    @e1 row "Name" value="2 kB""#,
+				r#"    @e2 button "Name""#,
+				r#"    @e3 button "Size""#,
+			]
 		);
 	}
 
