@@ -283,6 +283,155 @@ pub fn worker_admission_policy(
 	(policy, binding)
 }
 
+/// A cluster-level `ValidatingAdmissionPolicy` enforcing verified deployment
+/// invariants inside one tenant `namespace`:
+///
+/// 1. Every container and initContainer image must match one of the exact
+///    digest-pinned `allowed_images` (`<repo>@sha256:<64 lowercase hex>`).
+/// 2. Pods may never request `hostNetwork`, `hostPID`, or `hostIPC`.
+/// 3. Containers and initContainers may never enable `privileged` or
+///    `allowPrivilegeEscalation`.
+///
+/// # Panics
+///
+/// Panics if `namespace` is not a valid DNS label, if `allowed_images` is
+/// empty, or if any image entry is not a clean digest-pinned reference.
+#[must_use]
+pub fn verified_release_admission_policy(
+	namespace: &str,
+	allowed_images: &[String],
+) -> (
+	admission::ValidatingAdmissionPolicy,
+	admission::ValidatingAdmissionPolicyBinding,
+) {
+	assert!(
+		is_dns_label(namespace),
+		"verified_release_admission_policy namespace must be a valid DNS label: {namespace:?}"
+	);
+	assert!(
+		!allowed_images.is_empty(),
+		"verified_release_admission_policy requires at least one digest-pinned image"
+	);
+
+	for image in allowed_images {
+		assert!(
+			is_safe_pinned_image(image),
+			"verified_release_admission_policy image must be a clean @sha256:<64 hex> reference: \
+			 {image:?}"
+		);
+	}
+
+	let name = format!("leptoskit-verified-release-{namespace}");
+	let image_list = allowed_images
+		.iter()
+		.map(|image| format!("'{image}'"))
+		.collect::<Vec<_>>()
+		.join(", ");
+	let pinned_expr = format!(
+		"object.spec.containers.all(c, c.image in [{image_list}]) && \
+		 (!has(object.spec.initContainers) || \
+		 object.spec.initContainers.all(c, c.image in [{image_list}]))"
+	);
+
+	let policy = admission::ValidatingAdmissionPolicy {
+		metadata: meta::ObjectMeta {
+			name: Some(name.clone()),
+			..Default::default()
+		},
+		spec: Some(admission::ValidatingAdmissionPolicySpec {
+			failure_policy: Some("Fail".to_owned()),
+			match_conditions: Some(vec![admission::MatchCondition {
+				name: "in-verified-namespace".to_owned(),
+				expression: format!("request.namespace == '{namespace}'"),
+			}]),
+			match_constraints: Some(admission::MatchResources {
+				resource_rules: Some(vec![admission::NamedRuleWithOperations {
+					api_groups: Some(vec![String::new()]),
+					api_versions: Some(vec!["v1".to_owned()]),
+					operations: Some(vec!["CREATE".to_owned(), "UPDATE".to_owned()]),
+					resources: Some(vec!["pods".to_owned()]),
+					resource_names: None,
+					scope: Some("Namespaced".to_owned()),
+				}]),
+				..Default::default()
+			}),
+			validations: Some(vec![
+				admission::Validation {
+					expression: pinned_expr,
+					message: Some(
+						"verified namespace pods must run only attested digest-pinned images"
+							.to_owned(),
+					),
+					..Default::default()
+				},
+				admission::Validation {
+					expression: "!(has(object.spec.hostNetwork) && object.spec.hostNetwork) && \
+					             !(has(object.spec.hostPID) && object.spec.hostPID) && \
+					             !(has(object.spec.hostIPC) && object.spec.hostIPC)"
+						.to_owned(),
+					message: Some(
+						"verified namespace pods must not share hostNetwork, hostPID, or hostIPC"
+							.to_owned(),
+					),
+					..Default::default()
+				},
+				admission::Validation {
+					expression: "object.spec.containers.all(c, !has(c.securityContext) || \
+					             (!(has(c.securityContext.privileged) && \
+					             c.securityContext.privileged) && \
+					             !(has(c.securityContext.allowPrivilegeEscalation) && \
+					             c.securityContext.allowPrivilegeEscalation))) && \
+					             (!has(object.spec.initContainers) || \
+					             object.spec.initContainers.all(c, !has(c.securityContext) || \
+					             (!(has(c.securityContext.privileged) && \
+					             c.securityContext.privileged) && \
+					             !(has(c.securityContext.allowPrivilegeEscalation) && \
+					             c.securityContext.allowPrivilegeEscalation))))"
+						.to_owned(),
+					message: Some(
+						"verified namespace containers must not run privileged or allow privilege \
+						 escalation"
+							.to_owned(),
+					),
+					..Default::default()
+				},
+			]),
+			..Default::default()
+		}),
+		status: None,
+	};
+
+	let binding = admission::ValidatingAdmissionPolicyBinding {
+		metadata: meta::ObjectMeta {
+			name: Some(name.clone()),
+			..Default::default()
+		},
+		spec: admission::ValidatingAdmissionPolicyBindingSpec {
+			policy_name: name,
+			validation_actions: vec!["Deny".to_owned()],
+			match_resources: None,
+			param_ref: None,
+		},
+	};
+
+	(policy, binding)
+}
+
+fn is_safe_pinned_image(image: &str) -> bool {
+	let Some((repo, digest)) = image.split_once("@sha256:") else {
+		return false;
+	};
+	!repo.is_empty()
+		&& repo.len() <= 255
+		&& repo
+			.bytes()
+			.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'/' | b':'))
+		&& digest.len() == 64
+		&& digest
+			.bytes()
+			.all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn is_dns_label(name: &str) -> bool {
 	!name.is_empty()
 		&& name.len() <= 63
@@ -1508,7 +1657,15 @@ fn network_policies(
 	policies.push(dns_policy(cluster, namespace, labels));
 
 	if spec.policy.egress == Egress::Internet {
-		policies.push(internet_policy(cluster, namespace, labels));
+		if spec.policy.egress_allowlist.is_empty() {
+			policies.push(internet_policy(cluster, namespace, labels));
+		} else {
+			policies.push(egress_allowlist_policy(
+				&spec.policy.egress_allowlist,
+				namespace,
+				labels,
+			));
+		}
 	}
 
 	if let Some(database) = &spec.policy.database {
@@ -1759,6 +1916,40 @@ fn internet_policy(
 	)
 }
 
+/// Only the public CIDR prefixes explicitly declared in
+/// `Policy::egress_allowlist`, replacing open internet egress for verified
+/// workloads so undeclared third-party exfiltration is blocked at the cluster
+/// network layer.
+fn egress_allowlist_policy(
+	allowlist: &[String],
+	namespace: &str,
+	labels: &BTreeMap<String, String>,
+) -> Object {
+	let peers = allowlist
+		.iter()
+		.map(|cidr| networking::NetworkPolicyPeer {
+			ip_block: Some(networking::IPBlock {
+				cidr: cidr.clone(),
+				except: None,
+			}),
+			namespace_selector: None,
+			pod_selector: None,
+		})
+		.collect();
+	let to = vec![networking::NetworkPolicyEgressRule {
+		to: Some(peers),
+		ports: None,
+	}];
+	network_policy(
+		"allow-egress-allowlist",
+		namespace,
+		labels,
+		&["Egress"],
+		None,
+		Some(to),
+	)
+}
+
 /// The database's namespace, on its port (and optional `PgBouncer` pooler port)
 /// and nothing else.
 fn database_policy(
@@ -1974,6 +2165,7 @@ fn trust_postgres_ca(spec: &ReleaseSpec, secrets: &SecretValues, objects: &mut [
 			} else {
 				POSTGRES_CA_DIRECTORY
 			};
+
 			let directory = available_ca_location(base, |candidate| {
 				mounts
 					.iter()

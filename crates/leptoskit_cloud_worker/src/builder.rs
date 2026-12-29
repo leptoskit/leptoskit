@@ -185,6 +185,19 @@ pub struct BuildAppArgs {
 	/// Optional object-key prefix under the S3/R2 web assets bucket.
 	#[arg(long, env = "LEPTOSKIT_BUILD_WEB_ASSETS_S3_PREFIX")]
 	pub web_assets_s3_prefix: Option<String>,
+	/// Enable verified build mode: emit OCI provenance attestations on push
+	/// and attach a DSSE-signed SLSA v1 `VerificationBundle` to the build
+	/// output. Fails closed unless `--witness-key-file` is provided.
+	#[arg(
+		long,
+		env = "LEPTOSKIT_CLOUD_BUILDER_VERIFIED",
+		default_value_t = false
+	)]
+	pub verified: bool,
+	/// Path to a 32-byte raw or 64-hex Ed25519 signing key file used to sign
+	/// in-toto SLSA v1 provenance bundles in verified build mode.
+	#[arg(long, env = "LEPTOSKIT_CLOUD_BUILDER_WITNESS_KEY_FILE")]
+	pub witness_key_file: Option<PathBuf>,
 }
 
 /// Validated S3-compatible remote `BuildKit` cache target (e.g. Cloudflare R2
@@ -319,6 +332,7 @@ struct BuildContext<'a> {
 	image_layout: Option<&'a Path>,
 	platform: Option<&'a str>,
 	insecure_registry: bool,
+	verified: bool,
 	metadata_path: &'a Path,
 	cache: Option<&'a CachePlan>,
 	remote_cache: &'a RemoteCache,
@@ -331,12 +345,14 @@ async fn build_and_push(
 	source: &Path,
 	steps: &mut Vec<BuildStep>,
 ) -> Result<BuildServerOutput, String> {
+	let started_on = chrono::Utc::now();
 	let push_tag = format!(
 		"{}:d-{}",
 		request.image_repository, request.deployment.number
 	);
 	let cache_scope = cache_scope(request);
 	let remote_cache = validate_inputs(args, source, &push_tag, &cache_scope)?;
+	let witness_key = load_build_witness_key(args)?;
 
 	if let Some(layout) = &request.image_layout {
 		validate_csv_safe("image layout path", &layout.to_string_lossy())?;
@@ -380,6 +396,7 @@ async fn build_and_push(
 		image_layout: request.image_layout.as_deref(),
 		platform: args.platform.as_deref(),
 		insecure_registry: args.insecure_registry,
+		verified: args.verified,
 		metadata_path: metadata_file.path(),
 		cache: cache.as_ref(),
 		remote_cache: &remote_cache,
@@ -395,6 +412,7 @@ async fn build_and_push(
 		} else {
 			"container build & push".to_owned()
 		},
+
 		millis: elapsed_millis(build_started),
 		cached_percent: None,
 	});
@@ -426,70 +444,129 @@ async fn build_and_push(
 		None
 	};
 	let web_assets = if let Some(assets_dir) = assets_dir {
-		let temp_stage = if web_assets_s3.is_some() && args.web_assets_staging_dir.is_none() {
-			Some(
-				tempfile::Builder::new()
-					.prefix("lk-web-assets-")
-					.tempdir()
-					.map_err(|error| {
-						format!("couldn't create temporary web assets staging dir: {error}")
-					})?,
-			)
-		} else {
-			None
-		};
-
-		let staging_dir = args
-			.web_assets_staging_dir
-			.clone()
-			.or_else(|| temp_stage.as_ref().map(|dir| dir.path().to_path_buf()));
-		let prefix = validate_web_assets_prefix(&args.web_assets_prefix)?;
-		let assets_started = Instant::now();
-		let stage_for_task = staging_dir.clone();
-		let mut offloaded = tokio::task::spawn_blocking(move || {
-			collect_and_stage_web_assets(&assets_dir, stage_for_task.as_deref(), &prefix)
-		})
-		.await
-		.map_err(|error| format!("static web assets staging task failed: {error}"))??;
-		steps.push(BuildStep {
-			name: "stage static web assets".to_owned(),
-			millis: elapsed_millis(assets_started),
-			cached_percent: None,
-		});
-
-		if let (Some(target), Some(stage)) = (web_assets_s3, staging_dir.as_deref()) {
-			let upload_started = Instant::now();
-			let credentials = crate::s3::S3Credentials::from_env()?;
-			let client = crate::s3::S3Client::new(target, credentials)?;
-			let summary =
-				upload_staged_web_assets(&client, stage, DEFAULT_WEB_ASSETS_UPLOAD_CONCURRENCY)
-					.await?;
-			steps.push(BuildStep {
-				name: "upload static web assets".to_owned(),
-				millis: elapsed_millis(upload_started),
-				cached_percent: None,
-			});
-
-			if let WebAssets::Offloaded(info) = &mut offloaded {
-				info.location = Some(summary.location);
-			}
-		}
-
-		Some(offloaded)
+		Some(stage_and_upload_web_assets(args, assets_dir, web_assets_s3, steps).await?)
 	} else {
 		Some(WebAssets::InImage {
 			path: "/app/dist".to_owned(),
 		})
 	};
 
-	Ok(build_server_output_for_processes(
+	let mut output = build_server_output_for_processes(
 		request,
-		digest,
+		digest.clone(),
 		args.port,
 		steps.clone(),
 		web_assets,
 		has_service_binaries,
-	))
+	);
+	attach_verification_bundle(
+		&mut output,
+		request,
+		&digest,
+		started_on,
+		witness_key.as_ref(),
+	)?;
+
+	Ok(output)
+}
+
+async fn stage_and_upload_web_assets(
+	args: &BuildAppArgs,
+	assets_dir: PathBuf,
+	web_assets_s3: Option<crate::s3::S3Target>,
+	steps: &mut Vec<BuildStep>,
+) -> Result<WebAssets, String> {
+	let temp_stage = if web_assets_s3.is_some() && args.web_assets_staging_dir.is_none() {
+		Some(
+			tempfile::Builder::new()
+				.prefix("lk-web-assets-")
+				.tempdir()
+				.map_err(|error| {
+					format!("couldn't create temporary web assets staging dir: {error}")
+				})?,
+		)
+	} else {
+		None
+	};
+
+	let staging_dir = args
+		.web_assets_staging_dir
+		.clone()
+		.or_else(|| temp_stage.as_ref().map(|dir| dir.path().to_path_buf()));
+	let prefix = validate_web_assets_prefix(&args.web_assets_prefix)?;
+	let assets_started = Instant::now();
+	let stage_for_task = staging_dir.clone();
+	let mut offloaded = tokio::task::spawn_blocking(move || {
+		collect_and_stage_web_assets(&assets_dir, stage_for_task.as_deref(), &prefix)
+	})
+	.await
+	.map_err(|error| format!("static web assets staging task failed: {error}"))??;
+	steps.push(BuildStep {
+		name: "stage static web assets".to_owned(),
+		millis: elapsed_millis(assets_started),
+		cached_percent: None,
+	});
+
+	if let (Some(target), Some(stage)) = (web_assets_s3, staging_dir.as_deref()) {
+		let upload_started = Instant::now();
+		let credentials = crate::s3::S3Credentials::from_env()?;
+		let client = crate::s3::S3Client::new(target, credentials)?;
+		let summary =
+			upload_staged_web_assets(&client, stage, DEFAULT_WEB_ASSETS_UPLOAD_CONCURRENCY).await?;
+		steps.push(BuildStep {
+			name: "upload static web assets".to_owned(),
+			millis: elapsed_millis(upload_started),
+			cached_percent: None,
+		});
+
+		if let WebAssets::Offloaded(info) = &mut offloaded {
+			info.location = Some(summary.location);
+		}
+	}
+
+	Ok(offloaded)
+}
+
+fn load_build_witness_key(
+	args: &BuildAppArgs,
+) -> Result<Option<ed25519_dalek::SigningKey>, String> {
+	if !args.verified {
+		return Ok(None);
+	}
+
+	let key_path = args.witness_key_file.as_deref().ok_or_else(|| {
+		"--verified requires --witness-key-file / LEPTOSKIT_CLOUD_BUILDER_WITNESS_KEY_FILE"
+			.to_owned()
+	})?;
+
+	crate::provenance::load_witness_signing_key(key_path).map(Some)
+}
+
+fn attach_verification_bundle(
+	output: &mut BuildServerOutput,
+	request: &BuildRequest,
+	digest: &Digest,
+	started_on: chrono::DateTime<chrono::Utc>,
+	witness_key: Option<&ed25519_dalek::SigningKey>,
+) -> Result<(), String> {
+	let Some(key) = witness_key else {
+		return Ok(());
+	};
+
+	let bundle = crate::provenance::build_verification_bundle(
+		request,
+		digest,
+		output.web_assets.as_ref(),
+		leptoskit_cloud::verify::CloudVerificationMode::Witnessed,
+		false,
+		crate::provenance::DEFAULT_BUILDER_ID,
+		started_on,
+		chrono::Utc::now(),
+		key,
+	)?;
+	output.verification = Some(Box::new(bundle));
+
+	Ok(())
 }
 
 fn validate_inputs(
@@ -500,6 +577,13 @@ fn validate_inputs(
 ) -> Result<RemoteCache, String> {
 	if args.port == 0 {
 		return Err("builder port must be non-zero".to_owned());
+	}
+
+	if args.verified && args.witness_key_file.is_none() {
+		return Err(
+			"--verified requires --witness-key-file / LEPTOSKIT_CLOUD_BUILDER_WITNESS_KEY_FILE"
+				.to_owned(),
+		);
 	}
 
 	validate_csv_safe("image tag", push_tag)?;
@@ -813,6 +897,7 @@ pub fn collect_and_stage_web_assets(
 					.collect::<Vec<_>>()
 					.join("/");
 				let blob = format!("blobs/sha256/{sha256}");
+
 				staged_blobs.push((path, sha256.clone()));
 				files.push(WebAssetEntry {
 					path: rel_posix,
@@ -1025,7 +1110,8 @@ pub async fn upload_staged_web_assets(
 			|| entry.blob != format!("blobs/sha256/{}", entry.sha256)
 			|| entry.path.split('/').any(|part| {
 				part.is_empty()
-					|| part == "." || part == ".."
+					|| part == "."
+					|| part == ".."
 					|| part.contains(['\\', '?', '#'])
 					|| part.chars().any(char::is_control)
 			}) {
@@ -1345,6 +1431,11 @@ fn buildctl_invocation(program: &Path, ctx: &BuildContext<'_>) -> CommandInvocat
 		output_spec.push_str(",registry.insecure=true");
 	}
 
+	if ctx.verified && ctx.image_layout.is_none() {
+		args.push("--opt".to_owned());
+		args.push("attest:provenance=mode=max".to_owned());
+	}
+
 	args.push("--output".to_owned());
 	args.push(output_spec);
 
@@ -1392,6 +1483,10 @@ fn docker_buildx_invocation(ctx: &BuildContext<'_>) -> CommandInvocation {
 			layout_output(layout),
 		]);
 	} else {
+		if ctx.verified {
+			args.push("--provenance=mode=max".to_owned());
+		}
+
 		args.extend([
 			"--push".to_owned(),
 			"--tag".to_owned(),
@@ -1688,6 +1783,7 @@ async fn extract_image_assets(
 	} else {
 		format!("{repository}@{digest}")
 	};
+
 	tokio::fs::write(
 		context.join("Dockerfile"),
 		format!("FROM {built} AS built\nFROM scratch\nCOPY --from=built /app/dist/pkg/ /\n"),
@@ -2258,6 +2354,7 @@ pub fn build_server_output_for_processes(
 		web_assets,
 		migrations: Vec::new(),
 		steps,
+		verification: None,
 	}
 }
 
@@ -2348,6 +2445,8 @@ mod tests {
 			web_assets_s3_endpoint: None,
 			web_assets_s3_region: None,
 			web_assets_s3_prefix: None,
+			verified: false,
+			witness_key_file: None,
 		}
 	}
 
@@ -2467,6 +2566,7 @@ mod tests {
 		);
 		assert_eq!(mode & 0o777, 0o700);
 		assert_eq!(value("USER"), "buildkit");
+
 		let config = value("BUILDKITD_FLAGS");
 		let config = config.strip_prefix("--config ").unwrap();
 		assert!(!config.contains(' '));
@@ -2639,6 +2739,7 @@ mod tests {
 			image_layout: None,
 			platform: Some("linux/amd64"),
 			insecure_registry: false,
+			verified: false,
 			metadata_path: Path::new("/tmp/meta.json"),
 			cache: None,
 			remote_cache: &remote,
@@ -2706,6 +2807,7 @@ mod tests {
 			image_layout: Some(Path::new("/build/scratch/image")),
 			platform: None,
 			insecure_registry: true,
+			verified: false,
 			metadata_path: Path::new("/tmp/meta.json"),
 			cache: None,
 			remote_cache: &remote,
@@ -3443,5 +3545,59 @@ mod tests {
 		let unknown = validate_sandbox_profile(Some("untrusted-profile"), None)
 			.expect_err("unknown profile must fail");
 		assert!(unknown.contains("unknown sandbox profile"), "{unknown}");
+	}
+
+	#[test]
+	fn verified_mode_emits_provenance_flags_and_requires_witness_key() {
+		let dir = tempfile::tempdir().unwrap();
+		let mut args = sample_args(dir.path());
+		args.verified = true;
+		let err = validate_inputs(
+			&args,
+			dir.path(),
+			"registry.example.com/acme/notes:d-1",
+			"acme-notes",
+		)
+		.expect_err("--verified without --witness-key-file must fail closed");
+		assert!(err.contains("--witness-key-file"), "{err}");
+
+		args.witness_key_file = Some(dir.path().join("witness.key"));
+		validate_inputs(
+			&args,
+			dir.path(),
+			"registry.example.com/acme/notes:d-1",
+			"acme-notes",
+		)
+		.expect("verified inputs with key file validate");
+
+		let remote = RemoteCache::default();
+		let ctx = BuildContext {
+			source: dir.path(),
+			dockerfile: dir.path().join("Dockerfile"),
+			push_tag: "registry.example.com/acme/notes:d-1".to_owned(),
+			image_layout: None,
+			platform: None,
+			insecure_registry: false,
+			verified: true,
+			metadata_path: Path::new("/tmp/meta.json"),
+			cache: None,
+			remote_cache: &remote,
+			sandbox_runner: None,
+		};
+
+		let buildctl = buildctl_invocation(Path::new("/usr/bin/buildctl"), &ctx);
+		assert!(
+			buildctl
+				.args
+				.windows(2)
+				.any(|w| w == ["--opt", "attest:provenance=mode=max"]),
+			"{buildctl:?}"
+		);
+
+		let docker = docker_buildx_invocation(&ctx);
+		assert!(
+			docker.args.iter().any(|arg| arg == "--provenance=mode=max"),
+			"{docker:?}"
+		);
 	}
 }

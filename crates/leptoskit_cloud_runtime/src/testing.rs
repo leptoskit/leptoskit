@@ -389,6 +389,7 @@ mod tests {
 			policy: crate::spec::Policy {
 				runtime_class: None,
 				egress: crate::spec::Egress::None,
+				egress_allowlist: Vec::new(),
 				quota: crate::spec::Quota {
 					cpu_millis: 1500,
 					memory_mib: 384,

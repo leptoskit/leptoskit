@@ -29,12 +29,14 @@ bin-dir = "{ bin }{ binary-ext }"
 base64 = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
+ed25519-dalek = { workspace = true }
 futures = { workspace = true }
 hex = { workspace = true }
 hmac = { workspace = true }
 # The worker protocol's types, and unpacking a source archive.
 leptoskit_cloud = { workspace = true, features = ["archive"] }
 leptoskit_cloud_runtime = { workspace = true, features = ["kube"] }
+leptoskit_codepush = { workspace = true }
 leptoskit_rpc = { workspace = true, features = ["client"] }
 # The cluster's shared Postgres server, reached as its administrator.
 postgres-protocol = { workspace = true }

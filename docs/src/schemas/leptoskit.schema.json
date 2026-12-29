@@ -1785,6 +1785,17 @@
 						"string",
 						"null"
 					]
+				},
+				"verify": {
+					"description": "Platform-witnessed and confidential verification settings for\ndeployments running on LeptosKit Cloud (`[cloud.verify]`).",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/CloudVerifyConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
 				}
 			},
 			"additionalProperties": false
@@ -2010,6 +2021,67 @@
 				},
 				"rpc_bridge": {
 					"description": "Whether the Test MCP may invoke app `#[rpc::*]` operations acting as\na synthetic test account in non-production environments (default `true`).",
+					"type": "boolean",
+					"default": true
+				}
+			},
+			"additionalProperties": false
+		},
+		"CloudVerificationMode": {
+			"description": "Isolation and attestation tier requested for verified LeptosKit Cloud\ndeployments (`[cloud.verify].mode`).",
+			"oneOf": [
+				{
+					"description": "Standard cloud build without platform witness signing.",
+					"type": "string",
+					"const": "standard"
+				},
+				{
+					"description": "LeptosKit Cloud signs SLSA provenance and serves edge-owned\n`/.well-known/leptoskit/cloud-attestation.json` and transparency proofs.",
+					"type": "string",
+					"const": "witnessed"
+				},
+				{
+					"description": "Confidential computing (`kata-cc-snp`, `kata-cc-tdx`, or `contrast`)\nwith TCP TLS pass-through directly into the attested workload.",
+					"type": "string",
+					"const": "confidential"
+				}
+			]
+		},
+		"CloudVerifyConfig": {
+			"description": "`[cloud.verify]`: platform-witnessed verifiable builds, edge-owned\nattestations, transparency anchoring, and egress CIDR allowlists.",
+			"type": "object",
+			"properties": {
+				"egress_allowlist": {
+					"description": "Explicit public CIDR allowlist enforced via Kubernetes `NetworkPolicy`\n(for example `[\"203.0.113.0/24\"]`). When non-empty, open internet\negress is replaced by this allowlist.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"enabled": {
+					"description": "Opts this project into verified LeptosKit Cloud builds and edge\nattestations.",
+					"type": "boolean",
+					"default": false
+				},
+				"mode": {
+					"description": "Requested verification tier (`standard`, `witnessed`, `confidential`).",
+					"$ref": "#/$defs/CloudVerificationMode",
+					"default": "witnessed"
+				},
+				"repository": {
+					"description": "Canonical public GitHub repository (`https://github.com/<owner>/<repo>`)\nthat verified cloud builds fetch from directly.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"require_reproducible": {
+					"description": "Require deterministic double-build verification on the build worker\nbefore publishing a verified release.",
+					"type": "boolean",
+					"default": false
+				},
+				"transparency_log": {
+					"description": "Anchor every signed cloud witness attestation into the cloud's\nappend-only Merkle transparency log (default `true`).",
 					"type": "boolean",
 					"default": true
 				}

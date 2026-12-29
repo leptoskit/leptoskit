@@ -51,6 +51,8 @@ pub use assets::PlatformIcons;
 pub use assets::WebIcons;
 pub use cli::CliConfig;
 pub use cloud::CloudConfig;
+pub use cloud::CloudVerificationMode;
+pub use cloud::CloudVerifyConfig;
 pub use extension::Browser;
 pub use extension::ContentScript;
 pub use extension::ExtensionConfig;

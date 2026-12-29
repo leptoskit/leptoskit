@@ -380,6 +380,10 @@ pub struct Policy {
 	/// the cluster's own default.
 	pub runtime_class: Option<String>,
 	pub egress: Egress,
+	/// Explicit public CIDR allowlist enforced via Kubernetes `NetworkPolicy`
+	/// when non-empty, replacing open internet egress with only these prefixes.
+	#[serde(default, skip_serializing_if = "Vec::is_empty")]
+	pub egress_allowlist: Vec<String>,
 	pub quota: Quota,
 	/// The database's door, when the environment has one.
 	pub database: Option<DatabaseAccess>,
@@ -423,7 +427,8 @@ impl WebAssetRoute {
 			path.len() <= 512
 				&& path.split('/').all(|part| {
 					!part.is_empty()
-						&& part != "." && part != ".."
+						&& part != "."
+						&& part != ".."
 						&& part
 							.bytes()
 							.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
@@ -435,8 +440,8 @@ impl WebAssetRoute {
 
 impl ReleaseSpec {
 	/// Refuses a spec no runtime could honor, naming the first reason in a
-	/// fixed order: processes, dedicated database, quota, platform services,
-	/// then routes.
+	/// fixed order: processes, dedicated database, quota, policy, platform
+	/// services, then routes.
 	///
 	/// # Errors
 	/// A [`SpecError`] naming the rule the spec breaks.
@@ -451,8 +456,26 @@ impl ReleaseSpec {
 		self.validate_processes()?;
 		self.validate_database()?;
 		self.validate_quota()?;
+		self.validate_policy()?;
 		self.validate_platform()?;
+
 		self.validate_routes()?;
+
+		Ok(())
+	}
+
+	fn validate_policy(&self) -> Result<(), SpecError> {
+		if self.policy.egress_allowlist.len() > 64 {
+			return Err(SpecError::TooManyEgressCidrs {
+				count: self.policy.egress_allowlist.len(),
+			});
+		}
+
+		for cidr in &self.policy.egress_allowlist {
+			if !is_public_cidr(cidr) {
+				return Err(SpecError::InvalidEgressCidr { cidr: cidr.clone() });
+			}
+		}
 
 		Ok(())
 	}
@@ -864,6 +887,72 @@ pub enum SpecError {
 	DatabaseBackupBucket { backup_bucket: String },
 	#[error("dedicated database secret_key must not be empty")]
 	DatabaseSecretKeyEmpty,
+	#[error(
+		"policy egress_allowlist entry {cidr:?} must be a public routable CIDR (never private, \
+		 link-local, loopback, or reserved)"
+	)]
+	InvalidEgressCidr { cidr: String },
+	#[error("policy egress_allowlist has {count} entries, exceeding the maximum of 64")]
+	TooManyEgressCidrs { count: usize },
+}
+
+fn is_public_cidr(cidr: &str) -> bool {
+	use std::net::IpAddr;
+	use std::net::Ipv4Addr;
+	use std::net::Ipv6Addr;
+
+	let Some((addr_str, prefix_str)) = cidr.split_once('/') else {
+		return false;
+	};
+	let Ok(addr) = addr_str.parse::<IpAddr>() else {
+		return false;
+	};
+	let Ok(prefix) = prefix_str.parse::<u8>() else {
+		return false;
+	};
+
+	match addr {
+		IpAddr::V4(ip) => {
+			if prefix == 0 || prefix > 32 {
+				return false;
+			}
+
+			const BLOCKED_V4: &[(Ipv4Addr, u8)] = &[
+				(Ipv4Addr::UNSPECIFIED, 8),
+				(Ipv4Addr::new(10, 0, 0, 0), 8),
+				(Ipv4Addr::new(100, 64, 0, 0), 10),
+				(Ipv4Addr::new(127, 0, 0, 0), 8),
+				(Ipv4Addr::new(169, 254, 0, 0), 16),
+				(Ipv4Addr::new(172, 16, 0, 0), 12),
+				(Ipv4Addr::new(192, 168, 0, 0), 16),
+				(Ipv4Addr::new(224, 0, 0, 0), 4),
+				(Ipv4Addr::new(240, 0, 0, 0), 4),
+			];
+			!BLOCKED_V4.iter().any(|&(blocked, blocked_prefix)| {
+				let min_prefix = prefix.min(blocked_prefix);
+				let mask = u32::MAX << (32 - min_prefix);
+				(u32::from(ip) & mask) == (u32::from(blocked) & mask)
+			})
+		}
+		IpAddr::V6(ip) => {
+			if prefix == 0 || prefix > 128 {
+				return false;
+			}
+
+			const BLOCKED_V6: &[(Ipv6Addr, u8)] = &[
+				(Ipv6Addr::UNSPECIFIED, 128),
+				(Ipv6Addr::LOCALHOST, 128),
+				(Ipv6Addr::new(0xfc00, 0, 0, 0, 0, 0, 0, 0), 7),
+				(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 0), 10),
+				(Ipv6Addr::new(0xff00, 0, 0, 0, 0, 0, 0, 0), 8),
+			];
+			!BLOCKED_V6.iter().any(|&(blocked, blocked_prefix)| {
+				let min_prefix = prefix.min(blocked_prefix);
+				let mask = u128::MAX << (128 - min_prefix);
+				(u128::from(ip) & mask) == (u128::from(blocked) & mask)
+			})
+		}
+	}
 }
 
 /// The bridge to the KEDA HTTP add-on's interceptor that a release with a
@@ -1024,6 +1113,7 @@ mod tests {
 			policy: Policy {
 				runtime_class: Some("gvisor".to_owned()),
 				egress: Egress::Internet,
+				egress_allowlist: Vec::new(),
 				quota: Quota {
 					cpu_millis: 1000,
 					memory_mib: 256,
@@ -1693,6 +1783,42 @@ mod tests {
 		assert_eq!(
 			serde_json::from_value::<crate::runtime::Observed>(value).expect("roundtrip"),
 			populated
+		);
+	}
+
+	#[test]
+	fn policy_egress_allowlist_rejects_non_public_and_excessive_cidrs() {
+		let mut spec = base_spec();
+		spec.policy.egress_allowlist =
+			vec!["203.0.113.0/24".to_owned(), "2001:db8::/32".to_owned()];
+		assert_passes(&spec, "valid public CIDRs");
+
+		for bad in [
+			"not-a-cidr",
+			"203.0.113.0/0",
+			"169.254.169.254/32",
+			"10.0.0.0/8",
+			"172.16.0.0/12",
+			"192.168.0.0/16",
+			"127.0.0.1/32",
+			"fe80::/10",
+			"::1/128",
+		] {
+			let mut invalid = base_spec();
+			invalid.policy.egress_allowlist = vec![bad.to_owned()];
+			assert_eq!(
+				assert_fails(&invalid, bad),
+				SpecError::InvalidEgressCidr {
+					cidr: bad.to_owned()
+				}
+			);
+		}
+
+		let mut too_many = base_spec();
+		too_many.policy.egress_allowlist = (0..65).map(|i| format!("203.0.113.{i}/32")).collect();
+		assert_eq!(
+			assert_fails(&too_many, "too many cidrs"),
+			SpecError::TooManyEgressCidrs { count: 65 }
 		);
 	}
 }

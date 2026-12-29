@@ -28,6 +28,7 @@ description = "LeptosKit Cloud's shared types: slugs, sizes, deployment states, 
 base64 = { workspace = true }
 # Timestamps, as `leptoskit_db` keeps them.
 chrono = { workspace = true }
+ed25519-dalek = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
 # `server`: streaming a local upload to disk, and the S3 store's bodies.
 futures = { workspace = true, optional = true }
@@ -43,6 +44,7 @@ leptoskit_axum = { workspace = true, optional = true }
 # Its base is plain data that compiles to wasm, so the dashboard shows the
 # spec and the worker payloads carry it without any feature.
 leptoskit_cloud_runtime = { workspace = true }
+leptoskit_codepush = { workspace = true, optional = true }
 # `schema`: the sizes and sleep the environment operations carry describe
 # themselves to generated clients.
 leptoskit_config = { workspace = true, features = ["schema"] }
@@ -95,12 +97,14 @@ archive = ["dep:flate2", "dep:ignore", "dep:tar"]
 # wallets), the device flow for the CLI, and the routes, on SQLite.
 # `leptoskit_cloud_app` turns it on; the CLI and the dashboard never do.
 server = [
+	"dep:ed25519-dalek",
 	"dep:futures",
 	"dep:getrandom",
 	"dep:hex",
 	"dep:hmac",
 	"dep:http",
 	"dep:leptoskit_axum",
+	"dep:leptoskit_codepush",
 	"dep:leptoskit_email",
 	"dep:leptoskit_idp",
 	"dep:leptoskit_mcp",
