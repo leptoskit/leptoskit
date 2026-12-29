@@ -23,8 +23,8 @@ use super::snapshot::Bounds;
 use super::snapshot::apple_bounds;
 use super::snapshot::parse_tree;
 use crate::capture::CaptureError;
+use crate::capture::Pixels;
 use crate::capture::Screenshot;
-use crate::capture::keep_only;
 
 const PREFIX: &str = "XCUIElementType";
 
@@ -490,10 +490,21 @@ pub(super) fn way_to_closed_menu(tree: &str, wanted: &str) -> Option<String> {
 	))
 }
 
-/// A picture of the app on the screen that shows most of it, and where that is.
-/// What lies between its windows and isn't this app's is grey: a person has
-/// other windows open, and nobody asked for those.
-pub(super) fn picture(driver: &dyn ControlDriver) -> Result<(Vec<u8>, Bounds), Error> {
+/// What a Mac's app looks like.
+pub(super) struct Picture {
+	/// With one pixel for each point, so that the place of something in it is
+	/// easy to work out.
+	pub(super) png: Vec<u8>,
+	/// With all pixels of a Retina screen, and how many there are for a point.
+	pub(super) sharp: Option<(usize, Vec<u8>)>,
+	/// Which part of a snapshot's coordinates it shows.
+	pub(super) place: String,
+}
+
+/// A picture of the app on the screen that shows most of it. What lies between
+/// its windows and isn't this app's is grey: a person has other windows open,
+/// and nobody asked for those.
+pub(super) fn picture(driver: &dyn ControlDriver) -> Result<Picture, Error> {
 	let tree = driver.source()?;
 	let doc = parse_tree(&tree)?;
 	let shown = shown_places(doc.root_element());
@@ -522,10 +533,26 @@ pub(super) fn picture(driver: &dyn ControlDriver) -> Result<(Vec<u8>, Bounds), E
 		.reduce(Bounds::around)
 		.unwrap_or(screen);
 	let parts: Vec<_> = parts.into_iter().map(in_pixels).collect();
+	let encode = |pixels: &Pixels| pixels.png().map_err(|error| not_a_picture(&error));
+	let pixels = Pixels::read(picture.png())
+		.map_err(|error| not_a_picture(&error))?
+		.keep_only(&parts, in_pixels(all));
+	let place = format!(
+		"starts at {},{} and has one pixel for each point of a snapshot's coordinates. To click \
+		 on something in it, add {} to its x and {} to its y",
+		all.x1, all.y1, all.x1, all.y1
+	);
+	// Screens have one, two, or three pixels for a point.
+	let by = (scale.round() as usize).max(1);
 
-	let picture =
-		keep_only(picture.png(), &parts, in_pixels(all)).map_err(|error| not_a_picture(&error))?;
-	Ok((picture, all))
+	Ok(Picture {
+		png: encode(&pixels.shrink(by))?,
+		sharp: match by {
+			1 => None,
+			_ => Some((by, encode(&pixels)?)),
+		},
+		place,
+	})
 }
 
 /// Where the app's windows and open menus are. The names in the menu bar count

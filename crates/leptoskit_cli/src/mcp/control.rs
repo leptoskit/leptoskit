@@ -155,21 +155,22 @@ struct Shown {
 	summary: String,
 }
 
-/// Reads a screenshot. `place` is what it shows in a snapshot's coordinates,
-/// where the step says so.
+/// Reads a screenshot. `place` is where it is in a snapshot's coordinates, where
+/// the step says so.
 fn show(path: &Path, max_edge: u32, place: Option<&str>) -> Result<Shown, String> {
 	let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
 	let scaled = scale_screenshot_png(&bytes, max_edge)?;
 	let encoded = base64::engine::general_purpose::STANDARD.encode(&scaled.png_bytes);
-	let coordinates = place.map_or_else(
-		|| {
-			format!(
-				"multiply x by {:.4} and y by {:.4} to get device pixels",
-				scaled.scale_x, scaled.scale_y
-			)
-		},
-		|place| format!("the picture {place}"),
+	let is_scaled = scaled.scale_x > 1.0;
+	let factors = format!(
+		"multiply x by {:.4} and y by {:.4}",
+		scaled.scale_x, scaled.scale_y
 	);
+	let coordinates = match place {
+		None => format!("{factors} to get device pixels"),
+		Some(place) if is_scaled => format!("first {factors}; then the picture {place}"),
+		Some(place) => format!("the picture {place}"),
+	};
 
 	Ok(Shown {
 		image: json!({"type": "image", "data": encoded, "mimeType": "image/png"}),
@@ -523,7 +524,8 @@ pub(super) fn tools() -> Value {
 			"name": "screenshot",
 			"description": "Captures one screenshot and returns it as image content, with the \
 				saved full-resolution path, original size, returned size, and coordinate scale \
-				factor. The inline image is scaled so its longest edge is at most `max_edge` \
+				factor. On a Mac it shows only the app, and says what to add to x and y for \
+				`tap_point`. The inline image is scaled so its longest edge is at most `max_edge` \
 				pixels (default 1568; 0 keeps original resolution; small images are never \
 				upscaled). The target fields are the control document's (including optional \
 				`remote` for a configured remote machine); without an application this captures \

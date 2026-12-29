@@ -1713,11 +1713,11 @@ fn a_row_of_a_list_on_a_mac_is_scrolled_to_at_once() {
 	);
 }
 
-/// Takes a picture of the window above with `menu` open. The screen has two
-/// points for each pixel and is all white. Returns what the step said, and the
-/// picture's width and brightness.
-fn picture_of_the_mac(menu: &str) -> (String, usize, Vec<u8>) {
-	let (width, height) = (600, 400);
+/// Takes a picture of the window above with `menu` open, on a white screen with
+/// four pixels for each point. Returns what the step said, the brightness of
+/// each pixel, and how wide the picture is and the sharper one beside it.
+fn picture_of_the_mac(menu: &str) -> (String, Vec<u8>, [usize; 2]) {
+	let (width, height) = (2400, 1600);
 	let mut white = Vec::new();
 	let mut encoder = png::Encoder::new(&mut white, width, height);
 	encoder.set_color(png::ColorType::Grayscale);
@@ -1757,40 +1757,40 @@ fn picture_of_the_mac(menu: &str) -> (String, usize, Vec<u8>) {
 	let requests = server.join().unwrap();
 	assert_eq!(mac_command(&requests[5]).1["displayId"], 5);
 
-	let file = std::fs::File::open(outcome.steps[0].artifact.as_ref().unwrap()).unwrap();
-	let mut reader = png::Decoder::new(file).read_info().unwrap();
-	let mut pixels = vec![0; reader.output_buffer_size()];
-	let size = reader.next_frame(&mut pixels).unwrap();
+	let read = |path: &std::path::Path| {
+		let file = std::fs::File::open(path).unwrap();
+		let mut reader = png::Decoder::new(file).read_info().unwrap();
+		let mut pixels = vec![0; reader.output_buffer_size()];
+		let size = reader.next_frame(&mut pixels).unwrap();
+		(pixels, size.width as usize)
+	};
+	let artifact = outcome.steps[0].artifact.as_ref().unwrap();
+	let (pixels, width) = read(artifact);
+	let (_, sharp) = read(&artifact.with_file_name("00-app-2x.png"));
 	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
-	(
-		outcome.steps[0].text().unwrap(),
-		size.width as usize,
-		pixels,
-	)
+	(outcome.steps[0].text().unwrap(), pixels, [width, sharp])
 }
 
 #[test]
 fn a_picture_of_a_mac_shows_only_the_app() {
 	// The window is from 100,100 to 500,400.
-	let (said, width, pixels) = picture_of_the_mac("");
+	let (said, pixels, widths) = picture_of_the_mac("");
 	assert_eq!(
 		said,
-		"shows x from 100 to 500 and y from 100 to 400 in a snapshot's coordinates"
+		"starts at 100,100 and has one pixel for each point of a snapshot's coordinates. To click \
+		 on something in it, add 100 to its x and 100 to its y"
 	);
-	assert_eq!((width, pixels.len()), (200, 200 * 150));
+	assert_eq!((widths, pixels.len()), ([400, 800], 400 * 300));
 	assert!(pixels.iter().all(|pixel| *pixel == 255));
 
 	// With a menu open, the menu bar is in the picture too: "File" is from 60,0
 	// to 100,24. What lies between is someone else's.
-	let (said, width, pixels) = picture_of_the_mac(MAC_MENU);
-	assert_eq!(
-		said,
-		"shows x from 60 to 500 and y from 0 to 400 in a snapshot's coordinates"
-	);
-	assert_eq!((width, pixels.len()), (220, 220 * 200));
-	let is_shown = |x: usize, y: usize| pixels[y * width + x] == 255;
-	assert!(is_shown(0, 0) && is_shown(19, 11) && is_shown(20, 50) && is_shown(219, 199));
-	assert!(!is_shown(20, 11) && !is_shown(19, 50) && !is_shown(219, 49));
+	let (said, pixels, widths) = picture_of_the_mac(MAC_MENU);
+	assert!(said.contains("add 60 to its x and 0 to its y"), "{said}");
+	assert_eq!((widths, pixels.len()), ([440, 880], 440 * 400));
+	let is_shown = |x: usize, y: usize| pixels[y * 440 + x] == 255;
+	assert!(is_shown(0, 0) && is_shown(39, 23) && is_shown(40, 100) && is_shown(439, 399));
+	assert!(!is_shown(40, 23) && !is_shown(39, 100) && !is_shown(439, 99));
 }
 
 #[test]

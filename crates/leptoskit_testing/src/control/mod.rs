@@ -1448,14 +1448,7 @@ impl ExecutionContext {
 				.driver()?
 				.dismiss_alert()
 				.map(|()| StepValue::default()),
-			Step::Screenshot { label } => {
-				let (bytes, place) = self.picture()?;
-				let path = self.save_png(index, label, &bytes)?;
-				Ok(StepValue {
-					value: place.map(Value::String),
-					artifact: Some(path),
-				})
-			}
+			Step::Screenshot { label } => self.screenshot(index, label),
 			Step::Source => self.capture_source(index),
 			Step::Snapshot {
 				interactive,
@@ -1834,23 +1827,28 @@ impl ExecutionContext {
 		turned
 	}
 
-	/// What the session shows: the browser's page, the phone's screen, or of a
-	/// Mac's screen only the app. A Mac also says which part of a snapshot's
-	/// coordinates that is, because its pictures can have two pixels for each.
-	fn picture(&mut self) -> Result<(Vec<u8>, Option<String>), Error> {
-		let is_mac = self.target.kind == TargetKind::Macos;
-		let driver = self.driver()?;
+	/// Saves what the session shows: the browser's page, the phone's screen, or
+	/// of a Mac's screen only the app. That one also says where it is.
+	fn screenshot(&mut self, index: usize, label: &str) -> Result<StepValue, Error> {
+		if self.target.kind != TargetKind::Macos {
+			let picture = self.driver()?.screenshot_png()?;
 
-		if is_mac {
-			let (picture, screen) = mac::picture(driver)?;
-			let place = format!(
-				"shows x from {} to {} and y from {} to {} in a snapshot's coordinates",
-				screen.x1, screen.x2, screen.y1, screen.y2
-			);
-			Ok((picture, Some(place)))
-		} else {
-			Ok((driver.screenshot_png()?, None))
+			return Ok(StepValue {
+				value: None,
+				artifact: Some(self.save_png(index, label, &picture)?),
+			});
 		}
+
+		let picture = mac::picture(self.driver()?)?;
+
+		if let Some((by, sharp)) = &picture.sharp {
+			self.save_png(index, &format!("{label}-{by}x"), sharp)?;
+		}
+
+		Ok(StepValue {
+			value: Some(Value::String(picture.place)),
+			artifact: Some(self.save_png(index, label, &picture.png)?),
+		})
 	}
 
 	/// Validates the PNG and writes it under a sanitized label.

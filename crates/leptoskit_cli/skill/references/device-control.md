@@ -105,7 +105,7 @@ Open the app first: `lk device open TextEdit --kind macos --show`. The commands 
 - **Selecting text:** words in a text have no refs. Search for them: `press-key cmd+f`, `type-text closed`, `press-key enter`, `press-key escape`, and they stay selected. Or tap into the text and use `cmd+a`, `cmd+shift+left`, `press-key right --times 14`, and `press-key shift+right --times 6` (in a document `"times": 6`).
 - **Save panels:** `enter_text` into "Save As" takes a full path, `/Users/ada/Notes/list`: it goes to the folder and types the name. Then tap `Save`. In a panel that opens a file, `cmd+shift+g` opens a field for its path.
 - **Links:** `open-url https://… --kind macos --app Safari`.
-- **Screenshots:** only this app's windows and open menus, with what lies between them in grey. The answer says which part of the snapshot's coordinates the picture shows; work out a point for `--at` from that, not from the picture's pixels. On a screen to the left of the first, or above it, they are negative: `tap --at -201,-730`.
+- **Screenshots:** only this app's windows and open menus, with what lies between them in grey. The picture has one pixel for each point, and the answer says what to add to a place in it to get a point for `--at`. The same picture with all of a Retina screen's pixels is beside the saved one, with `-2x` in its name. On a screen to the left of the first, or above it, they are negative: `tap --at -201,-730`.
 - **A click did nothing:** the snapshot after it says so. The app may list an element in the wrong place, as Apple's Chess does with its squares: take a screenshot and click where you see it, `tap --at X,Y`.
 
 ## What each target needs
