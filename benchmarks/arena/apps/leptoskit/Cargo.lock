@@ -2729,6 +2729,7 @@ name = "leptoskit_gtk"
 version = "0.5.2"
 dependencies = [
  "gtk4",
+ "leptoskit_codepush",
  "leptoskit_native",
  "leptoskit_yoga",
  "libc",
