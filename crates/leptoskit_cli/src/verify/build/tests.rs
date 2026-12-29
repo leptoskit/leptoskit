@@ -417,7 +417,9 @@ fn build_refuses_an_output_directory_that_already_exists() {
 	fs::create_dir(&out).unwrap();
 
 	let error = build(&BuildArgs {
-		recipe: recipe_path,
+		recipe: Some(recipe_path),
+		commit: None,
+		target: None,
 		checkout: Some(directory.path().to_owned()),
 		secrets: Vec::new(),
 		out,
@@ -440,7 +442,9 @@ fn build_rejects_a_secret_assignment_before_running_anything() {
 	fs::write(&recipe_path, serde_json::to_vec(&recipe()).unwrap()).unwrap();
 
 	let error = build(&BuildArgs {
-		recipe: recipe_path,
+		recipe: Some(recipe_path),
+		commit: None,
+		target: None,
 		checkout: None,
 		secrets: vec!["API_KEY=value-that-must-not-print".to_owned()],
 		out: directory.path().join("out"),
@@ -822,7 +826,9 @@ esac
 		fs::write(&recipe_path, serde_json::to_vec_pretty(&recipe).unwrap()).unwrap();
 
 		build(&BuildArgs {
-			recipe: recipe_path,
+			recipe: Some(recipe_path),
+			commit: None,
+			target: None,
 			checkout: Some(checkout),
 			secrets: vec!["SIGNING_KEY".to_owned()],
 			out: "out".into(),
@@ -840,7 +846,9 @@ esac
 		fs::write(&recipe_path, serde_json::to_vec_pretty(&recipe).unwrap()).unwrap();
 
 		let error = build(&BuildArgs {
-			recipe: recipe_path,
+			recipe: Some(recipe_path),
+			commit: None,
+			target: None,
 			checkout: Some(checkout),
 			secrets: Vec::new(),
 			out: "out".into(),

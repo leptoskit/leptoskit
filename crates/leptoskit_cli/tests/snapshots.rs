@@ -174,6 +174,7 @@ fn help_text_is_pinned() {
 		&["deploy", "--help"][..],
 		&["db", "rollback", "--help"][..],
 		&["verify", "--help"][..],
+		&["verify", "init", "--help"][..],
 		&["verify", "graph", "--help"][..],
 		&["verify", "record", "--help"][..],
 		&["verify", "check", "--help"][..],

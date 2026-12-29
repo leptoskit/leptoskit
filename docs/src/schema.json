@@ -273,6 +273,17 @@
 					"type": "null"
 				}
 			]
+		},
+		"verify": {
+			"description": "Full-stack release verification, transparency log, and behavioral\ncapabilities (`[verify]`).",
+			"anyOf": [
+				{
+					"$ref": "#/$defs/VerifyConfig"
+				},
+				{
+					"type": "null"
+				}
+			]
 		}
 	},
 	"additionalProperties": false,
@@ -603,6 +614,21 @@
 					"description": "Keep each value as written.",
 					"type": "string",
 					"const": "preserve"
+				}
+			]
+		},
+		"AuditabilityProfile": {
+			"description": "Preset profile for `[lint] auditability` anti-obfuscation rules.",
+			"oneOf": [
+				{
+					"description": "Warn on obfuscation, cloaking, and undeclared dynamic escapes.",
+					"type": "string",
+					"const": "standard"
+				},
+				{
+					"description": "Deny obfuscation, cloaking, dynamic eval, and undeclared escapes.",
+					"type": "string",
+					"const": "strict"
 				}
 			]
 		},
@@ -1405,6 +1431,61 @@
 					"description": "Whether release builds run `wasm-opt -Oz` over the wasm bundle.\nRelease builds fail with an install hint when this is on and\n`wasm-opt` is not on the `PATH`.",
 					"type": "boolean",
 					"default": true
+				}
+			},
+			"additionalProperties": false
+		},
+		"CapabilitiesConfig": {
+			"description": "`[verify.capabilities]`: machine-verifiable behavioral and privacy contract.\n\nExported by the server binary and enforced by `lk lint`, CSP generation, and\nLeptosKit Cloud `NetworkPolicy` rules so users and AI agents can audit what\nan application tracks, stores, and contacts.",
+			"type": "object",
+			"properties": {
+				"cookies": {
+					"description": "Cookie names this application is permitted to set.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"egress": {
+					"description": "Canonical `https://host[:port]` external origins this app may contact.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"local_storage": {
+					"description": "Browser `localStorage` keys this application is permitted to write.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"receipts": {
+					"description": "Sign API responses with RFC 9421 + RFC 9530 HTTP message receipts.",
+					"type": "boolean",
+					"default": false
+				},
+				"secrets": {
+					"description": "Environment variable names mapped to their human-readable purpose.\nNever store secret values here.",
+					"type": "object",
+					"additionalProperties": {
+						"type": "string"
+					}
+				},
+				"sri": {
+					"description": "Emit Subresource Integrity (`integrity=\"sha384-...\"`) on web assets.",
+					"type": "boolean",
+					"default": true
+				},
+				"strict_csp": {
+					"description": "Emit a strict Content-Security-Policy derived from declared capabilities.",
+					"type": "boolean",
+					"default": true
+				},
+				"tracking": {
+					"description": "Declared analytics and tracking posture.",
+					"$ref": "#/$defs/TrackingPolicy",
+					"default": "none"
 				}
 			},
 			"additionalProperties": false
@@ -3932,6 +4013,17 @@
 			"description": "What `leptoskit lint` checks, from the `[lint]` table.\n\n```toml\n[lint]\nmarkup = \"builder\"\nexclude = [\"tests/fixtures/**\"]\n\n[lint.rules]\ncomponent_attribute = \"deny\"\n```",
 			"type": "object",
 			"properties": {
+				"auditability": {
+					"description": "Optional anti-obfuscation preset (`standard` warns, `strict` denies).",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/AuditabilityProfile"
+						},
+						{
+							"type": "null"
+						}
+					]
+				},
 				"clippy": {
 					"description": "Whether `leptoskit lint` runs `cargo clippy` beside its own rules.",
 					"type": "boolean",
@@ -3959,6 +4051,12 @@
 						"component_attribute": "warn",
 						"image_label": "warn",
 						"markup_style": "warn",
+						"no_dynamic_eval": "allow",
+						"no_opaque_build_script": "allow",
+						"no_opaque_inline_js": "allow",
+						"no_raw_env_secret": "allow",
+						"no_response_cloaking": "allow",
+						"no_unpinned_external_assets": "allow",
 						"redundant_view": "warn",
 						"spacer_view": "warn"
 					}
@@ -4014,6 +4112,36 @@
 					"description": "Component trees are written the way `markup` says.",
 					"$ref": "#/$defs/LintLevel",
 					"default": "warn"
+				},
+				"no_dynamic_eval": {
+					"description": "Disallow dynamic JavaScript evaluation (`eval`, `js_sys::Function`).",
+					"$ref": "#/$defs/LintLevel",
+					"default": "allow"
+				},
+				"no_opaque_build_script": {
+					"description": "Disallow `build.rs` invoking shells, network tools, or opaque codegen.",
+					"$ref": "#/$defs/LintLevel",
+					"default": "allow"
+				},
+				"no_opaque_inline_js": {
+					"description": "Disallow opaque inline JavaScript or raw `<script>` injection.",
+					"$ref": "#/$defs/LintLevel",
+					"default": "allow"
+				},
+				"no_raw_env_secret": {
+					"description": "Disallow reading undeclared environment variables as secrets.",
+					"$ref": "#/$defs/LintLevel",
+					"default": "allow"
+				},
+				"no_response_cloaking": {
+					"description": "Disallow branching HTML/JS responses on User-Agent or verifier headers.",
+					"$ref": "#/$defs/LintLevel",
+					"default": "allow"
+				},
+				"no_unpinned_external_assets": {
+					"description": "Disallow external `<script>` / `<link>` assets lacking integrity pins.",
+					"$ref": "#/$defs/LintLevel",
+					"default": "allow"
 				},
 				"redundant_view": {
 					"description": "A `View` with no classes, props, or handlers does not wrap a single\nchild.",
@@ -6510,6 +6638,132 @@
 					"additionalProperties": {
 						"type": "string"
 					}
+				}
+			},
+			"additionalProperties": false
+		},
+		"TrackingPolicy": {
+			"description": "Declared user-tracking and analytics posture for an application.",
+			"oneOf": [
+				{
+					"description": "No analytics or behavioral tracking telemetry is collected.",
+					"type": "string",
+					"const": "none"
+				},
+				{
+					"description": "First-party analytics collected strictly after explicit user consent.",
+					"type": "string",
+					"const": "first_party_consent"
+				},
+				{
+					"description": "First-party analytics collected without third-party data sharing.",
+					"type": "string",
+					"const": "first_party"
+				},
+				{
+					"description": "Third-party analytics or tracking endpoints are declared in `egress`.",
+					"type": "string",
+					"const": "third_party"
+				}
+			]
+		},
+		"TransparencyLogConfig": {
+			"description": "`[verify.transparency_log]`: public append-only Merkle log anchoring.",
+			"type": "object",
+			"properties": {
+				"origin": {
+					"description": "Canonical `https://host[:port]` origin of the transparency log.",
+					"type": "string"
+				},
+				"public_key": {
+					"description": "Hex-encoded Ed25519 public key verifying log checkpoints.",
+					"type": "string"
+				},
+				"required": {
+					"description": "Whether verifiers must reject deployments missing a valid inclusion proof.",
+					"type": "boolean",
+					"default": true
+				}
+			},
+			"additionalProperties": false,
+			"required": [
+				"origin",
+				"public_key"
+			]
+		},
+		"VerifyConfig": {
+			"description": "Top-level `[verify]` configuration in `leptoskit.toml`.",
+			"type": "object",
+			"properties": {
+				"approvers": {
+					"description": "Hex-encoded Ed25519 public keys of independent rebuild reviewers.",
+					"type": "array",
+					"items": {
+						"type": "string",
+						"pattern": "^[0-9a-fA-F]{64}$"
+					}
+				},
+				"builder_image": {
+					"description": "Digest-pinned builder container image (`<image>@sha256:<64 hex>`).",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"capabilities": {
+					"description": "Declared privacy, tracking, egress, and security capabilities.",
+					"$ref": "#/$defs/CapabilitiesConfig"
+				},
+				"deployment": {
+					"description": "Deployment name, such as `production` or `staging`.",
+					"type": "string",
+					"default": "production"
+				},
+				"deployment_keys": {
+					"description": "Hex-encoded Ed25519 public keys authorized to sign deployment policies.",
+					"type": "array",
+					"items": {
+						"type": "string",
+						"pattern": "^[0-9a-fA-F]{64}$"
+					}
+				},
+				"origins": {
+					"description": "Canonical `https://host[:port]` origins serving this deployment.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"repository": {
+					"description": "Canonical public GitHub repository URL: `https://github.com/<owner>/<repo>`.",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"runtime_image": {
+					"description": "Digest-pinned runtime base container image (`<image>@sha256:<64 hex>`).",
+					"type": [
+						"string",
+						"null"
+					]
+				},
+				"threshold": {
+					"description": "Minimum number of distinct approvers required when `approvers` is set.",
+					"type": "integer",
+					"format": "uint",
+					"minimum": 0
+				},
+				"transparency_log": {
+					"description": "Optional transparency log anchoring for split-view and rollback defense.",
+					"anyOf": [
+						{
+							"$ref": "#/$defs/TransparencyLogConfig"
+						},
+						{
+							"type": "null"
+						}
+					]
 				}
 			},
 			"additionalProperties": false

@@ -272,7 +272,7 @@ fn verify(
 		"wrong deployment"
 	);
 	ensure!(
-		verified.policy.format_version == 2
+		verified.policy.format_version >= 2
 			&& verified.policy.releases.iter().any(|release| {
 				release.commit == descriptor.recipe.commit
 					&& release.inventory_sha256 == descriptor.inventory_sha256

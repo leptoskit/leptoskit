@@ -48,9 +48,18 @@ const WORK_MOUNT: &str = "/build/work";
 /// Builds a bundle from a Git commit.
 #[derive(Debug, clap::Args)]
 pub struct BuildArgs {
-	/// The build recipe: the JSON a bundle keeps as build.json.
+	/// The build recipe JSON. Omit to derive automatically from `[verify]` in
+	/// `leptoskit.toml`.
 	#[arg(long)]
-	recipe: PathBuf,
+	recipe: Option<PathBuf>,
+	/// Commit ID to build when deriving the recipe from `leptoskit.toml`.
+	/// Defaults to `HEAD`.
+	#[arg(long)]
+	commit: Option<String>,
+	/// Linux target triple when deriving the recipe from `leptoskit.toml`.
+	/// Defaults to the host's native Linux target.
+	#[arg(long)]
+	target: Option<String>,
 	/// A local clone holding the recipe's commit. Without it, the commit is
 	/// fetched from the recipe's repository without credentials.
 	#[arg(long)]
@@ -793,11 +802,75 @@ pub(crate) fn provenance(
 	})
 }
 
+/// Resolves the build recipe and secret list from `--recipe` or `[verify]` in
+/// `leptoskit.toml`.
+fn resolve_recipe_and_secrets(args: &BuildArgs) -> Result<(BuildRecipe, Vec<String>)> {
+	if let Some(path) = &args.recipe {
+		return Ok((super::read_json(path)?, args.secrets.clone()));
+	}
+
+	let (config, root) = leptoskit_config::LeptoskitConfig::load()
+		.context("pass --recipe <FILE> or run inside a project with [verify] in leptoskit.toml")?;
+	let verify = config
+		.verify
+		.as_ref()
+		.context("leptoskit.toml has no [verify] table; run `lk verify init` or pass --recipe")?;
+	let repository = verify
+		.repository
+		.clone()
+		.context("[verify].repository is required when deriving a recipe from leptoskit.toml")?;
+	let builder_image = verify
+		.builder_image
+		.clone()
+		.context("[verify].builder_image is required when deriving a recipe from leptoskit.toml")?;
+	let commit = if let Some(commit) = &args.commit {
+		commit.clone()
+	} else {
+		let raw = git_output(git(&root).args(["rev-parse", "--verify", "HEAD^{commit}"]))
+			.context("could not resolve HEAD commit; pass --commit <SHA>")?;
+		String::from_utf8(raw)?.trim().to_owned()
+	};
+	let target = args
+		.target
+		.clone()
+		.unwrap_or_else(|| native_linux_target().to_owned());
+
+	let mut secrets: Vec<String> = verify.capabilities.secrets.keys().cloned().collect();
+	for extra in &args.secrets {
+		if !secrets.contains(extra) {
+			secrets.push(extra.clone());
+		}
+	}
+
+	let recipe = BuildRecipe {
+		repository,
+		commit,
+		builder_image,
+		target,
+		package: config.app.name.clone(),
+		binary: config.app.name,
+		features: Vec::new(),
+		no_default_features: false,
+		rustflags: Vec::new(),
+		infra: None,
+		website: None,
+	};
+	Ok((recipe, secrets))
+}
+
+fn native_linux_target() -> &'static str {
+	if cfg!(target_arch = "aarch64") {
+		"aarch64-unknown-linux-gnu"
+	} else {
+		"x86_64-unknown-linux-gnu"
+	}
+}
+
 /// `leptoskit verify build`.
 pub(super) fn build(args: &BuildArgs) -> Result<()> {
-	let recipe: BuildRecipe = super::read_json(&args.recipe)?;
+	let (recipe, secrets) = resolve_recipe_and_secrets(args)?;
 	super::validate(&recipe)?;
-	super::validate_secrets(&args.secrets)?;
+	super::validate_secrets(&secrets)?;
 	let engine = Engine::detect(args.engine)?;
 
 	let fetched;
@@ -878,7 +951,7 @@ pub(super) fn build(args: &BuildArgs) -> Result<()> {
 	)?;
 	fs::write(
 		bundle.join("secrets.json"),
-		serde_json::to_vec_pretty(&args.secrets)?,
+		serde_json::to_vec_pretty(&secrets)?,
 	)?;
 
 	let inventory = super::record(&bundle, &out.join("inventory.json"))?;
