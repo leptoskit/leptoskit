@@ -355,6 +355,71 @@ fn every_tone_curve_round_trips() {
 	assert_eq!(decode_ops(&encode_ops(&ops)).unwrap(), ops);
 }
 
+fn local_exposure(lift: LiftCurve) -> Op {
+	Op::SetPostProcess(PostProcessConfig {
+		local_exposure: Some(LocalExposure {
+			lift,
+			..LocalExposure::natural()
+		}),
+		..PostProcessConfig::default()
+	})
+}
+
+#[test]
+fn local_exposure_round_trips() {
+	let points: Vec<[f32; 2]> = (0..12).map(|point| [point as f32, 0.5]).collect();
+	let long = LiftCurve::new(&points);
+	assert_eq!(long.points(), &points[..MAX_LIFT_POINTS]);
+
+	for lift in [
+		LiftCurve::new(&[]),
+		LiftCurve::new(&points[..1]),
+		LocalExposure::default().lift,
+		long,
+	] {
+		let ops = [local_exposure(lift)];
+		let bytes = encode_ops(&ops);
+		assert_eq!(decode_ops(&bytes).unwrap(), ops);
+
+		for length in 0..bytes.len() {
+			assert!(decode_ops(&bytes[..length]).is_err());
+		}
+	}
+}
+
+#[test]
+fn local_exposure_is_kept_within_bounds() {
+	let sanitized = |settings| {
+		let config = PostProcessConfig {
+			local_exposure: Some(settings),
+			..PostProcessConfig::default()
+		};
+		config.sanitized().local_exposure.unwrap()
+	};
+	assert_eq!(
+		sanitized(LocalExposure::natural()),
+		LocalExposure::natural()
+	);
+
+	let wild = sanitized(LocalExposure {
+		lift: LiftCurve::new(&[[9.0, 1.0], [f32::NAN, 99.0], [f32::NEG_INFINITY, -1.0]]),
+		limits: [3.0, f32::NAN],
+		detail: -7.0,
+		radius: 0.0,
+		edge: 0.0,
+	});
+	assert_eq!(
+		wild,
+		LocalExposure {
+			lift: LiftCurve::new(&[[0.0, 8.0], [0.0, -1.0], [9.0, 1.0]]),
+			limits: [0.0, 0.0],
+			detail: -1.0,
+			radius: 0.005,
+			edge: 0.05,
+		}
+	);
+}
+
 #[test]
 fn every_event_round_trips() {
 	let events = every_event();
@@ -417,12 +482,22 @@ fn malformed_batches_are_rejected() {
 	bytes[9] = 200;
 	assert_eq!(decode_ops(&bytes), Err(DecodeError("an unknown op")));
 
-	// Anti-aliasing of an unknown kind, which is the last byte.
+	// Anti-aliasing of an unknown kind, which is the last byte but one.
 	let mut bytes = encode_ops(&[Op::SetPostProcess(PostProcessConfig::default())]);
-	*bytes.last_mut().unwrap() = 2;
+	let place = bytes.len() - 2;
+	bytes[place] = 2;
 	assert_eq!(
 		decode_ops(&bytes),
 		Err(DecodeError("an unknown kind of anti-aliasing"))
+	);
+
+	// More points than a curve has room for.
+	let mut bytes = encode_ops(&[local_exposure(LiftCurve::new(&[]))]);
+	let place = bytes.len() - 5 * size_of::<f32>() - 1;
+	bytes[place] = MAX_LIFT_POINTS as u8 + 1;
+	assert_eq!(
+		decode_ops(&bytes),
+		Err(DecodeError("too many points in a curve"))
 	);
 
 	// An unknown shading.

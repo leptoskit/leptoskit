@@ -458,7 +458,7 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 	.concat();
 	let ground = MeshShader::Clustered.source(SurfaceKind::Ground);
 	let motion = super::motion_source();
-	let shaders: [(&str, &str); 17] = [
+	let shaders: [(&str, &str); 18] = [
 		("motion.wgsl", &motion),
 		("over_time.wgsl", include_str!("../over_time.wgsl")),
 		("water.wgsl", &water),
@@ -471,6 +471,7 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 		),
 		("sky_cube.wgsl", &sky_cube),
 		("post.wgsl", crate::post_shader_source()),
+		("local_exposure.wgsl", crate::local_exposure_shader_source()),
 		("clustered.wgsl", crate::clustered_shader_source()),
 		("shadow_csm.wgsl", crate::csm_shader_source()),
 		("ibl.wgsl", crate::ibl_shader_source()),

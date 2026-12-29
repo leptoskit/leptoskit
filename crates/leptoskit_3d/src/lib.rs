@@ -23,6 +23,7 @@
 #![recursion_limit = "256"]
 
 pub mod client;
+mod local_exposure;
 mod pointer;
 mod protocol;
 mod sanitize;
@@ -215,6 +216,9 @@ pub use lighting::compute_spot_shadow_matrix;
 pub use lighting::csm_shader_source;
 #[cfg(feature = "renderer")]
 pub use lighting::forward_plus_shader_source;
+pub use local_exposure::LiftCurve;
+pub use local_exposure::LocalExposure;
+pub use local_exposure::MAX_LIFT_POINTS;
 pub use material_shader::PreprocessedShader;
 pub use material_shader::ShaderPreprocessError;
 pub use material_shader::ShaderRegistry;
@@ -250,6 +254,8 @@ pub use meshlet::extract_frustum_planes;
 pub use morph::MorphTarget;
 pub use pointer::PointerInput;
 pub use pointer::PointerPhase;
+#[cfg(feature = "renderer")]
+pub use post::local_exposure_shader_source;
 #[cfg(feature = "renderer")]
 pub use post::post_shader_source;
 #[cfg(feature = "renderer")]

@@ -1536,9 +1536,17 @@ impl Shared {
 		}
 
 		let mut targets = color_target(pipelines.format, variant.blend);
+		// OpenGL ES 3.0 has no other way for a shader to choose samples.
+		let is_gl = device.adapter_info().backend == wgpu::Backend::Gl;
+		let alpha_covers = variant.covers_samples && is_gl;
+		let fragment_entry = if variant.covers_samples && !is_gl {
+			"fs_mesh_covered"
+		} else {
+			"fs_mesh"
+		};
 
 		// Its alpha says which samples it covers, and is not the picture's.
-		if variant.covers_samples {
+		if alpha_covers {
 			targets[0].as_mut().expect("one target").write_mask = wgpu::ColorWrites::COLOR;
 		}
 
@@ -1598,12 +1606,12 @@ impl Shared {
 				!variant.blend,
 			)),
 			multisample: wgpu::MultisampleState {
-				alpha_to_coverage_enabled: variant.covers_samples,
+				alpha_to_coverage_enabled: alpha_covers,
 				..pipelines.multisample
 			},
 			fragment: Some(wgpu::FragmentState {
 				module: shader,
-				entry_point: Some("fs_mesh"),
+				entry_point: Some(fragment_entry),
 				compilation_options: wgpu::PipelineCompilationOptions {
 					constants: &constants,
 					..wgpu::PipelineCompilationOptions::default()

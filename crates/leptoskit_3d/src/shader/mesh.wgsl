@@ -89,3 +89,17 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 	// one minus alpha, so an additive part writes no alpha at all.
 	return vec4<f32>(color * opacity, opacity * (1.0 - in.part.y) * surface.coverage);
 }
+
+struct Covered {
+	@location(0) color: vec4<f32>,
+	@builtin(sample_mask) samples: u32,
+}
+
+// What `mesh_fragment` drew, over as many of a pixel's four samples as its alpha
+// says. The GPU can take that from the alpha itself, but the picture must not keep
+// it, and a GPU that keeps what is there instead shades all of what lies below.
+fn covered_samples(drawn: vec4<f32>) -> Covered {
+	// None, one, two that are far apart, three, and all, four bits each.
+	let samples = 0xfd910u >> (4u * u32(drawn.a * 4.0 + 0.5));
+	return Covered(vec4<f32>(drawn.rgb, 1.0), samples & 15u);
+}

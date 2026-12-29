@@ -23,6 +23,10 @@
 
 use std::fmt;
 
+use crate::local_exposure::LiftCurve;
+use crate::local_exposure::LocalExposure;
+use crate::local_exposure::MAX_LIFT_POINTS;
+
 /// The first bytes of an encoded batch of ops.
 pub const OPS_MAGIC: &[u8; 4] = b"LK3D";
 /// The first bytes of an encoded batch of events.
@@ -861,6 +865,8 @@ pub struct PostProcessConfig {
 	pub auto_exposure: AutoExposureConfig,
 	/// How edges are smoothed.
 	pub anti_aliasing: AntiAliasing,
+	/// Lifts shade and holds back bright parts, if set.
+	pub local_exposure: Option<LocalExposure>,
 }
 
 impl PostProcessConfig {
@@ -870,6 +876,7 @@ impl PostProcessConfig {
 		self.hdr
 			|| self.bloom.enabled
 			|| self.auto_exposure.enabled
+			|| self.local_exposure.is_some()
 			|| !matches!(self.tonemap, ToneMapper::PbrNeutral)
 	}
 }
@@ -1807,6 +1814,42 @@ fn read_print_override(reader: &mut Reader<'_>) -> Result<PrintOverride, DecodeE
 	})
 }
 
+fn write_local_exposure(writer: &mut Writer, exposure: LocalExposure) {
+	let points = exposure.lift.points();
+	writer.u8(points.len() as u8);
+
+	for point in points {
+		writer.floats(point);
+	}
+
+	writer.floats(&exposure.limits);
+	writer.floats(&[exposure.detail, exposure.radius, exposure.edge]);
+}
+
+fn read_local_exposure(reader: &mut Reader<'_>) -> Result<LocalExposure, DecodeError> {
+	let count = usize::from(reader.u8()?);
+	let mut points = [[0.0; 2]; MAX_LIFT_POINTS];
+	let points = points
+		.get_mut(..count)
+		.ok_or(DecodeError("too many points in a curve"))?;
+
+	for point in &mut *points {
+		*point = reader.floats()?;
+	}
+
+	let lift = LiftCurve::new(points);
+	let limits = reader.floats()?;
+	let [detail, radius, edge] = reader.floats()?;
+
+	Ok(LocalExposure {
+		lift,
+		limits,
+		detail,
+		radius,
+		edge,
+	})
+}
+
 fn read_easing(reader: &mut Reader<'_>) -> Result<Easing, DecodeError> {
 	Ok(match reader.u8()? {
 		0 => Easing::Linear,
@@ -2102,6 +2145,7 @@ impl Op {
 					cfg.auto_exposure.key_value,
 				]);
 				writer.u8(cfg.anti_aliasing as u8);
+				writer.option(cfg.local_exposure, write_local_exposure);
 			}
 			Self::SetPunctualLights(lights) => {
 				writer.u8(SET_PUNCTUAL_LIGHTS);
@@ -2365,6 +2409,7 @@ impl Op {
 					hdr,
 					tonemap,
 					anti_aliasing,
+					local_exposure: reader.option(read_local_exposure)?,
 					bloom: BloomConfig {
 						enabled: bloom_enabled,
 						threshold,

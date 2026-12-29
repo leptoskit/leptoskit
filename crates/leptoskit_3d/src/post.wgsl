@@ -388,16 +388,18 @@ fn linear_to_srgb(color: vec3<f32>) -> vec3<f32> {
 	return select(high, low, c <= vec3<f32>(0.0031308));
 }
 
-@fragment
-fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
-	let hdr = textureSampleLevel(src_tex, linear_sampler, in.uv, 0.0);
-	let auto_exp = select(1.0, read_exposure.value.x, post.flags.x > 0.5);
-	let exposure = post.composite.y * auto_exp;
-	var color = max(hdr.rgb, vec3<f32>(0.0)) * exposure;
+// What the camera's exposure and the automatic one multiply light by.
+fn exposure() -> f32 {
+	return post.composite.y * select(1.0, read_exposure.value.x, post.flags.x > 0.5);
+}
+
+// `lit` with bloom added to it, as the target shows it. `hdr_alpha` is the scene's.
+fn finished(lit: vec3<f32>, hdr_alpha: f32, uv: vec2<f32>) -> vec4<f32> {
+	var color = lit;
 	var bloom_added = vec3<f32>(0.0);
 	if (post.flags.y > 0.5) {
-		let bloom = max(textureSampleLevel(aux_tex, linear_sampler, in.uv, 0.0).rgb, vec3<f32>(0.0));
-		bloom_added = bloom * (post.composite.x * exposure);
+		let bloom = max(textureSampleLevel(aux_tex, linear_sampler, uv, 0.0).rgb, vec3<f32>(0.0));
+		bloom_added = bloom * (post.composite.x * exposure());
 		color += bloom_added;
 	}
 	let mode = u32(post.composite.z + 0.5);
@@ -414,6 +416,12 @@ fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
 	let bloom_peak = max(bloom_added.r, max(bloom_added.g, bloom_added.b));
 	// A picture mixed over time has no holes, and counts its frames here, from 1 or
 	// from -1 down.
-	let out_alpha = clamp(max(abs(hdr.a), min(bloom_peak, 1.0)), 0.0, 1.0);
+	let out_alpha = clamp(max(abs(hdr_alpha), min(bloom_peak, 1.0)), 0.0, 1.0);
 	return vec4<f32>(color, out_alpha);
+}
+
+@fragment
+fn fs_composite(in: FullscreenOut) -> @location(0) vec4<f32> {
+	let hdr = textureSampleLevel(src_tex, linear_sampler, in.uv, 0.0);
+	return finished(max(hdr.rgb, vec3<f32>(0.0)) * exposure(), hdr.a, in.uv);
 }

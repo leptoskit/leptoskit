@@ -17,6 +17,11 @@ fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec
 	return mesh_fragment(in, front);
 }
 
+@fragment
+fn fs_mesh_covered(in: Varyings, @builtin(front_facing) front: bool) -> Covered {
+	return covered_samples(mesh_fragment(in, front));
+}
+
 @vertex
 fn vs_outline_static(
 	vertex: OutlineVertex,

@@ -56,6 +56,10 @@ fn read_surface(in: Varyings, front: bool) -> Surface {
 		let cutoff = bitcast<f32>(material.flags.w);
 		if (COVERS_SAMPLES) {
 			surface.coverage = covered(base.a, cutoff);
+			// Lighting what isn't there would cost as much as the leaves do.
+			if (surface.coverage <= 0.0) {
+				discard;
+			}
 		} else if (base.a < cutoff) {
 			discard;
 		}

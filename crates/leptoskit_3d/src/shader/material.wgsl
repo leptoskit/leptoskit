@@ -99,8 +99,7 @@ struct Surface {
 	ao: f32,
 	// How strongly it reflects, next to an ordinary surface.
 	strength: f32,
-	// The share of a pixel's samples that it covers, which the GPU takes from the
-	// alpha it is drawn with.
+	// The share of a pixel's samples that it covers.
 	coverage: f32,
 }
 
