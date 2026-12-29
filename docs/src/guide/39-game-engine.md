@@ -123,6 +123,40 @@ A `GameSender` is the way into a running game from outside it. Get one from `Gam
 
 Keyboards, mice, and gamepads are not mapped to actions yet. In a window, `GameWindow::on_event` hands you each [winit](https://docs.rs/winit) event the interface did not take. A click or a touch that starts on a button belongs to that button until it ends, so the game never sees a release without its press. On the web, listen on the page and send what you hear with the game's sender. `RunningGame::with_world` reads or changes the world at once, and panics if the game is in the middle of a frame; `try_with_world` returns `None` instead.
 
+### Move a part of a model
+
+A chest and its lid can be one model, and so can a table and everything on it. `Parts3d`, beside the entity's `Mesh3d`, says which parts of the model are moved, turned, or hidden, by the names they have in its file. `Asset::node_names` lists them.
+
+```rust
+use leptoskit::game::Mesh3d;
+use leptoskit::game::Part3d;
+use leptoskit::game::Parts3d;
+use leptoskit::game::Transform3d;
+use leptoskit::game::glam::Quat;
+use leptoskit::game::glam::Vec3;
+
+let chest = world.spawn((
+	Transform3d::default(),
+	Mesh3d::new(model),
+	Parts3d::default().with("key", Part3d::HIDDEN),
+));
+
+// Later, in a system: the lid swings open and rises a little.
+if let Some(parts) = world.get_component_mut::<Parts3d>(chest) {
+	let lid = parts.part("lid");
+	lid.rotation = Quat::from_rotation_x(-1.2);
+	lid.translation = Vec3::Y * 0.05;
+}
+```
+
+Both are in the **model's** frame: a move is in metres along the axes of the model as a whole, and a turn goes about those axes, with the part's own origin as its centre. How the part itself is turned or scaled in the file makes no difference. The entity's `Transform3d` comes after that, so a chest that is turned round opens the other way round, and one that is twice as large opens twice as far.
+
+What hangs from a part in the file goes with it, and is hidden with it. Shadows follow. If the model plays a clip, the change is on top of the clip. A part that is taken out of `Parts3d` goes back to where the file has it, and all of them do when the component is removed.
+
+Only what changed is sent to the scene, and a model without `Parts3d` costs nothing. An entity that moves in `Stage::FixedUpdate` is drawn smoothly between two steps, but its parts are not, so move those in `Stage::Update`.
+
+A name that the model does not have is an error, not a part that quietly stays where it was. `render_frame` returns `Error::Part` with the entity and the name, in every frame until it is put right. A window closes, and `GameWindow::run` returns it. On a page the game stops and says so in the console.
+
 ### When the game is hidden, or the GPU goes away
 
 The game pauses while its window is minimised or covered, and while its page is in the background. It carries on from the same moment, however long that was. Windows and Wayland don't say when a window is covered, so there the game plays on behind other windows, and Wayland doesn't say when one is minimised either. If the display's GPU is lost, as it is when a driver restarts or a browser takes a context back, the game makes another device and draws the same world with it.

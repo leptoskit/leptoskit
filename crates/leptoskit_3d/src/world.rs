@@ -497,7 +497,7 @@ impl Instance {
 			return;
 		}
 
-		if self.offsets.len() >= MAX_SETTINGS && !self.offsets.contains_key(&part) {
+		if !self.offsets.contains_key(&part) && !self.has_room(self.offsets.len(), &part) {
 			return;
 		}
 
@@ -554,8 +554,19 @@ impl Instance {
 		}
 	}
 
+	/// Whether a setting for `part` can join the `kept` others. There are only
+	/// so many names that the model has, so those always can.
+	fn has_room(&self, kept: usize, part: &str) -> bool {
+		kept < MAX_SETTINGS
+			|| self
+				.asset
+				.as_ref()
+				.is_some_and(|asset| asset.node_named(part).is_some())
+	}
+
 	fn set_part_visible(&mut self, part: String, visible: bool) {
-		if self.parts_visible.len() < MAX_SETTINGS || self.parts_visible.contains_key(&part) {
+		if self.parts_visible.contains_key(&part) || self.has_room(self.parts_visible.len(), &part)
+		{
 			self.parts_visible.insert(part, visible);
 			self.resolve_visibility();
 		}

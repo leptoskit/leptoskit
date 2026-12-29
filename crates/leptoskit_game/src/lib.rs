@@ -43,6 +43,8 @@ mod inbox;
 mod interpolate;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod overlay;
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
+mod parts;
 pub mod physics;
 mod project;
 mod propagate;
@@ -164,6 +166,8 @@ pub use inbox::clear_posts;
 pub use inbox::post;
 pub use interpolate::Interpolation;
 pub use leptoskit_3d;
+pub use parts::Part3d;
+pub use parts::Parts3d;
 pub use physics::BodyKind;
 pub use physics::CharacterController;
 pub use physics::CharacterMoveResult;
@@ -278,6 +282,16 @@ pub enum Error {
 	/// The 3D scene refused a model.
 	#[error("the scene refused a model: {0}")]
 	Scene(String),
+	/// A [`Parts3d`] asks for what its entity's model cannot do.
+	#[error("entity {entity} cannot change the part `{part}` of its model: {why}")]
+	Part {
+		/// The entity with the model.
+		entity: Entity,
+		/// The name of the part.
+		part: String,
+		/// What is wrong with it.
+		why: &'static str,
+	},
 	/// A model's skeleton or clips do not fit what a character needs.
 	#[error("the character could not be made: {0}")]
 	Character(String),
