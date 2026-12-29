@@ -98,7 +98,9 @@ impl<'a> Reader<'a> {
 			is_known && (triangle.material as usize) < materials.len()
 		};
 
-		if tree.is_empty() || !self.0.is_empty() || !triangles.iter().all(is_known) {
+		let is_finite = points.iter().all(|point| point.is_finite());
+
+		if tree.is_empty() || !self.0.is_empty() || !is_finite || !triangles.iter().all(is_known) {
 			return None;
 		}
 
