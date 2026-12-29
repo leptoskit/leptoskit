@@ -510,6 +510,28 @@ character.play(Cue::new("run").over(0.4).speed(1.1).from(character.phase()));
 
 Characters move in `Stage::FixedPostUpdate`, after everything in `Stage::FixedUpdate`, so the same start and the same inputs give the same poses.
 
+### Lay one motion over another
+
+Someone who carries a bowl walks, stops, and turns like anybody else, with one arm bent in front of them. You don't need a second walk for that. Make a clip of the arm alone, and lay it over whatever plays:
+
+```rust
+boy.play("walk");
+boy.set_layer("carry_right", 1.0, 0.3); // all of it, in 0.3 seconds
+
+// Before he sits down, or gives it away.
+boy.set_layer("carry_right", 0.0, 0.3);
+```
+
+A layer is a motion like the others, so add it to the `Motions`. It turns only the bones that its clip turns. In that clip, leave all other bones out, or at rest from the first frame to the last. The hips and the face always do what the motion under it does.
+
+**It keeps pace with what is under it.** When the walk is half way through, so is the arm. Make the clip as long as one round of your walk, and the arm sways with the steps. Over someone who stands, it hardly moves.
+
+Say it once, or on every step. A weight between 0 and 1 takes the bones part of the way. With 0 seconds it is there at once, for a weight that you move yourself. `boy.layer("carry_right")` says how much of it there is.
+
+Several can be on at once, such as an arm that carries and the fingers of the other hand around a stick. Where two turn the same bone, the one that came later lies on top. A hand that [reaches for something](#reach-for-things) and fingers around [what they hold](#carry-things) go before all of them, so an arm can come down to a table and go back to carrying.
+
+A layer doesn't see the body. An arm made for someone upright goes into the thighs of someone who sits, so take it away before they bend down. Each layer takes about a seventh of a microsecond a step for each person, and nothing for those who have none.
+
 ### Feet that stay where they are put
 
 Captured feet slide a little, and on a slope or a step they float or sink. A `Character` holds each foot to the ground for as long as it stands, lays it on slopes, takes it over steps, and lowers the hips when a leg would not reach. For that it has to know when each foot is down. Work that out once, in the tool that prepares your models, and store it in the file:
@@ -719,6 +741,35 @@ if dad.hand(Hand::Right) == Reach::There {
 ```
 
 **`let_go` also throws.** Give the thing a `RigidBody::dynamic(kilograms)`, and it goes on as fast as the hand was at that moment. Call `let_go` where the clip lets go. Without a body it stays where it is, which is what you want for something put down.
+
+**To give it to somebody,** start the clip of the one who gives and the clip of the one who takes in the same step. Clips on the spot run on the clock, so both stay at the same moment. Give the file a [label](#feet-that-stay-where-they-are-put) where the thing passes, and let the other hand hold it then:
+
+```rust
+if they_meet {
+	boy.play("give");
+	dad.play("take");
+	// A look turns the chest, and takes the hands along.
+	boy.look_freely();
+	dad.look_freely();
+}
+
+let mut labels = clips.clip_labels("give").iter();
+let passes = labels.find(|label| label.name == "passes").map_or(0.0, |label| label.start);
+let left = passes - boy.phase() * boy.motions().duration("give").unwrap_or(0.0);
+
+if dad.motion() == Some("take") && dad.held(Hand::Right).is_none() {
+	// The boy's palm is on top of the mango, so the side below is free.
+	let below = Touch::at(mango).facing(Vec3::NEG_Y);
+
+	if left <= 0.0 {
+		dad.hold(Hand::Right, below.grip(0.025)); // the boy's hand opens
+	} else if left <= 0.6 {
+		dad.reach_for(Hand::Right, below.above(0.025).over(0.6));
+	}
+}
+```
+
+Put the two where the clips were made for. `reach_for` makes up for the last few centimetres, so the same clips suit a taller man. Let the hand come open, on a side that the other hand leaves free, or their fingers go through each other.
 
 While it is held, gravity and other bodies leave it alone, and its `Collider` is a sensor, so nobody trips over what they carry. It becomes solid again as it is let go of. If somebody else takes it, the first hand opens by itself. If whoever holds it is gone, it falls.
 

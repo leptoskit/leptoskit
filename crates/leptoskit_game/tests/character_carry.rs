@@ -491,6 +491,28 @@ fn it_goes_from_hand_to_hand() {
 	}
 }
 
+/// So a clip for whoever gives and one for whoever takes need nothing but to
+/// begin in the same step.
+#[test]
+fn who_begins_together_stays_together() {
+	let (mut rig, other, _) = two_people();
+	let one = rig.entity;
+	of(&mut rig, one).play("walk");
+	rig.seconds(0.4);
+	of(&mut rig, one).play(Cue::new("throw").over(0.3));
+	of(&mut rig, other).play("pick_up");
+
+	for step in 1..=60_u8 {
+		rig.steps(1);
+		let seconds = f32::from(step) * STEP;
+		let thrown = of(&mut rig, one).phase();
+		// It is twice as long.
+		let picked = of(&mut rig, other).phase() * 2.0;
+		assert!((thrown - picked).abs() < 1.0e-5, "step {step}");
+		assert!((thrown - seconds).abs() < 1.0e-4, "step {step}");
+	}
+}
+
 #[test]
 fn what_is_far_away_is_in_the_hand_at_once() {
 	let mut rig = playing("walk");

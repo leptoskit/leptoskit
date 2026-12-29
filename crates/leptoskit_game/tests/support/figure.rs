@@ -170,7 +170,7 @@ fn mesh(bone: &str) -> usize {
 		"head" | "eyelashes" => SHAPED_BONES.len(),
 		"wrap" => SHAPED_BONES.len() + 1,
 		"thumb_01_" | "thumb_02_" | "thumb_03_" => THUMBS[usize::from(bone.ends_with('r'))],
-		finger if finger.contains("_0") && !is_of_the_body(finger) => 4,
+		finger if is_in_finger(finger) => 4,
 		_ => 0,
 	}
 }
@@ -198,8 +198,26 @@ pub fn thumb_lies(is_right: bool) -> Mat3 {
 	Mat3::from_cols(back.cross(along), -along, back)
 }
 
-fn is_of_the_body(bone: &str) -> bool {
-	bone.starts_with("spine") || bone.contains("twist")
+pub fn is_in_finger(bone: &str) -> bool {
+	bone.contains("_0") && !bone.starts_with("spine") && !bone.contains("twist")
+}
+
+/// Whether a clip has anything to say about a bone. Those that lie over others
+/// have not about most.
+pub fn turns(clip: &str, bone: &str) -> bool {
+	match clip {
+		ONLY_FACE => false,
+		CARRY => bone.ends_with("_r") && (is_in_finger(bone) || is_in_arm(bone)),
+		GRIP => is_in_finger(bone),
+		PALM_UP | PALM_DOWN => bone == "hand_r",
+		_ => true,
+	}
+}
+
+fn is_in_arm(bone: &str) -> bool {
+	["upperarm_", "lowerarm_", "hand_"]
+		.iter()
+		.any(|part| bone.starts_with(part) && !bone.contains("twist"))
 }
 
 /// One moment of a clip: where the hips are, each bone's turn, the face of the
@@ -227,6 +245,15 @@ impl Stance {
 	fn turn(&mut self, bone: &str, turn: Quat) {
 		let index = BONES.iter().position(|(name, ..)| *name == bone);
 		self.turns[index.expect("the figure has the bone")] = turn;
+	}
+
+	/// Bends every joint of the fingers on one side.
+	fn close(&mut self, side: &str, angle: f32) {
+		let bones = BONES.iter().map(|(name, ..)| *name);
+
+		for bone in bones.filter(|bone| is_in_finger(bone) && bone.ends_with(side)) {
+			self.turn(bone, Quat::from_rotation_z(angle));
+		}
 	}
 
 	/// The same with the heel up by `pitch` radians, over a ball that stays
@@ -447,6 +474,39 @@ fn throw(time: f32) -> Stance {
 	stance
 }
 
+/// Holds the right forearm level, and sways with the steps. The fingers close a
+/// little.
+fn carry(time: f32) -> Stance {
+	let mut stance = Stance::upright();
+	let sway = 0.1 * (time * TAU).cos();
+	stance.turn("upperarm_r", Quat::from_rotation_x(sway - 0.3));
+	stance.turn("lowerarm_r", Quat::from_rotation_x(-1.4));
+	stance.turn("hand_r", Quat::from_rotation_z(0.3));
+	stance.close("_r", 0.4);
+	stance
+}
+
+/// Closes the fingers of both hands.
+fn grip(_: f32) -> Stance {
+	let mut stance = Stance::upright();
+	stance.close("_l", -1.0);
+	stance.close("_r", 1.0);
+	stance
+}
+
+/// Turns the right hand over, more than half of the way round between the two.
+fn palm_up(_: f32) -> Stance {
+	let mut stance = Stance::upright();
+	stance.turn("hand_r", Quat::from_rotation_y(TURNED_OVER));
+	stance
+}
+
+fn palm_down(_: f32) -> Stance {
+	let mut stance = Stance::upright();
+	stance.turn("hand_r", Quat::from_rotation_y(-TURNED_OVER));
+	stance
+}
+
 fn turn(time: f32) -> Stance {
 	let mut stance = stand(0.0);
 	let share = (time / 0.8).min(1.0);
@@ -476,6 +536,13 @@ const CLIPS: [Clip; 9] = [
 const ROOT_MOVED: Vec3 = Vec3::new(0.3, 0.2, 0.0);
 /// The clip of [`sitting`] that moves none of the bones.
 const ONLY_FACE: &str = "carve";
+/// The clips of [`layered`] that move only one arm, and only fingers.
+pub const CARRY: &str = "carry";
+pub const GRIP: &str = "grip";
+/// Those that turn only the right hand, as far to one side as to the other.
+pub const PALM_UP: &str = "palm_up";
+pub const PALM_DOWN: &str = "palm_down";
+const TURNED_OVER: f32 = 1.9;
 
 /// A figure `size` times as large as an adult, with the clips `stand` (2 s),
 /// `walk` and `amble` (3 cycles), `wave` (1 s), `turn` (90° left in 0.8 s,
@@ -493,6 +560,20 @@ pub fn working(size: f32) -> Arc<Asset> {
 		("throw", 1.0, throw),
 	];
 	let file = glb(size, &[&CLIPS[..], &own].concat());
+	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))
+}
+
+/// The same with clips of 1 s that lie over others: `carry` turns the bones of
+/// the right arm and its fingers, `grip` the fingers of both hands, and `palm_up`
+/// and `palm_down` the right hand.
+pub fn layered() -> Arc<Asset> {
+	let own: [Clip; 4] = [
+		(CARRY, 1.0, carry),
+		(GRIP, 1.0, grip),
+		(PALM_UP, 1.0, palm_up),
+		(PALM_DOWN, 1.0, palm_down),
+	];
+	let file = glb(1.0, &[&CLIPS[..], &own].concat());
 	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))
 }
 
@@ -666,14 +747,15 @@ fn glb_saved(size: f32, clips: &[Clip], saved: Option<&Stance>) -> Vec<u8> {
 				.iter()
 				.flat_map(|stance| (upright.conjugate() * (stance.hips * size - root)).to_array())
 				.collect();
-			let (mut outputs, moved) = if *name == ONLY_FACE {
-				(Vec::new(), 0)
-			} else {
-				let hips = (1, "translation", file.floats(&hips, 3));
-				(vec![hips], BONES.len())
-			};
+			let turned = (0..BONES.len()).filter(|bone| turns(name, BONES[*bone].0));
+			let turned: Vec<usize> = turned.collect();
+			let mut outputs = Vec::new();
 
-			for bone in 0..moved {
+			if turned.first() == Some(&0) {
+				outputs.push((1, "translation", file.floats(&hips, 3)));
+			}
+
+			for bone in turned {
 				let turns: Vec<f32> = stances
 					.iter()
 					.flat_map(|stance| {

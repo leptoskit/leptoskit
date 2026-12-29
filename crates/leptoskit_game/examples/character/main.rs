@@ -7,7 +7,9 @@
 //! ```
 //!
 //! `--loop` and `--once` name a motion, the clip it is in, and the seconds it
-//! runs from and to.
+//! runs from and to. A name alone is the whole clip of that name. `--layer` is a
+//! loop that lies over the others. After `--from clips.glb` they come from that
+//! file instead of the model.
 //!
 //! - `label <clip> <to.glb>` works out when each foot stands, and writes a copy
 //!   of the model that says so. Feet are only held in clips that do.
@@ -19,16 +21,19 @@
 //! - `cost <one> <other> <grounds…>` prints the microseconds a fixed step takes
 //!   for 1, 24, 100, and 200 characters that change between two motions and
 //!   look at something on each kind of ground, with their hands free, with both
-//!   on something, and with something in both.
+//!   on something, with something in both, and with every `--layer` over it.
 //! - `film <name> <file.mp4>` films one of [`film::named`] with the engine's
 //!   renderer. It needs `ffmpeg`, and motions called `stand`, `start`, `walk`,
 //!   `stop`, and `turn`. `--credit` puts a line under the picture.
+//!
+//!   `give` also needs `give`, `take`, and `carry_right`.
 //!
 //!   `<name>:0` stays close to the face of the first person in it, and `:1` to
 //!   that of the second. `--and other.glb` gives the second a model of their
 //!   own, with the motions that come after it.
 
 mod film;
+mod give;
 mod soles;
 mod terrain;
 mod touch;
@@ -72,6 +77,8 @@ enum Hands {
 	Free,
 	Busy,
 	Full,
+	/// Free, with every layer over what they do.
+	Layered,
 }
 
 /// Options may stand anywhere, and everything else is the command. Motions are
@@ -82,28 +89,40 @@ fn main() -> Result<(), Box<dyn Error>> {
 	let file = std::fs::read(model)?;
 	let mut casts = Vec::new();
 	let mut body = read_body(&file)?;
-	let mut motions = Motions::new();
+	let mut clips = Arc::clone(&body);
+	let (mut motions, mut layers) = (Motions::new(), Vec::new());
 	let mut commands = Vec::new();
 	let mut credit = String::new();
 
 	while let Some(argument) = arguments.next() {
 		match argument.as_str() {
-			"--loop" | "--once" => {
-				let motion = parse_motion(&arguments.next().ok_or("which motion?")?)?;
+			"--loop" | "--once" | "--layer" => {
+				let text = arguments.next().ok_or("which motion?")?;
+				let motion = parse_motion(&text)?;
 				let once = argument == "--once";
-				motions = motions.with(&body, &if once { motion.once() } else { motion })?;
+				motions = motions.with(&clips, &if once { motion.once() } else { motion })?;
+
+				if argument == "--layer" {
+					layers.extend(motions.names().last().map(str::to_owned));
+				}
+			}
+			"--from" => {
+				let file = arguments.next().ok_or("from which file?")?;
+				clips = read_body(&std::fs::read(file)?)?;
 			}
 			"--and" => {
 				let other = arguments.next().ok_or("which other model?")?;
-				casts.push(Cast::new(body, motions));
-				(body, motions) = (read_body(&std::fs::read(other)?)?, Motions::new());
+				casts.push(Cast::new(body, &clips, motions, layers));
+				body = read_body(&std::fs::read(other)?)?;
+				clips = Arc::clone(&body);
+				(motions, layers) = (Motions::new(), Vec::new());
 			}
 			"--credit" => credit = arguments.next().ok_or("which credit?")?,
 			_ => commands.push(argument),
 		}
 	}
 
-	casts.push(Cast::new(body, motions));
+	casts.push(Cast::new(body, &clips, motions, layers));
 	let stage = &casts[0];
 	let commands: Vec<&str> = commands.iter().map(String::as_str).collect();
 
@@ -144,9 +163,11 @@ fn find_film(text: &str) -> Result<Film, Box<dyn Error>> {
 	})
 }
 
-/// Reads `name=clip:from-to`.
+/// Reads `name=clip:from-to`, or only a name.
 fn parse_motion(text: &str) -> Result<Motion, Box<dyn Error>> {
-	let (name, rest) = text.split_once('=').ok_or("write name=clip:from-to")?;
+	let Some((name, rest)) = text.split_once('=') else {
+		return Ok(Motion::new(text.to_owned()));
+	};
 	let (clip, range) = rest.rsplit_once(':').ok_or("write name=clip:from-to")?;
 	let (from, to) = range.split_once('-').ok_or("write name=clip:from-to")?;
 
@@ -158,15 +179,21 @@ fn parse_motion(text: &str) -> Result<Motion, Box<dyn Error>> {
 pub struct Cast {
 	names: Vec<String>,
 	motions: Arc<Motions>,
+	/// Those of them that lie over the others.
+	layers: Vec<String>,
 	pub body: Arc<Body>,
+	/// The file that its clips are in, for their labels.
+	pub clips: Arc<Asset>,
 }
 
 impl Cast {
-	fn new(body: Arc<Body>, motions: Motions) -> Self {
+	fn new(body: Arc<Body>, clips: &Body, motions: Motions, layers: Vec<String>) -> Self {
 		Self {
 			names: motions.names().map(str::to_owned).collect(),
 			motions: Arc::new(motions),
+			layers,
 			body,
+			clips: Arc::clone(clips.model()),
 		}
 	}
 
@@ -285,9 +312,13 @@ impl Cast {
 				Terrain::parse(ground).ok_or_else(|| format!("`{ground}` is no ground"))?;
 			println!("{ground}, {} colliders", terrain.blocks().len());
 
-			for (people, hands) in [1, 24, 100, 200].into_iter().flat_map(|people| {
-				[Hands::Free, Hands::Busy, Hands::Full].map(|hands| (people, hands))
-			}) {
+			let all = [Hands::Free, Hands::Busy, Hands::Full, Hands::Layered];
+			let some = &all[..all.len() - usize::from(self.layers.is_empty())];
+
+			for (people, hands) in [1, 24, 100, 200]
+				.into_iter()
+				.flat_map(|people| some.iter().map(move |hands| (people, *hands)))
+			{
 				let times = self.time_steps(between, terrain, people, hands);
 				let after =
 					|share: f32| times[(times.len() as f32 * share) as usize].as_secs_f64() * 1.0e6;
@@ -321,6 +352,11 @@ impl Cast {
 			let cue = Cue::new(between[1].to_owned()).from(start);
 			let mut character = Character::new(&self.body, &self.motions).playing(cue);
 			character.look_at(FAR_AWAY);
+
+			for layer in self.layers.iter().filter(|_| hands == Hands::Layered) {
+				character.set_layer(layer, 1.0, 0.0);
+			}
+
 			let person = app.world_mut().spawn((Transform3d::IDENTITY, character));
 
 			for (hand, side) in [(Hand::Left, 1.0), (Hand::Right, -1.0)] {

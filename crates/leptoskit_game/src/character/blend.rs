@@ -94,7 +94,7 @@ pub(super) fn settle(t: f32) -> f32 {
 }
 
 /// From 0 back to 0, leaving at one unit a second and arriving still.
-fn coast(t: f32) -> f32 {
+pub(super) fn coast(t: f32) -> f32 {
 	t - t * t * t * (6.0 + t * (3.0 * t - 8.0))
 }
 
@@ -131,6 +131,14 @@ pub(super) fn rotation(turn: Vec3) -> Quat {
 pub(super) fn between(from: Quat, to: Quat, t: f32) -> Quat {
 	let to = if from.dot(to) < 0.0 { -to } else { to };
 	(from * (1.0 - t) + to * t).normalize()
+}
+
+/// Between two turns of a joint, by way of how it was `bound`. That is the way
+/// round a joint goes. The other may be shorter, for a hand that is turned over,
+/// and a joint that moves would change from one to the other all at once.
+pub(super) fn between_by_way_of(bound: Quat, from: Quat, to: Quat, t: f32) -> Quat {
+	let near = |turn: Quat| if turn.dot(bound) < 0.0 { -turn } else { turn };
+	(near(from) * (1.0 - t) + near(to) * t).normalize()
 }
 
 #[cfg(test)]
@@ -180,6 +188,27 @@ mod tests {
 			.map(|step| fade.at(step as f32 * 1.0e-3, 2.0).length())
 			.fold(0.0, f32::max);
 		assert!((0.09..=0.1).contains(&furthest), "{furthest}");
+	}
+
+	#[test]
+	fn a_joint_is_turned_over_the_way_it_goes() {
+		let bound = Quat::from_rotation_z(1.0);
+		let turned = |angle: f32| bound * Quat::from_rotation_x(angle);
+		let over = |angle: f32, t: f32| between_by_way_of(bound, turned(angle), turned(-1.9), t);
+		assert!(over(1.9, 0.5).angle_between(bound) < 1.0e-3);
+		assert!(over(-1.7, 0.5).angle_between(turned(-1.8)) < 1.0e-3);
+
+		// From 1.24 on, the other way is the shorter one.
+		let mut last = over(0.8, 0.5);
+
+		for step in 1..=40_u8 {
+			let angle = 0.8 + f32::from(step) * 0.03;
+			let next = over(angle, 0.5);
+			assert!(last.angle_between(next) < 0.03, "at {angle}");
+			assert!(over(angle, 0.0).angle_between(turned(angle)) < 1.0e-3);
+			assert!(over(angle, 1.0).angle_between(turned(-1.9)) < 1.0e-3);
+			last = next;
+		}
 	}
 
 	#[test]

@@ -16,6 +16,7 @@ use super::blend::between;
 use super::blend::rotation;
 use super::blend::turn_between;
 use super::body::Body;
+use super::body::Bone;
 use super::idle::Room;
 use super::labels::CONTACTS;
 use super::pose::Pose;
@@ -159,8 +160,10 @@ impl Stride {
 /// Where one bone's turns are in a [`Baked`] motion.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Track {
-	/// The clip says nothing about the bone.
+	/// The model the clip is in has no such bone.
 	Absent,
+	/// The clip leaves the bone at rest, at this place in [`Baked::still`].
+	Rest(usize),
 	/// The bone keeps one turn throughout, at this place in
 	/// [`Baked::still`].
 	Still(usize),
@@ -253,7 +256,7 @@ impl Baked {
 	pub fn turn(&self, at: Moment, index: usize) -> Option<Quat> {
 		match *self.tracks.get(index)? {
 			Track::Absent => None,
-			Track::Still(index) => Some(self.still[index]),
+			Track::Rest(index) | Track::Still(index) => Some(self.still[index]),
 			Track::Moving(column) => {
 				let here = at.frame * self.columns + column;
 				Some(between(
@@ -262,6 +265,14 @@ impl Baked {
 					at.mix,
 				))
 			}
+		}
+	}
+
+	/// The same, or `None` when the clip leaves the bone at rest.
+	pub fn own_turn(&self, at: Moment, index: usize) -> Option<Quat> {
+		match self.tracks.get(index)? {
+			Track::Rest(_) => None,
+			_ => self.turn(at, index),
 		}
 	}
 
@@ -591,12 +602,13 @@ impl Take {
 
 		for name in bones {
 			let track = body.bone_named(name).map_or(Track::Absent, |bone| {
-				let part = body.bones[bone].part;
+				let Bone { part, rest, .. } = body.bones[bone];
 				let mut turns: Vec<Quat> = self
 					.frames
 					.iter()
 					.map(|frame| frame[part].rotation.normalize())
 					.collect();
+				let rests = |frame: &Vec<PartPose>| frame[part].rotation == rest.rotation;
 
 				if baked.looped {
 					close_turns(&mut turns);
@@ -610,7 +622,13 @@ impl Take {
 					.all(|turn| turn_between(first, *turn).length() < STILL)
 				{
 					baked.still.push(first);
-					Track::Still(baked.still.len() - 1)
+					let index = baked.still.len() - 1;
+
+					if self.frames.iter().all(rests) {
+						Track::Rest(index)
+					} else {
+						Track::Still(index)
+					}
 				} else {
 					moving.push(turns);
 					Track::Moving(moving.len() - 1)

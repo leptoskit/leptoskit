@@ -1,5 +1,5 @@
-//! Films of hands on things: a post, a shoulder, a basket, and a mango and a stone
-//! that go along.
+//! Films of hands on things: a post, a shoulder, a basket, a mango and a stone that
+//! go along, and a mango that is given away.
 
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -18,6 +18,8 @@ use leptoskit_game::Reach;
 use leptoskit_game::Touch;
 use leptoskit_game::Transform3d;
 use leptoskit_game::World;
+
+use crate::give;
 
 /// Half of how wide the post is, its height, and where it stands.
 const POST: Vec3 = Vec3::new(0.07, 1.7, 0.07);
@@ -104,6 +106,18 @@ const SMALL: [Small; 2] = [
 	},
 ];
 
+impl Small {
+	fn put(&self, world: &mut World, at: Vec3) -> Entity {
+		let skin = ProceduralMaterial::new()
+			.base_color(self.colour)
+			.roughness(0.6);
+		let round = Mesh3d::new(Arc::new(Asset::sphere(1.0, 48, 32, skin)));
+		let at = Transform3d::from_translation(at + Vec3::Y * self.half.y);
+
+		world.spawn((at.with_scale(self.half), round))
+	}
+}
+
 /// Things that hands go to, and what is done with them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scene {
@@ -111,6 +125,7 @@ pub enum Scene {
 	Shoulder,
 	Basket,
 	Carry,
+	Give,
 }
 
 impl Scene {
@@ -132,21 +147,18 @@ impl Scene {
 				vec![put(POST_AT + Vec3::Y * POST.y / 2.0, post)]
 			}
 			Self::Shoulder => Vec::new(),
+			Self::Give => {
+				let stump = Asset::cylinder(0.2, 0.18, give::STUMP, 40, wood);
+				put(give::STUMP_AT + Vec3::Y * give::STUMP / 2.0, stump);
+				vec![SMALL[0].put(world, give::LIES)]
+			}
 			Self::Carry => {
 				let stump = Asset::cylinder(0.24, 0.22, HIGH_STUMP, 40, wood);
 				put(STUMP_AT + Vec3::Y * HIGH_STUMP / 2.0, stump);
 
 				SMALL
 					.iter()
-					.map(|small| {
-						let skin = ProceduralMaterial::new()
-							.base_color(small.colour)
-							.roughness(0.6);
-						let round = Mesh3d::new(Arc::new(Asset::sphere(1.0, 48, 32, skin)));
-						let at = small.lies + Vec3::Y * small.half.y;
-						let place = Transform3d::from_translation(at).with_scale(small.half);
-						world.spawn((place, round))
-					})
+					.map(|small| small.put(world, small.lies))
 					.collect()
 			}
 			Self::Basket => {
@@ -157,13 +169,24 @@ impl Scene {
 		}
 	}
 
-	/// What happens after `time` seconds to these `people` and `things`.
-	pub fn direct(self, world: &mut World, people: &[Entity], things: &[Entity], time: f32) {
+	/// What happens after `time` seconds to these people and things. `clips` is
+	/// the file with the first one's motions.
+	pub fn direct(
+		self,
+		world: &mut World,
+		clips: &Asset,
+		(people, things): (&[Entity], &[Entity]),
+		time: f32,
+	) {
 		match self {
 			Self::Post => hand_on_a_post(world, people[0], time),
 			Self::Shoulder => hand_on_a_shoulder(world, people, time),
 			Self::Basket => lift_a_basket(world, people[0], things[0], time),
 			Self::Carry => carry_away(world, people[0], things, time),
+			Self::Give => {
+				let passes = give::passes(clips);
+				give::hand_over(world, [people[0], people[1]], things[0], (time, passes));
+			}
 		}
 	}
 }

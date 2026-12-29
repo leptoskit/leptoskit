@@ -94,6 +94,12 @@
 //! and is gone once they walk. [`Character::set_idle_motion`] makes it less, or
 //! none.
 //!
+//! # One motion over another
+//!
+//! [`Character::set_layer`] lays a motion over the one that plays, such as an arm
+//! that carries something over a walk. It turns only the bones that its clip
+//! turns, and goes along with whatever is under it.
+//!
 //! # They look at things
 //!
 //! [`Character::look_at`] has someone look at a point, at another entity, or
@@ -153,6 +159,7 @@ mod hand;
 mod hold;
 mod idle;
 mod labels;
+mod layer;
 mod leg;
 mod motion;
 mod pose;
@@ -162,7 +169,6 @@ mod stand;
 mod steps;
 mod tread;
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
 pub use body::ArmNames;
@@ -236,6 +242,7 @@ pub struct Character {
 	fits: pose::Fits,
 	playing: Option<Playing>,
 	next: Option<Next>,
+	layers: layer::Layers,
 	change: pose::Change,
 	/// Where the motion has the body after the last step, and after the one
 	/// before.
@@ -257,8 +264,8 @@ pub struct Character {
 	ground_layers: u32,
 	/// Where the last step had the character.
 	place: Option<Transform3d>,
-	/// The last motion asked for that there is none of, to say so once.
-	missing: Option<Cow<'static, str>>,
+	/// The motions asked for that there are none of, to say so once.
+	missing: Vec<String>,
 	/// Whether it has been said that the face lacks a shape.
 	lacks_shape: bool,
 }
@@ -339,6 +346,7 @@ impl Character {
 			motions: Arc::clone(motions),
 			playing: None,
 			next: None,
+			layers: layer::Layers::default(),
 			change: pose::Change::default(),
 			now: rest.clone(),
 			before: rest.clone(),
@@ -353,7 +361,7 @@ impl Character {
 			holds_feet: true,
 			ground_layers: u32::MAX,
 			place: None,
-			missing: None,
+			missing: Vec::new(),
 			lacks_shape: false,
 		}
 	}
@@ -414,7 +422,7 @@ impl Character {
 	pub fn play(&mut self, cue: impl Into<Cue>) {
 		let cue = cue.into();
 		let Some(motion) = self.motions.index(&cue.motion) else {
-			self.report_missing(cue.motion);
+			self.report_missing(&cue.motion);
 
 			return;
 		};
@@ -446,6 +454,53 @@ impl Character {
 			},
 			fade: cue.fade,
 		});
+	}
+
+	/// Lays `motion` over the one that plays, up to `weight`, from 0 to 1, and
+	/// keeps it there. It gets there in `seconds`, softly, from wherever it is.
+	///
+	/// ```
+	/// use leptoskit_game::Character;
+	///
+	/// /// Someone walks with something in front of them.
+	/// fn carry(character: &mut Character) {
+	/// 	character.play("walk");
+	/// 	character.set_layer("carry_right", 1.0, 0.3);
+	/// }
+	///
+	/// /// Before they sit down, or give it away.
+	/// fn lower_arm(character: &mut Character) {
+	/// 	character.set_layer("carry_right", 0.0, 0.3);
+	/// }
+	/// ```
+	///
+	/// It turns only the bones that its clip turns: a bone that rests all through
+	/// the clip is left to the motion under it, and so are the hips and the face.
+	/// It is always as far through its clip as the motion under it is through its
+	/// own, so an arm sways with the steps, and is nearly still over someone who
+	/// stands.
+	///
+	/// Several can be on at once, each until its weight is 0 again. Where two turn
+	/// the same bone, the one that came later lies on top. A hand that
+	/// [reaches](Self::reach_for) for something, and fingers around what they
+	/// [hold](Self::hold), go before all of them.
+	///
+	/// Asking for the same on every step changes nothing. In 0 seconds it is there
+	/// at once, for a weight that the game itself moves from step to step. That
+	/// there is no such motion is reported once.
+	pub fn set_layer(&mut self, motion: &str, weight: f32, seconds: f32) {
+		match self.motions.index(motion) {
+			Some(motion) => self.layers.set(motion, weight, seconds),
+			None => self.report_missing(motion),
+		}
+	}
+
+	/// How much of `motion` lies over the one that plays after the last step,
+	/// from 0 to 1. See [`Self::set_layer`].
+	#[must_use]
+	pub fn layer(&self, motion: &str) -> f32 {
+		let motion = self.motions.index(motion);
+		motion.map_or(0.0, |motion| self.layers.weight(motion))
 	}
 
 	/// Takes a shape of the face to `weight`, from 0 to 1, and holds it there.
@@ -756,8 +811,8 @@ impl Character {
 		self.next.map(|next| next.playing).or(self.playing)
 	}
 
-	fn report_missing(&mut self, name: Cow<'static, str>) {
-		if self.missing.as_ref() == Some(&name) {
+	fn report_missing(&mut self, name: &str) {
+		if self.missing.iter().any(|missing| missing == name) {
 			return;
 		}
 
@@ -766,7 +821,7 @@ impl Character {
 			"the character has no motion named {name:?}; it has {:?}",
 			self.motions.names().collect::<Vec<_>>()
 		);
-		self.missing = Some(name);
+		self.missing.push(name.to_owned());
 	}
 
 	fn report_no_shape(&mut self, name: &str) {
@@ -853,27 +908,29 @@ impl Character {
 	/// Moves the motion on by `seconds` and gives how many of its own seconds
 	/// that was, for a character that `moved` meanwhile.
 	fn play_on(&mut self, moved: Option<Stride>, seconds: f32, scratch: &mut Scratch) -> f32 {
-		let next = self.next.take();
-
-		if let Some(next) = next {
-			self.playing = Some(next.playing);
-		}
-
-		let Some(playing) = &mut self.playing else {
+		let Some(from) = self.current() else {
 			return 0.0;
 		};
-		let motion = &self.motions.baked[playing.motion];
-		let from = playing.time;
-		let rate = rate(motion, from, seconds, self.body.leg_length, moved);
-		let passed = seconds * playing.speed * rate;
-		playing.time = motion.wrap(from + passed);
-		scratch
-			.to
-			.sample(&self.body, motion, &self.fits, playing.time);
+		let next = self.next.take();
+		let motion = &self.motions.baked[from.motion];
+		let rate = rate(motion, from.time, seconds, self.body.leg_length, moved);
+		let passed = seconds * from.speed * rate;
+		let to = Playing {
+			time: motion.wrap(from.time + passed),
+			..from
+		};
+		let fades = next.is_some_and(|next| next.fade > 0.0);
+
+		if fades {
+			self.sample(from, &mut scratch.from);
+		}
+
+		self.layers.step(seconds);
+		self.sample(to, &mut scratch.to);
+		self.playing = Some(to);
 
 		if let Some(next) = next {
-			if next.fade > 0.0 {
-				scratch.from.sample(&self.body, motion, &self.fits, from);
+			if fades {
 				self.change.begin(
 					next.fade,
 					seconds,
@@ -892,6 +949,17 @@ impl Character {
 		self.change.apply(seconds, &mut self.now);
 
 		passed
+	}
+
+	/// Puts `pose` where the motion that is `playing` has the body, with every
+	/// layer over it.
+	fn sample(&self, playing: Playing, pose: &mut pose::Pose) {
+		let Playing { motion, time, .. } = playing;
+		let motion = &self.motions.baked[motion];
+		pose.sample(&self.body, motion, &self.fits, time);
+		let phase = time / motion.duration();
+		let own = (&*self.body, &*self.motions, &self.fits);
+		self.layers.lay(phase, own, pose);
 	}
 
 	/// What there is room for of what someone who stands does by themselves.
