@@ -38,8 +38,12 @@ use leptoskit_game::GameApp;
 use leptoskit_game::Motion;
 use leptoskit_game::Motions;
 use leptoskit_game::Transform3d;
+use leptoskit_game::World;
 
 pub const STEP: f32 = 1.0 / 60.0;
+/// Steps that are not timed, so that memory and caches have settled.
+const WARM_UP: usize = 200;
+const TIMED: usize = 1800;
 
 fn main() -> Result<(), Box<dyn Error>> {
 	let mut arguments = std::env::args().skip(1);
@@ -230,47 +234,60 @@ impl Cast {
 			self.names.len()
 		);
 
-		for people in [1_u16, 24, 100, 200] {
-			let mut app = GameApp::new();
-			app.add_plugin(CharacterPlugin);
-
-			for index in 0..people {
-				let start = f32::from(index) / f32::from(people);
-				let cue = Cue::new(self.names[1].clone()).from(start);
-				let character = Character::new(&self.body, &self.motions).playing(cue);
-				app.world_mut().spawn((Transform3d::IDENTITY, character));
-			}
-
-			let mut times: Vec<Duration> = Vec::new();
-
-			for step in 0..2000 {
-				let mut index = 0;
-				app.world_mut()
-					.for_each::<(&mut Character, &mut Transform3d)>(|(character, place)| {
-						if (step + index * 7) % 70 == 0 {
-							let next = usize::from(character.motion() == Some(&*self.names[0]));
-							character.play(self.names[next].clone());
-						}
-
-						*place = character.stride(STEP).from_place(place);
-						index += 1;
-					});
-				let start = Instant::now();
-				app.step_fixed();
-				times.push(start.elapsed());
-			}
-
-			times.drain(..200);
-			times.sort_unstable();
-			let at =
+		for people in [1, 24, 100, 200] {
+			let times = self.time_steps(people);
+			let after =
 				|share: f32| times[(times.len() as f32 * share) as usize].as_secs_f64() * 1.0e6;
 			println!(
 				"{people:>3} characters: {:>7.1} µs a step, {:>5.2} µs each; 99th percentile {:.1} µs",
-				at(0.5),
-				at(0.5) / f64::from(people),
-				at(0.99)
+				after(0.5),
+				after(0.5) / f64::from(people),
+				after(0.99)
 			);
 		}
+	}
+
+	/// How long each fixed step of a crowd took, the shortest first.
+	fn time_steps(&self, people: u16) -> Vec<Duration> {
+		let mut app = GameApp::new();
+		app.add_plugin(CharacterPlugin);
+
+		for index in 0..people {
+			let start = f32::from(index) / f32::from(people);
+			let cue = Cue::new(self.names[1].clone()).from(start);
+			let character = Character::new(&self.body, &self.motions).playing(cue);
+			app.world_mut().spawn((Transform3d::IDENTITY, character));
+		}
+
+		let mut times = Vec::new();
+
+		for step in 0..WARM_UP + TIMED {
+			self.press(app.world_mut(), step);
+			let start = Instant::now();
+			app.step_fixed();
+			times.push(start.elapsed());
+		}
+
+		times.drain(..WARM_UP);
+		times.sort_unstable();
+
+		times
+	}
+
+	/// Moves everyone where their motion takes them, and has each change motion
+	/// once in a while.
+	fn press(&self, world: &mut World, step: usize) {
+		let mut index = 0;
+
+		world.for_each::<(&mut Character, &mut Transform3d)>(|(character, place)| {
+			if (step + index * 7).is_multiple_of(70) {
+				let next = usize::from(character.motion() == Some(&*self.names[0]));
+				character.play(self.names[next].clone());
+			}
+
+			*place = character.stride(STEP).from_place(place);
+			index += 1;
+		});
 	}
 }
 
