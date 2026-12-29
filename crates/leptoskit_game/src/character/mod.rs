@@ -84,6 +84,14 @@
 //! [`Character::feet`] says how far each foot slides, for tests and for a
 //! figure on the screen.
 //!
+//! # Nobody stands like a statue
+//!
+//! Someone who stands shifts their weight, breathes, and looks about, each in
+//! their own time, without being told to. Their feet stay where they are. It
+//! goes on top of the motion, leaves alone what the motion moves much itself,
+//! and is gone once they walk. [`Character::set_idle_motion`] makes it less, or
+//! none.
+//!
 //! # Faces
 //!
 //! A clip's own face plays with it: what it does to the model's morph targets
@@ -95,6 +103,7 @@
 
 mod blend;
 mod body;
+mod chance;
 mod cue;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod drawn;
@@ -105,6 +114,7 @@ mod foot;
 
 mod ground;
 mod hold;
+mod idle;
 mod labels;
 mod leg;
 mod motion;
@@ -193,6 +203,10 @@ pub struct Character {
 	shown: pose::Pose,
 	shown_before: pose::Pose,
 	face: face::Face,
+	idle: idle::Idle,
+	/// What is irregular about it is drawn from this, unless it is from its
+	/// entity.
+	seed: Option<u64>,
 	feet: feet::Feet,
 	holds_feet: bool,
 	ground_layers: u32,
@@ -266,6 +280,8 @@ impl Character {
 			shown: rest.clone(),
 			shown_before: rest,
 			face: face::Face::default(),
+			idle: idle::Idle::default(),
+			seed: None,
 			feet: feet::Feet::default(),
 			holds_feet: true,
 			ground_layers: u32::MAX,
@@ -311,12 +327,13 @@ impl Character {
 		self
 	}
 
-	/// Draws what is irregular about the character, such as the moments it
-	/// blinks at, from `seed`: the same seed gives the same moments. Without one
-	/// it is the character's [`Entity`], so no two do it together.
+	/// Draws what is irregular about the character from `seed`: when it blinks,
+	/// shifts its weight, breathes in, and looks where. The same seed gives the
+	/// same moments. Without one it is the character's [`Entity`], so no two do
+	/// it together.
 	#[must_use]
 	pub const fn seed(mut self, seed: u64) -> Self {
-		self.face.seed = Some(seed);
+		self.seed = Some(seed);
 		self
 	}
 
@@ -406,6 +423,19 @@ impl Character {
 	/// its model has the shapes `eyeBlinkLeft` and `eyeBlinkRight`.
 	pub fn set_blinking(&mut self, blinks: bool) {
 		self.face.blink(blinks);
+	}
+
+	/// How much the character moves by itself while it stands. It shifts its
+	/// weight from one leg to the other, breathes, and looks about, so that
+	/// nobody stands like a statue. 1 is what it does unless this says
+	/// otherwise, less is calmer, and 0 is not at all: for a guard at attention,
+	/// or for the dead. More than 2 is as much as 2.
+	///
+	/// Its feet stay where they are. What the motion moves much itself is left
+	/// to it, and all of this is gone soon after a motion that goes somewhere
+	/// begins.
+	pub const fn set_idle_motion(&mut self, strength: f32) {
+		self.idle.set(strength);
 	}
 
 	/// The body this character has.
@@ -541,11 +571,17 @@ impl Character {
 			self.feet.lift_off();
 		}
 
+		let seed = self.seed.unwrap_or_else(|| person.entity.to_bits());
 		let passed = self.play_on(moved, seconds, scratch);
+		std::mem::swap(&mut self.shown_before, &mut self.shown);
+		self.shown.copy_from(&self.now);
+		let room = self.idle_room(person);
+		self.idle
+			.step(seconds, seed, room, &self.body, &mut self.shown);
 		self.stand(person, passed, seconds, &mut scratch.ground);
 		self.face.step(
 			seconds,
-			person.entity.to_bits(),
+			seed,
 			(&self.body.eyelids, &self.body.caps),
 			&mut self.shown.face,
 		);
@@ -595,12 +631,23 @@ impl Character {
 		passed
 	}
 
-	/// Puts the feet of the pose the motion gives on the ground, `passed` of
-	/// the motion's own seconds after the last step.
-	fn stand(&mut self, person: &Person, passed: f32, seconds: f32, ground: &mut ground::Ground) {
-		std::mem::swap(&mut self.shown_before, &mut self.shown);
-		self.shown.copy_from(&self.now);
+	/// What there is room for of what someone who stands does by themselves.
+	fn idle_room(&self, person: &Person) -> idle::Room {
+		let stands = person.grounded != Some(false);
 
+		match self
+			.playing
+			.map(|playing| &self.motions.baked[playing.motion])
+		{
+			Some(motion) if motion.travels || !stands => idle::Room::default(),
+			Some(motion) => motion.room,
+			None => idle::Room::ALL,
+		}
+	}
+
+	/// Puts the feet of the pose that shows on the ground, `passed` of the
+	/// motion's own seconds after the last step.
+	fn stand(&mut self, person: &Person, passed: f32, seconds: f32, ground: &mut ground::Ground) {
 		if let (Some(legs), Some(playing)) = (&self.body.legs, self.playing) {
 			let motion = &self.motions.baked[playing.motion];
 			let place = &person.place;
@@ -617,7 +664,6 @@ impl Character {
 			let tread = tread::Tread {
 				body: &self.body,
 				legs,
-				pose: &self.now,
 				place,
 				plans: motion.steps.as_ref().map(|feet| feet.each_ref().map(plan)),
 				passed,

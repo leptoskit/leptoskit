@@ -279,6 +279,23 @@ Models made for games often have extra bones in the arms and legs, such as `lowe
 
 Feet follow ground that goes up and down with them, such as a lift. They do not yet follow a platform that moves sideways.
 
+### People who stand still
+
+Someone who stands perfectly still looks like a statue, and a captured clip of a second or two looks like a machine. So a `Character` that stands moves a little by itself. It shifts its weight from one leg to the other, breathes, and looks about with its eyes and then its head. Its hips and knees move, and its feet stay where they are.
+
+You write nothing for this. No two people do it together, and the same start gives the same movements, because they come from the entity, or from `.seed(number)`. One call makes it calmer or turns it off:
+
+```rust
+character.set_idle_motion(0.4); // tired of waiting, but polite
+character.set_idle_motion(0.0); // a guard at attention, or the dead
+```
+
+1 is what people do unless you say otherwise. A new strength is followed softly, so you can change it at any moment.
+
+It stays out of the way of your motions. It fades as soon as a motion that goes somewhere begins, and what a motion moves much itself is left to it: someone who dances does not also shift their weight. Someone who sits or lies has no weight to shift, but still breathes and looks about.
+
+The bones it moves are the ones Unreal's skeletons call `spine_01`, `clavicle_l`, `neck_01`, `head`, and `eye_l`. Name others in `BodyNames`. Bones your model does not have are left out, and a face without bones for its eyes looks about with the shapes `eyeLookInLeft`, `eyeLookUpLeft`, and so on.
+
 ### Faces
 
 A face in a model is a set of shapes, called morph targets: a jaw that drops, a corner of the mouth that rises. Models made for face capture name them the way ARKit does, such as `jawOpen` and `mouthSmileLeft`. A clip that moves them plays on a `Character` like the rest of it.

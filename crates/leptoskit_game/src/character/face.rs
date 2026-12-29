@@ -6,10 +6,12 @@
 
 use std::borrow::Cow;
 
+use glam::Vec2;
 use leptoskit_3d::Asset;
 
 use super::blend::Spring;
 use super::blend::settle;
+use super::chance::Rhythm;
 
 /// How a [`Spring`] is pulled to be there in a second, but for a fiftieth.
 const PULL: f32 = 6.0;
@@ -23,11 +25,14 @@ const WIDEST: f32 = 0.5;
 const LOOKS_UP: f32 = 0.5;
 /// How open and how round a mouth is when it leaves nothing of wide eyes.
 const ROUND: f32 = 0.3;
-/// Someone blinks once in every stretch of this many seconds, at any moment of
-/// it: fifteen times a minute, as people do.
-const BLINK_EVERY: f64 = 4.0;
 /// Seconds the lids take down, stay shut, and take up again.
 const BLINK: [f32; 3] = [0.08, 0.04, 0.2];
+/// Someone blinks fifteen times a minute, as people do.
+const BLINKS: Rhythm = Rhythm {
+	every: 4.0,
+	takes: 0.32,
+	stream: 0,
+};
 
 /// A shape a model's face can take, on every mesh that has a part in it.
 #[derive(Clone, Debug, PartialEq)]
@@ -164,6 +169,25 @@ pub(super) fn shapes(model: &Asset) -> Vec<Shape> {
 	shapes
 }
 
+/// Which of `shapes` turn the eyes, and which way: to the left of the face, and
+/// down.
+pub(super) fn looks(shapes: &[Shape]) -> Vec<(usize, Vec2)> {
+	let way = |name: &str| {
+		Some(match name.strip_prefix("eyeLook")? {
+			"OutLeft" | "InRight" => Vec2::X,
+			"InLeft" | "OutRight" => Vec2::NEG_X,
+			"DownLeft" | "DownRight" => Vec2::Y,
+			"UpLeft" | "UpRight" => Vec2::NEG_Y,
+			_ => return None,
+		})
+	};
+	let shapes = shapes.iter().enumerate();
+
+	shapes
+		.filter_map(|(index, shape)| Some((index, way(&shape.name)?)))
+		.collect()
+}
+
 /// Which of `shapes` shut the eyes.
 pub(super) fn eyelids(shapes: &[Shape]) -> Vec<usize> {
 	let is_lid = |shape: &Shape| EYELIDS.contains(&shape.name.as_str());
@@ -177,9 +201,6 @@ pub(super) fn eyelids(shapes: &[Shape]) -> Vec<usize> {
 pub(super) struct Face {
 	/// The shapes the game holds.
 	set: Vec<Set>,
-	/// What the moments of the blinks are drawn from, unless it is the
-	/// character's entity.
-	pub seed: Option<u64>,
 	/// Seconds of its life so far.
 	age: f64,
 	/// The age it stopped blinking at.
@@ -219,11 +240,12 @@ impl Face {
 	}
 
 	/// Moves on by `step` seconds and puts everything on top of `weights`, the
-	/// face the motion gives. `eyelids` are the shapes that shut the eyes.
+	/// face the motion gives. The moments of the blinks are drawn from `seed`,
+	/// and `eyelids` are the shapes that shut the eyes.
 	pub fn step(
 		&mut self,
 		step: f32,
-		entity: u64,
+		seed: u64,
 		(eyelids, caps): (&[usize], &[Cap]),
 		weights: &mut [f32],
 	) {
@@ -242,7 +264,7 @@ impl Face {
 
 		self.set
 			.retain(|set| set.goal != 0.0 || set.weight.at != 0.0);
-		let shut = self.lids(self.seed.unwrap_or(entity));
+		let shut = self.lids(seed);
 
 		for lid in eyelids {
 			weights[*lid] += (1.0 - weights[*lid]).max(0.0) * shut;
@@ -256,10 +278,9 @@ impl Face {
 	/// How far a blink has the eyes shut, from 0 to 1.
 	fn lids(&self, seed: u64) -> f32 {
 		let [down, shut, up] = BLINK;
-		let stretch = (self.age / BLINK_EVERY).floor();
-		let moment = chance(seed, stretch as u64) * (BLINK_EVERY - f64::from(down + shut + up));
-		let start = stretch * BLINK_EVERY + moment;
-		let passed = (self.age - start) as f32;
+		let (_, passed) = BLINKS.at(seed, self.age);
+		let start = self.age - passed;
+		let passed = passed as f32;
 
 		if passed <= 0.0 || self.stares_from.is_some_and(|from| start >= from) {
 			0.0
@@ -269,20 +290,6 @@ impl Face {
 			settle(((passed - down - shut) / up).clamp(0.0, 1.0))
 		}
 	}
-}
-
-/// A number from 0 to 1 that is always the same for the same `seed` and `count`,
-/// and has nothing to do with the one for the next. The method is `SplitMix64`.
-fn chance(seed: u64, count: u64) -> f64 {
-	const STEP: u64 = 0x9e37_79b9_7f4a_7c15;
-	let mut bits = seed
-		.wrapping_mul(STEP)
-		.wrapping_add(count)
-		.wrapping_mul(STEP);
-	bits = (bits ^ (bits >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-	bits = (bits ^ (bits >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-
-	((bits ^ (bits >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
 }
 
 #[cfg(test)]
@@ -307,16 +314,13 @@ mod tests {
 
 	/// The seconds at which someone starts to blink in ten minutes.
 	fn blinks(seed: u64) -> Vec<f32> {
-		let mut face = Face {
-			seed: Some(seed),
-			..Face::default()
-		};
+		let mut face = Face::default();
 		let mut was_open = true;
 		let mut starts = Vec::new();
 
 		for step in 0..36_000 {
 			let mut weights = [0.0];
-			face.step(STEP, 0, (&[0], &[]), &mut weights);
+			face.step(STEP, seed, (&[0], &[]), &mut weights);
 			let open = weights[0] == 0.0;
 
 			if was_open && !open {
@@ -473,16 +477,13 @@ mod tests {
 
 	#[test]
 	fn no_blink_is_cut_short() {
-		let mut face = Face {
-			seed: Some(7),
-			..Face::default()
-		};
+		let mut face = Face::default();
 		let mut last = 0.0;
 
 		// Ten minutes, with blinks at the very end of their stretch.
 		for _ in 0..36_000 {
 			let mut weights = [0.0];
-			face.step(STEP, 0, (&[0], &[]), &mut weights);
+			face.step(STEP, 7, (&[0], &[]), &mut weights);
 			let opened = last - weights[0];
 			assert!(opened < 0.2, "{opened} in a step, at {} s", face.age);
 			last = weights[0];
@@ -493,13 +494,10 @@ mod tests {
 	fn eyes_that_stop_blinking_finish_the_blink() {
 		let seed = 11;
 		let start = blinks(seed)[0];
-		let mut face = Face {
-			seed: Some(seed),
-			..Face::default()
-		};
+		let mut face = Face::default();
 		let step = |face: &mut Face| {
 			let mut weights = [0.0];
-			face.step(STEP, 0, (&[0], &[]), &mut weights);
+			face.step(STEP, seed, (&[0], &[]), &mut weights);
 			weights[0]
 		};
 
