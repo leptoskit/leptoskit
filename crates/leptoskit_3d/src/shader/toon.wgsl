@@ -17,7 +17,7 @@ fn toon_light(base: vec3<f32>, metallic: f32, roughness: f32, n: vec3<f32>, v: v
 	let edge = clamp(0.5 * fwidth(y) + 0.5 * globals.style.z, 1.0e-5, 0.5);
 	let level = clamp(floor(y) - 1.0 + smoothstep(0.5 - edge, 0.5 + edge, fract(y)), 0.0, bands - 1.0);
 	let tone = mix(globals.shade.rgb, vec3<f32>(1.0), level / (bands - 1.0)) * ao;
-	let light = globals.light_color.rgb * globals.light_direction.w / PI + globals.sh[0].rgb * globals.light_color.w;
+	let light = globals.light_color.rgb * globals.light_direction.w / PI + average_irradiance() * globals.light_color.w;
 	var color = base * tone * light;
 	// Guard on uniform specular strength (keeping fwidth in uniform control
 	// flow) and avoid normalize(vec3(0.0)) when directly backlit (l == -v).
