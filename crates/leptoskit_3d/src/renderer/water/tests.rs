@@ -241,6 +241,85 @@ fn the_wet_line_follows_the_object_and_dries() {
 }
 
 #[test]
+fn a_stroke_sheds_bubbles_on_both_sides_then_expires() {
+	with_water(|gpu, mut water| {
+		let blade = |w: &mut Water| w.stroke(Vec2::ZERO, 0.19, -Vec2::X);
+		assert!(!blade(&mut water));
+		water = water
+			.quality(Quality::Mobile)
+			.motion(Vec2::ZERO, Vec2::ZERO, 0.)
+			.interactions(Vec2::ZERO, 6., |_| -0.8);
+		assert!(!water.stroke(Vec2::NAN, 0.2, Vec2::X));
+		assert!(!water.stroke(Vec2::ZERO, -1., Vec2::X));
+		assert!(!water.stroke(Vec2::ZERO, 0.19, Vec2::ZERO));
+		assert!(!water.stroke(Vec2::splat(5.), 0.19, Vec2::X));
+		assert!(blade(&mut water));
+		if can_simulate(gpu) {
+			let mut r = hdr_renderer(gpu);
+			let view = r
+				.offscreen(32, 32)
+				.unwrap()
+				.create_view(&wgpu::TextureViewDescriptor::default());
+			let target = RenderTarget::new(&view, view.texture().format(), 32, 32);
+			for _ in 0..15 {
+				water.advance(1. / 30.);
+				r.render_with_water(&target, &mut water).unwrap();
+			}
+			let sim = water.targets.as_ref().unwrap().sim.as_ref().unwrap();
+			let cells = read_half(gpu, &sim.states[sim.index]);
+			let sums = cells
+				.chunks_exact(cells.len() / 2)
+				.map(|half| half.iter().map(|c| c[2]).sum::<f32>());
+			for foam in sums {
+				assert!(foam > 0.5 && foam < 100., "bubble sum {foam}");
+			}
+		}
+		for _ in 1..STROKE_LIMIT {
+			assert!(blade(&mut water));
+		}
+		assert!(!blade(&mut water));
+		for _ in 0..3 {
+			water.advance(1.);
+		}
+		assert!(water.strokes.is_empty());
+		assert!(blade(&mut water));
+	});
+}
+
+#[test]
+fn long_sessions_keep_wave_phase_and_contact_ages() {
+	with_water(|_, water| {
+		let mut water = water.interactions(Vec2::ZERO, 6., |_| -1.);
+		// Beyond f32's resolution even for a one-second increment.
+		water.elapsed = 2f64.powi(25) - 1. / 256.;
+		let point = Vec2::new(1., -0.5);
+		let before = water.sample(point);
+		let uv = water.scroll(Vec2::new(1., -1.));
+		let splash = Disturbance {
+			position: point,
+			velocity: Vec2::ZERO,
+			radius: 0.1,
+			speed: -1.,
+		};
+		assert_eq!(water.disturb(&[splash]), 1);
+		assert!(water.footprint(point, 0.25));
+		water.advance(1. / 128.);
+		let next = water.sample(point);
+		let delta = (next.height - before.height).abs();
+		assert!(delta > 1e-7 && delta < 0.0004, "height change {delta}");
+		assert!((next.normal - before.normal).length() < 0.003);
+		let moved = water.scroll(Vec2::new(1., -1.));
+		let shift = (moved - uv + 256.).rem_euclid(Vec2::splat(512.)) - 256.;
+		assert_eq!(shift, Vec2::new(1., -1.) / 128.);
+		assert_eq!(water.spray[0].velocity.z, 1. / 128.);
+		assert_eq!(water.pools[0].w, 1. / 128.);
+		water.advance(1.);
+		assert!(water.spray.is_empty());
+		assert_eq!(water.field.unwrap().pending.len(), 9);
+	});
+}
+
+#[test]
 fn drops_return_once_without_another_splash() {
 	with_water(|_, water| {
 		let mut water = water.interactions(Vec2::ZERO, 4., |_| -0.2);
@@ -393,10 +472,10 @@ fn water_radiance_scales_with_the_sun_and_sky() {
 // Sum across Z before projecting the impulse onto modes along X.
 // The leapfrog energy v² + omega² h(t) h(t-1) measures the envelope,
 // even at a zero crossing where all energy has become kinetic.
-fn wave_bands(cells: &[[f32; 4]]) -> (f32, f32) {
-	const SIDE: usize = 192;
+fn wave_bands(cells: &[[f32; 4]]) -> (f32, f32, f32) {
+	const SIDE: usize = 384;
 	const COURANT_SQUARED: f32 = 0.4;
-	const LONG_MODE: usize = 15; // 6 m / 0.4 m
+	const LONG_MODE: usize = 30; // 12 m / 0.4 m
 	let mut columns = [Vec2::ZERO; SIDE];
 
 	for (i, cell) in cells.iter().enumerate() {
@@ -419,7 +498,7 @@ fn wave_bands(cells: &[[f32; 4]]) -> (f32, f32) {
 		velocity.length_squared() + omega_squared * h.dot(h - velocity)
 	};
 	let short = (SIDE / 4..=SIDE / 2).map(energy).sum();
-	(short, energy(LONG_MODE).sqrt())
+	(short, energy(LONG_MODE).sqrt(), energy(12).sqrt())
 }
 
 #[test]
@@ -429,13 +508,13 @@ fn an_impulse_loses_grid_scale_energy_but_keeps_the_long_wave() {
 			return;
 		}
 
-		const SPAN: f32 = 6.;
+		const SPAN: f32 = 12.;
 		const SIDE: u32 = 32;
 		const HALF_SECOND: usize = 30;
 		const STEP: f32 = 1. / 60.;
 		let mut r = hdr_renderer(gpu);
 		let mut water = water
-			.quality(Quality::Mobile)
+			.quality(Quality::Full)
 			.interactions(Vec2::ZERO, SPAN, |_| -1.);
 		let view = r
 			.offscreen(SIDE, SIDE)
@@ -460,8 +539,8 @@ fn an_impulse_loses_grid_scale_energy_but_keeps_the_long_wave() {
 			wave_bands(&read_half(gpu, &sim.states[sim.index]))
 		};
 
-		let (short, long) = measure(1);
-		let (tail, crest) = measure(HALF_SECOND);
+		let (short, long, metre) = measure(1);
+		let (tail, crest, _) = measure(HALF_SECOND);
 		assert!(short > 0. && long > 0.);
 		eprintln!(
 			"After 0.5 s, 2–4 cell energy {:.2}%, 40 cm amplitude {:.2}%",
@@ -470,5 +549,13 @@ fn an_impulse_loses_grid_scale_energy_but_keeps_the_long_wave() {
 		);
 		assert!(tail < short * 0.1);
 		assert!(crest > long * 0.7 && crest <= long);
+		let (_, wake, swell) = measure(5 * HALF_SECOND);
+		eprintln!(
+			"After 3 s, 40 cm amplitude {:.2}%, 1 m amplitude {:.2}%",
+			100. * wake / long,
+			100. * swell / metre
+		);
+		assert!(wake > long * 0.6 && wake <= long);
+		assert!(swell > metre * 0.7 && swell <= metre);
 	});
 }

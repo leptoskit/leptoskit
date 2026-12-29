@@ -39,9 +39,8 @@ impl Impact {
 		for index in 0..GROUPS {
 			let fraction = index as f32 / GROUPS as f32;
 			let flight = 2. * speed * (0.76 + 0.66 * fraction) / GRAVITY;
-			let landing = self.velocity.z + flight;
 
-			if landing <= from || landing > to {
+			if flight <= from || flight > to {
 				continue;
 			}
 
@@ -53,10 +52,10 @@ impl Impact {
 				Disturbance {
 					position,
 					velocity: Vec2::ZERO,
-					radius: 0.024,
-					speed: -0.081 * speed,
+					radius: 0.035,
+					speed: -(0.13 + 0.14 * fraction) * speed,
 				},
-				landing,
+				flight,
 			);
 		}
 	}
@@ -88,7 +87,7 @@ impl Disturbance {
 				radius.min(3.),
 				speed.clamp(-2.4, 2.4) * STEP,
 			),
-			velocity: Vec4::new(horizontal.x, horizontal.y, time, 0.),
+			velocity: Vec4::new(horizontal.x, horizontal.y, 0., time),
 		})
 	}
 }
