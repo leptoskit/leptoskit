@@ -2268,6 +2268,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "if-addrs"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "image"
 version = "0.25.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3073,6 +3083,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "leptoskit_plugin_network"
+version = "0.5.2"
+dependencies = [
+ "futures",
+ "gloo-events",
+ "if-addrs",
+ "js-sys",
+ "leptoskit_bridge",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "leptoskit_plugin_passkeys"
 version = "0.5.2"
 dependencies = [
@@ -3158,6 +3181,7 @@ dependencies = [
  "leptoskit_bridge",
  "leptoskit_log",
  "leptoskit_reactive",
+ "leptoskit_wire",
  "parking_lot",
  "send_wrapper",
  "serde",
@@ -3240,7 +3264,9 @@ dependencies = [
  "leptoskit_db",
  "leptoskit_log",
  "leptoskit_plugin_crypto",
+ "leptoskit_plugin_filesystem",
  "leptoskit_plugin_http",
+ "leptoskit_plugin_network",
  "leptoskit_plugin_store",
  "leptoskit_plugin_websocket",
  "leptoskit_query",

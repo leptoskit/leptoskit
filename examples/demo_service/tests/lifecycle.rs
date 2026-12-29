@@ -1011,8 +1011,8 @@ fn dispatch_answers_its_own_authorities_and_refuses_everyone_else() {
 			"/_leptoskit/services/analytics/rpc/event_definitions"
 		)
 		.0,
-		405,
-		"the loopback serves the analytics prefix (405: this was a GET, the route wants POST)"
+		403,
+		"the loopback serves the analytics prefix, and refuses a query without the token"
 	);
 	assert_eq!(
 		get(port, SITE_HOST, "/demo/generation-splash").0,
