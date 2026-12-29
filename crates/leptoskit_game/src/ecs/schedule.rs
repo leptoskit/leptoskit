@@ -2,8 +2,8 @@
 //! [`State<S>`] transitions, and DAG-ordered [`Schedule`] execution.
 //!
 //! Combines Bevy's plugin/schedule modularity with Godot's clear lifecycle
-//! stages (`Startup`, `PreUpdate`, `FixedUpdate`, `Update`, `PostUpdate`,
-//! `RenderSync`), deterministic fixed-step accumulation, and access-conflict
+//! stages (`Startup`, `PreUpdate`, `FixedUpdate`, `FixedPostUpdate`, `Update`,
+//! `PostUpdate`, `RenderSync`), deterministic fixed-step accumulation, and access-conflict
 //! wave planning.
 
 use std::any::TypeId;
@@ -29,6 +29,9 @@ pub enum Stage {
 	/// Runs zero or more times per frame at a deterministic fixed step
 	/// (`Time::fixed_dt`). Gameplay and physics belong here.
 	FixedUpdate,
+	/// Runs after each [`Self::FixedUpdate`], once everything has moved. What
+	/// follows the simulation belongs here, such as a character's steps.
+	FixedPostUpdate,
 	/// Runs once per rendered frame with variable `Time::delta`. Camera
 	/// smoothing, visual tweens, and HUD updates belong here.
 	Update,
@@ -889,7 +892,8 @@ impl GameApp {
 	/// 2. Takes in what [`Self::sender`] has sent since the last frame.
 	/// 3. Rotates double-buffered event channels.
 	/// 4. Runs [`Stage::PreUpdate`].
-	/// 5. Runs [`Stage::FixedUpdate`] `0..N` times according to [`Time`].
+	/// 5. Runs [`Stage::FixedUpdate`] and [`Stage::FixedPostUpdate`] `0..N`
+	///    times according to [`Time`].
 	/// 6. Runs [`Stage::Update`], [`Stage::PostUpdate`], [`Stage::RenderSync`].
 	/// 7. Flushes any queued [`NextState`] transitions.
 	pub fn update(&mut self, raw_dt: f32) {
@@ -922,6 +926,7 @@ impl GameApp {
 			}
 
 			self.run_stage(Stage::FixedUpdate);
+			self.run_stage(Stage::FixedPostUpdate);
 			self.world.advance();
 
 			if let Some(input) = self.world.get_mut::<Input>() {

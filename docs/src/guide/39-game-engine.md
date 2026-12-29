@@ -51,7 +51,7 @@ pub fn app() -> GameApp {
 }
 ```
 
-An entity keeps its place in the 3D scene from one frame to the next, and only what changed is sent. A character's clip plays on while the rest of the world moves around it: give the entity an `Animation3d(Play::new("walk"))` beside its `Mesh3d`, and change it to play another.
+An entity keeps its place in the 3D scene from one frame to the next, and only what changed is sent. A model's clip plays on while the rest of the world moves around it: give a windmill an `Animation3d(Play::new("turn"))` beside its `Mesh3d`, and change it to play another. People and animals need more than that; see [people who move](#people-who-move).
 
 ### In a window
 
@@ -149,6 +149,80 @@ settings.exposure = 2.0_f32.powf(0.5);
 Greys come out within 1 of Blender's, out of 255, and most colours within 4. The purest blues and reds are further off: up to 40. `ToneMapper::AgX` is a different curve, and does not match Blender's.
 
 This works in a window, and in a browser with WebGPU. With WebGL2 the picture keeps the usual curve, Khronos PBR Neutral, so don't compare it there.
+
+## People who move
+
+A walk that plays on the clock looks wrong as soon as the game changes the pace: the legs keep their rhythm and the feet skate. And a walk that is swapped for a stop halfway through a stride jumps. A `Character` takes care of both. It works the same in a window, in a browser, and headless.
+
+```rust
+use std::sync::Arc;
+
+use leptoskit::game::Body;
+use leptoskit::game::Character;
+use leptoskit::game::CharacterPlugin;
+use leptoskit::game::Mesh3d;
+use leptoskit::game::Motion;
+use leptoskit::game::Motions;
+use leptoskit::game::Transform3d;
+use leptoskit::game::leptoskit_3d::Asset;
+
+let model = Arc::new(Asset::from_slice(include_bytes!("../assets/rider.glb"))?);
+let body = Arc::new(Body::new(&model)?);
+let motions = Arc::new(
+	Motions::new()
+		.with(&body, &Motion::new("stand"))?
+		.with(&body, &Motion::new("walk").clip("Take 12").between(5.05, 6.2))?
+		.with(&body, &Motion::new("mount").once())?,
+);
+
+app.add_plugin(CharacterPlugin);
+app.world_mut().spawn((
+	Transform3d::default(),
+	Mesh3d::new(Arc::clone(&model)),
+	Character::new(&body, &motions).playing("stand"),
+));
+```
+
+- A **`Body`** is a model's skeleton. The model stands on the ground at `y = 0` and faces `+Z`, as glTF files do. It looks for bones named `pelvis`, `thigh_l`, `calf_l`, `foot_l`, `ball_l`, and the same with `_r`. For a model with other names, use `Body::with_names`.
+- **`Motions`** are the clips it can play, or parts of them. One long take from a capture session can give you many. A motion loops unless you say `once`.
+- A **`Character`** plays one motion at a time. Build the body and the motions once, and share them between everyone who looks alike.
+
+Motions fit any model whose bones have the same names and rest in the same pose, so a child can use an adult's walk. Their steps are as long as their legs.
+
+### Move them yourself
+
+A motion never carries its character away. Your systems move the `Transform3d`, and the walk follows: half the speed takes half as many steps, and walking backwards plays it backwards. Motions that stay in one place, such as standing or waving, run on the clock.
+
+Say what to play in the same system. Asking for what already plays changes nothing, so there is no need to remember what you asked for last:
+
+```rust
+app.add_fn(Stage::FixedUpdate, "walk", |world: &mut World| {
+	world.for_each::<(&mut Character, &mut Transform3d, &Going)>(|(character, place, going)| {
+		if going.speed > 0.1 {
+			character.play("walk");
+			place.translation += place.rotation * Vec3::Z * going.speed / 60.0;
+		} else {
+			character.play("stand");
+		}
+	});
+});
+```
+
+For a start, a stop, or a turn on the spot, the performer's own timing looks better than a constant speed. `character.stride(dt)` says how far the motion goes in the next `dt` seconds, and `stride.from_place(&place)` is where that takes the character.
+
+### Change at any moment
+
+A change starts from however the body stands and moves at that moment, and takes a quarter of a second. It may come in the middle of another change. A `Cue` says more than a name does:
+
+```rust
+character.play(Cue::new("run").over(0.4).speed(1.1).from(character.phase()));
+```
+
+`from` starts part of the way in, from 0 to 1. Starting a run at the walk's phase keeps the feet in step, and starting each person in a crowd at their own phase keeps them from marching. `again` starts a motion over that is already playing.
+
+`character.bone("hand_r")` says where a bone is, in the character's own space, for something they hold.
+
+Characters move in `Stage::FixedPostUpdate`, after everything in `Stage::FixedUpdate`, so the same start and the same inputs give the same poses. Feet are not held to the ground yet: on a slope they float or sink, and a change of motion can drag one a little.
 
 ## Implementing `Game`
 

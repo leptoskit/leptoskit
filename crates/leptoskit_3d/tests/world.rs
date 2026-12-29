@@ -6,6 +6,8 @@ mod support;
 
 use std::sync::Arc;
 
+use glam::Quat;
+use glam::Vec3;
 use leptoskit_3d::*;
 use support::fixture;
 
@@ -264,6 +266,64 @@ fn skinning_follows_the_joints_and_once_clips_finish() {
 	run(&mut world, 0.1);
 	assert!(!world.needs_frame());
 	assert_eq!(parts(&hits(&mut world, -0.65, 0.8)), ["body"]);
+}
+
+/// The rig's arm turned `degrees` about z, as a host that poses it would.
+fn raised(world: &mut World, degrees: f32) -> bool {
+	let asset = Asset::from_slice(&fixture::rig()).unwrap();
+	let arm = asset.parts().position(|part| part.name == "arm").unwrap();
+	let rest = asset.parts().nth(arm).unwrap().rest;
+	let turn = PartPose {
+		rotation: Quat::from_rotation_z(degrees.to_radians()),
+		..rest
+	};
+	world.pose_model(FIGURE, [(arm, turn), (usize::MAX, turn)])
+}
+
+#[test]
+fn a_host_reads_a_models_parts_and_where_a_clip_puts_them() {
+	let asset = Asset::from_slice(&fixture::rig()).unwrap();
+	let parts: Vec<Part<'_>> = asset.parts().collect();
+	assert_eq!(parts[2].name, "arm");
+	assert_eq!(parts[2].parent, Some(1));
+	assert_eq!(parts[0].parent, None);
+	assert_eq!(parts[2].rest.translation, Vec3::new(0.0, 0.8, 0.0));
+
+	let end = asset.clip_pose("raise", 1.0).unwrap();
+	assert_eq!(end.len(), parts.len());
+	let quarter = Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+	assert!(end[2].rotation.dot(quarter).abs() > 0.999_999);
+	assert_eq!(end[1], parts[1].rest);
+	assert_eq!(asset.clip_pose("rise", 1.0), None);
+}
+
+#[test]
+fn a_host_holds_a_model_in_its_own_pose_until_it_lets_go() {
+	let mut world = scene();
+	assert!(!world.pose_model(NodeId(99), []), "there is no such node");
+	assert!(raised(&mut world, 90.0));
+	assert!(world.needs_frame());
+	world.advance(0.0);
+	assert_eq!(parts(&hits(&mut world, -0.65, 0.8)), ["body"]);
+	assert!(!world.needs_frame(), "a pose that is held asks for nothing");
+
+	// A clip that moves the same arm does not take it over.
+	world.apply([Op::Play {
+		node: FIGURE,
+		play: Play::new("bob").once(),
+	}]);
+	run(&mut world, 1.1);
+	assert_eq!(parts(&hits(&mut world, -0.65, 0.8)), ["body"]);
+
+	world.release_model(FIGURE);
+	assert!(world.needs_frame());
+	world.advance(0.0);
+	assert!(hits(&mut world, -0.65, 0.8).is_empty());
+
+	let (node, asset, at) = world.models().next().unwrap();
+	assert_eq!((node, at), (FIGURE, Transform::IDENTITY));
+	assert!(asset.clip_names().any(|name| name == "raise"));
+	assert_eq!(world.models().count(), 1);
 }
 
 #[test]
