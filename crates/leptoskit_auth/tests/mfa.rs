@@ -75,7 +75,7 @@ fn auth(db: &Db, mailbox: &Mailbox) -> Auth {
 async fn email(auth: &Auth, mailbox: &Mailbox, address: &str, request: &RequestInfo) -> SignInStep {
 	auth.send_email_code(address, request).await.unwrap();
 	let mail = mailbox.latest_to(address).unwrap();
-	let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+	let code = mail.code().unwrap().to_owned();
 	auth.verify_email_code(address, &code, request)
 		.await
 		.unwrap()
@@ -641,9 +641,7 @@ async fn repeated_wrong_second_factors_lock_the_account_and_email_it() {
 		let code = mailbox
 			.latest_to("ada@example.com")
 			.unwrap()
-			.subject
-			.rsplit(' ')
-			.next()
+			.code()
 			.unwrap()
 			.to_owned();
 		assert!(matches!(

@@ -171,7 +171,7 @@ impl Shop {
 			.await
 			.unwrap();
 		let mail = mailbox.latest_to("bo@notes.test").unwrap();
-		let code = mail.subject.rsplit(' ').next().unwrap();
+		let code = mail.code().unwrap();
 		let bo = auth
 			.verify_email_code("bo@notes.test", code, &RequestInfo::default())
 			.await

@@ -230,7 +230,7 @@ async fn app_sessions_keep_direct_access_without_granting_mcp_or_confirmation_au
 	let info = RequestInfo::default();
 	auth.send_email_code(email, &info).await.unwrap();
 	let mail = mailbox.latest_to(email).unwrap();
-	let code = mail.subject.split_whitespace().next_back().unwrap();
+	let code = mail.code().unwrap();
 
 	let signed = auth
 		.verify_email_code(email, code, &info)

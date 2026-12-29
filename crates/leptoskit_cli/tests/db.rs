@@ -1061,10 +1061,7 @@ fn the_auth_scaffold_signs_people_in() {
 		)
 	});
 	let mail = ready.then(|| request(&address, "GET", "/_leptoskit/mail", ""));
-	let code = mail.as_ref().and_then(|(_, body)| {
-		let start = body.find("sign-in code: ")? + "sign-in code: ".len();
-		Some(body[start..start + 9].to_owned())
-	});
+	let code = mail.as_ref().and_then(|(_, body)| code_in(body));
 
 	let verified = code.as_ref().map(|code| {
 		exchange(
@@ -1718,15 +1715,25 @@ fn native_origins(root: &Path) -> Vec<String> {
 fn latest_code(address: &str) -> String {
 	let (status, body) = request(address, "GET", "/_leptoskit/mail", "");
 	assert_eq!(status, 200, "{body}");
-	let marker = "sign-in code: ";
-	let start = body
-		.find(marker)
-		.unwrap_or_else(|| panic!("no sign-in code in the mailbox: {body}"))
-		+ marker.len();
-	body[start..]
-		.chars()
-		.take_while(|character| character.is_ascii_alphanumeric() || *character == '-')
-		.collect()
+	code_in(&body).unwrap_or_else(|| panic!("no sign-in code in the mailbox: {body}"))
+}
+
+/// The first code in the mailbox's page, whose newest email is first: a
+/// line of its own in the email's text, such as `K7QM-R2XD`.
+fn code_in(page: &str) -> Option<String> {
+	page.lines()
+		.find(|line| {
+			line.len() == 9
+				&& line.split_once('-').is_some_and(|(first, second)| {
+					[first, second].into_iter().all(|half| {
+						half.len() == 4
+							&& half
+								.bytes()
+								.all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+					})
+				})
+		})
+		.map(str::to_owned)
 }
 
 /// Signs in through the generated screen, the real server, and the

@@ -27,6 +27,7 @@ use axum::body::Body;
 use axum::http::Request;
 use axum::http::StatusCode;
 use axum::http::header;
+use demo_pages::model::code_in;
 use demo_service::activity::Analytics;
 use demo_service::generation;
 use demo_service::site;
@@ -287,13 +288,9 @@ async fn inbox_with_pass(router: &Router, pass: &str) -> Value {
 	inbox(&mut browser, router).await
 }
 
-/// The code a subject carries.
-fn code_of(subject: &str) -> String {
-	subject
-		.rsplit(' ')
-		.next()
-		.expect("a subject with a code")
-		.to_owned()
+/// The code a message's text carries.
+fn code_of(text: &str) -> String {
+	code_in(text).expect("a text with a code").to_owned()
 }
 
 /// The inbox view of the browser's only unclaimed person, then a real
@@ -325,7 +322,7 @@ async fn sign_in_address(browser: &mut Browser, router: &Router, address: &str) 
 		.iter()
 		.find(|message| message["to"].as_str() == Some(address))
 		.expect("the code arrives");
-	let code = code_of(message["subject"].as_str().expect("a subject"));
+	let code = code_of(message["text"].as_str().expect("a text"));
 
 	let verified = browser
 		.post_json(
@@ -1043,9 +1040,9 @@ async fn a_reopen_reports_unavailable_receipts_and_still_signs_in() -> Result<()
 	// The code that is actually readable signs in — on the instance that
 	// holds it.
 	let code = code_of(
-		reopened_view["messages"][0]["subject"]
+		reopened_view["messages"][0]["text"]
 			.as_str()
-			.expect("subject"),
+			.expect("a text"),
 	);
 	let mut reopened_browser = Browser::default();
 	reopened_browser
@@ -1093,7 +1090,7 @@ async fn an_unminted_address_creates_no_account() -> Result<()> {
 	let sent = send_code(&mut ada, &built.router, &address).await;
 	assert_eq!(sent.status(), StatusCode::NO_CONTENT);
 	let view = inbox(&mut ada, &built.router).await;
-	let code = code_of(view["messages"][0]["subject"].as_str().expect("subject"));
+	let code = code_of(view["messages"][0]["text"].as_str().expect("a text"));
 
 	let deleted = demo_service::visitors::DemoPerson::query()
 		.filter(|person| {
@@ -1929,7 +1926,7 @@ async fn stale_passes_and_lost_mail_are_named_without_leaking_codes() -> Result<
 		StatusCode::NO_CONTENT
 	);
 	let held = inbox(&mut ada, &built.router).await;
-	let code = code_of(held["messages"][0]["subject"].as_str().expect("subject"));
+	let code = code_of(held["messages"][0]["text"].as_str().expect("a text"));
 
 	// The sending process still holds it: the page says how many, not what.
 	let here = text_body(ada.get(&built.router, SITE_ORIGIN, "/sign-in?as=ada").await).await;

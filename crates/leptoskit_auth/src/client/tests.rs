@@ -100,7 +100,7 @@ impl Server {
 	/// The code in the newest email to `address`.
 	fn code_to(&self, address: &str) -> String {
 		let mail = self.mailbox.latest_to(address).unwrap();
-		mail.subject.rsplit(' ').next().unwrap().to_owned()
+		mail.code().unwrap().to_owned()
 	}
 
 	/// Makes every access token the server issued stop working, as time

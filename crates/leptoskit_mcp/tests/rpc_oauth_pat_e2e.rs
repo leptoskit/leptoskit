@@ -242,7 +242,7 @@ impl E2eApp {
 			.unwrap();
 		assert_eq!(sent.status(), StatusCode::NO_CONTENT);
 		let mail = self.mailbox.latest_to(email).unwrap();
-		let code = mail.subject.rsplit(' ').next().unwrap().to_owned();
+		let code = mail.code().unwrap().to_owned();
 		let verify = self
 			.router
 			.clone()

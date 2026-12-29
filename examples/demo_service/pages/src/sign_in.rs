@@ -632,7 +632,7 @@ impl Page {
 			Stage::Sent => state.letters.with_untracked(|letters| {
 				letters
 					.last()
-					.is_some_and(|letter| code_in(&letter.subject).is_some())
+					.is_some_and(|letter| code_in(&letter.text).is_some())
 			}),
 			Stage::Choose | Stage::Ready => false,
 		};
@@ -1390,7 +1390,7 @@ fn meta(term: &str, value: &str, mono: bool) -> Element {
 /// One message. The newest shows its text and offers its code; an older one
 /// is struck through, because a newer code stops it working.
 fn letter(page: &Page, letter: &Letter, current: bool) -> Element {
-	let code = code_in(&letter.subject).map(|code| {
+	let code = code_in(&letter.text).map(|code| {
 		let action = if current {
 			let page = page.clone();
 			let filled = code.to_owned();
