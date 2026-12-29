@@ -27,6 +27,7 @@
 pub mod anim_ik;
 pub mod audio;
 pub mod character;
+mod collider_index;
 pub mod ecs;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod font;
