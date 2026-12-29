@@ -3,6 +3,8 @@
 
 #[path = "support/figure.rs"]
 mod figure;
+#[path = "support/rig.rs"]
+mod rig;
 
 use std::f32::consts::FRAC_PI_2;
 use std::sync::Arc;
@@ -15,45 +17,32 @@ use glam::Vec3;
 use leptoskit_game::Body;
 use leptoskit_game::BodyNames;
 use leptoskit_game::Character;
-use leptoskit_game::CharacterPlugin;
 use leptoskit_game::Cue;
-use leptoskit_game::Entity;
-use leptoskit_game::GameApp;
 use leptoskit_game::Motion;
 use leptoskit_game::Motions;
 use leptoskit_game::Stage;
 use leptoskit_game::Transform3d;
 use leptoskit_game::World;
 use leptoskit_game::set_parent;
-
-const STEP: f32 = 1.0 / 60.0;
+use rig::JOINTS;
+use rig::Rig;
+use rig::STEP;
+use rig::follow_motion;
+use rig::still;
 
 /// Marks the entity that carries a character.
 struct Carrier;
 
-const JOINTS: [&str; 18] = [
-	"pelvis",
-	"spine_01",
-	"spine_02",
-	"head",
-	"upperarm_l",
-	"lowerarm_l",
-	"hand_l",
-	"upperarm_r",
-	"lowerarm_r",
-	"hand_r",
-	"thigh_l",
-	"calf_l",
-	"foot_l",
-	"ball_l",
-	"thigh_r",
-	"calf_r",
-	"foot_r",
-	"ball_r",
-];
-
 fn body(size: f32) -> Arc<Body> {
 	Arc::new(Body::new(&figure::figure(size)).unwrap())
+}
+
+fn adult(
+	cue: impl Into<Cue>,
+	drive: impl Fn(&mut Character, &mut Transform3d) + Send + Sync + 'static,
+) -> Rig {
+	let character = Character::new(&body(1.0), &motions()).playing(cue);
+	Rig::new(character, drive)
 }
 
 /// Every motion the figure has, all from an adult.
@@ -69,90 +58,6 @@ fn motions() -> Arc<Motions> {
 	Arc::new(motions.into_iter().fold(Motions::new(), add))
 }
 
-/// How a test moves its character in one step.
-type Drive = fn(&mut Character, &mut Transform3d);
-
-/// An app with one character, moved by `drive` in every fixed step.
-struct Rig {
-	app: GameApp,
-	entity: Entity,
-}
-
-impl Rig {
-	fn new(character: Character, drive: Drive) -> Self {
-		let mut app = GameApp::new();
-		// The plugin comes first, so that the character would lag by a step if
-		// it ran along with the movement.
-		app.add_plugin(CharacterPlugin).add_fn(
-			Stage::FixedUpdate,
-			"drive",
-			move |world: &mut World| {
-				world.for_each::<(&mut Character, &mut Transform3d)>(|(character, place)| {
-					drive(character, place);
-				});
-			},
-		);
-		let entity = app.world_mut().spawn((Transform3d::IDENTITY, character));
-
-		Self { app, entity }
-	}
-
-	fn adult(cue: impl Into<Cue>, drive: Drive) -> Self {
-		let body = body(1.0);
-		let character = Character::new(&body, &motions()).playing(cue);
-		Self::new(character, drive)
-	}
-
-	fn steps(&mut self, count: usize) {
-		for _ in 0..count {
-			self.app.step_fixed();
-		}
-	}
-
-	fn seconds(&mut self, seconds: f32) {
-		self.steps((seconds / STEP).round() as usize);
-	}
-
-	fn character(&self) -> &Character {
-		self.app
-			.world()
-			.get_component::<Character>(self.entity)
-			.unwrap()
-	}
-
-	fn character_mut(&mut self) -> &mut Character {
-		self.app
-			.world_mut()
-			.get_component_mut::<Character>(self.entity)
-			.unwrap()
-	}
-
-	fn place(&self) -> Transform3d {
-		*self
-			.app
-			.world()
-			.get_component::<Transform3d>(self.entity)
-			.unwrap()
-	}
-
-	/// A bone's place in the world.
-	fn bone(&self, name: &str) -> Vec3 {
-		let bone = self.character().bone(name).unwrap();
-		let place = self.place();
-		place.translation + place.rotation * (bone.translation * place.scale)
-	}
-
-	fn joints(&self) -> Vec<Vec3> {
-		JOINTS.iter().map(|name| self.bone(name)).collect()
-	}
-}
-
-fn still(_: &mut Character, _: &mut Transform3d) {}
-
-fn follow_motion(character: &mut Character, place: &mut Transform3d) {
-	*place = character.stride(STEP).from_place(place);
-}
-
 fn furthest(from: &[Vec3], to: &[Vec3]) -> f32 {
 	from.iter()
 		.zip(to)
@@ -162,7 +67,7 @@ fn furthest(from: &[Vec3], to: &[Vec3]) -> f32 {
 
 #[test]
 fn plays_a_motion_by_its_name_and_loops_it() {
-	let mut rig = Rig::adult("stand", still);
+	let mut rig = adult("stand", still);
 	assert_eq!(rig.character().motion(), Some("stand"));
 	rig.seconds(0.5);
 	let breathing_in = rig.joints();
@@ -170,25 +75,26 @@ fn plays_a_motion_by_its_name_and_loops_it() {
 	assert!(furthest(&breathing_in, &rig.joints()) > 0.01);
 	rig.seconds(1.0);
 	assert!(furthest(&breathing_in, &rig.joints()) < 1.0e-3);
+
 	assert!(!rig.character().is_finished());
 }
 
 #[test]
 fn starts_part_way_in_and_plays_at_the_speed_it_is_told() {
-	let mut from_the_start = Rig::adult("stand", still);
+	let mut from_the_start = adult("stand", still);
 	from_the_start.seconds(0.6);
-	let half_way = Rig::adult(Cue::new("stand").from(0.3), still);
+	let half_way = adult(Cue::new("stand").from(0.3), still);
 	assert!((half_way.character().phase() - 0.3).abs() < 1.0e-6);
 	assert!(furthest(&from_the_start.joints(), &half_way.joints()) < 1.0e-3);
 
-	let mut twice = Rig::adult(Cue::new("stand").speed(2.0), still);
+	let mut twice = adult(Cue::new("stand").speed(2.0), still);
 	twice.seconds(0.3);
 	assert!(furthest(&from_the_start.joints(), &twice.joints()) < 1.0e-3);
 }
 
 #[test]
 fn a_motion_that_plays_once_holds_its_end() {
-	let mut rig = Rig::adult("wave", still);
+	let mut rig = adult("wave", still);
 	rig.seconds(0.9);
 	assert!(!rig.character().is_finished());
 	rig.seconds(0.2);
@@ -196,6 +102,7 @@ fn a_motion_that_plays_once_holds_its_end() {
 	let end = rig.joints();
 	rig.character_mut().play("wave");
 	rig.seconds(0.5);
+
 	assert_eq!(end, rig.joints(), "asking again changes nothing");
 
 	rig.character_mut().play(Cue::new("wave").again().over(0.1));
@@ -206,8 +113,8 @@ fn a_motion_that_plays_once_holds_its_end() {
 
 #[test]
 fn half_the_speed_takes_half_the_steps() {
-	let phase_after = |drive: Drive| {
-		let mut rig = Rig::adult("walk", drive);
+	let phase_after = |drive: fn(&mut Character, &mut Transform3d)| {
+		let mut rig = adult("walk", drive);
 		// One step tells it where it is, and the next how it moves.
 		rig.steps(1);
 		let start = rig.character().phase();
@@ -217,6 +124,7 @@ fn half_the_speed_takes_half_the_steps() {
 	let full = phase_after(|_, place| place.translation.z += WALK_SPEED * STEP);
 	let half = phase_after(|_, place| place.translation.z += WALK_SPEED * STEP / 2.0);
 	let none = phase_after(still);
+
 	let back = phase_after(|_, place| place.translation.z -= WALK_SPEED * STEP / 2.0);
 	assert!((full - 0.5).abs() < 0.01, "{full}");
 	assert!((half - 0.25).abs() < 0.01, "{half}");
@@ -254,12 +162,12 @@ fn slide(rig: &mut Rig, seconds: f32) -> f32 {
 
 #[test]
 fn feet_stay_put_at_any_pace_and_on_a_curve() {
-	let mut straight = Rig::adult("walk", follow_motion);
+	let mut straight = adult("walk", follow_motion);
 	let own_pace = slide(&mut straight, 3.0);
 	assert!((straight.place().translation.z - 3.0 * WALK_SPEED).abs() < 0.05);
 	assert!(own_pace < 0.004, "{own_pace}");
 
-	let mut slow = Rig::adult("walk", |_, place| {
+	let mut slow = adult("walk", |_, place| {
 		place.translation.z += WALK_SPEED * STEP * 0.6;
 	});
 	let slow = slide(&mut slow, 3.0);
@@ -280,7 +188,7 @@ fn a_child_walks_with_an_adults_motion_at_its_own_size() {
 
 #[test]
 fn the_hips_stay_over_the_character_through_a_walk() {
-	let mut rig = Rig::adult("walk", follow_motion);
+	let mut rig = adult("walk", follow_motion);
 
 	for _ in 0..60 {
 		rig.steps(1);
@@ -313,20 +221,20 @@ fn a_clip_that_walks_on_the_spot_is_told_what_it_covers() {
 
 #[test]
 fn a_cut_ends_a_change_that_is_under_way() {
-	let mut rig = Rig::adult("walk", still);
+	let mut rig = adult("walk", still);
 	rig.character_mut().play(Cue::new("wave").over(2.0));
 	rig.seconds(0.2);
 	rig.character_mut().play(Cue::new("stand").over(0.0));
 	rig.steps(1);
 
-	let mut fresh = Rig::adult("stand", still);
+	let mut fresh = adult("stand", still);
 	fresh.steps(1);
 	assert!(furthest(&rig.joints(), &fresh.joints()) < 1.0e-5);
 }
 
 #[test]
 fn a_turn_on_the_spot_turns_the_character_when_it_is_followed() {
-	let mut rig = Rig::adult("turn", follow_motion);
+	let mut rig = adult("turn", follow_motion);
 	rig.seconds(1.2);
 	let ahead = rig.place().rotation * Vec3::Z;
 	assert!(ahead.distance(Vec3::X) < 0.02, "{ahead}");
@@ -342,7 +250,7 @@ fn a_character_can_start_turned_and_scaled() {
 		rotation: Quat::from_rotation_y(FRAC_PI_2),
 		scale: Vec3::splat(2.0),
 	};
-	let mut rig = Rig::adult("walk", follow_motion);
+	let mut rig = adult("walk", follow_motion);
 	*rig.app
 		.world_mut()
 		.get_component_mut::<Transform3d>(rig.entity)
@@ -358,11 +266,11 @@ fn a_character_can_start_turned_and_scaled() {
 
 #[test]
 fn a_character_walks_when_what_carries_it_moves() {
-	let mut free = Rig::adult("walk", |_, place| place.translation.z += WALK_SPEED * STEP);
+	let mut free = adult("walk", |_, place| place.translation.z += WALK_SPEED * STEP);
 	free.steps(20);
 
 	// As a controller does: its middle is above the ground, and it is turned.
-	let mut passenger = Rig::adult("walk", still);
+	let mut passenger = adult("walk", still);
 	let turn = Quat::from_rotation_y(2.0);
 	let world = passenger.app.world_mut();
 	let carrier = world.spawn((
@@ -387,6 +295,7 @@ fn a_character_walks_when_what_carries_it_moves() {
 			});
 		});
 	passenger.steps(20);
+
 	let (free, passenger) = (free.character().phase(), passenger.character().phase());
 	assert!(
 		free > 0.3 && (free - passenger).abs() < 1.0e-3,
@@ -396,7 +305,7 @@ fn a_character_walks_when_what_carries_it_moves() {
 
 #[test]
 fn a_teleport_takes_no_steps() {
-	let mut rig = Rig::adult("walk", follow_motion);
+	let mut rig = adult("walk", follow_motion);
 	rig.seconds(0.5);
 	let before = rig.character().phase();
 	rig.app
@@ -437,7 +346,7 @@ struct Suddenness {
 /// Starts and stops the walk at fifty random moments, some in the middle of
 /// the change before. With no fade it cuts; without `mashing` it only walks.
 fn mash(fade: f32, mashing: bool) -> Suddenness {
-	let mut rig = Rig::adult(if mashing { "stand" } else { "walk" }, follow_motion);
+	let mut rig = adult(if mashing { "stand" } else { "walk" }, follow_motion);
 	let mut dice = Dice(7);
 	let own = |rig: &Rig| -> Vec<Vec3> {
 		JOINTS
@@ -499,7 +408,7 @@ fn changing_motion_fifty_times_at_random_never_jumps() {
 #[test]
 fn the_same_start_gives_the_same_poses() {
 	let run = || {
-		let mut rig = Rig::adult("stand", follow_motion);
+		let mut rig = adult("stand", follow_motion);
 		let mut poses = Vec::new();
 
 		for motion in ["walk", "wave", "walk", "stand"] {
@@ -519,7 +428,7 @@ fn the_same_start_gives_the_same_poses() {
 
 #[test]
 fn a_name_there_is_no_motion_of_changes_nothing() {
-	let mut rig = Rig::adult("stand", still);
+	let mut rig = adult("stand", still);
 	rig.character_mut().play("moonwalk");
 	assert_eq!(rig.character().motion(), Some("stand"));
 	assert_eq!(rig.character().bone("tail"), None);
@@ -527,7 +436,7 @@ fn a_name_there_is_no_motion_of_changes_nothing() {
 
 #[test]
 fn asking_for_what_plays_takes_back_a_change() {
-	let mut rig = Rig::adult("walk", follow_motion);
+	let mut rig = adult("walk", follow_motion);
 	rig.seconds(0.3);
 	let phase = rig.character().phase();
 	rig.character_mut().play("stand");
@@ -570,9 +479,10 @@ fn a_model_without_legs_by_those_names_still_moves() {
 	let motions = Arc::new(Motions::from_model(&body).unwrap());
 	assert_eq!(
 		motions.names().collect::<Vec<_>>(),
-		["stand", "walk", "wave", "turn"]
+		["stand", "walk", "amble", "wave", "turn", "roll"]
 	);
 	assert!((motions.duration("walk").unwrap() - 3.0).abs() < 1.0e-4);
+
 	let mut rig = Rig::new(
 		Character::new(&body, &motions).playing("walk"),
 		follow_motion,

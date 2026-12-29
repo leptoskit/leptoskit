@@ -2,7 +2,8 @@
 //!
 //! The clips are worked out, not captured, so that what a test measures is
 //! known: through every stance of the walk the foot is still and flat on the
-//! ground, exactly.
+//! ground, exactly. The clip `amble` is the same walk done badly: its feet
+//! slide by [`DRIFT`] while they stand, and its toes go through the ground.
 
 #![allow(dead_code)]
 
@@ -14,6 +15,7 @@ use std::sync::Arc;
 use glam::Quat;
 use glam::Vec3;
 use leptoskit_3d::Asset;
+use leptoskit_3d::ClipLabel;
 
 /// Metres a second the adult walks at.
 pub const WALK_SPEED: f32 = 1.3;
@@ -21,6 +23,17 @@ pub const WALK_SPEED: f32 = 1.3;
 pub const WALK_CYCLE: f32 = 1.0;
 /// The share of a cycle a foot is on the ground.
 pub const STANCE: f32 = 0.6;
+
+/// How far a foot of `amble` slides while it stands, in metres.
+pub const DRIFT: f32 = 0.05;
+/// The share of a cycle after which its heel comes up.
+pub const HEEL_STANCE: f32 = 0.42;
+/// How far that heel comes up, in radians.
+pub const HEEL_UP: f32 = 0.6;
+/// How far the left arm and hand of `roll` are rolled, in radians.
+pub const ROLLED: f32 = 1.0;
+/// How often the walking clips repeat their cycle.
+const CYCLES: u8 = 3;
 
 const RATE: f32 = 30.0;
 const THIGH: f32 = 0.42;
@@ -32,7 +45,7 @@ const HIP_DROP: f32 = 0.02;
 /// Name, parent, and place in the parent, in metres. The parents of the hips
 /// are not here: the hips hang from a root that turns the model upright, as
 /// files from tools that have `Z` up do.
-const BONES: [(&str, usize, [f32; 3]); 18] = [
+const BONES: [(&str, usize, [f32; 3]); 21] = [
 	("pelvis", 0, [0.0, HIPS, 0.0]),
 	("spine_01", 0, [0.0, 0.1, 0.0]),
 	("spine_02", 1, [0.0, 0.2, 0.0]),
@@ -51,7 +64,27 @@ const BONES: [(&str, usize, [f32; 3]); 18] = [
 	("calf_r", 14, [0.0, -THIGH, 0.0]),
 	("foot_r", 15, [0.0, -CALF, 0.0]),
 	("ball_r", 16, [0.0, 0.01 - ANKLE, 0.13]),
+	("upperarm_twist_01_l", 4, [0.0, -0.07, 0.0]),
+	("lowerarm_twist_01_l", 5, [0.0, -0.17, 0.0]),
+	("thigh_twist_01_l", 10, [0.0, -0.1, 0.0]),
 ];
+
+/// The least and the greatest corner of the box a bone wears.
+type Shape = [[f32; 3]; 2];
+
+const JOINT: Shape = [[-0.03; 3], [0.03; 3]];
+/// From the back of the heel to the ball, with the sole on the ground.
+const FOOT: Shape = [[-0.04, -ANKLE, -0.06], [0.04, -0.02, 0.13]];
+const TOES: Shape = [[-0.04, -0.01, -0.02], [0.04, 0.02, 0.06]];
+
+/// The mesh a bone wears: its index in `[JOINT, FOOT, TOES]`.
+fn mesh(bone: &str) -> usize {
+	match bone {
+		"foot_l" | "foot_r" => 1,
+		"ball_l" | "ball_r" => 2,
+		_ => 0,
+	}
+}
 
 /// One moment of a clip: where the hips are, and each bone's turn.
 struct Stance {
@@ -70,6 +103,18 @@ impl Stance {
 	fn turn(&mut self, bone: &str, turn: Quat) {
 		let index = BONES.iter().position(|(name, ..)| *name == bone);
 		self.turns[index.expect("the figure has the bone")] = turn;
+	}
+
+	/// The same with the heel up by `pitch` radians, over a ball that stays
+	/// down. The toes do not bend, as in a clip nobody has cleaned.
+	fn leg_on_its_ball(&mut self, side: &str, ahead: f32, below: f32, pitch: f32) {
+		let joint = Vec3::from_array(BONES[13].2);
+		let up = joint - Quat::from_rotation_x(pitch) * joint;
+		self.leg(side, ahead + up.z, below - up.y);
+		let foot = format!("foot_{side}");
+		let index = BONES.iter().position(|(name, ..)| *name == foot);
+		let turn = self.turns[index.expect("the figure has feet")];
+		self.turn(&foot, turn * Quat::from_rotation_x(pitch));
 	}
 
 	/// Bends a leg so that its ankle is `ahead` of the hip joint and `below`
@@ -116,6 +161,7 @@ fn walk(time: f32) -> Stance {
 			let eased = swing * swing * (3.0 - 2.0 * swing);
 			(half * (2.0 * eased - 1.0), 0.1 * (swing * PI).sin())
 		};
+
 		stance.leg(side, ahead, stance.hips.y - HIP_DROP - ANKLE - lift);
 	}
 
@@ -123,6 +169,43 @@ fn walk(time: f32) -> Stance {
 	stance.turn("upperarm_l", Quat::from_rotation_x(swing));
 	stance.turn("upperarm_r", Quat::from_rotation_x(-swing));
 	stance.turn("spine_01", Quat::from_rotation_y(0.1 * (phase * TAU).cos()));
+	stance
+}
+
+/// The walk again, with feet that slide and heels that come up.
+fn amble(time: f32) -> Stance {
+	let mut stance = walk(time);
+	let phase = time / WALK_CYCLE;
+	let half = WALK_SPEED * WALK_CYCLE * STANCE / 2.0;
+
+	for (side, start) in [("l", 0.0), ("r", 0.5)] {
+		let phase = (phase - start).rem_euclid(1.0);
+		let below = stance.hips.y - HIP_DROP - ANKLE;
+
+		if phase < STANCE {
+			let slid = DRIFT * phase / STANCE;
+			let late = ((phase - HEEL_STANCE) / (STANCE - HEEL_STANCE)).max(0.0);
+			let ahead = half - phase * WALK_SPEED * WALK_CYCLE + slid;
+			stance.leg_on_its_ball(side, ahead, below, HEEL_UP * late);
+		} else {
+			let swing = (phase - STANCE) / (1.0 - STANCE);
+			let eased = swing * swing * (3.0 - 2.0 * swing);
+
+			let ahead = half * (2.0 * eased - 1.0) + DRIFT * (1.0 - eased);
+			let lift = 0.1 * (swing * PI).sin();
+			let pitch = HEEL_UP * (1.0 - swing).powi(3);
+			stance.leg_on_its_ball(side, ahead, below - lift, pitch);
+		}
+	}
+
+	stance
+}
+
+/// Stands with the left arm rolled, and the left hand against it.
+fn roll(_: f32) -> Stance {
+	let mut stance = stand(0.0);
+	stance.turn("upperarm_l", Quat::from_rotation_y(ROLLED));
+	stance.turn("hand_l", Quat::from_rotation_y(ROLLED));
 	stance
 }
 
@@ -165,30 +248,102 @@ fn turn(time: f32) -> Stance {
 /// A clip's name, its length in seconds, and how it stands at any of them.
 type Clip = (&'static str, f32, fn(f32) -> Stance);
 
+const CLIPS: [Clip; 6] = [
+	("stand", 2.0, stand),
+	("walk", CYCLES as f32 * WALK_CYCLE, walk),
+	("amble", CYCLES as f32 * WALK_CYCLE, amble),
+	("wave", 1.0, wave),
+	("turn", 1.0, turn),
+	("roll", 1.0, roll),
+];
+
 /// A figure `size` times as large as an adult, with the clips `stand` (2 s),
-/// `walk` (3 cycles), `wave` (1 s), and `turn` (90° left in 0.8 s, 1 s).
+/// `walk` and `amble` (3 cycles), `wave` (1 s), `turn` (90° left in 0.8 s,
+/// 1 s), and `roll`.
 pub fn figure(size: f32) -> Arc<Asset> {
-	let bytes = glb(
+	let file = glb(size, &CLIPS);
+	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))
+}
+
+/// The same with labels that say when its feet stand, in every clip but
+/// `turn`.
+pub fn labelled(size: f32) -> Arc<Asset> {
+	with_labels(
 		size,
-		&[
-			("stand", 2.0, stand),
-			("walk", 3.0 * WALK_CYCLE, walk),
-			("wave", 1.0, wave),
-			("turn", 1.0, turn),
+		[
+			("walk", contacts(STANCE)),
+			("amble", contacts(HEEL_STANCE)),
+			("stand", standing(0.0)),
+			("wave", standing(0.0)),
 		],
-	);
-	Arc::new(Asset::from_slice(&bytes).expect("the figure is a valid model"))
+	)
+}
+
+/// A figure whose heels come down so many seconds after the balls of its feet
+/// when it stands.
+pub fn on_its_toes(seconds: f32) -> Arc<Asset> {
+	with_labels(1.0, [("stand", standing(seconds))])
+}
+
+fn with_labels<const N: usize>(size: f32, clips: [(&str, Vec<ClipLabel>); N]) -> Arc<Asset> {
+	let mut file = glb(size, &CLIPS);
+
+	for (clip, labels) in clips {
+		file = Asset::label_clip(&file, clip, &labels).expect("the figure has the clip");
+	}
+
+	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))
+}
+
+/// When the feet of a walk stand. Their heels do for a share of the cycle.
+pub fn contacts(heels: f32) -> Vec<ClipLabel> {
+	let mut labels = Vec::new();
+
+	for (side, first) in [("l", 0.0), ("r", -0.5)] {
+		for cycle in 0..=CYCLES {
+			let start = first + f32::from(cycle);
+
+			for (part, share) in [("heel", heels), ("ball", STANCE)] {
+				labels.push(ClipLabel {
+					name: format!("{part}_{side}"),
+					start: (start * WALK_CYCLE).max(0.0),
+					end: ((start + share) * WALK_CYCLE).min(f32::from(CYCLES) * WALK_CYCLE),
+				});
+			}
+		}
+	}
+
+	labels.retain(|label| label.end > label.start);
+	labels
+}
+
+/// Both feet on the ground, their heels from `heels` seconds on.
+fn standing(heels: f32) -> Vec<ClipLabel> {
+	[
+		("heel_l", heels),
+		("ball_l", 0.0),
+		("heel_r", heels),
+		("ball_r", 0.0),
+	]
+	.map(|(name, start)| ClipLabel {
+		name: name.to_owned(),
+		start,
+		end: 2.0,
+	})
+	.into()
 }
 
 fn glb(size: f32, clips: &[Clip]) -> Vec<u8> {
 	let mut file = File::default();
 	let upright = Quat::from_rotation_x(-FRAC_PI_2);
-	let corners = [-0.03_f32, 0.03];
-	let points: Vec<f32> = (0..8)
-		.flat_map(|corner| [corner & 1, corner >> 1 & 1, corner >> 2])
-		.map(|side| corners[side] * size)
-		.collect();
-	let points = file.floats(&points, 3);
+	let points = [JOINT, FOOT, TOES].map(|shape| {
+		let points: Vec<f32> = (0..8)
+			.flat_map(|corner| [corner & 1, corner >> 1 & 1, corner >> 2])
+			.enumerate()
+			.map(|(index, side)| shape[side][index % 3] * size)
+			.collect();
+		file.floats(&points, 3)
+	});
 	let faces = file.indices(&[
 		0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6,
 		1, 3, 5, 3, 7, 5,
@@ -217,8 +372,10 @@ fn glb(size: f32, clips: &[Clip]) -> Vec<u8> {
 		} else {
 			format!(r#","children":{children:?}"#)
 		};
+
 		nodes.push(format!(
-			r#"{{"name":"{name}","mesh":0,"translation":{:?},"rotation":{:?}{children}}}"#,
+			r#"{{"name":"{name}","mesh":{},"translation":{:?},"rotation":{:?}{children}}}"#,
+			mesh(name),
 			place.to_array(),
 			turn.to_array()
 		));
@@ -247,6 +404,7 @@ fn glb(size: f32, clips: &[Clip]) -> Vec<u8> {
 						} else {
 							turn
 						};
+
 						turn.to_array()
 					})
 					.collect();
@@ -272,11 +430,16 @@ fn glb(size: f32, clips: &[Clip]) -> Vec<u8> {
 		})
 		.collect();
 
+	let meshes = points.map(|points| {
+		format!(r#"{{"primitives":[{{"attributes":{{"POSITION":{points}}},"indices":{faces}}}]}}"#)
+	});
+
 	file.finish(&format!(
 		r#""asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{}],
-"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{points}}},"indices":{faces}}}]}}],
+"meshes":[{}],
 "animations":[{}]"#,
 		nodes.join(","),
+		meshes.join(","),
 		animations.join(",")
 	))
 }
@@ -359,6 +522,7 @@ impl File {
 		words(&mut glb, &[2, 28 + json.len() + self.bytes.len()]);
 		words(&mut glb, &[json.len(), 0x4E4F_534A]);
 		glb.extend_from_slice(&json);
+
 		words(&mut glb, &[self.bytes.len(), 0x004E_4942]);
 		glb.extend_from_slice(&self.bytes);
 		glb

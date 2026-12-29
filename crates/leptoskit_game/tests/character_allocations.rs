@@ -11,9 +11,11 @@ use std::sync::Arc;
 
 use counters::ALLOCATIONS;
 use counters::COUNTING;
+use glam::Vec3;
 use leptoskit_game::Body;
 use leptoskit_game::Character;
 use leptoskit_game::CharacterPlugin;
+use leptoskit_game::Collider;
 use leptoskit_game::Cue;
 use leptoskit_game::GameApp;
 use leptoskit_game::Motion;
@@ -65,7 +67,7 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 /// The allocations of `frames` frames, in which each of `people` changes
 /// motion every ten.
 fn allocations(people: usize, frames: usize) -> usize {
-	let body = Arc::new(Body::new(&figure::figure(1.0)).unwrap());
+	let body = Arc::new(Body::new(&figure::labelled(1.0)).unwrap());
 	let motions = Arc::new(
 		Motions::new()
 			.with(&body, &Motion::new("stand"))
@@ -74,6 +76,9 @@ fn allocations(people: usize, frames: usize) -> usize {
 	);
 	let mut app = GameApp::new();
 	app.add_plugin(CharacterPlugin);
+	let floor = Transform3d::from_xyz(0.0, -0.5, 0.0);
+	app.world_mut()
+		.spawn((floor, Collider::cuboid(Vec3::new(50.0, 0.5, 50.0))));
 
 	for _ in 0..people {
 		let character = Character::new(&body, &motions).playing("stand");
