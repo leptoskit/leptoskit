@@ -90,7 +90,8 @@
 //! blends from one motion to the next like everything else.
 //! [`Character::set_face`] goes on top of that, by the name of a shape, and
 //! someone whose model has the shapes `eyeBlinkLeft` and `eyeBlinkRight` blinks
-//! without being told to. A face too far away to make out is left alone.
+//! without being told to. [`BodyNames::caps`] says what the face never does. A
+//! face too far away to make out is left alone.
 
 mod blend;
 mod body;
@@ -126,6 +127,7 @@ pub use cue::Cue;
 	allow(unused_imports)
 )]
 pub(crate) use drawn::pose_characters;
+pub use face::ShapeCap;
 use glam::Vec3;
 use leptoskit_3d::PartPose;
 pub use motion::Motion;
@@ -381,7 +383,9 @@ impl Character {
 	/// It goes on top of what the motion does with that shape, and a weight of
 	/// 0 leaves it to the motion again. Asking for the same on every step
 	/// changes nothing, and asking for something else on every step follows it,
-	/// `seconds` behind. That the model has no such shape is reported once.
+	/// `seconds` behind. What the face never does, it does not do for this
+	/// either: see [`BodyNames::caps`]. That the model has no such shape is
+	/// reported once.
 	pub fn set_face(&mut self, shape: &str, weight: f32, seconds: f32) {
 		match self.body.shape_named(shape) {
 			Some(shape) => self.face.set(shape, weight, seconds),
@@ -390,7 +394,7 @@ impl Character {
 	}
 
 	/// The weight of a shape of the face after the last step, with the motion,
-	/// [`Self::set_face`], and blinking all in it. `None` when the model has no
+	/// [`Self::set_face`], blinking, and the caps all in it. `None` when the model has no
 	/// such shape.
 	#[must_use]
 	pub fn face(&self, shape: &str) -> Option<f32> {
@@ -542,7 +546,7 @@ impl Character {
 		self.face.step(
 			seconds,
 			person.entity.to_bits(),
-			&self.body.eyelids,
+			(&self.body.eyelids, &self.body.caps),
 			&mut self.shown.face,
 		);
 	}
