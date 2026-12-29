@@ -674,6 +674,14 @@ pub enum ToneMapper {
 	AcesFitted = 2,
 	/// Extended Reinhard luma-preserving curve.
 	Reinhard = 3,
+	/// Blender's `AgX` view with its *Medium High Contrast* look, so that a
+	/// scene can be compared with its Blender render. Greys match to within
+	/// 1 in 255, and most colours to within 4; the purest blues and reds are
+	/// up to 40 away. [`Self::AgX`] is a different curve.
+	///
+	/// Set the same exposure in both. Blender's is in stops, and
+	/// [`Op::SetExposure`] is a multiplier: 2 to the power of the stops.
+	AgXMediumHighContrast = 4,
 }
 
 /// Dual-Kawase HDR bloom settings.
@@ -2156,6 +2164,7 @@ impl Op {
 					1 => ToneMapper::AgX,
 					2 => ToneMapper::AcesFitted,
 					3 => ToneMapper::Reinhard,
+					4 => ToneMapper::AgXMediumHighContrast,
 					_ => return Err(DecodeError("an unknown tonemapper")),
 				};
 
