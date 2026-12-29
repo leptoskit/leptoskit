@@ -122,7 +122,7 @@ pub fn worker_rbac(
 			rule("", &["nodes/proxy", "nodes/stats"], &["get"]),
 			rule(
 				"traefik.io",
-				&["middlewares", "ingressroutes"],
+				&["middlewares", "ingressroutes", "ingressroutetcps"],
 				&["list", "patch", "delete"],
 			),
 			rule("apps", &["deployments"], &["list", "patch", "delete"]),

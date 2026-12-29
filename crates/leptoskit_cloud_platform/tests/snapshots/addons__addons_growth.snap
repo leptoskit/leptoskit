@@ -470,7 +470,8 @@ expression: "files.iter().map(|(path, content)|\nformat!(\"# {path}\\n{content}\
       ],
       "resources": [
         "middlewares",
-        "ingressroutes"
+        "ingressroutes",
+        "ingressroutetcps"
       ],
       "verbs": [
         "list",
