@@ -59,6 +59,16 @@ function unsaved(app) {
 		: [];
 }
 
+/** How Calculator looked before the suite, which is how it leaves it. */
+let calculator = "";
+const calculatorMode = (context, ...mode) =>
+	context.sh("/usr/bin/defaults", [
+		mode.length ? "write" : "read",
+		APPS.Calculator,
+		"CalculatorMode",
+		...mode,
+	]).out.trim();
+
 /** Refuses an app that a person has open. */
 function mustBeClosed(context, app) {
 	if (running(context, app).length) {
@@ -231,6 +241,8 @@ export default {
 		}Use only the apps that the task names, and change nothing else. Reply with one short sentence that says what you did or found.`,
 	async before(context) {
 		if (context.remote) throw new Error("the Mac suite runs on the Mac itself");
+
+		calculator = calculatorMode(context);
 	},
 	attached: () => true,
 	async reset(context) {
@@ -274,6 +286,7 @@ export default {
 	},
 	async after(context) {
 		await this.reset(context);
+		if (calculator) calculatorMode(context, calculator);
 		rmSync(FOLDER, { recursive: true, force: true });
 	},
 	tasks: (context) => [
@@ -401,7 +414,12 @@ export default {
 			app: "Calculator",
 			skill: "menu",
 			prompt: "Switch the Calculator app to its scientific mode.",
-			setup: () => open(context, "Calculator"),
+			setup: () => {
+				mustBeClosed(context, "Calculator");
+				calculatorMode(context, "basic");
+
+				return open(context, "Calculator");
+			},
 			check: () =>
 				shows(
 					context,

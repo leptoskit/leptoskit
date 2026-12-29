@@ -297,9 +297,11 @@ impl ExecutionContext {
 
 				(tree, SnapshotSource::Driver)
 			}
-			TargetKind::Android | TargetKind::Macos => {
-				(self.driver()?.source()?, SnapshotSource::Driver)
-			}
+			TargetKind::Android => (self.driver()?.source()?, SnapshotSource::Driver),
+			TargetKind::Macos => (
+				mac::keep_line_breaks(&self.driver()?.source()?),
+				SnapshotSource::Driver,
+			),
 			kind => {
 				return Err(Error::Configuration(format!(
 					"snapshot is not supported on {} targets; use the `source` step instead",
@@ -1117,7 +1119,7 @@ pub(super) fn plain(name: &str) -> String {
 		.map(|letter| match letter {
 			'\u{2018}' | '\u{2019}' => '\'',
 			'\u{201c}' | '\u{201d}' => '"',
-			'\u{a0}' | '\u{202f}' => ' ',
+			'\u{a0}' | '\u{202f}' | '\n' => ' ',
 			'\u{2010}' | '\u{2011}' => '-',
 			other => other,
 		})
@@ -1214,6 +1216,21 @@ fn is_scrollable(entry: &RefEntry) -> bool {
 	matches!(entry.role.as_deref(), Some("scroll" | "list" | "webview"))
 }
 
+/// The input that has these words somewhere in its text.
+fn input_with<'a>(screen: &'a SnapshotResult, locator: &Locator) -> Option<&'a RefEntry> {
+	let Locator::Text(words) = locator else {
+		return None;
+	};
+
+	screen.shown.iter().find(|entry| {
+		entry.role.as_deref() == Some("textfield")
+			&& entry
+				.value
+				.as_ref()
+				.is_some_and(|text| text.contains(words.trim()))
+	})
+}
+
 fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 	let mut names: Vec<&str> = Vec::new();
 
@@ -1243,7 +1260,14 @@ fn missing(locator: &Locator, screen: &SnapshotResult) -> Error {
 		}
 	}
 
-	if way_to(screen, locator).is_some() {
+	if let Some(input) = input_with(screen, locator) {
+		let _ = write!(
+			message,
+			". It is a part of the text in {}. On a Mac, `cmd+f`, the text, `enter`, and `escape` \
+			 select it there",
+			snapshot::describe(input)
+		);
+	} else if way_to(screen, locator).is_some() {
 		message.push_str(". The page has it beside the screen, but scrolling didn't bring it in");
 	} else if screen.shown.iter().any(is_scrollable) {
 		message.push_str(". `scroll_to` looks for it on the rest of the page");
@@ -1330,6 +1354,24 @@ mod tests {
 		// What is called that comes first.
 		assert_eq!(found("Four"), ["Four"]);
 		assert!(found("three").is_empty());
+	}
+
+	/// No driver tells where a word in a text is.
+	#[test]
+	fn a_word_in_a_text_names_the_input_and_the_way_to_select_it() {
+		let screen = snapshot::render_snapshot(
+			r#"<XCUIElementTypeApplication type="XCUIElementTypeApplication" name="Demo" label="Demo" enabled="true" x="0" y="0" width="400" height="800"><XCUIElementTypeTextView type="XCUIElementTypeTextView" label="Note" value="Call the venue" enabled="true" x="0" y="0" width="400" height="50"/></XCUIElementTypeApplication>"#,
+			&SnapshotOptions::default(),
+		)
+		.unwrap();
+		let said = |text: &str| missing(&Locator::Text(text.to_owned()), &screen).to_string();
+
+		let venue = said("venue");
+		assert!(
+			venue.contains(r#"a part of the text in textfield "Note". On a Mac, `cmd+f`"#),
+			"{venue}"
+		);
+		assert!(!said("food").contains("a part of"));
 	}
 
 	#[test]

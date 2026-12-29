@@ -1535,6 +1535,28 @@ fn a_click_that_does_nothing_says_so() {
 	std::fs::remove_dir_all(artifacts).unwrap();
 }
 
+/// The driver writes a line break as it is, which XML takes for a space.
+#[test]
+fn a_text_on_a_mac_keeps_its_lines() {
+	let artifacts = scratch("mac-lines");
+	let note = r#"<XCUIElementTypeTextView elementType="52" identifier="" value="Call the venue
+Order food" label="" title="" enabled="true" selected="false" x="100" y="80" width="300" height="60"/></XCUIElementTypeWindow>"#;
+	let tree = mac_tree(200, "").replacen("</XCUIElementTypeWindow>", note, 1);
+	let (_, outcome) = on_a_still_window(
+		vec![look()],
+		Some("dev.example.app"),
+		&artifacts,
+		vec![screen("GET /session/s/source ", &tree)],
+	);
+
+	let shown = outcome.steps[0].text().unwrap();
+	assert!(
+		shown.contains(r#"textfield value="Call the venue\nOrder food""#),
+		"{shown}"
+	);
+	std::fs::remove_dir_all(artifacts).unwrap();
+}
+
 #[test]
 fn a_key_is_pressed_many_times_in_one_step() {
 	let press = |times: u32| Step::PressKey {

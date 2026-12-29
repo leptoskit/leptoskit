@@ -550,6 +550,19 @@ fn shown_places(root: Node<'_, '_>) -> Vec<Bounds> {
 	shown
 }
 
+/// The tree with the line breaks of its texts. The driver writes them as they
+/// are, and a line break between quotes counts as a space in XML.
+pub(super) fn keep_line_breaks(tree: &str) -> String {
+	tree.split('"')
+		.enumerate()
+		.map(|(index, part)| match index % 2 {
+			0 => part.to_owned(),
+			_ => part.replace('\n', "&#10;"),
+		})
+		.collect::<Vec<_>>()
+		.join("\"")
+}
+
 /// The tree without what Apple's Game Center lays over a game's window. Its
 /// button says something else every few seconds, whatever is clicked.
 pub(super) fn without_game_center(tree: &str) -> Cow<'_, str> {

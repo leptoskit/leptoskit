@@ -233,6 +233,8 @@ A command works with the app as it is and leaves it open, so nothing that wasn't
 
 **Text.** `enter-text` looks at the input afterwards, and types the text again if letters are missing. Programs that listen to the keyboard, such as launchers and dictation tools, sometimes swallow one. `type-text` doesn't look, because it only types where the focus is.
 
+macOS doesn't tell LeptosKit where a word in a text is, so you can't tap one by its name. Search for it to select it: `press-key cmd+f`, `type-text closed`, `press-key enter`, `press-key escape`.
+
 A line with characters outside of plain English text, such as é, →, or 🎉, is pasted, because many apps get those wrong when they are typed. LeptosKit puts the line on the Mac's clipboard, waits until the app has taken it, and then puts back what you had copied. If the app hangs, LeptosKit doesn't put it back, because the app could still paste it. On a Mac that you reach over the network it can put back only one text, picture, or link. A field that forbids pasting doesn't take such a line.
 
 **Scrolling.** `scroll` turns the wheel over the largest part of the front window that scrolls, or over the one that `--within` names. `scroll-to` looks through all of them.
