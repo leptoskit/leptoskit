@@ -3,6 +3,7 @@
 //! camera image.
 
 mod kept;
+mod meshes;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -22,7 +23,7 @@ use crate::casters::FrameCasters;
 use crate::gpu::Error;
 use crate::gpu::ForwardPlus;
 use crate::gpu::Gpu;
-use crate::gpu::Matter;
+use crate::gpu::MeshClass;
 use crate::gpu::Pipelines;
 use crate::gpu::Shared;
 use crate::gpu::Variant;
@@ -61,6 +62,7 @@ use crate::sky::SkyUniform;
 use crate::upload::*;
 use crate::world::World;
 use kept::Kept;
+use meshes::has_style;
 
 mod moved;
 use moved::Moved;
@@ -694,7 +696,7 @@ impl Draw {
 	/// Whether its material cuts parts of it out. Ground's never does.
 	fn is_masked(&self, assets: &[Arc<GpuAsset>]) -> bool {
 		!self.variant.blend
-			&& self.variant.matter != Matter::Ground
+			&& !self.variant.class.is_ground()
 			&& assets[self.asset].materials[self.material].masked
 	}
 }
@@ -1460,15 +1462,15 @@ impl FrameScratch {
 		}
 	}
 
-	/// What a part's material is made of. Prints are drawn from flat colours, not
-	/// from what is on the ground.
-	fn matter(&self, part: &Part<'_>, material: usize, sight: &Sight<'_>) -> Matter {
+	/// The class of a part's material. Prints are drawn from flat colours, not from
+	/// what is on the ground.
+	fn class(&self, part: &Part<'_>, material: usize, sight: &Sight<'_>) -> MeshClass {
 		if sight.print.is_some() {
-			return Matter::Ordinary;
+			return MeshClass::Plain;
 		}
 
 		let uploaded = &self.assets[part.slot].materials[material];
-		Matter::of(&part.asset.materials[material], uploaded)
+		MeshClass::of(&part.asset.materials[material], uploaded)
 	}
 
 	/// Adds one primitive's draw unless no view sees it, and its shadow unless
@@ -1618,7 +1620,7 @@ impl FrameScratch {
 		let item = Item {
 			view_mask,
 			variant: Variant {
-				matter: self.matter(part, primitive.material, sight),
+				class: self.class(part, primitive.material, sight),
 				skinned,
 				blend,
 				double_sided: material.double_sided,
@@ -1799,9 +1801,12 @@ pub struct Renderer {
 	/// What draws shadow maps, on its way from the thread that compiles it.
 	#[cfg(not(target_arch = "wasm32"))]
 	pending_lighting: Option<std::thread::JoinHandle<Option<ModernLightingState>>>,
-	/// Whether the frame is a picture to read back, which must be complete.
-	#[cfg(not(target_arch = "wasm32"))]
+	/// Whether the frame is a picture to read back, which must be complete. The
+	/// web has none.
 	still: bool,
+	/// The meshes that the last frame drew without their own pipelines, which a
+	/// thread was still on.
+	awaited: Vec<Variant>,
 	/// The scene's shadows, enabled only if this frame can draw them.
 	shadow_config: ShadowConfig,
 	shadow_plan: ShadowPlan,
@@ -1862,8 +1867,8 @@ impl Renderer {
 			modern_lighting_checked: false,
 			#[cfg(not(target_arch = "wasm32"))]
 			pending_lighting: None,
-			#[cfg(not(target_arch = "wasm32"))]
 			still: false,
+			awaited: Vec::new(),
 			shadow_config: ShadowConfig::default(),
 			shadow_plan: ShadowPlan::default(),
 			last_dt: 1.0 / 60.0,
@@ -2229,12 +2234,6 @@ impl Renderer {
 			effect.as_ref().map(|pass| pass.shore()),
 			phase,
 		);
-		let mut is_new = self.scratch.moved.is_new;
-
-		if let Some(over_time) = self.over_time.as_mut().filter(|_| smooths) {
-			let shadows = self.shadow_config.enabled;
-			is_new |= over_time.relit(&self.world.settings, &globals, self.data_gen, shadows);
-		}
 
 		let pipelines = if use_forward_plus {
 			let lighting = self.modern_lighting.as_ref().expect("checked above");
@@ -2261,12 +2260,22 @@ impl Renderer {
 		// Where the picture's own alpha says what shows through, an edge drawn by
 		// samples would count twice.
 		let covers_samples = samples > 1 && self.hides_all(target);
+		let styled = has_style(&self.world);
 		let FrameScratch { draws, assets, .. } = &mut self.scratch;
 
 		for draw in draws {
+			draw.variant = draw.variant.styled(styled);
 			draw.variant.covers_samples = covers_samples && draw.is_masked(assets);
-			self.shared
-				.compile_rare(self.gpu.device(), &pipelines, draw.variant);
+		}
+
+		let appears = self.compile_meshes(&pipelines, selection.is_some());
+		let moved = &mut self.scratch.moved;
+		moved.is_sudden |= appears;
+		let mut is_new = moved.is_new || appears;
+
+		if let Some(over_time) = self.over_time.as_mut().filter(|_| smooths) {
+			let shadows = self.shadow_config.enabled;
+			is_new |= over_time.relit(&self.world.settings, &globals, self.data_gen, shadows);
 		}
 
 		let outline_count = self
@@ -3403,7 +3412,14 @@ impl Renderer {
 
 		let gpu = self.gpu.clone();
 		let stencil = uses_stencil(&self.world);
-		let compile = move || shadow_map_lighting(&gpu, format, samples, stencil);
+		let waits = cfg!(target_arch = "wasm32") || self.frames == 0 || self.still;
+		// A frame that waits knows best which ones it draws with.
+		let meshes = if waits {
+			Vec::new()
+		} else {
+			self.expected_meshes()
+		};
+		let compile = move || shadow_map_lighting(&gpu, format, samples, stencil, &meshes);
 
 		#[cfg(target_arch = "wasm32")]
 		let lighting = compile();
@@ -3414,7 +3430,7 @@ impl Renderer {
 				.take()
 				.unwrap_or_else(|| std::thread::spawn(compile));
 
-			if self.frames > 0 && !self.still && !pending.is_finished() {
+			if !waits && !pending.is_finished() {
 				self.pending_lighting = Some(pending);
 				self.world.ask_for_frame();
 
@@ -3549,18 +3565,19 @@ fn uses_stencil(world: &World) -> bool {
 	)
 }
 
-/// The lighting of a scene with shadow maps. Its mesh pipelines for `format`
-/// are left where [`Shared`] keeps them.
+/// The lighting of a scene with shadow maps. Its pipelines for `format`, and
+/// those of them that draw `meshes`, are left where [`Shared`] keeps them.
 fn shadow_map_lighting(
 	gpu: &Gpu,
 	format: wgpu::TextureFormat,
 	samples: u32,
 	stencil: bool,
+	meshes: &[Variant],
 ) -> Option<ModernLightingState> {
 	let shared = gpu.shared();
 	let lighting =
 		ModernLightingState::new(gpu, &shared.morph_layout, &shared.material_layout, true)?;
-	shared.forward_plus_pipelines(
+	let pipelines = shared.forward_plus_pipelines(
 		gpu.device(),
 		ForwardPlus {
 			group3: lighting.group3_layout.clone(),
@@ -3570,6 +3587,11 @@ fn shadow_map_lighting(
 		samples,
 		stencil,
 	);
+
+	for variant in meshes {
+		shared.compile_mesh(gpu.device(), &pipelines, *variant);
+	}
+
 	Some(lighting)
 }
 
@@ -3861,7 +3883,10 @@ fn draw_meshes_inner<'a>(
 
 	for draw in draws.iter().filter(|draw| include(draw)) {
 		if current != Some(draw.variant) {
-			pass.set_pipeline(pipelines.mesh(draw.variant));
+			let Some(pipeline) = pipelines.mesh(draw.variant) else {
+				continue;
+			};
+			pass.set_pipeline(pipeline);
 			current = Some(draw.variant);
 		}
 
@@ -3887,7 +3912,7 @@ fn draw_meshes_inner<'a>(
 			let bind_group = material
 				.ground
 				.as_ref()
-				.filter(|_| draw.variant.matter == Matter::Ground)
+				.filter(|_| draw.variant.class.is_ground())
 				.unwrap_or(&material.bind_group);
 			pass.set_bind_group(1, bind_group, &[]);
 			current_mat = Some((draw.asset, draw.material));

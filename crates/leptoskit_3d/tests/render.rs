@@ -4524,6 +4524,46 @@ fn spawn_asset(renderer: &mut Renderer, id: u32, node: u32, asset: &Arc<Asset>) 
 	world.take_events();
 }
 
+/// A scene without a style is drawn with less of the mesh shader than one with
+/// lines inside its shapes. These lines are too faint to see.
+#[test]
+fn every_part_of_the_mesh_shader_draws_a_surface_the_same() {
+	let Some(gpu) = gpu() else { return };
+	let gloss = ProceduralMaterial::new()
+		.base_color([0.6, 0.2, 0.1, 1.0])
+		.roughness(0.3);
+	let faint = Ink {
+		width: 0.0,
+		facing: 1.0e-6,
+		..Ink::default()
+	};
+
+	for (name, material) in [
+		("plain", gloss.clone()),
+		("another index of refraction", gloss.clone().ior(1.8)),
+		("a coat", gloss.clone().clearcoat(1.0, 0.1)),
+		("velvet", gloss.clone().sheen([0.2, 0.9, 1.0], 0.4)),
+		(
+			"glass",
+			gloss.clone().transmission(0.9, 0.5, 1.2, [0.3, 0.95, 0.6]),
+		),
+	] {
+		let picture = |ink| {
+			let mut renderer = renderer(gpu);
+			let sphere = Arc::new(Asset::sphere(0.85, 32, 24, material.clone()));
+			spawn_asset(&mut renderer, 1, 1, &sphere);
+			renderer.world_mut().apply([style(Shading::Pbr, ink)]);
+			draw(&mut renderer).pixels
+		};
+		let furthest = picture(None)
+			.iter()
+			.zip(picture(Some(faint)))
+			.map(|(a, b)| a.abs_diff(b))
+			.max();
+		assert!(furthest <= Some(1), "{name}: {furthest:?} levels apart");
+	}
+}
+
 #[test]
 fn extended_pbr_clearcoat_sheen_iridescence_transmission_anisotropy_and_sss_render() {
 	let Some(gpu) = gpu() else { return };

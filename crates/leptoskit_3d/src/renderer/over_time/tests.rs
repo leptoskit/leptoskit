@@ -6,10 +6,12 @@ use super::*;
 use crate::Asset;
 use crate::PartPose;
 use crate::ProceduralMaterial;
+use crate::gpu::MeshClass;
 use crate::protocol::*;
 use crate::renderer::RenderTarget;
 use crate::renderer::Renderer;
 use crate::renderer::fixture;
+use crate::renderer::kept::tests::mud;
 use crate::renderer::water::Water;
 use crate::world::World;
 
@@ -294,6 +296,42 @@ fn movers() -> Vec<Mover> {
 			)
 		},
 	]
+}
+
+/// While a thread compiles them, the mesh is in no picture. When it comes, the
+/// frame has to be mixed as one in which something appears.
+#[test]
+fn a_mesh_has_no_motion_before_its_pipelines_are_done() {
+	let Some(gpu) = gpu() else { return };
+	let place = Transform::IDENTITY;
+	let front = Vec3::Z * 0.5;
+	let mut renderer = stage(&gpu, mud(), place, 0.0);
+	// Nobody sees it in the first frame, which would wait for them.
+	slide(renderer.world_mut(), &place, 2.0 * FAR);
+	motions(&mut renderer, None, 0.0);
+
+	let pipelines = gpu.shared().only_pipelines();
+	let own = Variant::simplest(MeshClass::Ground);
+	pipelines.pretend_started(own);
+	let mut step = |index: f32| {
+		slide(renderer.world_mut(), &place, index * STEP);
+		let motions = motions(&mut renderer, None, 0.0);
+		let there = motions[pixel(front + Vec3::X * index * STEP, 0.0)];
+		(there, renderer.scratch.moved.is_sudden)
+	};
+	step(0.0);
+	let (there, _) = step(1.0);
+	assert_moved(there, 0.0, STAYS, "still to come");
+
+	gpu.shared().compile_mesh(gpu.device(), &pipelines, own);
+	let pixels = -FOCAL * STEP / (AWAY - front.z);
+	let (there, is_sudden) = step(2.0);
+	assert_moved(there, pixels, MOVES, "it comes");
+	assert!(is_sudden);
+
+	let (there, is_sudden) = step(3.0);
+	assert_moved(there, pixels, MOVES, "it goes on");
+	assert!(!is_sudden);
 }
 
 // Everything that can move goes two steps, one more along with the camera, and

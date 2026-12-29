@@ -11,6 +11,8 @@ use std::sync::MutexGuard;
 use std::sync::OnceLock;
 use std::sync::PoisonError;
 use std::sync::Weak;
+use std::sync::atomic::AtomicBool;
+use std::sync::atomic::Ordering;
 
 use crate::asset::Asset;
 use crate::asset::Material;
@@ -205,43 +207,118 @@ impl Gpu {
 	}
 }
 
-/// What a mesh is made of. Each kind has pipelines of its own, so that what one
-/// needs costs the others nothing.
+/// What a mesh's shader has in it.
+///
+/// Code that is compiled in slows a frame down even where it never runs. So a
+/// draw gets the smallest class that has all it needs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) enum Matter {
-	Ordinary,
-	/// Ordinary, and wet where the tide reached.
+pub(crate) enum MeshClass {
+	/// Physically based shading of an ordinary surface, with any index of
+	/// refraction and strength of reflection.
+	Plain,
+	/// Also the layers of [`Material::has_layers`].
+	Layered,
+	/// All there is: also the toon and print styles, and lines inside a shape.
+	Full,
+	/// As [`Plain`](Self::Plain), and wet where the tide reached.
 	Tidal,
-	/// [`Ground`](crate::asset::Ground).
+	/// As [`Full`](Self::Full), and wet where the tide reached.
+	FullTidal,
+	/// As [`Plain`](Self::Plain), for [`Ground`](crate::asset::Ground).
 	Ground,
+	/// As [`Full`](Self::Full), for [`Ground`](crate::asset::Ground).
+	FullGround,
 }
 
-impl Matter {
-	/// How many kinds are compiled when a scene first draws them.
-	const RARE: usize = 2;
+impl MeshClass {
+	pub const ALL: [Self; 7] = [
+		Self::Plain,
+		Self::Layered,
+		Self::Full,
+		Self::Tidal,
+		Self::FullTidal,
+		Self::Ground,
+		Self::FullGround,
+	];
 
-	/// What `material` is made of, once it is `uploaded`.
+	/// The class for `material`, once it is `uploaded`, in a scene without a
+	/// style.
 	pub fn of(material: &Material, uploaded: &GpuMaterial) -> Self {
+		let layers = material.has_layers();
+
 		if uploaded.ground.is_some() {
-			Self::Ground
+			if layers {
+				Self::FullGround
+			} else {
+				Self::Ground
+			}
 		} else if material.tidal {
-			Self::Tidal
+			if layers { Self::FullTidal } else { Self::Tidal }
+		} else if layers {
+			Self::Layered
 		} else {
-			Self::Ordinary
+			Self::Plain
+		}
+	}
+
+	/// The class for the same material in a scene with a style.
+	fn full(self) -> Self {
+		match self {
+			Self::Plain | Self::Layered | Self::Full => Self::Full,
+			Self::Tidal | Self::FullTidal => Self::FullTidal,
+			Self::Ground | Self::FullGround => Self::FullGround,
+		}
+	}
+
+	/// The classes that can draw the same mesh while this one is compiled, the
+	/// most alike first. Only ground can stand in for ground, which would be bare
+	/// without its layers.
+	fn stand_ins(self) -> &'static [Self] {
+		match self {
+			Self::Plain | Self::Layered | Self::Full => &[Self::Full, Self::Layered, Self::Plain],
+			Self::Tidal | Self::FullTidal => &[
+				Self::FullTidal,
+				Self::Tidal,
+				Self::Full,
+				Self::Layered,
+				Self::Plain,
+			],
+			Self::Ground | Self::FullGround => &[Self::FullGround, Self::Ground],
+		}
+	}
+
+	/// Whether it reads the textures of [`Ground`](crate::asset::Ground), and
+	/// not the material's own.
+	pub fn is_ground(self) -> bool {
+		matches!(self, Self::Ground | Self::FullGround)
+	}
+
+	/// The parts of the shader it has, as bits of `PARTS` in `material.wgsl`.
+	fn parts(self) -> u32 {
+		const LAYERS: u32 = 1;
+		const STYLES: u32 = 2;
+		const TIDAL: u32 = 4;
+
+		match self {
+			Self::Plain | Self::Ground => 0,
+			Self::Layered => LAYERS,
+			Self::Full | Self::FullGround => LAYERS | STYLES,
+			Self::Tidal => TIDAL,
+			Self::FullTidal => LAYERS | STYLES | TIDAL,
 		}
 	}
 }
 
-/// A render pipeline's variant: what the mesh is made of, how it is skinned
-/// and blended, whether back faces are culled, whether its transform mirrors
-/// triangle winding (negative determinant), and what it covers.
+/// A render pipeline's variant: what the shader has in it, how the mesh is
+/// skinned and blended, whether back faces are culled, whether its transform
+/// mirrors triangle winding (negative determinant), and what it covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[allow(
 	clippy::struct_excessive_bools,
 	reason = "five orthogonal pipeline flags"
 )]
 pub(crate) struct Variant {
-	pub matter: Matter,
+	pub class: MeshClass,
 	pub skinned: bool,
 	pub blend: bool,
 	pub double_sided: bool,
@@ -252,41 +329,66 @@ pub(crate) struct Variant {
 }
 
 impl Variant {
-	/// How many places [`Self::rare`] tells apart.
-	const RARE: usize = (Matter::RARE + 1) * 32;
+	/// How many variants a set has. Each class has one set for what covers whole
+	/// pixels and one for what covers samples.
+	const IN_SET: usize = 16;
+	const SETS: usize = MeshClass::ALL.len() * 2;
 
-	/// Its place among the variants that are compiled when a scene first draws
-	/// one, if it is one of those: of a rare matter, or covering samples.
-	fn rare(self) -> Option<usize> {
-		let flags = [
-			self.skinned,
-			self.blend,
-			self.double_sided,
-			self.mirrored,
-			self.covers_samples,
-		];
-		let index = |index, flag| index * 2 + usize::from(flag);
-		(self.matter != Matter::Ordinary || self.covers_samples)
-			.then(|| flags.into_iter().fold(self.matter as usize, index))
+	/// The one of `class` for a mesh with nothing special about it.
+	pub fn simplest(class: MeshClass) -> Self {
+		Self {
+			class,
+			skinned: false,
+			blend: false,
+			double_sided: false,
+			mirrored: false,
+			covers_samples: false,
+		}
 	}
 
-	/// Every variant that isn't rare.
-	fn all() -> impl Iterator<Item = Self> {
-		let flags = [false, true];
-		flags.into_iter().flat_map(move |skinned| {
-			flags.into_iter().flat_map(move |blend| {
-				flags.into_iter().flat_map(move |double_sided| {
-					flags.map(move |mirrored| Self {
-						matter: Matter::Ordinary,
-						skinned,
-						blend,
-						double_sided,
-						mirrored,
-						covers_samples: false,
-					})
-				})
-			})
+	/// The variants of `class` that cover whole pixels, the simplest first.
+	pub fn all(class: MeshClass) -> impl Iterator<Item = Self> {
+		(0..Self::IN_SET).map(move |flags| Self {
+			class,
+			skinned: flags & 8 != 0,
+			blend: flags & 4 != 0,
+			double_sided: flags & 2 != 0,
+			mirrored: flags & 1 != 0,
+			covers_samples: false,
 		})
+	}
+
+	/// The one that draws the same in a scene that has a style, or none.
+	pub fn styled(self, styled: bool) -> Self {
+		let class = if styled {
+			self.class.full()
+		} else {
+			self.class
+		};
+		Self { class, ..self }
+	}
+
+	/// The constant that tells the shader what it has in it.
+	///
+	/// There is one for everything. wgpu keeps constants in a map that has another
+	/// order each time, and with several of them WebGL2 often takes a program that
+	/// it has for a new one, and compiles it again.
+	pub fn parts(self) -> (&'static str, f64) {
+		const COVERS_SAMPLES: u32 = 8;
+		let covers = u32::from(self.covers_samples) * COVERS_SAMPLES;
+		("PARTS", f64::from(self.class.parts() | covers))
+	}
+
+	/// The place of its set among all sets.
+	fn set(self) -> usize {
+		self.class as usize * 2 + usize::from(self.covers_samples)
+	}
+
+	/// Its place among all variants.
+	fn index(self) -> usize {
+		let flags = [self.skinned, self.blend, self.double_sided, self.mirrored];
+		let index = |index, flag| index * 2 + usize::from(flag);
+		flags.into_iter().fold(self.set(), index)
 	}
 }
 
@@ -371,10 +473,10 @@ fn color_target(format: wgpu::TextureFormat, blend: bool) -> [Option<wgpu::Color
 /// Every pipeline for one target format, sample count, depth/stencil mode,
 /// and optional hardware stereo multiview mask.
 pub(crate) struct Pipelines {
-	meshes: HashMap<Variant, wgpu::RenderPipeline>,
-	/// The rare ones, by [`Variant::rare`]. A scene without any never compiles
-	/// one.
-	rare: [OnceLock<wgpu::RenderPipeline>; Variant::RARE],
+	/// By [`Variant::index`], compiled by [`Shared::compile_mesh`].
+	meshes: [OnceLock<wgpu::RenderPipeline>; Variant::SETS * Variant::IN_SET],
+	/// The sets that a thread is on, or was, by [`Variant::set`].
+	started: [AtomicBool; Variant::SETS],
 	pub shadow: wgpu::RenderPipeline,
 	pub background: wgpu::RenderPipeline,
 	format: wgpu::TextureFormat,
@@ -397,15 +499,67 @@ pub(crate) struct Pipelines {
 }
 
 impl Pipelines {
-	/// The pipeline that draws a mesh. If it is a rare one,
-	/// [`Shared::compile_rare`] must have come before.
-	pub fn mesh(&self, variant: Variant) -> &wgpu::RenderPipeline {
-		match variant.rare() {
-			Some(index) => self.rare[index]
-				.get()
-				.expect("rare pipelines were compiled"),
-			None => &self.meshes[&variant],
+	/// Whether no mesh was ever drawn with them.
+	pub fn is_new(&self) -> bool {
+		self.meshes.iter().all(|pipeline| pipeline.get().is_none())
+	}
+
+	/// Whether the pipeline that draws `variant` is compiled.
+	pub fn has(&self, variant: Variant) -> bool {
+		self.meshes[variant.index()].get().is_some()
+	}
+
+	/// The pipeline that draws `variant`, or one that stands in while that is
+	/// compiled, if there is any. One that covers whole pixels has rougher edges,
+	/// but draws the same surface.
+	pub fn mesh(&self, variant: Variant) -> Option<&wgpu::RenderPipeline> {
+		let classes = std::iter::once(&variant.class).chain(variant.class.stand_ins());
+		classes
+			.flat_map(|class| {
+				[variant.covers_samples, false].map(|covers_samples| Variant {
+					class: *class,
+					covers_samples,
+					..variant
+				})
+			})
+			.find_map(|variant| self.meshes[variant.index()].get())
+	}
+
+	/// Compiles the set of `first` in a thread, and that one first, unless a
+	/// thread is on it. The web has no threads, so there it waits for them.
+	pub fn start(self: &Arc<Self>, gpu: &Gpu, first: Variant) {
+		if self.started[first.set()].swap(true, Ordering::Relaxed) {
+			return;
 		}
+
+		let (gpu, pipelines) = (gpu.clone(), Arc::clone(self));
+		let compile = move || {
+			let shared = gpu.shared();
+			shared.compile_mesh(gpu.device(), &pipelines, first);
+
+			for variant in Variant::all(first.class) {
+				let variant = Variant {
+					covers_samples: first.covers_samples,
+					..variant
+				};
+
+				// What is seen through is never cut out.
+				if !(variant.covers_samples && variant.blend) {
+					shared.compile_mesh(gpu.device(), &pipelines, variant);
+				}
+			}
+		};
+
+		#[cfg(target_arch = "wasm32")]
+		compile();
+		#[cfg(not(target_arch = "wasm32"))]
+		std::thread::spawn(compile);
+	}
+
+	/// As if a thread were on the set of `variant`.
+	#[cfg(all(test, not(target_arch = "wasm32")))]
+	pub fn pretend_started(&self, variant: Variant) {
+		self.started[variant.set()].store(true, Ordering::Relaxed);
 	}
 }
 
@@ -1208,6 +1362,13 @@ impl Shared {
 		)
 	}
 
+	/// Compiles the pipeline that draws `variant`, or waits for a thread that is
+	/// on it, unless `pipelines` has it.
+	pub fn compile_mesh(&self, device: &wgpu::Device, pipelines: &Pipelines, variant: Variant) {
+		pipelines.meshes[variant.index()]
+			.get_or_init(|| self.mesh_pipeline(device, pipelines, variant));
+	}
+
 	/// The pipelines kept for `key`, or the ones `compile` makes. Nothing is
 	/// locked while it does, so another thread can go on drawing.
 	fn compiled(&self, key: PipelineKey, compile: impl FnOnce() -> Pipelines) -> Arc<Pipelines> {
@@ -1223,6 +1384,14 @@ impl Shared {
 
 		let pipelines = Arc::new(compile());
 		kept().entry(key).or_insert(pipelines).clone()
+	}
+
+	/// The pipelines of a device that one kind of scene has been drawn on.
+	#[cfg(all(test, not(target_arch = "wasm32")))]
+	pub fn only_pipelines(&self) -> Arc<Pipelines> {
+		let pipelines = self.pipelines.lock().unwrap();
+		assert_eq!(pipelines.len(), 1);
+		pipelines.values().next().unwrap().clone()
 	}
 
 	/// What draws bind to read morph targets from the texture of `view`.
@@ -1286,8 +1455,9 @@ impl Shared {
 		self.uploads().textures.len()
 	}
 
-	/// Compiles every pipeline for one target format, sample count, and
-	/// optional hardware stereo `multiview_mask` or Forward+ lighting.
+	/// Compiles the pipelines for one target format, sample count, and optional
+	/// hardware stereo `multiview_mask` or Forward+ lighting, but for those that
+	/// wait for a scene that needs them.
 	fn compile(
 		&self,
 		device: &wgpu::Device,
@@ -1312,23 +1482,8 @@ impl Shared {
 			knockouts: OnceLock::new(),
 			knockouts_solid: OnceLock::new(),
 			sky: OnceLock::new(),
-			rare: std::array::from_fn(|_| OnceLock::new()),
-			meshes: Variant::all()
-				.map(|variant| {
-					(
-						variant,
-						self.mesh_pipeline(
-							device,
-							format,
-							multisample,
-							stencil,
-							multiview_mask,
-							forward_plus.as_ref(),
-							variant,
-						),
-					)
-				})
-				.collect(),
+			meshes: [const { OnceLock::new() }; Variant::SETS * Variant::IN_SET],
+			started: [const { AtomicBool::new(false) }; Variant::SETS],
 			shadow: self.shadow_pipeline(device, format, multisample, stencil, multiview_mask),
 			background: self.background_pipeline(
 				device,
@@ -1341,36 +1496,14 @@ impl Shared {
 		}
 	}
 
-	/// Compiles the pipeline that draws `variant`, if it is a rare one and
-	/// `pipelines` does not have it yet.
-	pub fn compile_rare(&self, device: &wgpu::Device, pipelines: &Pipelines, variant: Variant) {
-		let Some(index) = variant.rare() else { return };
-
-		pipelines.rare[index].get_or_init(|| {
-			self.mesh_pipeline(
-				device,
-				pipelines.format,
-				pipelines.multisample,
-				pipelines.stencil,
-				pipelines.multiview_mask,
-				pipelines.forward_plus.as_ref(),
-				variant,
-			)
-		});
-	}
-
-	/// The pipeline that draws `variant` of a mesh.
-	#[allow(clippy::too_many_arguments)]
 	fn mesh_pipeline(
 		&self,
 		device: &wgpu::Device,
-		format: wgpu::TextureFormat,
-		multisample: wgpu::MultisampleState,
-		stencil: bool,
-		multiview_mask: Option<std::num::NonZeroU32>,
-		forward_plus: Option<&ForwardPlus>,
+		pipelines: &Pipelines,
 		variant: Variant,
 	) -> wgpu::RenderPipeline {
+		let forward_plus = pipelines.forward_plus.as_ref();
+		let stereo = pipelines.multiview_mask.is_some();
 		let vertex = wgpu::vertex_attr_array![
 			0 => Float32x3,
 			1 => Float32x3,
@@ -1402,17 +1535,17 @@ impl Shared {
 			)));
 		}
 
-		let mut targets = color_target(format, variant.blend);
+		let mut targets = color_target(pipelines.format, variant.blend);
 
 		// Its alpha says which samples it covers, and is not the picture's.
 		if variant.covers_samples {
 			targets[0].as_mut().expect("one target").write_mask = wgpu::ColorWrites::COLOR;
 		}
 
-		let (layout, shader) = if variant.matter == Matter::Ground {
-			let ground = self.ground_shader(device, multiview_mask.is_some(), forward_plus);
+		let (layout, shader) = if variant.class.is_ground() {
+			let ground = self.ground_shader(device, stereo, forward_plus);
 			(&ground.layout, &ground.module)
-		} else if multiview_mask.is_some() {
+		} else if stereo {
 			let mv = self.multiview(device);
 			(&mv.mesh_layout, &mv.mesh_shader)
 		} else if let Some(forward_plus) = forward_plus {
@@ -1422,15 +1555,13 @@ impl Shared {
 			(&self.mesh_layout, &self.mesh_shader)
 		};
 
-		// Only the Forward+ shader has the first constant, and ground does not
-		// have the others.
-		let tidal = variant.matter == Matter::Tidal;
-		let constants: Vec<(&str, f64)> = forward_plus
-			.map(|set| ("SHADOW_MAPS", f64::from(u8::from(set.shadows))))
-			.into_iter()
-			.chain(tidal.then_some(("TIDAL", 1.0)))
-			.chain(variant.covers_samples.then_some(("COVERS_SAMPLES", 1.0)))
-			.collect();
+		let mut constants = vec![variant.parts()];
+
+		// Only the Forward+ shader has this one, and WebGL2 never has that shader.
+		if let Some(forward_plus) = forward_plus {
+			let shadows = f64::from(u8::from(forward_plus.shadows));
+			constants.push(("SHADOW_MAPS", shadows));
+		}
 
 		device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
 			label: Some("leptoskit_3d mesh"),
@@ -1463,12 +1594,12 @@ impl Shared {
 			depth_stencil: Some(depth_state(
 				!variant.blend,
 				wgpu::CompareFunction::LessEqual,
-				stencil,
+				pipelines.stencil,
 				!variant.blend,
 			)),
 			multisample: wgpu::MultisampleState {
 				alpha_to_coverage_enabled: variant.covers_samples,
-				..multisample
+				..pipelines.multisample
 			},
 			fragment: Some(wgpu::FragmentState {
 				module: shader,
@@ -1479,7 +1610,7 @@ impl Shared {
 				},
 				targets: &targets,
 			}),
-			multiview_mask,
+			multiview_mask: pipelines.multiview_mask,
 			cache: None,
 		})
 	}
@@ -1849,6 +1980,26 @@ impl Shared {
 
 #[cfg(test)]
 mod tests {
+	#[test]
+	fn each_variant_has_a_place_of_its_own() {
+		use super::MeshClass;
+		use super::Variant;
+
+		let variants = MeshClass::ALL.into_iter().flat_map(|class| {
+			[false, true].into_iter().flat_map(move |covers_samples| {
+				Variant::all(class).map(move |variant| Variant {
+					covers_samples,
+					..variant
+				})
+			})
+		});
+		assert!(
+			variants
+				.map(Variant::index)
+				.eq(0..Variant::SETS * Variant::IN_SET)
+		);
+	}
+
 	/// Swapping a model for its near or far version uploads no texture again.
 	#[cfg(not(target_arch = "wasm32"))]
 	#[test]

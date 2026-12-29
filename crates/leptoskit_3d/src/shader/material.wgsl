@@ -2,6 +2,12 @@
 // normal maps, and water soaking in. `surface.wgsl` or `ground.wgsl` reads the
 // textures.
 
+// The parts of the shader that this pipeline has, which `MeshClass` in `gpu.rs`
+// chooses. Code that is compiled in slows a frame down even where it never runs,
+// so what only some scenes or materials use goes behind a bit of this.
+// 1: `LAYERS`, 2: `STYLES`, 4: `TIDAL`, 8: `COVERS_SAMPLES`.
+override PARTS: u32 = 3u;
+
 struct Material {
 	base_color: vec4<f32>,
 	// rgb: emissive; w: strength.

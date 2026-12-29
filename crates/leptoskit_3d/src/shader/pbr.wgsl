@@ -2,6 +2,11 @@
 // environment on a surface, for plain and extended glTF materials. Reads no
 // textures but the environment's.
 
+// Whether this pipeline can draw materials with layers, such as a clear coat.
+// The rest of the extended ones are only a matter of what `surface_reflectance`
+// finds.
+override LAYERS: bool = (PARTS & 1u) != 0u;
+
 // What the surface's colour and metal, and the material's strength of
 // reflection, make of it.
 fn surface_reflectance(surface: Surface) -> Reflectance {
@@ -60,7 +65,7 @@ fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32
 	// Chosen last, not returned early: measured on an M4, an early return made
 	// a busy frame with shadow maps about 2% slower.
 	var color = direct + punctual + ambient + surface.emissive;
-	if ((material.flags.z & 65536u) != 0u) {
+	if (LAYERS && (material.flags.z & 65536u) != 0u) {
 		color = shade_extended_pbr(surface, reflectance, v, sun) + punctual;
 	}
 	return color;
