@@ -146,6 +146,8 @@ pub use graph::CompiledGraph;
 #[cfg(feature = "renderer")]
 pub use graph::FrameProfile;
 #[cfg(feature = "renderer")]
+pub use graph::GpuFrameTime;
+#[cfg(feature = "renderer")]
 pub use graph::GraphError;
 #[cfg(feature = "renderer")]
 pub use graph::PassKind;
@@ -244,6 +246,8 @@ pub use screen_space::visbuffer_shader_source;
 /// textures with the same version.
 #[cfg(feature = "renderer")]
 pub use wgpu;
+#[cfg(feature = "renderer")]
+pub use world::SceneLimits;
 #[cfg(feature = "renderer")]
 pub use world::World;
 #[cfg(feature = "renderer")]

@@ -195,6 +195,9 @@ canvas-renderer = ["canvas", "leptoskit_canvas/renderer"]
 # Rust gameplay with leptoskit menus, drawn by a wgpu host. `leptoskit game`
 # builds and runs a crate that enables this.
 game = ["dep:leptoskit_game"]
+# `leptoskit::game::GameWindow`: the game in a desktop window. In a browser,
+# `web` adds `GameCanvas` instead.
+game-window = ["game", "leptoskit_game/window"]
 tui = ["dep:leptoskit_tui"]
 gtk = ["dep:leptoskit_gtk"]
 ios = ["uikit"]
@@ -366,6 +369,7 @@ web = [
 	"dep:leptoskit_bridge",
 	"leptoskit_bridge/web",
 	"leptoskit_3d?/web",
+	"leptoskit_game?/web",
 	"leptoskit_devtools?/web",
 	"leptoskit_l10n?/web",
 	"leptoskit_rive?/web",

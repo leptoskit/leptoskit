@@ -427,13 +427,17 @@ fn slot_uv(uv: vec4<f32>, mask: u32, tex1_bit: u32) -> vec2<f32> {
 	return select(uv.xy, uv.zw, (mask & tex1_bit) != 0u);
 }
 
-// A tangent frame from screen-space derivatives (Schüler), fallback when a
-// mesh supplies degenerate tangents.
-fn perturb(normal: vec3<f32>, position: vec3<f32>, uv: vec2<f32>, sample_value: vec3<f32>) -> vec3<f32> {
-	let dp1 = dpdx(position);
-	let dp2 = dpdy(position);
-	let duv1 = dpdx(uv);
-	let duv2 = dpdy(uv);
+// A tangent frame from the screen-space derivatives of the position and the
+// texture coordinate (Schüler), fallback when a mesh supplies degenerate
+// tangents.
+fn perturb(
+	normal: vec3<f32>,
+	dp1: vec3<f32>,
+	dp2: vec3<f32>,
+	duv1: vec2<f32>,
+	duv2: vec2<f32>,
+	sample_value: vec3<f32>,
+) -> vec3<f32> {
 	let dp2perp = cross(dp2, normal);
 	let dp1perp = cross(normal, dp1);
 	let t = dp2perp * duv1.x + dp1perp * duv2.x;
@@ -895,10 +899,16 @@ fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec
 		if ((mask & 4u) != 0u) {
 			let sampled = textureSample(normal_texture, material_sampler, uv_normal).xyz * 2.0 - 1.0;
 			let ts_n = vec3<f32>(sampled.xy * material.surface.z, sampled.z);
+			// Taken for every fragment: browsers refuse a shader that takes
+			// derivatives where only some fragments of a triangle go.
+			let dp1 = dpdx(in.world_depth.xyz);
+			let dp2 = dpdy(in.world_depth.xyz);
+			let duv1 = dpdx(uv_normal);
+			let duv2 = dpdy(uv_normal);
 			if (has_tangent) {
 				n = safe_normalize(t_world * ts_n.x + b_world * ts_n.y + geo_n * ts_n.z, geo_n);
 			} else {
-				n = perturb(n, in.world_depth.xyz, uv_normal, ts_n);
+				n = perturb(n, dp1, dp2, duv1, duv2, ts_n);
 			}
 		}
 		var ao = 1.0;

@@ -51,6 +51,7 @@ members = [
 	"examples/sketchnote",
 	"examples/soundboard",
 	"examples/timer_guest",
+	"game/carousel",
 	"game/lantern",
 	"setup/android_apk",
 	"setup/coverage_gate",
@@ -249,6 +250,10 @@ wasmtime = { version = "51", default-features = false }
 web-sys = "0.3"
 webpki-roots = "1"
 wgpu = { version = "30", default-features = false }
+# Opens the window a `leptoskit_game` runs in, behind its `window` feature.
+# The default features draw a Wayland window's title with `ttf-parser`, which is
+# unmaintained (RUSTSEC-2026-0192). `notitle` draws the same frame without it.
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "wayland", "wayland-csd-adwaita-notitle", "wayland-dlopen", "x11"] }
 wkb = "0.9"
 # Fingerprints a guest so packaged machine code runs only with the wasm it
 # was compiled from.

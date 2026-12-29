@@ -1,9 +1,9 @@
 //! <!-- {=gameSummary|trim|linePrefix:"//! ":true} -->
 //!
 //! High-performance 3D and 2D game engine for leptoskit combining a safe-Rust Archetype
-//! ECS, modular `GameApp` schedules, physics, and `wgpu` rendering with ordinary leptoskit
-//! builder components (`View`, `Text`, `Button`, Tailwind) rendered directly as HUDs and
-//! menus over the game world.
+//! ECS, modular `GameApp` schedules, physics, and `wgpu` rendering in a desktop window or a
+//! browser canvas with ordinary leptoskit builder components (`View`, `Text`, `Button`,
+//! Tailwind) as HUDs and menus over the game world.
 //!
 //! <!-- {/gameSummary} -->
 //!
@@ -27,21 +27,35 @@
 pub mod anim_ik;
 pub mod audio;
 pub mod ecs;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod font;
 pub mod hierarchy;
 #[cfg(not(target_arch = "wasm32"))]
 mod host;
-
-#[cfg(not(target_arch = "wasm32"))]
+mod inbox;
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
+mod interpolate;
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod overlay;
 pub mod physics;
 mod project;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod raster;
+#[cfg(any(
+	all(feature = "web", target_arch = "wasm32"),
+	all(
+		feature = "window",
+		any(target_os = "linux", target_os = "macos", windows)
+	)
+))]
+mod realtime;
 pub mod render3d;
+mod render_stats;
 #[cfg(not(target_arch = "wasm32"))]
 mod scene;
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
+mod scene_sync;
+#[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod sim;
 mod world;
 
@@ -92,6 +106,9 @@ pub use ecs::Trigger;
 pub use ecs::With;
 pub use ecs::Without;
 pub use ecs::WriteQuery;
+/// The vector and rotation types in this API, so a game needs no version of its
+/// own to match.
+pub use glam;
 pub use hierarchy::Children;
 pub use hierarchy::GlobalTransform;
 pub use hierarchy::Parent;
@@ -110,6 +127,10 @@ pub use host::Report;
 pub use host::run;
 #[cfg(not(target_arch = "wasm32"))]
 pub use host::run_with;
+pub use inbox::GameSender;
+pub use inbox::clear_posts;
+pub use inbox::post;
+pub use interpolate::Interpolation;
 pub use leptoskit_3d;
 pub use physics::BodyKind;
 pub use physics::CharacterController;
@@ -126,6 +147,22 @@ pub use physics::physics_raycast;
 pub use physics::physics_sphere_cast;
 pub use physics::step_physics;
 pub use project::Camera;
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub use realtime::web::GameCanvas;
+#[cfg(all(feature = "web", target_arch = "wasm32"))]
+pub use realtime::web::RunningGame;
+#[cfg(all(
+	feature = "window",
+	any(target_os = "linux", target_os = "macos", windows)
+))]
+pub use realtime::window::CloseWindow;
+#[cfg(all(
+	feature = "window",
+	any(target_os = "linux", target_os = "macos", windows)
+))]
+pub use realtime::window::GameWindow;
+pub use render_stats::RenderStats;
+pub use render3d::Animation3d;
 pub use render3d::Camera3d;
 pub use render3d::DirectionalLight3d;
 #[cfg(not(target_arch = "wasm32"))]
@@ -146,8 +183,13 @@ pub use render3d::raycast_world_ui;
 pub use sim::Game;
 pub use sim::Input;
 pub use sim::Sim;
-pub use sim::clear_posts;
-pub use sim::post;
+/// The winit [`GameWindow`] is built on, for the events
+/// [`GameWindow::on_event`] hands over.
+#[cfg(all(
+	feature = "window",
+	any(target_os = "linux", target_os = "macos", windows)
+))]
+pub use winit;
 pub use world::Mesh;
 pub use world::Prop;
 pub use world::TICK_HZ;
@@ -158,6 +200,7 @@ pub use world::parse_hex;
 
 /// A failure while parsing arguments, painting, or writing a frame.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
 	/// A zero frame count or a zero edge.
 	#[error("frames, width, and height must be greater than zero")]
@@ -194,6 +237,12 @@ pub enum Error {
 	/// wgpu refused to draw, and the caller asked for the GPU painter only.
 	#[error("gpu painter failed: {0}")]
 	Gpu(String),
+	/// The window or canvas the game runs in could not be opened or watched.
+	#[error("the game's window failed: {0}")]
+	Window(String),
+	/// The 3D scene refused a model.
+	#[error("the scene refused a model: {0}")]
+	Scene(String),
 	/// The PNG could not be created.
 	#[error("could not write {path}: {source}")]
 	Write {
