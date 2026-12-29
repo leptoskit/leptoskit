@@ -1006,6 +1006,17 @@ pub fn format_inventory_table(inventory: &inventory::Inventory) -> String {
 		}
 	}
 
+	if inventory
+		.devices
+		.iter()
+		.any(|device| device.kind == inventory::DeviceKind::Host)
+	{
+		let _ = writeln!(
+			out,
+			"\nOn a `host`, which is a computer, name the app too: `--device host --app TextEdit`"
+		);
+	}
+
 	let degraded: Vec<&inventory::RemoteStatus> = inventory
 		.remotes
 		.iter()
@@ -2590,7 +2601,8 @@ mod tests {
 
 		let table = format_inventory_table(&inv);
 		let lines: Vec<&str> = table.lines().collect();
-		assert_eq!(lines.len(), 5, "{table}");
+		assert_eq!(lines.len(), 7, "{table}");
+		assert!(lines[6].contains("--device host --app"), "{table}");
 		let kind_col = lines[0].find("KIND").unwrap();
 		let state_col = lines[0].find("STATE").unwrap();
 		let remote_col = lines[0].find("REMOTE").unwrap();

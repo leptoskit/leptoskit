@@ -12,4 +12,7 @@ Every command on a Mac had to name its app, and `lk device open TextEdit --kind 
 - A screenshot shows only the app's windows, and no longer the whole screen with everything else in grey. On a large screen, or with two of them, an app was too small in it to read.
 - `tap --at -201,-730` clicks on a screen to the left of the first one, or above it. The command line took such a place for an option.
 - A snapshot after a click on a Mac says when nothing changed, and that the app may list the element in the wrong place. Apple's Chess does that with its squares.
+- A snapshot keeps the line breaks of a text, as `\n`. Before, all its lines ran together.
+- `tap "closed"` on a word inside a text says which input has it, and how to select it there with `cmd+f`.
+- `lk device list` says that commands on a computer need an app.
 - `tap "Three"` finds the calculator's key "3", because a snapshot shows its id: `button "3" id=Three`.
