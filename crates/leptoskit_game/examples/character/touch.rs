@@ -1,4 +1,5 @@
-//! Films of hands on things: a post, a shoulder, and a basket.
+//! Films of hands on things: a post, a shoulder, a basket, and a mango and a stone
+//! that go along.
 
 use std::f32::consts::TAU;
 use std::sync::Arc;
@@ -27,6 +28,8 @@ const HIGH: f32 = 1.38;
 /// How high the stump is, and the basket's radius, height, and rim.
 const STUMP: f32 = 0.75;
 pub const STUMP_AT: Vec3 = Vec3::new(0.0, 0.0, 0.37);
+/// How high the one is that small things lie on.
+const HIGH_STUMP: f32 = 0.95;
 const BASKET: f32 = 0.17;
 const DEEP: f32 = 0.24;
 /// How far under its rim the hands are around it, how wide it is there, and how
@@ -49,12 +52,65 @@ const TURNS: Vec3 = Vec3::new(0.0, 0.15, 0.12);
 const SKIN: f32 = 0.03;
 const ROUND: f32 = 0.045;
 
+/// Something small that he picks up from the stump: half of how large it is,
+/// lying across the hand, and how he holds it.
+struct Small {
+	hand: Hand,
+	half: Vec3,
+	/// Where it lies, and where he holds it up to look at it.
+	lies: Vec3,
+	shown: Vec3,
+	/// The side of it that his palm is on then, and where his fingers point.
+	palm: Vec3,
+	fingers: Vec3,
+	/// When he reaches for it, and when he has seen enough, in seconds.
+	from: f32,
+	until: f32,
+	/// How his hand closes: around its half height, and a little wider around
+	/// something flat, with the palm in as much nearer.
+	radius: f32,
+	above: f32,
+	colour: [f32; 4],
+}
+
+const SMALL: [Small; 2] = [
+	// A bush mango.
+	Small {
+		hand: Hand::Right,
+		half: Vec3::new(0.04, 0.025, 0.03),
+		lies: Vec3::new(-0.14, HIGH_STUMP, 0.3),
+		shown: Vec3::new(-0.12, 1.22, 0.36),
+		palm: Vec3::new(-1.0, -0.4, -0.2),
+		fingers: Vec3::new(0.0, 0.6, 0.8),
+		from: 0.5,
+		until: 5.9,
+		radius: 0.025,
+		above: 0.0,
+		colour: [0.5, 0.32, 0.06, 1.0],
+	},
+	// A flat stone.
+	Small {
+		hand: Hand::Left,
+		half: Vec3::new(0.04, 0.015, 0.03),
+		lies: Vec3::new(0.14, HIGH_STUMP, 0.3),
+		shown: Vec3::new(0.12, 1.22, 0.36),
+		palm: Vec3::new(1.0, -0.4, -0.2),
+		fingers: Vec3::new(0.0, 0.6, 0.8),
+		from: 1.0,
+		until: 6.1,
+		radius: 0.02,
+		above: -0.005,
+		colour: [0.32, 0.3, 0.29, 1.0],
+	},
+];
+
 /// Things that hands go to, and what is done with them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scene {
 	Post,
 	Shoulder,
 	Basket,
+	Carry,
 }
 
 impl Scene {
@@ -76,6 +132,23 @@ impl Scene {
 				vec![put(POST_AT + Vec3::Y * POST.y / 2.0, post)]
 			}
 			Self::Shoulder => Vec::new(),
+			Self::Carry => {
+				let stump = Asset::cylinder(0.24, 0.22, HIGH_STUMP, 40, wood);
+				put(STUMP_AT + Vec3::Y * HIGH_STUMP / 2.0, stump);
+
+				SMALL
+					.iter()
+					.map(|small| {
+						let skin = ProceduralMaterial::new()
+							.base_color(small.colour)
+							.roughness(0.6);
+						let round = Mesh3d::new(Arc::new(Asset::sphere(1.0, 48, 32, skin)));
+						let at = small.lies + Vec3::Y * small.half.y;
+						let place = Transform3d::from_translation(at).with_scale(small.half);
+						world.spawn((place, round))
+					})
+					.collect()
+			}
 			Self::Basket => {
 				let stump = Asset::cylinder(0.24, 0.22, STUMP, 40, wood);
 				put(STUMP_AT + Vec3::Y * STUMP / 2.0, stump);
@@ -90,6 +163,7 @@ impl Scene {
 			Self::Post => hand_on_a_post(world, people[0], time),
 			Self::Shoulder => hand_on_a_shoulder(world, people, time),
 			Self::Basket => lift_a_basket(world, people[0], things[0], time),
+			Self::Carry => carry_away(world, people[0], things, time),
 		}
 	}
 }
@@ -172,6 +246,43 @@ fn lift_a_basket(world: &mut World, dad: Entity, basket: Entity, time: f32) {
 		let up = Vec3::Y * (STUMP + LIFT * lifted);
 		place.translation = STUMP_AT + up + Vec3::X * SWAYS * sway;
 		place.rotation = Quat::from_scaled_axis(TURNS * sway);
+	}
+}
+
+/// He takes something in each hand, looks at it, and goes away with both.
+fn carry_away(world: &mut World, dad: Entity, things: &[Entity], time: f32) {
+	let place = world.get_component::<Transform3d>(dad).copied();
+	let Some((dad, place)) = world.get_component_mut::<Character>(dad).zip(place) else {
+		return;
+	};
+
+	for (small, thing) in SMALL.iter().zip(things) {
+		let Small { hand, .. } = *small;
+		let touch = Touch::at(*thing)
+			.facing(Vec3::new(0.0, 0.8, -0.6))
+			.pointing(Vec3::new(0.0, -0.6, 0.8))
+			.above(small.above)
+			.grip(small.radius);
+		// Over the stump he turns away from, wherever he looks.
+		let shown = Touch::at(place.translation + place.rotation * small.shown)
+			.facing(place.rotation * small.palm)
+			.pointing(place.rotation * small.fingers);
+
+		if dad.held(hand).is_none() {
+			if dad.hand(hand) == Reach::There {
+				dad.hold(hand, touch);
+				dad.look_at(*thing);
+			} else if time > small.from {
+				dad.reach_for(hand, touch);
+				dad.look_at(*thing);
+			}
+		} else if time < small.until {
+			dad.reach_for(hand, shown);
+		} else {
+			// His arm goes back to what it was doing, and takes it along.
+			dad.hold(hand, touch);
+			dad.look_freely();
+		}
 	}
 }
 

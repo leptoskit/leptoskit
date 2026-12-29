@@ -627,6 +627,52 @@ The joints stop where a person's do. A wrist bends by 70° to 75°, so a hand at
 
 The bones are `upperarm_l`, `lowerarm_l`, `hand_l`, `index_01_l` to `index_03_l`, and so on, or what `BodyNames::arms` says. How the palm lies and how the fingers bend is measured from the model, so any hand will do. Reaching with both hands takes about 5 microseconds a step for each person on a Mac mini, and nothing for those who don't.
 
+### Carry things
+
+Once a hand is on a mango, the mango should go where the hand goes. Say what the hand holds, with the same touch that brought it there:
+
+```rust
+// The mango is 5 cm high, and the hand comes from above.
+let touch = Touch::at(mango).facing(Vec3::Y).grip(0.025);
+
+if dad.hand(Hand::Right) == Reach::There {
+	dad.hold(Hand::Right, touch);
+} else {
+	dad.reach_for(Hand::Right, touch);
+}
+```
+
+You can run this on every step: a hand doesn't reach for what it has. From then on the arm does what the motion does, the fingers stay closed, and the mango is in the hand in every step and in every picture between two steps. `dad.held(Hand::Right)` says what is in there.
+
+**A clip can bring the hand down instead.** Call `hold` when the clip has it there. The mango doesn't have to be in exactly the right place: up to 30 cm off, it slides into the hand within a fifth of a second. From further away, such as out of a bag, it is there at once.
+
+```rust
+if dad.motion() == Some("pick_up") && dad.phase() > 0.5 {
+	dad.hold(Hand::Right, touch);
+}
+```
+
+Both together look best. The clip bends the body, and `reach_for` guides the hand over the last few centimetres.
+
+**How a thing lies in the hand** is up to the touch. `.facing` is the side of it that the palm is on, and `.pointing` is where the fingers go before they bend. What you leave out stays as it is at that moment. For a lump, `.grip` takes half of its height. For something flatter than it is wide, let the fingers close a little wider and bring the palm nearer by as much: a stone 3 cm high and 6 cm wide lies well with `.above(-0.005).grip(0.02)`. For a spear, `Touch::on(spear, "grip")` uses an empty in its model.
+
+**A hand that reaches brings along what it holds.** The place is then where the middle of the thing goes. That is how someone puts a mango on a table without a clip made for that table:
+
+```rust
+let place = Touch::at(on_the_table + Vec3::Y * 0.025).facing(Vec3::Y);
+dad.reach_for(Hand::Right, place);
+
+if dad.hand(Hand::Right) == Reach::There {
+	dad.let_go(Hand::Right);
+}
+```
+
+**`let_go` also throws.** Give the thing a `RigidBody::dynamic(kilograms)`, and it goes on as fast as the hand was at that moment. Call `let_go` where the clip lets go. Without a body it stays where it is, which is what you want for something put down.
+
+While it is held, gravity and other bodies leave it alone, and its `Collider` is a sensor, so nobody trips over what they carry. It becomes solid again as it is let go of. If somebody else takes it, the first hand opens by itself. If whoever holds it is gone, it falls.
+
+A second hand on the same thing, with `reach_for`, is a step behind while the first moves it. For a large basket, move the basket yourself and let both hands reach for it, as above. Holding something takes about a third of a microsecond a step.
+
 ### Faces
 
 A face in a model is a set of shapes, called morph targets: a jaw that drops, a corner of the mouth that rises. Models made for face capture name them the way ARKit does, such as `jawOpen` and `mouthSmileLeft`. Where a model writes `mouthSmile_L` instead, both names work in your code. A clip that moves a face plays on a `Character` like the rest of it.

@@ -25,6 +25,7 @@ use super::blend::Spring;
 use super::blend::rotation;
 use super::blend::turn_between;
 use super::body::Body;
+use super::carry::Load;
 use super::grasp::Grasp;
 use super::grasp::lie;
 use super::hand::Hand;
@@ -32,11 +33,13 @@ use super::hand::Reach;
 use super::hand::Shape;
 use super::hand::Spot;
 use super::hand::Touch;
+use super::hand::size_of;
 use super::hand::to_model;
 use super::hand::to_world;
 use super::idle::turn_along;
 use super::idle::turn_by;
 use super::pose::Pose;
+use crate::ecs::Entity;
 use crate::hierarchy::Transform3d;
 use crate::world::World;
 
@@ -133,11 +136,29 @@ impl Reaches {
 		self.pair[hand as usize].state
 	}
 
-	/// Whether there is anything to do for it.
-	pub fn is_busy(&self) -> bool {
+	/// What is in a hand.
+	pub fn held(&self, hand: Hand) -> Option<Entity> {
+		self.pair[hand as usize]
+			.load
+			.as_ref()
+			.map(|load| load.thing)
+	}
+
+	/// Whether a hand is on something, or on its way there or back.
+	pub fn is_reaching(&self) -> bool {
 		self.pair
 			.iter()
 			.any(|hand| hand.touch.is_some() || hand.course.is_some())
+	}
+
+	/// Whether there is anything in a hand.
+	pub fn is_carrying(&self) -> bool {
+		self.pair.iter().any(|hand| hand.load.is_some())
+	}
+
+	/// Whether there is anything to do for them.
+	pub fn is_busy(&self) -> bool {
+		self.is_reaching() || self.pair.iter().any(Reaching::has_fingers)
 	}
 
 	/// Where the palms of a character at `place` should be.
@@ -150,7 +171,7 @@ impl Reaches {
 	/// Decides what each hand does in this step, and turns the chest for it.
 	/// Returns whether the chest is taken.
 	pub fn lean(&mut self, moment: &Moment, (body, arms): (&Body, &Arms), pose: &mut Pose) -> bool {
-		if !self.is_busy() {
+		if !self.is_reaching() {
 			return false;
 		}
 
@@ -189,18 +210,27 @@ impl Reaches {
 		self.pair.iter().any(|hand| hand.is_on)
 	}
 
-	/// Bends the arms of `pose` so that the hands are where they should be.
+	/// Bends the arms of `pose` so that the hands are where they should be, and the
+	/// fingers around what they hold.
 	pub fn place(&mut self, moment: &Moment, (body, arms): (&Body, &Arms), pose: &mut Pose) {
 		let chest = arms.chest(body, pose);
 		let settled = self.chest.is_back();
 
 		for (hand, arm) in self.pair.iter_mut().zip(&arms.pair) {
-			if let Some(arm) = arm.as_ref().filter(|_| hand.is_on || hand.course.is_some()) {
+			let Some(arm) = arm else {
+				continue;
+			};
+
+			if hand.is_on || hand.course.is_some() {
 				hand.place(moment, (body, arm, chest), pose);
 
 				if !hand.is_on && settled && hand.is_back() {
 					hand.course = None;
 				}
+			}
+
+			if hand.has_fingers() {
+				hand.bend_fingers(moment, (body, arm), pose);
 			}
 		}
 	}
@@ -311,8 +341,8 @@ impl<'a> Torso<'a> {
 
 /// Where a hand has to be to lie on something.
 #[derive(Clone, Copy, Debug)]
-struct Aim {
-	hand: Held,
+pub(super) struct Aim {
+	pub hand: Held,
 	/// Where the palm is then.
 	palm: Vec3,
 	/// Out of the surface.
@@ -321,7 +351,7 @@ struct Aim {
 
 impl Aim {
 	/// For something at `spot` that faces and points so, on itself.
-	fn new(spot: &Spot, [out, along]: [Vec3; 2], grasp: &Grasp) -> Self {
+	pub fn new(spot: &Spot, [out, along]: [Vec3; 2], grasp: &Grasp) -> Self {
 		let out = spot.turn * out.normalize_or(Vec3::Z);
 		let turn = lie(out, spot.turn * along) * grasp.turn.conjugate();
 		let palm = spot.at + out * spot.above;
@@ -366,7 +396,11 @@ pub(super) struct Reaching {
 	hold: Spring,
 	swivel: Spring,
 	shoulder: Turning,
+	/// How the fingers are bent, and how much they are the hand's to move.
 	bends: [[Spring; 3]; 5],
+	closed: Spring,
+	/// What is in it.
+	pub load: Option<Load>,
 }
 
 /// Where a hand is, and how fast it goes and turns.
@@ -418,8 +452,19 @@ impl Reaching {
 		self.touch = Some(touch);
 	}
 
+	/// Holds `thing` there from the end of the next step on. The arm is the
+	/// motion's.
+	pub fn hold(&mut self, thing: Entity, touch: Touch) {
+		let goes_on = self.load.as_ref().is_some_and(|load| load.touch == touch);
+		let load = self.load.take().filter(|_| goes_on);
+
+		self.let_go();
+		self.load = Some(load.unwrap_or_else(|| Load::new(thing, touch)));
+	}
+
 	pub fn let_go(&mut self) {
 		self.touch = None;
+		self.load = None;
 		self.state = Reach::Free;
 	}
 
@@ -445,7 +490,8 @@ impl Reaching {
 
 			return false;
 		};
-		let shape = touch.shape;
+		// With something in it, that is what goes there.
+		let shape = self.load.as_ref().map_or(touch, |load| &load.touch).shape;
 		let grasp = self.grasp.filter(|_| !self.is_new);
 		let grasp = grasp.unwrap_or_else(|| arm.palm.grasp(shape, spot.size));
 		let lay = || choose(&spot, &grasp, (arm, limb, chest));
@@ -513,6 +559,17 @@ impl Reaching {
 		}
 	}
 
+	/// How much the arm should be the hand's to move by now.
+	fn share(&self) -> f32 {
+		if self.is_on {
+			1.0
+		} else if self.course.is_some() {
+			(1.0 - self.way.passed / self.way.seconds).max(0.0)
+		} else {
+			0.0
+		}
+	}
+
 	fn is_back(&self) -> bool {
 		self.way.is_over()
 			&& self.shoulder.is_back()
@@ -537,9 +594,7 @@ impl Reaching {
 			self.way.passed += step;
 		}
 
-		let left = (1.0 - self.way.passed / self.way.seconds).max(0.0);
-		let share = if self.is_on { 1.0 } else { left };
-		self.hold.follow(share, HOLD_PULL, step);
+		self.hold.follow(self.share(), HOLD_PULL, step);
 		let there = self.way.before(goal);
 		let at = self.grasp.map_or(Vec3::ZERO, |grasp| grasp.at);
 		let hold = self.hold.at.clamp(0.0, 1.0);
@@ -572,10 +627,6 @@ impl Reaching {
 		let limb = plan.bend(self.swivel.at, turn);
 		limb.write(arm, pose);
 
-		self.close_fingers(step, arm);
-		let bends = self.bends.map(|finger| finger.map(|joint| joint.at));
-		arm.palm.bend(&bends, hold, body, pose);
-
 		let before = self.course.map_or(limb.hand, |course| course.hand);
 		self.course = Some(Course {
 			hand: limb.hand,
@@ -596,8 +647,6 @@ impl Reaching {
 		} else {
 			let last = Limb::read(body, arm, moment.last).hand;
 			let speed = own.hand.speed_from(last, step);
-			let open = arm.palm.grasp(Shape::Flat, 1.0).bends;
-			self.bends = open.map(|finger| finger.map(Spring::still));
 			self.course = Some(Course { hand: last, speed });
 			(own.hand, speed)
 		};
@@ -640,17 +689,46 @@ impl Reaching {
 		}
 	}
 
-	/// Opens the fingers on the way, and closes them around what they come to.
-	fn close_fingers(&mut self, step: f32, arm: &Arm) {
+	/// Whether its fingers do anything but what the motion does.
+	fn has_fingers(&self) -> bool {
+		self.load.is_some() || self.course.is_some() || self.closed.at > BACK
+	}
+
+	/// Opens the fingers on the way, closes them around what they come to, and
+	/// keeps them around what is in the hand.
+	fn bend_fingers(&mut self, moment: &Moment, (body, arm): (&Body, &Arm), pose: &mut Pose) {
+		let palm = &arm.palm;
+		let step = moment.seconds;
+		let open = palm.grasp(Shape::Flat, 1.0).bends;
+
+		if self.closed.at < BACK {
+			self.bends = open.map(|finger| finger.map(Spring::still));
+		}
+
 		let closes = self.is_on && self.way.passed > self.way.seconds * CLOSES;
 		let grasp = self.grasp.filter(|_| closes);
-		let grasp = grasp.unwrap_or_else(|| arm.palm.grasp(Shape::Flat, 1.0));
+		let (mut bends, mut share) = (grasp.map_or(open, |grasp| grasp.bends), self.share());
+		let mut pull = HOLD_PULL;
 
-		for (joints, bends) in self.bends.iter_mut().zip(grasp.bends) {
+		if let Some(load) = &mut self.load {
+			bends = load.grasp(palm, size_of(moment.place)).bends;
+			share = 1.0;
+		}
+
+		if self.load.is_some() || self.course.is_none() {
+			pull = FINGER_PULL;
+		}
+
+		self.closed.follow(share, pull, step);
+
+		for (joints, bends) in self.bends.iter_mut().zip(bends) {
 			for (joint, bend) in joints.iter_mut().zip(bends) {
 				joint.follow(bend, FINGER_PULL, step);
 			}
 		}
+
+		let bends = self.bends.map(|finger| finger.map(|joint| joint.at));
+		palm.bend(&bends, self.closed.at.clamp(0.0, 1.0), body, pose);
 	}
 
 	/// Tells the game how it is, with the palm so far from its place.

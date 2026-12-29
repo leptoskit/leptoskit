@@ -18,8 +18,8 @@
 //!   moments, cutting and fading, and prints how suddenly any joint moved.
 //! - `cost <one> <other> <grounds…>` prints the microseconds a fixed step takes
 //!   for 1, 24, 100, and 200 characters that change between two motions and
-//!   look at something on each kind of ground, with their hands free and with
-//!   both on something.
+//!   look at something on each kind of ground, with their hands free, with both
+//!   on something, and with something in both.
 //! - `film <name> <file.mp4>` films one of [`film::named`] with the engine's
 //!   renderer. It needs `ffmpeg`, and motions called `stand`, `start`, `walk`,
 //!   `stop`, and `turn`. `--credit` puts a line under the picture.
@@ -65,6 +65,14 @@ const CIRCLE: f32 = 0.5;
 /// What it looks at, and the left side of what it carries in front of it.
 const FAR_AWAY: Vec3 = Vec3::new(0.0, 1.0, 30.0);
 const TRAY: Vec3 = Vec3::new(0.2, 1.15, 0.4);
+
+/// What the hands of characters whose cost is measured do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hands {
+	Free,
+	Busy,
+	Full,
+}
 
 /// Options may stand anywhere, and everything else is the command. Motions are
 /// read as they come, so the body they fit has to be there first.
@@ -277,16 +285,14 @@ impl Cast {
 				Terrain::parse(ground).ok_or_else(|| format!("`{ground}` is no ground"))?;
 			println!("{ground}, {} colliders", terrain.blocks().len());
 
-			for (people, reach) in [1, 24, 100, 200]
-				.into_iter()
-				.flat_map(|people| [(people, false), (people, true)])
-			{
-				let times = self.time_steps(between, terrain, people, reach);
+			for (people, hands) in [1, 24, 100, 200].into_iter().flat_map(|people| {
+				[Hands::Free, Hands::Busy, Hands::Full].map(|hands| (people, hands))
+			}) {
+				let times = self.time_steps(between, terrain, people, hands);
 				let after =
 					|share: f32| times[(times.len() as f32 * share) as usize].as_secs_f64() * 1.0e6;
 				println!(
-					"{people:>3} characters, hands {}: {:>7.1} µs a step, {:>5.2} µs each; 99th percentile {:.1} µs",
-					if reach { "busy" } else { "free" },
+					"{people:>3} characters, hands {hands:?}: {:>7.1} µs a step, {:>5.2} µs each; 99th percentile {:.1} µs",
 					after(0.5),
 					after(0.5) / f64::from(people),
 					after(0.99)
@@ -297,14 +303,14 @@ impl Cast {
 		Ok(())
 	}
 
-	/// How long each fixed step of a crowd took, the shortest first. If they
-	/// `reach`, each has both hands on something that goes along with them.
+	/// How long each fixed step of a crowd took, the shortest first. Hands that
+	/// are busy are on something that goes along with them.
 	fn time_steps(
 		&self,
 		between: [&str; 2],
 		terrain: Terrain,
 		people: u16,
-		reach: bool,
+		hands: Hands,
 	) -> Vec<Duration> {
 		let mut app = GameApp::new();
 		app.add_plugin(CharacterPlugin);
@@ -316,12 +322,21 @@ impl Cast {
 			let mut character = Character::new(&self.body, &self.motions).playing(cue);
 			character.look_at(FAR_AWAY);
 			let person = app.world_mut().spawn((Transform3d::IDENTITY, character));
-			let character = app.world_mut().get_component_mut::<Character>(person);
 
-			if let Some(character) = character.filter(|_| reach) {
-				let side = |place: Vec3| Touch::at(person).offset(place).facing(Vec3::Y);
-				character.reach_for(Hand::Left, side(TRAY));
-				character.reach_for(Hand::Right, side(TRAY.with_x(-TRAY.x)));
+			for (hand, side) in [(Hand::Left, 1.0), (Hand::Right, -1.0)] {
+				let thing =
+					(hands == Hands::Full).then(|| app.world_mut().spawn((Transform3d::IDENTITY,)));
+				let side = Vec3::new(side, 1.0, 1.0) * TRAY;
+				let Some(character) = app.world_mut().get_component_mut::<Character>(person) else {
+					continue;
+				};
+
+				if let Some(thing) = thing {
+					character.hold(hand, Touch::at(thing).grip(0.02));
+				} else if hands == Hands::Busy {
+					let side = Touch::at(person).offset(side).facing(Vec3::Y);
+					character.reach_for(hand, side);
+				}
 			}
 		}
 

@@ -17,11 +17,13 @@ use leptoskit_game::Character;
 use leptoskit_game::CharacterPlugin;
 use leptoskit_game::Collider;
 use leptoskit_game::Cue;
+use leptoskit_game::Entity;
 use leptoskit_game::GameApp;
 use leptoskit_game::Hand;
 use leptoskit_game::Motion;
 use leptoskit_game::Motions;
 use leptoskit_game::Reach;
+use leptoskit_game::RigidBody;
 use leptoskit_game::Touch;
 use leptoskit_game::Transform3d;
 
@@ -74,18 +76,23 @@ const HANDLE: f32 = 0.02;
 const BESIDE: Vec3 = Vec3::new(0.2, 1.2, 0.35);
 const HOLDS: usize = 45;
 
-/// Has a left hand on its way to something, or back, most of the time.
-fn reach_or_let_go(character: &mut Character, place: &Transform3d, frame: usize) {
-	if (frame / HOLDS).is_multiple_of(2) {
-		character.reach_for(Hand::Left, place.translation + place.rotation * BESIDE);
-	} else {
-		character.let_go(Hand::Left);
+/// Something that someone has in their hand from time to time.
+#[derive(Clone, Copy)]
+struct Toy(Entity);
+
+/// Has a left hand on its way to something, or back, or around something, most
+/// of the time.
+fn use_hand(character: &mut Character, place: &Transform3d, toy: Toy, frame: usize) {
+	match frame / HOLDS % 4 {
+		0 => character.reach_for(Hand::Left, place.translation + place.rotation * BESIDE),
+		2 => character.hold(Hand::Left, Touch::at(toy.0).grip(HANDLE)),
+		_ => character.let_go(Hand::Left),
 	}
 }
 
 /// The allocations of `frames` frames, in which each of `people` changes motion
 /// every ten, and has one hand on something and the other on its way to or from
-/// something that moves.
+/// something that moves, or around something it carries.
 fn allocations(people: usize, frames: usize) -> usize {
 	let body = Arc::new(Body::new(&figure::labelled(1.0)).unwrap());
 	let motions = Arc::new(
@@ -104,9 +111,10 @@ fn allocations(people: usize, frames: usize) -> usize {
 		let mut character = Character::new(&body, &motions).playing("stand");
 		character.look_at(Vec3::new(1.0, 1.5, 3.0));
 		let collider = Collider::capsule(0.3, 0.5);
-		let person = app
-			.world_mut()
-			.spawn((Transform3d::IDENTITY, collider, character));
+		let toy = (Transform3d::IDENTITY, RigidBody::default());
+		let toy = Toy(app.world_mut().spawn(toy));
+		let person = (Transform3d::IDENTITY, collider, character, toy);
+		let person = app.world_mut().spawn(person);
 		let handle = Touch::at(person).offset(AHEAD).grip(HANDLE);
 
 		if let Some(character) = app.world_mut().get_component_mut::<Character>(person) {
@@ -118,10 +126,10 @@ fn allocations(people: usize, frames: usize) -> usize {
 		for frame in 0..frames {
 			let motion = if frame / 10 % 2 == 0 { "walk" } else { "stand" };
 			app.world_mut()
-				.for_each::<(&mut Character, &mut Transform3d)>(|(character, place)| {
+				.for_each::<(&mut Character, &mut Transform3d, &Toy)>(|(character, place, toy)| {
 					character.play(Cue::new(motion).over(0.3));
 
-					reach_or_let_go(character, place, frame);
+					use_hand(character, place, *toy, frame);
 					*place = character.stride(1.0 / 60.0).from_place(place);
 				});
 			app.step_fixed();
@@ -129,8 +137,9 @@ fn allocations(people: usize, frames: usize) -> usize {
 	};
 
 	// The first change of motion, and the first few metres, make room for all
-	// that follow.
-	run(600);
+	// that follow. A world also keeps a list of what its entities lost, such as
+	// a hand that held them: after this long there is room in it for the rest.
+	run(900);
 	ALLOCATIONS.set(0);
 	COUNTING.set(true);
 	run(frames);

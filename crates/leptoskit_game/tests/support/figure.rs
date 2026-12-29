@@ -40,6 +40,10 @@ pub const TALK: f32 = 0.5;
 pub const SHAPED: f32 = 0.5;
 /// How far down the head of [`sitting`] looks at rest, in radians.
 pub const BENT: f32 = 0.6;
+/// When the hand of `pick_up` is down, and when that of `throw` is the fastest,
+/// in seconds.
+pub const TAKES_AFTER: f32 = 1.0;
+pub const THROWS_AFTER: f32 = 0.5;
 /// How often the walking clips repeat their cycle.
 const CYCLES: u8 = 3;
 
@@ -385,6 +389,33 @@ fn wave(time: f32) -> Stance {
 	stance
 }
 
+/// Bends down until the right hand is just over the ground, after
+/// [`TAKES_AFTER`], and comes up again.
+fn pick_up(time: f32) -> Stance {
+	let mut stance = stand(0.0);
+	let down = (time / TAKES_AFTER * PI).cos().mul_add(-0.5, 0.5);
+	stance.hips.y -= 0.43 * down;
+
+	for side in ["l", "r"] {
+		stance.leg(side, 0.0, stance.hips.y - HIP_DROP - ANKLE);
+	}
+
+	stance.turn("spine_01", Quat::from_rotation_x(1.4 * down));
+	stance.turn("upperarm_r", Quat::from_rotation_x(-1.5 * down));
+	stance.turn("lowerarm_r", Quat::from_rotation_x(-0.3 * down));
+	stance
+}
+
+/// Swings the right arm from behind to high up in front, the fastest after
+/// [`THROWS_AFTER`].
+fn throw(time: f32) -> Stance {
+	let mut stance = stand(0.0);
+	let swing = ((time - THROWS_AFTER) * 12.0).tanh().mul_add(0.5, 0.5);
+	stance.turn("upperarm_r", Quat::from_rotation_x(0.8 - 2.8 * swing));
+	stance.turn("lowerarm_r", Quat::from_rotation_x(-0.8 * (1.0 - swing)));
+	stance
+}
+
 fn turn(time: f32) -> Stance {
 	let mut stance = stand(0.0);
 	let share = (time / 0.8).min(1.0);
@@ -420,6 +451,17 @@ const ONLY_FACE: &str = "carve";
 /// 1 s), `roll`, `talk`, `sit`, and `dance` (1 s).
 pub fn figure(size: f32) -> Arc<Asset> {
 	let file = glb(size, &CLIPS);
+	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))
+}
+
+/// The same with a right hand that works: it has two more clips, `pick_up` (2 s)
+/// and `throw` (1 s).
+pub fn working(size: f32) -> Arc<Asset> {
+	let own: [Clip; 2] = [
+		("pick_up", 2.0 * TAKES_AFTER, pick_up),
+		("throw", 1.0, throw),
+	];
+	let file = glb(size, &[&CLIPS[..], &own].concat());
 	Arc::new(Asset::from_slice(&file).expect("the figure is a valid model"))
 }
 

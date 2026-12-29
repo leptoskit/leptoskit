@@ -90,6 +90,11 @@ impl Interpolation {
 		self.snapped.insert(entity);
 	}
 
+	/// Whether this fixed step does that with `entity`.
+	pub(crate) fn is_snapped(&self, entity: Entity) -> bool {
+		self.snapped.contains(&entity)
+	}
+
 	/// How far the picture is from the step before last to the last.
 	pub(crate) const fn alpha(&self) -> f32 {
 		self.alpha
