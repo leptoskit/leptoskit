@@ -175,6 +175,9 @@ impl Touch {
 	/// the palm. The place is then the middle of the bar, and
 	/// [`Self::facing`] the side of it that the palm is on. For a fruit or a
 	/// stone, it is half of how high that is.
+	///
+	/// The thumb faces the fingers across it. It lies on them if that is thin, and
+	/// stays beside them if it is too thick for the hand.
 	#[must_use]
 	pub const fn grip(mut self, radius: f32) -> Self {
 		self.shape = Shape::Grip(radius.max(0.0));
