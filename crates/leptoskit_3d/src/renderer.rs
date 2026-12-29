@@ -1579,7 +1579,7 @@ pub struct Renderer {
 	background_uniform: wgpu::Buffer,
 	data: Option<(wgpu::Texture, wgpu::TextureView, u32)>,
 	data_gen: u64,
-	cached_globals_bg: Option<(u64, wgpu::BindGroup)>,
+	pub(crate) cached_globals_bg: Option<(u64, wgpu::BindGroup)>,
 	cached_mv_globals_bg: Option<(u64, wgpu::BindGroup)>,
 	cached_occ_bg: Option<(u64, bool, wgpu::TextureView, wgpu::BindGroup)>,
 	cached_bg: Option<(wgpu::TextureView, wgpu::TextureView, wgpu::BindGroup)>,

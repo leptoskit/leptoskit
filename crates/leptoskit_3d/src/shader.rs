@@ -22,9 +22,10 @@ macro_rules! module {
 }
 
 /// The modules every variant has.
-const COMMON: [Module; 14] = [
+const COMMON: [Module; 15] = [
 	module!("sky.wgsl"),
 	module!("globals.wgsl"),
+	module!("inputs.wgsl"),
 	module!("vertex.wgsl"),
 	module!("surface.wgsl"),
 	module!("brdf.wgsl"),

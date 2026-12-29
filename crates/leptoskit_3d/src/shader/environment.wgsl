@@ -1,10 +1,17 @@
-// Light from the surroundings: the environment map for reflections, and its
-// spherical harmonics for diffuse light.
+// Light from the surroundings: the environment map for reflections, its
+// spherical harmonics for diffuse light, and the air in front of a surface.
 //
-// These functions are the only way the shader reads the environment. They
-// give the light before the scene's strength for it, `globals.light_color.w`.
+// These functions are the only way a shader reads the environment. Another
+// shader can use them too, as water does with bindings of its own: it joins
+// `sky.wgsl`, `globals.wgsl`, and this module, and binds `globals`,
+// `environment`, and `environment_sampler` in any group. The renderer's own
+// group of globals has them at 0, 1, and 2.
+//
+// Light from the environment is given before the scene's strength for it,
+// `globals.light_color.w`. Haze is finished light.
 
-// The light a surface facing `n` gathers from all around.
+// The light a surface facing `n` gathers from all around, over pi: what a white
+// one sends back. Under an even sky it is the sky's own brightness.
 fn irradiance(n: vec3<f32>) -> vec3<f32> {
 	let sh = globals.sh;
 	return max(vec3<f32>(0.0),
