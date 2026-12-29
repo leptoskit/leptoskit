@@ -15,10 +15,12 @@ use leptoskit_game::GameApp;
 use leptoskit_game::GameCanvas;
 use leptoskit_game::Input;
 use leptoskit_game::Mesh3d;
+use leptoskit_game::Pointer;
 use leptoskit_game::Render3dSettings;
 use leptoskit_game::RunningGame;
 use leptoskit_game::Stage;
 use leptoskit_game::Transform3d;
+use leptoskit_game::glam::Vec2;
 use leptoskit_game::leptoskit_3d::Asset;
 use leptoskit_game::leptoskit_3d::Backdrop;
 use leptoskit_game::leptoskit_3d::Backend;
@@ -62,6 +64,11 @@ extern "C" {
 	fn restore_webgl();
 	#[wasm_bindgen(js_name = topAndBottom)]
 	async fn top_and_bottom(canvas: &HtmlCanvasElement) -> JsValue;
+	fn click(element: &web_sys::EventTarget);
+	#[wasm_bindgen(js_name = pressEscape)]
+	fn press_escape();
+	#[wasm_bindgen(js_name = hasPointer)]
+	fn has_pointer(canvas: &HtmlCanvasElement) -> bool;
 }
 
 /// A canvas in the page.
@@ -422,4 +429,80 @@ async fn a_canvas_draws_the_water_in_the_games_world() {
 			"{backend:?}: {dry:?} became {wet:?}"
 		);
 	}
+}
+
+#[wasm_bindgen_test]
+async fn a_game_turns_with_the_mouse_from_a_click_until_escape() {
+	let canvas = canvas();
+	let turned = Rc::new(Cell::new(Vec2::ZERO));
+	let turn = Rc::clone(&turned);
+	let mut app = GameApp::new();
+	app.add_fn(Stage::Startup, "capture", |world| {
+		world.get_or_insert_default::<Pointer>().capture();
+	});
+	app.add_fn(Stage::Update, "turn", move |world| {
+		turn.set(turn.get() + world.get::<Pointer>().unwrap().motion());
+	});
+	let Some(game) = start(app, &canvas, Backend::Auto).await else {
+		return;
+	};
+	let is_captured = || game.with_world(|world| world.get::<Pointer>().unwrap().is_captured());
+	let push = || {
+		let push = web_sys::MouseEventInit::new();
+		push.set_movement_x(5);
+		push.set_movement_y(-2);
+		let push = web_sys::MouseEvent::new_with_mouse_event_init_dict("mousemove", &push);
+		canvas.dispatch_event(&push.unwrap()).unwrap();
+	};
+	push();
+	frames(3).await;
+	assert!(!is_captured(), "nobody clicked");
+
+	click(&canvas);
+	frames(4).await;
+	assert!(is_captured());
+	push();
+	push();
+	frames(3).await;
+	assert_eq!(turned.get(), Vec2::new(10.0, -4.0));
+
+	press_escape();
+	push();
+	frames(3).await;
+	click(&canvas);
+	frames(3).await;
+	assert!(!is_captured(), "the game did not ask again");
+	assert_eq!(turned.get(), Vec2::new(10.0, -4.0));
+
+	let ask = |wanted: bool| {
+		game.with_world(|world| {
+			let pointer = world.get_mut::<Pointer>().unwrap();
+			if wanted {
+				pointer.capture();
+			} else {
+				pointer.release();
+			}
+		});
+	};
+	press_escape();
+	ask(true);
+	frames(4).await;
+	click(&web_sys::window().unwrap());
+	frames(4).await;
+	assert!(
+		!is_captured(),
+		"a click beside the canvas is not the game's"
+	);
+	ask(true);
+	frames(4).await;
+	assert!(is_captured());
+	ask(false);
+	frames(3).await;
+	assert!(!is_captured() && !has_pointer(&canvas));
+
+	ask(true);
+	frames(4).await;
+	assert!(has_pointer(&canvas));
+	drop(game);
+	assert!(!has_pointer(&canvas), "the game is gone");
 }

@@ -163,7 +163,7 @@ impl Hud {
 	}
 
 	/// Lays the interface out for `world`.
-	fn lay_out(&mut self, world: &World) {
+	pub(super) fn lay_out(&mut self, world: &World) {
 		self.surface.set_root_with(|| (self.view)(world));
 
 		// Nothing replays these: the tree is read, not mirrored in widgets. But

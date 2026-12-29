@@ -46,6 +46,7 @@ mod overlay;
 #[cfg_attr(all(target_arch = "wasm32", not(feature = "web")), allow(dead_code))]
 mod parts;
 pub mod physics;
+mod pointer;
 mod project;
 mod propagate;
 #[cfg(test)]
@@ -182,6 +183,7 @@ pub use physics::move_character;
 pub use physics::physics_raycast;
 pub use physics::physics_sphere_cast;
 pub use physics::step_physics;
+pub use pointer::Pointer;
 pub use project::Camera;
 #[cfg(all(feature = "web", target_arch = "wasm32"))]
 pub use realtime::web::GameCanvas;
