@@ -287,7 +287,7 @@ fn precondition_conflict(name: &str) -> Response {
 	)
 }
 
-fn apply_conflict(name: &str, causes: Vec<Value>) -> Response {
+pub(super) fn apply_conflict(name: &str, causes: Vec<Value>) -> Response {
 	conflict(
 		name,
 		"Apply failed with conflict: .spec.replicas",

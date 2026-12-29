@@ -23,11 +23,17 @@ use super::OWNER;
 use super::SELECTOR;
 use super::SLEEP_FIELD_MANAGER;
 use super::api_error;
+use super::conflicts::HTTP_CONFLICT;
+use super::conflicts::changed_meanwhile;
+use super::conflicts::conflict_error;
+use super::conflicts::without_authority;
+use super::conflicts::write_error;
 use crate::ReleaseSpec;
 use crate::RuntimeError;
 use crate::Scale;
+use crate::kubernetes::POSTGRES_CA_VARIABLE;
 
-const HTTP_CONFLICT: u16 = 409;
+const DEPLOYMENT: &str = "Deployment";
 
 /// Minimum replica floors for autoscaled processes that do not sleep and can
 /// scale above their minimum.
@@ -46,14 +52,17 @@ fn is_autoscaled(scale: &Scale) -> bool {
 impl Cluster {
 	/// Applies one Deployment manifest, recovering a suspended replica owner
 	/// on a replica-only conflict and restarting an autoscaled workload that
-	/// is still at zero.
+	/// is still at zero. With `gives_authority`, a Postgres authority someone
+	/// set on the Deployment is left there, and the answer says so.
 	pub(super) async fn apply_deployment(
 		&self,
 		namespace: &str,
 		name: &str,
 		manifest: &Value,
+		gives_authority: bool,
 		autoscaled_floor: Option<u32>,
-	) -> Result<(), RuntimeError> {
+	) -> Result<Option<String>, RuntimeError> {
+		let mut kept = None;
 		let deployments = Api::<Deployment>::namespaced(self.client.clone(), namespace);
 
 		let applied = match patch_apply(&deployments, name, manifest, false).await {
@@ -62,7 +71,22 @@ impl Cluster {
 			Err(kube::Error::Api(status)) if should_recover(&status, manifest) => {
 				self.recover_suspended_deployment(&deployments, name, manifest, &status)
 					.await?;
-				return Ok(());
+				return Ok(None);
+			}
+
+			Err(kube::Error::Api(status)) if status.code == HTTP_CONFLICT => {
+				let without = gives_authority
+					.then(|| without_authority(manifest, &status))
+					.flatten()
+					.ok_or_else(|| conflict_error(DEPLOYMENT, name, &status))?;
+				kept = Some(format!(
+					"{name} keeps the {POSTGRES_CA_VARIABLE} that {} set on the cluster",
+					without.manager
+				));
+
+				patch_apply(&deployments, name, &without.manifest, false)
+					.await
+					.map_err(|error| write_error(DEPLOYMENT, name, error))?
 			}
 
 			Err(error) => return Err(api_error(error)),
@@ -77,7 +101,7 @@ impl Cluster {
 				.await?;
 		}
 
-		Ok(())
+		Ok(kept)
 	}
 
 	async fn recover_suspended_deployment(
@@ -88,7 +112,7 @@ impl Cluster {
 		conflict: &kube::core::Status,
 	) -> Result<(), RuntimeError> {
 		let live = deployments.get(name).await.map_err(api_error)?;
-		let guarded = guarded_manifest(&live, manifest, conflict)?;
+		let guarded = guarded_manifest(name, &live, manifest, conflict)?;
 
 		// Re-check against the locked resourceVersion without forcing: anything
 		// that changed since the read, or any conflict beyond replicas, stops
@@ -98,12 +122,12 @@ impl Cluster {
 
 			Err(error) if is_replica_conflict(&error) => {}
 
-			Err(error) => return Err(api_error(error)),
+			Err(error) => return Err(write_error(DEPLOYMENT, name, error)),
 		}
 
 		patch_apply(deployments, name, &guarded, true)
 			.await
-			.map_err(api_error)?;
+			.map_err(|error| write_error(DEPLOYMENT, name, error))?;
 		Ok(())
 	}
 
@@ -115,16 +139,21 @@ impl Cluster {
 		floor: u32,
 	) -> Result<(), RuntimeError> {
 		if !safe_to_restore_replicas(applied) {
-			return Err(RuntimeError::Conflict);
+			return Err(RuntimeError::Conflict {
+				object: format!("{DEPLOYMENT}/{name}"),
+				reason: "it is at zero replicas, and something other than the runtime decides how \
+				         many it has"
+					.to_owned(),
+			});
 		}
 
-		let resource_version =
-			deployment_resource_version(applied).ok_or(RuntimeError::Conflict)?;
+		let resource_version = deployment_resource_version(applied)
+			.ok_or_else(|| changed_meanwhile(DEPLOYMENT, name))?;
 		let patch = restore_patch(resource_version, floor);
 		deployments
 			.patch(name, &update_params(), &Patch::Merge(&patch))
 			.await
-			.map_err(api_error)?;
+			.map_err(|error| write_error(DEPLOYMENT, name, error))?;
 		Ok(())
 	}
 
@@ -177,21 +206,22 @@ async fn patch_apply(
 }
 
 fn guarded_manifest(
+	name: &str,
 	live: &Deployment,
 	manifest: &Value,
 	conflict: &kube::core::Status,
 ) -> Result<Value, RuntimeError> {
 	if !safe_to_restore_replicas(live) {
-		return Err(conflict_error(conflict));
+		return Err(conflict_error(DEPLOYMENT, name, conflict));
 	}
 
-	let resource_version =
-		deployment_resource_version(live).ok_or_else(|| conflict_error(conflict))?;
+	let resource_version = deployment_resource_version(live)
+		.ok_or_else(|| conflict_error(DEPLOYMENT, name, conflict))?;
 	let mut guarded = manifest.clone();
 	let metadata = guarded
 		.get_mut("metadata")
 		.and_then(Value::as_object_mut)
-		.ok_or_else(|| conflict_error(conflict))?;
+		.ok_or_else(|| conflict_error(DEPLOYMENT, name, conflict))?;
 	metadata.insert(
 		"resourceVersion".to_owned(),
 		Value::String(resource_version.to_owned()),
@@ -213,7 +243,8 @@ async fn suspend_deployment(
 	params: &PatchParams,
 ) -> Result<(), RuntimeError> {
 	let name = deployment.name_any();
-	let resource_version = deployment_resource_version(deployment).ok_or(RuntimeError::Conflict)?;
+	let resource_version = deployment_resource_version(deployment)
+		.ok_or_else(|| changed_meanwhile(DEPLOYMENT, &name))?;
 	// A minimal replicas-only merge patch under its own manager keeps other
 	// managers' fields and annotations intact; replaying the live Deployment
 	// through apply would take ownership of them.
@@ -224,7 +255,7 @@ async fn suspend_deployment(
 	deployments
 		.patch(&name, params, &Patch::Merge(&patch))
 		.await
-		.map_err(api_error)?;
+		.map_err(|error| write_error(DEPLOYMENT, &name, error))?;
 	Ok(())
 }
 
@@ -329,10 +360,6 @@ fn is_replica_conflict(error: &kube::Error) -> bool {
 		}
 		_ => false,
 	}
-}
-
-fn conflict_error(conflict: &kube::core::Status) -> RuntimeError {
-	api_error(kube::Error::Api(Box::new(conflict.clone())))
 }
 
 fn update_params() -> PatchParams {

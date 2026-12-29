@@ -25,6 +25,7 @@ use kube::core::DynamicObject;
 use kube::core::GroupVersionKind;
 use tokio::time::Instant;
 
+use self::conflicts::write_error;
 use crate::Applied;
 use crate::ClusterProfile;
 use crate::EnvironmentRef;
@@ -40,6 +41,7 @@ use crate::RuntimeFuture;
 use crate::SecretValues;
 use crate::kubernetes::POSTGRES_CA_KEY;
 use crate::kubernetes::POSTGRES_CA_SECRET;
+use crate::kubernetes::trusts_postgres_ca;
 use crate::manifests;
 
 const MANAGED: &str = "app.kubernetes.io/managed-by";
@@ -189,6 +191,7 @@ impl Cluster {
 		let autoscaled_floors = replicas::autoscaled_floors(spec);
 		let mut desired = BTreeSet::new();
 		let mut sleepers = Vec::new();
+		let mut kept = Vec::new();
 
 		for object in &objects {
 			let value = serde_json::to_value(object)
@@ -205,7 +208,7 @@ impl Cluster {
 						&Patch::Apply(&value),
 					)
 					.await
-					.map_err(api_error)?;
+					.map_err(|error| write_error(object.kind(), name, error))?;
 			} else {
 				let resource = RESOURCES
 					.iter()
@@ -214,13 +217,21 @@ impl Cluster {
 					.ok_or_else(|| RuntimeError::Other("unsupported manifest kind".to_owned()))?;
 
 				if resource.kind == "Deployment" {
-					self.apply_deployment(
-						&namespace,
-						name,
-						&value,
-						autoscaled_floors.get(name).copied(),
-					)
-					.await?;
+					// An authority of the app's own is the release's to set.
+					let gives_authority = spec
+						.processes
+						.iter()
+						.any(|process| process.name == name && trusts_postgres_ca(process));
+					let note = self
+						.apply_deployment(
+							&namespace,
+							name,
+							&value,
+							gives_authority,
+							autoscaled_floors.get(name).copied(),
+						)
+						.await?;
+					kept.extend(note);
 				} else if resource.kind != SCALED_OBJECT.kind {
 					let mut params = PatchParams::apply(FIELD_MANAGER);
 
@@ -233,7 +244,7 @@ impl Cluster {
 					self.api(resource, &namespace)
 						.patch(name, &params, &Patch::Apply(&value))
 						.await
-						.map_err(api_error)?;
+						.map_err(|error| write_error(resource.kind, name, error))?;
 				}
 
 				desired.insert((resource.kind.to_owned(), name.to_owned()));
@@ -280,6 +291,7 @@ impl Cluster {
 				.iter()
 				.map(|process| process.name.clone())
 				.collect(),
+			kept,
 		})
 	}
 
@@ -379,7 +391,7 @@ impl Cluster {
 					&Patch::Apply(&value),
 				)
 				.await
-				.map_err(api_error)?;
+				.map_err(|error| write_error(SCALED_OBJECT.kind, name, error))?;
 		}
 
 		Ok(())
@@ -819,7 +831,10 @@ fn api_error(error: kube::Error) -> RuntimeError {
 	match error {
 		kube::Error::Api(response) => match response.code {
 			401 | 403 => RuntimeError::Forbidden,
-			409 => RuntimeError::Conflict,
+			409 => RuntimeError::Conflict {
+				object: "an object of the environment".to_owned(),
+				reason: "it was changed at the same moment; try again".to_owned(),
+			},
 			500..=599 => RuntimeError::Unavailable,
 			code => RuntimeError::Other(format!("Kubernetes API returned HTTP {code}")),
 		},
@@ -1547,6 +1562,7 @@ fn parse_prometheus_u64(token: &str) -> Option<u64> {
 	Some(float.round() as u64)
 }
 
+mod conflicts;
 mod replicas;
 
 #[cfg(test)]

@@ -1440,6 +1440,11 @@ impl ClusterRole {
 					applied.deployment,
 					applied.processes.join(", ")
 				));
+
+				for kept in applied.kept {
+					log.line(format!("worker: {kept}"));
+				}
+
 				ReleaseOutcome::Applied
 			}
 			Err(RuntimeError::NotReady { process, reason }) => {

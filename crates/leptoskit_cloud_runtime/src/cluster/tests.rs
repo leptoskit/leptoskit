@@ -219,7 +219,7 @@ fn errors_discard_api_bodies() {
 		assert!(!error.to_string().contains("secret-value"));
 		assert!(match expected {
 			"forbidden" => matches!(error, RuntimeError::Forbidden),
-			"conflict" => matches!(error, RuntimeError::Conflict),
+			"conflict" => matches!(error, RuntimeError::Conflict { .. }),
 			"unavailable" => matches!(error, RuntimeError::Unavailable),
 			_ => matches!(error, RuntimeError::Other(_)),
 		});
