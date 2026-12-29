@@ -434,6 +434,18 @@ impl QueryClient {
 			.set_data(data, Some(updated_at));
 	}
 
+	/// Writes an error into the cache as if a fetch had failed, preserving any
+	/// cached data so callers can keep showing stale content alongside the
+	/// failure.
+	pub fn set_query_error<K, T, E>(&self, scope: &QueryScope<K, T, E>, key: K, error: E)
+	where
+		K: QueryKey,
+		T: QueryData,
+		E: QueryError,
+	{
+		self.get_or_create(scope, key).set_error(error, None);
+	}
+
 	/// Updates cached data from its current value.
 	///
 	/// Returning `None` leaves the cache untouched and creates no query, as

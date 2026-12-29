@@ -80,7 +80,7 @@ leptoskit_db = { workspace = true, features = ["postgres", "sqlite"] }
 leptoskit_rpc_codegen = { workspace = true, features = ["generators"] }
 parking_lot = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "test-util", "time"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
 tower = { workspace = true, features = ["util"] }
 trybuild = { workspace = true }

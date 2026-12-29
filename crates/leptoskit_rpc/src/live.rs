@@ -238,6 +238,12 @@ pub struct Resume {
 	/// The last version the client applied: the `to` of the last
 	/// transition.
 	pub version: u64,
+	/// The server's change-log epoch when `version` was recorded. When a
+	/// restored or recreated database starts a different epoch, the server
+	/// ignores `version` and sends a full transition instead of assuming
+	/// reused version numbers belong to the same timeline.
+	#[serde(default, skip_serializing_if = "Option::is_none")]
+	pub epoch: Option<String>,
 	/// The queries the client holds results for. The server subscribes
 	/// them again without a `done` each, and sends one transition with the
 	/// results that changed since `version`. Empty for a client that sends
@@ -274,6 +280,11 @@ pub enum ServerFrame {
 		/// serve.
 		#[serde(default)]
 		outdated_client: bool,
+		/// Identifies this server's change-log timeline so a resuming client
+		/// pairs `(version, epoch)` and recovers cleanly after a database
+		/// restore or reset.
+		#[serde(default, skip_serializing_if = "Option::is_none")]
+		epoch: Option<String>,
 	},
 	/// Results changed.
 	Transition(Transition),
@@ -757,6 +768,7 @@ mod tests {
 			ClientFrame::Hello {
 				resume: Some(Resume {
 					version: 7,
+					epoch: Some("epoch-1".into()),
 					queries: vec![ResumeQuery {
 						id: 1,
 						query: "messages".into(),
@@ -807,6 +819,7 @@ mod tests {
 				version: 0,
 				heartbeat_seconds: 30,
 				outdated_client: false,
+				epoch: Some("epoch-1".into()),
 			},
 			ServerFrame::Transition(Transition {
 				from: 0,
@@ -885,8 +898,22 @@ mod tests {
 			ClientFrame::Hello {
 				resume: Some(Resume {
 					version: 4,
+					epoch: None,
 					queries: Vec::new(),
 				}),
+			}
+		);
+		assert_eq!(
+			serde_json::from_str::<ServerFrame>(
+				r#"{"type":"welcome","connection":"c1","version":0,"heartbeat_seconds":30}"#
+			)
+			.unwrap(),
+			ServerFrame::Welcome {
+				connection: "c1".into(),
+				version: 0,
+				heartbeat_seconds: 30,
+				outdated_client: false,
+				epoch: None,
 			}
 		);
 	}

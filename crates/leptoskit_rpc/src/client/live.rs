@@ -57,6 +57,7 @@ use std::task::Context;
 use std::task::Poll;
 use std::time::Duration;
 
+use futures::Stream;
 use futures::StreamExt;
 use futures::channel::mpsc;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -68,11 +69,18 @@ use futures::future::Either;
 use futures::future::FutureExt;
 use futures::stream::Peekable;
 use leptoskit_query::BoxFuture;
+use leptoskit_query::FocusManager;
 use leptoskit_query::MutationHandle;
 use leptoskit_query::MutationScope;
+use leptoskit_query::OnlineManager;
 use leptoskit_query::QueryClient;
 use leptoskit_query::QueryHandle;
+use leptoskit_query::QueryScope;
+use leptoskit_query::SleepError;
+use leptoskit_query::StaleTime;
+use leptoskit_query::Subscription;
 use leptoskit_query::use_mutation;
+use leptoskit_query::use_query;
 use leptoskit_query::use_query_client;
 use leptoskit_reactive::Executor;
 use leptoskit_reactive::Update as _;
@@ -86,7 +94,6 @@ use super::FnError;
 use super::offline::QueueStore;
 use super::offline::QueuedCall;
 use super::offline::QueuedKind;
-use super::query_scope;
 use super::use_rpc_query;
 use crate::Channel;
 use crate::Operation;
@@ -109,6 +116,176 @@ const BACKOFF_START: u64 = 250;
 /// The largest wait before reconnecting, in milliseconds.
 const BACKOFF_MAX: u64 = 30_000;
 
+/// How long a connection must stay up before the next loss resets reconnect
+/// backoff back to [`BACKOFF_START`], in milliseconds. Keeps flapping
+/// connections from hammering the server at the minimum delay.
+const BACKOFF_RESET_AFTER_MS: u64 = 30_000;
+
+/// How long to wait for any inbound frame after an idle client `ping` before
+/// treating the socket as half-open, in milliseconds.
+const PING_TIMEOUT_MS: u64 = 10_000;
+
+/// Shorter deadline used after an active wake/resume, offline-transition, or
+/// unanswered-request probe, in milliseconds.
+const ACTIVE_PROBE_TIMEOUT_MS: u64 = 3_000;
+
+/// How long a pending mutation or action may go without any inbound server
+/// frame before the client proactively probes the socket, in milliseconds.
+const UNANSWERED_REQUEST_PROBE_MS: u64 = 1_000;
+
+/// Grace window after sending a wake/resume probe before racing a fresh
+/// replacement socket alongside the existing one, in milliseconds.
+const RESUME_REPLACEMENT_AFTER_MS: u64 = 150;
+
+/// Maximum frames coalesced into one SSE `POST /live/frames` request.
+const SSE_BATCH_MAX_FRAMES: usize = 32;
+
+/// Maximum serialized bytes in one SSE `POST /live/frames` request.
+#[cfg_attr(
+	not(all(
+		feature = "web",
+		not(feature = "guest"),
+		target_arch = "wasm32",
+		target_os = "unknown"
+	)),
+	allow(dead_code, reason = "only browser SSE and tests batch outbound frames")
+)]
+const SSE_BATCH_MAX_BYTES: usize = crate::live::MAX_FRAME_BYTES / 2;
+
+/// Monotonic timestamp that tracks tokio's paused virtual clock in tests and
+/// servers, `std::time::Instant` on other native builds, and `now_ms()` on
+/// wasm targets.
+#[derive(Clone, Copy, Debug)]
+enum MonotonicInstant {
+	#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "server")))]
+	Tokio(tokio::time::Instant),
+	#[cfg(not(target_arch = "wasm32"))]
+	Std(std::time::Instant),
+	#[cfg(target_arch = "wasm32")]
+	Millis(u64),
+}
+
+impl MonotonicInstant {
+	fn now() -> Self {
+		#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "server")))]
+		if tokio::runtime::Handle::try_current().is_ok() {
+			return Self::Tokio(tokio::time::Instant::now());
+		}
+
+		#[cfg(not(target_arch = "wasm32"))]
+		{
+			Self::Std(std::time::Instant::now())
+		}
+
+		#[cfg(target_arch = "wasm32")]
+		{
+			Self::Millis(leptoskit_query::now_ms())
+		}
+	}
+
+	fn elapsed_ms(self) -> u64 {
+		match self {
+			#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "server")))]
+			Self::Tokio(instant) => u64::try_from(instant.elapsed().as_millis()).unwrap_or(u64::MAX),
+			#[cfg(not(target_arch = "wasm32"))]
+			Self::Std(instant) => u64::try_from(instant.elapsed().as_millis()).unwrap_or(u64::MAX),
+			#[cfg(target_arch = "wasm32")]
+			Self::Millis(start) => leptoskit_query::now_ms().saturating_sub(start),
+		}
+	}
+}
+
+/// Equal-jitter exponential backoff in milliseconds.
+///
+/// At `attempt == 0`, picks uniformly in `[BACKOFF_START, BACKOFF_START * 2]`
+/// (`[250ms, 500ms]`); each subsequent failure doubles the ceiling up to
+/// `BACKOFF_MAX` (`30s`), keeping the floor at half the ceiling (`[15s, 30s]`
+/// at cap) so reconnect storms desynchronize without collapsing to zero.
+fn jittered_backoff_ms(attempt: u32, random: u64) -> u64 {
+	let shift = attempt.saturating_add(1).min(20);
+	let ceiling = BACKOFF_START
+		.saturating_mul(1_u64 << shift)
+		.min(BACKOFF_MAX);
+	let floor = (ceiling / 2).max(BACKOFF_START.min(ceiling));
+	let span = ceiling.saturating_sub(floor);
+
+	if span == 0 {
+		floor
+	} else {
+		floor.saturating_add(random % span.saturating_add(1))
+	}
+}
+
+/// Lightweight `SplitMix64` jitter source that works on native and wasm without
+/// external randomness dependencies.
+fn next_jitter_u64() -> u64 {
+	static STATE: AtomicU64 = AtomicU64::new(0);
+	let mut x = STATE.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed);
+
+	if x == 0 {
+		let seed = leptoskit_query::now_ms() ^ 0xa076_1d64_78bd_642f;
+		STATE.store(seed, Ordering::Relaxed);
+		x = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+	}
+
+	x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+	x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+	x ^ (x >> 31)
+}
+
+/// Packs serialized JSON client frames into JSON array bodies (`[f1,f2,...]`)
+/// bounded by `max_frames` and `max_bytes` per request, always emitting at
+/// least one frame per batch even if that single frame exceeds `max_bytes`.
+#[cfg_attr(
+	not(any(
+		test,
+		all(
+			feature = "web",
+			not(feature = "guest"),
+			target_arch = "wasm32",
+			target_os = "unknown"
+		)
+	)),
+	allow(dead_code, reason = "only browser SSE and tests batch outbound frames")
+)]
+fn encode_frame_batches(frames: &[String], max_frames: usize, max_bytes: usize) -> Vec<String> {
+	let max_frames = max_frames.max(1);
+	let mut batches = Vec::new();
+	let mut current = String::new();
+	let mut count = 0_usize;
+
+	for frame in frames {
+		let sep = usize::from(count > 0);
+		let projected = if count == 0 {
+			1 + frame.len() + 1
+		} else {
+			current.len() + sep + frame.len() + 1
+		};
+
+		if count > 0 && (count >= max_frames || projected > max_bytes) {
+			current.push(']');
+			batches.push(std::mem::take(&mut current));
+			count = 0;
+		}
+
+		if count == 0 {
+			current.push('[');
+		} else {
+			current.push(',');
+		}
+
+		current.push_str(frame);
+		count += 1;
+	}
+
+	if count > 0 {
+		current.push(']');
+		batches.push(current);
+	}
+
+	batches
+}
+
 /// What a connection's transport does: open a socket, send text, and read
 /// the next frame.
 pub(crate) trait Transport: Send + Sync + 'static {
@@ -118,6 +295,17 @@ pub(crate) trait Transport: Send + Sync + 'static {
 /// One open socket.
 pub(crate) trait Connection: Send + Sync {
 	fn send(&self, text: String) -> BoxFuture<'static, Result<(), String>>;
+
+	/// Sends several serialized frames together when the transport supports
+	/// batching (such as SSE `POST /live/frames`). Returning `Err(frames)`
+	/// falls back to sending each frame individually with [`send`](Self::send).
+	fn send_batch(
+		&self,
+		frames: Vec<String>,
+	) -> Result<BoxFuture<'static, Result<(), String>>, Vec<String>> {
+		Err(frames)
+	}
+
 	fn next(&self) -> BoxFuture<'static, Result<Option<String>, String>>;
 }
 
@@ -134,6 +322,9 @@ struct Inner {
 	authorization: Mutex<Option<String>>,
 	commands: UnboundedSender<Command>,
 	subscribers: Mutex<HashMap<u32, Subscriber>>,
+	/// Deduplicated shared subscriptions keyed by `(query_name, canonical_args_json)`.
+	shared_subs: Mutex<HashMap<(&'static str, String), SharedSub>>,
+	next_listener_id: AtomicU64,
 	channels: Mutex<HashMap<String, JoinedChannel>>,
 	pending: Mutex<HashMap<u32, oneshot::Sender<Result<Value, WireError>>>>,
 	mutations: Mutex<HashMap<u32, PendingMutation>>,
@@ -150,6 +341,10 @@ struct Inner {
 	/// again by the command that woke it.
 	connection: AtomicU64,
 	version: AtomicU64,
+	/// Server change-log epoch from the last `welcome` frame, echoed back in
+	/// `hello.resume.epoch` so a restarted or restored server forces a full
+	/// snapshot instead of replaying an unrelated delta log.
+	epoch: Mutex<Option<String>>,
 	/// Set when the app's sign-in changed, until the connection reads as
 	/// the new identity.
 	reauthenticate: AtomicBool,
@@ -165,6 +360,30 @@ struct Inner {
 	queue_offline: bool,
 	status: Mutex<LiveStatus>,
 	watchers: Mutex<Vec<UnboundedSender<LiveStatus>>>,
+	/// Subscriptions to process-wide online and focus managers, kept alive for
+	/// the lifetime of `Inner`.
+	_lifecycle: Mutex<Vec<Subscription>>,
+}
+
+/// One underlying server subscription multiplexed across every mounted
+/// `use_live` hook watching the same `(query, args)` pair.
+struct SharedSub {
+	sub_id: u32,
+	/// Latest JSON result, patched in place on `Update::Patch`, so late
+	/// joiners replay immediately and patches skip re-serializing typed rows.
+	shadow: Option<Value>,
+	/// Most recent subscription error, if any.
+	last_error: Option<WireError>,
+	listeners: HashMap<u64, UnboundedSender<SharedUpdate>>,
+	initial_waiters: Vec<oneshot::Sender<Result<Value, WireError>>>,
+	abort: AbortHandle,
+}
+
+/// An update fanned out from a multiplexed [`SharedSub`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SharedUpdate {
+	Value(Value),
+	Err(WireError),
 }
 
 /// The device's copy of the queue, and the task that writes it, in order.
@@ -335,13 +554,64 @@ enum Command {
 	Reauthenticate,
 	RefreshCredentials { refused: bool },
 	Reconnect,
+	Probe { race_replacement: bool },
+	OnlineChanged(bool),
+	FocusChanged(bool),
+}
+
+/// Handle to a multiplexed subscription obtained via
+/// [`LiveClient::subscribe_shared`]. Dropping it detaches this listener and
+/// unsubscribes from the server once the last listener for `(query, args)`
+/// leaves.
+pub(crate) struct SharedSubscription {
+	inner: Arc<Inner>,
+	key: (&'static str, String),
+	listener_id: u64,
+}
+
+impl Drop for SharedSubscription {
+	fn drop(&mut self) {
+		let remove_sub = {
+			let mut shared = self.inner.shared_subs();
+			if let Some(entry) = shared.get_mut(&self.key) {
+				entry.listeners.remove(&self.listener_id);
+				if entry.listeners.is_empty() {
+					shared.remove(&self.key).map(|entry| {
+						entry.abort.abort();
+						entry.sub_id
+					})
+				} else {
+					None
+				}
+			} else {
+				None
+			}
+		};
+
+		if let Some(sub_id) = remove_sub {
+			self.inner.subscribers().remove(&sub_id);
+			let _ = self
+				.inner
+				.commands
+				.unbounded_send(Command::Unsubscribe(sub_id));
+		}
+	}
 }
 
 impl LiveClient {
 	/// A client over `transport`, connected to `config`'s server.
 	pub(crate) fn new(config: &ClientConfig, transport: Arc<dyn Transport>) -> Self {
 		ensure_browser_executor();
+		leptoskit_query::install_browser_listeners();
 		let (commands, receiver) = mpsc::unbounded();
+		let online_commands = commands.clone();
+		let online_sub = OnlineManager::subscribe(move |online| {
+			let _ = online_commands.unbounded_send(Command::OnlineChanged(online));
+		});
+		let focus_commands = commands.clone();
+		let focus_sub = FocusManager::subscribe(move |focused| {
+			let _ = focus_commands.unbounded_send(Command::FocusChanged(focused));
+		});
 		let store = config.offline_store.clone().or_else(|| {
 			config
 				.offline_queue
@@ -359,6 +629,8 @@ impl LiveClient {
 			authorization: Mutex::new(None),
 			commands,
 			subscribers: Mutex::new(HashMap::new()),
+			shared_subs: Mutex::new(HashMap::new()),
+			next_listener_id: AtomicU64::new(1),
 			channels: Mutex::new(HashMap::new()),
 			pending: Mutex::new(HashMap::new()),
 			mutations: Mutex::new(HashMap::new()),
@@ -369,6 +641,7 @@ impl LiveClient {
 			next_id: AtomicU32::new(1),
 			connection: AtomicU64::new(0),
 			version: AtomicU64::new(0),
+			epoch: Mutex::new(None),
 			reauthenticate: AtomicBool::new(false),
 			auth_pending: AtomicU32::new(0),
 			queue_offline: config.offline_queue || offline.is_some(),
@@ -379,6 +652,7 @@ impl LiveClient {
 				queued: 0,
 			}),
 			watchers: Mutex::new(Vec::new()),
+			_lifecycle: Mutex::new(vec![online_sub, focus_sub]),
 		});
 		Executor::spawn_local(run(Arc::clone(&inner), receiver));
 		Self { inner }
@@ -389,6 +663,23 @@ impl LiveClient {
 	#[must_use]
 	pub fn version(&self) -> u64 {
 		self.inner.version.load(Ordering::Relaxed)
+	}
+
+	/// The server change-log epoch announced in the last `welcome` frame, if
+	/// the server sent one.
+	#[must_use]
+	pub fn epoch(&self) -> Option<String> {
+		lock(&self.inner.epoch).clone()
+	}
+
+	/// Probes the open connection (or wakes a backing-off reconnect) to check
+	/// liveness immediately — for example after system sleep, a network switch,
+	/// or a foreground resume. If the existing socket stays silent past the
+	/// grace window, a replacement socket is raced beside it.
+	pub fn probe(&self) {
+		let _ = self.inner.commands.unbounded_send(Command::Probe {
+			race_replacement: true,
+		});
 	}
 
 	/// Where the connection is, and how much waits for it.
@@ -445,6 +736,120 @@ impl LiveClient {
 	pub fn unsubscribe(&self, id: u32) {
 		self.inner.subscribers().remove(&id);
 		let _ = self.inner.commands.unbounded_send(Command::Unsubscribe(id));
+	}
+
+	/// Multiplexed subscription keyed by `(query, canonical_args_json)`.
+	///
+	/// Every caller watching the same query and arguments shares one server
+	/// subscription and one shadow JSON value patched in place. Late joiners
+	/// receive the current shadow value immediately without a second server
+	/// round-trip. Dropping the returned [`SharedSubscription`] detaches the
+	/// listener and sends `unsub` once the last listener leaves.
+	pub(crate) fn subscribe_shared(
+		&self,
+		query: &'static str,
+		args: Value,
+	) -> (SharedSubscription, UnboundedReceiver<SharedUpdate>) {
+		let canonical = serde_json::to_string(&args).unwrap_or_default();
+		let key = (query, canonical);
+		let listener_id = self.inner.next_listener_id.fetch_add(1, Ordering::Relaxed);
+		let (sender, receiver) = mpsc::unbounded();
+
+		let spawn = {
+			let mut shared = self.inner.shared_subs();
+			if let Some(entry) = shared.get_mut(&key) {
+				if let Some(value) = &entry.shadow {
+					let _ = sender.unbounded_send(SharedUpdate::Value(value.clone()));
+				} else if let Some(error) = &entry.last_error {
+					let _ = sender.unbounded_send(SharedUpdate::Err(error.clone()));
+				}
+				entry.listeners.insert(listener_id, sender);
+				None
+			} else {
+				let (sub_id, updates) = self.subscribe(query, args);
+				let (abort, registration) = AbortHandle::new_pair();
+				let mut listeners = HashMap::new();
+				listeners.insert(listener_id, sender);
+				shared.insert(
+					key.clone(),
+					SharedSub {
+						sub_id,
+						shadow: None,
+						last_error: None,
+						listeners,
+						initial_waiters: Vec::new(),
+						abort,
+					},
+				);
+				Some((sub_id, updates, registration))
+			}
+		};
+
+		if let Some((sub_id, updates, registration)) = spawn {
+			let inner = Arc::clone(&self.inner);
+			let pump_key = key.clone();
+			Executor::spawn_local(async move {
+				let _ = Abortable::new(pump_shared(inner, pump_key, sub_id, updates), registration)
+					.await;
+			});
+		}
+
+		(
+			SharedSubscription {
+				inner: Arc::clone(&self.inner),
+				key,
+				listener_id,
+			},
+			receiver,
+		)
+	}
+
+	/// Resolves with the current or first server value for `(query, args)`
+	/// over the live subscription, piggybacking on an existing [`SharedSub`]
+	/// when one is already mounted.
+	pub(crate) async fn await_shared_initial(
+		&self,
+		query: &'static str,
+		args: Value,
+	) -> Result<Value, FnError> {
+		let canonical = serde_json::to_string(&args).unwrap_or_default();
+		let key = (query, canonical);
+
+		let waiter = {
+			let mut shared = self.inner.shared_subs();
+			if let Some(entry) = shared.get_mut(&key) {
+				if let Some(value) = &entry.shadow {
+					return Ok(value.clone());
+				}
+				if let Some(error) = &entry.last_error {
+					return Err(fn_error(error.clone()));
+				}
+				let (tx, rx) = oneshot::channel();
+				entry.initial_waiters.push(tx);
+				Some(rx)
+			} else {
+				None
+			}
+		};
+
+		if let Some(rx) = waiter {
+			return match rx.await {
+				Ok(Ok(value)) => Ok(value),
+				Ok(Err(error)) => Err(fn_error(error)),
+				Err(_) => Err(FnError::Network(
+					"the live subscription closed before answering".to_owned(),
+				)),
+			};
+		}
+
+		let (_guard, mut updates) = self.subscribe_shared(query, args);
+		match updates.next().await {
+			Some(SharedUpdate::Value(value)) => Ok(value),
+			Some(SharedUpdate::Err(error)) => Err(fn_error(error)),
+			None => Err(FnError::Network(
+				"the live subscription closed before answering".to_owned(),
+			)),
+		}
 	}
 
 	/// Opens the stream `name` with `args`, letting the app hold up to
@@ -619,7 +1024,7 @@ impl LiveStream {
 	}
 }
 
-impl futures::Stream for LiveStream {
+impl Stream for LiveStream {
 	type Item = StreamEvent;
 
 	fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<StreamEvent>> {
@@ -699,6 +1104,10 @@ impl Inner {
 		lock(&self.subscribers)
 	}
 
+	fn shared_subs(&self) -> MutexGuard<'_, HashMap<(&'static str, String), SharedSub>> {
+		lock(&self.shared_subs)
+	}
+
 	fn pending(&self) -> MutexGuard<'_, HashMap<u32, oneshot::Sender<Result<Value, WireError>>>> {
 		lock(&self.pending)
 	}
@@ -733,6 +1142,10 @@ impl Inner {
 
 	fn watchers(&self) -> MutexGuard<'_, Vec<UnboundedSender<LiveStatus>>> {
 		lock(&self.watchers)
+	}
+
+	fn has_in_flight_calls(&self) -> bool {
+		!self.pending().is_empty() || !self.waiting().is_empty()
 	}
 
 	/// Changes the status, and tells whoever watches it.
@@ -885,6 +1298,11 @@ impl Inner {
 		for subscriber in self.subscribers().values_mut() {
 			subscriber.ready = false;
 		}
+
+		for shared in self.shared_subs().values_mut() {
+			shared.shadow = None;
+			shared.last_error = None;
+		}
 	}
 
 	/// What a dropped connection leaves: the actions it carried fail, the
@@ -946,6 +1364,64 @@ impl Inner {
 	}
 }
 
+/// Applies incoming updates for one multiplexed subscription onto its shadow
+/// JSON value and fans out the resulting value or error to every attached
+/// listener and initial-fetch waiter.
+async fn pump_shared(
+	inner: Arc<Inner>,
+	key: (&'static str, String),
+	sub_id: u32,
+	mut updates: UnboundedReceiver<Update>,
+) {
+	while let Some(update) = updates.next().await {
+		let mut shared = inner.shared_subs();
+		let Some(entry) = shared.get_mut(&key) else {
+			break;
+		};
+
+		if entry.sub_id != sub_id {
+			break;
+		}
+
+		let fanned = match update {
+			Update::Ok(value) => {
+				entry.shadow = Some(value.clone());
+				entry.last_error = None;
+				for waiter in entry.initial_waiters.drain(..) {
+					let _ = waiter.send(Ok(value.clone()));
+				}
+				Some(SharedUpdate::Value(value))
+			}
+			Update::Patch(patch) => {
+				if let Some(shadow) = &mut entry.shadow {
+					apply(shadow, &Update::Patch(patch));
+					let patched = shadow.clone();
+					entry.last_error = None;
+					for waiter in entry.initial_waiters.drain(..) {
+						let _ = waiter.send(Ok(patched.clone()));
+					}
+					Some(SharedUpdate::Value(patched))
+				} else {
+					None
+				}
+			}
+			Update::Err(error) => {
+				entry.last_error = Some(error.clone());
+				for waiter in entry.initial_waiters.drain(..) {
+					let _ = waiter.send(Err(error.clone()));
+				}
+				Some(SharedUpdate::Err(error))
+			}
+		};
+
+		if let Some(update) = fanned {
+			entry
+				.listeners
+				.retain(|_, sender| sender.unbounded_send(update.clone()).is_ok());
+		}
+	}
+}
+
 /// Writes each change of the queue to the device, in order, skipping to
 /// the newest when several wait.
 async fn save_queue(store: Arc<dyn QueueStore>, mut saves: UnboundedReceiver<Save>) {
@@ -973,6 +1449,37 @@ async fn send(connection: &dyn Connection, frame: &ClientFrame) -> bool {
 	connection.send(text).await.is_ok()
 }
 
+async fn send_frames(connection: &dyn Connection, frames: &[ClientFrame]) -> bool {
+	if frames.is_empty() {
+		return true;
+	}
+
+	if frames.len() == 1 {
+		return send(connection, &frames[0]).await;
+	}
+
+	let mut texts = Vec::with_capacity(frames.len());
+	for frame in frames {
+		let Ok(text) = serde_json::to_string(frame) else {
+			return false;
+		};
+		texts.push(text);
+	}
+
+	match connection.send_batch(texts) {
+		Ok(future) => future.await.is_ok(),
+		Err(texts) => {
+			for text in texts {
+				if connection.send(text).await.is_err() {
+					return false;
+				}
+			}
+
+			true
+		}
+	}
+}
+
 /// What re-authenticating an open connection did.
 enum Reauthenticated {
 	/// Nothing needed, or the token went out on it.
@@ -981,6 +1488,28 @@ enum Reauthenticated {
 	Reconnect,
 	/// The connection closed.
 	Closed,
+}
+
+/// Why an established connection exited [`connected`].
+enum DisconnectReason {
+	/// Connection closed or timed out after being up for `uptime_ms`.
+	Lost { uptime_ms: u64 },
+	/// Server asked for an orderly reconnect after `after_ms`.
+	ServerReconnect { after_ms: u64 },
+	/// Re-authentication needs an immediate fresh handshake.
+	Immediate,
+	/// A wake/resume replacement socket connected first; adopt it directly.
+	Replaced(Box<dyn Connection>),
+	/// The client command channel closed.
+	Shutdown,
+}
+
+/// What [`dispatch_inner`] observed on a server frame so [`connected`] can
+/// update heartbeat and drain state synchronously.
+enum DispatchEvent {
+	Welcome { heartbeat_seconds: u64 },
+	Reconnect { after_ms: u64 },
+	Other,
 }
 
 /// Waits until the connection has something to do, on a host without a
@@ -1000,7 +1529,11 @@ async fn wait_for_work(inner: &Inner, commands: &mut Peekable<UnboundedReceiver<
 		match Pin::new(&mut *commands).peek().await {
 			None => return false,
 			Some(
-				Command::Reauthenticate | Command::RefreshCredentials { .. } | Command::Reconnect,
+				Command::Reauthenticate
+				| Command::RefreshCredentials { .. }
+				| Command::Reconnect
+				| Command::OnlineChanged(_)
+				| Command::FocusChanged(_),
 			) => {
 				commands.next().await;
 			}
@@ -1032,12 +1565,16 @@ async fn run(inner: Arc<Inner>, commands: UnboundedReceiver<Command>) {
 		return;
 	}
 
-	let mut backoff = BACKOFF_START;
+	let mut pending_connection: Option<Box<dyn Connection>> = None;
 	let mut attempt = 0_u32;
 
 	loop {
-		let Ok(connection) = inner.transport.connect().await else {
-			if !retry_after(&inner, &mut commands, &mut attempt, &mut backoff).await {
+		let connection = if let Some(connection) = pending_connection.take() {
+			connection
+		} else if let Ok(connection) = inner.transport.connect().await {
+			connection
+		} else {
+			if !retry_after(&inner, &mut commands, &mut attempt, None).await {
 				return;
 			}
 
@@ -1047,115 +1584,533 @@ async fn run(inner: Arc<Inner>, commands: UnboundedReceiver<Command>) {
 		if !handshake(inner.as_ref(), connection.as_ref()).await {
 			inner.disconnected();
 
-			if !retry_after(&inner, &mut commands, &mut attempt, &mut backoff).await {
+			if !retry_after(&inner, &mut commands, &mut attempt, None).await {
 				return;
 			}
 
 			continue;
 		}
 
-		backoff = BACKOFF_START;
-		attempt = 0;
 		inner.set_state(LiveState::Live {
 			version: inner.version.load(Ordering::Relaxed),
 		});
-		let at_once = connected(&inner, connection.as_ref(), &mut commands).await;
 
-		inner.disconnected();
+		match connected(&inner, connection.as_ref(), &mut commands).await {
+			DisconnectReason::Shutdown => {
+				inner.disconnected();
+				return;
+			}
+			DisconnectReason::Immediate => {
+				inner.disconnected();
+				attempt = 0;
+				inner.set_state(LiveState::Connecting);
+			}
+			DisconnectReason::Replaced(replacement) => {
+				inner.disconnected();
+				attempt = 0;
+				inner.set_state(LiveState::Connecting);
+				pending_connection = Some(replacement);
+			}
+			DisconnectReason::ServerReconnect { after_ms } => {
+				inner.disconnected();
+				attempt = 0;
+				if after_ms == 0 {
+					inner.set_state(LiveState::Connecting);
+				} else if !retry_after(&inner, &mut commands, &mut attempt, Some(after_ms)).await {
+					return;
+				}
+			}
+			DisconnectReason::Lost { uptime_ms } => {
+				inner.disconnected();
+				if uptime_ms >= BACKOFF_RESET_AFTER_MS {
+					attempt = 0;
+				}
 
-		if at_once {
-			inner.set_state(LiveState::Connecting);
-			continue;
-		}
-
-		if !retry_after(&inner, &mut commands, &mut attempt, &mut backoff).await {
-			return;
+				if !retry_after(&inner, &mut commands, &mut attempt, None).await {
+					return;
+				}
+			}
 		}
 	}
 }
 
-/// Drives an established connection until it closes or needs a new identity.
-/// Returns whether identity changes need an immediate new handshake.
+struct ConnectedState {
+	connected_at: MonotonicInstant,
+	last_inbound: MonotonicInstant,
+	/// Heartbeat interval announced by `ServerFrame::Welcome`, in milliseconds.
+	/// `None` until `Welcome` arrives with `heartbeat_seconds > 0`.
+	heartbeat_interval_ms: Option<u64>,
+	/// Timestamp of the currently in-flight client `Ping`, if any.
+	ping_sent_at: Option<MonotonicInstant>,
+	/// Whether the in-flight `Ping` is an active probe (`ACTIVE_PROBE_TIMEOUT_MS`)
+	/// rather than a relaxed idle heartbeat (`PING_TIMEOUT_MS`).
+	active_probe: bool,
+	/// Timestamp when a wake/resume probe started waiting `RESUME_REPLACEMENT_AFTER_MS`
+	/// before racing a replacement connection.
+	race_at: Option<MonotonicInstant>,
+	/// Replacement socket attempt racing alongside a silent open socket.
+	replacement: Option<BoxFuture<'static, Result<Box<dyn Connection>, String>>>,
+	/// Timestamp when an unanswered mutation or action began waiting for a server reply.
+	unanswered_since: Option<MonotonicInstant>,
+}
+
+impl ConnectedState {
+	fn new(has_in_flight: bool) -> Self {
+		let now = MonotonicInstant::now();
+		Self {
+			connected_at: now,
+			last_inbound: now,
+			heartbeat_interval_ms: None,
+			ping_sent_at: None,
+			active_probe: false,
+			race_at: None,
+			replacement: None,
+			unanswered_since: has_in_flight.then_some(now),
+		}
+	}
+
+	fn lost(&self) -> DisconnectReason {
+		DisconnectReason::Lost {
+			uptime_ms: self.connected_at.elapsed_ms(),
+		}
+	}
+
+	fn on_inbound(&mut self, has_in_flight: bool) {
+		let now = MonotonicInstant::now();
+		self.last_inbound = now;
+		self.ping_sent_at = None;
+		self.active_probe = false;
+		self.race_at = None;
+		self.replacement = None;
+		self.unanswered_since = has_in_flight.then_some(now);
+	}
+
+	/// Smallest remaining duration until the next liveness deadline, if any.
+	fn next_wait(&self) -> Option<Duration> {
+		let mut min_ms: Option<u64> = None;
+		let mut consider = |remaining: u64| {
+			min_ms = Some(min_ms.map_or(remaining, |current| current.min(remaining)));
+		};
+
+		if let Some(sent_at) = self.ping_sent_at {
+			let limit = if self.active_probe {
+				ACTIVE_PROBE_TIMEOUT_MS
+			} else {
+				PING_TIMEOUT_MS
+			};
+			consider(limit.saturating_sub(sent_at.elapsed_ms()));
+		}
+
+		if let Some(race_at) = self.race_at
+			&& self.replacement.is_none()
+		{
+			consider(RESUME_REPLACEMENT_AFTER_MS.saturating_sub(race_at.elapsed_ms()));
+		}
+
+		if self.heartbeat_interval_ms.is_some() && self.ping_sent_at.is_none() {
+			if let Some(since) = self.unanswered_since {
+				consider(UNANSWERED_REQUEST_PROBE_MS.saturating_sub(since.elapsed_ms()));
+			}
+
+			if let Some(interval_ms) = self.heartbeat_interval_ms {
+				consider(interval_ms.saturating_sub(self.last_inbound.elapsed_ms()));
+			}
+		}
+
+		min_ms.map(Duration::from_millis)
+	}
+}
+
+enum ConnectedEvent {
+	Frame(Result<Option<String>, String>),
+	Command(Option<Command>),
+	Replacement(Result<Box<dyn Connection>, String>),
+	Timer(Result<(), SleepError>),
+}
+
+/// Sends an active probe ping on `connection`, optionally scheduling a
+/// replacement socket race after [`RESUME_REPLACEMENT_AFTER_MS`].
+async fn start_probe(
+	connection: &dyn Connection,
+	state: &mut ConnectedState,
+	race_replacement: bool,
+) -> bool {
+	let now = MonotonicInstant::now();
+	if state.ping_sent_at.is_none() {
+		if !send(connection, &ClientFrame::Ping).await {
+			return false;
+		}
+		state.ping_sent_at = Some(now);
+	}
+	state.active_probe = true;
+	if race_replacement && state.replacement.is_none() && state.race_at.is_none() {
+		state.race_at = Some(now);
+	}
+	true
+}
+
+/// Evaluates every due liveness deadline after a timer fires.
+async fn handle_timer_tick(
+	inner: &Inner,
+	connection: &dyn Connection,
+	state: &mut ConnectedState,
+) -> Option<DisconnectReason> {
+	if let Some(sent_at) = state.ping_sent_at {
+		let limit = if state.active_probe {
+			ACTIVE_PROBE_TIMEOUT_MS
+		} else {
+			PING_TIMEOUT_MS
+		};
+		if sent_at.elapsed_ms() >= limit {
+			return Some(state.lost());
+		}
+	}
+
+	if let Some(race_at) = state.race_at
+		&& state.replacement.is_none()
+		&& race_at.elapsed_ms() >= RESUME_REPLACEMENT_AFTER_MS
+	{
+		state.race_at = None;
+		state.replacement = Some(inner.transport.connect());
+	}
+
+	if state.heartbeat_interval_ms.is_some()
+		&& state.ping_sent_at.is_none()
+		&& let Some(since) = state.unanswered_since
+	{
+		if inner.has_in_flight_calls() {
+			if since.elapsed_ms() >= UNANSWERED_REQUEST_PROBE_MS
+				&& !start_probe(connection, state, false).await
+			{
+				return Some(state.lost());
+			}
+		} else {
+			state.unanswered_since = None;
+		}
+	}
+
+	if let Some(interval_ms) = state.heartbeat_interval_ms
+		&& state.ping_sent_at.is_none()
+		&& state.last_inbound.elapsed_ms() >= interval_ms
+	{
+		if !send(connection, &ClientFrame::Ping).await {
+			return Some(state.lost());
+		}
+		state.ping_sent_at = Some(MonotonicInstant::now());
+		state.active_probe = false;
+	}
+
+	None
+}
+
+/// Handles one command arriving while connected, coalescing adjacent sendable
+/// commands into one batch for SSE transports.
+async fn handle_connected_command(
+	inner: &Inner,
+	connection: &dyn Connection,
+	commands: &mut Peekable<UnboundedReceiver<Command>>,
+	state: &mut ConnectedState,
+	queued_command: &mut Option<Command>,
+	active_sleep: &mut Option<BoxFuture<'static, Result<(), SleepError>>>,
+	command: Command,
+) -> Option<DisconnectReason> {
+	match command {
+		Command::Reconnect => Some(state.lost()),
+		Command::Probe { race_replacement } => {
+			*active_sleep = None;
+			(!start_probe(connection, state, race_replacement).await).then(|| state.lost())
+		}
+		Command::OnlineChanged(online) => {
+			// Online transitions wake & race a replacement socket if the
+			// current socket is silent; offline transitions probe rather than
+			// blindly severing a healthy VPN/loopback socket.
+			*active_sleep = None;
+			(!start_probe(connection, state, online).await).then(|| state.lost())
+		}
+		Command::FocusChanged(true) => {
+			*active_sleep = None;
+			(!start_probe(connection, state, true).await).then(|| state.lost())
+		}
+		Command::FocusChanged(false) => None,
+		Command::RefreshCredentials { refused } => {
+			let sent = lock(&inner.authorization).clone();
+			let renewed = match &inner.credentials {
+				Some(credentials) => credentials.refused(sent).await.unwrap_or(false),
+				None => false,
+			};
+			if renewed {
+				inner.reauthenticate.store(true, Ordering::SeqCst);
+				(!matches!(
+					read_as_new_identity(inner, connection, true).await,
+					Reauthenticated::InPlace
+				))
+				.then(|| state.lost())
+			} else {
+				refused.then(|| state.lost())
+			}
+		}
+		Command::Reauthenticate => match read_as_new_identity(inner, connection, false).await {
+			Reauthenticated::InPlace => None,
+			Reauthenticated::Reconnect => Some(DisconnectReason::Immediate),
+			Reauthenticated::Closed => Some(state.lost()),
+		},
+		command => {
+			let (ok, sent_call) =
+				send_command_batch(inner, connection, commands, queued_command, command).await;
+			if !ok {
+				return Some(state.lost());
+			}
+			if sent_call && state.unanswered_since.is_none() {
+				state.unanswered_since = Some(MonotonicInstant::now());
+				*active_sleep = None;
+			}
+			None
+		}
+	}
+}
+
+/// Converts `first` plus any immediately ready sendable commands into a wire
+/// batch and sends it. Returns `(send_ok, sent_mutation_or_action)`.
+async fn send_command_batch(
+	inner: &Inner,
+	connection: &dyn Connection,
+	commands: &mut Peekable<UnboundedReceiver<Command>>,
+	queued_command: &mut Option<Command>,
+	first: Command,
+) -> (bool, bool) {
+	let mut batch = Vec::new();
+	let mut sent_call = matches!(first, Command::Mutate(_) | Command::Act(_));
+	if let Some(frame) = command_to_frame(inner, first).await {
+		batch.push(frame);
+	}
+
+	while batch.len() < SSE_BATCH_MAX_FRAMES {
+		match commands.get_mut().try_recv() {
+			Ok(next_cmd) if is_sendable_command(&next_cmd) => {
+				if matches!(next_cmd, Command::Mutate(_) | Command::Act(_)) {
+					sent_call = true;
+				}
+				if let Some(frame) = command_to_frame(inner, next_cmd).await {
+					batch.push(frame);
+				}
+			}
+			Ok(control) => {
+				*queued_command = Some(control);
+				break;
+			}
+			Err(_) => break,
+		}
+	}
+
+	(send_frames(connection, &batch).await, sent_call)
+}
+
+/// Drives an established connection until it closes, times out, drains, is
+/// replaced by a faster wake/resume socket, or needs a new identity.
 async fn connected(
 	inner: &Inner,
 	connection: &dyn Connection,
 	commands: &mut Peekable<UnboundedReceiver<Command>>,
-) -> bool {
-	let mut at_once = false;
+) -> DisconnectReason {
+	let mut state = ConnectedState::new(inner.has_in_flight_calls());
+	let mut next_frame = connection.next();
+	let mut queued_command: Option<Command> = None;
+	let mut timer_available = leptoskit_query::has_timer();
+	let mut active_sleep: Option<BoxFuture<'static, Result<(), SleepError>>> = None;
 
 	loop {
-		let command = commands.next().fuse();
-		let frame = connection.next().fuse();
-		futures::pin_mut!(command, frame);
+		let event = if let Some(command) = queued_command.take() {
+			ConnectedEvent::Command(Some(command))
+		} else {
+			if timer_available
+				&& active_sleep.is_none()
+				&& let Some(delay) = state.next_wait()
+			{
+				active_sleep = Some(leptoskit_query::try_sleep(delay));
+			}
 
-		match futures::future::select(command, frame).await {
-			Either::Left((Some(Command::Reconnect) | None, _)) => break,
-			Either::Left((Some(Command::RefreshCredentials { refused }), _)) => {
-				let sent = lock(&inner.authorization).clone();
-				let renewed = match &inner.credentials {
-					Some(credentials) => credentials.refused(sent).await.unwrap_or(false),
-					None => false,
-				};
-				if renewed {
-					inner.reauthenticate.store(true, Ordering::SeqCst);
-					if !matches!(
-						read_as_new_identity(inner, connection, true).await,
-						Reauthenticated::InPlace
-					) {
-						break;
+			futures::future::poll_fn(|cx| {
+				if let Poll::Ready(frame) = next_frame.as_mut().poll(cx) {
+					return Poll::Ready(ConnectedEvent::Frame(frame));
+				}
+
+				if let Poll::Ready(command) = Pin::new(&mut *commands).poll_next(cx) {
+					return Poll::Ready(ConnectedEvent::Command(command));
+				}
+
+				if let Some(replacement) = state.replacement.as_mut()
+					&& let Poll::Ready(result) = replacement.as_mut().poll(cx)
+				{
+					return Poll::Ready(ConnectedEvent::Replacement(result));
+				}
+
+				if let Some(sleep) = active_sleep.as_mut()
+					&& let Poll::Ready(result) = sleep.as_mut().poll(cx)
+				{
+					return Poll::Ready(ConnectedEvent::Timer(result));
+				}
+
+				Poll::Pending
+			})
+			.await
+		};
+
+		match event {
+			ConnectedEvent::Frame(Ok(Some(text))) => {
+				next_frame = connection.next();
+				let dispatched = dispatch_inner(inner, &text);
+				state.on_inbound(inner.has_in_flight_calls());
+				active_sleep = None;
+
+				match dispatched {
+					DispatchEvent::Welcome { heartbeat_seconds } => {
+						state.heartbeat_interval_ms = (heartbeat_seconds > 0)
+							.then(|| heartbeat_seconds.saturating_mul(1_000));
 					}
-				} else if refused {
-					break;
-				}
-			}
-			Either::Left((Some(Command::Reauthenticate), _)) => {
-				match read_as_new_identity(inner, connection, false).await {
-					Reauthenticated::InPlace => {}
-					Reauthenticated::Reconnect => {
-						at_once = true;
-						break;
+					DispatchEvent::Reconnect { after_ms } => {
+						return DisconnectReason::ServerReconnect { after_ms };
 					}
-					Reauthenticated::Closed => break,
+					DispatchEvent::Other => {}
 				}
 			}
-			Either::Left((Some(command), _)) => {
-				if !send_command(inner, connection, command).await {
-					break;
+			ConnectedEvent::Frame(_) => return state.lost(),
+			ConnectedEvent::Replacement(Ok(replacement)) => {
+				return DisconnectReason::Replaced(replacement);
+			}
+			ConnectedEvent::Replacement(Err(_)) => {
+				state.replacement = None;
+				active_sleep = None;
+			}
+			ConnectedEvent::Timer(Err(_)) => {
+				active_sleep = None;
+				timer_available = false;
+			}
+			ConnectedEvent::Timer(Ok(())) => {
+				active_sleep = None;
+				if let Some(reason) = handle_timer_tick(inner, connection, &mut state).await {
+					return reason;
 				}
 			}
-			Either::Right((Ok(Some(text)), _)) => dispatch(inner, &text),
-			Either::Right((..)) => break,
+			ConnectedEvent::Command(None) => return DisconnectReason::Shutdown,
+			ConnectedEvent::Command(Some(command)) => {
+				if let Some(reason) = handle_connected_command(
+					inner,
+					connection,
+					commands,
+					&mut state,
+					&mut queued_command,
+					&mut active_sleep,
+					command,
+				)
+				.await
+				{
+					return reason;
+				}
+			}
+		}
+	}
+}
+
+fn is_sendable_command(command: &Command) -> bool {
+	matches!(
+		command,
+		Command::Subscribe(_)
+			| Command::Unsubscribe(_)
+			| Command::Mutate(_)
+			| Command::Act(_)
+			| Command::Join(_)
+			| Command::Leave(_)
+			| Command::Signal(_, _)
+			| Command::Stream(_)
+			| Command::Credit(_, _)
+			| Command::Cancel(_)
+	)
+}
+
+/// Pauses reconnection while the OS/browser reports offline until the network
+/// returns or the caller explicitly probes/reconnects.
+async fn wait_until_online_or_probe(commands: &mut Peekable<UnboundedReceiver<Command>>) -> bool {
+	while let Some(command) = commands.next().await {
+		if matches!(
+			command,
+			Command::OnlineChanged(true) | Command::Probe { .. } | Command::Reconnect
+		) {
+			return true;
 		}
 	}
 
-	at_once
+	false
 }
 
-/// A failed transport or handshake must wait before reconnecting. If this
-/// host cannot schedule that wait, only a new command can request another
-/// attempt; a missing or full timer queue must never create a hot loop.
+/// A failed transport or handshake must wait before reconnecting with equal
+/// jitter, pausing when offline and waking immediately on online/focus/probe
+/// transitions. On hosts without timers, only a new command triggers another
+/// attempt so a missing timer never creates a hot loop.
 async fn retry_after(
 	inner: &Inner,
 	commands: &mut Peekable<UnboundedReceiver<Command>>,
 	attempt: &mut u32,
-	backoff: &mut u64,
+	server_delay_ms: Option<u64>,
 ) -> bool {
-	*attempt = attempt.saturating_add(1);
-	let delay = Duration::from_millis(*backoff);
+	if !OnlineManager::is_online_untracked() {
+		inner.set_state(LiveState::Offline);
+		let resumed = wait_until_online_or_probe(commands).await;
+		if resumed {
+			*attempt = 0;
+		}
+		return resumed;
+	}
+
+	let delay = if let Some(after_ms) = server_delay_ms {
+		Duration::from_millis(after_ms.min(BACKOFF_MAX))
+	} else {
+		let delay_ms = jittered_backoff_ms(*attempt, next_jitter_u64());
+		*attempt = attempt.saturating_add(1);
+		Duration::from_millis(delay_ms)
+	};
+
 	inner.set_state(LiveState::Reconnecting {
-		attempt: *attempt,
+		attempt: (*attempt).max(1),
 		next_in: delay,
 	});
 
-	if let Err(error) = leptoskit_query::try_sleep(delay).await {
-		leptoskit_log::warn!("leptoskit_rpc: reconnect paused: {error}");
-		inner.set_state(LiveState::Offline);
+	let sleep = leptoskit_query::try_sleep(delay).fuse();
+	futures::pin_mut!(sleep);
 
-		return wait_for_retry_command(commands).await;
+	loop {
+		let command = commands.next().fuse();
+		futures::pin_mut!(command);
+
+		match futures::future::select(sleep.as_mut(), command).await {
+			Either::Left((Ok(()), _)) => return true,
+			Either::Left((Err(error), _)) => {
+				leptoskit_log::warn!("leptoskit_rpc: reconnect paused: {error}");
+				inner.set_state(LiveState::Offline);
+				return wait_for_retry_command(commands).await;
+			}
+			Either::Right((None, _)) => return false,
+			Either::Right((Some(Command::OnlineChanged(false)), _)) => {
+				inner.set_state(LiveState::Offline);
+				let resumed = wait_until_online_or_probe(commands).await;
+				if resumed {
+					*attempt = 0;
+				}
+				return resumed;
+			}
+			Either::Right((Some(Command::Reconnect | Command::Probe { .. }), _)) => {
+				*attempt = 0;
+				return true;
+			}
+			Either::Right((
+				Some(Command::OnlineChanged(true) | Command::FocusChanged(true)),
+				_,
+			)) if server_delay_ms.is_none() => {
+				*attempt = 0;
+				return true;
+			}
+			Either::Right((Some(_), _)) => {}
+		}
 	}
-
-	*backoff = (*backoff * 2).min(BACKOFF_MAX);
-	true
 }
 
 /// Subscriptions and queued calls are retained by `Inner` and sent by the
@@ -1172,6 +2127,8 @@ async fn wait_for_retry_command(commands: &mut Peekable<UnboundedReceiver<Comman
 				| Command::Reauthenticate
 				| Command::RefreshCredentials { .. }
 				| Command::Reconnect
+				| Command::Probe { .. }
+				| Command::OnlineChanged(true)
 		) {
 			return true;
 		}
@@ -1232,12 +2189,10 @@ async fn handshake(inner: &Inner, connection: &dyn Connection) -> bool {
 		inner.forget_results();
 	}
 
+	let mut batch = Vec::new();
 	if let Some(token) = token(inner).await {
 		inner.auth_pending.fetch_add(1, Ordering::SeqCst);
-
-		if !send(connection, &ClientFrame::Auth { token }).await {
-			return false;
-		}
+		batch.push(ClientFrame::Auth { token });
 	}
 
 	let queries: Vec<ResumeQuery> = inner
@@ -1253,93 +2208,89 @@ async fn handshake(inner: &Inner, connection: &dyn Connection) -> bool {
 			}
 		})
 		.collect();
-	let hello = ClientFrame::Hello {
+	let log_epoch = lock(&inner.epoch).clone();
+	batch.push(ClientFrame::Hello {
 		resume: Some(Resume {
 			version: inner.version.load(Ordering::Relaxed),
+			epoch: log_epoch,
 			queries,
 		}),
-	};
-
-	if !send(connection, &hello).await {
-		return false;
-	}
-
-	resubscribe(inner, connection, epoch).await;
+	});
+	collect_resubscribe(inner, epoch, &mut batch);
 	// Whoever the handshake signed in as keeps only what they dispatched.
 	drop_foreign_calls(inner);
-	resend_calls(inner, connection).await;
-	reopen_streams(inner, connection).await;
-	rejoin(inner, connection).await;
-	true
+
+	let has_actions = !inner.actions().is_empty();
+	if has_actions {
+		// Flush Auth + Hello + pending subscriptions before marking any
+		// at-most-once action as sent on the offline store.
+		if !send_frames(connection, &batch).await {
+			return false;
+		}
+		batch.clear();
+	}
+
+	collect_resend_calls(inner, &mut batch).await;
+	collect_reopen_streams(inner, &mut batch);
+	collect_rejoin(inner, &mut batch);
+
+	send_frames(connection, &batch).await
 }
 
-/// Sends one queued command, saying whether the connection is still open.
-async fn send_command(inner: &Inner, connection: &dyn Connection, command: Command) -> bool {
-	let frame = match command {
+/// Converts a sendable command into its wire frame, if still relevant.
+async fn command_to_frame(inner: &Inner, command: Command) -> Option<ClientFrame> {
+	match command {
 		Command::Subscribe(id) => {
 			let epoch = inner.connection.load(Ordering::SeqCst);
 
 			match inner.subscribers().get_mut(&id) {
 				Some(subscriber) if subscriber.sent != Some(epoch) => {
 					subscriber.sent = Some(epoch);
-					ClientFrame::Sub {
+					Some(ClientFrame::Sub {
 						id,
 						query: subscriber.name.clone(),
 						args: subscriber.args.clone(),
-					}
+					})
 				}
 
 				// The handshake already sent it on this connection, or the
 				// screen that wanted it is gone.
-				_ => return true,
+				_ => None,
 			}
 		}
-		Command::Unsubscribe(id) => ClientFrame::Unsub { id },
+		Command::Unsubscribe(id) => Some(ClientFrame::Unsub { id }),
 
-		Command::Mutate(id) => match mutation_frame(inner, id) {
-			Some(frame) => frame,
-			None => return true,
-		},
+		Command::Mutate(id) => mutation_frame(inner, id),
 
-		Command::Join(key) => match inner.channels().get(&key) {
-			Some(channel) => ClientFrame::Join {
-				channel: key.clone(),
-				name: channel.name.clone(),
-				args: channel.args.clone(),
-				state: channel.state.clone(),
-			},
-			None => return true,
-		},
+		Command::Join(key) => inner.channels().get(&key).map(|channel| ClientFrame::Join {
+			channel: key,
+			name: channel.name.clone(),
+			args: channel.args.clone(),
+			state: channel.state.clone(),
+		}),
 
-		Command::Act(id) => match action_frame(inner, id).await {
-			Some(frame) => frame,
-			None => return true,
-		},
+		Command::Act(id) => action_frame(inner, id).await,
 
-		Command::Leave(key) => ClientFrame::Leave { channel: key },
-		Command::Signal(key, message) => ClientFrame::Signal {
+		Command::Leave(key) => Some(ClientFrame::Leave { channel: key }),
+		Command::Signal(key, message) => Some(ClientFrame::Signal {
 			channel: key,
 			message,
-		},
+		}),
 
-		Command::Stream(id) => match stream_frame(inner, id) {
-			Some(frame) => frame,
-			None => return true,
-		},
+		Command::Stream(id) => stream_frame(inner, id),
 
-		Command::Credit(id, n) => {
-			if !inner.streams().contains_key(&id) {
-				return true;
-			}
-
-			ClientFrame::Credit { stream: id, n }
-		}
-		Command::Cancel(id) => ClientFrame::Cancel { stream: id },
-		Command::Reauthenticate | Command::RefreshCredentials { .. } => return true,
-		Command::Reconnect => return false,
-	};
-
-	send(connection, &frame).await
+		Command::Credit(id, n) => inner
+			.streams()
+			.contains_key(&id)
+			.then_some(ClientFrame::Credit { stream: id, n }),
+		Command::Cancel(id) => Some(ClientFrame::Cancel { stream: id }),
+		Command::Reauthenticate
+		| Command::RefreshCredentials { .. }
+		| Command::Reconnect
+		| Command::Probe { .. }
+		| Command::OnlineChanged(_)
+		| Command::FocusChanged(_) => None,
+	}
 }
 
 /// A mutation's frame, the first time it goes out on this connection.
@@ -1401,9 +2352,19 @@ fn stream_frame(inner: &Inner, id: u32) -> Option<ClientFrame> {
 	})
 }
 
+#[cfg_attr(
+	not(test),
+	allow(dead_code, reason = "unit tests drive dispatch directly")
+)]
 fn dispatch(inner: &Inner, text: &str) {
+	if let DispatchEvent::Reconnect { .. } = dispatch_inner(inner, text) {
+		let _ = inner.commands.unbounded_send(Command::Reconnect);
+	}
+}
+
+fn dispatch_inner(inner: &Inner, text: &str) -> DispatchEvent {
 	let Ok(frame) = serde_json::from_str::<ServerFrame>(text) else {
-		return;
+		return DispatchEvent::Other;
 	};
 
 	match frame {
@@ -1431,8 +2392,8 @@ fn dispatch(inner: &Inner, text: &str) {
 					.unbounded_send(Command::RefreshCredentials { refused });
 			}
 		}
-		ServerFrame::Reconnect { .. } => {
-			let _ = inner.commands.unbounded_send(Command::Reconnect);
+		ServerFrame::Reconnect { after_ms } => {
+			return DispatchEvent::Reconnect { after_ms };
 		}
 		ServerFrame::Signal {
 			channel,
@@ -1470,8 +2431,18 @@ fn dispatch(inner: &Inner, text: &str) {
 		} => end_stream(inner, stream, EndReason::from_frame(&reason, err)),
 		// The welcome's version is the server's, not this client's: its
 		// results reach a version only through a transition.
-		ServerFrame::Welcome { .. } | ServerFrame::Pong | ServerFrame::Unknown => {}
+		ServerFrame::Welcome {
+			heartbeat_seconds,
+			epoch,
+			..
+		} => {
+			*lock(&inner.epoch) = epoch;
+			return DispatchEvent::Welcome { heartbeat_seconds };
+		}
+		ServerFrame::Pong | ServerFrame::Unknown => {}
 	}
+
+	DispatchEvent::Other
 }
 
 /// A stream ended. One the server interrupted on an open connection, as
@@ -1531,20 +2502,21 @@ fn apply_transition(inner: &Inner, transition: Transition) {
 }
 
 /// Answers a finished call once the client holds its writes, or sends a
-/// subscription's first value.
+/// subscription's first value (or initial error).
 fn finish(inner: &Inner, request: u32, ok: Option<Value>, err: Option<WireError>, version: u64) {
 	let was_call =
 		inner.mutations().contains_key(&request) || inner.actions().contains_key(&request);
 	inner.dequeue(request);
 
 	let Some(sender) = inner.pending().remove(&request) else {
-		if !was_call
-			&& let Some(subscriber) = inner.subscribers().get_mut(&request)
-			&& let Some(value) = ok
-		{
-			// A subscription's first value.
-			subscriber.ready = true;
-			let _ = subscriber.sender.unbounded_send(Update::Ok(value));
+		if !was_call && let Some(subscriber) = inner.subscribers().get_mut(&request) {
+			if let Some(value) = ok {
+				// A subscription's first value.
+				subscriber.ready = true;
+				let _ = subscriber.sender.unbounded_send(Update::Ok(value));
+			} else if let Some(error) = err {
+				let _ = subscriber.sender.unbounded_send(Update::Err(error));
+			}
 		}
 
 		return;
@@ -1617,34 +2589,29 @@ fn send_channel(inner: &Inner, channel: &str, event: ChannelEvent) {
 	}
 }
 
-/// Subscribes whatever hasn't had its first value: the rest resumed in
-/// the hello. Records which handshake sent each one, so the command that
-/// woke the connection doesn't send it again.
-async fn resubscribe(inner: &Inner, connection: &dyn Connection, epoch: u64) {
-	let frames: Vec<ClientFrame> = inner
-		.subscribers()
-		.iter_mut()
-		.filter(|(_, subscriber)| !subscriber.ready)
-		.map(|(&id, subscriber)| {
-			subscriber.sent = Some(epoch);
-			ClientFrame::Sub {
-				id,
-				query: subscriber.name.clone(),
-				args: subscriber.args.clone(),
-			}
-		})
-		.collect();
-
-	for frame in frames {
-		if !send(connection, &frame).await {
-			return;
-		}
-	}
+/// Collects subscriptions that haven't had their first value yet: the rest
+/// resumed in `hello`. Records which handshake sent each one, so the command
+/// that woke the connection doesn't send it again.
+fn collect_resubscribe(inner: &Inner, epoch: u64, out: &mut Vec<ClientFrame>) {
+	out.extend(
+		inner
+			.subscribers()
+			.iter_mut()
+			.filter(|(_, subscriber)| !subscriber.ready)
+			.map(|(&id, subscriber)| {
+				subscriber.sent = Some(epoch);
+				ClientFrame::Sub {
+					id,
+					query: subscriber.name.clone(),
+					args: subscriber.args.clone(),
+				}
+			}),
+	);
 }
 
-/// Sends every waiting mutation, and every action not yet sent, in the
+/// Collects every waiting mutation, and every action not yet sent, in the
 /// order they were dispatched.
-async fn resend_calls(inner: &Inner, connection: &dyn Connection) {
+async fn collect_resend_calls(inner: &Inner, out: &mut Vec<ClientFrame>) {
 	let queue: Vec<u32> = inner.queue().iter().copied().collect();
 
 	for id in queue {
@@ -1653,44 +2620,35 @@ async fn resend_calls(inner: &Inner, connection: &dyn Connection) {
 			None => action_frame(inner, id).await,
 		};
 
-		if let Some(frame) = frame
-			&& !send(connection, &frame).await
-		{
-			return;
+		if let Some(frame) = frame {
+			out.push(frame);
 		}
 	}
 }
 
-/// Opens the resumable streams again, each from its last cursor.
-async fn reopen_streams(inner: &Inner, connection: &dyn Connection) {
+/// Collects reopen frames for resumable streams, each from its last cursor.
+fn collect_reopen_streams(inner: &Inner, out: &mut Vec<ClientFrame>) {
 	let ids: Vec<u32> = inner.streams().keys().copied().collect();
 
 	for id in ids {
-		if let Some(frame) = stream_frame(inner, id)
-			&& !send(connection, &frame).await
-		{
-			return;
+		if let Some(frame) = stream_frame(inner, id) {
+			out.push(frame);
 		}
 	}
 }
 
-async fn rejoin(inner: &Inner, connection: &dyn Connection) {
-	let frames: Vec<ClientFrame> = inner
-		.channels()
-		.iter()
-		.map(|(key, channel)| ClientFrame::Join {
-			channel: key.clone(),
-			name: channel.name.clone(),
-			args: channel.args.clone(),
-			state: channel.state.clone(),
-		})
-		.collect();
-
-	for frame in frames {
-		if !send(connection, &frame).await {
-			return;
-		}
-	}
+fn collect_rejoin(inner: &Inner, out: &mut Vec<ClientFrame>) {
+	out.extend(
+		inner
+			.channels()
+			.iter()
+			.map(|(key, channel)| ClientFrame::Join {
+				channel: key.clone(),
+				name: channel.name.clone(),
+				args: channel.args.clone(),
+				state: channel.state.clone(),
+			}),
+	);
 }
 
 /// Stamps an authorization header: a record of who queued a call, which
@@ -2477,7 +3435,28 @@ mod events {
 	impl Connection for EventConnection {
 		fn send(&self, text: String) -> BoxFuture<'static, Result<(), String>> {
 			let url = self.post.clone();
-			Box::pin(SendWrapper::new(async move { post(&url, &text).await }))
+			Box::pin(SendWrapper::new(async move {
+				post(&url, &format!("[{text}]")).await
+			}))
+		}
+
+		fn send_batch(
+			&self,
+			frames: Vec<String>,
+		) -> Result<BoxFuture<'static, Result<(), String>>, Vec<String>> {
+			let url = self.post.clone();
+			let batches = super::encode_frame_batches(
+				&frames,
+				super::SSE_BATCH_MAX_FRAMES,
+				super::SSE_BATCH_MAX_BYTES,
+			);
+			Ok(Box::pin(SendWrapper::new(async move {
+				for body in batches {
+					post(&url, &body).await?;
+				}
+
+				Ok(())
+			})))
 		}
 
 		fn next(&self) -> BoxFuture<'static, Result<Option<String>, String>> {
@@ -2509,8 +3488,8 @@ mod events {
 		}
 	}
 
-	/// Posts one frame, as a one-item array, with the session cookie.
-	async fn post(url: &str, frame: &str) -> Result<(), String> {
+	/// Posts a JSON array body of one or more client frames with the session cookie.
+	async fn post(url: &str, body: &str) -> Result<(), String> {
 		let failed = |_: JsValue| "couldn't post the frame".to_owned();
 		let init = web_sys::RequestInit::new();
 		init.set_method("POST");
@@ -2520,7 +3499,7 @@ mod events {
 			.set("content-type", "application/json")
 			.map_err(failed)?;
 		init.set_headers(&headers);
-		init.set_body(&JsValue::from_str(&format!("[{frame}]")));
+		init.set_body(&JsValue::from_str(body));
 		let window = web_sys::window().ok_or_else(|| "no window to post from".to_owned())?;
 
 		let response: web_sys::Response =
@@ -2668,34 +3647,87 @@ fn push_signal<C: Channel>(signals: RwSignal<Vec<C::Message>>, message: Value) {
 	});
 }
 
+/// Query scope for [`use_live`]: shares the exact same cache bucket name
+/// (`rpc:<name>`) as [`query_scope`](super::query_scope), marks entries static
+/// while the socket pushes updates, and awaits the socket's initial `Done`
+/// frame instead of issuing a redundant HTTP POST when the connection is live.
+fn live_query_scope<Q>() -> QueryScope<Args<Q>, Q::Output, FnError>
+where
+	Q: Operation,
+	Q::Output: Clone,
+{
+	QueryScope::new(|args: Args<Q>| fetch_live_or_http(args.into_inner()))
+		.with_name(&super::scope_name(Q::SERVICE, Q::NAME))
+		.with_final_errors(super::turned_down)
+		.with_stale_time(StaleTime::Static)
+		.with_ssr()
+		.with_ssr_errors()
+}
+
+/// Fetches a live query over the already-open live subscription when possible,
+/// avoiding a duplicate HTTP round-trip on cold opens, and falls back to the
+/// ordinary HTTP/in-process client while connecting or offline.
+fn fetch_live_or_http<Q>(op: Q) -> BoxFuture<'static, Result<Q::Output, FnError>>
+where
+	Q: Operation,
+{
+	if let Some(live) = client_for(Q::SERVICE)
+		&& live.status().is_live()
+	{
+		let arguments = match serde_json::to_value(&op) {
+			Ok(arguments) => arguments,
+			Err(error) => {
+				return Box::pin(std::future::ready(Err(FnError::Invalid(format!(
+					"the arguments aren't JSON: {error}"
+				)))));
+			}
+		};
+		let work = async move {
+			let value = live.await_shared_initial(Q::NAME, arguments).await?;
+			serde_json::from_value(value)
+				.map_err(|error| FnError::Decode(format!("the result of `{}`: {error}", Q::NAME)))
+		};
+
+		#[cfg(all(target_arch = "wasm32", any(feature = "web", feature = "guest")))]
+		return Box::pin(send_wrapper::SendWrapper::new(work));
+
+		#[cfg(not(all(target_arch = "wasm32", any(feature = "web", feature = "guest"))))]
+		return Box::pin(work);
+	}
+
+	Box::pin(super::call(op))
+}
+
 /// A live query: the same cached query [`use_rpc_query`] returns, kept
 /// current from the socket.
 ///
-/// It renders the value the ordinary client fetched while the server
-/// rendered, or over HTTP on first use, and every write that changes the
-/// result arrives without a refetch.
-///
-/// Without a socket — while the server renders, or on a platform with no
-/// transport — this is exactly [`use_rpc_query`].
+/// Multiple components watching the same query and arguments share one
+/// underlying server subscription and one shadow value. When the socket is
+/// already live, initial data arrives directly from the subscription without a
+/// duplicate HTTP request; while connecting, offline, or during server
+/// rendering, it falls back to [`use_rpc_query`].
 #[track_caller]
 pub fn use_live<Q>(args: impl Fn() -> Q + Send + Sync + 'static) -> QueryHandle<Q::Output, FnError>
 where
 	Q: Operation,
 	Q::Output: Clone,
 {
-	let args = Arc::new(args);
-	let first = Arc::clone(&args);
-	let handle = use_rpc_query(move || first());
-
 	if !live_here() {
-		return handle;
+		return use_rpc_query(args);
 	}
 
 	let key = ArcMemo::new(move |_| Args::new(args()));
 	let cache: QueryClient = use_query_client();
+	let scope = live_query_scope::<Q>();
 
+	// Register the shared subscription effect before `use_query` so the
+	// `SharedSub` is open synchronously and `live_query_scope`'s fetch
+	// piggybacks on its initial `Done` frame instead of calling HTTP.
+	let effect_key = key.clone();
+	let effect_scope = scope.clone();
+	let effect_cache = cache.clone();
 	Effect::new_isomorphic(move |_| {
-		let key = key.get();
+		let key = effect_key.get();
 		// A service's query is watched over that service's connection.
 		let Some(live) = client_for(Q::SERVICE) else {
 			return;
@@ -2703,32 +3735,54 @@ where
 		let Ok(value) = serde_json::to_value(key.get()) else {
 			return;
 		};
-		let cache = cache.clone();
-		let scope = query_scope::<Q>();
-		subscribe_in_owner(live, Q::NAME, value, move |update| match update {
-			Update::Ok(value) => {
+		let cache = effect_cache.clone();
+		let scope = effect_scope.clone();
+		subscribe_shared_in_owner(live, Q::NAME, value, move |update| match update {
+			SharedUpdate::Value(value) => {
 				if let Ok(output) = serde_json::from_value(value) {
 					cache.set_query_data(&scope, key.clone(), output);
 				}
 			}
-			Update::Patch(patch) => {
-				let update = Update::Patch(patch);
-				cache.update_query_data(&scope, key.clone(), |current| {
-					let current = current?;
-					let mut value = serde_json::to_value(current).ok()?;
-					apply(&mut value, &update);
-					serde_json::from_value(value).ok()
-				});
+			SharedUpdate::Err(error) => {
+				cache.set_query_error(&scope, key.clone(), fn_error(error));
 			}
-			Update::Err(_) => {}
 		});
 	});
 
-	handle
+	use_query(scope, move || key.get())
+}
+
+/// Attaches a listener to a deduplicated shared subscription and detaches
+/// both the listener and its buffered updates when the current reactive owner
+/// cleans up.
+fn subscribe_shared_in_owner(
+	live: &LiveClient,
+	query: &'static str,
+	args: Value,
+	apply: impl Fn(SharedUpdate) + 'static,
+) {
+	let (guard, mut updates) = live.subscribe_shared(query, args);
+	let (abort, registration) = AbortHandle::new_pair();
+	on_cleanup(move || {
+		abort.abort();
+		drop(guard);
+	});
+	Executor::spawn_local(async move {
+		let _ = Abortable::new(
+			async move {
+				while let Some(update) = updates.next().await {
+					apply(update);
+				}
+			},
+			registration,
+		)
+		.await;
+	});
 }
 
 /// Stops both the remote subscription and buffered local updates when the
 /// current owner is cleaned up, including when an effect changes its key.
+#[cfg(test)]
 fn subscribe_in_owner(
 	live: &LiveClient,
 	query: &'static str,
@@ -3816,6 +4870,579 @@ mod tests {
 					panic!("a fresh hello");
 				};
 				assert_eq!(resume.queries.len(), 0);
+			})
+			.await;
+	}
+
+	/// Event-driven (zero-polling) fault-injection transport for deterministic
+	/// `tokio::time::pause()` resilience tests.
+	#[derive(Clone, Default)]
+	struct FaultTransport {
+		state: Arc<Mutex<FaultState>>,
+	}
+
+	#[derive(Default)]
+	struct FaultState {
+		connects: Vec<tokio::time::Instant>,
+		connect_delay: Duration,
+		handles: Vec<FaultConnHandle>,
+		connect_notify: Arc<Notify>,
+	}
+
+	#[derive(Clone)]
+	struct FaultConnHandle {
+		sent_rx: Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<String>>>,
+		sent_log: Arc<Mutex<Vec<ClientFrame>>>,
+		incoming_tx: tokio::sync::mpsc::UnboundedSender<Option<String>>,
+		silent: Arc<AtomicBool>,
+	}
+
+	impl FaultConnHandle {
+		fn server_says(&self, frame: &ServerFrame) {
+			let _ = self
+				.incoming_tx
+				.send(Some(serde_json::to_string(frame).unwrap()));
+		}
+
+		fn close(&self) {
+			let _ = self.incoming_tx.send(None);
+		}
+
+		fn set_silent(&self, silent: bool) {
+			self.silent.store(silent, Ordering::SeqCst);
+		}
+
+		async fn next_sent(&self) -> ClientFrame {
+			let text = self
+				.sent_rx
+				.lock()
+				.await
+				.recv()
+				.await
+				.expect("client frame sent");
+			serde_json::from_str(&text).unwrap()
+		}
+
+		fn sent_frames(&self) -> Vec<ClientFrame> {
+			self.sent_log.lock().unwrap().clone()
+		}
+	}
+
+	struct FaultConn {
+		sent_tx: tokio::sync::mpsc::UnboundedSender<String>,
+		sent_log: Arc<Mutex<Vec<ClientFrame>>>,
+		incoming_rx: Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Option<String>>>>,
+		silent: Arc<AtomicBool>,
+	}
+
+	impl Connection for FaultConn {
+		fn send(&self, text: String) -> BoxFuture<'static, Result<(), String>> {
+			let sent_tx = self.sent_tx.clone();
+			let sent_log = Arc::clone(&self.sent_log);
+			Box::pin(async move {
+				if let Ok(frame) = serde_json::from_str::<ClientFrame>(&text) {
+					sent_log.lock().unwrap().push(frame);
+				}
+				let _ = sent_tx.send(text);
+				Ok(())
+			})
+		}
+
+		fn next(&self) -> BoxFuture<'static, Result<Option<String>, String>> {
+			let incoming_rx = Arc::clone(&self.incoming_rx);
+			let silent = Arc::clone(&self.silent);
+			Box::pin(async move {
+				let mut rx = incoming_rx.lock().await;
+				while let Some(Some(text)) = rx.recv().await {
+					if !silent.load(Ordering::SeqCst) {
+						return Ok(Some(text));
+					}
+				}
+				Ok(None)
+			})
+		}
+	}
+
+	impl FaultTransport {
+		fn set_connect_delay(&self, delay: Duration) {
+			self.state.lock().unwrap().connect_delay = delay;
+		}
+
+		fn connect_times(&self) -> Vec<tokio::time::Instant> {
+			self.state.lock().unwrap().connects.clone()
+		}
+
+		fn connect_count(&self) -> usize {
+			self.state.lock().unwrap().connects.len()
+		}
+
+		async fn wait_connection(&self, index: usize) -> FaultConnHandle {
+			loop {
+				let notify = {
+					let state = self.state.lock().unwrap();
+					if let Some(handle) = state.handles.get(index) {
+						return handle.clone();
+					}
+					Arc::clone(&state.connect_notify)
+				};
+				notify.notified().await;
+			}
+		}
+	}
+
+	impl Transport for FaultTransport {
+		fn connect(&self) -> BoxFuture<'static, Result<Box<dyn Connection>, String>> {
+			let state = Arc::clone(&self.state);
+			Box::pin(async move {
+				let delay = state.lock().unwrap().connect_delay;
+				if !delay.is_zero() {
+					tokio::time::sleep(delay).await;
+				}
+				let (sent_tx, sent_rx) = tokio::sync::mpsc::unbounded_channel();
+				let (incoming_tx, incoming_rx) = tokio::sync::mpsc::unbounded_channel();
+				let sent_log = Arc::new(Mutex::new(Vec::new()));
+				let silent = Arc::new(AtomicBool::new(false));
+				let handle = FaultConnHandle {
+					sent_rx: Arc::new(tokio::sync::Mutex::new(sent_rx)),
+					sent_log: Arc::clone(&sent_log),
+					incoming_tx,
+					silent: Arc::clone(&silent),
+				};
+				let notify = {
+					let mut guard = state.lock().unwrap();
+					guard.connects.push(tokio::time::Instant::now());
+					guard.handles.push(handle);
+					Arc::clone(&guard.connect_notify)
+				};
+				notify.notify_waiters();
+				Ok(Box::new(FaultConn {
+					sent_tx,
+					sent_log,
+					incoming_rx: Arc::new(tokio::sync::Mutex::new(incoming_rx)),
+					silent,
+				}) as Box<dyn Connection>)
+			})
+		}
+	}
+
+	fn welcome(heartbeat_seconds: u64, epoch: Option<&str>) -> ServerFrame {
+		ServerFrame::Welcome {
+			connection: "conn-1".into(),
+			version: 0,
+			heartbeat_seconds,
+			outdated_client: false,
+			epoch: epoch.map(str::to_owned),
+		}
+	}
+
+	#[test]
+	fn jittered_backoff_respects_bounds_and_desynchronizes() {
+		for attempt in 0_u32..=10 {
+			let shift = attempt.saturating_add(1).min(20);
+			let ceiling = BACKOFF_START
+				.saturating_mul(1_u64 << shift)
+				.min(BACKOFF_MAX);
+			let floor = (ceiling / 2).max(BACKOFF_START.min(ceiling));
+			let min = jittered_backoff_ms(attempt, 0);
+			let max = jittered_backoff_ms(attempt, u64::MAX);
+			assert_eq!(min, floor, "attempt {attempt}");
+			assert!(max >= floor && max <= ceiling, "attempt {attempt}: {max}");
+
+			let mut distinct = std::collections::HashSet::new();
+			for seed in 0..32_u64 {
+				let delay = jittered_backoff_ms(attempt, seed.wrapping_mul(37));
+				assert!(delay >= floor && delay <= ceiling);
+				distinct.insert(delay);
+			}
+			assert!(distinct.len() > 8, "attempt {attempt} should spread jitter");
+		}
+	}
+
+	#[test]
+	fn sse_frame_batch_encoder_respects_count_and_byte_limits() {
+		let frames: Vec<String> = (0..5)
+			.map(|id| serde_json::to_string(&ClientFrame::Unsub { id }).unwrap())
+			.collect();
+		let batches = encode_frame_batches(&frames, 2, 1024);
+		assert_eq!(batches.len(), 3);
+		for (index, body) in batches.iter().enumerate() {
+			let parsed: Vec<ClientFrame> = serde_json::from_str(body).unwrap();
+			let expected = if index < 2 { 2 } else { 1 };
+			assert_eq!(parsed.len(), expected);
+		}
+
+		// Byte limit splits batches without dropping frames, and an oversized
+		// single frame still emits its own one-element batch.
+		let huge = serde_json::to_string(&ClientFrame::Auth {
+			token: "x".repeat(200),
+		})
+		.unwrap();
+		let small = serde_json::to_string(&ClientFrame::Ping).unwrap();
+		let batches = encode_frame_batches(&[huge.clone(), small.clone(), small], 32, 64);
+		assert_eq!(batches.len(), 2);
+		let first: Vec<ClientFrame> = serde_json::from_str(&batches[0]).unwrap();
+		let second: Vec<ClientFrame> = serde_json::from_str(&batches[1]).unwrap();
+		assert!(matches!(first.as_slice(), [ClientFrame::Auth { .. }]));
+		assert_eq!(second.len(), 2);
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn flapping_connection_escalates_backoff_under_stability_guard() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				let _client = LiveClient::new(&ClientConfig::new(), Arc::new(transport.clone()));
+
+				// Repeatedly flap after 100ms (well below the 30s stability guard).
+				for idx in 0..8 {
+					let conn = transport.wait_connection(idx).await;
+					let _ = conn.next_sent().await;
+					conn.server_says(&welcome(60, None));
+					tokio::time::sleep(Duration::from_millis(100)).await;
+					conn.close();
+				}
+
+				let _stable_conn = transport.wait_connection(8).await;
+				let times = transport.connect_times();
+				assert_eq!(times.len(), 9);
+				let first_gap = times[1].duration_since(times[0]);
+				let late_gap = times[8].duration_since(times[7]);
+				assert!(
+					first_gap <= Duration::from_millis(700),
+					"initial flap gap was {first_gap:?}"
+				);
+				assert!(
+					late_gap >= Duration::from_secs(15),
+					"flapping connection must escalate to capped backoff, got {late_gap:?}"
+				);
+
+				// Holding a connection healthy for >= 30s resets backoff back to
+				// the initial `[250ms, 500ms]` window on the next drop.
+				let stable = transport.wait_connection(8).await;
+				let _ = stable.next_sent().await;
+				stable.server_says(&welcome(60, None));
+				tokio::time::sleep(Duration::from_millis(BACKOFF_RESET_AFTER_MS + 1_000)).await;
+				let drop_at = tokio::time::Instant::now();
+				stable.close();
+				let _recovered = transport.wait_connection(9).await;
+				let reset_gap = transport.connect_times()[9].duration_since(drop_at);
+				assert!(
+					reset_gap <= Duration::from_millis(600),
+					"stable connection should reset backoff to initial window, got {reset_gap:?}"
+				);
+			})
+			.await;
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn server_reconnect_after_ms_is_honored_without_escalating_attempt() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				let client = LiveClient::new(&ClientConfig::new(), Arc::new(transport.clone()));
+				let mut statuses = client.watch_status();
+
+				let conn0 = transport.wait_connection(0).await;
+				let _ = conn0.next_sent().await;
+				conn0.server_says(&welcome(30, Some("epoch-1")));
+				let drain_at = tokio::time::Instant::now();
+				conn0.server_says(&ServerFrame::Reconnect { after_ms: 2_500 });
+
+				let mut saw_delay = false;
+				while let Some(status) = statuses.next().await {
+					if let LiveState::Reconnecting { attempt, next_in } = status.state {
+						assert_eq!(attempt, 1);
+						assert_eq!(next_in, Duration::from_millis(2_500));
+						saw_delay = true;
+						break;
+					}
+				}
+				assert!(saw_delay);
+
+				let _conn1 = transport.wait_connection(1).await;
+				let elapsed = transport.connect_times()[1].duration_since(drain_at);
+				assert!(
+					elapsed >= Duration::from_millis(2_450)
+						&& elapsed <= Duration::from_millis(2_600),
+					"expected reconnect after ~2500ms, got {elapsed:?}"
+				);
+			})
+			.await;
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn idle_only_ping_sends_zero_pings_during_traffic_and_detects_silent_socket() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				let _client = LiveClient::new(&ClientConfig::new(), Arc::new(transport.clone()));
+
+				let conn0 = transport.wait_connection(0).await;
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Hello { .. }));
+				conn0.server_says(&welcome(10, None));
+
+				// Active traffic every 5s across 30s must generate zero client pings.
+				for v in 1..=6_u64 {
+					tokio::time::sleep(Duration::from_secs(5)).await;
+					conn0.server_says(&transition(v));
+				}
+				tokio::task::yield_now().await;
+				let pings = conn0
+					.sent_frames()
+					.into_iter()
+					.filter(|frame| matches!(frame, ClientFrame::Ping))
+					.count();
+				assert_eq!(pings, 0, "idle-only ping must not fire while traffic flows");
+
+				// Now go silent: at +10s the client sends Ping, and after
+				// PING_TIMEOUT_MS (10s) without Pong it drops and reconnects.
+				conn0.set_silent(true);
+				let frame = conn0.next_sent().await;
+				assert!(
+					matches!(frame, ClientFrame::Ping),
+					"expected idle ping, got {frame:?}"
+				);
+
+				let conn1 = transport.wait_connection(1).await;
+				assert!(matches!(conn1.next_sent().await, ClientFrame::Hello { .. }));
+			})
+			.await;
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn unanswered_mutation_proactively_probes_silent_socket() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				let client = LiveClient::new(&ClientConfig::new(), Arc::new(transport.clone()));
+
+				let conn0 = transport.wait_connection(0).await;
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Hello { .. }));
+				conn0.server_says(&welcome(60, None));
+				tokio::task::yield_now().await;
+
+				// Socket becomes silent right as a mutation goes out.
+				conn0.set_silent(true);
+				let dispatched_at = tokio::time::Instant::now();
+				let _answer = tokio::task::spawn_local(client.mutate(
+					"save",
+					json!({ "text": "hello" }),
+					Some("k1".into()),
+				));
+				assert!(matches!(
+					conn0.next_sent().await,
+					ClientFrame::Mutate { .. }
+				));
+
+				// Within ~1s (well below the 60s idle heartbeat), the client
+				// sends a proactive Ping probe.
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Ping));
+				let probe_elapsed = dispatched_at.elapsed();
+				assert!(
+					probe_elapsed <= Duration::from_millis(1_500),
+					"proactive probe took {probe_elapsed:?}"
+				);
+
+				// After ACTIVE_PROBE_TIMEOUT_MS (3s), the client reconnects and
+				// replays the mutation.
+				let conn1 = transport.wait_connection(1).await;
+				assert!(matches!(conn1.next_sent().await, ClientFrame::Hello { .. }));
+				assert!(matches!(
+					conn1.next_sent().await,
+					ClientFrame::Mutate { .. }
+				));
+				assert!(
+					dispatched_at.elapsed() <= Duration::from_secs(6),
+					"recovery took {:?}, should beat 60s heartbeat",
+					dispatched_at.elapsed()
+				);
+			})
+			.await;
+	}
+
+	#[tokio::test(start_paused = true)]
+	async fn wake_replacement_race_recovers_silent_socket_and_keeps_healthy_socket() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				let client = LiveClient::new(&ClientConfig::new(), Arc::new(transport.clone()));
+
+				let conn0 = transport.wait_connection(0).await;
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Hello { .. }));
+				conn0.server_says(&welcome(60, None));
+				tokio::task::yield_now().await;
+
+				// Healthy socket answers Pong within 50ms -> zero replacement dials.
+				client.probe();
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Ping));
+				tokio::time::sleep(Duration::from_millis(50)).await;
+				conn0.server_says(&ServerFrame::Pong);
+				tokio::time::sleep(Duration::from_millis(500)).await;
+				assert_eq!(transport.connect_count(), 1);
+
+				// Silent socket ignores Ping -> replacement socket dials after
+				// 150ms and takes over in well under 1.5s virtual time.
+				conn0.set_silent(true);
+				transport.set_connect_delay(Duration::from_millis(50));
+				let probe_at = tokio::time::Instant::now();
+				client.probe();
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Ping));
+
+				let conn1 = transport.wait_connection(1).await;
+				assert!(matches!(conn1.next_sent().await, ClientFrame::Hello { .. }));
+				let recovered_in = probe_at.elapsed();
+				assert!(
+					recovered_in <= Duration::from_millis(1_500),
+					"wake replacement took {recovered_in:?}"
+				);
+			})
+			.await;
+	}
+
+	#[tokio::test]
+	async fn shared_subscription_deduplicates_patches_shadow_and_forwards_initial_error() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				let client = LiveClient::new(&ClientConfig::new(), Arc::new(transport.clone()));
+
+				let conn = transport.wait_connection(0).await;
+				assert!(matches!(conn.next_sent().await, ClientFrame::Hello { .. }));
+
+				let (guard_a, mut rx_a) = client.subscribe_shared("notes", json!({ "room": 1 }));
+				let (guard_b, mut rx_b) = client.subscribe_shared("notes", json!({ "room": 1 }));
+				let ClientFrame::Sub { id, query, .. } = conn.next_sent().await else {
+					panic!("expected one Sub frame");
+				};
+				assert_eq!(query, "notes");
+				tokio::task::yield_now().await;
+				let sub_count = conn
+					.sent_frames()
+					.into_iter()
+					.filter(|frame| matches!(frame, ClientFrame::Sub { .. }))
+					.count();
+				assert_eq!(sub_count, 1, "two callers must share one server Sub");
+
+				conn.server_says(&ServerFrame::Done {
+					request: id,
+					ok: Some(json!([{ "id": "a", "body": "one" }])),
+					err: None,
+					version: 1,
+				});
+				let expected_v1 = SharedUpdate::Value(json!([{ "id": "a", "body": "one" }]));
+				assert_eq!(rx_a.next().await, Some(expected_v1.clone()));
+				assert_eq!(rx_b.next().await, Some(expected_v1));
+
+				// Patch updates shadow JSON in place and fans out to both listeners.
+				conn.server_says(&ServerFrame::Transition(Transition {
+					from: 1,
+					to: 2,
+					full: false,
+					updates: vec![crate::live::SubscriptionUpdate {
+						id,
+						update: Update::Patch(crate::live::Patch {
+							remove: vec![],
+							upsert: vec![crate::live::Upsert {
+								at: 0,
+								value: json!({ "id": "a", "body": "two" }),
+							}],
+							..crate::live::Patch::default()
+						}),
+					}],
+				}));
+				let expected_v2 = SharedUpdate::Value(json!([{ "id": "a", "body": "two" }]));
+				assert_eq!(rx_a.next().await, Some(expected_v2.clone()));
+				assert_eq!(rx_b.next().await, Some(expected_v2.clone()));
+
+				// Late joiner immediately receives the patched shadow without sending another Sub.
+				let (guard_c, mut rx_c) = client.subscribe_shared("notes", json!({ "room": 1 }));
+				assert_eq!(rx_c.next().await, Some(expected_v2));
+
+				drop(guard_a);
+				drop(guard_b);
+				tokio::task::yield_now().await;
+				assert!(
+					!conn
+						.sent_frames()
+						.iter()
+						.any(|frame| matches!(frame, ClientFrame::Unsub { .. })),
+					"unsub must wait until last listener leaves"
+				);
+
+				drop(guard_c);
+				assert!(matches!(
+					conn.next_sent().await,
+					ClientFrame::Unsub { id: unsub_id } if unsub_id == id
+				));
+
+				// Initial subscription errors in Done are forwarded rather than dropped.
+				let (_err_guard, mut err_rx) = client.subscribe_shared("secret", json!({}));
+				let ClientFrame::Sub { id: err_id, .. } = conn.next_sent().await else {
+					panic!("expected Sub for secret");
+				};
+				conn.server_says(&ServerFrame::Done {
+					request: err_id,
+					ok: None,
+					err: Some(WireError {
+						status: 403,
+						message: "forbidden".into(),
+						code: Some("forbidden".into()),
+						retry_after: None,
+					}),
+					version: 2,
+				});
+				assert!(matches!(
+					err_rx.next().await,
+					Some(SharedUpdate::Err(WireError { status: 403, .. }))
+				));
+			})
+			.await;
+	}
+
+	#[tokio::test]
+	async fn welcome_epoch_is_stored_and_echoed_on_resume() {
+		start();
+		tokio::task::LocalSet::new()
+			.run_until(async {
+				let transport = FaultTransport::default();
+				let client = LiveClient::new(&ClientConfig::new(), Arc::new(transport.clone()));
+
+				let conn0 = transport.wait_connection(0).await;
+				let ClientFrame::Hello {
+					resume: Some(first_resume),
+				} = conn0.next_sent().await
+				else {
+					panic!("expected initial Hello");
+				};
+				assert_eq!(first_resume.epoch, None);
+
+				conn0.server_says(&welcome(30, Some("epoch-42")));
+				let (id, mut updates) = client.subscribe("notes", json!({}));
+				assert!(matches!(conn0.next_sent().await, ClientFrame::Sub { .. }));
+				conn0.server_says(&ServerFrame::Done {
+					request: id,
+					ok: Some(json!([])),
+					err: None,
+					version: 1,
+				});
+				let _ = updates.next().await;
+				assert_eq!(client.epoch().as_deref(), Some("epoch-42"));
+
+				conn0.close();
+				let conn1 = transport.wait_connection(1).await;
+				let ClientFrame::Hello {
+					resume: Some(second_resume),
+				} = conn1.next_sent().await
+				else {
+					panic!("expected resume Hello");
+				};
+				assert_eq!(second_resume.epoch.as_deref(), Some("epoch-42"));
 			})
 			.await;
 	}

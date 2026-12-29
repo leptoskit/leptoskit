@@ -244,4 +244,26 @@ impl LiveClients {
 	pub fn outage(&self, offline: bool) {
 		self.pipe.outage(offline);
 	}
+
+	/// Silently drops frames on every currently open connection without closing
+	/// the socket, while allowing newly dialed connections to pass traffic.
+	pub fn silence_existing(&self) {
+		self.pipe.silence_existing();
+	}
+
+	/// When `silent` is `true`, silently blackholes frames on every open and
+	/// newly dialed connection without closing them.
+	pub fn silent(&self, silent: bool) {
+		self.pipe.silent(silent);
+	}
+
+	/// Cumulative connect attempts, frame counts, and wire bytes observed so
+	/// far on this pipe.
+	#[must_use]
+	pub fn traffic(&self) -> LiveTraffic {
+		self.pipe.traffic()
+	}
 }
+
+#[cfg(feature = "live")]
+pub use crate::server::live::memory::LiveTraffic;

@@ -262,6 +262,7 @@ impl Live {
 				version,
 				heartbeat_seconds: HEARTBEAT_SECONDS,
 				outdated_client: false,
+				epoch: Some(self.epoch().to_owned()),
 			})
 			.await;
 
@@ -793,8 +794,17 @@ impl Session {
 		let hub = self.live.hub();
 		let from = resume.version.max(self.resume_floor.unwrap_or(0));
 		let to = hub.applied();
-		// What changed after `from`, through `covered`.
-		let mut seen_changes = hub.changes_between(from, to).await;
+		let epoch_matches = resume
+			.epoch
+			.as_deref()
+			.is_none_or(|epoch| epoch == self.live.epoch());
+		// What changed after `from`, through `covered`. A mismatched epoch
+		// (for example after restoring a backup) always forces a full snapshot.
+		let mut seen_changes = if epoch_matches {
+			hub.changes_between(from, to).await
+		} else {
+			None
+		};
 		let full = seen_changes.is_none();
 		let mut covered = to;
 		let dialect = hub.dialect();

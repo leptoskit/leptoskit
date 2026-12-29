@@ -728,6 +728,19 @@ where
 		self.emit(CacheEvent::Updated);
 	}
 
+	/// Writes an error as if a fetch had failed, preserving any cached data.
+	pub(crate) fn set_error(&self, error: E, updated_at: Option<u64>) {
+		self.last_fetch.lock().unread = false;
+		Self::set_signal(&self.signals.failure_reason, Some(error.clone()));
+		Self::set_signal(&self.signals.error, Some(error));
+		self.update_meta(|meta| {
+			meta.error_updated_at = Some(updated_at.unwrap_or_else(now_ms));
+			meta.error_update_count += 1;
+			meta.failure_count = meta.failure_count.saturating_add(1);
+		});
+		self.emit(CacheEvent::Updated);
+	}
+
 	/// What the server's render streams: the data, or the error when there is
 	/// no data and the scope streams errors.
 	pub(crate) fn rendered(&self) -> Option<Rendered> {
