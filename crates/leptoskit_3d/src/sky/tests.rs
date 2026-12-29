@@ -682,6 +682,197 @@ fn a_mirror_shows_the_sky_above_it() {
 	assert!(apart(late, expected) < 0.05, "{late} is not {expected}");
 }
 
+/// A shader that is no part of the mesh shader, with a binding of its own in
+/// group 0. Its three pixels are the sky's light from `towards`, what a surface
+/// facing there gathers, and grey seen through 100 m of air there.
+const ANOTHER_SHADER: &str = concat!(
+	include_str!("../shader/sky.wgsl"),
+	include_str!("../shader/globals.wgsl"),
+	include_str!("../shader/environment.wgsl"),
+	"
+@group(0) @binding(0) var<uniform> towards: vec4<f32>;
+@group(1) @binding(0) var<uniform> globals: Globals;
+@group(1) @binding(1) var environment: texture_cube<f32>;
+@group(1) @binding(2) var environment_sampler: sampler;
+
+struct Corner {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) @interpolate(flat) gathered: vec3<f32>,
+}
+
+@vertex
+fn vs(@builtin(vertex_index) index: u32) -> Corner {
+	let corner = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u)) * 2.0 - 1.0;
+	return Corner(vec4<f32>(corner, 0.0, 1.0), irradiance(towards.xyz) * globals.light_color.w);
+}
+
+@fragment
+fn fs(in: Corner) -> @location(0) vec4<f32> {
+	var seen = array<vec3<f32>, 3>(
+		sky_radiance(towards.xyz, 0.0) * globals.light_color.w,
+		in.gathered,
+		haze(vec3<f32>(0.5), globals.camera.xyz + towards.xyz * 100.0),
+	);
+	return vec4<f32>(seen[u32(in.clip.x)], 1.0);
+}
+",
+);
+
+/// Draws [`ANOTHER_SHADER`] with the globals of `renderer`'s last frame.
+fn read_by_another_shader(gpu: &Gpu, renderer: &Renderer, towards: Vec3) -> [Vec3; 3] {
+	use wgpu::util::DeviceExt as _;
+
+	const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+	const ROW: u32 = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+
+	let device = gpu.device();
+	let own_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+		label: None,
+		entries: &[crate::gpu::uniform_entry(
+			0,
+			wgpu::ShaderStages::VERTEX_FRAGMENT,
+			false,
+		)],
+	});
+	let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+		label: None,
+		contents: bytemuck::bytes_of(&towards.extend(0.0).to_array()),
+		usage: wgpu::BufferUsages::UNIFORM,
+	});
+	let own = device.create_bind_group(&wgpu::BindGroupDescriptor {
+		label: None,
+		layout: &own_layout,
+		entries: &[wgpu::BindGroupEntry {
+			binding: 0,
+			resource: uniform.as_entire_binding(),
+		}],
+	});
+	let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+		label: None,
+		bind_group_layouts: &[Some(&own_layout), Some(&gpu.shared().globals_layout)],
+		immediate_size: 0,
+	});
+	let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+		label: None,
+		source: wgpu::ShaderSource::Wgsl(ANOTHER_SHADER.into()),
+	});
+	let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+		label: None,
+		layout: Some(&layout),
+		vertex: wgpu::VertexState {
+			module: &module,
+			entry_point: None,
+			compilation_options: wgpu::PipelineCompilationOptions::default(),
+			buffers: &[],
+		},
+		primitive: wgpu::PrimitiveState::default(),
+		depth_stencil: None,
+		multisample: wgpu::MultisampleState::default(),
+		fragment: Some(wgpu::FragmentState {
+			module: &module,
+			entry_point: None,
+			compilation_options: wgpu::PipelineCompilationOptions::default(),
+			targets: &[Some(FORMAT.into())],
+		}),
+		multiview_mask: None,
+		cache: None,
+	});
+	let target = device.create_texture(&wgpu::TextureDescriptor {
+		label: None,
+		size: wgpu::Extent3d {
+			width: 3,
+			height: 1,
+			depth_or_array_layers: 1,
+		},
+		mip_level_count: 1,
+		sample_count: 1,
+		dimension: wgpu::TextureDimension::D2,
+		format: FORMAT,
+		usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+		view_formats: &[],
+	});
+	let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+		label: None,
+		size: ROW.into(),
+		usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+		mapped_at_creation: false,
+	});
+
+	let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+	let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+		color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+			view: &target.create_view(&wgpu::TextureViewDescriptor::default()),
+			depth_slice: None,
+			resolve_target: None,
+			ops: wgpu::Operations::default(),
+		})],
+		..Default::default()
+	});
+	let (_, globals) = renderer.cached_globals_bg.as_ref().unwrap();
+	pass.set_pipeline(&pipeline);
+	pass.set_bind_group(0, &own, &[]);
+	pass.set_bind_group(1, globals, &[0]);
+	pass.draw(0..3, 0..1);
+	drop(pass);
+	encoder.copy_texture_to_buffer(
+		target.as_image_copy(),
+		wgpu::TexelCopyBufferInfo {
+			buffer: &buffer,
+			layout: wgpu::TexelCopyBufferLayout {
+				offset: 0,
+				bytes_per_row: Some(ROW),
+				rows_per_image: None,
+			},
+		},
+		target.size(),
+	);
+	gpu.queue().submit([encoder.finish()]);
+	buffer.map_async(wgpu::MapMode::Read, .., |mapped| mapped.unwrap());
+	device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+
+	let bytes = buffer.get_mapped_range(..).unwrap();
+	let pixels: &[[f32; 4]] = bytemuck::cast_slice(&bytes);
+	std::array::from_fn(|index| rgb(pixels[index]))
+}
+
+/// Water, and anything else that brings its own shader, stands in the same light
+/// and the same air as the meshes.
+#[test]
+fn another_shader_has_the_same_sky() {
+	let Some(gpu) = gpu() else { return };
+	let sky = Sky {
+		visibility: 100.0,
+		haze_light: 0.5,
+		..noon()
+	}
+	.sanitized();
+	let light = SkyLight::new(&sky);
+	let mut scene = Scene::new(gpu, Some(sky), Vec3::NEG_Z, FOV);
+	scene.draw();
+
+	// Away from the clouds' edges, which the environment map softens.
+	for towards in [Vec3::new(-0.12, 0.37, -0.92), Vec3::new(0.25, 0.57, 0.78)] {
+		let towards = towards.normalize();
+		let [seen, gathered, through] = read_by_another_shader(gpu, &scene.renderer, towards);
+		let expected = light.drawn().all_around(towards);
+		assert!(apart(seen, expected) < 0.05, "{seen} is not {expected}");
+
+		let expected = evaluate(&light.irradiance, towards) * light.strength;
+		assert!(
+			apart(gathered, expected) < 1.0e-3,
+			"{gathered} is not {expected}"
+		);
+
+		// 98% of what is that far away is air, in 99% of the sky's light.
+		let behind = light.drawn().color(towards, Clouds::get().near_horizon);
+		let expected = behind * 0.99 * 0.98 + 0.5 * 0.02;
+		assert!(
+			apart(through, expected) < 0.01,
+			"{through} is not {expected}"
+		);
+	}
+}
+
 #[test]
 fn the_sun_is_drawn_at_its_own_size() {
 	let Some(gpu) = gpu() else { return };

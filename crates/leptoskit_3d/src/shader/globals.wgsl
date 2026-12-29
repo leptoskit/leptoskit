@@ -1,14 +1,7 @@
-// What every module reads: the view's globals, the per-frame data texture,
-// real-world occlusion, and small helpers. `globals` itself is bound by the
-// view module, because a stereo pass has two of them.
-//
-// Per-frame data that varies per draw (joint matrices and morph weights)
-// lives in a float texture read with textureLoad, never a storage buffer,
-// so the same shader runs on WebGL2 and on OpenGL ES drivers without vertex
-// storage buffers.
+// The view's globals, and small helpers. Nothing here is bound: the shader that
+// joins this module binds `globals` where it has room for it.
 
 const PI: f32 = 3.14159265;
-const DATA_WIDTH: u32 = 1024u;
 
 // `GlobalsUniform` in renderer.rs, field for field.
 struct Globals {
@@ -56,31 +49,6 @@ struct Globals {
 	// A pixel's direction in the world is [0] * x + [1] * y + [2], for x and y
 	// from -1 to 1.
 	sky_rays: array<vec4<f32>, 3>,
-}
-
-@group(0) @binding(1) var environment: texture_cube<f32>;
-@group(0) @binding(2) var environment_sampler: sampler;
-@group(0) @binding(3) var data: texture_2d<f32>;
-@group(0) @binding(4) var occlusion: texture_2d<f32>;
-
-fn data_texel(index: u32) -> vec4<f32> {
-	return textureLoad(data, vec2<u32>(index % DATA_WIDTH, index / DATA_WIDTH), 0);
-}
-
-fn occluded(position: vec4<f32>, view_depth: f32) -> bool {
-	if (globals.params.z < 0.5) {
-		return false;
-	}
-	let viewport = (position.xy - globals.viewport.xy) / globals.viewport.zw;
-	let point = vec3<f32>(viewport, 1.0);
-	let uv = vec2<f32>(dot(globals.occlusion_x.xyz, point), dot(globals.occlusion_y.xyz, point));
-	if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0))) {
-		return false;
-	}
-	let size = vec2<f32>(textureDimensions(occlusion));
-	let texel = vec2<u32>(min(uv * size, size - vec2<f32>(1.0)));
-	let real = textureLoad(occlusion, texel, 0).r * globals.occlusion_params.x;
-	return real > 0.0 && view_depth > real + globals.occlusion_params.y;
 }
 
 // Normalizes `v` without ever calling `inverseSqrt(0.0)` or `normalize(0.0)`,
