@@ -31,6 +31,8 @@ use super::MeshShader;
 use super::Module;
 use super::SurfaceKind;
 use super::join;
+use crate::gpu::MeshClass;
+use crate::gpu::Variant;
 use crate::renderer::GLOBALS_STRIDE;
 use crate::renderer::GlobalsUniform;
 
@@ -285,19 +287,36 @@ fn shaders_translate_for_every_backend() {
 		translate_webgl2(name, &source, &PipelineConstants::default());
 	}
 
-	let forward = MeshShader::Forward.source(SurfaceKind::Material);
-	// The pipelines for banks that the tide wets.
-	translate_webgl2("the forward mesh shader", &forward, &tidal());
-	// The ones for what a texture cuts out.
-	translate_webgl2("the forward mesh shader", &forward, &covering());
+	for (name, source, constants) in each_set(MeshShader::Forward) {
+		translate_webgl2(&name, &source, &constants);
+	}
 }
 
-fn tidal() -> PipelineConstants {
-	PipelineConstants::from_iter([("TIDAL".into(), 1.0)])
-}
+/// Every set of pipelines that a mesh shader has: what it is, its source, and
+/// what its pipelines tell that.
+fn each_set(shader: MeshShader) -> impl Iterator<Item = (String, String, PipelineConstants)> {
+	let sets = MeshClass::ALL.into_iter().flat_map(|class| {
+		[false, true].map(|covers_samples| Variant {
+			covers_samples,
+			..Variant::simplest(class)
+		})
+	});
+	// Ground is never cut out.
+	let sets = sets.filter(|set| !(set.class.is_ground() && set.covers_samples));
 
-fn covering() -> PipelineConstants {
-	PipelineConstants::from_iter([("COVERS_SAMPLES".into(), 1.0)])
+	sets.map(move |set| {
+		let surface = if set.class.is_ground() {
+			SurfaceKind::Ground
+		} else {
+			SurfaceKind::Material
+		};
+		let (name, parts) = set.parts();
+		(
+			format!("{shader:?} for {set:?}"),
+			shader.source(surface),
+			PipelineConstants::from_iter([(name.to_owned(), parts)]),
+		)
+	})
 }
 
 /// Writes a shader in every language, with these constants.
@@ -353,11 +372,8 @@ fn translate_webgl2(name: &str, source: &str, constants: &PipelineConstants) {
 
 #[test]
 fn multiview_shader_translates_for_msl_spv_and_hlsl() {
-	let source = |surface| MeshShader::Stereo.source(surface);
-	translate_stereo(&source(SurfaceKind::Ground), &PipelineConstants::default());
-
-	for constants in [PipelineConstants::default(), tidal(), covering()] {
-		translate_stereo(&source(SurfaceKind::Material), &constants);
+	for (_, source, constants) in each_set(MeshShader::Stereo) {
+		translate_stereo(&source, &constants);
 	}
 }
 
@@ -472,11 +488,13 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 		translate_modern(name, source, &PipelineConstants::default());
 	}
 
+	for (name, source, constants) in each_set(MeshShader::Clustered) {
+		translate_modern(&name, &source, &constants);
+	}
+
 	// The pipelines for scenes with lamps and no shadows.
 	let without = PipelineConstants::from_iter([("SHADOW_MAPS".into(), 0.0)]);
 	translate_modern("shader_forward_plus.wgsl", &forward_plus, &without);
-	translate_modern("shader_forward_plus.wgsl", &forward_plus, &tidal());
-	translate_modern("shader_forward_plus.wgsl", &forward_plus, &covering());
 }
 
 /// Water, haze, and particles have shaders of their own, and light them with

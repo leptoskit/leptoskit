@@ -211,6 +211,8 @@ The game pauses while its window is minimised or covered, and while its page is 
 
 The CPU's share follows what changes, not how much there is. A house that stands still is worked out once. After that, a frame only finds out whether the camera sees it. Writing to an entity's `Transform3d` has the frame place it again, even when the value is the one it had, so write only to what moves.
 
+A surface pays only for what its material has. Clear coat, sheen, glass, and skin take longer to draw than plain metal or cloth, so give them to the things that need them. The first time a computer draws a kind of surface, it compiles a shader for it, which can take up to a second. A game's first frame waits for the kinds it shows. After that, no frame waits: something of a new kind is drawn more simply until its shader is ready, and ground comes in a moment late. A browser has no threads for this. There, the frame that first shows ground waits, so show some from the start if your game has any.
+
 When the GPU is the slow part, draw fewer pixels. `Render3dSettings::resolution` sets how much of the window's resolution the 3D picture has, and it can change on any frame. At 0.5 the picture has a quarter of the pixels and is stretched to fit. The interface stays sharp.
 
 ```rust

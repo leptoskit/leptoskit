@@ -1,9 +1,12 @@
 // The fragment stage of the lit meshes: reads the surface, shades it in the
 // scene's style, adds the rim and the ink, and writes it out.
 
+// Whether this pipeline can draw toon and print styles, and ink inside a shape.
+override STYLES: bool = (PARTS & 2u) != 0u;
+
 fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 	let hidden = occluded(in.clip, in.world_depth.w);
-	if (globals.style.x > 1.5) {
+	if (STYLES && globals.style.x > 1.5) {
 		// Shaded first and dropped after: on GLSL ES a discarded fragment
 		// leaves its quad's derivatives undefined, and print_shade takes
 		// fwidth and samples a texture.
@@ -16,7 +19,7 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 	if (hidden) {
 		discard;
 	}
-	let toon = globals.style.x > 0.5;
+	let toon = STYLES && globals.style.x > 0.5;
 	// Looked up before the material, which costs less: see `sun_visibility_at`.
 	var sun = 1.0;
 	if (!toon && material.flags.y == 0u) {
@@ -68,7 +71,7 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 	// Ink drawn on the surface, in the part's ink colour exactly: hatching in
 	// the darkest band and the inner line. Both conditions are uniform, so
 	// the inner line's derivatives are too.
-	if (globals.ink.y > 0.0 || globals.shade.w > 0.0) {
+	if (STYLES && (globals.ink.y > 0.0 || globals.shade.w > 0.0)) {
 		var inner = 0.0;
 		if (globals.ink.y > 0.0) {
 			// The surface's own facing, before a normal map: from the file's

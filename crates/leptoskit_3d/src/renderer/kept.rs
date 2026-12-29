@@ -33,7 +33,7 @@ use crate::casters::Within;
 use crate::changes::NodeMap;
 use crate::changes::Viewer;
 use crate::gpu::Gpu;
-use crate::gpu::Matter;
+use crate::gpu::MeshClass;
 use crate::gpu::Shared;
 use crate::gpu::Variant;
 use crate::morph_sums::MorphSource;
@@ -343,7 +343,7 @@ impl Kept {
 		let blend = is_blended(material, overrides);
 		let batch = Batch {
 			variant: Variant {
-				matter: Matter::of(material, &limb.materials[primitive.material]),
+				class: MeshClass::of(material, &limb.materials[primitive.material]),
 				skinned: false,
 				blend,
 				double_sided: material.double_sided,
@@ -948,7 +948,7 @@ impl Group {
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod tests {
+pub(super) mod tests {
 	use glam::Quat;
 	use glam::Vec3;
 
@@ -1005,7 +1005,7 @@ mod tests {
 	}
 
 	/// A box of wet earth.
-	fn mud() -> Asset {
+	pub(in crate::renderer) fn mud() -> Asset {
 		let texture = |name: &str| NamedImage {
 			name: name.to_owned(),
 			image: Arc::new(Image::from_pixels(1, 1, vec![128; 4])),

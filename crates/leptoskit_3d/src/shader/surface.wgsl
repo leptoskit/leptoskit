@@ -11,9 +11,8 @@
 @group(1) @binding(7) var spread_texture: texture_2d<f32>;
 
 // Whether the tide wets the material. Only stationary banks opt in: a prop at
-// the same height stays dry. It is a constant of the pipeline because even an
-// unused branch for it slowed every other surface down.
-override TIDAL: bool = false;
+// the same height stays dry.
+override TIDAL: bool = (PARTS & 4u) != 0u;
 
 // What water makes of a surface that says nothing about it: what it
 // multiplies the colour by, and how rough it is at most.
@@ -29,7 +28,7 @@ fn base_alpha(uv: vec2<f32>) -> f32 {
 
 // Whether a masked material covers a share of a pixel's samples. Otherwise it
 // covers all of the pixel or nothing.
-override COVERS_SAMPLES: bool = false;
+override COVERS_SAMPLES: bool = (PARTS & 8u) != 0u;
 
 // The share of a pixel that a masked material leaves of itself, where `alpha`
 // passes `cutoff` somewhere in it. It goes from none to all across one pixel,

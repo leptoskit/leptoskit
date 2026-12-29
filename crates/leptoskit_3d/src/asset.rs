@@ -307,7 +307,15 @@ impl Material {
 		(self.ior - 1.5).abs() > 1.0e-4
 			|| (self.specular_factor - 1.0).abs() > 1.0e-4
 			|| self.specular_color != [1.0; 3]
-			|| self.clearcoat > 0.0
+			|| self.has_layers()
+	}
+
+	/// Whether there is more to its light than one surface that reflects: a
+	/// clear coat, sheen, brushed or iridescent metal, glass, or skin. Drawing
+	/// it takes a larger shader, so it costs more.
+	#[must_use]
+	pub fn has_layers(&self) -> bool {
+		self.clearcoat > 0.0
 			|| self.sheen_color.iter().any(|&c| c > 0.0)
 			|| self.anisotropy.abs() > 1.0e-4
 			|| self.iridescence > 0.0
