@@ -927,7 +927,7 @@ fn apply_row_patch(items: &mut [Value], row_patch: &RowPatch) {
 /// # Errors
 ///
 /// Returns an error string if the frame cannot be serialized to LKW v1.
-pub fn encode_wire_frame<T: Serialize>(frame: &T) -> Result<Vec<u8>, String> {
+pub fn encode_wire_frame<T: Serialize + ?Sized>(frame: &T) -> Result<Vec<u8>, String> {
 	let value = serde_json::to_value(frame).map_err(|error| error.to_string())?;
 	leptoskit_wire::from_json_value(&value, leptoskit_wire::Options::lz4())
 		.map_err(|error| error.to_string())
