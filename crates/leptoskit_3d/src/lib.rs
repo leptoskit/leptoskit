@@ -245,6 +245,8 @@ pub use screen_space::visbuffer_shader_source;
 #[cfg(feature = "renderer")]
 pub use wgpu;
 #[cfg(feature = "renderer")]
+pub use world::SceneLimits;
+#[cfg(feature = "renderer")]
 pub use world::World;
 #[cfg(feature = "renderer")]
 pub use world_systems::CrowdAgent;

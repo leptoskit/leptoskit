@@ -41,6 +41,8 @@ pub struct Input {
 	held: BTreeSet<String>,
 	pressed: BTreeSet<String>,
 	messages: Vec<String>,
+	/// Messages no fixed step has read yet. A frame may run none.
+	unstepped: Vec<String>,
 }
 
 impl Input {
@@ -73,9 +75,29 @@ impl Input {
 		self.pressed.retain(|action| self.held.contains(action));
 	}
 
-	#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-	pub(crate) fn set_messages(&mut self, messages: Vec<String>) {
+	/// Starts a frame with the messages posted since the last one. The frame's
+	/// own stages read them now; the next fixed step reads them once, in this
+	/// frame or a later one.
+	pub(crate) fn receive(&mut self, messages: Vec<String>) {
+		self.unstepped.extend_from_slice(&messages);
 		self.messages = messages;
+	}
+
+	/// Carries on from the input `previous` frame left, keeping the messages
+	/// its fixed steps never read.
+	#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+	pub(crate) fn carry_on(&mut self, previous: &mut Self) {
+		self.unstepped = std::mem::take(&mut previous.unstepped);
+	}
+
+	/// Shows the fixed step about to run the messages it has yet to read.
+	pub(crate) fn before_step(&mut self) {
+		std::mem::swap(&mut self.messages, &mut self.unstepped);
+	}
+
+	/// Shows the frame its own messages again.
+	pub(crate) fn after_step(&mut self) {
+		self.messages = std::mem::take(&mut self.unstepped);
 	}
 }
 
@@ -200,6 +222,59 @@ mod tests {
 				world.publish("jumps", jumps + 1.0);
 			}
 		}
+	}
+
+	#[test]
+	fn a_message_reaches_one_fixed_step_and_one_frame() {
+		use std::cell::RefCell;
+		use std::rc::Rc;
+
+		use crate::ecs::GameApp;
+		use crate::ecs::Stage;
+
+		type Seen = Rc<RefCell<Vec<String>>>;
+
+		fn record(seen: &Seen) -> impl FnMut(&mut World) + 'static {
+			let seen = Rc::clone(seen);
+			move |world| {
+				let input = world.get::<Input>().unwrap();
+				seen.borrow_mut().extend_from_slice(input.messages());
+			}
+		}
+
+		let stepped = Seen::default();
+		let framed = Seen::default();
+		let mut app = GameApp::new().with_fixed_hz(10);
+		app.insert_resource(Input::default());
+		app.add_fn(Stage::FixedUpdate, "step", record(&stepped));
+		app.add_fn(Stage::Update, "frame", record(&framed));
+
+		let mut frame = |dt: f32, message: &str| {
+			let messages = match message {
+				"" => Vec::new(),
+				message => vec![message.to_owned()],
+			};
+			app.world_mut()
+				.get_mut::<Input>()
+				.unwrap()
+				.receive(messages);
+			app.update(dt);
+		};
+
+		// The display outruns the simulation: this frame has no fixed step.
+		frame(0.04, "jump");
+		assert!(stepped.borrow().is_empty());
+		assert_eq!(*framed.borrow(), ["jump"]);
+
+		frame(0.04, "duck");
+		frame(0.04, "");
+		assert_eq!(*stepped.borrow(), ["jump", "duck"]);
+		assert_eq!(*framed.borrow(), ["jump", "duck"]);
+
+		// The simulation catches up: only the first step reads the message.
+		frame(0.1, "");
+		frame(0.1, "land");
+		assert_eq!(*stepped.borrow(), ["jump", "duck", "land"]);
 	}
 
 	#[test]

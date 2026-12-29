@@ -895,11 +895,12 @@ fn fs_mesh(in: Varyings, @builtin(front_facing) front: bool) -> @location(0) vec
 		if ((mask & 4u) != 0u) {
 			let sampled = textureSample(normal_texture, material_sampler, uv_normal).xyz * 2.0 - 1.0;
 			let ts_n = vec3<f32>(sampled.xy * material.surface.z, sampled.z);
-			if (has_tangent) {
-				n = safe_normalize(t_world * ts_n.x + b_world * ts_n.y + geo_n * ts_n.z, geo_n);
-			} else {
-				n = perturb(n, in.world_depth.xyz, uv_normal, ts_n);
-			}
+			// Both are worked out and one is kept: perturb takes derivatives, and
+			// browsers refuse a shader that takes them where only some fragments
+			// of a triangle go.
+			let by_tangent = safe_normalize(t_world * ts_n.x + b_world * ts_n.y + geo_n * ts_n.z, geo_n);
+			let by_derivatives = perturb(n, in.world_depth.xyz, uv_normal, ts_n);
+			n = select(by_derivatives, by_tangent, has_tangent);
 		}
 		var ao = 1.0;
 		if ((mask & 8u) != 0u) {

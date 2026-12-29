@@ -49,7 +49,9 @@
 ## Game host (`leptoskit_game` / `lk game`)
 
 - Write gameplay loops in Rust rendered over `wgpu` (with CPU software fallback when no GPU adapter exists), overlaid with standard leptoskit builder menus (`View`, `Text`, `Button`).
-- Run `lk game build` / `lk game run` (see `game/lantern`). Desktop Linux, macOS, and Windows binary; renders final frame to PNG.
+- **In real time:** build a `GameApp` (ECS world plus systems; put movement in `Stage::FixedUpdate`), then run it with `GameWindow::new(app).hud(|world| …).run()` (feature `game-window`; macOS, Windows, Linux) or `GameCanvas::new(app).attach(canvas).await?` (features `game` and `web`; WebGPU, falling back to WebGL2, with the interface in the page's DOM). See `game/carousel`.
+- **Without a window:** implement `Game` and run `lk game build` / `lk game run` (see `game/lantern`). Desktop Linux, macOS, and Windows binary; renders final frame to PNG.
+- Read `RenderStats` from the world for CPU and GPU time, draws, and triangles. Lower `Render3dSettings::resolution` when the GPU is the slow part. No input mapping yet: use `post`, `GameWindow::on_event`, or `RunningGame::with_world`.
 
 ## Gesture arena (`leptoskit::prelude::Gesture`)
 

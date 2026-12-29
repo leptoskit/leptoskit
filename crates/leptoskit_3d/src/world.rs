@@ -796,6 +796,29 @@ enum Slot {
 	Failed,
 }
 
+/// The most a [`World`] holds.
+///
+/// The default bounds a scene built by code the host does not trust, such as a
+/// Wasm guest. A host that builds its own scene can raise them with
+/// [`World::with_limits`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SceneLimits {
+	/// The most nodes; later spawns are ignored.
+	pub nodes: usize,
+	/// The most assets referred to at once; later loads fail with
+	/// [`Event::AssetFailed`].
+	pub assets: usize,
+}
+
+impl Default for SceneLimits {
+	fn default() -> Self {
+		Self {
+			nodes: MAX_NODES,
+			assets: MAX_ASSETS,
+		}
+	}
+}
+
 /// A scene: what a guest's ops build, and what a renderer draws.
 ///
 /// Feed it ops with [`World::apply`], move time forward with
@@ -810,6 +833,7 @@ pub struct World {
 	events: VecDeque<Event>,
 	pub(crate) camera: Camera,
 	pub(crate) settings: Settings,
+	limits: SceneLimits,
 	aspect: f32,
 	raycasts: usize,
 	changed: bool,
@@ -826,6 +850,22 @@ impl World {
 			changed: true,
 			..Self::default()
 		}
+	}
+
+	/// An empty scene that holds up to `limits`, for a host building its own
+	/// scene rather than one a guest asks for.
+	#[must_use]
+	pub fn with_limits(limits: SceneLimits) -> Self {
+		Self {
+			limits,
+			..Self::new()
+		}
+	}
+
+	/// The most this scene holds.
+	#[must_use]
+	pub fn limits(&self) -> SceneLimits {
+		self.limits
 	}
 
 	/// Applies a batch of ops, sanitizing each first.
@@ -898,6 +938,13 @@ impl World {
 	/// What the scene asked to draw behind it.
 	pub fn backdrop(&self) -> Backdrop {
 		self.settings.backdrop
+	}
+
+	/// Whether the scene has point, spot, or area lights. Only
+	/// [`RenderTier::Modern`](crate::RenderTier::Modern) draws them.
+	#[must_use]
+	pub fn has_punctual_lights(&self) -> bool {
+		!self.settings.punctual_lights.is_empty()
 	}
 
 	/// How many events were dropped because the guest did not take them.
@@ -991,7 +1038,7 @@ impl World {
 			Some(format!(
 				"{path:?} is not a relative path inside the app's assets"
 			))
-		} else if self.assets.len() >= MAX_ASSETS {
+		} else if self.assets.len() >= self.limits.assets {
 			Some("the scene already refers to the most assets it may".to_owned())
 		} else {
 			None
@@ -1008,7 +1055,7 @@ impl World {
 	}
 
 	fn spawn(&mut self, node: NodeId, asset: Option<AssetId>, parent: Option<NodeId>) {
-		if self.nodes.contains_key(&node) || self.nodes.len() >= MAX_NODES {
+		if self.nodes.contains_key(&node) || self.nodes.len() >= self.limits.nodes {
 			return;
 		}
 

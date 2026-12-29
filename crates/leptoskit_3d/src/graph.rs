@@ -9,6 +9,10 @@
 
 use std::collections::HashMap;
 use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU8;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 /// Opaque handle to a transient texture declared inside a [`RenderGraph`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -596,11 +600,105 @@ pub struct GpuTimestampProfiler {
 	#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 	timestamp_period_ns: f32,
 	recorded: Vec<(String, PassKind, u32)>,
+	/// Earlier frames whose timestamps come back without a wait.
+	deferred: Vec<DeferredFrame>,
+	/// Where the frame being recorded writes its own.
+	target: Target,
+}
+
+/// What the GPU measured for one frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct GpuFrameTiming {
+	pub passes: Vec<PassTiming>,
+	/// From the first pass starting to the last one ending. Tile-based GPUs
+	/// overlap passes, so this is less than their sum.
+	pub duration: Duration,
+}
+
+/// One frame's timestamps on their way to the CPU.
+struct DeferredFrame {
+	query_set: wgpu::QuerySet,
+	resolve_buffer: wgpu::Buffer,
+	readback_buffer: wgpu::Buffer,
+	recorded: Vec<(String, PassKind, u32)>,
+	frame: u64,
+	state: Arc<AtomicU8>,
+}
+
+/// No frame is using the slot.
+const SLOT_FREE: u8 = 0;
+/// The GPU has yet to finish the slot's frame.
+const SLOT_RUNNING: u8 = 1;
+/// The frame is finished and its timestamps are final.
+const SLOT_FINISHED: u8 = 2;
+/// Commands that copy the timestamps out are recorded and not yet submitted.
+const SLOT_COPYING: u8 = 3;
+/// The GPU has yet to hand the copy over.
+const SLOT_MAPPING: u8 = 4;
+/// The copy is mapped and ready to read.
+const SLOT_READY: u8 = 5;
+/// The device could not map the copy, and will not map another.
+const SLOT_FAILED: u8 = 6;
+
+/// Where the frame being recorded writes its timestamps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+	/// The query set [`GpuTimestampProfiler::readback_sync`] waits for.
+	Blocking,
+	/// A slot of [`GpuTimestampProfiler::deferred`].
+	Deferred(usize),
+	/// Nowhere: every slot is in use.
+	Nothing,
+}
+
+impl DeferredFrame {
+	fn new(device: &wgpu::Device, max_passes: u32) -> Self {
+		let (query_set, resolve_buffer, readback_buffer) = timestamp_storage(device, max_passes);
+		Self {
+			query_set,
+			resolve_buffer,
+			readback_buffer,
+			recorded: Vec::new(),
+			frame: 0,
+			state: Arc::new(AtomicU8::new(SLOT_FREE)),
+		}
+	}
+}
+
+/// A query set for `max_passes` passes, and the two buffers its timestamps go
+/// through to reach the CPU.
+fn timestamp_storage(
+	device: &wgpu::Device,
+	max_passes: u32,
+) -> (wgpu::QuerySet, wgpu::Buffer, wgpu::Buffer) {
+	let query_count = max_passes * 2;
+	let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
+		label: Some("leptoskit_3d rdg timestamps"),
+		ty: wgpu::QueryType::Timestamp,
+		count: query_count,
+	});
+	let byte_len = u64::from(query_count) * 8;
+	let resolve_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+		label: Some("leptoskit_3d rdg timestamp resolve"),
+		size: byte_len,
+		usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+		mapped_at_creation: false,
+	});
+	let readback_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+		label: Some("leptoskit_3d rdg timestamp readback"),
+		size: byte_len,
+		usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+		mapped_at_creation: false,
+	});
+	(query_set, resolve_buffer, readback_buffer)
 }
 
 impl GpuTimestampProfiler {
 	/// Maximum passes profiled per frame.
 	pub const MAX_PASSES: u32 = 32;
+	/// Frames whose timestamps can be on their way back at once. A frame past
+	/// them goes unmeasured rather than waiting.
+	const MAX_DEFERRED: usize = 4;
 
 	/// Creates a profiler if `device` supports `TIMESTAMP_QUERY`, or returns `None`.
 	#[must_use]
@@ -610,25 +708,7 @@ impl GpuTimestampProfiler {
 		}
 
 		let max_passes = Self::MAX_PASSES;
-		let query_count = max_passes * 2;
-		let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
-			label: Some("leptoskit_3d rdg timestamps"),
-			ty: wgpu::QueryType::Timestamp,
-			count: query_count,
-		});
-		let byte_len = u64::from(query_count) * 8;
-		let resolve_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-			label: Some("leptoskit_3d rdg timestamp resolve"),
-			size: byte_len,
-			usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-			mapped_at_creation: false,
-		});
-		let readback_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-			label: Some("leptoskit_3d rdg timestamp readback"),
-			size: byte_len,
-			usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-			mapped_at_creation: false,
-		});
+		let (query_set, resolve_buffer, readback_buffer) = timestamp_storage(device, max_passes);
 
 		Some(Self {
 			query_set,
@@ -637,12 +717,29 @@ impl GpuTimestampProfiler {
 			max_passes,
 			timestamp_period_ns: queue.get_timestamp_period(),
 			recorded: Vec::with_capacity(max_passes as usize),
+			deferred: Vec::new(),
+			target: Target::Blocking,
 		})
 	}
 
 	/// Resets recorded pass slots for a new frame.
 	pub fn begin_frame(&mut self) {
 		self.recorded.clear();
+		self.target = Target::Blocking;
+	}
+
+	/// The query set the frame being recorded writes to, and the slot in it for
+	/// a pass called `name`.
+	fn record(&mut self, name: String, kind: PassKind) -> Option<(&wgpu::QuerySet, u32)> {
+		let slot = self.recorded.len() as u32;
+		let query_set = match self.target {
+			_ if slot >= self.max_passes => return None,
+			Target::Blocking => &self.query_set,
+			Target::Deferred(index) => &self.deferred[index].query_set,
+			Target::Nothing => return None,
+		};
+		self.recorded.push((name, kind, slot));
+		Some((query_set, slot))
 	}
 
 	/// Allocates a `(begin, end)` timestamp query pair for a render pass.
@@ -650,15 +747,9 @@ impl GpuTimestampProfiler {
 		&mut self,
 		name: impl Into<String>,
 	) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
-		let slot = self.recorded.len() as u32;
-
-		if slot >= self.max_passes {
-			return None;
-		}
-
-		self.recorded.push((name.into(), PassKind::Render, slot));
+		let (query_set, slot) = self.record(name.into(), PassKind::Render)?;
 		Some(wgpu::RenderPassTimestampWrites {
-			query_set: &self.query_set,
+			query_set,
 			beginning_of_pass_write_index: Some(slot * 2),
 			end_of_pass_write_index: Some(slot * 2 + 1),
 		})
@@ -669,21 +760,17 @@ impl GpuTimestampProfiler {
 		&mut self,
 		name: impl Into<String>,
 	) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
-		let slot = self.recorded.len() as u32;
-
-		if slot >= self.max_passes {
-			return None;
-		}
-
-		self.recorded.push((name.into(), PassKind::Compute, slot));
+		let (query_set, slot) = self.record(name.into(), PassKind::Compute)?;
 		Some(wgpu::ComputePassTimestampWrites {
-			query_set: &self.query_set,
+			query_set,
 			beginning_of_pass_write_index: Some(slot * 2),
 			end_of_pass_write_index: Some(slot * 2 + 1),
 		})
 	}
 
-	/// Resolves all recorded timestamps into the readback buffer.
+	/// Resolves all recorded timestamps into the readback buffer. Submit it
+	/// once the GPU has finished the frame: recorded beside the frame, it can
+	/// run before the last pass ends and miss its timestamp.
 	pub fn resolve(&self, encoder: &mut wgpu::CommandEncoder) {
 		if self.recorded.is_empty() {
 			return;
@@ -698,6 +785,110 @@ impl GpuTimestampProfiler {
 			0,
 			u64::from(count) * 8,
 		);
+	}
+
+	/// Starts a frame whose timestamps come back later, through
+	/// [`Self::collect`]. A frame that finds every slot still in use is not
+	/// measured.
+	pub(crate) fn begin_deferred(&mut self, device: &wgpu::Device, frame: u64) {
+		self.begin_frame();
+		let free = self
+			.deferred
+			.iter()
+			.position(|slot| slot.state.load(Ordering::Acquire) == SLOT_FREE);
+		self.target = match free {
+			Some(index) => Target::Deferred(index),
+			None if self.deferred.len() < Self::MAX_DEFERRED => {
+				self.deferred
+					.push(DeferredFrame::new(device, self.max_passes));
+				Target::Deferred(self.deferred.len() - 1)
+			}
+			None => Target::Nothing,
+		};
+
+		if let Target::Deferred(index) = self.target {
+			self.deferred[index].frame = frame;
+		}
+	}
+
+	/// Copies out the timestamps of earlier frames the GPU has finished.
+	///
+	/// This frame's own are not among them. A copy may run beside the pass
+	/// before it, since nothing tells the GPU that it reads what the pass
+	/// writes, and Metal then misses the end of the frame's last pass.
+	pub(crate) fn resolve_finished(&mut self, encoder: &mut wgpu::CommandEncoder) {
+		for slot in &self.deferred {
+			if slot.state.load(Ordering::Acquire) == SLOT_FINISHED {
+				let count = slot.recorded.len() as u32 * 2;
+				encoder.resolve_query_set(&slot.query_set, 0..count, &slot.resolve_buffer, 0);
+				encoder.copy_buffer_to_buffer(
+					&slot.resolve_buffer,
+					0,
+					&slot.readback_buffer,
+					0,
+					u64::from(count) * 8,
+				);
+				slot.state.store(SLOT_COPYING, Ordering::Release);
+			}
+		}
+	}
+
+	/// Follows what the commands just submitted started: this frame's passes,
+	/// and the copies [`Self::resolve_finished`] recorded.
+	pub(crate) fn submitted(&mut self, queue: &wgpu::Queue) {
+		for slot in &self.deferred {
+			if slot.state.load(Ordering::Acquire) == SLOT_COPYING {
+				slot.state.store(SLOT_MAPPING, Ordering::Release);
+				let state = Arc::clone(&slot.state);
+				let bytes = (slot.recorded.len() * 16) as u64;
+				slot.readback_buffer
+					.map_async(wgpu::MapMode::Read, 0..bytes, move |result| {
+						let next = if result.is_ok() {
+							SLOT_READY
+						} else {
+							SLOT_FAILED
+						};
+						state.store(next, Ordering::Release);
+					});
+			}
+		}
+
+		if let Target::Deferred(index) = self.target
+			&& !self.recorded.is_empty()
+		{
+			let slot = &mut self.deferred[index];
+			slot.recorded.clone_from(&self.recorded);
+			slot.state.store(SLOT_RUNNING, Ordering::Release);
+			let state = Arc::clone(&slot.state);
+			queue.on_submitted_work_done(move || state.store(SLOT_FINISHED, Ordering::Release));
+		}
+
+		self.target = Target::Blocking;
+	}
+
+	/// Takes the newest measurement that has arrived, never waiting for one.
+	pub(crate) fn collect(&mut self) -> Option<GpuFrameTiming> {
+		let period = self.timestamp_period_ns;
+		let mut newest: Option<(u64, GpuFrameTiming)> = None;
+
+		for slot in &self.deferred {
+			if slot.state.load(Ordering::Acquire) != SLOT_READY {
+				continue;
+			}
+
+			let bytes = (slot.recorded.len() * 16) as u64;
+
+			if let Ok(mapped) = slot.readback_buffer.get_mapped_range(0..bytes)
+				&& newest.as_ref().is_none_or(|(frame, _)| *frame < slot.frame)
+			{
+				newest = Some((slot.frame, frame_timing(&mapped, &slot.recorded, period)));
+			}
+
+			slot.readback_buffer.unmap();
+			slot.state.store(SLOT_FREE, Ordering::Release);
+		}
+
+		newest.map(|(_, timing)| timing)
 	}
 
 	/// Synchronously reads back GPU pass timings after queue submission (native only).
@@ -724,30 +915,83 @@ impl GpuTimestampProfiler {
 
 			return Vec::new();
 		};
-		let period_ms = f64::from(self.timestamp_period_ns) * 1.0e-6;
-		let mut timings = Vec::with_capacity(self.recorded.len());
-
-		for (name, kind, slot) in &self.recorded {
-			let base = (*slot as usize) * 16;
-			let start = u64::from_le_bytes(mapped[base..base + 8].try_into().unwrap_or([0; 8]));
-			let end = u64::from_le_bytes(mapped[base + 8..base + 16].try_into().unwrap_or([0; 8]));
-			let ticks = end.saturating_sub(start);
-			timings.push(PassTiming {
-				name: name.clone(),
-				kind: *kind,
-				duration_ms: ticks as f64 * period_ms,
-			});
-		}
+		let timing = frame_timing(&mapped, &self.recorded, self.timestamp_period_ns);
 
 		drop(mapped);
 		self.readback_buffer.unmap();
-		timings
+		timing.passes
+	}
+}
+
+/// Reads the `(begin, end)` tick pairs the passes in `recorded` wrote.
+fn frame_timing(
+	ticks: &[u8],
+	recorded: &[(String, PassKind, u32)],
+	period_ns: f32,
+) -> GpuFrameTiming {
+	let tick = |at: usize| {
+		ticks
+			.get(at..at + 8)
+			.and_then(|bytes| bytes.try_into().ok())
+			.map_or(0, u64::from_le_bytes)
+	};
+	let period_ns = f64::from(period_ns);
+	let mut span: Option<(u64, u64)> = None;
+	let passes = recorded
+		.iter()
+		.map(|(name, kind, slot)| {
+			let base = (*slot as usize) * 16;
+			let (start, end) = (tick(base), tick(base + 8));
+
+			// A pass the driver did not time reports zero for either end.
+			if start > 0 && end >= start {
+				let (first, last) = span.unwrap_or((start, end));
+				span = Some((first.min(start), last.max(end)));
+			}
+
+			PassTiming {
+				name: name.clone(),
+				kind: *kind,
+				duration_ms: end.saturating_sub(start) as f64 * period_ns * 1.0e-6,
+			}
+		})
+		.collect();
+	let elapsed = span.map_or(0, |(first, last)| last - first);
+
+	GpuFrameTiming {
+		passes,
+		duration: Duration::from_secs_f64(elapsed as f64 * period_ns * 1.0e-9),
 	}
 }
 
 #[cfg(test)]
 mod tests {
 	use super::*;
+
+	#[test]
+	fn a_frame_lasts_from_its_first_pass_to_its_last_not_their_sum() {
+		let recorded = [
+			("cull".to_owned(), PassKind::Compute, 0),
+			("scene".to_owned(), PassKind::Render, 1),
+			("untimed".to_owned(), PassKind::Render, 2),
+		];
+		let ticks: Vec<u8> = [1_000_u64, 3_000, 2_000, 6_000, 0, 0]
+			.iter()
+			.flat_map(|tick| tick.to_le_bytes())
+			.collect();
+		let timing = frame_timing(&ticks, &recorded, 1_000.0);
+
+		assert_eq!(timing.duration, Duration::from_millis(5));
+		assert_eq!(timing.passes.len(), 3);
+		assert!((timing.passes[0].duration_ms - 2.0).abs() < 1.0e-9);
+		assert!((timing.passes[1].duration_ms - 4.0).abs() < 1.0e-9);
+		assert!(timing.passes[2].duration_ms.abs() < 1.0e-9);
+		assert_eq!(
+			frame_timing(&[], &recorded, 1.0).duration,
+			Duration::ZERO,
+			"a buffer that came back short measures nothing"
+		);
+	}
 
 	#[test]
 	fn culls_dead_passes_and_aliases_non_overlapping_transients() {

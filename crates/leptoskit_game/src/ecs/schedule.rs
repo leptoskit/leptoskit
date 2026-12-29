@@ -12,6 +12,8 @@ use std::hash::Hash;
 
 use crate::ecs::hash::FastMap;
 use crate::ecs::hash::FastSet;
+use crate::interpolate::Interpolation;
+use crate::sim::Input;
 use crate::world::TICK_HZ;
 use crate::world::World;
 
@@ -894,15 +896,34 @@ impl GameApp {
 		self.run_stage(Stage::PreUpdate);
 		self.flush_state_transitions();
 
-		for _ in 0..fixed_steps {
+		for step in 0..fixed_steps {
+			// Only the last step is on the way to being drawn.
+			let drawn = step + 1 == fixed_steps;
+
+			if drawn {
+				Interpolation::before_step(&mut self.world);
+			}
+
+			if let Some(input) = self.world.get_mut::<Input>() {
+				input.before_step();
+			}
+
 			self.run_stage(Stage::FixedUpdate);
 			self.world.advance();
+
+			if let Some(input) = self.world.get_mut::<Input>() {
+				input.after_step();
+			}
 
 			if let Some(time) = self.world.get_mut::<Time>() {
 				time.fixed_ticks += 1;
 			}
 
 			self.flush_state_transitions();
+
+			if drawn {
+				Interpolation::after_step(&mut self.world);
+			}
 		}
 
 		self.run_stage(Stage::Update);

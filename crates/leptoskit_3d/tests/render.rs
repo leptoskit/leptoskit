@@ -4218,6 +4218,60 @@ fn clustered_forward_plus_point_and_spot_lights_illuminate_distinct_regions() {
 	);
 }
 
+/// The scene's own pass comes last, and a copy of the timestamps recorded
+/// beside it used to run before it ended, so it read as no time at all.
+#[test]
+fn every_pass_of_a_timed_frame_reports_how_long_it_took() {
+	let Some(gpu) = gpu() else { return };
+
+	if !gpu
+		.device()
+		.features()
+		.contains(wgpu::Features::TIMESTAMP_QUERY)
+	{
+		return;
+	}
+
+	let mut renderer = renderer(gpu);
+	spawn(&mut renderer, 1, 1, &fixture::lit_sphere(64, None));
+	renderer.world_mut().apply([Op::SetShadows(ShadowConfig {
+		enabled: true,
+		..ShadowConfig::default()
+	})]);
+	let texture = renderer.offscreen(1024, 1024).unwrap();
+	let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+	let target = RenderTarget::new(&view, wgpu::TextureFormat::Rgba8Unorm, 1024, 1024);
+	let assert_timed = |passes: &[PassTiming]| {
+		assert!(passes.len() > 1, "{passes:?}");
+		assert!(
+			passes.iter().all(|pass| pass.duration_ms > 0.0),
+			"{passes:?}"
+		);
+	};
+
+	renderer.set_gpu_profiling(true);
+
+	for _ in 0..8 {
+		renderer.render(&target).unwrap();
+		assert_timed(&renderer.last_frame_profile().gpu_timings);
+	}
+
+	assert!(renderer.set_gpu_timing(true));
+	let mut measured = 0;
+
+	for _ in 0..64 {
+		renderer.render(&target).unwrap();
+		let _ = gpu.device().poll(wgpu::PollType::wait_indefinitely());
+
+		if renderer.gpu_time().is_some() {
+			assert_timed(&renderer.last_frame_profile().gpu_timings);
+			measured += 1;
+		}
+	}
+
+	assert!(measured > 32, "only {measured} of 64 frames were measured");
+}
+
 #[test]
 fn hdr_bloom_agx_aces_and_auto_exposure_render_via_render_graph() {
 	let Some(gpu) = gpu() else { return };

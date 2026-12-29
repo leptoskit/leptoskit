@@ -1624,9 +1624,9 @@ plain-text fallback rendering.
 
 <!-- {@gameSummary} -->
 High-performance 3D and 2D game engine for leptoskit combining a safe-Rust Archetype
-ECS, modular `GameApp` schedules, physics, and `wgpu` rendering with ordinary leptoskit
-builder components (`View`, `Text`, `Button`, Tailwind) rendered directly as HUDs and
-menus over the game world.
+ECS, modular `GameApp` schedules, physics, and `wgpu` rendering in a desktop window or a
+browser canvas with ordinary leptoskit builder components (`View`, `Text`, `Button`,
+Tailwind) as HUDs and menus over the game world.
 <!-- {/gameSummary} -->
 
 <!-- {@gpuSummary} -->

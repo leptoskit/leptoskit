@@ -16,10 +16,18 @@ use crate::raster::GlyphRun;
 use crate::raster::ScreenRect;
 
 /// Boxes and labels from one committed tree.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 pub(crate) struct Overlay {
 	pub rects: Vec<ScreenRect>,
 	pub glyphs: Vec<GlyphRun>,
+}
+
+impl Overlay {
+	/// Whether the tree draws nothing.
+	#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+	pub const fn is_empty(&self) -> bool {
+		self.rects.is_empty() && self.glyphs.is_empty()
+	}
 }
 
 pub(crate) fn read(surface: &NativeSurface<HeadlessBackend>) -> Overlay {
@@ -77,6 +85,7 @@ fn walk(
 }
 
 /// Presses the control whose text or accessibility label is `label`.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn tap(surface: &NativeSurface<HeadlessBackend>, label: &str) -> Result<(), Error> {
 	let Some(id) = find(surface, surface.root(), label) else {
 		return Err(Error::Label(label.to_owned()));
@@ -96,6 +105,7 @@ pub(crate) fn tap(surface: &NativeSurface<HeadlessBackend>, label: &str) -> Resu
 	Ok(())
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn find(
 	surface: &NativeSurface<HeadlessBackend>,
 	id: Option<NodeId>,
@@ -119,6 +129,7 @@ fn find(
 	named.then_some(id)
 }
 
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn absolute(surface: &NativeSurface<HeadlessBackend>, id: NodeId) -> Option<(f32, f32, f32, f32)> {
 	let frame = surface.frame(id)?;
 	let mut x = frame.x;

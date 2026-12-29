@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 
 use glam::Mat3;
 use glam::Mat4;
@@ -20,6 +21,7 @@ use crate::gpu::Variant;
 use crate::graph::FrameProfile;
 use crate::graph::GpuTimestampProfiler;
 use crate::graph::PassKind;
+use crate::graph::PassTiming;
 use crate::graph::RenderGraph;
 use crate::graph::TransientTextureDesc;
 use crate::graph::TransientTexturePool;
@@ -1354,6 +1356,16 @@ impl FrameScratch {
 	}
 }
 
+/// Whether frames are timed on the GPU, and how the times come back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Timing {
+	Off,
+	/// Each frame waits for its own.
+	Waited,
+	/// They arrive a few frames later, and no frame waits.
+	Deferred,
+}
+
 /// Draws a [`World`] with wgpu.
 ///
 /// It owns its scene: apply ops with [`Renderer::world_mut`], move time on
@@ -1382,7 +1394,12 @@ pub struct Renderer {
 	rdg_pool: TransientTexturePool,
 	last_profile: FrameProfile,
 	timestamp_profiler: Option<GpuTimestampProfiler>,
-	gpu_profiling: bool,
+	timing: Timing,
+	gpu_time: Option<Duration>,
+	/// The passes `gpu_time` covers, kept because each frame plans a new
+	/// profile.
+	gpu_timings: Vec<PassTiming>,
+	frame: u64,
 	hdr_post: Option<HdrPostProcessor>,
 	hdr_post_checked: bool,
 	modern_lighting: Option<ModernLightingState>,
@@ -1432,7 +1449,10 @@ impl Renderer {
 			rdg_pool: TransientTexturePool::new(),
 			last_profile: FrameProfile::default(),
 			timestamp_profiler: None,
-			gpu_profiling: false,
+			timing: Timing::Off,
+			gpu_time: None,
+			gpu_timings: Vec::new(),
+			frame: 0,
 			hdr_post: None,
 			hdr_post_checked: false,
 			modern_lighting: None,
@@ -1491,13 +1511,93 @@ impl Renderer {
 
 	/// Enables or disables hardware GPU timestamp profiling of Render Graph
 	/// passes (effective when `Capabilities::supports_timestamps` is `true`).
+	///
+	/// Each [`Self::render`] then waits for the GPU to finish, so the timings
+	/// are that frame's own. A real-time loop wants [`Self::set_gpu_timing`],
+	/// which never waits.
 	pub fn set_gpu_profiling(&mut self, enabled: bool) {
-		self.gpu_profiling = enabled;
+		self.time_with(if enabled { Timing::Waited } else { Timing::Off });
+	}
 
-		if enabled && self.timestamp_profiler.is_none() {
+	/// Times frames on the GPU without waiting for it: [`Self::gpu_time`] and
+	/// [`Self::last_frame_profile`] report the newest frame whose timestamps
+	/// have come back, usually a few frames old.
+	///
+	/// Returns whether the device can time its passes.
+	pub fn set_gpu_timing(&mut self, enabled: bool) -> bool {
+		self.time_with(if enabled {
+			Timing::Deferred
+		} else {
+			Timing::Off
+		});
+		self.gpu_time = None;
+		enabled && self.timestamp_profiler.is_some()
+	}
+
+	/// How long the GPU took over the newest frame [`Self::set_gpu_timing`] has
+	/// measured. `None` until one comes back, and on devices without
+	/// timestamps (WebGL2, and browsers that withhold them).
+	#[must_use]
+	pub fn gpu_time(&self) -> Option<Duration> {
+		self.gpu_time
+	}
+
+	fn time_with(&mut self, timing: Timing) {
+		self.timing = timing;
+
+		if timing != Timing::Off && self.timestamp_profiler.is_none() {
 			self.timestamp_profiler =
 				GpuTimestampProfiler::new(self.gpu.device(), self.gpu.queue());
 		}
+	}
+
+	/// Starts timing the frame about to be recorded, if frames are timed.
+	fn begin_timing(&mut self) {
+		if let Some(profiler) = &mut self.timestamp_profiler {
+			match self.timing {
+				Timing::Off => {}
+				Timing::Waited => profiler.begin_frame(),
+				Timing::Deferred => profiler.begin_deferred(self.gpu.device(), self.frame),
+			}
+		}
+	}
+
+	/// Submits the frame, and reads the timestamps that are ready for it.
+	fn submit(&mut self, mut encoder: wgpu::CommandEncoder) {
+		let queue = self.gpu.queue();
+		let profiler = self.timestamp_profiler.as_mut();
+
+		match (self.timing, profiler) {
+			(Timing::Deferred, Some(profiler)) => {
+				profiler.resolve_finished(&mut encoder);
+				queue.submit([encoder.finish()]);
+				profiler.submitted(queue);
+
+				if let Some(timing) = profiler.collect() {
+					self.gpu_time = Some(timing.duration);
+					self.gpu_timings = timing.passes;
+				}
+
+				self.last_profile.gpu_timings.clone_from(&self.gpu_timings);
+			}
+			#[cfg(not(target_arch = "wasm32"))]
+			(Timing::Waited, Some(profiler)) => {
+				queue.submit([encoder.finish()]);
+				// The timestamps are only final once the frame is.
+				let device = self.gpu.device();
+				let _ = device.poll(wgpu::PollType::wait_indefinitely());
+				let mut encoder =
+					device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+				profiler.resolve(&mut encoder);
+				queue.submit([encoder.finish()]);
+				self.last_profile.gpu_timings = profiler.readback_sync(device);
+			}
+			_ => {
+				queue.submit([encoder.finish()]);
+			}
+		}
+
+		self.frame += 1;
 	}
 
 	/// Returns the Render Graph execution profile (pass list, dead-pass count,
@@ -1681,11 +1781,7 @@ impl Renderer {
 				});
 		let clear = self.clear_color(target, scene_format, use_hdr_post);
 
-		if self.gpu_profiling
-			&& let Some(profiler) = &mut self.timestamp_profiler
-		{
-			profiler.begin_frame();
-		}
+		self.begin_timing();
 
 		// Compile and realize the declarative Render Graph when Modern Forward+ or HDR Post is active.
 		let hdr_graph_plan =
@@ -1702,10 +1798,10 @@ impl Renderer {
 			let assets = &self.scratch.assets;
 
 			let draws = &self.scratch.draws;
-			let profiler = if self.gpu_profiling {
-				self.timestamp_profiler.as_mut()
-			} else {
+			let profiler = if self.timing == Timing::Off {
 				None
+			} else {
+				self.timestamp_profiler.as_mut()
 			};
 
 			let ml = self
@@ -1768,12 +1864,12 @@ impl Renderer {
 			occluded,
 		};
 
-		let scene_ts = if self.gpu_profiling {
+		let scene_ts = if self.timing == Timing::Off {
+			None
+		} else {
 			self.timestamp_profiler
 				.as_mut()
 				.and_then(|p| p.render_pass_timestamps("scene_main"))
-		} else {
-			None
 		};
 
 		match target.color {
@@ -1793,10 +1889,10 @@ impl Renderer {
 						&frame,
 						scene_ts,
 					);
-					let profiler = if self.gpu_profiling {
-						self.timestamp_profiler.as_mut()
-					} else {
+					let profiler = if self.timing == Timing::Off {
 						None
+					} else {
+						self.timestamp_profiler.as_mut()
 					};
 
 					let post = self.hdr_post.as_mut().expect("hdr post initialized");
@@ -1862,20 +1958,7 @@ impl Renderer {
 			}
 		}
 
-		if self.gpu_profiling
-			&& let Some(profiler) = &self.timestamp_profiler
-		{
-			profiler.resolve(&mut encoder);
-		}
-
-		self.gpu.queue().submit([encoder.finish()]);
-
-		#[cfg(not(target_arch = "wasm32"))]
-		if self.gpu_profiling
-			&& let Some(profiler) = &self.timestamp_profiler
-		{
-			self.last_profile.gpu_timings = profiler.readback_sync(self.gpu.device());
-		}
+		self.submit(encoder);
 
 		let instances = self
 			.scratch
@@ -2092,6 +2175,14 @@ impl Renderer {
 		} else {
 			Some(wgpu::TextureViewDimension::D2)
 		};
+		// A pass clears both and keeps neither, so a tile-based GPU never needs
+		// memory for them. Layered textures cannot say so, and browsers refuse
+		// the usage unless they are recent.
+		let usage = if array_layers == 1 && cfg!(not(target_arch = "wasm32")) {
+			wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TRANSIENT_ATTACHMENT
+		} else {
+			wgpu::TextureUsages::RENDER_ATTACHMENT
+		};
 
 		let texture = |label, format| {
 			device
@@ -2106,7 +2197,7 @@ impl Renderer {
 					sample_count: samples,
 					dimension: wgpu::TextureDimension::D2,
 					format,
-					usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+					usage,
 					view_formats: &[],
 				})
 				.create_view(&wgpu::TextureViewDescriptor {

@@ -20,6 +20,9 @@ use crate::ecs::Entity;
 use crate::ecs::hash::FastMap;
 use crate::hierarchy::GlobalTransform;
 use crate::hierarchy::Transform3d;
+use crate::overlay;
+use crate::raster::DrawList;
+use crate::scene_sync::PaintPanel;
 use crate::world::World;
 
 /// 3D renderable mesh component referencing a shared [`leptoskit_3d::Asset`]
@@ -53,6 +56,23 @@ impl Mesh3d {
 		self
 	}
 }
+
+/// Plays one of a model's clips on an entity with a [`Mesh3d`].
+///
+/// Replacing it crossfades to the new clip, over the new clip's
+/// [`fade`](leptoskit_3d::Play::fade); removing it fades back to the model's
+/// rest pose. Clips advance with [`Time::delta`](crate::Time::delta), so they
+/// slow and stop with [`Time::time_scale`](crate::Time::time_scale).
+///
+/// ```
+/// use leptoskit_game::Animation3d;
+/// use leptoskit_game::leptoskit_3d::Play;
+///
+/// let walking = Animation3d(Play::new("walk").speed(1.2).fade(0.2));
+/// assert_eq!(walking.0.clip, "walk");
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct Animation3d(pub leptoskit_3d::Play);
 
 /// Perspective 3D camera component synced from its entity's [`GlobalTransform`]
 /// (or [`Transform3d`]).
@@ -165,6 +185,16 @@ pub struct Render3dSettings {
 	pub post_process: PostProcessConfig,
 	/// Exposure multiplier (`1.0` default).
 	pub exposure: f32,
+	/// How much of the window's or canvas's resolution to draw the 3D picture
+	/// at, each way, from 0.1 to 1 (the default). At 0.5 it has a quarter of
+	/// the pixels and is stretched to fit. The interface keeps every pixel.
+	///
+	/// It can change on any frame, so a game can lower it while frames run
+	/// late. For a height in pixels, divide it by the height of
+	/// [`RenderStats::surface`](crate::RenderStats::surface).
+	///
+	/// `GameRenderer3d` draws exactly the size it is asked for instead.
+	pub resolution: f32,
 }
 
 impl Default for Render3dSettings {
@@ -174,6 +204,7 @@ impl Default for Render3dSettings {
 			shadows: ShadowConfig::default(),
 			post_process: PostProcessConfig::default(),
 			exposure: 1.0,
+			resolution: 1.0,
 		}
 	}
 }
@@ -284,11 +315,9 @@ pub struct WorldUiSurface {
 	surface: NativeSurface<HeadlessBackend>,
 	pixel_width: u32,
 	pixel_height: u32,
-	#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-	cached_asset: Option<Arc<Asset>>,
-	#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-	cached_dims: (f32, f32, bool),
-	dirty: bool,
+	/// The interface as last painted, on a quad one metre square: lit, then
+	/// unlit.
+	painted: [Option<Arc<Asset>>; 2],
 	version: u64,
 }
 
@@ -296,8 +325,40 @@ impl WorldUiSurface {
 	/// Commits a new leptoskit UI element tree to this world-space panel.
 	pub fn set_ui(&mut self, element: Element) {
 		self.surface.set_owned_root(element);
-		self.dirty = true;
+		// The panel is painted from the tree; nothing replays its mutations.
+		self.surface.backend_mut().take_log();
+		self.painted = [None, None];
 		self.version = self.version.wrapping_add(1);
+	}
+
+	/// The painted interface, once [`Self::repaint`] has run since it changed.
+	pub(crate) const fn asset(&self, unlit: bool) -> Option<&Arc<Asset>> {
+		self.painted[unlit as usize].as_ref()
+	}
+
+	/// Paints the interface with `paint` if it changed since it was last
+	/// painted.
+	pub(crate) fn repaint(&mut self, unlit: bool, paint: PaintPanel<'_>) {
+		let painted = &mut self.painted[usize::from(unlit)];
+
+		if painted.is_some() {
+			return;
+		}
+
+		let overlay = overlay::read(&self.surface);
+		let list = DrawList {
+			rects: overlay.rects,
+			glyphs: overlay.glyphs,
+			..DrawList::default()
+		};
+		*painted = Some(Arc::new(Asset::textured_quad(
+			1.0,
+			1.0,
+			self.pixel_width,
+			self.pixel_height,
+			paint(&list, self.pixel_width, self.pixel_height),
+			unlit,
+		)));
 	}
 
 	/// Borrows the underlying `NativeSurface` for inspection or custom events.
@@ -362,9 +423,7 @@ impl WorldUiStore {
 				surface,
 				pixel_width: w,
 				pixel_height: h,
-				cached_asset: None,
-				cached_dims: (0.0, 0.0, true),
-				dirty: true,
+				painted: [None, None],
 				version: 1,
 			},
 		);
@@ -450,38 +509,28 @@ pub fn raycast_world_ui(
 // =============================================================================
 #[cfg(not(target_arch = "wasm32"))]
 mod native_impl {
-	use leptoskit_3d::AssetId;
-	use leptoskit_3d::Light;
-	use leptoskit_3d::NodeId;
-	use leptoskit_3d::Op;
-	use leptoskit_3d::ProceduralMaterial;
-	use leptoskit_3d::PunctualLight;
-
 	use super::*;
 	use crate::Error;
 	use crate::ecs::GameApp;
+	use crate::ecs::Time;
 	use crate::hierarchy::propagate_transforms;
-	use crate::overlay;
-	use crate::raster::DrawList;
+	use crate::raster;
 	use crate::scene;
+	use crate::scene_sync::SceneSync;
 	use crate::sim::Input;
-	use crate::world::Mesh;
-	use crate::world::Transform;
 
-	/// Unified GPU renderer combining `leptoskit_3d::Renderer` (PBR, CSM shadows,
-	/// Clustered Forward+, HDR bloom/AgX) and `leptoskit_canvas::Renderer`
-	/// (2D HUD overlay & world-space UI panels) on ONE shared
-	/// [`GpuHub`](leptoskit_canvas::leptoskit_gpu::GpuHub) device.
+	/// Draws frames to pixels in memory, for tests, screenshots, and tools:
+	/// `leptoskit_3d` for the world (PBR, cascaded shadows, clustered lights,
+	/// HDR post-processing) and `leptoskit_canvas` for the interface over it,
+	/// on the shared [`GpuHub`](leptoskit_canvas::leptoskit_gpu::GpuHub) device.
+	///
+	/// Reading a frame back waits for the GPU. A running game uses
+	/// `GameWindow` or `GameCanvas`, which present to a window or a canvas
+	/// without doing so.
 	pub struct GameRenderer3d {
-		renderer_3d: leptoskit_3d::Renderer,
+		renderer: leptoskit_3d::Renderer,
 		canvas: leptoskit_canvas::Renderer,
-		/// Maps `Arc::as_ptr(asset)` to uploaded `AssetId`.
-		asset_ids: FastMap<usize, AssetId>,
-		/// Cached procedural unit boxes keyed by straight sRGB RGBA color.
-		cube_assets: FastMap<[u8; 4], Arc<Asset>>,
-		next_asset_id: u32,
-		/// Currently spawned 3D node IDs tracked across frames.
-		active_nodes: Vec<NodeId>,
+		sync: SceneSync,
 	}
 
 	impl GameRenderer3d {
@@ -491,129 +540,23 @@ mod native_impl {
 			let device = leptoskit_canvas::leptoskit_gpu::GpuHub::global()
 				.device(None)
 				.map_err(|err| Error::Gpu(err.to_string()))?;
-			let gpu_3d = leptoskit_3d::Gpu::from_device(device.clone());
-			let renderer_3d = leptoskit_3d::Renderer::new(&gpu_3d);
-			let canvas = leptoskit_canvas::Renderer::from_gpu(
-				&device,
-				leptoskit_canvas::wgpu::TextureFormat::Rgba8Unorm,
-			);
+			let gpu = leptoskit_3d::Gpu::from_device(device.clone());
+
 			Ok(Self {
-				renderer_3d,
-				canvas,
-				asset_ids: FastMap::default(),
-				cube_assets: FastMap::default(),
-				next_asset_id: 1,
-				active_nodes: Vec::new(),
+				renderer: leptoskit_3d::Renderer::with_world(&gpu, SceneSync::scene()),
+				canvas: leptoskit_canvas::Renderer::from_gpu(
+					&device,
+					leptoskit_canvas::wgpu::TextureFormat::Rgba8Unorm,
+				),
+				sync: SceneSync::default(),
 			})
 		}
 
-		fn ensure_asset(&mut self, asset: &Arc<Asset>) -> AssetId {
-			let key = Arc::as_ptr(asset) as usize;
-
-			if let Some(&id) = self.asset_ids.get(&key) {
-				return id;
-			}
-
-			let id = AssetId(self.next_asset_id);
-			self.next_asset_id += 1;
-			let w3d = self.renderer_3d.world_mut();
-			w3d.apply([Op::LoadAsset {
-				asset: id,
-				path: format!("game/asset_{}.glb", id.0),
-			}]);
-			let _ = w3d.take_loads();
-
-			w3d.asset_loaded(id, Ok(Arc::clone(asset)));
-			let _ = w3d.take_events();
-			self.asset_ids.insert(key, id);
-			id
-		}
-
-		fn cube_asset_for_color(&mut self, color: [u8; 4]) -> Arc<Asset> {
-			if let Some(cached) = self.cube_assets.get(&color) {
-				return Arc::clone(cached);
-			}
-
-			let srgb_to_lin = |c: u8| {
-				let s = f32::from(c) / 255.0;
-
-				if s <= 0.04045 {
-					s / 12.92
-				} else {
-					((s + 0.055) / 1.055).powf(2.4)
-				}
-			};
-			let rgba = [
-				srgb_to_lin(color[0]),
-				srgb_to_lin(color[1]),
-				srgb_to_lin(color[2]),
-				f32::from(color[3]) / 255.0,
-			];
-			let asset = Arc::new(Asset::box_mesh(
-				[1.0, 1.0, 1.0],
-				ProceduralMaterial::new()
-					.base_color(rgba)
-					.roughness(0.55)
-					.metallic(0.05),
-			));
-
-			self.cube_assets.insert(color, Arc::clone(&asset));
-			asset
-		}
-
-		fn rasterize_panel_asset(
-			&mut self,
-			panel: &mut WorldUiSurface,
-			width_m: f32,
-			height_m: f32,
-			unlit: bool,
-		) -> Arc<Asset> {
-			let dims = (width_m, height_m, unlit);
-
-			if !panel.dirty
-				&& panel.cached_dims == dims
-				&& let Some(cached) = &panel.cached_asset
-			{
-				return Arc::clone(cached);
-			}
-			let ov = overlay::read(&panel.surface);
-			let list = DrawList {
-				sky: [0, 0, 0, 0],
-				quads: Vec::new(),
-				rects: ov.rects,
-				glyphs: ov.glyphs,
-			};
-			let canvas_scene = scene::to_scene(&list, panel.pixel_width, panel.pixel_height);
-			let rgba = self
-				.canvas
-				.render_to_rgba(&canvas_scene, panel.pixel_width, panel.pixel_height, 1.0)
-				.unwrap_or_else(|_| {
-					let mut cpu = Vec::new();
-					crate::raster::paint_into(
-						&mut cpu,
-						&list,
-						panel.pixel_width,
-						panel.pixel_height,
-					);
-					cpu
-				});
-			let asset = Arc::new(Asset::textured_quad(
-				width_m,
-				height_m,
-				panel.pixel_width,
-				panel.pixel_height,
-				rgba,
-				unlit,
-			));
-			panel.cached_asset = Some(Arc::clone(&asset));
-			panel.cached_dims = dims;
-			panel.dirty = false;
-			asset
-		}
-
-		/// Synchronizes `world` into `leptoskit_3d`, renders the 3D scene to RGBA,
-		/// and composites `hud` (if any) on top using `leptoskit_canvas`.
-		#[allow(clippy::too_many_lines)]
+		/// Brings the scene up to date with `world`, draws it, and composites
+		/// `hud` (if any) on top, as straight RGBA rows.
+		///
+		/// Entities keep their scene nodes from one call to the next, and
+		/// animations advance by [`Time::delta`](crate::Time::delta).
 		pub fn render_frame(
 			&mut self,
 			world: &mut World,
@@ -625,249 +568,51 @@ mod native_impl {
 				return Err(Error::Empty);
 			}
 
-			// Clear prior frame's dynamic scene nodes cleanly.
-			if !self.active_nodes.is_empty() {
-				let removes: Vec<Op> = self
-					.active_nodes
-					.drain(..)
-					.map(|node| Op::Remove { node })
-					.collect();
-				self.renderer_3d.world_mut().apply(removes);
-			}
-
-			let mut ops: Vec<Op> = Vec::new();
-
-			// 1. Settings & backdrop.
-			let settings = world.get::<Render3dSettings>().cloned().unwrap_or_default();
-			ops.push(Op::SetBackdrop(settings.backdrop));
-			ops.push(Op::SetExposure(settings.exposure));
-			ops.push(Op::SetShadows(settings.shadows));
-			ops.push(Op::SetPostProcess(settings.post_process));
-
-			// 2. Camera (first active Camera3d, or sensible isometric fallback).
-			let mut active_cam: Option<(leptoskit_3d::Transform, Camera3d)> = None;
-			world.for_each_read::<(Entity, &Camera3d)>(|(entity, cam)| {
-				if active_cam.is_none() && cam.active {
-					let tf = world
-						.get_component::<GlobalTransform>(entity)
-						.map(GlobalTransform::to_3d_transform)
-						.or_else(|| {
-							world
-								.get_component::<Transform3d>(entity)
-								.map(Transform3d::to_3d_transform)
-						})
-						.unwrap_or_else(|| {
-							Transform3d::from_xyz(0.0, 2.5, 6.0)
-								.looking_at(Vec3::ZERO, Vec3::Y)
-								.to_3d_transform()
-						});
-					active_cam = Some((tf, *cam));
-				}
-			});
-			let (cam_tf, cam) = active_cam.unwrap_or_else(|| {
-				(
-					Transform3d::from_xyz(0.0, 2.5, 6.0)
-						.looking_at(Vec3::ZERO, Vec3::Y)
-						.to_3d_transform(),
-					Camera3d::default(),
-				)
-			});
-			ops.push(Op::SetCamera {
-				transform: cam_tf,
-				fov_y: cam.fov_y,
-				near: cam.near,
-				far: cam.far,
-			});
-
-			// 3. Directional key light + clustered punctual point/spot lights.
-			let mut dir_light = DirectionalLight3d::default();
-			world.for_each_read::<(Entity, &DirectionalLight3d)>(|(entity, dl)| {
-				dir_light = *dl;
-				if let Some(gtf) = world.get_component::<GlobalTransform>(entity) {
-					dir_light.direction = gtf.forward().to_array();
-				} else if let Some(tf) = world.get_component::<Transform3d>(entity) {
-					dir_light.direction = tf.forward().to_array();
-				}
-			});
-			ops.push(Op::SetLight(Light {
-				direction: dir_light.direction,
-				color: dir_light.color,
-				intensity: dir_light.intensity,
-				ambient: dir_light.ambient,
-				shadow: 0.0,
-				..Light::default()
-			}));
-
-			let mut punctual_lights: Vec<PunctualLight> = Vec::new();
-			world.for_each_read::<(Entity, &PointLight3d)>(|(entity, pl)| {
-				let pos = world
-					.get_component::<GlobalTransform>(entity)
-					.map(GlobalTransform::translation)
-					.or_else(|| {
-						world
-							.get_component::<Transform3d>(entity)
-							.map(|t| t.translation)
-					})
-					.unwrap_or(Vec3::ZERO);
-				punctual_lights.push(PunctualLight::point(
-					pos.to_array(),
-					pl.color,
-					pl.intensity,
-					pl.range,
-				));
-			});
-			world.for_each_read::<(Entity, &SpotLight3d)>(|(entity, sl)| {
-				let (pos, fwd) = world
-					.get_component::<GlobalTransform>(entity)
-					.map(|g| (g.translation(), g.forward()))
-					.or_else(|| {
-						world
-							.get_component::<Transform3d>(entity)
-							.map(|t| (t.translation, t.forward()))
-					})
-					.unwrap_or((Vec3::ZERO, Vec3::NEG_Y));
-				let mut light = PunctualLight::spot(
-					pos.to_array(),
-					fwd.to_array(),
-					sl.color,
-					sl.intensity,
-					sl.range,
-					sl.inner_cone,
-					sl.outer_cone,
-				);
-				light.casts_shadow = sl.shadows;
-				punctual_lights.push(light);
-			});
-			ops.push(Op::SetPunctualLights(punctual_lights));
-
-			// 4. Spawn Mesh3d entities.
-			let mut next_node_id = 1_u32;
-			let mut mesh_draws: Vec<(Arc<Asset>, leptoskit_3d::Transform, [f32; 4])> = Vec::new();
-			world.for_each_read::<(Entity, &Mesh3d)>(|(entity, mesh)| {
-				if !mesh.visible {
-					return;
-				}
-
-				let tf = world
-					.get_component::<GlobalTransform>(entity)
-					.map(GlobalTransform::to_3d_transform)
-					.or_else(|| {
-						world
-							.get_component::<Transform3d>(entity)
-							.map(Transform3d::to_3d_transform)
-					})
-					.unwrap_or(leptoskit_3d::Transform::IDENTITY);
-				mesh_draws.push((Arc::clone(&mesh.asset), tf, mesh.tint));
-			});
-			// Also support legacy `(Transform, Mesh)` cubes natively in 3D PBR!
-			let mut legacy_cubes: Vec<([f32; 3], [f32; 3], [u8; 4])> = Vec::new();
-			world.for_each_read::<(&Transform, &Mesh)>(|(tf, mesh)| {
-				legacy_cubes.push((tf.position, mesh.scale, mesh.color));
-			});
-
-			for (pos, scale, color) in legacy_cubes {
-				let asset = self.cube_asset_for_color(color);
-				let tf = leptoskit_3d::Transform {
-					translation: pos,
-					rotation: [0.0, 0.0, 0.0, 1.0],
-					scale,
-				};
-				mesh_draws.push((asset, tf, [1.0; 4]));
-			}
-
-			// 5. Rasterize and spawn WorldUiQuad diegetic/VR panels!
-			let mut ui_quads: Vec<(WorldUiQuad, leptoskit_3d::Transform)> = Vec::new();
-			world.for_each_read::<(Entity, &WorldUiQuad)>(|(entity, quad)| {
-				if !quad.visible {
-					return;
-				}
-
-				let tf = world
-					.get_component::<GlobalTransform>(entity)
-					.map(GlobalTransform::to_3d_transform)
-					.or_else(|| {
-						world
-							.get_component::<Transform3d>(entity)
-							.map(Transform3d::to_3d_transform)
-					})
-					.unwrap_or(leptoskit_3d::Transform::IDENTITY);
-				ui_quads.push((*quad, tf));
-			});
-
-			if !ui_quads.is_empty()
-				&& let Some(mut store) = world.remove_resource::<WorldUiStore>()
-			{
-				for (quad, tf) in ui_quads {
-					if let Some(panel) = store.get_mut(quad.panel) {
-						let asset =
-							self.rasterize_panel_asset(panel, quad.width, quad.height, quad.unlit);
-						mesh_draws.push((asset, tf, [1.0; 4]));
-					}
-				}
-
-				world.insert(store);
-			}
-
-			for (asset, tf, tint) in mesh_draws {
-				let asset_id = self.ensure_asset(&asset);
-				let node = NodeId(next_node_id);
-				next_node_id += 1;
-				self.active_nodes.push(node);
-				ops.push(Op::Spawn {
-					node,
-					asset: Some(asset_id),
-					parent: None,
-				});
-				ops.push(Op::SetTransform {
-					node,
-					transform: tf,
-				});
-
-				if tint != [1.0; 4] {
-					ops.push(Op::SetMaterial {
-						node,
-						part: None,
-						material: leptoskit_3d::MaterialOverride {
-							color: Some(tint),
-							..leptoskit_3d::MaterialOverride::default()
-						},
-					});
-				}
-			}
-
-			self.renderer_3d.world_mut().apply(ops);
-			self.renderer_3d.advance(0.0);
+			let canvas = &mut self.canvas;
+			self.sync.sync(
+				world,
+				self.renderer.world_mut(),
+				&mut |list, width, height| paint_interface(canvas, list, width, height),
+			)?;
+			self.renderer
+				.advance(world.get::<Time>().map_or(0.0, |time| time.delta));
 			let mut rgba = self
-				.renderer_3d
+				.renderer
 				.render_to_rgba(width, height)
 				.map_err(|err| Error::Gpu(err.to_string()))?;
 
-			// 6. Composite 2D screen-space leptoskit HUD over the 3D PBR picture.
 			if let Some(surface) = hud {
-				let ov = overlay::read(surface);
+				let overlay = overlay::read(surface);
 
-				if !ov.rects.is_empty() || !ov.glyphs.is_empty() {
+				if !overlay.is_empty() {
 					let list = DrawList {
-						sky: [0, 0, 0, 0],
-						quads: Vec::new(),
-						rects: ov.rects,
-						glyphs: ov.glyphs,
+						rects: overlay.rects,
+						glyphs: overlay.glyphs,
+						..DrawList::default()
 					};
-					let hud_scene = scene::to_scene(&list, width, height);
-					let hud_rgba = self
-						.canvas
-						.render_to_rgba(&hud_scene, width, height, 1.0)
-						.unwrap_or_else(|_| {
-							let mut cpu = Vec::new();
-							crate::raster::paint_into(&mut cpu, &list, width, height);
-							cpu
-						});
-					alpha_over(&mut rgba, &hud_rgba);
+					let interface = paint_interface(&mut self.canvas, &list, width, height);
+					alpha_over(&mut rgba, &interface);
 				}
 			}
 
 			Ok(rgba)
 		}
+	}
+
+	/// Draws `list` with the GPU, or on the CPU when the GPU refuses.
+	fn paint_interface(
+		canvas: &mut leptoskit_canvas::Renderer,
+		list: &DrawList,
+		width: u32,
+		height: u32,
+	) -> Vec<u8> {
+		canvas
+			.render_to_rgba(&scene::to_scene(list, width, height), width, height, 1.0)
+			.unwrap_or_else(|_| {
+				let mut pixels = Vec::new();
+				raster::paint_into(&mut pixels, list, width, height);
+				pixels
+			})
 	}
 
 	/// Interactive real-time frame-pump session uniting a modular [`GameApp`],
@@ -950,13 +695,20 @@ mod native_impl {
 			dt: f32,
 			hud: impl FnOnce(&World) -> Element,
 		) -> Result<Vec<u8>, Error> {
-			self.input.set_messages(crate::sim::drain_posts());
-			self.app.world_mut().insert(self.input.clone());
+			let world = self.app.world_mut();
+			let mut input = self.input.clone();
+			if let Some(previous) = world.get_mut::<Input>() {
+				input.carry_on(previous);
+			}
+			input.receive(crate::sim::drain_posts());
+			world.insert(input);
 			self.app.update(dt);
 			propagate_transforms(self.app.world_mut());
 
 			let root = hud(self.app.world());
 			self.hud_surface.set_owned_root(root);
+			// The overlay is read from the tree; nothing replays its mutations.
+			self.hud_surface.backend_mut().take_log();
 
 			if self.renderer.is_none() {
 				self.renderer = Some(GameRenderer3d::new()?);
