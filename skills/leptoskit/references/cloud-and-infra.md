@@ -26,11 +26,14 @@ lk cloud login
 # 3. Create and link the project, then ship the first release
 lk cloud launch
 
-# 4. Ship subsequent changes, check readiness, and stream logs
+# 4. Ship subsequent changes, verify the newest deployment, check readiness, and stream logs
 lk deploy
+lk cloud deployments
 lk cloud status
 lk cloud logs --follow
 ```
+
+> `lk cloud link <slug>` only writes `[cloud]` in `leptoskit.toml`; it does not install CI or enable automatic deploy.
 
 <!-- {/cloudQuickstart} -->
 
@@ -60,6 +63,31 @@ lk cloud logs --follow
 <!-- {/cloudCommands} -->
 
 Every `lk cloud` command accepts `--json`, `--url`, `--org`, `--project`, and `-e / --environment` (alias `--env`). Operator binaries installed on `PATH` (`leptoskit-cloud-<name>`) dispatch Cargo-style via `lk cloud <name>`.
+
+**Verify commands before use:** run `lk cloud --help` and `lk cloud <subcommand> --help` (for example `lk cloud db --help`) and use only commands that help lists for this CLI version. Guessing subcommands fails; there is no `lk cloud releases`, `lk cloud reconcile`, or `lk cloud db tls repair|status|rotate`, and external/operator subcommands are not app shipping commands.
+
+### Shipping a linked app (`[cloud].project`)
+
+`[cloud].project` in `leptoskit.toml` links the folder to a Cloud project, so plain `lk deploy` targets Cloud. `lk cloud link <slug>` validates the project through the API and edits `[cloud]` (`project`, optional `organization`, non-default `url`) in `leptoskit.toml`; it does **not** create a workflow, webhook, CI token, or automatic deploy.
+
+- **Follow the repo's configured shipping path.** If the repository has a release CI workflow that runs `lk cloud deploy` (usually with a deploy-scoped `LEPTOSKIT_CLOUD_TOKEN`), work on a branch, merge through the repo's normal branch/PR flow, and let that workflow deploy. Cloud does not deploy from a Git push or merge by itself today: the deploy API accepts uploaded source archives (Git and starter sources answer `source_unavailable`), so without a release workflow a merge changes nothing in Cloud until someone runs `lk cloud deploy` (or `lk deploy`) from the checkout. Say so instead of claiming a merge shipped.
+- **Deploy from the intended merged checkout.** `lk cloud deploy` (or linked `lk deploy`) packs the current checkout, including uncommitted edits; `--detach` only queues the deployment. Ship from the clean merged commit, not a dirty working tree. Keep secret values out of the repo and `leptoskit.toml`: store them as Cloud secrets with `lk cloud secret set <NAME> --from-env <VAR>` (or stdin) and commit only non-secret config. `lk deploy --rollback` / `--version` are self-hosted flags and are refused for Cloud; use `lk cloud rollback <number>`.
+- **Verify the newest live deployment.** After a deploy or configured release workflow:
+  - `lk cloud deployments` (optionally `--limit`, `--json`) lists deployments newest first. States are `queued`, `building`, `migrating`, `rolling out`, `live`, `failed ...`, `cancelled`, or `superseded` for a previously live deployment replaced by a newer one; the human output prints that last one as `ran`, and a deployment that previously ran is eligible for rollback when Cloud offers it (JSON `can_roll_back` in `lk cloud status`). Source metadata is shown only where Cloud has it: a rollback target such as `a rollback to #N`, a Git commit for a Git source, or the starter; deployments from `lk cloud deploy` use an uploaded archive and may not name a commit. Confirm the highest-numbered deployment is `live` and is the release you sent (match the number printed by `lk cloud deploy` or CI), and don't invent a commit when source metadata lacks one. The live deployment is not the new one while the newest entry is queued, rolling out, or failed.
+  - `lk cloud status` shows the environment name, hostname, and process readiness (`ready`, `starting`, `asleep`, `failed`) and any suspension. A `live` deployment state alone does not prove health: check `lk cloud status` and confirm every process is `ready` before saying the release is healthy or serving. Use `lk cloud logs --since-minutes 60` (optionally `--process <name>`, `--contains <text>`, `--follow`) for startup and runtime errors.
+  - A zero exit code, queued deployment, or green CI job is not proof the release went live; verify Cloud's deployment and status before saying it shipped.
+- **Preserve the prior live release; roll back only when needed.** A failed rollout leaves the previously live deployment serving, and `lk cloud deploy` says so when printing the failure; check `lk cloud status` to confirm its processes are ready instead of assuming it is healthy. Keep the live release alone and fix forward. Never roll back a healthy live deployment just because a newer deployment failed or an unrelated app bug exists. `lk cloud rollback <number>` creates a new deployment from an earlier deployment that previously ran (was live and is now superseded; human output says `ran`) and is eligible for rollback, reuses its image without building, and is refused with `rollback_unavailable` if that deployment never went live, its image is gone, or the database migrations do not match or are uncertain. Roll back only when the current live release is unhealthy or wrong and the earlier eligible deployment is the intended fallback, then verify the rollback deployment is `live` and `lk cloud status` is ready. `lk cloud cancel <number>` stops only a deployment still `queued` or `building`; it changes nothing live and cannot cancel a migration or rollout already in progress.
+
+### Managed Postgres TLS, app boundaries, and escalation
+
+- **Managed Postgres TLS/CA:** Cloud sets `DATABASE_URL`. When the cluster uses its own certificate authority, Cloud also sets `PGSSLROOTCERT` to the mounted CA file (default `/etc/leptoskit/postgres-ca/ca.crt`; the worker uses `/leptoskit-postgres-ca` if the app mounts a volume at or above `/etc/leptoskit/postgres-ca`, so read `PGSSLROOTCERT` rather than hardcoding a path). `leptoskit_db` and libpq read `PGSSLROOTCERT` automatically. Another client that verifies certificates needs that file; if the same process also connects to a Postgres server with a different authority, give that connection its own `sslrootcert` in its address or set `PGSSLROOTCERT` yourself to a file in the image holding every authority it needs. Never disable certificate verification (`sslmode=disable`, `danger_accept_invalid_certs`, or similar), copy a CA out of a Kubernetes Secret, or rotate/replace the managed CA by hand. Fix application TLS handling in the repo and ship it; if Cloud's certificate or mounted CA itself is missing, wrong, or expired, collect evidence and escalate through Cloud.
+- **No Kubernetes or direct database administration:** app agents must never ask for or use kubeconfig/`kubectl` access or cluster credentials, patch Kubernetes resources (pods, deployments, services, secrets, CloudNativePG clusters, NetworkPolicies, PVCs), or administer managed Postgres directly (admin/superuser connection, manual DDL/roles/extensions, deleting migration rows, restarting processes). App schema changes go through committed migrations (`lk db migration create ...`) shipped normally. Postgres-trusted extensions (`pg_trgm`, `hstore`, `citext`, `pgcrypto`) can be created in app migrations; Cloud creates PostGIS, pgvector, and pgRouting from a migration's `CREATE EXTENSION IF NOT EXISTS` on supported shared clusters. Use only supported CLI operations: `lk cloud db show|backups|backup|restore` (restore needs `--confirm <project>/<environment>`) and `lk cloud env wake`. Anything else is platform work.
+- **Fix app bugs in the repo; escalate unresolved platform issues via Cloud:** code, migration, config, Dockerfile, and `[cloud]` fixes belong in the git repository and ship through the configured branch/merge/CI or `lk cloud deploy` path. If the evidence points to the Cloud platform — for example repeated `builder_unavailable`, `cluster_unavailable`, or `interrupted`, a managed database CA/TLS/mount failure not caused by app configuration, a missing platform capability or extension, or a rollout that contradicts `lk cloud status` — stop attempting platform workarounds and escalate through the Cloud operator/support channel with safe deployment evidence:
+  - organization/project/environment, deployment number, and source metadata from `lk cloud deployments` (a commit when recorded);
+  - deployment state, failure stage/blocker, and `lk cloud status` summary (`--json` output is fine);
+  - relevant `lk cloud logs` lines with timestamps, with secret values, tokens, connection strings, and personal data redacted;
+  - app-side checks and changes already tried, and expected vs observed behavior;
+  - never include secrets in evidence, and never request kube access or direct database administration as the escalation path.
 
 ### Configuration (`[cloud]` in `leptoskit.toml`)
 
@@ -179,6 +207,7 @@ lk cloud test disable -e production --cleanup --reason "Done"
 - The Solana collector needs an operator-configured conversion between catalogue currency and token mint. It collects the catalogue base and any enabled metered usage within the signed period allowance.
 - Shared Postgres supports on-demand backups and restores when the worker has a backup store. Dedicated sizes `s`, `m`, and `l` run in the environment namespace on clusters with CloudNativePG. Keep idle hibernation disabled for workloads with dedicated Postgres or SQLite volumes because hibernation removes that namespace.
 - **Object storage & store publishing:** `[cloud.storage.buckets.<name>]` schema validation and static web-asset offloading are in place, while automatic per-bucket provisioning and live macOS App Store worker pools are still in progress.
+- **Automatic Git deploys:** not built. The deploy API accepts uploaded source archives (Git and starter sources answer `source_unavailable`), so a push or merge does not deploy by itself; release CI must be a repository workflow that runs `lk cloud deploy`. `lk cloud link` only writes `[cloud]` in `leptoskit.toml`.
 
 <!-- {/cloudLimits} -->
 

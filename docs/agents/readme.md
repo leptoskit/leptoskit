@@ -74,6 +74,7 @@ Notes for people and coding agents working on leptoskit itself. The public site 
 | [preview-sandbox.md](preview-sandbox.md)                           | Multi-platform preview sandbox design notes.                                                                            |
 | [verification-plan.md](verification-plan.md)                       | Backend bundle integrity, reproducible builds, attested execution, and signed receipts.                                 |
 | [cloud.md](cloud.md)                                               | LeptosKit Cloud: crates, `[cloud]` config, deployment lifecycle, worker protocol, pricing, and status.                  |
+| [cloud-agent-evals.md](cloud-agent-evals.md)                       | Blind-agent eval scenarios for linked Cloud shipping, rollback safety, Postgres TLS/CA, and escalation.                 |
 | [cloud-design.md](cloud-design.md)                                 | Design direction for the LeptosKit Cloud console across web and mobile.                                                 |
 | [cloud-platform.md](cloud-platform.md)                             | Generated k3s infrastructure, add-ons, secret references, node growth, and recovery checks.                             |
 | [cloud-release-secrets.md](cloud-release-secrets.md)               | Dedicated 1Password vault and release credential resolution.                                                            |
