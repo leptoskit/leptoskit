@@ -287,6 +287,11 @@ pub struct FrameStats {
 	pub triangles: u64,
 	/// Mesh instances skipped because no view could see them.
 	pub culled: u32,
+	/// Mesh instances in view that this frame left out, or drew more simply,
+	/// because a pipeline for them is still being compiled, and models that are
+	/// still loading. A model counts wherever it is: nobody knows how large it is
+	/// until it is there. At 0 the picture has all that it should.
+	pub waiting: u32,
 	/// Soft shadows drawn.
 	pub shadows: u32,
 	/// Ink outline draw calls, per view.
@@ -1810,6 +1815,8 @@ pub struct Renderer {
 	/// The meshes that the last frame drew without their own pipelines, which a
 	/// thread was still on.
 	awaited: Vec<Variant>,
+	/// How many meshes of the last frame had no pipeline of their own.
+	waiting: u32,
 	/// The scene's shadows, enabled only if this frame can draw them.
 	shadow_config: ShadowConfig,
 	shadow_plan: ShadowPlan,
@@ -1872,6 +1879,7 @@ impl Renderer {
 			pending_lighting: None,
 			still: false,
 			awaited: Vec::new(),
+			waiting: 0,
 			shadow_config: ShadowConfig::default(),
 			shadow_plan: ShadowPlan::default(),
 			last_dt: 1.0 / 60.0,
@@ -2595,6 +2603,16 @@ impl Renderer {
 		let [(draws, triangles), (kept_draws, kept_triangles)] =
 			self.scratch.caster_lists().map(CasterList::totals);
 		let (shadow_draws, shadow_triangles) = (draws + kept_draws, triangles + kept_triangles);
+		// Everything is drawn without the shadow maps that a thread is still on.
+		#[cfg(not(target_arch = "wasm32"))]
+		let unfinished = if self.world.settings.shadows.enabled && self.pending_lighting.is_some() {
+			instances
+		} else {
+			self.waiting
+		};
+		#[cfg(target_arch = "wasm32")]
+		let unfinished = self.waiting;
+		let waiting = self.world.loading() + unfinished;
 		self.stats = FrameStats {
 			draws: self.scratch.draws.len() as u32,
 			instances,
@@ -2605,6 +2623,7 @@ impl Renderer {
 				.map(|draw| u64::from(draw.index_count / 3) * draw.instances.len() as u64)
 				.sum(),
 			culled: self.scratch.culled,
+			waiting,
 			shadows: shadow_count,
 			outlines: outline_count,
 			shadow_draws,

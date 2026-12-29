@@ -1070,6 +1070,22 @@ impl World {
 		self.dropped_events
 	}
 
+	/// How many of the nodes that are shown have a model that is still loading.
+	pub(crate) fn loading(&self) -> u32 {
+		if self.waiting == 0 {
+			return 0;
+		}
+
+		let is_loading = |instance: &Instance| {
+			instance.asset.is_none()
+				&& matches!(self.assets.get(&instance.asset_id), Some(Slot::Loading))
+		};
+		let shown = self.nodes.values().filter(|node| !node.hidden);
+		shown
+			.filter(|node| node.instance.as_ref().is_some_and(is_loading))
+			.count() as u32
+	}
+
 	/// Whether the scene needs drawing again: it changed since the last
 	/// [`World::advance`], or something in it is animating or easing.
 	pub fn needs_frame(&self) -> bool {

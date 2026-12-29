@@ -6,6 +6,8 @@
 mod support;
 
 use std::sync::Arc;
+use std::time::Duration;
+use std::time::Instant;
 
 use leptoskit_3d::glam::Mat4;
 use leptoskit_3d::glam::Quat;
@@ -318,6 +320,23 @@ impl Stage {
 	/// Goes on for `frames` in which nothing happens.
 	fn wait(&mut self, frames: u32) -> Picture {
 		self.go(frames, |_, _| {})
+	}
+
+	/// The scene once nothing stands in for a pipeline. The tests share a GPU, so
+	/// a thread of another one may be on those that this scene needs.
+	fn wait_for_pipelines(&mut self) -> Picture {
+		let start = Instant::now();
+
+		loop {
+			let picture = self.wait(1);
+
+			if self.renderer.stats().waiting == 0 {
+				return picture;
+			}
+
+			assert!(start.elapsed() < Duration::from_mins(2));
+			std::thread::sleep(Duration::from_millis(5));
+		}
 	}
 
 	fn picture(&self) -> Picture {
@@ -882,7 +901,7 @@ fn four_samples_smooth_what_a_texture_cuts_out() {
 	let truth = stage.supersampled();
 	let one = stage.one_sample(Vec2::ZERO);
 	stage.apply([post(AntiAliasing::Samples)]);
-	let four = stage.wait(1);
+	let four = stage.wait_for_pipelines();
 	let (before, now) = (apart(&one, &truth), apart(&four, &truth));
 	assert!(now < before * 0.5, "{before} before, and {now} now");
 	assert!(hides_all(&four));
