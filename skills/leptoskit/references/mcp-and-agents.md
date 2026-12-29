@@ -185,6 +185,19 @@ A guided review puts a person in the app you changed, before and after, while yo
 
 When you open a pull request, put the tour in its description in a code block marked `` ```toml leptoskit-review ``, and `lk review --pr <number>` follows it.
 
+### Verification & safety audit tools
+
+<!-- {=mcpVerifyTools} -->
+
+| Tool                       | CLI equivalent                  | What it does                                                                                                                                                      |
+| -------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verify_live_site`         | `lk verify live <origin>`       | Verifies a live origin end-to-end (DSSE policy, RFC 6962 transparency proofs, live asset SHA-256/SRI, HTML CSP/SRI, capabilities, signed HTTP receipts)           |
+| `verify_deployment_policy` | `lk verify deployment`          | Authenticates a signed DSSE `deployment.json` against pinned Ed25519 public keys and returns the `VerificationMachine` report                                     |
+| `audit_project_safety`     | `lk verify audit [path]`        | Runs `AuditMachine` over a local repository to detect `Cargo.lock` tracking contradictions, 6 anti-obfuscation violations, `build.rs` scripts, and `unsafe` usage |
+| `verify_receipt`           | `lk verify live --receipt-path` | Verifies an RFC 9530 `Content-Digest` + RFC 9421 Ed25519 signed HTTP response receipt through `ReceiptMachine`                                                    |
+
+<!-- {/mcpVerifyTools} -->
+
 ### LeptosKit Cloud & database tools
 
 <!-- {=mcpCloudTools} -->

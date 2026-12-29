@@ -50,7 +50,7 @@ Additional `leptoskit::target` helpers:
 
 <!-- {=generatedHostLimits} -->
 
-Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support all built-in widget kinds, including layout, text, rich text, forms, inputs, pickers, controls, modals, popovers, scroll views, images, vectors, Rive, and media surfaces. Names, descriptions, roles, states, and live regions reach each platform's screen reader; a labelled `Vector` is an accessible image and `Rive` can be decorative. Generated Linux, Windows, and terminal apps use the full Rust backends and automatically register Rust runtime plugins (`Sync`, `Worker`, and `Async` flavours); app-owned `Service` plugins still require explicit registration in a custom host. Automatic code push update checks currently run only in generated iOS and Android hosts.
+Generated macOS, iOS, and Android apps use the Swift or Kotlin renderers in `leptoskit_bridge_ffi`. They support all built-in widget kinds, including layout, text, rich text, forms, inputs, pickers, controls, modals, popovers, scroll views, images, vectors, Rive, and media surfaces. Names, descriptions, roles, states, and live regions reach each platform's screen reader; a labelled `Vector` is an accessible image and `Rive` can be decorative. Generated Linux, Windows, and terminal apps use the full Rust backends and automatically register Rust runtime plugins (`Sync`, `Worker`, and `Async` flavours); app-owned `Service` plugins still require explicit registration in a custom host. Automatic code push update checks currently run in generated iOS and Android hosts; generated Linux, Windows, and terminal runners allow `codepush.enabled = true` only when `[codepush.provenance]` and `codepush.public_keys` are configured, pinning the host provenance constants and enforcing `WasmHost::set_plugin_policy` from `[native].plugins` (with a host-owned verification bar provided by `leptoskit_gtk::verification` on Linux GTK 4).
 
 <!-- {/generatedHostLimits} -->
 
@@ -80,10 +80,19 @@ For an internal iOS or Android build, or an Android build you distribute directl
 
 ```bash
 lk codepush keygen --out ~/.config/leptoskit/codepush.key
+lk codepush keygen --approver --out ~/.config/leptoskit/approver.key
 lk native bundle --target ios --out dist/ios
-lk codepush release --from dist/ios --platform ios --channel production
-lk codepush publish --platform ios --endpoint https://... --bucket my-updates
+lk codepush release --from dist/ios --platform ios --channel production --signing-key ~/.config/leptoskit/codepush.key
+# Independent source approval (for [codepush.provenance]):
+lk codepush approve --release release.lkb --rebuilt rebuilt/ios \
+  --repository https://github.com/owner/repo --commit <40-hex-commit> \
+  --approver-key ~/.config/leptoskit/approver.key --out approver1.json
+lk codepush attach approver1.json
+lk codepush publish --platform ios --channel production --endpoint https://... --bucket my-updates --region <region>
 ```
+
+- **Reproducible Wasm guest builds:** use `lk verify guest-build --repository <url> --commit <40-hex> --builder-image <img@sha256:...> --package <pkg> --out guest-release` to double-build `wasm32-unknown-unknown` inside an offline container.
+- **Desktop provenance & plugin allowlists:** generated Linux, Windows, and terminal runners allow `codepush.enabled = true` only when `[codepush.provenance]` + `codepush.public_keys` are configured, pinning provenance constants and enforcing `WasmHost::set_plugin_policy` strictly from `[native].plugins` (with a host-owned GTK 4 verification bar in `leptoskit_gtk::verification`). Automatic OTA update checks currently run only on generated iOS and Android hosts; browser extensions forbid code push.
 
 ## iOS and iPadOS
 

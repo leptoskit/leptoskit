@@ -41,8 +41,8 @@ my_app/
 | `lk skill [list\|show\|install]` | Read or install the offline-embedded LeptosKit agent skill (all domains & references) |
 | `lk device ...`                              | Control any app on simulators, emulators, phones, desktops, and websites: read the screen, tap, type, scroll, take screenshots |
 | `lk debug ...` / `lk test`                   | Run component/device tests, inspect live DevTools, or replay `.lktrace` crashes                  |
-| `lk codepush ...` | Keygen, bundle, Ed25519-sign, publish, and roll back over-the-air native Wasm releases |
+| `lk codepush ...` | Keygen, bundle, Ed25519-sign, independently approve (`approve`/`attach`), roll out, and publish native Wasm updates |
 | `lk publish ...` | Build, sign, and upload to App Store Connect, Google Play, Meta Horizon, Solana dApp Store, and browser extension stores |
-| `lk cloud ...` / `lk infra ...` / `lk deploy` | Deploy to managed LeptosKit Cloud or self-host on your own VMs with OpenTofu + Kamal |
-| `lk verify ...` | Record, check, and independently reproduce hermetic backend bundles and signed deployment policies |
+| `lk cloud ...` / `lk infra ...` / `lk deploy` | Deploy to managed LeptosKit Cloud (verifiable via `[cloud.verify]`) or self-host on your own VMs with OpenTofu + Kamal |
+| `lk verify ...` | Initialize `[verify]`, build/reproduce hermetic backend/website/Wasm guest bundles (`build`, `reproduce`, `guest-build`), audit source safety (`audit`), and verify live deployments (`live`, `deployment`) |
 <!-- {/cliCommandTable} -->
