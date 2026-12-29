@@ -84,15 +84,24 @@ fn noise(q: vec2f) -> f32 {
 
 // A wet wall draws a thin curved film up out of the water. Integrate
 // its width over a pixel so it disappears continuously with distance.
-fn contact(wall:vec3f, normal:vec3f, ray:vec3f, h:f32, pixel:f32)->vec3f {
+fn contact(wall:vec3f, normal:vec3f, ray:vec3f, h:f32, pixel:f32, bed:vec3f, waveslope:vec2f)->vec3f {
     if h>0.0035+pixel || pixel>0.025 {return wall;}
-    let radius=max(0.0002,pixel*0.5);
-    let cover=clamp((min(h+radius,0.0035)-max(h-radius,0.))/(2.*radius),0.,1.);
     let outwards=select(normal,-normal,dot(ray,normal)>0.);
-    let film=normalize(vec3f(outwards.x,0.74,outwards.z));
-    let shine=sky_radiance(reflect(ray,film),0.1)*p.sky_tint.rgb;
+    // The water climbs higher when a ripple runs into the wall. Sample
+    // the short waves here only for the few pixels the film can cover.
+    let slope=waveslope+wind_slopes(bed.xz,pixel,p.motion.xy);
+    let fine=(noise(bed.xz*24.-p.flecks.xy)-0.5)*min(1.,length(p.motion.zw)*1.2);
+    let bend=clamp(dot(slope,outwards.xz)*48.+fine*2.4,-1.,1.);
+    let radius=max(0.0002,pixel*0.5);
+    let height=0.0035*smoothstep(-0.35,0.06,bend);
+    let cover=clamp((min(h+radius,height)-max(h-radius,0.))/(2.*radius),0.,1.);
+    let film=normalize(vec3f(outwards.x,0.74+0.32*bend,outwards.z));
+    let direction=reflect(ray,film);
+    let shine=sky_radiance(direction,0.1)*p.sky_tint.rgb;
     let grazing=pow(1.-abs(dot(ray,outwards)),3.);
-    return mix(wall,shine,cover*(0.21+0.58*grazing));
+    let exposure=smoothstep(0.01,0.32,direction.y);
+    let sun=sun_visibility(bed,outwards,(p.projection*vec4f(bed,1.)).w);
+    return mix(wall,shine,cover*(0.21+0.58*grazing)*exposure*(0.48+0.52*sun));
 }
 
 fn coated(point:vec3f,base:vec3f,ray:vec3f,normal:vec3f,level:f32)->vec3f {
@@ -268,7 +277,7 @@ fn surface(input:Vertex, planar:bool) -> vec4f {
         if !continuous {return display(base*mix(0.5,1.,smoothstep(0.,0.08,bed.y-level)));}
         if up<0.35 {
             let wall=coated(bed,base,ray,normal,level);
-            return display(contact(wall,normal,ray,bed.y-level,pixel));
+            return display(contact(wall,normal,ray,bed.y-level,pixel,bed,ripple-swell_wave.xy));
         }
         if bed.y>p.shore.x+0.07 {return display(base);}
         return display(mud(bed,base,ray,up));
