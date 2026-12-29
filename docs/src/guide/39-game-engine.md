@@ -193,6 +193,8 @@ Motions fit any model whose bones have the same names and rest in the same pose,
 
 A motion never carries its character away. Your systems move the `Transform3d`, and the walk follows: half the speed takes half as many steps, and walking backwards plays it backwards. Motions that stay in one place, such as standing or waving, run on the clock.
 
+If you move people with `move_character`, their `CharacterController` sits at the middle of a capsule, and the model stands on its feet. Give the model an entity of its own, half a body below, and make the controller its parent with `set_parent`. The walk follows the parent.
+
 Say what to play in the same system. Asking for what already plays changes nothing, so there is no need to remember what you asked for last:
 
 ```rust
