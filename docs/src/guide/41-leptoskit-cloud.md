@@ -378,11 +378,12 @@ auditability = "strict"
 What LeptosKit Cloud adds on top of self-signed deployment policies:
 
 1. **Platform-witnessed builds & SLSA v1 provenance:** the cloud build worker builds from your public `repository`, checks deterministic double-build reproducibility when `require_reproducible = true`, and signs a DSSE witness attestation binding the commit to the deployed image digest and frontend manifest.
-2. **Edge-owned attestation & transparency log:** LeptosKit Cloud serves `/.well-known/leptoskit/cloud-attestation.json` and RFC 6962 Merkle transparency proofs from the platform edge, outside your application's control.
+2. **Edge-owned attestation, transparency log & Trust Score:** LeptosKit Cloud serves `/.well-known/leptoskit/cloud-attestation.json`, `/.well-known/leptoskit/trust-score.json` (tagged `platform_witnessed`), and RFC 6962 Merkle transparency proofs from the platform edge, outside your application's control.
 3. **Cluster egress & admission enforcement:** when `egress_allowlist` lists public CIDRs, Kubernetes `NetworkPolicy` replaces open internet egress with only those prefixes, and admission pins pods to exact attested image digests.
 4. **Path to hardware attestation (`mode = "confidential"`):** schedules workloads onto confidential TEE nodes (AMD SEV-SNP, Intel TDX, or Contrast) behind TCP TLS pass-through (`IngressRouteTCP`), blocks `pods/exec`, and binds the active TLS session to hardware quotes via RA-TLS (available only on provisioned TEE clusters).
+5. **Major Trust Score boost:** enabling `[cloud.verify]` unlocks up to **+22 points** (witnessed) or **+30 points** (confidential TEE + live RA-TLS) on the Deployment & Runtime Attestation pillar in `lk verify score`, compared to at most 4 points for self-hosted deployments without a platform witness.
 
-Run `lk lint --deny-warnings` and `lk verify audit . --fail-on-dubious` before `lk deploy`, then verify the live origin with `lk verify live`. See [Verifying a release](30-verifying-releases.md) for the full workflow and Axum `verification_router` wiring.
+Run `lk lint --deny-warnings`, `lk verify audit . --fail-on-dubious`, and `lk verify score . --min-score 80` before `lk deploy`, then verify the live origin with `lk verify live` or `lk verify score . --origin https://<your-domain>`. See [Verifying a release](30-verifying-releases.md#trust-score-measuring-how-trustworthy-an-analysis-is) for the full 100-point rubric and Axum `verification_router` wiring.
 
 ## Deploying from AI agents with `lk mcp`
 

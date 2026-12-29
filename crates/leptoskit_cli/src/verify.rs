@@ -26,6 +26,8 @@ pub(crate) mod graph;
 pub(crate) mod guest;
 pub(crate) mod init;
 pub(crate) mod live;
+
+pub(crate) mod score;
 pub(crate) mod website;
 
 const FORMAT_VERSION: u32 = 1;
@@ -42,6 +44,8 @@ pub enum VerifyCommand {
 	Live(live::LiveArgs),
 	/// Audit a project for capability contradictions, obfuscation, cloaking, and unsafe patterns.
 	Audit(audit::AuditArgs),
+	/// Compute a deterministic 0-100 Trust Score for a project and optional live deployment with prioritized upgrade steps.
+	Score(score::ScoreArgs),
 	/// Build a native `wasm32-unknown-unknown` guest twice inside an offline digest-pinned container and require identical bytes.
 	GuestBuild(guest::GuestBuildArgs),
 	/// Check a graph build's exact artifacts and configuration against an
@@ -138,6 +142,7 @@ pub fn run(command: VerifyCommand) -> Result<()> {
 		VerifyCommand::Init(args) => init::run(&args)?,
 		VerifyCommand::Live(args) => live::run(&args)?,
 		VerifyCommand::Audit(args) => audit::run(&args)?,
+		VerifyCommand::Score(args) => score::run(&args)?,
 		VerifyCommand::GuestBuild(args) => guest::run(&args)?,
 		VerifyCommand::Graph(args) => graph::run(&args)?,
 		VerifyCommand::ApproveBackend(args) => crate::infra::approvals::sign_file(&args)?,
@@ -346,7 +351,8 @@ pub(crate) fn validate_secrets(names: &[String]) -> Result<()> {
 					byte == b'_'
 						|| byte.is_ascii_alphabetic()
 						|| (index > 0 && byte.is_ascii_digit())
-				}) && unique.insert(name),
+				})
+				&& unique.insert(name),
 			"secrets.json must contain unique environment variable names, never secret values or \
 			 assignments"
 		);
