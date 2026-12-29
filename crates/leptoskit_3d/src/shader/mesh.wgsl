@@ -16,9 +16,14 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 	if (hidden) {
 		discard;
 	}
+	let toon = globals.style.x > 0.5;
+	// Looked up before the material, which costs less: see `sun_visibility_at`.
+	var sun = 1.0;
+	if (!toon && material.flags.y == 0u) {
+		sun = sun_visibility_at(in.clip.xy, in.world_depth.xyz, own_normal(in, front), in.world_depth.w);
+	}
 	var surface = read_surface(in, front);
 	let v = normalize(globals.camera.xyz - in.world_depth.xyz);
-	let toon = globals.style.x > 0.5;
 	var color: vec3<f32>;
 	var hatch = 0.0;
 	if (material.flags.y == 0u) {
@@ -33,7 +38,7 @@ fn mesh_fragment(in: Varyings, front: bool) -> vec4<f32> {
 			hatch = globals.shade.w * lit.w * hatching(in.local) * min(in.ink.w, 1.0);
 		}
 	} else {
-		color = shade_pbr(in, surface, v);
+		color = shade_pbr(in, surface, v, sun);
 	}
 
 	// The rim: a glow along the silhouette, over everything else. Toon

@@ -24,7 +24,8 @@ fn surface_reflectance(surface: Surface) -> Reflectance {
 	);
 }
 
-fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>) -> vec3<f32> {
+// `sun` is how much of the sun reaches the surface.
+fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32> {
 	let n = surface.n;
 	let roughness = surface.roughness;
 	let alpha = roughness * roughness;
@@ -38,7 +39,6 @@ fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>) -> vec3<f32> {
 	let v_dot_h = clamp(dot(v, h), 0.0, 1.0);
 	let fresnel = fresnel_schlick(reflectance.specular, reflectance.edge, v_dot_h);
 	let specular = distribution(n_dot_h, alpha) * visibility(n_dot_v, n_dot_l, alpha) * fresnel;
-	let sun = sun_visibility(in.world_depth.xyz, surface.geo_n, in.world_depth.w);
 	let direct = (reflectance.diffuse * (1.0 - fresnel) / PI + specular)
 		* globals.light_color.rgb * globals.light_direction.w * n_dot_l * bump_light(n, surface.geo_n, l) * sun;
 	let punctual = punctual_light(

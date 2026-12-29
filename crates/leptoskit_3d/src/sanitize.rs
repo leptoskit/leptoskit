@@ -60,6 +60,8 @@ pub const MAX_ILLUMINANCE: f32 = 1.0e6;
 pub const MAX_SKY_COLOR: f32 = 100.0;
 /// Half the width of the narrowest and the widest sun, in radians.
 pub const SUN_RADIUS: (f32, f32) = (1.0e-4, 0.5);
+/// The widest sun that casts shadows, in degrees.
+pub const MAX_SHADOW_SUN_WIDTH: f32 = 10.0;
 /// The least a scene's haze lets one see, in metres.
 pub const MIN_VISIBILITY: f32 = 1.0;
 /// The darkest and brightest scenes a sky can be exposed for.
@@ -647,7 +649,7 @@ impl ShadowConfig {
 			depth_bias: bounded(self.depth_bias, 0.0, 0.05),
 			normal_bias: bounded(self.normal_bias, 0.0, 1.0),
 			pcf_radius: bounded(self.pcf_radius, 0.0, 8.0),
-			pcss_light_size: bounded(self.pcss_light_size, 0.0, 10.0),
+			sun_width: bounded(self.sun_width, 0.0, MAX_SHADOW_SUN_WIDTH),
 		}
 	}
 }

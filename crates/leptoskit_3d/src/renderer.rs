@@ -3122,6 +3122,13 @@ impl Renderer {
 		};
 
 		self.shadow_config = self.world.settings.shadows;
+
+		// A sky's own sun casts them, and the sky says how wide it is.
+		if let Some(sky) = &self.world.settings.sky {
+			let width = (sky.sun_radius * 2.0).to_degrees();
+			self.shadow_config.sun_width = width.min(crate::sanitize::MAX_SHADOW_SUN_WIDTH);
+		}
+
 		self.shadow_config.enabled = can_forward_plus
 			&& self.shadow_config.enabled
 			&& self.can_draw_shadow_maps(format, samples);

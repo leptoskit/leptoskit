@@ -22,6 +22,9 @@ use support::fixture;
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 400;
 const GROUND: NodeId = NodeId(1);
+/// Half the sun's width, as a tangent: how far a shadow's edge softens to each
+/// side for each metre from what casts it.
+const SUN_RADIUS: f32 = 0.004_625;
 
 /// A device that draws shadow maps, shared by every test.
 fn gpu() -> Option<&'static Gpu> {
@@ -102,6 +105,15 @@ impl Camera {
 		}
 	}
 
+	/// The place on level ground that the middle of a pixel shows.
+	fn ground(&self, [x, y]: [u32; 2]) -> Vec3 {
+		let x = (x as f32 + 0.5) / WIDTH as f32 * 2.0 - 1.0;
+		let y = 1.0 - (y as f32 + 0.5) / HEIGHT as f32 * 2.0;
+		let to_world = (Self::projection() * self.view()).inverse();
+		let toward = to_world.project_point3(Vec3::new(x, y, 0.5)) - self.eye;
+		self.eye - toward * (self.eye.y / toward.y)
+	}
+
 	/// The pixel that shows `point`, or `None` where it is out of the picture.
 	fn pixel(&self, point: Vec3) -> Option<(u32, u32)> {
 		let clip = Self::projection() * self.view() * point.extend(1.0);
@@ -131,6 +143,19 @@ fn linear(byte: u8) -> f32 {
 	}
 }
 
+/// A sun just bright enough for a white surface that faces `normal` to come out a
+/// middle grey.
+fn sunlight(toward_sun: Vec3, normal: Vec3) -> Op {
+	Op::SetLight(Light {
+		direction: (-toward_sun).to_array(),
+		color: [1.0; 3],
+		intensity: 0.45 * std::f32::consts::PI / toward_sun.dot(normal),
+		ambient: 0.0,
+		shadow: 0.0,
+		camera_space: false,
+	})
+}
+
 /// White ground under a sun, and nothing else that gives light.
 struct Scene {
 	renderer: Renderer,
@@ -150,15 +175,7 @@ impl Scene {
 		let white = ProceduralMaterial::new().roughness(1.0);
 		scene.add(&Arc::new(Asset::plane(800.0, 800.0, 64, white)));
 		scene.apply([
-			Op::SetLight(Light {
-				direction: (-toward_sun).to_array(),
-				color: [1.0; 3],
-				// Bright enough for level ground to come out a middle grey.
-				intensity: 0.45 * std::f32::consts::PI / toward_sun.y,
-				ambient: 0.0,
-				shadow: 0.0,
-				camera_space: false,
-			}),
+			sunlight(toward_sun, Vec3::Y),
 			Op::SetBackdrop(Backdrop::Color([0.0, 0.0, 0.0, 1.0])),
 		]);
 		scene
@@ -196,12 +213,32 @@ impl Scene {
 	fn add_block(&mut self, block: Block) -> NodeId {
 		let size = (block.max - block.min).to_array();
 		let node = self.add(&Arc::new(Asset::box_mesh(size, ProceduralMaterial::new())));
+		self.place(node, block);
+		node
+	}
+
+	/// Adds blocks that are all of one size, as copies of one model.
+	fn add_leaves(&mut self, leaves: &[Block]) {
+		let first = self.add_block(leaves[0]);
+
+		for leaf in &leaves[1..] {
+			let node = NodeId(self.next);
+			self.next += 1;
+			self.apply([Op::Spawn {
+				node,
+				asset: Some(AssetId(first.0)),
+				parent: None,
+			}]);
+			self.place(node, *leaf);
+		}
+	}
+
+	fn place(&mut self, node: NodeId, block: Block) {
 		let middle = (block.min + block.max) * 0.5;
 		self.apply([Op::SetTransform {
 			node,
 			transform: Transform::from_translation(middle.x, middle.y, middle.z),
 		}]);
-		node
 	}
 
 	fn draw(&mut self, enabled: bool) -> Vec<u8> {
@@ -223,7 +260,7 @@ impl Scene {
 			.collect()
 	}
 
-	/// How much of the sun reaches each of `points` on the ground, from 0 to 1:
+	/// How much of the sun reaches each of `points` on a surface, from 0 to 1:
 	/// the picture with shadows against the same one without. `None` where a
 	/// point is out of the picture.
 	fn sunlight(&mut self, points: &[Vec3]) -> Vec<Option<f32>> {
@@ -264,6 +301,15 @@ impl Block {
 		}
 	}
 
+	/// How far off a shadow's edge from it is all light or all shade at `point`:
+	/// what the sun's own width softens, and `slack` metres.
+	fn blur(self, point: Vec3, slack: f32) -> f32 {
+		slack
+			+ (self.min + self.max)
+				.mul_add(Vec3::splat(0.5), -point)
+				.length() * SUN_RADIUS
+	}
+
 	/// Whether it stands in the way of `point`, seen from where `toward` leads,
 	/// such as the sun or an eye.
 	fn shades(&self, point: Vec3, toward: Vec3) -> bool {
@@ -274,10 +320,27 @@ impl Block {
 	}
 }
 
+/// How much of the sun's disc `point` sees past `blocks`, from 0 to 1, by casting
+/// a ray at each of many places on it.
+fn seen_sun(blocks: &[Block], point: Vec3, toward_sun: Vec3) -> f32 {
+	const RAYS: u32 = 64;
+	let (across, up) = toward_sun.any_orthonormal_pair();
+	let seen = (0..RAYS)
+		.filter(|ray| {
+			// A spiral that covers the disc evenly.
+			let off = ((*ray as f32 + 0.5) / RAYS as f32).sqrt() * SUN_RADIUS;
+			let (sin, cos) = (*ray as f32 * 2.399_963).sin_cos();
+			let toward = toward_sun + (across * cos + up * sin) * off;
+			!blocks.iter().any(|block| block.shades(point, toward))
+		})
+		.count();
+	seen as f32 / RAYS as f32
+}
+
 /// Checks `points` against `blocks`: dark where a block stands between one and
 /// the sun, bright where none does. Those within `slack` metres of a shadow's
-/// edge are not looked at, nor those a block hides from the camera. Returns how
-/// many were dark and how many bright.
+/// soft edge are not looked at, nor those a block hides from the camera. Returns
+/// how many were dark and how many bright.
 fn check(
 	scene: &mut Scene,
 	blocks: &[Block],
@@ -289,10 +352,11 @@ fn check(
 	let (mut dark, mut bright) = (0, 0);
 
 	for (point, sunlight) in points.iter().zip(sunlight) {
-		let shaded = |by: f32| {
-			blocks
-				.iter()
-				.any(|block| block.grown(by).shades(*point, toward_sun))
+		let shaded = |side: f32| {
+			blocks.iter().any(|block| {
+				let by = side * block.blur(*point, slack);
+				block.grown(by).shades(*point, toward_sun)
+			})
 		};
 		let Some(sunlight) = sunlight else { continue };
 		let toward_eye = scene.camera.eye - *point;
@@ -304,10 +368,10 @@ fn check(
 			continue;
 		}
 
-		if shaded(-slack) {
+		if shaded(-1.0) {
 			assert!(sunlight < 0.1, "{point} is in shade, but gets {sunlight}");
 			dark += 1;
-		} else if !shaded(slack) {
+		} else if !shaded(1.0) {
 			assert!(sunlight > 0.9, "{point} is in the sun, but gets {sunlight}");
 			bright += 1;
 		}
@@ -388,14 +452,14 @@ fn a_tree_behind_the_camera_casts_the_shadow_it_casts_in_view() {
 #[test]
 fn a_tall_tree_far_toward_the_sun_still_shades_the_ground() {
 	let Some(gpu) = gpu() else { return };
-	// Its shadow is 183 m long, far more than any map is deep.
+	// Its shadow is 194 m long.
 	let toward = sun(5.0, 0.0);
-	let palm = Block::new([0.0, 170.0], 3.0, [0.0, 16.0]);
+	let palm = Block::new([0.0, 170.0], 6.0, [0.0, 17.0]);
 	let mut scene = Scene::new(gpu, toward, game_shadows());
 	scene.add_block(palm);
 	scene.camera = Camera::new([0.0, 2.5, 4.0], [0.0, 0.0, -4.0]);
 
-	let points = grid([-3.0, -6.0], [3.0, 0.0], [60, 30]);
+	let points = grid([-6.0, -6.0], [6.0, 0.0], [120, 30]);
 	let (dark, bright) = check(&mut scene, &[palm], toward, &points, 0.2);
 	assert!(dark > 300 && bright > 300, "{dark} dark, {bright} bright");
 }
@@ -445,6 +509,558 @@ fn a_low_sun_draws_a_posts_shadow_from_its_foot_to_twenty_metres() {
 	assert!(sunlight[1] > 0.95 && sunlight[2] > 0.95, "{sunlight:?}");
 }
 
+fn mean(values: &[f32]) -> f32 {
+	values.iter().sum::<f32>() / values.len() as f32
+}
+
+/// How far `values` are from `truth`, squared and averaged, as a length.
+fn error(values: &[f32], truth: &[f32]) -> f32 {
+	let squares: Vec<f32> = values
+		.iter()
+		.zip(truth)
+		.map(|(value, truth)| (value - truth).powi(2))
+		.collect();
+	mean(&squares).sqrt()
+}
+
+/// A number from 0 to 1 that looks random and is the same every time.
+fn random(seed: u32) -> f32 {
+	let word = seed.wrapping_add(1).wrapping_mul(0x9E37_79B1);
+	let word = (word ^ (word >> 15)).wrapping_mul(0x85EB_CA77);
+	(word ^ (word >> 13)) as f32 / u32::MAX as f32
+}
+
+/// A camera `height` metres over a point of the ground.
+fn close_over(point: Vec3, height: f32) -> Camera {
+	Camera {
+		eye: point + Vec3::new(0.1, 1.0, 0.2) * height,
+		at: point,
+	}
+}
+
+/// The edge of a high wall's shadow at each of `distances` behind the wall, in
+/// metres: how wide it is from where a tenth of the sun is seen to where nine
+/// tenths are, and how far aside its middle lies. The sun is `sky`'s, if any.
+fn edges(gpu: &Gpu, shadows: ShadowConfig, sky: Option<Sky>, distances: &[f32]) -> Vec<[f32; 2]> {
+	let wall = Block {
+		min: Vec3::new(-8.0, 0.0, 0.0),
+		max: Vec3::new(0.0, 30.0, 0.2),
+	};
+	let mut scene = Scene::new(gpu, sun(5.0, 0.0), shadows);
+	scene.add_block(wall);
+	scene.apply([Op::SetSky(sky)]);
+	distances
+		.iter()
+		.map(|distance| {
+			let radius = distance * SUN_RADIUS;
+			let reach = 0.08 + 2.0 * radius;
+			scene.camera = close_over(Vec3::new(0.0, 0.0, -distance), 1.2 + 4.0 * radius);
+			let (steps, rows) = (240, 12);
+			let points = grid(
+				[-reach, -distance - 0.1],
+				[reach, -distance + 0.1],
+				[steps, rows],
+			);
+			let light = scene.sunlight_at(&points);
+			let across: Vec<f32> = (0..steps as usize)
+				.map(|x| {
+					let column: Vec<f32> = light
+						.iter()
+						.skip(x)
+						.step_by(steps as usize)
+						.copied()
+						.collect();
+					mean(&column)
+				})
+				.collect();
+			let place = |share: f32| {
+				let step = across.iter().position(|light| *light > share).unwrap();
+				points[step].x
+			};
+			[place(0.9) - place(0.1), place(0.5)]
+		})
+		.collect()
+}
+
+/// From close behind the wall to as far as a tall tree throws its shadow.
+#[test]
+fn an_edge_is_as_soft_as_the_sun_is_wide_at_that_distance() {
+	let Some(gpu) = gpu() else { return };
+	let distances = [
+		2.0, 5.0, 10.0, 15.0, 20.0, 30.0, 40.0, 60.0, 80.0, 120.0, 160.0, 200.0,
+	];
+
+	let found = edges(gpu, game_shadows(), None, &distances);
+
+	for (distance, [width, middle]) in distances.iter().zip(found) {
+		let radius = distance * SUN_RADIUS;
+		// Of a disc cut by a straight edge, a tenth shows at 0.687 of its radius.
+		let width = width / (2.0 * 0.687 * radius);
+		// Nearer, the blur is less than a texel. Further, not all of it is looked
+		// for: the width falls short by as much as a quarter.
+		let least = if (5.0..=120.0).contains(distance) {
+			0.8
+		} else {
+			0.7
+		};
+
+		assert!(
+			(least..1.1).contains(&width),
+			"{distance} m off, the edge has {width} of its width"
+		);
+		assert!(
+			middle.abs() < 0.06 * radius,
+			"{distance} m off, it lies {middle} m aside"
+		);
+	}
+}
+
+/// A sun without a width softens every edge alike, by as many texels as asked.
+#[test]
+fn without_a_width_edges_are_as_soft_as_the_filter_is_wide() {
+	let Some(gpu) = gpu() else { return };
+	let width = |pcf_radius: f32| {
+		let shadows = ShadowConfig {
+			sun_width: 0.0,
+			pcf_radius,
+			..game_shadows()
+		};
+		let [near, far] = edges(gpu, shadows, None, &[5.0, 40.0])[..] else {
+			unreachable!()
+		};
+		// The same but for half a texel, by where the edge falls among them.
+		assert!(
+			(near[0] - far[0]).abs() < 0.006,
+			"{} m wide close by and {} m far off",
+			near[0],
+			far[0]
+		);
+		let aside = near[1].abs().max(far[1].abs());
+		assert!(aside < 0.006, "an edge lies {aside} m aside");
+		near[0]
+	};
+
+	let (sharp, soft) = (width(1.0), width(4.0));
+	let times = soft / sharp;
+	assert!(
+		(3.0..4.5).contains(&times),
+		"four texels are {times} as wide"
+	);
+}
+
+/// A sky has a sun of its own, and its shadows are as soft as that one is wide.
+#[test]
+fn under_a_sky_edges_are_as_soft_as_its_sun_is_wide() {
+	let Some(gpu) = gpu() else { return };
+	let toward = sun(5.0, 0.0);
+	let width = |sun_radius: f32| {
+		let dark = Sky {
+			toward_sun: toward.to_array(),
+			sun_radius,
+			sky_illuminance: 0.0,
+			visibility: f32::INFINITY,
+			..Sky::default()
+		};
+		// As bright on level ground as the sun of the other tests.
+		let light = 0.45 * std::f32::consts::PI / toward.y / dark.pre_exposure();
+		let sky = Sky {
+			sun_illuminance: [light; 3],
+			..dark
+		};
+		edges(gpu, game_shadows(), Some(sky), &[20.0])[0][0]
+	};
+
+	let (narrow, wide) = (width(SUN_RADIUS), width(SUN_RADIUS * 2.0));
+	let times = wide / narrow;
+	assert!(
+		(1.8..2.2).contains(&times),
+		"twice the sun is {times} as soft"
+	);
+}
+
+/// Gaps in a roof of leaves, more than twice as long as they are wide, throw round
+/// spots as wide as the sun is at that height: 9 cm for each 10 m.
+#[test]
+fn small_gaps_between_leaves_throw_round_spots_that_grow_with_their_height() {
+	let Some(gpu) = gpu() else { return };
+	let toward = sun(80.0, 30.0);
+
+	for height in [5.0, 10.0, 20.0_f32] {
+		let distance = height / toward.y;
+		let radius = distance * SUN_RADIUS;
+		let (short, long) = (0.5 * radius, 1.2 * radius);
+		let gaps: Vec<f32> = (0..7)
+			.map(|gap| (gap as f32 - 3.0) * 0.4 + 0.05 * random(gap))
+			.collect();
+
+		let block = |x: [f32; 2], z: [f32; 2]| Block {
+			min: Vec3::new(x[0], height, z[0]),
+			max: Vec3::new(x[1], height + 0.005, z[1]),
+		};
+
+		// Two wide strips, and what is left of the row between them.
+		let mut leaves = vec![
+			block([-3.0, 3.0], [-3.0, -long * 0.5]),
+			block([-3.0, 3.0], [long * 0.5, 3.0]),
+		];
+
+		let starts = std::iter::once(-3.0).chain(gaps.iter().map(|gap| gap + short * 0.5));
+		let ends = gaps
+			.iter()
+			.map(|gap| gap - short * 0.5)
+			.chain(std::iter::once(3.0));
+		leaves.extend(
+			starts
+				.zip(ends)
+				.map(|(start, end)| block([start, end], [-long * 0.5, long * 0.5])),
+		);
+		let mut scene = Scene::new(gpu, toward, game_shadows());
+
+		for leaf in &leaves {
+			scene.add_block(*leaf);
+		}
+
+		let shifted = -toward * distance + Vec3::Y * height;
+		let reach = radius * 1.5 + 0.05;
+
+		// The light that a spot lets in, and its width along x and z: four times
+		// the deviation, which for an even disc is the disc's width.
+		let spot =
+			|points: &[Vec3], light: &[f32]| {
+				let sum: f32 = light.iter().sum();
+				let centre = points
+					.iter()
+					.zip(light)
+					.map(|(point, light)| *point * *light)
+					.sum::<Vec3>() / sum;
+				let spread = points
+					.iter()
+					.zip(light)
+					.map(|(point, light)| (*point - centre).powf(2.0) * *light)
+					.sum::<Vec3>() / sum;
+				[sum, 4.0 * spread.x.sqrt(), 4.0 * spread.z.sqrt()]
+			};
+		let mut found = [[0.0; 3]; 2];
+
+		for gap in &gaps {
+			let middle = shifted + Vec3::X * *gap;
+			scene.camera = close_over(middle, 0.4 + 4.0 * radius);
+			let points: Vec<Vec3> = grid([-reach; 2], [reach; 2], [48, 48])
+				.into_iter()
+				.map(|point| point + middle)
+				.collect();
+			let truth: Vec<f32> = points
+				.iter()
+				.map(|point| seen_sun(&leaves, *point, toward))
+				.collect();
+			let light = scene.sunlight_at(&points);
+
+			for (found, light) in found.iter_mut().zip([&light, &truth]) {
+				let spot = spot(&points, light);
+				*found =
+					std::array::from_fn(|index| found[index] + spot[index] / gaps.len() as f32);
+			}
+		}
+
+		let [found, truth] = found;
+
+		for (found, truth) in found.iter().zip(truth) {
+			assert!(
+				(found / truth - 1.0).abs() < 0.1,
+				"{height} m up: {found} for {truth}"
+			);
+		}
+
+		assert!(
+			found[1] < 2.2 * radius && found[2] < 1.25 * found[1],
+			"{height} m up, a spot is {} m by {} m",
+			found[1],
+			found[2]
+		);
+	}
+}
+
+/// A tree's crown far toward a low sun: no leaf or branch of it draws a line on
+/// the ground, since its shadow is blurred over more than a metre.
+#[test]
+fn a_crown_far_off_draws_no_hard_edge() {
+	let Some(gpu) = gpu() else { return };
+	let toward = sun(5.0, 0.0);
+	let middle = toward * 113.0;
+	let leaves: Vec<Block> = (0..1200)
+		.map(|leaf| {
+			let place = Vec3::from_array([0, 1, 2].map(|axis| random(leaf * 3 + axis) - 0.5));
+			let at = middle + place * Vec3::new(8.0, 5.0, 8.0);
+			Block::new([at.x, at.z], 0.25, [at.y, at.y + 0.2])
+		})
+		.collect();
+	let mut scene = Scene::new(gpu, toward, game_shadows());
+	scene.add_leaves(&leaves);
+	scene.camera = close_over(Vec3::ZERO, 7.0);
+
+	let apart = 0.3;
+	let points = grid([-1.8; 2], [1.8; 2], [12; 2]);
+	// Each place is a patch as wide as a hand, for the grain of single pixels.
+	let patches: Vec<Vec3> = points
+		.iter()
+		.flat_map(|point| {
+			grid([-0.05; 2], [0.05; 2], [6; 2])
+				.into_iter()
+				.map(move |beside| *point + beside)
+		})
+		.collect();
+	let single = scene.sunlight_at(&patches);
+	let light: Vec<f32> = single.chunks(36).map(mean).collect();
+	let truth: Vec<f32> = points
+		.iter()
+		.map(|point| seen_sun(&leaves, *point, toward))
+		.collect();
+
+	let steepest = |light: &[f32]| {
+		points
+			.iter()
+			.enumerate()
+			.flat_map(|(at, point)| {
+				points[..at]
+					.iter()
+					.enumerate()
+					.filter(move |(_, other)| other.distance(*point) < apart * 1.01)
+					.map(move |(other, _)| (light[at] - light[other]).abs())
+			})
+			.fold(0.0, f32::max)
+	};
+
+	let (found, right) = (steepest(&light), steepest(&truth));
+	assert!(
+		found < 0.15 && right < 0.15,
+		"the light changes by {found} in {apart} m, and should by {right}"
+	);
+	let off = error(&light, &truth);
+	assert!(off < 0.06, "it is {off} off");
+
+	// How far single pixels are from the patch they are in.
+	let grain: Vec<f32> = single
+		.chunks(36)
+		.map(|patch| error(patch, &[mean(patch); 36]))
+		.collect();
+	let grain = mean(&grain);
+	assert!(grain < 0.035, "it has a grain of {grain}");
+}
+
+/// Ground in the half shade of a wall 14 m off, beside a post. The wall's shadow is
+/// filtered over 13 cm, and the post must not count in all of that.
+#[test]
+fn a_post_does_not_darken_the_ground_beside_it_in_a_far_shadow() {
+	let Some(gpu) = gpu() else { return };
+	let toward = sun(5.0, 0.0);
+	// One map holds both, as the last one does in the distance.
+	let shadows = ShadowConfig {
+		cascades: 1,
+		max_distance: 12.0,
+		..game_shadows()
+	};
+	// Between its shadow and the post's lie 3 cm.
+	let far = Block {
+		min: Vec3::new(0.13, 0.0, 14.0),
+		max: Vec3::new(6.0, 6.0, 14.2),
+	};
+
+	let post = Block::new([0.0, 0.5], 0.2, [0.0, 0.5]);
+	let blocks = [far, post];
+	let mut scene = Scene::new(gpu, toward, shadows);
+
+	for block in blocks {
+		scene.add_block(block);
+	}
+
+	scene.camera = close_over(Vec3::new(0.0, 0.0, -0.3), 2.0);
+	let points = grid([0.11, -0.8], [0.16, 0.2], [10, 60]);
+	let light = scene.sunlight_at(&points);
+	let truth: Vec<f32> = points
+		.iter()
+		.map(|point| seen_sun(&blocks, *point, toward))
+		.collect();
+	let (found, right) = (mean(&light), mean(&truth));
+	// If all that the filter meets counted, it would get half as much.
+	assert!(
+		found > right - 0.12 && found < right + 0.05,
+		"beside the post it gets {found} and should {right}"
+	);
+}
+
+/// In a coarse map, too, a low sun's shadow starts where its caster stands. Within
+/// a texel some light always gets by, and how much depends on where the wall falls
+/// among them, so it is set up in eight places.
+#[test]
+fn a_shadow_starts_at_the_foot_in_a_coarse_map_too() {
+	let Some(gpu) = gpu() else { return };
+	// A texel is 7 cm wide.
+	let shadows = ShadowConfig {
+		resolution: 256,
+		..game_shadows()
+	};
+
+	for azimuth in [0.0, 20.0, 45.0] {
+		let mut scene = Scene::new(gpu, sun(5.0, azimuth), shadows);
+		scene.camera = Camera::new([0.5, 1.0, -1.2], [0.0, 0.0, 0.0]);
+		let wall = |front: f32| Block {
+			min: Vec3::new(-2.0, 0.0, front),
+			max: Vec3::new(2.0, 2.0, front + 0.3),
+		};
+		let node = scene.add_block(wall(0.0));
+		let mut light = Vec::new();
+
+		for step in 0..8 {
+			let front = step as f32 * 0.013;
+			scene.place(node, wall(front));
+			let foot: Vec<Vec3> = (0..40)
+				.map(|step| Vec3::new(step as f32 * 0.01 - 0.2, 0.0, front - 0.01))
+				.collect();
+			light.extend(scene.sunlight_at(&foot));
+		}
+
+		let passes = mean(&light);
+		assert!(passes < 0.36, "from {azimuth}°, {passes} gets by 1 cm off");
+	}
+}
+
+/// The far side of a body gets none of the sun, whatever its material would let
+/// wrap round it.
+#[test]
+fn the_far_side_of_a_body_is_in_its_own_shade() {
+	let Some(gpu) = gpu() else { return };
+	let mut scene = Scene::new(gpu, sun(20.0, 90.0), game_shadows());
+	let skin = ProceduralMaterial::new().subsurface(1.0, [1.0; 3]);
+	scene.add(&Arc::new(Asset::box_mesh([2.0; 3], skin)));
+	scene.camera = Camera::new([-5.0, 0.6, 0.5], [0.0, 0.5, 0.0]);
+
+	let far_side = Vec3::new(-1.0, 0.5, 0.0);
+	let (x, y) = scene.camera.pixel(far_side).unwrap();
+	let without = scene.draw(false)[((y * WIDTH + x) * 4) as usize];
+	assert!(without > 100, "light wraps round where nothing casts");
+	let light = scene.sunlight_at(&[far_side])[0];
+	assert!(light < 0.01, "and with shadows it gets {light}");
+}
+
+/// The narrow face of a trunk that the sun only grazes: bare, it is lit evenly
+/// from its foot to its top, and under leaves it shows their shade and no more.
+#[test]
+fn a_face_that_the_sun_grazes_shows_only_the_shade_that_falls_on_it() {
+	let Some(gpu) = gpu() else { return };
+
+	for graze in [2.0, 4.0, 8.0] {
+		let toward = sun(40.0, graze);
+		let trunk = Block::new([0.0, -4.0], 0.5, [0.0, 4.0]);
+		let leaves: Vec<Block> = (0..300)
+			.map(|leaf| {
+				let place = |axis: u32, reach: f32| (random(leaf * 3 + axis) - 0.5) * reach;
+				let (x, z) = (place(0, 4.0), place(1, 6.0));
+				let bottom = 5.0 + place(2, 1.6);
+				Block::new([x, z - 1.0], 0.16, [bottom, bottom + 0.01])
+			})
+			.collect();
+
+		let mut scene = Scene::new(gpu, toward, game_shadows());
+		scene.add_block(trunk);
+		scene.apply([sunlight(toward, Vec3::X)]);
+		scene.camera = Camera::new([6.0, 1.6, -3.6], [0.25, 2.0, -4.0]);
+		let points: Vec<Vec3> = grid([-4.23, 0.05], [-3.77, 3.9], [12, 100])
+			.into_iter()
+			.map(|point| Vec3::new(0.25, point.z, point.x))
+			.collect();
+
+		let bare = scene.sunlight_at(&points);
+		scene.add_leaves(&leaves);
+		let light = scene.sunlight_at(&points);
+		let truth: Vec<f32> = points
+			.iter()
+			.map(|point| seen_sun(&leaves, *point + Vec3::X * 1.0e-4, toward))
+			.collect();
+
+		let darkest = bare.iter().copied().fold(1.0, f32::min);
+		assert!(darkest > 0.99, "bare, {graze}° off, it gets {darkest}");
+		let (found, right) = (mean(&light), mean(&truth));
+		assert!(
+			(found - right).abs() < 0.02,
+			"under leaves, {graze}° off, it gets {found} and should {right}"
+		);
+		let off = error(&light, &truth);
+		assert!(off < 0.12, "under leaves, {graze}° off, it is {off} off");
+	}
+}
+
+/// The shadow of a long wall runs away from the camera to where the maps end. It
+/// fades out over the last tenth, and never gets darker again.
+#[test]
+fn shadows_fade_out_where_the_last_map_ends() {
+	let Some(gpu) = gpu() else { return };
+	let wall = Block {
+		min: Vec3::new(1.0, 0.0, -70.0),
+		max: Vec3::new(1.2, 4.0, 5.0),
+	};
+	let shadows = ShadowConfig {
+		max_distance: 40.0,
+		..game_shadows()
+	};
+
+	let mut scene = Scene::new(gpu, sun(30.0, 90.0), shadows);
+	scene.add_block(wall);
+	scene.camera = Camera::new([-2.0, 2.0, 0.0], [-2.0, 2.0, -10.0]);
+	let points: Vec<Vec3> = (0..=120)
+		.map(|step| Vec3::new(-2.0, 0.0, -30.0 - 0.1 * step as f32))
+		.collect();
+
+	let light = scene.sunlight_at(&points);
+	assert!(light.is_sorted(), "{light:.2?}");
+	let [start, half, end] = [59, 80, 101].map(|step| light[step]);
+	assert!(start < 0.01 && end > 0.99, "from {start} to {end}");
+	assert!((0.2..0.8).contains(&half), "{half} half way");
+}
+
+/// The camera walks along the soft edge of a long wall's shadow, which runs
+/// through every map. In no stretch of it is the ground lighter or darker than it
+/// should be, or the edge sharper: that would be a seam, and move with the camera.
+#[test]
+fn no_seam_passes_over_the_ground_as_the_camera_walks() {
+	let Some(gpu) = gpu() else { return };
+	let toward = sun(12.0, 90.0);
+	let wall = Block {
+		min: Vec3::new(20.0, 0.0, -80.0),
+		max: Vec3::new(20.2, 20.0 * toward.y / toward.x, 10.0),
+	};
+	let mut scene = Scene::new(gpu, toward, game_shadows());
+	scene.add_block(wall);
+
+	for step in 0..6 {
+		let z = step as f32 * -2.3;
+		scene.camera = Camera::new([0.0, 9.0, z], [0.0, 0.0, z - 22.0]);
+		let points: Vec<Vec3> = (0..HEIGHT)
+			.flat_map(|y| (0..WIDTH).step_by(2).map(move |x| [x, y]))
+			.map(|pixel| scene.camera.ground(pixel))
+			.filter(|point| point.x.abs() < 0.8 && point.z < z && point.z > z - 48.0)
+			.collect();
+		let light = scene.sunlight_at(&points);
+		let mut stretches: Vec<[Vec<f32>; 2]> = vec![Default::default(); 16];
+
+		for (point, light) in points.iter().zip(light) {
+			let [found, truth] = &mut stretches[((z - point.z) / 3.0) as usize];
+			found.push(light);
+			truth.push(seen_sun(&[wall], *point, toward));
+		}
+
+		// The first six metres are below the picture.
+		for (index, [found, truth]) in stretches.iter().enumerate().skip(2) {
+			let (bias, off) = (mean(found) - mean(truth), error(found, truth));
+			assert!(found.len() > 40);
+			assert!(
+				bias.abs() < 0.02 && off < 0.06,
+				"{} m ahead the light is {bias} too bright, and {off} off",
+				index * 3
+			);
+		}
+	}
+}
+
 /// How many bytes of a picture of bare ground change when it is given shadows.
 /// The ground falls away from the sun by `tilt` degrees.
 fn specks(gpu: &Gpu, toward: Vec3, tilt: f32, shadows: ShadowConfig) -> usize {
@@ -473,6 +1089,10 @@ fn bare_ground_has_no_speckle_at_any_sun() {
 		enabled: true,
 		..ShadowConfig::default()
 	};
+	let without_a_width = ShadowConfig {
+		sun_width: 0.0,
+		..plain
+	};
 
 	for elevation in [4.0, 5.0, 8.0, 58.0] {
 		for azimuth in [0.0, 37.0, 90.0, 205.0] {
@@ -485,8 +1105,10 @@ fn bare_ground_has_no_speckle_at_any_sun() {
 				specks(gpu, toward, grazed, game_shadows()),
 				specks(gpu, toward, 0.0, plain),
 				specks(gpu, toward, grazed, plain),
+				specks(gpu, toward, 0.0, without_a_width),
+				specks(gpu, toward, grazed, without_a_width),
 			];
-			assert_eq!(found, [0; 4], "a sun {elevation}° up, from {azimuth}°");
+			assert_eq!(found, [0; 6], "a sun {elevation}° up, from {azimuth}°");
 		}
 	}
 }
@@ -516,8 +1138,7 @@ fn a_card_with_half_its_area_cut_out_passes_half_the_light() {
 				.into_iter()
 				.map(|point| point + middle)
 				.collect();
-			let light = scene.sunlight_at(&points);
-			light.iter().sum::<f32>() / light.len() as f32
+			mean(&scene.sunlight_at(&points))
 		};
 
 		let half = light_through(&|x, y| (x + y) % 2 == 0);
@@ -539,22 +1160,29 @@ fn a_net_far_off_passes_as_much_light_as_its_holes() {
 	let net = scene.add_glb(&fixture::cutout_card(4.0, 120, |x, y| {
 		x % 4 == 0 || y % 4 == 0
 	}));
-	scene.apply([Op::SetTransform {
-		node: net,
-		transform: Transform::from_translation(0.0, 3.0, -70.0),
-	}]);
 	let shifted = -toward * (3.0 / toward.y);
 	let middle = Vec3::new(shifted.x, 0.0, shifted.z - 70.0);
 	scene.camera = Camera {
 		eye: middle + Vec3::new(0.0, 12.0, 70.0),
 		at: middle,
 	};
+
 	let points: Vec<Vec3> = grid([-1.2, -1.2], [1.2, 1.2], [60, 60])
 		.into_iter()
 		.map(|point| point + middle)
 		.collect();
-	let light = scene.sunlight_at(&points);
-	let passed = light.iter().sum::<f32>() / light.len() as f32;
+
+	// Cords and texels beat against each other, so how much passes depends on
+	// where the net hangs. Four places, a quarter of a hole apart, even that out.
+	let passed = [0.0, 1.0, 2.0, 3.0].map(|quarter| {
+		let by = quarter * 4.0 / 120.0;
+		scene.apply([Op::SetTransform {
+			node: net,
+			transform: Transform::from_translation(by, 3.0, by - 70.0),
+		}]);
+		mean(&scene.sunlight_at(&points))
+	});
+	let passed = mean(&passed);
 	let holes = 0.75 * 0.75;
 	assert!((passed - holes).abs() < 0.04, "the net passes {passed}");
 }
@@ -602,6 +1230,7 @@ fn casters_out_of_view_cast_their_pose() {
 			let seen = scene.sunlight(&points);
 			scene.camera = out_of_view;
 			let unseen = scene.sunlight(&points);
+
 			assert_eq!(scene.renderer.stats().culled, culled, "it is out of view");
 			let both: Vec<(f32, f32)> = seen
 				.into_iter()
@@ -661,6 +1290,7 @@ fn a_second_view_sees_the_same_shadows_and_light_past_the_maps() {
 	let toward = sun(20.0, 0.0);
 	let near = Block::new([0.0, -4.0], 1.0, [0.0, 2.0]);
 	let distant = Block::new([0.0, 60.0], 1.0, [0.0, 2.0]);
+
 	let mut scene = Scene::new(
 		gpu,
 		toward,
@@ -674,7 +1304,7 @@ fn a_second_view_sees_the_same_shadows_and_light_past_the_maps() {
 	// The first looks down -z. The second looks back at the same post from
 	// beyond it, and past it to the far one.
 	let first = Camera::new([2.0, 3.0, -1.0], [0.0, 0.0, -7.0]);
-	let second = Camera::new([0.0, 6.0, -16.0], [0.0, 0.0, 0.0]);
+	let second = Camera::new([0.0, 5.0, -14.0], [0.0, 0.0, 0.0]);
 
 	let mut draw = |enabled: bool| {
 		scene.apply([Op::SetShadows(ShadowConfig {
@@ -716,6 +1346,7 @@ fn a_second_view_sees_the_same_shadows_and_light_past_the_maps() {
 	assert!(light(second, HEIGHT, shaded) < 0.1);
 	assert!(light(first, 0, beside) > 0.95);
 	assert!(light(second, HEIGHT, beside) > 0.95);
+
 	// In the far post's shadow, where no map reaches.
 	let past = Vec3::new(0.0, 0.0, 57.0);
 	assert!(distant.shades(past, toward));
@@ -816,6 +1447,7 @@ fn a_lamp_is_only_drawn_with_what_its_cone_holds() {
 	// In view and in the sun, but out of the lamp's cone.
 	scene.add_block(Block::new([2.5, -5.0], 0.4, [0.0, 1.0]));
 	scene.camera = Camera::new([0.0, 1.6, 0.0], [0.0, 0.5, -4.0]);
+
 	let mut lamp = lamp([0.0, -4.0]);
 	let mut draws = |casts_shadow: bool| {
 		lamp.casts_shadow = casts_shadow;
@@ -879,6 +1511,7 @@ fn models_can_leave_their_shadow_out() {
 	let mut scene = Scene::new(gpu, toward, game_shadows());
 	let node = scene.add_block(post);
 	scene.camera = Camera::new([3.0, 3.0, 2.0], [0.0, 0.0, -1.5]);
+
 	let shaded = [Vec3::new(0.0, 0.0, -2.0)];
 	assert!(scene.sunlight_at(&shaded)[0] < 0.1);
 	let casting = scene.renderer.stats().shadow_triangles;
@@ -909,6 +1542,7 @@ fn shadows_turned_on_in_a_running_scene_hold_no_frame_up() {
 	let screen = scene.renderer.offscreen(WIDTH, HEIGHT).unwrap();
 	let view = screen.create_view(&wgpu::TextureViewDescriptor::default());
 	let target = RenderTarget::new(&view, wgpu::TextureFormat::Rgba8Unorm, WIDTH, HEIGHT);
+
 	let mut frame = |enabled| {
 		let renderer = &mut scene.renderer;
 		renderer.world_mut().apply([Op::SetShadows(ShadowConfig {
@@ -933,6 +1567,7 @@ fn shadows_turned_on_in_a_running_scene_hold_no_frame_up() {
 		assert!(asks, "a scene that waits must be drawn again");
 		std::thread::sleep(Duration::from_millis(1));
 	};
+
 	assert!(drawn > 0, "the shadows came");
 	assert!(!asks, "and the scene rests");
 	assert_eq!(frame(false), (0, false));

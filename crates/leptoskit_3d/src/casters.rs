@@ -33,7 +33,8 @@ pub(crate) const MAX_SHADOW_MAPS: usize = MAX_CASCADES + MAX_LOCAL_SHADOWS;
 
 /// The most planes around a [`CasterVolume`]: a slice of a view has six sides
 /// and twelve edges, and the sun sees at most six of the edges as its outline.
-const MAX_PLANES: usize = 12;
+/// One more leaves out what is too near.
+const MAX_PLANES: usize = 13;
 
 /// What a shadow map can be shaded by: the planes around it, each
 /// `ax + by + cz + d >= 0` inside.
@@ -113,6 +114,7 @@ impl CasterVolume {
 			} else {
 				normal
 			};
+
 			normal.extend(margin - normal.dot(point))
 		};
 		let sides = SIDES.map(|[a, b, c]| {
@@ -134,6 +136,14 @@ impl CasterVolume {
 			.zip(stays)
 			.filter_map(|(side, stays)| stays.then_some(*side));
 		Self::new(kept.chain(outline))
+	}
+
+	/// The same volume without what lies less than `distance` metres along
+	/// `direction` from the world's origin.
+	pub fn beyond(mut self, direction: Vec3, distance: f32) -> Self {
+		self.planes[self.count] = direction.extend(-distance);
+		self.count += 1;
+		self
 	}
 
 	/// Whether any of `bounds` may be inside.
@@ -180,25 +190,40 @@ impl Within {
 
 /// The shadow maps of a frame, by what can cast into each.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct CasterVolumes(Vec<CasterVolume>);
+pub(crate) struct CasterVolumes {
+	/// How many maps there are.
+	maps: usize,
+	/// The volumes, each with the map it is for. A map can have several.
+	volumes: Vec<(usize, CasterVolume)>,
+}
 
 impl CasterVolumes {
 	pub fn clear(&mut self) {
-		self.0.clear();
+		self.maps = 0;
+		self.volumes.clear();
 	}
 
+	/// Adds the next map, for what is in `volume`.
 	pub fn push(&mut self, volume: CasterVolume) {
-		debug_assert!(self.0.len() < MAX_SHADOW_MAPS);
-		self.0.push(volume);
+		debug_assert!(self.maps < MAX_SHADOW_MAPS);
+		self.volumes.push((self.maps, volume));
+		self.maps += 1;
+	}
+
+	/// Lets what is in `volume` cast into the last map too.
+	pub fn widen(&mut self, volume: CasterVolume) {
+		debug_assert!(self.maps > 0);
+		self.volumes.push((self.maps - 1, volume));
 	}
 
 	pub fn is_empty(&self) -> bool {
-		self.0.is_empty()
+		self.maps == 0
 	}
 
 	/// Becomes what `other` is, in the room it has.
 	pub fn copy_from(&mut self, other: &Self) {
-		self.0.clone_from(&other.0);
+		self.maps = other.maps;
+		self.volumes.clone_from(&other.volumes);
 	}
 
 	/// The maps something at `bounds` may cast into, one bit each.
@@ -212,11 +237,10 @@ impl CasterVolumes {
 			return 0;
 		}
 
-		self.0
+		self.volumes
 			.iter()
-			.enumerate()
-			.filter(|(index, volume)| maps & (1 << index) != 0 && volume.holds(bounds))
-			.fold(0, |maps, (index, _)| maps | 1 << index)
+			.filter(|(map, volume)| maps & (1 << map) != 0 && volume.holds(bounds))
+			.fold(0, |maps, (map, _)| maps | 1 << map)
 	}
 
 	/// The maps that everything inside `bounds` may cast into, and those that
@@ -224,20 +248,21 @@ impl CasterVolumes {
 	pub fn around(&self, bounds: &Aabb) -> (u32, u32) {
 		let (mut wholly, mut partly) = (0, 0);
 
-		for (index, volume) in self.0.iter().enumerate() {
+		for (map, volume) in &self.volumes {
 			match Within::new(&volume.planes[..volume.count], bounds) {
-				Within::Wholly => wholly |= 1 << index,
-				Within::Partly => partly |= 1 << index,
+				Within::Wholly => wholly |= 1 << map,
+				Within::Partly => partly |= 1 << map,
 				Within::Outside => {}
 			}
 		}
 
-		(wholly, partly)
+		// One volume that holds it whole is enough.
+		(wholly, partly & !wholly)
 	}
 
 	/// Every map, for casters whose bounds are not known.
 	pub fn all(&self) -> u32 {
-		(1 << self.0.len()) - 1
+		(1 << self.maps) - 1
 	}
 }
 
@@ -404,7 +429,9 @@ impl CasterList {
 	}
 
 	fn batch(&mut self, maps: usize) {
-		self.casters.sort_by(Caster::order);
+		// Casters that are equal here are copies of one primitive, so which comes
+		// first shows nowhere. A stable sort would allocate in every frame.
+		self.casters.sort_unstable_by(Caster::order);
 
 		for map in 0..maps {
 			let start = self.draws.len();
@@ -679,6 +706,102 @@ mod tests {
 		assert_eq!(instances, [0..2, 2..3, 3..5, 5..6]);
 	}
 
+	/// Counts what a thread allocates while it asks for that.
+	#[allow(unsafe_code)]
+	mod counted {
+		use std::alloc::GlobalAlloc;
+		use std::alloc::Layout;
+		use std::alloc::System;
+		use std::cell::Cell;
+
+		thread_local! {
+			static COUNT: Cell<Option<usize>> = const { Cell::new(None) };
+		}
+
+		struct Counting;
+
+		#[global_allocator]
+		static ALLOCATOR: Counting = Counting;
+
+		fn count() {
+			// A thread that is ending has no count left.
+			let _ = COUNT.try_with(|count| count.set(count.get().map(|count| count + 1)));
+		}
+
+		// SAFETY: Every call goes on to `System` with its arguments unchanged, and
+		// counting allocates nothing.
+		unsafe impl GlobalAlloc for Counting {
+			unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+				count();
+				// SAFETY: The caller keeps the contract, which is the same.
+				unsafe { System.alloc(layout) }
+			}
+
+			unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+				// SAFETY: `System` gave this pointer, for this layout.
+				unsafe { System.dealloc(pointer, layout) }
+			}
+
+			unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+				count();
+				// SAFETY: `System` gave this pointer, for this layout.
+				unsafe { System.realloc(pointer, layout, size) }
+			}
+		}
+
+		/// How often `work` allocates.
+		pub fn allocations(work: impl FnOnce()) -> usize {
+			COUNT.set(Some(0));
+			work();
+			COUNT.take().unwrap_or_default()
+		}
+	}
+
+	#[test]
+	fn a_frame_like_the_one_before_allocates_nothing() {
+		let mut list = CasterList::default();
+		let mut frame = || {
+			list.clear();
+
+			for index in (0..500).rev() {
+				list.push(caster(1 + index % 7, index % 90 * 30, index as f32));
+			}
+
+			list.batch(3);
+		};
+		assert!(counted::allocations(&mut frame) > 0);
+		assert_eq!(counted::allocations(&mut frame), 0);
+	}
+
+	#[test]
+	fn a_volume_can_leave_out_what_is_too_near() {
+		let at = |z: f32| Aabb {
+			min: Vec3::new(0.0, 0.0, z) - 0.5,
+			max: Vec3::new(0.0, 0.0, z) + 0.5,
+		};
+		let volume = CasterVolume::sun_on_slice(&slice(), Vec3::NEG_Z, 0.0);
+		let beyond = volume.beyond(Vec3::NEG_Z, 40.0);
+		assert_eq!(
+			[-30.0, -39.8, -90.0].map(|z| volume.holds(&at(z))),
+			[true; 3]
+		);
+		assert_eq!(
+			[-30.0, -39.8, -90.0].map(|z| beyond.holds(&at(z))),
+			[false, true, true]
+		);
+
+		// Either volume of a map is enough to be drawn there.
+		let mut volumes = CasterVolumes::default();
+		volumes.push(CasterVolume::spot(&Mat4::IDENTITY));
+		volumes.push(CasterVolume::spot(&Mat4::IDENTITY));
+		volumes.widen(beyond);
+		assert_eq!(volumes.all(), 0b11);
+		assert_eq!(
+			[-30.0, -90.0].map(|z| volumes.holding(&at(z))),
+			[0b00, 0b10]
+		);
+	}
+
 	#[test]
 	fn the_sun_reaches_casters_that_are_nearer_to_it_than_the_map_begins() {
 		// Looking down from 10 m, over 4 m, to 20 m below that.
@@ -748,6 +871,7 @@ mod tests {
 			!volume.holds(&at(40.0, 0.0, -20.0)),
 			"not what is beside it"
 		);
+
 		let high = CasterVolume::sun_on_slice(&corners, Vec3::Y, 0.0);
 		assert!(high.holds(&at(0.0, 90.0, -15.0)));
 		assert!(!high.holds(&at(0.0, 90.0, -5.0)));
