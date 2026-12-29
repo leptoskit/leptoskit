@@ -235,3 +235,22 @@ impl World {
 		self.drop_held_weights(node);
 	}
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn a_vertex_belongs_to_the_joint_that_moves_it_most() {
+		let strongest = |weights| {
+			SkinVertex {
+				joints: [3, 5, 7, 9],
+				weights,
+			}
+			.strongest()
+		};
+		assert_eq!(strongest([9, 1, 0, 0]), 3);
+		assert_eq!(strongest([1, 4, 9, 2]), 7);
+		assert_eq!(strongest([1, 4, 4, 0]), 5, "the first of two alike");
+	}
+}

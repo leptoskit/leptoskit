@@ -318,6 +318,7 @@ fn feet_and_body_go_over_a_step() {
 		);
 		assert!(walk.slid < 0.002, "{rise}: {walk:?}");
 		assert!(walk.swerved < own_swerve() * 1.5, "{rise}: {walk:?}");
+		assert!(walk.under < 0.005, "no foot is in the step: {walk:?}");
 
 		assert!(walk.knees.0 > 0.0, "{rise}: {walk:?}");
 		let climbed = rig.bone("pelvis").y - before;

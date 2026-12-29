@@ -221,3 +221,73 @@ fn contacts(track: &[Vec3], floor: &Floor) -> Vec<(usize, usize)> {
 	found.retain(|(from, to)| to - from + 1 >= LEAST);
 	found
 }
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	/// A part of a foot that comes to a stand at frame 20, and leaves again at
+	/// 50, moving `speed` a second over the floor before and after.
+	fn track(speed: f32) -> Vec<Vec3> {
+		let mut at = 0.0;
+
+		(0..70)
+			.map(|frame| {
+				if !(20..50).contains(&frame) {
+					at += speed / RATE;
+				}
+
+				Vec3::Z * at
+			})
+			.collect()
+	}
+
+	const LEVEL: Floor = Floor { plane: Vec3::ZERO };
+
+	#[test]
+	fn a_floor_that_was_captured_askew_is_found() {
+		let rise = |x: f32, z: f32| Vec3::new(x, 0.1 + 0.05 * x - 0.03 * z, z);
+		let points: Vec<Vec3> = (-20..=20)
+			.flat_map(|x| (-20..=20).map(move |z| rise(x as f32 * 0.5, z as f32 * 0.25)))
+			.collect();
+		let floor = Floor::fit(&points);
+		assert!(
+			points.iter().all(|point| floor.over(*point).abs() < 0.01),
+			"{}",
+			floor.plane
+		);
+
+		// Points in one place say nothing about a slope.
+		let spot = Floor::fit(&[rise(1.0, 0.0), rise(1.0, 0.01)]);
+		assert!(spot.over(rise(1.0, 0.0)).abs() < 1.0e-3);
+		assert!(
+			spot.plane.x.abs() < 1.0e-3 && spot.plane.z.abs() < 1.0e-3,
+			"{}",
+			spot.plane
+		);
+	}
+
+	#[test]
+	fn a_foot_that_skims_the_floor_does_not_stand() {
+		// The last frame it stands for is already as fast as half of the next.
+		assert_eq!(contacts(&track(1.0), &LEVEL), [(20, 48)]);
+		assert_eq!(contacts(&track(0.1), &LEVEL), [(0, 69)]);
+	}
+
+	#[test]
+	fn a_short_gap_in_a_contact_is_closed_and_a_long_one_is_not() {
+		// Lifted and put back in the same place for some frames.
+		let lifted = |frames: usize| {
+			let mut track = vec![Vec3::ZERO; 40];
+			track[15..15 + frames].fill(Vec3::Y * 0.1);
+			contacts(&track, &LEVEL)
+		};
+		// The frame before and the one after a lift are fast ones too.
+		assert_eq!(lifted(GAP - 2), [(0, 39)]);
+		assert_eq!(lifted(GAP + 4).len(), 2);
+
+		let mut hop = vec![Vec3::ZERO; 40];
+		hop[20..].fill(Vec3::X * 0.1);
+		assert_eq!(contacts(&hop, &LEVEL).len(), 2, "it stands elsewhere");
+	}
+}
