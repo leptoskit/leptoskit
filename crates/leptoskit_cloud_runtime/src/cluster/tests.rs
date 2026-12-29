@@ -22,6 +22,35 @@ use super::*;
 
 const TEST_POLL_INTERVAL: Duration = Duration::from_millis(250);
 
+/// Each release lists the environment's objects of every kind to delete
+/// what it no longer names, so one kind the worker may not list fails every
+/// release.
+#[test]
+fn the_worker_may_apply_and_prune_every_kind_it_manages() {
+	let (role, _) = crate::kubernetes::worker_rbac("kube-system", "leptoskit-cloud-worker");
+	let rules = role.rules.unwrap();
+
+	for resource in RESOURCES {
+		// A volume is never listed or deleted here.
+		let verbs: &[&str] = match resource.kind {
+			"PersistentVolumeClaim" => &["patch"],
+			_ => &["list", "patch", "delete"],
+		};
+
+		for verb in verbs {
+			let allowed = rules.iter().any(|rule| {
+				let names = |list: &Option<Vec<String>>, name: &str| {
+					list.iter().flatten().any(|entry| entry == name)
+				};
+				names(&rule.api_groups, resource.group)
+					&& names(&rule.resources, resource.plural)
+					&& rule.verbs.iter().any(|entry| entry == verb)
+			});
+			assert!(allowed, "the worker may not {verb} {}", resource.plural);
+		}
+	}
+}
+
 #[test]
 fn observations_use_current_set_pods_and_retained_oom_evidence() {
 	let mut old = set(true);
