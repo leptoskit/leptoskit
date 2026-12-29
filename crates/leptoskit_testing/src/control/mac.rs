@@ -286,7 +286,7 @@ pub(super) fn tidy(root: Node<'_, '_>) -> Option<String> {
 	inside.splice(0..0, fields.collect::<Vec<_>>());
 
 	if windows.is_empty() && !has_menu {
-		note = Some("the app has no open window");
+		note = Some("the app has no open window; `open_app` (`open`) brings one, or File, `New`");
 		// Finder still shows the desktop.
 		inside.extend(
 			elements(root)
