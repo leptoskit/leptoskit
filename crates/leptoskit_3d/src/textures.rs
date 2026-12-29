@@ -1,4 +1,6 @@
 //! Puts an asset's images on the GPU, each as what its materials read it as.
+// A WebGPU texture belongs to one thread in a browser, where there is only one.
+#![cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
 
 use std::collections::HashMap;
 use std::collections::HashSet;
