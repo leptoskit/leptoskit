@@ -370,6 +370,17 @@ pub(crate) trait Api: Send + Sync + 'static {
 		key: Key,
 	) -> BoxFuture<'static, Result<Value, FnError>>;
 
+	/// Calls a read-only `Kind::Query` operation, allowing HTTP clients to
+	/// issue cacheable `GET` requests with `If-None-Match` / `ETag`
+	/// revalidation. Defaults to [`call`](Self::call).
+	fn call_query(
+		&self,
+		name: &'static str,
+		arguments: Value,
+	) -> BoxFuture<'static, Result<Value, FnError>> {
+		self.call(name, arguments, Key::None)
+	}
+
 	/// Preferred HTTP wire transport for typed RPC calls. Defaults to JSON.
 	fn transport(&self) -> crate::wire::Transport {
 		crate::wire::Transport::Json
@@ -387,6 +398,18 @@ pub(crate) trait Api: Send + Sync + 'static {
 		Box::pin(std::future::ready(Err(FnError::Other(
 			"this client does not support LKW wire transport".to_owned(),
 		))))
+	}
+
+	/// Calls a read-only `Kind::Query` operation with an LKW v1 binary wire
+	/// frame, allowing HTTP clients to issue cacheable `GET` requests with
+	/// `If-None-Match` / `ETag` revalidation. Defaults to
+	/// [`call_wire`](Self::call_wire).
+	fn call_wire_query(
+		&self,
+		name: &'static str,
+		arguments: bytes::Bytes,
+	) -> BoxFuture<'static, Result<bytes::Bytes, FnError>> {
+		self.call_wire(name, arguments, Key::None)
 	}
 }
 
@@ -712,9 +735,16 @@ enum PendingCall {
 }
 
 fn start_call<O: Operation>(api: &dyn Api, op: &O, key: Key) -> Result<PendingCall, FnError> {
+	let is_query = O::KIND == crate::Kind::Query;
 	match api.transport() {
 		crate::wire::Transport::Json => serde_json::to_value(op)
-			.map(|arguments| PendingCall::Json(api.call(O::NAME, arguments, key)))
+			.map(|arguments| {
+				if is_query {
+					PendingCall::Json(api.call_query(O::NAME, arguments))
+				} else {
+					PendingCall::Json(api.call(O::NAME, arguments, key))
+				}
+			})
 			.map_err(|error| FnError::Invalid(format!("the arguments aren't JSON: {error}"))),
 		crate::wire::Transport::Wire(compression) => {
 			let opts = leptoskit_wire::Options {
@@ -724,7 +754,12 @@ fn start_call<O: Operation>(api: &dyn Api, op: &O, key: Key) -> Result<PendingCa
 			};
 			leptoskit_wire::to_bytes_with(op, opts)
 				.map(|arguments| {
-					PendingCall::Wire(api.call_wire(O::NAME, bytes::Bytes::from(arguments), key))
+					let bytes = bytes::Bytes::from(arguments);
+					if is_query {
+						PendingCall::Wire(api.call_wire_query(O::NAME, bytes))
+					} else {
+						PendingCall::Wire(api.call_wire(O::NAME, bytes, key))
+					}
 				})
 				.map_err(|error| {
 					FnError::Invalid(format!("the arguments aren't valid LKW wire: {error}"))

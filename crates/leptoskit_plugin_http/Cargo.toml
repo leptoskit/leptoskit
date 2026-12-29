@@ -39,6 +39,8 @@ serde_json = { workspace = true, optional = true }
 thiserror = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+brotli = { workspace = true }
+flate2 = { workspace = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 tokio = { workspace = true, features = ["macros", "time", "rt", "sync"] }
 url = "2"

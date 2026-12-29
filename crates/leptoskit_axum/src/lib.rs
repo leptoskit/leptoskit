@@ -11,6 +11,7 @@
 //!
 //! - static asset serving for wasm builds, with pre-compressed brotli and gzip,
 //!   through [`dev_router`];
+//! - dynamic Brotli and Gzip response compression with [`compression_layer`];
 //! - the code push release registry, mounted from
 //!   [`leptoskit_codepush::codepush_router`];
 //! - a ready-to-run [`serve`] for `leptoskit dev` and production static
@@ -78,11 +79,17 @@ use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeader;
 use tower_http::set_header::SetResponseHeaderLayer;
 
+pub mod compression;
 mod health;
 pub mod receipts;
 pub mod service;
 pub mod verification;
 
+pub use compression::CompressionOptions;
+pub use compression::DEFAULT_MIN_COMPRESSION_BYTES;
+pub use compression::DynamicCompressionPredicate;
+pub use compression::compression_layer;
+pub use compression::compression_layer_with;
 pub use health::Check;
 pub use health::GracefulShutdown;
 pub use health::Readiness;
@@ -141,10 +148,11 @@ impl ServeOptions {
 
 /// The router every leptoskit server shares.
 ///
-/// Serves static assets with pre-compressed brotli and gzip, answers health
-/// checks at `/_leptoskit/health`, and mounts the code push registry under
-/// `/api/codepush` when a store is configured. Unknown paths under
-/// `/api/codepush` are `404 Not Found`.
+/// Serves static assets with pre-compressed brotli and gzip, compresses
+/// eligible dynamic responses on the fly through [`compression_layer`],
+/// answers health checks at `/_leptoskit/health`, and mounts the code push
+/// registry under `/api/codepush` when a store is configured. Unknown paths
+/// under `/api/codepush` are `404 Not Found`.
 ///
 /// Requests no static file matches fall back to `index.html` (when one
 /// exists) only if they look like client-side routes: the method is `GET` or
@@ -161,7 +169,9 @@ pub fn dev_router(options: &ServeOptions) -> Router {
 		);
 	}
 
-	router.fallback_service(static_service(&options.dist_dir))
+	router
+		.fallback_service(static_service(&options.dist_dir))
+		.layer(compression_layer())
 }
 
 /// The built site's static files, for a server-rendered app's own router.
