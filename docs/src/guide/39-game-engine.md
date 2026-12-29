@@ -630,7 +630,7 @@ The fingers have three shapes:
 
 - `.flat()` is what you get without a word: the palm and all fingers on a flat surface.
 - `.relaxed()` rests on the heel of the hand and the fingertips.
-- `.grip(radius)` closes around a bar of that radius, in metres, as far as each finger goes. The place is then the middle of the bar. A child's shoulder is a bar of about 4.5 cm too: `shoulder.above(0.03 - 0.045).grip(0.045)`.
+- `.grip(radius)` closes around a bar of that radius, in metres, as far as each finger goes. The place is then the middle of the bar. The thumb comes round to the other side of it and faces the fingers, if the hand is large enough: up to a thickness of about 6 cm for an adult and 4 cm for a small child. Around a thin handle it lies on the fingers, and on something thicker it stays beside them. A child's shoulder is a bar of about 4.5 cm too: `shoulder.above(0.03 - 0.045).grip(0.045)`.
 
 **The chest helps when the arm is too short.** It turns by up to 20° and leans by up to 15°, for both hands at once. The hips and the feet stay where they are, so let people walk up to things. While a hand is on something, the chest belongs to the hand: who looks at something as well does it with their head and eyes. `.chest(0.0)` keeps the chest still, for someone whose other hand is at work in the motion.
 
@@ -665,7 +665,7 @@ if dad.motion() == Some("pick_up") && dad.phase() > 0.5 {
 
 Both together look best. The clip bends the body, and `reach_for` guides the hand over the last few centimetres.
 
-**How a thing lies in the hand** is up to the touch. `.facing` is the side of it that the palm is on, and `.pointing` is where the fingers go before they bend. What you leave out stays as it is at that moment. For a lump, `.grip` takes half of its height. For something flatter than it is wide, let the fingers close a little wider and bring the palm nearer by as much: a stone 3 cm high and 6 cm wide lies well with `.above(-0.005).grip(0.02)`. For a spear, `Touch::on(spear, "grip")` uses an empty in its model.
+**How a thing lies in the hand** is up to the touch. `.facing` is the side of it that the palm is on, and `.pointing` is where the fingers go before they bend. What you leave out stays as it is at that moment. For a lump, `.grip` takes half of its height. For something flatter than it is wide, let the fingers close a little wider and bring the palm nearer by as much: a stone 3 cm high and 6 cm wide lies well with `.above(-0.0045).grip(0.0195)`. For a spear, `Touch::on(spear, "grip")` uses an empty in its model.
 
 **A hand that reaches brings along what it holds.** The place is then where the middle of the thing goes. That is how someone puts a mango on a table without a clip made for that table:
 

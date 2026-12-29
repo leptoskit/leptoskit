@@ -12,6 +12,7 @@ use std::f32::consts::PI;
 use std::f32::consts::TAU;
 use std::sync::Arc;
 
+use glam::Mat3;
 use glam::Mat4;
 use glam::Quat;
 use glam::Vec3;
@@ -62,6 +63,9 @@ pub const PALM: f32 = 0.018;
 pub const FINGER: f32 = 0.03;
 pub const PAD: f32 = 0.008;
 
+/// Where a bone of the left thumb ends. It is as thick as a finger.
+pub const THUMB: [f32; 3] = [-0.01, -0.02, 0.024];
+
 /// Name, parent, and place in the parent, in metres. The parents of the hips
 /// are not here: the hips hang from a root that turns the model upright, as
 /// files from tools that have `Z` up do.
@@ -93,8 +97,8 @@ const BONES: [(&str, usize, [f32; 3]); 52] = [
 	("eye_l", 3, [0.03, 0.02, 0.02]),
 	("eye_r", 3, [-0.03, 0.02, 0.02]),
 	("thumb_01_l", 6, [0.0, -0.02, 0.035]),
-	("thumb_02_l", 26, [-0.01, -0.02, 0.024]),
-	("thumb_03_l", 27, [-0.01, -0.02, 0.024]),
+	("thumb_02_l", 26, THUMB),
+	("thumb_03_l", 27, THUMB),
 	("index_01_l", 6, [0.0, -0.08, 0.03]),
 	("index_02_l", 29, [0.0, -FINGER, 0.0]),
 	("index_03_l", 30, [0.0, -FINGER, 0.0]),
@@ -105,8 +109,8 @@ const BONES: [(&str, usize, [f32; 3]); 52] = [
 	("pinky_02_l", 35, [0.0, -FINGER, 0.0]),
 	("pinky_03_l", 36, [0.0, -FINGER, 0.0]),
 	("thumb_01_r", 9, [0.0, -0.02, 0.035]),
-	("thumb_02_r", 38, [0.01, -0.02, 0.024]),
-	("thumb_03_r", 39, [0.01, -0.02, 0.024]),
+	("thumb_02_r", 38, [-THUMB[0], THUMB[1], THUMB[2]]),
+	("thumb_03_r", 39, [-THUMB[0], THUMB[1], THUMB[2]]),
 	("index_01_r", 9, [0.0, -0.08, 0.03]),
 	("index_02_r", 41, [0.0, -FINGER, 0.0]),
 	("index_03_r", 42, [0.0, -FINGER, 0.0]),
@@ -152,8 +156,9 @@ const FOOT: Shape = [[-0.04, -ANKLE, -0.06], [0.04, -0.02, 0.13]];
 const TOES: Shape = [[-0.04, -0.01, -0.02], [0.04, 0.02, 0.06]];
 const HAND: Shape = [[-PALM, -KNUCKLES, -0.04], [PALM, 0.0, 0.04]];
 const DIGIT: Shape = [[-PAD, -FINGER, -PAD], [PAD, 0.0, PAD]];
-const THUMB: Shape = [[-PAD, -0.02, 0.0], [PAD, 0.0, 0.024]];
-const SHAPED_BONES: [Shape; 6] = [JOINT, FOOT, TOES, HAND, DIGIT, THUMB];
+const SHAPED_BONES: [Shape; 7] = [JOINT, FOOT, TOES, HAND, DIGIT, DIGIT, DIGIT];
+/// Which of them the thumbs are, the left one first. They lie along their bones.
+const THUMBS: [usize; 2] = [5, 6];
 
 /// The mesh a bone wears: its index in [`SHAPED_BONES`], and after those the one
 /// with a face and the cloth.
@@ -164,7 +169,7 @@ fn mesh(bone: &str) -> usize {
 		"hand_" => 3,
 		"head" | "eyelashes" => SHAPED_BONES.len(),
 		"wrap" => SHAPED_BONES.len() + 1,
-		"thumb_01_" | "thumb_02_" | "thumb_03_" => 5,
+		"thumb_01_" | "thumb_02_" | "thumb_03_" => THUMBS[usize::from(bone.ends_with('r'))],
 		finger if finger.contains("_0") && !is_of_the_body(finger) => 4,
 		_ => 0,
 	}
@@ -172,10 +177,25 @@ fn mesh(bone: &str) -> usize {
 
 /// The corners of the box this bone of an adult wears, in the bone's space.
 pub fn corners(bone: &str) -> [Vec3; 8] {
-	let shape = SHAPED_BONES[mesh(bone)];
+	corners_of(mesh(bone))
+}
+
+fn corners_of(mesh: usize) -> [Vec3; 8] {
+	let shape = SHAPED_BONES[mesh];
+	let side = THUMBS.iter().position(|thumb| *thumb == mesh);
+	let lies = side.map_or(Mat3::IDENTITY, |side| thumb_lies(side == 1));
 	std::array::from_fn(|corner| {
-		Vec3::from_array(std::array::from_fn(|axis| shape[corner >> axis & 1][axis]))
+		lies * Vec3::from_array(std::array::from_fn(|axis| shape[corner >> axis & 1][axis]))
 	})
+}
+
+/// How a thumb lies in its bone: `-Y` goes along it, and `-Z` is the side of its
+/// pads, which faces the fingers.
+pub fn thumb_lies(is_right: bool) -> Mat3 {
+	let mirror = Vec3::new(1.0 - 2.0 * f32::from(is_right), 1.0, 1.0);
+	let along = (Vec3::from_array(THUMB) * mirror).normalize();
+	let back = Vec3::Z.reject_from_normalized(along).normalize();
+	Mat3::from_cols(back.cross(along), -along, back)
 }
 
 fn is_of_the_body(bone: &str) -> bool {
@@ -592,13 +612,9 @@ fn glb_saved(size: f32, clips: &[Clip], saved: Option<&Stance>) -> Vec<u8> {
 	let mut file = File::default();
 	let upright = Quat::from_rotation_x(-FRAC_PI_2);
 	let root = saved.map_or(Vec3::ZERO, |_| ROOT_MOVED * size);
-	let points = SHAPED_BONES.map(|shape| {
-		let points: Vec<f32> = (0..8)
-			.flat_map(|corner| [corner & 1, corner >> 1 & 1, corner >> 2])
-			.enumerate()
-			.map(|(index, side)| shape[side][index % 3] * size)
-			.collect();
-		file.floats(&points, 3)
+	let points: [usize; SHAPED_BONES.len()] = std::array::from_fn(|mesh| {
+		let points = corners_of(mesh).map(|corner| (corner * size).to_array());
+		file.floats(points.as_flattened(), 3)
 	});
 	let faces = file.indices(&[
 		0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6,

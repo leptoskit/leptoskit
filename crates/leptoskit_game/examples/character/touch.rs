@@ -98,8 +98,8 @@ const SMALL: [Small; 2] = [
 		fingers: Vec3::new(0.0, 0.6, 0.8),
 		from: 1.0,
 		until: 6.1,
-		radius: 0.02,
-		above: -0.005,
+		radius: 0.0195,
+		above: -0.0045,
 		colour: [0.32, 0.3, 0.29, 1.0],
 	},
 ];

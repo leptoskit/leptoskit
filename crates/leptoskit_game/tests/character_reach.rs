@@ -130,7 +130,7 @@ fn assert_lies_flat(rig: &Rig, side: &str, surface: (Vec3, Vec3), what: &str) {
 		let least = heights.into_iter().fold(f32::INFINITY, f32::min);
 		assert!(least > -0.005, "{what}: the {digit} at {heights:?}");
 		assert!(
-			heights[2] < 0.007,
+			heights[2] < 0.008,
 			"{what}: the tip of the {digit} at {heights:?}"
 		);
 	}
@@ -863,14 +863,21 @@ fn pads(rig: &Rig, bone: &str) -> [Vec3; 7] {
 	})
 }
 
+/// A hand around a bar with this `radius`, and the middle of that.
+fn hold(hand: Hand, mirror: f32, radius: f32) -> (Rig, Vec3) {
+	let mut rig = playing("stand");
+	let middle = place(RAIL, mirror).0 - Vec3::Y * radius;
+	let bar = Touch::at(middle).facing(Vec3::Y).pointing(Vec3::Z);
+	reach(&mut rig, hand, bar.grip(radius));
+
+	(rig, middle)
+}
+
 #[test]
 fn fingers_close_around_a_bar_of_any_thickness() {
 	// A handle, a rail, a branch, and a barrel.
 	for radius in [0.012, 0.02, 0.05, 0.3] {
-		let mut rig = playing("stand");
-		let middle = place(RAIL, 1.0).0 - Vec3::Y * radius;
-		let bar = Touch::at(middle).facing(Vec3::Y).pointing(Vec3::Z);
-		reach(&mut rig, Hand::Left, bar.grip(radius));
+		let (rig, middle) = hold(Hand::Left, 1.0, radius);
 		let over = |point: Vec3| (point - middle).reject_from(Vec3::X).length() - radius;
 
 		for finger in ["index", "middle", "pinky"] {
@@ -893,6 +900,104 @@ fn fingers_close_around_a_bar_of_any_thickness() {
 		let down = thumb.map(|joint| radius - joint.y);
 		assert!(thumb[0].z < 0.0, "{thumb:?} on {radius} m");
 		assert_eq!(down[1] > 0.01, radius < 0.04, "{down:?} on {radius} m");
+		let is_beside = (rig.bone("index_01_l").x - middle.x - thumb[1].x).abs() > 0.03;
+		assert_eq!(is_beside, radius > 0.04, "{thumb:?} on {radius} m");
+	}
+}
+
+/// Points along the middle of one of the last two bones of the thumb or of a
+/// finger.
+fn inside(rig: &Rig, bone: &str) -> [Vec3; 9] {
+	let along = if bone.starts_with("thumb") {
+		figure::thumb_lies(bone.ends_with('r')) * Vec3::NEG_Y
+	} else {
+		Vec3::NEG_Y
+	};
+
+	// Its end is round: the skin goes on from there for half of how thick it is.
+	let length = figure::FINGER - figure::PAD;
+	std::array::from_fn(|step| rig.on_bone(bone, along * (length * step as f32 / 8.0)))
+}
+
+#[test]
+fn the_thumb_faces_the_fingers_across_what_it_can_hold() {
+	for (hand, side, mirror) in HANDS {
+		for radius in [0.02, 0.025, 0.03] {
+			let (rig, middle) = hold(hand, mirror, radius);
+			let [root, second, last] =
+				["01", "02", "03"].map(|joint| format!("thumb_{joint}_{side}"));
+			let over = |point: Vec3| (point - middle).reject_from(Vec3::X).length() - radius;
+			let heights = [&second, &last].map(|bone| {
+				let heights = skin(&rig, bone).map(over);
+				heights.into_iter().fold(f32::INFINITY, f32::min)
+			});
+			let what = format!("the {side} thumb on {radius} m");
+
+			assert!(
+				heights.iter().all(|over| (-0.005..0.002).contains(over)),
+				"{what} is {heights:?} over it"
+			);
+
+			// It ends across from the first two fingers and between them.
+			let [.., tip] = inside(&rig, &last);
+			let [index, long] =
+				["index", "middle"].map(|finger| rig.bone(&format!("{finger}_03_{side}")));
+			assert!(
+				(tip.x - index.x) * (tip.x - long.x) < 0.0,
+				"{what} ends at {tip}, and they are at {index} and {long}"
+			);
+			assert!(rig.bone(&last).z < middle.z && middle.z < index.z, "{what}");
+
+			// Its pads are on the bar, not one of its sides.
+			let pads = figure::thumb_lies(side == "r") * Vec3::NEG_Z;
+			let pads = rig.turn(&last) * pads;
+			let there = (middle - tip).reject_from(Vec3::X);
+			let off = pads.angle_between(there).to_degrees();
+			assert!(off < 45.0, "{what} has its pads {off} degrees off");
+
+			// No further than a thumb goes.
+			let first = rig.bone(&second) - rig.bone(&root);
+			let out = first.angle_between(Vec3::NEG_Y).to_degrees();
+			let bends = [
+				bend(&rig, [&root, &second, &last]),
+				rig.turn(&second)
+					.angle_between(rig.turn(&last))
+					.to_degrees(),
+			];
+			assert!((12.0..60.0).contains(&out), "{what}: {out} degrees");
+			assert!(bends.iter().all(|bend| *bend < 70.0), "{what}: {bends:?}");
+		}
+	}
+}
+
+#[test]
+fn the_thumb_lies_on_fingers_that_are_all_around_a_thin_thing() {
+	for (hand, side, mirror) in HANDS {
+		// Its fingertips come round to the thumb's own root on what is thinnest.
+		for (radius, into) in [
+			(0.006, 0.008),
+			(0.01, 0.006),
+			(0.015, 0.002),
+			(0.017, 0.001),
+		] {
+			let (rig, _) = hold(hand, mirror, radius);
+			let bones = |digits: &[&str]| -> Vec<Vec3> {
+				let bones = digits
+					.iter()
+					.flat_map(|digit| ["02", "03"].map(|joint| format!("{digit}_{joint}_{side}")));
+				bones.flat_map(|bone| inside(&rig, &bone)).collect()
+			};
+			let (thumb, fingers) = (bones(&["thumb"]), bones(&["index", "middle"]));
+			let apart = thumb.iter().flat_map(|here| {
+				let apart = fingers.iter().map(|there| here.distance(*there));
+				apart.collect::<Vec<_>>()
+			});
+			let apart = apart.fold(f32::INFINITY, f32::min) - 2.0 * figure::PAD;
+			assert!(
+				(-into..0.004).contains(&apart),
+				"the {side} thumb is {apart} m from them on {radius} m"
+			);
+		}
 	}
 }
 

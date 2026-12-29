@@ -397,7 +397,7 @@ pub(super) struct Reaching {
 	swivel: Spring,
 	shoulder: Turning,
 	/// How the fingers are bent, and how much they are the hand's to move.
-	bends: [[Spring; 3]; 5],
+	bends: [[[Spring; 3]; 3]; 5],
 	closed: Spring,
 	/// What is in it.
 	pub load: Option<Load>,
@@ -702,7 +702,7 @@ impl Reaching {
 		let open = palm.grasp(Shape::Flat, 1.0).bends;
 
 		if self.closed.at < BACK {
-			self.bends = open.map(|finger| finger.map(Spring::still));
+			self.bends = open.map(|finger| finger.map(|bend| bend.to_array().map(Spring::still)));
 		}
 
 		let closes = self.is_on && self.way.passed > self.way.seconds * CLOSES;
@@ -723,11 +723,15 @@ impl Reaching {
 
 		for (joints, bends) in self.bends.iter_mut().zip(bends) {
 			for (joint, bend) in joints.iter_mut().zip(bends) {
-				joint.follow(bend, FINGER_PULL, step);
+				for (axis, bend) in joint.iter_mut().zip(bend.to_array()) {
+					axis.follow(bend, FINGER_PULL, step);
+				}
 			}
 		}
 
-		let bends = self.bends.map(|finger| finger.map(|joint| joint.at));
+		let bends = self
+			.bends
+			.map(|finger| finger.map(|joint| Vec3::from(joint.map(|axis| axis.at))));
 		palm.bend(&bends, self.closed.at.clamp(0.0, 1.0), body, pose);
 	}
 
