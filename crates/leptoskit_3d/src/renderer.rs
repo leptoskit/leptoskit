@@ -2,6 +2,8 @@
 //! texture, for one view or several (stereo), over a clear colour or a
 //! camera image.
 
+mod kept;
+
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -58,6 +60,7 @@ use crate::sky::SkyLight;
 use crate::sky::SkyUniform;
 use crate::upload::*;
 use crate::world::World;
+use kept::Kept;
 
 mod sampled_scene;
 use sampled_scene::{SampledScene, scene_texture};
@@ -728,6 +731,11 @@ impl Sight<'_> {
 		}
 	}
 
+	/// How far in front of the first view the middle of `bounds` is.
+	fn depth(&self, bounds: &Aabb) -> f32 {
+		-(self.eye * bounds.center().extend(1.0)).z
+	}
+
 	fn sees(&self, bounds: &Aabb) -> bool {
 		self.frustums[..self.views]
 			.iter()
@@ -1013,8 +1021,17 @@ struct FrameScratch {
 	/// The morph targets of parts with many at work, such as faces.
 	morph_sums: MorphSums,
 	culled: u32,
-	/// What casts shadows. Never among `items`: most of it is out of view.
+	/// What casts shadows and was worked out in this frame. Never among `items`:
+	/// most of it is out of view.
 	casters: CasterList,
+	/// What stays from frame to frame, in a scene whose look does not depend on
+	/// the view.
+	kept: Kept,
+	/// Whether this frame is drawn from `kept`.
+	keeps: bool,
+	/// Works everything out in every frame, to compare with.
+	#[cfg(test)]
+	keeps_nothing: bool,
 }
 
 impl FrameScratch {
@@ -1099,27 +1116,54 @@ impl FrameScratch {
 		index
 	}
 
+	/// Whether the parts of `world` look the same from every view, so that they
+	/// can be kept. Where there are shadow maps, no soft shadow is drawn.
+	fn can_keep(world: &World, casts: &CasterVolumes) -> bool {
+		let style = &world.settings.style;
+		style.ink.is_none()
+			&& !matches!(style.shading, Shading::Print(_))
+			&& (world.settings.light.shadow <= 0.0 || !casts.is_empty())
+	}
+
 	/// Collects every visible primitive of every instance directly from
 	/// `world` with zero clones, culling what no view sees.
+	///
+	/// Returns `false` when the last frame's draws are still the ones to make.
 	fn build(
 		&mut self,
-		world: &World,
+		world: &mut World,
 		shared: &Shared,
 		gpu: &Gpu,
 		views: &[ViewParams],
 		casts: &CasterVolumes,
 		selection: Option<surroundings::Selection<'_>>,
-	) {
+	) -> bool {
+		// A selection is drawn once, and not as the scene's next frame.
+		self.keeps = selection.is_none() && Self::can_keep(world, casts);
+
+		#[cfg(test)]
+		if self.keeps_nothing {
+			self.keeps = false;
+		}
+
+		if !self.keeps {
+			self.kept.forget();
+			self.assets.clear();
+			self.asset_index.clear();
+		} else if !self.follow(world, shared, gpu, views, casts) {
+			return false;
+		}
+
+		let world = &*world;
 		self.items.clear();
 		self.texels.clear();
 		self.print_extras.clear();
 		self.figures.clear();
 		self.figure_index.clear();
 		self.shadow_records.clear();
-		self.assets.clear();
-		self.asset_index.clear();
 		self.casters.clear();
 		self.morph_sums.clear();
+		self.culled = 0;
 
 		// Texel 0 is never a valid offset, so a zeroed record reads nothing.
 		self.texels.push([0.0; 4]);
@@ -1152,12 +1196,17 @@ impl FrameScratch {
 			views: views.len(),
 			casts,
 		};
+
+		if self.keeps {
+			self.build_kept(world, shared, gpu, &sight);
+			return true;
+		}
+
 		let shadow = world.settings.light.shadow;
 
 		self.ids.clear();
 		self.ids.extend(world.nodes.keys().copied());
 		self.ids.sort_unstable();
-		self.culled = 0;
 
 		for i in 0..self.ids.len() {
 			let id = self.ids[i];
@@ -1204,6 +1253,7 @@ impl FrameScratch {
 		}
 
 		self.assign_stencil_refs();
+		true
 	}
 
 	/// Gives each figure whose knockout draws this frame a stencil reference,
@@ -1522,86 +1572,112 @@ impl FrameScratch {
 				.map(|base| u64::from(base) * skin_size),
 			morphs,
 			batchable: !skinned && morph == NONE,
-			depth: -(sight.eye * bounds.center().extend(1.0)).z,
+			depth: sight.depth(&bounds),
 			record,
 		});
 
 		bounds
 	}
 
-	/// Sorts the items and merges identical opaque ones into instanced draws
-	/// using reusable buffers (zero per-frame heap allocations).
-	fn batch(&mut self, instances: &mut Growable, gpu: &Gpu) {
-		self.opaque.clear();
-		self.transparent.clear();
+	/// What casts shadows: what this frame worked out, and what is kept.
+	fn caster_lists(&self) -> [&CasterList; 2] {
+		[&self.casters, &self.kept.casting.list]
+	}
 
-		for item in self.items.drain(..) {
-			if item.variant.blend {
-				self.transparent.push(item);
-			} else {
-				self.opaque.push(item);
-			}
-		}
-
-		// Opaque front to back within each pipeline and material, so the depth
-		// test rejects hidden fragments early.
-		self.opaque.sort_by(|a, b| {
-			(a.variant, a.stencil_ref, a.asset, a.material, a.first_index)
-				.cmp(&(b.variant, b.stencil_ref, b.asset, b.material, b.first_index))
-				.then(a.depth.total_cmp(&b.depth))
-		});
-
-		self.transparent.sort_by(|a, b| b.depth.total_cmp(&a.depth));
-
-		self.records.clear();
+	/// Turns what `build` collected into records and draws, and uploads them.
+	/// The casters of the frame's shadow `maps` go with them.
+	fn batch(&mut self, instances: &mut Growable, maps: usize, gpu: &Gpu) {
 		self.draws.clear();
+		self.casters.finish(maps, gpu);
 
-		for item in self.opaque.drain(..).chain(self.transparent.drain(..)) {
-			let index = self.records.len() as u32;
-			self.records.push(item.record);
-
-			if let Some(last) = self.draws.last_mut()
-				&& item.batchable
-				&& !last.variant.blend
-				&& last.variant == item.variant
-				&& last.stencil_ref == item.stencil_ref
-				&& last.asset == item.asset
-				&& last.material == item.material
-				&& last.first_index == item.first_index
-				&& last.vertex_offset == item.vertex_offset
-				&& last.morphs == MorphSource::None
-				&& last.skin_offset.is_none()
-				&& last.instances.end == index
-			{
-				last.instances.end += 1;
-				last.view_mask |= item.view_mask;
-				last.outlined |= item.outlined;
-				last.knockout = last.knockout.or(item.knockout);
-				continue;
-			}
-			self.draws.push(Draw {
-				view_mask: item.view_mask,
-				variant: item.variant,
-				asset: item.asset,
-				material: item.material,
-				first_index: item.first_index,
-				index_count: item.index_count,
-				vertex_offset: item.vertex_offset,
-				ink_offset: item.ink_offset,
-				outlined: item.outlined,
-				knockout: item.knockout,
-				stencil_ref: item.stencil_ref,
-				skin_offset: item.skin_offset,
-				morphs: item.morphs,
-				instances: index..index + 1,
-			});
+		if self.keeps {
+			self.kept.cast(maps, gpu);
+			self.batch_kept(instances, gpu);
+			return;
 		}
 
+		self.batch_items();
 		instances.upload(
 			gpu.device(),
 			gpu.queue(),
 			bytemuck::cast_slice(&self.records),
 		);
+	}
+
+	/// Sorts the items and merges identical opaque ones into instanced draws
+	/// using reusable buffers (zero per-frame heap allocations).
+	fn batch_items(&mut self) {
+		self.records.clear();
+		let mut opaque = std::mem::take(&mut self.opaque);
+		let mut transparent = std::mem::take(&mut self.transparent);
+
+		for item in self.items.drain(..) {
+			if item.variant.blend {
+				transparent.push(item);
+			} else {
+				opaque.push(item);
+			}
+		}
+
+		// Opaque front to back within each pipeline and material, so the depth
+		// test rejects hidden fragments early.
+		opaque.sort_by(|a, b| {
+			(a.variant, a.stencil_ref, a.asset, a.material, a.first_index)
+				.cmp(&(b.variant, b.stencil_ref, b.asset, b.material, b.first_index))
+				.then(a.depth.total_cmp(&b.depth))
+		});
+
+		transparent.sort_by(|a, b| b.depth.total_cmp(&a.depth));
+
+		for item in opaque.drain(..).chain(transparent.drain(..)) {
+			let instance = self.records.len() as u32;
+			self.records.push(item.record);
+			self.draw(&item, instance);
+		}
+
+		self.opaque = opaque;
+		self.transparent = transparent;
+	}
+
+	/// Adds one item to the draws, to the last of them if it is of the same
+	/// kind. Its record is the one at `index`.
+	fn draw(&mut self, item: &Item, index: u32) {
+		if let Some(last) = self.draws.last_mut()
+			&& item.batchable
+			&& !last.variant.blend
+			&& last.variant == item.variant
+			&& last.stencil_ref == item.stencil_ref
+			&& last.asset == item.asset
+			&& last.material == item.material
+			&& last.first_index == item.first_index
+			&& last.vertex_offset == item.vertex_offset
+			&& last.morphs == MorphSource::None
+			&& last.skin_offset.is_none()
+			&& last.instances.end == index
+		{
+			last.instances.end += 1;
+			last.view_mask |= item.view_mask;
+			last.outlined |= item.outlined;
+			last.knockout = last.knockout.or(item.knockout);
+			return;
+		}
+
+		self.draws.push(Draw {
+			view_mask: item.view_mask,
+			variant: item.variant,
+			asset: item.asset,
+			material: item.material,
+			first_index: item.first_index,
+			index_count: item.index_count,
+			vertex_offset: item.vertex_offset,
+			ink_offset: item.ink_offset,
+			outlined: item.outlined,
+			knockout: item.knockout,
+			stencil_ref: item.stencil_ref,
+			skin_offset: item.skin_offset,
+			morphs: item.morphs,
+			instances: index..index + 1,
+		});
 	}
 }
 
@@ -2009,8 +2085,9 @@ impl Renderer {
 				});
 		self.update_sky(&mut encoder);
 		self.plan_shadows(views);
-		self.scratch.build(
-			&self.world,
+
+		let changed = self.scratch.build(
+			&mut self.world,
 			&self.shared,
 			&self.gpu,
 			views,
@@ -2018,12 +2095,14 @@ impl Renderer {
 			selection,
 		);
 		self.shared.sweep_uploads();
-		self.scratch.batch(&mut self.instances, &self.gpu);
-		self.scratch
-			.casters
-			.finish(self.shadow_plan.maps(), &self.gpu);
-		self.upload_data();
-		self.scratch.morph_sums.upload(&self.gpu, &self.shared);
+
+		if changed {
+			self.scratch
+				.batch(&mut self.instances, self.shadow_plan.maps(), &self.gpu);
+			self.upload_data();
+			self.scratch.morph_sums.upload(&self.gpu, &self.shared);
+		}
+
 		// When real Cascaded Shadow Maps are active, skip the fake ground disc.
 		let shadow_count = if self.shadow_config.enabled || selection.is_some() {
 			0
@@ -2147,7 +2226,7 @@ impl Renderer {
 			);
 			let data_view = &self.data.as_ref().expect("data uploaded").1;
 			let casters = FrameCasters {
-				list: &self.scratch.casters,
+				lists: self.scratch.caster_lists(),
 				assets: &self.scratch.assets,
 				morph_sums: self.scratch.morph_sums.group(&self.shared),
 			};
@@ -2346,7 +2425,9 @@ impl Renderer {
 			.iter()
 			.map(|draw| draw.instances.len() as u32)
 			.sum();
-		let (shadow_draws, shadow_triangles) = self.scratch.casters.totals();
+		let [(draws, triangles), (kept_draws, kept_triangles)] =
+			self.scratch.caster_lists().map(CasterList::totals);
+		let (shadow_draws, shadow_triangles) = (draws + kept_draws, triangles + kept_triangles);
 		self.stats = FrameStats {
 			draws: self.scratch.draws.len() as u32,
 			instances,
@@ -2418,6 +2499,11 @@ impl Renderer {
 impl Renderer {
 	/// Uploads this frame's joint matrices and morph weights.
 	fn upload_data(&mut self) {
+		// Most scenes put nothing in it, and then it holds what no draw reads.
+		if self.scratch.texels.len() == 1 && self.data.is_some() {
+			return;
+		}
+
 		let rows = (self.scratch.texels.len() as u32)
 			.div_ceil(DATA_WIDTH)
 			.max(1);

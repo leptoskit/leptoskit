@@ -927,6 +927,69 @@ impl<B: NativeBackend> NativeSurface<B> {
 		Ok(())
 	}
 
+	/// Commits the tree `build` returns, for a host that builds its interface
+	/// again whenever something may have changed, such as in every frame of a
+	/// game.
+	///
+	/// An [`Element::memo`] whose dependencies are the ones on screen is
+	/// neither built nor compared, so an interface that stayed the same costs
+	/// little more than hashing them. The other methods that take a tree build
+	/// and compare all of it.
+	///
+	/// `build` runs a second time when what it kept cannot be put in its place,
+	/// so it should only read.
+	///
+	/// ```
+	/// use leptoskit_native::Element;
+	/// use leptoskit_native::HeadlessBackend;
+	/// use leptoskit_native::NativeSurface;
+	/// use leptoskit_native::components::Text;
+	///
+	/// let mut surface = NativeSurface::new(HeadlessBackend::new());
+	/// let mut built = 0;
+	///
+	/// for coins in [3, 3, 4] {
+	/// 	surface.set_root_with(|| {
+	/// 		Element::memo(coins, || {
+	/// 			built += 1;
+	/// 			Text(format!("{coins} coins"))
+	/// 		})
+	/// 	});
+	/// }
+	///
+	/// assert_eq!(built, 2);
+	/// ```
+	///
+	/// # Panics
+	///
+	/// When the tree is invalid. See [`Self::try_set_root_with`].
+	pub fn set_root_with(&mut self, build: impl FnMut() -> Element) {
+		self.try_set_root_with(build)
+			.unwrap_or_else(|error| panic!("invalid leptoskit tree: {error}"));
+	}
+
+	/// [`Self::set_root_with`], but an invalid tree leaves the committed
+	/// interface as it was and returns what is wrong with it.
+	pub fn try_set_root_with(
+		&mut self,
+		mut build: impl FnMut() -> Element,
+	) -> Result<(), crate::ControlTreeError> {
+		if self.can_keep_memos() {
+			crate::memo::begin(self.collect_memos());
+			let element = build();
+			crate::memo::close();
+
+			let committed = self.try_set_owned_root_with_memos(element);
+			crate::memo::end();
+
+			if committed? {
+				return Ok(());
+			}
+		}
+
+		self.try_set_owned_root(build())
+	}
+
 	/// The yoga layout of a committed node, in parent-relative coordinates.
 	pub fn layout(&self, id: NodeId) -> leptoskit_yoga::Layout {
 		*self.yoga.layout(id)

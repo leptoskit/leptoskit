@@ -139,6 +139,10 @@ impl GameWindow {
 
 	/// Draws an interface over the game, from the world each frame leaves.
 	///
+	/// `view` runs in every frame. Wrap what seldom changes in
+	/// [`Element::memo`], and it is built again only when a value it shows has
+	/// changed.
+	///
 	/// It is an ordinary leptoskit tree. A click or a touch that a control
 	/// handles belongs to the control until it is let go: neither the press nor
 	/// its release reaches [`Self::on_event`]. A button can send the game a

@@ -36,7 +36,11 @@ mod bvh;
 #[cfg(feature = "renderer")]
 mod casters;
 #[cfg(feature = "renderer")]
+mod changes;
+#[cfg(feature = "renderer")]
 pub mod compute_skin;
+#[cfg(all(test, feature = "renderer"))]
+mod dice;
 
 #[cfg(feature = "renderer")]
 mod environment;

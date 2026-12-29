@@ -106,6 +106,9 @@ impl Default for Camera3d {
 }
 
 /// Directional sun/key light component synced to `leptoskit_3d` (with CSM shadows).
+///
+/// One lights the scene. When several entities have one, it is the entity that
+/// compares lowest, whatever order they are stored in, as with [`Camera3d`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DirectionalLight3d {
 	/// Linear RGB light color.

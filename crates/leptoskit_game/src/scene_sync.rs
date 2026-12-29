@@ -1,9 +1,10 @@
 //! Keeps a [`leptoskit_3d::World`] in step with the game [`World`].
 //!
 //! [`SceneSync`] owns one scene node per drawn entity for as long as the entity
-//! is drawn. Each frame it works out what every entity should look like,
-//! compares that with what it last sent, and sends only the differences, so a
-//! still scene costs no ops and a playing animation is never restarted.
+//! is drawn. Each frame it looks at the entities that changed since the last,
+//! compares how they should look with what it last sent, and sends only the
+//! differences. The rest of a level costs nothing, and a playing animation is
+//! never restarted.
 //!
 //! Nodes sit at the root of the scene in world space, whatever the entity's
 //! [`Parent`](crate::Parent): reparenting is then only a new transform, and a
@@ -29,11 +30,19 @@ use leptoskit_3d::PunctualLight;
 use leptoskit_3d::SceneLimits;
 
 use crate::Error;
+use crate::ecs::Changed;
 use crate::ecs::Entity;
+use crate::ecs::With;
+use crate::ecs::Without;
 use crate::ecs::hash::FastMap;
+use crate::ecs::history::Seen;
+use crate::ecs::history::for_each_new;
 use crate::hierarchy::GlobalTransform;
 use crate::hierarchy::Transform3d;
+use crate::interpolate::Interpolation;
 use crate::interpolate::Placement;
+use crate::propagate::Family;
+use crate::propagate::Roll;
 use crate::raster::DrawList;
 use crate::render3d::Animation3d;
 use crate::render3d::Camera3d;
@@ -47,6 +56,7 @@ use crate::render3d::WorldUiStore;
 use crate::world::Mesh;
 use crate::world::Transform;
 use crate::world::World;
+use crate::world::WorldId;
 
 const UNTINTED: [f32; 4] = [1.0; 4];
 
@@ -78,6 +88,18 @@ struct Drawn {
 	seen: u64,
 }
 
+impl Drawn {
+	/// Stops the clip it plays, if any.
+	fn stop(&mut self, ops: &mut Vec<Op>) {
+		if let Some(play) = self.play.take() {
+			ops.push(Op::Stop {
+				node: self.node,
+				fade: play.fade,
+			});
+		}
+	}
+}
+
 /// An asset the scene holds, and how many nodes show it.
 #[derive(Debug)]
 struct Loaded {
@@ -107,8 +129,18 @@ struct Sent {
 /// The retained link between a game world and a scene. One per scene.
 #[derive(Debug, Default)]
 pub(crate) struct SceneSync {
+	/// The world `drawn` is from, and how much of it has been drawn.
+	seen: Option<(WorldId, Seen)>,
 	drawn: FastMap<(Entity, Source), Drawn>,
+	/// The entities whose model is new to the scene.
+	arrived: Vec<Entity>,
+	/// The entities drawn between two fixed steps in this sync, and in the one
+	/// before it.
+	gliding: Roll,
+	glided: Roll,
 	assets: FastMap<usize, Loaded>,
+	/// Whether an asset may have lost its last user.
+	idle_assets: bool,
 	/// Unit boxes for [`Mesh`] cubes, by straight sRGB colour.
 	cubes: FastMap<[u8; 4], Arc<Asset>>,
 	sent: Sent,
@@ -166,83 +198,250 @@ impl SceneSync {
 		let mut ops = Vec::new();
 		paint_panels(world, paint);
 
+		let read = Seen::all(world);
 		let world = &*world;
 		let mut placement = Placement::new(world);
 		self.sync_settings(world, &mut ops);
 		self.sync_camera(world, &mut placement, &mut ops);
 		self.sync_lights(world, &mut placement, &mut ops);
 
-		let mut seen = 0;
-		world.for_each_read::<(Entity, &Mesh3d)>(|(entity, mesh)| {
-			seen += usize::from(self.place(
-				(entity, Source::Model),
-				&Look {
-					asset: &mesh.asset,
-					matrix: placement.of(entity),
-					tint: mesh.tint,
-					visible: mesh.visible,
-				},
-				scene,
-				&mut ops,
-			));
-		});
-		world.for_each_read::<(Entity, &Transform, &Mesh)>(|(entity, local, mesh)| {
-			let asset = self.cube(mesh.color);
-			let position = placement.position(entity, local);
-			seen += usize::from(self.place(
-				(entity, Source::Cube),
-				&Look {
-					asset: &asset,
-					matrix: Mat4::from_translation(position) * Mat4::from_scale(mesh.scale.into()),
-					tint: UNTINTED,
-					visible: true,
-				},
-				scene,
-				&mut ops,
-			));
-		});
+		let seen = self
+			.seen
+			.filter(|(id, seen)| *id == world.id() && seen.losses(world).is_some())
+			.map(|(_, seen)| seen);
+		self.seen = Some((world.id(), read));
 
-		if let Some(store) = world.get::<WorldUiStore>() {
-			world.for_each_read::<(Entity, &WorldUiQuad)>(|(entity, quad)| {
-				let Some(asset) = store
-					.get(quad.panel)
-					.and_then(|panel| panel.asset(quad.unlit))
-				else {
-					return;
-				};
-				let size = Vec3::new(quad.width, quad.height, 1.0);
-				seen += usize::from(self.place(
-					(entity, Source::Panel),
-					&Look {
-						asset,
-						matrix: placement.of(entity) * Mat4::from_scale(size),
-						tint: UNTINTED,
-						visible: quad.visible,
-					},
-					scene,
-					&mut ops,
-				));
-			});
+		self.arrived.clear();
+		self.list_gliding(world);
+
+		if let Some(seen) = seen {
+			self.sync_lost(world, seen, &mut ops);
+			self.sync_gliding(world, &mut placement, scene, &mut ops);
 		}
 
-		if seen < self.drawn.len() {
+		self.sync_models(world, seen, &mut placement, scene, &mut ops);
+		self.sync_cubes(world, seen, &placement, scene, &mut ops);
+		self.sync_panels(world, &mut placement, scene, &mut ops);
+
+		if seen.is_none() {
 			self.remove_unseen(&mut ops);
 		}
 
-		self.sync_animations(world, &mut ops);
-		self.unload_unused(&mut ops);
+		self.sync_animations(world, seen, &mut ops);
+
+		if std::mem::take(&mut self.idle_assets) {
+			self.unload_unused(&mut ops);
+		}
+
 		ops
 	}
 
-	/// Brings one entity's node up to date, and returns whether it has one. An
-	/// entity that starts hidden gets a node when it is first shown.
+	/// Removes the nodes of entities that were despawned or lost what drew them,
+	/// and stops the clip of one that lost that.
+	fn sync_lost(&mut self, world: &World, seen: Seen, ops: &mut Vec<Op>) {
+		for &entity in seen.losses(world).unwrap_or_default() {
+			if !world.has_component::<Mesh3d>(entity) {
+				self.undraw((entity, Source::Model), ops);
+			}
+
+			if !world.has_component::<Transform>(entity) || !world.has_component::<Mesh>(entity) {
+				self.undraw((entity, Source::Cube), ops);
+			}
+
+			if !world.has_component::<WorldUiQuad>(entity) {
+				self.undraw((entity, Source::Panel), ops);
+			}
+
+			if !world.has_component::<Animation3d>(entity)
+				&& let Some(drawn) = self.drawn.get_mut(&(entity, Source::Model))
+			{
+				drawn.stop(ops);
+			}
+		}
+	}
+
+	/// Removes the node that `key` has, if it has one.
+	fn undraw(&mut self, key: (Entity, Source), ops: &mut Vec<Op>) {
+		if let Some(drawn) = self.drawn.remove(&key) {
+			self.remove(&drawn, ops);
+		}
+	}
+
+	/// Finds what is drawn between two fixed steps, with all that is under it.
+	fn list_gliding(&mut self, world: &World) {
+		std::mem::swap(&mut self.gliding, &mut self.glided);
+		self.gliding.clear();
+
+		if let Some(interpolation) = world.get::<Interpolation>() {
+			for entity in interpolation.moving() {
+				self.gliding.add(entity);
+			}
+		}
+
+		if let Some(family) = world.get::<Family>() {
+			family.add_descendants(&mut self.gliding);
+		}
+	}
+
+	/// Moves what is gliding, which moves every frame, and settles what was
+	/// until now.
+	fn sync_gliding(
+		&mut self,
+		world: &World,
+		placement: &mut Placement<'_>,
+		scene: &mut leptoskit_3d::World,
+		ops: &mut Vec<Op>,
+	) {
+		let rolls = [&mut self.gliding, &mut self.glided].map(std::mem::take);
+
+		for &entity in rolls.iter().flat_map(Roll::as_slice) {
+			if let Some(mesh) = world.get_component::<Mesh3d>(entity) {
+				self.place_model(entity, mesh, placement, scene, ops);
+			}
+
+			if let Some(mesh) = world.get_component::<Mesh>(entity)
+				&& let Some(local) = world.get_component::<Transform>(entity)
+			{
+				self.place_cube((entity, local, mesh), placement, scene, ops);
+			}
+		}
+
+		[self.gliding, self.glided] = rolls;
+	}
+
+	/// Brings up to date the models that changed after `seen`, or all of them.
+	fn sync_models(
+		&mut self,
+		world: &World,
+		seen: Option<Seen>,
+		placement: &mut Placement<'_>,
+		scene: &mut leptoskit_3d::World,
+		ops: &mut Vec<Op>,
+	) {
+		for_each_new::<Mesh3d, ()>(world, seen, |entity, mesh| {
+			self.place_model(entity, mesh, placement, scene, ops);
+		});
+
+		let Some(seen) = seen else {
+			return;
+		};
+		world.for_each_read_filtered::<(Entity, &Mesh3d), Changed<GlobalTransform>>(
+			seen.tick(),
+			|(entity, mesh)| {
+				if !self.gliding.contains(entity) {
+					self.place_model(entity, mesh, placement, scene, ops);
+				}
+			},
+		);
+		// Something above such an entity moves it, and leaves no mark on it.
+		world.for_each_read_filtered::<(Entity, &Mesh3d), Without<GlobalTransform>>(
+			0,
+			|(entity, mesh)| self.place_model(entity, mesh, placement, scene, ops),
+		);
+	}
+
+	fn place_model(
+		&mut self,
+		entity: Entity,
+		mesh: &Mesh3d,
+		placement: &mut Placement<'_>,
+		scene: &mut leptoskit_3d::World,
+		ops: &mut Vec<Op>,
+	) {
+		let look = Look {
+			asset: &mesh.asset,
+			matrix: placement.of(entity),
+			tint: mesh.tint,
+			visible: mesh.visible,
+		};
+		self.place((entity, Source::Model), &look, scene, ops);
+	}
+
+	/// Brings up to date the cubes that changed after `seen`, or all of them.
+	fn sync_cubes(
+		&mut self,
+		world: &World,
+		seen: Option<Seen>,
+		placement: &Placement<'_>,
+		scene: &mut leptoskit_3d::World,
+		ops: &mut Vec<Op>,
+	) {
+		for_each_new::<Transform, With<Mesh>>(world, seen, |entity, local| {
+			if let Some(mesh) = world.get_component::<Mesh>(entity) {
+				self.place_cube((entity, local, mesh), placement, scene, ops);
+			}
+		});
+
+		if seen.is_none() {
+			return;
+		}
+
+		for_each_new::<Mesh, ()>(world, seen, |entity, mesh| {
+			if let Some(local) = world.get_component::<Transform>(entity) {
+				self.place_cube((entity, local, mesh), placement, scene, ops);
+			}
+		});
+	}
+
+	fn place_cube(
+		&mut self,
+		(entity, local, mesh): (Entity, &Transform, &Mesh),
+		placement: &Placement<'_>,
+		scene: &mut leptoskit_3d::World,
+		ops: &mut Vec<Op>,
+	) {
+		let asset = self.cube(mesh.color);
+		let look = Look {
+			asset: &asset,
+			matrix: Mat4::from_translation(placement.position(entity, local))
+				* Mat4::from_scale(mesh.scale.into()),
+			tint: UNTINTED,
+			visible: true,
+		};
+		self.place((entity, Source::Cube), &look, scene, ops);
+	}
+
+	/// Brings every panel up to date. There are few, and what one shows changes
+	/// without its entity changing.
+	fn sync_panels(
+		&mut self,
+		world: &World,
+		placement: &mut Placement<'_>,
+		scene: &mut leptoskit_3d::World,
+		ops: &mut Vec<Op>,
+	) {
+		let store = world.get::<WorldUiStore>();
+		world.for_each_read::<(Entity, &WorldUiQuad)>(|(entity, quad)| {
+			let key = (entity, Source::Panel);
+			let asset = store
+				.and_then(|store| store.get(quad.panel))
+				.and_then(|panel| panel.asset(quad.unlit));
+
+			let Some(asset) = asset else {
+				self.undraw(key, ops);
+
+				return;
+			};
+			let size = Vec3::new(quad.width, quad.height, 1.0);
+			let look = Look {
+				asset,
+				matrix: placement.of(entity) * Mat4::from_scale(size),
+				tint: UNTINTED,
+				visible: quad.visible,
+			};
+			self.place(key, &look, scene, ops);
+		});
+	}
+
+	/// Brings one entity's node up to date. An entity that starts hidden gets a
+	/// node when it is first shown.
 	fn place(
 		&mut self,
 		key: (Entity, Source),
 		look: &Look<'_>,
 		scene: &mut leptoskit_3d::World,
 		ops: &mut Vec<Op>,
-	) -> bool {
+	) {
 		let asset = Arc::as_ptr(look.asset) as usize;
 
 		if let Some(drawn) = self.drawn.get_mut(&key)
@@ -269,7 +468,7 @@ impl SceneSync {
 				});
 			}
 
-			return true;
+			return;
 		}
 
 		// A node keeps the asset it was spawned with, so another model needs
@@ -279,7 +478,7 @@ impl SceneSync {
 		}
 
 		if !look.visible {
-			return false;
+			return;
 		}
 
 		let id = self.load(look.asset, scene);
@@ -308,7 +507,10 @@ impl SceneSync {
 				seen: self.syncs,
 			},
 		);
-		true
+
+		if key.1 == Source::Model {
+			self.arrived.push(key.0);
+		}
 	}
 
 	/// The scene's id for `asset`, counting one more node that shows it.
@@ -342,11 +544,12 @@ impl SceneSync {
 
 		if let Some(loaded) = self.assets.get_mut(&drawn.asset) {
 			loaded.users -= 1;
+			self.idle_assets |= loaded.users == 0;
 		}
 	}
 
-	/// Removes the nodes of entities this sync did not see: despawned, or
-	/// without the component that drew them.
+	/// Removes the nodes of entities that this sync, which looked at everything,
+	/// did not see.
 	fn remove_unseen(&mut self, ops: &mut Vec<Op>) {
 		let now = self.syncs;
 		let gone: Vec<Drawn> = self
@@ -379,39 +582,44 @@ impl SceneSync {
 		}
 	}
 
-	/// Plays, changes, and stops clips to match [`Animation3d`].
-	fn sync_animations(&mut self, world: &World, ops: &mut Vec<Op>) {
-		let mut playing = 0;
-		world.for_each_read::<(Entity, &Animation3d)>(|(entity, animation)| {
-			let Some(drawn) = self.drawn.get_mut(&(entity, Source::Model)) else {
-				return;
-			};
-			playing += 1;
-
-			if drawn.play.as_ref() != Some(&animation.0) {
-				warn_missing_clip(self.assets.get(&drawn.asset), &animation.0);
-				ops.push(Op::Play {
-					node: drawn.node,
-					play: animation.0.clone(),
-				});
-				drawn.play = Some(animation.0.clone());
-			}
+	/// Plays and changes clips to match every [`Animation3d`] that changed after
+	/// `seen` or whose model is new, or all of them.
+	fn sync_animations(&mut self, world: &World, seen: Option<Seen>, ops: &mut Vec<Op>) {
+		for_each_new::<Animation3d, ()>(world, seen, |entity, animation| {
+			self.play(entity, animation, ops);
 		});
-		let playing_nodes = self.drawn.values().filter(|drawn| drawn.play.is_some());
 
-		if playing_nodes.count() == playing {
+		if seen.is_none() {
+			let still = self
+				.drawn
+				.iter_mut()
+				.filter(|((entity, _), _)| !world.has_component::<Animation3d>(*entity));
+			still.for_each(|(_, drawn)| drawn.stop(ops));
+
 			return;
 		}
 
-		for ((entity, _), drawn) in &mut self.drawn {
-			if !world.has_component::<Animation3d>(*entity)
-				&& let Some(play) = drawn.play.take()
-			{
-				ops.push(Op::Stop {
-					node: drawn.node,
-					fade: play.fade,
-				});
+		for index in 0..self.arrived.len() {
+			let entity = self.arrived[index];
+
+			if let Some(animation) = world.get_component::<Animation3d>(entity) {
+				self.play(entity, animation, ops);
 			}
+		}
+	}
+
+	fn play(&mut self, entity: Entity, Animation3d(play): &Animation3d, ops: &mut Vec<Op>) {
+		let Some(drawn) = self.drawn.get_mut(&(entity, Source::Model)) else {
+			return;
+		};
+
+		if drawn.play.as_ref() != Some(play) {
+			warn_missing_clip(self.assets.get(&drawn.asset), play);
+			ops.push(Op::Play {
+				node: drawn.node,
+				play: play.clone(),
+			});
+			drawn.play = Some(play.clone());
 		}
 	}
 
@@ -463,15 +671,21 @@ impl SceneSync {
 		});
 	}
 
+	/// Sends the [`DirectionalLight3d`] with the lowest [`Entity`], and every
+	/// point and spot light.
 	fn sync_lights(&mut self, world: &World, placement: &mut Placement<'_>, ops: &mut Vec<Op>) {
-		let mut sun = DirectionalLight3d::default();
+		let mut lowest: Option<(Entity, DirectionalLight3d)> = None;
 		world.for_each_read::<(Entity, &DirectionalLight3d)>(|(entity, light)| {
-			sun = *light;
-
-			if let Some(matrix) = placement.find(entity) {
-				sun.direction = GlobalTransform(matrix).forward().to_array();
+			if lowest.is_none_or(|(lowest, _)| entity < lowest) {
+				lowest = Some((entity, *light));
 			}
 		});
+		let mut sun = lowest.map_or_else(DirectionalLight3d::default, |(_, light)| light);
+
+		if let Some(matrix) = lowest.and_then(|(entity, _)| placement.find(entity)) {
+			sun.direction = GlobalTransform(matrix).forward().to_array();
+		}
+
 		let light = Light {
 			direction: sun.direction,
 			color: sun.color,
@@ -619,6 +833,9 @@ mod tests {
 	use leptoskit_native::components::Text;
 
 	use super::*;
+	use crate::dice::Dice;
+	use crate::dice::change;
+	use crate::ecs::Time;
 	use crate::hierarchy::detach_parent;
 	use crate::hierarchy::propagate_transforms;
 	use crate::hierarchy::set_parent;
@@ -658,6 +875,19 @@ mod tests {
 			self.scene.take_events();
 			self.scene.advance(1.0 / 60.0);
 			ops
+		}
+
+		/// The link that syncing the world to a new scene gives.
+		fn started_over(&mut self) -> SceneSync {
+			let mut fresh = Self {
+				world: std::mem::take(&mut self.world),
+				scene: SceneSync::scene(),
+				sync: SceneSync::default(),
+				painted: 0,
+			};
+			fresh.frame();
+			self.world = fresh.world;
+			fresh.sync
 		}
 
 		fn node(&self, entity: Entity) -> NodeId {
@@ -1045,6 +1275,215 @@ mod tests {
 		rig.world.despawn(second);
 		rig.frame();
 		assert_near(seen_from(&rig), 3.0);
+	}
+
+	#[test]
+	fn the_lowest_sun_shines_wherever_it_is_stored() {
+		let mut rig = Rig::new();
+		let sun = |intensity| DirectionalLight3d {
+			intensity,
+			..DirectionalLight3d::default()
+		};
+		let first = rig.world.spawn((sun(1.0),));
+		let second = rig.world.spawn((sun(2.0),));
+		let shines = |rig: &Rig| rig.sync.sent.light.unwrap().intensity;
+		rig.frame();
+		assert_near(shines(&rig), 1.0);
+
+		// Stored after the second from now on, and before it again.
+		for _ in 0..2 {
+			rig.world.insert_component(first, 7_u8);
+			rig.frame();
+			assert_near(shines(&rig), 1.0);
+			rig.world.remove_component::<u8>(first);
+			rig.frame();
+			assert_near(shines(&rig), 1.0);
+		}
+
+		// Its own entity turns it, and no other's does.
+		let from_transform = |rig: &Rig| rig.sync.sent.light.unwrap().direction;
+		rig.world.insert_component(second, Transform3d::IDENTITY);
+		rig.frame();
+		assert_eq!(from_transform(&rig), sun(1.0).direction);
+
+		rig.world.despawn(first);
+		rig.frame();
+		assert_near(shines(&rig), 2.0);
+		assert_eq!(from_transform(&rig), [0.0, 0.0, -1.0]);
+	}
+
+	/// Changes how something in `world` looks, in one of the ways a game can.
+	fn restyle(world: &mut World, entities: &[Entity], models: &[Arc<Asset>], dice: &mut Dice) {
+		let Some(entity) = dice.pick(entities) else {
+			return;
+		};
+
+		match dice.roll(12) {
+			0..4 => {
+				let mut mesh = Mesh3d::new(Arc::clone(&models[dice.roll(models.len())]));
+				mesh.visible = dice.roll(4) > 0;
+				world.insert_component(entity, mesh);
+			}
+			4 => {
+				world.remove_component::<Mesh3d>(entity);
+			}
+			5 => repaint(world, entity, dice),
+			6 => {
+				world.insert_component(
+					entity,
+					Mesh {
+						color: [dice.roll(3) as u8, 0, 0, 255],
+						scale: [1.0; 3],
+					},
+				);
+			}
+			7 => {
+				world.remove_component::<Mesh>(entity);
+			}
+			8 | 9 => {
+				let clip = ["walk", "run"][dice.roll(2)];
+				world.insert_component(entity, Animation3d(Play::new(clip)));
+			}
+			10 => {
+				world.remove_component::<Animation3d>(entity);
+			}
+			_ => lift(world, entity, dice),
+		}
+	}
+
+	fn repaint(world: &mut World, entity: Entity, dice: &mut Dice) {
+		if let Some(mesh) = world.get_component_mut::<Mesh3d>(entity) {
+			mesh.visible = !mesh.visible;
+			mesh.tint[0] = dice.roll(3) as f32 * 0.5;
+		}
+	}
+
+	fn lift(world: &mut World, entity: Entity, dice: &mut Dice) {
+		if let Some(local) = world.get_component_mut::<Transform>(entity) {
+			local.position[1] = dice.roll(9) as f32;
+		}
+	}
+
+	/// What the scene shows of each entity.
+	fn shown(sync: &SceneSync) -> Vec<String> {
+		let shown = sync.drawn.iter().filter(|(_, drawn)| drawn.visible);
+		let mut shown: Vec<String> = shown
+			.map(|((entity, source), drawn)| {
+				let Drawn {
+					asset,
+					matrix,
+					tint,
+					play,
+					..
+				} = drawn;
+				// A cube's model is made anew for each scene.
+				let asset = match source {
+					Source::Cube => sync.cubes.iter().find_map(|(color, cube)| {
+						(Arc::as_ptr(cube) as usize == *asset).then(|| format!("{color:?}"))
+					}),
+					_ => Some(format!("{asset}")),
+				};
+				format!("{entity} {source:?} {asset:?} {matrix} {tint:?} {play:?}")
+			})
+			.collect();
+		shown.sort_unstable();
+		shown
+	}
+
+	/// A frame of a game that changes things before, in and after a step.
+	fn play(world: &mut World, entities: &mut Vec<Entity>, models: &[Arc<Asset>], dice: &mut Dice) {
+		let mut change_a_few = |world: &mut World, dice: &mut Dice| {
+			for _ in 0..dice.roll(4) {
+				change(world, entities, dice);
+				restyle(world, entities, models, dice);
+			}
+		};
+		change_a_few(world, dice);
+
+		if dice.roll(3) > 0 {
+			Interpolation::before_step(world);
+			change_a_few(world, dice);
+			Interpolation::after_step(world);
+		}
+
+		world.get_mut::<Time>().unwrap().alpha = dice.roll(5) as f32 / 5.0;
+		Interpolation::after_steps(world);
+
+		if dice.roll(3) == 0 {
+			change_a_few(world, dice);
+		}
+	}
+
+	fn follow_changes(seed: u64, models: &[Arc<Asset>]) {
+		let mut dice = Dice::new(seed);
+		let mut rig = Rig::new();
+		rig.world.insert(Interpolation::default());
+		rig.world.insert(Time::default());
+		let mut entities = Vec::new();
+
+		for frame in 0..80 {
+			play(&mut rig.world, &mut entities, models, &mut dice);
+			rig.frame();
+			let expected = shown(&rig.started_over());
+			assert_eq!(shown(&rig.sync), expected, "seed {seed}, frame {frame}");
+
+			let drawn = rig.sync.drawn.len();
+			let mut users = rig.sync.assets.values().map(|asset| asset.users);
+			assert_eq!(rig.scene.node_count(), drawn);
+			assert_eq!(users.clone().sum::<usize>(), drawn);
+			assert!(users.all(|users| users > 0));
+		}
+	}
+
+	#[test]
+	fn following_changes_shows_what_starting_over_shows() {
+		let models = [ball(), ball(), ball()];
+
+		for seed in 0..30 {
+			follow_changes(seed, &models);
+		}
+	}
+
+	#[test]
+	fn another_world_takes_the_place_of_the_last() {
+		let mut rig = Rig::new();
+		let ball = ball();
+		let old = rig.world.spawn((at(0.0), Mesh3d::new(Arc::clone(&ball))));
+		rig.frame();
+
+		let mut next = World::new();
+		let new = next.spawn((at(3.0), Mesh3d::new(ball)));
+		assert_eq!(old, new, "the worlds count alike");
+		next.spawn((at(5.0),));
+		rig.world = next;
+		rig.frame();
+		assert_eq!(rig.scene.node_count(), 1);
+		assert_eq!(rig.under(3.0), Some(rig.node(new)));
+
+		rig.world = World::new();
+		rig.frame();
+		assert_eq!(rig.scene.node_count(), 0);
+	}
+
+	#[test]
+	fn a_scene_survives_more_losses_than_are_remembered() {
+		let mut rig = Rig::new();
+		let ball = ball();
+		let gone = rig.world.spawn((at(0.0), Mesh3d::new(Arc::clone(&ball))));
+		let kept = rig.world.spawn((at(3.0), Mesh3d::new(ball)));
+		rig.frame();
+		let node = rig.node(kept);
+
+		rig.world.despawn(gone);
+
+		for _ in 0..5000 {
+			let spark = rig.world.spawn((at(0.0),));
+			rig.world.despawn(spark);
+		}
+
+		assert_eq!(rig.frame().len(), 1);
+		assert_eq!(rig.scene.node_count(), 1);
+		assert_eq!(rig.node(kept), node);
 	}
 
 	#[test]

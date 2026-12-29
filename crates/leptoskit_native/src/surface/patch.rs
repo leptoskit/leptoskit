@@ -477,7 +477,7 @@ fn can_splice_memos(previous: &Element, next: &Element) -> bool {
 				.any(|child| child.keying.key().is_some());
 
 		if keyed {
-			let committed: std::collections::HashMap<
+			let mut committed: std::collections::HashMap<
 				std::num::NonZeroU64,
 				&Element,
 				crate::hash::FastHash,
@@ -488,10 +488,8 @@ fn can_splice_memos(previous: &Element, next: &Element) -> bool {
 				.collect();
 
 			for child in &next.children {
-				let before = child
-					.keying
-					.key()
-					.and_then(|key| committed.get(&key).copied());
+				// Only the first of a repeated key is matched.
+				let before = child.keying.key().and_then(|key| committed.remove(&key));
 				pending.push((before, child));
 			}
 		} else {

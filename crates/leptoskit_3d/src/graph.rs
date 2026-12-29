@@ -1180,6 +1180,50 @@ mod tests {
 		}
 	}
 
+	/// Small textures never come near the pool's limit in bytes, so their
+	/// number is limited too.
+	#[cfg(not(target_arch = "wasm32"))]
+	#[test]
+	fn only_a_crowd_of_small_textures_goes_and_only_when_long_unused() {
+		let Some(gpu) = device() else { return };
+		let widths = |pool: &TransientTexturePool| {
+			let widths = pool.textures.iter().map(|entry| entry.texture.width());
+			widths.collect::<Vec<_>>()
+		};
+
+		// Eight can wait for as long as they like.
+		let mut pool = TransientTexturePool::new();
+
+		for width in 1..=8 {
+			pool.realize(gpu.device(), &picture(width, 16));
+		}
+
+		for _ in 0..200 {
+			pool.realize(gpu.device(), &picture(100, 16));
+		}
+
+		assert_eq!(widths(&pool), [1, 2, 3, 4, 5, 6, 7, 8, 100]);
+
+		// Nine are a crowd, once the first has not been used for 60 frames.
+		let mut pool = TransientTexturePool::new();
+
+		for width in 1..=9 {
+			pool.realize(gpu.device(), &picture(width, 16));
+		}
+
+		while pool.frame < 61 {
+			let slots = pool.realize(gpu.device(), &picture(100, 16));
+			assert_eq!(widths(&pool), [1, 2, 3, 4, 5, 6, 7, 8, 9, 100]);
+			assert_eq!(pool.texture(slots[0]).width(), 100);
+		}
+
+		for _ in 0..200 {
+			let slots = pool.realize(gpu.device(), &picture(100, 16));
+			assert_eq!(widths(&pool), [2, 3, 4, 5, 6, 7, 8, 9, 100]);
+			assert_eq!(pool.texture(slots[0]).width(), 100, "it moved up a place");
+		}
+	}
+
 	#[test]
 	fn detects_unknown_resource_and_preserves_exported_sinks() {
 		let mut graph = RenderGraph::new();

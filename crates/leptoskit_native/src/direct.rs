@@ -340,24 +340,31 @@ impl<B: NativeBackend> DirectHost<B> {
 	pub fn render(&mut self) -> Result<(), ControlTreeError> {
 		let viewport = self.current_viewport();
 		let _viewport = ViewportGuard::enter(viewport);
-		let can_memo = self.surface.can_keep_memos();
+		let Self {
+			surface,
+			owner,
+			state,
+			probe,
+			view,
+			root_tracked,
+			sent_appearance,
+			..
+		} = self;
 
-		if can_memo {
-			crate::memo::begin(self.surface.collect_memos());
-			let element = self.build_tree();
-			crate::memo::close();
+		surface.try_set_root_with(|| {
+			probe.clear();
+			probe.tracked.store(false, Ordering::Relaxed);
+			probe.dirty.store(false, Ordering::Relaxed);
 
-			let committed = self.surface.try_set_owned_root_with_memos(element);
-			crate::memo::end();
+			let mut element =
+				owner.with(|| state.build(|| probe.this.with_observer(|| build_resolved(view))));
 
-			if !committed? {
-				let full = self.build_tree();
-				self.surface.try_set_owned_root(full)?;
-			}
-		} else {
-			let element = self.build_tree();
-			self.surface.try_set_owned_root(element)?;
-		}
+			let appearance = crate::appearance::chosen();
+			element.props.appearance = appearance;
+			*sent_appearance = appearance;
+			*root_tracked = probe.tracked.load(Ordering::Relaxed);
+			element
+		})?;
 
 		self.dispatch_layout_changes()?;
 		Ok(())
@@ -450,34 +457,6 @@ impl<B: NativeBackend> DirectHost<B> {
 		(size.width > 0.0 || size.height > 0.0).then_some((size.width, size.height))
 	}
 
-	fn build_tree(&mut self) -> Element {
-		self.probe.clear();
-		self.probe.tracked.store(false, Ordering::Relaxed);
-		self.probe.dirty.store(false, Ordering::Relaxed);
-
-		let probe = Arc::clone(&self.probe);
-		let state = self.state.clone();
-		let view = &mut self.view;
-
-		let mut element = self.owner.with(|| {
-			state.build(|| {
-				probe.this.with_observer(|| {
-					crate::reactive::defer_regions_scope(|| {
-						let mut element = (view)();
-						resolve_direct_reactive(&mut element);
-						element
-					})
-				})
-			})
-		});
-
-		let appearance = crate::appearance::chosen();
-		element.props.appearance = appearance;
-		self.sent_appearance = appearance;
-		self.root_tracked = self.probe.tracked.load(Ordering::Relaxed);
-		element
-	}
-
 	fn dispatch_layout_changes(&mut self) -> Result<(), ControlTreeError> {
 		let changes = self.surface.take_layout_changes();
 
@@ -503,6 +482,15 @@ impl<B: NativeBackend> Drop for DirectHost<B> {
 		self.probe.clear();
 		self.owner.cleanup();
 	}
+}
+
+/// What `view` shows, with its deferred reactive regions and bindings resolved.
+fn build_resolved(view: &mut dyn FnMut() -> Element) -> Element {
+	crate::reactive::defer_regions_scope(|| {
+		let mut element = view();
+		resolve_direct_reactive(&mut element);
+		element
+	})
 }
 
 /// Expands deferred reactive regions (`For`, `Show`) and subscribes element

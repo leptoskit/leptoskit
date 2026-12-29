@@ -15,6 +15,8 @@ use crate::ecs::Time;
 use crate::ecs::Without;
 use crate::ecs::hash::FastMap;
 use crate::ecs::hash::FastSet;
+use crate::ecs::history::Seen;
+use crate::ecs::history::for_each_new;
 use crate::hierarchy::GlobalTransform;
 use crate::hierarchy::Parent;
 use crate::hierarchy::Transform3d;
@@ -41,7 +43,11 @@ const MAX_DEPTH: usize = 1024;
 /// measured from different places, and there is no way between them.
 #[derive(Debug, Default)]
 pub struct Interpolation {
-	before: Vec<Standing>,
+	/// Where every entity stood when it was last looked at, which is only when
+	/// it has changed.
+	standing: FastMap<Entity, Standing>,
+	/// What `standing` is up to date with, `None` before the first step.
+	seen: Option<Seen>,
 	moving: FastMap<Entity, Moving>,
 	snapped: FastSet<Entity>,
 	/// [`Time::alpha`](crate::Time::alpha) for the steps `moving` is from. The
@@ -50,12 +56,22 @@ pub struct Interpolation {
 	alpha: f32,
 }
 
-/// Where an entity stood before a fixed step.
+/// An entity's local transform, and the parent it names, which may be gone.
 #[derive(Debug, Clone, Copy)]
 struct Standing {
-	entity: Entity,
 	local: Transform3d,
 	parent: Option<Entity>,
+}
+
+impl Standing {
+	/// Where `entity` stands now, unless it has no local transform, the
+	/// position-only [`Transform`] included.
+	fn of(world: &World, entity: Entity) -> Option<Self> {
+		Some(Self {
+			local: local(world, entity)?,
+			parent: world.get_component::<Parent>(entity).map(|parent| parent.0),
+		})
+	}
 }
 
 /// Where an entity stood on either side of the last fixed step, under one
@@ -79,58 +95,74 @@ impl Interpolation {
 		self.alpha
 	}
 
-	/// Remembers every local transform before the frame's last fixed step.
+	/// Catches up with what has changed before the frame's last fixed step.
 	pub(crate) fn before_step(world: &mut World) {
-		let Some(mut state) = world.remove_resource::<Self>() else {
+		let Some(mut state) = world.get_mut::<Self>().map(std::mem::take) else {
 			return;
 		};
+		let seen = state.seen.filter(|seen| seen.losses(world).is_some());
+
+		if seen.is_none() {
+			state.standing.clear();
+		}
+
+		for_each_change(world, seen, |entity| {
+			state.stand(entity, Standing::of(world, entity));
+		});
 		state.snapped.clear();
-		state.before.clear();
-		for_each_local(world, |standing| state.before.push(standing));
-		world.insert(state);
+		state.seen = Some(Seen::all(world));
+		*world.get_or_insert_default() = state;
 	}
 
 	/// Keeps the entities that step moved.
 	pub(crate) fn after_step(world: &mut World) {
-		let Some(mut state) = world.remove_resource::<Self>() else {
+		let Some(mut state) = world.get_mut::<Self>().map(std::mem::take) else {
 			return;
 		};
+		let lost = state.seen.and_then(|seen| seen.losses(world));
 		state.moving.clear();
 
-		// Entities usually keep their order through a step, so each finds its
-		// earlier transform at its own index. The map is built only when one
-		// does not.
-		let mut index = 0;
-		let mut by_entity: Option<FastMap<Entity, Standing>> = None;
-		for_each_local(world, |after| {
-			let before = match state.before.get(index) {
-				Some(before) if before.entity == after.entity => Some(*before),
-				_ => by_entity
-					.get_or_insert_with(|| {
-						let standing = state.before.iter();
-						standing.map(|before| (before.entity, *before)).collect()
-					})
-					.get(&after.entity)
-					.copied(),
+		for_each_change(world, state.seen, |entity| {
+			let after = Standing::of(world, entity);
+			let before = state.stand(entity, after);
+			let (Some(before), Some(after)) = (before, after) else {
+				return;
 			};
-			index += 1;
+			// A parent that this step despawned was there before it.
+			let parent = before.parent.filter(|parent| {
+				world.is_alive(*parent) || lost.is_none_or(|lost| lost.contains(parent))
+			});
 
-			if let Some(before) = before
-				&& before.local != after.local
-				&& before.parent == after.parent
-				&& !state.snapped.contains(&after.entity)
+			if before.local != after.local
+				&& parent == after.parent.filter(|parent| world.is_alive(*parent))
+				&& !state.snapped.contains(&entity)
 			{
 				state.moving.insert(
-					after.entity,
+					entity,
 					Moving {
 						from: before.local,
 						to: after.local,
-						parent: after.parent,
+						parent,
 					},
 				);
 			}
 		});
-		world.insert(state);
+		// Without knowing what is gone, the next step starts over.
+		state.seen = lost.is_some().then(|| Seen::all(world));
+		*world.get_or_insert_default() = state;
+	}
+
+	/// Remembers where `entity` stands, and returns where it stood.
+	fn stand(&mut self, entity: Entity, standing: Option<Standing>) -> Option<Standing> {
+		match standing {
+			Some(standing) => self.standing.insert(entity, standing),
+			None => self.standing.remove(&entity),
+		}
+	}
+
+	/// The entities the last fixed step moved.
+	pub(crate) fn moving(&self) -> impl Iterator<Item = Entity> + '_ {
+		self.moving.keys().copied()
 	}
 
 	/// Moves the picture to where the frame's steps have left the time.
@@ -163,37 +195,29 @@ impl Interpolation {
 	}
 }
 
-/// Visits every entity with a local transform, the position-only
-/// [`Transform`] included.
-fn for_each_local(world: &World, mut visit: impl FnMut(Standing)) {
-	let free = |entity, local| Standing {
-		entity,
-		local,
-		parent: None,
-	};
-	let held = |entity, local, parent: &Parent| Standing {
-		entity,
-		local,
-		parent: world.is_alive(parent.0).then_some(parent.0),
-	};
+/// Visits every entity whose local transform or parent may have changed since a
+/// look that has `seen` that much, some of them more than once.
+fn for_each_change(world: &World, seen: Option<Seen>, mut visit: impl FnMut(Entity)) {
+	for_each_new::<Transform3d, ()>(world, seen, |entity, _| visit(entity));
+	for_each_new::<Transform, Without<Transform3d>>(world, seen, |entity, _| visit(entity));
+	for_each_new::<Parent, ()>(world, seen, |entity, _| visit(entity));
 
-	world.for_each_read_filtered::<(Entity, &Transform3d), Without<Parent>>(
-		0,
-		|(entity, local)| {
-			visit(free(entity, *local));
-		},
-	);
-	world.for_each_read::<(Entity, &Transform3d, &Parent)>(|(entity, local, parent)| {
-		visit(held(entity, *local, parent));
-	});
-	world.for_each_read_filtered::<(Entity, &Transform), (Without<Transform3d>, Without<Parent>)>(
-		0,
-		|(entity, local)| visit(free(entity, Transform3d::from(*local))),
-	);
-	world.for_each_read_filtered::<(Entity, &Transform, &Parent), Without<Transform3d>>(
-		0,
-		|(entity, local, parent)| visit(held(entity, Transform3d::from(*local), parent)),
-	);
+	for &entity in seen.and_then(|seen| seen.losses(world)).unwrap_or_default() {
+		visit(entity);
+	}
+}
+
+/// The local transform of `entity`, from its position alone if that is all it
+/// has.
+fn local(world: &World, entity: Entity) -> Option<Transform3d> {
+	world
+		.get_component::<Transform3d>(entity)
+		.copied()
+		.or_else(|| {
+			world
+				.get_component::<Transform>(entity)
+				.map(|local| Transform3d::from(*local))
+		})
 }
 
 /// Answers where each entity is drawn this frame, and so where a pointer finds
@@ -242,17 +266,6 @@ impl<'a> Placement<'a> {
 			.translation
 	}
 
-	fn local(&self, entity: Entity) -> Option<Transform3d> {
-		self.world
-			.get_component::<Transform3d>(entity)
-			.copied()
-			.or_else(|| {
-				self.world
-					.get_component::<Transform>(entity)
-					.map(|local| Transform3d::from(*local))
-			})
-	}
-
 	fn parent(&self, entity: Entity) -> Option<Entity> {
 		self.world
 			.get_component::<Parent>(entity)
@@ -266,7 +279,7 @@ impl<'a> Placement<'a> {
 			return Some(global.0);
 		}
 
-		if let Some(local) = self.local(entity) {
+		if let Some(local) = local(self.world, entity) {
 			return Some(local.to_matrix());
 		}
 
@@ -284,7 +297,7 @@ impl<'a> Placement<'a> {
 			return *matrix;
 		}
 
-		let local = self.local(entity);
+		let local = local(self.world, entity);
 		let parent = self.parent(entity).filter(|_| depth < MAX_DEPTH);
 		let moved = local.and_then(|local| interpolation.between(entity, &local, parent));
 		let parent_moved = parent.and_then(|parent| self.interpolated(parent, depth + 1));
@@ -305,6 +318,8 @@ mod tests {
 	use glam::Quat;
 
 	use super::*;
+	use crate::dice::Dice;
+	use crate::dice::change_a_few;
 	use crate::ecs::GameApp;
 	use crate::ecs::Stage;
 	use crate::hierarchy::detach_parent;
@@ -500,5 +515,80 @@ mod tests {
 		app.update(0.1);
 		app.update(0.05);
 		assert_near(drawn(&mut app, entity), Vec3::X);
+	}
+
+	fn stands(world: &World, entities: &[Entity]) -> Vec<Option<Standing>> {
+		let standing = entities.iter().map(|entity| {
+			let mut standing = Standing::of(world, *entity)?;
+			standing.parent = standing.parent.filter(|parent| world.is_alive(*parent));
+			Some(standing)
+		});
+		standing.collect()
+	}
+
+	fn follow_changes(seed: u64) {
+		let mut dice = Dice::new(seed);
+		let mut world = World::new();
+		world.insert(Interpolation::default());
+		let mut entities = Vec::new();
+
+		for frame in 0..60 {
+			change_a_few(&mut world, &mut entities, &mut dice, 4);
+			Interpolation::before_step(&mut world);
+			let before = stands(&world, &entities);
+			let stood = entities.clone();
+			change_a_few(&mut world, &mut entities, &mut dice, 6);
+			Interpolation::after_step(&mut world);
+			let after = stands(&world, &stood);
+			let state = world.get::<Interpolation>().unwrap();
+			let mut moved = 0;
+
+			for ((entity, before), after) in stood.iter().zip(before).zip(after) {
+				let expected = before.zip(after).filter(|(before, after)| {
+					before.local != after.local && before.parent == after.parent
+				});
+				let found = state.moving.get(entity);
+				moved += usize::from(found.is_some());
+				assert_eq!(
+					found.map(|moving| (moving.from, moving.to, moving.parent)),
+					expected.map(|(before, after)| (before.local, after.local, after.parent)),
+					"seed {seed}, frame {frame}: {entity}"
+				);
+			}
+
+			let standing = stands(&world, &entities);
+			assert_eq!(moved, state.moving.len());
+			assert_eq!(state.standing.len(), standing.iter().flatten().count());
+		}
+	}
+
+	/// Every entity a step moves, found by comparing all of them.
+	#[test]
+	fn following_changes_finds_what_comparing_everything_finds() {
+		(0..40).for_each(follow_changes);
+	}
+
+	#[test]
+	fn an_entity_goes_on_smoothly_through_more_losses_than_are_remembered() {
+		let mut app = sliding();
+		let entity = app.world_mut().spawn((Transform3d::IDENTITY, Slides(1.0)));
+		app.add_fn(Stage::FixedUpdate, "burst", |world| {
+			for _ in 0..5000 {
+				let spark = world.spawn((Transform3d::IDENTITY,));
+				world.despawn(spark);
+			}
+		});
+		app.update(0.05);
+
+		for step in 0..3 {
+			app.update(0.1);
+			assert_near(
+				drawn(&mut app, entity),
+				Vec3::new(step as f32 + 0.5, 0.0, 0.0),
+			);
+		}
+
+		let state = app.world().get::<Interpolation>().unwrap();
+		assert_eq!(state.standing.len(), 1);
 	}
 }
