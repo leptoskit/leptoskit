@@ -739,6 +739,33 @@ impl Step {
 		)
 	}
 
+	/// Refuses what no device could do, before the first step runs.
+	fn check(&self) -> Result<(), Error> {
+		match self {
+			Self::PressKey {
+				times: Some(times), ..
+			} if !(1..=MAX_PRESSES).contains(times) => Err(Error::Configuration(format!(
+				"a key is pressed once up to {MAX_PRESSES} times in one step"
+			))),
+			Self::Wait { milliseconds } if *milliseconds > MAX_WAIT_MILLISECONDS => {
+				Err(Error::Configuration(format!(
+					"wait cannot exceed {MAX_WAIT_MILLISECONDS} milliseconds"
+				)))
+			}
+			Self::ExpectVisible {
+				locator: Locator::Ref(_),
+			}
+			| Self::ExpectAbsent {
+				locator: Locator::Ref(_),
+			}
+			| Self::ExpectText {
+				locator: Locator::Ref(_),
+				..
+			} => Err(refs::expectation_error()),
+			_ => Ok(()),
+		}
+	}
+
 	/// The step that does the same on an Android device through `adb`, for a
 	/// step that otherwise goes through a driver.
 	fn without_driver(&self) -> Option<Self> {
@@ -944,37 +971,7 @@ impl Document {
 			}
 		}
 
-		for step in &self.steps {
-			match step {
-				Step::PressKey {
-					times: Some(times), ..
-				} if !(1..=MAX_PRESSES).contains(times) => {
-					return Err(Error::Configuration(format!(
-						"a key is pressed once up to {MAX_PRESSES} times in one step"
-					)));
-				}
-
-				Step::Wait { milliseconds } if *milliseconds > MAX_WAIT_MILLISECONDS => {
-					return Err(Error::Configuration(format!(
-						"wait cannot exceed {MAX_WAIT_MILLISECONDS} milliseconds"
-					)));
-				}
-
-				Step::ExpectVisible {
-					locator: Locator::Ref(_),
-				}
-				| Step::ExpectAbsent {
-					locator: Locator::Ref(_),
-				}
-				| Step::ExpectText {
-					locator: Locator::Ref(_),
-					..
-				} => return Err(refs::expectation_error()),
-				_ => {}
-			}
-		}
-
-		Ok(())
+		self.steps.iter().try_for_each(Step::check)
 	}
 }
 

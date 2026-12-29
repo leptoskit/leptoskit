@@ -24,9 +24,9 @@ const PATIENCE: Duration = Duration::from_secs(3);
 /// The folder and the name in a path, if `text` is one that starts at the top
 /// or at home.
 fn split(text: &str) -> Option<(&str, &str)> {
-	let at = text.rfind('/')?;
+	let slash = text.rfind('/')?;
 	let is_path = text.starts_with('/') || text.starts_with("~/");
-	is_path.then(|| text.split_at(at + 1))
+	is_path.then(|| text.split_at(slash + 1))
 }
 
 fn has(screen: &SnapshotResult, id: &str) -> bool {
@@ -49,16 +49,16 @@ impl ExecutionContext {
 			&self.read_tree(&SnapshotOptions::default(), false)?.0,
 			FOLDER,
 		);
-		let Some((folder, name)) = split(text) else {
-			return if is_covered {
-				Err(Error::Configuration(
+		let (folder, name) = match split(text) {
+			Some(parts) => parts,
+			None if is_covered => {
+				return Err(Error::Configuration(
 					"the panel's field for a folder is open over this one and takes what is typed. \
 					 `enter` goes to the folder in it, and `escape` closes it"
 						.to_owned(),
-				))
-			} else {
-				Ok(None)
-			};
+				));
+			}
+			None => return Ok(None),
 		};
 
 		if !is_covered {

@@ -91,18 +91,19 @@ impl ExecutionContext {
 
 	/// Leaves the session with one app for that with another.
 	fn turn_to(&mut self, application: Application) -> Result<(), Error> {
-		if self.target.application.as_ref() != Some(&application) {
-			if let Some(driver) = self.driver.take() {
-				driver.close(None)?;
-			}
-
-			self.tunnel = None;
-			self.refs = None;
-			self.motion = None;
-			self.seen = None;
-			self.target.application = Some(application);
+		if self.target.application.as_ref() == Some(&application) {
+			return self.remember_application();
 		}
 
+		if let Some(driver) = self.driver.take() {
+			driver.close(None)?;
+		}
+
+		self.tunnel = None;
+		self.refs = None;
+		self.motion = None;
+		self.seen = None;
+		self.target.application = Some(application);
 		self.remember_application()
 	}
 

@@ -62,13 +62,6 @@ const OPENING: Duration = Duration::from_secs(8);
 const REACTION: Duration = Duration::from_millis(400);
 const SLOW_REACTION: Duration = Duration::from_millis(1200);
 
-/// What a snapshot ends with when a click on an element of a Mac's app did
-/// nothing. Apple's Chess, for one, lists its squares upside down.
-const NOTHING_CHANGED: &str = "… nothing that the app lists changed after the click. Look at a \
-                               `screenshot`: the app may show more than it lists, or list an \
-                               element in the wrong place. `tap_point` (`tap --at X,Y`) clicks \
-                               where the picture shows it";
-
 /// Names an error lists when nothing matched.
 const MAX_LISTED_NAMES: usize = 20;
 
@@ -410,7 +403,7 @@ impl ExecutionContext {
 		Ok(StepValue {
 			artifact,
 			..StepValue::text(if is_idle {
-				format!("{}\n{NOTHING_CHANGED}", rendered.output)
+				after_an_idle_click(&rendered.output)
 			} else {
 				rendered.output
 			})
@@ -972,6 +965,16 @@ impl ExecutionContext {
 		self.seen = before;
 		Ok(found.again(&screen).and_then(|entry| entry.value.clone()))
 	}
+}
+
+/// A snapshot after a click on an element of a Mac's app that did nothing.
+/// Apple's Chess, for one, lists its squares upside down.
+fn after_an_idle_click(shown: &str) -> String {
+	format!(
+		"{shown}\n… nothing that the app lists changed after the click. Look at a `screenshot`: \
+		 the app may show more than it lists, or list an element in the wrong place. `tap_point` \
+		 (`tap --at X,Y`) clicks where the picture shows it"
+	)
 }
 
 /// Whether an input shows the text that was typed without some of its letters.
