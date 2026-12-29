@@ -2,12 +2,33 @@
 // environment on a surface, for plain and extended glTF materials. Reads no
 // textures but the environment's.
 
+// What the surface's colour and metal, and the material's strength of
+// reflection, make of it.
+fn surface_reflectance(surface: Surface) -> Reflectance {
+	let base = surface.base.rgb;
+	let metallic = surface.metallic;
+	var transmission = 0.0;
+	var specular = vec3<f32>(0.04);
+	var edge = 1.0;
+	if ((material.flags.z & 65536u) != 0u) {
+		let ior = material.clearcoat_ior_spec.z;
+		let r_ior = (ior - 1.0) / max(ior + 1.0, 1.0e-4);
+		transmission = material.transmission_vol.x;
+		edge = material.clearcoat_ior_spec.w;
+		specular = min(vec3<f32>(r_ior * r_ior) * material.specular_color_aniso.rgb, vec3<f32>(1.0)) * edge;
+	}
+	return Reflectance(
+		base * (1.0 - metallic) * (1.0 - transmission),
+		mix(specular, base, metallic),
+		mix(edge, 1.0, metallic),
+	);
+}
+
 fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>) -> vec3<f32> {
 	let n = surface.n;
 	let roughness = surface.roughness;
 	let alpha = roughness * roughness;
-	let diffuse_color = surface.base.rgb * (1.0 - surface.metallic);
-	let specular_color = mix(vec3<f32>(0.04), surface.base.rgb, surface.metallic);
+	let reflectance = surface_reflectance(surface);
 	let n_dot_v = clamp(dot(n, v), 1.0e-4, 1.0);
 
 	let l = globals.light_direction.xyz;
@@ -15,33 +36,34 @@ fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>) -> vec3<f32> {
 	let n_dot_l = clamp(dot(n, l), 0.0, 1.0);
 	let n_dot_h = clamp(dot(n, h), 0.0, 1.0);
 	let v_dot_h = clamp(dot(v, h), 0.0, 1.0);
-	let fresnel = specular_color + (1.0 - specular_color) * pow(1.0 - v_dot_h, 5.0);
+	let fresnel = fresnel_schlick(reflectance.specular, reflectance.edge, v_dot_h);
 	let specular = distribution(n_dot_h, alpha) * visibility(n_dot_v, n_dot_l, alpha) * fresnel;
 	let sun = sun_visibility(in.world_depth.xyz, surface.geo_n, in.world_depth.w);
-	let direct = (diffuse_color * (1.0 - fresnel) / PI + specular)
-		* globals.light_color.rgb * globals.light_direction.w * n_dot_l * sun;
+	let direct = (reflectance.diffuse * (1.0 - fresnel) / PI + specular)
+		* globals.light_color.rgb * globals.light_direction.w * n_dot_l * bump_light(n, surface.geo_n, l) * sun;
 	let punctual = punctual_light(
 		in.world_depth.xyz,
 		in.clip.xy,
 		in.world_depth.w,
 		n,
+		surface.geo_n,
 		v,
-		diffuse_color,
-		specular_color,
+		reflectance,
 		alpha,
 		n_dot_v,
 	);
 
 	let strength = globals.light_color.w;
 	let r = reflect(-v, n);
-	let prefiltered = sky_radiance(r, roughness);
-	let ambient = (diffuse_color * irradiance(n) + prefiltered * environment_brdf(specular_color, roughness, n_dot_v))
-		* strength * surface.ao;
+	let reflected = sky_radiance(r, roughness)
+		* environment_brdf(reflectance.specular, reflectance.edge, roughness, n_dot_v)
+		* reflection_occlusion(r, v, surface.geo_n, n_dot_v, roughness, surface.ao);
+	let ambient = (reflectance.diffuse * irradiance(n) * surface.ao + reflected) * strength;
 	// Chosen last, not returned early: measured on an M4, an early return made
 	// a busy frame with shadow maps about 2% slower.
 	var color = direct + punctual + ambient + surface.emissive;
 	if ((material.flags.z & 65536u) != 0u) {
-		color = shade_extended_pbr(surface, v, sun) + punctual;
+		color = shade_extended_pbr(surface, reflectance, v, sun) + punctual;
 	}
 	return color;
 }
@@ -49,9 +71,8 @@ fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>) -> vec3<f32> {
 // Evaluates extended glTF 2.0 PBR materials: IOR/specular, iridescence,
 // anisotropy, clearcoat, sheen, transmission + Beer-Lambert volume, and
 // subsurface scattering.
-fn shade_extended_pbr(surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32> {
+fn shade_extended_pbr(surface: Surface, reflectance: Reflectance, v: vec3<f32>, sun: f32) -> vec3<f32> {
 	let base_rgb = surface.base.rgb;
-	let metallic = surface.metallic;
 	let roughness = surface.roughness;
 	let n = surface.n;
 	let geo_n = surface.geo_n;
@@ -60,13 +81,9 @@ fn shade_extended_pbr(surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32> {
 	let ao = surface.ao;
 
 	let ior = material.clearcoat_ior_spec.z;
-	let spec_factor = material.clearcoat_ior_spec.w;
-	let spec_tint = material.specular_color_aniso.rgb;
-	let r_ior = (ior - 1.0) / max(ior + 1.0, 1.0e-4);
-	let dielectric_f0 = min(vec3<f32>(r_ior * r_ior) * spec_tint, vec3<f32>(1.0)) * spec_factor;
-	let specular_color = mix(dielectric_f0, base_rgb, metallic);
 	let transmission = material.transmission_vol.x;
-	let diffuse_color = base_rgb * (1.0 - metallic) * (1.0 - transmission);
+	let diffuse_color = reflectance.diffuse;
+	let specular_color = reflectance.specular;
 
 	let alpha = roughness * roughness;
 	let n_dot_v = clamp(dot(n, v), 1.0e-4, 1.0);
@@ -76,7 +93,7 @@ fn shade_extended_pbr(surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32> {
 	let n_dot_h = clamp(dot(n, h), 0.0, 1.0);
 	let v_dot_h = clamp(dot(v, h), 0.0, 1.0);
 
-	var fresnel = specular_color + (vec3<f32>(1.0) - specular_color) * pow(1.0 - v_dot_h, 5.0);
+	var fresnel = fresnel_schlick(specular_color, reflectance.edge, v_dot_h);
 	let irid_factor = material.iridescence_aniso.x;
 	if (irid_factor > 0.0) {
 		let irid_fresnel = eval_iridescence(
@@ -116,7 +133,8 @@ fn shade_extended_pbr(surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32> {
 	}
 
 	let light_rad = globals.light_color.rgb * globals.light_direction.w * sun;
-	var direct = (diffuse_color * (vec3<f32>(1.0) - fresnel) / PI + specular) * light_rad * n_dot_l;
+	let bump_rad = light_rad * n_dot_l * bump_light(n, geo_n, l);
+	var direct = (diffuse_color * (vec3<f32>(1.0) - fresnel) / PI + specular) * bump_rad;
 
 	// Subsurface scattering wrap-diffuse + backlit translucency.
 	let sss = material.transmission_vol.w;
@@ -130,7 +148,6 @@ fn shade_extended_pbr(surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32> {
 
 	let strength = globals.light_color.w;
 	let r_vec = reflect(-v, n);
-	let prefiltered = sky_radiance(r_vec, roughness);
 	var env_spec_f0 = specular_color;
 	if (irid_factor > 0.0) {
 		let env_irid = eval_iridescence(
@@ -142,8 +159,10 @@ fn shade_extended_pbr(surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32> {
 		);
 		env_spec_f0 = mix(specular_color, env_irid, irid_factor);
 	}
-	var ambient = (diffuse_color * irradiance(n) + prefiltered * environment_brdf(env_spec_f0, roughness, n_dot_v))
-		* strength * ao;
+	let reflected = sky_radiance(r_vec, roughness)
+		* environment_brdf(env_spec_f0, reflectance.edge, roughness, n_dot_v)
+		* reflection_occlusion(r_vec, v, geo_n, n_dot_v, roughness, ao);
+	var ambient = (diffuse_color * irradiance(n) * ao + reflected) * strength;
 
 	// Transmission + Beer-Lambert volume attenuation.
 	if (transmission > 0.0) {
@@ -158,7 +177,7 @@ fn shade_extended_pbr(surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32> {
 			let sigma = -log(max(material.attenuation_color.rgb, vec3<f32>(1.0e-4))) * inv_dist;
 			atten = exp(-sigma * thickness);
 		}
-		let fresnel_v = specular_color + (vec3<f32>(1.0) - specular_color) * pow(1.0 - n_dot_v, 5.0);
+		let fresnel_v = fresnel_schlick(specular_color, reflectance.edge, n_dot_v);
 		ambient += env_trans * base_rgb * atten * (vec3<f32>(1.0) - fresnel_v) * transmission;
 	}
 
@@ -170,7 +189,7 @@ fn shade_extended_pbr(surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32> {
 	if (sheen_peak > 0.0) {
 		let sr = clamp(material.sheen.w, 0.07, 1.0);
 		let sheen_direct = sheen_rgb * distribution_charlie(n_dot_h, sr) * visibility_charlie(n_dot_v, n_dot_l)
-			* light_rad * n_dot_l;
+			* bump_rad;
 		let sheen_env = sheen_rgb * irradiance(n) * strength * ao * (0.25 + 0.75 * pow(1.0 - n_dot_v, 3.0));
 		let sheen_scale = clamp(1.0 - 0.5 * sheen_peak * (1.0 - n_dot_v), 0.15, 1.0);
 		result = result * sheen_scale + sheen_direct + sheen_env;
@@ -188,8 +207,9 @@ fn shade_extended_pbr(surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32> {
 		let cc_f_env = 0.04 + 0.96 * pow(1.0 - cc_ndv, 5.0);
 		let cc_direct = distribution(cc_ndh, cc_a) * visibility(cc_ndv, cc_ndl, cc_a)
 			* cc_f * cc * light_rad * cc_ndl;
-		let cc_pref = sky_radiance(reflect(-v, geo_n), cc_r);
-		let cc_env = cc_pref * environment_brdf(vec3<f32>(0.04), cc_r, cc_ndv) * cc * strength * ao;
+		let cc_r_vec = reflect(-v, geo_n);
+		let cc_env = sky_radiance(cc_r_vec, cc_r) * environment_brdf(vec3<f32>(0.04), 1.0, cc_r, cc_ndv)
+			* reflection_occlusion(cc_r_vec, v, geo_n, cc_ndv, cc_r, ao) * cc * strength;
 		result = result * (1.0 - cc * cc_f_env) + cc_direct + cc_env;
 	}
 

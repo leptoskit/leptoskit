@@ -2,7 +2,15 @@ The AgX inset and outset matrices in src/post.wgsl (AGX_BLENDER_INSET and
 AGX_BLENDER_OUTSET) and in tests/tone_curve.rs come from Filament,
 https://github.com/google/filament, filament/src/ToneMapper.cpp. In
 src/post.wgsl they are changed: each is multiplied by the matrix between
-Rec. 709 and Rec. 2020. Filament's notice and license:
+Rec. 709 and Rec. 2020.
+
+shared_cone and reflection_occlusion in src/shader/brdf.wgsl come from
+sphericalCapsIntersection and SpecularAO_Cones in Filament's
+shaders/src/surface_ambient_occlusion.fs. They are changed: they are rewritten
+in WGSL, compare what is seen with what an open surface sees, and keep the
+reflection's cone from closing on smooth surfaces.
+
+Filament's notice and license:
 
 Copyright (C) 2021 The Android Open Source Project
 

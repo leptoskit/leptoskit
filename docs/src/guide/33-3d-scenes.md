@@ -133,6 +133,13 @@ The engine uses the mips in a KTX2 file as they are, so the tool that writes the
 - Average colours as light, not as the sRGB values in the file. Otherwise fine patterns get darker from afar.
 - For a cut-out material (`alphaMode` `MASK`), scale each mip's alpha so that the same share of it passes the cutoff. Otherwise leaves, nets, and eyebrows thin out and vanish from afar.
 
+### Shine
+
+Two things in the file decide how much a material shines, besides its roughness:
+
+- **`specularFactor`** in `KHR_materials_specular` is how strongly it reflects the sun, lamps, and the sky. Leave it at 1 for most things. Dry earth in low sun looks glazed at 1 and dusty at about 0.03, and 0 reflects nothing.
+- **`occlusionTexture`** says where the sky is hidden. It also takes reflections out of creases, so give one to anything with folds, such as a face. Without it, nostrils and lips get pale edges.
+
 Base colour and emissive textures are always read as sRGB and all others as plain numbers, as glTF says, even if the KTX2 file is labelled differently. Normal maps need only red and green, with green pointing up.
 
 A model loaded by several scenes, or spawned many times, is read and uploaded to the GPU once. Identical static parts draw together in one call.

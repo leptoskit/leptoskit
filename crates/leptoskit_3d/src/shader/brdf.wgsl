@@ -1,13 +1,77 @@
 // The reflectance terms: how a surface scatters light, wherever it comes from.
 
+// What a surface does with the light that reaches it.
+struct Reflectance {
+	// The colour it scatters.
+	diffuse: vec3<f32>,
+	// How much it reflects seen straight on, and at a glancing angle (glTF's
+	// F0 and F90).
+	specular: vec3<f32>,
+	edge: f32,
+}
+
+// Schlick's fit of how reflections grow towards a glancing angle.
+fn fresnel_schlick(specular: vec3<f32>, edge: f32, cosine: f32) -> vec3<f32> {
+	return specular + (edge - specular) * pow(1.0 - cosine, 5.0);
+}
+
 // Karis's fit of the split-sum environment BRDF, for mobile.
-fn environment_brdf(specular: vec3<f32>, roughness: f32, n_dot_v: f32) -> vec3<f32> {
+fn environment_brdf(specular: vec3<f32>, edge: f32, roughness: f32, n_dot_v: f32) -> vec3<f32> {
 	let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
 	let c1 = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
 	let r = roughness * c0 + c1;
 	let a004 = min(r.x * r.x, exp2(-9.28 * n_dot_v)) * r.x + r.y;
 	let ab = vec2<f32>(-1.04, 1.04) * a004 + r.zw;
-	return specular * ab.x + ab.y;
+	return specular * ab.x + edge * ab.y;
+}
+
+// How much two cones share, as part of a hemisphere: `a` and `b` are half
+// their widths and `apart` the angle between them, in radians (Oat and
+// Sander, "Ambient Aperture Lighting"; changed from Filament, see
+// LICENSE-filament).
+fn shared_cone(a: f32, b: f32, apart: f32) -> f32 {
+	let narrower = max(min(a, b), 1.0e-4);
+	let x = 1.0 - clamp((apart - abs(a - b)) / (2.0 * narrower), 0.0, 1.0);
+	return x * x * (3.0 - 2.0 * x) * (1.0 - cos(narrower));
+}
+
+// How much of what a surface reflects from the direction `r` really reaches
+// it.
+//
+// `ao` is a cone around the normal that light gets in by, and a reflection
+// comes from a cone around `r`, the narrower the smoother the surface is. What
+// they share is what is seen (Jimenez and others, "Practical Real-Time
+// Strategies for Accurate Indirect Occlusion"). So a crease reflects least at
+// a glancing angle, where reflections are strongest. A direction that a normal
+// map turns below the real surface sees only that surface.
+fn reflection_occlusion(
+	r: vec3<f32>,
+	v: vec3<f32>,
+	geo_n: vec3<f32>,
+	n_dot_v: f32,
+	roughness: f32,
+	ao: f32,
+) -> f32 {
+	// Smooth normals face away from the viewer at a model's outline. That is
+	// no bump, so it does not count.
+	let above = clamp(1.0 + dot(r, geo_n) - min(dot(v, geo_n), 0.0), 0.0, 1.0);
+	let alpha = roughness * roughness;
+	// No narrower than this: what covers a surface has no edge so sharp.
+	let lobe = max(acos(exp2(-3.321928 * alpha * alpha)), 0.25);
+	let apart = acos(n_dot_v);
+	let gap = acos(sqrt(clamp(1.0 - ao, 0.0, 1.0)));
+	let seen = shared_cone(gap, lobe, apart) / shared_cone(0.5 * PI, lobe, apart);
+	return select(seen, 1.0, ao >= 1.0) * above * above;
+}
+
+// How much light from `l` gets past the real surface to a bump on it. A
+// normal map can turn a bump to a light that the surface faces away from,
+// which must not light it (Chiang and others, "Taming the Shadow
+// Terminator"; changed from Cycles, see LICENSE-cycles). 1 wherever the
+// normal is not bent.
+fn bump_light(n: vec3<f32>, geo_n: vec3<f32>, l: vec3<f32>) -> f32 {
+	let g = clamp(dot(geo_n, l) / max(dot(n, l) * dot(geo_n, n), 1.0e-6), 0.0, 1.0);
+	return g + g * g * (1.0 - g);
 }
 
 fn distribution(n_dot_h: f32, alpha: f32) -> f32 {

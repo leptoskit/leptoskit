@@ -171,7 +171,7 @@ fn a_broken_module_is_named() {
 	let error = error_of(
 		"lights_clustered.wgsl",
 		"fn punctual_light(a: vec3<f32>, b: vec2<f32>, c: f32, d: vec3<f32>, e: vec3<f32>, f: vec3<f32>, g: \
-		 vec3<f32>, h: f32, i: f32) -> vec3<f32> {\n	return 1u;\n}\n",
+		 Reflectance, h: f32, i: f32) -> vec3<f32> {\n	return 1u;\n}\n",
 	);
 	assert!(
 		error.starts_with("variant Clustered, module lights_clustered.wgsl, line "),
