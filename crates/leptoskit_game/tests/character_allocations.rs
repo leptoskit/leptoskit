@@ -91,14 +91,16 @@ fn use_hand(character: &mut Character, place: &Transform3d, toy: Toy, frame: usi
 }
 
 /// The allocations of `frames` frames, in which each of `people` changes motion
-/// every ten, and has one hand on something and the other on its way to or from
-/// something that moves, or around something it carries.
+/// every ten, and what lies over it every thirty, and has one hand on something
+/// and the other on its way to or from something that moves, or around something
+/// it carries.
 fn allocations(people: usize, frames: usize) -> usize {
 	let body = Arc::new(Body::new(&figure::labelled(1.0)).unwrap());
 	let motions = Arc::new(
 		Motions::new()
 			.with(&body, &Motion::new("stand"))
 			.and_then(|motions| motions.with(&body, &Motion::new("walk").between(1.0, 2.0)))
+			.and_then(|motions| motions.with(&body, &Motion::new("wave")))
 			.unwrap(),
 	);
 	let mut app = GameApp::new();
@@ -128,6 +130,7 @@ fn allocations(people: usize, frames: usize) -> usize {
 			app.world_mut()
 				.for_each::<(&mut Character, &mut Transform3d, &Toy)>(|(character, place, toy)| {
 					character.play(Cue::new(motion).over(0.3));
+					character.set_layer("wave", (frame / 30 % 2) as f32, 0.2);
 
 					use_hand(character, place, *toy, frame);
 					*place = character.stride(1.0 / 60.0).from_place(place);

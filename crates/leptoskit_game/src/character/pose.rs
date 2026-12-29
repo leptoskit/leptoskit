@@ -6,6 +6,7 @@ use glam::Vec3;
 
 use super::blend::Fade;
 use super::blend::between;
+use super::blend::between_by_way_of;
 use super::blend::rotation;
 use super::blend::settle;
 use super::blend::turn_between;
@@ -115,6 +116,24 @@ impl Pose {
 			fit.and_then(|index| motion.shape(moment, index))
 				.unwrap_or(shape.rest)
 		}));
+	}
+
+	/// Turns the bones that the clip of `motion` turns the way it has them at
+	/// `time`, `weight` of the way. The hips stay where they are.
+	pub fn lay_over(
+		&mut self,
+		(body, motion, fits): (&Body, &Baked, &Fits),
+		time: f32,
+		weight: f32,
+	) {
+		let moment = motion.moment(time);
+		let bones = body.bones.iter().zip(&fits.bones);
+
+		for (turn, (bone, fit)) in self.turns.iter_mut().zip(bones).skip(1) {
+			if let Some(over) = fit.and_then(|index| motion.own_turn(moment, index)) {
+				*turn = between_by_way_of(bone.bound, *turn, over, weight);
+			}
+		}
 	}
 
 	/// How the bone at `index` is turned in the model's space.

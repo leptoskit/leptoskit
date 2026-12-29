@@ -36,11 +36,12 @@ use leptoskit_native::element::Element;
 use crate::Cast;
 use crate::Dice;
 use crate::STEP;
+use crate::give;
 use crate::terrain::Terrain;
 use crate::touch::Scene;
 
-const WIDTH: u32 = 1280;
-const HEIGHT: u32 = 720;
+const WIDTH: u32 = 1920;
+const HEIGHT: u32 = 1080;
 /// How far from the middle two people stand, in metres.
 const APART: f32 = 0.6;
 /// How long someone stands between two things they do, in seconds.
@@ -62,6 +63,8 @@ const IN_THE_FACE: (f32, f32) = (5.0, 1.0);
 /// Where the camera is from a face it is close to: to the right of it, over it,
 /// and in front of it, in metres.
 const CLOSE: Vec3 = Vec3::new(-0.5, 0.0, 1.1);
+/// The share of its way from them that a camera which comes near keeps.
+const NEAREST: f32 = 0.62;
 /// How much of the picture's height that lens sees, in radians.
 const LENS: f32 = 0.22;
 
@@ -284,6 +287,8 @@ pub struct Film {
 	/// over their feet it looks.
 	camera: Vec3,
 	looks: f32,
+	/// Whether it comes nearer as they come nearer to each other.
+	comes_near: bool,
 	/// Whose face it stays close to instead.
 	face: Option<usize>,
 	sun: DirectionalLight3d,
@@ -312,6 +317,7 @@ impl Film {
 			roles: vec![role],
 			camera: Vec3::new(2.6, 1.0, 1.0),
 			looks: 0.75,
+			comes_near: false,
 			face: None,
 			sun: DirectionalLight3d {
 				intensity: 3.0,
@@ -357,8 +363,8 @@ impl Film {
 }
 
 /// The film called `name`: `stand`, `pace`, `changes`, `walk`, `stop`, `turn`,
-/// `gaze`, `watch`, `pass`, `post`, `shoulder`, `basket`, `carry`, `slope`,
-/// `step`, `bank`, `course`, or `child`.
+/// `gaze`, `watch`, `pass`, `post`, `shoulder`, `basket`, `carry`, `give`,
+/// `slope`, `step`, `bank`, `course`, or `child`.
 pub fn named(name: &str) -> Option<Film> {
 	on_level_ground(name)
 		.or_else(|| on_rough_ground(name))
@@ -401,6 +407,23 @@ fn of_hands(name: &str) -> Option<Film> {
 				.seen_from(Vec3::new(1.15, 1.6, 1.6), 1.05);
 			film.scene = Some(Scene::Basket);
 			film.sun.direction = [-0.6, -0.8, -0.5];
+
+			film
+		}
+		"give" => {
+			let mut film = film("A boy takes a mango to his father", Vec::new())
+				.beside(("", true), ("", true))
+				.seen_from(give::SEEN_FROM, give::LOOKS);
+			let [boy, father] = &mut film.roles[..] else {
+				return None;
+			};
+			(boy.at, boy.orders) = (Vec3::ZERO, give::orders());
+			(father.at, father.turned) = (give::FATHER_AT, give::FATHER_TURNED);
+			father.orders = vec![Order::Wait(give::SECONDS)];
+			film.scene = Some(Scene::Give);
+			film.comes_near = true;
+			film.sun.direction = [-0.35, -0.7, -0.7];
+			(film.sun.intensity, film.sun.ambient) = (4.5, 0.9);
 
 			film
 		}
@@ -636,6 +659,7 @@ impl Film {
 		let things = self.scene.map(|scene| scene.build(world));
 		let things = things.unwrap_or_default();
 		let mut target = middle(world, &people);
+		let first = spread(world, &people);
 		let lens = Camera3d {
 			fov_y: self.face.map_or(Camera3d::default().fov_y, |_| LENS),
 			..Camera3d::default()
@@ -654,7 +678,7 @@ impl Film {
 			notice(world, &people, &watches, time);
 
 			if let Some(scene) = self.scene {
-				scene.direct(world, &people, &things, time);
+				scene.direct(world, &casts[0].clips, (&people, &things), time);
 			}
 
 			time += STEP;
@@ -662,7 +686,12 @@ impl Film {
 			let close = self
 				.face
 				.and_then(|person| close_up(world, *people.get(person)?));
-			let from = target + self.camera;
+			let away = if self.comes_near {
+				(spread(world, &people) / first).max(NEAREST)
+			} else {
+				1.0
+			};
+			let from = target + self.camera * Vec3::new(away, 1.0, away);
 			let (from, look) = close.unwrap_or((from, target + Vec3::Y * self.looks));
 
 			if let Some(place) = world.get_component_mut::<Transform3d>(camera) {
@@ -787,6 +816,14 @@ fn close_up(world: &World, person: Entity) -> Option<(Vec3, Vec3)> {
 	let look = place.translation + place.rotation * eyes;
 
 	Some((look + place.rotation * CLOSE, look))
+}
+
+/// How far the first actor is from the middle between all of them.
+fn spread(world: &World, people: &[Entity]) -> f32 {
+	let first = world.get_component::<Transform3d>(people[0]);
+	first.map_or(0.0, |first| {
+		first.translation.distance(middle(world, people))
+	})
 }
 
 /// Where the actors are between them.
