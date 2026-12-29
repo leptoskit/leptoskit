@@ -3,7 +3,7 @@
 "leptoskit_game": minor
 ---
 
-# Look around with the mouse without running into the edge of the window
+# Look around with the mouse past the window's edge
 
 A game can hold the mouse pointer in its window and read how far the mouse moves, so a camera that follows it is never stopped by the window's edge. It works in `GameWindow` on macOS, Windows, and Linux, and in `GameCanvas` in a browser.
 
