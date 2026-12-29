@@ -4,7 +4,6 @@
 //! limits on vertex inputs and varyings. The render tests compile the
 //! shaders only for this machine's GPU; this compiles them for all of them,
 //! with no GPU.
-#![cfg(all(feature = "renderer", not(target_arch = "wasm32")))]
 
 use naga::BinaryOperator;
 use naga::Binding;
@@ -26,10 +25,22 @@ use naga::valid::ModuleInfo;
 use naga::valid::ValidationFlags;
 use naga::valid::Validator;
 
-const SHADERS: [(&str, &str); 2] = [
-	("shader.wgsl", include_str!("../src/shader.wgsl")),
-	("background.wgsl", include_str!("../src/background.wgsl")),
-];
+use super::MeshShader;
+use super::Module;
+use super::join;
+use crate::renderer::GLOBALS_STRIDE;
+use crate::renderer::GlobalsUniform;
+
+/// The shaders that must also run on WebGL2.
+fn webgl2_shaders() -> [(&'static str, String); 2] {
+	[
+		("the forward mesh shader", MeshShader::Forward.source()),
+		(
+			"background.wgsl",
+			include_str!("../background.wgsl").to_owned(),
+		),
+	]
+}
 
 /// WebGL2's guaranteed `MAX_VERTEX_ATTRIBS`, the lowest of every backend.
 const MAX_VERTEX_INPUTS: usize = 16;
@@ -50,6 +61,142 @@ fn parse(name: &str, source: &str) -> (naga::Module, ModuleInfo) {
 	(module, info)
 }
 
+/// Joins `modules` and validates the result. An error names `variant`, and the
+/// module and line it is in.
+fn validate(
+	variant: &str,
+	modules: &[Module],
+	capabilities: Capabilities,
+) -> Result<(naga::Module, ModuleInfo), String> {
+	let source = join(modules.iter().copied());
+	let describe = |message: String, location: Option<naga::SourceLocation>| {
+		let mut line = location.map_or(0, |location| location.line_number as usize);
+
+		for module in modules {
+			// Past the line with the module's name.
+			line = line.saturating_sub(1);
+			let lines = module.source.lines().count();
+
+			if (1..=lines).contains(&line) {
+				return format!(
+					"variant {variant}, module {}, line {line}: {message}",
+					module.name
+				);
+			}
+			line = line.saturating_sub(lines);
+		}
+		format!("variant {variant}: {message}")
+	};
+	let module = naga::front::wgsl::parse_str(&source)
+		.map_err(|error| describe(error.emit_to_string(&source), error.location(&source)))?;
+	let info = Validator::new(ValidationFlags::all(), capabilities)
+		.validate(&module)
+		.map_err(|error| describe(error.emit_to_string(&source), error.location(&source)))?;
+	Ok((module, info))
+}
+
+fn compile(variant: MeshShader) -> (naga::Module, ModuleInfo) {
+	let capabilities = match variant {
+		MeshShader::Forward | MeshShader::Clustered => Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+		MeshShader::Stereo => Capabilities::SHADER_FLOAT16_IN_FLOAT32 | Capabilities::MULTIVIEW,
+	};
+	let modules: Vec<Module> = variant.modules().collect();
+	validate(&format!("{variant:?}"), &modules, capabilities)
+		.unwrap_or_else(|error| panic!("{error}"))
+}
+
+#[test]
+fn every_variant_composes_with_the_same_entry_points() {
+	let entry_points = |variant| {
+		let (module, _) = compile(variant);
+		let mut names: Vec<String> = module
+			.entry_points
+			.into_iter()
+			.map(|entry| entry.name)
+			.collect();
+		names.sort();
+		names
+	};
+	let forward = entry_points(MeshShader::Forward);
+	assert!(!forward.is_empty());
+
+	for variant in MeshShader::ALL {
+		assert_eq!(entry_points(variant), forward, "{variant:?}");
+	}
+}
+
+#[test]
+fn a_broken_module_is_named() {
+	let error_of = |broken: &str, source: &'static str| {
+		let modules: Vec<Module> = MeshShader::Clustered
+			.modules()
+			.map(|module| Module {
+				source: if module.name == broken {
+					source
+				} else {
+					module.source
+				},
+				..module
+			})
+			.collect();
+		validate(
+			"Clustered",
+			&modules,
+			Capabilities::SHADER_FLOAT16_IN_FLOAT32,
+		)
+		.expect_err("the module is broken")
+	};
+	// One that does not parse, and one that parses and is not valid.
+	let error = error_of(
+		"shadows_cascaded.wgsl",
+		"// Broken.\nfn sun_visibility( {}\n",
+	);
+	assert!(
+		error.starts_with("variant Clustered, module shadows_cascaded.wgsl, line 2:"),
+		"{error}"
+	);
+	let error = error_of(
+		"lights_clustered.wgsl",
+		"fn punctual_light(a: vec3<f32>, b: vec2<f32>, c: f32, d: vec3<f32>, e: vec3<f32>, f: vec3<f32>, g: \
+		 vec3<f32>, h: f32, i: f32) -> vec3<f32> {\n	return 1u;\n}\n",
+	);
+	assert!(
+		error.starts_with("variant Clustered, module lights_clustered.wgsl, line "),
+		"{error}"
+	);
+}
+
+/// A field added to only one of the two `Globals`, or padding that differs,
+/// would shift what every later field or the second eye reads.
+#[test]
+fn globals_are_the_same_size_in_rust_and_wgsl() {
+	for variant in MeshShader::ALL {
+		let (module, _) = compile(variant);
+		let globals = module
+			.types
+			.iter()
+			.find(|(_, ty)| ty.name.as_deref() == Some("Globals"))
+			.expect("the mesh shader defines Globals")
+			.1;
+		assert_eq!(
+			globals.inner.size(module.to_ctx()) as usize,
+			size_of::<GlobalsUniform>(),
+			"{variant:?}"
+		);
+	}
+
+	let (stereo, _) = compile(MeshShader::Stereo);
+	let (_, views) = stereo
+		.global_variables
+		.iter()
+		.find(|(_, variable)| variable.name.as_deref() == Some("views"))
+		.expect("the stereo shader binds both views' globals");
+	let TypeInner::Array { stride, .. } = stereo.types[views.ty].inner else {
+		panic!("views is an array");
+	};
+	assert_eq!(u64::from(stride), GLOBALS_STRIDE);
+}
+
 /// The user locations a binding or a struct of bindings takes.
 fn locations(module: &naga::Module, ty: Handle<naga::Type>, binding: Option<&Binding>) -> Vec<u32> {
 	match (binding, &module.types[ty].inner) {
@@ -64,8 +211,8 @@ fn locations(module: &naga::Module, ty: Handle<naga::Type>, binding: Option<&Bin
 
 #[test]
 fn shaders_translate_for_every_backend() {
-	for (name, source) in SHADERS {
-		let (module, info) = parse(name, source);
+	for (name, source) in webgl2_shaders() {
+		let (module, info) = parse(name, &source);
 
 		msl::write_string(
 			&module,
@@ -115,7 +262,7 @@ fn shaders_translate_for_every_backend() {
 
 #[test]
 fn multiview_shader_translates_for_msl_spv_and_hlsl() {
-	let source = leptoskit_3d::multiview_shader_source();
+	let source = crate::multiview_shader_source();
 	let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| {
 		panic!(
 			"{}",
@@ -161,8 +308,8 @@ fn multiview_shader_translates_for_msl_spv_and_hlsl() {
 
 #[test]
 fn modern_tier_shaders_translate_for_msl_spv_and_hlsl() {
-	let forward_plus = leptoskit_3d::forward_plus_shader_source();
-	let mut registry = leptoskit_3d::ShaderRegistry::new();
+	let forward_plus = crate::forward_plus_shader_source();
+	let mut registry = crate::ShaderRegistry::new();
 	let custom_pbr = registry
 		.compile(
 			"custom_test",
@@ -184,18 +331,15 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 		)
 		.expect("custom composable shader compiles");
 	let shaders: [(&str, &str); 11] = [
-		("post.wgsl", leptoskit_3d::post_shader_source()),
-		("clustered.wgsl", leptoskit_3d::clustered_shader_source()),
-		("shadow_csm.wgsl", leptoskit_3d::csm_shader_source()),
-		("ibl.wgsl", leptoskit_3d::ibl_shader_source()),
-		(
-			"compute_skin.wgsl",
-			leptoskit_3d::compute_skin_shader_source(),
-		),
-		("cull_hiz.wgsl", leptoskit_3d::cull_hiz_shader_source()),
-		("visbuffer.wgsl", leptoskit_3d::visbuffer_shader_source()),
-		("taa_ss.wgsl", leptoskit_3d::taa_ss_shader_source()),
-		("particles.wgsl", leptoskit_3d::particles_shader_source()),
+		("post.wgsl", crate::post_shader_source()),
+		("clustered.wgsl", crate::clustered_shader_source()),
+		("shadow_csm.wgsl", crate::csm_shader_source()),
+		("ibl.wgsl", crate::ibl_shader_source()),
+		("compute_skin.wgsl", crate::compute_skin_shader_source()),
+		("cull_hiz.wgsl", crate::cull_hiz_shader_source()),
+		("visbuffer.wgsl", crate::visbuffer_shader_source()),
+		("taa_ss.wgsl", crate::taa_ss_shader_source()),
+		("particles.wgsl", crate::particles_shader_source()),
 		("shader_forward_plus.wgsl", &forward_plus),
 		("custom_registry.wgsl", &custom_pbr.wgsl),
 	];
@@ -240,8 +384,8 @@ fn fs_custom(@location(0) n: vec3<f32>, @location(1) v: vec3<f32>) -> @location(
 fn vertex_stages_fit_webgl2() {
 	let mut vertex_stages = 0;
 
-	for (name, source) in SHADERS {
-		let (module, _) = parse(name, source);
+	for (name, source) in webgl2_shaders() {
+		let (module, _) = parse(name, &source);
 
 		for entry in module
 			.entry_points
@@ -341,7 +485,7 @@ fn has_positive_floor(module: &naga::Module, func: &Function, expr: Handle<Expre
 
 #[test]
 fn smoothstep_bounds_are_strictly_ordered_on_flat_faces() {
-	let (module, _) = parse("shader.wgsl", SHADERS[0].1);
+	let (module, _) = compile(MeshShader::Forward);
 	let functions = module
 		.functions
 		.iter()
@@ -394,12 +538,12 @@ fn block_has_if(block: &Block) -> bool {
 
 #[test]
 fn toon_light_guards_backlit_half_vector_and_specular() {
-	let (module, _) = parse("shader.wgsl", SHADERS[0].1);
+	let (module, _) = compile(MeshShader::Forward);
 	let (_, toon_light) = module
 		.functions
 		.iter()
 		.find(|(_, func)| func.name.as_deref() == Some("toon_light"))
-		.expect("shader.wgsl defines toon_light");
+		.expect("the mesh shader defines toon_light");
 
 	let has_raw_normalize = toon_light.expressions.iter().any(|(_, expr)| {
 		matches!(
@@ -493,27 +637,27 @@ fn innermost_if_around_call(
 
 #[test]
 fn inner_line_is_only_called_when_facing_is_enabled() {
-	let (module, _) = parse("shader.wgsl", SHADERS[0].1);
+	let (module, _) = compile(MeshShader::Forward);
 	let (inner_line, _) = module
 		.functions
 		.iter()
 		.find(|(_, func)| func.name.as_deref() == Some("inner_line"))
-		.expect("shader.wgsl defines inner_line");
-	let fs_mesh = module
-		.entry_points
+		.expect("the mesh shader defines inner_line");
+	let (_, mesh_fragment) = module
+		.functions
 		.iter()
-		.find(|entry| entry.name == "fs_mesh")
-		.expect("shader.wgsl defines fs_mesh");
+		.find(|(_, func)| func.name.as_deref() == Some("mesh_fragment"))
+		.expect("the mesh shader defines mesh_fragment");
 
-	let call = innermost_if_around_call(&fs_mesh.function.body, inner_line, None)
-		.expect("fs_mesh calls inner_line");
+	let call = innermost_if_around_call(&mesh_fragment.body, inner_line, None)
+		.expect("mesh_fragment calls inner_line");
 	let condition = call
 		.condition
 		.expect("inner_line call must be guarded by an if");
 
 	assert!(
 		matches!(
-			fs_mesh.function.expressions[condition],
+			mesh_fragment.expressions[condition],
 			Expression::Binary {
 				op: BinaryOperator::Greater,
 				..
@@ -523,7 +667,7 @@ fn inner_line_is_only_called_when_facing_is_enabled() {
 	);
 
 	if let Some(result) = call.result {
-		let discarded_by_select = fs_mesh.function.expressions.iter().any(|(_, expr)| {
+		let discarded_by_select = mesh_fragment.expressions.iter().any(|(_, expr)| {
 			matches!(
 				*expr,
 				Expression::Select { accept, reject, .. } if accept == result || reject == result

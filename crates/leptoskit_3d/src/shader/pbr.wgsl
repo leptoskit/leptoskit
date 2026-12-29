@@ -1,0 +1,165 @@
+// The extended glTF materials: clearcoat, sheen, iridescence, transmission,
+// anisotropy and subsurface light.
+
+// Evaluates extended glTF 2.0 PBR materials: IOR/specular, iridescence,
+// anisotropy, clearcoat, sheen, transmission + Beer-Lambert volume, and
+// subsurface scattering.
+fn shade_extended_pbr(
+	base_rgb: vec3<f32>,
+	metallic: f32,
+	roughness: f32,
+	n: vec3<f32>,
+	geo_n: vec3<f32>,
+	v: vec3<f32>,
+	t_dir: vec3<f32>,
+	b_dir: vec3<f32>,
+	ao: f32,
+	emissive: vec3<f32>,
+	sun: f32,
+) -> vec3<f32> {
+	let ior = material.clearcoat_ior_spec.z;
+	let spec_factor = material.clearcoat_ior_spec.w;
+	let spec_tint = material.specular_color_aniso.rgb;
+	let r_ior = (ior - 1.0) / max(ior + 1.0, 1.0e-4);
+	let dielectric_f0 = min(vec3<f32>(r_ior * r_ior) * spec_tint, vec3<f32>(1.0)) * spec_factor;
+	let specular_color = mix(dielectric_f0, base_rgb, metallic);
+	let transmission = material.transmission_vol.x;
+	let diffuse_color = base_rgb * (1.0 - metallic) * (1.0 - transmission);
+
+	let alpha = roughness * roughness;
+	let n_dot_v = clamp(dot(n, v), 1.0e-4, 1.0);
+	let l = globals.light_direction.xyz;
+	let h = safe_normalize(l + v, n);
+	let n_dot_l = clamp(dot(n, l), 0.0, 1.0);
+	let n_dot_h = clamp(dot(n, h), 0.0, 1.0);
+	let v_dot_h = clamp(dot(v, h), 0.0, 1.0);
+
+	var fresnel = specular_color + (vec3<f32>(1.0) - specular_color) * pow(1.0 - v_dot_h, 5.0);
+	let irid_factor = material.iridescence_aniso.x;
+	if (irid_factor > 0.0) {
+		let irid_fresnel = eval_iridescence(
+			1.0,
+			material.iridescence_aniso.y,
+			v_dot_h,
+			material.iridescence_aniso.z,
+			specular_color,
+		);
+		fresnel = mix(fresnel, irid_fresnel, irid_factor);
+	}
+
+	let aniso = material.specular_color_aniso.w;
+	var specular: vec3<f32>;
+	if (abs(aniso) > 1.0e-3) {
+		let rot = material.iridescence_aniso.w;
+		let cs = cos(rot);
+		let sn = sin(rot);
+		let t_rot = safe_normalize(t_dir * cs + b_dir * sn, t_dir);
+		let b_rot = safe_normalize(cross(n, t_rot), b_dir);
+		let at = max(mix(alpha, 1.0, aniso * aniso), 0.002);
+		let ab = max(alpha, 0.002);
+		let d_aniso = distribution_anisotropic(n_dot_h, dot(t_rot, h), dot(b_rot, h), at, ab);
+		let v_aniso = visibility_anisotropic(
+			n_dot_v,
+			n_dot_l,
+			dot(t_rot, v),
+			dot(b_rot, v),
+			dot(t_rot, l),
+			dot(b_rot, l),
+			at,
+			ab,
+		);
+		specular = d_aniso * v_aniso * fresnel;
+	} else {
+		specular = distribution(n_dot_h, alpha) * visibility(n_dot_v, n_dot_l, alpha) * fresnel;
+	}
+
+	let light_rad = globals.light_color.rgb * globals.light_direction.w * sun;
+	var direct = (diffuse_color * (vec3<f32>(1.0) - fresnel) / PI + specular) * light_rad * n_dot_l;
+
+	// Subsurface scattering wrap-diffuse + backlit translucency.
+	let sss = material.transmission_vol.w;
+	if (sss > 0.0) {
+		let wrap = clamp((dot(n, l) + 0.5) / 1.5, 0.0, 1.0);
+		let back_dir = safe_normalize(l + n * 0.4, l);
+		let trans_lobe = pow(clamp(dot(v, -back_dir), 0.0, 1.0), 3.0);
+		let sss_tint = material.subsurface_color.rgb * base_rgb;
+		direct += sss_tint * (wrap * 0.45 + trans_lobe * 0.85) * sss * light_rad / PI;
+	}
+
+	let strength = globals.light_color.w;
+	let r_vec = reflect(-v, n);
+	let prefiltered = textureSampleLevel(
+		environment,
+		environment_sampler,
+		r_vec,
+		roughness * globals.params.w,
+	).rgb;
+	var env_spec_f0 = specular_color;
+	if (irid_factor > 0.0) {
+		let env_irid = eval_iridescence(
+			1.0,
+			material.iridescence_aniso.y,
+			n_dot_v,
+			material.iridescence_aniso.z,
+			specular_color,
+		);
+		env_spec_f0 = mix(specular_color, env_irid, irid_factor);
+	}
+	var ambient = (diffuse_color * irradiance(n) + prefiltered * environment_brdf(env_spec_f0, roughness, n_dot_v))
+		* strength * ao;
+
+	// Transmission + Beer-Lambert volume attenuation.
+	if (transmission > 0.0) {
+		let refr = refract(-v, n, 1.0 / max(ior, 1.001));
+		let refr_dir = select(refr, -v, dot(refr, refr) < 1.0e-5);
+		let trans_mip = clamp(roughness * clamp(ior * 0.65 - 0.35, 0.0, 1.0), 0.0, 1.0) * globals.params.w;
+		let env_trans = textureSampleLevel(environment, environment_sampler, refr_dir, trans_mip).rgb * strength;
+		let thickness = material.transmission_vol.y;
+		let inv_dist = material.transmission_vol.z;
+		var atten = vec3<f32>(1.0);
+		if (thickness > 0.0 && inv_dist > 0.0) {
+			let sigma = -log(max(material.attenuation_color.rgb, vec3<f32>(1.0e-4))) * inv_dist;
+			atten = exp(-sigma * thickness);
+		}
+		let fresnel_v = specular_color + (vec3<f32>(1.0) - specular_color) * pow(1.0 - n_dot_v, 5.0);
+		ambient += env_trans * base_rgb * atten * (vec3<f32>(1.0) - fresnel_v) * transmission;
+	}
+
+	var result = direct + ambient;
+
+	// Sheen micro-fiber grazing lobe (KHR_materials_sheen).
+	let sheen_rgb = material.sheen.rgb;
+	let sheen_peak = max(sheen_rgb.r, max(sheen_rgb.g, sheen_rgb.b));
+	if (sheen_peak > 0.0) {
+		let sr = clamp(material.sheen.w, 0.07, 1.0);
+		let sheen_direct = sheen_rgb * distribution_charlie(n_dot_h, sr) * visibility_charlie(n_dot_v, n_dot_l)
+			* light_rad * n_dot_l;
+		let sheen_env = sheen_rgb * irradiance(n) * strength * ao * (0.25 + 0.75 * pow(1.0 - n_dot_v, 3.0));
+		let sheen_scale = clamp(1.0 - 0.5 * sheen_peak * (1.0 - n_dot_v), 0.15, 1.0);
+		result = result * sheen_scale + sheen_direct + sheen_env;
+	}
+
+	// Clearcoat dual-lobe lacquer layer (KHR_materials_clearcoat).
+	let cc = material.clearcoat_ior_spec.x;
+	if (cc > 0.0) {
+		let cc_r = clamp(material.clearcoat_ior_spec.y, 0.045, 1.0);
+		let cc_a = cc_r * cc_r;
+		let cc_ndv = clamp(dot(geo_n, v), 1.0e-4, 1.0);
+		let cc_ndl = clamp(dot(geo_n, l), 0.0, 1.0);
+		let cc_ndh = clamp(dot(geo_n, h), 0.0, 1.0);
+		let cc_f = 0.04 + 0.96 * pow(1.0 - v_dot_h, 5.0);
+		let cc_f_env = 0.04 + 0.96 * pow(1.0 - cc_ndv, 5.0);
+		let cc_direct = distribution(cc_ndh, cc_a) * visibility(cc_ndv, cc_ndl, cc_a)
+			* cc_f * cc * light_rad * cc_ndl;
+		let cc_pref = textureSampleLevel(
+			environment,
+			environment_sampler,
+			reflect(-v, geo_n),
+			cc_r * globals.params.w,
+		).rgb;
+		let cc_env = cc_pref * environment_brdf(vec3<f32>(0.04), cc_r, cc_ndv) * cc * strength * ao;
+		result = result * (1.0 - cc * cc_f_env) + cc_direct + cc_env;
+	}
+
+	return result + emissive;
+}
