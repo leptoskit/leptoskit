@@ -534,6 +534,33 @@ fn one_image_can_be_a_colour_and_numbers() {
 	assert_eq!(shared.furthest(&apart), 0);
 }
 
+/// Files often keep occlusion, roughness, and metal in one texture, which is
+/// then read once. It looks the same as when each has its own.
+#[test]
+fn packed_occlusion_looks_like_occlusion_on_its_own() {
+	let Some(gpu) = gpu() else { return };
+	let packed = Picture::new(16, 16, |x, y| {
+		[40 + 12 * x as u8, 80 + 9 * y as u8, 60, 255]
+	})
+	.png();
+	let material = |occlusion: u32| {
+		format!(
+			r#""pbrMetallicRoughness":{{"metallicRoughnessTexture":{{"index":0}}}},"occlusionTexture":{{"index":{occlusion}}}"#
+		)
+	};
+	let shared = Card::new(1.0, 1.0, &material(0), std::slice::from_ref(&packed)).load();
+	let apart = Card::new(1.0, 1.0, &material(1), &[packed.clone(), packed]).load();
+	let light = Light {
+		ambient: 1.0,
+		..lamp()
+	};
+	let view = View::facing(3.0, 1.0);
+	let shared = draw(gpu, &shared, &view, light, 32);
+	let apart = draw(gpu, &apart, &view, light, 32);
+	assert_eq!(shared.furthest(&apart), 0);
+	assert_ne!(shared.row(16)[2], shared.row(16)[29], "occlusion shows");
+}
+
 /// A normal map leans along the coordinates it is laid by, whichever set
 /// those are.
 #[test]
