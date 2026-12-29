@@ -224,6 +224,11 @@ pub(crate) enum MeshClass {
 	Tidal,
 	/// As [`Full`](Self::Full), and wet where the tide reached.
 	FullTidal,
+	/// As [`Plain`](Self::Plain), and light from behind comes
+	/// [through](crate::asset::Thin).
+	Thin,
+	/// As [`Full`](Self::Full), and light from behind comes through.
+	FullThin,
 	/// As [`Plain`](Self::Plain), for [`Ground`](crate::asset::Ground).
 	Ground,
 	/// As [`Full`](Self::Full), for [`Ground`](crate::asset::Ground).
@@ -231,12 +236,14 @@ pub(crate) enum MeshClass {
 }
 
 impl MeshClass {
-	pub const ALL: [Self; 7] = [
+	pub const ALL: [Self; 9] = [
 		Self::Plain,
 		Self::Layered,
 		Self::Full,
 		Self::Tidal,
 		Self::FullTidal,
+		Self::Thin,
+		Self::FullThin,
 		Self::Ground,
 		Self::FullGround,
 	];
@@ -254,6 +261,8 @@ impl MeshClass {
 			}
 		} else if material.tidal {
 			if layers { Self::FullTidal } else { Self::Tidal }
+		} else if material.thin.is_some() {
+			if layers { Self::FullThin } else { Self::Thin }
 		} else if layers {
 			Self::Layered
 		} else {
@@ -266,6 +275,7 @@ impl MeshClass {
 		match self {
 			Self::Plain | Self::Layered | Self::Full => Self::Full,
 			Self::Tidal | Self::FullTidal => Self::FullTidal,
+			Self::Thin | Self::FullThin => Self::FullThin,
 			Self::Ground | Self::FullGround => Self::FullGround,
 		}
 	}
@@ -279,6 +289,13 @@ impl MeshClass {
 			Self::Tidal | Self::FullTidal => &[
 				Self::FullTidal,
 				Self::Tidal,
+				Self::Full,
+				Self::Layered,
+				Self::Plain,
+			],
+			Self::Thin | Self::FullThin => &[
+				Self::FullThin,
+				Self::Thin,
 				Self::Full,
 				Self::Layered,
 				Self::Plain,
@@ -298,6 +315,7 @@ impl MeshClass {
 		const LAYERS: u32 = 1;
 		const STYLES: u32 = 2;
 		const TIDAL: u32 = 4;
+		const THIN: u32 = 16;
 
 		match self {
 			Self::Plain | Self::Ground => 0,
@@ -305,6 +323,8 @@ impl MeshClass {
 			Self::Full | Self::FullGround => LAYERS | STYLES,
 			Self::Tidal => TIDAL,
 			Self::FullTidal => LAYERS | STYLES | TIDAL,
+			Self::Thin => THIN,
+			Self::FullThin => LAYERS | STYLES | THIN,
 		}
 	}
 }

@@ -41,6 +41,8 @@ pub struct Card {
 	pub uvs: [[[f32; 2]; 4]; 2],
 	/// The tangent at every corner, if the file has any.
 	pub tangent: Option<[f32; 4]>,
+	/// The linear colour at every corner, if the file has any.
+	pub color: Option<[f32; 4]>,
 	/// A glTF material, without its braces.
 	pub material: String,
 	/// The image files its textures `0`, `1`, and so on show.
@@ -63,6 +65,7 @@ impl Card {
 			side,
 			uvs: [uvs; 2],
 			tangent: None,
+			color: None,
 			material: material.to_owned(),
 			images: images.to_vec(),
 			files: Vec::new(),
@@ -107,12 +110,15 @@ impl Card {
 		let [first, second] = self
 			.uvs
 			.map(|uvs| builder.floats(uvs.as_flattened(), 2, false));
-		let tangent = self.tangent.map_or_else(String::new, |tangent| {
-			format!(
-				r#","TANGENT":{}"#,
-				builder.floats(&tangent.repeat(4), 4, false)
-			)
-		});
+		let mut everywhere = |name, value: Option<[f32; 4]>| {
+			value.map_or_else(String::new, |value| {
+				format!(
+					r#","{name}":{}"#,
+					builder.floats(&value.repeat(4), 4, false)
+				)
+			})
+		};
+		let more = everywhere("TANGENT", self.tangent) + &everywhere("COLOR_0", self.color);
 		let index = builder.u16s(&[0, 1, 2, 0, 2, 3], 1);
 
 		let images: Vec<String> = self
@@ -132,7 +138,7 @@ impl Card {
 			r#""asset":{{"version":"2.0"}},
 "scenes":[{{"nodes":[0]}}],
 "nodes":[{{"name":"card","mesh":0,"rotation":{rotation}}}],
-"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal},"TEXCOORD_0":{first},"TEXCOORD_1":{second}{tangent}}},"indices":{index},"material":0}}]}}],
+"meshes":[{{"primitives":[{{"attributes":{{"POSITION":{position},"NORMAL":{normal},"TEXCOORD_0":{first},"TEXCOORD_1":{second}{more}}},"indices":{index},"material":0}}]}}],
 "images":[{}],
 "textures":[{}],
 "materials":[{{{}}}]"#,

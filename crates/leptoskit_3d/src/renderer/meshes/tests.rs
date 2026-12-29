@@ -17,6 +17,7 @@ use crate::ProceduralMaterial;
 use crate::Style;
 use crate::Toon;
 use crate::Transform;
+use crate::asset::Thin;
 use crate::renderer::RenderTarget;
 use crate::renderer::kept::tests::mud;
 
@@ -32,6 +33,17 @@ fn plain() -> ProceduralMaterial {
 
 fn coated() -> ProceduralMaterial {
 	plain().clearcoat(1.0, 0.1)
+}
+
+fn leaf() -> Asset {
+	let mut leaf = ball(plain());
+	leaf.materials[0].thin = Some(Thin {
+		share: 0.5,
+		share_texture: None,
+		color: [1.0; 3],
+		color_texture: None,
+	});
+	leaf
 }
 
 fn toon() -> Style {
@@ -208,7 +220,7 @@ fn a_style_needs_full_pipelines_and_no_others() {
 }
 
 /// What else a scene of plain surfaces can meet, and what draws it.
-fn newcomers() -> [(Asset, Variant); 3] {
+fn newcomers() -> [(Asset, Variant); 4] {
 	let edges = Variant {
 		covers_samples: true,
 		..Variant::simplest(MeshClass::Plain)
@@ -219,6 +231,7 @@ fn newcomers() -> [(Asset, Variant); 3] {
 			ball(plain().tidal(true)),
 			Variant::simplest(MeshClass::Tidal),
 		),
+		(leaf(), Variant::simplest(MeshClass::Thin)),
 		(ball(plain().alpha_mask(0.5)), edges),
 	]
 }

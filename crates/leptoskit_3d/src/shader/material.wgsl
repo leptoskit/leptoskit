@@ -5,7 +5,7 @@
 // The parts of the shader that this pipeline has, which `MeshClass` in `gpu.rs`
 // chooses. Code that is compiled in slows a frame down even where it never runs,
 // so what only some scenes or materials use goes behind a bit of this.
-// 1: `LAYERS`, 2: `STYLES`, 4: `TIDAL`, 8: `COVERS_SAMPLES`.
+// 1: `LAYERS`, 2: `STYLES`, 4: `TIDAL`, 8: `COVERS_SAMPLES`, 16: `THIN`.
 override PARTS: u32 = 3u;
 
 struct Material {
@@ -17,7 +17,9 @@ struct Material {
 	// x: alpha mode (0 opaque, 1 mask, 2 blend); y: unlit;
 	// z: texture mask (bits 0..4 presence, bit 5 the normal map's blue is its
 	// spread, bit 6 its spread is in spread_texture, bit 7 occlusion is in
-	// surface_texture, bits 8..12 TEXCOORD_1 selector, bit 16 extended PBR);
+	// surface_texture, bits 8..12 TEXCOORD_1 selector, bit 16 extended PBR, bits
+	// 17 and 18 the colour of `thin` is also in base_texture, and its share in
+	// that alpha, bits 19 and 20 they are in emissive_texture);
 	// w: alpha cutoff as bits.
 	flags: vec4<u32>,
 	// clearcoat, clearcoat_roughness, ior, specular_factor.
@@ -34,7 +36,14 @@ struct Material {
 	attenuation_color: vec4<f32>,
 	// subsurface_color.rgb, pad.
 	subsurface_color: vec4<f32>,
+	// The colour of the light that comes through a thin surface, and how much
+	// of what it scatters does.
+	thin: vec4<f32>,
 }
+
+// Whether this pipeline draws thin surfaces, such as leaves, which let through
+// some of the light that falls on them from behind.
+override THIN: bool = (PARTS & 16u) != 0u;
 
 @group(1) @binding(0) var<uniform> material: Material;
 
@@ -101,6 +110,8 @@ struct Surface {
 	strength: f32,
 	// The share of a pixel's samples that it covers.
 	coverage: f32,
+	// The light that comes through it from behind, as `Material.thin`.
+	thin: vec4<f32>,
 }
 
 // The surface's own normal, before a normal map, on the side that is seen.

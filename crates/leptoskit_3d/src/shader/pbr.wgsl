@@ -20,10 +20,16 @@ fn surface_reflectance(surface: Surface) -> Reflectance {
 		transmission = material.transmission_vol.x;
 		specular = min(vec3<f32>(r_ior * r_ior) * material.specular_color_aniso.rgb, vec3<f32>(1.0)) * surface.strength;
 	}
+	var through = vec3<f32>(0.0);
+	if (THIN) {
+		transmission += (1.0 - transmission) * surface.thin.w;
+		through = surface.thin.rgb * surface.thin.w * (1.0 - metallic);
+	}
 	return Reflectance(
 		base * (1.0 - metallic) * (1.0 - transmission),
 		mix(specular, base, metallic),
 		mix(surface.strength, 1.0, metallic),
+		through,
 	);
 }
 
@@ -68,7 +74,21 @@ fn shade_pbr(in: Varyings, surface: Surface, v: vec3<f32>, sun: f32) -> vec3<f32
 	if (LAYERS && (material.flags.z & 65536u) != 0u) {
 		color = shade_extended_pbr(surface, reflectance, v, sun) + punctual;
 	}
+	if (THIN) {
+		color += light_through(surface, reflectance.through, sun);
+	}
 	return color;
+}
+
+// The light of the sun and the sky that falls on the back of a thin surface and
+// leaves by the front. It is scattered on the way, so it looks the same from
+// everywhere. `punctual_light` adds that of the lamps.
+fn light_through(surface: Surface, color: vec3<f32>, sun: f32) -> vec3<f32> {
+	let n = -surface.n;
+	let l = globals.light_direction.xyz;
+	let direct = globals.light_color.rgb * globals.light_direction.w
+		* clamp(dot(n, l), 0.0, 1.0) * bump_light(n, -surface.geo_n, l) * sun / PI;
+	return color * (direct + irradiance(n) * surface.ao * globals.light_color.w);
 }
 
 // Evaluates extended glTF 2.0 PBR materials: IOR/specular, iridescence,

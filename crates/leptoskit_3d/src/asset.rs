@@ -295,9 +295,24 @@ pub(crate) struct Material {
 	pub subsurface: f32,
 	/// Subsurface scattering linear RGB tint.
 	pub subsurface_color: [f32; 3],
+	/// What comes through it from behind.
+	pub thin: Option<Thin>,
 	/// The [`Ground`] it is part of. Its own textures then only stand in for
 	/// what a GPU cannot read of that.
 	pub ground: Option<usize>,
+}
+
+/// `KHR_materials_diffuse_transmission`: a sheet so thin that some of the
+/// light it scatters leaves by the other side, such as a leaf.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Thin {
+	/// How much of the scattered light goes through, in `[0, 1]`.
+	pub share: f32,
+	/// Its alpha multiplies `share`.
+	pub share_texture: Option<TextureRef>,
+	/// The colour of the light that comes through, as linear RGB.
+	pub color: [f32; 3],
+	pub color_texture: Option<TextureRef>,
 }
 
 impl Material {
@@ -362,6 +377,7 @@ impl Default for Material {
 			attenuation_color: [1.0; 3],
 			subsurface: 0.0,
 			subsurface_color: [1.0, 0.25, 0.15],
+			thin: None,
 			ground: None,
 		}
 	}
