@@ -64,6 +64,7 @@ mod paginated;
 mod protocol;
 #[cfg(all(feature = "services", not(target_arch = "wasm32")))]
 mod reqwest;
+pub mod routes;
 #[cfg(all(
 	feature = "server",
 	any(feature = "postgres", feature = "sqlite"),
@@ -84,6 +85,7 @@ pub use live::LiveStream;
 pub use live::StreamEvent;
 pub use live::flush_offline_queue;
 pub use live::live_mutation_scope;
+pub use live::notify_network_change;
 pub use live::reauthenticate;
 pub use live::use_channel;
 pub use live::use_live;
@@ -102,6 +104,20 @@ pub use offline::encode_queue_bytes;
 pub use paginated::PaginatedHandle;
 pub use paginated::use_live_paginated;
 pub use protocol::Credentials;
+pub use routes::DEFAULT_PREFLIGHT_TIMEOUT_MS;
+pub use routes::DEFAULT_SILENT_BACKOFF_BASE_MS;
+pub use routes::DEFAULT_SILENT_BACKOFF_MAX_MS;
+pub use routes::DEFAULT_UPGRADE_COOLDOWN_MS;
+pub use routes::EgressIpTracker;
+pub use routes::NoopPreflight;
+pub use routes::PreflightResult;
+pub use routes::RouteEndpoint;
+pub use routes::RouteKind;
+pub use routes::RouteMetrics;
+pub use routes::RoutePolicy;
+pub use routes::RoutePreflight;
+#[cfg(not(target_arch = "wasm32"))]
+pub use routes::detect_local_egress_ip;
 pub use stream::StreamHandle;
 pub use stream::StreamState;
 pub use stream::use_stream;
@@ -474,6 +490,32 @@ pub fn configure_http_protocol(config: ClientConfig, generation: u32) -> crate::
 		.ok_or_else(|| crate::Error::invalid("HTTP protocol generation must be positive"))?;
 	install(config, protocol);
 	Ok(())
+}
+
+/// Configures the app's RPC client with ranked multi-route failover endpoints
+/// (`Loopback -> Lan -> Tailnet -> Public -> Relay`) without changing
+/// [`ClientConfig`]'s struct layout.
+pub fn configure_routes(config: ClientConfig, routes: Vec<RouteEndpoint>, policy: RoutePolicy) {
+	configure_routes_with_preflight(config, routes, policy, NoopPreflight);
+}
+
+/// Like [`configure_routes`], installing a custom [`RoutePreflight`] probe
+/// that verifies server environment identity (`expected_env_id`) before
+/// credentials are sent over any candidate route.
+pub fn configure_routes_with_preflight(
+	mut config: ClientConfig,
+	routes: Vec<RouteEndpoint>,
+	policy: RoutePolicy,
+	preflight: impl RoutePreflight,
+) {
+	if config.origin.is_none()
+		&& let Some(first) = routes.iter().min_by_key(|route| route.kind)
+	{
+		config.origin = Some(first.origin.clone());
+	}
+	live::install_routes(&config, routes, policy, Arc::new(preflight));
+	let clients = Clients::new(config, NonZeroU32::MIN);
+	*CLIENTS.write().unwrap_or_else(PoisonError::into_inner) = clients;
 }
 
 fn install(config: ClientConfig, protocol: NonZeroU32) {

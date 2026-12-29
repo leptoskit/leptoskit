@@ -8,13 +8,14 @@ name: performance
 #   list) built for the browser and measured in headless Chromium;
 # - linux: the native, wasm, and screen layers on the runner's CPU;
 # - android: the same binary on an x86_64 emulator;
-# - ios: the same in the iOS simulator, reported as an optional check.
+# - ios: the same in the iOS simulator, reported as an optional check;
+# - rpc: RPC & Wire byte budgets and resilience gates on Linux.
 #
 # A job fails when a metric crosses its fail line in `benchmarks/policy.json`,
 # or when any scroll step or fling frame showed blank space where an item
 # belonged. Its table goes to the job summary and to one sticky comment on the
-# pull request. A pull request that touches no rendering code skips every
-# measurement and passes.
+# pull request. A pull request that touches no rendering or RPC/wire code skips
+# every measurement and passes.
 #
 # Set the `LEPTOSKIT_ALLOW_BENCH_REGRESSIONS` repository variable to `true` to
 # report regressions without failing on them.
@@ -43,14 +44,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Decides whether the change can move rendering at all, and which commit
-  # is its base.
+  # Decides whether the change can move rendering or RPC/wire metrics, and which
+  # commit is its base.
   changes:
     name: what to measure
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       measure: ${{ steps.decide.outputs.measure }}
+      measure_rpc: ${{ steps.decide.outputs.measure_rpc }}
       base: ${{ steps.decide.outputs.base }}
       head: ${{ steps.decide.outputs.head }}
     steps:
@@ -59,7 +61,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: decide
-        name: compare the changed paths with the rendering stack
+        name: compare the changed paths with the rendering and RPC stacks
         shell: bash
         env:
           EVENT: ${{ github.event_name }}
@@ -84,24 +86,38 @@ jobs:
           # The crates a screen's frame passes through, the benchmarks, and
           # what builds them.
           pattern='^(crates/leptoskit(_native|_reactive|_web|_yoga|_virtual|_wasm|_animation|_rive|_log|_aria|_bridge_ffi|_macros)?/|benchmarks/(native|scripts|policy\.json)|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/performance\.yml$)'
+          rpc_pattern='^(crates/leptoskit_(rpc|wire|query|axum|apm|plugin_http|plugin_websocket|plugin_filesystem|plugin_sqlite|plugin_network)/|benchmarks/(scripts/(rpc_bench|common|compare|policy|perf_section)\.(ts|sh)|policy\.json)|\.github/workflows/performance\.yml$)'
           if [ "$EVENT" = pull_request ] &&
             [ "$PR_BASE_REF" = main ] &&
             [ "$PR_HEAD_REF" = "monochange/release/release" ] &&
             [ "$PR_HEAD_REPO" = "$REPO" ] &&
             [ "$PR_AUTHOR" = "monochange[bot]" ]; then
             measure=false
-            echo "Automated Monochange release PR; skipping rendering performance measurements."
-          elif [ "$EVENT" = workflow_dispatch ] || git diff --name-only "$base...$head" | grep -Eq "$pattern"; then
+            measure_rpc=false
+            echo "Automated Monochange release PR; skipping rendering and RPC performance measurements."
+          elif [ "$EVENT" = workflow_dispatch ]; then
             measure=true
+            measure_rpc=true
           else
-            measure=false
+            changed_files="$(git diff --name-only "$base...$head")"
+            if grep -Eq "$pattern" <<< "$changed_files"; then
+              measure=true
+            else
+              measure=false
+            fi
+            if grep -Eq "$rpc_pattern" <<< "$changed_files"; then
+              measure_rpc=true
+            else
+              measure_rpc=false
+            fi
           fi
           {
             echo "measure=$measure"
+            echo "measure_rpc=$measure_rpc"
             echo "base=$base"
             echo "head=$head"
           } >> "$GITHUB_OUTPUT"
-          echo "base $base, head $head, measure: $measure"
+          echo "base $base, head $head, measure: $measure, measure_rpc: $measure_rpc"
 
   web:
     name: web (headless Chromium)
@@ -411,11 +427,72 @@ jobs:
           STATUS: ${{ steps.compare.outputs.status }}
         run: exit "${STATUS:-1}"
 
+  rpc:
+    name: rpc & wire (budgets and gates)
+    needs: changes
+    if: needs.changes.outputs.measure_rpc == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: check out the base beside the head
+        shell: bash
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: git worktree add --detach "$GITHUB_WORKSPACE/.perf-base" "$BASE"
+      # rustup installs the toolchain, components, and targets that
+      # rust-toolchain.toml pins.
+      - name: install the pinned toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install
+          rustc --version
+      - uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.9.8
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: perf-rpc
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-targets: false
+          cache-on-failure: false
+      - name: measure base and head
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p target/perf
+          deno run -A benchmarks/scripts/rpc_bench.ts \
+            --out target/perf/head.json --subject head \
+            --base-repo .perf-base --base-out target/perf/base.json \
+            --target-dir target/perf-rpc-head --base-target-dir target/perf-rpc-base \
+            --runs 3
+      - id: compare
+        name: compare base with head
+        shell: bash
+        run: |
+          bash benchmarks/scripts/perf_section.sh "RPC & Wire: byte budgets and resilience gates"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: perf-rpc
+          path: target/perf/
+          retention-days: 30
+          if-no-files-found: ignore
+      - name: enforce the regression policy
+        shell: bash
+        env:
+          STATUS: ${{ steps.compare.outputs.status }}
+        run: exit "${STATUS:-1}"
+
   # One sticky comment with every platform's table.
   report:
     name: report
-    needs: [changes, web, linux, android, ios]
-    if: always() && needs.changes.outputs.measure == 'true' && github.event_name == 'pull_request'
+    needs: [changes, web, linux, android, ios, rpc]
+    if: always() && (needs.changes.outputs.measure == 'true' || needs.changes.outputs.measure_rpc == 'true') && github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -439,12 +516,12 @@ jobs:
             echo
             echo "base \`${BASE:0:7}\` → head \`${HEAD:0:7}\`, measured side by side in alternating rounds on each runner · thresholds in \`benchmarks/policy.json\` · [run]($RUN_URL)"
             echo
-            echo "🟢 marks a change in the good direction and 🟠 in the bad one. A *gate* counts scroll steps or frames that showed blank space where an item belonged, and any non-zero value fails. iOS reports without failing the check."
+            echo "🟢 marks a change in the good direction and 🟠 in the bad one. A *gate* counts correctness failures (blank frames or RPC/wire resilience failures), and any non-zero value fails. iOS reports without failing the check."
             echo
-            for platform in web linux android ios; do
+            for platform in web linux android ios rpc; do
               section="perf/perf-$platform/section.md"
               if [ -f "$section" ]; then
-                echo "<details$( [ "$platform" = web ] || [ "$platform" = linux ] || [ "$platform" = android ] && echo ' open')>"
+                echo "<details$( [ "$platform" = web ] || [ "$platform" = linux ] || [ "$platform" = android ] || [ "$platform" = rpc ] && echo ' open')>"
                 echo "<summary>$(head -n 1 "$section" | sed 's/^## //')</summary>"
                 echo
                 tail -n +2 "$section"
