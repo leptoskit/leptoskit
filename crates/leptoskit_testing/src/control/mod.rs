@@ -399,6 +399,12 @@ pub enum Step {
 		#[serde(default, skip_serializing_if = "Option::is_none")]
 		duration_ms: Option<u64>,
 	},
+	/// Tap an element twice in a row: a double click on a Mac or a web page,
+	/// which opens a file or selects a word.
+	DoubleTap {
+		/// What to tap.
+		locator: Locator,
+	},
 	/// Scroll the page to show more of it.
 	Scroll {
 		/// The part of the page to show: `down` shows what comes next.
@@ -628,6 +634,13 @@ pub enum Step {
 		/// Vertical offset from the top edge.
 		y: i64,
 	},
+	/// Tap a viewport point twice in a row, as to zoom in on a map.
+	DoubleTapPoint {
+		/// Horizontal offset from the left edge.
+		x: i64,
+		/// Vertical offset from the top edge.
+		y: i64,
+	},
 	/// Hold a viewport point. 600 milliseconds when unset, past a 500
 	/// millisecond long press; on a Mac, a right click when unset.
 	LongPress {
@@ -822,6 +835,7 @@ impl Step {
 			Self::TypeText { .. } => "type_text",
 			Self::PressKey { .. } => "press_key",
 			Self::Hold { .. } => "hold",
+			Self::DoubleTap { .. } => "double_tap",
 			Self::Scroll { .. } => "scroll",
 			Self::ScrollTo { .. } => "scroll_to",
 			Self::Back => "back",
@@ -855,6 +869,7 @@ impl Step {
 			Self::DeviceKey { .. } => "device_key",
 			Self::Logs { .. } => "logs",
 			Self::TapPoint { .. } => "tap_point",
+			Self::DoubleTapPoint { .. } => "double_tap_point",
 			Self::LongPress { .. } => "long_press",
 			Self::Pan { .. } => "pan",
 			Self::Pinch { .. } => "pinch",
@@ -1055,6 +1070,11 @@ pub trait ControlDriver {
 	/// Taps one viewport point.
 	fn tap_at(&self, x: i64, y: i64) -> Result<(), Error> {
 		self.perform_actions(&gestures::tap_actions(x, y)?)
+	}
+
+	/// Taps one viewport point twice in a row. Pages listen to a mouse for it.
+	fn double_tap_at(&self, x: i64, y: i64) -> Result<(), Error> {
+		self.perform_actions(&gestures::double_tap_actions("mouse", Point { x, y })?)
 	}
 
 	/// Holds one viewport point.
@@ -1347,6 +1367,7 @@ impl ExecutionContext {
 
 		match step {
 			Step::Tap { locator } => self.tap(locator),
+			Step::DoubleTap { locator } => self.double_tap(locator),
 			Step::EnterText { locator, text } => self.enter_text(locator, text),
 			Step::Hold {
 				locator,
@@ -1585,6 +1606,9 @@ impl ExecutionContext {
 				})
 			}
 			Step::TapPoint { x, y } => self.driver()?.tap_at(*x, *y).map(|()| StepValue::default()),
+			Step::DoubleTapPoint { x, y } => {
+				self.double_tap_at(*x, *y).map(|()| StepValue::default())
+			}
 			Step::LongPress {
 				x,
 				y,
@@ -2146,6 +2170,17 @@ impl ControlDriver for NativeTester {
 		ControlDriver::perform_actions(
 			self,
 			&gestures::tap_actions_with(native_pointer_type(self), x, y)?,
+		)
+	}
+
+	fn double_tap_at(&self, x: i64, y: i64) -> Result<(), Error> {
+		if is_mac(self) {
+			return mouse::double_click(self, x, y);
+		}
+
+		ControlDriver::perform_actions(
+			self,
+			&gestures::double_tap_actions(native_pointer_type(self), Point { x, y })?,
 		)
 	}
 

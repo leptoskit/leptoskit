@@ -113,6 +113,20 @@ pub enum DeviceCommand {
 		#[command(flatten)]
 		then: ThenArgs,
 	},
+	/// Taps an element twice in a row: a double click on a Mac or a web page,
+	/// which opens a file or selects a word.
+	#[command(visible_alias = "double-click", alias = "double_tap")]
+	DoubleTap {
+		#[command(flatten)]
+		target: TargetArgs,
+		#[command(flatten)]
+		locator: LocatorArgs,
+		/// Tap this point, in the coordinates `snapshot` prints.
+		#[arg(long, value_name = "X,Y", value_parser = point)]
+		at: Option<Point>,
+		#[command(flatten)]
+		then: ThenArgs,
+	},
 	/// Replaces the text of an input, or sets a slider (`70%`) or an iPhone's
 	/// picker wheel (`15`).
 	#[command(alias = "enter_text")]
@@ -501,10 +515,11 @@ where steps.json holds the steps, which stop at the first failure:
 
 A locator is \"@e4\" for a ref from the last snapshot, any other string for
 visible text, or {\"by\": \"id\", \"value\": \"email\"} (also accessibility_id, css,
-xpath). The other actions: hold, type_text, scroll, scroll_to, back, swipe,
-drag, rotate, tap_point, long_press, pan, pinch, wait, expect_absent, expect_text,
-screenshot, source, start_app, stop_app, open_app, install_app, open_url,
-set_appearance, list_apps, clear_app_data, logs. A file can name its own target, as in
+xpath). The other actions: double_tap, hold, type_text, scroll, scroll_to, back,
+swipe, drag, rotate, tap_point, double_tap_point, long_press, pan, pinch, wait,
+expect_absent, expect_text, screenshot, source, start_app, stop_app, open_app,
+install_app, open_url, set_appearance, list_apps, clear_app_data, logs. A file
+can name its own target, as in
 {\"target\": {\"kind\": \"android\", \"device\": \"<ID>\"}, \"steps\": [...]}.
 Every field: https://leptoskit.dev/schemas/control.schema.json";
 
@@ -1081,6 +1096,7 @@ pub fn run(command: DeviceCommand) -> Result<()> {
 fn shows_screen(command: &DeviceCommand) -> bool {
 	match command {
 		DeviceCommand::Tap { then, .. }
+		| DeviceCommand::DoubleTap { then, .. }
 		| DeviceCommand::Hold { then, .. }
 		| DeviceCommand::EnterText { then, .. }
 		| DeviceCommand::TypeText { then, .. }
@@ -1202,6 +1218,7 @@ fn target_args(command: &DeviceCommand) -> Option<&TargetArgs> {
 	match command {
 		DeviceCommand::Screenshot { target, .. }
 		| DeviceCommand::Tap { target, .. }
+		| DeviceCommand::DoubleTap { target, .. }
 		| DeviceCommand::Hold { target, .. }
 		| DeviceCommand::EnterText { target, .. }
 		| DeviceCommand::TypeText { target, .. }
@@ -1305,6 +1322,7 @@ pub fn document_with(command: DeviceCommand, inventory: &inventory::Inventory) -
 			})
 		}
 		command @ (DeviceCommand::Tap { .. }
+		| DeviceCommand::DoubleTap { .. }
 		| DeviceCommand::Hold { .. }
 		| DeviceCommand::EnterText { .. }
 		| DeviceCommand::TypeText { .. }
@@ -1383,6 +1401,18 @@ fn input_document(command: DeviceCommand, inventory: &inventory::Inventory) -> R
 			let step = match locator.or_point(at)? {
 				Place::Element(locator) => Step::Tap { locator },
 				Place::Point(Point { x, y }) => Step::TapPoint { x, y },
+			};
+			action_document(&target, step, &then, inventory)
+		}
+		DeviceCommand::DoubleTap {
+			target,
+			locator,
+			at,
+			then,
+		} => {
+			let step = match locator.or_point(at)? {
+				Place::Element(locator) => Step::DoubleTap { locator },
+				Place::Point(Point { x, y }) => Step::DoubleTapPoint { x, y },
 			};
 			action_document(&target, step, &then, inventory)
 		}

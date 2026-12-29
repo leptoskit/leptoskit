@@ -481,6 +481,25 @@
 					]
 				},
 				{
+					"description": "Tap an element twice in a row: a double click on a Mac or a web page,\nwhich opens a file or selects a word.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "double_tap"
+						},
+						"locator": {
+							"description": "What to tap.",
+							"$ref": "#/$defs/Locator"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"locator"
+					]
+				},
+				{
 					"description": "Scroll the page to show more of it.",
 					"type": "object",
 					"properties": {
@@ -1209,6 +1228,32 @@
 						"action": {
 							"type": "string",
 							"const": "tap_point"
+						},
+						"x": {
+							"description": "Horizontal offset from the left edge.",
+							"type": "integer",
+							"format": "int64"
+						},
+						"y": {
+							"description": "Vertical offset from the top edge.",
+							"type": "integer",
+							"format": "int64"
+						}
+					},
+					"additionalProperties": false,
+					"required": [
+						"action",
+						"x",
+						"y"
+					]
+				},
+				{
+					"description": "Tap a viewport point twice in a row, as to zoom in on a map.",
+					"type": "object",
+					"properties": {
+						"action": {
+							"type": "string",
+							"const": "double_tap_point"
 						},
 						"x": {
 							"description": "Horizontal offset from the left edge.",

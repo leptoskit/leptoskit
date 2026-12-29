@@ -581,6 +581,46 @@ pub fn tap_actions_with(pointer_type: &str, x: i64, y: i64) -> Result<Value, Err
 	))
 }
 
+/// W3C actions for two taps in a row on one point.
+///
+/// # Errors
+///
+/// A coordinate is negative.
+pub(super) fn double_tap_actions(pointer_type: &str, at: Point) -> Result<Value, Error> {
+	point(at.x, at.y)?;
+
+	Ok(two_taps(
+		pointer_type,
+		&json!({"type": "pointerMove", "duration": 0, "x": at.x, "y": at.y}),
+	))
+}
+
+/// W3C actions for two taps in a row on the middle of a driver's element.
+pub(super) fn double_tap_element_actions(pointer_type: &str, element: &str) -> Value {
+	two_taps(
+		pointer_type,
+		&json!({
+			"type": "pointerMove",
+			"duration": 0,
+			"origin": { crate::webdriver::ELEMENT_KEY: element },
+			"x": 0,
+			"y": 0
+		}),
+	)
+}
+
+/// Two taps where `reach` moves the pointer to.
+fn two_taps(pointer_type: &str, reach: &Value) -> Value {
+	let down = json!({"type": "pointerDown", "button": 0});
+	let up = json!({"type": "pointerUp", "button": 0});
+	let rest = json!({"type": "pause", "duration": 50});
+	pointer(
+		pointer_type,
+		"leptoskit-double-tap",
+		&json!([reach, down, rest, up, rest, down, rest, up]),
+	)
+}
+
 /// W3C actions for a long press held for `duration_ms`.
 ///
 /// # Errors
@@ -878,6 +918,18 @@ pub fn android_tap(device: &str, x: i64, y: i64) -> Result<ToolPlan, Error> {
 			y.to_string(),
 		],
 	)
+}
+
+/// adb arguments for two taps in a row, in one command: Android waits 300
+/// milliseconds at most for the second.
+///
+/// # Errors
+///
+/// A coordinate is negative, or the serial is empty.
+pub(super) fn android_double_tap(device: &str, at: Point) -> Result<ToolPlan, Error> {
+	point(at.x, at.y)?;
+	let tap = format!("input tap {} {}", at.x, at.y);
+	adb(device, vec!["shell".to_owned(), format!("{tap} && {tap}")])
 }
 
 /// adb arguments for a long press: a swipe that does not move.

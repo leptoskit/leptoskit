@@ -404,6 +404,8 @@ fn every_new_step_has_its_command() {
 		("rotate landscape", "rotate"),
 		("tap Save", "tap"),
 		("tap --at 10,20", "tap_point"),
+		("double-tap Notes", "double_tap"),
+		("double-click --at 10,20", "double_tap_point"),
 	] {
 		let words = ["lk", "device"].into_iter().chain(line.split(' ')).chain([
 			"--kind",
@@ -1194,6 +1196,10 @@ fn cli_gestures_on_android_go_through_adb_alone() {
 			"input motionevent DOWN 416 477",
 		),
 		(&["tap", "--at", "540,300"], "input tap 540 300"),
+		(
+			&["double-tap", "--at", "540,300"],
+			"input tap 540 300 && input tap 540 300",
+		),
 		(&["hold", "--at", "540,300"], "input swipe 540 300 540 300"),
 	] {
 		std::fs::write(&calls, "").unwrap();

@@ -324,6 +324,45 @@ fn a_web_journey_navigates_taps_and_keeps_its_screenshot() {
 }
 
 #[test]
+fn a_website_gets_a_double_click() {
+	let mut replies = connect_replies();
+	replies.push(reply(
+		"POST /session/s/elements ",
+		json!([{ELEMENT_KEY: "word"}]),
+	));
+	replies.push(reply("GET /session/s/element/word/displayed ", json!(true)));
+	replies.push(reply("POST /session/s/actions ", Value::Null));
+	replies.push(reply("POST /session/s/actions ", Value::Null));
+	replies.push(reply("DELETE /session/s ", Value::Null));
+	let clicks = replies.len() - 3;
+	let (endpoint, server) = server(replies);
+	let outcome = leptoskit_testing::control::run(&Document {
+		schema_version: 1,
+		target: web_target(&endpoint),
+		steps: vec![
+			Step::DoubleTap {
+				locator: Locator::Css("#word".to_owned()),
+			},
+			Step::DoubleTapPoint { x: 20, y: 40 },
+		],
+	});
+	assert!(outcome.passed, "{:?}", outcome.error);
+
+	let requests = server.join().unwrap();
+	let [element, place] = [&requests[clicks], &requests[clicks + 1]].map(|request| {
+		let mouse = &request["actions"][0];
+		assert_eq!(mouse["parameters"]["pointerType"], "mouse");
+		let actions = mouse["actions"].as_array().unwrap();
+		let presses = actions.iter().filter(|one| one["type"] == "pointerDown");
+		assert_eq!(presses.count(), 2);
+		&actions[0]
+	});
+	assert_eq!(element["origin"][ELEMENT_KEY], "word");
+	assert_eq!((&place["x"], &place["y"]), (&json!(20), &json!(40)));
+	std::fs::remove_dir_all(outcome.artifacts.unwrap()).unwrap();
+}
+
+#[test]
 fn a_drag_on_a_website_starts_when_both_ends_are_in_view() {
 	let run = |points: Value, pressed: bool| {
 		let mut replies = connect_replies();
@@ -1542,6 +1581,28 @@ fn holding_something_on_a_mac_is_a_right_click() {
 	assert_eq!(
 		mac_command(&requests[4]),
 		("macos: rightClick", &json!({"x": 300, "y": 220}))
+	);
+}
+
+#[test]
+fn a_mac_gets_a_double_click() {
+	let (requests, said) = on_the_mac(
+		Step::DoubleTap {
+			locator: Locator::Text("Oslo".to_owned()),
+		},
+		vec![
+			mac_screen(200, ""),
+			reply(EXECUTE, Value::Null),
+			reply("DELETE /session/s ", Value::Null),
+		],
+	);
+	assert_eq!(
+		said.as_deref(),
+		Ok(r#"double-clicked row "Oslo" at 300,220"#)
+	);
+	assert_eq!(
+		mac_command(&requests[4]),
+		("macos: doubleClick", &json!({"x": 300, "y": 220}))
 	);
 }
 

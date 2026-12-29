@@ -489,7 +489,7 @@ pub(super) fn tools() -> Value {
 			"name": "control",
 			"description": "Controls any app on an iPhone, iPad, Android device, simulator, \
 				emulator, Mac, Windows or Linux desktop, or a website: runs `steps` in order \
-				against one `target`. Steps tap, hold, enter text, set pickers and sliders, press \
+				against one `target`. Steps tap, double-tap, hold, enter text, set pickers and sliders, press \
 				keys, scroll (also until a text shows up), go back, rotate, swipe, drag things \
 				elsewhere (in a list to `{\"after\": \"@e7\"}`), list and open apps, open URLs, switch \
 				light and dark, take screenshots, boot simulators and emulators, and read logs. On a \

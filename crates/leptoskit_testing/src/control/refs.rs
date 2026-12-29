@@ -804,6 +804,55 @@ impl ExecutionContext {
 		Ok(found.report("tapped"))
 	}
 
+	/// Taps an element twice in a row, or double-clicks it with a mouse.
+	pub(super) fn double_tap(&mut self, locator: &Locator) -> Result<StepValue, Error> {
+		let is_mac = self.target.kind == TargetKind::Macos;
+		let verb = if is_mac {
+			"double-clicked"
+		} else {
+			"double-tapped"
+		};
+
+		if let Some(found) = self.find(locator)? {
+			self.clicked = true;
+			self.double_tap_at(found.x, found.y)?;
+
+			return Ok(found.report(verb));
+		}
+
+		let pointer = match self.target.kind {
+			TargetKind::Web => "mouse",
+			kind => gestures::session_pointer_type(kind),
+		};
+		let driver = self.driver()?;
+		let element = driver.element(locator)?;
+
+		if is_mac {
+			driver.execute(
+				"macos: doubleClick",
+				&serde_json::json!({ "elementId": element }),
+			)?;
+		} else {
+			driver.perform_actions(&gestures::double_tap_element_actions(pointer, &element))?;
+		}
+
+		Ok(StepValue::text(format!("{verb} {}", name(locator))))
+	}
+
+	/// Taps a point twice in a row.
+	pub(super) fn double_tap_at(&mut self, x: i64, y: i64) -> Result<(), Error> {
+		if self.target.kind == TargetKind::Android && self.driver.is_none() {
+			return device::double_tap_point(
+				&self.target,
+				self.remote.as_ref(),
+				Point { x, y },
+				self.tool_timeout(),
+			);
+		}
+
+		self.driver()?.double_tap_at(x, y)
+	}
+
 	pub(super) fn hold(
 		&mut self,
 		locator: &Locator,

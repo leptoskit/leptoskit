@@ -132,6 +132,11 @@ pub(super) fn click_in_menu(driver: &dyn ControlDriver, x: i64, y: i64) -> Resul
 	click(driver, item.x, item.y)
 }
 
+pub(super) fn double_click(driver: &dyn ControlDriver, x: i64, y: i64) -> Result<(), Error> {
+	let [Point { x, y }] = on_focused_screen(driver, [Point { x, y }])?;
+	send(driver, "doubleClick", &json!({ "x": x, "y": y }))
+}
+
 pub(super) fn right_click(driver: &dyn ControlDriver, x: i64, y: i64) -> Result<(), Error> {
 	let [Point { x, y }] = on_focused_screen(driver, [Point { x, y }])?;
 	send(driver, "rightClick", &json!({ "x": x, "y": y }))
