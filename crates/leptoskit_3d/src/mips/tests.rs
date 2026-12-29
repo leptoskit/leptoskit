@@ -46,6 +46,7 @@ fn a_checker_averages_as_light_when_it_is_colour() {
 				.all(|texel| *texel == [188, 188, 188, 255])
 		);
 	}
+
 	for level in &chain(&checker, TextureUse::Data)[1..] {
 		assert!(
 			texels(level)
@@ -59,10 +60,11 @@ fn a_checker_averages_as_light_when_it_is_colour() {
 fn an_odd_side_keeps_its_average() {
 	let wide = image(7, 5, |x, y| [(x * 36) as u8, (y * 60) as u8, 0, 255]);
 	let levels = chain(&wide, TextureUse::Data);
-	let last = texels(levels.last().unwrap())[0];
+	let [red, green, ..] = texels(levels.last().unwrap())[0];
+	let expected = [3 * 36, 2 * 60];
 	assert!(
-		last[0].abs_diff(108) <= 1 && last[1].abs_diff(120) <= 1,
-		"{last:?}"
+		red.abs_diff(expected[0]) <= 1 && green.abs_diff(expected[1]) <= 1,
+		"{red}, {green}"
 	);
 }
 
@@ -102,11 +104,12 @@ fn share(level: &Level<'_>, cutoff: f32) -> f32 {
 	let mut passed = 0;
 
 	for index in 0..FINE * FINE {
-		let at = |step: u32, size: u32| (step as f32 + 0.5) / FINE as f32 * size as f32 - 0.5;
+		let place = |step: u32, size: u32| (step as f32 + 0.5) / FINE as f32 * size as f32 - 0.5;
 		let (x, y) = (
-			at(index % FINE, level.width),
-			at(index / FINE, level.height),
+			place(index % FINE, level.width),
+			place(index / FINE, level.height),
 		);
+
 		let (left, top) = (x.floor(), y.floor());
 		let row = |y: i32| {
 			let left_alpha = alpha(left as i32, y);
@@ -116,15 +119,21 @@ fn share(level: &Level<'_>, cutoff: f32) -> f32 {
 		let value = above + (row(top as i32 + 1) - above) * (y - top);
 		passed += u32::from(value >= cutoff);
 	}
+
 	passed as f32 / (FINE * FINE) as f32
 }
 
 #[test]
 fn a_cut_out_leaf_keeps_its_cover_in_every_level() {
-	// Leaflets of many widths: averaging closes the gaps at a low cutoff and
-	// loses the leaflets at a high one.
-	let fern = image(256, 256, |x, y| {
-		let leaflet = (x + y / 3) % 32 < 2 + y / 16 && y % 64 > 6;
+	const SIDE: u32 = 256;
+	const LEAFLET: u32 = SIDE / 8;
+	const FROND: u32 = SIDE / 4;
+	const MOST_LOST: f32 = 0.06;
+
+	// Leaflets of many widths, because averaging closes the gaps at a low
+	// cutoff and loses the leaflets at a high one.
+	let fern = image(SIDE, SIDE, |x, y| {
+		let leaflet = (x + y / 3) % LEAFLET < 2 + y / 16 && y % FROND > FROND / 10;
 		if leaflet { [50, 120, 40, 255] } else { [0; 4] }
 	});
 
@@ -140,7 +149,7 @@ fn a_cut_out_leaf_keeps_its_cover_in_every_level() {
 		for level in &levels[1..] {
 			let kept = share(level, cutoff);
 			assert!(
-				(kept / full - 1.0).abs() < 0.06,
+				(kept / full - 1.0).abs() < MOST_LOST,
 				"{kept} of {full} at {} texels and cutoff {cutoff}",
 				level.width
 			);
@@ -152,23 +161,25 @@ fn a_cut_out_leaf_keeps_its_cover_in_every_level() {
 /// tells them apart: they would be all leaf or none.
 #[test]
 fn levels_that_cannot_keep_their_cover_are_dropped() {
-	let sieve = image(64, 64, |x, y| {
-		if x % 8 < 4 && y % 8 < 4 {
+	const SIDE: u32 = 64;
+	const HOLE: u32 = 4;
+
+	let sieve = image(SIDE, SIDE, |x, y| {
+		if x % (2 * HOLE) < HOLE && y % (2 * HOLE) < HOLE {
 			[255; 4]
 		} else {
 			[0; 4]
 		}
 	});
 	let levels = chain(&sieve, TextureUse::Color(Cover::Mask(0.5_f32.to_bits())));
-	assert_eq!(levels.last().unwrap().width, 32);
+	assert_eq!(levels.last().unwrap().width, SIDE / 2);
 
 	let full = share(&levels[0], 0.5);
 	assert!((share(&levels[1], 0.5) / full - 1.0).abs() < 0.1);
-	let solid = image(64, 64, |_, _| [255; 4]);
-	assert_eq!(
-		chain(&solid, TextureUse::Color(Cover::Mask(0.5_f32.to_bits()))).len(),
-		7
-	);
+
+	let solid = image(SIDE, SIDE, |_, _| [255; 4]);
+	let levels = chain(&solid, TextureUse::Color(Cover::Mask(0.5_f32.to_bits())));
+	assert_eq!(levels.last().unwrap().width, 1);
 }
 
 /// A tangent-space normal that leans by `slope`, as a texel.
@@ -197,8 +208,11 @@ fn normals_that_agree_have_no_spread() {
 /// For small bumps, GGX's alpha squared is the mean square of the slopes.
 #[test]
 fn bumps_too_small_to_see_become_spread() {
+	const LEVEL: u8 = 128;
+	const SIDE: u32 = 64;
+
 	for slope in [0.05_f32, 0.15, 0.3] {
-		let ridges = image(64, 64, |x, _| {
+		let ridges = image(SIDE, SIDE, |x, _| {
 			leaning([if x % 2 == 0 { slope } else { -slope }, 0.0])
 		});
 		let levels = chain(&ridges, TextureUse::Normal);
@@ -207,9 +221,10 @@ fn bumps_too_small_to_see_become_spread() {
 		for level in &levels[1..] {
 			for texel in texels(level) {
 				assert!(
-					texel[0].abs_diff(128) <= 1 && texel[1].abs_diff(128) <= 1,
+					texel[0].abs_diff(LEVEL) <= 1 && texel[1].abs_diff(LEVEL) <= 1,
 					"{texel:?}"
 				);
+
 				let spread = f32::from(texel[2]) / 255.0;
 				assert!((spread - slope).abs() < 0.1 * slope, "{spread} for {slope}");
 			}
@@ -219,20 +234,20 @@ fn bumps_too_small_to_see_become_spread() {
 
 #[test]
 fn a_two_channel_map_has_the_same_spread_beside_it() {
-	let bumps = image(32, 32, |x, y| {
-		let wave = |value: u32| (value as f32 * 1.3).sin() * 0.4;
+	const SIDE: u32 = 32;
+	const HEIGHT: f32 = 0.4;
+
+	let bumps = image(SIDE, SIDE, |x, y| {
+		let wave = |value: u32| (value as f32).sin() * HEIGHT;
 		leaning([wave(x), wave(y * 2)])
 	});
-	let pairs: Vec<[u8; 2]> = texels(&Level {
-		width: 32,
-		height: 32,
-		pixels: Cow::Borrowed(&bumps.pixels),
-	})
-	.iter()
-	.map(|texel| [texel[0], texel[1]])
-	.collect();
+	let texels_of_both = bumps.pixels.as_chunks::<4>().0;
+	let pairs: Vec<[u8; 2]> = texels_of_both
+		.iter()
+		.map(|texel| [texel[0], texel[1]])
+		.collect();
 	let whole = chain(&bumps, TextureUse::Normal);
-	let beside = spread_levels(32, 32, &pairs);
+	let beside = spread_levels(SIDE, SIDE, &pairs);
 	assert_eq!(beside.len() + 1, whole.len());
 
 	for (beside, whole) in beside.iter().zip(&whole[1..]) {
@@ -244,11 +259,15 @@ fn a_two_channel_map_has_the_same_spread_beside_it() {
 
 #[test]
 fn light_encodes_to_the_nearest_value() {
+	const STEPS: u32 = 100_000;
+
 	for value in 0..=u8::MAX {
 		assert_eq!(encode_srgb(LINEAR[usize::from(value)]), value);
 	}
-	for step in 0..=100_000_u32 {
-		let light = step as f32 / 100_000.0;
+
+	for step in 0..=STEPS {
+		let light = step as f32 / STEPS as f32;
+		// The standard's own way round, which nothing else here uses.
 		let encoded = if light <= 0.003_130_8 {
 			light * 12.92
 		} else {

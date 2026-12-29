@@ -70,24 +70,15 @@ pub(crate) fn chain(image: &Image, usage: TextureUse) -> Vec<Level<'_>> {
 	};
 	let texels = image.pixels.as_chunks::<4>().0;
 
+	let shows_all = || texels.iter().all(|texel| texel[3] == u8::MAX);
+
 	match usage {
-		TextureUse::Color(cover) => {
-			if cover == Cover::Ignored || texels.iter().all(|texel| texel[3] == u8::MAX) {
-				opaque_colors(full, texels)
-			} else {
-				covered_colors(full, texels, cover)
-			}
+		TextureUse::Color(cover) if cover == Cover::Ignored || shows_all() => {
+			opaque_colors(full, texels)
 		}
+		TextureUse::Color(cover) => covered_colors(full, texels, cover),
 		TextureUse::Normal => normals(image.width, image.height, texels),
-		TextureUse::Data => {
-			let smaller = halvings(image.width, image.height, |index| {
-				Vec4::from(texels[index].map(f32::from)) / 255.0
-			});
-			let encode = |texel: Vec4| texel.to_array().map(unorm);
-			std::iter::once(full)
-				.chain(smaller.iter().map(|plane| plane.encoded(encode)))
-				.collect()
-		}
+		TextureUse::Data => numbers(full, texels),
 	}
 }
 
@@ -97,6 +88,18 @@ pub(crate) fn spread_levels(width: u32, height: u32, texels: &[[u8; 2]]) -> Vec<
 	halvings(width, height, |index| direction(texels[index]))
 		.iter()
 		.map(|plane| plane.encoded(|sum| [unorm(spread_of(sum.length()))]))
+		.collect()
+}
+
+/// The levels of a texture of numbers.
+fn numbers<'a>(full: Level<'a>, texels: &[[u8; 4]]) -> Vec<Level<'a>> {
+	let smaller = halvings(full.width, full.height, |index| {
+		Vec4::from(texels[index].map(f32::from)) / 255.0
+	});
+	let encode = |texel: Vec4| texel.to_array().map(unorm);
+
+	std::iter::once(full)
+		.chain(smaller.iter().map(|plane| plane.encoded(encode)))
 		.collect()
 }
 
@@ -131,17 +134,11 @@ fn covered_colors<'a>(full: Level<'a>, texels: &[[u8; 4]], cover: Cover) -> Vec<
 	if let Some(coarser) = smaller.first()
 		&& texels.iter().any(|texel| texel[3] == 0)
 	{
-		for (index, texel) in pixels
-			.to_mut()
-			.as_chunks_mut::<4>()
-			.0
-			.iter_mut()
-			.enumerate()
-		{
-			if texel[3] == 0 {
-				let color = coarser.covering(index, full.width, full.height);
-				*texel = encode_color(color.truncate().extend(0.0));
-			}
+		let texels = pixels.to_mut().as_chunks_mut::<4>().0.iter_mut();
+
+		for (index, texel) in texels.enumerate().filter(|(_, texel)| texel[3] == 0) {
+			let color = coarser.covering(index, full.width, full.height);
+			*texel = encode_color(color.truncate().extend(0.0));
 		}
 	}
 
@@ -186,7 +183,7 @@ fn normals(width: u32, height: u32, texels: &[[u8; 4]]) -> Vec<Level<'static>> {
 
 /// The unit normal a texel of a normal map stands for, with its z rebuilt.
 fn direction([x, y]: [u8; 2]) -> Vec4 {
-	let slope = Vec2::new(f32::from(x), f32::from(y)) / 127.5 - 1.0;
+	let slope = Vec2::new(f32::from(x), f32::from(y)) / 255.0 * 2.0 - 1.0;
 	let slope = slope.clamp_length_max(1.0);
 	let z = (1.0 - slope.length_squared()).max(0.0).sqrt();
 	Vec4::new(slope.x, slope.y, z, 0.0)
@@ -227,6 +224,7 @@ fn halvings(width: u32, height: u32, read: impl Fn(usize) -> Vec4) -> Vec<Plane>
 			}
 			_ => return planes,
 		};
+
 		planes.push(next);
 	}
 }
@@ -240,14 +238,12 @@ fn halve(width: u32, height: u32, read: impl Fn(usize) -> Vec4) -> Plane {
 
 	for down in Taps::along(height) {
 		for across in &columns {
-			let mut sum = Vec4::ZERO;
-
-			for (y, row_weight) in down.iter() {
-				for (x, column_weight) in across.iter() {
-					sum += read(y * row + x) * (row_weight * column_weight);
-				}
-			}
-			texels.push(sum);
+			let covered = down.iter().flat_map(|(y, row_weight)| {
+				across
+					.iter()
+					.map(move |(x, column_weight)| (y * row + x, row_weight * column_weight))
+			});
+			texels.push(covered.map(|(texel, weight)| read(texel) * weight).sum());
 		}
 	}
 
@@ -270,31 +266,37 @@ struct Taps {
 impl Taps {
 	/// One for each texel of the halved side.
 	fn along(size: u32) -> impl Iterator<Item = Self> {
-		let half = (size / 2).max(1);
-		(0..half).map(move |index| {
-			let first = (index * 2) as usize;
+		(0..(size / 2).max(1)).map(move |index| Self::of(index, size))
+	}
 
-			if size == 1 {
-				Self {
-					first,
-					weights: [1.0, 0.0, 0.0],
-					count: 1,
-				}
-			} else if size.is_multiple_of(2) {
-				Self {
-					first,
-					weights: [0.5, 0.5, 0.0],
-					count: 2,
-				}
-			} else {
-				let share = |texels: u32| texels as f32 / size as f32;
-				Self {
-					first,
-					weights: [share(half - index), share(half), share(index + 1)],
-					count: 3,
-				}
-			}
-		})
+	/// What texel `index` covers of a side of `size` texels.
+	fn of(index: u32, size: u32) -> Self {
+		let first = (index * 2) as usize;
+
+		if size == 1 {
+			return Self {
+				first,
+				weights: [1.0, 0.0, 0.0],
+				count: 1,
+			};
+		}
+
+		if size.is_multiple_of(2) {
+			return Self {
+				first,
+				weights: [0.5, 0.5, 0.0],
+				count: 2,
+			};
+		}
+
+		let half = size / 2;
+		let share = |texels: u32| texels as f32 / size as f32;
+
+		Self {
+			first,
+			weights: [share(half - index), share(half), share(index + 1)],
+			count: 3,
+		}
 	}
 
 	fn iter(&self) -> impl Iterator<Item = (usize, f32)> {
@@ -333,14 +335,12 @@ impl Plane {
 		let (width, height) = (self.width, self.height);
 
 		for (index, texel) in self.texels.iter_mut().enumerate() {
-			if texel.w > 0.0 {
-				*texel = (texel.truncate() / texel.w).extend(texel.w);
-			} else if let Some(coarser) = coarser {
-				*texel = coarser
-					.covering(index, width, height)
-					.truncate()
-					.extend(0.0);
-			}
+			let color = match coarser {
+				_ if texel.w > 0.0 => texel.truncate() / texel.w,
+				Some(coarser) => coarser.covering(index, width, height).truncate(),
+				None => continue,
+			};
+			*texel = color.extend(texel.w);
 		}
 	}
 
@@ -352,16 +352,16 @@ impl Plane {
 			let alpha = |texel: usize| scaled(self.texels[texel].w, scale);
 			cover(self.width, self.height, alpha, cutoff)
 		};
-		let (mut low, mut high) = (0.0_f32, 16.0_f32);
+		let (mut low, mut high) = (0.0_f32, MOST_SCALE);
 
-		for _ in 0..14 {
+		for _ in 0..SCALE_STEPS {
 			let middle = low.midpoint(high);
-
-			if passing(middle) < target {
-				low = middle;
+			let end = if passing(middle) < target {
+				&mut low
 			} else {
-				high = middle;
-			}
+				&mut high
+			};
+			*end = middle;
 		}
 
 		let nearest = [low, high]
@@ -378,8 +378,16 @@ impl Plane {
 	}
 }
 
+/// The most that keeping a level's cover scales its alpha by.
+const MOST_SCALE: f32 = 16.0;
+
+/// How often the search for that scale halves what is left of its range. The
+/// last step is finer than 8 bits of alpha can show.
+const SCALE_STEPS: u32 = 14;
+
 /// How many points of a texture its cover is measured at.
 const COVER_POINTS: u32 = 16_384;
+
 /// How far from the full size's cover a level may be: one part in this many.
 const COVER_TOLERANCE: u32 = 10;
 
@@ -418,20 +426,25 @@ fn cover(width: u32, height: u32, alpha: impl Fn(usize) -> f32, cutoff: f32) -> 
 	/// Each step of the R2 sequence, which fills a square evenly.
 	const STEP: [f64; 2] = [0.754_877_666_246_692_7, 0.569_840_290_998_053_2];
 
-	let at = |x: i64, y: i64| {
+	let texel = |x: i64, y: i64| {
 		let x = x.clamp(0, i64::from(width) - 1) as usize;
 		let y = y.clamp(0, i64::from(height) - 1) as usize;
 		alpha(y * width as usize + x)
 	};
 	let passes = |index: &u32| {
-		let [u, v] = STEP.map(|step| (0.5 + f64::from(*index) * step).fract());
-		let (x, y) = (u * f64::from(width) - 0.5, v * f64::from(height) - 0.5);
+		let [across, down] = STEP.map(|step| (0.5 + f64::from(*index) * step).fract());
+		let (x, y) = (
+			across * f64::from(width) - 0.5,
+			down * f64::from(height) - 0.5,
+		);
 		let (left, top) = (x.floor(), y.floor());
 		let (right_share, bottom_share) = ((x - left) as f32, (y - top) as f32);
 		let (left, top) = (left as i64, top as i64);
-		let row = |y| at(left, y) * (1.0 - right_share) + at(left + 1, y) * right_share;
+		let row = |y| texel(left, y) * (1.0 - right_share) + texel(left + 1, y) * right_share;
+
 		row(top) * (1.0 - bottom_share) + row(top + 1) * bottom_share >= cutoff
 	};
+
 	(0..COVER_POINTS).filter(passes).count() as u32
 }
 
@@ -443,21 +456,31 @@ static LINEAR: LazyLock<[f32; 256]> =
 static HALFWAY: LazyLock<[f32; 255]> =
 	LazyLock::new(|| std::array::from_fn(|value| srgb_to_linear((value as f32 + 0.5) / 255.0)));
 
-/// The 8-bit sRGB value at or below each of 4096 even steps of light.
+/// How many even steps of light [`ENCODED`] has after black.
+const LIGHT_STEPS: u16 = 4095;
+
+/// The 8-bit sRGB value at or below each step of light.
 static ENCODED: LazyLock<Vec<u8>> = LazyLock::new(|| {
-	(0..4096)
+	(0..=LIGHT_STEPS)
 		.map(|step| {
-			let light = step as f32 / 4095.0;
+			let light = f32::from(step) / f32::from(LIGHT_STEPS);
 			HALFWAY.partition_point(|halfway| *halfway <= light) as u8
 		})
 		.collect()
 });
 
+/// The light an sRGB value stands for: a straight line near black, and a
+/// power above it.
 fn srgb_to_linear(value: f32) -> f32 {
-	if value <= 0.040_45 {
-		value / 12.92
+	const LINE_END: f32 = 0.040_45;
+	const LINE_SLOPE: f32 = 12.92;
+	const OFFSET: f32 = 0.055;
+	const POWER: f32 = 2.4;
+
+	if value <= LINE_END {
+		value / LINE_SLOPE
 	} else {
-		((value + 0.055) / 1.055).powf(2.4)
+		((value + OFFSET) / (1.0 + OFFSET)).powf(POWER)
 	}
 }
 
@@ -480,12 +503,13 @@ fn encode_color(texel: Vec4) -> [u8; 4] {
 /// Linear light as the nearest 8-bit sRGB value.
 fn encode_srgb(light: f32) -> u8 {
 	let light = light.clamp(0.0, 1.0);
-	let mut value = ENCODED[(light * 4095.0) as usize];
+	let mut value = ENCODED[(light * f32::from(LIGHT_STEPS)) as usize];
 
 	// The table is at most a few values low, in the darkest colours.
 	while value < u8::MAX && HALFWAY[usize::from(value)] <= light {
 		value += 1;
 	}
+
 	value
 }
 

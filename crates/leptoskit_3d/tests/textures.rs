@@ -7,6 +7,7 @@ mod support;
 use std::sync::Arc;
 use std::sync::OnceLock;
 
+use leptoskit_3d::glam::Vec2;
 use leptoskit_3d::glam::Vec3;
 use leptoskit_3d::*;
 use support::blocks::Picture;
@@ -30,26 +31,36 @@ fn gpu() -> Option<&'static Gpu> {
 	.as_ref()
 }
 
+/// Texels along a side of most of the textures here.
+const SIDE: u32 = 64;
+
+/// A picture small enough that a pixel covers many texels.
+const FEW_PIXELS: u32 = 16;
+
 /// Every other texel white, the rest black.
-fn checker(size: u32) -> Picture {
-	Picture::new(size, size, |x, y| {
+fn checker() -> Picture {
+	Picture::new(SIDE, SIDE, |x, y| {
 		let shade = if (x + y) % 2 == 0 { 255 } else { 0 };
 		[shade, shade, shade, 255]
 	})
 }
 
-/// A normal map of even bumps, whose x and y slopes reach `height`.
-fn bumps(size: u32, waves: f32, height: f32) -> Picture {
-	let turn = std::f32::consts::TAU * waves / size as f32;
-	Picture::new(size, size, |x, y| {
-		let slope = Vec3::new(
+/// A normal map of one wide bump, whose x and y slopes reach `height`.
+fn bumps(height: f32) -> Picture {
+	let turn = std::f32::consts::TAU / SIDE as f32;
+	Picture::new(SIDE, SIDE, |x, y| {
+		normal_texel(Vec3::new(
 			height * (x as f32 * turn).sin(),
 			height * (y as f32 * turn).cos(),
 			1.0,
-		);
-		let normal = (slope.normalize() * 0.5 + 0.5) * 255.0;
-		[normal.x, normal.y, normal.z, 255.0].map(|channel| channel.round() as u8)
+		))
 	})
+}
+
+/// How a normal map stores the direction `normal`, of any length.
+fn normal_texel(normal: Vec3) -> [u8; 4] {
+	let texel = (normal.normalize_or(Vec3::Z) * 0.5 + 0.5) * 255.0;
+	[texel.x, texel.y, texel.z, 255.0].map(|channel| channel.round() as u8)
 }
 
 /// An upright square, `side` metres wide, that faces +z at the origin.
@@ -91,17 +102,19 @@ impl Card {
 	}
 
 	fn load(&self) -> Arc<Asset> {
-		let mut builder = Builder::default();
 		let half = self.side / 2.0;
 		let positions = [
 			-half, -half, 0.0, half, -half, 0.0, half, half, 0.0, -half, half, 0.0,
 		];
+
+		let mut builder = Builder::default();
 		let position = builder.floats(&positions, 3, true);
 		let normal = builder.floats(&[0.0, 0.0, 1.0].repeat(4), 3, false);
 		let [first, second] = self
 			.uvs
 			.map(|uvs| builder.floats(uvs.as_flattened(), 2, false));
 		let index = builder.u16s(&[0, 1, 2, 0, 2, 3], 1);
+
 		let images: Vec<String> = self
 			.images
 			.iter()
@@ -135,6 +148,13 @@ struct View {
 }
 
 impl View {
+	/// Near enough that a card a metre wide fills the picture.
+	const NEAR: Self = Self {
+		eye: Vec3::new(0.0, 0.0, 3.0),
+		height: 1.0,
+		distance: 3.0,
+	};
+
 	/// Straight on, so that a card `height` metres tall fills the picture.
 	fn facing(distance: f32, height: f32) -> Self {
 		Self {
@@ -158,6 +178,10 @@ impl Drawn {
 		&self.texels[start..start + self.size as usize]
 	}
 
+	fn middle(&self) -> [u8; 4] {
+		self.row(self.size / 2)[self.size as usize / 2]
+	}
+
 	/// The furthest any channel is from the same one in `other`.
 	fn furthest(&self, other: &Self) -> u8 {
 		let pairs = self
@@ -175,13 +199,19 @@ impl Drawn {
 	}
 }
 
+/// The light an sRGB value stands for.
 fn linear(value: u8) -> f32 {
+	const LINE_END: f32 = 0.040_45;
+	const LINE_SLOPE: f32 = 12.92;
+	const OFFSET: f32 = 0.055;
+	const POWER: f32 = 2.4;
+
 	let value = f32::from(value) / 255.0;
 
-	if value <= 0.040_45 {
-		value / 12.92
+	if value <= LINE_END {
+		value / LINE_SLOPE
 	} else {
-		((value + 0.055) / 1.055).powf(2.4)
+		((value + OFFSET) / (1.0 + OFFSET)).powf(POWER)
 	}
 }
 
@@ -189,6 +219,7 @@ fn draw(gpu: &Gpu, card: &Arc<Asset>, view: &View, light: Light, size: u32) -> D
 	let mut renderer = Renderer::new(gpu);
 	let forward = -view.eye.normalize();
 	let world = renderer.world_mut();
+
 	world.apply([
 		Op::SetCamera {
 			transform: Transform {
@@ -215,7 +246,9 @@ fn draw(gpu: &Gpu, card: &Arc<Asset>, view: &View, light: Light, size: u32) -> D
 	world.asset_loaded(AssetId(1), Ok(card.clone()));
 	world.take_events();
 	renderer.advance(0.0);
+
 	let pixels = renderer.render_to_rgba(size, size).unwrap();
+
 	Drawn {
 		size,
 		texels: pixels.as_chunks::<4>().0.to_vec(),
@@ -242,13 +275,10 @@ fn a_compressed_colour_looks_like_its_png() {
 	let Some(gpu) = gpu() else { return };
 
 	// Two colours keep every level's blocks exact.
+	let colors = [[201, 85, 41, 255], [35, 71, 121, 255]];
 	let halves = |size: u32| {
 		Picture::new(size, size, |x, _| {
-			if x < size.div_ceil(2) {
-				[201, 85, 41, 255]
-			} else {
-				[35, 71, 121, 255]
-			}
+			colors[usize::from(x >= size.div_ceil(2))]
 		})
 	};
 	let levels: Vec<Picture> = [64, 32, 16, 8, 4, 2].map(halves).to_vec();
@@ -268,9 +298,8 @@ fn a_compressed_colour_looks_like_its_png() {
 
 		// As large as the texture, and at an eighth of that.
 		for size in [64, 8] {
-			let view = View::facing(3.0, 1.0);
-			let expected = draw(gpu, &png, &view, lamp(), size);
-			let actual = draw(gpu, &compressed, &view, lamp(), size);
+			let expected = draw(gpu, &png, &View::NEAR, lamp(), size);
+			let actual = draw(gpu, &compressed, &View::NEAR, lamp(), size);
 			let off = expected.furthest(&actual);
 			assert!(off <= 1, "{name} is {off} from its PNG at {size} pixels");
 		}
@@ -281,56 +310,63 @@ fn a_compressed_colour_looks_like_its_png() {
 #[test]
 fn a_distant_checker_is_as_bright_as_half_the_light() {
 	let Some(gpu) = gpu() else { return };
-	let view = View::facing(20.0, 1.0);
-	let checker = draw(
-		gpu,
-		&Card::unlit(1.0, 8.0, checker(64).png()).load(),
-		&view,
-		lamp(),
-		16,
-	);
 	let half = Picture::new(4, 4, |_, _| [188, 188, 188, 255]);
-	let half = draw(
-		gpu,
-		&Card::unlit(1.0, 1.0, half.png()).load(),
-		&view,
-		lamp(),
-		16,
-	);
+	let [checker, half] = [checker(), half].map(|picture| {
+		// Each pixel covers a thousand texels.
+		let card = Card::unlit(1.0, FEW_PIXELS as f32 / 2.0, picture.png());
+		draw(gpu, &card.load(), &View::NEAR, lamp(), FEW_PIXELS)
+	});
 	let off = checker.furthest(&half);
 	assert!(
 		off <= 1,
 		"{off} from half the light: {:?}",
-		checker.row(8)[8]
+		checker.middle()
 	);
+}
+
+/// Leaves of several sizes on hidden black, turned so that they line up with
+/// neither the texels nor the pixels.
+fn leaves() -> Picture {
+	const TEXELS: u32 = 256;
+	const LEAVES: u32 = 24;
+	/// The turn from one leaf to the next, which is the one plants use.
+	const TURN: f32 = 2.4;
+	const OUTERMOST: f32 = 0.44;
+	const SHORTEST: f32 = 0.03;
+	const NARROW: f32 = 0.35;
+
+	Picture::new(TEXELS, TEXELS, |x, y| {
+		let place = Vec2::new(x as f32, y as f32) / TEXELS as f32 - 0.5;
+		let shows = (0..LEAVES).any(|leaf| {
+			let axis = Vec2::from_angle(leaf as f32 * TURN);
+			let middle = axis * (leaf as f32 / LEAVES as f32).sqrt() * OUTERMOST;
+			let long = SHORTEST * (1 + leaf % 3) as f32;
+			let from_middle = place - middle;
+			let along = axis.dot(from_middle) / long;
+			let across = axis.perp_dot(from_middle) / (long * NARROW);
+			along * along + across * across < 1.0
+		});
+
+		if shows { [96, 140, 52, 255] } else { [0; 4] }
+	})
 }
 
 /// Leaves on a card cover as much of what is behind them from afar as from
 /// near, and stay the colour of leaves.
 #[test]
 fn leaves_keep_their_cover_and_colour_from_afar() {
-	let Some(gpu) = gpu() else { return };
+	/// Cards along a side of the wall, each a metre wide.
+	const CARDS: f32 = 8.0;
+	const MOST_LOST: f32 = 0.05;
 
-	// Leaves of several sizes on hidden black, turned so that they line up
-	// with neither the texels nor the pixels.
-	let leaves = Picture::new(256, 256, |x, y| {
-		let (x, y) = (x as f32 / 256.0, y as f32 / 256.0);
-		let shows = (0..24).any(|leaf| {
-			let turn = leaf as f32 * 2.4;
-			let far = (leaf as f32 / 24.0).sqrt() * 0.44;
-			let (dx, dy) = (x - 0.5 - far * turn.cos(), y - 0.5 - far * turn.sin());
-			let along = dx * turn.cos() + dy * turn.sin();
-			let across = dy * turn.cos() - dx * turn.sin();
-			let long = 0.03 + 0.03 * (leaf % 3) as f32;
-			(along / long).powi(2) + (across / (long * 0.35)).powi(2) < 1.0
-		});
-		if shows { [96, 140, 52, 255] } else { [0; 4] }
-	});
+	let Some(gpu) = gpu() else { return };
+	let from_afar = View::facing(40.0, CARDS);
+	let leaves = leaves();
 	let wall = |cutoff: f32| {
 		let material = format!(
 			r#""pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}}}},"extensions":{{"KHR_materials_unlit":{{}}}},"alphaMode":"MASK","alphaCutoff":{cutoff}"#
 		);
-		Card::new(8.0, 8.0, &material, &[leaves.png()]).load()
+		Card::new(CARDS, CARDS, &material, &[leaves.png()]).load()
 	};
 	let share = |drawn: &Drawn| {
 		let lit = drawn.texels.iter().filter(|texel| texel[3] > 0).count();
@@ -339,27 +375,27 @@ fn leaves_keep_their_cover_and_colour_from_afar() {
 
 	for cutoff in [0.21, 0.5, 0.7] {
 		let wall = wall(cutoff);
-		// One card fills the picture at 5 m, and sixty-four do at 40 m.
-		let near = draw(gpu, &wall, &View::facing(5.0, 1.0), lamp(), 700);
+		// One card fills the picture from near, and sixty-four do at 40 m.
+		let near = draw(gpu, &wall, &View::NEAR, lamp(), 700);
 
 		// At 40 m a card a metre wide is 49 pixels across on a 1440-line
 		// screen with a 40 degree lens, 37 on a 1080-line one, and 16 if it
 		// is a third of a metre. None is a whole number, so that pixels fall
 		// on and between the texels alike.
 		for size in [394, 295, 130] {
-			let far = draw(gpu, &wall, &View::facing(40.0, 8.0), lamp(), size);
+			let far = draw(gpu, &wall, &from_afar, lamp(), size);
 			let kept = share(&far) / share(&near);
 			assert!(
-				(kept - 1.0).abs() < 0.05,
+				(kept - 1.0).abs() < MOST_LOST,
 				"{kept} of the cover is left at {} pixels a card and cutoff {cutoff}",
-				size as f32 / 8.0,
+				size as f32 / CARDS,
 			);
 		}
 	}
 
 	let wall = wall(0.5);
-	let near = draw(gpu, &wall, &View::facing(5.0, 1.0), lamp(), 256);
-	let far = draw(gpu, &wall, &View::facing(40.0, 8.0), lamp(), 192);
+	let near = draw(gpu, &wall, &View::NEAR, lamp(), 256);
+	let far = draw(gpu, &wall, &from_afar, lamp(), 192);
 	let leaf = near.texels.iter().max_by_key(|texel| texel[1]).unwrap();
 
 	for texel in near
@@ -378,6 +414,9 @@ fn leaves_keep_their_cover_and_colour_from_afar() {
 	}
 }
 
+/// How steep bumps may be for BC5 to hold them to within 2 of 255.
+const GENTLE: f32 = 0.25;
+
 const BUMPY: &str = r#""pbrMetallicRoughness":{"metallicFactor":0,"roughnessFactor":0.5},"normalTexture":{"index":0}"#;
 
 #[test]
@@ -388,22 +427,21 @@ fn a_two_channel_normal_map_looks_like_a_three_channel_one() {
 		return;
 	}
 
-	let view = View::facing(3.0, 1.0);
 	// Steep bumps lose more to BC5's eight steps a block than the limit here
 	// allows, so what is compared is the same map with that loss.
-	let steep = bumps(64, 1.0, 0.6);
+	let steep = bumps(0.6);
 	let two = ktx2(std::slice::from_ref(&steep), Ktx2Format::Bc5RgUnorm);
 	let two = Card::new(1.0, 1.0, BUMPY, &[two]).load();
 	let three = Card::new(1.0, 1.0, BUMPY, &[through_bc5(&steep).png()]).load();
 
 	for size in [128, 64] {
-		let expected = draw(gpu, &three, &view, lamp(), size);
-		let off = expected.furthest(&draw(gpu, &two, &view, lamp(), size));
+		let expected = draw(gpu, &three, &View::NEAR, lamp(), size);
+		let off = expected.furthest(&draw(gpu, &two, &View::NEAR, lamp(), size));
 		assert!(off <= 2, "steep bumps are {off} away at {size} pixels");
 	}
 
 	// Gentle ones lose no more than the limit, so every mip can be compared.
-	let map = bumps(64, 1.0, 0.25);
+	let map = bumps(GENTLE);
 	// What a texture tool puts in the smaller levels: directions, averaged.
 	let mut levels = vec![map.clone()];
 
@@ -413,11 +451,10 @@ fn a_two_channel_normal_map_looks_like_a_three_channel_one() {
 			let near = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(dx, dy)| {
 				let place = (y * 2 + dy) * finer.width + x * 2 + dx;
 				let [x, y, z, _] = finer.texels[place as usize].map(f32::from);
-				(Vec3::new(x, y, z) / 127.5 - 1.0).normalize()
+				(Vec3::new(x, y, z) / 255.0 * 2.0 - 1.0).normalize()
 			});
-			let sum: Vec3 = near.into_iter().sum();
-			let normal = (sum.normalize_or(Vec3::Z) * 0.5 + 0.5) * 255.0;
-			[normal.x, normal.y, normal.z, 255.0].map(|channel| channel.round() as u8)
+
+			normal_texel(near.into_iter().sum())
 		});
 		levels.push(half);
 	}
@@ -435,32 +472,45 @@ fn a_two_channel_normal_map_looks_like_a_three_channel_one() {
 	let two = Card::new(1.0, 1.0, BUMPY, &[ktx2(&levels, Ktx2Format::Bc5RgUnorm)]).load();
 
 	for size in [128, 64, 24, 8] {
-		let expected = draw(gpu, &three, &view, lamp(), size);
-		let actual = draw(gpu, &two, &view, lamp(), size);
+		let expected = draw(gpu, &three, &View::NEAR, lamp(), size);
+		let actual = draw(gpu, &two, &View::NEAR, lamp(), size);
 		let off = expected.furthest(&actual);
 		assert!(off <= 2, "{off} from three channels at {size} pixels");
 	}
 }
 
+/// Small facets, whose slopes are spread as those of rough things are.
+fn facets() -> Picture {
+	/// Texels along a facet, and facets along the texture.
+	const FACET: u32 = 4;
+	const FACETS: u32 = SIDE / FACET;
+	const HEIGHT: f32 = 0.2;
+	/// Each step of the R2 sequence, which fills a square evenly.
+	const STEP: Vec2 = Vec2::new(0.754_877_7, 0.569_840_3);
+
+	Picture::new(SIDE, SIDE, |x, y| {
+		let facet = (y / FACET * FACETS + x / FACET) as f32 + 0.5;
+		let even = (STEP * facet).fract();
+		let steep = HEIGHT * (-2.0 * even.x.max(1.0e-3).ln()).sqrt();
+		let slope = Vec2::from_angle(even.y * std::f32::consts::TAU) * steep;
+		normal_texel(slope.extend(1.0))
+	})
+}
+
 /// Bumps too small to see spread a highlight as wide as the bumps do.
 #[test]
 fn a_bumpy_gloss_is_as_bright_from_afar_as_from_near() {
+	const WIDE: f32 = 4.0;
+	const REPEATS: f32 = 16.0;
+	const MOST_OFF: f32 = 0.27;
+
 	let Some(gpu) = gpu() else { return };
-	// Small facets, whose slopes are spread as those of rough things are.
-	let facets = Picture::new(64, 64, |x, y| {
-		let facet = (y / 4 * 16 + x / 4) as f32 + 0.5;
-		let (even, turn) = ((facet * 0.754_877_7).fract(), (facet * 0.569_840_3).fract());
-		let steep = 0.2 * (-2.0 * even.max(1.0e-3).ln()).sqrt();
-		let (sin, cos) = (turn * std::f32::consts::TAU).sin_cos();
-		let normal = Vec3::new(steep * cos, steep * sin, 1.0).normalize();
-		let normal = (normal * 0.5 + 0.5) * 255.0;
-		[normal.x, normal.y, normal.z, 255.0].map(|channel| channel.round() as u8)
-	});
+	let facets = facets();
 	let flat = Picture::new(4, 4, |_, _| [128, 128, 255, 255]);
 	let glossy = r#""pbrMetallicRoughness":{"baseColorFactor":[0,0,0,1],"metallicFactor":0,"roughnessFactor":0.4},"normalTexture":{"index":0}"#;
-	let bumpy = Card::new(4.0, 16.0, glossy, &[facets.png()]).load();
-	let flat = Card::new(4.0, 16.0, glossy, &[flat.png()]).load();
-	let view = View::facing(40.0, 4.0);
+	let bumpy = Card::new(WIDE, REPEATS, glossy, &[facets.png()]).load();
+	let flat = Card::new(WIDE, REPEATS, glossy, &[flat.png()]).load();
+	let view = View::facing(10.0 * WIDE, WIDE);
 	let (mut with_spread, mut without_spread) = (0.0, 0.0);
 
 	for degrees in [0.0_f32, 20.0, 40.0, 60.0] {
@@ -475,11 +525,12 @@ fn a_bumpy_gloss_is_as_bright_from_afar_as_from_near() {
 		// A facet covers 4 pixels across in the large picture, and a
 		// sixteenth of one in the small.
 		let near = draw(gpu, &bumpy, &view, light, 1024).light();
-		let far = draw(gpu, &bumpy, &view, light, 16).light();
-		let without = draw(gpu, &flat, &view, light, 16).light();
+		let far = draw(gpu, &bumpy, &view, light, FEW_PIXELS).light();
+		let without = draw(gpu, &flat, &view, light, FEW_PIXELS).light();
+
 		let off = |light: f32| (light / near - 1.0).abs();
 		assert!(
-			off(far) < 0.27,
+			off(far) < MOST_OFF,
 			"{far} from afar and {near} from near, lit from {degrees} degrees"
 		);
 		with_spread += off(far);
@@ -496,31 +547,44 @@ fn a_bumpy_gloss_is_as_bright_from_afar_as_from_near() {
 /// covers a long stretch of them.
 #[test]
 fn a_texture_stays_sharp_at_a_slant() {
+	/// Texels across a line, and metres to the card.
+	const LINE: u32 = 8;
+	const DISTANCE: f32 = 6.0;
+
 	let Some(gpu) = gpu() else { return };
-	let lines = Picture::new(64, 64, |x, _| {
-		let shade = if x % 16 < 8 { 255 } else { 0 };
+	let lines = Picture::new(SIDE, SIDE, |x, _| {
+		let shade = if x % (2 * LINE) < LINE { 255 } else { 0 };
 		[shade, shade, shade, 255]
 	});
 	let card = Card::unlit(8.0, 4.0, lines.png()).load();
-	// From 10 degrees above the card's plane, and 6 m away.
+
+	// From 10 degrees above the card's plane.
 	let slant = 10.0_f32.to_radians();
 	let view = View {
-		eye: Vec3::new(0.0, -slant.cos(), slant.sin()) * 6.0,
+		eye: Vec3::new(0.0, -slant.cos(), slant.sin()) * DISTANCE,
 		height: 2.0,
-		distance: 6.0,
+		distance: DISTANCE,
 	};
-	let drawn = draw(gpu, &card, &view, lamp(), 128);
-	let middle = drawn.row(64);
+	let drawn = draw(gpu, &card, &view, lamp(), 2 * SIDE);
+	let middle = drawn.row(SIDE);
 	let brightest = middle.iter().map(|texel| texel[1]).max().unwrap();
 	let darkest = middle.iter().map(|texel| texel[1]).min().unwrap();
 	assert!(brightest - darkest > 200, "{darkest} to {brightest}");
+}
+
+/// Red rises from left to right, green from top to bottom, and blue is even.
+fn slopes() -> Picture {
+	Picture::new(SIDE, SIDE, |x, y| {
+		let rising = |place: u32| (u32::from(u8::MAX) * (place + 1) / SIDE) as u8;
+		[rising(x), rising(y), 60, 255]
+	})
 }
 
 /// The same file may be a colour in one place and numbers in another.
 #[test]
 fn one_image_can_be_a_colour_and_numbers() {
 	let Some(gpu) = gpu() else { return };
-	let picture = Picture::new(16, 16, |x, y| [200, 40 + 12 * x as u8, 13 * y as u8, 255]).png();
+	let picture = slopes().png();
 	let material = |second: u32| {
 		format!(
 			r#""pbrMetallicRoughness":{{"baseColorTexture":{{"index":0}},"metallicRoughnessTexture":{{"index":{second}}}}}"#
@@ -528,9 +592,9 @@ fn one_image_can_be_a_colour_and_numbers() {
 	};
 	let shared = Card::new(1.0, 1.0, &material(0), std::slice::from_ref(&picture)).load();
 	let apart = Card::new(1.0, 1.0, &material(1), &[picture.clone(), picture]).load();
-	let view = View::facing(3.0, 1.0);
-	let shared = draw(gpu, &shared, &view, lamp(), 32);
-	let apart = draw(gpu, &apart, &view, lamp(), 32);
+
+	let shared = draw(gpu, &shared, &View::NEAR, lamp(), SIDE);
+	let apart = draw(gpu, &apart, &View::NEAR, lamp(), SIDE);
 	assert_eq!(shared.furthest(&apart), 0);
 }
 
@@ -539,10 +603,7 @@ fn one_image_can_be_a_colour_and_numbers() {
 #[test]
 fn packed_occlusion_looks_like_occlusion_on_its_own() {
 	let Some(gpu) = gpu() else { return };
-	let packed = Picture::new(16, 16, |x, y| {
-		[40 + 12 * x as u8, 80 + 9 * y as u8, 60, 255]
-	})
-	.png();
+	let packed = slopes().png();
 	let material = |occlusion: u32| {
 		format!(
 			r#""pbrMetallicRoughness":{{"metallicRoughnessTexture":{{"index":0}}}},"occlusionTexture":{{"index":{occlusion}}}"#
@@ -550,15 +611,17 @@ fn packed_occlusion_looks_like_occlusion_on_its_own() {
 	};
 	let shared = Card::new(1.0, 1.0, &material(0), std::slice::from_ref(&packed)).load();
 	let apart = Card::new(1.0, 1.0, &material(1), &[packed.clone(), packed]).load();
+
 	let light = Light {
 		ambient: 1.0,
 		..lamp()
 	};
-	let view = View::facing(3.0, 1.0);
-	let shared = draw(gpu, &shared, &view, light, 32);
-	let apart = draw(gpu, &apart, &view, light, 32);
+	let shared = draw(gpu, &shared, &View::NEAR, light, SIDE);
+	let apart = draw(gpu, &apart, &View::NEAR, light, SIDE);
 	assert_eq!(shared.furthest(&apart), 0);
-	assert_ne!(shared.row(16)[2], shared.row(16)[29], "occlusion shows");
+
+	let row = shared.row(SIDE / 2);
+	assert_ne!(row.first(), row.last(), "occlusion shows");
 }
 
 /// A normal map leans along the coordinates it is laid by, whichever set
@@ -566,17 +629,18 @@ fn packed_occlusion_looks_like_occlusion_on_its_own() {
 #[test]
 fn tangents_follow_the_coordinates_of_the_normal_map() {
 	let Some(gpu) = gpu() else { return };
-	let map = bumps(64, 1.0, 0.8).png();
+	let map = bumps(0.8).png();
 	// Turned a quarter from the first set.
 	let turned = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
 	let mut first = Card::new(1.0, 1.0, BUMPY, std::slice::from_ref(&map));
 	first.uvs = [turned; 2];
+
 	let on_second = BUMPY.replace(r#"{"index":0}"#, r#"{"index":0,"texCoord":1}"#);
 	let mut second = Card::new(1.0, 1.0, &on_second, &[map]);
 	second.uvs[1] = turned;
-	let view = View::facing(3.0, 1.0);
-	let first = draw(gpu, &first.load(), &view, lamp(), 64);
-	let second = draw(gpu, &second.load(), &view, lamp(), 64);
+
+	let first = draw(gpu, &first.load(), &View::NEAR, lamp(), SIDE);
+	let second = draw(gpu, &second.load(), &View::NEAR, lamp(), SIDE);
 	assert_eq!(first.furthest(&second), 0);
 }
 
@@ -593,7 +657,6 @@ fn a_texture_the_gpu_cannot_read_is_counted() {
 	let (device, queue) = pollster::block_on(device).unwrap();
 	let instance = with_blocks.wgpu_instance().clone();
 	let gpu = Gpu::from_parts(instance, adapter, device, queue);
-	let view = View::facing(3.0, 1.0);
 
 	let red = Picture::new(4, 4, |_, _| [201, 35, 35, 255]);
 	let red = ktx2(&[red], Ktx2Format::Bc7RgbaUnorm);
@@ -602,27 +665,17 @@ fn a_texture_the_gpu_cannot_read_is_counted() {
 		r#""baseColorTexture""#,
 		r#""baseColorFactor":[0,1,0,1],"baseColorTexture""#,
 	);
-	let drawn = draw(&gpu, &card.load(), &view, lamp(), 16);
+	let drawn = draw(&gpu, &card.load(), &View::NEAR, lamp(), FEW_PIXELS);
 	assert_eq!(drawn.stats.unreadable_textures, 1);
-	let [red, green, ..] = drawn.row(8)[8];
+	let [red, green, ..] = drawn.middle();
 	assert!(green > 200 && red < 120, "red {red}, green {green}");
 
-	let map = bumps(64, 1.0, 0.25);
+	let map = bumps(GENTLE);
 	let two = ktx2(std::slice::from_ref(&map), Ktx2Format::Bc5RgUnorm);
-	let two = draw(
-		&gpu,
-		&Card::new(1.0, 1.0, BUMPY, &[two]).load(),
-		&view,
-		lamp(),
-		64,
-	);
-	let three = draw(
-		&gpu,
-		&Card::new(1.0, 1.0, BUMPY, &[map.png()]).load(),
-		&view,
-		lamp(),
-		64,
-	);
+	let [two, three] = [two, map.png()].map(|map| {
+		let card = Card::new(1.0, 1.0, BUMPY, &[map]);
+		draw(&gpu, &card.load(), &View::NEAR, lamp(), SIDE)
+	});
 	assert_eq!(two.stats.unreadable_textures, 0);
 	assert!(two.furthest(&three) <= 2, "{}", two.furthest(&three));
 }
